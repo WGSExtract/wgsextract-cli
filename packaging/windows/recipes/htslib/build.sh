@@ -7,4 +7,4 @@ source "$(cygpath -u "$RECIPE_DIR")/../env.sh"
 
 build_htslib .
 make -j"$JOBS" AR=gcc-ar bgzip htsfile tabix
-install_exe bgzip.exe htsfile.exe tabix.exe
+install_path_aware_exe bgzip.exe htsfile.exe tabix.exe

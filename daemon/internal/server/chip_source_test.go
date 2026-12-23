@@ -17,7 +17,7 @@ import (
 func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 	t.Parallel()
 
-	base := t.TempDir()
+	base := realServerTempDir(t)
 	allowedDir := filepath.Join(base, "allowed")
 	if err := os.MkdirAll(allowedDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -103,13 +103,13 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: filepath.Join(base, "jobs"),
 		Allowed: []string{allowedDir},
 		MaxJobs: 2,
 		Now:     nowFn,
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ export interface RecipeField {
   label?: string;
   help?: string;
   control?: "segments" | "select" | "switch" | "checklist" | "ordered" | "suggest";
+  inline?: boolean;
   matrix?: "microarray";
   choices?: readonly RecipeChoice[];
   finalExport?: RecipeChoice;

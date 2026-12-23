@@ -1,0 +1,150 @@
+--- a/utils.h
++++ b/utils.h
+@@ -29,6 +29,8 @@
+ 
+ #include <stdint.h>
+ #include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
+ #include <zlib.h>
+ 
+ #ifdef __GNUC__
+@@ -95,6 +97,19 @@
+ }
+ #endif
+ 
++/* Index sidecars append at most four bytes plus the terminator. */
++static inline char *bwa_index_path_buffer(const char *prefix)
++{
++    const size_t length = strlen(prefix);
++    char *path;
++    if (length > SIZE_MAX - 5)
++        err_fatal_simple("Index prefix is too long");
++    path = (char *)malloc(length + 5);
++    if (!path)
++        err_fatal_simple("Cannot allocate index filename");
++    return path;
++}
++
+ static inline uint64_t hash_64(uint64_t key)
+ {
+ 	key += ~(key << 32);
+--- a/bntseq.c
++++ b/bntseq.c
+@@ -64,7 +64,7 @@
+ 
+ void bns_dump(const bntseq_t *bns, const char *prefix)
+ {
+-	char str[1024];
++	char *str = bwa_index_path_buffer(prefix);
+ 	FILE *fp;
+ 	int i;
+ 	{ // dump .ann
+@@ -92,6 +92,7 @@
+ 		err_fflush(fp);
+ 		err_fclose(fp);
+ 	}
++	free(str);
+ }
+ 
+ bntseq_t *bns_restore_core(const char *ann_filename, const char* amb_filename, const char* pac_filename)
+@@ -167,15 +168,22 @@
+ 
+ bntseq_t *bns_restore(const char *prefix)
+ {  
+-	char ann_filename[1024], amb_filename[1024], pac_filename[1024], alt_filename[1024];
++	char *ann_filename = bwa_index_path_buffer(prefix);
++	char *amb_filename = bwa_index_path_buffer(prefix);
++	char *pac_filename = bwa_index_path_buffer(prefix);
++	char *alt_filename;
+ 	FILE *fp;
+ 	bntseq_t *bns;
+ 	strcat(strcpy(ann_filename, prefix), ".ann");
+ 	strcat(strcpy(amb_filename, prefix), ".amb");
+ 	strcat(strcpy(pac_filename, prefix), ".pac");
+ 	bns = bns_restore_core(ann_filename, amb_filename, pac_filename);
++	free(ann_filename); free(amb_filename); free(pac_filename);
+ 	if (bns == 0) return 0;
+-	if ((fp = fopen(strcat(strcpy(alt_filename, prefix), ".alt"), "r")) != 0) { // read .alt file if present
++	alt_filename = bwa_index_path_buffer(prefix);
++	fp = fopen(strcat(strcpy(alt_filename, prefix), ".alt"), "r");
++	free(alt_filename);
++	if (fp != 0) { // read .alt file if present
+ 		char str[1024];
+ 		khash_t(str) *h;
+ 		int c, i, absent;
+@@ -281,7 +289,7 @@
+ {
+ 	extern void seq_reverse(int len, ubyte_t *seq, int is_comp); // in bwaseqio.c
+ 	kseq_t *seq;
+-	char name[1024];
++	char *name = bwa_index_path_buffer(prefix);
+ 	bntseq_t *bns;
+ 	uint8_t *pac = 0;
+ 	int32_t m_seqs, m_holes;
+@@ -301,6 +309,7 @@
+ 	q = bns->ambs;
+ 	strcpy(name, prefix); strcat(name, ".pac");
+ 	fp = xopen(name, "wb");
++	free(name);
+ 	// read sequences
+ 	while (kseq_read(seq) >= 0) pac = add1(seq, bns, pac, &m_pac, &m_seqs, &m_holes, &q);
+ 	if (!for_only) { // add the reverse complemented sequence
+--- a/bwape.c
++++ b/bwape.c
+@@ -261,7 +261,7 @@
+ 					   const pe_opt_t *opt, const gap_opt_t *gopt, const isize_info_t *last_ii)
+ {
+ 	int i, j, cnt_chg = 0;
+-	char str[1024];
++	char *str;
+ 	bwt_t *bwt;
+ 	pe_data_t *d;
+ 	aln_buf_t *buf[2];
+@@ -271,8 +271,10 @@
+ 	buf[1] = (aln_buf_t*)calloc(n_seqs, sizeof(aln_buf_t));
+ 
+ 	if (_bwt == 0) { // load forward SA
++		str = bwa_index_path_buffer(prefix);
+ 		strcpy(str, prefix); strcat(str, ".bwt");  bwt = bwt_restore_bwt(str);
+ 		strcpy(str, prefix); strcat(str, ".sa"); bwt_restore_sa(str, bwt);
++		free(str);
+ 	} else bwt = _bwt;
+ 
+ 	// SE
+@@ -634,7 +636,7 @@
+ 	gap_opt_t opt, opt0;
+ 	khint_t iter;
+ 	isize_info_t last_ii; // this is for the last batch of reads
+-	char str[1024], magic[2][4];
++	char *str, magic[2][4];
+ 	bwt_t *bwt;
+ 	uint8_t *pac;
+ 
+@@ -662,8 +664,10 @@
+ 	ks[1] = bwa_open_reads(opt.mode, fn_fa[1]);
+ 	{ // for Illumina alignment only
+ 		if (popt->is_preload) {
++			str = bwa_index_path_buffer(prefix);
+ 			strcpy(str, prefix); strcat(str, ".bwt");  bwt = bwt_restore_bwt(str);
+ 			strcpy(str, prefix); strcat(str, ".sa"); bwt_restore_sa(str, bwt);
++			free(str);
+ 			pac = (ubyte_t*)calloc(bns->l_pac/4+1, 1);
+ 			err_rewind(bns->fp_pac);
+ 			err_fread_noeof(pac, 1, bns->l_pac/4+1, bns->fp_pac);
+--- a/bwase.c
++++ b/bwase.c
+@@ -144,11 +144,12 @@
+ void bwa_cal_pac_pos(const bntseq_t *bns, const char *prefix, int n_seqs, bwa_seq_t *seqs, int max_mm, float fnr)
+ {
+ 	int i, j, strand, n_multi;
+-	char str[1024];
++	char *str = bwa_index_path_buffer(prefix);
+ 	bwt_t *bwt;
+ 	// load forward SA
+ 	strcpy(str, prefix); strcat(str, ".bwt");  bwt = bwt_restore_bwt(str);
+ 	strcpy(str, prefix); strcat(str, ".sa"); bwt_restore_sa(str, bwt);
++	free(str);
+ 	for (i = 0; i != n_seqs; ++i) {
+ 		bwa_seq_t *p = &seqs[i];
+ 		bwa_cal_pac_pos_core(bns, bwt, p, max_mm, fnr);

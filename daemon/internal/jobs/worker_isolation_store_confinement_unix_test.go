@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 // TestHelperSetsidWorkerProcess spawns a real child process in a NEW session (Setsid: true),
@@ -70,7 +71,7 @@ func TestExecWorkerKillStopsSeparateSessionDescendant(t *testing.T) {
 		t.Fatal(err)
 	}
 	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir:    t.TempDir(),
 		CancelGrace: 100 * time.Millisecond,
 		KillGrace:   150 * time.Millisecond,
@@ -82,7 +83,7 @@ func TestExecWorkerKillStopsSeparateSessionDescendant(t *testing.T) {
 				"WGSE_TEST_CHILD_PID_FILE="+pidFile,
 			),
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,14 +154,14 @@ ready:
 
 // P0 #3: Go owner.guard lock interoperates bidirectionally with Python's fcntl.flock on owner.guard.
 func TestOwnerGuardInteroperatesWithPythonFlock(t *testing.T) {
-	python, err := exec.LookPath("python3")
+	python, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
 		t.Skip("python3 not found in PATH")
 	}
 	jobsDir := filepath.Join(t.TempDir(), "jobs")
 
 	// Direction 1: Go holds owner.guard -> Python fcntl.flock(LOCK_EX|LOCK_NB) MUST fail with EAGAIN/EACCES.
-	mgr, err := NewManager(ManagerOptions{JobsDir: jobsDir})
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: jobsDir}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -210,7 +211,7 @@ sys.stdin.read()
 		t.Fatalf("Python failed to hold owner.guard: ready=%q err=%v", ready, err)
 	}
 
-	if _, err := NewManager(ManagerOptions{JobsDir: jobsDir}); err == nil {
+	if _, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: jobsDir})); err == nil {
 		_ = pyHold.Process.Kill()
 		t.Fatalf("Go NewManager succeeded while Python held owner.guard!")
 	}
@@ -218,7 +219,7 @@ sys.stdin.read()
 	_ = pyIn.Close()
 	_ = pyHold.Wait()
 
-	mgr2, err := NewManager(ManagerOptions{JobsDir: jobsDir})
+	mgr2, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: jobsDir}))
 	if err != nil {
 		t.Fatalf("Go NewManager failed after Python released owner.guard: %v", err)
 	}
@@ -237,7 +238,7 @@ func TestJobsDirSymlinkAndEntrySymlinksRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := NewManager(ManagerOptions{JobsDir: symlinkJobsDir}); err == nil {
+	if _, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: symlinkJobsDir})); err == nil {
 		t.Fatalf("expected NewManager to refuse symlinked jobs directory")
 	}
 	// Verify target permissions were NOT altered via symlink chmod.
@@ -251,7 +252,7 @@ func TestJobsDirSymlinkAndEntrySymlinksRefused(t *testing.T) {
 
 	// Symlinked log and record inside a valid jobs directory must be refused.
 	jobsDir := filepath.Join(base, "real_jobs")
-	mgr, err := NewManager(ManagerOptions{JobsDir: jobsDir})
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: jobsDir}))
 	if err != nil {
 		t.Fatal(err)
 	}

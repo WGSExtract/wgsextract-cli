@@ -1,6 +1,6 @@
 //go:build windows && (386 || arm)
 
-package runner
+package winjob
 
 // On 32-bit Windows, MSVC #pragma pack(8) aligns IO_COUNTERS (which contains
 // ULONGLONG fields) on an 8-byte boundary inside JOBOBJECT_EXTENDED_LIMIT_INFORMATION,

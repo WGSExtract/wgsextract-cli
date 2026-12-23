@@ -137,7 +137,7 @@ def host_is_arm64() -> bool:
         if (native := windows_native_machine()) is not None:
             return native == IMAGE_FILE_MACHINE_ARM64
     elif sys.platform == "darwin":
-        from wgsextract_cli.core.native_support import _apple_silicon
+        from wgsextract_cli.core.native_host import _apple_silicon
 
         return _apple_silicon()
     return platform.machine().lower() in {"arm64", "aarch64"}
@@ -171,11 +171,11 @@ _GLIMPSE2 = "GLIMPSE2 is built for x64 computers and for Linux and macOS on ARM6
 # available on <computer>" in `tools list` and the GUI's Tools page.
 UNAVAILABLE_WHY = {
     "bwa-mem3": f"{_BIOCONDA_ONLY}; bwa-mem2 aligns instead",
-    "sambamba": "only Linux uses it, since its Apple silicon build crashes on "
-    "start and Bioconda has no Windows build; samtools sorts instead",
+    "sambamba": "WGS Extract packages it for Linux x64 only; samtools sorts instead",
     "bonefish": "it has no native Windows release; run it under WSL, or align "
     "with minimap2",
-    "cyrius": _NEEDS_PYSAM,
+    "cyrius": "the Cyrius Pixi environment does not provide it for this platform",
+    "pharmcat_python": "the PharmCAT Pixi environment does not provide it for this platform",
     "smn_caller.py": _NEEDS_PYSAM,
     "paraphase": f"{_BIOCONDA_ONLY}, and {_NEEDS_PYSAM}",
     "whatshap": _NEEDS_PYSAM,
@@ -190,6 +190,7 @@ UNAVAILABLE_WHY = {
     "verifybamid2": _BIOCONDA_ONLY,
     "somalier": _BIOCONDA_ONLY,
     "delly": _BIOCONDA_ONLY,
+    "vep": _BIOCONDA_ONLY,
     "cnvpytor": _NEEDS_PYSAM,
     "spectre": _NEEDS_PYSAM,
     "mosdepth": _BIOCONDA_ONLY,
@@ -272,14 +273,14 @@ def imputation_host_supported() -> bool:
 def _x86_deepvariant_host() -> bool:
     """Whether Google's run_deepvariant (x86-64) can be used: ARM64 hosts
     run the native image instead (`call small --caller deepvariant`, `tools check`)."""
-    from wgsextract_cli.core.native_support import is_arm64_docker_host
+    from wgsextract_cli.core.native_host import is_arm64_docker_host
 
     return not is_arm64_docker_host()
 
 
 def _native_deepvariant_host() -> bool:
     """Whether wgse-deepvariant (Apple Silicon, Linux x86-64) can be used."""
-    from wgsextract_cli.core.native_support import is_arm64_docker_host
+    from wgsextract_cli.core.native_host import is_arm64_docker_host
 
     if sys.platform == "darwin":
         return is_arm64_docker_host()
@@ -310,7 +311,22 @@ def _built_for_host(tool: str) -> bool:
 
 def optional_dependency_tools() -> list[str]:
     """Return the optional dependency tools that apply to this platform."""
-    return [tool for tool in OPTIONAL_TOOLS if _built_for_host(tool)]
+    tools = [tool for tool in OPTIONAL_TOOLS if _built_for_host(tool)]
+    if sys.platform == "darwin":
+        from wgsextract_cli.core._mac_aligner_paths import (
+            MAC_PACKAGES,
+            arm64_process,
+            build_path,
+        )
+
+        machine = platform.machine()
+        if arm64_process(machine):
+            tools.extend(
+                tool
+                for tool in MAC_PACKAGES
+                if build_path(tool, prefix=sys.prefix, machine=machine)
+            )
+    return tools
 
 
 def platform_unavailable_tools() -> list[str]:

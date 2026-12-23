@@ -136,6 +136,10 @@ def _records_native_gpu_preference(
         reads=count,
         read_length=statistics.read_length if statistics else None,
     )
+    # Installing the Mac package must not turn an existing config preference
+    # into a new journal setting for an already completed upstream alignment.
+    if job.prefer_native_gpu is None and plan.native and plan.native.packaged:
+        return False
     return (
         plan.memory_decision is not None and plan.memory_decision.reason == "prefer_gpu"
     )
@@ -177,9 +181,17 @@ def _align(
     _finish_alignment(journal, aligning)
 
 
+# The index form is provenance, not a mapping setting: switching between
+# verified and private indexes must preserve the released resume keys.
+_INDEX_PROVENANCE = ("minimap2_index", "minimap2_chunk_indexes")
+
+
 def _finish_alignment(journal: StepJournal, aligning: StepRun) -> None:
     aligning.metrics["aligner"] = current_result().metrics.get("aligner")
     aligning.metrics.update(_native_aligner_metrics(current_result().metrics))
+    for key in _INDEX_PROVENANCE:
+        if key in current_result().provenance.params:
+            aligning.metrics[key] = current_result().provenance.params[key]
     journal.finish(aligning)
     index = journal.check(_index_step(str(aligning.decision.step.outputs[0])))
     journal.finish(journal.start(index, keep_partial=True, already_written=True))
@@ -194,6 +206,9 @@ def _resume_alignment(
 ) -> None:
     """Finish from a completed align step: index the output unless the index
     step is complete, then report the alignment as this run's output."""
+    for key in _INDEX_PROVENANCE:
+        if key in decision.metrics:
+            current_result().provenance.params[key] = decision.metrics[key]
     indexing = journal.decide(_index_step(out_path))
     if journal.dry_run:
         from .stage_plan import reused_alignment

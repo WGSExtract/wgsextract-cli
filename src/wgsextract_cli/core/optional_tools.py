@@ -133,7 +133,7 @@ def installable(tool: str) -> bool:
     or a tool with a Pixi environment of its own that this installation can
     manage and whose lockfile doesn't rule this platform out."""
     if tool in MANAGED_JAR_TOOLS or managed_binary(tool):
-        return _unavailable_reason(tool) is None
+        return unavailable_reason(tool) is None
     return (
         own_environment(tool) is not None
         and can_manage_environments()
@@ -141,7 +141,7 @@ def installable(tool: str) -> bool:
     )
 
 
-def _unavailable_reason(tool: str) -> str | None:
+def unavailable_reason(tool: str) -> str | None:
     """Why ``tool`` can't be had on this computer, or None when it can, from
     its environment or from a release the user installs."""
     if tool in platform_unavailable_tools():
@@ -214,8 +214,15 @@ def _format_download_size(size_bytes: int) -> str:
 
 
 def _pixi_host_platform() -> str | None:
-    """Host Pixi platform for lockfile lookups (Windows ARM64 runs win-64 Pixi envs)."""
+    """Native host Pixi platform for lockfile download-size lookups."""
     if sys.platform == "win32":
+        from wgsextract_cli.core.windows_arm64 import (
+            IMAGE_FILE_MACHINE_ARM64,
+            windows_native_machine,
+        )
+
+        if windows_native_machine() == IMAGE_FILE_MACHINE_ARM64:
+            return "win-arm64"
         return "win-64"
     return managed_binaries.host_platform()
 
@@ -236,7 +243,7 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
     jar_spec = MANAGED_JAR_TOOLS.get(tool) if group == "optional" else None
     env = own_environment(tool) if group == "optional" else None
     path = row.get("path")
-    unavailable = None if path or group != "optional" else _unavailable_reason(tool)
+    unavailable = None if path or group != "optional" else unavailable_reason(tool)
     status = INSTALLED if path else UNAVAILABLE if unavailable else MISSING
     if jar_spec is not None:
         managed_jar = _managed_jar_path(tool) if path else None
@@ -466,19 +473,20 @@ def install(tool: str, *, accept_license: bool = False) -> dict[str, Any]:
 
     require_allowed_tool(tool)
     if spec := MANAGED_JAR_TOOLS.get(tool):
-        if reason := _unavailable_reason(tool):
+        if reason := unavailable_reason(tool):
             raise WGSExtractError(reason)
         return _install_managed_jar(tool, spec)
     if binary := managed_binary(tool):
-        if reason := _unavailable_reason(tool):
+        if reason := unavailable_reason(tool):
             raise WGSExtractError(reason)
         return managed_binaries.install(tool, binary, accept_license=accept_license)
     env = _environment_for(tool)
-    if reason := _unavailable_reason(tool):
+    if reason := unavailable_reason(tool):
         raise WGSExtractError(reason)
     if locked_for_platform(tool) is False:
         raise WGSExtractError(
-            f"No {tool} build is available for {host_label()}. {INSTALL_HINTS[tool]}"
+            f"No Pixi package for {tool} is available for {host_label()}. "
+            f"{INSTALL_HINTS[tool]}"
         )
     tools = environment_tools(env)
     logging.info(
@@ -570,11 +578,13 @@ def _vep_tools(args: argparse.Namespace, *, download: bool) -> list[str]:
 
 
 def _phase_tools(args: argparse.Namespace) -> list[str]:
-    """Without --phaser, WhatsHap unless LongPhase is installed (which it
-    uses for long reads): as ``call phase`` chooses."""
+    """Without --phaser, WhatsHap unless a usable LongPhase is installed (which
+    it uses for long reads): as ``call phase`` chooses."""
     from wgsextract_cli.core.dependencies import get_tool_path
 
-    if getattr(args, "phaser", None) or get_tool_path("longphase"):
+    if getattr(args, "phaser", None):
+        return []
+    if get_tool_path("longphase") and not tool_unsupported_reason("longphase"):
         return []
     return ["whatshap"]
 
@@ -857,5 +867,5 @@ def missing_tools(
         and tool not in unavailable
         and not executable_override(tool, args)
         and not get_tool_path(tool, fresh=fresh)
-        and not _unavailable_reason(tool)
+        and not unavailable_reason(tool)
     ]

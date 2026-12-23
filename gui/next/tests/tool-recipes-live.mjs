@@ -71,6 +71,10 @@ const requiredCopy = {
   "methylation/pileup.table_format": { help: [/parquet also saves/i, /separate parquet file/i] },
   "microarray/make.call_reasons": { help: [/also write/i, /why markers were left blank/i] },
   "consensus/to-gvcf.sample": { label: [/output vcf sample/i], help: [/genotype column/i, /output vcf/i] },
+  "ref/index.preset": {
+    label: [/long-read index preset/i],
+    help: [/align your long reads/i, /for minimap2.*leave it blank for other aligners/i, /13 GB of memory/i],
+  },
   "ref/index.ref": { label: [/reference fasta/i], help: [/index files.*alongside/i] },
   "library/facts/unset.platform": { label: [/clear.*platform override/i], help: [/remove/i] },
   "library/facts/unset.sex": { label: [/clear.*sex override/i], help: [/remove/i] },
@@ -122,11 +126,13 @@ from wgsextract_cli.commands.microarray.make import _output_units
 from wgsextract_cli.commands.microarray import reuse
 from wgsextract_cli.commands.annotate.chain import _VCF_STEPS
 from wgsextract_cli.core.gene_lists import builtin_ids
+from wgsextract_cli.core.haplogrep_trees import MANIFEST as HAPLOGREP_TREES
 from wgsextract_cli.core.microarray.aadr import aadr_panel, validate_aadr_sample_id
 from wgsextract_cli.core.microarray.formats import FORMAT_ALIASES, resolve_format_key
 from wgsextract_cli.core.pgs import CURATED
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.server.operations import operations
+from wgsextract_cli.ydna.yleaf_native.trees import TREE_IDS as YDNA_TREE_IDS
 
 def microarray_formats(candidates):
     for candidate in candidates:
@@ -185,6 +191,8 @@ tokens = {
     "health/pgs.trait": list(CURATED),
     "call/all.types": CALL_TYPES,
     "annotate/chain.annotations": [*_VCF_STEPS, "vep", "gtex"],
+    "lineage/y.tree": list(YDNA_TREE_IDS),
+    "lineage/mt.tree": list(HAPLOGREP_TREES["trees"]),
 }
 print(json.dumps({
     "operations": {key: value.describe_http(False) for key, value in operations().items()},

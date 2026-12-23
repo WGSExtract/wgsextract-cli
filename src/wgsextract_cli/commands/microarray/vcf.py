@@ -26,6 +26,7 @@ from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.file_probes import checking
 from wgsextract_cli.core.imputed_vcf import (
     LOW_CONFIDENCE_FILTER,
     describe,
@@ -137,11 +138,12 @@ def split_snps_by_chrom(ref_vcf_tab: str, outdir: str) -> dict[str, str]:
 
 
 def _target_tab_chromosomes(ref_vcf_tab: str) -> list[str]:
-    try:
-        res = run_command(["tabix", "-l", ref_vcf_tab], capture_output=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        logging.debug(f"Could not list target chromosomes for {ref_vcf_tab}: {e}")
+    from wgsextract_cli.core.variant_files import has_variant_index
+
+    if not has_variant_index(ref_vcf_tab):
         return []
+    with checking("indexed contigs", ref_vcf_tab):
+        res = run_command(["tabix", "-l", ref_vcf_tab], capture_output=True)
     return [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
 
 

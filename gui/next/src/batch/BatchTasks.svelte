@@ -1,7 +1,7 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import type { Job } from "../jobs/api.ts";
-  import type { Person } from "../library.ts";
+  import type { GenomeFile, Person } from "../library.ts";
   import BatchAnalysisPicker from "./BatchAnalysisPicker.svelte";
   import BatchOutcomes from "./BatchOutcomes.svelte";
   import type { BatchPlan } from "./plan.ts";
@@ -10,12 +10,14 @@
 
   let {
     people,
+    unassigned,
     jobs,
     batch,
     confirm,
     openRequest,
   }: {
     people: Person[];
+    unassigned: GenomeFile[];
     jobs: ReadonlyMap<string, Job>;
     batch: ReturnType<typeof createBatchRun>;
     confirm: (plan: BatchPlan, opener: HTMLElement) => void;
@@ -36,7 +38,7 @@
   </aside>
 {/if}
 {#if batch.outcomes.length}
-  <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people}>
+  <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people} {unassigned}>
     {#snippet action(outcome: BatchOutcome)}
       {#if batch.canRetry(outcome.item)}
         <button type="button" class="ui-button" data-size="small" onclick={() => batch.retry(outcome.item)}>

@@ -261,7 +261,8 @@ def test_2536_dense_sa_listing_discloses_and_guards_online_only_sampling_index(
         # An index can become online-only after admission. The worker must refuse it.
         status, job = client.request("POST", route, params)
         assert status == 202, job
-        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        client.events(job["id"])
+        status, done = client.request("GET", f"/jobs/{job['id']}")
         assert (status, done["status"]) == (200, "failed"), done
         assert f"Make {sa.name} available" in done["result"]["error"]["message"]
 
@@ -278,7 +279,8 @@ def test_2536_dense_sa_listing_discloses_and_guards_online_only_sampling_index(
             "POST", f"{route}?allow_online_only=1&online_only_digest={digest}", params
         )
         assert status == 202, job
-        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        client.events(job["id"])
+        status, done = client.request("GET", f"/jobs/{job['id']}")
         assert (status, done["status"]) == (200, "succeeded"), done
         assert done["result"]["details"]["dense_suffix_array_files"] == []
         assert not attempts
@@ -301,7 +303,8 @@ def test_2536_dense_sa_listing_needs_no_approval_for_online_only_locator(
             {"ref": str(fasta), "dense_sa": True, "list_files": True, "network": "off"},
         )
         assert status == 202, job
-        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        client.events(job["id"])
+        status, done = client.request("GET", f"/jobs/{job['id']}")
         assert (status, done["status"]) == (200, "succeeded"), done
     assert not attempts
 
@@ -359,7 +362,8 @@ def test_2516_offline_ancestry_rerun_discloses_and_guards_the_reference(
         assert client.request("GET", route) == (200, {"kind": "offline"})
         status, retry = client.request("POST", f"{route}?offline=1")
         assert status == 202
-        _, refused = client.request("GET", f"/jobs/{retry['id']}?wait=20")
+        client.events(retry["id"])
+        _, refused = client.request("GET", f"/jobs/{retry['id']}")
         assert refused["status"] == "failed", refused
         assert (
             f"Make {reference.name} available on this device first."
@@ -380,7 +384,8 @@ def test_2516_offline_ancestry_rerun_discloses_and_guards_the_reference(
             "POST", f"{route}?offline=1&allow_online_only=1&online_only_digest={digest}"
         )
         assert status == 202
-        _, done = client.request("GET", f"/jobs/{approved['id']}?wait=20")
+        client.events(approved["id"])
+        _, done = client.request("GET", f"/jobs/{approved['id']}")
         assert done["status"] == "failed", done
         assert "pinned SHA-256" in done["result"]["error"]["message"]
         assert opened.read_text(encoding="utf-8").splitlines() == ["open"]
@@ -668,7 +673,7 @@ def test_2351_granite_qc_does_not_hash_an_online_only_library_fasta(
         "pathlib.Path(out).write_text(json.dumps({'HG002': {'TiTv': 2.0}}))\n",
     )
     monkeypatch.setattr(
-        "wgsextract_cli.commands.vcf.qc_tools.get_tool_path",
+        "wgsextract_cli.commands.qc.vcf_tools.get_tool_path",
         lambda tool: str(granite) if tool == "granite" else tool,
     )
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")

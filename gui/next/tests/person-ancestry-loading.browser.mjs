@@ -357,8 +357,8 @@ describe("Person page loading stability", () => {
         await page.goto(`${sharedUrl}/next/people/${slugFor(alexId)}`, { waitUntil: "domcontentloaded" });
         await page.getByRole("heading", { level: 1, name: "Alex Mercer" }).waitFor(); // locator-guard: dynamic — fixture person name
         if (wideFont) {
-          // A wider offline fallback reproduces the hosted runner's extra legend row.
-          await page.addStyleTag({ content: ".ancestry-body { font-family: monospace; }" });
+          // Stress label widths independently of the platform's monospace fallback.
+          await page.addStyleTag({ content: ".ancestry-body { font-family: monospace; letter-spacing: 1px; }" });
         }
         const region = page.getByRole("region", { name: "Ancestry and lineage results", exact: true });
         await region.getByText("Looking for saved results…").first().waitFor();

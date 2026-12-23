@@ -48,7 +48,7 @@ gkl = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/wi
 # bcftools/bgzip 1.18 or later. On Windows, bcftools and htslib are the Windows Tools
 # builds the default environment uses (pin.py keeps both blocks in step).
 [feature.pharmcat]
-platforms = ["linux-64", "osx-64", "osx-arm64", "win-64"]
+platforms = ["linux-aarch64", "linux-64", "osx-64", "osx-arm64", "win-64"]
 
 [feature.pharmcat.dependencies]
 python = "3.12.*"
@@ -190,6 +190,9 @@ pbmm2 = ">=26.2.99,<27"
 pbsv = ">=2.11,<3"
 sniffles = ">=2.8.1,<3"
 
+[feature.pacbio.target.linux-aarch64.dependencies]
+sniffles = "==2.8.1"
+
 [feature.pacbio.target.osx-arm64.dependencies]
 sniffles = ">=2.8.1,<3"
 
@@ -309,6 +312,10 @@ fastvep = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/downloa
 [feature.verifybamid2.target.unix.dependencies]
 verifybamid2 = "==2.0.3"
 
+[feature.verifybamid2.target.osx-arm64.dependencies]
+# VerifyBamID2 2.0.3 links libomp.dylib but its package omits the runtime dependency.
+llvm-openmp = ">=23.1.7,<24"
+
 # Read-backed phasing of long-read calls (`call phase`): WhatsHap, and the
 # faster LongPhase where Bioconda builds it (not Intel macOS or Windows).
 # Opt-in environment (`pixi install -e phasing`) that the CLI runs automatically.
@@ -393,7 +400,7 @@ pysam = ">=0.24.1,<0.25"
 # no distribution or modification. So it's never bundled: an opt-in environment
 # (`pixi install -e cyrius`) fetches it from PyPI, and the CLI runs it from there.
 [feature.cyrius]
-platforms = ["linux-64", "osx-64", "osx-arm64"]
+platforms = ["linux-aarch64", "linux-64", "osx-64", "osx-arm64"]
 
 [feature.cyrius.dependencies]
 python = "3.12.*"
@@ -553,7 +560,7 @@ smoke-test = "pytest tests/test_smoke.py tests/test_smoke_real_basics.py tests/t
 smoke-test-full = "pytest tests/test_smoke.py tests/test_smoke_real_basics.py tests/test_smoke_real_vcf.py tests/test_smoke_real_vcf_ann.py tests/test_smoke_real_expert.py tests/test_smoke_real_ref.py tests/test_smoke_real_full.py tests/test_smoke_real_pet.py"
 actionlint = "actionlint"
 validate-actions = "python scripts/validate_github_actions.py"
-lint = { cmd = "ruff check . && python scripts/validate_site_sources.py && actionlint && python scripts/validate_github_actions.py && python scripts/check_env_settings.py && python scripts/check_machine_paths.py && python scripts/check_terminology.py --check-shrink-from git:origin/main", depends-on = ["zizmor"] }
+lint = { cmd = "ruff check . && python scripts/validate_site_sources.py && actionlint && python scripts/validate_github_actions.py && python scripts/check_env_settings.py && python scripts/check_machine_paths.py && python scripts/check_terminology.py --check-shrink-from git:origin/main", depends-on = [{ task = "zizmor", environment = "dev" }] }
 format = "ruff format ."
 typecheck = "pixi run --no-install -e dev typecheck-platforms"
 test-smells = { cmd = "python scripts/test_smells.py", description = "Advisory: flag change-detector patterns in test lines added since origin/main." }

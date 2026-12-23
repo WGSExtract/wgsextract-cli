@@ -59,6 +59,41 @@ Use `config.toml`, flags and portable path placeholders instead. Machine-path
 exceptions cover synthetic fixtures, docs examples and fixed test/container
 accounts.
 
+### Full checks on Windows
+
+The setup smoke tests need only the native tools above. The full developer
+suite also runs shell-script checks and OpenSSH signing round trips. Use Git
+for Windows' shell and OpenSSH in this repository's PowerShell session:
+
+```powershell
+$gitRoot = Join-Path $env:ProgramFiles 'Git' # adjust for a custom Git installation
+$env:PATH = "$gitRoot\bin;$gitRoot\usr\bin;$env:PATH"
+pixi install --locked -e gatk
+pixi run test -n auto --dist loadgroup --basetemp=out/pytest-tmp
+pixi run test-e2e-fake --basetemp=out/e2e-tmp
+just lint
+just typecheck
+```
+
+This changes only the current shell and its children, not the user or system
+PATH. Close it when finished: Git's `usr\bin` also puts Unix `find`, `sort`
+and `link` ahead of the Windows commands with those names. The inbox OpenSSH
+can hang when signing files; WGS Extract bounds that wait at 60 seconds and
+reports which executable failed. Git for Windows' OpenSSH avoids that hang.
+The native Windows GATK kernel tests require the optional locked `gatk`
+environment even though the initial smoke tests do not.
+
+For GUI unit and quality checks, finish the GUI setup before running individual
+Next UI commands. The Classic build generates the shared server contracts used
+by Next UI's lint and type checks. Run `just gui-test` and `just gui-lint` from
+the contributor shell; `npm --prefix gui/next run typecheck` alone in a fresh
+checkout has no generated contracts yet. GUI setup details are in
+[the desktop developer guide](../gui/devdocs/developer_setup.md).
+
+The Next UI checks out with LF endings even when Git's `core.autocrlf` is true,
+matching its formatter without a global Git configuration change. Native
+Windows batch files continue to use CRLF.
+
 ### Pixi environments
 
 Optional tools live in separate environments. From a source checkout or the
@@ -72,11 +107,11 @@ You may also run a whole command inside its installed environment.
 | Environment | Used for |
 | :--- | :--- |
 | `default` | Standard commands |
-| `pacbio` | pbmm2, pbsv, Sniffles; `pixi run -e pacbio wgsextract call sv --pacbio` |
+| `pacbio` | pbmm2/pbsv on Linux x64; Sniffles on Linux (x64/ARM64) and macOS; `pixi run -e pacbio wgsextract call sv --pacbio` |
 | `vep-rs` | Default `annotate vep` / `data get vep`, all platforms; [engines](vep-engines.md) |
 | `vep` | `annotate vep --engine ensembl`, not native Windows |
 | `cyrius`, `smn`, `t1k`, `expansionhunter`, `longtr`, `strkit` | CYP2D6, SMN, HLA and repeat typing, Linux/macOS; [requirements/licences](variants.md#pharmacogenomics-and-repeat-typing) |
-| `pharmcat` | PharmCAT Python/Java/bcftools runtime |
+| `pharmcat` | PharmCAT Python/Java/bcftools runtime, including Linux ARM64 |
 | `modkit` | Methylation pileup, Linux/macOS |
 | `verifybamid2` | Contamination QC, Linux/macOS |
 | `parquet` | pyarrow for `--format parquet`, e.g. `pixi run -e parquet wgsextract vcf export ... --format parquet`; no Windows ARM64; [details](parquet.md) |
@@ -231,8 +266,60 @@ and generated small/full-genome integration without formatting,
 keeping pytest scratch under `out/`. `just check` uses the normal affected-test
 selector against the merge base with `origin/main`, including staged, unstaged
 and untracked files. Unknown inputs retain the full-suite fallback; an empty
-selection does not launch pytest. `test-ci` uses one worker per logical CPU and
-`loadgroup` scheduling for both local selections and hosted runs.
+selection does not launch pytest. `test-ci` uses at most one worker per logical
+CPU, bounded by available memory, with `loadgroup` scheduling for both local
+selections and hosted runs. The same memory rule covers `-n auto`, `-n logical`,
+`just check`, `just ci` and certification. Certification defaults to at most four
+workers, chosen on the execution host (older remote workers retain their prior
+four-worker default). Explicit `-n N`, `PYTEST_XDIST_AUTO_NUM_WORKERS` and
+certification `--workers N` remain overrides; an estimate exceeding available memory prints a
+warning rather than changing the requested count. Pytest's explicit numeric
+`-n`/`--numprocesses` and `--maxprocesses` options take precedence, followed by
+certification `--workers`, the xdist environment override, then the memory rule.
+The actual selected count is recorded in the hashed certification log.
+
+The resource coordinator exports `PYTEST_XDIST_AUTO_NUM_WORKERS` from `--cores`.
+That is an explicit count, not a memory-aware suggestion: on a 16 GB computer,
+reserve as many cores as you want pytest workers (for example two cores and
+4 GiB). The memory rule does not override such leases.
+
+### Development on 16 GB
+
+Leave about 8–10 GB available and run the commands below one at a time; no worker
+tuning is needed. Automatic pytest counts reserve 1.25 GiB per worker plus 1 GiB
+for shared imports, the controller and transient children. The Python probe
+includes Linux cgroup v2 limits; it does not inspect cgroup v1 limits. Desktop unit tests use one Node helper for both UIs, with 0.75 GiB
+per worker plus 1 GiB reserved; explicit `--test-concurrency` still wins. On
+macOS a bounded `vm_stat` probe counts free, inactive and speculative pages;
+if unavailable, Node keeps its previous core-based default. Linux retains the
+host MemAvailable bound and reclaimable v2 headroom when readable; otherwise
+it retains the smaller native/host estimate, including native v1 allowances.
+Both runners print the chosen count. Hosted CI pins its prior counts explicitly:
+pytest 4 on Linux/Windows/ARM and 3 on macOS (including four-worker
+Ubuntu/Windows queue smoke and Ubuntu Pixi refresh), Node unit tests 3 on Linux/Windows
+and 2 on macOS. Browser scripts keep their existing one-worker (or two-worker
+`:fast`) settings.
+
+Measurements with cached dependencies and small test data:
+
+| Command | Peak memory | Wall time |
+| :--- | :--- | :--- |
+| Locked Pixi dev install / both `npm ci --ignore-scripts` installs | 0.3 / 0.4 GiB | 5 / 8 s |
+| `pixi run lint` / `pixi run typecheck` | 0.2 / 2.2 GiB | 10 / 37 s |
+| `pixi run test-ci` (two workers) | 3.6 GiB charged to the process group | about 10 min |
+| `go test ./...` from `daemon/` | 1.1 GiB | 46 s |
+| Web UI build (`npm --prefix gui/app run build` then `build:next`) | 1.0 GiB | 14 s |
+| Native desktop build (`npm --prefix gui/app run tauri:build`) | 2.7 GiB | about 5 min |
+| Next unit tests under a 4 GiB allowance | 2.2–2.3 GiB | 43–55 s |
+| Classic unit tests (`npm --prefix gui/app test`) | 1.0–1.2 GiB | 10–14 s |
+| `npm --prefix gui/next run test:browser` | 2.3 GiB | about 12 min |
+
+The full-suite measurement used a 16 GB Linux ARM64 computer with a 4 GiB
+process-group cap. The other rows used Linux x64 with at most four reserved CPU
+cores and a 6 GiB cap, except the noted 4 GiB unit-test run. Those rows sum sampled
+process-tree RSS; shared pages can be counted more than once. Downloads, cold
+compiler caches and different CPUs change the timings. The limits are test-run
+allowances, not reductions to any analysis memory requirement.
 
 PR/main CI is bounded and cancels superseded runs. A separate lint-only
 environment runs Ruff, workflows and strict mypy without reference downloads;
@@ -284,6 +371,12 @@ Former top-level settings, including `dev_download_cache` and
 
 `wgsextract dev fake-data` generates BAM/CRAM/VCF/FASTQ for tests and reports;
 see [the command reference](https://wgsextract.github.io/wgsextract-cli/commands/dev-fake-data.html).
+The default scaled reference is repetitive: aligning its FASTQ reads can give
+MAPQ 0 and no variant calls, so it is not suitable for validating an
+align-then-call round trip. For a small round-trip test, use
+`tests.htslib_helpers.snp_sample`, which supplies a unique 3 kb reference,
+a BAM/CRAM sample and exact SNP truth. Extract FASTQ from its BAM before
+aligning, and keep caller filters unchanged.
 
 ### Filesystem paths
 

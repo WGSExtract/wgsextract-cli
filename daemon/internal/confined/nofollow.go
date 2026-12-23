@@ -29,18 +29,22 @@ var (
 
 // FileMeta captures kernel metadata from an open file handle or no-follow metadata lookup.
 type FileMeta struct {
-	Dev          uint64
-	Ino          uint64
-	Nlink        uint64
-	Size         int64
-	MtimeNs      int64
-	CtimeNs      int64
-	BirthTimeNs  int64
-	Mode         os.FileMode
-	IsRegular    bool
-	IsDir        bool
-	IsSymlink    bool
-	IsOnlineOnly bool
+	Dev uint64
+	Ino uint64
+	// Ino128 stores the exact decimal Windows file ID when Ino cannot represent it.
+	// Only volumes without FileIdInfo support may use Ino after a query error.
+	Ino128            string
+	Ino128Unavailable bool
+	Nlink             uint64
+	Size              int64
+	MtimeNs           int64
+	CtimeNs           int64
+	BirthTimeNs       int64
+	Mode              os.FileMode
+	IsRegular         bool
+	IsDir             bool
+	IsSymlink         bool
+	IsOnlineOnly      bool
 }
 
 func validateSingleName(name string) error {

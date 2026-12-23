@@ -138,3 +138,35 @@ def test_cnvpytor_and_spectre_environments_are_locked_across_unix_platforms(
     assert PIXI_TOOL_ENVS["cnvpytor"] == "cnvpytor"
     assert PIXI_TOOL_ENVS["spectre"] == "spectre"
     assert PIXI_TOOL_ENVS["mosdepth"] == "spectre"
+
+
+def test_2967_verifybamid2_apple_silicon_has_its_openmp_runtime(
+    lock_environments: LockEnvironments,
+) -> None:
+    packages = _conda_versions(lock_environments["verifybamid2"]["osx-arm64"])
+    assert "verifybamid2" in packages
+    assert "llvm-openmp" in packages
+    assert Version("23.1.7") <= Version(packages["llvm-openmp"][0]) < Version("24")
+
+
+@pytest.mark.parametrize("env", ["pharmcat", "cyrius", "pacbio"])
+def test_2966_linux_arm_optional_environments_match_x64_tool_versions(
+    env: str, lock_environments: LockEnvironments
+) -> None:
+    arm = lock_environments[env]["linux-aarch64"]
+    x64 = lock_environments[env]["linux-64"]
+    arm_conda = _conda_versions(arm)
+    x64_conda = _conda_versions(x64)
+    if env == "pharmcat":
+        for package in ("python", "openjdk", "bcftools", "htslib"):
+            assert arm_conda[package][0] == x64_conda[package][0]
+    elif env == "cyrius":
+        cyrius = [entry for entry in arm if "cyrius-1.1.1-" in entry.get("pypi", "")]
+        assert len(cyrius) == 1
+        assert cyrius[0] in x64
+        assert any("pysam-0.24.1-" in entry.get("pypi", "") for entry in arm)
+    else:
+        assert arm_conda["sniffles"][0] == x64_conda["sniffles"][0] == "2.8.1"
+        assert arm_conda["psutil"][0] == x64_conda["psutil"][0] == "7.2.2"
+        assert "pbmm2" not in arm_conda
+        assert "pbsv" not in arm_conda

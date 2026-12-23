@@ -34,6 +34,9 @@ if ($LASTEXITCODE) { throw "Native actual-function grouping regression failed" }
 if ($LASTEXITCODE) { throw "Native namespaced region-index regression failed" }
 & cmake --install $build --config Release
 if ($LASTEXITCODE) { throw "bcftools ARM64 install failed" }
+& "$repo\packaging\windows-arm64\tests\stdout_ownership_smoke.ps1" `
+    -Tool bcftools -Executable "$env:PREFIX\Library\bin\bcftools.exe" -Output "$evidence\stdout-ownership"
+if ($LASTEXITCODE) { throw "Native stdout ownership regression failed" }
 & "$repo\scripts\audit_windows_arm64.ps1" -Prefix $env:PREFIX -Report "$evidence\pe.json"
 $notices = Join-Path $env:PREFIX "Library\share\bcftools\licenses"
 New-Item -ItemType Directory -Force -Path $notices | Out-Null

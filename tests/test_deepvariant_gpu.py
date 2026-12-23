@@ -65,6 +65,7 @@ from tests.test_deepvariant import (
 from tests.test_deepvariant import (
     rosetta as rosetta,
 )
+from tests.test_host_requirement_memory import memory_probes
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
@@ -456,6 +457,9 @@ def test_replaced_tag_reruns_601(dv):
 @pytest.fixture
 def gpu_preflight(tmp_path, monkeypatch, _ultima_sample):
     """GPU and Docker queries work via PATH; no fake container is run."""
+    from wgsextract_cli.core import windows_arm64
+
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: None)
     bindir = tmp_path / "bin"
     docker = FakeDocker(bindir, tmp_path / "image")
     gpus = tmp_path / "gpus.json"
@@ -657,3 +661,159 @@ def test_deepvariant_rerun_with_finished_stages_warns_instead_of_refusing(
     assert "this DeepVariant run needs" in caplog.text
     assert "Running anyway (finished stages are kept)" in caplog.text
     assert dv.deepvariant.stages() == ["call_variants", "postprocess_variants"]
+
+
+@pytest.mark.parametrize(
+    ("cap", "engine", "subject", "has", "advice"),
+    [
+        (
+            None,
+            2 * GIB,
+            "Docker",
+            "Docker has 2.0 GiB",
+            "Increase the memory available to Docker for this run.",
+        ),
+        (
+            4 * GIB,
+            2 * GIB,
+            "Docker",
+            "Docker has 2.0 GiB",
+            "Increase the memory available to Docker for this run.",
+        ),
+        (
+            2 * GIB,
+            3 * GIB,
+            "The process or container memory allowance",
+            "the process or container memory allowance is 2.0 GiB",
+            "Increase the process or container memory allowance for this run.",
+        ),
+        (
+            2 * GIB,
+            2 * GIB,
+            "The process or container memory allowance",
+            "the process or container memory allowance is 2.0 GiB",
+            "Increase the process or container memory allowance for this run.",
+        ),
+    ],
+)
+def test_deepvariant_names_docker_memory_allowance_2965(
+    dv, monkeypatch, cap, engine, subject, has, advice
+):
+    memory_probes(monkeypatch, physical=15 * GIB, cap=cap)
+    # The command fixture disables cgroup probes; supply its effective capacity
+    # through the public probe. The central tests exercise the OS file reads.
+    monkeypatch.setattr(alignment_memory, "total_memory", lambda: cap or 15 * GIB)
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: cap or 15 * GIB)
+    dv.docker.set(mem_total=engine)
+    with pytest.raises(WGSExtractError) as error:
+        call(dv)
+    assert str(error.value) == (
+        f"{subject} can't meet this DeepVariant run's requirement: it needs "
+        f"at least ~6.5 GiB RAM, but {has}. {advice} "
+        "Rerun with --no-preflight to override (not recommended)."
+    )
+    assert dv.deepvariant.runs("make_examples") == []
+
+
+@pytest.mark.parametrize("limited", [False, True])
+def test_deepvariant_batch_size_can_resolve_floor_refusal_2965(
+    dv, monkeypatch, ram, limited
+):
+    ram(15 * GIB if limited else 4 * GIB)
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 4 * GIB)
+    dv.docker.set(mem_total=4 * GIB)
+    subject = "Docker" if limited else "This computer"
+    has = "Docker" if limited else "this computer"
+    with pytest.raises(WGSExtractError) as error:
+        call(dv)
+    # #2965: only batch size can lower the one-thread admission floor.
+    assert str(error.value) == (
+        f"{subject} can't meet this DeepVariant run's requirement: it needs "
+        f"at least ~6.5 GiB RAM, but {has} has 4.0 GiB. Lower --batch-size. "
+        "Rerun with --no-preflight to override (not recommended)."
+    )
+    assert dv.deepvariant.stages() == []
+    call(dv, "--batch-size", "64")
+    assert dv.deepvariant.stages() == STAGES
+
+
+def test_deepvariant_arm64_batch_size_can_resolve_floor_refusal_2965(
+    arm64, monkeypatch
+):
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 8 * GIB)
+    arm64.docker.set(mem_total=8 * GIB)
+    with pytest.raises(WGSExtractError) as error:
+        call(arm64)
+    assert str(error.value) == (
+        "Docker can't meet this DeepVariant run's requirement: it needs "
+        "at least ~11 GiB RAM, but Docker has 8.0 GiB. Lower --batch-size. "
+        "Rerun with --no-preflight to override (not recommended)."
+    )
+    assert arm64.deepvariant.stages() == []
+    call(arm64, "--batch-size", "128")
+    assert arm64.deepvariant.stages() == STAGES
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+@pytest.mark.parametrize("limited", [False, True])
+def test_deepvariant_batch_one_minimum_boundary_2965(
+    dv, monkeypatch, ram, offset, limited
+):
+    # x86 inference: 2 GiB + 14 GiB / 1024, plus 1 GiB driver headroom.
+    capacity = 3 * GIB + 14 * GIB // 1024 + offset
+    ram(15 * GIB if limited else capacity)
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: capacity)
+    dv.docker.set(mem_total=capacity)
+    advice = (
+        "Lower --batch-size."
+        if offset >= 0
+        else "Increase the memory available to Docker for this run."
+        if limited
+        else "Use a computer with more memory for this run."
+    )
+    subject = "Docker" if limited else "This computer"
+    has = "Docker" if limited else "this computer"
+    with pytest.raises(WGSExtractError) as error:
+        call(dv)
+    assert str(error.value) == (
+        f"{subject} can't meet this DeepVariant run's requirement: it needs "
+        f"at least ~6.5 GiB RAM, but {has} has 3.0 GiB. {advice} "
+        "Rerun with --no-preflight to override (not recommended)."
+    )
+    if offset < 0:
+        with pytest.raises(WGSExtractError) as error:
+            call(dv, "--batch-size", "1")
+        assert str(error.value) == (
+            f"{subject} can't meet this DeepVariant run's requirement: it needs "
+            f"at least ~3.1 GiB RAM, but {has} has 3.0 GiB. {advice} "
+            "Rerun with --no-preflight to override (not recommended)."
+        )
+        assert dv.deepvariant.stages() == []
+    else:
+        call(dv, "--batch-size", "1")
+        assert dv.deepvariant.stages() == STAGES
+
+
+@pytest.mark.parametrize("limited", [False, True])
+def test_deepvariant_native_unknown_minimum_keeps_flag_advice_2965(
+    linux_native, monkeypatch, ram, limited
+):
+    ram(15 * GIB if limited else 2 * GIB)
+    monkeypatch.setattr(alignment_memory, "total_memory", lambda: 2 * GIB)
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 2 * GIB)
+    subject = (
+        "The process or container memory allowance" if limited else "This computer"
+    )
+    has = (
+        "the process or container memory allowance is"
+        if limited
+        else "this computer has"
+    )
+    with pytest.raises(WGSExtractError) as error:
+        call(linux_native)
+    assert str(error.value) == (
+        f"{subject} can't meet this DeepVariant run's requirement: it needs "
+        f"at least ~5 GiB RAM, but {has} 2.0 GiB. Lower --batch-size or --threads. "
+        "Rerun with --no-preflight to override (not recommended)."
+    )
+    assert linux_native.deepvariant.stages() == []

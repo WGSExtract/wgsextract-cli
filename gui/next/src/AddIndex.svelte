@@ -2,7 +2,7 @@
   import { ApiError, estimate, lookupJob, newJobId, start, type Diagnostic, type Estimate } from "./tools/api.ts";
   import FailureNotice from "./jobs/FailureNotice.svelte";
   import { bytes } from "./jobs/format.ts";
-  import type { GenomeFile } from "./library.ts";
+  import type { GenomeFile, Person } from "./library.ts";
   import { message } from "./locale.ts";
   import { jobHref } from "./jobs/format.ts";
   import { indexRepair } from "./routes/library/repair-plan.ts";
@@ -10,9 +10,10 @@
 
   let {
     file,
+    person,
     primary = false,
     onSubmitted,
-  }: { file: GenomeFile; primary?: boolean; onSubmitted?: (id: string) => void } = $props();
+  }: { file: GenomeFile; person?: Person; primary?: boolean; onSubmitted?: (id: string) => void } = $props();
   let dialog = $state<HTMLDialogElement>();
   let busy = $state(false);
   let job = $state("");
@@ -145,10 +146,16 @@
         {#if copy && typeof report?.output_bytes === "number" && report.output_bytes > 0}
           <p>{message("next.library.repair.copySpace", { size: bytes(report.output_bytes) })}</p>
         {/if}
-        {#if problem}<FailureNotice diagnostic={problem} inline announce="alert" />{/if}
+        {#if problem}<FailureNotice
+            repairContext={{ person, file }}
+            diagnostic={problem}
+            inline
+            announce="alert"
+          />{/if}
         {#each report?.diagnostics ?? [] as diagnostic (diagnostic)}
           <FailureNotice
             {diagnostic}
+            repairContext={{ person, file }}
             op={repair.op}
             inline
             kind={diagnostic.severity === "warning" ? "info" : "failed"}

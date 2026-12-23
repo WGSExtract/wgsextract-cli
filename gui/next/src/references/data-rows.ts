@@ -256,12 +256,21 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
       });
     };
 
-    const pushPerBuild = (id: ResourceID, name: string, viewer: boolean) => {
+    const pushPerBuild = (
+      id: ResourceID,
+      name: string,
+      viewer: boolean,
+      buildKeys: readonly string[] = ["hg38", "hg19"]
+    ) => {
       const meta = datasetMetadata(id);
-      for (const buildKey of ["hg38", "hg19"] as const) {
+      for (const buildKey of buildKeys) {
         const buildLabel = t.buildLabel[buildKey] ?? buildKey;
         const buildState = resourceState(id, buildKey);
         const rowId = `${id}-${buildKey}`;
+        const release =
+          id === "dbsnp" && (buildState === "installed" || buildState === "update")
+            ? status.dbsnpReleases?.[buildKey]
+            : undefined;
         // Build-specific transfers (dbsnp, cytobands) lack explicit build metadata on Job,
         // so keep them in the ReferenceTransfers fallback list rather than mis-attaching to both rows.
         rows.push({
@@ -277,13 +286,14 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
           viewer,
           state: buildState,
           ...meta,
+          version: release && release !== meta.version ? r.versionPair(release, meta.version) : meta.version,
           diskBytes: sizes[rowId],
         });
       }
     };
 
     pushMulti("gene-map", r.geneMap, true, r.sameScope);
-    pushPerBuild("dbsnp", r.dbsnp, true);
+    pushPerBuild("dbsnp", r.dbsnp, true, managed.t2t ? ["hg38", "hg19", "t2t"] : undefined);
     pushPerBuild("cytobands", r.cytobands, true);
     pushMulti("microarray-targets", r.microarray, false, r.sameScope);
 
@@ -437,7 +447,7 @@ export function dataStateLabel(row: DataRow): string {
     if (firstState && row.builds.every((item) => item.state === firstState)) return t.status[firstState];
     return row.builds.map((item) => `${item.buildLabel} · ${t.status[item.state]}`).join(" ");
   }
-  return t.status[row.state === "installed" || row.state === "unindexed" ? row.state : "missing"];
+  return t.status[row.state === "downloading" ? "missing" : row.state];
 }
 
 const dataSortColumns: readonly SortColumn<DataRow, DataSortColumn>[] = [

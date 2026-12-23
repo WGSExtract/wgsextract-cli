@@ -139,6 +139,13 @@ def _encode_tool_entry(
         return None
     exe_stamp = fingerprint[1]
     install_stamp = fingerprint[2]
+    if install_stamp is not None and (
+        not isinstance(install_stamp, tuple)
+        or any(type(value) is not int for value in install_stamp)
+    ):
+        # Pixi workspace fingerprints are structured; the disk cache decoder
+        # accepts only numeric stamps. Keep their real probe results in memory.
+        return None
     extras = []
     for extra in fingerprint[3:]:
         if (
@@ -908,3 +915,72 @@ def test_2181_dense_sa_readiness_checks_wgse_bwa_only_for_build(
         )
         assert mode_code == 0, mode_details
         assert all(i["kind"] != "tool" for i in mode_details["items"])
+
+
+def test_2970_tool_cache_declines_nested_pixi_install_stamps(tmp_path: Path) -> None:
+    stamp = (1, 2, 3, 4, 5)
+    fingerprint = (tmp_path / "pixi", stamp, (tmp_path / "prefix", stamp))
+
+    assert _encode_tool_entry(("pixi", "run", "clair3"), fingerprint, "2.0.6") is None
+
+
+def test_2970_tool_cache_round_trips_supported_integer_install_stamps(
+    tmp_path: Path,
+) -> None:
+    stamp = (1, 2, 3, 4, 5)
+    command = ("tool", "--version")
+    fingerprint = (tmp_path / "tool", stamp, stamp)
+
+    entry = _encode_tool_entry(command, fingerprint, "1.0")
+
+    assert entry is not None
+    assert _decode_tool_entry(json.loads(json.dumps(entry))) == (
+        command,
+        fingerprint,
+        "1.0",
+    )
+
+
+def test_2969_ready_hides_unknown_version_without_losing_runnable(monkeypatch):
+    from wgsextract_cli.commands import _readiness
+    from wgsextract_cli.core.readiness.model import Report
+
+    row = {
+        "name": "fastp",
+        "path": "/bin/fastp",
+        "version": "Unknown",
+        "runtime": "native",
+        "alt_env": None,
+    }
+    monkeypatch.setattr(
+        readiness_components,
+        "check_all_dependencies",
+        lambda *args: {"optional": [row]},
+    )
+    monkeypatch.setattr(readiness_components, "package_evidence", lambda *args: {})
+    native = readiness_components.tool_item("fastp")
+    report = Report(
+        "qc fastp", ["qc", "fastp"], {"os": "Linux", "machine": "aarch64"}, [native]
+    )
+    monkeypatch.setattr(_readiness, "inspect_command", lambda argv: report)
+
+    result = tools.ready(tools.ToolsReadyParams(command_line=["qc", "fastp"]))
+
+    assert "runnable     tool       fastp" in result.text.splitlines()
+    assert result.details["items"][0]["version"] == "Unknown"
+    assert result.details["items"][0]["status"] == "runnable"
+
+
+def test_ready_keeps_report_on_unreadable_annotation_header(offline, tmp_path, capsys):
+    source = tmp_path / "broken.vcf.gz"
+    source.write_bytes(b"unreadable")
+    _, details = ready(
+        capsys,
+        "annotate",
+        "clinvar",
+        "--vcf-input",
+        str(source),
+        "--ref",
+        str(tmp_path),
+    )
+    assert item(details, "input")["name"] == str(source)

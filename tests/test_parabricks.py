@@ -32,7 +32,7 @@ from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.call import deepvariant
 from wgsextract_cli.commands.call.deepvariant_pipeline import models
-from wgsextract_cli.core import native_support, parabricks
+from wgsextract_cli.core import native_host, native_support, parabricks
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
@@ -72,7 +72,8 @@ def parabricks_x86(monkeypatch):
     monkeypatch.setattr(deepvariant, "require_gpu_host", lambda: None)
     monkeypatch.setattr(_platform_support, "require_gpu_host", lambda: None)
     monkeypatch.setattr(models, "platform", SimpleNamespace(machine=lambda: "x86_64"))
-    monkeypatch.setattr(native_support, "is_linux_arm64", lambda: False)
+    for module in (native_host, native_support):
+        monkeypatch.setattr(module, "is_linux_arm64", lambda: False)
     monkeypatch.setattr(parabricks, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
 

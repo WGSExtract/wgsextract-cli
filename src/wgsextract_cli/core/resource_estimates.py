@@ -6,6 +6,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from ._resource_inputs import (
     BAM_BYTES_PER_READ as BAM_BYTES_PER_READ,
@@ -303,9 +304,13 @@ class Volume:
 class HostRequirement:
     """What a run needs of this computer (#690): disk in each directory
     (bytes, None when unknown), RAM at its settings (``memory``) and the
-    least it can't run without (``memory_floor``, None when unknown), and
+    admission floor (``memory_floor``, None when unknown), and
     approximate hours on its threads. ``memory_capacity`` replaces this
-    computer's RAM, as a Docker VM's memory does."""
+    computer's RAM, as a Docker VM's memory does. ``memory_capacity_source``
+    names Docker only when its memory is below the host/process capacity;
+    it affects diagnostic text, not admission. ``memory_minimum`` is a
+    caller-supplied lower bound across its accepted settings, used only
+    for advice. An unknown minimum must not rule out changing settings."""
 
     operation: str
     disk: tuple[tuple[str, int | None], ...]
@@ -314,6 +319,8 @@ class HostRequirement:
     hours: float | None
     memory_floor: int | None = None
     memory_capacity: int | None = None
+    memory_capacity_source: Literal["Docker"] | None = None
+    memory_minimum: int | None = None
 
     def volumes(self) -> list[Volume]:
         """The disk needs summed by filesystem."""
@@ -354,7 +361,11 @@ class HostRequirement:
         )
 
     def shortfalls(
-        self, volumes: Sequence[Volume], capacity: int | None
+        self,
+        volumes: Sequence[Volume],
+        capacity: int | None,
+        *,
+        memory_source: str = "this computer",
     ) -> tuple[list[str], list[str]]:
         """What this computer lacks: what refuses the run (too little free
         disk, or less RAM than the run's floor), and what is only warned
@@ -366,7 +377,12 @@ class HostRequirement:
             if v.short
         ]
         cautions = []
-        has = f"this computer has {(capacity or 0) / GIB:.1f} GiB"
+        verb = (
+            "is"
+            if memory_source == "the process or container memory allowance"
+            else "has"
+        )
+        has = f"{memory_source} {verb} {(capacity or 0) / GIB:.1f} GiB"
         if self.memory_floor is not None and capacity and self.memory_floor > capacity:
             refusals.append(f"at least {_size(self.memory_floor)} RAM, but {has}")
         elif self.memory is not None and capacity and self.memory > capacity:
@@ -381,13 +397,17 @@ def check_host_requirement(
     unenforced: str = "--no-preflight",
     disk_advice: str = "",
     memory_advice: str = "",
+    memory_floor_advice: str = "",
+    memory_alternative: str = "",
 ) -> None:
     """Print the one-line host requirement, record it on the result
     (``details.host_requirement``) and refuse a run this computer can't meet:
     too little free disk, or less RAM than the run can't do without. Less
     RAM than its settings need is warned about. With ``enforce`` False
     refusals are warnings too, naming why (``unenforced``). The advice says
-    how to make the run fit the disk or the RAM."""
+    how to make the run fit the disk or the RAM. ``memory_floor_advice``
+    names settings that can still help below the admission floor; only a
+    known ``memory_minimum`` can replace that advice with a memory increase."""
     from .results import current_result, warn
     from .utils import WGSExtractError
 
@@ -398,7 +418,20 @@ def check_host_requirement(
             capacity = alignment_memory.total_memory()
         except OSError:
             capacity = None
-    refusals, cautions = requirement.shortfalls(volumes, capacity)
+    physical = None
+    if capacity is not None:
+        try:
+            physical = int(alignment_memory.psutil.virtual_memory().total)
+        except OSError:
+            pass
+    memory_source = "this computer"
+    if requirement.memory_capacity_source is not None:
+        memory_source = requirement.memory_capacity_source
+    elif capacity is not None and physical is not None and capacity < physical:
+        memory_source = "the process or container memory allowance"
+    refusals, cautions = requirement.shortfalls(
+        volumes, capacity, memory_source=memory_source
+    )
     line = requirement.line(volumes)
     logging.log(
         logging.WARNING if refusals or cautions else logging.INFO,
@@ -438,6 +471,27 @@ def check_host_requirement(
         "disk_short": disk_short,
         "memory_short": memory_short,
     }
+    # Admission and advice have separate bounds: a caller may accept settings
+    # below those used for its admission floor (DeepVariant batch sizes do).
+    if (
+        requirement.memory_floor is not None
+        and capacity
+        and requirement.memory_floor > capacity
+    ):
+        memory_advice = memory_floor_advice or memory_advice
+        minimum = requirement.memory_minimum
+        if minimum is not None and minimum > capacity:
+            memory_advice = (
+                "Use a computer with more memory for this run."
+                if physical is not None and minimum > physical
+                else "Increase the process or container memory allowance for this run."
+                if memory_source == "the process or container memory allowance"
+                else "Increase the memory available to Docker for this run."
+                if memory_source == "Docker"
+                else "Use a computer with more memory for this run."
+            )
+    if memory_alternative:
+        memory_advice = f"{memory_advice} {memory_alternative}"
     fit = "".join(
         f" {advice}"
         for advice, short in ((disk_advice, disk_short), (memory_advice, memory_short))
@@ -452,8 +506,13 @@ def check_host_requirement(
         )
     if not refusals:
         return
+    subject = (
+        memory_source[0].upper() + memory_source[1:]
+        if memory_short and not disk_short
+        else "This computer"
+    )
     message = (
-        f"This computer can't meet this {requirement.operation} run's "
+        f"{subject} can't meet this {requirement.operation} run's "
         f"requirement: it needs {'; '.join(refusals + cautions)}."
     )
     if not enforce:

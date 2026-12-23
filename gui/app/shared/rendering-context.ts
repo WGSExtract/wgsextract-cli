@@ -17,12 +17,13 @@ type StateLike = {
     uiMode?: unknown;
     setupRun?: SetupRun | null;
     cliRuntimeReady?: boolean;
+    cliRuntimeError?: string | undefined;
 } & LooseRecord;
 
 export function commandContextFromState(state: StateLike, rowValues: ValueMap = {}, sectionValues: ValueMap = {}): CommandContext {
     const { fieldValues, checkedOptions, configValues } = valuesForUIMode(state);
     const context: CommandContext = {
-        setupReady: !setupStepsForPlatform(state.manifest?.setup?.steps ?? []).length || state.setupRun?.status === "ok" || state.setupRun?.status === "warning" || (!state.setupRun && state.cliRuntimeReady === true),
+        setupReady: !state.cliRuntimeError && (!setupStepsForPlatform(state.manifest?.setup?.steps ?? []).length || state.setupRun?.status === "ok" || state.setupRun?.status === "warning" || (!state.setupRun && state.cliRuntimeReady === true)),
         uiMode: normalizeUIMode(state.uiMode),
         fieldValues: { ...fieldValues, ...sectionValues },
         checkedOptions,
@@ -52,7 +53,7 @@ function valuesForUIMode(state: StateLike): { fieldValues: ValueMap; checkedOpti
     const checked: CheckedOptionsInput = { ...(state.checkedOptions ?? {}) };
     if (state.manifest) {
         for (const control of allControls(state.manifest)) {
-            if (control.kind === "dropdown" && (fieldValues[control.id] == null || fieldValues[control.id] === "")) {
+            if ((control.kind === "dropdown" || control.kind === "radio") && (fieldValues[control.id] == null || fieldValues[control.id] === "")) {
                 const def = controlDefaultValue(control);
                 if (def) {
                     fieldValues[control.id] = def;

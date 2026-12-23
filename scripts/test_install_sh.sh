@@ -86,6 +86,8 @@ case "${1:-}" in
         while [ "${1:-}" = "--no-install" ] || [ "${1:-}" = "--frozen" ]; do
             shift
         done
+        [ "${1:-}" = "--environment" ] && [ "${2:-}" = default ] || { printf 'expected --environment default\n' >&2; exit 2; }
+        shift 2
         if [ "${1:-}" = "--manifest-path" ]; then
             test -f "${2:-}" || { printf 'missing manifest: %s\n' "${2:-}" >&2; exit 3; }
             shift 2

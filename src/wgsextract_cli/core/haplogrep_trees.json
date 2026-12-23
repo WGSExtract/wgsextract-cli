@@ -1,6 +1,6 @@
 {
   "default": "phylotree-fu-rcrs",
-  "always": ["yfull-mtree-rcrs"],
+  "always": [],
   "trees": {
     "phylotree-fu-rcrs": {
       "version": "1.3",
@@ -208,7 +208,7 @@
     },
     "mitotree-rcrs": {
       "version": "2026.05.06",
-      "name": "FamilyTreeDNA Mitotree (non-commercial use only)",
+      "name": "FTDNA Mitotree (non-commercial use only)",
       "license": "CC-BY-NC-ND-4.0 — non-commercial use only, attribution required, no sharing of adapted material (https://github.com/genebygene/mitotree/blob/main/LICENSE)",
       "url": "https://github.com/genebygene/mitotree/releases/download/2026.05.06/mitotree-rcrs-2026.05.06.zip",
       "sha256": "4b2abaa1e32b47af380916063fd193f1f389b9c2bf803974cc855e9fb908d829",

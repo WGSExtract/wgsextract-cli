@@ -9,13 +9,23 @@ from pathlib import Path
 
 import pytest
 
+from wgsextract_cli.core.windows_arm64 import windows_native_machine
+
 HOST_IS_WINDOWS = os.name == "nt"
+HOST_IS_WINDOWS_ARM64 = HOST_IS_WINDOWS and windows_native_machine() == 0xAA64
 
 
 def require_bare_name_fakes() -> None:
     """Skip on Windows, where bare tool names cannot resolve .cmd fakes."""
     if HOST_IS_WINDOWS:
         pytest.skip("a .cmd fake can't stand in for a tool started by bare name")
+
+
+def prepare_tool_launcher(bindir: Path, name: str) -> None:
+    """Remove every old entry point before writing a replacement stand-in."""
+    bindir.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", ".cmd", ".exe"):
+        (bindir / f"{name}{suffix}").unlink(missing_ok=True)
 
 
 def only_tools(
@@ -30,6 +40,7 @@ def only_tools(
         if not found:
             pytest.skip(f"{tool} missing")
         path = str(found)
+        prepare_tool_launcher(bindir, tool)
         if HOST_IS_WINDOWS:
             shutil.copy2(path, bindir)
             continue
@@ -59,14 +70,21 @@ def expose_tool_fakes(
 
 
 def python_tool(bindir: Path, name: str, source: str) -> Path:
-    """Write an executable Python tool, with a .cmd launcher on Windows."""
-    bindir.mkdir(parents=True, exist_ok=True)
+    """Write a Python tool with a native ARM64 entry point or an x64 .cmd launcher."""
+    prepare_tool_launcher(bindir, name)
     if not HOST_IS_WINDOWS:
         path = bindir / name
         path.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
         path.chmod(0o755)
         return path
     (bindir / f"{name}.py").write_text(source, encoding="utf-8")
+    if HOST_IS_WINDOWS_ARM64:
+        from tests.native_python_launcher import native_python_launcher
+
+        launcher = bindir / f"{name}.exe"
+        shutil.copyfile(native_python_launcher(), launcher)
+        (bindir / f"{name}.python").write_text(sys.executable, encoding="utf-8")
+        return launcher
     launcher = bindir / f"{name}.cmd"
     # These attributes exist only on Windows; HOST_IS_WINDOWS deliberately
     # remains fixed while tests simulate another platform.

@@ -454,6 +454,9 @@ func buildToolRow(tool map[string]any) map[string]any {
 	details := asString(tool["note"])
 	if installed {
 		details = asString(tool["version"])
+		if details == "Unknown" || details == "Available" {
+			details = ""
+		}
 	}
 
 	license := asMap(tool["license"])

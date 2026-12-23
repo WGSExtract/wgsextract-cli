@@ -19,7 +19,7 @@ from wgsextract_cli.commands.dev.benchmark.datasets import (
     _real_dataset_cache_dir,
     _verify_digest,
 )
-from wgsextract_cli.commands.qc.fake_data import fake_contig_name
+from wgsextract_cli.commands.dev.fake_data import fake_contig_name
 from wgsextract_cli.core.benchmark_models import (
     BENCHMARK_EXTERNAL_TOOLS,
     DEFAULT_REAL_DATASET_URL,
@@ -36,13 +36,17 @@ from wgsextract_cli.core.dependencies import (
     get_tool_path,
     get_tool_runtime,
 )
-from wgsextract_cli.core.dependency_checks import get_tool_version
+from wgsextract_cli.core.dependency_checks import (
+    get_tool_version,
+    reported_tool_version,
+)
 from wgsextract_cli.core.dev_download_cache import (
     restore_cached_download,
     store_download_in_dev_cache,
 )
 from wgsextract_cli.core.mini_genome import extract_zip_safely
 from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
+from wgsextract_cli.core.runtime_discovery import find_runtime
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
@@ -197,7 +201,7 @@ def _format_tool_line(tool: dict[str, str | bool | None]) -> str:
     requirement = "required" if tool["required"] else "optional"
     path = tool["path"] or "missing"
     runtime = tool["runtime"] or "missing"
-    version = tool["version"] or "version unavailable"
+    version = reported_tool_version(tool["version"]) or "version unavailable"
     return (
         f"{tool['name']} [{requirement}, {tool['status']}] - {tool['purpose']} | "
         f"{runtime}: {path} | {version}"
@@ -223,7 +227,9 @@ def _cpu_frequency() -> str | None:
         return None
     try:
         frequency = cpu_freq()
-    except (OSError, AttributeError, RuntimeError):
+    except (OSError, AttributeError, RuntimeError, SystemError):
+        # psutil's macOS extension can wrap unavailable CPU frequency data in
+        # SystemError. Optional telemetry must not prevent a benchmark run.
         return None
     return _format_cpu_frequency(frequency.current) if frequency else None
 
@@ -289,9 +295,12 @@ def _command_output(
 
 def _windows_cim_values(class_name: str, expression: str) -> str | None:
     """Query WMI through PowerShell CIM (wmic is removed from recent Windows 11)."""
+    shell = find_runtime("powershell", "pwsh")
+    if shell is None:
+        return None
     return _command_output(
         [
-            "powershell",
+            shell,
             "-NoProfile",
             "-NonInteractive",
             "-Command",

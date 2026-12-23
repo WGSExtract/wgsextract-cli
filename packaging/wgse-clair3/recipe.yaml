@@ -1,5 +1,5 @@
 context:
-  version: "0.1.0"
+  version: "0.1.1"
 
 package:
   name: wgse-clair3
@@ -11,12 +11,13 @@ source:
     patches:
       - ../../native/clair3/patches/0001-streaming-mps.patch
       - ../../native/clair3/patches/0002-finalize-mps-ploidy.patch
+      - ../../native/clair3/patches/0003-gvcf-likelihood-cache.patch
   - path: ../../native/clair3/wgse-clair3
   - path: ../../native/clair3/finalize.py
   - path: ../../LICENSE
 
 build:
-  number: 2
+  number: 3
   string: py311_osxarm64_wgse_${{ build_number }}
   skip:
     - not (osx and arm64)
@@ -40,7 +41,9 @@ tests:
   - files:
       recipe:
         - test_streaming.py
+        - test_gvcf.py
     script:
+      - python test_gvcf.py
       - python test_streaming.py
 
 about:

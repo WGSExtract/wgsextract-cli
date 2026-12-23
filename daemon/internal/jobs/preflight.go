@@ -68,7 +68,7 @@ type PreflightContext struct {
 	VariantVerdictsPath   string            `json:"variant_verdicts_path,omitempty"`
 
 	// A single native Library decision, only for vcf/index estimates.
-	SortedVCFStamps map[string][5]int64 `json:"sorted_vcf_stamps,omitempty"`
+	SortedVCFStamps map[string][5]json.Number `json:"sorted_vcf_stamps,omitempty"`
 }
 
 // Clone returns a defensive copy of pctx preserving nil vs non-nil empty Allowed.
@@ -1590,7 +1590,7 @@ func (l *limitedPreflightEvaluator) PrepareSubmission(ctx context.Context, req P
 // modules over bounded stdin/stdout JSON without touching the jobs owner.guard lock.
 type PythonPreflightEvaluator struct {
 	Executable    string
-	ResolvePython func() (executable string, extraEnv []string)
+	ResolvePython func() (executable string, extraEnv []string, err error)
 	Args          []string
 	Cwd           string
 	Env           []string
@@ -1664,10 +1664,11 @@ type preflightBridgeRequest struct {
 }
 
 type preflightBridgeError struct {
-	Status     int                   `json:"status"`
-	Code       string                `json:"code"`
-	Message    string                `json:"message"`
-	OnlineOnly *OnlineOnlyDisclosure `json:"online_only,omitempty"`
+	AdmittedFolder *AdmittedFolderFailure `json:"admitted_folder,omitempty"`
+	Status         int                    `json:"status"`
+	Code           string                 `json:"code"`
+	Message        string                 `json:"message"`
+	OnlineOnly     *OnlineOnlyDisclosure  `json:"online_only,omitempty"`
 }
 
 type preflightBridgeResponse struct {
@@ -1687,7 +1688,7 @@ func (e *PythonPreflightEvaluator) ListOperations(ctx context.Context, pctx Pref
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
-	rt, err := e.resolvePreflightRuntime(nil)
+	rt, err := e.resolvePreflightRuntime(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1734,7 +1735,7 @@ func (e *PythonPreflightEvaluator) OpenAPI(ctx context.Context) (map[string]any,
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
-	rt, err := e.resolvePreflightRuntime(nil)
+	rt, err := e.resolvePreflightRuntime(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1883,7 +1884,7 @@ func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx Prefli
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
-	rt, err := e.resolvePreflightRuntime(nil)
+	rt, err := e.resolvePreflightRuntime(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -2092,13 +2093,17 @@ func (e *PythonPreflightEvaluator) PreparePublicDownload(
 // ResolvePythonRuntime returns the effective Python executable, base environment,
 // and working directory configured on the evaluator (falling back to ResolvePython
 // and the platform default interpreter name when Executable is empty).
-func (e *PythonPreflightEvaluator) ResolvePythonRuntime() (executable string, env []string, cwd string) {
+func (e *PythonPreflightEvaluator) ResolvePythonRuntime() (executable string, env []string, cwd string, err error) {
 	if e != nil {
 		executable = strings.TrimSpace(e.Executable)
 		env = e.Env
 		cwd = e.Cwd
 		if executable == "" && e.ResolvePython != nil {
-			if resolvedExe, resolvedEnv := e.ResolvePython(); strings.TrimSpace(resolvedExe) != "" {
+			resolvedExe, resolvedEnv, resolveErr := e.ResolvePython()
+			if resolveErr != nil {
+				return "", nil, "", resolveErr
+			}
+			if strings.TrimSpace(resolvedExe) != "" {
 				executable = strings.TrimSpace(resolvedExe)
 				if env == nil && resolvedEnv != nil {
 					env = resolvedEnv
@@ -2113,12 +2118,13 @@ func (e *PythonPreflightEvaluator) ResolvePythonRuntime() (executable string, en
 			executable = "python3"
 		}
 	}
-	return executable, env, cwd
+	return executable, env, cwd, nil
 }
 
-// PythonExecutable returns the configured Python executable path (defaulting to python3/python).
+// PythonExecutable returns the configured Python executable path (defaulting to
+// python3/python for an absent runtime, empty when Setup must repair activation).
 func (e *PythonPreflightEvaluator) PythonExecutable() string {
-	exe, _, _ := e.ResolvePythonRuntime()
+	exe, _, _, _ := e.ResolvePythonRuntime()
 	return exe
 }
 
@@ -2243,7 +2249,7 @@ func (e *PythonPreflightEvaluator) invokeWithRuntime(
 		rt = *preResolved
 	} else {
 		var rerr error
-		rt, rerr = e.resolvePreflightRuntime(iopts.extraArgs)
+		rt, rerr = e.resolvePreflightRuntime(ctx, iopts.extraArgs)
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -2356,10 +2362,11 @@ func (e *PythonPreflightEvaluator) invokeWithRuntime(
 			code = "internal"
 		}
 		return nil, &RequestError{
-			Status:     status,
-			Code:       code,
-			Message:    resp.Error.Message,
-			OnlineOnly: resp.Error.OnlineOnly.Clone(),
+			Status:         status,
+			Code:           code,
+			Message:        resp.Error.Message,
+			OnlineOnly:     resp.Error.OnlineOnly.Clone(),
+			AdmittedFolder: resp.Error.AdmittedFolder,
 		}
 	}
 	return resp.Data, nil

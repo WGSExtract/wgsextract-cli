@@ -4,7 +4,7 @@
   import { onMount } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { TriangleAlert } from "@lucide/svelte";
-  import { localViewerOverlays, type LocalTrack } from "../../../../app/shared/genome-viewer.js";
+  import { viewerRequestProblem, localViewerOverlays, type LocalTrack } from "../../../../app/shared/genome-viewer.js";
   import { escapeHTML } from "../../../../app/web/src/client/dom.js";
   import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import { text } from "../../strings.ts";
@@ -94,10 +94,10 @@
       const opened = await resolveViewer(approveOnlineOnly(entry, approvedOnlineOnly));
       if (current && attempt === request) result = opened;
       else if ("id" in opened && opened.id) revoke(opened.id);
-    } catch {
+    } catch (error) {
       if (current && attempt === request) {
         if (entry.source === "remote") revoke(entry.presentation.id);
-        result = { problem: "libraryUnavailable" };
+        result = viewerRequestProblem(error, "libraryUnavailable");
       }
     } finally {
       if (current && attempt === request) busy = false;
@@ -112,7 +112,9 @@
     if (event.origin !== location.origin || event.source !== frame?.contentWindow || !session) return;
     if (!isRecord(event.data)) return;
     const { type, id, requestID, rsid, path, height, locus, label, placeholder, visible } = event.data;
-    if (type === "genomeViewerReady") {
+    if (type === "genomeViewerSetup") {
+      window.location.assign("/next/setup");
+    } else if (type === "genomeViewerReady") {
       const tracks = session.files.tracks.map((track, index) =>
         index === 0 && entry.context ? { ...track, name: `${escapeHTML(entry.context)} · ${track.name}` } : track
       );
@@ -165,7 +167,9 @@
       typeof path === "string"
     ) {
       const reply = (result: unknown) => send({ type: "genomeViewerTrackAdded", requestID, result });
-      void viewerPost("add-track", { id, path }).then(reply, () => reply({ problem: "loadFailed" }));
+      void viewerPost("add-track", { id, path }).then(reply, (error) =>
+        reply(viewerRequestProblem(error, "loadFailed"))
+      );
     }
   }
 
@@ -397,6 +401,8 @@
             <a class="ui-button" data-size="small" href="/next/add">{t.add}</a>
           {:else if problem === "trackDenied"}
             <a class="ui-button" data-size="small" href="/next/settings">{text.settings}</a>
+          {:else if problem === "setupRequired"}
+            <a class="ui-button" data-size="small" href="/next/setup">{t.openSetup}</a>
           {:else if problem === "headerToolMissing"}
             <a class="ui-button" data-size="small" href="/next/programs">{t.setupTools}</a>
           {:else if problem === "trackChanged" || problem === "unsupportedFile"}

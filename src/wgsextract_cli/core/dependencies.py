@@ -1,3 +1,4 @@
+import platform
 import re
 import shutil
 import subprocess
@@ -18,6 +19,7 @@ from wgsextract_cli.core.pixi_tools import (
     pixi_env_prefix,
     pixi_env_tool,
 )
+from wgsextract_cli.core.runtime_discovery import find_runtime
 from wgsextract_cli.core.tool_catalog import (
     ENV_ONLY_TOOLS,
     MANDATORY_TOOLS,
@@ -85,6 +87,11 @@ def get_tool_path(tool: str, *, fresh: bool = False) -> str | None:
     settings. ``clear_tool_caches`` drops host lookups on config reload.
     Reports pass ``fresh=True`` to pick up external environment changes.
     """
+    if tool.startswith("wgse-") and sys.platform == "darwin":
+        from wgsextract_cli.core._mac_aligner_paths import MAC_PACKAGES, build_path
+
+        if tool in MAC_PACKAGES:
+            return build_path(tool, prefix=sys.prefix, machine=platform.machine())
     if tool == "java17":
         return _java17_path(fresh=fresh)
     if tool == "granite":
@@ -101,6 +108,12 @@ def get_tool_path(tool: str, *, fresh: bool = False) -> str | None:
 
 
 def _path_tool(tool: str, *, fresh: bool) -> str | None:
+    # Runtime probes have their own bounded cache. Do not freeze a missing
+    # tool or a timeout fallback for the rest of this process.
+    if tool in {"python", "python3"}:
+        return find_runtime(tool, "python" if tool == "python3" else "python3")
+    if tool in {"powershell", "powershell.exe", "pwsh"}:
+        return find_runtime(tool, "pwsh", "powershell.exe")
     return _which_tool(tool) if fresh else _cached_path_tool(tool)
 
 

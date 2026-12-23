@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func findRepoPythonForMigrationTest(t *testing.T) string {
@@ -32,6 +33,17 @@ func findRepoPythonForMigrationTest(t *testing.T) string {
 	)
 	for _, cand := range candidates {
 		abs := cand
+		if cand == "python3" || cand == "python" {
+			other := "python"
+			if cand == "python" {
+				other = "python3"
+			}
+			found, err := testruntime.Python(t, cand, other)
+			if err != nil {
+				continue
+			}
+			abs = found
+		}
 		if strings.ContainsAny(cand, `/\`) {
 			var err error
 			abs, err = filepath.Abs(cand)
@@ -223,11 +235,11 @@ func TestEnsureStartupMigrationRewritesLegacyJobsBeforeNewManager(t *testing.T) 
 	}
 
 	// 2. jobs.NewManager immediately sees migrated qc/coverage, library/facts/detect-sex, and inspect records!
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		JobsDir:    jobsDir,
 		ConfigPath: cfgPath,
 		Allowed:    []string{ws},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -1047,7 +1059,10 @@ func TestMigrationPathComparisonIsCaseSensitive(t *testing.T) {
 	}
 
 	// Marker recording differing-case spelling MUST NOT falsely cover a root on fast-path.
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	outDir := filepath.Join(root, "Out")
 	if err := os.MkdirAll(outDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -1404,7 +1419,10 @@ with open(pid_file, "w", encoding="utf-8") as fh:
 }
 
 func TestMigrationMarkerNotCurrentWhenPendingCohortRepairsExistForRoot(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	dirA := filepath.Join(root, "config_a")
 	dirB := filepath.Join(root, "config_b")
 	for _, d := range []string{dirA, dirB} {

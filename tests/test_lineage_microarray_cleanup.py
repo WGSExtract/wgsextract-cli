@@ -19,12 +19,12 @@ from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.microarray_helpers import microarray_params
 from wgsextract_cli.commands import lineage
 from wgsextract_cli.commands._lineage import ydna as _lineage_ydna
+from wgsextract_cli.commands.dev.fake_data import fake_contig_name
 from wgsextract_cli.commands.inspect import cache as info_cache
 from wgsextract_cli.commands.inspect import metrics
 from wgsextract_cli.commands.microarray import combined as _microarray_combined
 from wgsextract_cli.commands.microarray import make as microarray
 from wgsextract_cli.commands.microarray import vcf as _microarray_vcf
-from wgsextract_cli.commands.qc.fake_data import fake_contig_name
 from wgsextract_cli.commands.qc.targets import read_bed
 from wgsextract_cli.core import variant_files
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -348,11 +348,13 @@ def test_a_resolved_haplogrep_command_runs_as_it_is(tmp_path):
         assert lineage._jar_command(str(jar), jar.name) == [*JAVA_JAR, str(jar)]
 
 
-def test_windows_wrapper_commands_keep_backslashes():
+def test_windows_wrapper_commands_keep_backslashes(monkeypatch):
     """Windows `pixi run` wrappers are list2cmdline-quoted; paths without spaces
     stay unquoted, so POSIX splitting would strip their backslashes."""
-    from wgsextract_cli.core import runtime
+    from wgsextract_cli.core import runtime, windows_arm64
     from wgsextract_cli.core.utils import _normalize_subprocess_cmd
+
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
 
     wrapper = (
         r"C:\Users\bob\.pixi\bin\pixi.exe run --manifest-path C:\Users\bob\w\pixi.toml"

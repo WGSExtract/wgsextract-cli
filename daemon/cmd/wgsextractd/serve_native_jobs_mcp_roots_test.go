@@ -15,7 +15,10 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testhome"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func findRepoPythonForCLI(t *testing.T) string {
@@ -27,6 +30,17 @@ func findRepoPythonForCLI(t *testing.T) string {
 	}
 	for _, cand := range candidates {
 		abs := cand
+		if cand == "python3" || cand == "python" {
+			other := "python"
+			if cand == "python" {
+				other = "python3"
+			}
+			found, err := testruntime.Python(t, cand, other)
+			if err != nil {
+				continue
+			}
+			abs = found
+		}
 		if strings.Contains(cand, string(filepath.Separator)) {
 			var err error
 			abs, err = filepath.Abs(cand)
@@ -85,16 +99,12 @@ func TestRunServeNativeJobsRealWorkerEndToEnd(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tmp := t.TempDir()
-			if runtime.GOOS == "linux" {
-				xdgData := filepath.Join(tmp, "xdg-data")
-				if tc.createDesktopDir {
-					if err := os.MkdirAll(filepath.Join(xdgData, "WGSExtract-gui"), 0o700); err != nil {
-						t.Fatal(err)
-					}
+			// runServe intentionally exercises default discovery; it has no activity-dir option.
+			tmp := testhome.Isolate(t)
+			if runtime.GOOS == "linux" && tc.createDesktopDir {
+				if err := os.MkdirAll(jobs.StandardDesktopDataDir(), 0o700); err != nil {
+					t.Fatal(err)
 				}
-				t.Setenv("XDG_DATA_HOME", xdgData)
-				t.Setenv("XDG_STATE_HOME", filepath.Join(tmp, "xdg-state"))
 			}
 
 			jobsDir := filepath.Join(tmp, "jobs")
@@ -216,6 +226,14 @@ func TestRunServeNativeJobsRealWorkerEndToEnd(t *testing.T) {
 			}
 
 			// Clean shutdown.
+			activity := jobs.DefaultServerActivityDir()
+			if rel, err := filepath.Rel(tmp, activity); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				t.Fatalf("default activity outside isolated home: %q", activity)
+			}
+			if info, err := os.Stat(activity); err != nil || !info.IsDir() {
+				t.Fatalf("default activity was not created: %v", err)
+			}
+
 			shutReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", strings.NewReader(`{}`))
 			shutReq.Header.Set(auth.APITokenHeader, token)
 			shutReq.Header.Set("Content-Type", "application/json")

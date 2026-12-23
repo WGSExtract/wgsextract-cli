@@ -197,7 +197,7 @@ func setupP4S4ServerWithRemote(
 
 func TestNativePersonPhotoRoutesDesktopAndRemotePrivacy(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := realServerTempDir(t)
 	libRoot := filepath.Join(tmp, "genomes")
 	aliceDir := filepath.Join(libRoot, "Alice_Tester")
 	bobDir := filepath.Join(libRoot, "Bob_Unreadable")
@@ -439,7 +439,7 @@ func wgseFP1ForBytes(data []byte) string {
 
 func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := realServerTempDir(t)
 	allowedDir := filepath.Join(tmp, "genomes")
 	jobsDir := filepath.Join(tmp, "jobs")
 	if err := os.MkdirAll(allowedDir, 0o755); err != nil {
@@ -497,11 +497,11 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -674,11 +674,11 @@ func TestNativeAnalysisBatchConsentAtomicityAndDenial(t *testing.T) {
 			return map[string]any{"schema": "wgsextract.result/1", "command": spec.Request.Op, "status": "ok", "exit_code": 0}
 		},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -847,11 +847,11 @@ func TestNativeGuardedRerunAndAlternateOutputConsentAndDenial(t *testing.T) {
 			return map[string]any{"schema": "wgsextract.result/1", "command": spec.Request.Op, "status": "ok", "exit_code": 0}
 		},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1149,7 +1149,7 @@ func TestHybridModePreservesUpstreamFallbackForP4S4Routes(t *testing.T) {
 
 	root := t.TempDir()
 	libSvc := library.NewService(library.Options{AllowedRoots: []string{root}})
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{StateDir: t.TempDir()})
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{StateDir: t.TempDir()}))
 	if err != nil {
 		t.Fatal(err)
 	}

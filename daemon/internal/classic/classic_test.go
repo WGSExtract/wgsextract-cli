@@ -452,6 +452,7 @@ func TestReferenceDataTransformParityAndConfinement(t *testing.T) {
 			"geneMap":                map[string]any{"installed": true},
 			"dbsnp": map[string]any{
 				"hg38": map[string]any{"vcf": dbsnpVcf, "rsidIndex": dbsnpSqlite, "installed": true},
+				"t2t":  map[string]any{"installed": true, "installedRelease": "151", "updateAvailable": true},
 				"hg19": map[string]any{"vcf": "", "rsidIndex": "", "installed": false},
 			},
 			"vepCache": map[string]any{"versions": []any{"116_GRCh38"}},
@@ -463,8 +464,8 @@ func TestReferenceDataTransformParityAndConfinement(t *testing.T) {
 		t.Fatalf("ReferenceDataItems: %v", err)
 	}
 	items := res["items"].([]map[string]any)
-	if len(items) != 20 {
-		t.Fatalf("expected 20 ref data rows, got %d", len(items))
+	if len(items) != 21 {
+		t.Fatalf("expected 21 ref data rows, got %d", len(items))
 	}
 	byID := make(map[string]map[string]any, len(items))
 	seenMissing := false
@@ -486,6 +487,9 @@ func TestReferenceDataTransformParityAndConfinement(t *testing.T) {
 	}
 	if byID["gene-map"]["values"].(map[string]any)["size"] != "4.0 KB" {
 		t.Fatalf("unexpected gene-map size: %+v", byID["gene-map"]["values"])
+	}
+	if row := byID["dbsnp-t2t"]; row["status"] != "update-available" || row["values"].(map[string]any)["version"] != "151 / 157" {
+		t.Fatalf("unexpected dbsnp-t2t row: %+v", row)
 	}
 	if byID["dbsnp-hg38"]["values"].(map[string]any)["size"] != "3.5 KB" {
 		t.Fatalf("unexpected dbsnp-hg38 size: %+v", byID["dbsnp-hg38"]["values"])
@@ -691,5 +695,24 @@ func TestRegistryMalformedAndBoundedInputs(t *testing.T) {
 	}
 	if HasBuiltinTransform("transforms/tools.mjs", "evil") {
 		t.Fatalf("unexpected match for non-existent export")
+	}
+}
+
+func Test2969ToolsItemsHidesUnknownVersion(t *testing.T) {
+	for _, version := range []string{"Unknown", "Available"} {
+		doc := map[string]any{"details": map[string]any{"tools": []any{
+			map[string]any{"name": "cnvpytor", "group": "optional", "status": "installed", "version": version},
+		}}}
+		result, err := ToolsItems(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := result["items"].([]map[string]any)[0]
+		if got := row["values"].(map[string]any)["details"]; got != "" {
+			t.Fatalf("details = %q; want empty", got)
+		}
+		if row["status"] != "installed" {
+			t.Fatalf("status = %v", row["status"])
+		}
 	}
 }

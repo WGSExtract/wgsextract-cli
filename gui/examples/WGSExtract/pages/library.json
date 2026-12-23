@@ -207,7 +207,10 @@
                 },
                 {
                   "placeholder": "row.status",
-                  "equals": "missing"
+                  "in": [
+                    "missing",
+                    "update-available"
+                  ]
                 }
               ],
               "command": {
@@ -243,7 +246,10 @@
                 },
                 {
                   "placeholder": "row.status",
-                  "equals": "installed"
+                  "in": [
+                    "installed",
+                    "update-available"
+                  ]
                 }
               ],
               "command": {
@@ -278,7 +284,10 @@
                 },
                 {
                   "placeholder": "row.status",
-                  "equals": "missing"
+                  "in": [
+                    "missing",
+                    "update-available"
+                  ]
                 }
               ],
               "command": {
@@ -314,7 +323,10 @@
                 },
                 {
                   "placeholder": "row.status",
-                  "equals": "installed"
+                  "in": [
+                    "installed",
+                    "update-available"
+                  ]
                 }
               ],
               "command": {
@@ -325,6 +337,83 @@
                   "dbsnp",
                   "--build",
                   "hg19",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
+              "id": "dbsnp-t2t-download",
+              "title": "actions.library.row.download",
+              "tooltip": "actions.library.databases-tools.dbsnp-t2t-download.tooltip",
+              "iconName": "download",
+              "textIcon": "⬇️",
+              "confirm": {
+                "title": "actions.library.databases-tools.dbsnp-t2t-download.confirm.title",
+                "message": "actions.library.databases-tools.dbsnp-t2t-download.confirm.message",
+                "confirmButtonTitle": "actions.library.databases-tools.dbsnp-download.confirm.confirmButtonTitle",
+                "cancelButtonTitle": "actions.library.databases-tools.dbsnp-download.confirm.cancelButtonTitle"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "dbsnp-t2t"
+                },
+                {
+                  "placeholder": "row.status",
+                  "in": [
+                    "missing",
+                    "update-available"
+                  ]
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "get",
+                  "dbsnp",
+                  "--build",
+                  "t2t",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
+              "id": "dbsnp-t2t-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "actions.library.databases-tools.dbsnp-t2t-delete.tooltip",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "confirm": {
+                "title": "actions.library.databases-tools.dbsnp-t2t-delete.confirm.title",
+                "message": "actions.library.databases-tools.dbsnp-t2t-delete.confirm.message",
+                "confirmButtonTitle": "actions.library.databases-tools.dbsnp-delete.confirm.confirmButtonTitle",
+                "cancelButtonTitle": "actions.library.databases-tools.dbsnp-delete.confirm.cancelButtonTitle"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "dbsnp-t2t"
+                },
+                {
+                  "placeholder": "row.status",
+                  "in": [
+                    "installed",
+                    "update-available"
+                  ]
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "remove",
+                  "dbsnp",
+                  "--build",
+                  "t2t",
                   "--ref",
                   "{{ref_path}}"
                 ]

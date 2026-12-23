@@ -127,7 +127,7 @@ test("WGSExtract v0.17.2 controls start unset and platform-limited sections hide
   assert.match(yTree.options.find((option) => option.id === "ftdna")?.tooltip ?? "", /non-commercial/i);
   const mitoTree = controls.find((candidate) => candidate.id === "haplogrep_tree");
   assert.equal(mitoTree.kind, "checkboxGroup");
-  assert.deepEqual(mitoTree.options.filter((option) => option.selected).map((option) => option.id), ["phylotree-fu-rcrs", "yfull-mtree-rcrs"]);
+  assert.deepEqual(mitoTree.options.filter((option) => option.selected).map((option) => option.id), ["yfull-mtree-rcrs", "phylotree-fu-rcrs"]);
   assert.match(mitoTree.options.find((option) => option.id === "mitotree-rcrs")?.tooltip ?? "", /non-commercial/i);
   assert.ok(controls.find((control) => control.id === "deepvariant_model").options.some((option) => option.id === "ONT_R104"));
 
@@ -413,6 +413,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.ok(refDataTable.rowActions.find((action) => action.id === "annotation-vcf-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-hg38-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-hg19-download"));
+  assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-t2t-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "spliceai-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "alphamissense-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "pharmgkb-download"));

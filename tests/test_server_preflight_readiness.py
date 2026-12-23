@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
@@ -384,6 +386,120 @@ def test_2896_sorted_copy_needs_current_files_in_read_scope(tmp_path: Path) -> N
     stamps[str(index)] = list(file_stamp(index.lstat()))
     copy.write_bytes(b"replacement")
     assert verified_sorted_copy(source, guard, stamps) is None
+
+
+_MAIN_IDENTITY = (
+    Path(__file__).resolve().parents[1] / "daemon/internal/library/testdata"
+)
+
+
+def test_2992_main_verdict_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wgsextract_cli.server.library_variant_facts import _key
+
+    records = json.loads((_MAIN_IDENTITY / "main-variant-verdicts.json").read_bytes())
+    expected = {}
+    for name, stamp in (
+        ("main.vcf", (1, 2, 7, 100, 200)),
+        ("ntfs.vcf", (14007595053694415887, 9223372036854775809, 7, 100, 200)),
+    ):
+        for resolved in (f"/fixture/{name}", rf"C:\fixture\{name}"):
+            # Use main's resolved native path bytes even on a different OS.
+            with monkeypatch.context() as patch:
+                patch.setattr(Path, "resolve", lambda self, path=resolved: path)
+                expected[_key(Path(name), stamp)] = [
+                    "variant_truncated",
+                    "Saved diagnosis from main",
+                ]
+    assert records == expected
+
+
+def test_2992_main_sorted_copy_stamps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = json.loads((_MAIN_IDENTITY / "main-sorted-copy.json").read_bytes())
+    folder = tmp_path.resolve()
+    source = folder / "calls.vcf"
+    copy = folder / "calls_sorted.vcf.gz"
+    files = (source, copy, folder / "calls_sorted.vcf.gz.csi")
+    for path in files:
+        path.write_bytes(b"fixture")
+    lstat = Path.lstat
+
+    def ntfs_stat(path: Path, *args: Any, **kwargs: Any) -> Any:
+        info = lstat(path, *args, **kwargs)
+        if path not in files:
+            return info
+        fields = {
+            name: getattr(info, name) for name in dir(info) if name.startswith("st_")
+        }
+        fields.update(
+            st_dev=14007595053694415887,
+            st_ino=9223372036854775809 + files.index(path),
+            st_mtime_ns=100,
+            st_ctime_ns=300,
+            st_birthtime_ns=300,
+        )
+        return SimpleNamespace(**fields)
+
+    monkeypatch.setattr(Path, "lstat", ntfs_stat)
+    stamps = {str(folder / name): stamp for name, stamp in saved.items()}
+    guard = PathGuard([folder])
+    assert verified_sorted_copy(source, guard, stamps) == copy
+    stamps[str(files[2])][1] += 1
+    assert verified_sorted_copy(source, guard, stamps) is None
+
+
+@pytest.mark.parametrize(
+    ("live_inode", "saved_inode", "matches"),
+    [
+        (20614310289346718769086466, 20614310289346718769086466, True),
+        (20614310289346718769086466, 20614310289346718769086466 + (1 << 64), False),
+        (
+            20614310289346718769086466,
+            20614310289346718769086466 & ((1 << 64) - 1),
+            False,
+        ),
+        (9223372036854775809, -9223372036854775807, True),
+        (7, 7.0, False),
+        (1, True, False),
+        (7, "7", False),
+        (7, 7 - (1 << 65), False),
+    ],
+)
+def test_2992_sorted_copy_compares_full_unsigned_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    live_inode: int,
+    saved_inode: object,
+    matches: bool,
+) -> None:
+    folder = tmp_path.resolve()
+    source = folder / "calls.vcf"
+    copy = folder / "calls_sorted.vcf.gz"
+    index = folder / "calls_sorted.vcf.gz.csi"
+    files = (source, copy, index)
+    for path in files:
+        path.write_bytes(b"fixture")
+    lstat = Path.lstat
+
+    def stat_with_inode(path: Path, *args: Any, **kwargs: Any) -> Any:
+        info = lstat(path, *args, **kwargs)
+        if path not in files:
+            return info
+        fields = {
+            name: getattr(info, name) for name in dir(info) if name.startswith("st_")
+        }
+        fields["st_ino"] = live_inode
+        return SimpleNamespace(**fields)
+
+    # The kernel metadata seam supplies an exact ReFS or NTFS identifier.
+    monkeypatch.setattr(Path, "lstat", stat_with_inode)
+    stamps: dict[str, list[object]] = {
+        str(path): list(file_stamp(path.lstat())) for path in files
+    }
+    stamps[str(source)][1] = saved_inode
+    found = verified_sorted_copy(source, PathGuard([folder]), stamps)
+    assert found == (copy if matches else None)
 
 
 @needs_htslib
@@ -1268,12 +1384,14 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
     damaged.write_bytes(bcf.read_bytes()[:-28])
     zipped = tmp_path / "ordinary.vcf.gz"
     zipped.write_bytes(gzip.compress(variants.read_bytes()))
-    with _serve(tmp_path, [tmp_path]) as client:
+    daemon_stderr = tmp_path / "daemon-stderr.log"
+    with _serve(tmp_path, [tmp_path], stderr_path=daemon_stderr) as client:
         for path, code, repair in (
             (variants, "variant_not_indexable", "vcf/compress"),
             (zipped, "variant_not_indexable", "vcf/compress"),
             (damaged, "variant_eof_missing", None),
         ):
+            started = time.monotonic()
             status, body = client.request(
                 "POST",
                 "/estimate",
@@ -1282,7 +1400,11 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
                     "params": {"vcf_input": str(path)},
                 },
             )
-            assert status == 200 and not body["ready"]
+            assert status == 200 and not body["ready"], (
+                f"{path.name}: {status=}, elapsed={time.monotonic() - started:.3f}s, "
+                f"{body=}; daemon stderr:\n"
+                f"{daemon_stderr.read_text(encoding='utf-8', errors='replace')}"
+            )
             assert body["diagnostics"][0]["code"] == code
             assert body["diagnostics"][0].get("repair_op") == repair
             if repair:

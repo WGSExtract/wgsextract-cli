@@ -269,11 +269,11 @@ func TestNativeBatchWorkersReceiveOnlyMemberOnlineOnlyApprovals(t *testing.T) {
 			}
 		},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: filepath.Join(tmp, "state"),
 		Allowed:  []string{allowed},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func (w *blockingDeadlineResponseWriter) Write(p []byte) (int, error) {
 
 func TestNativePersonPhotoStreamInterruptsBlockedWriteOnCancellation(t *testing.T) {
 	t.Parallel()
-	base := t.TempDir()
+	base := realServerTempDir(t)
 	root := filepath.Join(base, "genomes")
 	stateDir := filepath.Join(base, "state")
 	aliceDir := filepath.Join(root, "Alice")
@@ -466,7 +466,7 @@ func TestNativePersonPhotoStreamInterruptsBlockedWriteOnCancellation(t *testing.
 
 func TestNativePersonPhotoThumbnailsETagCachingAndInvalidation(t *testing.T) {
 	t.Parallel()
-	base := t.TempDir()
+	base := realServerTempDir(t)
 	root := filepath.Join(base, "genomes")
 	stateDir := filepath.Join(base, "state")
 	aliceDir := filepath.Join(root, "Alice")

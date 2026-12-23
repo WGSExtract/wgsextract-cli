@@ -1,0 +1,281 @@
+"""Install and qualify native Windows tool manifests on small generated data.
+
+The original ASCII-path records must match the candidate's ASCII, accented,
+non-Latin and long-path records exactly. Unsupported CPU variants retain the
+mandatory resource/header/code/data comparison and are reported explicitly.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import hashlib
+import json
+import random
+import shutil
+import struct
+import subprocess
+import tempfile
+import zlib
+from functools import partial
+from pathlib import Path
+
+from windows_manifest import embed, read_manifests, verify_binary_unchanged
+
+VCF_HEADER = b"##fileformat=VCFv4.2\n##contig=<ID=ref,length=2000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+VCF_RECORDS = b"ref\t1\t.\tA\tC\t.\tPASS\t.\nref\t2\t.\tA\tG\t.\tPASS\t.\n"
+
+
+def bgzf(data: bytes) -> bytes:
+    compressor = zlib.compressobj(wbits=-15)
+    payload = compressor.compress(data) + compressor.flush()
+    block = bytes.fromhex("1f8b08040000000000ff060042430200") + struct.pack(
+        "<H", len(payload) + 25
+    )
+    return block + payload + struct.pack("<II", zlib.crc32(data), len(data))
+
+
+def run(
+    executable: Path, *args: object, cwd: Path, stdin: bytes | None = None
+) -> bytes:
+    result = subprocess.run(
+        [str(executable), *map(str, args)],
+        input=stdin,
+        # Explicit application name avoids CreateProcess's argv-only MAX_PATH limit.
+        executable=str(executable),
+        cwd=cwd,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    if result.returncode:
+        raise RuntimeError(
+            f"{executable.name} exited {result.returncode}: {result.stderr.decode('utf-8', errors='replace')}"
+        )
+    return result.stdout
+
+
+def record_lines(sam: bytes) -> bytes:
+    # @PG CL contains the intentionally different fixture paths. All records and
+    # other header lines must remain identical, not just counts or exit codes.
+    return b"".join(
+        line for line in sam.splitlines(keepends=True) if not line.startswith(b"@PG\t")
+    )
+
+
+def exercise(executable: Path, root: Path, *, cwd: Path) -> bytes:
+    root.mkdir(parents=True)
+    command = partial(run, executable, cwd=cwd)
+    name = executable.stem
+    vcf = root / "variants.vcf"
+    vcf.write_bytes(VCF_HEADER + VCF_RECORDS)
+    if name == "htsfile":
+        return command(vcf).split(b"\t", 1)[1]
+    if name == "bgzip":
+        command("-f", "-i", vcf)
+        compressed = Path(str(vcf) + ".gz")
+        if not Path(str(compressed) + ".gzi").is_file():
+            raise AssertionError("bgzip did not publish its index")
+        return command("-d", "-c", compressed)
+    if name == "tabix":
+        compressed = root / "variants.vcf.gz"
+        compressed.write_bytes(bgzf(VCF_HEADER + VCF_RECORDS) + bgzf(b""))
+        command("-p", "vcf", compressed)
+        if not Path(str(compressed) + ".tbi").is_file():
+            raise AssertionError("tabix did not publish its index")
+        return command(compressed, "ref:1-2")
+    if name == "bcftools":
+        vcf.write_bytes(
+            VCF_HEADER + b"".join(reversed(VCF_RECORDS.splitlines(keepends=True)))
+        )
+        output = root / "sorted.vcf.gz"
+        command(
+            "sort",
+            "-m",
+            "16M",
+            "-T",
+            root / "sort-work",
+            "-Oz",
+            "-o",
+            output,
+            vcf,
+        )
+        command("index", "-t", output)
+        if not Path(str(output) + ".tbi").is_file():
+            raise AssertionError("bcftools did not publish its index")
+        return command("view", "--no-version", "-H", output)
+    rng = random.Random(1)
+    sequence = "".join(rng.choices("ACGT", k=2000))
+    read = sequence[100:250]
+    reference = root / "reference.fa"
+    reference.write_bytes(f">ref\n{sequence}\n".encode("ascii"))
+    fastq = root / "reads.fq"
+    fastq.write_bytes(f"@read\n{read}\n+\n{'I' * len(read)}\n".encode("ascii"))
+    sam = root / "reads.sam"
+    sam.write_bytes(
+        (
+            f"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:ref\tLN:2000\nread\t0\tref\t101\t60\t150M\t*\t0\t0\t{read}\t{'I' * len(read)}\n"
+        ).encode("ascii")
+    )
+    if name in {"samtools", "samtools-mimalloc"}:
+        bam = root / "reads.bam"
+        output = root / "sorted.bam"
+        command("view", "--no-PG", "-b", "-o", bam, sam)
+        command("sort", "--no-PG", "-T", root / "sort-work", "-o", output, bam)
+        command("index", output)
+        if not Path(str(output) + ".bai").is_file():
+            raise AssertionError("samtools did not publish its index")
+        return command("view", "--no-PG", "-h", output)
+    if name == "samblaster":
+        output = root / "marked.sam"
+        command("-i", sam, "-o", output)
+        return record_lines(output.read_bytes())
+    if name == "fastp":
+        output = root / "filtered.fq"
+        report = root / "report.json"
+        html = root / "report.html"
+        command(
+            "-i",
+            fastq,
+            "-o",
+            output,
+            "--json",
+            report,
+            "--html",
+            html,
+            "--thread",
+            "1",
+            "--disable_adapter_trimming",
+            "--disable_quality_filtering",
+            "--disable_length_filtering",
+            "--disable_trim_poly_g",
+            "--dont_eval_duplication",
+        )
+        json.loads(report.read_text(encoding="utf-8"))
+        if not html.is_file():
+            raise AssertionError("fastp did not publish its HTML report")
+        return output.read_bytes()
+    if name in {"minimap2", "wgse-minimap2"}:
+        index = root / "reference.mmi"
+        command("-d", index, reference)
+        return record_lines(command("-a", "-t", "1", index, fastq))
+    if name in {"bwa", "wgse-bwa"} or name.startswith("bwa-mem2"):
+        command("index", reference)
+        suffixes = (
+            (".0123", ".ann", ".amb", ".bwt.2bit.64", ".pac")
+            if name.startswith("bwa-mem2")
+            else (".bwt", ".sa", ".ann", ".amb", ".pac")
+        )
+        if not all(Path(str(reference) + suffix).is_file() for suffix in suffixes):
+            raise AssertionError(
+                f"{name} did not publish its reference indexes beside the input"
+            )
+        records = record_lines(command("mem", "-t", "1", reference, fastq))
+        indexes = [Path(str(reference) + suffix).read_bytes() for suffix in suffixes]
+        return (
+            b"".join(struct.pack("<Q", len(data)) + data for data in indexes) + records
+        )
+    raise ValueError(f"No native path qualification for {name}")
+
+
+def unsupported_cpu(executable: Path) -> str | None:
+    features = {
+        "sse41": (37, "SSE4.1"),
+        "sse42": (38, "SSE4.2"),
+        "avx": (39, "AVX"),
+        "avx2": (40, "AVX2"),
+        "avx512bw": (41, "AVX512"),
+    }
+    suffix = executable.stem.removeprefix("bwa-mem2.")
+    if executable.stem.startswith("bwa-mem2.") and suffix in features:
+        flag, label = features[suffix]
+        if not ctypes.windll.kernel32.IsProcessorFeaturePresent(flag):
+            return f"not run: CPU lacks {label}"
+    return None
+
+
+def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
+    result: dict[str, object] = {
+        "tool": candidate.name,
+        "manifests": len(read_manifests(candidate)),
+    }
+    if reason := unsupported_cpu(candidate):
+        result["runtime"] = reason
+        return result
+    cwd = root / "cwd"
+    cwd.mkdir()
+    expected = exercise(original, root / "baseline", cwd=cwd)
+    if list(cwd.iterdir()):
+        raise AssertionError("Baseline left index files in its working directory")
+    cases = [root / "plain", root / "accent-é", root / "日本_данные"]
+    long = root / "long"
+    while len(str(long)) <= 1100:
+        long /= "component-" + "x" * 70
+    cases.append(long)
+    for path in cases:
+        actual = exercise(candidate, path, cwd=cwd)
+        if list(cwd.iterdir()):
+            raise AssertionError(
+                f"{candidate.name}: stray files in its working directory"
+            )
+        if actual != expected:
+            raise AssertionError(
+                f"{candidate.name}: records or indexes changed for {path.name}"
+            )
+    if candidate.stem == "bwa-mem2":
+        installed = long / "installed-日本"
+        installed.mkdir()
+        for binary in candidate.parent.glob("bwa-mem2*.exe"):
+            shutil.copyfile(binary, installed / binary.name)
+        actual = exercise(installed / candidate.name, root / "installed-input", cwd=cwd)
+        if actual != expected or list(cwd.iterdir()):
+            raise AssertionError(
+                "Long-path dispatcher installation changed records or left stray files"
+            )
+    result["runtime"] = "passed: ASCII, accented, non-Latin, >1100-character paths"
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("original", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--result", type=Path, required=True)
+    args = parser.parse_args()
+    original = args.original.resolve(strict=True)
+    destination = args.destination.absolute()
+    if original == destination.resolve():
+        parser.error("The destination must be a separate executable")
+    before = original.read_bytes()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(original, destination)
+    embed(destination)
+    verify_binary_unchanged(before, destination.read_bytes())
+    with tempfile.TemporaryDirectory(prefix="wgse-paths-") as temporary:
+        result = qualify(original, destination, Path(temporary))
+    if destination.stem == "bwa-mem2":
+        variants = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in args.result.parent.glob("bwa-mem2.*.json")
+        ]
+        if not any(
+            str(item.get("runtime", "")).startswith("passed:")
+            and (destination.parent / str(item["tool"])).is_file()
+            and hashlib.sha256(
+                (destination.parent / str(item["tool"])).read_bytes()
+            ).hexdigest()
+            == item.get("sha256")
+            for item in variants
+        ):
+            raise AssertionError(
+                "bwa-mem2 needs a real path qualification of at least one CPU variant"
+            )
+    result["binary_comparison"] = "passed"
+    result["sha256"] = hashlib.sha256(destination.read_bytes()).hexdigest()
+    args.result.parent.mkdir(parents=True, exist_ok=True)
+    args.result.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

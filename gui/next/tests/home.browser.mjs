@@ -1833,14 +1833,14 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
     })
   );
   await page.goto(`${url}/next/task/haplogroups?tool=y-haplogroup`);
-  const named = page.getByRole("textbox", { name: "Reference tree" });
+  const named = page.getByRole("checkbox", { name: "YFull" });
   const tree = page.getByRole("textbox", { name: "Tree file" });
   const callsOnly = page.getByRole("combobox", { name: "Use calls only" });
-  await named.fill("yfull");
+  await named.check();
   await page.getByText("More options", { exact: true }).click();
   await callsOnly.selectOption("true");
   await tree.fill("/fixture/custom.json");
-  assert.equal(await named.inputValue(), "");
+  assert.equal(await named.isChecked(), false);
   assert.equal(await callsOnly.inputValue(), "true");
   await page.getByRole("combobox", { name: "Assume reference" }).selectOption("true");
   assert.equal(await callsOnly.inputValue(), "");
@@ -4920,4 +4920,43 @@ test("#2192: sidebar, Library rows, and person tasks render finalized icons", { 
 
   assert.equal(await page.locator("svg.lucide-server").count(), 0);
   await assertMainFits(page);
+});
+
+test("#2991: Add files immediately explains a successful registration omitted from an incomplete list", async (t) => {
+  const { url } = await sharedRealEditsPreview(t, { batch: true });
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  let registered = false;
+  await page.route("**/v1/library/register", async (route) => {
+    const response = await route.fetch();
+    registered = response.ok();
+    await route.fulfill({ response });
+  });
+  await page.route("**/v1/library?include_unlisted=1", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    if (registered) {
+      json.truncated = true;
+      json.people = json.people.map((person) => ({ ...person, files: [] }));
+      json.unassigned = [];
+    }
+    await route.fulfill({ response, json });
+  });
+  await page.goto(`${url}/next/`);
+  await page.locator("main").getByRole("link", { name: "Add files" }).click();
+  await page.getByRole("button", { name: "Choose a folder", exact: true }).click();
+  await page.getByRole("button", { name: "Fixture folder" }).click(); // locator-guard: dynamic — synthetic directory
+  await page.getByRole("button", { name: "Select files in this folder" }).click();
+  await page.getByRole("button", { name: "Review files" }).click();
+  const row = (name) => page.getByRole("listitem").filter({ hasText: name });
+  await row("new.vcf").getByLabel("Whose is it?").selectOption(personId);
+  for (const name of ["more.vcf", "skip.fq"])
+    await row(name).getByLabel("Whose is it?").selectOption({ label: "Skip this file" });
+  await page.getByRole("button", { name: "Add file", exact: true }).click();
+  const notice = row("new.vcf").getByRole("status");
+  await notice.waitFor();
+  assert.equal(
+    await notice.textContent(),
+    "This file was added, but it isn’t in this incomplete list. The file itself is safe and can still be opened directly in a tool."
+  );
 });

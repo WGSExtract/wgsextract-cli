@@ -19,6 +19,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func findRepoPythonForServerTest(t *testing.T) string {
@@ -30,6 +31,17 @@ func findRepoPythonForServerTest(t *testing.T) string {
 	}
 	for _, cand := range candidates {
 		abs := cand
+		if cand == "python3" || cand == "python" {
+			other := "python"
+			if cand == "python" {
+				other = "python3"
+			}
+			found, err := testruntime.Python(t, cand, other)
+			if err != nil {
+				continue
+			}
+			abs = found
+		}
 		if strings.Contains(cand, string(filepath.Separator)) {
 			var err error
 			abs, err = filepath.Abs(cand)
@@ -324,13 +336,13 @@ func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) 
 	}
 
 	cardTrue := true
-	desktopMgr, err := jobs.NewManager(jobs.ManagerOptions{
+	desktopMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:       t.TempDir(),
 		Allowed:        []string{allowedDir},
 		Card:           &cardTrue,
 		Spawner:        spawner,
 		DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager desktop: %v", err)
 	}
@@ -503,11 +515,11 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:       t.TempDir(),
 		Allowed:        []string{wsDir},
 		DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -553,12 +565,12 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(moveWS, "config.toml"), []byte("output_directory = '"+filepath.Join(moveWS, "output")+"'\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		relocMgr, err := jobs.NewManager(jobs.ManagerOptions{
+		relocMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 			JobsDir:        jobsInWS,
 			ConfigPath:     filepath.Join(moveWS, "config.toml"),
 			Allowed:        []string{moveWS},
 			DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
-		})
+		}))
 		if err != nil {
 			t.Fatalf("NewManager: %v", err)
 		}
@@ -599,6 +611,15 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 		if gotDir := srv.snapshotWorkspace().nativeJobs.JobsDir(); gotDir != filepath.Join(moveDest, "server", "jobs") {
 			t.Fatalf("expected rebound JobsDir=%s, got %s", filepath.Join(moveDest, "server", "jobs"), gotDir)
 		}
+		reopenOpts := srv.snapshotWorkspace().nativeJobs.RelocateOptions("", "")
+		if err := srv.Close(); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := jobs.NewManager(reopenOpts)
+		if err != nil {
+			t.Fatalf("server shutdown retained moved jobs store: %v", err)
+		}
+		defer reopened.Close(context.Background())
 	})
 }
 
@@ -606,11 +627,11 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 	t.Parallel()
 	allowedDir := t.TempDir()
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:       t.TempDir(),
 		Allowed:        []string{allowedDir},
 		DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

@@ -22,10 +22,13 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from wgsextract_cli.core import _mac_aligner_paths
+from wgsextract_cli.core._mac_aligner_paths import MAC_PACKAGES
 from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.result_context import active_result, warn
@@ -88,7 +91,7 @@ class NativeAligner:
 
     tool: str  # the upstream aligner it builds (its capabilities' engine)
     binary: str
-    command: str  # how to run it: its name on PATH
+    command: str  # name on PATH or the resolved executable
     path: str
     version: str
     engine_version: str
@@ -97,6 +100,10 @@ class NativeAligner:
     # A usable NVIDIA GPU, busy or not: cuda_available also depends on the
     # GPU's free memory at the moment of the capabilities probe.
     cuda_hardware_supported: bool = False
+
+    @property
+    def packaged(self) -> bool:
+        return _is_packaged(self.binary, self.path)
 
     @property
     def gpu(self) -> str | None:
@@ -245,6 +252,10 @@ class AlignerCommand:
             native_aligner_version=self.native.version,
             native_aligner_backend=self.backend,
         )
+        if apple_silicon():
+            result.add_metrics(
+                native_aligner_source="pixi" if self.native.packaged else "path"
+            )
         if self.memory_decision:
             decision = self.memory_decision
             result.add_metrics(
@@ -332,10 +343,9 @@ def native_setting(value: str | None) -> str:
 
 
 def apple_silicon() -> bool:
-    return platform.system() == "Darwin" and platform.machine().lower() in {
-        "arm64",
-        "aarch64",
-    }
+    return platform.system() == "Darwin" and _mac_aligner_paths.arm64_process(
+        platform.machine()
+    )
 
 
 def on_linux() -> bool:
@@ -358,7 +368,15 @@ def on_windows_x64() -> bool:
         return False
 
 
-def _build_path(binary: str) -> str | None:
+def _is_packaged(binary: str, path: str) -> bool:
+    return (
+        binary in MAC_PACKAGES
+        and apple_silicon()
+        and path == str(_mac_aligner_paths.packaged_path(sys.prefix, binary))
+    )
+
+
+def build_path(binary: str) -> str | None:
     if binary == BINARIES["bwa"] and on_windows_x64():
         from wgsextract_cli.core.config import settings
 
@@ -366,6 +384,10 @@ def _build_path(binary: str) -> str | None:
         if configured:
             # Probe explicit paths even when missing, so the usual fallback warns.
             return str(Path(configured).resolve())
+    if platform.system() == "Darwin":
+        return _mac_aligner_paths.build_path(
+            binary, prefix=sys.prefix, machine=platform.machine()
+        )
     return shutil.which(binary)
 
 
@@ -462,7 +484,7 @@ def _check(tool: str, binary: str, path: str) -> NativeAligner:
     return NativeAligner(
         tool=tool,
         binary=binary,
-        command=path if windows else binary,
+        command=path if windows or _is_packaged(binary, path) else binary,
         path=path,
         version=str(version),
         engine_version=str(document.get("engine_version") or ""),
@@ -497,7 +519,10 @@ def _bioconda_bwa_mem3(instead: str) -> NativeAligner | None:
     """Bioconda's bwa-mem3 from PATH or its Pixi environment, when it is
     0.16.0 or later and runs; otherwise None, with a warning when installed."""
     from wgsextract_cli.core.dependencies import get_tool_path
-    from wgsextract_cli.core.dependency_checks import get_tool_version
+    from wgsextract_cli.core.dependency_checks import (
+        get_tool_version,
+        reported_tool_version,
+    )
 
     path = get_tool_path("bwa-mem3")
     if path is None:
@@ -513,10 +538,9 @@ def _bioconda_bwa_mem3(instead: str) -> NativeAligner | None:
     parsed = _version_tuple(version)
     if parsed is None or parsed < BIOCONDA_BWA_MEM3_MINIMUM:
         minimum = ".".join(map(str, BIOCONDA_BWA_MEM3_MINIMUM))
-        # get_tool_version says "Available" when it found no version.
         detail = (
             "no recognizable version"
-            if version in (None, "", "Available")
+            if reported_tool_version(version) is None
             else str(version).removeprefix("Error: ")
         )
         problem = (
@@ -583,10 +607,10 @@ def bwa_mem3_failure() -> str | None:
 
 
 def installed_build(tool: str) -> NativeAligner:
-    """The build on PATH that replaces upstream ``tool``, wherever this runs;
+    """The selected build that replaces upstream ``tool``, wherever this runs;
     NativeAlignerUnusable says why there is none."""
     binary = BINARIES[tool]
-    path = _build_path(binary)
+    path = build_path(binary)
     if path is None:
         raise NativeAlignerUnusable("isn't installed")
     try:
@@ -610,7 +634,7 @@ def find_native_aligner(
     binary = platform_binaries().get(tool)
     if binary is None or native_setting(setting) == "off":
         return None
-    path = _build_path(binary)
+    path = build_path(binary)
     if path is None:
         if quiet or probe:
             return None

@@ -19,6 +19,8 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/server"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testhome"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func TestRunServePortFileHandshakeAndShutdown(t *testing.T) {
@@ -540,7 +542,7 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 	}
 
 	// Verify owner.guard was released cleanly by opening a fresh Manager on jobsDir.
-	reopen, err := jobs.NewManager(jobs.ManagerOptions{JobsDir: jobsDir, Allowed: []string{allowedDir}})
+	reopen, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{JobsDir: jobsDir, Allowed: []string{allowedDir}}))
 	if err != nil {
 		t.Fatalf("expected owner.guard released after shutdown, got: %v", err)
 	}
@@ -1037,9 +1039,7 @@ func TestRunServeRefLibraryExcludedDoesNotRelaunchPython(t *testing.T) {
 }
 
 func Test2764DevOnlyWorkspacePropagatesToNativeAndMCPManagers(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	home := testhome.Isolate(t)
 	t.Setenv("WGSEXTRACT_GUI_APP_DATA", "")
 	t.Setenv("WGSEXTRACT_GUI_APP_DATA_NAME", "")
 
@@ -1236,6 +1236,13 @@ exit 1
 	if len(loggedLines) < 2 {
 		t.Fatalf("expected 2 worker requests (native + MCP), got %d (%v)", len(loggedLines), loggedLines)
 	}
+	activity := jobs.DefaultServerActivityDir()
+	if rel, err := filepath.Rel(home, activity); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		t.Fatalf("default activity outside isolated home: %q", activity)
+	}
+	if info, err := os.Stat(activity); err != nil || !info.IsDir() {
+		t.Fatalf("default activity was not created: %v", err)
+	}
 	for i, line := range loggedLines[:2] {
 		var req map[string]any
 		if err := json.Unmarshal([]byte(line), &req); err != nil {
@@ -1284,6 +1291,17 @@ func findRepoPythonForMainTest(t *testing.T) string {
 	)
 	for _, cand := range candidates {
 		abs := cand
+		if cand == "python3" || cand == "python" {
+			other := "python"
+			if cand == "python" {
+				other = "python3"
+			}
+			found, err := testruntime.Python(t, cand, other)
+			if err != nil {
+				continue
+			}
+			abs = found
+		}
 		if strings.ContainsAny(cand, `/\`) {
 			var err error
 			abs, err = filepath.Abs(cand)

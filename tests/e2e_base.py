@@ -27,7 +27,10 @@ from wgsextract_cli.core.dependencies import (
     pixi_env_prefix,
 )
 from wgsextract_cli.core.file_lock import build_lock
-from wgsextract_cli.core.native_support import is_arm64_docker_host
+from wgsextract_cli.core.native_support import (
+    is_arm64_docker_host,
+    tool_unsupported_reason,
+)
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
 from wgsextract_cli.core.warnings import EXPECTED_TIME
@@ -421,6 +424,8 @@ class E2EBase:
         )
 
     def test_37_vcf_gatk_chrm(self) -> None:
+        if reason := tool_unsupported_reason("gatk"):
+            pytest.skip(reason)
         if not optional_tool_installed("gatk"):
             pytest.skip("GATK not found")
         self.run_real(

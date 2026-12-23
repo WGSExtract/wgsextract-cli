@@ -807,53 +807,124 @@ def run_pytest(
         ignore_cleanup_errors=True,
     ) as pycache_dir:
         env = _pytest_env(tree, Path(pycache_dir))
-        for attempt in range(2):
-            if attempt == 0:
-                attempt_timeout = timeout
-            else:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                attempt_timeout = remaining
-            junit_path.unlink(missing_ok=True)
-            exit_code, timed_out, stdout, stderr = _exec_pytest(
-                command, cwd=tree, env=env, timeout=attempt_timeout
-            )
-            if not (
-                attempt == 0
-                and sys.platform == "win32"
-                and not timed_out
-                and not junit_path.is_file()
-                and _is_windows_ntstatus_crash(exit_code)
-            ):
-                break
-        passed, failed, skipped, collection_errors = parse_junit(
-            junit_path, call_only=call_only
-        )
-        startup_error = (
-            used_xdist
-            and not timed_out
-            and _is_xdist_startup_error(exit_code, junit_path, stdout, stderr)
-        )
-        collection_mismatch = (
-            used_xdist
-            and not timed_out
-            and not startup_error
-            and _is_xdist_collection_mismatch(passed, failed, skipped, stdout, stderr)
-        )
-        if startup_error or collection_mismatch:
-            remaining = deadline - time.monotonic()
-            if remaining > 0:
+        original_collection_errors: tuple[tuple[str, str, str], ...] = ()
+        excluded_modules: set[str] = set()
+        for replay in range(2):
+            for attempt in range(2):
+                if attempt == 0 and replay == 0:
+                    attempt_timeout = timeout
+                else:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    attempt_timeout = remaining
                 junit_path.unlink(missing_ok=True)
-                retry_prefix = _DISABLE_XDIST_ARGS if startup_error else ()
-                serial_command = [*base_command, *retry_prefix, *extra_args, *targets]
                 exit_code, timed_out, stdout, stderr = _exec_pytest(
-                    serial_command, cwd=tree, env=env, timeout=remaining
+                    command, cwd=tree, env=env, timeout=attempt_timeout
                 )
-                passed, failed, skipped, collection_errors = parse_junit(
-                    junit_path, call_only=call_only
+                if not (
+                    attempt == 0
+                    and sys.platform == "win32"
+                    and not timed_out
+                    and not junit_path.is_file()
+                    and _is_windows_ntstatus_crash(exit_code)
+                ):
+                    break
+            passed, failed, skipped, collection_errors = parse_junit(
+                junit_path, call_only=call_only
+            )
+            startup_error = (
+                used_xdist
+                and not timed_out
+                and _is_xdist_startup_error(exit_code, junit_path, stdout, stderr)
+            )
+            collection_mismatch = (
+                used_xdist
+                and not timed_out
+                and not startup_error
+                and _is_xdist_collection_mismatch(
+                    passed, failed, skipped, stdout, stderr
                 )
-                used_xdist = False
+            )
+            if startup_error or collection_mismatch:
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    junit_path.unlink(missing_ok=True)
+                    retry_prefix = _DISABLE_XDIST_ARGS if startup_error else ()
+                    serial_command = [
+                        *base_command,
+                        *retry_prefix,
+                        *extra_args,
+                        *targets,
+                    ]
+                    exit_code, timed_out, stdout, stderr = _exec_pytest(
+                        serial_command, cwd=tree, env=env, timeout=remaining
+                    )
+                    passed, failed, skipped, collection_errors = parse_junit(
+                        junit_path, call_only=call_only
+                    )
+                    used_xdist = False
+                    parallel_args = retry_prefix
+            # A module skipped while collecting has no class name: no test ran.
+            ran_a_skip = any(classname for classname, _ in skipped)
+            if replay or timed_out or passed or failed or ran_a_skip:
+                break
+            if parse_junit_runner_errors(junit_path, stdout=stdout, stderr=stderr):
+                break
+            if not all(arg in extra_args for arg in PARENT_PYTEST_ARGS):
+                break
+            # A node ID in a module that can't load, or that skips itself while
+            # loading, makes pytest abort before any other tests run, even with
+            # --continue-on-collection-errors.
+            unloadable = {
+                name
+                for classname, name, message in collection_errors
+                if not classname and message == "collection failure"
+            } | {name for _, name in skipped}
+            collapsed = {
+                target.partition("::")[0]
+                for target in targets
+                if "::" in target
+                and target.partition("::")[0].removesuffix(".py").replace("/", ".")
+                in unloadable
+            }
+            if not collapsed or deadline - time.monotonic() <= 0:
+                break
+            original_collection_errors = collection_errors
+            excluded_modules = {
+                path.removesuffix(".py").replace("/", ".") for path in collapsed
+            }
+            targets = list(
+                dict.fromkeys(
+                    target.partition("::")[0]
+                    if target.partition("::")[0] in collapsed
+                    else target
+                    for target in targets
+                )
+            )
+            command = [*base_command, *parallel_args, *extra_args, *targets]
+            # Only test-body failures in the remaining selection can supply red.
+            call_only = True
+        if excluded_modules:
+            # If an import is flaky and succeeds on replay, whole-file collection
+            # can run unselected cases. None of that module's results are evidence.
+            def eligible(case: tuple[str, str]) -> bool:
+                return not any(
+                    case[0] == module or case[0].startswith(module + ".")
+                    for module in excluded_modules
+                )
+
+            passed = frozenset(case for case in passed if eligible(case))
+            failed = frozenset(case for case in failed if eligible(case))
+            skipped = frozenset(case for case in skipped if eligible(case))
+            collection_errors = tuple(
+                dict.fromkeys(
+                    (
+                        *original_collection_errors,
+                        *(error for error in collection_errors if eligible(error[:2])),
+                    )
+                )
+            )
     runner_errors = parse_junit_runner_errors(
         junit_path,
         stdout=stdout if used_xdist and exit_code != 0 else "",

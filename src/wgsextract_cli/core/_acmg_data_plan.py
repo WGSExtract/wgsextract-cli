@@ -15,7 +15,10 @@ from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.acmg_manifest import MANIFEST, load_manifest, site_data_of
 from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
-from wgsextract_cli.core.dependency_checks import get_tool_version
+from wgsextract_cli.core.dependency_checks import (
+    get_tool_version,
+    reported_tool_version,
+)
 from wgsextract_cli.core.download_progress import format_bytes
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.paths import expand_path
@@ -208,7 +211,7 @@ def fastvep_version() -> str:
     match = _SUPPORTED_FASTVEP.search(raw)
     if not match:
         raise WGSExtractError(
-            f"fastVEP 0.5 is needed (found: {raw.strip() or 'unknown'}); its "
+            f"fastVEP 0.5 is needed (found: {reported_tool_version(raw.strip()) or 'version not reported'}); its "
             "classifier and messages are what WGS Extract was validated with."
         )
     return match.group(0)

@@ -3,15 +3,16 @@
 import codecs
 import json
 import os
-import shutil
 import subprocess
 import tomllib
 from pathlib import Path
 
 import pytest
 
+from wgsextract_cli.core.runtime_discovery import runtime_on_path
+
 ROOT = Path(__file__).resolve().parents[1]
-POWERSHELL = shutil.which("powershell.exe") or shutil.which("pwsh")
+POWERSHELL = runtime_on_path("powershell.exe", "pwsh")
 SCRIPT = (
     ROOT / "gui/examples/WGSExtract/scripts/windows/bootstrap-wgsextract-config.ps1"
 )

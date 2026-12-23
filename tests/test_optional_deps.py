@@ -20,6 +20,7 @@ from wgsextract_cli.core.dependency_checks import (
     get_tool_version,
     verify_dependencies,
 )
+from wgsextract_cli.core.tool_catalog import host_label
 from wgsextract_cli.core.tool_commands import _split_windows_argv, _tool_command_parts
 from wgsextract_cli.core.utils import MissingDependencyError
 
@@ -107,15 +108,21 @@ def test_the_install_command_deps_check_offers_makes_the_tool_available(
 
 
 @posix_pixi
-def test_no_install_command_for_a_tool_this_platforms_lockfile_lacks(host, fake_pixi):
+@pytest.mark.parametrize("tool", ["pbmm2", "pbsv"])
+def test_no_install_command_for_a_tool_this_platforms_lockfile_lacks(
+    host, fake_pixi, tool
+):
     """pbmm2's environment exists here, but not pbmm2 (PacBio ships it for
     Linux only)."""
     fake_pixi.env("pacbio", locked=("sniffles",), installed=False)
 
     with pytest.raises(api.CommandFailed) as error:
-        api.tools.check(api.ToolsCheckParams(tool="pbmm2"))
+        api.tools.check(api.ToolsCheckParams(tool=tool))
 
-    assert str(error.value) == "Tool not found: pbmm2"
+    assert str(error.value) == (
+        f"{tool} isn't available on {host_label()}: "
+        "PacBio publishes it on Bioconda for Linux x64 only."
+    )
 
 
 def test_a_tool_in_a_folder_with_spaces_runs(host, monkeypatch):

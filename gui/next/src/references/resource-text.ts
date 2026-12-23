@@ -1,3 +1,4 @@
+import type { ResourceState } from "./api.ts";
 import { message } from "../locale.ts";
 
 export function resourceText() {
@@ -68,5 +69,8 @@ export function resourceText() {
     sameScope: message("next.references.sameScope"),
     ybrowseScope: message("next.references.ybrowseScope"),
   };
-  return { ...text, state: (status: "installed" | "missing" | "unindexed") => text[status] };
+  return {
+    ...text,
+    state: (status: ResourceState) => (status === "update" ? message("next.references.updateAvailable") : text[status]),
+  };
 }

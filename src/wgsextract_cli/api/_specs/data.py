@@ -171,7 +171,7 @@ class _DatasetOperation(_InLibrary, Params):
     ref: Path | None = ref_param()
     build: str | None = param(
         None,
-        help="Assembly build (e.g. hg38, hg19; yleaf also accepts t2t).",
+        help="Assembly build (e.g. hg38, hg19; dbsnp and yleaf also accept t2t).",
         choices=ALL_BUILDS,
     )
     release: str | None = param(
@@ -245,7 +245,7 @@ class _DatasetOperation(_InLibrary, Params):
                 raise UsageError(f"--build does not apply to {ds!r}.")
             if ds == "regulatory" and self.build != "hg38":
                 raise UsageError("regulatory only supports --build hg38.")
-            if ds != "yleaf" and self.build == "t2t":
+            if ds not in ("dbsnp", "yleaf") and self.build == "t2t":
                 raise UsageError(f"--build must be hg38 or hg19 for {ds!r}, not 't2t'.")
         if self.release is not None and ds != "gnomad":
             raise UsageError(f"--release only applies to 'gnomad', not {ds!r}.")

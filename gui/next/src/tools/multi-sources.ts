@@ -172,6 +172,7 @@ export interface PeopleSourceRow {
   person: Person;
   files: PickedSource[];
   reason: string;
+  reasonIsAbsence?: boolean;
   warning?: string;
 }
 
@@ -229,17 +230,22 @@ export function peopleFor(rule: SourceRule, library?: Library): PeopleSourceRow[
     const files = person.files
       .flatMap((file) => librarySource(rule, file, person) ?? [])
       .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    const needsIndex =
+      rule.indexedReads &&
+      person.files.some(
+        (file) => file.readiness?.index === "missing" && alignment.test(file.location ?? file.path ?? "")
+      );
+    const onlyMicroarray =
+      rule.indexedReads && person.files.every(({ tag }) => ["RAW", "KIT"].includes(tag.toUpperCase()));
+    const reasonIsAbsence = !person.files.length || (!needsIndex && !onlyMicroarray);
     const reason = !person.files.length
       ? "No files in the Library."
-      : rule.indexedReads &&
-          person.files.some(
-            (file) => file.readiness?.index === "missing" && alignment.test(file.location ?? file.path ?? "")
-          )
+      : needsIndex
         ? "Create an index for this person’s BAM or CRAM first."
-        : rule.indexedReads && person.files.every(({ tag }) => ["RAW", "KIT"].includes(tag.toUpperCase()))
+        : onlyMicroarray
           ? "Only microarray files. Relatedness needs a genome, VCF or sketch."
           : `No compatible file. This tool needs ${rule.accepts}.`;
-    return { person, files, reason };
+    return { person, files, reason, reasonIsAbsence };
   });
 }
 

@@ -316,7 +316,9 @@
 "app.nextSetup.updateAvailable" = "Atualização disponível: %{version}"  # i18n-source-hash:f4e1d476
 "app.nextSetup.updateCheck" = "Verificar atualizações…"  # i18n-source-hash:e7acf742
 "app.nextSetup.updateCurrent" = "Você está usando a versão mais recente."  # i18n-source-hash:af04d57a
+"app.nextSetup.updateNeeded" = "As ferramentas de análise precisam ser configuradas. Execute a configuração para concluir a preparação do WGS Extract."  # i18n-source-hash:3344ec78
 "app.nextSetup.updateNotes" = "Notas da versão"  # i18n-source-hash:cd5af734
+"app.nextSetup.updateOffline" = "A configuração precisa de acesso à rede. Você ainda pode consultar sua biblioteca e os resultados salvos."  # i18n-source-hash:424d1099
 "app.nextSetup.updateOpenAbout" = "Abrir Sobre"  # i18n-source-hash:1f552608
 "app.page.empty.title" = "Nenhuma página"  # i18n-source-hash:d269aee1
 "app.pathPicker.chooseButton.title" = "Escolher..."  # i18n-source-hash:1f77e839
@@ -1058,7 +1060,7 @@
 "next.data.choice.minimap2" = "Minimap2"  # i18n-ignore
 "next.data.choice.mirror-ebi" = "Ensembl EBI"  # i18n-ignore
 "next.data.choice.mirror-uk" = "Ensembl UK"  # i18n-ignore
-"next.data.choice.mitotree-rcrs" = "MitoTree (rCRS)"  # i18n-ignore
+"next.data.choice.mitotree-rcrs" = "FTDNA Mitotree"  # i18n-ignore
 "next.data.choice.mixed" = "Misto"  # i18n-source-hash:c0dcb865
 "next.data.choice.multi-tester" = "Várias pessoas"  # i18n-source-hash:ebfe61c2
 "next.data.choice.none" = "Nenhum"  # i18n-source-hash:6eef6648
@@ -1154,7 +1156,7 @@
 "next.data.field.after-help" = "Escolha o arquivo .manifest.json da execução posterior para a mesma tarefa e amostra."  # i18n-source-hash:8e17f92a
 "next.data.field.align-gpu-help" = "Alinhar em uma GPU NVIDIA com Parabricks (Linux, Docker). Leituras Nanopore precisam de alinhamento na CPU para manter as tags de metilação."  # i18n-source-hash:e0767dd2
 "next.data.field.aligner-index" = "Índice do alinhador a criar"  # i18n-source-hash:7f9e9342
-"next.data.field.aligner-index-help" = "O índice do bwa-mem2 alinha mais rápido, mas usa cerca de 17 GB de memória para um genoma humano. Com downloads permitidos, o índice hs38DH é baixado; criar qualquer outro exige cerca de 90 GB de memória."  # i18n-source-hash:12cd9f04
+"next.data.field.aligner-index-help" = "O índice do bwa-mem2 acelera o alinhamento, mas usa cerca de 17 GB de memória para um genoma humano. Se os downloads estiverem permitidos, o índice bwa-mem2 para hs38DH será baixado. Criar um índice bwa-mem2 para outra referência humana exige cerca de 90 GB de memória."  # i18n-source-hash:ac5d1e00
 "next.data.field.alignment-preset" = "Predefinição de alinhamento"  # i18n-source-hash:5ca5549a
 "next.data.field.alignment-preset-help" = "Aplica-se apenas ao minimap2 ou pbmm2. Deixe em branco para map-hifi em leituras PacBio ou map-ont em leituras Nanopore."  # i18n-source-hash:dada6a4b
 "next.data.field.alignment-reference" = "FASTA de referência para o alinhamento"  # i18n-source-hash:f3ecbbc5
@@ -1401,6 +1403,7 @@
 "next.data.field.output-profile" = "Perfil de saída CRAM"  # i18n-source-hash:f2731555
 "next.data.field.output-r2" = "FASTQ de saída da Leitura 2"  # i18n-source-hash:d3be1f9c
 "next.data.field.output-r2-help" = "Novo caminho FASTQ sem compressão para a leitura 2. Obrigatório ao restaurar um arquivo pareado."  # i18n-source-hash:a5850cdb
+"next.data.field.output-r2-quality-help" = "Novo caminho FASTQ para a leitura 2. O arquivo é gravado com compressão BGZF."  # i18n-source-hash:8fa03c34
 "next.data.field.pacbio" = "Leituras PacBio HiFi"  # i18n-source-hash:9f3558c7
 "next.data.field.paint" = "Pintura cromossômica"  # i18n-source-hash:021785df
 "next.data.field.paint-help" = "Também colorir cada trecho de cada cromossomo pela sua ancestralidade provável, por continente. Um BAM/CRAM ou gVCF é lido pelo seu FASTA diploide, criado primeiro quando não existir. Um BAM/CRAM raso demais para chamadas diploides é lido diretamente."  # i18n-source-hash:9750ebbb
@@ -1451,6 +1454,8 @@
 "next.data.field.reference-code" = "Código de referência"  # i18n-source-hash:b2acd6af
 "next.data.field.reference-code-help" = "Substitui o código de referência no cabeçalho de saída. Deixe em branco para usar o código da referência escolhida."  # i18n-source-hash:d69e965a
 "next.data.field.reference-evidence" = "Evidências de referência"  # i18n-source-hash:5926284e
+"next.data.field.reference-index-preset" = "Predefinição do índice para leituras longas"  # i18n-source-hash:e7d39872
+"next.data.field.reference-index-preset-help" = "Escolha a predefinição que você usa para alinhar suas leituras longas. A escolha é obrigatória para o minimap2. Deixe o campo em branco para outros alinhadores. Um índice para um genoma humano ocupa cerca de 6–7 GB no disco e requer cerca de 13 GB de memória para ser criado."  # i18n-source-hash:d2a1bc67
 "next.data.field.reference-library" = "Biblioteca de referências"  # i18n-source-hash:188f9921
 "next.data.field.region-set" = "Conjunto de regiões"  # i18n-source-hash:f050f5d0
 "next.data.field.region-set-help" = "Promotores RefSeq, ilhas CpG mascaradas da UCSC ou DMRs com imprinting só para pesquisa (apenas GRCh38)."  # i18n-source-hash:2e1f158e
@@ -1957,6 +1962,7 @@
 "next.data.recipe.optionally-compare-the-estimates-with-known" = "Opcionalmente, comparar as estimativas com papéis familiares conhecidos."  # i18n-source-hash:aff5686b
 "next.data.recipe.optionally-enter-comma-separated-styles-such" = "Opcionalmente insira estilos separados por vírgulas, como 23andme, ancestralidade, ftdna ou myheritage."  # i18n-source-hash:e01cba58
 "next.data.recipe.other-format-ids" = "Outros IDs de formato"  # i18n-source-hash:a72efe5f
+"next.data.recipe.other-tree-ids" = "Outros IDs de árvore"  # i18n-source-hash:ce2aafb1
 "next.data.recipe.other-variant-files" = "Outros arquivos variantes"  # i18n-source-hash:c98d16c7
 "next.data.recipe.output" = "Saída"  # i18n-source-hash:4bed3361
 "next.data.recipe.output-folder" = "Pasta de saída"  # i18n-source-hash:0fba55f0
@@ -3940,6 +3946,16 @@
 "next.learn.title" = "Aprender"  # i18n-source-hash:b048378e
 "next.learn.unknownTerm" = "Não foi encontrada a entrada do Glossário."  # i18n-source-hash:a8a8aefe
 "next.library.indexSubmissionChecking" = "Um envio anterior de índice ainda está sendo verificado. Veja Resultados em lote."  # i18n-source-hash:fbb730ee
+"next.library.limit.accessOnly" = "Permitir apenas acesso está ativado, então pastas permitidas menores não mudarão a lista Meus genomas; abra o arquivo diretamente em uma ferramenta."  # i18n-source-hash:9fd1f5f2
+"next.library.limit.added" = "Este arquivo foi adicionado, mas não aparece nesta lista incompleta. O arquivo em si está seguro e ainda pode ser aberto diretamente em uma ferramenta."  # i18n-source-hash:7054ef86
+"next.library.limit.count.one" = "A Biblioteca parou após listar %{count} arquivo."  # i18n-source-hash:6412681e
+"next.library.limit.count.other" = "A Biblioteca parou após listar %{count} arquivos."  # i18n-source-hash:824bd526
+"next.library.limit.linkedNotListed" = "Um arquivo vinculado não está listado nesta Biblioteca incompleta."  # i18n-source-hash:dfc73089
+"next.library.limit.local" = "Para ver o restante, escolha pastas menores nas Configurações, em"  # i18n-source-hash:6e909476
+"next.library.limit.none" = "A Biblioteca parou antes de listar arquivos."  # i18n-source-hash:4de7ec12
+"next.library.limit.notListed" = "Não encontrado entre as pessoas e os arquivos listados."  # i18n-source-hash:ff0314e5
+"next.library.limit.remote" = "Peça à pessoa que gerencia esta Biblioteca ajuda para encontrar os arquivos que faltam."  # i18n-source-hash:1e45824b
+"next.library.limit.title" = "Algumas pessoas e arquivos não estão listados."  # i18n-source-hash:6e475a33
 "next.library.multiSelect.barLabel" = "Pessoas selecionadas"  # i18n-source-hash:49a953a1
 "next.library.multiSelect.clear" = "Limpar seleção"  # i18n-source-hash:247fd631
 "next.library.multiSelect.noTasksFit" = "Nenhuma tarefa com várias pessoas se aplica a estes arquivos."  # i18n-source-hash:54b46e01
@@ -4032,6 +4048,10 @@
 "next.library.summary.person" = "Pessoa"  # i18n-source-hash:8c41ae88
 "next.library.summary.search" = "Filtrar pessoas ou arquivos"  # i18n-source-hash:42098b98
 "next.library.summary.view" = "Visualização da biblioteca"  # i18n-source-hash:58c2a275
+"next.libraryFolder.link" = "Esta pasta é um link. Escolha a pasta real."  # i18n-source-hash:2552e978
+"next.libraryFolder.linkTarget" = "Esta pasta é um link. Escolha a pasta real: %{folder}"  # i18n-source-hash:e694a2f3
+"next.libraryFolder.missing" = "Esta pasta não foi encontrada. Verifique sua localização ou reconecte a unidade."  # i18n-source-hash:b92220b8
+"next.libraryFolder.unreadable" = "Não foi possível ler esta pasta. Verifique suas permissões e tente novamente."  # i18n-source-hash:f1260fd7
 "next.libraryMeta.batchUnlistConfirm" = "Ocultar arquivos"  # i18n-source-hash:bf4f0962
 "next.libraryMeta.batchUnlistDeleteInstructions" = "Para excluir estes arquivos por conta própria e liberar espaço em disco, remova-os manualmente no seu gerenciador de arquivos (Finder, Explorador de Arquivos ou o gerenciador de arquivos do sistema)."  # i18n-source-hash:bf199299
 "next.libraryMeta.batchUnlistHelp" = "Por medida de segurança, para que arquivos genômicos e de sequenciamento insubstituíveis nunca sejam excluídos do disco por engano, o WGS Extract apenas oculta os arquivos selecionados para esta pessoa e na sua biblioteca, mantendo os arquivos intactos no disco. Você pode restaurá-los depois em Arquivos não listados."  # i18n-source-hash:b6cb3b51
@@ -4080,6 +4100,9 @@
 "next.lineage.links.group" = "Links externos para %{haplogroup}"  # i18n-source-hash:c1cb6776
 "next.lineage.links.hras" = "HRAS"  # i18n-ignore
 "next.lineage.links.hrasTitle" = "Abre hras.yseq.net com o haplogrupo %{haplogroup}"  # i18n-source-hash:60068a82
+"next.lineage.links.theytree" = "TheYtree"  # i18n-ignore
+"next.lineage.links.theytreeMtTitle" = "Abre www.theytree.com (MT Tree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:8392c4a7
+"next.lineage.links.theytreeYTitle" = "Abre www.theytree.com (Y Tree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:f6362e0b
 "next.lineage.links.yfull" = "YFull"  # i18n-ignore
 "next.lineage.links.yfullMtTitle" = "Abre www.yfull.com (MTree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:fd5b20bb
 "next.lineage.links.yfullYTitle" = "Abre www.yfull.com (YTree) com o haplogrupo %{haplogroup}"  # i18n-source-hash:f5fc5488
@@ -4306,6 +4329,7 @@
 "next.recipe.yLesson" = "Marcadores do Y rastreiam uma linhagem paterna. A versão da árvore e os marcadores ausentes afetam a resolução."  # i18n-source-hash:1411b4f9
 "next.recipe.yOutput" = "Evidências do haplogrupo paterno"  # i18n-source-hash:bedf7605
 "next.recipe.ySummary" = "Marcadores do Y rastreiam uma linhagem paterna."  # i18n-source-hash:738a104d
+"next.recipe.yTreeHelp" = "Escolha uma ou mais árvores de haplogrupos Y-DNA para chamar na mesma execução (padrão: YFull). FamilyTreeDNA é apenas para uso não comercial."  # i18n-source-hash:015c0f1a
 "next.referenceReadiness.downloadGenome" = "Revisar e baixar"  # i18n-source-hash:c51d5ee5
 "next.referenceReadiness.genomeAlreadyT2t" = "A entrada já está em T2T CHM13 — extrai chrY e chrM diretamente."  # i18n-source-hash:c3418cdc
 "next.referenceReadiness.genomeInstalled" = "Instalado — pronto para o realinhamento."  # i18n-source-hash:1aa3277e
@@ -4447,7 +4471,7 @@
 "next.references.meta.cadd.purpose" = "Pontuações CADD v1.7 de nocividade em todo o genoma para SNVs e indels (GRCh37 e GRCh38)."  # i18n-source-hash:71f3ee39
 "next.references.meta.clinvar.purpose" = "Significância clínica e associações de doenças (GRCh37 e GRCh38) para anotação, Página do Gene e relatórios."  # i18n-source-hash:100ff5dd
 "next.references.meta.cytobands.purpose" = "Tabelas de bandas cromossômicas da UCSC para a faixa de ideograma do Visualizador de Genoma."  # i18n-source-hash:91664b38
-"next.references.meta.dbsnp.purpose" = "SNPs humanos comuns NCBI dbSNP b151 (~37M rsIDs) e índice de consulta SQLite."  # i18n-source-hash:63aca667
+"next.references.meta.dbsnp.purpose" = "rsIDs humanos comuns do NCBI dbSNP 157, com um índice SQLite para busca de rsIDs offline."  # i18n-source-hash:bebf7d87
 "next.references.meta.geneMap.purpose" = "Intervalos gênicos e modelos de éxons RefSeq (GRCh37 e GRCh38) para filtragem de genes e Visualizador de Genoma."  # i18n-source-hash:8645b0b3
 "next.references.meta.gerp.purpose" = "Pontuações RS de conservação evolutiva GERP++ (bigWig) para anotação e faixas do Visualizador de Genoma."  # i18n-source-hash:c94fcf78
 "next.references.meta.gnomad.purpose" = "Frequências alélicas populacionais (v2.1.1 / v4.1) para filtragem de variantes raras, Página do Gene e Visualizador."  # i18n-source-hash:e6ac7c83
@@ -4641,6 +4665,10 @@
 "next.remoteSignIn.title" = "Entrar no WGS Extract"  # i18n-source-hash:a2b077a8
 "next.remoteSignIn.wrongPassword" = "Senha incorreta. Tente novamente."  # i18n-source-hash:d8f714b3
 "next.scan.addToExisting" = "Adicionar a pessoa existente"  # i18n-source-hash:ce3ec26d
+"next.scan.addedNotListed.one" = "Adicionado, mas não listado nesta Biblioteca incompleta:"  # i18n-source-hash:83ec0a12
+"next.scan.addedNotListed.other" = "Adicionados, mas não listados nesta Biblioteca incompleta:"  # i18n-source-hash:83ec0a12
+"next.scan.addedSafe.one" = "Este arquivo está seguro e ainda pode ser aberto diretamente em uma ferramenta."  # i18n-source-hash:d31f491c
+"next.scan.addedSafe.other" = "Estes arquivos estão seguros e ainda podem ser abertos diretamente em uma ferramenta."  # i18n-source-hash:8dc89ffd
 "next.scan.cancelDeep" = "Cancelar análise"  # i18n-source-hash:b37844ba
 "next.scan.cancelFailed" = "Não foi possível cancelar a análise aprofundada. Tente novamente."  # i18n-source-hash:cc40fac4
 "next.scan.checkAgain" = "Verificar novamente"  # i18n-source-hash:e185048c
@@ -7016,9 +7044,11 @@
 "viewer.addTrack" = "Adicionar trilha"  # i18n-source-hash:316cad87
 "viewer.addTrackEmpty" = "Nenhuma trilha compatível encontrada na biblioteca."  # i18n-source-hash:c77153b4
 "viewer.addTrackFilter" = "Filtrar por pessoa, nome do arquivo ou formato…"  # i18n-source-hash:2b7924eb
+"viewer.addTrackIncomplete" = "Algumas pessoas e arquivos não estão listados. Você ainda pode abrir um arquivo diretamente se não o encontrar aqui."  # i18n-source-hash:3168b6e3
 "viewer.addTrackLoaded" = "Carregada"  # i18n-source-hash:6db90a0a
 "viewer.addTrackLoading" = "Carregando trilhas da biblioteca…"  # i18n-source-hash:5ab05e69
 "viewer.addTrackNeedsFix" = "Precisa de índice"  # i18n-source-hash:640d8259
+"viewer.addTrackNotListed" = "Não encontrado entre as pessoas e os arquivos listados."  # i18n-source-hash:ff0314e5
 "viewer.addTrackOnlineOnly" = "Somente online"  # i18n-source-hash:f79cb9ff
 "viewer.addTrackTitle" = "Adicionar trilha da biblioteca"  # i18n-source-hash:12902048
 "viewer.addTrackTooltip" = "Adicionar outra trilha das bibliotecas de genomas disponíveis."  # i18n-source-hash:8ebc71ac
@@ -7065,8 +7095,8 @@
 "viewer.navigation" = "Posição ou símbolo de gene RefSeq"  # i18n-source-hash:3020fced
 "viewer.navigationCoordsOnly" = "Posição"  # i18n-source-hash:cf1c85ad
 "viewer.navigationHelpCoordsOnly" = "Digite uma posição inclusiva baseada em 1 (por exemplo chr1:1000-2000)."  # i18n-source-hash:d66a0d43
-"viewer.navigationHelpWithRsid" = "Digite uma posição inclusiva baseada em 1 (chr1:1000-2000), um símbolo de gene RefSeq exato (APOE) ou um rsID comum (rs429358). Apenas os rsIDs humanos mais comuns (~37 milhões do dbSNP) estão carregados e disponíveis localmente; as buscas usam apenas bancos de dados de referência locais instalados, sem consulta pública."  # i18n-source-hash:5bbbf053
-"viewer.navigationHelpWithRsidOnly" = "Digite uma posição inclusiva baseada em 1 (chr1:1000-2000) ou um rsID comum (rs429358). Apenas os rsIDs humanos mais comuns (~37 milhões do dbSNP) estão carregados e disponíveis localmente; sem consulta pública."  # i18n-source-hash:4332d96d
+"viewer.navigationHelpWithRsid" = "Digite uma posição inclusiva baseada em 1 (chr1:1000-2000), um símbolo de gene RefSeq exato (APOE) ou um rsID comum (rs429358). Apenas os rsIDs humanos mais comuns (mais de 40 milhões do dbSNP) estão carregados e disponíveis localmente; as buscas usam apenas bancos de dados de referência locais instalados, sem consulta pública."  # i18n-source-hash:36b03570
+"viewer.navigationHelpWithRsidOnly" = "Digite uma posição inclusiva baseada em 1 (chr1:1000-2000) ou um rsID comum (rs429358). Apenas os rsIDs humanos mais comuns (mais de 40 milhões do dbSNP) estão carregados e disponíveis localmente; sem consulta pública."  # i18n-source-hash:00d88dce
 "viewer.navigationWithRsid" = "Posição, símbolo de gene RefSeq ou rsID comum"  # i18n-source-hash:96b2421c
 "viewer.navigationWithRsidOnly" = "Posição ou rsID comum"  # i18n-source-hash:e7a60b99
 "viewer.nextApplyOverlays" = "Aplicar faixas adicionais"  # i18n-source-hash:90c73b2c
@@ -7078,6 +7108,7 @@
 "viewer.nextViewAt" = "Ver na posição %{locus}"  # i18n-source-hash:2daacfe1
 "viewer.open" = "Abrir arquivos locais"  # i18n-source-hash:71b77366
 "viewer.openLibrary" = "Abrir arquivo da biblioteca"  # i18n-source-hash:a91e3d1e
+"viewer.openSetup" = "Configuração"  # i18n-source-hash:cdd7bb28
 "viewer.privacy" = "A visualização local fica neste computador. A visualização remota envia caminhos e solicitações de intervalos de bytes ao servidor escolhido somente após seu consentimento. Não são usadas referências nem buscas públicas."  # i18n-source-hash:da1aeff4
 "viewer.ready" = "Trilhas locais carregadas. Arraste para navegar, amplie para ver bases individuais ou clique em uma leitura ou variante para ver detalhes."  # i18n-source-hash:f136d021
 "viewer.reference" = "FASTA de referência local e índice"  # i18n-source-hash:2844ca6e
@@ -7121,6 +7152,7 @@
 "viewer.rsidMissing" = "rsIDs comuns do dbSNP (%{file}) não está instalado para %{build}. Abra a página Dados de Referência para baixar rsIDs Comuns do dbSNP (%{build}) e reabra este arquivo. Leituras e coordenadas continuam disponíveis; o visualizador não baixa nada."  # i18n-source-hash:f54262c1
 "viewer.rsidNotFound" = "rsID não encontrado no índice de rsIDs comuns do dbSNP instalado para esta referência. Verifique o rsID ou navegue por símbolo de gene ou coordenadas."  # i18n-source-hash:575dbe4e
 "viewer.rsidSearchUnavailable" = "A busca por rsID requer o banco de dados de rsIDs comuns do dbSNP para esta montagem de referência. Abra a página Dados de Referência para baixar rsIDs Comuns do dbSNP e reabra este arquivo."  # i18n-source-hash:f1da0a0b
+"viewer.setupRequired" = "O WGS Extract não conseguiu iniciar seus programas incluídos. Abra a Configuração para verificar a instalação."  # i18n-source-hash:f1b99e37
 "viewer.showInViewer" = "Mostrar no visualizador"  # i18n-source-hash:155bc8f9
 "viewer.showTrack" = "Mostrar %{track}"  # i18n-source-hash:ebe7a7db
 "viewer.snapshot" = "Captura"  # i18n-source-hash:b08ae37e

@@ -356,7 +356,7 @@ def test_2772_build_mt_tree_reroots_to_rcrs_and_validates_custom_mt_config(
     )
     params = LineageMtParams(input=vcf, tree="theytree")
     missing_for_custom = preflight_analysis_data.missing_analysis_data(params, None)
-    assert all("theytree" not in str(asset).lower() for asset in missing_for_custom)
+    assert all("theytree" not in asset.label.lower() for asset in missing_for_custom)
 
     file_params = LineageMtParams(input=vcf, tree_file=out_dir / "tree.yaml")
     assert preflight_analysis_data.missing_analysis_data(file_params, None) == []
@@ -420,9 +420,9 @@ def test_2772_theytree_outbound_links_and_result_card() -> None:
     assert tree_links_for("theytree", "O-M122") == [
         ("TheYtree", "https://www.theytree.com/tree/O-M122")
     ]
-    # MT TheYtree per-clade URL awaits confirmation; falls back to standard MT links.
-    mt_links = dict(tree_links_for("theytree-rcrs", "B4a", mitochondrial=True))
-    assert "YFull mtDNA" in mt_links
+    assert tree_links_for("theytree-rcrs", "B4a", mitochondrial=True) == [
+        ("TheYtree mtDNA", "https://www.theytree.com/en/mtintro/B4a")
+    ]
     assert "www.theytree.com" not in _PUBLIC_HOSTS
     redacted = Redactor().text("TheYtree: https://www.theytree.com/tree/O-M122")
     assert "O-M122" not in redacted

@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -1674,3 +1675,43 @@ def test_2606_p7_benchmark_subprocess_honors_execution_monkeypatches(
     assert (
         _subprocess._tool_active_for_benchmark("sambamba", "/usr/bin/sambamba") is True
     )
+
+
+def test_machine_stats_preserve_report_when_native_cpu_frequency_is_unavailable(
+    tmp_path, monkeypatch
+):
+    import psutil
+
+    def unavailable_frequency():
+        raise SystemError(
+            "<built-in function cpu_freq> returned a result with an exception set"
+        )
+
+    # psutil has no cpu_freq at all on virtual Macs.
+    monkeypatch.setattr(psutil, "cpu_freq", unavailable_frequency, raising=False)
+    stats = machine._machine_stats(tmp_path)
+    assert stats["cpu_frequency"] is None
+    assert stats["architecture"] == platform.machine()
+    assert stats["logical_cores"] == psutil.cpu_count(logical=True)
+    assert stats["ram_total"] == machine._format_bytes(psutil.virtual_memory().total)
+
+
+def test_2969_benchmark_unknown_version_text_and_markdown(tmp_path, monkeypatch):
+    _steps(monkeypatch, tmp_path, "dev fake-data")
+    monkeypatch.setattr(environment, "get_tool_path", lambda tool: "/bin/" + tool)
+    monkeypatch.setattr(environment, "get_tool_version", lambda tool: "Unknown")
+    monkeypatch.setattr(environment, "get_tool_runtime", lambda path: "native")
+
+    result = _run(tmp_path, dataset="fake")
+
+    assert result.exit_code == 1
+    assert (
+        "  samtools [required, active] - BAM/CRAM/FASTA indexing and conversion | native: /bin/samtools | version unavailable"
+        in result.text.splitlines()
+    )
+    (report,) = tmp_path.glob("runs/*/benchmark_report.md")
+    assert (
+        "| samtools | True | active | native | `/bin/samtools` | version unavailable | BAM/CRAM/FASTA indexing and conversion |"
+        in report.read_text().splitlines()
+    )
+    assert _report(tmp_path)["metadata"]["external_tools"][0]["version"] == "Unknown"

@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 type stubParityPreflight struct {
@@ -179,14 +179,14 @@ func startParityTestServer(
 	allowRefRemoval bool,
 ) (*Server, *httptest.Server, string, *jobs.Manager, *library.Service) {
 	t.Helper()
-	stateDir := t.TempDir()
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	stateDir := realServerTempDir(t)
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:           filepath.Join(stateDir, "jobs"),
 		Allowed:           allowed,
 		Spawner:           spawner,
 		DesktopDataDir:    filepath.Join(stateDir, "desktop"),
 		ServerActivityDir: filepath.Join(stateDir, "activity"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -532,13 +532,13 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 	}
 
 	stateDir := t.TempDir()
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:           filepath.Join(stateDir, "jobs"),
 		Allowed:           []string{allowedDir},
 		Spawner:           spawner,
 		DesktopDataDir:    filepath.Join(stateDir, "desktop"),
 		ServerActivityDir: filepath.Join(stateDir, "activity"),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +613,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 
 func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realServerTempDir(t)
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {
 		t.Fatal(err)
@@ -779,7 +779,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 
 func TestNativeGuardedConversionRemovalAndLabFileProtected(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realServerTempDir(t)
 	personDir := filepath.Join(root, "Dave")
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -976,7 +976,7 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 
 func TestConversionReceiptPreservesNonRepresentableNanosecondInt64(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realServerTempDir(t)
 	personDir := filepath.Join(root, "Eve")
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -1078,7 +1078,7 @@ origin = "generated"
 
 func TestLibraryImportSerializedWithRootRevocationAndMutations(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realServerTempDir(t)
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {
 		t.Fatal(err)
@@ -1143,7 +1143,7 @@ func TestLibraryImportSerializedWithRootRevocationAndMutations(t *testing.T) {
 
 func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realServerTempDir(t)
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {
 		t.Fatal(err)
@@ -1191,11 +1191,11 @@ func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	newRoot := t.TempDir()
+	newRoot := realServerTempDir(t)
 	newLib := library.NewService(library.Options{
 		AllowedRoots:  []string{newRoot},
 		MyGenomesRoot: newRoot,
-		RegistryPath:  filepath.Join(t.TempDir(), "library.json"),
+		RegistryPath:  filepath.Join(realServerTempDir(t), "library.json"),
 	})
 	srv.UpdateNativeLibrary(newLib)
 
@@ -1223,7 +1223,7 @@ func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 }
 
 func TestDeepScanChunkedPlanAndReapsChildOnOversizedLine(t *testing.T) {
-	py, err := exec.LookPath("python3")
+	py, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
 		t.Skip("python3 not found")
 	}

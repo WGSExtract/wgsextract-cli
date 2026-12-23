@@ -1,5 +1,6 @@
 <script lang="ts">
   import { message } from "../locale.ts";
+  import { useLibraryCatalog } from "../library-catalog-context.ts";
   import { ArrowDown, ArrowUp } from "@lucide/svelte";
   import Avatar from "../components/Avatar.svelte";
   import type { Library } from "../library.ts";
@@ -14,6 +15,8 @@
     type SourceRule,
   } from "./multi-sources.ts";
 
+  const catalog = useLibraryCatalog();
+
   let {
     rule,
     library,
@@ -21,6 +24,7 @@
     disabled,
     error,
     linkedMissing = false,
+    linkedNotListed = false,
     change,
     fixedPeople,
   }: {
@@ -31,6 +35,7 @@
     disabled: boolean;
     error?: string;
     linkedMissing?: boolean;
+    linkedNotListed?: boolean;
     change: (next: PickedSource[]) => void;
   } = $props();
   const people = $derived(fixedPeople ?? peopleFor(rule, library));
@@ -128,7 +133,7 @@
     </p>{/if}
   {#if people.length}
     <ul class="people" aria-label={message("next.ui.tools.multiSources.library-people")}>
-      {#each people as { person, files, reason, warning } (person.id)}
+      {#each people as { person, files, reason, reasonIsAbsence, warning } (person.id)}
         {@const picks = selected.filter((entry) => entry.person?.id === person.id)}
         {@const [first] = picks.length ? picks : files}
         {@const blocked = owner && owner.id !== person.id}
@@ -149,7 +154,9 @@
             <span class="person-copy">
               <strong>{person.name}</strong>
               <span class="hint" id={`${id}-${person.id}`}>
-                {#if !first}{reason}
+                {#if !first}{reasonIsAbsence && (catalog.truncated() || library?.truncated)
+                    ? message("next.library.limit.notListed")
+                    : reason}
                 {:else if blocked}{message("next.ui.tools.multiSources.choose-files-from-one-person-at")}
                 {:else}
                   {first.name}{picks.length > 1
@@ -215,7 +222,13 @@
       {/each}
     </ul>
   {:else if library}
-    <p class="hint">{message("next.ui.tools.multiSources.no-people-in-the-library-add")}</p>
+    <p class="hint" role="status">
+      {message(
+        catalog.truncated() || library?.truncated
+          ? "next.library.limit.notListed"
+          : "next.ui.tools.multiSources.no-people-in-the-library-add"
+      )}
+    </p>
   {/if}
   {#if unassigned.length}
     <details class="unassigned">
@@ -316,7 +329,13 @@
   {#if selected.some(({ file }) => !file)}<p class="hint">
       {message("next.ui.tools.multiSources.links-restore-library-files-only-add")}
     </p>{/if}
-  {#if linkedMissing}<p class="hint">{message("next.ui.tools.multiSources.a-linked-file-is-not-available")}</p>{/if}
+  {#if linkedMissing}<p class="hint" role="status">
+      {message(
+        linkedNotListed
+          ? "next.library.limit.linkedNotListed"
+          : "next.ui.tools.multiSources.a-linked-file-is-not-available"
+      )}
+    </p>{/if}
   {#if notice || error}<p class="problem" role="alert">{notice || error}</p>{/if}
 </section>
 

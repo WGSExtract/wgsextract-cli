@@ -318,8 +318,9 @@ def test_repair_bam_reads_cram_with_reference(tmp_path):
 
 
 def test_repair_bam_cram_with_missing_reference_fails(tmp_path):
-    cram = tmp_path / "bigy.cram"
-    cram.write_bytes(b"")
+    ref = write_fasta(tmp_path / "ref.fa", {"chrY": _GENOME})
+    cram = _ftdna_bam(tmp_path / "bigy.cram", "-C", ref)
+    Path(ref).unlink()
     with pytest.raises(WGSExtractError, match="No reference FASTA"):
         run_wgsextract(
             "reads", "repair", "--input", str(cram), "--ref",

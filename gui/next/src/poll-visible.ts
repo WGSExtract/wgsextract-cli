@@ -29,10 +29,12 @@ function documentEvents(): Pick<Document, "addEventListener" | "removeEventListe
  * - Pauses scheduling whenever `document.hidden` is true.
  * - Refreshes once immediately on `visibilitychange` when returning to visible.
  * - The callback may return the next delay in milliseconds, `undefined` to use
- *   `defaultIntervalMs`, or `null` to stop polling.
+ *   `defaultIntervalMs`, `"pause"` to wait for focus/visibility, or `null` to stop.
  */
 export function pollWhileVisible(
-  task: (signal: AbortSignal) => Promise<number | null | undefined | void> | number | null | undefined | void,
+  task: (
+    signal: AbortSignal
+  ) => Promise<number | "pause" | null | undefined | void> | number | "pause" | null | undefined | void,
   defaultIntervalMs: number,
   options: PollWhileVisibleOptions = {}
 ): () => void {
@@ -78,7 +80,7 @@ export function pollWhileVisible(
     }
     clearTimer();
     inFlight = true;
-    let nextDelay: number | null | undefined | void = defaultIntervalMs;
+    let nextDelay: number | "pause" | null | undefined | void = defaultIntervalMs;
     try {
       nextDelay = await task(scope.signal);
     } catch {
@@ -98,7 +100,7 @@ export function pollWhileVisible(
         return;
       }
     }
-    schedule(typeof nextDelay === "number" ? nextDelay : defaultIntervalMs);
+    if (nextDelay !== "pause") schedule(typeof nextDelay === "number" ? nextDelay : defaultIntervalMs);
   };
 
   const onVisibilityChange = () => {

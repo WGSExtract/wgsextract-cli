@@ -31,7 +31,11 @@ from wgsextract_cli.core.aadr_resources import (
 )
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.constants import BOOTSTRAP_URL, BOOTSTRAP_VERSION
+from wgsextract_cli.core.constants import (
+    BOOTSTRAP_URL,
+    BOOTSTRAP_VERSION,
+    MINIMAP2_INDEX_PRESETS,
+)
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import held
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
@@ -63,6 +67,7 @@ from wgsextract_cli.core.utils import WGSExtractError
 
 from .managed_resources import (
     GNOMAD_RELEASE_EXTENSIONS,
+    dbsnp_releases,
     managed_inventory,
     resource_disk_sizes,
     test_genome_inventory,
@@ -120,6 +125,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             "annotations": _annotation_status(reflib) if available else {},
             "gnomadReleases": _gnomad_release_status(reflib) if available else {},
             "managedResources": managed_inventory(reflib) if available else {},
+            "dbsnpReleases": dbsnp_releases(reflib) if available else {},
             "resourceSizes": resource_disk_sizes(reflib) if available else {},
             "bootstrap": _bootstrap_status(reflib) if available else {},
             "testGenome": test_genome_inventory(
@@ -362,6 +368,7 @@ def ref_status_values(status: dict[str, Any]) -> dict[str, str]:
         ),
         "library.dbsnpHg19Installed": _json_bool(status["dbsnp"]["hg19"]["installed"]),
         "library.dbsnpHg38Installed": _json_bool(status["dbsnp"]["hg38"]["installed"]),
+        "library.dbsnpT2tInstalled": _json_bool(status["dbsnp"]["t2t"]["installed"]),
         "library.isBootstrapped": _json_bool(status["bootstrap"]["installed"]),
         "library.annotationVcfInstalled": _json_bool(
             status["annotationVcf"]["installed"]
@@ -421,7 +428,8 @@ def print_ref_status(status: dict[str, Any]) -> None:
     human_output(f"Bootstrap assets: {_status_label(status['bootstrap']['installed'])}")
     human_output(f"Gene maps: {_status_label(status['geneMap']['installed'])}")
     dbsnp_builds = [
-        display_build(b) or b
+        (display_build(b) or b)
+        + (" (update available)" if entry["updateAvailable"] else "")
         for b, entry in status["dbsnp"].items()
         if entry["installed"]
     ]
@@ -508,6 +516,7 @@ def print_ref_status(status: dict[str, Any]) -> None:
         ]
         if genome["bwaMem3Index"] and not genome["bwaMem2Index"]:
             aligners.append("bwa-mem3 and wgse-bwa-mem2 0.5.0+; bwa-mem2 needs .0123")
+        aligners.extend(f"minimap2 {preset}" for preset in genome["minimap2Indexes"])
         ready = (
             f"aligner index ({', '.join(aligners)})"
             if aligners
@@ -689,6 +698,14 @@ def _genome_status(reflib: str) -> list[dict[str, Any]]:
                     for ext in (".amb", ".ann", ".bwt", ".pac", ".sa")
                 ),
                 "bwaMem2Index": bwa_mem2.has_index(path),
+                "minimap2Indexes": [
+                    preset
+                    for preset in MINIMAP2_INDEX_PRESETS
+                    if all(
+                        _local_index_file(f"{path}.{preset}.mmi{ext}")
+                        for ext in ("", ".json")
+                    )
+                ],
                 # bwa-mem2's index without its .0123 file, which bwa-mem3 and
                 # wgse-bwa-mem2 0.5.0 and later map with.
                 "bwaMem3Index": bwa_mem2.has_bwa_mem3_index(path),

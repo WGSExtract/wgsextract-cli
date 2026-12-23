@@ -1,5 +1,6 @@
 # Force LF line endings for shell scripts to avoid issues in WSL/Linux
 *.sh text eol=lf
+.shellcheckrc text eol=lf
 *.py text eol=lf
 *.toml text eol=lf
 packaging/windows/recipes/bwa-mem2/tiny-index.sha256 text eol=lf
@@ -46,3 +47,6 @@ gui/app/shared/generated/report-records.ts text eol=lf merge=generated
 
 # Flat locale tables merge by key when the local driver is installed by just setup.
 gui/resources/BuiltinStrings/strings.*.toml merge=builtin-strings
+
+# Prettier requires LF in the Next UI, including Windows autocrlf checkouts.
+gui/next/** text=auto eol=lf

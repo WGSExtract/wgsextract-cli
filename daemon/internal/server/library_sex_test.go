@@ -15,6 +15,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
@@ -216,10 +217,10 @@ func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
 		},
 	})
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,10 +427,10 @@ func TestLibrarySexEnrichmentRejectsSamePathReplacementOutsideSampledBlocks(t *t
 		t.Fatal(err)
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +526,7 @@ func TestPythonInputSignatureMatchesGoSexReceipt(t *testing.T) {
 
 	pythonBin := os.Getenv("WGSE_PYTHON")
 	if pythonBin == "" {
-		if found, err := exec.LookPath("python3"); err == nil {
+		if found, err := testruntime.Python(t, "python3", "python"); err == nil {
 			pythonBin = found
 		}
 	}
@@ -533,7 +534,7 @@ func TestPythonInputSignatureMatchesGoSexReceipt(t *testing.T) {
 		t.Skip("python interpreter unavailable")
 	}
 
-	tmp := t.TempDir()
+	tmp := realServerTempDir(t)
 	allowedDir := filepath.Join(tmp, "allowed")
 	personDir := filepath.Join(allowedDir, "crosslang")
 	jobsDir := filepath.Join(tmp, "jobs")
@@ -603,10 +604,10 @@ print(json.dumps(res.to_dict()))
 		t.Fatal(err)
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,10 +698,10 @@ func TestPersistedRecordUseNumberPreservesOutputSizesAndRemoteProjections(t *tes
 	if err := os.WriteFile(filepath.Join(jobsDir, "11111111-2222-4333-8444-555555555555.json"), rawJob, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{dir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

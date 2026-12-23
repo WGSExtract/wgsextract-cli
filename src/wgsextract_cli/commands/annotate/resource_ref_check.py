@@ -22,6 +22,7 @@ from wgsextract_cli.core.builds import (
 )
 from wgsextract_cli.core.chromosomes import chromosome_name, is_mitochondrial
 from wgsextract_cli.core.cytobands import CHROMOSOME_LENGTHS
+from wgsextract_cli.core.file_probes import checking
 from wgsextract_cli.core.methylation_annotations import (
     chromosomes as methylation_chromosomes,
 )
@@ -561,10 +562,8 @@ def _probe_indexed_out_of_bounds(
     if is_vcf:
         contigs = vcf_index_chromosomes(resource)
     else:
-        try:
+        with checking("indexed contigs", resource):
             res = run_command(["tabix", "-l", resource], capture_output=True)
-        except (OSError, subprocess.SubprocessError):
-            return False
         contigs = [line for line in (res.stdout or "").splitlines() if line.strip()]
     if not contigs:
         return True

@@ -28,6 +28,7 @@ def estimate_alignment(
     memory: str,
     aligner: str,
     preset: str | None,
+    saved_index: bool,
     reads: int | None,
     platform: str | None,
     read_length: float | None,
@@ -70,6 +71,7 @@ def estimate_alignment(
         platform=platform,
         read_length=read_length,
         preset=preset,
+        saved_index=saved_index,
         input_bytes=size if aligner == "minimap2" else None,
         gpu_bytes=gpu_bytes,
         dense_sa_bytes=dense_sa_bytes,
@@ -85,11 +87,20 @@ def estimate_alignment(
             f"Index memory includes {dense_sa_bytes / 1024**3:.1f} GiB for "
             "wgse-bwa's dense suffix-array file."
         )
-    if aligner == "minimap2":
+    if aligner == "minimap2" and saved_index:
+        notes.append(
+            f"minimap2 loads a verified {preset} index. Sorting and mapping buffers still need memory."
+        )
+    elif aligner == "minimap2":
         notes.append(
             f"minimap2 builds its {preset or 'largest (sr)'} index in memory each "
             "run; working memory is its build peak or its mapping batches."
         )
+    if aligner == "minimap2" and preset not in (None, "sr"):
+        seconds = alignment_memory.minimap2_startup_seconds(
+            reference, preset, saved_index
+        )
+        notes.append(f"Estimated minimap2 index startup: {seconds:.1f} seconds.")
     if aligner == "bwa":
         length = (
             read_length

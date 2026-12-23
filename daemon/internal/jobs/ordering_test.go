@@ -67,11 +67,11 @@ func TestSameSecondAndBackwardClockJobListingOrder(t *testing.T) {
 	}
 
 	spawner := newClockedResultSpawner(nil)
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -154,11 +154,11 @@ func TestSameSecondAndBackwardClockJobListingOrder(t *testing.T) {
 	}
 	setClock(time.Date(2026, 12, 16, 11, 0, 0, 50_000_000, time.UTC))
 
-	reopened, err := NewManager(ManagerOptions{
+	reopened, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager after restart: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestSameSecondAndBackwardClockHistoryPruneRetainsNewest(t *testing.T) {
 	}
 
 	spawner := newClockedResultSpawner(nil)
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
@@ -203,7 +203,7 @@ func TestSameSecondAndBackwardClockHistoryPruneRetainsNewest(t *testing.T) {
 			MaxBytes: DefaultHistoryMaxBytes,
 			Explicit: true,
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -242,7 +242,7 @@ func TestSameSecondAndBackwardClockHistoryPruneRetainsNewest(t *testing.T) {
 	}
 
 	// Reopen with MinJobs=1, MaxBytes=1 so startup Prune reclaims the older record and retains the newer one.
-	prunedMgr, err := NewManager(ManagerOptions{
+	prunedMgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
@@ -251,7 +251,7 @@ func TestSameSecondAndBackwardClockHistoryPruneRetainsNewest(t *testing.T) {
 			MaxBytes: 1,
 			Explicit: true,
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager prune pass 1: %v", err)
 	}
@@ -340,11 +340,11 @@ func TestSameSecondAndBackwardClockCoverageEnrichmentSelectsLatest(t *testing.T)
 		}
 	})
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -391,11 +391,11 @@ func TestSameSecondAndBackwardClockCoverageEnrichmentSelectsLatest(t *testing.T)
 		}
 	}
 
-	reopened, err := NewManager(ManagerOptions{
+	reopened, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager reopen: %v", err)
 	}
@@ -494,11 +494,11 @@ func TestSameSecondAndBackwardClockSexEnrichmentSelectsLatest(t *testing.T) {
 		}
 	})
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -544,11 +544,11 @@ func TestSameSecondAndBackwardClockSexEnrichmentSelectsLatest(t *testing.T) {
 		}
 	}
 
-	reopened, err := NewManager(ManagerOptions{
+	reopened, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager reopen: %v", err)
 	}
@@ -599,12 +599,12 @@ func TestConcurrentSubmitMonotonicOrderUnderRace(t *testing.T) {
 	}
 
 	spawner := newClockedResultSpawner(nil)
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		MaxJobs:  4,
 		Now:      fixedNow,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -645,11 +645,11 @@ func TestConcurrentSubmitMonotonicOrderUnderRace(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	reopened, err := NewManager(ManagerOptions{
+	reopened, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      fixedNow,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager reopen: %v", err)
 	}
@@ -701,11 +701,11 @@ func TestSubmitBatchPreservesSubmissionOrderWithinSameSecond(t *testing.T) {
 		return time.Date(2026, 12, 16, 12, 0, 0, 250_000_000, time.UTC)
 	}
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      fixedNow,
 		Spawner:  newClockedResultSpawner(nil),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

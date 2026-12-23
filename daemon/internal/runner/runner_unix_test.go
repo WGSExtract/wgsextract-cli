@@ -320,3 +320,28 @@ func waitForPIDFile(t *testing.T, p string) int {
 	t.Fatalf("timed out waiting for PID file %s", p)
 	return 0
 }
+
+func TestRuntimeDiscoveryCancelsWrapperTree(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "python3")
+	childFile := filepath.Join(dir, "child")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n/bin/sleep 10 &\necho $! > '"+childFile+"'\nwait\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := NewProcessManager(ProcessManagerOptions{}).Start(ctx, "python3", nil, RunOptions{})
+		done <- err
+	}()
+	pid := waitForPIDFile(t, childFile)
+	cancel()
+	if err := <-done; !errors.Is(err, ErrProcessCancelled) {
+		t.Fatalf("cancelled discovery error = %v", err)
+	}
+	if ProbeDirectChildLiveness(pid) != ChildLivenessExited {
+		t.Fatalf("wrapper child %d survived probe cancellation", pid)
+	}
+}
