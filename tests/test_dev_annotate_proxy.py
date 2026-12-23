@@ -1743,6 +1743,11 @@ console.log(JSON.stringify({
     ("headers", "status", "error"),
     [
         (
+            {"Host": "evil.example:8781", "Content-Type": "application/json"},
+            403,
+            "forbidden Host header",
+        ),
+        (
             {"Content-Type": "application/json"},
             403,
             "missing or ambiguous Origin header for state change",
@@ -1790,7 +1795,7 @@ def test_early_rejection_survives_body_arriving_after_response_headers(
         conn = http.client.HTTPConnection(*addr, timeout=5)
         try:
             body = b'{"note":"not accepted"}'
-            conn.putrequest("POST", "/__dev/annotations")
+            conn.putrequest("POST", "/__dev/annotations", skip_host="Host" in headers)
             conn.putheader("Content-Length", str(len(body)))
             for name, value in headers.items():
                 conn.putheader(name, value)
@@ -1903,3 +1908,28 @@ def test_early_rejection_drain_does_not_block_requests_or_shutdown(
     finally:
         release.set()
         assert finished.wait(5)
+
+
+def test_bodyless_annotation_404_preserves_keep_alive(tmp_path: Path) -> None:
+    with _running_proxy(tmp_path) as (addr, _upstream, state, _queue):
+        conn = http.client.HTTPConnection(*addr, timeout=5)
+        try:
+            conn.request(
+                "DELETE",
+                "/__dev/annotations/missing",
+                headers=_trusted_json_headers(addr),
+            )
+            connection = conn.sock
+            response = conn.getresponse()
+            assert response.status == 404
+            assert response.getheader("Connection") is None
+            assert json.loads(response.read()) == {"error": "annotation not found"}
+            assert conn.sock is connection
+            conn.request("GET", "/__dev/annotations")
+            response = conn.getresponse()
+            assert response.status == 200
+            assert json.loads(response.read())["items"] == []
+            assert conn.sock is connection
+            assert state.request_count == 0
+        finally:
+            conn.close()

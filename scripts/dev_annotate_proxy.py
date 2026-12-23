@@ -1681,6 +1681,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
     def _dispatch(self, method: str) -> None:
         self._response_headers_sent = False
         self._request_framing: tuple[bool, int | None] = (False, None)
+        self._request_framing_known = False
         self._body_consumed = False
         if "close" in _connection_header_tokens(list(self.headers.items())):
             self.close_connection = True
@@ -1689,6 +1690,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             return
         try:
             self._request_framing = self._validate_framing_headers()
+            self._request_framing_known = True
         except _BodyReadError as exc:
             self.close_connection = True
             self._send_json(exc.status, {"error": exc.message})
@@ -1718,7 +1720,11 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
         extra_headers: Sequence[tuple[str, str]] = (),
         send_body: bool = True,
     ) -> None:
-        early_rejection = status >= 400 and not self._body_consumed
+        early_rejection = (
+            status >= 400
+            and not self._body_consumed
+            and (not self._request_framing_known or self._has_request_body())
+        )
         if early_rejection:
             self.close_connection = True
         self.send_response(status)
