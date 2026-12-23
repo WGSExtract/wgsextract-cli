@@ -152,6 +152,26 @@ class SavedIndex:
     engine: str
     snapshot: tuple[tuple[object, ...], ...]
 
+    def parameters(self) -> dict[str, str]:
+        return {
+            "path": str(self.path),
+            "reference_sha256": self.reference_sha256,
+            "index_sha256": self.index_sha256,
+            "engine": self.engine,
+        }
+
+    def compatible(self, native: NativeAligner | None) -> bool:
+        try:
+            return self.engine == _engine(native)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
+
+    def require_current(self, ref: str) -> None:
+        if not self.current(ref):
+            raise WGSExtractError(
+                f"Saved index or reference changed at launch: {self.path}. Restart to check memory and index compatibility. {BUILD_ADVICE}"
+            )
+
     def current(self, ref: str) -> bool:
         try:
             return self.snapshot == _snapshot(Path(ref), self.path)

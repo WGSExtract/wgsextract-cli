@@ -2000,3 +2000,44 @@ def test_cli15_chunked_realign_fallback_preserves_reads_with_library_rg(
     assert header == expected_header
     assert recs == expected_recs
     assert _count_reads(aligned, ref=ont["ref"]) > 200
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("chunked", [False, True])
+def test_realign_saved_minimap2_index_matches_private_mapping(
+    tmp_path, ont, chunked, monkeypatch
+):
+    from wgsextract_cli import api
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    ref = tmp_path / "target.fa"
+    shutil.copyfile(ont["ref"], ref)
+    run_command(["samtools", "faidx", ref])
+    source = ont["bam"]
+    size = _two_chunks(source) if chunked else "0"
+
+    def mapped(folder):
+        _realign(
+            source,
+            ref,
+            folder,
+            "--chunk-size",
+            size,
+            "--format",
+            "BAM",
+            "--native-aligners",
+            "off",
+        )
+        lines = _view("view", "-h", "--no-PG", folder / "x_aligned.bam").splitlines()
+        return [line for line in lines if not line.startswith("@PG")], [
+            line for line in lines if line.startswith("@PG")
+        ]
+
+    expected, _ = mapped(tmp_path / "control")
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    index = Path(f"{ref}.map-ont.mmi")
+    digest = hashlib.sha256(index.read_bytes()).digest()
+    observed, programs = mapped(tmp_path / "saved")
+    assert observed == expected
+    assert f" {index} -" in "\n".join(programs)
+    assert hashlib.sha256(index.read_bytes()).digest() == digest

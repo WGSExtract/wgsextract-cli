@@ -131,6 +131,8 @@ def _plan_long_reads(
     out_path = str(decision.step.outputs[0])
     scratch = configured_temp_directory() or outdir
     plan = StagePlan(selected_aligner)
+    if job.saved_index:
+        plan.notes.append(f"Use saved minimap2 index {job.saved_index.path}.")
     source = existing(job.input)
     remote = is_url(job.input)
     if remote:
@@ -311,6 +313,10 @@ def _realign_long_reads(
         params={"tags": align_cmd.LONG_READ_TAGS},
         tools=["samtools", "bgzip"],
     )
+    if selected_aligner == "minimap2":
+        if not target and not is_url(job.input):
+            target = _long_read_reference(job, target)
+        align_cmd.plan_minimap2_index(job, target)
     align_step = _align_step(
         job, selected_aligner, target, out_path, {"alignment": job.input}
     )

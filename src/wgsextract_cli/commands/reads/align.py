@@ -47,6 +47,9 @@ from wgsextract_cli.commands.alignment.backends import (
 from wgsextract_cli.commands.alignment.backends import align_minimap2 as align_minimap2
 from wgsextract_cli.commands.alignment.backends import align_pbmm2 as align_pbmm2
 from wgsextract_cli.commands.alignment.backends import align_ultima as align_ultima
+from wgsextract_cli.commands.alignment.backends import (
+    plan_minimap2_index as plan_minimap2_index,
+)
 from wgsextract_cli.commands.alignment.common import BWA_BATCH_BASES as BWA_BATCH_BASES
 from wgsextract_cli.commands.alignment.common import AlignJob as AlignJob
 from wgsextract_cli.commands.alignment.common import InputReads as InputReads
@@ -342,6 +345,11 @@ def _align_step_for_job(
             "aligner": aligner,
             "platform": job.platform,
             "preset": job.preset,
+            **(
+                {"minimap2_index": job.saved_index.parameters()}
+                if job.saved_index
+                else {}
+            ),
             "long_read": bool(job.long_read),
             "format": job.format,
             **(
@@ -407,6 +415,7 @@ def run_align(params: ReadsAlignParams) -> None:
         _finish_alignment,
         _index_path,
         _index_step,
+        _launch_decision,
         _resume_alignment,
     )
     from wgsextract_cli.core.results import human_output
@@ -427,6 +436,8 @@ def run_align(params: ReadsAlignParams) -> None:
     outdir = job.outdir or str(absolute_path(input_path).parent)
     out_path = aligned_output_path(outdir, job.r1, job.r2, job.format, selected_aligner)
     target = _resolve_align_target_ref(job)
+    if selected_aligner == "minimap2":
+        plan_minimap2_index(job, target)
     threads, memory = get_resource_defaults(job.threads, job.memory)
     policy = resume_policy(params)
 
@@ -495,6 +506,9 @@ def run_align(params: ReadsAlignParams) -> None:
                 )
                 if command.engine == "bwa" and not command.gpu:
                     plan["bwa_sort_memory"] = sorting
+            if job.saved_index:
+                plan["minimap2_index"] = job.saved_index.parameters()
+                human_output(f"  Saved minimap2 index: {job.saved_index.path}")
             current_result().set_details(plan)
             human_output(f"Dry run: reads align ({selected_aligner}, {job.platform})")
             if "bwa_sort_memory" in plan:
@@ -511,7 +525,7 @@ def run_align(params: ReadsAlignParams) -> None:
 
         def before_write() -> None:
             nonlocal aligning
-            aligning = journal.start(align_decision)
+            aligning = journal.start(_launch_decision(journal, align_decision))
 
         with ExitStack() as cleanup, atomic_output_mode(True):
             job.read_cleanup = cleanup

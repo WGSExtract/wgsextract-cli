@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -74,6 +75,11 @@ def _align_step(
             "aligner": aligner,
             "platform": job.platform,
             "preset": job.preset,
+            **(
+                {"minimap2_index": job.saved_index.parameters()}
+                if job.saved_index
+                else {}
+            ),
             "long_read": bool(job.long_read),
             "format": job.format,
             **(
@@ -158,6 +164,21 @@ def _index_step(out_path: str) -> Step:
     )
 
 
+def _launch_decision(journal: StepJournal, decision: Decision) -> Decision:
+    """A late switch back to FASTA must not certify the saved-index plan."""
+    params = decision.step.params
+    if (
+        "minimap2_index" in params
+        and "minimap2_index" not in current_result().provenance.params
+    ):
+        fresh = replace(
+            decision.step,
+            params={k: v for k, v in params.items() if k != "minimap2_index"},
+        )
+        return journal.check(fresh)
+    return decision
+
+
 def _align(
     journal: StepJournal,
     decision: Decision,
@@ -170,7 +191,10 @@ def _align(
 
     def before_write() -> None:
         nonlocal aligning
-        aligning = journal.start(decision, keep_partial=keep_partial)
+        actual = _launch_decision(journal, decision)
+        aligning = journal.start(
+            actual, keep_partial=keep_partial and actual is decision
+        )
 
     run(before_write)
     assert aligning is not None

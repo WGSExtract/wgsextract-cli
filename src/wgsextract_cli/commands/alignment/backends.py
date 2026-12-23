@@ -336,6 +336,27 @@ def _sort_and_mark_ultima(
                 _index_output(staged, threads=setup.threads)
 
 
+def plan_minimap2_index(job: AlignJob, ref: str | None) -> None:
+    """Choose before journal lookup; pipes without a journal choose at setup."""
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+    from wgsextract_cli.core.results import current_result
+
+    if not ref or job.gpu or job.index_planned:
+        return
+    job.index_planned = True
+    preset = _minimap2_preset(job)
+    if preset == "sr" or not any(
+        Path(f"{ref}.{preset}.mmi{ext}").is_file() for ext in ("", ".json")
+    ):
+        return
+    native = find_native_aligner("minimap2", job.native_aligners, probe=True)
+    job.saved_index = select_index(ref, preset, native)
+    if job.saved_index:
+        current_result().provenance.params["minimap2_index"] = (
+            job.saved_index.parameters()
+        )
+
+
 def _minimap2_command(
     job: AlignJob,
     ref: str,
@@ -452,6 +473,7 @@ def align_minimap2(
     read_length = job.input_reads.read_length if job.input_reads else None
     if read_length is None and preset != "sr" and input_bytes:
         read_length = _long_read_length(setup.r1, job.input_cram_opt or [])
+    plan_minimap2_index(job, setup.ref)
     aligner = _minimap2_command(
         job,
         setup.ref,
@@ -472,6 +494,38 @@ def align_minimap2(
     )
     setup = setup._replace(alignment_threads=str(mapper_threads))
     gpu_bytes = aligner_gpu_bytes(aligner, setup.ref, read_count)
+    saved = job.saved_index
+    if saved:
+        from wgsextract_cli.core.alignment.minimap2_index import BUILD_ADVICE
+        from wgsextract_cli.core.results import current_result, warn
+
+        if not saved.current(setup.ref) or not saved.compatible(aligner.native):
+            warn(
+                "minimap2_index_changed",
+                f"{saved.path} or its inputs changed. Checking memory to build from the FASTA instead.",
+            )
+            saved = job.saved_index = None
+            current_result().provenance.params.pop("minimap2_index", None)
+            needed = (
+                estimate_mapping_memory(
+                    setup.ref,
+                    "minimap2",
+                    threads=setup.threads,
+                    alignment_threads=setup.alignment_threads,
+                    memory=setup.sort_budget,
+                    samblaster=False,
+                    preset=preset,
+                    input_bytes=input_bytes,
+                    read_length=read_length,
+                    gpu_bytes=gpu_bytes,
+                ).total
+                + additional_ram_bytes
+            )
+            commit = windows_available_commit() if on_windows_x64() else None
+            if needed > available_memory() or (commit is not None and needed > commit):
+                raise WGSExtractError(
+                    f"Not enough memory to rebuild from FASTA. {BUILD_ADVICE}"
+                )
     # realign checked a chunked alignment's disk space, chunk by chunk.
     if not job.chunks and not upstream:
         preflight_resources(
@@ -560,6 +614,7 @@ def align_minimap2(
                 threads=setup.threads,
                 memory=setup.sort_budget,
                 mapper=align_cmd,
+                saved_index=saved,
                 compression_threads=setup.compression_threads,
                 # Building the index uses no GPU.
                 indexer=[
@@ -580,7 +635,18 @@ def align_minimap2(
             raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e
         record_alignment(out_bam, "minimap2", setup.ref)
         return
-    align_cmd += [setup.ref, reads]
+    if saved:
+        logging.info("Using saved minimap2 index %s.", saved.path)
+        start = before_write
+
+        def check_index() -> None:
+            if start:
+                start()
+            if saved:
+                saved.require_current(setup.ref)
+
+        before_write = check_index
+    align_cmd += [str(saved.path) if saved else setup.ref, reads]
     try:
         run_streamed_alignment(
             align_cmd + ([job.r2] if job.r2 and not upstream else []),

@@ -160,3 +160,142 @@ def test_ref_index_low_memory_reports_copy_option(reference, monkeypatch):
     ):
         build(reference)
     assert list(reference.parent.glob("*.mmi")) == []
+
+
+def sam(path):
+    from wgsextract_cli.core.utils import run_command
+
+    lines = run_command(
+        ["samtools", "view", "-h", "--no-PG", path], capture_output=True
+    ).stdout.splitlines()
+    return (
+        [line for line in lines if not line.startswith("@PG")],
+        [line for line in lines if line.startswith("@PG")],
+    )
+
+
+@pytest.mark.parametrize(
+    ("platform", "preset", "canonical"),
+    [
+        ("ont", None, "map-ont"),
+        ("clr", "subread", "map-pb"),
+        ("hifi", "ccs", "map-hifi"),
+    ],
+)
+def test_reads_align_saved_index_preserves_sam_and_invalidates_resume(
+    reference, tmp_path, platform, preset, canonical
+):
+    from dataclasses import replace
+
+    seq = reference.read_text(encoding="ascii").splitlines()[1]
+    reads = tmp_path / "sample.fastq"
+    reads.write_text(
+        "".join(
+            f"@read{i}\n{seq[p : p + 1500]}\n+\n{'I' * 1500}\n"
+            for i, p in enumerate((700, 100, 700))
+        ),
+        encoding="ascii",
+    )
+    params = api.ReadsAlignParams(
+        r1=reads,
+        ref=reference,
+        aligner="minimap2",
+        platform=platform,
+        preset=preset,
+        outdir=tmp_path / "out",
+        threads=1,
+        memory="64M",
+        native_aligners="off",
+        format="BAM",
+    )
+    api.reads.align(params)
+    output = tmp_path / "out" / "sample_aligned.bam"
+    fresh, old = sam(output)
+    assert [line.split("\t")[0] for line in fresh if not line.startswith("@")] == [
+        "read1",
+        "read0",
+        "read2",
+    ]
+    index = build(reference, canonical)
+    plan = api.reads.align(replace(params, dry_run=True))
+    assert plan.details["minimap2_index"]["path"] == str(index)
+    result = api.reads.align(params)
+    saved, programs = sam(output)
+    assert saved == fresh
+    assert str(index) not in "\n".join(old)
+    assert f" {index} -" in "\n".join(programs)
+    assert result.provenance.params["minimap2_index"] == plan.details["minimap2_index"]
+    index.write_bytes(b"")
+    api.reads.align(params)
+    fallback, programs = sam(output)
+    assert fallback == fresh
+    assert f" {reference} -" in "\n".join(programs)
+
+
+def test_index_engine_compatibility_includes_native_cuda(reference, caplog):
+    from dataclasses import replace
+
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+    from wgsextract_cli.core.native_aligners import NativeAligner
+
+    index = build(reference)
+    native = NativeAligner(
+        "minimap2",
+        "wgse-minimap2",
+        "wgse-minimap2",
+        "wgse-minimap2",
+        "0.4.1",
+        "2.31-r1302",
+        False,
+        True,
+        True,
+    )
+    assert select_index(str(reference), "map-ont", native).path == index
+    assert (
+        select_index(str(reference), "map-ont", replace(native, engine_version="2.32"))
+        is None
+    )
+    assert "unverified minimap2 engine 2.32" in caplog.text
+
+
+@pytest.mark.parametrize("enough", [True, False])
+def test_index_removed_after_planning_rechecks_fresh_memory(
+    reference, tmp_path, monkeypatch, enough
+):
+    from wgsextract_cli.commands.alignment import backends
+    from wgsextract_cli.commands.reads import align
+
+    index = build(reference)
+    reads = tmp_path / "sample.fastq"
+    seq = reference.read_text(encoding="ascii").splitlines()[1][:1500]
+    reads.write_text(f"@one\n{seq}\n+\n{'I' * 1500}\n", encoding="ascii")
+    params = api.ReadsAlignParams(
+        r1=reads,
+        ref=reference,
+        aligner="minimap2",
+        platform="ont",
+        outdir=tmp_path / "out",
+        threads=1,
+        memory="64M",
+        native_aligners="off",
+        format="BAM",
+    )
+    run = align.align_minimap2
+
+    def remove(job, **kwargs):
+        index.unlink()
+        run(job, **kwargs)
+
+    monkeypatch.setattr(align, "align_minimap2", remove)
+    monkeypatch.setattr(backends, "available_memory", lambda: 16 << 30 if enough else 0)
+    output = tmp_path / "out" / "sample_aligned.bam"
+    if not enough:
+        with pytest.raises(
+            api.CommandFailed, match="Not enough memory.*copy or download"
+        ):
+            api.reads.align(params)
+        assert not output.exists()
+        return
+    result = api.reads.align(params)
+    assert "minimap2_index" not in result.provenance.params
+    assert f" {reference} -" in "\n".join(sam(output)[1])

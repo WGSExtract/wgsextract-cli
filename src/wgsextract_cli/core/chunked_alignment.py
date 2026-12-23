@@ -34,7 +34,10 @@ from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from wgsextract_cli.core.alignment.minimap2_index import SavedIndex
 
 from wgsextract_cli.core import execution_context, paths, step_identity
 from wgsextract_cli.core.alignment import splice as alignment_splice
@@ -397,6 +400,7 @@ class ChunkedAlignment:
     indexer: list[str]
     reads: list[str]
     decode: list[str]
+    saved_index: SavedIndex | None = None
     resume: bool = False
     output_profile: str = "default"
     compression_threads: str | None = None
@@ -462,7 +466,9 @@ class ChunkedAlignment:
             # output reference headers still belong to the original files.
             reader = replace(self, input=reads, decode=decode)
             reader._preflight(state)
-            index = self._index(state)
+            index = (
+                str(self.saved_index.path) if self.saved_index else self._index(state)
+            )
             complete = next(iter(state["chunks"]), None)
             split = chunk_group_output(
                 self.workdir, [[r.contig for r in group] for group in groups],
@@ -472,7 +478,8 @@ class ChunkedAlignment:
             )  # fmt: skip
             for number, chunk in enumerate(self.chunks):
                 reader._align_chunk(state, number, chunk, groups, index, split)
-            Path(index).unlink(missing_ok=True)
+            if not self.saved_index:
+                Path(index).unlink(missing_ok=True)
 
     def _engine(self) -> str:
         """The aligner's version, so that another build restarts the work."""
@@ -519,6 +526,11 @@ class ChunkedAlignment:
             "reference_identity": _local_file_identity(self.reference),
             "mapper": settings(self.mapper),
             "indexer": settings(self.indexer),
+            **(
+                {"minimap2_index": self.saved_index.parameters()}
+                if self.saved_index
+                else {}
+            ),
             "decode": self.decode,
             **({"decode_identities": decode_identities} if decode_identities else {}),
             "reads": self.reads,
@@ -776,6 +788,8 @@ class ChunkedAlignment:
         sort_prefix = self._temp(f"chunk-{number:05d}.sort")
         view = ["-u", "-F", "0x900", *chunk_filter(chunk), *self.decode]
         unplaced = self._unplaced_cram(chunk, number, state)
+        if self.saved_index:
+            self.saved_index.require_current(self.reference)
         run_pipeline(
             [
                 self._view(view, self.input, chunk, f"chunk-{number:05d}")
