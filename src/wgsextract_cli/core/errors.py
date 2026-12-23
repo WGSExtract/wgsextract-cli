@@ -63,6 +63,10 @@ class WGSExtractError(Exception):
     """Base exception for wgsextract-cli errors (exit code 1)."""
 
 
+class NativePathError(WGSExtractError, OSError):
+    """An installed Windows tool cannot use a path, not a missing dependency."""
+
+
 class ArtifactProblem(NamedTuple):
     path: str
     kind: str = ""

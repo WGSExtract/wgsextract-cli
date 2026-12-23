@@ -4,8 +4,9 @@ import gzip
 import zlib
 from pathlib import Path
 
+from wgsextract_cli.core.errors import NativePathError
 from wgsextract_cli.core.paths import PathInput
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import NativePathFailure, WGSExtractError, run_command
 
 
 def validate_alignment_input(path: PathInput, *, allow_remote: bool = False) -> None:
@@ -47,6 +48,8 @@ def _quickcheck(file: PathInput) -> None:
     result = run_command(
         ["samtools", "quickcheck", "-v", "-u", file], capture_output=True, check=False
     )
+    if isinstance(result, NativePathFailure):
+        raise NativePathError(result.stderr)
     if result.returncode:
         detail = (
             result.stderr or result.stdout or "missing header or EOF block"

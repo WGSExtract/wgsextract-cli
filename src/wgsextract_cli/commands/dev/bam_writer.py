@@ -6,7 +6,12 @@ from pathlib import Path
 
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.tool_commands import _tool_command_parts
-from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
+from wgsextract_cli.core.utils import (
+    NativePathFailure,
+    WGSExtractError,
+    popen,
+    run_command,
+)
 
 SamWriter = Callable[[str], object]
 SequenceProvider = Callable[[int, int, int], str]
@@ -52,9 +57,12 @@ def _reference_backed_sequence_provider(
         )
         if result.returncode != 0:
             unavailable_chroms.add(chrom)
-            logging.warning(
-                f"Reference does not provide {chrom}; using synthetic read sequence for that contig."
+            reason = (
+                result.stderr
+                if isinstance(result, NativePathFailure)
+                else f"Reference does not provide {chrom}."
             )
+            logging.warning(f"{reason} Using synthetic read sequence for that contig.")
             return None
         seq = "".join(
             line.strip()

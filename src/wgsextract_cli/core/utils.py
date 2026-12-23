@@ -15,6 +15,7 @@ from os import PathLike
 from pathlib import Path
 from typing import (
     IO,
+    Any,
     Concatenate,
     Literal,
     ParamSpec,
@@ -36,6 +37,7 @@ from wgsextract_cli.core.download_progress import CancelEvent, redact_urls
 from wgsextract_cli.core.errors import (
     MissingDependencyError as MissingDependencyError,
 )
+from wgsextract_cli.core.errors import NativePathError
 from wgsextract_cli.core.errors import UsageError as UsageError
 from wgsextract_cli.core.errors import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.paths import PathInput, command_is_path, expand_path
@@ -105,6 +107,10 @@ class ToolExecutionError(WGSExtractError, subprocess.CalledProcessError):
         tail = "\n".join(redact_urls(str(output)).strip().splitlines()[-8:])[-2000:]
         tool = Path(str(self.cmd[0])).name if self.cmd else "Tool"
         return f"{tool} failed (exit {self.returncode}): {tail or 'no error output'}"
+
+
+class NativePathFailure(subprocess.CompletedProcess[Any]):
+    """An unchecked refusal: not evidence that a file is invalid or empty."""
 
 
 class ToolLaunchError(MissingDependencyError, OSError):
@@ -398,9 +404,26 @@ def run_command(
             if fd is not None:
                 os.close(fd)
         _start_relays(relays, launched=False)
-        if isinstance(error, OSError):
-            raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
-        raise
+        if isinstance(error, NativePathError):
+            if private_arguments:
+                error = NativePathError(
+                    "This Windows tool build needs short paths with plain ASCII names."
+                )
+            if not check:
+                if not capture_output:
+                    logging.error("%s", error)
+                return NativePathFailure(
+                    display_cmd,
+                    1,
+                    ("" if text_mode else b"")
+                    if proc_stdout == subprocess.PIPE
+                    else None,
+                    str(error) if capture_output else None,
+                )
+            raise error from None
+        if isinstance(error, WGSExtractError):
+            raise
+        raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
 
     relay_threads = _start_relays(relays, launched=True)
     if stderr_read is not None:
@@ -522,9 +545,9 @@ def popen(
         )
     except (OSError, WGSExtractError) as error:
         _start_relays(relays, launched=False)
-        if isinstance(error, OSError):
-            raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
-        raise
+        if isinstance(error, WGSExtractError):
+            raise
+        raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
     if isinstance(process, ManagedPopen):
         if interruptible:
             process.make_pipes_interruptible()

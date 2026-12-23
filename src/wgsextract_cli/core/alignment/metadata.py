@@ -21,6 +21,7 @@ from wgsextract_cli.core.builds import (
     build_from_path,
     reference_header_name,
 )
+from wgsextract_cli.core.errors import NativePathError
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library.assets import (
@@ -48,7 +49,10 @@ def _bcftools_vcf_header(path: str) -> str:
 
 
 def get_bam_header(
-    bam_path: PathInput, cram_opt: Sequence[str] | PathInput | None = None
+    bam_path: PathInput,
+    cram_opt: Sequence[str] | PathInput | None = None,
+    *,
+    required: bool = False,
 ) -> str:
     """Retrieve header using samtools view -H."""
     from wgsextract_cli.core.dependencies import get_tool_path
@@ -106,6 +110,8 @@ def get_bam_header(
                     exc_info=True,
                 )
 
+        if required and isinstance(e, NativePathError):
+            raise
         logging.error(LOG_MESSAGES["util_header_failed"].format(path=bam_path, error=e))
         return ""
 

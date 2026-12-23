@@ -73,22 +73,28 @@ def is_pixi_tool_command(path: str) -> bool:
 
 def is_pixi_tool_path(path: str) -> bool:
     """Return whether a resolved executable lives inside the active Pixi env."""
+    return pixi_tool_prefix(path) is not None
+
+
+def pixi_tool_prefix(path: str) -> Path | None:
+    """The active Pixi prefix containing a resolved tool, if any."""
     expanded_path = str(absolute_path(expand_path(path)))
     pixi_prefix = os.environ.get("PIXI_PREFIX")
     if pixi_prefix and _is_relative_to(expanded_path, pixi_prefix):
-        return True
+        return Path(pixi_prefix)
     conda_prefix = os.environ.get("CONDA_PREFIX")
     if (
         conda_prefix
         and _is_pixi_environment_active()
         and _is_relative_to(expanded_path, conda_prefix)
     ):
-        return True
+        return Path(conda_prefix)
     prefix_info = current_pixi_prefix_info()
-    return bool(
-        prefix_info is not None
-        and _is_relative_to(expanded_path, str(prefix_info.prefix))
-    )
+    if prefix_info is not None and _is_relative_to(
+        expanded_path, str(prefix_info.prefix)
+    ):
+        return prefix_info.prefix
+    return None
 
 
 def _is_pixi_environment_active() -> bool:

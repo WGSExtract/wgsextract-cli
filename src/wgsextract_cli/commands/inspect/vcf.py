@@ -27,7 +27,7 @@ from wgsextract_cli.core.ref_library.assets import (
     resolve_reference_library,
 )
 from wgsextract_cli.core.results import current_result, human_output, warn
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import NativePathFailure, run_command
 from wgsextract_cli.core.variant_files import (
     get_file_version,
     verify_paths_exist,
@@ -180,7 +180,9 @@ def _render_vcf_info(data: dict[str, Any]) -> str:
     if data.get("md5_signature"):
         lines.append(f"{'MD5 Signature':<28}{data['md5_signature']}")
     samples = data.get("samples") or []
-    if samples:
+    if data.get("samples") is None:
+        lines.append(f"{'Samples':<28}unknown")
+    elif samples:
         preview = ", ".join(samples[:8]) + (
             f" (+{len(samples) - 8} more)" if len(samples) > 8 else ""
         )
@@ -242,6 +244,14 @@ def run_vcf_info(params: InspectParams) -> None:
         ["bcftools", "view", "-h", str(path)], capture_output=True, check=False
     )
     header = header_res.stdout if header_res.returncode == 0 else ""
+    if isinstance(header_res, NativePathFailure):
+        from wgsextract_cli.core.artifact_facts import read_header
+
+        header = (
+            read_header(path, "bcf" if path.suffix.lower() == ".bcf" else "vcf") or ""
+        )
+        if not header:
+            warn("vcf_header_unavailable", header_res.stderr)
 
     detection = identify_vcf_reference(
         path,
@@ -268,6 +278,12 @@ def run_vcf_info(params: InspectParams) -> None:
         current_result().set_reference(resolved_ref, detection.build)
 
     meta = _parse_header_metadata(header)
+    # A path refusal is not evidence of a sites-only file.
+    samples = (
+        None
+        if isinstance(header_res, NativePathFailure) and not header
+        else meta["samples"]
+    )
     index_suffix = _index_kind(path)
     records, per_chrom, present_chroms = (
         _indexed_counts(str(path)) if index_suffix else _unindexed_counts(path)
@@ -296,8 +312,8 @@ def run_vcf_info(params: InspectParams) -> None:
         "reference_evidence": detection.evidence,
         "md5_signature": detection.signature,
         "naming": detection.naming,
-        "samples": meta["samples"],
-        "sample_count": len(meta["samples"]),
+        "samples": samples,
+        "sample_count": len(samples) if samples is not None else None,
         "records": records,
         "chromosomes": per_chrom,
         "present_contigs": present_chroms,

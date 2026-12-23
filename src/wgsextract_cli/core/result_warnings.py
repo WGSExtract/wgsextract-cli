@@ -11,7 +11,7 @@ Scalar = str | int | float | bool | None
 RESOURCE_REF_MISMATCH_EXCLUDED = "annotation_ref_mismatch_excluded"
 CLOUD_SYNCED_STORAGE = "cloud_synced_storage"
 NETWORK_STORAGE = "network_storage"
-WINDOWS_LONG_PATHS = "windows_long_paths"
+WINDOWS_NATIVE_PATHS = "windows_native_paths"
 
 
 @dataclass
@@ -40,10 +40,11 @@ def _same_resource(a: dict[str, Scalar], b: dict[str, Scalar]) -> bool:
 
 def add_warning(warnings: list[ResultWarning], warning: ResultWarning) -> bool:
     """Record a warning unless an advisory for that same condition is present."""
-    if (
-        warning.code in {CLOUD_SYNCED_STORAGE, NETWORK_STORAGE, WINDOWS_LONG_PATHS}
-        and warning in warnings
+    if warning.code == WINDOWS_NATIVE_PATHS and any(
+        w.code == warning.code for w in warnings
     ):
+        return False
+    if warning.code in {CLOUD_SYNCED_STORAGE, NETWORK_STORAGE} and warning in warnings:
         return False
     if warning.code == RESOURCE_REF_MISMATCH_EXCLUDED and any(
         existing.code == warning.code

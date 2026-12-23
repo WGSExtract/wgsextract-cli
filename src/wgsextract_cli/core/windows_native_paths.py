@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import shutil
 import sys
 import xml.etree.ElementTree as ET
@@ -12,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.errors import NativePathError
 
 ASM = "urn:schemas-microsoft-com:asm.v1"
 
@@ -191,22 +192,51 @@ def long_path_environment() -> tuple[int, bool] | None:
     return sys.getwindowsversion().build, bool(value)
 
 
-def _long_path_warning() -> str | None:
+def _path_warning(utf8: bool, long_path: bool) -> str | None:
     environment = long_path_environment()
     if environment is None:
         return None
     build, enabled = environment
-    if build < 18362:
-        reason = "This tool needs Windows 10 version 1903 or later for full filename support."
-    elif not enabled:
-        reason = "Windows long paths (LongPathsEnabled) are turned off."
-    else:
-        return None
-    return (
-        f"{reason} A path of 260 characters or more may fail. "
-        "Choose a folder with a shorter path. An administrator can change the "
-        "Windows long paths setting (LongPathsEnabled)."
-    )
+    if utf8 and build < 18362:
+        return (
+            "Windows versions before Windows 10 version 1903 ignore this tool's UTF-8 setting. "
+            "If the tool fails, use plain ASCII file and folder names."
+        )
+    if long_path and (build < 14393 or not enabled):
+        reason = (
+            "Windows long paths require Windows 10 version 1607 or later."
+            if build < 14393
+            else "Windows long paths are turned off."
+        )
+        return (
+            f"{reason} A path of 260 characters or more may fail. "
+            "Choose a folder with a shorter path. An administrator can change the "
+            "Windows long paths setting (LongPathsEnabled)."
+        )
+    return None
+
+
+@lru_cache(maxsize=16)
+def _package_executables(prefix: Path) -> frozenset[Path]:
+    """Use installed files, not just an active environment or a familiar name."""
+    executables: set[Path] = set()
+    for record in (prefix / "conda-meta").glob("*wgse_*.json"):
+        try:
+            package = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(package, dict) or not str(package.get("url")).startswith(
+            "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-"
+        ):
+            continue
+        files = package.get("files")
+        if isinstance(files, list):
+            executables.update(
+                prefix / file
+                for file in files
+                if isinstance(file, str) and file.lower().endswith(".exe")
+            )
+    return frozenset(executables)
 
 
 def _absolute_paths(argument: str) -> list[str]:
@@ -265,19 +295,20 @@ def validate_native_paths(
     ]
     if not paths:
         return
-    from wgsextract_cli.core.pixi_tools import is_pixi_tool_path
+    from wgsextract_cli.core.pixi_tools import pixi_tool_prefix
 
     executable = shutil.which(
         command[0], path=env.get("PATH") if env is not None else None
     )
-    if (
-        not executable
-        or Path(executable).suffix.casefold() != ".exe"
-        or not is_pixi_tool_path(executable)
-    ):
+    if not executable or Path(executable).suffix.casefold() != ".exe":
         return
-    path = Path(executable)
+    prefix = pixi_tool_prefix(executable)
+    if prefix is None:
+        return
     try:
+        path = Path(executable).resolve()
+        if path not in _package_executables(prefix.resolve()):
+            return
         info = path.stat()
         utf8_support, long_support = _manifest_support(
             path, (info.st_ino, info.st_size, info.st_mtime_ns)
@@ -285,22 +316,21 @@ def validate_native_paths(
     except (OSError, ET.ParseError):
         # Preserve normal launch diagnostics when resources cannot be inspected.
         return
-    long_path = False
+    long_path = utf8 = False
     for argument in paths:
         needs_long = (
             len(argument.encode("utf-16-le", errors="surrogatepass")) // 2 >= 260
         )
         long_path |= needs_long
-        if (needs_long and not long_support) or (
-            not utf8_support and needs_utf8(argument)
-        ):
-            raise WGSExtractError(
+        utf8 |= needs_utf8(argument)
+        if (needs_long and not long_support) or (utf8 and not utf8_support):
+            raise NativePathError(
                 f"{name} cannot use {argument} with this Windows tool build. "
                 "Choose short paths with plain ASCII names for inputs, outputs and temporary files. "
                 "Native tools need UTF-8 and long-path support to use these paths."
             )
-    if long_path and (message := _long_path_warning()):
+    if (utf8 or long_path) and (message := _path_warning(utf8, long_path)):
         from wgsextract_cli.core.result_context import warn
-        from wgsextract_cli.core.result_warnings import WINDOWS_LONG_PATHS
+        from wgsextract_cli.core.result_warnings import WINDOWS_NATIVE_PATHS
 
-        warn(WINDOWS_LONG_PATHS, message)
+        warn(WINDOWS_NATIVE_PATHS, message)

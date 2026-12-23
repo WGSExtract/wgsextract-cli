@@ -360,7 +360,6 @@ def _run_granite_with_diploid_fallback(
         check = run_command(
             ["bcftools", "view", "-H", str(diploid_vcf)],
             capture_output=True,
-            check=False,
         )
         if not (check.stdout or "").strip():
             raise WGSExtractError(

@@ -28,7 +28,7 @@ from wgsextract_cli.core.alignment.metadata import (
     read_groups,
 )
 from wgsextract_cli.core.paths import PathInput
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import NativePathFailure, run_command
 
 PLATFORM = "ULTIMA"
 # Ultima's flow order, cycled for the whole run (the FO of every UG 100 run).
@@ -72,7 +72,7 @@ def has_flow_order(header: str) -> bool:
 
 def reads_have_flow_tags(
     alignment: PathInput, reference: PathInput | None = None
-) -> bool:
+) -> bool | None:
     """Whether the first reads of a BAM/CRAM carry tp, the flow tag callers need."""
     cram = ["--reference", fspath(reference)] if reference else []
     try:
@@ -84,6 +84,9 @@ def reads_have_flow_tags(
         )
     except (OSError, subprocess.SubprocessError):
         return False
+    if isinstance(result, NativePathFailure):
+        logging.warning("Could not check flow tags: %s", result.stderr)
+        return None
     return "\ttp:B:" in result.stdout
 
 
@@ -107,12 +110,12 @@ class FlowData:
 
     ultima: bool = False
     flow_order: bool = False
-    flow_tags: bool = False
+    flow_tags: bool | None = False
 
     @property
     def flow_aware(self) -> bool:
         """GATK's flow mode and DeepVariant's Ultima model can use the reads."""
-        return self.ultima and self.flow_order and self.flow_tags
+        return self.ultima and self.flow_order and self.flow_tags is True
 
 
 def flow_data(
@@ -141,7 +144,11 @@ def alignment_flow_data(alignment: PathInput, reference: PathInput | None) -> Fl
     from wgsextract_cli.core.alignment.metadata import get_bam_header
 
     data = flow_data(alignment, get_bam_header(alignment), reference)
-    if data.ultima and not data.flow_aware:
+    if data.flow_tags is None:
+        logging.warning(
+            "Flow tags could not be verified; calling as ordinary short reads."
+        )
+    elif data.ultima and not data.flow_aware:
         missing = "flow order (FO)" if not data.flow_order else "flow tags (tp, t0)"
         logging.warning(
             f"{alignment} is from an Ultima sequencer but its reads have no "

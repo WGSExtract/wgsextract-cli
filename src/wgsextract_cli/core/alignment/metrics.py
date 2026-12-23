@@ -18,6 +18,7 @@ from wgsextract_cli.core.alignment.sequencing import (
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.command_messages.info import LOG_MESSAGES
 from wgsextract_cli.core.constants import SEQUENCERS
+from wgsextract_cli.core.errors import NativePathError
 from wgsextract_cli.core.ref_library.assets import n_count_paths
 from wgsextract_cli.core.sample_types import is_observed_sex
 from wgsextract_cli.core.sample_workspace import Confidence
@@ -216,6 +217,8 @@ def run_body_sample(filepath: str, cram_opt: Sequence[str]) -> BodySample:
             if rnext == "=" and 0 < tlen < 50000:
                 tlen_values.append(tlen)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        if isinstance(exc, NativePathError):
+            error = str(exc)
         logging.warning("Failed to sample read metrics from %s: %s", filepath, exc)
     finally:
         # We deliberately stop reading early, so samtools is terminated rather
@@ -227,7 +230,7 @@ def run_body_sample(filepath: str, cram_opt: Sequence[str]) -> BodySample:
                 proc.stdout.close()
             proc.wait()
         if count == 0:
-            error = _error_tail(stderr) or None
+            error = error or _error_tail(stderr) or None
             if error is None and proc is not None and proc.returncode:
                 error = f"samtools view exited with status {proc.returncode}"
         stderr.close()

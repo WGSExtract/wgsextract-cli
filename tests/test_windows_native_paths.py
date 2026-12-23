@@ -1,5 +1,6 @@
 """Windows tool-path admission reflects the executable's manifest capabilities."""
 
+import json
 import os
 import sys
 from contextlib import suppress
@@ -24,10 +25,23 @@ def managed(tmp_path, monkeypatch):
         windows_native_paths, "long_path_environment", lambda: (19045, True)
     )
 
+    meta = tmp_path / "conda-meta"
+    meta.mkdir()
+
     def executable(name):
         tool = tmp_path / f"{name}.exe"
         tool.write_bytes(b"OS resource boundary fixture")
         tool.chmod(0o755)
+        (meta / f"{name}-1-wgse_0.json").write_text(
+            json.dumps(
+                {
+                    "name": name,
+                    "files": [tool.name],
+                    "url": f"https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/{name}-1-wgse_0.conda",
+                }
+            ),
+            encoding="utf-8",
+        )
         return str(tool)
 
     return executable
@@ -54,11 +68,19 @@ def test_2989_2990_legacy_native_build_names_path_and_workaround(managed):
 
 
 @pytest.mark.parametrize(
-    ("environment", "count"),
-    [((19045, True), 0), ((19045, False), 1), ((17763, True), 1), (None, 0)],
+    ("environment", "path", "warning"),
+    [
+        ((19045, True), "日本/" * 100, None),
+        ((19045, False), "a/" * 130, "LongPathsEnabled"),
+        ((17763, True), "a/" * 130, None),
+        ((17763, True), "日本/", "UTF-8"),
+        ((17763, False), "résumé/", None),
+        ((14392, True), "a/" * 130, "1607"),
+        (None, "a/" * 130, None),
+    ],
 )
 def test_manifested_native_build_warns_once_per_run(
-    managed, monkeypatch, environment, count
+    managed, monkeypatch, environment, path, warning
 ):
     executable = managed("samtools")
     monkeypatch.setattr(windows_native_paths, "read_manifests", lambda _: {0: MANIFEST})
@@ -67,22 +89,45 @@ def test_manifested_native_build_warns_once_per_run(
     )
     for _ in range(2):
         with collecting(result := CommandResult(command="reads sort")):
-            windows_native_paths.validate_native_paths(
-                [executable, "view", r"D:\日本\calls.bam"]
-            )
-            assert not result.warnings
             for _ in range(2):
                 windows_native_paths.validate_native_paths(
-                    [executable, "view", "D:/" + "日本/" * 100 + "calls.bam"]
+                    [executable, "view", f"D:/{path}calls.bam"]
                 )
-            assert len(result.warnings) == count
-            if count:
-                message = result.warnings[0].message
-                assert (
-                    "LongPathsEnabled" in message
-                    and "administrator" in message
-                    and "shorter" in message
-                )
+            if warning is None:
+                assert not result.warnings
+            else:
+                (item,) = result.warnings
+                assert warning in item.message
+                if warning == "UTF-8":
+                    assert (
+                        "1903" in item.message
+                        and "LongPathsEnabled" not in item.message
+                    )
+                else:
+                    assert "administrator" in item.message and "shorter" in item.message
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        None,
+        {"url": "https://example.org/tool.conda", "files": ["samtools.exe"]},
+        {
+            "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/other.conda",
+            "files": ["other.exe"],
+        },
+    ],
+)
+def test_unrelated_active_environment_is_not_managed(managed, tmp_path, record):
+    executable = managed("samtools")
+    metadata = next((tmp_path / "conda-meta").glob("*.json"))
+    if record is None:
+        metadata.unlink()
+    else:
+        metadata.write_text(json.dumps(record), encoding="utf-8")
+    windows_native_paths.validate_native_paths(
+        [executable, "view", "D:/" + "日本/" * 100 + "calls.bam"]
+    )
 
 
 def test_ascii_paths_do_not_read_executable_resources(managed, monkeypatch):

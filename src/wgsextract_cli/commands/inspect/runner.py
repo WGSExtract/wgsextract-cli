@@ -538,7 +538,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
             logging.debug("CRAM detected, but reference is not installed or invalid.")
 
     t0 = time.time()
-    header = get_bam_header(input_file, cram_opt=initial_ref)
+    header = get_bam_header(input_file, cram_opt=initial_ref, required=True)
     if not header:
         raise WGSExtractError(
             f"Could not read header from {input_file}. Samtools might be missing, "

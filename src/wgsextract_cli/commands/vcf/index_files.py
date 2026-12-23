@@ -215,7 +215,11 @@ def _bgzf_output(vcf: Path, params: VcfCompressParams) -> Path:
 
 
 def _bgzf_index_problem(error: Exception) -> str:
+    from wgsextract_cli.core.errors import NativePathError
+
     cause = error.__cause__ or error
+    if isinstance(cause, NativePathError):
+        return str(cause)
     if isinstance(cause, subprocess.CalledProcessError) and is_tabix_order_error(
         cause.stderr
     ):
