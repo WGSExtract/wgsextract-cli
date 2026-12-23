@@ -518,6 +518,32 @@ def windows_arm64_routes(paths: list[str]) -> dict[str, bool]:
     return {"build_packages": build_packages}
 
 
+def glimpse2_routes(paths: list[str]) -> dict[str, bool]:
+    """Split GLIMPSE2 recipe changes while retaining shared build triggers."""
+    inputs = [path for path in paths if not path.endswith(".md")]
+    shared = any(
+        path == ".github/workflows/glimpse2.yml"
+        or path.startswith(
+            (
+                ".github/actions/setup-pixi/",
+                ".github/actions/compiler-cache/",
+                ".github/actions/apt-install/",
+                "tests/fixtures/imputation_hg002/",
+            )
+        )
+        for path in inputs
+    )
+    return {
+        "win64": shared
+        or any(
+            path.startswith(("packaging/glimpse2/", "packaging/windows/"))
+            for path in inputs
+        ),
+        "arm64": shared
+        or any(path.startswith("packaging/glimpse2-arm64/") for path in inputs),
+    }
+
+
 def changed_entries(
     base: str, head: str, *, two_dot: bool = False
 ) -> list[tuple[str, str]]:
@@ -552,6 +578,7 @@ def main() -> None:
     mode.add_argument("--queue", action="store_true")
     mode.add_argument("--gui", action="store_true")
     mode.add_argument("--windows-arm64", action="store_true")
+    mode.add_argument("--glimpse2", action="store_true")
     parser.add_argument(
         "--certified", nargs="*", choices=(*PLATFORMS, "generic"), default=[]
     )
@@ -574,12 +601,17 @@ def main() -> None:
     args = parser.parse_args()
     if args.scan_cache is not None:
         ci_scan_cache.DIRECTORY = args.scan_cache.resolve()
-    if args.gui or args.windows_arm64:
+    job_router = None
+    if args.gui:
+        job_router = gui_ci_routes
+    elif args.windows_arm64:
+        job_router = windows_arm64_routes
+    elif args.glimpse2:
+        job_router = glimpse2_routes
+    if job_router:
         entries = changed_entries(args.base, args.head, two_dot=True)
         paths = [path for _, path in entries]
-        selected_routes = (
-            gui_ci_routes(paths) if args.gui else windows_arm64_routes(paths)
-        )
+        selected_routes = job_router(paths)
         output = "".join(
             f"{key}={str(value).lower()}\n" for key, value in selected_routes.items()
         )
