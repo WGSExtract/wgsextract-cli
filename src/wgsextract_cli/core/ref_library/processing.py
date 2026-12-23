@@ -658,8 +658,6 @@ def _prepare_genome_checked(
     # The recompressed FASTA no longer matches the download's checksum.
     record: _RecompressionRecord | None = None
     expected_signature = str(genome_data.get("md5") or "") or None
-    raw_sn_count = genome_data.get("sn_count")
-    expected_sn_count = raw_sn_count if type(raw_sn_count) is int else None
     sidecar_pin = lookup_genome_sidecars(
         source=genome_data.get("source"),
         fasta_sha256=genome_data.get("sha256"),
@@ -707,7 +705,6 @@ def _prepare_genome_checked(
                     after_recompress=record.write if record else None,
                     sidecar_pin=None if reused.recompressed else sidecar_pin,
                     expected_signature=expected_signature,
-                    expected_sn_count=expected_sn_count,
                     progress_callback=progress_callback,
                 ):
                     return False
@@ -792,7 +789,6 @@ def _prepare_genome_checked(
                 after_recompress=record.write if record else None,
                 sidecar_pin=sidecar_pin,
                 expected_signature=expected_signature,
-                expected_sn_count=expected_sn_count,
                 progress_callback=progress_callback,
             ):
                 return False

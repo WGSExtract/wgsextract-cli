@@ -61,6 +61,7 @@ from wgsextract_cli.core.dbsnp import (
     validate_rsid_sqlite,
     vcf_release,
 )
+from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.prebuilt_indexes import MANIFEST as DEFAULT_MANIFEST
 from wgsextract_cli.core.ref_library.assets import reference_dict_path
 from wgsextract_cli.core.ref_library.catalog import get_available_genomes
@@ -72,7 +73,7 @@ GITHUB = "GitHub"
 REPO = "WGSExtract/wgsextract-cli"
 RELEASE_ROOT = f"https://github.com/{REPO}/releases/download"
 DEFAULT_SIDECAR_TAG = "reference-sidecars-1"
-DEFAULT_DBSNP_TAG = f"dbsnp-{DBSNP_RELEASE}-common-1"
+DEFAULT_DBSNP_TAG = f"dbsnp-{DBSNP_RELEASE}-sqlite-1"
 MAX_ASSET_BYTES = 2 * 1024**3 - 1
 _CHUNK_BYTES = 1 << 20
 _SAFE_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -222,8 +223,6 @@ def build_sidecars(
     expected_md5 = (
         str(catalog_row.get("md5") or "") or None if catalog_row is not None else None
     )
-    raw_sn = catalog_row.get("sn_count") if catalog_row is not None else None
-    expected_sn = raw_sn if type(raw_sn) is int else None
 
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out, prefix=".sidecar-build-") as work:
@@ -247,11 +246,13 @@ def build_sidecars(
             assert expected_fasta_sha is not None and fasta_url
             fasta_path = work_dir / final
             logging.info("Downloading pinned GitHub FASTA %s...", final)
-            if not download_file(
-                fasta_url,
-                str(fasta_path),
-                expected_sha256=expected_fasta_sha,
-            ):
+            with network_options("full", allow_large=True):
+                downloaded = download_file(
+                    fasta_url,
+                    str(fasta_path),
+                    expected_sha256=expected_fasta_sha,
+                )
+            if not downloaded:
                 raise SystemExit(f"Failed to download {fasta_url}")
             fasta_sha256 = expected_fasta_sha
 
@@ -290,7 +291,6 @@ def build_sidecars(
             gzi_path=staged_gzi,
             dict_path=staged_dict,
             expected_signature=None if allow_unpinned else expected_md5,
-            expected_sn_count=None if allow_unpinned else expected_sn,
         )
 
         asset_name = f"{final}.sidecars.tar.gz"
@@ -419,9 +419,11 @@ def build_dbsnp_index(
             logging.info(
                 "Downloading pinned dbSNP %s VCF (%s)...", DBSNP_RELEASE, build
             )
-            if not download_file(
-                vcf_url, str(vcf_path), expected_sha256=expected_vcf_sha
-            ):
+            with network_options("full", allow_large=True):
+                downloaded = download_file(
+                    vcf_url, str(vcf_path), expected_sha256=expected_vcf_sha
+                )
+            if not downloaded:
                 raise SystemExit(f"Failed to download {vcf_url}")
             vcf_sha256 = expected_vcf_sha
 

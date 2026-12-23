@@ -1,5 +1,247 @@
 {
   "schema_version": 1,
-  "genome_sidecars": {},
-  "dbsnp_sqlite": {}
+  "genome_sidecars": {
+    "158cf9cf980312c76bd62d67b5e787d94b0a7191f09c96ddd59ddacf5f841d28": {
+      "final": "hg002xy_v2.7.fasta.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hg002xy_v2.7.fasta.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hg002xy_v2.7.fasta.gz.sidecars.tar.gz",
+      "sha256": "3a6baf46d7d05f2c08e06b044b2cb1b8d69981e43d34aaa5a1f0c7623be4e89c",
+      "size": 303738
+    },
+    "18b2b2e9357c7b77a643251071ae9f0b228655994cb279bb2253e53ff574aa14": {
+      "final": "GRCh38_Verily_v1.genome.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/GRCh38_Verily_v1.genome.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/GRCh38_Verily_v1.genome.fa.gz.sidecars.tar.gz",
+      "sha256": "a2dabbd293d2c9d9733a3497853c61a32e90061d17bc08dc71970158d63d2ba4",
+      "size": 402543
+    },
+    "19235230db4ba9da5111f1591ece9d9d862e387de97cfc2e241fac259f729d17": {
+      "final": "hg19_WGSE.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hg19_WGSE.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hg19_WGSE.fa.gz.sidecars.tar.gz",
+      "sha256": "85a0ca4a08bfa27d9f7d06d6db8b3593377d1a7732289018306db7c240fc4a2d",
+      "size": 305079
+    },
+    "21228b5ccb35e18b710754c133b8c1733b4b147250455bcdf0a47bc3ca7eb453": {
+      "final": "hs38d1t.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38d1t.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs38d1t.fa.gz.sidecars.tar.gz",
+      "sha256": "dd2db546cf81ac15b38e0e351fe1b0afe50acded075c9a6107326bf63fca422c",
+      "size": 468260
+    },
+    "3006daf69d79db2ec6796937975015986f2114d1da145e5a838304945fe34d57": {
+      "final": "hs38.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs38.fa.gz.sidecars.tar.gz",
+      "sha256": "c4f90fa863adbeff8f3936eb370edc5160d06d388394f05f191a7da90ebc62cf",
+      "size": 356683
+    },
+    "32786fc82e03f24313a8b8885e5fd58626c918409608acdbcb6ebe6207c12c73": {
+      "final": "hg002xy_v2.fasta.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hg002xy_v2.fasta.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hg002xy_v2.fasta.gz.sidecars.tar.gz",
+      "sha256": "3991e1baaa424db6e7c506dd175ab0007e4257d2f4fdcdee859b79d4a5a11b6e",
+      "size": 349306
+    },
+    "362592f9bfeda5e761db0ccf6d8fca9988e2a6a4e22071985e4c86e1a53f7b75": {
+      "final": "hg38.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hg38.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hg38.fa.gz.sidecars.tar.gz",
+      "sha256": "d014697e2c18b96150dd9a15e75532acefd9b78a91af8e2a8168b016abfe45ae",
+      "size": 337528
+    },
+    "36b83c984efe3db0ad05065e875e72fdcc56ade32b5c61cbffc14698453125a3": {
+      "final": "chm13v2.0_maskedY.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/chm13v2.0_maskedY.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/chm13v2.0_maskedY.fa.gz.sidecars.tar.gz",
+      "sha256": "994e36238dda1d0fb6ab966417c59e1105a185c0c2bb2a1c3baaeb4b9a2a941c",
+      "size": 307788
+    },
+    "41621aeeb11ddcbfe5b45e4c8f3d6385a3f043b5bd3d70988688709473e66fbb": {
+      "final": "hs38d1.fna.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38d1.fna.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs38d1.fna.gz.sidecars.tar.gz",
+      "sha256": "fba1af942c78463bdc97a2f3b1b8db1e409dc7776a2e9b2d0eecba0bb8ec3b72",
+      "size": 446109
+    },
+    "4b281a0bcfb97dd71d3bc28bf14f3437570e4662977d8b59692e9ffaa55c9fd6": {
+      "final": "hs37.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs37.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs37.fa.gz.sidecars.tar.gz",
+      "sha256": "7d4a8f201ae421b2de7e7bbf0c7aae310fcba5dea6908143b4d42f4a4a6527d1",
+      "size": 308454
+    },
+    "4f40869e06074289431645a08d84727627f6da97b9d5785028d1c6726bf547d3": {
+      "final": "hs38d1s.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38d1s.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs38d1s.fa.gz.sidecars.tar.gz",
+      "sha256": "d914d667a9994be6d14c498ef526e80dc08626a8551dc0eefc33ec6cb00c9bf0",
+      "size": 401326
+    },
+    "5d098da19f57780e95e57dde73f08771cf989eb5f706b25b32c8ca8022f19967": {
+      "final": "hs38DH.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38DH.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs38DH.fa.gz.sidecars.tar.gz",
+      "sha256": "18e1c5dfa245db4054924fc589f0c61976c6bbeeaa57ef6412614c6dbeeb019f",
+      "size": 489164
+    },
+    "75522e4c3471a48fd3d4fb9bbc3d2724ae771a5f20198d4d758c187c2ce4818e": {
+      "final": "hs38d1c.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38d1c.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs38d1c.fa.gz.sidecars.tar.gz",
+      "sha256": "43c987a4d39dd7ae3c8195734ad585137a0b31622797bbab900dc8013947677b",
+      "size": 410523
+    },
+    "757c1dacf231e7cf0b4b11ef48988fcab1c25e68352a3c5f36a1d4424c23ab98": {
+      "final": "GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna.gz.sidecars.tar.gz",
+      "sha256": "64be5ee09e14a5913db71a6939035edc4e286e258a80b478c49a8dbc690f2d3e",
+      "size": 278821
+    },
+    "8133d9ae850357e65bb7c6e0b9c4b540ec2b019400e27099c6741d0df7ed231d": {
+      "final": "CHM13v11Y.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/CHM13v11Y.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/CHM13v11Y.fa.gz.sidecars.tar.gz",
+      "sha256": "f8f0c037a6cb5b584f2dc99f5b70a2fc810fbe874d07240f15eb9cac6d9a621a",
+      "size": 348435
+    },
+    "81610b6df6892b3d004b1cd041292d5c40be4467531cf1cfc7f98971d5c7d56a": {
+      "final": "Homo_sapiens.GRCh38.dna.toplevel.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/Homo_sapiens.GRCh38.dna.toplevel.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/Homo_sapiens.GRCh38.dna.toplevel.fa.gz.sidecars.tar.gz",
+      "sha256": "694d6d80a6b90523e5f7fd1230280e533d0e7283649b5e320e9e87df4ff7de57",
+      "size": 398611
+    },
+    "88c00cae833c581536889748a9eb66f20a3ca6fac0323aec68304a6b3a13adff": {
+      "final": "hg19.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hg19.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hg19.fa.gz.sidecars.tar.gz",
+      "sha256": "a3557b0e9fe7e211e652b0a7a4472b67463f57795b6ea3cb213c997d3a29e745",
+      "size": 314617
+    },
+    "97aaa5476c28aec58c4f0e1f561a76cb47fb2157c4e9d5848cdc9700e08f8159": {
+      "final": "hs37d5.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hs37d5.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs37d5.fa.gz.sidecars.tar.gz",
+      "sha256": "af56c077a665af568aafa53a433da55104d7ec9b2f094c46e98307a34713e247",
+      "size": 353553
+    },
+    "97b4a112b39074062eab6b07f94215f40c6b752284b7f83b61c02b40f504a174": {
+      "final": "human_g1k_v37.fasta.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/human_g1k_v37.fasta.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/human_g1k_v37.fasta.gz.sidecars.tar.gz",
+      "sha256": "58b972594fd59313e0a0809e73e12b44bc54dad6f10ca3f0a080ec49b6e65fe7",
+      "size": 349430
+    },
+    "9b36b594880ea736352e1ffafda004b877aeea21a5f345d898a1c6012379a7e3": {
+      "final": "hs38d1a.fna.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38d1a.fna.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs38d1a.fna.gz.sidecars.tar.gz",
+      "sha256": "35c9fd0983c235d9f826a9bd8084bc6d76b50e737f51174c38317139636507b0",
+      "size": 423604
+    },
+    "9f3a1e25ee4427a44e7c5ddb4d39e0406d48ee9bdd6cda129aa17a98c4cbb6cb": {
+      "final": "Homo_sapiens.GRCh37.dna.toplevel.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/Homo_sapiens.GRCh37.dna.toplevel.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/Homo_sapiens.GRCh37.dna.toplevel.fa.gz.sidecars.tar.gz",
+      "sha256": "2a0c92d7559c5b3ccd42c0884ae61742995cfd0eac1efff8b2ca907b78698c26",
+      "size": 3212072
+    },
+    "a0155bdf0166d4ef89d1f013ed300e79d4e2b26db5c9eee942a14b72e408b98a": {
+      "final": "GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz.sidecars.tar.gz",
+      "sha256": "2e9800e0a5f66399202f56f3d7f6688bdc51c0ec51bf9f17e2bee5951c5defd7",
+      "size": 367165
+    },
+    "a1a4e47ccff5412dceb40f69c2ecc1ce7a4f62c5bcfbf2945b448a7ae190cce7": {
+      "final": "GRCh37.primary_assembly.genome.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/GRCh37.primary_assembly.genome.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/GRCh37.primary_assembly.genome.fa.gz.sidecars.tar.gz",
+      "sha256": "361d24a8152b6e7b33433ddcdc975e9c6044adc1557774cb0c6d0de566144106",
+      "size": 349487
+    },
+    "a3d6b684353c273e9d19540f1b711e61d8bc919e96d5326d7db9aeb99f687895": {
+      "final": "chm13.draft_v1.1.fasta.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/chm13.draft_v1.1.fasta.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/chm13.draft_v1.1.fasta.gz.sidecars.tar.gz",
+      "sha256": "f536bef1fc8e939469ee8bc4640b351d43a8b76315265990b13888e628b37d04",
+      "size": 342248
+    },
+    "aac219085cca0adfb4ebf75261f852e1cb7e2f008fd4285cc119ea450310f3f1": {
+      "final": "chm13.draft_v0.9.fasta.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/chm13.draft_v0.9.fasta.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/chm13.draft_v0.9.fasta.gz.sidecars.tar.gz",
+      "sha256": "cb9143d82ec28fe9f2d96a15aa963116519f7ca5a0cbba1c68805e22a12eb5e5",
+      "size": 342378
+    },
+    "e33ee7a17b9ceccf17f34a717692d170f6c11ec4bfa797b103639520b153a9f7": {
+      "final": "GCA_009914755.4.fna.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/GCA_009914755.4.fna.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/GCA_009914755.4.fna.gz.sidecars.tar.gz",
+      "sha256": "ed01d2044c8a3df73940ee1d2733df93f28895ac7f8048487652a790c7f0f7a2",
+      "size": 353382
+    },
+    "e51f222ef212cdc76134ca03a203a524bc6ee4912654ee55493e655f936a9541": {
+      "final": "hs38a.fna.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hs38a.fna.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs38a.fna.gz.sidecars.tar.gz",
+      "sha256": "dd00bd043349d962784a0d0ffc999735e709728ca4fe7052e376c19528c45f67",
+      "size": 379859
+    },
+    "ee4386150589a46580da33c55948cd7b16842539b73f4d3cf9823a650ee69eb4": {
+      "final": "chm13.draft_v1.0.fasta.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/chm13.draft_v1.0.fasta.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/chm13.draft_v1.0.fasta.gz.sidecars.tar.gz",
+      "sha256": "3d92aa0331b1f99dee860be96bf1f36ca3dfcd7945b6e9175fa1d8b198493e23",
+      "size": 342452
+    },
+    "f274b0ee8bc1bca18d231d0eb80d764650d7f02d1fe07c43819e21168224304d": {
+      "final": "chm13v2.0.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/chm13v2.0.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/chm13v2.0.fa.gz.sidecars.tar.gz",
+      "sha256": "26cc8fc7ab95a04086b0ecfbf71f0031318e5f73a3c4c3e239f9079812ed3226",
+      "size": 307788
+    },
+    "f6c48b405496d236e9e6f75f55c42da77b33be88d2dfdf57f358c26ea2e814af": {
+      "final": "GRCh38.primary_assembly.genome.fa.gz",
+      "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/GRCh38.primary_assembly.genome.fa.gz",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/GRCh38.primary_assembly.genome.fa.gz.sidecars.tar.gz",
+      "sha256": "d8df092e6cc02bfaf9d714e6ad6f2d93312623fa90b893e31df5220ace6bef18",
+      "size": 354703
+    }
+  },
+  "dbsnp_sqlite": {
+    "hg19": {
+      "release": "157",
+      "vcf_sha256": "4974d83c7df91e69b1e415fc89adf9d0d9e97822a3b993debe36466eda9604f8",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-sqlite-1/dbsnp_common_hg19.rsid.sqlite.zst",
+      "sha256": "7daac0b1fbaaad179ba65d34bba1c10a2160962030da3750a7a30ae7f8b80d33",
+      "size": 350429296,
+      "format": "zst",
+      "uncompressed_sha256": "f84a53a1dc56bce8442c813175d7d0fedb86cc6a2812ff1d0ae3db51abcff7f5",
+      "uncompressed_size": 716435456
+    },
+    "hg38": {
+      "release": "157",
+      "vcf_sha256": "f9c878754ae480b8a66ce7a1e6f6cad526d79e2b8db545013a041f9fa936f32f",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-sqlite-1/dbsnp_common_hg38.rsid.sqlite.zst",
+      "sha256": "72a924ada5b0a3b89dd59f8c028a0102599165dc7303e6e130288badef50860e",
+      "size": 358551521,
+      "format": "zst",
+      "uncompressed_sha256": "15764d4d14b477c7c4c05f14fda8db2544f38327e67f41085108521fb7f3ff41",
+      "uncompressed_size": 733368320
+    },
+    "t2t": {
+      "release": "157",
+      "vcf_sha256": "705c485cf4ac9057529f0bdf6c8fc56c3a0fef33336544e2919748717d3636a4",
+      "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-sqlite-1/dbsnp_common_t2t.rsid.sqlite.zst",
+      "sha256": "af17acae966e4016434750faf2607d4d51434e5aab2ac763832c6d1b4ff640f7",
+      "size": 340052850,
+      "format": "zst",
+      "uncompressed_sha256": "51232ad81eda0719b9544b573c27e298606ae8cafda04149b03bd6e325ea55a6",
+      "uncompressed_size": 692867072
+    }
+  }
 }

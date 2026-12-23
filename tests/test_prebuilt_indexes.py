@@ -976,3 +976,36 @@ def test_extract_sidecar_bundle_rejects_duplicate_and_extra_entries(
             tar.addfile(info, io.BytesIO(data))
     with pytest.raises(WGSExtractError, match="Unexpected file"):
         ref_sidecars.extract_sidecar_bundle(archive, out_dir)
+
+
+def test_bundled_prebuilt_catalog_covers_all_github_genomes_and_dbsnp_builds() -> None:
+    """Every GitHub-hosted BGZF genome in seed_genomes.csv and every dbSNP build
+    is pinned with a valid HTTPS URL, SHA-256, and byte size in prebuilt_indexes.json."""
+    prebuilt_indexes.clear_cache()
+    github_plan = builder.plan_sidecars()
+    assert len(github_plan) == 30
+    for item in github_plan:
+        pin = prebuilt_indexes.lookup_genome_sidecars(
+            source="GitHub",
+            fasta_sha256=item["sha256"],
+            final=item["final"],
+            fasta_url=item["url"],
+        )
+        assert pin is not None, f"Missing sidecar pin for {item['final']}"
+        assert pin.url.startswith(
+            "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
+        )
+        assert pin.size is not None and pin.size > 0
+
+    for build in dbsnp.DBSNP_BUILDS:
+        db_pin = dbsnp.dbsnp_sqlite_pin(build)
+        assert db_pin is not None, f"Missing dbSNP SQLite pin for {build}"
+        assert db_pin.release == dbsnp.DBSNP_RELEASE
+        assert db_pin.vcf_sha256 == dbsnp.DBSNP_SOURCES[build][1]
+        assert db_pin.format == "zst"
+        assert db_pin.size is not None and db_pin.size > 0
+        assert db_pin.uncompressed_sha256 is not None
+        assert (
+            db_pin.uncompressed_size is not None
+            and db_pin.uncompressed_size > db_pin.size
+        )
