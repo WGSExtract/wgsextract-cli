@@ -57,6 +57,7 @@ export interface GenomeFile {
   result_ids?: string[];
   origin?: "lab" | "generated";
   primary?: boolean;
+  ownership_conflict?: boolean;
 }
 
 export interface PersonAvatar {
