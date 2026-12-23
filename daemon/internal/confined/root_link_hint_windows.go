@@ -9,35 +9,78 @@ import (
 )
 
 // RootLinkHint describes the first linked component for a local error message.
-// It reads the stored target without following it. The returned path is only a
-// display hint: callers must never retry a confined read through this path.
+// Parents and the link are pinned by no-follow handles; no target is opened.
+// The result is only a display hint, never a path for retrying a confined read.
 func RootLinkHint(root string) (link, target string) {
 	absolute, err := filepath.Abs(root)
 	if err != nil {
 		return "", ""
 	}
 	anchor, segments, err := parseWindowsLocalDirPath(absolute)
-	if err != nil || !isLocalDriveAnchor(anchor) {
+	if err != nil {
 		return "", ""
 	}
-	current := anchor
+	parent, err := OpenDirNoFollow(anchor)
+	if err != nil {
+		return "", ""
+	}
+	defer parent.Close()
+	return rootLinkHintFromDir(parent, anchor, segments)
+}
+
+// parent is borrowed. Subsequent directories are owned by this walk.
+func rootLinkHintFromDir(parent *os.File, current string, segments []string) (link, target string) {
+	var owned *os.File
+	defer func() {
+		if owned != nil {
+			_ = owned.Close()
+		}
+	}()
 	for i, segment := range segments {
-		current = filepath.Join(current, segment)
-		info, err := os.Lstat(current)
+		if validateSingleName(segment) != nil {
+			return "", ""
+		}
+		handle, _, err := ntOpenHandleRaw(
+			syscall.Handle(parent.Fd()), segment, winNtDirReadAccess,
+			ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
+			ntFileDirectoryFile|ntFileSynchronousIO|ntFileOpenReparsePoint, false,
+		)
 		if err != nil {
 			return "", ""
 		}
-		attributes, ok := info.Sys().(*syscall.Win32FileAttributeData)
-		if !ok || attributes.FileAttributes&winAttrReparsePoint == 0 {
-			continue
+		child := os.NewFile(uintptr(handle), filepath.Join(current, segment))
+		info, err := queryFileAttributeTagInfo(handle)
+		if err != nil {
+			_ = child.Close()
+			return "", ""
 		}
-		stored, err := os.Readlink(current)
-		// Only a plain absolute DOS path can be shown as the one-level target.
-		// Never query the target, including when it names another local link.
-		if err != nil || len(stored) < 3 || !isASCIIAlpha(stored[0]) || stored[1] != ':' || (stored[2] != '\\' && stored[2] != '/') {
-			return current, ""
+		current = filepath.Join(current, segment)
+		if info.FileAttributes&winAttrReparsePoint != 0 {
+			if info.ReparseTag != winReparseTagSymlink && info.ReparseTag != winReparseTagMountPoint {
+				_ = child.Close()
+				return "", ""
+			}
+			stored := readLinkHintTarget(handle)
+			_ = child.Close()
+			if stored == "" {
+				return current, ""
+			}
+			return current, filepath.Join(append([]string{stored}, segments[i+1:]...)...)
 		}
-		return current, filepath.Join(append([]string{stored}, segments[i+1:]...)...)
+		if owned != nil {
+			_ = owned.Close()
+		}
+		owned, parent = child, child
 	}
 	return "", ""
+}
+
+func readLinkHintTarget(handle syscall.Handle) string {
+	buffer := make([]byte, syscall.MAXIMUM_REPARSE_DATA_BUFFER_SIZE)
+	var returned uint32
+	if err := syscall.DeviceIoControl(handle, syscall.FSCTL_GET_REPARSE_POINT, nil, 0,
+		&buffer[0], uint32(len(buffer)), &returned, nil); err != nil || returned > uint32(len(buffer)) {
+		return ""
+	}
+	return reparseLinkHintTarget(buffer[:returned])
 }

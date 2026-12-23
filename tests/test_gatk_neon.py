@@ -28,7 +28,12 @@ from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.api._specs.call_variants import VcfGatkParams
 from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.core import native_host, native_pairhmm, process_registry
+from wgsextract_cli.core import (
+    native_host,
+    native_pairhmm,
+    process_registry,
+    windows_arm64,
+)
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.native_pairhmm import neon_pairhmm_command
 from wgsextract_cli.core.utils import UsageError, run_command
@@ -97,6 +102,7 @@ def _guard_terminate_trees() -> Iterator[None]:
 
 @pytest.fixture
 def apple_silicon(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: None)
     host = SimpleNamespace(platform="darwin")
     arch = SimpleNamespace(machine=lambda: "arm64")
     for module in (native_pairhmm, native_host):

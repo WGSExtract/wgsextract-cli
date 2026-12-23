@@ -593,7 +593,7 @@ def test_in_process_dv_discards_devnull_output(
 
 
 def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linux_x86: None
 ) -> None:
     """In-process stdout/stderr delivery matches real subprocess behaviour for
     tempfile wrappers (Windows TemporaryFile is _TemporaryFileWrapper) as well

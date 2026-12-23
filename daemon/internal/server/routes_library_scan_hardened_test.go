@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 // isolatedPythonExecutable returns an explicit Python interpreter path located inside a
@@ -18,10 +18,7 @@ import (
 // hardened launcher prepends that bin directory to PATH while executing real Python.
 func isolatedPythonExecutable(t *testing.T) (pyExec string, binDir string) {
 	t.Helper()
-	realPy, err := exec.LookPath("python3")
-	if err != nil {
-		realPy, err = exec.LookPath("python")
-	}
+	realPy, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
 		t.Skip("python interpreter not found")
 	}

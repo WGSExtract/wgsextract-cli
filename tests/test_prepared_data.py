@@ -15,11 +15,11 @@ from tests.prepared_data import cacheable_tool, prepared_files, sparse_truncate
 from tests.sex_fixtures import distributed_alignment, low_pass_alignment
 from tests.test_bwa_mem2 import _prepared_genome
 from tests.test_native_aligners import _copy_reference_index, _prepared_short_reads
-from wgsextract_cli.core import bwa_mem2, dependencies
+from wgsextract_cli.core import bwa_mem2, dependencies, windows_arm64
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 
 @needs_htslib
@@ -189,6 +189,11 @@ def test_761_fixture_tools_accept_pixi_wrapper_commands(tmp_path, monkeypatch):
     command = subprocess.list2cmdline(args) if os.name == "nt" else shlex.join(args)
     # OS boundary: dependency discovery can return a launch command, not a file.
     monkeypatch.setattr(htslib_helpers, "get_tool_path", lambda _name: command)
+    if windows_arm64.windows_native_machine() == windows_arm64.IMAGE_FILE_MACHINE_ARM64:
+        with pytest.raises(WGSExtractError, match="cross-environment Pixi wrappers"):
+            write_fasta(tmp_path / "wrapped.fa", {"chr1": "ACGT"})
+        assert not (tmp_path / "wrapped.fa.fai").exists()
+        return
     fasta = write_fasta(tmp_path / "wrapped.fa", {"chr1": "ACGT"})
     assert (
         run_command(

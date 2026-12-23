@@ -87,6 +87,10 @@ jobs:
         with:
           python-version: "3.13.17"
           architecture: arm64
+      - uses: ./.github/actions/setup-gui
+        with:
+          npm-install: none
+          go: "true"
       - name: Install test dependencies
         shell: pwsh
         run: |
@@ -121,6 +125,10 @@ jobs:
         with:
           python-version: "3.13.17"
           architecture: arm64
+      - uses: ./.github/actions/setup-gui
+        with:
+          npm-install: none
+          go: "true"
       - name: Install test dependencies
         shell: pwsh
         run: |

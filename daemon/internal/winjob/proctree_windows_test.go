@@ -1,6 +1,6 @@
 //go:build windows
 
-package runner
+package winjob
 
 import (
 	"testing"
