@@ -19,7 +19,7 @@ export async function offlineCliAppDir(cli, platform = process.platform) {
         await mkdir(bin);
         await symlink(cli, appDir, "junction");
         await writeFile(path.join(bin, "wgsextract.cmd"),
-            `@echo off\r\npixi run --manifest-path "%~dp0..\\app\\pixi.toml" wgsextract %*\r\n`);
+            `@echo off\r\npixi run --no-install --frozen --environment default --manifest-path "%~dp0..\\app\\pixi.toml" wgsextract %*\r\n`);
     } catch (error) {
         await removeRuntime(runtime, appDir);
         throw error;

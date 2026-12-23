@@ -52,8 +52,9 @@ NON_CLI_SCRIPTS = {
 }
 
 FAKE_PIXI = """#!/bin/sh
-if [ "$1" = "run" ] && [ "$2" = "--no-install" ] && [ "$3" = "--frozen" ] && [ "$4" = "python" ]; then
-    shift 4
+if [ "$1" = "run" ] && [ "$2" = "--no-install" ] && [ "$3" = "--frozen" ] &&
+   [ "$4" = "--environment" ] && [ "$5" = "default" ] && [ "$6" = "python" ]; then
+    shift 6
     exec __PYTHON__ "$@"
 fi
 for arg in "$@"; do printf '%s\\0' "$arg"; done > "$(dirname "$0")/../calls"
@@ -171,7 +172,7 @@ class BundleSandbox:
             "from pathlib import Path\n"
             "def main(args):\n"
             f"    Path({str(self.calls)!r}).write_bytes("
-            "b'\\0'.join(arg.encode() for arg in ['run', '--no-install', '--frozen', 'wgsextract', *args]) + b'\\0')\n"
+            "b'\\0'.join(arg.encode() for arg in ['run', '--no-install', '--frozen', '--environment', 'default', 'wgsextract', *args]) + b'\\0')\n"
         )
         self.fake_pythonpath = str(runtime / "app")
         self.values = self._representative_values()
@@ -462,15 +463,22 @@ class BundleSandbox:
             )
         argv = self.calls.read_bytes().split(b"\0")[:-1]
         call = [arg.decode() for arg in argv]
-        if call[:4] != ["run", "--no-install", "--frozen", "wgsextract"]:
+        if call[:6] != [
+            "run",
+            "--no-install",
+            "--frozen",
+            "--environment",
+            "default",
+            "wgsextract",
+        ]:
             raise AssertionError(
                 f"{script} ran `pixi {' '.join(call)}`, not wgsextract"
             )
         # The runtime must use the workspace's settings, never the user's config.
         config = ["--config", str(self.bundle / "config.toml")]
-        if call[4:6] != config:
+        if call[6:8] != config:
             raise AssertionError(f"{script} did not pass {' '.join(config)}: {call}")
-        return call[6:]
+        return call[8:]
 
 
 def load_json(path: Path) -> dict:

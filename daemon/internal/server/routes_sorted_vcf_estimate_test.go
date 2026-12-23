@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -90,7 +91,7 @@ func TestSortedVCFEstimateInputPrecedence(t *testing.T) {
 			stamps := pf.lastEstimate.Context.SortedVCFStamps
 			pf.mu.Unlock()
 			if tc.covered {
-				if len(stamps) != 3 || stamps[source][2] != int64(len(vcf)) || stamps[copyPath][2] != int64(len(packed)) {
+				if len(stamps) != 3 || stamps[source][2].String() != fmt.Sprint(len(vcf)) || stamps[copyPath][2].String() != fmt.Sprint(len(packed)) {
 					t.Fatalf("missing sorted-copy decision: %v", stamps)
 				}
 			} else if len(stamps) != 0 {

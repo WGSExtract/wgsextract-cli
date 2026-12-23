@@ -753,13 +753,18 @@ def verified_sorted_copy(
             or is_cloud_offline(info)
         ):
             return None
-        # FileStamp.PythonTuple sends the unsigned device and inode as int64.
         actual = file_stamp(info)
-        mask = 0xFFFFFFFFFFFFFFFF
-        if expected[2:] != list(actual[2:]) or any(
-            (expected[i] & mask) != (actual[i] & mask) for i in (0, 1)
-        ):
+        if expected[2:] != list(actual[2:]):
             return None
+        for recorded, current in zip(expected[:2], actual[:2], strict=True):
+            # Older daemons sent uint64 identities as signed int64. That encoding
+            # is reversible only for a live 64-bit identity, never a ReFS ID.
+            if recorded < 0:
+                if not -(1 << 63) <= recorded < 0 or not 0 <= current < (1 << 64):
+                    return None
+                recorded += 1 << 64
+            if recorded != current:
+                return None
     return copy
 
 

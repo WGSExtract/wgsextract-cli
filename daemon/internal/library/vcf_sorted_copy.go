@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 
@@ -114,7 +115,7 @@ func freshVCFIndex(parent *os.File, dest string, copyStamp FileStamp) (string, F
 
 // SortedVCFStamps binds one native coverage decision to the files the Python
 // estimate will see. Never send an inventory or ask Python to interpret jobs.
-func (s *Service) SortedVCFStamps(ctx context.Context, source string, allowed []string, opts SnapshotOptions) map[string][5]int64 {
+func (s *Service) SortedVCFStamps(ctx context.Context, source string, allowed []string, opts SnapshotOptions) map[string][5]json.Number {
 	if !hasVCFSortSuffix(source) || !filepath.IsAbs(source) || source != filepath.Clean(source) || IsNetworkPath(source) {
 		return nil
 	}
@@ -160,7 +161,14 @@ func (s *Service) SortedVCFStamps(ctx context.Context, source string, allowed []
 		}
 		return copyID != "" && coveredBy == copyID
 	}
-	result := map[string][5]int64{source: srcStamp.PythonTuple(), dest: copyStamp.PythonTuple(), index: idxStamp.PythonTuple()}
+	result := make(map[string][5]json.Number, 3)
+	for path, stamp := range map[string]FileStamp{source: srcStamp, dest: copyStamp, index: idxStamp} {
+		tuple, ok := stamp.PythonIdentityTuple()
+		if !ok {
+			return nil
+		}
+		result[path] = tuple
+	}
 	for _, person := range full.People {
 		if covered(person.Files) {
 			return result

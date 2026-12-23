@@ -51,7 +51,16 @@ def launch(cache: Path, pixi: str, args: list[str]) -> None:
     except (OSError, KeyError, TypeError, ValueError) as error:
         if pixi != "-":
             # Only retry when activation failed, never after running a command.
-            command = [pixi, "run", "--no-install", "--frozen", "wgsextract", *args]
+            command = [
+                pixi,
+                "run",
+                "--no-install",
+                "--frozen",
+                "--environment",
+                "default",
+                "wgsextract",
+                *args,
+            ]
             if os.name != "nt":
                 os.execv(pixi, command)
 
