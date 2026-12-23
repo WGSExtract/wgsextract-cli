@@ -529,7 +529,9 @@ def build_index(ref: Path, preset: str, threads: int | None) -> None:
                 index_sha256=index_digest,
                 size=size,
             )
-            manifest.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+            manifest.write_text(
+                json.dumps(info, indent=2) + "\n", encoding="utf-8", newline="\n"
+            )
             if before != _identity(ref):
                 raise ValueError("reference changed while indexing")
             checkpoint()
