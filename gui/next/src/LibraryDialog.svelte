@@ -188,7 +188,12 @@
       }
     } catch (reason) {
       if (scope.signal.aborted) return;
-      if (action.kind === "move" && reason instanceof LibraryError && reason.code === "library_truncated") {
+      if (
+        action.kind === "move" &&
+        reason instanceof LibraryError &&
+        (reason.code === "library_truncated" || reason.code === "ownership_restore_failed")
+      ) {
+        stale = reason.code === "ownership_restore_failed";
         error = ownershipProblem(reason);
       } else if (action.kind === "move" && reason instanceof LibraryError && reason.code === "file_unlisted") {
         error = text.addUnlisted;

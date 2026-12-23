@@ -257,6 +257,9 @@
     const code = reason instanceof LibraryError ? reason.code : undefined;
     if (code === "library_changed") {
       requiresReview = text.libraryChanged;
+    } else if (reason instanceof LibraryError && code === "ownership_restore_failed") {
+      choice.uncertain = true;
+      requiresReview = ownershipProblem(reason);
     } else if (reason instanceof LibraryError && code === "library_truncated") {
       choice.error = ownershipProblem(reason);
     } else if (reason instanceof LibraryError && reason.status < 500) {

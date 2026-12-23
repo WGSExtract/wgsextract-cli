@@ -3957,6 +3957,7 @@
 "next.library.limit.notListed" = "Not found among the listed people and files."
 "next.library.limit.offline" = "Make %{path} available offline, then try again."
 "next.library.limit.remote" = "Ask the person managing this Library to help find the missing files."
+"next.library.limit.restore" = "Couldn’t restore these catalogs: %{path}. Refresh the Library, then move the file again."
 "next.library.limit.title" = "Some people and files aren’t listed."
 "next.library.limit.unreadable" = "Couldn’t read %{path} to check who owns this file. Check its contents and permissions, then try again."
 "next.library.multiSelect.barLabel" = "Selected people"

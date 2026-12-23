@@ -3957,6 +3957,7 @@
 "next.library.limit.notListed" = "Introuvable parmi les personnes et les fichiers répertoriés."  # i18n-source-hash:ff0314e5
 "next.library.limit.offline" = "Rendez %{path} disponible hors ligne, puis réessayez."  # i18n-source-hash:98604269
 "next.library.limit.remote" = "Demandez à la personne qui gère cette bibliothèque de vous aider à trouver les fichiers manquants."  # i18n-source-hash:1e45824b
+"next.library.limit.restore" = "Impossible de restaurer ces catalogues : %{path}. Actualisez la bibliothèque, puis déplacez à nouveau le fichier."  # i18n-source-hash:73b79da8
 "next.library.limit.title" = "Certaines personnes et certains fichiers ne sont pas répertoriés."  # i18n-source-hash:6e475a33
 "next.library.limit.unreadable" = "Impossible de lire %{path} pour vérifier à qui appartient ce fichier. Vérifiez son contenu et ses autorisations, puis réessayez."  # i18n-source-hash:aa0e5276
 "next.library.multiSelect.barLabel" = "Personnes sélectionnées"  # i18n-source-hash:49a953a1

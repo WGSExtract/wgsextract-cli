@@ -2907,6 +2907,26 @@ async function expectOwnershipProblem(form, reason) {
   assert.equal(await form.getByRole("button", { name: "Refresh library" }).count(), 0);
 }
 
+test("#2998: Move file names unrestored catalogs and offers a refresh", async (t) => {
+  const { url } = await sharedRealEditsPreview(t, { assignable: true });
+  const page = await (await openBrowser(t)).newPage();
+  await page.route(`**/v1/library/files/${fileId}/person`, (route) =>
+    route.fulfill({
+      status: 500,
+      json: {
+        error: { code: "ownership_restore_failed", reason: "restore_failed", path: "Original/genome-config.toml" },
+      },
+    })
+  );
+  await page.goto(`${url}${personPage}`);
+  await page.getByLabel("Actions for fixture.cram").click();
+  await page.getByRole("button", { name: "Move to another person…" }).click();
+  await page.getByRole("button", { name: "Move file", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  assert.match(await dialog.getByRole("alert").innerText(), /Original\/genome-config\.toml.*move the file again/i);
+  await dialog.getByRole("button", { name: "Refresh library" }).waitFor();
+});
+
 test("#2998: Add file identifies the online-only catalog blocking assignment", async (t) => {
   const { url } = await sharedRealEditsPreview(t, { assignable: true });
   const page = await (await openBrowser(t)).newPage();

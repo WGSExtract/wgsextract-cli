@@ -515,10 +515,8 @@ func checkEnclosingUnreadableCatalogs(inv *mutationInventory, loc, action string
 }
 
 func (inv *mutationInventory) writeRegistry(ctx context.Context) error {
-	if inv.ownershipTransferred {
-		var cancel context.CancelFunc
-		ctx, cancel = ownershipCommitContext(ctx)
-		defer cancel()
+	if inv.ownershipTransferred && ctx != nil {
+		ctx = context.WithoutCancel(ctx)
 	}
 	stamp, err := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly)
 	if err == nil {
@@ -1553,7 +1551,8 @@ func (s *Service) SetFileOrigins(ctx context.Context, req SetFileOriginsRequest)
 }
 
 // MoveFilePerson implements POST /v1/library/files/{id}/person.
-func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFilePersonRequest) (*LibraryFileMoved, error) {
+func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFilePersonRequest) (_ *LibraryFileMoved, err error) {
+	defer preserveOwnershipCancellation(ctx, &err)
 	if !fileIDRe.MatchString(fileID) {
 		return nil, errNotFound("That file or destination person was not found.")
 	}
@@ -1756,7 +1755,8 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 }
 
 // Register implements POST /v1/library/register.
-func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRegistration, error) {
+func (s *Service) Register(ctx context.Context, req RegisterRequest) (_ *LibraryRegistration, err error) {
+	defer preserveOwnershipCancellation(ctx, &err)
 	if !validLibraryVersion(req.Version) || !validLibraryVersion(req.FileVersion) ||
 		req.Root == "" || len(req.Root) > 4096 || req.Path == "" || len(req.Path) > 4096 {
 		return nil, errUsage("Invalid genome selection.")

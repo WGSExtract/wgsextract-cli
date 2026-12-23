@@ -5,6 +5,7 @@ import { message, plural } from "./locale.ts";
 export function ownershipProblem(error: LibraryError): string {
   const path = error.path;
   if (!path) return message("next.library.limit.assignment");
+  if (error.code === "ownership_restore_failed") return message("next.library.limit.restore", { path });
   if (error.reason === "online_only") return message("next.library.limit.offline", { path });
   if (error.reason === "link") return message("next.library.limit.link", { path });
   if (error.reason === "limit") return message("next.library.limit.bound", { path });

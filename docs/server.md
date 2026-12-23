@@ -841,6 +841,11 @@ before trying again. Without a My Genomes root, the registry assignment takes
 precedence and catalog files stay unchanged. Deleting outputs still requires
 a complete file list.
 
+If a source catalog update fails, the server tries to restore every catalog
+it already saved. If any restore fails, it logs the failure and returns
+500 `ownership_restore_failed` with the affected catalog paths in `path`,
+separated by semicolons. Refresh the Library, then move the file again.
+
 - To rename a person or change their note, send `{version, name, note}` to
   their edit route. Use an empty string to clear a note.
 - To remove a person, send `{version, confirmed: true}` to their removal

@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -133,6 +134,121 @@ func TestOwnershipSlowRescan(t *testing.T) {
 					}
 				}
 			})
+		})
+	}
+}
+
+func TestOwnershipAbandonedRegistryLock(t *testing.T) {
+	opts, root, _, dst := ownershipFixture(t, true)
+	synctest.Test(t, func(t *testing.T) {
+		svc := NewService(opts)
+		defer svc.Close()
+		lib, err := svc.Snapshot(t.Context(), SnapshotOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lock := filepath.Join(filepath.Dir(opts.RegistryPath), ".library.json.lock")
+		writeFile(t, lock, nil)
+		if err := os.Chtimes(lock, time.Now(), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		// The empty lock becomes reclaimable after ten seconds. The exact
+		// same request must then be replayable using the original version.
+		for range 2 {
+			if err := editWithVersion(t, t.Context(), svc, "register", root, PathID(filepath.Dir(dst)), lib.Version); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+func TestOwnershipSlowSaves(t *testing.T) {
+	for _, scenario := range []string{"transfer", "cancel-restore", "failed-restore"} {
+		t.Run(scenario, func(t *testing.T) {
+			opts, root, alice, bob := ownershipFixture(t, true)
+			writeFile(t, bob, []byte("[entry]\nname = \"Bob\"\n[[files]]\npath = \"../sample.vcf\"\nrole = \"vcf\"\n"))
+			carol := filepath.Join(root, "Carol", GenomeConfigFileName)
+			writeFile(t, carol, []byte("[entry]\nname = \"Carol\"\n"))
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				// Delay each source save once, or both restores after a conflict.
+				conflict := false
+				delayed := map[string]bool{}
+				opts.IsOnlineOnlyPath = func(probe context.Context, path string) (bool, error) {
+					if path != alice && path != bob && path != carol {
+						return false, nil
+					}
+					data, err := os.ReadFile(carol)
+					if err != nil || !strings.Contains(string(data), "sample.vcf") {
+						return false, nil
+					}
+					if scenario != "transfer" && path == bob && !conflict {
+						conflict = true
+						cancel()
+						writeFile(t, bob, []byte("[entry]\nname = \"Bob\"\nnote = \"concurrent edit\"\n"))
+						if scenario == "failed-restore" {
+							writeFile(t, alice, []byte("[entry]\nname = \"Alice\"\nnote = \"keep concurrent edit\"\n"))
+						}
+					}
+					if !delayed[path] && ((scenario == "transfer" && path != carol) || (conflict && path != bob)) {
+						delayed[path] = true
+						time.Sleep(4 * time.Second)
+					}
+					return probe.Err() != nil, probe.Err()
+				}
+				svc := NewService(opts)
+				defer svc.Close()
+				err := ownershipEdit(t, ctx, svc, "move", root, PathID(filepath.Dir(carol)))
+				if len(delayed) != 2 {
+					t.Fatalf("expected two slow writes, got %v: %v", delayed, err)
+				}
+				switch scenario {
+				case "transfer":
+					if err != nil {
+						t.Fatal(err)
+					}
+				case "cancel-restore":
+					if ae, ok := AsAPIError(err); !ok || ae.Code != "library_changed" {
+						t.Fatalf("expected conflict with successful rollback: %v", err)
+					}
+				case "failed-restore":
+					if ae, ok := AsAPIError(err); !ok || ae.Code != "ownership_restore_failed" || ae.Path != alice ||
+						!strings.Contains(ae.Message, alice) || !strings.Contains(ae.Message, "move the file again") {
+						t.Fatalf("missing recovery guidance for Alice: %v", err)
+					}
+				}
+				for path, want := range map[string]bool{alice: scenario == "cancel-restore", bob: false, carol: scenario == "transfer"} {
+					data, err := os.ReadFile(path)
+					if err != nil || strings.Contains(string(data), "sample.vcf") != want ||
+						(path == alice && scenario == "failed-restore" && !strings.Contains(string(data), "keep concurrent edit")) {
+						t.Errorf("unexpected catalog after %s: %s: %q, %v", scenario, path, data, err)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestOwnershipCanceledProbe(t *testing.T) {
+	for _, op := range []string{"move", "register"} {
+		t.Run(op, func(t *testing.T) {
+			opts, root, _, dst := ownershipFixture(t, true)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			opts.IsOnlineOnlyPath = func(probe context.Context, path string) (bool, error) {
+				if path == dst {
+					if _, err := os.Stat(filepath.Join(filepath.Dir(dst), "."+GenomeConfigFileName+".lock")); err == nil {
+						cancel()
+					}
+				}
+				return probe.Err() != nil, probe.Err()
+			}
+			svc := NewService(opts)
+			defer svc.Close()
+			if err := ownershipEdit(t, ctx, svc, op, root, PathID(filepath.Dir(dst))); !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected cancellation, got %v", err)
+			}
 		})
 	}
 }

@@ -3957,6 +3957,7 @@
 "next.library.limit.notListed" = "Unter den aufgelisteten Personen und Dateien nicht gefunden."  # i18n-source-hash:ff0314e5
 "next.library.limit.offline" = "Machen Sie %{path} offline verfügbar und versuchen Sie es erneut."  # i18n-source-hash:98604269
 "next.library.limit.remote" = "Bitten Sie die Person, die diese Bibliothek verwaltet, um Hilfe beim Finden der fehlenden Dateien."  # i18n-source-hash:1e45824b
+"next.library.limit.restore" = "Diese Kataloge konnten nicht wiederhergestellt werden: %{path}. Aktualisieren Sie die Bibliothek und verschieben Sie die Datei erneut."  # i18n-source-hash:73b79da8
 "next.library.limit.title" = "Einige Personen und Dateien werden nicht aufgelistet."  # i18n-source-hash:6e475a33
 "next.library.limit.unreadable" = "Um zu prüfen, wem diese Datei gehört, muss %{path} lesbar sein. Überprüfen Sie Inhalt und Berechtigungen und versuchen Sie es erneut."  # i18n-source-hash:aa0e5276
 "next.library.multiSelect.barLabel" = "Ausgewählte Personen"  # i18n-source-hash:49a953a1
