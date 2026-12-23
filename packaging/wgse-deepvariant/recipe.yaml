@@ -10,6 +10,14 @@ source:
   - path: ../../native/deepvariant
     target_directory: native/deepvariant
   - path: ../../LICENSE
+  - if: linux and aarch64
+    then:
+      - path: ../arm64/onnxruntime
+        target_directory: ort-recipe
+      # The ARM CPU build was qualified with ORT v1.31.0, not conda's x86 builds.
+      - url: https://github.com/microsoft/onnxruntime/archive/402979ac1bef89dcd55add41eaa7277c407599eb.tar.gz
+        sha256: bb558325d1a91878eb808412dfc9d8f17ef480b839e5b3ad3c31371734aff6a9
+        target_directory: ort-src
 
 build:
   number: 0
@@ -17,9 +25,11 @@ build:
   # the CPU; cpu: the CPU only, without CUDA's libraries.
   string: ${{ target_platform | replace('-', '') }}_${{ onnxruntime_variant }}_wgse_${{ build_number }}
   skip:
-    - not (linux and x86_64)
+    - not (linux and (x86_64 or (aarch64 and onnxruntime_variant == "cpu")))
   script:
-    - bash "$RECIPE_DIR/build.sh"
+    - if: aarch64
+      then: bash "$RECIPE_DIR/build.sh" linux-aarch64
+      else: bash "$RECIPE_DIR/build.sh"
 
 requirements:
   build:
@@ -29,6 +39,11 @@ requirements:
     - cmake >=3.27
     - ninja
     - patch
+    - if: aarch64
+      then:
+        - python >=3.10
+        - git
+        - patchelf
   host:
     - libabseil
     - libprotobuf
@@ -36,21 +51,32 @@ requirements:
     - htslib
     - libboost-headers
     - zlib
-    - onnxruntime-cpp ${{ onnxruntime_version }}.* *_${{ onnxruntime_variant }}
+    - if: x86_64
+      then: onnxruntime-cpp ${{ onnxruntime_version }}.* *_${{ onnxruntime_variant }}
   run:
     # The same ONNX Runtime build (CUDA or CPU) the package was built with.
-    - onnxruntime-cpp ${{ onnxruntime_version }}.* *_${{ onnxruntime_variant }}
+    - if: x86_64
+      then: onnxruntime-cpp ${{ onnxruntime_version }}.* *_${{ onnxruntime_variant }}
 
 tests:
   - script:
       - wgse-deepvariant --version
       - "wgse-deepvariant --version | grep -q 'Linux (call_variants: ONNX Runtime'"
+      - if: aarch64
+        then:
+          - "wgse-deepvariant --version | grep -F 'ONNX Runtime 1.31.0, CPU only'"
+          - ldd "$PREFIX/bin/wgse-deepvariant" | grep -F 'libwgse-deepvariant-ort.so.1 => /'
 
 about:
   homepage: https://github.com/WGSExtract/wgsextract-cli/tree/main/native/deepvariant
-  license: BSD-3-Clause AND GPL-3.0-or-later
+  license: BSD-3-Clause AND GPL-3.0-or-later${{ " AND MIT AND Apache-2.0" if aarch64 else "" }}
   license_file:
     - LICENSE
+    - if: aarch64
+      then:
+        - ort-src/LICENSE
+        - ort-src/ThirdPartyNotices.txt
+        - ort-recipe/NOTICE.txt
   summary: >-
     DeepVariant 1.10.0 without Docker or TensorFlow (IPNP-BIPN's native port,
     patched by WGS Extract), with call_variants on ONNX Runtime: an NVIDIA GPU
