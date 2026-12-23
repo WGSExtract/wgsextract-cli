@@ -49,7 +49,10 @@ def add_warning(warnings: list[ResultWarning], warning: ResultWarning) -> bool:
         for w in warnings
     ):
         return False
-    if warning.code in {CLOUD_SYNCED_STORAGE, NETWORK_STORAGE} and warning in warnings:
+    if (
+        warning.code in {CLOUD_SYNCED_STORAGE, NETWORK_STORAGE, "probe_failed"}
+        and warning in warnings
+    ):
         return False
     if warning.code == RESOURCE_REF_MISMATCH_EXCLUDED and any(
         existing.code == warning.code

@@ -723,3 +723,41 @@ def test_2787_missing_reference_error_names_genome_and_exits_3(tmp_path):
     assert unknown.code == "reference_missing"
     assert "wgsextract ref list" in str(unknown)
     assert "wgsextract ref get <CODE>" in str(unknown)
+
+
+def test_needs_keeps_report_on_unreadable_annotation_header(tmp_path, library, capsys):
+    source = tmp_path / "broken.vcf.gz"
+    source.write_bytes(b"unreadable")
+    assert isinstance(
+        _needs(capsys, library, "annotate", "clinvar", "--vcf-input", str(source)), list
+    )
+
+
+def test_tools_keep_other_items_when_cram_dictionary_probe_fails(
+    tmp_path, library, capsys, monkeypatch
+):
+    from argparse import Namespace
+
+    from wgsextract_cli.core import utils
+    from wgsextract_cli.core.readiness.data import data_items
+    from wgsextract_cli.core.ref_library.assets import reference_dict_path
+
+    cram = _cram(tmp_path, HS37D5_LIKE)
+    ref = _install_fasta(library, "hs37d5.fa.gz", HS37D5_LIKE, like=cram)
+    Path(reference_dict_path(ref)).unlink()
+    run = utils.run_command
+
+    def fail_dict(cmd, **kwargs):
+        if cmd[1] == "dict":
+            raise utils.ToolExecutionError(1, cmd, stderr="dictionary unavailable")
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(utils, "run_command", fail_dict)
+    items = data_items("inspect", Namespace(input=cram, ref=str(library)), [])
+    assert any(
+        i.kind == "reference"
+        and i.status == "unverified"
+        and "dictionary unavailable" in i.detail
+        for i in items
+    )
+    assert not _needs(capsys, library, "inspect", "--input", cram)

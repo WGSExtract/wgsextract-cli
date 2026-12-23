@@ -908,7 +908,7 @@ def test_ultima_realign_counts_index_once_and_passes_through_unknown_counts(
         _args(source, platform="ultima", aligner="bwa", no_preflight=no_preflight)
     )
     assert calls == ["idxstats", ("align", reads)]
-    # The count sizes the disk check; unknown, the 4-byte input's size does.
+    # The count sizes the disk check; unknown, the small input's size does.
     # --no-preflight still prints the requirement.
     (needed,) = _disk_needs(caplog)
     assert (needed > 0) == (reads is not None)

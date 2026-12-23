@@ -18,6 +18,7 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.download_progress import format_bytes
 from wgsextract_cli.core.file_origin import extract_vcf_origin, is_clair3_header_line
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.imputed_vcf import describe as describe_imputation
 from wgsextract_cli.core.imputed_vcf import imputation_info
 from wgsextract_cli.core.paths import absolute_path
@@ -85,39 +86,52 @@ def _parse_header_metadata(header: str) -> dict[str, Any]:
     }
 
 
-def _indexed_counts(vcf_path: str) -> tuple[int | None, dict[str, int], list[str]]:
-    """Instant total, per-contig counts, and present contigs from .tbi/.csi index."""
-    bcftools = get_tool_path("bcftools")
-    if bcftools:
-        res = run_command(
-            [bcftools, "index", "-s", vcf_path], capture_output=True, check=False
-        )
-        if res.returncode == 0:
-            per_chrom: dict[str, int] = {}
-            total = 0
-            for line in res.stdout.splitlines():
-                parts = line.split("\t")
-                if len(parts) >= 3 and parts[2].isdigit():
-                    count = int(parts[2])
-                    per_chrom[parts[0]] = count
-                    total += count
-            if per_chrom:
-                return total, per_chrom, list(per_chrom.keys())
-            nres = run_command(
-                [bcftools, "index", "-n", vcf_path], capture_output=True, check=False
+def _indexed_counts(
+    vcf_path: str,
+) -> tuple[int | None, dict[str, int], list[str], ProbeError | None]:
+    """Read counts and contig names independently; older indexes omit counts."""
+    bcftools = get_tool_path("bcftools") or "bcftools"
+    failure = None
+    try:
+        with checking("record counts", vcf_path):
+            stats = run_command(
+                [bcftools, "index", "-s", vcf_path], capture_output=True
             )
-            if nres.returncode == 0 and nres.stdout.strip().isdigit():
-                return int(nres.stdout.strip()), {}, []
-    # Older .tbi indexes omit per-contig record counts (bcftools index -s fails and
-    # index -n reports 0), but tabix -l still lists every contig present instantly.
-    tabix = get_tool_path("tabix")
-    if tabix:
-        lres = run_command([tabix, "-l", vcf_path], capture_output=True, check=False)
-        if lres.returncode == 0:
-            chroms = [line.strip() for line in lres.stdout.splitlines() if line.strip()]
-            if chroms:
-                return None, {}, chroms
-    return None, {}, []
+        per_chrom: dict[str, int] = {}
+        for line in stats.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 3 and parts[2].isdigit():
+                per_chrom[parts[0]] = int(parts[2])
+        if per_chrom:
+            return sum(per_chrom.values()), per_chrom, list(per_chrom), None
+    except ProbeError as error:
+        failure = error
+
+    # On old .tbi files -s fails and -n can report zero despite records.
+    total = ""
+    try:
+        with checking("record counts", vcf_path):
+            total = run_command(
+                [bcftools, "index", "-n", vcf_path], capture_output=True
+            ).stdout.strip()
+        if total.isdigit() and (not failure or int(total)):
+            return int(total), {}, [], None
+    except ProbeError as error:
+        failure = failure or error
+
+    chroms: list[str] = []
+    if tabix := get_tool_path("tabix"):
+        try:
+            with checking("indexed contigs", vcf_path):
+                result = run_command([tabix, "-l", vcf_path], capture_output=True)
+            chroms = [
+                line.strip() for line in result.stdout.splitlines() if line.strip()
+            ]
+        except ProbeError as error:
+            failure = failure or error
+    if chroms and total == "0":
+        return None, {}, chroms, None
+    return None, {}, chroms, failure
 
 
 def _unindexed_counts(vcf_path: Path) -> tuple[int | None, dict[str, int], list[str]]:
@@ -185,6 +199,8 @@ def _render_vcf_info(data: dict[str, Any]) -> str:
             f" (+{len(samples) - 8} more)" if len(samples) > 8 else ""
         )
         lines.append(f"{'Samples':<28}{len(samples)} ({preview})")
+    elif "sample_count" in data and data["sample_count"] is None:
+        lines.append(f"{'Samples':<28}Unknown")
     else:
         lines.append(f"{'Samples':<28}0 (sites-only)")
     if data.get("records") is not None:
@@ -195,6 +211,8 @@ def _render_vcf_info(data: dict[str, Any]) -> str:
             else ""
         )
         lines.append(f"{'Variant Records':<28}{data['records']:,}{chrom_note}")
+    elif data.get("counts_unknown"):
+        lines.append(f"{'Variant Records':<28}Unknown")
     elif data.get("indexed"):
         lines.append(
             f"{'Variant Records':<28}Counts not stored in {data['index']} index "
@@ -238,10 +256,17 @@ def run_vcf_info(params: InspectParams) -> None:
     user_fasta = ref_arg if ref_arg and is_fasta_path(ref_arg) else None
     ref_lib = resolve_reference_library(ref_arg if ref_arg and not user_fasta else None)
 
-    header_res = run_command(
-        ["bcftools", "view", "-h", str(path)], capture_output=True, check=False
-    )
-    header = header_res.stdout if header_res.returncode == 0 else ""
+    try:
+        with checking("the VCF header", path):
+            header = run_command(
+                ["bcftools", "view", "-h", str(path)], capture_output=True
+            ).stdout
+    except ProbeError as error:
+        from wgsextract_cli.core.alignment.metadata import vcf_detection_header
+
+        header = vcf_detection_header(str(path), "")
+        if not header:
+            error.warn()
 
     detection = identify_vcf_reference(
         path,
@@ -269,9 +294,13 @@ def run_vcf_info(params: InspectParams) -> None:
 
     meta = _parse_header_metadata(header)
     index_suffix = _index_kind(path)
-    records, per_chrom, present_chroms = (
-        _indexed_counts(str(path)) if index_suffix else _unindexed_counts(path)
-    )
+    failure = None
+    if index_suffix:
+        records, per_chrom, present_chroms, failure = _indexed_counts(str(path))
+        if failure:
+            failure.warn()
+    else:
+        records, per_chrom, present_chroms = _unindexed_counts(path)
     size_bytes = path.stat().st_size
     container_format = get_file_version(str(path))
 
@@ -297,7 +326,7 @@ def run_vcf_info(params: InspectParams) -> None:
         "md5_signature": detection.signature,
         "naming": detection.naming,
         "samples": meta["samples"],
-        "sample_count": len(meta["samples"]),
+        "sample_count": len(meta["samples"]) if header else None,
         "records": records,
         "chromosomes": per_chrom,
         "present_contigs": present_chroms,
@@ -322,6 +351,8 @@ def run_vcf_info(params: InspectParams) -> None:
         "imputed_by": imputed_by,
     }
 
+    if failure:
+        data["counts_unknown"] = True
     result = current_result()
     result.set_details(data)
     result.add_metrics(
