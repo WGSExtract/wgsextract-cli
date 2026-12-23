@@ -74,6 +74,32 @@ def test_schema_fields_types_and_requiredness_drive_go_models() -> None:
     assert 'Version string `json:"version,omitempty"`' in rendered
 
 
+def test_native_index_schema_edit_fails_generated_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from scripts import gen_go_responses
+
+    schema = tmp_path / gen_go_responses.SCHEMA
+    schema.parent.mkdir(parents=True)
+    doc = json.loads((ROOT / gen_go_responses.SCHEMA).read_text(encoding="utf-8"))
+    schema.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(gen_go_responses, "ROOT", tmp_path)
+    monkeypatch.setattr("sys.argv", ["gen_go_responses.py"])
+    gen_go_responses.main()
+
+    doc["$defs"]["Index"]["properties"]["new_path"] = {"type": "string"}
+    schema.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["gen_go_responses.py", "--check"])
+    with pytest.raises(SystemExit) as exc:
+        gen_go_responses.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert "daemon/internal/server/responses_generated.go" in output.err
+    assert 'json:"new_path,omitempty"' in output.out
+
+
 def test_browse_size_preserves_optional_int64_and_kind_union() -> None:
     from scripts import gen_go_responses
 
@@ -268,9 +294,7 @@ def test_operations_envelope_uses_existing_job_summaries() -> None:
     defs = schema_defs()
     rendered = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
     assert 'Ops []jobs.OperationSummary `json:"ops"`' in rendered
-    assert (
-        'import "github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"' in rendered
-    )
+    assert '"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"' in rendered
     defs["Operations"]["required"].remove("ops")
     changed = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
     assert 'Ops []jobs.OperationSummary `json:"ops,omitempty"`' in changed
