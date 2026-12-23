@@ -242,3 +242,22 @@ def test_panel_annotations_and_bed_reject_hg18_with_usage_error(tmp_path):
             api.HealthPanelBedParams(genes=("CYP2D6",), ref=ref, outdir=tmp_path)
         )
     assert not list(tmp_path.glob("*.bed"))
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        panel.Locus("chr1", 10, 20, "GENE"),
+        panel.Gene("GENE", "1", "HGNC:1", "protein_coding", 10, "NM_1", "mane_select"),
+    ],
+)
+def test_2977_compact_annotation_records_keep_serialization_and_equality(record):
+    import pickle
+    from dataclasses import asdict
+
+    # Per-row instance dictionaries would restore tens of MiB across the tables.
+    assert not hasattr(record, "__dict__")
+    restored = pickle.loads(pickle.dumps(record))
+    assert restored == record
+    assert asdict(restored) == asdict(record)
+    assert type(record)(**asdict(record)) == record

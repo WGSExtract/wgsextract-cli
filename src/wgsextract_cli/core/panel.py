@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from importlib import resources
 from pathlib import Path
+from sys import intern
 
 from wgsextract_cli.core.builds import build_from_chr1_length, display_build
 from wgsextract_cli.core.chromosomes import match_chromosome_name
@@ -27,7 +28,7 @@ WARN_FRACTION = 0.05
 RECOMMENDED_FRACTION = 0.01
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Locus:
     chrom: str
     start: int  # 0-based
@@ -35,7 +36,7 @@ class Locus:
     symbol: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Gene:
     """A gene's identifiers and the coding length of one chosen transcript
     (none for noncoding genes and pseudogenes)."""
@@ -83,6 +84,7 @@ def load_annotations(build: str) -> Annotations:
     hgnc: dict[str, str] = {}
     source = ""
     columns: list[str] = []
+    indexes: dict[str, int] = {}
     with gzip.open(io.BytesIO(resource.read_bytes()), "rt", encoding="utf-8") as f:
         for line in f:
             if line.startswith("#contig\t"):
@@ -93,22 +95,31 @@ def load_annotations(build: str) -> Annotations:
                 source = f"NCBI RefSeq {line.split('annotation ', 1)[1].split()[0]}"
             elif line.startswith("chrom\t"):
                 columns = line.rstrip("\n").split("\t")
+                indexes = {name: index for index, name in enumerate(columns)}
             elif not line.startswith("#"):
-                row = dict(zip(columns, line.rstrip("\n").split("\t"), strict=True))
-                symbol = row["symbol"]
-                key = symbol.upper()
-                locus = Locus(row["chrom"], int(row["start"]), int(row["end"]), symbol)
+                row = line.rstrip("\n").split("\t")
+                if len(row) != len(columns):
+                    # Retain strict row-width validation without a dict per gene.
+                    dict(zip(columns, row, strict=True))
+                symbol = row[indexes["symbol"]]
+                key = symbol if symbol.isupper() else symbol.upper()
+                locus = Locus(
+                    intern(row[indexes["chrom"]]),
+                    int(row[indexes["start"]]),
+                    int(row[indexes["end"]]),
+                    symbol,
+                )
                 loci.setdefault(key, []).append(locus)
-                for alias in filter(None, row["synonyms"].split(",")):
+                for alias in filter(None, row[indexes["synonyms"]].split(",")):
                     aliases.setdefault(alias.upper(), set()).add(symbol)
                 gene = Gene(
                     symbol,
-                    row["gene_id"],
-                    row["hgnc_id"],
-                    row["biotype"],
-                    int(row["cds_bp"]) if row["cds_bp"] else None,
-                    row["cds_transcript"],
-                    row["cds_basis"],
+                    row[indexes["gene_id"]],
+                    row[indexes["hgnc_id"]],
+                    intern(row[indexes["biotype"]]),
+                    int(row[indexes["cds_bp"]]) if row[indexes["cds_bp"]] else None,
+                    row[indexes["cds_transcript"]],
+                    intern(row[indexes["cds_basis"]]),
                 )
                 known = genes.get(key)
                 if known is None or _BASIS_RANK.get(

@@ -85,6 +85,7 @@ def _write_realign_reference(tmp_path: Path) -> tuple[str, str]:
 
 
 @needs_tools("bwa", "samtools")
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_realign_bam_to_new_reference(tmp_path, genome_and_ref):
     genome, ref = genome_and_ref
     source, pairs = _old_alignment(tmp_path, genome)
@@ -524,7 +525,11 @@ def _realign_cli(
         (shims.parent / "signal").write_text(signal + "\n", encoding="utf-8")
     env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
     seeds = _unshimmed_version_seeds(shims)
-    setup = "import runpy\n"
+    setup = (
+        "import runpy\n"
+        "from wgsextract_cli.core.alignment import memory as alignment_memory\n"
+        "alignment_memory.total_memory = lambda: 16 * 1024**3\n"
+    )
     if seeds:
         # Config loading calls clear_tool_caches(), so wrap get_tool_version for
         # unshimmed binaries already probed in this worker.

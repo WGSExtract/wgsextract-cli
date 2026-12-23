@@ -65,7 +65,10 @@ def test_duplicate_and_foreign_packages_leave_no_destination(tmp_path: Path) -> 
         ("samtools", "wgse_arm64_1"),
         ("htslib", "wgse_arm64_0"),
         ("bcftools", "wgse_arm64_0"),
-        ("samtools", "wgse_arm64_3"),
+        ("samtools", "wgse_arm64_2"),
+        ("htslib", "wgse_arm64_1"),
+        ("bcftools", "wgse_arm64_1"),
+        ("samtools", "wgse_arm64_4"),
     ],
 )
 def test_stale_or_unqualified_builds_leave_no_destination(
