@@ -78,6 +78,12 @@ folders. A report with more completed analyses can use more memory.
 
 ## CPU alignment in stages on ARM Linux
 
+**With 8–10 GiB free:** the 50,000-pair test finished without swap at
+8.5 GiB. Staging reduced peak tree RSS by only 27 MiB at eight threads
+and took 14.56 s in total, compared with 12.49 s for direct alignment.
+Any conclusion about whole-genome fit from these 50,000 pairs is an
+extrapolation. The app estimates that neither CPU route fits at 30×.
+
 On 2026-12-23 we used `28f49479c`, the full hs38 BWA index (195 sequences,
 3,099,922,541 bases) and the first 50,000 HG002 pairs from the `full`
 benchmark tier. We checked both 200,000-pair FASTQs and all five index
@@ -86,7 +92,7 @@ We kept the original pair order and `bwa mem -K 100000000` throughout.
 These reads fill only part of one batch. They test the cost of keeping
 the index in RAM, but do not fill a whole-genome duplicate table.
 
-We ran one job at a time in fresh Linux cgroups with an **8.5 GiB**
+We ran one job at a time in Linux cgroups with an **8.5 GiB**
 hard limit, `memory.high` at 90% and swap disabled. The scheduler
 admitted 8.5 GiB for exclusive use but fell 238 MiB short of admitting
 9 GiB. We called the CPU pipeline functions directly, using bwa 0.7.19,
@@ -95,14 +101,16 @@ passed the same CPU command to the checkpoint worker that the app
 normally selects only with Metal. This does not add a CPU staging
 option to the CLI.
 
-Each measurement gives **peak tree RSS / cgroup `memory.peak` in MiB,
-then wall seconds**. We sampled the process tree and workspace file
-sizes at 10 ms intervals. Samples can miss short peaks and RSS can
-count shared pages more than once.
+The first table gives **peak tree RSS / cgroup `memory.peak` in MiB,
+then wall seconds**. Each run in this table had its own cgroup.
+We sampled the process tree and workspace file sizes at 10 ms intervals
+(1 ms for standalone marking, sorting and indexing). Samples can miss
+short peaks and RSS can count shared pages more than once.
 Cgroup memory includes the driver and file cache charged to that job.
 Cache charges can vary between runs of the same command.
 `scripts/longrun.py` timed one run per setting, including startup and
-checkpoint checks. Estimates are in GiB.
+checkpoint checks. The estimates and chunk sizes use 150 bp for
+comparison with the 30× model below. The reads averaged 151 bp.
 
 `select_aligner` and `short_read_command` chose CPU bwa. The automatic
 plan used eight threads. The 8.5 GiB limit allowed 272M per sort
@@ -114,7 +122,7 @@ reduce the 5.05 GiB BWA index.
 | Step | Eight threads, 64M | One thread, 1M | Estimate (GiB) | With 8–10 GiB free |
 | --- | --- | --- | --- | --- |
 | Direct: BWA, samblaster, sort and index together | 5,432 / 7,835, 12.49 s | 5,403 / 7,257, 36.85 s | 8.85 → 7.55 | Slice fits. No evidence of a whole-genome fit. |
-| Staged: BWA to level-1 BAM | 5,405 / 6,316, 13.48 s | 5,394 / 5,992, 36.43 s | 8.53 → 7.87 | Slice fits. Staging saved only 27 MiB of tree RSS at eight threads. |
+| Staged: BWA to level-1 BAM | 5,405 / 6,316, 13.48 s | 5,394 / 5,992, 36.43 s | 8.53 → 7.87 | Slice fits. Mapping sets the staged peak. |
 
 In the direct pipeline, sort writes the BAM index as it goes. Output
 and temporary files together peaked at 11.39 MiB with eight threads
@@ -123,22 +131,41 @@ The direct estimate includes 0.63 GiB for sorting at eight threads and
 1.25 MiB at one. Using one thread and `-m 1M` saved just 29 MiB of
 measured tree RSS on this input and nearly tripled the elapsed time.
 
-We also tested the steps after mapping at an earlier **5,800 MiB** cap.
-The staged worker resumed from its unsorted BAM and wrote two sorted
-parts without rerunning BWA. Scratch and checkpoints peaked at 19.44 MiB.
-For comparison, we passed the same unsorted BAM to the app's alternative
-`fixmate | sort | markdup` route, which writes the index in the same pass.
+We stopped after writing the unsorted BAM, resumed without rerunning
+BWA, then stopped after sorting and resumed without marking or sorting
+again. Checkpoints, scratch and output together peaked at 21.31 MiB at
+both settings. The three stages took 14.56 s and 39.11 s respectively,
+including restarts but excluding time between jobs.
+
+The second table gives **peak tree RSS in MiB, then wall seconds**.
+The steps after mapping shared one 8.5 GiB cgroup with the documentation
+checks. Its peak was 626 MiB for the whole job. Only the first two rows
+are part of staged alignment. The other rows measure tools separately
+or use the `markdup` fallback. Do not add their timings to the staged run.
 
 | Step | Default plan | One thread, 1M | Estimate (GiB) | With 8–10 GiB free |
 | --- | --- | --- | --- | --- |
-| Decode BAM, samblaster, sort chunks (`-@ 8 -m 64M`) | 175 / 198, 0.69 s | Not measured | 1.38 → 0.75 | Slice fits. Duplicate signatures grow with the pair count. |
-| `fixmate`, sort (`-@ 2 -m 79M`), markdup and index | 83 / 118, 0.30 s | 90 / 134, 0.83 s | No separate postprocessing estimate | Slice fits. This is a different duplicate marker. |
+| Decode BAM, samblaster, sort chunks (`-@ 8 -m 64M`) | 176, 0.65 s | 102, 1.94 s | 1.38 → 0.75 | Slice fits. Duplicate signatures grow with the pair count. |
+| Merge sorted parts, encode BAM and index | 129, 0.43 s | 115, 0.74 s | Included above | Slice fits, including an extra merge pass at 1M. |
+| Decode BAM and run samblaster to SAM | 38, 0.064 s | 10, 0.081 s | 0.0009 for signatures | Slice fits. The table alone could reach 6.01 GiB at 30×. |
+| `samtools sort` on marked SAM, using the app's BWA settings | 90, 0.14 s | 86, 0.76 s | 0.88 → 0.25 standalone | Fits. More spills at 1M. |
+| `samtools index` on sorted BAM | 28, 0.024 s | 13, 0.051 s | No separate estimate | Fits. Both indexes returned 8,460 records on chr1. |
+| `fixmate`, sort (`-@ 2 -m 79M`), markdup and index | 82, 0.32 s | 92, 0.83 s | No separate estimate | Fits. Different duplicate flags. |
 
-Samblaster marked 2,141 of 50,000 pairs. The app budgets 19 bytes per
-pair for the duplicate table, plus 1.25 times the sort buffers and
-0.75 GiB for the rest of the staged postprocessing. These timings do
-not cover final staged assembly or establish that the two routes write
-identical records and tags.
+With samtools' own sort defaults (one thread, 768M) the same sort took
+0.43 s and peaked at 56 MiB tree RSS. The app budgets 1.25 times the
+sort buffers plus 256 MiB for standalone sorting. For staged processing
+it adds the duplicate table (19 bytes per pair) and 0.75 GiB to the
+scaled buffers instead.
+
+**Output check.** Direct and resumed staged BAMs matched at both settings,
+as did all three standalone sorts. Decoded SAM in original output order,
+excluding only `@PG`, had SHA-256
+`842778bf7b6a3effbcc318af6f51100bdb3d9b10e177a9e5099a9cc1db9458c1`.
+All 100,597 records, including tags and 4,288 duplicate flags, matched.
+Samblaster marked 2,141 pairs. The `markdup` fallback matched across
+thread counts but flagged 4,291 records, so it cannot replace samblaster
+if identical results are required.
 
 **Why peak RSS alone can mislead.** In an earlier run with a
 **5,600 MiB** cap and no swap, the same eight-thread direct pipeline
@@ -161,9 +188,12 @@ Even the smaller CLR build needs about 8.6 GiB. The 4G input chunks in
 For 679,639,896 reads at 150 bp the [memory model](resource_estimates.md)
 puts direct BWA at 17.36 → 16.07 GiB. Staging keeps the 6.01 GiB
 samblaster table out of the mapping phase but leaves a mapping estimate
-of 11.03 → 10.36 GiB, still above target. Test a full BWA batch under
-both 8 and 10 GiB before trying a 30× run. Check duplicate-table growth
-on the full input before enabling CPU staging.
+of 11.03 → 10.36 GiB, still above target. To establish whole-genome fit,
+first pass a 1–2% sizing run with full BWA batches. Then complete a
+30× genome under separate 8 and 10 GiB limits without swap. Measure
+tree RSS, cgroup peak, memory pressure, disk and wall time through the
+final index. Confirm that ordered records, tags and duplicate flags
+match the direct control after a restart.
 
 ## Alignment and realignment
 
@@ -265,7 +295,7 @@ scientific defaults unchanged.
 
 Follow-ups to [#2976 (16 GB qualification)](https://github.com/WGSExtract/wgsextract-cli/issues/2976):
 
-- [#3042: complete the CPU staging comparison](https://github.com/WGSExtract/wgsextract-cli/issues/3042) at 8 and 10 GiB, including ordered SAM checksums and restart after sorting.
+- [#3042: qualify CPU staging](https://github.com/WGSExtract/wgsextract-cli/issues/3042) on a full genome at 8 and 10 GiB.
 - [#3040: bound minimap2 mapping buffers with a saved index](https://github.com/WGSExtract/wgsextract-cli/issues/3040).
 - [#3043: qualify a smaller ARM64 DeepVariant batch](https://github.com/WGSExtract/wgsextract-cli/issues/3043).
 - [#3041: build the full VEP cache within budget](https://github.com/WGSExtract/wgsextract-cli/issues/3041).
