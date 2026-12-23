@@ -60,6 +60,7 @@ from wgsextract_cli.commands.realignment import (
 from wgsextract_cli.core import config, native_aligners, windows_arm64
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment.memory import (
+    WindowsCommitLimits,
     bwa_gpu_memory,
     estimate_mapping_memory,
 )
@@ -244,7 +245,9 @@ def test_issue1403_windows_automatic_cuda_requires_memory_preflight(
         "commit-steps-past-ram": 21 * GIB // 4,
     }
     monkeypatch.setattr(
-        short_reads, "windows_available_commit", lambda: commit.get(mode, 32 * GIB)
+        short_reads,
+        "windows_commit_limits",
+        lambda: WindowsCommitLimits(commit.get(mode, 32 * GIB)),
     )
     # Exercise the real samtools pipeline in a deployment without optional samblaster.
     resolve = common.get_tool_path
@@ -312,7 +315,9 @@ def test_issue1403_realign_respects_windows_cuda_policy_on_resume(
         "platform",
         Namespace(system=lambda: "Windows", machine=lambda: "AMD64"),
     )
-    monkeypatch.setattr(short_reads, "windows_available_commit", lambda: 32 * GIB)
+    monkeypatch.setattr(
+        short_reads, "windows_commit_limits", lambda: WindowsCommitLimits(32 * GIB)
+    )
     capabilities = json.loads(_cuda_capabilities("bwa", cuda_available=cuda))
     capabilities["cuda_hardware_supported"] = hardware_supported
     candidate = _windows_bwa_candidate(tmp_path, json.dumps(capabilities))

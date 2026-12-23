@@ -25,10 +25,12 @@ from wgsextract_cli.core.alignment.memory import (
     BWA_MEM3_CUDA_BYTES,
     BWA_MEM3_METAL_BYTES,
     MINIMAP2_CUDA_BYTES,
+    CommitCheck,
+    WindowsCommitLimits,
     available_memory,
     bwa_gpu_memory,
     estimate_mapping_memory,
-    windows_available_commit,
+    windows_commit_limits,
 )
 from wgsextract_cli.core.alignment.samtools_commands import (
     parse_memory,
@@ -317,7 +319,12 @@ def streaming_mapping_fits(
         dense_sa_bytes=dense_sa_bytes,
         staged=staged,
     )
-    return estimate.total + additional_ram_bytes <= available_memory()
+    if estimate.total + additional_ram_bytes > available_memory():
+        return False
+    if gpu_bytes and tool == "bwa" and not staged and on_windows_x64():
+        need = estimate.bwa_commit(gpu_bytes, additional_ram_bytes)
+        return not windows_commit_limits().budget(need).short
+    return True
 
 
 def short_read_sort_memory(aligner: str, memory: str, *, log: bool = True) -> str:
@@ -459,14 +466,14 @@ def _bwa_gpu_fit(
     dense_sa_bytes = dense_sa.stat().st_size if dense_sa else 0
     budget = _gpu_budget(additional_ram_bytes)
     windows_cuda = native.gpu == "cuda" and on_windows_x64()
-    commit = windows_available_commit() if windows_cuda else None
+    limits = windows_commit_limits() if windows_cuda else WindowsCommitLimits(None)
     amount, unit = parse_memory(memory)
     mib = amount * (1024 if unit == "G" else 1)
     candidates = [memory] + [
         f"{step}M" for step in _GPU_SORT_MEMORY_STEPS_MIB if step < mib
     ]
 
-    def needed(sort_memory: str, gpu_bytes: int = gpu) -> tuple[int, int]:
+    def needed(sort_memory: str, gpu_bytes: int = gpu) -> tuple[int, CommitCheck]:
         estimate = estimate_mapping_memory(
             ref,
             tool,
@@ -483,13 +490,9 @@ def _bwa_gpu_fit(
             dense_sa_bytes=dense_sa_bytes,
         )
         physical = estimate.total + additional_ram_bytes
-        committed = physical
-        if commit is not None and gpu_bytes:
-            # WDDM charges the device index and CUDA scratch to host commit
-            # (#1119: 10.9 GiB committed vs 5.8 GiB resident at 5M pairs).
-            # Allow another 512 MiB for scratch and any implicit dense SA copy.
-            committed += estimate.index_resident + max(gpu_bytes - 256 * 1024**2, 0)
-        return physical, committed
+        return physical, limits.budget(
+            estimate.bwa_commit(gpu_bytes, additional_ram_bytes)
+        )
 
     ram_fitting = fitting = None
     for candidate in candidates:
@@ -498,7 +501,7 @@ def _bwa_gpu_fit(
             continue
         if ram_fitting is None:
             ram_fitting = candidate
-        if not windows_cuda or (commit is not None and committed <= commit):
+        if not windows_cuda or (limits.shared is not None and not committed.short):
             fitting = candidate
             break
     preferred_memory = memory if job.memory_explicit or mib <= 256 else "256M"
@@ -587,21 +590,27 @@ def _bwa_gpu_fit(
         limit = budget
         if job.staging_disk_short and native.gpu == "metal":
             reason = "disk_budget_cpu"
-        elif windows_cuda and commit is None:
+        elif windows_cuda and limits.shared is None:
             reason = "windows_commit_unavailable_cpu"
             logging.info(
-                "Running %s on the CPU: Windows commit headroom could not be checked.",
+                "Running %s on the CPU because the memory limit set by Windows or "
+                "the program that started WGS Extract could not be checked. "
+                "To use the graphics card (CUDA), check the launcher's memory limit.",
                 native.binary,
             )
-        elif commit is not None and gpu_commit > commit:
+        elif gpu_commit.short:
             reason = "windows_commit_budget_cpu"
-            gpu_estimate, limit = gpu_commit, commit
+            assert gpu_commit.available is not None
+            gpu_estimate, limit = gpu_commit.needed, gpu_commit.available
             logging.info(
-                "Running %s on the CPU: CUDA needs about %.1f GiB of Windows commit "
-                "but only %.1f GiB is available (RAM plus page file).",
+                "Running %s on the CPU: using the graphics card (CUDA) needs "
+                "about %.1f GiB, but Windows or the program that started WGS Extract "
+                "allows only %.1f GiB to be reserved (Windows commit). "
+                "To use CUDA, close other programs, increase the Windows page file "
+                "or raise the launcher's memory limit. Alignment records are unchanged.",
                 native.binary,
-                gpu_commit / 1024**3,
-                commit / 1024**3,
+                gpu_estimate / 1024**3,
+                limit / 1024**3,
             )
         else:
             override = (
@@ -619,8 +628,8 @@ def _bwa_gpu_fit(
                 budget / 1024**3,
                 override,
             )
-        cpu_budget = min(budget, commit) if commit is not None else budget
-        if mib > 256 and needed(memory, 0)[0] > cpu_budget:
+        cpu_ram, cpu_commit = needed(memory, 0)
+        if mib > 256 and (cpu_ram > budget or cpu_commit.short):
             if not job.staging_disk_short:
                 logging.info(
                     "Sorting with 256M per thread (not %s) to reduce the over-budget "
@@ -655,8 +664,10 @@ def _bwa_gpu_fit(
                 "windows_commit_budget_low_sort"
                 if commit_limited
                 else f"memory_budget_{native.gpu}_low_sort",
-                needed(fitting)[1 if commit_limited else 0],
-                commit if commit_limited and commit is not None else budget,
+                committed.needed if commit_limited else physical,
+                committed.available
+                if commit_limited and committed.available is not None
+                else budget,
                 memory,
                 fitting,
             )
