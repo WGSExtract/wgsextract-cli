@@ -101,6 +101,13 @@ update them by running the installer again as an administrator. Add
 `--enable-long-paths` to also turn on Windows long paths (`LongPathsEnabled`)
 for programs that support them; the install itself keeps its paths short.
 
+The current Windows Tools packages can fail on accented and non-Latin file
+and folder names. Until the rebuilt packages ship, use short paths with plain
+ASCII names. With those packages on Windows 10 version 1903 or later, accented
+and non-Latin names will work without changing any setting. Paths of 260
+characters or more also need an administrator to enable Windows long paths
+(`LongPathsEnabled`). Keep installation and CRAM reference paths short.
+
 To remove it, run `uninstall_windows.bat --scope machine` from an
 administrator's PowerShell (from `%ProgramFiles%\WGSExtract\CLI`,
 `--scope machine` is chosen for you). It stops programs running from the

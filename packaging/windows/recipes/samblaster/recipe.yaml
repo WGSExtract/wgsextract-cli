@@ -13,7 +13,7 @@ source:
     - patches/0001-buffered-sam-reader.patch
 
 build:
-  number: 2
+  number: 3
   string: wgse_${{ build_number }}
   script:
     # MSYS2 UCRT64 builds it (see ../env.sh); MSYS2_ROOT says where it is.

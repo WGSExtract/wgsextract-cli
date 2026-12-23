@@ -13,7 +13,6 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from wgsextract_cli.core.errors import WGSExtractError
-from wgsextract_cli.core.runtime import is_windows_host
 
 ASM = "urn:schemas-microsoft-com:asm.v1"
 
@@ -133,6 +132,11 @@ _PACKAGED_TOOLS = frozenset(
         "samtools-mimalloc",
         "bwa",
         "bwa-mem2",
+        "bwa-mem2.sse41",
+        "bwa-mem2.sse42",
+        "bwa-mem2.avx",
+        "bwa-mem2.avx2",
+        "bwa-mem2.avx512bw",
         "wgse-bwa",
         "minimap2",
         "wgse-minimap2",
@@ -142,22 +146,83 @@ _PACKAGED_TOOLS = frozenset(
 )
 
 
-def ansi_encoding() -> str:
-    """The ANSI code page inherited by legacy native executables on Windows."""
-    if sys.platform != "win32":
-        raise OSError("Windows ANSI code pages require native Windows")
+def needs_utf8(path: str, code_page: int = 0) -> bool:
+    """Ask Windows, not Python's codec aliases (e.g. GBK omits cp936's euro)."""
+    if path.isascii() or sys.platform != "win32":
+        return False
     api = ctypes.WinDLL("kernel32", use_last_error=True)
-    api.GetACP.restype = wintypes.UINT
-    return f"cp{api.GetACP()}"
+    code_page = code_page or api.GetACP()
+    if code_page == 65001:
+        return False
+    convert = api.WideCharToMultiByte
+    convert.argtypes = [
+        wintypes.UINT,
+        wintypes.DWORD,
+        wintypes.LPCWSTR,
+        ctypes.c_int,
+        wintypes.LPSTR,
+        ctypes.c_int,
+        wintypes.LPCSTR,
+        ctypes.POINTER(wintypes.BOOL),
+    ]
+    convert.restype = ctypes.c_int
+    substituted = wintypes.BOOL()
+    # WC_NO_BEST_FIT_CHARS forces substitutions to use the default character.
+    size = convert(code_page, 0x400, path, -1, None, 0, None, ctypes.byref(substituted))
+    return bool(size and substituted.value)
 
 
-def path_requirements(path: str, encoding: str) -> tuple[bool, bool]:
+@lru_cache(maxsize=1)
+def long_path_environment() -> tuple[int, bool] | None:
+    """Windows build and long-path opt-in, or unknown if the key is unreadable."""
+    if sys.platform != "win32":
+        return None
+    import winreg
+
     try:
-        path.encode(encoding)
-        needs_utf8 = False
-    except UnicodeEncodeError:
-        needs_utf8 = True
-    return needs_utf8, len(path.encode("utf-16-le")) // 2 >= 260
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem"
+        ) as key:
+            value, kind = winreg.QueryValueEx(key, "LongPathsEnabled")
+    except OSError:
+        return None
+    if kind != winreg.REG_DWORD:
+        return None
+    return sys.getwindowsversion().build, bool(value)
+
+
+def _long_path_warning() -> str | None:
+    environment = long_path_environment()
+    if environment is None:
+        return None
+    build, enabled = environment
+    if build < 18362:
+        reason = "This tool needs Windows 10 version 1903 or later for full filename support."
+    elif not enabled:
+        reason = "Windows long paths (LongPathsEnabled) are turned off."
+    else:
+        return None
+    return (
+        f"{reason} A path of 260 characters or more may fail. "
+        "Choose a folder with a shorter path. An administrator can change the "
+        "Windows long paths setting (LongPathsEnabled)."
+    )
+
+
+def _absolute_paths(argument: str) -> list[str]:
+    # HTSlib joins two filenames in one argument. Do not interpret lists,
+    # expressions, option values or device paths as ordinary filenames.
+    parts = argument.split("##idx##")
+    if len(parts) > 2:
+        return []
+    for part in parts:
+        if not PureWindowsPath(part).is_absolute() or part.replace(
+            "/", "\\"
+        ).startswith("\\\\.\\"):
+            return []
+        if any(c in part for c in ',;=|<>"?*\t\r\n') or ":" in part[2:]:
+            return []
+    return parts
 
 
 @lru_cache(maxsize=64)
@@ -183,29 +248,33 @@ def _manifest_support(path: Path, stamp: tuple[int, int, int]) -> tuple[bool, bo
 def validate_native_paths(
     command: Sequence[str], *, env: Mapping[str, str] | None = None
 ) -> None:
+    # Packaging imports the resource helpers with only the standard library.
+    from wgsextract_cli.core.runtime import is_windows_host
+
     if not is_windows_host() or not command:
         return
-    name = PureWindowsPath(command[0]).stem.casefold()
-    if name not in _PACKAGED_TOOLS and not name.startswith("bwa-mem2."):
+    name = PureWindowsPath(command[0]).name.casefold().removesuffix(".exe")
+    if name not in _PACKAGED_TOOLS:
         return
-    # HTSlib carries output and explicit index paths in one argv token. Keep
-    # the command unchanged, but apply each filesystem limit to each path.
     paths = [
         part
         for argument in command[1:]
-        for part in argument.split("##idx##")
-        if PureWindowsPath(part).is_absolute()
+        if len(argument) >= 260 or not argument.isascii()
+        for part in _absolute_paths(argument)
+        if len(part) >= 260 or not part.isascii()
     ]
-    if not any(not path.isascii() or len(path) >= 260 for path in paths):
+    if not paths:
         return
-    encoding = ansi_encoding()
-    requirements = [(path, path_requirements(path, encoding)) for path in paths]
-    if not any(utf8 or long for _, (utf8, long) in requirements):
-        return
+    from wgsextract_cli.core.pixi_tools import is_pixi_tool_path
+
     executable = shutil.which(
         command[0], path=env.get("PATH") if env is not None else None
     )
-    if not executable or Path(executable).suffix.casefold() != ".exe":
+    if (
+        not executable
+        or Path(executable).suffix.casefold() != ".exe"
+        or not is_pixi_tool_path(executable)
+    ):
         return
     path = Path(executable)
     try:
@@ -216,10 +285,22 @@ def validate_native_paths(
     except (OSError, ET.ParseError):
         # Preserve normal launch diagnostics when resources cannot be inspected.
         return
-    for argument, (needs_utf8, needs_long) in requirements:
-        if (needs_utf8 and not utf8_support) or (needs_long and not long_support):
+    long_path = False
+    for argument in paths:
+        needs_long = (
+            len(argument.encode("utf-16-le", errors="surrogatepass")) // 2 >= 260
+        )
+        long_path |= needs_long
+        if (needs_long and not long_support) or (
+            not utf8_support and needs_utf8(argument)
+        ):
             raise WGSExtractError(
                 f"{name} cannot use {argument} with this Windows tool build. "
                 "Choose short paths with plain ASCII names for inputs, outputs and temporary files. "
                 "Native tools need UTF-8 and long-path support to use these paths."
             )
+    if long_path and (message := _long_path_warning()):
+        from wgsextract_cli.core.result_context import warn
+        from wgsextract_cli.core.result_warnings import WINDOWS_LONG_PATHS
+
+        warn(WINDOWS_LONG_PATHS, message)

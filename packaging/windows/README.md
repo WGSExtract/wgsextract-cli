@@ -47,6 +47,10 @@ are not accepted for post-build resource editing.
 | wgse-bwa | Segment Heap only | Preserve heap setting; index/alignment path gate in its CI recipe |
 | wgse-minimap2 | Neither setting | Index construction and alignment records |
 
+Run the qualification on Windows 10 version 1903 or later (required for
+`activeCodePage`), with Windows long paths (`LongPathsEnabled=1`) enabled by
+an administrator. The manifest alone cannot enable long paths.
+
 Each runnable tool is compared with its original ASCII-path control on generated
 small inputs under ASCII, accented, non-Latin and over-1100-character directories.
 Index sidecars must appear beside their reference, not in the working directory;

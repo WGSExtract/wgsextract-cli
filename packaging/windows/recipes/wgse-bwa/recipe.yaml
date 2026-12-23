@@ -27,7 +27,7 @@ source:
     target_directory: zlib
 
 build:
-  number: 0
+  number: 1
   string: win64_wgse_${{ build_number }}
   skip:
     - not win64

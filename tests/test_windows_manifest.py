@@ -1,4 +1,4 @@
-"""Manifest build regressions; run on the native Windows packaging host."""
+"""Manifest build regressions; exercise PE resources on Windows."""
 
 import shutil
 import struct
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging/windows"))
 from windows_manifest import (  # noqa: E402
     embed,
     has_path_settings,
@@ -37,9 +37,12 @@ def test_path_manifest_preserves_segment_heap_and_execution_level():
     assert merge_manifest(merged) == merged
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PE resources")
 def test_embedding_preserves_real_tool_code_and_all_manifest_languages(tmp_path):
-    source = shutil.which("bcftools")
-    assert source, "Run packaging checks in the locked native Windows environment"
+    source = Path(sys.prefix, "Library", "bin", "bcftools.exe")
+    assert source.is_file(), (
+        "Run packaging checks in the locked native Windows environment"
+    )
     destination = tmp_path / "bcftools.exe"
     shutil.copyfile(source, destination)
     before = destination.read_bytes()
@@ -51,11 +54,12 @@ def test_embedding_preserves_real_tool_code_and_all_manifest_languages(tmp_path)
     verify_binary_unchanged(before, destination.read_bytes())
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PE resources")
 @pytest.mark.parametrize("part", ["code", "header", "overlay"])
 def test_binary_comparison_rejects_non_resource_changes(part):
-    source = shutil.which("bcftools")
-    assert source
-    before = Path(source).read_bytes()
+    source = Path(sys.prefix, "Library", "bin", "bcftools.exe")
+    assert source.is_file()
+    before = source.read_bytes()
     changed = bytearray(before)
     pe = struct.unpack_from("<I", changed, 0x3C)[0]
     if part == "code":
@@ -69,3 +73,10 @@ def test_binary_comparison_rejects_non_resource_changes(part):
         changed.extend(b"unexpected overlay")
     with pytest.raises(ValueError):
         verify_binary_unchanged(before, bytes(changed))
+
+
+def test_path_qualification_needs_only_the_build_python():
+    import subprocess
+
+    script = Path(__file__).resolve().parents[1] / "packaging/windows/native_paths.py"
+    subprocess.run([sys.executable, "-S", str(script), "--help"], check=True)

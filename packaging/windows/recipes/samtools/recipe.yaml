@@ -21,7 +21,7 @@ source:
     target_directory: mimalloc
 
 build:
-  number: 4
+  number: 5
   string: wgse_${{ build_number }}
   script:
     # MSYS2 UCRT64 builds it (see ../env.sh); MSYS2_ROOT says where it is.
