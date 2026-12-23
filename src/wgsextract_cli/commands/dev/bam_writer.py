@@ -5,6 +5,7 @@ from heapq import heappop, heappush
 from pathlib import Path
 
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 
@@ -45,16 +46,16 @@ def _reference_backed_sequence_provider(
     def fetch_reference_chunk(chrom: str, chunk_start: int) -> tuple[int, str] | None:
         chunk_end = min(chroms[chrom], chunk_start + chunk_size)
         region = f"{chrom}:{chunk_start + 1}-{chunk_end}"
-        result = run_command(
-            ["samtools", "faidx", str(ref_path), region],
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode != 0:
+        try:
+            with checking(f"reference bases on {chrom}", ref_path):
+                result = run_command(
+                    ["samtools", "faidx", str(ref_path), region], capture_output=True
+                )
+        except ProbeError as error:
             unavailable_chroms.add(chrom)
-            logging.warning(
-                f"Reference does not provide {chrom}; using synthetic read sequence for that contig."
-            )
+            ProbeError(
+                f"{error}. Using synthetic read sequence for that contig."
+            ).warn()
             return None
         seq = "".join(
             line.strip()

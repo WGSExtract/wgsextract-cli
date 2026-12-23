@@ -17,7 +17,6 @@ Ultima's and Broad's pipelines.
 import gzip
 import logging
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from os import fspath
@@ -27,6 +26,7 @@ from wgsextract_cli.core.alignment.metadata import (
     read_group_fields,
     read_groups,
 )
+from wgsextract_cli.core.file_probes import checking
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.utils import run_command
 
@@ -75,15 +75,21 @@ def reads_have_flow_tags(
 ) -> bool:
     """Whether the first reads of a BAM/CRAM carry tp, the flow tag callers need."""
     cram = ["--reference", fspath(reference)] if reference else []
-    try:
+    # A caller's model depends on this. A failed decode cannot rule out flow tags.
+    with checking("Ultima flow tags", alignment):
         result = run_command(
-            ["samtools", "head", "-h", "0", "-n", str(_SNIFF_READS), *cram]
-            + [fspath(alignment)],
+            [
+                "samtools",
+                "head",
+                "-h",
+                "0",
+                "-n",
+                str(_SNIFF_READS),
+                *cram,
+                fspath(alignment),
+            ],
             capture_output=True,
-            check=False,
         )
-    except (OSError, subprocess.SubprocessError):
-        return False
     return "\ttp:B:" in result.stdout
 
 

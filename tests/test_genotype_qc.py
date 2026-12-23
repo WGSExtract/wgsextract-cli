@@ -466,7 +466,8 @@ def test_unknown_depth_and_vcf_inputs_never_warn(tmp_path, caplog):
     vcf.touch()
     assert warn_low_depth(str(vcf), {AUTOSOMES}) is None
     unindexed = tmp_path / "s.bam"
-    unindexed.write_bytes(b"not read")
+    sam_to_bam(["@SQ\tSN:chr1\tLN:100"], unindexed)
+    Path(f"{unindexed}.bai").unlink()
     assert warn_low_depth(str(unindexed), {AUTOSOMES}) is None
     assert "isn't known without reading it" in caplog.text
     assert not _warnings(caplog)

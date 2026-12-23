@@ -227,7 +227,9 @@ def test_1473_vcf_table_api_does_not_leak_a_pipe(
     if broken_index:
         assert result.exit_code == 1
         assert result.error is not None
-        assert "bcftools failed reading" in result.error.message
+        assert "Could not check indexed contigs" in result.error.message
+        assert str(vcf) in result.error.message
+        assert "bcftools failed" in result.error.message
         assert "index" in result.error.message
         assert not table.exists()
     else:
