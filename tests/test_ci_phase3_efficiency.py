@@ -471,3 +471,32 @@ def test_2292_p3_test_install_sh_streams_archive_without_per_file_copy_loop() ->
         ["sh", "-n", str(script)], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_2977_hosted_counts_remain_explicit_when_free_memory_varies() -> None:
+    import yaml
+
+    # Contract: hosted scheduling is calibrated for logical CPUs, not free RAM.
+    jobs = yaml.safe_load((WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8"))[
+        "jobs"
+    ]
+    for name in ("workflow-smoke", "test"):
+        assert (
+            jobs[name]["env"]["PYTEST_XDIST_AUTO_NUM_WORKERS"]
+            == "${{ inputs.os == 'macos' && '3' || '4' }}"
+        )
+    gui = yaml.safe_load((WORKFLOWS / "gui-ci.yml").read_text(encoding="utf-8"))["jobs"]
+    assert "tools/tasks.py test --test-concurrency 3" in next(
+        s["run"] for s in gui["checks"]["steps"] if s.get("name") == "Lint and test"
+    )
+    cross = next(
+        job for job in gui.values() if job.get("runs-on") == "${{ matrix.os }}"
+    )
+    includes = cross["strategy"]["matrix"]["include"]
+    assert {row["os"]: row["workers"] for row in includes} == {
+        "macos-26": 2,
+        "windows-latest": 3,
+    }
+    assert "--test-concurrency ${{ matrix.workers }}" in next(
+        s["run"] for s in cross["steps"] if s.get("name") == "Run tests"
+    )

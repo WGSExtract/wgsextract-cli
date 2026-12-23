@@ -235,18 +235,33 @@ selection does not launch pytest. `test-ci` uses at most one worker per logical
 CPU, bounded by available memory, with `loadgroup` scheduling for both local
 selections and hosted runs. The same memory rule covers `-n auto`, `-n logical`,
 `just check`, `just ci` and certification. Certification defaults to at most four
-workers, chosen on the execution host. Explicit `-n N` and certification
-`--workers N` remain overrides; an estimate exceeding available memory prints a
-warning rather than changing the requested count.
+workers, chosen on the execution host (older remote workers retain their prior
+four-worker default). Explicit `-n N`, `PYTEST_XDIST_AUTO_NUM_WORKERS` and
+certification `--workers N` remain overrides; an estimate exceeding available memory prints a
+warning rather than changing the requested count. Pytest's explicit numeric
+`-n`/`--numprocesses` and `--maxprocesses` options take precedence, followed by
+certification `--workers`, the xdist environment override, then the memory rule.
+The actual selected count is recorded in the hashed certification log.
+
+The resource coordinator exports `PYTEST_XDIST_AUTO_NUM_WORKERS` from `--cores`.
+That is an explicit count, not a memory-aware suggestion: on a 16 GB computer,
+reserve as many cores as you want pytest workers (for example two cores and
+4 GiB). The memory rule does not override such leases.
 
 ### Development on 16 GB
 
 Leave about 8–10 GB available and run the commands below one at a time; no worker
 tuning is needed. Automatic pytest counts reserve 1.25 GiB per worker plus 1 GiB
-for shared imports, the controller and transient children. Linux container limits
-are included. Desktop unit tests use one Node helper for both UIs, with 0.75 GiB
-per worker plus 1 GiB reserved; explicit `--test-concurrency` still wins. Browser
-scripts keep their existing one-worker (or two-worker `:fast`) settings.
+for shared imports, the controller and transient children. The Python probe
+includes Linux cgroup v2 limits; it does not inspect cgroup v1 limits. Desktop unit tests use one Node helper for both UIs, with 0.75 GiB
+per worker plus 1 GiB reserved; explicit `--test-concurrency` still wins. On
+macOS a bounded `vm_stat` probe counts free, inactive and speculative pages;
+if unavailable, Node keeps its previous core-based default. Linux retains the
+smaller native/host memory estimate, including native v1 container allowances.
+Both runners print the chosen count. Hosted CI pins its prior counts explicitly:
+pytest 4 on Linux/Windows/ARM and 3 on macOS, Node unit tests 3 on Linux/Windows
+and 2 on macOS. Browser scripts keep their existing one-worker (or two-worker
+`:fast`) settings.
 
 Measurements with cached dependencies and small test data:
 

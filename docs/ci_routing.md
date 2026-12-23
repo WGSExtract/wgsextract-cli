@@ -1366,10 +1366,18 @@ a failing CodeQL app check.
 
 ### CLI test time and tiers
 
-Each OS runs all tiers with `-n logical --dist loadgroup`: one worker per
-vCPU. `-n auto` counts physical cores when psutil is installed, so
-it ran two workers on the four-vCPU hosted Ubuntu and Windows runners (#1305,
-CI slowdown); macOS's three vCPUs and ARM64's four are physical either way.
+Each OS runs all tiers with `-n logical --dist loadgroup`. Hosted jobs explicitly
+set `PYTEST_XDIST_AUTO_NUM_WORKERS` to preserve one worker per vCPU: four on
+Ubuntu, Windows x64 and Linux ARM64, three on the 7 GB macOS runner. These counts
+remain aligned with the shard planner, irrespective of available RAM. Local
+`-n logical` and `-n auto` use the shared memory budget unless an explicit worker
+count or the xdist environment override is supplied. Without that override,
+`auto` starts from physical cores and `logical` from vCPUs; the former used to
+select only two workers on four-vCPU Ubuntu/Windows runners (#1305, CI slowdown).
+GUI unit jobs similarly pass explicit concurrency: three on Ubuntu/Windows and
+two on macOS. A memory warning never changes an explicit count, and each runner
+prints its selected count. Older remote certification workers receive their
+historical numeric default (four), not the newer `auto` protocol token.
 Pixi and reference setup run on each allocated runner; installer validation
 and dedicated integration checks run once per OS. The tier definitions remain
 available for local diagnosis:

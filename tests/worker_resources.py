@@ -18,5 +18,5 @@ def memory_worker_limit(available: int) -> int:
 
 
 def available_test_memory() -> int:
-    """Use reclaimable physical RAM and any tighter container allowance."""
+    """Use reclaimable physical RAM and any tighter Linux cgroup v2 allowance."""
     return available_memory()

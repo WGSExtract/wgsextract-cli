@@ -32,7 +32,7 @@ test("#2977: cgroup ancestors constrain both CPU and reclaimable memory", () => 
 });
 
 test("#2977: missing Linux probes and other platforms keep the OS fallback", () => {
-  for (const platform of ["linux", "darwin", "win32"]) {
+  for (const platform of ["linux", "win32"]) {
     assert.deepEqual(testResources({
       platform, cores: 8, available: 5 * GiB,
       read: () => { throw new Error("not available"); },
@@ -54,4 +54,42 @@ test("#2977: an explicit concurrency wins, with a warning rather than a clamp", 
   assert.match(warnings.mock.calls[0].arguments[0], /8 explicit.*7\.00 GiB.*4\.00 GiB/);
   assert.deepEqual(testConcurrencyArgs(["--test-name-pattern=example"], resources),
     ["--test-concurrency=4", "--test-name-pattern=example"]);
+});
+
+test("#2977: macOS uses reclaimable pages even with Node 22's free-only reading", () => {
+  const resources = testResources({
+    platform: "darwin", cores: 12, available: GiB,
+    query: () => "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+      + "Pages free: 65536.\nPages inactive: 393216.\nPages speculative: 65536.\nPages purgeable: 65536.\n",
+  });
+  assert.equal(resources.available, 8 * GiB);
+  assert.equal(testWorkerCount(resources), 9);
+});
+
+test("#2977: failed or malformed macOS probes retain the old core default", () => {
+  for (const query of [() => { throw new Error("timeout"); }, () => "unrecognized output"]) {
+    assert.equal(testWorkerCount(testResources({ platform: "darwin", cores: 12, available: 1, query })), 11);
+  }
+});
+
+test("#2977: host MemAvailable cannot discard a native v1 container allowance", () => {
+  const resources = testResources({
+    platform: "linux", cores: 16, available: 2 * GiB,
+    read: (file) => file === "/proc/meminfo" ? "MemAvailable: 67108864 kB\n" : "",
+  });
+  assert.equal(resources.available, 2 * GiB);
+});
+
+test("#2977: the chosen count is printed once, and vm_stat is bounded", (t) => {
+  const messages = t.mock.method(console, "error", () => {});
+  testConcurrencyArgs([], { cores: 4, available: 8 * GiB });
+  assert.equal(messages.mock.callCount(), 1);
+  assert.match(messages.mock.calls[0].arguments[0], /Node test workers: 3 \(automatic\)/);
+  testResources({ platform: "darwin", query: (command, args, options) => {
+    assert.equal(command, "/usr/bin/vm_stat");
+    assert.deepEqual(args, []);
+    assert.equal(options.timeout, 1000);
+    assert.equal(options.maxBuffer, 65536);
+    return "invalid";
+  } });
 });

@@ -1739,6 +1739,7 @@ def test_2977_certification_worker_default_is_resolved_on_execution_host(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int | None
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
     (tmp_path / "test_count.py").write_text(
         "def test_count(request):\n"
         "    assert request.config.workerinput['workercount'] <= 4\n",
@@ -1757,3 +1758,65 @@ def test_2977_certification_worker_default_is_resolved_on_execution_host(
         assert '"logical", "--maxprocesses=4"' in text
     else:
         assert '"-n", "2"' in text and '"--maxprocesses=4"' not in text
+
+
+@pytest.mark.parametrize(
+    ("options", "workers", "environment", "expected"),
+    [
+        ([], None, "8", 8),
+        ([], 2, "8", 2),
+        (["-n", "1"], 2, "8", 1),
+        (["--maxprocesses=1"], 2, "8", 1),
+    ],
+)
+def test_2977_certifier_worker_precedence_is_attested_in_log(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+    workers: int | None,
+    environment: str,
+    expected: int,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", environment)
+    (tmp_path / "conftest.py").write_text(
+        "from tests.conftest import pytest_configure, pytest_unconfigure, pytest_xdist_auto_num_workers\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_count.py").write_text(
+        "def test_count(request):\n"
+        f"    assert request.config.workerinput['workercount'] == {expected}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pytest.ini").write_text(
+        f"[pytest]\npythonpath = {Path(__file__).resolve().parents[1]}\n",
+        encoding="utf-8",
+    )
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-p",
+        "xdist",
+        "-q",
+        *options,
+        "test_count.py",
+    ]
+    summary, log = run_layer("generic", [command], "precedence", workers)
+    text = Path(log).read_text(encoding="utf-8")
+    assert f"pytest workers: {expected} " in text
+    assert summary.endswith(hashlib.sha256(Path(log).read_bytes()).hexdigest())
+
+
+def test_2977_pytest_addopts_and_explicit_maximum_precede_certificate_defaults() -> (
+    None
+):
+    env = {
+        "PYTEST_ADDOPTS": "-n 8 --maxprocesses=2",
+        "PYTEST_XDIST_AUTO_NUM_WORKERS": "5",
+    }
+    assert ci_certify.pytest_worker_options([], 3, env) == []
+    assert ci_certify.pytest_worker_options(["--maxprocesses", "2"], None, {}) == [
+        "-n",
+        "logical",
+    ]

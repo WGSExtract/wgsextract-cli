@@ -102,6 +102,10 @@ def execute(
     return outcome.pytest_count, outcome.duration_s
 
 
+# Capability marker read by newer bootstraps before invoking historical heads.
+AUTO_WORKERS_PROTOCOL = 1
+
+
 def main() -> int:
     import argparse
     import json

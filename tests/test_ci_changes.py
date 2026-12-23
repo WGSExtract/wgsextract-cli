@@ -1181,6 +1181,7 @@ def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
         (["gui/app/web/src/server/action-runner.ts"], False, False, False),
         (["gui/app/scripts/verify-viewer-offline.mjs"], False, False, False),
         (["gui/app/scripts/run-node-tests.mjs"], False, False, False),
+        (["gui/app/scripts/test-workers.mjs"], False, False, False),
         ([".github/workflows/gui-dev-setup.yml"], True, False, False),
         ([".github/workflows/gui-ci.yml"], True, True, False),
         ([".github/actions/setup-gui/action.yml"], True, True, False),

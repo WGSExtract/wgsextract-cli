@@ -83,6 +83,14 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int,
     from tests.worker_resources import available_test_memory, memory_worker_limit
 
     cores = yield
+    override = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
+    if override is not None:
+        try:
+            int(override)
+        except ValueError:
+            pass  # xdist diagnoses invalid values and chooses its normal default.
+        else:
+            return cores
     config.stash[_AUTO_WORKERS] = True
     return min(cores, memory_worker_limit(available_test_memory()))
 
@@ -236,12 +244,7 @@ def _check_needs_tools(item: pytest.Item) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     configure_stderr_fd(config)
     workers = config.getoption("numprocesses", None)
-    if (
-        not hasattr(config, "workerinput")
-        and not config.stash.get(_AUTO_WORKERS, False)
-        and isinstance(workers, int)
-        and workers > 0
-    ):
+    if not hasattr(config, "workerinput") and isinstance(workers, int) and workers > 0:
         from tests.worker_resources import (
             CONTROLLER_BYTES,
             GIB,
@@ -249,12 +252,17 @@ def pytest_configure(config: pytest.Config) -> None:
             available_test_memory,
         )
 
+        maximum = config.getoption("maxprocesses", None)
+        selected = min(workers, maximum) if maximum else workers
+        automatic = config.stash.get(_AUTO_WORKERS, False)
+        mode = "automatic" if automatic else "explicit"
+        print(f"pytest workers: {selected} ({mode})", file=sys.stderr)
         available = available_test_memory()
-        needed = CONTROLLER_BYTES + workers * WORKER_BYTES
-        if needed > available:
-            noun, verb = ("worker", "needs") if workers == 1 else ("workers", "need")
+        needed = CONTROLLER_BYTES + selected * WORKER_BYTES
+        if not automatic and needed > available:
+            noun, verb = ("worker", "needs") if selected == 1 else ("workers", "need")
             print(
-                f"Warning: {workers} explicit pytest {noun} {verb} about {needed / GIB:.2f} GiB; "
+                f"Warning: {selected} explicit pytest {noun} {verb} about {needed / GIB:.2f} GiB; "
                 f"{available / GIB:.2f} GiB is available. Keeping the override; "
                 "use -n auto for memory-aware worker selection.",
                 file=sys.stderr,

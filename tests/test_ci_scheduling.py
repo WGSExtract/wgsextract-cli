@@ -913,3 +913,24 @@ def test_2977_worker_defaults_use_memory_but_explicit_counts_only_warn(
     elif workers == "1":
         assert "1 explicit pytest worker needs about 2.25 GiB" in result.stderr.str()
         assert "1.00 GiB is available" in result.stderr.str()
+
+
+@pytest.mark.parametrize("mode", ["auto", "logical"])
+def test_2977_xdist_environment_count_is_explicit(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    _clear_outer_xdist_env(monkeypatch)
+    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "8")
+    pytester.makeconftest(
+        "from tests.conftest import pytest_xdist_auto_num_workers, pytest_configure\n"
+        "from tests import worker_resources\n"
+        "worker_resources.available_test_memory = lambda: 4 * 1024**3\n"
+    )
+    pytester.makepyfile(
+        "def test_count(request):\n"
+        "    assert request.config.workerinput['workercount'] == 8\n"
+    )
+    result = pytester.runpytest_subprocess("-p", "xdist", "-n", mode, "-Werror")
+    result.assert_outcomes(passed=1)
+    assert "8 explicit pytest workers need about 11.00 GiB" in result.stderr.str()
+    assert result.stderr.str().count("pytest workers: 8") == 1

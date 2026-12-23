@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -194,6 +195,36 @@ def format_layer_summary(host: str, count: int, duration: int, digest: str) -> s
     return f"{host[:25]} {count} pytest {duration}s sha256:{digest}"
 
 
+def pytest_worker_options(
+    command: list[str], workers: int | None, env: Mapping[str, str]
+) -> list[str]:
+    """Keep pytest flags ahead of certification, environment and default counts."""
+    options = [*shlex.split(env.get("PYTEST_ADDOPTS", "")), *command]
+    count: str | None = None
+    maximum = False
+    for index, option in enumerate(options):
+        if option in {"-n", "--numprocesses"} and index + 1 < len(options):
+            count = options[index + 1]
+        elif option.startswith("--numprocesses="):
+            count = option.partition("=")[2]
+        elif option.startswith("-n") and not option.startswith("--"):
+            count = option[2:]
+        if option == "--maxprocesses" or option.startswith("--maxprocesses="):
+            maximum = True
+    if count is not None and count not in {"auto", "logical"}:
+        return []
+    if workers is None:
+        try:
+            workers = int(env.get("PYTEST_XDIST_AUTO_NUM_WORKERS", ""))
+        except ValueError:
+            pass
+    return [
+        "-n",
+        str(workers) if workers is not None else "logical",
+        *(["--maxprocesses=4"] if workers is None and not maximum else []),
+    ]
+
+
 def run_layer_result(
     name: str,
     commands: list[list[str]],
@@ -254,13 +285,14 @@ def run_layer_result(
             no_skips = pytest_command and any(
                 suite in command for suite in NO_SKIPS_SUITES
             )
+            env = layer_command_env(
+                name, command, clean_pytest_env=clean_pytest_env or no_skips
+            )
             if pytest_command:
                 xml.unlink(missing_ok=True)
                 command = [
                     *command,
-                    "-n",
-                    str(workers) if workers is not None else "logical",
-                    *([] if workers is not None else ["--maxprocesses=4"]),
+                    *pytest_worker_options(command, workers, env),
                     f"--junitxml={xml}",
                     f"--basetemp={pytest_basetemp(directory, sha, name, index)}",
                 ]
@@ -280,9 +312,6 @@ def run_layer_result(
             stream.write(f"\n$ {json.dumps(command)} (cwd={cwd or '.'})\n")
             stream.flush()
             print(f"{name}: {' '.join(command[:7])}", flush=True)
-            env = layer_command_env(
-                name, command, clean_pytest_env=clean_pytest_env or no_skips
-            )
             try:
                 if stream_output:
                     with subprocess.Popen(

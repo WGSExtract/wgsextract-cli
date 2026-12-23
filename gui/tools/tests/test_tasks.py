@@ -10,6 +10,23 @@ import tasks  # noqa: E402
 
 
 class TaskResolutionTests(unittest.TestCase):
+    def test_explicit_test_concurrency_keeps_both_ui_suites_and_python_tests(
+        self,
+    ) -> None:
+        calls = []
+        with mock.patch.object(
+            tasks, "execute", side_effect=lambda command: calls.append(command) or 0
+        ):
+            self.assertEqual(tasks.main(["test", "--test-concurrency", "2"]), 0)
+        original = tasks.resolve("test", None)
+        self.assertEqual(len(calls), len(original))
+        for before, after in zip(original, calls, strict=True):
+            if before[0] == "npm":
+                self.assertEqual(after[-2:], ["--", "--test-concurrency=2"])
+                self.assertEqual(after[:-2], before)
+            else:
+                self.assertEqual(after, before)
+
     def test_build_defaults_to_web(self) -> None:
         self.assertEqual(
             tasks.resolve("build", None),
