@@ -381,7 +381,9 @@ def _realign_long_reads(
     plan, chunk_input = chunking or (None, None)
     if selected_aligner == "minimap2" and not plan and workdir.exists():
         if not restart_alignment:
-            preserve_finished_chunks(workdir, read_chunk_checkpoint(workdir))
+            preserve_finished_chunks(
+                workdir, read_chunk_checkpoint(workdir), published=Path(out_path)
+            )
         logging.info("Removing %s, left by an interrupted chunked run.", workdir)
         shutil.rmtree(workdir)
     # The FASTA alignment resolves (from the input's signature without

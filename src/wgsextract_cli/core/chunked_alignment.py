@@ -115,8 +115,17 @@ def read_chunk_checkpoint(
     return state
 
 
-def preserve_finished_chunks(workdir: Path, state: dict[str, Any] | None) -> None:
+def preserve_finished_chunks(
+    workdir: Path, state: dict[str, Any] | None, *, published: Path | None = None
+) -> None:
     """A different mapper or a one-pass plan must not erase partial results."""
+    if published and published.is_file() and (not state or state.get("done")):
+        raise WGSExtractError(
+            f"Cannot verify the finished alignment at {published} for this run. "
+            "Restore the original input, reference, tools and settings to resume, "
+            "or choose another --outdir. To replace it and start over, use "
+            "--force-step align, --force or --no-resume."
+        )
     # Assembly finishes before indexing and publication. A failed index
     # leaves the only copy of the completed alignment inside this folder.
     if (
@@ -483,7 +492,7 @@ class ChunkedAlignment:
             *(path for path in self.input.split("##idx##", 1) if not is_url(path)),
         )
         groups = output_groups(contigs(self.reference))
-        state = self._state(groups)
+        state = self._state(groups, journaled=before_write is not None)
         missing_chunks = len(state["chunks"]) < len(self.chunks)
         if not state.get("done") and missing_chunks:
             samtools_sort_options(self.threads, self.memory, input_bytes=None)
@@ -502,6 +511,9 @@ class ChunkedAlignment:
         if self._assembly().is_file():
             assembled = self._assembly()
             run_sam_index(assembled, threads=self.threads)
+            if "publication" not in state:  # Earlier /4 assembly.
+                state["publication"] = step_identity.file_identity(assembled)
+                self._save(state)
             publish_alignment(assembled, Path(self.output))
         else:
             # Older checkpoints could publish the BAM before completing its index.
@@ -673,13 +685,15 @@ class ChunkedAlignment:
         logging.info("Finishing the interrupted alignment with upstream minimap2.")
         return upstream
 
-    def _state(self, groups: list[Chunk]) -> dict[str, Any]:
+    def _state(self, groups: list[Chunk], *, journaled: bool = False) -> dict[str, Any]:
         key = self._key(groups)
         if token := execution_context.current().cancel:
             token.raise_if_cancelled()
         state = read_chunk_checkpoint(self.workdir, restart=self.restart)
+        published = Path(self.output) if journaled else None
         if (
             self.resume
+            and not self.restart
             and state
             and state.get("schema") == SCHEMA
             and state.get("key") == key
@@ -695,6 +709,8 @@ class ChunkedAlignment:
                     len(groups),
                 )
                 return state
+            if state.get("done"):
+                preserve_finished_chunks(self.workdir, state, published=published)
             logging.warning(
                 "Restarting the chunked alignment: files an interrupted run kept "
                 "in %s are missing or changed.",
@@ -702,7 +718,7 @@ class ChunkedAlignment:
             )
         elif self.workdir.exists():
             if not self.restart and self._mapper_name in {"minimap2", "wgse-minimap2"}:
-                preserve_finished_chunks(self.workdir, state)
+                preserve_finished_chunks(self.workdir, state, published=published)
             logging.info("Removing %s, left by an earlier run.", self.workdir)
         shutil.rmtree(self.workdir, ignore_errors=True)
         self.workdir.mkdir(parents=True)
@@ -736,8 +752,21 @@ class ChunkedAlignment:
                 return False
         assembly = self._assembly()
         if state.get("done"):
-            # Finished; it may already have been moved to the output.
-            return assembly.is_file() or Path(self.output).is_file()
+            # A previous generation may already exist at the destination.
+            # A missing assembly alone does not prove it was published there.
+            if state["assembled"] != groups or len(state["chunks"]) != len(self.chunks):
+                return False
+            if assembly.is_file() and "publication" not in state:
+                return True  # An earlier /4 checkpoint, still in the workspace.
+            identity = state.get("publication")
+            candidate = assembly if assembly.is_file() else Path(self.output)
+            if not isinstance(identity, dict) or not candidate.is_file():
+                return False
+            try:
+                actual = step_identity.file_identity(candidate)
+            except (OSError, step_identity.NotARegularFile):
+                return False
+            return step_identity.file_drift(identity, actual) is None
         return not state["bytes"] or (
             assembly.is_file() and assembly.stat().st_size >= state["bytes"]
         )
@@ -1016,5 +1045,7 @@ class ChunkedAlignment:
             self._save(state)
             piece.unlink()
         alignment_splice.finish(assembly, state["bytes"])
+        # A crash after the rename may leave no chance to record publication.
+        state["publication"] = step_identity.file_identity(assembly)
         state["done"] = True
         self._save(state)

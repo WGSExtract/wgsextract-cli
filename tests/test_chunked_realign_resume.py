@@ -28,6 +28,7 @@ from tests.test_chunked_realign import (
     _dying_tools,
     _realign_cli,
     _records,
+    _two_chunks,
     _view,
 )
 from tests.test_chunked_realign import ont as ont
@@ -983,6 +984,113 @@ def test_unpublished_assembly_survives_a_mapper_change(chunked_run, name):
     with pytest.raises(WGSExtractError, match="completed chunks.*--force"):
         chunked_run.run()
     assert assembly.read_bytes() == b"finished but not yet indexed"
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize(
+    ("fmt", "published", "change", "restart"),
+    [
+        ("BAM", True, "minimap2", ("--force",)),
+        ("CRAM", True, "samtools", ("--force-step", "align")),
+        ("BAM", False, "samtools", ()),
+        ("CRAM", False, "minimap2", ()),
+        ("BAM", True, "input", ()),
+        ("BAM", True, "output", ()),
+        ("BAM", True, "older-checkpoint", ("--no-resume",)),
+        ("BAM", True, "one-pass", ()),
+        ("BAM", True, "fastq", ()),
+        ("BAM", True, "unchanged", ()),
+    ],
+)
+def test_interrupted_publication(
+    tmp_path: Path,
+    ont: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    fmt: str,
+    published: bool,
+    change: str,
+    restart: tuple[str, ...],
+) -> None:
+    from wgsextract_cli.commands.alignment import backends
+    from wgsextract_cli.core import chunked_alignment, tool_versions
+
+    source = tmp_path / "x.bam"
+    shutil.copyfile(ont["bam"], source)
+    shutil.copyfile(ont["bam"] + ".bai", f"{source}.bai")
+    argv = [
+        "reads", "realign", "--input", str(source), "--ref", ont["ref"],
+        "--outdir", str(tmp_path), "--platform", "ont", "--format", fmt,
+        "--threads", "1", "--memory", "64M", "--native-aligners", "off",
+        "--chunk-size", _two_chunks(source),
+    ]  # fmt: skip
+    output = tmp_path / f"x_aligned.{fmt.lower()}"
+    work = Path(f"{output}.chunks")
+    assembly = work / f"assembly.{fmt.lower()}"
+    journal = Path(f"{output}.steps.json")
+    checkpoint = work / "state.json"
+
+    def interrupt(*args: object, **kwargs: object) -> None:
+        raise WGSExtractError("simulated interruption")
+
+    with monkeypatch.context() as patch:
+        if published:
+            patch.setattr(backends, "record_alignment", interrupt)
+        else:
+            patch.setattr(chunked_alignment, "publish_alignment", interrupt)
+        with pytest.raises(WGSExtractError, match="simulated interruption"):
+            run_wgsextract(*argv)
+    assert output.exists() is published
+    assert assembly.exists() is not published
+    assert json.loads(journal.read_bytes())["steps"]["align"]["status"] == "running"
+    if change in {"minimap2", "samtools"}:
+        version = tool_versions.tool_version
+        monkeypatch.setattr(
+            tool_versions,
+            "tool_version",
+            lambda name: "99.0" if name == change else version(name),
+        )
+    elif change == "input":
+        run_command(["samtools", "view", "-b", "-o", source, ont["bam"], "chr1"])
+        run_command(["samtools", "index", source])
+    elif change == "output":
+        data = output.read_bytes()
+        output.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+    elif change == "older-checkpoint":
+        state = json.loads(checkpoint.read_bytes())
+        state.pop("publication", None)
+        checkpoint.write_text(json.dumps(state), encoding="utf-8")
+    elif change == "one-pass":
+        argv[-1] = "0"
+    elif change == "fastq":
+        reads = tmp_path / "x.fastq"
+        reads.write_bytes(b"@one\nACGT\n+\nIIII\n")
+        argv.extend(("--r1", str(reads)))
+
+    alignment = output if published else assembly
+    index = Path(f"{alignment}.{'bai' if fmt == 'BAM' else 'crai'}")
+    before = {p: p.read_bytes() for p in (alignment, index, checkpoint, journal)}
+    caplog.set_level("INFO")
+    caplog.clear()
+    if change == "unchanged":
+        run_wgsextract(*argv)
+        assert "Aligning chunk" not in caplog.text
+        assert output.read_bytes() == before[output]
+        assert not work.exists()
+        return
+    message = ""
+    try:
+        run_wgsextract(*argv)
+    except WGSExtractError as exc:
+        message = str(exc)
+    assert "Aligning chunk" not in caplog.text
+    assert "--force-step align" in message
+    assert all(p.exists() and p.read_bytes() == data for p, data in before.items())
+    if restart:
+        run_wgsextract(*argv, *restart)
+        assert "Aligning chunk" in caplog.text
+        assert not work.exists()
+        run_command(["samtools", "quickcheck", output])
 
 
 @pytest.mark.parametrize("schema", [1, 2, 3])
