@@ -32,14 +32,24 @@ from wgsextract_cli.core.aadr_resources import (
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import (
+    BOOTSTRAP_MAJOR,
     BOOTSTRAP_URL,
     BOOTSTRAP_VERSION,
     MINIMAP2_INDEX_PRESETS,
 )
+from wgsextract_cli.core.data_catalog import (
+    compatible_data_packs,
+    data_pack_update,
+    is_newer_version,
+    load_cached_catalog,
+    mirror_pack_version,
+    parse_version,
+)
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import held
-from wgsextract_cli.core.gene_map import are_gene_maps_installed
+from wgsextract_cli.core.gene_map import are_gene_maps_installed, gene_map_exists
 from wgsextract_cli.core.mini_genome import status as test_genome_status
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import (
     build_hint,
@@ -94,8 +104,230 @@ def build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         return _build_ref_status(params)
 
 
+def _bundled_mirror_version(catalog_id: str) -> str | None:
+    entry = next(
+        (item for item in mirror_catalog().values() if item.get("id") == catalog_id),
+        None,
+    )
+    if not entry:
+        return None
+    return mirror_pack_version(entry)
+
+
+def _overlay_remote_update(
+    entry: dict[str, Any],
+    pack_id: str,
+    packs: dict[str, dict[str, Any]],
+    *,
+    installed: bool,
+    installed_version: str | None = None,
+    bundled_version: str | None = None,
+    updates: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    if pack_id not in packs:
+        return entry
+    info = data_pack_update(
+        pack_id,
+        installed_version if installed else None,
+        bundled_version=bundled_version,
+        packs=packs,
+    )
+    entry["availableVersion"] = info["availableVersion"]
+    entry["updateAvailable"] = info["updateAvailable"]
+    if installed and installed_version:
+        entry["installedVersion"] = installed_version
+    if info.get("downloadBytes") is not None:
+        entry["downloadBytes"] = info["downloadBytes"]
+    if updates is not None:
+        updates[pack_id] = info
+    return entry
+
+
+def _overlay_annotation_updates(
+    annotations: dict[str, dict[str, dict[str, Any]]],
+    packs: dict[str, dict[str, Any]],
+    updates: dict[str, dict[str, Any]],
+) -> None:
+    for key, builds in annotations.items():
+        for build, build_entry in builds.items():
+            pack_id = f"{key}-{build}"
+            if pack_id not in packs:
+                continue
+            baseline = _bundled_mirror_version(pack_id)
+            _overlay_remote_update(
+                build_entry,
+                pack_id,
+                packs,
+                installed=bool(build_entry.get("installed")),
+                installed_version=baseline,
+                bundled_version=baseline,
+                updates=updates,
+            )
+
+
+def _overlay_dbsnp_updates(
+    dbsnp_state: dict[str, dict[str, object]],
+    managed: dict[str, dict[str, str]] | None,
+    packs: dict[str, dict[str, Any]],
+    updates: dict[str, dict[str, Any]],
+) -> None:
+    for build, build_entry in dbsnp_state.items():
+        pack_id = f"dbsnp-{build}"
+        if pack_id not in packs:
+            continue
+        installed = bool(build_entry.get("installed"))
+        installed_release = str(build_entry.get("installedRelease") or "") or None
+        info = data_pack_update(
+            pack_id,
+            installed_release if installed else None,
+            bundled_version=dbsnp.DBSNP_RELEASE,
+            packs=packs,
+        )
+        build_entry["availableRelease"] = info["availableVersion"]
+        if info["updateAvailable"]:
+            build_entry["updateAvailable"] = True
+            if managed is not None and build in managed and installed:
+                managed[build]["dbsnp"] = "update"
+        updates[pack_id] = info
+
+
+def _data_catalog_summary(
+    catalog: dict[str, Any] | None, updates: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    return {
+        "cached": catalog is not None,
+        "catalogVersion": catalog.get("catalog_version") if catalog else None,
+        "generatedAt": catalog.get("generated_at") if catalog else None,
+        "updates": updates,
+    }
+
+
+_CYTOBAND_BASELINE_VERSION = "2026-11-20"
+
+
+def _overlay_gene_map_updates(
+    reflib: str,
+    packs: dict[str, dict[str, Any]],
+    updates: dict[str, dict[str, Any]],
+    *,
+    managed: dict[str, dict[str, str]] | None = None,
+    gene_map: dict[str, Any] | None = None,
+) -> None:
+    per_build: list[tuple[str, str, dict[str, Any], str | None, bool]] = []
+    for build in ("hg19", "hg38"):
+        pack_id = (
+            f"gene-map-{build}"
+            if f"gene-map-{build}" in packs
+            else "gene-map"
+            if "gene-map" in packs
+            else None
+        )
+        if pack_id is None:
+            continue
+        baseline = _bundled_mirror_version(f"gene-map-{build}")
+        installed = (
+            managed.get(build, {}).get("gene-map") == "installed"
+            if managed is not None
+            else gene_map_exists(reflib, build)
+        )
+        info = data_pack_update(
+            pack_id,
+            baseline if installed else None,
+            bundled_version=baseline,
+            packs=packs,
+        )
+        per_build.append((build, pack_id, info, baseline, installed))
+        if pack_id != "gene-map":
+            updates[pack_id] = info
+        elif pack_id not in updates or info["updateAvailable"]:
+            updates[pack_id] = info
+        if (
+            managed is not None
+            and info["updateAvailable"]
+            and managed.get(build, {}).get("gene-map") == "installed"
+        ):
+            managed[build]["gene-map"] = "update"
+    if gene_map is None or not per_build:
+        return
+    updating = [item for item in per_build if item[2]["updateAvailable"]]
+    chosen = updating[0] if updating else per_build[0]
+    gene_map["availableVersion"] = chosen[2]["availableVersion"]
+    gene_map["updateAvailable"] = bool(updating)
+    installed_items = [item for item in per_build if item[4] and item[3]]
+    if installed_items:
+        gene_map["installedVersion"] = (
+            updating[0][3] if updating and updating[0][3] else installed_items[0][3]
+        )
+    byte_items = updating or per_build
+    seen_packs: set[str] = set()
+    total_bytes = 0
+    has_bytes = False
+    for _, pack_id, info, _, _ in byte_items:
+        if pack_id in seen_packs:
+            continue
+        seen_packs.add(pack_id)
+        size = info.get("downloadBytes")
+        if isinstance(size, int):
+            total_bytes += size
+            has_bytes = True
+    if has_bytes:
+        gene_map["downloadBytes"] = total_bytes
+
+
+def _ybrowse_snapshot_date(snapshot_dir: str | Path) -> str | None:
+    """Read a comparable ISO date from a yBrowse snapshot's ``manifest.json``."""
+    from wgsextract_cli.core import ybrowse as ybrowse_core
+
+    folder = Path(snapshot_dir)
+    manifest_file = folder / "manifest.json"
+    if read_scope.may_follow(manifest_file) and manifest_file.is_file():
+        try:
+            with local_reads_only():
+                data = ybrowse_core.read_snapshot_manifest(folder, guard_reads=True)
+        except (OSError, ValueError, OnlineOnlyError):
+            data = None
+        if isinstance(data, dict):
+            for key in ("source_date", "retrieved_at", "created_at", "built_at"):
+                raw = data.get(key)
+                if isinstance(raw, str) and len(raw) >= 10:
+                    return raw[:10]
+    return folder.name or None
+
+
+def _regulatory_installed_version(provenance: dict[str, Any] | None) -> str | None:
+    if not isinstance(provenance, dict):
+        return None
+    for key in ("retrieved_at", "created_at", "version"):
+        raw = provenance.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw[:10] if len(raw) >= 10 and raw[4:5] == "-" else raw.strip()
+    return "4"
+
+
+def _pack_installed_version_defaults() -> dict[str, str | None]:
+    from wgsextract_cli.core import aadr_resources, haplogrep_trees, mitoleaf
+    from wgsextract_cli.ydna.yleaf_native import trees as yleaf_trees
+
+    yleaf_default = yleaf_trees.MANIFEST.get("trees", {}).get(
+        yleaf_trees.DEFAULT_TREE, {}
+    )
+    haplogrep_default = haplogrep_trees.MANIFEST.get("trees", {}).get(
+        haplogrep_trees.DEFAULT_TREE, {}
+    )
+    return {
+        "aadr": aadr_resources.AADR_VERSION,
+        "ancestry": "1",
+        "mitoleaf": mitoleaf.VERSION,
+        "yleaf": str(yleaf_default.get("version") or "") or None,
+        "haplogrep": str(haplogrep_default.get("version") or "") or None,
+    }
+
+
 def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     reflib = resolve_status_library(params.ref)
+    remote_catalog = load_cached_catalog(reflib)
+    packs = compatible_data_packs(remote_catalog)
+    catalog_updates: dict[str, dict[str, Any]] = {}
     if params.inventory_only:
         genomes_dir = Path(reference_genomes_dir(reflib))
         annotations_allowed = read_scope.may_follow(reflib)
@@ -110,6 +342,94 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
                 and not genomes_dir.exists()
             )
         )
+        annotations = _annotation_status(reflib) if available else {}
+        managed = managed_inventory(reflib) if available else {}
+        if available and packs:
+            defaults = _pack_installed_version_defaults()
+            _overlay_annotation_updates(annotations, packs, catalog_updates)
+            for build in ("hg19", "hg38", "t2t"):
+                pack_id = f"dbsnp-{build}"
+                if (
+                    pack_id in packs
+                    and managed.get(build, {}).get("dbsnp") == "installed"
+                ):
+                    local_rel = dbsnp_releases(reflib).get(build)
+                    info = data_pack_update(
+                        pack_id,
+                        local_rel,
+                        bundled_version=dbsnp.DBSNP_RELEASE,
+                        packs=packs,
+                    )
+                    if info["updateAvailable"]:
+                        managed[build]["dbsnp"] = "update"
+                    catalog_updates[pack_id] = info
+            _overlay_gene_map_updates(reflib, packs, catalog_updates, managed=managed)
+            if "microarray-targets" in packs:
+                local_bootstrap = (
+                    bootstrap_installed_version(reflib)
+                    if bootstrap_has_support_assets(reflib)
+                    else None
+                )
+                info = data_pack_update(
+                    "microarray-targets",
+                    local_bootstrap,
+                    bundled_version=BOOTSTRAP_VERSION,
+                    packs=packs,
+                )
+                catalog_updates["microarray-targets"] = info
+                if info["updateAvailable"]:
+                    for build in ("hg19", "hg38"):
+                        if (
+                            managed.get(build, {}).get("microarray-targets")
+                            == "installed"
+                        ):
+                            managed[build]["microarray-targets"] = "update"
+            if "aadr" in packs:
+                info = data_pack_update(
+                    "aadr",
+                    defaults["aadr"]
+                    if managed.get("shared", {}).get("aadr") == "installed"
+                    else None,
+                    bundled_version=defaults["aadr"],
+                    packs=packs,
+                )
+                catalog_updates["aadr"] = info
+                if (
+                    info["updateAvailable"]
+                    and managed.get("shared", {}).get("aadr") == "installed"
+                ):
+                    managed["shared"]["aadr"] = "update"
+            for build in ("hg19", "hg38"):
+                cyto_pack = f"cytobands-{build}"
+                if (
+                    cyto_pack in packs
+                    and managed.get(build, {}).get("cytobands") == "installed"
+                ):
+                    info = data_pack_update(
+                        cyto_pack,
+                        _CYTOBAND_BASELINE_VERSION,
+                        bundled_version=_CYTOBAND_BASELINE_VERSION,
+                        packs=packs,
+                    )
+                    catalog_updates[cyto_pack] = info
+                    if info["updateAvailable"]:
+                        managed[build]["cytobands"] = "update"
+            for build in ("hg19", "hg38"):
+                ybrowse_pack = f"ybrowse-{build}"
+                if (
+                    ybrowse_pack in packs
+                    and managed.get(build, {}).get("ybrowse") == "installed"
+                ):
+                    ybrowse_local = _ybrowse_status(reflib, build)
+                    local_ver = (
+                        _ybrowse_snapshot_date(ybrowse_local["file"])
+                        if ybrowse_local["file"]
+                        else None
+                    )
+                    info = data_pack_update(ybrowse_pack, local_ver, packs=packs)
+                    catalog_updates[ybrowse_pack] = info
+                    if info["updateAvailable"]:
+                        managed[build]["ybrowse"] = "update"
         payload: dict[str, Any] = {
             "referenceLibrary": {
                 "path": reflib,
@@ -122,12 +442,14 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
                 "allowed": genomes_allowed,
                 "available": genomes_available,
             },
-            "annotations": _annotation_status(reflib) if available else {},
+            "annotations": annotations,
             "gnomadReleases": _gnomad_release_status(reflib) if available else {},
-            "managedResources": managed_inventory(reflib) if available else {},
+            "managedResources": managed,
             "dbsnpReleases": dbsnp_releases(reflib) if available else {},
             "resourceSizes": resource_disk_sizes(reflib) if available else {},
-            "bootstrap": _bootstrap_status(reflib) if available else {},
+            "bootstrap": _bootstrap_status(reflib, packs=packs, updates=catalog_updates)
+            if available
+            else {},
             "testGenome": test_genome_inventory(
                 Path(resolve_mygenomes_library(params.mygenomes_library))
             ),
@@ -135,9 +457,21 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             "vepCache": _vep_cache_status(settings.get("vep_cache_directory"), reflib)
             if available
             else {"versions": []},
+            "dataCatalog": _data_catalog_summary(remote_catalog, catalog_updates),
         }
         if available:
-            payload["ancestry"] = _ancestry_status(reflib)
+            ancestry = _ancestry_status(reflib)
+            if "ancestry" in packs:
+                _overlay_remote_update(
+                    ancestry,
+                    "ancestry",
+                    packs,
+                    installed=bool(ancestry.get("installed")),
+                    installed_version="1",
+                    bundled_version="1",
+                    updates=catalog_updates,
+                )
+            payload["ancestry"] = ancestry
         return payload
     datasets = resolve_mygenomes_library(params.mygenomes_library)
     input_path = fspath(params.input) if params.input else None
@@ -177,6 +511,179 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         else reflib
     )
 
+    defaults = _pack_installed_version_defaults()
+    ancestry = _ancestry_status(reflib)
+    yleaf = _yleaf_status(reflib)
+    haplogrep = _haplogrep_status(reflib)
+    mitoleaf_state = _mitoleaf_status(reflib)
+    regulatory_prov = regulatory_data.provenance(screen)
+    regulatory = {
+        "installed": regulatory_prov is not None,
+        "file": str(screen),
+    }
+    gtex_state = {"installed": gtex_data.installed(gtex), "file": str(gtex)}
+    ybrowse = _ybrowse_status(reflib)
+    ybrowse_grch37 = _ybrowse_status(reflib, "hg19")
+    gene_map = {"installed": are_gene_maps_installed(reflib)}
+    dbsnp_state = dbsnp.dbsnp_status(reflib)
+    annotation_vcf_state = {
+        "installed": bool(annotation_file),
+        "file": annotation_file,
+        "argument": annotation_argument,
+        "ready": bool(annotation_argument),
+    }
+    spliceai_state = {"installed": bool(spliceai_file), "file": spliceai_file}
+    alphamissense_state = {
+        "installed": bool(alphamissense_file),
+        "file": alphamissense_file,
+    }
+    pharmgkb_state = {"installed": bool(pharmgkb_file), "file": pharmgkb_file}
+    annotations = _annotation_status(reflib)
+
+    if packs:
+        _overlay_remote_update(
+            aadr,
+            "aadr",
+            packs,
+            installed=bool(aadr["installed"]),
+            installed_version=defaults["aadr"],
+            bundled_version=defaults["aadr"],
+            updates=catalog_updates,
+        )
+        _overlay_remote_update(
+            ancestry,
+            "ancestry",
+            packs,
+            installed=bool(ancestry["installed"]),
+            installed_version=defaults["ancestry"],
+            bundled_version=defaults["ancestry"],
+            updates=catalog_updates,
+        )
+        _overlay_remote_update(
+            yleaf,
+            "yleaf",
+            packs,
+            installed=bool(yleaf["installed"]),
+            installed_version=defaults["yleaf"],
+            bundled_version=defaults["yleaf"],
+            updates=catalog_updates,
+        )
+        _overlay_remote_update(
+            haplogrep,
+            "haplogrep",
+            packs,
+            installed=bool(haplogrep["installed"]),
+            installed_version=defaults["haplogrep"],
+            bundled_version=defaults["haplogrep"],
+            updates=catalog_updates,
+        )
+        _overlay_remote_update(
+            mitoleaf_state,
+            "mitoleaf",
+            packs,
+            installed=bool(mitoleaf_state["installed"]),
+            installed_version=defaults["mitoleaf"],
+            bundled_version=defaults["mitoleaf"],
+            updates=catalog_updates,
+        )
+        _overlay_remote_update(
+            regulatory,
+            "regulatory",
+            packs,
+            installed=bool(regulatory["installed"]),
+            installed_version=_regulatory_installed_version(regulatory_prov),
+            bundled_version="4",
+            updates=catalog_updates,
+        )
+        gtex_baseline = _bundled_mirror_version("gtex-hg38")
+        _overlay_remote_update(
+            gtex_state,
+            "gtex-hg38",
+            packs,
+            installed=bool(gtex_state["installed"]),
+            installed_version=gtex_baseline,
+            bundled_version=gtex_baseline,
+            updates=catalog_updates,
+        )
+        _overlay_remote_update(
+            ybrowse,
+            "ybrowse-hg38",
+            packs,
+            installed=bool(ybrowse["installed"]),
+            installed_version=_ybrowse_snapshot_date(ybrowse["file"])
+            if ybrowse["file"]
+            else None,
+            updates=catalog_updates,
+        )
+        _overlay_remote_update(
+            ybrowse_grch37,
+            "ybrowse-hg19",
+            packs,
+            installed=bool(ybrowse_grch37["installed"]),
+            installed_version=_ybrowse_snapshot_date(ybrowse_grch37["file"])
+            if ybrowse_grch37["file"]
+            else None,
+            updates=catalog_updates,
+        )
+        _overlay_gene_map_updates(reflib, packs, catalog_updates, gene_map=gene_map)
+        _overlay_remote_update(
+            annotation_vcf_state,
+            "microarray-targets",
+            packs,
+            installed=bool(annotation_vcf_state["installed"]),
+            installed_version=bootstrap_installed_version(reflib)
+            if annotation_vcf_state["installed"]
+            else None,
+            bundled_version=BOOTSTRAP_VERSION,
+            updates=catalog_updates,
+        )
+        _overlay_remote_update(
+            spliceai_state,
+            f"spliceai-{build or 'hg38'}",
+            packs,
+            installed=bool(spliceai_state["installed"]),
+            installed_version=_bundled_mirror_version(f"spliceai-{build or 'hg38'}"),
+            bundled_version=_bundled_mirror_version(f"spliceai-{build or 'hg38'}"),
+            updates=catalog_updates,
+        )
+        _overlay_remote_update(
+            alphamissense_state,
+            f"alphamissense-{build or 'hg38'}",
+            packs,
+            installed=bool(alphamissense_state["installed"]),
+            installed_version=_bundled_mirror_version(
+                f"alphamissense-{build or 'hg38'}"
+            ),
+            bundled_version=_bundled_mirror_version(f"alphamissense-{build or 'hg38'}"),
+            updates=catalog_updates,
+        )
+        _overlay_remote_update(
+            pharmgkb_state,
+            "pharmgkb-hg38",
+            packs,
+            installed=bool(pharmgkb_state["installed"]),
+            installed_version=_bundled_mirror_version("pharmgkb-hg38"),
+            bundled_version=_bundled_mirror_version("pharmgkb-hg38"),
+            updates=catalog_updates,
+        )
+        _overlay_dbsnp_updates(dbsnp_state, None, packs, catalog_updates)
+        _overlay_annotation_updates(annotations, packs, catalog_updates)
+        for cyto_build in ("hg19", "hg38"):
+            cyto_pack = f"cytobands-{cyto_build}"
+            if cyto_pack in packs:
+                from wgsextract_cli.core.cytobands import cytoband_path
+
+                cyto_installed = (
+                    read_scope.may_follow(cytoband_path(reflib, cyto_build))
+                    and cytoband_path(reflib, cyto_build).is_file()
+                )
+                catalog_updates[cyto_pack] = data_pack_update(
+                    cyto_pack,
+                    _CYTOBAND_BASELINE_VERSION if cyto_installed else None,
+                    bundled_version=_CYTOBAND_BASELINE_VERSION,
+                    packs=packs,
+                )
+
     return {
         "referenceLibrary": {
             "path": reflib,
@@ -192,50 +699,31 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         },
         "build": build,
         # The AADR 2M panel is an optional download, not part of the bootstrap.
-        "bootstrap": _bootstrap_status(reflib),
+        "bootstrap": _bootstrap_status(reflib, packs=packs, updates=catalog_updates),
         "aadr": aadr,
         "somalier": {
             "installed": somalier_resources.installed(reflib),
             "file": str(somalier_resources.folder(reflib)),
         },
-        "ancestry": _ancestry_status(reflib),
-        "yleaf": _yleaf_status(reflib),
-        "haplogrep": _haplogrep_status(reflib),
-        "mitoleaf": _mitoleaf_status(reflib),
+        "ancestry": ancestry,
+        "yleaf": yleaf,
+        "haplogrep": haplogrep,
+        "mitoleaf": mitoleaf_state,
         "gnomadSv": {
             f"{source}_{build}": gnomad_sv.installed(reflib, source, build)
             for source, build in gnomad_sv.CATALOGUES
         },
-        "regulatory": {
-            "installed": regulatory_data.provenance(screen) is not None,
-            "file": str(screen),
-        },
-        "gtex": {"installed": gtex_data.installed(gtex), "file": str(gtex)},
-        "ybrowse": _ybrowse_status(reflib),
-        "ybrowseGrch37": _ybrowse_status(reflib, "hg19"),
-        "geneMap": {
-            "installed": are_gene_maps_installed(reflib),
-        },
-        "dbsnp": dbsnp.dbsnp_status(reflib),
-        "annotationVcf": {
-            "installed": bool(annotation_file),
-            "file": annotation_file,
-            "argument": annotation_argument,
-            "ready": bool(annotation_argument),
-        },
-        "spliceai": {
-            "installed": bool(spliceai_file),
-            "file": spliceai_file,
-        },
-        "alphamissense": {
-            "installed": bool(alphamissense_file),
-            "file": alphamissense_file,
-        },
-        "pharmgkb": {
-            "installed": bool(pharmgkb_file),
-            "file": pharmgkb_file,
-        },
-        "annotations": _annotation_status(reflib),
+        "regulatory": regulatory,
+        "gtex": gtex_state,
+        "ybrowse": ybrowse,
+        "ybrowseGrch37": ybrowse_grch37,
+        "geneMap": gene_map,
+        "dbsnp": dbsnp_state,
+        "annotationVcf": annotation_vcf_state,
+        "spliceai": spliceai_state,
+        "alphamissense": alphamissense_state,
+        "pharmgkb": pharmgkb_state,
+        "annotations": annotations,
         "acmgData": _acmg_status(reflib),
         "vepCache": _vep_cache_status(lib.vep_cache, reflib),
         "pharmcat": _pharmcat_status(reflib),
@@ -243,6 +731,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         "ploidy": _ploidy_status(reflib),
         "mappabilityMaps": _mappability_map_status(reflib),
         "testGenome": test_genome,
+        "dataCatalog": _data_catalog_summary(remote_catalog, catalog_updates),
     }
 
 
@@ -345,18 +834,39 @@ def _haplogrep_status(reflib: str) -> dict[str, Any]:
     }
 
 
-def _bootstrap_status(reflib: str) -> dict[str, Any]:
+def _bootstrap_status(
+    reflib: str,
+    *,
+    packs: dict[str, dict[str, Any]] | None = None,
+    updates: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     installed = bootstrap_has_support_assets(reflib)
     version = bootstrap_installed_version(reflib) if installed else None
     release = mirror_catalog().get(BOOTSTRAP_URL, {})
+    bundled_bytes = release.get("upstream_size_at_audit")
+    eligible_packs: dict[str, dict[str, Any]] = {}
+    if packs and "bootstrap" in packs:
+        remote_ver = packs["bootstrap"].get("version")
+        parsed = parse_version(remote_ver) if isinstance(remote_ver, str) else None
+        if parsed is not None and parsed[0] == BOOTSTRAP_MAJOR:
+            eligible_packs = {"bootstrap": packs["bootstrap"]}
+    info = data_pack_update(
+        "bootstrap",
+        version,
+        bundled_version=BOOTSTRAP_VERSION,
+        bundled_bytes=bundled_bytes,
+        packs=eligible_packs,
+    )
+    if updates is not None and "bootstrap" in eligible_packs:
+        updates["bootstrap"] = info
+    available_version = str(info["availableVersion"] or BOOTSTRAP_VERSION)
     return {
         "installed": installed,
         "installedVersion": version,
-        "availableVersion": BOOTSTRAP_VERSION,
-        "downloadBytes": release.get("upstream_size_at_audit"),
+        "availableVersion": available_version,
+        "downloadBytes": info["downloadBytes"],
         "updateAvailable": version is not None
-        and tuple(map(int, version.split(".")))
-        < tuple(map(int, BOOTSTRAP_VERSION.split("."))),
+        and is_newer_version(version, available_version),
     }
 
 
@@ -425,8 +935,20 @@ def print_ref_status(status: dict[str, Any]) -> None:
         human_output(
             "  (this folder does not exist; set reference_library or pass --ref)"
         )
-    human_output(f"Bootstrap assets: {_status_label(status['bootstrap']['installed'])}")
-    human_output(f"Gene maps: {_status_label(status['geneMap']['installed'])}")
+    bootstrap_suffix = (
+        f" (update available: v{status['bootstrap']['availableVersion']})"
+        if status["bootstrap"].get("updateAvailable")
+        else ""
+    )
+    human_output(
+        f"Bootstrap assets: {_status_label(status['bootstrap']['installed'])}{bootstrap_suffix}"
+    )
+    gene_map_suffix = (
+        " (update available)" if status["geneMap"].get("updateAvailable") else ""
+    )
+    human_output(
+        f"Gene maps: {_status_label(status['geneMap']['installed'])}{gene_map_suffix}"
+    )
     dbsnp_builds = [
         (display_build(b) or b)
         + (" (update available)" if entry["updateAvailable"] else "")
@@ -438,11 +960,17 @@ def print_ref_status(status: dict[str, Any]) -> None:
     human_output(f"somalier sites/1KG: {_path_status(status['somalier'])}")
     human_output(f"Ancestry reference: {_path_status(status['ancestry'])}")
     human_output(f"Ancestry regions: {_path_status(status['ancestry']['regions'])}")
-    human_output(
-        f"Yleaf Y-DNA tables: {', '.join(status['yleaf']['installedTrees']) or 'not installed'}"
+    yleaf_suffix = (
+        " (update available)" if status["yleaf"].get("updateAvailable") else ""
     )
     human_output(
-        f"Haplogrep mito trees: {', '.join(status['haplogrep']['installedTrees']) or 'not installed'}"
+        f"Yleaf Y-DNA tables: {', '.join(status['yleaf']['installedTrees']) or 'not installed'}{yleaf_suffix}"
+    )
+    haplogrep_suffix = (
+        " (update available)" if status["haplogrep"].get("updateAvailable") else ""
+    )
+    human_output(
+        f"Haplogrep mito trees: {', '.join(status['haplogrep']['installedTrees']) or 'not installed'}{haplogrep_suffix}"
     )
     human_output(f"mitoLEAF Table S4: {_path_status(status['mitoleaf'])}")
     sv_tables = [
@@ -529,7 +1057,7 @@ def print_ref_status(status: dict[str, Any]) -> None:
 
 def _annotation_label(entry: dict[str, Any]) -> str:
     if entry["installed"]:
-        return "installed"
+        return "update available" if entry.get("updateAvailable") else "installed"
     return "not indexed" if entry["file"] else "missing"
 
 
@@ -766,7 +1294,8 @@ def _mappability_map_status(reflib: str) -> dict[str, Any]:
 
 def _path_status(status: dict[str, Any]) -> str:
     if status["installed"]:
-        return f"installed ({status['file']})"
+        suffix = " (update available)" if status.get("updateAvailable") else ""
+        return f"installed ({status['file']}){suffix}"
     return "missing"
 
 

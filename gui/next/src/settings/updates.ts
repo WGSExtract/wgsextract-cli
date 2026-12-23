@@ -47,6 +47,12 @@ export function nativeUpdates(receive: (result: UpdateResult) => void, failed: (
         const settings = await desktopJson<Network>(response);
         if (!updatesEnabled(settings) || scope.signal.aborted) return;
         checked = true;
+        // Refresh the cached remote data-catalog.json quietly alongside the startup app update check.
+        void desktopRequest("/api/data-catalog/refresh", {
+          method: "POST",
+          json: {},
+          signal: scope.signal,
+        }).catch(() => {});
         const result = await core.invoke<NativeUpdate>("gfc_update_check", {
           priorUpdateRid: previousResource,
           priorBytesRid: null,

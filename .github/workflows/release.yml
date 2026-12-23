@@ -242,6 +242,7 @@ jobs:
             scripts/ci_release_latest.py
             scripts/ci_release_gate.py
             scripts/ci_certifications.py
+            scripts/data_catalog.py
             scripts/release_notes.py
             scripts/maintainer_git.py
           sparse-checkout-cone-mode: false
@@ -263,6 +264,47 @@ jobs:
           for archive in release-assets/wgsextract-cli-source.{tar.gz,zip}; do
             sha256sum "$archive" | cut -d ' ' -f 1 > "$archive.sha256"
           done
+      - name: Resolve data-catalog.json for this release
+        id: data_catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          mkdir -p out
+          existing_args=()
+          release_state=0
+          release_json=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/data-catalog" 2>out/data-catalog-api.err) || release_state=$?
+          if [ "$release_state" -eq 0 ]; then
+            has_asset=$(printf '%s' "$release_json" | python3 -c 'import json,sys; data=json.load(sys.stdin); print("yes" if any(a.get("name")=="data-catalog.json" for a in data.get("assets",[])) else "no")')
+            if [ "$has_asset" = "yes" ]; then
+              downloaded=0
+              for attempt in 1 2 3; do
+                if gh release download data-catalog --repo "$GITHUB_REPOSITORY" \
+                     -p data-catalog.json -O out/existing-data-catalog.json; then
+                  downloaded=1
+                  break
+                fi
+                sleep "$((attempt * 2))"
+              done
+              if [ "$downloaded" -ne 1 ]; then
+                echo "::error::Failed to download existing data-catalog.json from data-catalog release."
+                exit 1
+              fi
+              existing_args=(--existing out/existing-data-catalog.json)
+            fi
+          elif grep -qiE '(404|Not Found)' out/data-catalog-api.err; then
+            echo "No published data-catalog release exists yet; building initial catalog."
+          else
+            cat out/data-catalog-api.err >&2
+            echo "::error::Failed to inspect data-catalog release."
+            exit 1
+          fi
+          PYTHONPATH=src python3 run-helpers/scripts/data_catalog.py sync-release \
+            --tag "$TAG" \
+            "${existing_args[@]}" \
+            --output release-assets/data-catalog.json \
+            --ref-output release-assets/data-catalog-ref.json \
+            --github-output "$GITHUB_OUTPUT"
       - name: Stage the validated draft and its app
         env:
           GH_TOKEN: ${{ github.token }}
@@ -310,6 +352,27 @@ jobs:
           fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file out/release-body.md \
             --draft=false --latest="$make_latest"
+      - name: Update rolling data-catalog release when catalog changed
+        if: steps.data_catalog.outputs.action == 'create'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          CATALOG_VERSION: ${{ steps.data_catalog.outputs.catalog_version }}
+        run: |
+          if [ ! -f "docs/release-notes/$TAG.md" ]; then
+            echo "App release $TAG is still a draft; deferring rolling data-catalog update."
+            exit 0
+          fi
+          if ! gh release view data-catalog --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create data-catalog --repo "$GITHUB_REPOSITORY" --target main \
+              --latest=false \
+              --title "WGS Extract Data Catalog" \
+              --notes "Out-of-band data-catalog.json manifest (updated from $CATALOG_VERSION)."
+          fi
+          gh release upload data-catalog \
+            release-assets/data-catalog.json \
+            release-assets/data-catalog.json.sha256 \
+            --repo "$GITHUB_REPOSITORY" --clobber
 
   # Don't wait for the hourly watcher: start it now, so the published app gets
   # its Install Lab run and https://wgsextract.github.io/'s v6 row moves to

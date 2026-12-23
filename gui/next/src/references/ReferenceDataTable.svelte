@@ -251,12 +251,20 @@
                     selectedState ??
                     (states.some((item) => item.state === "unindexed")
                       ? "unindexed"
-                      : states.some((item) => item.state === "installed")
-                        ? "installed"
-                        : "missing")}
+                      : states.some((item) => item.state === "update")
+                        ? "update"
+                        : states.some((item) => item.state === "installed")
+                          ? "installed"
+                          : "missing")}
                   {@const mixed =
                     !selectedState && state === "installed" && states.some((item) => item.state !== "installed")}
-                  <Status tone={state === "installed" ? "ready" : state === "unindexed" ? "needs_fix" : "neutral"}>
+                  <Status
+                    tone={state === "installed"
+                      ? "ready"
+                      : state === "unindexed" || state === "update"
+                        ? "needs_fix"
+                        : "neutral"}
+                  >
                     {mixed ? t.someInstalled : t.status[state]}
                   </Status>
                 {:else}

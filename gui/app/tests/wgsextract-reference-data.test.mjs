@@ -135,3 +135,31 @@ test("Reference Data rows list installed resources first, then missing ones, eac
   assert.deepEqual(missing, alphabetical(missing));
   assert.ok(missing.includes("Library Bootstrap"));
 });
+
+test("reference-data transform surfaces remote catalog update-available flags on data packs", async () => {
+  const payload = await items({
+    details: {
+      referenceLibrary: { path: path.resolve("../out") },
+      bootstrap: { installed: true, installedVersion: "1.0.3", availableVersion: "1.0.4", updateAvailable: true },
+      geneMap: { installed: true, availableVersion: "2099-01-01", updateAvailable: true },
+      aadr: { installed: true, installedVersion: "v66.p1", availableVersion: "v66.p2", updateAvailable: true },
+      ancestry: { installed: true, installedVersion: "1", availableVersion: "2", updateAvailable: true },
+      dbsnp: {
+        hg38: { installed: true, installedRelease: "157", availableRelease: "158", updateAvailable: true },
+      },
+      annotations: {
+        clinvar: { hg38: { installed: true, availableVersion: "2099-01-01", updateAvailable: true } },
+      },
+    },
+  });
+  const byId = new Map(payload.items.map((row) => [row.id, row]));
+  assert.equal(byId.get("bootstrap").status, "update-available");
+  assert.equal(byId.get("gene-map").status, "update-available");
+  assert.equal(byId.get("aadr-2m").status, "update-available");
+  assert.equal(byId.get("aadr-2m").values.version, "v66.p1 / v66.p2");
+  assert.equal(byId.get("ancestry-reference").status, "update-available");
+  assert.equal(byId.get("ancestry-reference").values.version, "1 / 2");
+  assert.equal(byId.get("dbsnp-hg38").status, "update-available");
+  assert.equal(byId.get("dbsnp-hg38").values.version, "157 / 158");
+  assert.equal(byId.get("clinvar").status, "update-available");
+});

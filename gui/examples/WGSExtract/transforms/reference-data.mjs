@@ -193,8 +193,9 @@ export async function items(document) {
             id: "gene-map",
             name: "Gene Map",
             installed: Boolean(details.geneMap?.installed),
+            updateAvailable: details.geneMap?.updateAvailable === true,
             tags: [{ id: "viewer", title: "Viewer", style: "secondary" }],
-            version: "RefSeq",
+            version: details.geneMap?.availableVersion ?? "RefSeq",
             build: "37 / 38",
             usedFor: "Gene filtering & IGV gene spans/search",
             downloadSize: "~2 MB",
@@ -232,7 +233,8 @@ export async function items(document) {
             id: "annotation-vcf",
             name: "Annotation VCFs (Microarray)",
             installed: Boolean(details.annotationVcf?.installed),
-            version: "Chip targets",
+            updateAvailable: details.annotationVcf?.updateAvailable === true,
+            version: details.annotationVcf?.availableVersion ?? "Chip targets",
             build: "37 / 38",
             usedFor: "Microarray export & general VCF annotation",
             downloadSize: "~25 MB (built)",
@@ -246,7 +248,8 @@ export async function items(document) {
             id: "aadr-2m",
             name: "AADR SNP Panels (HO, 1240K, 2M)",
             installed: Boolean(details.aadr?.installed),
-            version: "v66.p1 (HO, 1240K, 2M)",
+            updateAvailable: details.aadr?.updateAvailable === true,
+            version: packVersion(details.aadr, "v66.p1 (HO, 1240K, 2M)"),
             build: "37 / 38 / T2T",
             usedFor: "Ancient DNA / AADR microarray export",
             downloadSize: "~38 MB",
@@ -261,7 +264,8 @@ export async function items(document) {
             id: "ancestry-reference",
             name: "Ancestral Roots Reference (HGDP + 1KG)",
             installed: Boolean(details.ancestry?.installed),
-            version: "v1 (K=7, K=12)",
+            updateAvailable: details.ancestry?.updateAvailable === true,
+            version: packVersion(details.ancestry, "v1 (K=7, K=12)"),
             build: "37 / 38 / T2T",
             usedFor: "Ancestral Roots & polygenic score percentiles",
             downloadSize: "~16 MB",
@@ -272,7 +276,8 @@ export async function items(document) {
             id: "yleaf-tables",
             name: "Yleaf Y-DNA Trees",
             installed: Boolean(details.yleaf?.installed),
-            version: "YFull 14.06, FTDNA, ISOGG",
+            updateAvailable: details.yleaf?.updateAvailable === true,
+            version: packVersion(details.yleaf, "YFull 14.06, FTDNA, ISOGG"),
             build: "37 / 38 / T2T",
             usedFor: "Y-DNA haplogroups (all trees)",
             downloadSize: "~170 MB",
@@ -283,7 +288,8 @@ export async function items(document) {
             id: "haplogrep-trees",
             name: "Haplogrep Mito Trees",
             installed: Boolean(details.haplogrep?.installed),
-            version: "PhyloTree 17 FU, PhyloTree 17, FTDNA Mitotree",
+            updateAvailable: details.haplogrep?.updateAvailable === true,
+            version: packVersion(details.haplogrep, "PhyloTree 17 FU, PhyloTree 17, FTDNA Mitotree"),
             build: "mtDNA",
             usedFor: "mtDNA haplogroups (all trees)",
             downloadSize: "~25 MB",
@@ -294,7 +300,8 @@ export async function items(document) {
             id: "ybrowse",
             name: "yBrowse Y-SNPs",
             installed: Boolean(details.ybrowse?.installed),
-            version: "GRCh38 snapshot",
+            updateAvailable: details.ybrowse?.updateAvailable === true,
+            version: packVersion(details.ybrowse, "GRCh38 snapshot"),
             build: "38",
             usedFor: "Y-chromosome SNP names & extraction",
             downloadSize: "~25 MB",
@@ -316,7 +323,8 @@ export async function items(document) {
             id: "spliceai",
             name: "SpliceAI Scores",
             installed: Boolean(details.spliceai?.installed),
-            version: "v1.4 MANE",
+            updateAvailable: details.spliceai?.updateAvailable === true,
+            version: packVersion(details.spliceai, "v1.4 MANE"),
             build: "38",
             usedFor: "Splicing impact annotation",
             downloadSize: "~1.4 GB",
@@ -327,7 +335,8 @@ export async function items(document) {
             id: "alphamissense",
             name: "AlphaMissense Scores",
             installed: Boolean(details.alphamissense?.installed),
-            version: "v1",
+            updateAvailable: details.alphamissense?.updateAvailable === true,
+            version: packVersion(details.alphamissense, "v1"),
             build: "37 / 38",
             usedFor: "Missense pathogenicity scores",
             downloadSize: "~1.2 GB",
@@ -338,7 +347,8 @@ export async function items(document) {
             id: "pharmgkb",
             name: "PharmGKB Annotations",
             installed: Boolean(details.pharmgkb?.installed),
-            version: "Latest",
+            updateAvailable: details.pharmgkb?.updateAvailable === true,
+            version: packVersion(details.pharmgkb, "Latest"),
             build: "38",
             usedFor: "Pharmacogenomic variant annotation",
             downloadSize: "~15 MB",
@@ -365,14 +375,23 @@ export async function items(document) {
     return { items: rows, facts, displayPaths: { ref_path: refRoot } };
 }
 
+function packVersion(entry, fallback) {
+    if (entry?.updateAvailable === true && entry.installedVersion && entry.availableVersion) {
+        return `${entry.installedVersion} / ${entry.availableVersion}`;
+    }
+    return fallback;
+}
+
 function annotationRow(id, name, buildsMap, version, build, usedFor, downloadSize) {
     const entries = Object.values(buildsMap ?? {});
     const installed = entries.some((entry) => entry?.installed);
+    const updateAvailable = entries.some((entry) => entry?.installed && entry?.updateAvailable === true);
     const bytes = entries.reduce((sum, entry) => sum + sumWithIndex(entry?.file), 0);
     return row({
         id,
         name,
         installed,
+        updateAvailable,
         version,
         build,
         usedFor,
@@ -385,13 +404,14 @@ function annotationRow(id, name, buildsMap, version, build, usedFor, downloadSiz
 
 function dbsnpRow(entry, build, name, shortBuild, count, downloadSize) {
     const updateAvailable = entry?.updateAvailable === true;
+    const availableRelease = entry?.availableRelease || "157";
     return row({
         id: `dbsnp-${build}`,
         name: `dbSNP Common rsIDs (${name})`,
         installed: Boolean(entry?.installed),
         updateAvailable,
         tags: [{ id: "viewer", title: "Viewer", style: "secondary" }],
-        version: updateAvailable && entry.installedRelease ? `${entry.installedRelease} / 157` : `157 (${count} variants)`,
+        version: updateAvailable && entry.installedRelease ? `${entry.installedRelease} / ${availableRelease}` : `${availableRelease} (${count} variants)`,
         build: shortBuild,
         usedFor: `IGV dbSNP track & offline rsID search (${name})`,
         downloadSize,

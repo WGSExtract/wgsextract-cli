@@ -1576,6 +1576,7 @@ var desktopExactAPIRoutes = []apiRoute{
 	{method: http.MethodPost, path: "/api/precheck", handler: (*Server).handlePrecheck},
 	{method: http.MethodPost, path: "/api/file-state", handler: (*Server).handleFileState},
 	{method: http.MethodPost, path: "/api/bundle/load", handler: (*Server).handleBundleLoad},
+	{method: http.MethodPost, path: "/api/data-catalog/refresh", handler: (*Server).handleDataCatalogRefresh},
 	{method: http.MethodPost, path: "/api/network-settings", handler: (*Server).handleNetworkSettingsSave},
 	{method: http.MethodPost, path: "/api/state/save", handler: (*Server).handleStateSave},
 	{method: http.MethodPost, path: "/api/config/load", handler: (*Server).handleConfigLoad},

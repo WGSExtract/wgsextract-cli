@@ -452,11 +452,11 @@ def _genome_checksum_paths(params: RefGetParams) -> Iterator[Path]:
 
     if not params.genome:
         return
+    library = params.library()
     try:
-        mirrors = library_mirrors(params.genome)
+        mirrors = library_mirrors(params.genome, reflib_dir=library)
     except WGSExtractError:
         return  # An invalid catalog selection has no paths to disclose.
-    library = params.library()
     folder = Path(reference_genomes_dir(library))
     for index, mirror in enumerate(mirrors):
         fasta = folder / mirror["final"]
