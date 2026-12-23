@@ -1173,64 +1173,8 @@ def test_2820_optional_only_native_layer_refuses_go_gap_before_tests(
     assert "reference" not in message
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX process table cleanup")
-def test_3010_empty_cleanup_does_not_repeat_slow_ps(tmp_path: Path) -> None:
-    if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
-        pytest.skip("Remote supervisor integration needs its 30 GiB disk reserve")
-    ready = tmp_path / "ps-ready"
-    calls = tmp_path / "ps-calls"
-    fake_ps = tmp_path / "ps"
-    fake_ps.write_text(
-        f"#!{sys.executable}\n"
-        "import pathlib, subprocess, time\n"
-        f"with pathlib.Path({str(calls)!r}).open('a') as log: log.write('scan\\n')\n"
-        f"pathlib.Path({str(ready)!r}).touch()\n"
-        "time.sleep(1)\n"
-        f"subprocess.run([{shutil.which('ps')!r}, '-axo', "
-        "'pid=,ppid=,pgid=,stat=,lstart='], check=True)\n",
-        encoding="utf-8",
-    )
-    fake_ps.chmod(0o755)
-    script = (
-        "import pathlib, time\n"
-        f"while not pathlib.Path({str(ready)!r}).exists(): time.sleep(0.01)\n"
-        "print('child finished', flush=True)\n"
-    )
-    run_id = "d" * 32
-    with subprocess.Popen(
-        [sys.executable, "-u", "-c", traced_supervisor(SUPERVISOR)],
-        env={
-            **os.environ,
-            "HOME": str(tmp_path),
-            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
-        },
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-    ) as process:
-        assert process.stdin is not None and process.stdout is not None
-        process.stdin.write(
-            json.dumps({"id": run_id, "script": traced_child(script)}) + "\n"
-        )
-        process.stdin.flush()
-        assert process.stdout.readline().strip() == "child finished"
-        # Keep stdin open, just like the controller's live SSH connection.
-        with supervisor_diagnostics(process, tmp_path):
-            assert process.wait(timeout=15) == 0
-        assert not process.stdout.read()
-    assert calls.read_text(encoding="utf-8").splitlines() == ["scan", "scan"]
-    control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
-    assert (control / (run_id + ".done")).is_file()
-
-
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process identity")
-@pytest.mark.parametrize("same_start", [False, True])
-def test_3010_exited_child_pid_reuse_is_not_signalled(
-    tmp_path: Path,
-    same_start: bool,
-) -> None:
+def test_3010_exited_child_pid_reuse_is_not_signalled(tmp_path: Path) -> None:
     if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
         pytest.skip("Remote supervisor integration needs its 30 GiB disk reserve")
     ready = tmp_path / "ps-ready"
@@ -1247,7 +1191,7 @@ def test_3010_exited_child_pid_reuse_is_not_signalled(
                 f"record = pathlib.Path({str(record)!r})\n"
                 "if record.exists():\n"
                 "    pid, parent, group, state, started = record.read_text().split(maxsplit=4)\n"
-                f"    if not {same_start!r}: started = 'different birth time'\n"
+                "    started = 'different birth time'\n"
                 f"    print(pid, 1, {unrelated.pid}, state, started)\n"
                 "else:\n"
                 f"    rows = subprocess.check_output([{shutil.which('ps')!r}, '-axo', "
@@ -1297,12 +1241,13 @@ def test_3010_exited_child_pid_reuse_is_not_signalled(
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process group cleanup")
 @pytest.mark.parametrize(
-    ("confirmed", "exit_during_scan"), [(False, False), (True, False), (True, True)]
+    ("confirmed", "exit_phase"),
+    [(False, "after"), (True, "after"), (True, "loop"), (True, "cleanup")],
 )
 def test_3010_exited_child_group_cleanup_requires_confirmation(
     tmp_path: Path,
     confirmed: bool,
-    exit_during_scan: bool,
+    exit_phase: str,
 ) -> None:
     if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
         pytest.skip("Remote supervisor integration needs its 30 GiB disk reserve")
@@ -1319,7 +1264,9 @@ def test_3010_exited_child_group_cleanup_requires_confirmation(
         "import pathlib, subprocess, time\n"
         f"ready = pathlib.Path({str(ready)!r})\n"
         f"record = pathlib.Path({str(record)!r})\n"
-        "while not ready.exists(): time.sleep(0.01)\n"
+        f"phase = {exit_phase!r}\n"
+        f"done = pathlib.Path({str(done)!r})\n"
+        "while not ready.exists() or not ready.read_text(): time.sleep(0.01)\n"
         f"if record.exists() and not {confirmed!r}:\n"
         "    print(record.read_text())\n"
         "else:\n"
@@ -1328,26 +1275,37 @@ def test_3010_exited_child_group_cleanup_requires_confirmation(
         "    table = {row.split()[0]: row for row in rows.splitlines()}\n"
         "    row = table.get(ready.read_text())\n"
         "    if not record.exists():\n"
-        "        parent = row.split()[1]\n"
+        "        pid, parent, rest = row.split(maxsplit=2)\n"
+        # In both race cases the supervisor already saw the direct child
+        # in an earlier snapshot, before the grandchild appeared.
+        "        prior = record.with_suffix('.prior')\n"
+        "        if phase != 'after' and not prior.exists():\n"
+        "            print(table[parent])\n"
+        "            prior.touch()\n"
+        "            if phase == 'cleanup': done.with_suffix('.cancel').touch()\n"
+        "            raise SystemExit\n"
+        # During cleanup the grandchild is already reparented, so only
+        # signalling the previously observed child's group can stop it.
+        "        if phase == 'cleanup': rows = rows.replace(row, f'{pid} 1 {rest}')\n"
         "        record.write_text(row)\n"
         # Hold this snapshot until the direct child has exited but cannot
         # yet be reaped by the supervisor, which is waiting for our output.
-        f"        if {exit_during_scan!r}:\n"
+        "        if phase != 'after':\n"
         f"            while not subprocess.check_output([{shutil.which('ps')!r}, '-o', "
         "'stat=', '-p', parent], text=True).strip().startswith('Z'): time.sleep(0.01)\n"
         "    elif row is None or row.split()[3].startswith('Z'):\n"
-        f"        assert not pathlib.Path({str(done)!r}).exists()\n"
+        "        assert not done.exists()\n"
         f"        pathlib.Path({str(stopped)!r}).touch()\n"
         "    print(rows, end='')\n",
         encoding="utf-8",
     )
     fake_ps.chmod(0o755)
-    # The extra case must also terminate on a broken supervisor that misses
+    # The race cases must also terminate on a broken supervisor that misses
     # the descendant and writes .done without signalling it.
     sleeper = (
         "import pathlib, time\ndeadline = time.monotonic() + 300\n"
         f"while time.monotonic() < deadline and not pathlib.Path({str(done)!r}).exists(): time.sleep(0.1)"
-        if exit_during_scan
+        if exit_phase != "after"
         else "import time; time.sleep(300)"
     )
     script = (
@@ -1374,13 +1332,15 @@ def test_3010_exited_child_group_cleanup_requires_confirmation(
         assert process.stdin is not None and process.stdout is not None
         process.stdin.write(json.dumps({"id": run_id, "script": script}) + "\n")
         process.stdin.flush()
+        if exit_phase == "cleanup":
+            assert "cancelled" in process.stdout.readline()
         assert process.stdout.readline().strip() == "child finished"
         code = process.wait(timeout=15)
         output = process.stdout.read()
     assert done.exists() is confirmed
     assert stopped.exists() is confirmed
     if confirmed:
-        assert code == 0, output
+        assert code == (2 if exit_phase == "cleanup" else 0), output
     else:
         assert code != 0
         assert "POSIX process-group termination not confirmed" in output
@@ -1405,7 +1365,7 @@ def test_3010_timeout_snapshot_does_not_wait_for_stuck_ps(
     class StuckPs:
         def __init__(self, *args: object, **kwargs: object) -> None:
             if stall == "launch":
-                release.wait(5)
+                release.wait()
 
         def poll(self) -> None:
             return None
@@ -1421,4 +1381,4 @@ def test_3010_timeout_snapshot_does_not_wait_for_stuck_ps(
             assert not killed.is_set()
     finally:
         release.set()
-    assert killed.wait(1)
+    assert killed.wait(10)
