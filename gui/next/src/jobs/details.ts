@@ -195,6 +195,7 @@ export function toolHref(op: string, slug?: string, selector?: string) {
 }
 
 export function recoveryLink(code?: string, repair?: string) {
+  if (code === "setup_required") return { href: "/next/setup", label: message("next.settings.setupLink") };
   if (code === "path_not_allowed")
     return { href: "/next/settings", label: message("next.jobs.failure.allowedFolders") };
   if (code === "input_unavailable" || code === "fastq_input_missing" || code === "missing_input") {

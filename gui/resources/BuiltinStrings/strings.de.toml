@@ -7104,6 +7104,7 @@
 "viewer.nextViewAt" = "Position %{locus} anzeigen"  # i18n-source-hash:2daacfe1
 "viewer.open" = "Lokale Dateien öffnen"  # i18n-source-hash:71b77366
 "viewer.openLibrary" = "Bibliotheksdatei öffnen"  # i18n-source-hash:a91e3d1e
+"viewer.openSetup" = "Einrichtung"  # i18n-source-hash:cdd7bb28
 "viewer.privacy" = "Die lokale Ansicht bleibt auf diesem Computer. Die Fernansicht sendet Dateipfade und Bytebereich-Anfragen erst nach Ihrer Zustimmung an den gewählten Server. Öffentliche Referenzen und Suchen werden nicht verwendet."  # i18n-source-hash:da1aeff4
 "viewer.ready" = "Lokale Spuren geladen. Ziehen zum Verschieben, vergrößern für einzelne Basen oder auf einen Read bzw. eine Variante klicken für Details."  # i18n-source-hash:f136d021
 "viewer.reference" = "Lokale Referenz-FASTA und Index"  # i18n-source-hash:2844ca6e
@@ -7147,6 +7148,7 @@
 "viewer.rsidMissing" = "dbSNP-Häufige-rsIDs (%{file}) ist für %{build} nicht installiert. Öffnen Sie die Seite Referenzdaten, um dbSNP-Häufige-rsIDs (%{build}) herunterzuladen, und öffnen Sie diese Datei erneut. Reads und Koordinaten funktionieren weiterhin; der Viewer lädt nichts herunter."  # i18n-source-hash:f54262c1
 "viewer.rsidNotFound" = "rsID wurde im installierten dbSNP-Häufige-rsID-Index dieser Referenz nicht gefunden. rsID prüfen oder nach Gensymbol oder Koordinaten navigieren."  # i18n-source-hash:575dbe4e
 "viewer.rsidSearchUnavailable" = "Die rsID-Suche benötigt die dbSNP-Häufige-rsIDs-Datenbank für diesen Referenzbuild. Öffnen Sie die Seite Referenzdaten, um dbSNP-Häufige-rsIDs herunterzuladen, und öffnen Sie diese Datei erneut."  # i18n-source-hash:f1da0a0b
+"viewer.setupRequired" = "WGS Extract konnte seine mitgelieferten Programme nicht starten. Öffnen Sie die Einrichtung, um die Installation zu prüfen."  # i18n-source-hash:f1b99e37
 "viewer.showInViewer" = "Im Genombetrachter anzeigen"  # i18n-source-hash:155bc8f9
 "viewer.showTrack" = "%{track} einblenden"  # i18n-source-hash:ebe7a7db
 "viewer.snapshot" = "Schnappschuss"  # i18n-source-hash:b08ae37e

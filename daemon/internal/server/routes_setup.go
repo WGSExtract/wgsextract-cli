@@ -34,6 +34,7 @@ const (
 var cliRuntimeProbeTimeout = 5 * time.Second
 
 type cliRuntimeStatus struct {
+	Error      error
 	Ready      bool
 	PythonPath string
 	PixiAppDir string
@@ -219,7 +220,11 @@ func (s *Server) detectWorkingCLIRuntime(ctx context.Context) cliRuntimeStatus {
 		return cliRuntimeStatus{}
 	}
 	if strings.TrimSpace(s.cfg.AppSupportDir) != "" || strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")) != "" {
-		if pyPath, _ := jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir); pyPath != "" {
+		pyPath, _, err := jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir)
+		if err != nil {
+			return cliRuntimeStatus{Error: err}
+		}
+		if pyPath != "" {
 			if s.isOnlineOnlyPath(ctx, pyPath) {
 				return cliRuntimeStatus{}
 			}
@@ -231,6 +236,13 @@ func (s *Server) detectWorkingCLIRuntime(ctx context.Context) cliRuntimeStatus {
 		}
 	}
 	return cliRuntimeStatus{}
+}
+
+func (s *Server) cliRuntimeErrorForManifest(ctx context.Context, manifest *runner.BundleManifest) error {
+	if manifest == nil || (manifest.ID != "" && manifest.ID != "wgs-extract") {
+		return nil
+	}
+	return s.detectWorkingCLIRuntime(ctx).Error
 }
 
 func (s *Server) cliRuntimeReadyForManifest(ctx context.Context, manifest *runner.BundleManifest, bundleRoot string) bool {
@@ -276,6 +288,12 @@ func (s *Server) forgetStaleSetupRun(ctx context.Context, manifest *runner.Bundl
 		ctx = context.Background()
 	}
 	if ctx.Err() != nil {
+		return
+	}
+	// Activation repair is a derived status, not a change to the user's saved
+	// Setup result. Re-reading after a successful capture clears it automatically.
+	if s.cliRuntimeErrorForManifest(ctx, manifest) != nil {
+		bundleState["setupRun"] = nil
 		return
 	}
 	sr, ok := bundleState["setupRun"].(map[string]any)
@@ -867,6 +885,10 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 		"revision":        snap.setupRevision,
 		"steps":           steps,
 		"cliRuntimeReady": s.cliRuntimeReadyForManifest(r.Context(), snap.manifest, snap.bundleRoot),
+	}
+	if err := s.cliRuntimeErrorForManifest(r.Context(), snap.manifest); err != nil {
+		resp["cliRuntimeError"] = err.Error()
+		resp["cliRuntimeErrorCode"] = jobsErrToHTTPError(err).Code
 	}
 	if lastRun != nil {
 		resp["lastRun"] = lastRun

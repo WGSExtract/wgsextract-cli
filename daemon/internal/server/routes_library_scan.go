@@ -789,7 +789,11 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	pyExec, pyEnv, pyCwd := pyEval.ResolvePythonRuntime()
+	pyExec, pyEnv, pyCwd, runtimeErr := pyEval.ResolvePythonRuntime()
+	if runtimeErr != nil {
+		writeJobsError(w, runtimeErr, true)
+		return
+	}
 	view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, onProgress func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
 		return runDeepScanSubprocessWithRuntime(ws.ctx, pyExec, pyEnv, pyCwd, scanReq, cancelCh, onProgress)
 	})
@@ -1510,7 +1514,11 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 	stopWatch := context.AfterFunc(ws.ctx, cancel)
 	defer stopWatch()
 
-	pyExec, pyEnv, pyCwd := pyEval.ResolvePythonRuntime()
+	pyExec, pyEnv, pyCwd, runtimeErr := pyEval.ResolvePythonRuntime()
+	if runtimeErr != nil {
+		writeJobsError(w, runtimeErr, true)
+		return
+	}
 	report, rherr := s.comparisonSlot.RunPreparedWithRuntime(
 		callCtx,
 		pyExec,

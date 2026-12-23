@@ -192,3 +192,14 @@ export function viewerNavigationCopy(genesAvailable: boolean, rsidSearchAvailabl
     }
     return { labelKey: "navigationCoordsOnly", helpKey: "navigationHelpCoordsOnly", placeholder: "chr1:1000-2000" };
 }
+
+/** Both desktop API adapters preserve the server's code, directly or in body. */
+export function viewerRequestProblem(error: unknown, fallback: string): { problem: string } {
+    if (error && typeof error === "object") {
+        const body = "body" in error ? error.body : error;
+        if (body && typeof body === "object" && "code" in body && body.code === "setup_required") {
+            return { problem: "setupRequired" };
+        }
+    }
+    return { problem: fallback };
+}

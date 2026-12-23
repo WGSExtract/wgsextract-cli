@@ -2510,9 +2510,15 @@ func (m *Manager) completeWorker(
 				Message: "Stopped on request before writing a result.",
 			})
 		case launchErr != nil:
+			var code *string
+			var requestErr *RequestError
+			if errors.As(launchErr, &requestErr) {
+				code = &requestErr.Code
+			}
 			m.finishLocked(mj, StatusFailed, &JobError{
 				Kind:    "failure",
 				Message: launchErr.Error(),
+				Code:    code,
 			})
 		default:
 			code := 0

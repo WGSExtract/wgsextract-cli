@@ -3,6 +3,8 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,8 +53,8 @@ func TestResolveInstalledRuntimeRootBundledPixiHome(t *testing.T) {
 					}
 					writeRuntimeFile(t, filepath.Join(appDir, ".pixi", "wgsextract-activation.json"), raw)
 				}
-				executable, root, env := ResolveInstalledRuntimeRoot(supportDir)
-				if executable != filepath.Join(prefix, pythonRel) || root != appDir {
+				executable, root, env, resolveErr := ResolveInstalledRuntimeRoot(supportDir)
+				if resolveErr != nil || executable != filepath.Join(prefix, pythonRel) || root != appDir {
 					t.Fatalf("resolved (%q, %q), want runtime Python and %q", executable, root, appDir)
 				}
 				if env == nil {
@@ -142,10 +144,13 @@ func TestResolveInstalledRuntimeRootPixiCache(t *testing.T) {
 					}
 					writeRuntimeFile(t, filepath.Join(appDir, ".pixi", "wgsextract-activation.json"), raw)
 				}
-				eval := &PythonPreflightEvaluator{ResolvePython: func() (string, []string) {
+				eval := &PythonPreflightEvaluator{ResolvePython: func() (string, []string, error) {
 					return ResolveInstalledRuntimePython(supportDir)
 				}}
-				executable, env, _ := eval.ResolvePythonRuntime()
+				executable, env, _, err := eval.ResolvePythonRuntime()
+				if err != nil {
+					t.Fatal(err)
+				}
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
 				result, err := RunHardenedPython(ctx, PythonRunOptions{
@@ -237,8 +242,8 @@ func TestResolveInstalledRuntimeRootPixiCacheActivationOrder(t *testing.T) {
 						want = value
 					}
 				}
-				executable, _, env := ResolveInstalledRuntimeRoot(supportDir)
-				if executable != filepath.Join(prefix, pythonRel) {
+				executable, _, env, resolveErr := ResolveInstalledRuntimeRoot(supportDir)
+				if resolveErr != nil || executable != filepath.Join(prefix, pythonRel) {
 					t.Fatalf("resolved executable %q, want installed Python", executable)
 				}
 				assertRuntimePixiCache(t, env, []string{want})
@@ -283,8 +288,8 @@ func TestResolveInstalledRuntimeRootPixiCacheAppOverride(t *testing.T) {
 				} else {
 					supportDir = "  "
 				}
-				executable, resolvedAppDir, env := ResolveInstalledRuntimeRoot(supportDir)
-				if executable != filepath.Join(prefix, "bin", "python") || resolvedAppDir != appDir {
+				executable, resolvedAppDir, env, resolveErr := ResolveInstalledRuntimeRoot(supportDir)
+				if resolveErr != nil || executable != filepath.Join(prefix, "bin", "python") || resolvedAppDir != appDir {
 					t.Fatalf("resolved (%q, %q), want custom runtime Python and %q", executable, resolvedAppDir, appDir)
 				}
 				assertRuntimePixiCache(t, env, want)
@@ -327,5 +332,164 @@ func writeRuntimeFile(t *testing.T, path string, contents []byte) {
 	}
 	if err := os.WriteFile(path, contents, 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The fixture is the Pixi 0.82 dev shell's exported variables, with only paths
+// parameterized. Resolving a stale record must do filesystem work only.
+func TestResolveInstalledRuntimeRootOtherManagedEnvironment(t *testing.T) {
+	for _, mode := range []string{"managed", "missing-default", "override", "external", "checkout", "symlink", "windows-spelling", "default", "detached", "detached-default", "detached-other-project"} {
+		t.Run(mode, func(t *testing.T) {
+			support := filepath.Join(t.TempDir(), "support café")
+			app := filepath.Join(support, "runtime", "wgsextract-cli", "app")
+			prefix := filepath.Join(app, ".pixi", "envs", "dev")
+			pythonRel := filepath.Join("bin", "python")
+			if runtime.GOOS == "windows" {
+				pythonRel = "python.exe"
+			}
+			if mode == "external" {
+				prefix = filepath.Join(support, "chosen", "dev")
+			}
+			if mode == "default" {
+				prefix = filepath.Join(app, ".pixi", "envs", "default")
+			}
+			if strings.HasPrefix(mode, "detached") {
+				prefix = filepath.Join(support, "detached café", "envs", "dev")
+				manifest := filepath.Join(app, "pixi.toml")
+				writeRuntimeFile(t, manifest, []byte("[workspace]"))
+				environment := "dev"
+				if mode == "detached-default" {
+					environment = "default"
+				}
+				if mode == "detached-other-project" {
+					manifest = filepath.Join(support, "other", "pixi.toml")
+					writeRuntimeFile(t, manifest, []byte("[workspace]"))
+				}
+				marker, err := json.Marshal(map[string]string{"manifest_path": manifest, "environment_name": environment})
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeRuntimeFile(t, filepath.Join(prefix, "conda-meta", "pixi"), marker)
+			}
+			writeRuntimeFile(t, filepath.Join(prefix, pythonRel), []byte("not executable code"))
+			if mode != "missing-default" {
+				writeRuntimeFile(t, filepath.Join(app, ".pixi", "envs", "default", pythonRel), []byte("not executable code"))
+			}
+			if mode == "checkout" {
+				writeRuntimeFile(t, filepath.Join(app, ".git"), []byte("gitdir: elsewhere"))
+			}
+			if mode == "symlink" {
+				alias := filepath.Join(support, "linked dev")
+				if err := os.Symlink(prefix, alias); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+				prefix = alias
+			}
+			if mode == "windows-spelling" {
+				if runtime.GOOS != "windows" {
+					t.Skip("Windows path spelling")
+				}
+				prefix = strings.ToUpper(filepath.ToSlash(prefix))
+			}
+			raw, err := os.ReadFile("../../../tests/fixtures/pixi-dev-shell.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var variables map[string]string
+			if err := json.Unmarshal(raw, &variables); err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range variables {
+				v = strings.ReplaceAll(strings.ReplaceAll(v, "{app}", app), "{pixi}", filepath.Join(support, "pixi"))
+				variables[k] = v
+				t.Setenv(k, v)
+			}
+			t.Setenv("WGSEXTRACT_APP_DIR", "")
+			if mode == "override" {
+				t.Setenv("WGSEXTRACT_APP_DIR", app)
+			}
+			raw, err = json.Marshal(pixiActivationDocument{Prefix: prefix, Variables: variables})
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := filepath.Join(app, ".pixi", "wgsextract-activation.json")
+			writeRuntimeFile(t, record, raw)
+			got, _, _, resolveErr := ResolveInstalledRuntimeRoot(support)
+			preserve := mode == "override" || mode == "external" || mode == "checkout" || mode == "default" || mode == "detached-default" || mode == "detached-other-project"
+			if preserve && got != filepath.Join(prefix, pythonRel) {
+				t.Fatalf("explicit/default runtime lost: %q", got)
+			}
+			if !preserve && (got != "" || resolveErr == nil) {
+				t.Fatalf("stale activation used: %q; want Setup required", got)
+			}
+			after, err := os.ReadFile(record)
+			if err != nil || string(after) != string(raw) {
+				t.Fatal("resolver changed saved activation")
+			}
+		})
+	}
+}
+
+func TestStaleRuntimeDoesNotFallBackToActivatedPython(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		for _, consumer := range []string{"preflight", "worker"} {
+			t.Run(fmt.Sprintf("%s/stale=%t", consumer, stale), func(t *testing.T) {
+				root := t.TempDir()
+				app := filepath.Join(root, "runtime", "wgsextract-cli", "app")
+				prefix := filepath.Join(app, ".pixi", "envs", "dev")
+				bin := filepath.Join(prefix, "bin")
+				writeRuntimeFile(t, filepath.Join(bin, "placeholder"), []byte("environment directory"))
+				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+				t.Setenv("WGSEXTRACT_APP_DIR", "")
+				marker := filepath.Join(root, "started")
+				t.Setenv("WGSE_ACTIVATED_RUNTIME_TEST_MARKER", marker)
+				raw, err := os.ReadFile("../../../tests/fixtures/pixi-dev-shell.json")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var variables map[string]string
+				if err = json.Unmarshal(raw, &variables); err != nil {
+					t.Fatal(err)
+				}
+				for k, v := range variables {
+					variables[k] = strings.ReplaceAll(strings.ReplaceAll(v, "{app}", app), "{pixi}", filepath.Join(root, "pixi"))
+					t.Setenv(k, variables[k])
+				}
+				if stale {
+					raw, err = json.Marshal(pixiActivationDocument{Prefix: prefix, Variables: variables})
+					if err != nil {
+						t.Fatal(err)
+					}
+					writeRuntimeFile(t, filepath.Join(app, ".pixi", "wgsextract-activation.json"), raw)
+				}
+				resolve := func() (string, []string, error) { return ResolveInstalledRuntimePython(root) }
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				args := []string{"-c", "import os,pathlib; pathlib.Path(os.environ['WGSE_ACTIVATED_RUNTIME_TEST_MARKER']).write_text('started'); print('{}')"}
+				if consumer == "preflight" {
+					eval := &PythonPreflightEvaluator{ResolvePython: resolve, Args: args}
+					_, err = eval.LibraryScanQuick(ctx, LibraryScanRequest{})
+				} else {
+					spawner := &ExecWorkerSpawner{ResolvePython: resolve, Args: args}
+					var process WorkerProcess
+					process, err = spawner.Spawn(ctx, WorkerLaunchSpec{})
+					if err == nil {
+						_, _, err = process.Wait()
+					}
+				}
+				_, statErr := os.Stat(marker)
+				if stale {
+					var requestErr *RequestError
+					if !errors.As(err, &requestErr) || requestErr.Code != "setup_required" {
+						t.Fatalf("want Setup-required error, got %v", err)
+					}
+					if !os.IsNotExist(statErr) {
+						t.Fatal("started inherited Python")
+					}
+				} else if statErr != nil {
+					t.Fatalf("missing runtime no longer falls back to PATH: %v; %v", statErr, err)
+				}
+			})
+		}
 	}
 }

@@ -1,4 +1,4 @@
-import { localViewerFiles, localViewerLocus, ViewerFileError, viewerNavigationCopy, type LocalViewerFiles } from "../../../shared/genome-viewer.js";
+import { viewerRequestProblem, localViewerFiles, localViewerLocus, ViewerFileError, viewerNavigationCopy, type LocalViewerFiles } from "../../../shared/genome-viewer.js";
 import { addLibraryTrack, listLibraryTracks, lookupLibraryRsid, releaseLibraryViewer, requestLibraryViewer, type LibraryTrackGroup } from "./genome-viewer-library.js";
 import type { StringMap } from "../../../shared/types.js";
 import { genomeViewerLabels } from "./genome-viewer-labels.js";
@@ -345,9 +345,23 @@ function required<T extends Element>(selector: string): T {
     return element;
 }
 
+function showViewerProblem(element: HTMLElement, key: string, fileName = "") {
+    element.textContent = text(key).replace("%{file}", fileName);
+    if (key !== "setupRequired") return;
+    const link = document.createElement("a");
+    link.textContent = text("openSetup");
+    link.href = new URLSearchParams(location.search).get("from") === "next" || location.pathname === "/viewer/context" ? "/next/setup" : "/classic/?setup=1";
+    link.addEventListener("click", event => {
+        if (window.parent === window) return;
+        event.preventDefault();
+        window.parent.postMessage({ type: "genomeViewerSetup" }, location.origin);
+    });
+    element.append(" ", link);
+}
+
 function status(key: string, isError = false, fileName = "") {
     const element = required<HTMLElement>("[data-viewer-status]");
-    element.textContent = text(key).replace("%{file}", fileName);
+    showViewerProblem(element, key, fileName);
     element.classList.toggle("inline-error", isError);
     element.setAttribute("role", isError ? "alert" : "status");
 }
@@ -408,8 +422,8 @@ async function openLibrary(form: HTMLFormElement, navigation: HTMLFormElement, h
         currentExtraTrackPaths = [...extraTracks];
         await openTracks(result.files, result.locus, navigation, host, result.id);
         window.scrollTo({ top: 0 });
-    } catch {
-        status("libraryUnavailable", true);
+    } catch (error) {
+        status(viewerRequestProblem(error, "libraryUnavailable").problem, true);
     } finally {
         setBusy(false);
     }
@@ -1000,7 +1014,7 @@ function bindTrackBarControls() {
                 if ("problem" in result) {
                     pickBtn.disabled = false;
                     if (dialogError) {
-                        dialogError.textContent = text(result.problem).replace("%{file}", result.fileName ?? "");
+                        showViewerProblem(dialogError, result.problem, result.fileName ?? "");
                         dialogError.hidden = false;
                     }
                     return;
@@ -1021,11 +1035,11 @@ function bindTrackBarControls() {
                 reapplyHeightResize?.();
                 dialog.close();
             })
-            .catch(() => {
+            .catch((error) => {
                 if (activeSessionID !== reqSessionID || browser !== reqBrowser) return;
                 pickBtn.disabled = false;
                 if (dialogError) {
-                    dialogError.textContent = text("loadFailed");
+                    showViewerProblem(dialogError, viewerRequestProblem(error, "loadFailed").problem);
                     dialogError.hidden = false;
                 }
             });
