@@ -161,6 +161,12 @@ def _native_path(path: str | Path) -> str:
     return Path(path).as_posix() if sys.platform == "win32" else str(path)
 
 
+def native_directory(work: Path) -> str | None:
+    """Where wgse-deepvariant runs when its selection's BED needs a relative
+    path: it splits --regions on whitespace, wherever that comes from."""
+    return str(work) if any(c.isspace() for c in str(work)) else None
+
+
 def _native_args(
     native: native_deepvariant.NativeDeepVariant,
     ref: str,
@@ -203,7 +209,10 @@ def _native_args(
         path = work / _REGIONS / f"{hashlib.sha256(bed.encode()).hexdigest()[:16]}.bed"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(bed, encoding="utf-8", newline="\n")
-        args.append(f"--regions={_native_path(path)}")
+        bed_path = _native_path(path)
+        if native_directory(work):
+            bed_path = f"{_REGIONS}/{path.name}"
+        args.append(f"--regions={bed_path}")
     if batch_size is not None:
         args.append(f"--batch_size={batch_size}")
     if sys.platform != "darwin":

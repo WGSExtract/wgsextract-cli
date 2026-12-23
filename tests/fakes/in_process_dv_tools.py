@@ -1008,17 +1008,32 @@ def _run_wgse_dv_run(
     for flag in ("inference_backend", "cpu_threads"):
         if flag in opts:
             batch += f" --{flag}={opts[flag]}"
-    self_path = os.path.abspath(binary)
+    self_path = shlex.quote(os.path.abspath(binary))
+    # As the real program, which quotes each argument that needs it.
+    path = {
+        name: shlex.quote(value)
+        for name, value in {
+            "reads": f"--reads={opts['reads']}",
+            "ref": f"--ref={opts['ref']}",
+            "examples": f"--examples={examples}",
+            "small_model": f"--small_model={opts['small_model_path']}",
+            "small_out": f"--small_model_cvo_outfile={small}",
+            "cvo": f"--outfile={work}/cvo.tfrecord",
+            "checkpoint": f"--checkpoint={opts['checkpoint']}",
+            "infile": f"--infile={small},{work}/cvo.tfrecord",
+            "vcf": f"--output_vcf_outfile={opts['output_vcf']}",
+            "gvcf": f"--gvcf_outfile={opts.get('output_gvcf')}",
+        }.items()
+    }
     commands = [
-        f"{self_path} make_examples --reads={opts['reads']} --ref={opts['ref']} "
-        f"--examples={examples} --threads={shards} "
-        f"--small_model={opts['small_model_path']} "
-        f"--small_model_cvo_outfile={small}{regions}{ploidy}",
-        f"{self_path} call_variants --examples={examples} --outfile={work}/cvo.tfrecord "
-        f"--checkpoint={opts['checkpoint']}{batch}",
-        f"{self_path} postprocess_variants --infile={small},{work}/cvo.tfrecord "
-        f"--ref={opts['ref']} --output_vcf_outfile={opts['output_vcf']}{ploidy}"
-        + (f" --gvcf_outfile={opts['output_gvcf']}" if "output_gvcf" in opts else ""),
+        f"{self_path} make_examples {path['reads']} {path['ref']} "
+        f"{path['examples']} --threads={shards} "
+        f"{path['small_model']} {path['small_out']}{regions}{ploidy}",
+        f"{self_path} call_variants {path['examples']} {path['cvo']} "
+        f"{path['checkpoint']}{batch}",
+        f"{self_path} postprocess_variants {path['infile']} "
+        f"{path['ref']} {path['vcf']}{ploidy}"
+        + (f" {path['gvcf']}" if "output_gvcf" in opts else ""),
     ]
     out = (
         "".join(f"\n***** Running the command:*****\n{c}\n\n" for c in commands) + "\n"

@@ -196,6 +196,9 @@ from .deepvariant_pipeline.stages import (
 from .deepvariant_pipeline.stages import (
     _stage_files as _stage_files,
 )
+from .deepvariant_pipeline.stages import (
+    native_directory as native_directory,
+)
 
 # Parabricks DeepVariant: its --mode per model type (WGS and WES are short reads).
 _PARABRICKS_MODES = {
@@ -630,6 +633,8 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
     if native and any(i.ploidy != 2 for i in ploidy):
         native.require_haploid()
     region, region_directory = _calling_region(region, ploidy, work, bool(native))
+    if native and region:
+        region_directory = native_directory(work)
     haploid = sorted({i.chrom for i in ploidy if i.ploidy == 1})
     par = None
     policy = ploidy
@@ -700,10 +705,11 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
         shards = _shard_count(journal, int(threads))
         if native:
             batch_size = batch_size or native_deepvariant.default_batch_size()
+            elsewhere = launcher.cram_reference or launcher.working_directory
             dv_args = _native_args(
                 native,
-                str(absolute_path(ref)) if launcher.cram_reference else ref,
-                str(absolute_path(reads)) if launcher.cram_reference else reads,
+                str(absolute_path(ref)) if elsewhere else ref,
+                str(absolute_path(reads)) if elsewhere else reads,
                 str(work / Path(out_vcf).name), shards, work,
                 region, batch_size, native_gpu, int(threads),
                 str(work / GVCF_NAME) if gvcf else None,

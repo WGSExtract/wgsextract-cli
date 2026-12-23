@@ -747,3 +747,20 @@ def test_arm_run_reports_the_deepvariant_preflight(arm64, caplog):
     assert "Preflight deepvariant" in caplog.text
     assert "DeepVariant WGS uses sequential stages" in caplog.text
     assert "postprocess_variants: 4 workers" in caplog.text
+
+
+@pytest.mark.parametrize("cram", [False, True], ids=["bam", "cram"])
+def test_1120_native_region_works_in_an_output_folder_with_spaces(
+    linux_native, monkeypatch, cram
+):
+    """wgse-deepvariant splits --regions on spaces, its BED's folder included."""
+    sample = linux_native.sample
+    monkeypatch.chdir(Path(sample.ref).parent)
+    sample.ref = Path(sample.ref).name  # the run changes folder
+    linux_native.out = linux_native.tmp / "my results"
+    reads = Path(sample.cram if cram else sample.bam).name
+    call(linux_native, "--region", "chr1:900-1600", reads=reads, threads="2")
+    assert (
+        vcf_calls(linux_native.out / "s_snp.indel.deepvariant.vcf.gz") == sample.calls
+    )
+    assert not (linux_native.out / deepvariant.WORK_DIRECTORY).exists()
