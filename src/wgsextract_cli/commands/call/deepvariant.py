@@ -741,24 +741,33 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
                 lambda: estimate_with(threads, batch, postprocess)
             )
             try:
-                # The least it can run in: one thread, a batch of 256.
+                # Admission uses one thread and at most a batch of 256.
                 floor: PreflightEstimate | None = estimate_with(
                     "1", min(batch, 256), None
                 )
             except (OSError, ValueError):
                 floor = None
+            try:
+                # Docker inference can shrink below the admission floor. Native
+                # postprocessing also depends on the selected region, so its
+                # minimum across accepted settings is not established here.
+                minimum = None if native else estimate_with("1", 1, None)
+            except (OSError, ValueError):
+                minimum = None
             check_host_requirement(
                 _host_requirement(
                     estimate, floor, input_file=input_file, ref=ref, region=region,
                     threads=int(threads), model_type=model_type,
                     native=bool(native), native_gpu=native_gpu,
                     staged_reads=staged_reads, work=work, engine=engine,
+                    minimum=minimum,
                 ),
                 enforce=fresh and not params.no_preflight,
                 unenforced="--no-preflight" if fresh else "finished stages are kept",
                 disk_advice="Free up space, choose an --outdir on a bigger disk "
                 "or call a --region.",
                 memory_advice="Lower --batch-size or --threads.",
+                memory_floor_advice="" if native else "Lower --batch-size.",
             )  # fmt: skip
 
         recorded_image: dict[str, str | None] = {"image": local_dv}
