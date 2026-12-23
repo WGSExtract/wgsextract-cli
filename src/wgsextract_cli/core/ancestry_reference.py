@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import numpy as np
 
+from wgsextract_cli.core._reference_memory import large_reference_cache
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
@@ -397,6 +398,7 @@ def _fetch(
     return dest
 
 
+@large_reference_cache
 @functools.lru_cache(maxsize=2)
 def _load(file: str, mtime: float) -> AncestryReference:
     return AncestryReference(Path(file))
@@ -429,6 +431,7 @@ def load(
     return _load(str(file), file.stat().st_mtime)
 
 
+@large_reference_cache
 @functools.lru_cache(maxsize=2)
 def _load_regions(file: str, mtime: float) -> RegionalReference:
     return RegionalReference(Path(file))
@@ -499,6 +502,7 @@ def _load_view(
     return regions
 
 
+@large_reference_cache
 @functools.lru_cache(maxsize=1)
 def _load_painting(file: str, mtime: float) -> PaintingReference:
     return PaintingReference(Path(file))

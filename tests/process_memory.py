@@ -7,9 +7,10 @@ own tests would otherwise stay in memory until the last test (#2977).
 from __future__ import annotations
 
 import functools
-import sys
 from types import ModuleType
 from typing import Any
+
+from wgsextract_cli.core._reference_memory import release_reference_caches
 
 _MODULE_CACHES: dict[str, list[dict[Any, Any]]] = {}
 
@@ -37,19 +38,11 @@ def release_module_caches(module: ModuleType) -> None:
         cache.clear()
 
 
-# Reference data that commands keep for one process: 40-60 MB per genome build
-# for the gene annotation, and test-sized but file-keyed ancestry and PGS panels.
-_PRODUCT_DATA = (
-    ("wgsextract_cli.core.panel", "load_annotations"),
-    ("wgsextract_cli.core.ancestry_reference", "_load"),
-    ("wgsextract_cli.core.ancestry_reference", "_load_regions"),
-    ("wgsextract_cli.core.ancestry_reference", "_load_painting"),
-    ("wgsextract_cli.core.pgs_reference", "_load"),
-)
-
-
 def release_product_data() -> None:
-    """Drop the product's largest in-memory reference data, if any was loaded."""
-    for module, name in _PRODUCT_DATA:
-        if module in sys.modules:
-            getattr(sys.modules[module], name).cache_clear()
+    """Drop the product's largest in-memory reference data, if any was loaded.
+
+    That is 40-60 MB per genome build for the gene annotation, and test-sized but
+    file-keyed ancestry and PGS panels. ``conftest`` imports this module, so naming
+    their modules here would make every test depend on them.
+    """
+    release_reference_caches()
