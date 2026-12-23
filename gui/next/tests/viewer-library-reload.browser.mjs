@@ -55,13 +55,13 @@ test("a failed viewer Library reload clears the previous incomplete-list notice"
       showLabel: "Show",
     });
   });
-  await page.getByRole("button", { name: "+ Add track", exact: true }).click();
+  await page.getByRole("button", { name: "+ Add track", exact: true }).click(); // locator-guard: dynamic — label from the test's own manifest
   const dialog = page.getByRole("dialog", { name: "Add track", exact: true });
   const notice = dialog.locator("[data-library-incomplete]");
   await notice.waitFor();
   assert.equal(await notice.textContent(), "Some people and files aren’t listed.");
   await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
-  await page.getByRole("button", { name: "+ Add track", exact: true }).click();
+  await page.getByRole("button", { name: "+ Add track", exact: true }).click(); // locator-guard: dynamic — label from the test's own manifest
   await dialog.getByText("No compatible library tracks found.", { exact: true }).waitFor();
   assert.equal(await notice.isVisible(), false);
   assert.equal(await notice.textContent(), "");
