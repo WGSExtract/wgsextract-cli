@@ -1156,7 +1156,7 @@
 "next.data.field.after-help" = "Choisissez le fichier .manifest.json de l’exécution la plus récente pour la même tâche et le même échantillon."  # i18n-source-hash:8e17f92a
 "next.data.field.align-gpu-help" = "Aligner sur un GPU NVIDIA avec Parabricks (Linux, Docker). Les lectures Nanopore doivent être alignées sur le CPU pour conserver leurs étiquettes de méthylation."  # i18n-source-hash:e0767dd2
 "next.data.field.aligner-index" = "Index d’aligneur à créer"  # i18n-source-hash:7f9e9342
-"next.data.field.aligner-index-help" = "L’index de bwa-mem2 aligne plus vite mais utilise environ 17 Go de mémoire pour un génome humain. Si les téléchargements sont autorisés, l’index hs38DH est récupéré ; en créer un autre nécessite environ 90 Go de mémoire."  # i18n-source-hash:12cd9f04
+"next.data.field.aligner-index-help" = "L’index de bwa-mem2 accélère l’alignement, mais utilise environ 17 Go de mémoire pour un génome humain. Si les téléchargements sont autorisés, l’index bwa-mem2 pour hs38DH est téléchargé. La création d’un index bwa-mem2 pour une autre référence humaine nécessite environ 90 Go de mémoire."  # i18n-source-hash:ac5d1e00
 "next.data.field.alignment-preset" = "Préréglage d’alignement"  # i18n-source-hash:5ca5549a
 "next.data.field.alignment-preset-help" = "S’applique uniquement à minimap2 ou pbmm2. Laisser vide pour map-hifi sur des lectures PacBio ou map-ont sur des lectures Nanopore."  # i18n-source-hash:dada6a4b
 "next.data.field.alignment-reference" = "FASTA de référence pour l’alignement"  # i18n-source-hash:f3ecbbc5
@@ -1454,6 +1454,8 @@
 "next.data.field.reference-code" = "Code de référence"  # i18n-source-hash:b2acd6af
 "next.data.field.reference-code-help" = "Remplace le code de référence dans l’en-tête de sortie. Laissez vide pour utiliser le code de la référence choisie."  # i18n-source-hash:d69e965a
 "next.data.field.reference-evidence" = "Preuves de référence"  # i18n-source-hash:5926284e
+"next.data.field.reference-index-preset" = "Préréglage d’index pour lectures longues"  # i18n-source-hash:e7d39872
+"next.data.field.reference-index-preset-help" = "Choisissez le préréglage que vous utilisez pour aligner vos lectures longues. Ce choix est obligatoire pour minimap2. Laissez le champ vide pour les autres aligneurs. Un index de génome humain occupe environ 6–7 Go sur le disque et nécessite environ 13 Go de mémoire pour sa création."  # i18n-source-hash:d2a1bc67
 "next.data.field.reference-library" = "Bibliothèque de références"  # i18n-source-hash:188f9921
 "next.data.field.region-set" = "Jeu de régions"  # i18n-source-hash:f050f5d0
 "next.data.field.region-set-help" = "Promoteurs RefSeq, îlots CpG masqués UCSC, ou DMR soumises à empreinte réservées à la recherche (GRCh38 uniquement)."  # i18n-source-hash:2e1f158e

@@ -17,6 +17,7 @@ async function fixture(t, { offline = false, ready = false, consent = "accepted"
     running: false,
   };
   let reads = 0;
+  const noticeReads = [];
   async function open(path = "library") {
     const page = await browser.newPage();
     if (controlledClock) {
@@ -41,6 +42,7 @@ async function fixture(t, { offline = false, ready = false, consent = "accepted"
     );
     await page.route("**/api/next/setup", (route) => {
       reads += 1;
+      if (route.request().postDataJSON().metadataOnly) noticeReads.push(new URL(page.url()).pathname);
       return route.fulfill({ json: state });
     });
     await page.route("**/v1/library?include_unlisted=1", (route) =>
@@ -52,7 +54,7 @@ async function fixture(t, { offline = false, ready = false, consent = "accepted"
     await checked;
     return page;
   }
-  return { open, state, reads: () => reads };
+  return { open, state, reads: () => reads, noticeReads };
 }
 
 test(
@@ -208,3 +210,18 @@ test(
     assert.equal(await notice.getByText(noticeText, { exact: true }).count(), 0);
   }
 );
+
+test("#3017 the notice makes no requests on Setup and returns after leaving it", { timeout: 30000 }, async (t) => {
+  const { open, noticeReads } = await fixture(t, { offline: true, controlledClock: true });
+  const page = await open("setup");
+  await page.getByText("Install", { exact: true }).waitFor({ state: "attached" });
+  await page.clock.runFor(15000);
+  assert.deepEqual(noticeReads, [], "Setup reads its own status");
+  await page.getByRole("link", { name: "Continue to Library" }).click();
+  await page.locator(".setup-notice").getByText(noticeText, { exact: true }).waitFor();
+  assert.equal(noticeReads.length, 1);
+  await page.locator(".setup-notice").getByRole("link", { name: "Open Setup" }).click();
+  await page.waitForURL("**/next/setup");
+  await page.clock.runFor(15000);
+  assert.equal(noticeReads.length, 1, "opening Setup stops the notice's polling");
+});
