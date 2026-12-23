@@ -13,9 +13,9 @@ on the CPU, and call_variants:
 - on **Windows x64**, with ONNX Runtime on the CPU (see [Windows x64](#windows-x64-cpu)).
 
 The WGS model is qualified on the first two, and on Linux the ONT_R104 model
-too (#739); the others are not. For Windows, a
-[comparison build](windows/README.md#cpu-comparison-on-hg002) has been checked
-on chr20; the package itself has not been qualified yet (#1120).
+too (#739); the others are not. The unreleased Windows package matches the
+Linux ARM64 build's WGS calls on chr20 except for six rounded QUAL values
+([results](#windows-x64-cpu)); a whole genome hasn't been run on it (#1120).
 
 It is the native port of DeepVariant by IPNP-BIPN
 ([IPNP-BIPN/deepvariant](https://github.com/IPNP-BIPN/deepvariant),
@@ -458,6 +458,32 @@ pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
   --recipe packaging/windows/recipes/wgse-deepvariant `
   --channel conda-forge --output-dir out/conda --target-platform win-64
 ```
+
+A package built this way on 2026-12-23 and installed into an empty Pixi
+environment was checked on HG002 chr20 (the case-study BAM, GRCh38, three
+threads, batch 256) against the Linux ARM64 CPU build:
+
+| | Linux ARM64 | Windows x64 package |
+| --- | ---: | ---: |
+| VCF records | 210,390 | 210,390 |
+| gVCF records | 1,743,980 | 1,743,980 |
+| Sites, alleles, genotypes, FILTER, GQ, PL | | identical |
+| QUAL | | 6 records differ, by 0.1 |
+| GIAB v4.2.1 (RTG vcfeval, confident regions) | | TP 82,196, FP 66, FN 393 |
+| Precision / sensitivity / F1 | | 0.9992 / 0.9952 / 0.9972 |
+
+The six records are those listed for the
+[comparison build](windows/README.md#whole-chr20). SNP and indel F1 are 0.9974
+and 0.9960. The run took 21.5 minutes on a shared 12-thread computer
+(make_examples 8.5, call_variants 12.7).
+
+`call small --caller deepvariant` was run with the package on Windows for
+chr20:10,000,000-10,200,000, from BAM and CRAM, in a folder with a space and an
+apostrophe in its name. All 632 VCF and 5,125 gVCF records matched Linux ARM64,
+as they did when a run stopped during call_variants was resumed. The program
+itself also gives the same records in a folder with a non-Latin name. The
+install was tested on the computer that built it, with only Windows' own folders
+on `PATH`; it has not been tried on a second computer.
 
 ## Installing
 

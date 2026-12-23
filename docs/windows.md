@@ -385,6 +385,10 @@ Windows ARM64 isn't supported.
    deepvariant_weights = 'D:\genomes\deepvariant-weights'
    ```
 
+Keep the reads, the reference and the output folder in paths with plain Latin
+letters for now. Spaces work, but the currently released Windows samtools
+can't open paths with other characters.
+
 `wgsextract tools ready -- call small --caller deepvariant --input sample.bam`
 checks the package and the weights. Without the package, or with
 `deepvariant_native = "off"`, DeepVariant is refused before any work starts.

@@ -8,3 +8,9 @@
 - `tools model deepvariant` converts Google's downloaded DeepVariant 1.10.0 WGS
   model on your computer in seconds, offline, and checks every file against
   pinned SHA-256 digests.
+
+## Fixes
+
+- `call small --caller deepvariant` with the native `wgse-deepvariant` build no
+  longer fails when it calls selected regions into an output folder whose path
+  has a space.
