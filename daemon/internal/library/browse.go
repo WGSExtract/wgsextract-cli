@@ -653,7 +653,7 @@ func (s *Service) Browse(ctx context.Context, rootID, relative string, allFiles 
 							closeChild()
 							continue
 						}
-						fp, ferr := s.getOrComputeBrowseFP(targetParentFD, targetBase, fullPath, stamp)
+						fp, ferr := s.getOrComputeBrowseFP(targetParentFD, targetBase, fullPath, stamp, nil)
 						closeChild()
 						if ferr != nil {
 							if errors.Is(ferr, confined.ErrOnlineOnly) || isDatalessReadRefused(ferr) {
