@@ -21,7 +21,7 @@ import pytest
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
 from tests.htslib_helpers import require_runnable
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.core import native_pairhmm, native_support
+from wgsextract_cli.core import native_host, native_pairhmm
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.native_pairhmm import cuda_pairhmm_java_options
 from wgsextract_cli.core.utils import UsageError, run_command
@@ -393,7 +393,7 @@ def sidecar(path: Path, *, complete: bool = True) -> Path:
 def linux_x86(monkeypatch: pytest.MonkeyPatch) -> None:
     host = SimpleNamespace(platform="linux")
     arch = SimpleNamespace(machine=lambda: "x86_64")
-    for module in (native_pairhmm, native_support):
+    for module in (native_pairhmm, native_host):
         monkeypatch.setattr(module, "sys", host)
         monkeypatch.setattr(module, "platform", arch)
 
