@@ -399,6 +399,7 @@ def test_drive_speed_empty_or_invalid_probe_returns_unknown(
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(Path, "drive", property(lambda _: "C:"))
     monkeypatch.setattr(storage_placement, "windows_remote_drive", lambda _: False)
+    monkeypatch.setattr(drives, "_windows_volume_properties", lambda _: None)
     monkeypatch.setattr(drives, "command_bytes", lambda *_argv: probe_bytes)
     assert drives.drive_speed(tmp_path) == "unknown"
 
