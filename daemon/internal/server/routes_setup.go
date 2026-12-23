@@ -1196,7 +1196,15 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 				}
 				return merr
 			}
-			s.rebindNativeServices(newMgr, newLib)
+			if err := s.rebindNativeServices(newMgr, newLib); err != nil {
+				closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = newMgr.Close(closeCtx)
+				cancel()
+				if newLib != nil {
+					_ = newLib.Close()
+				}
+				return err
+			}
 			return nil
 		}
 		if newLib != nil {
@@ -1211,6 +1219,7 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		s.detachWorkspaceForMove()
 		s.detachNativeJobsForMove()
 		stopCtx, stopCancel := context.WithTimeout(r.Context(), 5*time.Second)
+		s.releaseOwnedNativeJobManager(prevWS.nativeJobs)
 		_ = prevWS.nativeJobs.Close(stopCtx)
 		stopCancel()
 	}

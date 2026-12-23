@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -18,6 +17,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testhome"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func setupIsolatedLegacyPath(t *testing.T, home string) string {
@@ -27,6 +27,7 @@ func setupIsolatedLegacyPath(t *testing.T, home string) string {
 	case "darwin":
 		return filepath.Join(home, ".config", "wgsextract", "config.toml")
 	case "windows":
+		t.Setenv("USERPROFILE", home)
 		localAppData := filepath.Join(home, "AppData", "Local")
 		t.Setenv("LOCALAPPDATA", localAppData)
 		t.Setenv("WIN_PD_OVERRIDE_LOCAL_APPDATA", localAppData)
@@ -541,7 +542,7 @@ func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
 	pyBin := strings.TrimSpace(os.Getenv("WGSE_PYTHON"))
 	if pyBin == "" {
 		var err error
-		pyBin, err = exec.LookPath("python3")
+		pyBin, err = testruntime.Python(t, "python3", "python")
 		if err != nil {
 			t.Skip("python interpreter unavailable")
 		}

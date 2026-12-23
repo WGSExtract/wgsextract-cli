@@ -338,19 +338,19 @@ func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
 	}
 	ubamIn := DisplayInputs("reads/convert", map[string]any{
 		"to": "ubam",
-		"r1": "/data/reads_R1.fastq.gz",
-		"r2": "/data/reads_R2.fastq.gz",
+		"r1": filepath.Join(dir, "reads_R1.fastq.gz"),
+		"r2": filepath.Join(dir, "reads_R2.fastq.gz"),
 	})
-	if ubamIn == nil || len(ubamIn.Paths) != 2 {
+	if ubamIn == nil || len(ubamIn.Paths) != 2 || ubamIn.Paths[0] != filepath.Join(dir, "reads_R1.fastq.gz") || ubamIn.Paths[1] != filepath.Join(dir, "reads_R2.fastq.gz") {
 		t.Fatalf("DisplayInputs(reads/convert ubam) = %+v, want 2 FASTQ paths", ubamIn)
 	}
 	fastqIn := DisplayInputs("reads/convert", map[string]any{
 		"to":    "fastq",
-		"input": "/data/sample.bam",
-		"r1":    "/data/out_R1.fastq.gz",
-		"r2":    "/data/out_R2.fastq.gz",
+		"input": filepath.Join(dir, "sample.bam"),
+		"r1":    filepath.Join(dir, "out_R1.fastq.gz"),
+		"r2":    filepath.Join(dir, "out_R2.fastq.gz"),
 	})
-	if fastqIn == nil || len(fastqIn.Paths) != 1 || fastqIn.Paths[0] != "/data/sample.bam" {
+	if fastqIn == nil || len(fastqIn.Paths) != 1 || fastqIn.Paths[0] != filepath.Join(dir, "sample.bam") {
 		t.Fatalf("DisplayInputs(reads/convert fastq) = %+v, want only input BAM", fastqIn)
 	}
 	if got := recipeSelector("qc/multiqc", map[string]any{"metrics_only": true}); got != "metrics" {

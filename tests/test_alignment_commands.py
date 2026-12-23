@@ -1045,6 +1045,7 @@ def _paired_cram_fixture(tmp_path_factory):
 
 @needs_tools("bwa", "samtools")
 @pytest.mark.parametrize("decoder", ["library", "target"])
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_realign_decodes_a_cram_input_with_the_fasta_it_was_encoded_with(
     tmp_path, request, monkeypatch, _paired_cram_fixture, decoder
 ):

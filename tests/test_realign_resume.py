@@ -78,7 +78,9 @@ try:
 except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
-pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
+pytestmark = pytest.mark.usefixtures(
+    "reuse_realign_tool_versions", "reference_memory_capacity"
+)
 
 
 @pytest.fixture(autouse=True)

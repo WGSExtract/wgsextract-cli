@@ -467,7 +467,74 @@ def test_2292_p3_test_install_sh_streams_archive_without_per_file_copy_loop() ->
     text = script.read_text(encoding="utf-8")
     assert "tarfile.open" in text
     assert "cp -pP" not in text
+
+
+@pytest.mark.skipif(
+    shutil.which("sh") is None,
+    reason="POSIX sh is required for shell syntax validation",
+)
+def test_2292_p3_test_install_sh_syntax() -> None:
+    script = ROOT / "scripts" / "test_install_sh.sh"
     result = subprocess.run(
         ["sh", "-n", str(script)], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_2977_hosted_counts_remain_explicit_when_free_memory_varies() -> None:
+    import yaml
+
+    # Contract: hosted scheduling is calibrated for logical CPUs, not free RAM.
+    parallel_jobs = set()
+    for workflow in WORKFLOWS.glob("*.yml"):
+        data = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        for job_name, job in data.get("jobs", {}).items():
+            for step in job.get("steps", []):
+                script = step.get("run", "")
+                # Include shell commands and quoted Python subprocess argv.
+                automatic = re.search(
+                    r"(?:-n|--numprocesses)[\s\"',=]+(?:auto|logical)\b", script
+                )
+                if not (
+                    automatic
+                    or "ci_run_tests.py" in script
+                    or re.search(r"\btest-ci\b", script)
+                ):
+                    continue
+                environment = {
+                    **data.get("env", {}),
+                    **job.get("env", {}),
+                    **step.get("env", {}),
+                }
+                assert environment.get("PYTEST_XDIST_AUTO_NUM_WORKERS"), (
+                    f"{workflow.name}:{job_name} must pin hosted parallel pytest"
+                )
+                parallel_jobs.add((workflow.name, job_name))
+    assert ("pr_ci.yml", "queue-smoke") in parallel_jobs
+    queue = yaml.safe_load((WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"))[
+        "jobs"
+    ]["queue-smoke"]
+    assert queue["env"]["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "4"
+    jobs = yaml.safe_load((WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8"))[
+        "jobs"
+    ]
+    for name in ("workflow-smoke", "test"):
+        assert (
+            jobs[name]["env"]["PYTEST_XDIST_AUTO_NUM_WORKERS"]
+            == "${{ inputs.os == 'macos' && '3' || '4' }}"
+        )
+    gui = yaml.safe_load((WORKFLOWS / "gui-ci.yml").read_text(encoding="utf-8"))["jobs"]
+    assert "tools/tasks.py test --test-concurrency 3" in next(
+        s["run"] for s in gui["checks"]["steps"] if s.get("name") == "Lint and test"
+    )
+    cross = next(
+        job for job in gui.values() if job.get("runs-on") == "${{ matrix.os }}"
+    )
+    includes = cross["strategy"]["matrix"]["include"]
+    assert {row["os"]: row["workers"] for row in includes} == {
+        "macos-26": 2,
+        "windows-latest": 3,
+    }
+    assert "--test-concurrency ${{ matrix.workers }}" in next(
+        s["run"] for s in cross["steps"] if s.get("name") == "Run tests"
+    )

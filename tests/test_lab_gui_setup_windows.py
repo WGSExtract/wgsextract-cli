@@ -1,11 +1,12 @@
 """Run the Windows setup step with deterministic desktop/process/clock boundaries."""
 
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+
+from wgsextract_cli.core.runtime_discovery import runtime_on_path
 
 SCENARIO = (
     Path(__file__).resolve().parents[1]
@@ -108,7 +109,7 @@ def test_2816_windows_setup_waits_for_live_backend_and_always_closes(
     error: str,
     polls: int,
 ) -> None:
-    shell = shutil.which("pwsh")
+    shell = runtime_on_path("pwsh")
     if shell is None:
         pytest.skip("Windows setup regression needs PowerShell Core")
     script = tmp_path / "setup-fixture.ps1"

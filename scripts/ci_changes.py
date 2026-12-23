@@ -365,6 +365,7 @@ GUI_NEXT_BROWSER_INDEPENDENT_FILES = frozenset(
         "gui/app/scripts/capture-docs-screenshot.mjs",
         "gui/app/scripts/node-test-tracker.mjs",
         "gui/app/scripts/run-node-tests.mjs",
+        "gui/app/scripts/test-workers.mjs",
         "gui/app/scripts/verify-desktop-interactions.mjs",
         "gui/app/scripts/verify-gene-page.mjs",
         "gui/app/scripts/verify-genome-viewer.mjs",
