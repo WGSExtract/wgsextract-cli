@@ -1309,6 +1309,28 @@ def test_migrate_skips_foreign_json_without_parsing_and_survives_recursion_error
     assert not any("other" in payload for payload in parsed_payloads)
 
 
+def test_shellcheck_config_keeps_lf_with_windows_autocrlf(tmp_path: Path) -> None:
+    """ShellCheck rejects CRLF in its config even when every script has LF."""
+    (tmp_path / ".gitattributes").write_bytes((ROOT / ".gitattributes").read_bytes())
+    config = tmp_path / ".shellcheckrc"
+    config.write_bytes(b"external-sources=true\n")
+    for args in (["init", "-q"], ["add", "."]):
+        subprocess.run(
+            ["git", "-c", "core.autocrlf=true", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+    config.unlink()
+    subprocess.run(
+        ["git", "-c", "core.autocrlf=true", "checkout-index", "--all"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    assert config.read_bytes() == b"external-sources=true\n"
+
+
 def test_gitattributes_patterns_match_existing_files() -> None:
     """Every path-bearing pattern in .gitattributes must still match a file."""
     unmatched: list[str] = []

@@ -32,4 +32,4 @@ for version in original candidate; do
 done
 bash "$COMPAT/../tests/samblaster_reader.sh" .wgse/samblaster-original.exe \
     ./samblaster.exe out/reader-test
-install_exe samblaster.exe
+install_path_aware_exe samblaster.exe

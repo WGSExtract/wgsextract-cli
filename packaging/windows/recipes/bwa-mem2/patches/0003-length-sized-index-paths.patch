@@ -1,0 +1,215 @@
+--- a/src/FMI_search.h
++++ b/src/FMI_search.h
+@@ -37,6 +37,7 @@
+ #include <immintrin.h>
+ #include <limits.h>
+ #include <fstream>
++#include <string>
+ 
+ #include "read_index_ele.h"
+ #include "bwa.h"
+@@ -167,7 +168,7 @@
+     int64_t reference_seq_len;
+     int64_t sentinel_index;
+ private:
+-        char file_name[PATH_MAX];
++        std::string file_name;
+         int64_t index_alloc;
+         int64_t count[5];
+         uint32_t *sa_ls_word;
+--- a/src/FMI_search.cpp
++++ b/src/FMI_search.cpp
+@@ -44,8 +44,7 @@
+ FMI_search::FMI_search(const char *fname)
+ {
+     fprintf(stderr, "* Entering FMI_search\n");
+-    //strcpy(file_name, fname);
+-    strcpy_s(file_name, PATH_MAX, fname);
++    file_name = fname;
+     reference_seq_len = 0;
+     sentinel_index = 0;
+     index_alloc = 0;
+@@ -145,10 +144,7 @@
+     printf("ref_seq_len = %" PRId64 "\n", ref_seq_len);
+     fflush(stdout);
+ 
+-    char outname[PATH_MAX];
+-
+-    strcpy_s(outname, PATH_MAX, ref_file_name);
+-    strcat_s(outname, PATH_MAX, CP_FILENAME_SUFFIX);
++    const std::string outname = std::string(ref_file_name) + CP_FILENAME_SUFFIX;
+     //sprintf(outname, "%s.bwt.2bit.%d", ref_file_name, CP_BLOCK_SIZE);
+ 
+     std::fstream outstream (outname, std::ios::out | std::ios::binary);
+@@ -306,26 +302,22 @@
+ 
+ int FMI_search::build_index() {
+ 
+-    char *prefix = file_name;
++    const char *prefix = file_name.c_str();
+     uint64_t startTick;
+     startTick = __rdtsc();
+     index_alloc = 0;
+ 
+     std::string reference_seq;
+-    char pac_file_name[PATH_MAX];
+-    strcpy_s(pac_file_name, PATH_MAX, prefix);
+-    strcat_s(pac_file_name, PATH_MAX, ".pac");
++    const std::string pac_file_name = std::string(prefix) + ".pac";
+     //sprintf(pac_file_name, "%s.pac", prefix);
+-    pac2nt(pac_file_name, reference_seq);
++    pac2nt(pac_file_name.c_str(), reference_seq);
+ 	int64_t pac_len = reference_seq.length();
+     int status;
+     int64_t size = pac_len * sizeof(char);
+     char *binary_ref_seq = (char *)_mm_malloc(size, 64);
+     index_alloc += size;
+     assert_not_null(binary_ref_seq, size, index_alloc);
+-    char binary_ref_name[PATH_MAX];
+-    strcpy_s(binary_ref_name, PATH_MAX, prefix);
+-    strcat_s(binary_ref_name, PATH_MAX, ".0123");
++    const std::string binary_ref_name = std::string(prefix) + ".0123";
+     //sprintf(binary_ref_name, "%s.0123", prefix);
+     std::fstream binary_ref_stream (binary_ref_name, std::ios::out | std::ios::binary);
+     binary_ref_stream.seekp(0);
+@@ -396,23 +388,21 @@
+         one_hot_mask_array[i] = (one_hot_mask_array[i - 1] >> 1) | base;
+     }
+ 
+-    char *ref_file_name = file_name;
++    const char *ref_file_name = file_name.c_str();
+     //beCalls = 0;
+-    char cp_file_name[PATH_MAX];
+-    strcpy_s(cp_file_name, PATH_MAX, ref_file_name);
+-    strcat_s(cp_file_name, PATH_MAX, CP_FILENAME_SUFFIX);
++    const std::string cp_file_name = std::string(ref_file_name) + CP_FILENAME_SUFFIX;
+ 
+     // Read the BWT and FM index of the reference sequence
+     FILE *cpstream = NULL;
+-    cpstream = fopen(cp_file_name,"rb");
++    cpstream = fopen(cp_file_name.c_str(),"rb");
+     if (cpstream == NULL)
+     {
+-        fprintf(stderr, "ERROR! Unable to open the file: %s\n", cp_file_name);
++        fprintf(stderr, "ERROR! Unable to open the file: %s\n", cp_file_name.c_str());
+         exit(EXIT_FAILURE);
+     }
+     else
+     {
+-        fprintf(stderr, "* Index file found. Loading index from %s\n", cp_file_name);
++        fprintf(stderr, "* Index file found. Loading index from %s\n", cp_file_name.c_str());
+     }
+ 
+     err_fread_noeof(&reference_seq_len, sizeof(int64_t), 1, cpstream);
+--- a/src/bntseq.cpp
++++ b/src/bntseq.cpp
+@@ -29,6 +29,7 @@
+ 
+ 
+ #include <stdio.h>
++#include <string>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <zlib.h>
+@@ -72,13 +73,13 @@
+ 
+ void bns_dump(const bntseq_t *bns, const char *prefix)
+ {
+-	char str[PATH_MAX];
++	std::string str;
+ 	FILE *fp;
+ 	int i;
+     //assert(strlen(prefix) + 4 < 1024);
+ 	{ // dump .ann
+-		strcpy_s(str, PATH_MAX, prefix); strcat_s(str, PATH_MAX, ".ann");
+-		fp = xopen(str, "w");
++		str = std::string(prefix) + ".ann";
++		fp = xopen(str.c_str(), "w");
+ 		err_fprintf(fp, "%lld %d %u\n", (long long)bns->l_pac, bns->n_seqs, bns->seed);
+ 		for (i = 0; i != bns->n_seqs; ++i) {
+ 			bntann1_t *p = bns->anns + i;
+@@ -91,8 +92,8 @@
+ 		err_fclose(fp);
+ 	}
+ 	{ // dump .amb
+-		strcpy_s(str, PATH_MAX, prefix); strcat_s(str, PATH_MAX, ".amb");
+-		fp = xopen(str, "w");
++		str = std::string(prefix) + ".amb";
++		fp = xopen(str.c_str(), "w");
+ 		err_fprintf(fp, "%lld %d %u\n", (long long)bns->l_pac, bns->n_seqs, bns->n_holes);
+ 		for (i = 0; i != bns->n_holes; ++i) {
+ 			bntamb1_t *p = bns->ambs + i;
+@@ -187,17 +188,16 @@
+ 
+ bntseq_t *bns_restore(const char *prefix)
+ {  
+-	char ann_filename[PATH_MAX], amb_filename[PATH_MAX], pac_filename[PATH_MAX], alt_filename[PATH_MAX];
++	const std::string ann_filename = std::string(prefix) + ".ann";
++	const std::string amb_filename = std::string(prefix) + ".amb";
++	const std::string pac_filename = std::string(prefix) + ".pac";
++	const std::string alt_filename = std::string(prefix) + ".alt";
+ 	FILE *fp;
+ 	bntseq_t *bns;
+ 	//assert(strlen(prefix) + 4 < 1024);
+-	strcpy_s(ann_filename, PATH_MAX, prefix); strcat_s(ann_filename, PATH_MAX, ".ann");
+-	strcpy_s(amb_filename, PATH_MAX, prefix); strcat_s(amb_filename, PATH_MAX, ".amb");
+-	strcpy_s(pac_filename, PATH_MAX, prefix); strcat_s(pac_filename, PATH_MAX, ".pac");
+-	bns = bns_restore_core(ann_filename, amb_filename, pac_filename);
++	bns = bns_restore_core(ann_filename.c_str(), amb_filename.c_str(), pac_filename.c_str());
+ 	if (bns == 0) return 0;
+-    strcpy_s(alt_filename, PATH_MAX, prefix); strcat_s(alt_filename, PATH_MAX, ".alt");
+-	if ((fp = fopen(alt_filename, "r")) != 0) { // read .alt file if present
++	if ((fp = fopen(alt_filename.c_str(), "r")) != 0) { // read .alt file if present
+ 		char str[1024];
+ 		khash_t(str) *h;
+ 		int c, i, absent;
+@@ -299,7 +299,7 @@
+ {
+ 	extern void seq_reverse(int len, ubyte_t *seq, int is_comp); // in bwaseqio.c
+ 	kseq_t *seq;
+-	char name[PATH_MAX];
++	const std::string name = std::string(prefix) + ".pac";
+ 	bntseq_t *bns;
+ 	uint8_t *pac = 0;
+ 	int32_t m_seqs, m_holes;
+@@ -322,8 +322,7 @@
+ 	if (pac == NULL) { perror("Allocation of pac failed"); exit(EXIT_FAILURE); }
+ 	q = bns->ambs;
+ 	//assert(strlen(prefix) + 4 < 1024);
+-	strcpy_s(name, PATH_MAX, prefix); strcat_s(name, PATH_MAX, ".pac");
+-	fp = xopen(name, "wb");
++	fp = xopen(name.c_str(), "wb");
+ 	// read sequences
+ 	while (kseq_read(seq) >= 0) pac = add1(seq, bns, pac, &m_pac, &m_seqs, &m_holes, &q);
+ 	if (!for_only) { // add the reverse complemented sequence
+--- a/src/fastmap.cpp
++++ b/src/fastmap.cpp
+@@ -30,6 +30,7 @@
+ 
+ #include <iostream>
+ #include <stdio.h>
++#include <string>
+ #include <stdlib.h>
+ #include <string.h>
+ #if NUMA_ENABLED
+@@ -857,16 +858,14 @@
+     tim = __rdtsc();
+     fprintf(stderr, "* Reading reference genome..\n");
+ 
+-    char binary_seq_file[PATH_MAX];
+-    strcpy_s(binary_seq_file, PATH_MAX, argv[optind]);
+-    strcat_s(binary_seq_file, PATH_MAX, ".0123");
++    const std::string binary_seq_file = std::string(argv[optind]) + ".0123";
+     //sprintf(binary_seq_file, "%s.0123", argv[optind]);
+ 
+-    fprintf(stderr, "* Binary seq file = %s\n", binary_seq_file);
+-    FILE *fr = fopen(binary_seq_file, "rb");
++    fprintf(stderr, "* Binary seq file = %s\n", binary_seq_file.c_str());
++    FILE *fr = fopen(binary_seq_file.c_str(), "rb");
+ 
+     if (fr == NULL) {
+-        fprintf(stderr, "Error: can't open %s input file\n", binary_seq_file);
++        fprintf(stderr, "Error: can't open %s input file\n", binary_seq_file.c_str());
+         exit(EXIT_FAILURE);
+     }
+ 

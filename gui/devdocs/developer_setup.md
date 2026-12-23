@@ -59,6 +59,20 @@ For browser-only work, add `--web-only` / `-WebOnly` to waive desktop prerequisi
 checks (Rust is still installed). Default setup exits nonzero if desktop system
 prerequisites are missing, after preparing the Web UI.
 
+### Repeated local GUI checks
+
+The GUI pre-commit hook uses `tools/tasks.py lint-cached`. It keeps every quality
+check, but reuses Next UI ESLint results when the complete GUI type/configuration
+sources and installed dependency bytes are unchanged. Shared/generated type
+changes invalidate the whole typed-lint cache, not just the edited file. Linked
+code or dependency inputs fall back to a complete uncached check.
+
+`make lint`, `just gui-lint`, `npm --prefix gui/next run lint` and GUI CI keep
+running the full uncached lint command. To use the local cache explicitly, run
+`npm --prefix gui/next run lint:cached`. Cache files stay in the checkout's ignored
+`out/gui-lint/` directory; removing that directory only makes the next local run
+cold. No global npm or user configuration is changed.
+
 ## Several worktrees on one machine
 
 Each branch can have its own worktree of the repository, so work in progress on

@@ -1,7 +1,6 @@
 import hashlib
 import json
 import os
-import re
 import stat
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -33,6 +32,28 @@ from wgsextract_cli.core.paths import (
     expand_path,
     is_cloud_offline_path,
 )
+from wgsextract_cli.core.ref_library.index_paths import (
+    DOWNLOAD_STATE_SIDECARS,
+    MINIMAP2_SIDECARS,
+)
+from wgsextract_cli.core.ref_library.index_paths import (
+    FASTA_EXTENSIONS as FASTA_EXTENSIONS,
+)
+from wgsextract_cli.core.ref_library.index_paths import (
+    FASTA_SUFFIX_RE as FASTA_SUFFIX_RE,
+)
+from wgsextract_cli.core.ref_library.index_paths import (
+    GENOME_SIDECARS as GENOME_SIDECARS,
+)
+from wgsextract_cli.core.ref_library.index_paths import (
+    fasta_prefix as fasta_prefix,
+)
+from wgsextract_cli.core.ref_library.index_paths import (
+    is_fasta_path as is_fasta_path,
+)
+from wgsextract_cli.core.ref_library.index_paths import (
+    reference_dict_path as reference_dict_path,
+)
 from wgsextract_cli.core.ref_library.index_retirement import (
     Pair,
     report_interrupted_removal,
@@ -63,11 +84,6 @@ from wgsextract_cli.core.ref_library.metadata_io import (
     read_fai_lengths as read_fai_lengths,
 )
 
-FASTA_EXTENSIONS = (
-    ".fa", ".fasta", ".fna", ".fa.gz", ".fasta.gz", ".fna.gz",
-    ".fa.bgz", ".fasta.bgz", ".fna.bgz",
-)  # fmt: skip
-FASTA_SUFFIX_RE = re.compile(r"\.(fa|fasta|fna)(\.gz)?$", re.IGNORECASE)
 # Genome-wide SNP targets. Not the bootstrap's snps_<build>.vcf.gz: it holds only
 # Y-chromosome SNPs (for Y-DNA work), so a microarray kit made from it is empty.
 TARGET_PATTERNS = (
@@ -86,31 +102,6 @@ def build_hint(*values: PathInput | None) -> str:
         if build:
             return build
     return ""
-
-
-def is_fasta_path(path: PathInput) -> bool:
-    return fspath(path).lower().endswith(FASTA_EXTENSIONS)
-
-
-def fasta_prefix(fasta: PathInput) -> str:
-    """Strip the FASTA extension: ref/hg38.fa.gz -> ref/hg38."""
-    return FASTA_SUFFIX_RE.sub("", fspath(fasta))
-
-
-# A genome's download state beside its FASTA, which no tool reads.
-DOWNLOAD_STATE_SIDECARS = (".partial", ".partial.source", ".partial.segments")
-# Files made from a genome's FASTA beside it: download state, indexes, aligner indexes.
-MINIMAP2_SIDECARS = tuple(
-    f".{preset}.mmi{suffix}"
-    for preset in MINIMAP2_INDEX_PRESETS
-    for suffix in ("", ".json")
-)
-GENOME_SIDECARS = (
-    *DOWNLOAD_STATE_SIDECARS,
-    ".fai", ".gzi", ".dict", ".alt",
-    ".amb", ".ann", ".bwt", ".pac", ".sa", ".bwa.pending", ".bwa.complete",
-    ".0123", ".bwt.2bit.64", ".bwa-mem2.pending", ".bwa-mem2.complete",
-)  # fmt: skip
 
 
 def verified_indexes(fasta: Path) -> list[Pair]:
@@ -156,11 +147,6 @@ def genome_index_locks(fasta: Path) -> tuple[Path, ...]:
     return tuple(
         Path(f"{fasta}{suffix}") for suffix in (".bwa-index.lock", ".dense-sa.lock")
     )
-
-
-def reference_dict_path(fasta: PathInput) -> str:
-    """Sequence dictionary path GATK/Picard expect: hg38.fa.gz -> hg38.dict."""
-    return fasta_prefix(fasta) + ".dict"
 
 
 def genome_asset_bytes(fasta: Path) -> int:

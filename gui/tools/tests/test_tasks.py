@@ -72,6 +72,20 @@ class TaskResolutionTests(unittest.TestCase):
                     str(path.relative_to(checkout)),
                 )
 
+    def test_cached_hook_retains_every_check_and_ci_keeps_uncached_lint(self) -> None:
+        full = tasks.resolve("lint", None)
+        cached = tasks.resolve("lint-cached", None)
+        self.assertEqual(len(cached), len(full))
+        for original, local in zip(full, cached, strict=True):
+            if original == tasks.npm_next("run", "lint"):
+                self.assertEqual(local, tasks.npm_next("run", "lint:cached"))
+            else:
+                self.assertEqual(local, original)
+        self.assertIn(tasks.npm_next("run", "lint"), tasks.resolve("ci", None))
+        self.assertNotIn(
+            tasks.npm_next("run", "lint:cached"), tasks.resolve("ci", None)
+        )
+
     def test_build_defaults_to_web(self) -> None:
         self.assertEqual(
             tasks.resolve("build", None),

@@ -1,3 +1,6 @@
+# shellcheck shell=bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../env.sh
 source "$(cygpath -u "$RECIPE_DIR")/../env.sh"
 
 # minimap2 has its own WIN32 code (gettimeofday, timing), so it doesn't take
@@ -6,4 +9,4 @@ source "$(cygpath -u "$RECIPE_DIR")/../env.sh"
 # Its Makefile links with LIBS only.
 make -j"$JOBS" CC=gcc CFLAGS="$OPT -g0 -Wall" \
     LIBS="-lm -lz -lpthread $COMPAT_LIBS $STATIC_LDFLAGS" minimap2
-install_exe minimap2.exe
+install_path_aware_exe minimap2.exe
