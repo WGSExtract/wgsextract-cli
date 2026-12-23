@@ -809,10 +809,12 @@ def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
         assert not status.stdout.strip() or status.stdout.strip().startswith("Z")
 
 
+@pytest.mark.parametrize("workers", ["1", "auto"])
 def test_remote_worker_emits_pytest_count_and_duration(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    workers: str,
 ) -> None:
     monkeypatch.setattr("platform.system", lambda: "Linux")
     monkeypatch.setattr("platform.machine", lambda: "x86_64")
@@ -866,7 +868,7 @@ def test_remote_worker_emits_pytest_count_and_duration(
     monkeypatch.setattr(
         sys,
         "argv",
-        ["ci_certify_remote_worker.py", sha, base, "generic", platform, "1"],
+        ["ci_certify_remote_worker.py", sha, base, "generic", platform, workers],
     )
 
     code = ci_certify_remote_worker.main()
@@ -1151,3 +1153,80 @@ def test_2820_optional_only_native_layer_refuses_go_gap_before_tests(
     message = str(caught.value)
     assert "Offline daemon Go module cache" in message
     assert "reference" not in message
+
+
+@pytest.mark.parametrize(
+    ("modern", "workers", "expected"),
+    [(False, None, "4"), (True, None, "None"), (False, 2, "2"), (True, 2, "2")],
+)
+def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    modern: bool,
+    workers: int | None,
+    expected: str,
+) -> None:
+    from types import SimpleNamespace
+
+    home = tmp_path / "home"
+    checkout = home / "src/wgsextract-cli/scratch/certify-head"
+    (checkout / "scripts").mkdir(parents=True)
+    worker = checkout / "scripts/ci_certify_remote_worker.py"
+    worker.write_text(
+        ("AUTO_WORKERS_PROTOCOL = 1\n" if modern else "")
+        + "import argparse\np=argparse.ArgumentParser()\n"
+        + "for name in ('sha','base','layer','platform'): p.add_argument(name)\n"
+        + (
+            "p.add_argument('workers',type=lambda x: None if x=='auto' else int(x))\n"
+            if modern
+            else "p.add_argument('workers',type=int)\n"
+        )
+        + "print(p.parse_args().workers)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda _path: SimpleNamespace(free=40 * 1024**3)
+    )
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda args, **kw: (
+            "https://github.com/WGSExtract/wgsextract-cli.git"
+            if "ls-remote" in args
+            else "head"
+            if "rev-parse" in args
+            else ""
+        ),
+    )
+    real_run = subprocess.run
+
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if args[0] == "git":
+            return subprocess.CompletedProcess(args, 1 if "--get-regexp" in args else 0)
+        result = real_run(
+            [sys.executable, *args[4:]],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        print(result.stdout)
+        return result
+
+    monkeypatch.setattr(subprocess, "run", run)
+    request = {
+        "sha": "head",
+        "base": "head",
+        "layer": "generic",
+        "platform": "linux-x64",
+        "workers": workers,
+    }
+    with pytest.raises(SystemExit) as stopped:
+        exec(BOOTSTRAP, {"request": request})
+    assert stopped.value.code == 0
+    assert capsys.readouterr().out.strip().endswith(expected)

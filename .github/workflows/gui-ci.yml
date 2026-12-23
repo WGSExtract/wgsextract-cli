@@ -160,7 +160,7 @@ jobs:
       - name: Lint and test
         run: |
           python3 tools/tasks.py lint
-          python3 tools/tasks.py test
+          python3 tools/tasks.py test --test-concurrency 3
 
       # Direct invocation cannot silently skip if tool/browser provisioning breaks.
       - name: Require the offline viewer memory regression
@@ -256,6 +256,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ macos-26, windows-latest ]
+        include:
+          - os: macos-26
+            workers: 2
+          - os: windows-latest
+            workers: 3
     steps:
       - name: Checkout code
         timeout-minutes: 3
@@ -274,4 +279,4 @@ jobs:
         timeout-minutes: 10
         env:
           CHOKIDAR_USEPOLLING: "1"
-        run: python3 tools/tasks.py test
+        run: python3 tools/tasks.py test --test-concurrency ${{ matrix.workers }}

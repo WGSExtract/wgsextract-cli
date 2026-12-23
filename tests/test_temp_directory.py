@@ -499,6 +499,7 @@ def test_small_long_read_realign_fits_under_a_gib_of_free_space(
 
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("short", [None, "scratch", "output"])
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_long_read_cram_realign_budgets_its_spills_and_cram_output(
     capsys, monkeypatch, tmp_path, volumes, folders, short
 ):

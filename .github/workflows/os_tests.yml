@@ -59,6 +59,9 @@ jobs:
   workflow-smoke:
     if: github.event.pull_request.draft != true && inputs.smoke-only && github.event_name == 'pull_request' && inputs.tests != '[]'
     runs-on: ${{ inputs.runner }}
+    # Preserve the logical-CPU counts used by the hosted shard planner.
+    env:
+      PYTEST_XDIST_AUTO_NUM_WORKERS: ${{ inputs.os == 'macos' && '3' || '4' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,6 +83,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.matrix || '[{"label":"all"}]') }}
     runs-on: ${{ inputs.runner }}
+    # Preserve the logical-CPU counts used by the hosted shard planner.
+    env:
+      PYTEST_XDIST_AUTO_NUM_WORKERS: ${{ inputs.os == 'macos' && '3' || '4' }}
     # Per-test contexts use the slower C tracer and need more time.
     timeout-minutes: ${{ inputs.main-backstop-candidate && 80 || inputs.timeout-minutes }}
     steps:
