@@ -865,7 +865,8 @@ def run_pytest(
                     )
                     used_xdist = False
                     parallel_args = retry_prefix
-            if replay or timed_out or passed or failed or skipped:
+            # Module-level skips are recorded while collecting; no test ran.
+            if replay or timed_out or passed or failed:
                 break
             if parse_junit_runner_errors(junit_path, stdout=stdout, stderr=stderr):
                 break
