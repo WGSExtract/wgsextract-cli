@@ -12,6 +12,28 @@ import pytest
 from scripts import ci_certify, ci_certify_macos
 
 
+def build_tree(changed: str = "") -> dict[str, Any]:
+    paths = (
+        ".github/actions",
+        ".github/workflows/verify-macos-build.yml",
+        ".github/workflows/glimpse2.yml",
+        ".github/workflows/mimalloc.yml",
+        "scripts/ci_certifications.py",
+        "scripts/ci_macos_pr_build.py",
+    )
+    return {
+        "truncated": False,
+        "tree": [
+            {
+                "path": path,
+                "type": "tree" if path == ".github/actions" else "blob",
+                "sha": ("a" if path == changed else "b") * 40,
+            }
+            for path in paths
+        ],
+    }
+
+
 class ReleaseCheckout:
     repository = "owner/repo"
     tag = "v1.2.3"

@@ -26,12 +26,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  mac-cert:
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    permissions:
+      contents: read
+      statuses: read
+    uses: ./.github/workflows/verify-macos-build.yml
+    with:
+      workflow: dev_setup
+
   setup:
-    if: ${{ github.event.pull_request.draft != true }}
+    needs: mac-cert
+    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, macos-26, windows-latest ]
+        os: ${{ fromJSON(needs.mac-cert.outputs.certified == 'true' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-26","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
