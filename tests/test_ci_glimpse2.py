@@ -28,6 +28,11 @@ CI_POLICY = True
             ["packaging/glimpse2-arm64/recipe.yaml"], {"build-arm64"}, id="arm64-recipe"
         ),
         pytest.param(
+            ["packaging/windows/upstream.yaml"],
+            {"build", "build-arm64"},
+            id="shared-upstream-pins",
+        ),
+        pytest.param(
             [
                 "packaging/windows/recipes/samtools/recipe.yaml",
                 "packaging/glimpse2-arm64/recipe.yaml",
@@ -81,3 +86,23 @@ def test_glimpse2_pr_build_routing(paths: list[str], expected: set[str]) -> None
         if ci_changes.glimpse2_routes(paths)[output]:
             started.add(job)
     assert started == expected
+
+
+@pytest.mark.parametrize(
+    ("publish", "build", "target"),
+    [("publish", "build", "win-64"), ("publish-arm64", "build-arm64", "arm64")],
+)
+def test_glimpse2_dispatch_can_publish_after_skipped_router(
+    publish: str, build: str, target: str
+) -> None:
+    workflow = Path(".github/workflows/glimpse2.yml")
+    job = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"][publish]
+    assert job["needs"] == build
+    clauses = job["if"].removeprefix("${{").removesuffix("}}").split("&&")
+    assert {clause.strip() for clause in clauses} == {
+        "!cancelled()",
+        f"needs.{build}.result == 'success'",
+        "github.event_name == 'workflow_dispatch'",
+        f"inputs.target == '{target}'",
+        "inputs.release_tag != ''",
+    }

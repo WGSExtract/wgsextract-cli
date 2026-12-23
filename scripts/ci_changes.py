@@ -522,7 +522,7 @@ def glimpse2_routes(paths: list[str]) -> dict[str, bool]:
     """Split GLIMPSE2 recipe changes while retaining shared build triggers."""
     inputs = [path for path in paths if not path.endswith(".md")]
     shared = any(
-        path == ".github/workflows/glimpse2.yml"
+        path in {".github/workflows/glimpse2.yml", "packaging/windows/upstream.yaml"}
         or path.startswith(
             (
                 ".github/actions/setup-pixi/",

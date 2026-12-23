@@ -144,7 +144,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'win-64' && inputs.release_tag != ''
+    # The skipped diff job must not skip publishing after a successful manual build.
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.target == 'win-64' && inputs.release_tag != '' }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -217,7 +218,7 @@ jobs:
           if-no-files-found: error
 
   publish-arm64:
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'arm64' && inputs.release_tag != ''
+    if: ${{ !cancelled() && needs.build-arm64.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.target == 'arm64' && inputs.release_tag != '' }}
     needs: build-arm64
     runs-on: ubuntu-latest
     timeout-minutes: 15

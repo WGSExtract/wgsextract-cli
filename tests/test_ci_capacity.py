@@ -681,6 +681,24 @@ def test_1929_standalone_mac_forecasts_follow_ready_workflow_path_filters() -> N
 
 
 @pytest.mark.parametrize(
+    ("path", "expected_slots"),
+    [
+        ("packaging/windows/recipes/bwa/build.sh", 0),
+        ("packaging/glimpse2/recipe.yaml", 0),
+        ("packaging/glimpse2-arm64/recipe.yaml", 1),
+        ("packaging/windows/upstream.yaml", 1),
+    ],
+)
+def test_glimpse2_mac_forecast_requires_arm64_inputs(
+    path: str, expected_slots: int, capsys: Any
+) -> None:
+    fake = FakeActions(snapshot(endpoints=mac_route("success", path=path)))
+    code, report, _ = invoke(fake, "--pr", "2", capsys=capsys)
+    assert code == ci_capacity.OK
+    assert report["macos"]["candidate"].get("glimpse2.yml", 0) == expected_slots
+
+
+@pytest.mark.parametrize(
     ("workflow", "recipe"), [("fastvep.yml", "fastvep"), ("vep_rs.yml", "vep-rs")]
 )
 def test_release_package_pr_forecasts_one_mac_slot(
