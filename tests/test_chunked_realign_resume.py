@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -693,7 +694,7 @@ def test_older_chunk_format_requires_explicit_restart(chunked_run, resume):
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("repeat", [False, True])
 def test_same_content_rewrite_retries_only_affected_chunk(
-    tmp_path, chunked_run, monkeypatch, repeat
+    tmp_path, chunked_run, monkeypatch, repeat, caplog
 ):
     from wgsextract_cli import api
     from wgsextract_cli.core import chunked_alignment
@@ -709,8 +710,12 @@ def test_same_content_rewrite_retries_only_affected_chunk(
         chunks=[[Region("chr1", 1, 50000)], [Region("chr1", 50001, 100000)]],
         saved_index=saved,
     )
+    baseline = replace(job, output=str(tmp_path / "uninterrupted.bam"))
+    baseline.run()
+    expected_records = _view("view", baseline.output)
     run = chunked_alignment.run_pipeline
     attempts = []
+    readers = ExitStack()
 
     def alter(stages, **kwargs):
         run(stages, **kwargs)
@@ -718,23 +723,182 @@ def test_same_content_rewrite_retries_only_affected_chunk(
         if desc.startswith("Alignment of chunk "):
             attempts.append(desc)
             if len(attempts) == 2 or repeat and len(attempts) > 2:
-                tmp = tmp_path / "same.mmi"
-                shutil.copyfile(saved.path, tmp)
-                tmp.replace(saved.path)
+                if os.name == "nt":
+                    # A live Windows reader may forbid replacement, but permits
+                    # a writer sharing the existing file to change its contents.
+                    from wgsextract_cli.core.ref_library.index_retirement import (
+                        VerifiedFile,
+                        digest_cache_key,
+                        remove_verified_indexes,
+                    )
+
+                    tmp = tmp_path / "same.mmi"
+                    shutil.copyfile(saved.path, tmp)
+                    with pytest.raises(PermissionError) as refused:
+                        tmp.replace(saved.path)
+                    assert refused.value.winerror == 5
+                    metadata = Path(f"{saved.path}.json")
+                    pair = tuple(
+                        VerifiedFile(path, digest_cache_key(path))
+                        for path in (saved.path, metadata)
+                    )
+                    # The mapping pin shares deletion; an ordinary external
+                    # reader can forbid it. Retirement must explain that refusal.
+                    readers.enter_context(saved.path.open("rb"))
+                    assert remove_verified_indexes([pair]) == {}
+                    assert f"Could not safely retire {saved.path}:" in caplog.text
+                    assert "[WinError 32]" in caplog.text
+                    content = saved.path.read_bytes()
+                    with saved.path.open("r+b") as stream:
+                        stream.write(content)
+                else:
+                    tmp = tmp_path / "same.mmi"
+                    shutil.copyfile(saved.path, tmp)
+                    tmp.replace(saved.path)
 
     monkeypatch.setattr(chunked_alignment, "run_pipeline", alter)
-    if repeat:
-        with pytest.raises(WGSExtractError, match="changed"):
+    with readers:
+        if repeat:
+            with pytest.raises(WGSExtractError, match="changed"):
+                job.run()
+            state = json.loads((job.workdir / "state.json").read_text(encoding="utf-8"))
+            assert list(state["chunks"]) == ["0"]
+            assert list(job.workdir.rglob("chunk-00001.bam*")) == []
+            assert not Path(job.output).exists()
+        else:
             job.run()
-        state = json.loads((job.workdir / "state.json").read_text(encoding="utf-8"))
-        assert list(state["chunks"]) == ["0"]
-        assert list(job.workdir.rglob("chunk-00001.bam*")) == []
-        assert not Path(job.output).exists()
-    else:
-        job.run()
-        assert Path(job.output).is_file()
+            assert _view("view", job.output) == expected_records
     assert attempts == [
         "Alignment of chunk 1 of 2",
         "Alignment of chunk 2 of 2",
         "Alignment of chunk 2 of 2",
     ]
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("cancel", [False, True])
+def test_saved_index_mapping_releases_handles_after_run_or_cancel(
+    tmp_path, chunked_run, monkeypatch, cancel
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import chunked_alignment
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+
+    ref = tmp_path / "target.fa"
+    shutil.copyfile(chunked_run.reference, ref)
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    saved = select_index(str(ref), "map-ont")
+    job = replace(chunked_run, reference=str(ref), saved_index=saved)
+    run = chunked_alignment.run_pipeline
+
+    def interrupt(stages, **kwargs):
+        run(stages, **kwargs)
+        if cancel and kwargs["description"].startswith("Alignment of chunk "):
+            raise Cancelled("Cancelled during mapping")
+
+    monkeypatch.setattr(chunked_alignment, "run_pipeline", interrupt)
+    if cancel:
+        with pytest.raises(Cancelled, match="Cancelled during mapping"):
+            job.run()
+    else:
+        job.run()
+        assert Path(job.output).is_file()
+    replacement = tmp_path / "replacement.mmi"
+    shutil.copyfile(saved.path, replacement)
+    replacement.replace(saved.path)
+    saved.path.unlink()
+    assert not saved.path.exists()
+
+
+@contextmanager
+def _deny_index_reads(path):
+    if os.name != "nt":
+        mode = path.stat().st_mode
+        path.chmod(0)
+        try:
+            yield
+        finally:
+            path.chmod(mode)
+        return
+
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
+    # GENERIC_READ, no sharing, OPEN_EXISTING: a scanner excluding other readers.
+    handle = create(str(path), 0x80000000, 0, None, 3, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        assert close(handle)
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("change", ["unlink-rename", "deny-read"])
+def test_chunked_saved_index_replacement_and_private_fallback(
+    tmp_path, chunked_run, monkeypatch, change
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import chunked_alignment
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+
+    ref = tmp_path / "target.fa"
+    shutil.copyfile(chunked_run.reference, ref)
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    saved = select_index(str(ref), "map-ont")
+    prepared = []
+    job = replace(
+        chunked_run,
+        reference=str(ref),
+        saved_index=saved,
+        prepare_private_index=prepared.append,
+    )
+    baseline = replace(job, output=str(tmp_path / "uninterrupted.bam"))
+    baseline.run()
+    expected_records = _view("view", baseline.output)
+    run = chunked_alignment.run_pipeline
+    indexes = []
+
+    def replace_pinned(stages, **kwargs):
+        run(stages, **kwargs)
+        if kwargs["description"].startswith("Alignment of chunk "):
+            indexes.append(stages[2][-2])
+            if change == "unlink-rename" and len(indexes) == 1:
+                replacement = tmp_path / "replacement.mmi"
+                shutil.copyfile(saved.path, replacement)
+                saved.path.unlink()
+                replacement.rename(saved.path)
+
+    monkeypatch.setattr(chunked_alignment, "run_pipeline", replace_pinned)
+    with ExitStack() as readers:
+        if change == "deny-read":
+            readers.enter_context(_deny_index_reads(saved.path))
+            with pytest.raises(PermissionError):
+                saved.path.read_bytes()
+        job.run()
+        assert _view("view", job.output) == expected_records
+    state = json.loads((job.workdir / "state.json").read_text(encoding="utf-8"))
+    if change == "deny-read":
+        assert prepared == [0]
+        assert indexes == [str(job.workdir / "reference.mmi")]
+        assert state["index_forms"] == {"0": "private"}
+    else:
+        assert prepared == []
+        assert indexes == [str(saved.path), str(saved.path)]
+        assert state["index_forms"] == {"0": "saved"}
