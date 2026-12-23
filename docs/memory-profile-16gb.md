@@ -166,6 +166,29 @@ least one chunk running. On an earlier chr20 test, four concurrent chunks
 used 5.8 GB in 277 s; one used 2.6 GB in 958 s with identical genotypes,
 dosages and probabilities.
 
+### DeepVariant batches on ARM64
+
+On 2026-12-23 the 16 GiB Mac had 4.8 GiB available for reservations after
+the scheduler's reserve. We could reserve 4 GiB, below the 6.11 GiB Metal
+footprint measured on the M1 at batch 512. The scheduler declined both
+8 and 10 GiB. We could not run the default for comparison. A macOS
+reservation would still leave memory use uncapped.
+
+For planning, these are **inference estimates in GiB**, including the
+1 GiB driver allowance. They exclude other stages. The Mac runs inference
+on Metal; the Linux ARM64 image runs it on the CPU.
+
+| Engine | Default batch and estimate | Half | Quarter |
+| --- | --- | --- | --- |
+| Native on a 16 GiB Mac | 512: 8 | 256: 5 | 128: 3.5 |
+| Linux ARM64 image | 1024: 33 | 512: 18 | 256: 10.5 |
+
+For the Linux image, batch 128 brings the estimate to 6.75 GiB. At four
+shards, `make_examples` alone budgets 9 GiB with the driver. At an 8 GiB
+limit, test at most three shards and check postprocessing too. The earlier
+chr20 comparison covered VCF at 1024 and 256. We have no VCF or gVCF
+comparison at 128 to justify an automatic change.
+
 ## What still needs testing
 
 The 3 GiB jobs could not cover whole-reference mapping, GATK's 6 GiB
