@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+// Node can expose a localStorage without getItem; stub it like settings-list-cache does.
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+
 const origin = "http://localhost";
 const settle = () => new Promise(setImmediate);
 const message = (source, data) => Object.assign(new Event("message"), { origin, source, data });
