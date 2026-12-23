@@ -1209,3 +1209,25 @@ def test_a_text_sink_can_read_the_report_and_detach_itself():
     worker.join(timeout=5)
     assert not worker.is_alive()
     assert seen == ["a\n"] and result.text == "a\nb\n"
+
+
+@pytest.mark.parametrize("winerror", [5, 32, 33])
+def test_2996_windows_replacement_error_names_destination_and_recovery(
+    tmp_path, winerror
+):
+    destination = tmp_path / "existing.vcf.gz"
+    error = PermissionError(13, "Access is denied", str(tmp_path / "staged.partial"))
+    error.filename2 = str(destination)
+    error.winerror = winerror
+    result = results.CommandResult("vcf sort")
+
+    results.fail_from_exception(result, error)
+
+    assert result.exit_code == 1
+    assert result.error is not None
+    assert result.error.code == "output_not_writable"
+    assert str(destination) in result.error.message
+    assert "read-only" in result.error.message
+    assert "open in another program" in result.error.message
+    assert "permissions" in result.error.message
+    assert "output location" in result.error.message

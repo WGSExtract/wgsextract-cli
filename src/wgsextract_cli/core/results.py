@@ -576,6 +576,21 @@ def fail_from_exception(
     elif isinstance(error, WGSExtractError):
         _fail_unexpected(result, error, str(error))
         _log_error(result, str(error))
+    elif (
+        isinstance(error, PermissionError)
+        and getattr(error, "winerror", None) in {5, 32, 33}
+        and error.filename2
+    ):
+        message = (
+            f"Could not replace {error.filename2}. A file involved may be open in another program "
+            "or read-only, or you may not have permission to change it. "
+            "Close programs using the file, check its read-only attribute and permissions, "
+            "or choose another writable output location."
+        )
+        result.fail("failure", message, EXIT_FAILURE, code="output_not_writable")
+        _log_error(result, message)
+        if debug:
+            logging.debug("File replacement failed", exc_info=error)
     elif isinstance(error, KeyboardInterrupt):
         logging.error("Interrupted.")
         result.fail("cancelled", "Interrupted.", 128 + signal.SIGINT)
