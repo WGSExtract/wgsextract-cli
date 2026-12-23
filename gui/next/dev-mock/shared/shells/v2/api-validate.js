@@ -63,6 +63,12 @@
       }
       checkOne(name, schema.fields[name], body[name]);
     });
+    if (op === "ref/index") {
+      var aligner = body.aligner === undefined ? schema.fields.aligner.default : body.aligner;
+      if (aligner === "minimap2" && !body.preset) fail("--aligner minimap2 requires --preset.");
+      if (body.preset && aligner !== "minimap2") fail("--preset only applies with --aligner minimap2.");
+      if (body.dense_sa && aligner !== "bwa") fail("--dense-sa only applies with --aligner bwa.");
+    }
     return body;
   };
 })(typeof globalThis !== "undefined" ? globalThis : this);

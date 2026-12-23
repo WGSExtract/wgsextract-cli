@@ -723,6 +723,72 @@ test("#2181: literal-only custom extraction sends only literal_region to estimat
   assert.equal(body.params.gene, undefined);
 });
 
+test(
+  "#3036: switching to dense suffix array drops the minimap2 preset from the job",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await setup(t, {
+      "ref/index": {
+        ref: path,
+        aligner: { ...enumField("bwa", "bwa-mem2", "minimap2"), default: "bwa" },
+        preset: enumField("map-ont", "map-pb", "map-hifi"),
+        dense_sa: toggle,
+      },
+    });
+    await page.goto(`${url}${toolTaskHref("sort-index", { op: "ref/index" })}`);
+    await page.locator("#tool-field-ref").fill("/allowed/reference.fa");
+    await page.getByText("All options", { exact: true }).click();
+    await page.locator("#tool-field-aligner").selectOption("minimap2");
+    await page.locator("#tool-field-preset").selectOption("map-ont");
+    await page.locator("#tool-field-dense_sa").selectOption("true");
+
+    const submitted = page.waitForRequest(
+      (request) => new URL(request.url()).pathname === "/v1/ops/ref/index" && request.method() === "POST"
+    );
+    await page.getByRole("button", { name: "Dense suffix-array index", exact: true }).click();
+    const body = (await submitted).postDataJSON();
+    assert.equal(body.dense_sa, true);
+    assert.equal(body.aligner, undefined);
+    assert.equal(body.preset, undefined);
+    assert.equal(await page.locator("#tool-field-preset").count(), 0);
+  }
+);
+
+test(
+  "#3036: switching aligners omits the preset without clearing the minimap2 choice",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await setup(
+      t,
+      {
+        "ref/index": {
+          ref: path,
+          aligner: { ...enumField("bwa", "bwa-mem2", "minimap2"), default: "bwa" },
+          preset: enumField("map-ont", "map-pb", "map-hifi"),
+        },
+      },
+      { installClock: true }
+    );
+    await page.goto(`${url}${toolTaskHref("sort-index", { op: "ref/index" })}`);
+    await page.locator("#tool-field-ref").fill("/allowed/reference.fa");
+    await page.getByText("All options", { exact: true }).click();
+    const aligner = page.locator("#tool-field-aligner");
+    const preset = page.getByRole("combobox", { name: "Long-read index preset", exact: true });
+    await aligner.selectOption("minimap2");
+    await preset.selectOption("map-ont");
+
+    const estimate = await triggerDebouncedEstimate(
+      page,
+      () => aligner.selectOption("bwa-mem2"),
+      (request) => request.postDataJSON()?.params?.aligner === "bwa-mem2"
+    );
+    assert.equal(estimate.postDataJSON().params.preset, undefined);
+    assert.equal(await preset.count(), 0);
+    await aligner.selectOption("minimap2");
+    assert.equal(await preset.inputValue(), "map-ont");
+  }
+);
+
 test("#2181: live receipts preserve selectors without a dedicated tool slug", { timeout: 60_000 }, async (t) => {
   const { withPage } = await setupHarness(t, {
     "qc/vcf": {
