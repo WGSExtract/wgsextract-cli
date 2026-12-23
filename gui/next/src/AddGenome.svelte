@@ -256,6 +256,8 @@
     const code = reason instanceof LibraryError ? reason.code : undefined;
     if (code === "library_changed") {
       requiresReview = text.libraryChanged;
+    } else if (code === "library_truncated") {
+      requiresReview = message("next.library.limit.assignment");
     } else if (reason instanceof LibraryError && reason.status < 500) {
       choice.reselect = code === "file_changed" || code === "path_not_allowed";
       choice.error =

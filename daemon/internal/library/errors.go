@@ -121,11 +121,11 @@ func errEditLimit() *APIError {
 	return errConflict("This library has reached its edit limit.")
 }
 
-func errLibraryTruncated() *APIError {
+func errLibraryTruncated(action string) *APIError {
 	return &APIError{
 		Status:  http.StatusConflict,
 		Code:    "library_truncated",
-		Message: "Cannot delete generated outputs while the library scan is truncated.",
+		Message: fmt.Sprintf("Cannot %s while the library scan is truncated. Reduce the number of files or folders to scan, then refresh the library and try again.", action),
 	}
 }
 

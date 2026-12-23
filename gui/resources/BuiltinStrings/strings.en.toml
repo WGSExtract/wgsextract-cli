@@ -3946,6 +3946,7 @@
 "next.library.indexSubmissionChecking" = "An earlier index submission is still being checked. See Batch results."
 "next.library.limit.accessOnly" = "Allow access only is on, so smaller allowed folders won’t change the My Genomes list; open the file directly in a tool."
 "next.library.limit.added" = "This file was added, but it isn’t in this incomplete list. The file itself is safe and can still be opened directly in a tool."
+"next.library.limit.assignment" = "The Library scan stopped before it could check who owns this file. Reduce the number of files or folders to scan, then refresh the Library and try again."
 "next.library.limit.count.one" = "The Library stopped after listing %{count} file."
 "next.library.limit.count.other" = "The Library stopped after listing %{count} files."
 "next.library.limit.linkedNotListed" = "A linked file is not listed in this incomplete Library."

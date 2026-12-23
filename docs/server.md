@@ -184,6 +184,7 @@ external locations or replace config values.
 | `POST /v1/library/files/{id}/visibility` | Unlist or restore an existing file |
 | `POST /v1/library/files/visibility` | Batch-unlist or restore multiple files without deleting them |
 | `POST /v1/library/files/origin` | Mark one or more files as `lab` originals or `generated` outputs |
+| `POST /v1/library/files/{id}/person` | Assign a listed file to another person without moving it on disk |
 | `GET /v1/disks` | Free, total and job-reserved bytes for each allowed folder's filesystem |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |
@@ -826,6 +827,11 @@ the request (409 `library_changed`). Refresh the inventory and review the
 change again; don't resubmit with a new version automatically. An exact
 retry of the latest successful registration can recover its receipt
 without making another edit.
+
+If the scan reaches a limit, a file may look unassigned even though a
+person's catalog lists it. Registration and reassignment refuse to change
+ownership in that case (409 `library_truncated`). Reduce the number of files
+or folders scanned, then refresh the Library and review the assignment again.
 
 - To rename a person or change their note, send `{version, name, note}` to
   their edit route. Use an empty string to clear a note.

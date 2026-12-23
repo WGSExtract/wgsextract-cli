@@ -3946,6 +3946,7 @@
 "next.library.indexSubmissionChecking" = "Um envio anterior de índice ainda está sendo verificado. Veja Resultados em lote."  # i18n-source-hash:fbb730ee
 "next.library.limit.accessOnly" = "Permitir apenas acesso está ativado, então pastas permitidas menores não mudarão a lista Meus genomas; abra o arquivo diretamente em uma ferramenta."  # i18n-source-hash:9fd1f5f2
 "next.library.limit.added" = "Este arquivo foi adicionado, mas não aparece nesta lista incompleta. O arquivo em si está seguro e ainda pode ser aberto diretamente em uma ferramenta."  # i18n-source-hash:7054ef86
+"next.library.limit.assignment" = "A verificação da Biblioteca parou antes de identificar a quem pertence este arquivo. Reduza o número de arquivos ou pastas a verificar, atualize a Biblioteca e tente novamente."  # i18n-source-hash:9ac8e0bd
 "next.library.limit.count.one" = "A Biblioteca parou após listar %{count} arquivo."  # i18n-source-hash:6412681e
 "next.library.limit.count.other" = "A Biblioteca parou após listar %{count} arquivos."  # i18n-source-hash:824bd526
 "next.library.limit.linkedNotListed" = "Um arquivo vinculado não está listado nesta Biblioteca incompleta."  # i18n-source-hash:dfc73089

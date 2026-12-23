@@ -187,7 +187,10 @@
       }
     } catch (reason) {
       if (scope.signal.aborted) return;
-      if (action.kind === "new_person") {
+      if (action.kind === "move" && reason instanceof LibraryError && reason.code === "library_truncated") {
+        stale = true;
+        error = message("next.library.limit.assignment");
+      } else if (action.kind === "new_person") {
         const code = reason instanceof LibraryError ? reason.code : undefined;
         stale = code === "library_changed";
         error = stale

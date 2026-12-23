@@ -119,6 +119,79 @@ func TestPersonLifecycleAndOptimisticConcurrency(t *testing.T) {
 	}
 }
 
+func TestOwnershipEditsRequireCompleteScan(t *testing.T) {
+	for _, operation := range []string{"move", "register"} {
+		t.Run(operation, func(t *testing.T) {
+			ctx := t.Context()
+			base := realTempDir(t)
+			root := filepath.Join(base, "people")
+			file := filepath.Join(root, "sample.vcf")
+			source := filepath.Join(root, "Original", GenomeConfigFileName)
+			dest := filepath.Join(root, "New", GenomeConfigFileName)
+			const catalog = "[[files]]\npath = \"../sample.vcf\"\nrole = \"vcf\"\n"
+			writeFile(t, file, []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
+			writeFile(t, source, []byte(catalog))
+			opts := Options{
+				AllowedRoots:  []string{root},
+				MyGenomesRoot: root,
+				RegistryPath:  filepath.Join(base, "state", "library.json"),
+			}
+			edit := func(svc *Service, version string) error {
+				if operation == "move" {
+					_, err := svc.MoveFilePerson(ctx, PathID(file), MoveFilePersonRequest{Version: version, Name: "New"})
+					return err
+				}
+				sel, err := svc.ResolveGenomeSelection(ctx, PathID(root), "sample.vcf")
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = svc.Register(ctx, RegisterRequest{
+					Version: version, Name: "New", Root: PathID(root), Path: "sample.vcf", FileVersion: sel.FileVersion,
+				})
+				return err
+			}
+			full := NewService(opts)
+			defer full.Close()
+			before, err := full.Snapshot(ctx, SnapshotOptions{})
+			if err != nil || before.Truncated || len(before.People) != 1 || before.People[0].Name != "Original" || len(before.People[0].Files) != 1 {
+				t.Fatalf("expected the original owner on a complete scan: %+v, %v", before, err)
+			}
+
+			opts.MaxFiles = 1 // Stop after the loose file, before descending into Original.
+			limited := NewService(opts)
+			defer limited.Close()
+			lib, err := limited.Snapshot(ctx, SnapshotOptions{})
+			if err != nil || !lib.Truncated || len(lib.Unassigned) != 1 || lib.Unassigned[0].ID != PathID(file) || len(lib.People) != 0 {
+				t.Fatalf("expected only the apparently unassigned file: %+v, %v", lib, err)
+			}
+			err = edit(limited, lib.Version)
+			if ae, ok := AsAPIError(err); !ok || ae.Status != 409 || ae.Code != "library_truncated" {
+				t.Errorf("expected 409 library_truncated, got %v", err)
+			}
+			for _, path := range []string{filepath.Dir(dest), opts.RegistryPath} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("incomplete scan must not create %s: %v", path, err)
+				}
+			}
+			if data, err := os.ReadFile(source); err != nil || string(data) != catalog {
+				t.Fatalf("original catalog changed: %q, %v", data, err)
+			}
+			if data, err := os.ReadFile(dest); err == nil && strings.Contains(string(data), "sample.vcf") {
+				t.Fatal("both the original and new catalogs claim sample.vcf")
+			}
+			if err := edit(full, before.Version); err != nil {
+				t.Fatal(err)
+			}
+			for path, want := range map[string]bool{source: false, dest: true} {
+				data, err := os.ReadFile(path)
+				if err != nil || strings.Contains(string(data), "sample.vcf") != want {
+					t.Errorf("expected %s to claim file=%t: %q, %v", path, want, data, err)
+				}
+			}
+		})
+	}
+}
+
 func TestRegisterVisibilityOriginPrimaryMoveAndFactOverrides(t *testing.T) {
 	ctx := context.Background()
 	svc, allowedRoot, _, _ := newMutationTestFixture(t, true, false)

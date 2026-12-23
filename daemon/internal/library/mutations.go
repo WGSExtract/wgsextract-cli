@@ -1616,6 +1616,11 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 		}
 	}
 
+	// An unscanned catalog can claim this file even when it appears unassigned.
+	if inv.lib.Truncated {
+		return nil, errLibraryTruncated("assign this file to a person")
+	}
+
 	// If MyGenomesRoot is configured, persist move directly in genome-config.toml.
 	if inv.normMG != "" {
 		var destEntry *MyGenomesEntry
@@ -1860,6 +1865,9 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 	}
 	if currentSel.Fingerprint != selection.Fingerprint || currentSel.FileVersion != selection.FileVersion || currentSel.Path != selection.Path {
 		return nil, errFileChanged()
+	}
+	if inv.lib.Truncated {
+		return nil, errLibraryTruncated("assign this file to a person")
 	}
 
 	if inv.normMG != "" {
