@@ -55,6 +55,7 @@ from tests.test_native_aligners import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
+from wgsextract_cli.commands.realignment import steps as realign_steps
 from wgsextract_cli.core import native_aligners, progress, utils
 from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory,
@@ -427,6 +428,49 @@ def test_aligner_bwa_mem3_without_bwa_mem2s_index_fails_clearly(tmp_path, mem3_b
 
     with pytest.raises(UsageError, match="ref index --aligner bwa-mem2"):
         _align(reads, tmp_path / "out", "--aligner", "bwa-mem3")
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("collate_gib", [1, 6])
+def test_realign_plans_compact_before_deciding_to_stream(
+    tmp_path, mem3_bin, ram, monkeypatch, collate_gib
+):
+    source, ref = _mem3_realign_source(tmp_path)
+    sparse_truncate(Path(ref + ".bwt.2bit.64"), 11 * GIB)
+    _install_bwa_mem3(mem3_bin)
+    _install_bwa_mem3(mem3_bin, name="wgse-bwa-mem3-compact")
+    ram(16 * GIB, available=14 * GIB)
+    monkeypatch.setattr(realign_steps, "indexed_read_count", lambda *_: 10_000_000)
+    monkeypatch.setattr(
+        realign_steps, "collate_working_memory", lambda *a, **kw: collate_gib * GIB
+    )
+    out = tmp_path / "out"
+
+    result = _run_realign(source, ref, out, aligner="bwa-mem3")
+
+    mapper = _mapper(str(out / "x_aligned.bam"))
+    assert result.metrics["native_aligner"] == "wgse-bwa-mem3-compact"
+    assert (" -p " in mapper) == (collate_gib == 1)
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize(
+    ("available", "message"),
+    [(8, "Even compact bwa-mem3"), (24, "Stock bwa-mem3 fits")],
+)
+def test_realign_rejects_compact_only_install_before_extraction(
+    tmp_path, mem3_bin, ram, available, message
+):
+    source, ref = _mem3_realign_source(tmp_path)
+    sparse_truncate(Path(ref + ".bwt.2bit.64"), 10 * GIB)
+    _install_bwa_mem3(mem3_bin, name="wgse-bwa-mem3-compact")
+    ram(32 * GIB, available=available * GIB)
+    out = tmp_path / "out"
+
+    with pytest.raises(WGSExtractError, match=message):
+        _run_realign(source, ref, out, aligner="bwa-mem3", keep_fastq=True)
+
+    assert not list(out.rglob("*.fastq.gz"))
 
 
 @pytest.mark.usefixtures("apple_silicon")

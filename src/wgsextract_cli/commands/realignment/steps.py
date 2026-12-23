@@ -151,16 +151,19 @@ def _streaming_memory_fits(
                 additional_ram_bytes=additional_ram_bytes,
             )
         assert target is not None
-        aligner, aligner_memory = _short_read_plan(
-            job,
-            target,
-            threads=threads,
-            memory=memory,
-            samblaster=samblaster,
-            reads=reads,
-            read_length=read_length,
-            additional_ram_bytes=additional_ram_bytes,
-        )
+        try:
+            aligner, aligner_memory = _short_read_plan(
+                job,
+                target,
+                threads=threads,
+                memory=memory,
+                samblaster=samblaster,
+                reads=reads,
+                read_length=read_length,
+                additional_ram_bytes=additional_ram_bytes,
+            )
+        except align_cmd.StreamingMemoryUnavailable:
+            return False
         return align_cmd.streaming_mapping_fits(
             target,
             aligner.memory_model,
