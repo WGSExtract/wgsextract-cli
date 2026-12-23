@@ -17,6 +17,14 @@ from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import CommandResult, collecting
 
 
+@pytest.fixture(autouse=True)
+def _reliable_change_times(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests cover reuse, whatever file system the test folder is on."""
+    monkeypatch.setattr(
+        download_manifest, "reliable_change_times", lambda _paths: True, raising=False
+    )
+
+
 def _write_fasta_and_manifest(
     genomes_dir: Path, name: str, content: bytes
 ) -> tuple[Path, Path]:
@@ -347,3 +355,57 @@ def test_1901_same_size_rewrite_within_one_file_time_step_is_hashed_again(
         assert download_manifest.verify_if_recorded(fasta) is True
     except WGSExtractError as error:
         pytest.fail(f"restored bytes were refused: {error}")
+
+
+@pytest.mark.parametrize(
+    ("phase", "reliable"),
+    [(0, True), (300_000_000, False)],
+    ids=["whole-seconds", "unknown-file-system"],
+)
+def test_1901_rewrites_within_a_two_second_file_time_are_hashed_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: int, reliable: bool
+) -> None:
+    """FAT keeps times in steps of two seconds, far longer than any wait."""
+    download_manifest.clear_digest_cache()
+    good, bad = b">chr1\nACGTACGT\n", b">chr1\nTTTTTTTT\n"
+    fasta, _manifest = _write_fasta_and_manifest(tmp_path / "genomes", "hg38.fa", good)
+    step = 2 * 10**9
+    clock = 1_800_000_000 * 10**9 + phase
+    stamp = clock
+
+    def write(content: bytes) -> None:
+        nonlocal clock, stamp
+        clock += 100_000_000
+        stamp = (clock - phase) // step * step + phase
+        fasta.write_bytes(content)
+        os.utime(fasta, ns=(stamp, stamp))
+
+    def sleep(seconds: float) -> None:
+        nonlocal clock
+        clock += round(seconds * 1e9)
+
+    monkeypatch.setattr(download_manifest.sys, "platform", "linux")
+    monkeypatch.setattr(
+        download_manifest, "_path_change_time", lambda _path, _info: stamp
+    )
+    monkeypatch.setattr(download_manifest, "stat_identity_time_ns", lambda _info: 0)
+    monkeypatch.setattr(
+        download_manifest,
+        "reliable_change_times",
+        lambda _paths: reliable,
+        raising=False,
+    )
+    monkeypatch.setattr(time, "time_ns", lambda: clock)
+    monkeypatch.setattr(time, "sleep", sleep)
+
+    write(good)
+    first = download_manifest.digest_cache_key(fasta)
+    assert download_manifest.verify_if_recorded(fasta) is True
+    write(bad)
+    assert download_manifest.digest_cache_key(fasta) == first
+    try:
+        download_manifest.verify_if_recorded(fasta)
+    except WGSExtractError as error:
+        assert "does not match the SHA-256" in str(error)
+    else:
+        pytest.fail("changed bytes passed the check of the bytes they replaced")
