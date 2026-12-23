@@ -15,12 +15,13 @@ source:
       - ../../../windows/recipes/bcftools/patches/0003-reuse-cram-buffers.patch
       - ../../../windows/recipes/bcftools/patches/0004-bulk-copy-single-sample.patch
       - ../htslib/patches/0002-bundled-character-device-flush.patch
+      - ../../../windows/recipes/samtools/patches/0005-cram-reference-paths.patch
   - url: ${{ upstream.bcftools.url }}
     sha256: ${{ upstream.bcftools.sha256 }}
     target_directory: original-source
 
 build:
-  number: 2
+  number: 3
   string: wgse_arm64_${{ build_number }}
   script:
     content:

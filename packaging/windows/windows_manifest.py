@@ -18,6 +18,14 @@ from wgsextract_cli.core.windows_native_paths import (  # noqa: E402
     windows_api,
 )
 
+__all__ = [
+    "embed",
+    "has_path_settings",
+    "merge_manifest",
+    "read_manifests",
+    "verify_binary_unchanged",
+]
+
 
 def merge_manifest(original: bytes | None) -> bytes:
     root = (

@@ -14,9 +14,10 @@ source:
     - patches/0002-vector-bam-sequence-packing.patch
     # Windows ARM64 still uses the htslib 1.24 inflate path.
     - patches/1.25/0003-reuse-cram-buffers.patch
+    - patches/0004-cram-reference-paths.patch
 
 build:
-  number: 1
+  number: 2
   string: wgse_${{ build_number }}
   script:
     # MSYS2 UCRT64 builds it (see ../env.sh); MSYS2_ROOT says where it is.
