@@ -199,6 +199,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
         "._specs.tools_model_clair3_onnx",
         "ToolsModelClair3OnnxParams",
     ),
+    "ToolsModelDeepvariantParams": ("._specs.tools", "ToolsModelDeepvariantParams"),
     "ToolsNeedsParams": ("._specs.tools", "ToolsNeedsParams"),
     "ToolsReadyParams": ("._specs.tools", "ToolsReadyParams"),
     "ToolsRemoveParams": ("._specs.tools", "ToolsRemoveParams"),

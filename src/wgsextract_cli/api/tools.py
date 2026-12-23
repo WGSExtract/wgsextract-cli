@@ -2,7 +2,8 @@
 installation finds, where, and in what version; ``tools ready`` and
 ``tools needs``: offline readiness and missing prerequisites for a command
 line; ``tools install`` and ``tools remove``: add or remove an optional tool;
-``tools model clair3-onnx``: export a verified Clair3 checkpoint to ONNX.
+``tools model clair3-onnx``: export a verified Clair3 checkpoint to ONNX;
+``tools model deepvariant``: convert Google's DeepVariant WGS model.
 
 ``check`` without ``tool`` lists every mandatory and optional tool. The
 result's ``details`` hold ``mandatory`` and ``optional``: one
@@ -56,7 +57,9 @@ Dorado's licence allows research use only: install refuses (usage error) until
 install yourself, are refused with how to get them.
 
 ``model_clair3_onnx`` exports a verified local Clair3 ONT checkpoint to ONNX
-on Linux x64."""
+on Linux x64. ``model_deepvariant`` converts Google's published DeepVariant
+1.10.0 WGS model, already downloaded, to the weights wgse-deepvariant calls
+with; the inputs and the result are checked against pinned SHA-256 digests."""
 
 from __future__ import annotations
 
@@ -74,6 +77,7 @@ from ._runtime import CancelToken, ProgressCallback, execute
 from ._specs.tools import ToolsCheckParams as ToolsCheckParams
 from ._specs.tools import ToolsInstallParams as ToolsInstallParams
 from ._specs.tools import ToolsListParams as ToolsListParams
+from ._specs.tools import ToolsModelDeepvariantParams as ToolsModelDeepvariantParams
 from ._specs.tools import ToolsNeedsParams as ToolsNeedsParams
 from ._specs.tools import ToolsReadyParams as ToolsReadyParams
 from ._specs.tools import ToolsRemoveParams as ToolsRemoveParams
@@ -171,11 +175,25 @@ def model_clair3_onnx(
     return execute(params, run_export, progress=progress, cancel=cancel, check=check)
 
 
+def model_deepvariant(
+    params: ToolsModelDeepvariantParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Convert Google's DeepVariant WGS model (see ``ToolsModelDeepvariantParams``)."""
+    from wgsextract_cli.commands.tools.model_deepvariant import run_convert
+
+    return execute(params, run_convert, progress=progress, cancel=cancel, check=check)
+
+
 __all__ = [
     "ToolsCheckParams",
     "ToolsInstallParams",
     "ToolsListParams",
     "ToolsModelClair3OnnxParams",
+    "ToolsModelDeepvariantParams",
     "ToolsNeedsParams",
     "ToolsReadyParams",
     "ToolsRemoveParams",
@@ -183,6 +201,7 @@ __all__ = [
     "install",
     "list",
     "model_clair3_onnx",
+    "model_deepvariant",
     "needs",
     "ready",
     "remove",

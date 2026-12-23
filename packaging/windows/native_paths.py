@@ -286,6 +286,14 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
     if reason := unsupported_cpu(candidate):
         result["runtime"] = reason
         return result
+    if candidate.stem == "wgse-deepvariant":
+        # Calling needs model weights, which the package doesn't have.
+        run(candidate, "--version", cwd=root)
+        result["runtime"] = (
+            "passed: --version; native/deepvariant/windows/README.md records the "
+            "path checks with weights"
+        )
+        return result
     if candidate.stem in GLIMPSE_HELP_TOOLS:
         run(candidate, "--help", cwd=root)
         result["runtime"] = (

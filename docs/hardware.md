@@ -1149,8 +1149,8 @@ give no meaningful benefit.
   qualification of the **16 GB base M1**; that remains follow-up.
   See [measurements and qualification limits](resource_estimates.md#apple-silicon-cpu-hill-climb).
   Linux ARM64 has a
-  [native CPU build](deepvariant-arm64.md); native Windows has no DeepVariant
-  ([Windows](windows.md)).
+  [native CPU build](deepvariant-arm64.md), and Windows x64 an optional CPU-only
+  one ([Windows](windows.md#deepvariant-on-windows-x64)).
 
 ## Qualification benchmarks
 

@@ -1,9 +1,11 @@
-# Windows CPU research build
+# Windows CPU comparison build
 
-This is a standalone WGS experiment, not an installer or a supported caller.
-`build.py` verifies the same upstream port and libssw archives as the parent
-build, applies the common patches in order, then the two Windows patches.
-The parent superbuild never applies this directory's patches.
+The Windows x64 package is built by the parent superbuild through
+[`packaging/windows/recipes/wgse-deepvariant`](../README.md#windows-x64-cpu),
+with the patches here. `build.py` is the smaller standalone build behind the
+measurements below, which also covers Windows ARM64; it is not an installer.
+It verifies the same upstream port and libssw archives as the parent build,
+applies the common patches in order, then the Windows patches.
 
 1. `0001` imports the Windows ONNX Runtime SDK, maps the weight file read-only,
    writes binary TFRecords, and replaces POSIX globbing with sorted Windows

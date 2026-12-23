@@ -13,6 +13,7 @@ from wgsextract_cli.api._params import Params
 from wgsextract_cli.cli import dispatch
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.cli.platform_support import verify_platform_support
+from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.config import settings
 
 UNSUPPORTED = [
@@ -38,6 +39,13 @@ UNSUPPORTED = [
     (["reads", "align", "--aligner", "pbmm2"], "pbmm2"),
     (["reads", "realign", "--aligner", "pbmm2"], "pbmm2"),
 ]
+
+
+@pytest.fixture(autouse=True)
+def no_native_deepvariant(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No wgse-deepvariant here; its Windows selection has its own tests, and
+    shutil.which can't look for one on a simulated Windows."""
+    monkeypatch.setattr(native_deepvariant, "installed", lambda: None)
 
 
 @pytest.fixture

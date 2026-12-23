@@ -114,6 +114,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Linux x64 export for the pinned Clair3 SUP v400 checkpoints only.",
             f"{REPO}/issues/1120",
         ),
+        "tools model deepvariant": tested(
+            "2026-12-23",
+            "test_deepvariant_weights.py",
+            "Reads TensorFlow's checkpoint format; every result is checked against pinned hashes.",
+        ),
     },
     "dev": {
         "dev fake-data": tested(

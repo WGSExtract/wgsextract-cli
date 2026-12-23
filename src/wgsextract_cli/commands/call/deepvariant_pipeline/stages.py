@@ -6,6 +6,7 @@ import hashlib
 import logging
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -154,6 +155,12 @@ def _docker_args(
     return args + _postprocess_args(postprocess, threads)
 
 
+def _native_path(path: str | Path) -> str:
+    """``path`` as wgse-deepvariant takes it. Its Windows build was qualified
+    with forward slashes, which it also puts in the names it derives."""
+    return Path(path).as_posix() if sys.platform == "win32" else str(path)
+
+
 def _native_args(
     native: native_deepvariant.NativeDeepVariant,
     ref: str,
@@ -176,14 +183,14 @@ def _native_args(
     args = [
         "run",
         f"--model_type={native.model_type}",
-        f"--ref={ref}",
-        f"--reads={reads}",
-        f"--output_vcf={vcf}",
-        *([f"--output_gvcf={gvcf}"] if gvcf else []),
+        f"--ref={_native_path(ref)}",
+        f"--reads={_native_path(reads)}",
+        f"--output_vcf={_native_path(vcf)}",
+        *([f"--output_gvcf={_native_path(gvcf)}"] if gvcf else []),
         f"--num_shards={shards}",
-        f"--intermediate_results_dir={work}",
-        f"--checkpoint={native.checkpoint.resolve()}",
-        f"--small_model_path={native.small_model.resolve()}",
+        f"--intermediate_results_dir={_native_path(work)}",
+        f"--checkpoint={_native_path(native.checkpoint.resolve())}",
+        f"--small_model_path={_native_path(native.small_model.resolve())}",
     ]
     if region:
         lengths = read_fai_lengths(ref)
@@ -196,7 +203,7 @@ def _native_args(
         path = work / _REGIONS / f"{hashlib.sha256(bed.encode()).hexdigest()[:16]}.bed"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(bed, encoding="utf-8", newline="\n")
-        args.append(f"--regions={path}")
+        args.append(f"--regions={_native_path(path)}")
     if batch_size is not None:
         args.append(f"--batch_size={batch_size}")
     if sys.platform != "darwin":
@@ -399,6 +406,14 @@ class _Launcher:
         return (result.stdout or "") if capture else ""
 
 
+def _stage_argv(command: str, *, image: bool) -> list[str]:
+    """What runs a planned stage command: bash, or on Windows, which has none,
+    wgse-deepvariant itself (its commands only quote their arguments)."""
+    if sys.platform == "win32" and not image:
+        return shlex.split(command)
+    return ["/bin/bash", "-c", command]
+
+
 def _stage_commands(plan: str) -> dict[str, list[str]]:
     """The shell commands run_deepvariant --dry_run=true printed, by stage.
     Commands after postprocess_variants (reports) belong to it."""
@@ -576,7 +591,7 @@ def _run_stages(
                         joblog += " --resume-failed"
                     command = command.replace("parallel ", f"parallel {joblog} ", 1)
                 run(
-                    ["/bin/bash", "-c", command],
+                    _stage_argv(command, image=bool(run.image)),
                     gpu=name == "call_variants",
                     reads=name == "make_examples",
                 )

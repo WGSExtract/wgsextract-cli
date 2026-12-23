@@ -21,6 +21,7 @@ from wgsextract_cli.core.containers import (
     require_image,
 )
 from wgsextract_cli.core.file_probes import optional_probe
+from wgsextract_cli.core.native_deepvariant import WINDOWS_INSTALL_HINT
 from wgsextract_cli.core.native_support import is_arm64_docker_host
 from wgsextract_cli.core.region_selection import (
     is_region_file,
@@ -69,6 +70,12 @@ _ARM64_SETUP = (
 _ARM64_ALTERNATIVES = (
     "Otherwise call variants with call small --caller clair3 (ONT reads), call small and call small --variants indel "
     "(bcftools, short reads), or run DeepVariant on an x86-64 host."
+)
+
+
+_WINDOWS_ALTERNATIVES = (
+    "Run it with DeepVariant on x86-64 Linux, for example under WSL2, or call "
+    "short reads with call small (bcftools)."
 )
 
 
@@ -209,7 +216,10 @@ def _verify_docker(model_type: str = "WGS") -> None:
     """Docker runs here (Windows can't run DeepVariant's Linux image)."""
     setup = _SETUP.format(image=deepvariant_image(model_type))
     if sys.platform == "win32":
-        raise WGSExtractError(f"DeepVariant isn't available on Windows. {setup}")
+        raise WGSExtractError(
+            f"DeepVariant isn't available on Windows without its package. {setup} "
+            f"{WINDOWS_INSTALL_HINT}"
+        )
     docker_info(setup)
 
 

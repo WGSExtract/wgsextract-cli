@@ -10,13 +10,10 @@ on the CPU, and call_variants:
   image can't run under Docker Desktop's emulation on Apple Silicon (#665).
 - on **Linux x86-64**, with ONNX Runtime: on an NVIDIA GPU through CUDA, or on
   the CPU (see [Linux x86-64 and NVIDIA GPUs](#linux-x86-64-and-nvidia-gpus-cuda)).
+- on **Windows x64**, with ONNX Runtime on the CPU (see [Windows x64](#windows-x64-cpu)).
 
-The WGS model is qualified on both, and on Linux the ONT_R104 model too
+The WGS model is qualified on all three, and on Linux the ONT_R104 model too
 (#739); the others are not.
-
-The [standalone Windows CPU experiment](windows/README.md) applies two
-additional patches outside the package build. It does not enable Windows
-in the CLI.
 
 It is the native port of DeepVariant by IPNP-BIPN
 ([IPNP-BIPN/deepvariant](https://github.com/IPNP-BIPN/deepvariant),
@@ -421,6 +418,44 @@ To build it, `cmake -S native/deepvariant` in an environment with conda-forge's
 `onnxruntime-cpp`, with `-DCMAKE_PREFIX_PATH` naming it, or build the package
 with `rattler-build build -c conda-forge -c bioconda --recipe-dir packaging/wgse-deepvariant -m
 packaging/wgse-deepvariant/variants.yaml`.
+
+## Windows x64 (CPU)
+
+The Windows package is optional, CPU-only and has the WGS model's code only.
+It has not been released yet. [docs/windows.md](../../docs/windows.md#deepvariant-on-windows-x64)
+has the setup for users: they download Google's model and
+`wgsextract tools model deepvariant` converts it on their computer. That
+command needs neither TensorFlow nor this repository's `convert_weights.py`;
+its output has to match the same hashes in `weights-sha256.txt`.
+
+[`packaging/windows/recipes/wgse-deepvariant`](../../packaging/windows/recipes/wgse-deepvariant/recipe.yaml)
+builds it with MSYS2's UCRT64 GCC. htslib has the same Windows patches as the
+other native Windows tools, and abseil, protobuf, re2 and Boost are the pinned
+sources of the macOS build, all linked statically. On top of the common
+patches it applies those in [`windows/patches`](windows/patches):
+
+- **0001** builds the CPU caller with MinGW (file mapping, binary files, globs).
+- **0002** sums the small model's dense layers in input order with one FP32
+  `std::fma` per term, then adds the bias. This gives Linux ARM64's
+  small-model results exactly; the [comparison](windows/README.md#cpu-comparison-on-hg002)
+  has the measurements.
+- **0003** gives `run --dry_run` the program's own path, and turns off the
+  usage events that Microsoft's ONNX Runtime builds for Windows record.
+
+The package has Microsoft's ONNX Runtime 1.31.1 CPU library under a name of its
+own and depends on conda-forge's `vc14_runtime`. The build runs the ploidy check
+and the bitwise dense-layer check, and stops if a program or library imports a
+DLL that neither Windows nor the package provides, or one for network access.
+Reads and references must be local files.
+
+With `MSYS2_ROOT` naming an MSYS2 installation that has the packages in
+[`msys2-packages.txt`](../../packaging/windows/msys2-packages.txt):
+
+```powershell
+pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
+  --recipe packaging/windows/recipes/wgse-deepvariant `
+  --channel conda-forge --output-dir out/conda --target-platform win-64
+```
 
 ## Installing
 

@@ -8,6 +8,7 @@ from wgsextract_cli.api._specs.tools import (
     ToolsCheckParams,
     ToolsInstallParams,
     ToolsListParams,
+    ToolsModelDeepvariantParams,
     ToolsNeedsParams,
     ToolsReadyParams,
     ToolsRemoveParams,
@@ -87,5 +88,19 @@ def register(
             "wgsextract_cli.commands.tools.model_clair3_onnx",
             "run_export",
             ToolsModelClair3OnnxParams,
+        )
+    )
+    deepvariant = model_subs.add_parser(
+        "deepvariant",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_tools-model-deepvariant"],
+        description=CLI_HELP["cmd_tools-model-deepvariant"],
+    )
+    add_arguments(deepvariant, ToolsModelDeepvariantParams)
+    deepvariant.set_defaults(
+        func=command_handler(
+            "wgsextract_cli.commands.tools.model_deepvariant",
+            "run_convert",
+            ToolsModelDeepvariantParams,
         )
     )

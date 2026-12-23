@@ -67,6 +67,9 @@ from .deepvariant_pipeline.models import (
     _SETUP as _SETUP,
 )
 from .deepvariant_pipeline.models import (
+    _WINDOWS_ALTERNATIVES as _WINDOWS_ALTERNATIVES,
+)
+from .deepvariant_pipeline.models import (
     DEFAULT_ARM64_IMAGE as DEFAULT_ARM64_IMAGE,
 )
 from .deepvariant_pipeline.models import (
@@ -441,16 +444,18 @@ def _native_gpu_preflight(native: native_deepvariant.NativeDeepVariant | None) -
 
 def _native_model(path: str, model_type: str, checkpoint: str | None) -> bool:
     """Whether wgse-deepvariant at ``path`` calls with this model here. On a
-    Mac, where Google's image can't run, the others are refused; on Linux
-    they run in the image (or Parabricks) as before, as do models the
+    Mac or Windows, where Google's image can't run, the others are refused; on
+    Linux they run in the image (or Parabricks) as before, as do models the
     installed build predates."""
     if not checkpoint and model_type in native_deepvariant.models():
         return native_deepvariant.qualified(path, model_type)
-    if sys.platform == "darwin":
+    if native_deepvariant.native_only():
         selection = "--checkpoint" if checkpoint else f"model {model_type}"
+        windows = sys.platform == "win32"
         raise WGSExtractError(
             f"wgse-deepvariant runs only the WGS model; DeepVariant {selection} "
-            f"isn't qualified on Apple Silicon. {_ARM64_ALTERNATIVES}"
+            f"isn't qualified on {'Windows' if windows else 'Apple Silicon'}. "
+            f"{_WINDOWS_ALTERNATIVES if windows else _ARM64_ALTERNATIVES}"
         )
     return False
 
