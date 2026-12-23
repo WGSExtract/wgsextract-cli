@@ -1284,15 +1284,23 @@ def test_3010_exited_child_pid_reuse_is_not_signalled(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process group cleanup")
-@pytest.mark.parametrize("confirmed", [False, True])
+@pytest.mark.parametrize(
+    ("confirmed", "exit_during_scan"), [(False, False), (True, False), (True, True)]
+)
 def test_3010_exited_child_group_cleanup_requires_confirmation(
     tmp_path: Path,
     confirmed: bool,
+    exit_during_scan: bool,
 ) -> None:
     if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
         pytest.skip("Remote supervisor integration needs its 30 GiB disk reserve")
     ready = tmp_path / "descendant-pid"
     record = tmp_path / "descendant-row"
+    stopped = tmp_path / "descendant-stopped"
+    run_id = "f" * 32
+    done = (
+        tmp_path / "src/wgsextract-cli/out/certify/remote-control" / (run_id + ".done")
+    )
     fake_ps = tmp_path / "ps"
     fake_ps.write_text(
         f"#!{sys.executable}\n"
@@ -1305,21 +1313,39 @@ def test_3010_exited_child_group_cleanup_requires_confirmation(
         "else:\n"
         f"    rows = subprocess.check_output([{shutil.which('ps')!r}, '-axo', "
         "'pid=,ppid=,pgid=,stat=,lstart='], text=True)\n"
-        "    print(rows, end='')\n"
-        "    for row in rows.splitlines():\n"
-        "        if row.split()[0] == ready.read_text(): record.write_text(row)\n",
+        "    table = {row.split()[0]: row for row in rows.splitlines()}\n"
+        "    row = table.get(ready.read_text())\n"
+        "    if not record.exists():\n"
+        "        parent = row.split()[1]\n"
+        "        record.write_text(row)\n"
+        # Hold this snapshot until the direct child has exited but cannot
+        # yet be reaped by the supervisor, which is waiting for our output.
+        f"        if {exit_during_scan!r}:\n"
+        f"            while not subprocess.check_output([{shutil.which('ps')!r}, '-o', "
+        "'stat=', '-p', parent], text=True).strip().startswith('Z'): time.sleep(0.01)\n"
+        "    elif row is None or row.split()[3].startswith('Z'):\n"
+        f"        assert not pathlib.Path({str(done)!r}).exists()\n"
+        f"        pathlib.Path({str(stopped)!r}).touch()\n"
+        "    print(rows, end='')\n",
         encoding="utf-8",
     )
     fake_ps.chmod(0o755)
+    # The extra case must also terminate on a broken supervisor that misses
+    # the descendant and writes .done without signalling it.
+    sleeper = (
+        "import pathlib, time\ndeadline = time.monotonic() + 300\n"
+        f"while time.monotonic() < deadline and not pathlib.Path({str(done)!r}).exists(): time.sleep(0.1)"
+        if exit_during_scan
+        else "import time; time.sleep(300)"
+    )
     script = (
         "import pathlib, subprocess, sys, time\n"
-        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'])\n"
+        f"child = subprocess.Popen([sys.executable, '-c', {sleeper!r}])\n"
         f"pathlib.Path({str(ready)!r}).write_text(str(child.pid))\n"
         f"while not pathlib.Path({str(record)!r}).exists(): time.sleep(0.01)\n"
         "time.sleep(0.2)\n"
         "print('child finished', flush=True)\n"
     )
-    run_id = "f" * 32
     with subprocess.Popen(
         [sys.executable, "-u", "-c", SUPERVISOR],
         env={
@@ -1339,8 +1365,8 @@ def test_3010_exited_child_group_cleanup_requires_confirmation(
         assert process.stdout.readline().strip() == "child finished"
         code = process.wait(timeout=15)
         output = process.stdout.read()
-    control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
-    assert (control / (run_id + ".done")).exists() is confirmed
+    assert done.exists() is confirmed
+    assert stopped.exists() is confirmed
     if confirmed:
         assert code == 0, output
     else:

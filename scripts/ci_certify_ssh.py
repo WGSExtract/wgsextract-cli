@@ -164,19 +164,19 @@ def safe_killpg(pgid, sig):
     os.killpg(pgid, sig)
 
 def active_posix_groups():
+    # A child not yet collected cannot have its PID reused during this scan.
+    # Follow its live row even if it exits while ps is returning the snapshot.
+    child_unreaped = child.poll() is None
     processes = posix_processes()
-    child_running = child.poll() is None
     # A descendant that changed groups or was reparented is still ours only
     # while its PID identifies the same live process. lstart has one-second
     # resolution: descendant identity assumes no full PID wrap in that second.
     # The direct child's exit is known exactly; never retain its recycled PID.
     descendants = {
         pid for pid, (_, _, state, started) in processes.items()
-        if not state.startswith("Z") and observed.get(pid) == started
-        and (pid != child.pid or child_running)
+        if not state.startswith("Z")
+        and (child_unreaped if pid == child.pid else observed.get(pid) == started)
     }
-    if child_running and child.pid in processes:
-        descendants.add(child.pid)
     while True:
         discovered = {pid for pid, (parent, _, state, _) in processes.items()
                       if parent in descendants and pid not in descendants
@@ -186,7 +186,10 @@ def active_posix_groups():
         descendants.update(discovered)
     observed.clear()
     observed.update({pid: processes[pid][3] for pid in descendants})
-    return {processes[pid][1] for pid in descendants if 1 < processes[pid][1] <= 0x7FFFFFFF}
+    # An exited child alone no longer justifies signalling its old group.
+    child_running = child.poll() is None
+    return {processes[pid][1] for pid in descendants
+            if (pid != child.pid or child_running) and 1 < processes[pid][1] <= 0x7FFFFFFF}
 
 admission = None
 try:
