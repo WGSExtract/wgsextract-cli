@@ -108,6 +108,7 @@ from .short_reads import (
     bwa_mem2_index_ready,
     bwa_mem3_command,
     disk_fallback,
+    fit_mem3,
     require_bwa_mem3_index,
     short_read_command,
     stand_in_label,
@@ -298,7 +299,20 @@ def _plan_bwa(
     reads, read_length = job.input_reads
     original = setup
     if mem3 is not None:
-        aligner = mem3
+        aligner = (
+            fit_mem3(
+                job,
+                mem3,
+                setup.ref,
+                threads=setup.threads,
+                memory=setup.sort_budget,
+                samblaster=samblaster,
+                reads=reads,
+                read_length=read_length,
+                additional_ram_bytes=additional_ram_bytes,
+            )
+            or mem3
+        )
         dense_suffix_array.other_aligner(
             aligner.binary, enabled=bool(job.dense_suffix_array)
         )

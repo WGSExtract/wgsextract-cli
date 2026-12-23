@@ -1,0 +1,12 @@
+--- a/src/FMI_search.cpp
++++ b/src/FMI_search.cpp
+@@ -221,0 +222 @@
++#include "compact_load.h"
+@@ -908 +909 @@
+-    compact::load_checkpoints(cpstream, cp_occ, reference_seq_len, sentinel_index);
++    compact::load_checkpoints(cpstream, cp_occ, reference_seq_len, sentinel_index, cp_file_name, load_nt);
+@@ -967,2 +968,2 @@
+-    compact::load_high_bits(cpstream, sa_ms_byte, disk_samples);
+-    compact::load_even(cpstream, sa_ls_word, disk_samples);
++    compact::load_high_bits(cpstream, sa_ms_byte, disk_samples, cp_file_name, load_nt);
++    compact::load_even(cpstream, sa_ls_word, disk_samples, cp_file_name, load_nt);

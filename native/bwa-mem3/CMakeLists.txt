@@ -7,9 +7,9 @@ FetchContent_Declare(mem3
     URL https://github.com/fg-labs/bwa-mem3/archive/refs/tags/v0.16.0.tar.gz
     URL_HASH SHA256=28f7e4be7cf359e97b59f2925bb67b27905058c13e6c8af08507b13f2c10662c
     SOURCE_SUBDIR unused)
-# A newer sse2neon than the one bwa-mem2 and minimap2 declare as "neon" (Apple Silicon only:
+# A newer sse2neon than the one bwa-mem2 and minimap2 declare as "neon" (ARM only:
 # x86-64 builds use the SSE and AVX intrinsics themselves).
-if(APPLE)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
     FetchContent_Declare(mem3_neon
         URL https://github.com/DLTcollab/sse2neon/archive/92f6de174717aef09033ad21568d5bb9e5470404.tar.gz
         URL_HASH SHA256=c6b1abea2debdd534a3845e9079a99cac1c585ded4f8822676e6734ff3d55acb
@@ -162,7 +162,7 @@ set(mem3_tier_flags_avx -mavx -mpopcnt)
 set(mem3_tier_flags_avx2 -mavx -mavx2 -mpopcnt)
 set(mem3_tier_flags_avx512bw -mavx -mavx2 -mavx512f -mavx512bw -mpopcnt)
 set(mem3_definitions ENABLE_PREFETCH V17=1 MATE_SORT=0 USE_MIMALLOC=1)
-if(APPLE)
+if(mem3_neon_SOURCE_DIR)
     list(APPEND mem3_definitions APPLE_SILICON=1 __SSE__=1 __SSE2__=1 __SSE3__=1 __SSSE3__=1
         __SSE4_1__=1 __SSE4_2__=1 CACHE_LINE_BYTES=128)
 endif()
@@ -177,7 +177,7 @@ function(mem3_core target source_dir)
     target_include_directories(${target} SYSTEM PUBLIC "${source_dir}")
     target_compile_options(${target} PRIVATE -O3 -UNDEBUG
         $<$<COMPILE_LANGUAGE:CXX>:-fpermissive> -w)
-    if(APPLE)
+    if(mem3_neon_SOURCE_DIR)
         target_include_directories(${target} SYSTEM PUBLIC "${mem3_neon_SOURCE_DIR}")
     else()
         target_compile_options(${target} PRIVATE -mavx2)
@@ -206,6 +206,11 @@ function(mem3_core target source_dir)
     endif()
     set_target_properties(${target} PROPERTIES INTERPROCEDURAL_OPTIMIZATION ${WGSE_MEM3_LTO})
 endfunction()
+
+if(WGSE_MEM3_COMPACT_ONLY)
+    add_subdirectory(compact)
+    return()
+endif()
 
 # A patched copy of src/: main() becomes a function of the wrapper, and @PG VN gains
 # a -wgse-<version> suffix.

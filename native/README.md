@@ -1421,6 +1421,11 @@ is dated 2024-08-21.
 
 ## Building
 
+For the optional [compact CPU mapper](bwa-mem3/compact/README.md), use
+`-DWGSE_MEM3_COMPACT_ONLY=ON` in a separate build directory. It installs
+`wgse-bwa-mem3-compact` alongside the usual aligners without replacing
+the index builder or the GPU builds.
+
 Requires Xcode command-line tools and CMake 3.24 or later. Upstream sources are
 downloaded at pinned SHA-256 hashes.
 

@@ -195,6 +195,22 @@ bwa-mem2 where it used to pick bwa, and a re-run gives a different BAM; it
 logs when it does. To compare runs, pin the aligner with `--aligner bwa` (or
 `--aligner bwa-mem2`).
 
+### Compact bwa-mem3
+
+On Linux x86-64 with AVX2, Linux ARM64 and Apple silicon, you can
+[build the optional CPU mapper](../native/bwa-mem3/compact/README.md)
+and put `wgse-bwa-mem3-compact` on `PATH`. It isn't in the default install.
+Keep the standard stride-8 bwa-mem3 or bwa-mem2 index.
+
+`reads align` and `reads realign` keep stock bwa-mem3 when it fits.
+When it doesn't, they can use compact for `--aligner bwa-mem3` or in
+place of `bwa` (including when `auto` chooses `bwa`). The estimate must
+fit available RAM, including sorting and duplicate marking. If neither
+build fits, an explicit request with compact installed stops before
+mapping; otherwise the usual BWA selection continues. `--native-aligners off`
+disables compact. It doesn't support `--fast`, bwa-mem2 output or GPU mapping.
+See [measured memory and time](memory-profile-16gb.md#compact-bwa-mem3).
+
 ### bwa-mem3 on Linux
 
 [bwa-mem3](https://github.com/fg-labs/bwa-mem3) writes bwa's exact

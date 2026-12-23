@@ -27,6 +27,7 @@ from tests.test_native_aligners import (
     _native,
     _prepared_short_reads,
     _run_realign,
+    sparse_truncate,
 )
 from tests.test_native_aligners import (
     _install_build as _base_install_build,
@@ -108,7 +109,8 @@ def _install_bwa_mem3(
     path = _base_install_bwa_mem3(
         bindir, name=name, capabilities=caps, mem2=mem2, real_bin=real_bin
     )
-    return _wrap_fast_probes(path, capabilities=caps, version="0.16.0")
+    version = "0.16.0-compact" if name == "wgse-bwa-mem3-compact" else "0.16.0"
+    return _wrap_fast_probes(path, capabilities=caps, version=version)
 
 
 def _install_build(bindir, engine, capabilities=None, status=0, real=None):
@@ -251,6 +253,58 @@ def test_a_mac_short_of_ram_for_bwa_mem3_aligns_with_bwa(tmp_path, mem3_bin, ram
 
     assert _mapper(bam).startswith("bwa mem ")
     assert _native(result) == {} and not result.warnings
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("aligner", ["bwa", "bwa-mem3"])
+@pytest.mark.parametrize(
+    ("available", "binary"), [(12, "wgse-bwa-mem3-compact"), (24, "wgse-bwa-mem3")]
+)
+def test_compact_only_when_stock_pipeline_does_not_fit(
+    tmp_path, mem3_bin, ram, aligner, available, binary
+):
+    reads = _mem3_reads(tmp_path)
+    sparse_truncate(Path(reads.ref + ".bwt.2bit.64"), 9 * GIB)
+    _install_bwa_mem3(mem3_bin)
+    _install_bwa_mem3(mem3_bin, name="wgse-bwa-mem3-compact")
+    ram(16 * GIB if available == 12 else 32 * GIB, available=available * GIB)
+
+    bam, result = _align(reads, tmp_path / "out", "--aligner", aligner)
+
+    assert _mapper(bam).startswith(binary + " ")
+    assert result.metrics["bwa_mem3_mode"] == "compat=bwa-mem"
+    assert result.metrics["native_aligner_backend"] == (
+        "cpu" if available == 12 else "metal"
+    )
+
+
+@pytest.mark.usefixtures("apple_silicon")
+def test_compact_refuses_when_sorting_would_exceed_ram(tmp_path, mem3_bin, ram):
+    reads = _mem3_reads(tmp_path)
+    sparse_truncate(Path(reads.ref + ".bwt.2bit.64"), 9 * GIB)
+    _install_bwa_mem3(mem3_bin, name="wgse-bwa-mem3-compact")
+    ram(16 * GIB, available=8 * GIB + GIB // 4)
+
+    with pytest.raises(WGSExtractError, match="compact bwa-mem3.*including sorting"):
+        _align(reads, tmp_path / "out", "--aligner", "bwa-mem3")
+
+
+@pytest.mark.usefixtures("linux")
+def test_auto_can_use_compact_alone_unless_native_builds_are_off(
+    tmp_path, mem3_bin, ram
+):
+    reads = _mem3_reads(tmp_path)
+    _bloat_0123(reads.ref)
+    sparse_truncate(Path(reads.ref + ".bwt.2bit.64"), 9 * GIB)
+    _install_bwa_mem3(mem3_bin, name="wgse-bwa-mem3-compact")
+    ram(16 * GIB, available=10 * GIB)
+
+    compact, _ = _align(reads, tmp_path / "compact")
+    plain, _ = _align(reads, tmp_path / "plain", "--native-aligners", "off")
+
+    assert _mapper(compact).startswith("wgse-bwa-mem3-compact mem --compat=bwa-mem ")
+    assert _mapper(plain).startswith("bwa mem ")
+    assert _samtools("view", compact) == _samtools("view", plain)
 
 
 @pytest.mark.usefixtures("apple_silicon")

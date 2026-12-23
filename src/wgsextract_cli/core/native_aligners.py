@@ -63,6 +63,7 @@ MINIMUM_VERSIONS = {
 # (@PG aside; native/README.md).
 BWA_MEM3_COMPAT = {"bwa": "bwa-mem", "bwa-mem2": "bwa-mem2"}
 BWA_MEM3_FAST = "--fast"
+COMPACT_MEM3 = "wgse-bwa-mem3-compact"
 # The oldest Bioconda bwa-mem3 that stands in on Linux (find_bwa_mem3): the
 # release whose --compat records were checked against bwa's and bwa-mem2's.
 BIOCONDA_BWA_MEM3_MINIMUM = (0, 16, 0)
@@ -205,6 +206,8 @@ class AlignerCommand:
         ``engine``, or wgse-bwa-mem2 when it maps without the .0123 file."""
         if self.engine == "bwa-mem2" and self.native and not self.native.reads_0123:
             return "wgse-bwa-mem2"
+        if self.binary == COMPACT_MEM3:
+            return "bwa-mem3-compact"
         return self.engine
 
     @property
@@ -491,6 +494,37 @@ def _check(tool: str, binary: str, path: str) -> NativeAligner:
         metal_available=document.get("metal_available") is True,
         cuda_available=document.get("cuda_available") is True,
         cuda_hardware_supported=document.get("cuda_hardware_supported") is True,
+    )
+
+
+def find_compact_mem3(setting: str | None) -> NativeAligner | None:
+    """The optional CPU-only mapper uses the upstream version command."""
+    if native_setting(setting) == "off" or not (
+        apple_silicon()
+        or platform.system() == "Linux"
+        and platform.machine().lower() in {"x86_64", "amd64", "aarch64", "arm64"}
+    ):
+        return None
+    path = build_path(COMPACT_MEM3)
+    if not path:
+        return None
+    try:
+        result = run_captured([path, "version"], timeout=_PROBE_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        logging.warning("Cannot run %s version: %s", path, error)
+        return None
+    version = result.stdout.partition("\n")[0].strip()
+    if result.returncode or version != "0.16.0-compact":
+        logging.warning("Skipping %s: expected compact bwa-mem3 0.16.0.", path)
+        return None
+    return NativeAligner(
+        "bwa-mem3",
+        COMPACT_MEM3,
+        path,
+        path,
+        version,
+        version.removesuffix("-compact"),
+        False,
     )
 
 
