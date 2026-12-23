@@ -9,6 +9,7 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
@@ -385,6 +386,57 @@ def test_2896_sorted_copy_needs_current_files_in_read_scope(tmp_path: Path) -> N
     stamps[str(index)] = list(file_stamp(index.lstat()))
     copy.write_bytes(b"replacement")
     assert verified_sorted_copy(source, guard, stamps) is None
+
+
+@pytest.mark.parametrize(
+    ("live_inode", "saved_inode", "matches"),
+    [
+        (20614310289346718769086466, 20614310289346718769086466, True),
+        (20614310289346718769086466, 20614310289346718769086466 + (1 << 64), False),
+        (
+            20614310289346718769086466,
+            20614310289346718769086466 & ((1 << 64) - 1),
+            False,
+        ),
+        (9223372036854775809, -9223372036854775807, True),
+        (7, 7.0, False),
+        (1, True, False),
+        (7, "7", False),
+        (7, 7 - (1 << 65), False),
+    ],
+)
+def test_2992_sorted_copy_compares_full_unsigned_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    live_inode: int,
+    saved_inode: object,
+    matches: bool,
+) -> None:
+    folder = tmp_path.resolve()
+    source = folder / "calls.vcf"
+    copy = folder / "calls_sorted.vcf.gz"
+    index = folder / "calls_sorted.vcf.gz.csi"
+    files = (source, copy, index)
+    for path in files:
+        path.write_bytes(b"fixture")
+    lstat = Path.lstat
+
+    def stat_with_inode(path: Path, *args: Any, **kwargs: Any) -> Any:
+        info = lstat(path, *args, **kwargs)
+        if path not in files:
+            return info
+        fields = {
+            name: getattr(info, name) for name in dir(info) if name.startswith("st_")
+        }
+        fields["st_ino"] = live_inode
+        return SimpleNamespace(**fields)
+
+    # The kernel metadata seam supplies an exact ReFS or NTFS identifier.
+    monkeypatch.setattr(Path, "lstat", stat_with_inode)
+    stamps = {str(path): list(file_stamp(path.lstat())) for path in files}
+    stamps[str(source)][1] = saved_inode
+    found = verified_sorted_copy(source, PathGuard([folder]), stamps)
+    assert found == (copy if matches else None)
 
 
 @needs_htslib

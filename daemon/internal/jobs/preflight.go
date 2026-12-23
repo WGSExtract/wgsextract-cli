@@ -68,7 +68,7 @@ type PreflightContext struct {
 	VariantVerdictsPath   string            `json:"variant_verdicts_path,omitempty"`
 
 	// A single native Library decision, only for vcf/index estimates.
-	SortedVCFStamps map[string][5]int64 `json:"sorted_vcf_stamps,omitempty"`
+	SortedVCFStamps map[string][5]json.Number `json:"sorted_vcf_stamps,omitempty"`
 }
 
 // Clone returns a defensive copy of pctx preserving nil vs non-nil empty Allowed.

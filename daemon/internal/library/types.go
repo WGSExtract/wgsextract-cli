@@ -70,12 +70,14 @@ const (
 // On Windows, CtimeNs holds NTFS ChangeTime (for internal cache invalidation) while
 // BirthTimeNs holds CreationTime (matching Python's stat_identity_time_ns).
 type FileStamp struct {
-	Dev         uint64 `json:"dev"`
-	Ino         uint64 `json:"ino"`
-	Size        int64  `json:"size"`
-	MtimeNs     int64  `json:"mtime_ns"`
-	CtimeNs     int64  `json:"ctime_ns"`
-	BirthTimeNs int64  `json:"birthtime_ns"`
+	Dev               uint64 `json:"dev"`
+	Ino               uint64 `json:"ino"`
+	Ino128            string `json:"ino128,omitempty"`
+	Ino128Unavailable bool   `json:"ino128_unavailable,omitempty"`
+	Size              int64  `json:"size"`
+	MtimeNs           int64  `json:"mtime_ns"`
+	CtimeNs           int64  `json:"ctime_ns"`
+	BirthTimeNs       int64  `json:"birthtime_ns"`
 }
 
 // Tuple returns the 5-element integer stamp matching Python's file_stamp().
