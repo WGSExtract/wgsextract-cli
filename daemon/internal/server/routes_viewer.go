@@ -302,7 +302,8 @@ type viewerLibraryTrackGroup struct {
 }
 
 type viewerLibraryTracksResponse struct {
-	Groups []viewerLibraryTrackGroup `json:"groups"`
+	Truncated bool                      `json:"truncated"`
+	Groups    []viewerLibraryTrackGroup `json:"groups"`
 }
 
 type viewerRemoteImportRequest struct {
@@ -1447,6 +1448,7 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 
 	ws := s.snapshotWorkspace()
 	groups := make([]viewerLibraryTrackGroup, 0)
+	truncated := false
 	seen := make(map[string]struct{})
 
 	addLibraryFiles := func(files []library.LibraryFile, extraDirs map[string]struct{}) []viewerLibraryTrackItem {
@@ -1491,6 +1493,7 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 			JobEpoch:        jobEpoch,
 		}, true)
 		if err == nil && snap != nil {
+			truncated = snap.Truncated
 			for _, person := range snap.People {
 				dirs := make(map[string]struct{})
 				if person.Location != "" {
@@ -1615,7 +1618,7 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	writeJSON(w, http.StatusOK, viewerLibraryTracksResponse{Groups: groups})
+	writeJSON(w, http.StatusOK, viewerLibraryTracksResponse{Groups: groups, Truncated: truncated})
 }
 
 func (s *Server) handleViewerAddTrack(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {

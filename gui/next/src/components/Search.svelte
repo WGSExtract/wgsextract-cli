@@ -1,11 +1,16 @@
 <script lang="ts">
+  import LibraryLimitNotice from "./LibraryLimitNotice.svelte";
   import { Search, X } from "@lucide/svelte";
   import Avatar from "./Avatar.svelte";
+  import { useLibraryCatalog } from "../library-catalog-context.ts";
   import { desktopLocation } from "../desktop-location.ts";
   import type { GenomeFile, Person } from "../library.ts";
   import { navigate } from "../router.ts";
   import { searchEntries } from "../search.ts";
   import { text } from "../strings.ts";
+  import { message } from "../locale.ts";
+
+  const catalog = useLibraryCatalog();
 
   let { people, unassigned, canAdd }: { people: Person[]; unassigned: GenomeFile[]; canAdd: boolean } = $props();
   const { installed, remote } = desktopLocation();
@@ -77,6 +82,7 @@
       <X size={16} aria-hidden="true" />
     </button>
   </div>
+  <div class="search-notice"><LibraryLimitNotice /></div>
   {#if results.length}
     <ul class="search-results">
       {#each results as result (result.key)}
@@ -89,11 +95,16 @@
       {/each}
     </ul>
   {:else}
-    <p class="search-empty" role="status">{text.noSearchResults}</p>
+    <p class="search-empty" role="status">
+      {catalog.truncated() ? message("next.library.limit.notListed") : text.noSearchResults}
+    </p>
   {/if}
 </dialog>
 
 <style>
+  .search-notice {
+    margin-inline: 14px;
+  }
   .search-trigger,
   .search-field {
     display: flex;
