@@ -2899,6 +2899,66 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   assert.equal(await gvcf.getByRole("button", { name: "Compare genotypes" }).count(), 0);
 });
 
+async function expectOwnershipProblem(form, reason) {
+  const alert = form.getByRole("alert");
+  await alert.waitFor();
+  assert.match(await alert.innerText(), reason);
+  assert.match(await alert.innerText(), /Original\/genome-config\.toml/);
+  assert.equal(await form.getByRole("button", { name: "Refresh library" }).count(), 0);
+}
+
+test("#2998: Move file names unrestored catalogs and offers a refresh", async (t) => {
+  const { url } = await sharedRealEditsPreview(t, { assignable: true });
+  const page = await (await openBrowser(t)).newPage();
+  await page.route(`**/v1/library/files/${fileId}/person`, (route) =>
+    route.fulfill({
+      status: 500,
+      json: {
+        error: { code: "ownership_restore_failed", reason: "restore_failed", path: "Original/genome-config.toml" },
+      },
+    })
+  );
+  await page.goto(`${url}${personPage}`);
+  await page.getByLabel("Actions for fixture.cram").click();
+  await page.getByRole("button", { name: "Move to another person…" }).click();
+  await page.getByRole("button", { name: "Move file", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  assert.match(await dialog.getByRole("alert").innerText(), /Original\/genome-config\.toml.*move the file again/i);
+  await dialog.getByRole("button", { name: "Refresh library" }).waitFor();
+});
+
+test("#2998: Add file identifies the online-only catalog blocking assignment", async (t) => {
+  const { url } = await sharedRealEditsPreview(t, { assignable: true });
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/library/register", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: { code: "library_truncated", reason: "online_only", path: "Original/genome-config.toml" } },
+    })
+  );
+  await page.goto(`${url}/next/`);
+  await page.getByRole("link", { name: "Choose a person", exact: true }).click();
+  await page.getByLabel("Whose is it?").selectOption({ label: "Bob" });
+  await page.getByRole("button", { name: "Add file", exact: true }).click();
+  await expectOwnershipProblem(page.getByRole("main"), /available offline/i);
+});
+
+test("#2998: Move file identifies the unreadable catalog blocking reassignment", async (t) => {
+  const { url } = await sharedRealEditsPreview(t, { assignable: true });
+  const page = await (await openBrowser(t)).newPage();
+  await page.route(`**/v1/library/files/${fileId}/person`, (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: { code: "library_truncated", reason: "unreadable", path: "Original/genome-config.toml" } },
+    })
+  );
+  await page.goto(`${url}${personPage}`);
+  await page.getByLabel("Actions for fixture.cram").click();
+  await page.getByRole("button", { name: "Move to another person…" }).click();
+  await page.getByRole("button", { name: "Move file", exact: true }).click();
+  await expectOwnershipProblem(page.getByRole("dialog"), /couldn’t read/i);
+});
+
 test(
   "#2061: a flagged file assigned to Bob keeps its receipt and placement after reload",
   { timeout: 45_000 },

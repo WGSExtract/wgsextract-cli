@@ -204,9 +204,10 @@ type Service struct {
 	inflight   *inflightScan
 	bgClosed   bool
 
-	bgCtx    context.Context
-	bgCancel context.CancelFunc
-	bgWG     sync.WaitGroup
+	bgCtx          context.Context
+	bgCancel       context.CancelFunc
+	bgWG           sync.WaitGroup
+	ownershipProbe chan struct{}
 
 	diskWriteMu  sync.Mutex
 	flushTimerMu sync.Mutex
@@ -256,10 +257,11 @@ func NewService(opts Options) *Service {
 	opts.ReferenceRoots = append([]string(nil), opts.ReferenceRoots...)
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	svc := &Service{
-		opts:     opts,
-		cache:    newScanCache(),
-		bgCtx:    bgCtx,
-		bgCancel: bgCancel,
+		opts:           opts,
+		cache:          newScanCache(),
+		bgCtx:          bgCtx,
+		bgCancel:       bgCancel,
+		ownershipProbe: make(chan struct{}, 1),
 	}
 	if strings.TrimSpace(opts.CacheDir) != "" {
 		svc.cache.onDirty = svc.scheduleDiskFlush
@@ -3036,6 +3038,7 @@ type mutationInventory struct {
 	reg                  *RegistryFile
 	regStamp             *FileStamp
 	regLoadedRevision    string
+	ownershipTransferred bool
 	lib                  *Library
 	locations            map[string]string
 	stamps               map[string]FileStamp

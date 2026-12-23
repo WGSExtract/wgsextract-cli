@@ -184,6 +184,7 @@ external locations or replace config values.
 | `POST /v1/library/files/{id}/visibility` | Unlist or restore an existing file |
 | `POST /v1/library/files/visibility` | Batch-unlist or restore multiple files without deleting them |
 | `POST /v1/library/files/origin` | Mark one or more files as `lab` originals or `generated` outputs |
+| `POST /v1/library/files/{id}/person` | Assign a listed file to another person without moving it on disk |
 | `GET /v1/disks` | Free, total and job-reserved bytes for each allowed folder's filesystem |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |
@@ -826,6 +827,24 @@ the request (409 `library_changed`). Refresh the inventory and review the
 change again; don't resubmit with a new version automatically. An exact
 retry of the latest successful registration can recover its receipt
 without making another edit.
+
+The 2,000-file display limit doesn't prevent registration or reassignment.
+For incomplete lists, the server checks for additional person catalogs up
+to three folders below each root, stopping at each person’s folder. This
+check has a two-second budget, up to 2,000 folders and 16 MiB of additional
+catalogs. An unreadable folder or catalog only blocks an edit if it contains
+the file, is the requested destination, or a record links it to this file.
+If the check can't finish, the server returns 409 `library_truncated` before
+writing, with the affected `path` and a `reason`: `unreadable`, `online_only`,
+`link` or `limit`. Check access or reduce the number or size of the catalogs
+before trying again. Without a My Genomes root, the registry assignment takes
+precedence and catalog files stay unchanged. Deleting outputs still requires
+a complete file list.
+
+If a source catalog update fails, the server tries to restore every catalog
+it already saved. If any restore fails, it logs the failure and returns
+500 `ownership_restore_failed` with the affected catalog paths in `path`,
+separated by semicolons. Refresh the Library, then move the file again.
 
 - To rename a person or change their note, send `{version, name, note}` to
   their edit route. Use an empty string to clear a note.
