@@ -48,7 +48,7 @@ func TestSniffImageTypeAndRejectsSVG(t *testing.T) {
 }
 
 func TestDetectUploadAndDeletePersonPhotoPrecedence(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	aliceDir := filepath.Join(root, "Alice_Smith")
 	if err := os.MkdirAll(aliceDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -144,7 +144,7 @@ func TestDetectUploadAndDeletePersonPhotoPrecedence(t *testing.T) {
 
 	// On Unix, symlinked person_photo.jpg target must be refused on upload.
 	if runtime.GOOS != "windows" {
-		outside := filepath.Join(t.TempDir(), "secret.jpg")
+		outside := filepath.Join(realTempDir(t), "secret.jpg")
 		_ = os.WriteFile(outside, testJPEGBytes, 0o644)
 		if err := os.Symlink(outside, filepath.Join(aliceDir, "person_photo.jpg")); err != nil {
 			t.Fatal(err)
@@ -157,7 +157,7 @@ func TestDetectUploadAndDeletePersonPhotoPrecedence(t *testing.T) {
 }
 
 func TestPhotoMutationsEnforceStateDirIsolation(t *testing.T) {
-	base := t.TempDir()
+	base := realTempDir(t)
 	genomes := filepath.Join(base, "genomes")
 	browseRoot := filepath.Join(base, "browse_root")
 	aliceDir := filepath.Join(genomes, "Alice")
@@ -226,7 +226,7 @@ func TestPhotoMutationsEnforceStateDirIsolation(t *testing.T) {
 }
 
 func TestAvatarDetectionRespectsScanEntryBudget(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	aliceDir := filepath.Join(root, "Alice")
 	if err := os.MkdirAll(aliceDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -409,7 +409,7 @@ func TestGenerateAndCachePhotoThumbnails(t *testing.T) {
 	}
 
 	// 5. Confined disk cache write, read, stale-etag prune, and invalidation.
-	stateDir := t.TempDir()
+	stateDir := realTempDir(t)
 	pid := "0123456789abcdef0123456789abcdef"
 	oldETag := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	newETag := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

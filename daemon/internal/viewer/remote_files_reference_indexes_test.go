@@ -671,7 +671,7 @@ func TestSQLite_SharedBudgetAndBoundedRecordDecoding(t *testing.T) {
 	binary.BigEndian.PutUint32(dbBytes[2*pageSize:2*pageSize+4], 4)
 	binary.BigEndian.PutUint32(dbBytes[3*pageSize:3*pageSize+4], 0)
 
-	dbPath := filepath.Join(t.TempDir(), "overflow.sqlite")
+	dbPath := filepath.Join(realViewerTempDir(t), "overflow.sqlite")
 	if err := os.WriteFile(dbPath, dbBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -711,7 +711,7 @@ func TestSQLite_SharedBudgetAndBoundedRecordDecoding(t *testing.T) {
 // even with a hardlink to the same SQLite inode), and validation rejects oversized chrom names while
 // ignoring arbitrary extra metadata keys.
 func TestRsidIndex_RootIdentityPinnedAndValidationBounds(t *testing.T) {
-	parent := t.TempDir()
+	parent := realViewerTempDir(t)
 	refDir := filepath.Join(parent, "ref")
 	if err := os.MkdirAll(filepath.Join(refDir, "downloads"), 0o755); err != nil {
 		t.Fatal(err)

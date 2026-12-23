@@ -16,7 +16,7 @@ import (
 // Classic reads share the stat-validated config document, but saves and external
 // edits must be visible immediately through every reader.
 func TestClassicConfigDocumentCache(t *testing.T) {
-	dir := t.TempDir()
+	dir := realServerTempDir(t)
 	configPath := filepath.Join(dir, "config.toml")
 	writeConfig := func(text string) {
 		t.Helper()
