@@ -188,6 +188,7 @@
       {@const handlers = boundCoverageCallbacks(scopeKey, file.path)}
       {#key `${person?.id ?? "unassigned"}:qc/coverage:${file.id}:${file.path ?? ""}`}
         <PersonCalcStatus
+          repairContext={{ person, file: file }}
           op="qc/coverage"
           starting={calcState.starting}
           job={calcState.job}

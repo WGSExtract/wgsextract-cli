@@ -170,6 +170,7 @@
       {#if confirmAnalysis && tools.library && tools.jobs && !resolved.tasksPerson}
         <BatchTasks
           people={tools.library.people}
+          unassigned={tools.library.unassigned}
           jobs={tools.jobs}
           {batch}
           confirm={confirmAnalysis}
