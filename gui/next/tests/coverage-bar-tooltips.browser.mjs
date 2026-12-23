@@ -363,6 +363,35 @@ test(
 );
 
 test(
+  "#3026: moving over a bar after scrolling it out and back restores its tooltip",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, coverage } = await openCoveragePage(t, { viewport: { width: 1280, height: 220 } });
+    const label = `${longClippedName}: 1,000× (above chart scale)`;
+    const bar = coverage.getByRole("button", { name: label }); // locator-guard: dynamic — fixture clipped chromosome bar label
+    const tooltip = page.getByRole("tooltip");
+    await bar.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const box = await bar.boundingBox();
+    assert.ok(box);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await tooltip.waitFor();
+
+    await page.mouse.wheel(0, 200);
+    await tooltip.waitFor({ state: "hidden" });
+    await page.mouse.wheel(0, -200);
+    await page.waitForFunction(
+      ({ x, y, label }) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label") === label,
+      { x, y, label }
+    );
+    await page.mouse.move(x, y + 3);
+    assert.equal(await tooltip.isVisible(), true, "Moving within the bar must restore its tooltip");
+    assert.ok((await tooltip.innerText()).includes(longClippedName));
+  }
+);
+
+test(
   "#2742: latest deliberate input wins across hover -> Escape -> Tab, Enter/Space toggles, touch pin over stale hover, and blur",
   { timeout: 45_000 },
   async (t) => {

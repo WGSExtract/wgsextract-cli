@@ -108,7 +108,6 @@ test(
       if (params.ref !== "/data/unknown.fa") estimate.retains_combined_kit = !params.ref;
       return route.fulfill({ response, json: estimate });
     });
-    await page.reload();
     await page.goto(`${url}/next/task/microarray/${slugFor(person.id)}`);
     await page.getByRole("heading", { name: `Microarray files for ${person.name}` }).waitFor();
     assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
