@@ -86,6 +86,33 @@ class WindowsSetupEnvironmentTests(unittest.TestCase):
             self.assertEqual(len([c for c in calls if c.startswith("run|")]), 2)
             launcher = (root / "wgsextract.cmd").read_text()
             self.assertIn("--environment default", launcher)
+            # Run the actual machine compileall command without elevated setup.
+            compile_line = next(
+                line.strip()
+                for line in (ROOT / "install_windows.bat").read_text().splitlines()
+                if "pixi run" in line and "compileall" in line
+            )
+            batch = root / "compileall.bat"
+            batch.write_text(
+                "@echo off\nsetlocal EnableDelayedExpansion\n" + compile_line + "\n"
+            )
+            result = subprocess.run(
+                ["cmd.exe", "/d", "/c", str(batch)],
+                env={
+                    **env,
+                    "PATH": str(pixi_home / "bin") + os.pathsep + os.environ["PATH"],
+                    "SCRIPT_DIR": str(root) + "\\",
+                    "WGSE_MACHINE_CLI": str(root),
+                },
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(
+                "compileall", (root / "calls.txt").read_text().splitlines()[-1]
+            )
 
 
 if __name__ == "__main__":

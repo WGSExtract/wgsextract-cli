@@ -3,6 +3,7 @@
   import { desktop, type DesktopSettings } from "./api.ts";
   import {
     appendLog,
+    setupNeedsAttention,
     claimOneShotAutoRunSetup,
     installAllowed,
     startupSetupAllowed,
@@ -76,7 +77,10 @@
       if (outcome.status === "failed") error = outcome.error || t.setupFailed;
       else status = outcome.status === "warning" ? t.setupWarning : t.setupDone;
       setup = { ...setup, lastRun: outcome.status };
-      if (outcome.status !== "failed") finished();
+      if (outcome.status !== "failed") {
+        await load();
+        finished();
+      }
     } catch (cause) {
       if (controller.signal.aborted) status = t.setupCancelled;
       else error = cause instanceof Error ? cause.message : t.setupFailed;
@@ -101,8 +105,7 @@
   class="setup-runtime"
   open={!!active ||
     !!error ||
-    setup?.lastRun === "warning" ||
-    setup?.lastRun === "failed" ||
+    setupNeedsAttention(setup) ||
     (setup?.lastRun !== "ok" && !setup?.cliRuntimeReady && installAllowed(settings.network)) ||
     undefined}
 >
@@ -144,6 +147,7 @@
     </div>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
+  {#if setup?.cliRuntimeError}<p role="alert">{setup.cliRuntimeError}</p>{/if}
   <SetupLog {log} />
 </details>
 {#if status}<p role="status">{status}</p>{/if}

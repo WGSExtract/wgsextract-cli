@@ -13,6 +13,7 @@ export type SetupRun = {
   steps: SetupStep[];
   lastRun?: "ok" | "warning" | "failed";
   cliRuntimeReady?: boolean;
+  cliRuntimeError?: string;
 };
 
 export function shouldQueueStartupAutoRunSetup({
@@ -122,4 +123,8 @@ async function readSetupStream(
       setupLabel("progressClosed", "The progress connection closed. Check installed tools before trying again.")
     );
   return outcome;
+}
+
+export function setupNeedsAttention(setup: SetupRun | undefined): boolean {
+  return !!setup?.cliRuntimeError || setup?.lastRun === "warning" || setup?.lastRun === "failed";
 }

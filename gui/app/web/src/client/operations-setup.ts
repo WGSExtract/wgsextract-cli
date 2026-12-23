@@ -130,6 +130,13 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
         );
         if (!signal.aborted && isBundleTokenCurrent(bundleToken) && state.setupRun?.status && state.setupRun.status !== "running") {
             await persistSetupRun(bundleToken);
+            if (state.cliRuntimeError) {
+                const runtime = await api<{ cliRuntimeError?: string; cliRuntimeReady?: boolean }>("/api/next/setup", { method: "POST", body: {} });
+                if (isBundleTokenCurrent(bundleToken)) {
+                    state.cliRuntimeError = runtime.cliRuntimeError;
+                    state.cliRuntimeReady = runtime.cliRuntimeReady === true;
+                }
+            }
         }
     }
     catch (error) {

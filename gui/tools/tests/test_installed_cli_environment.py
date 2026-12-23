@@ -84,3 +84,52 @@ class InstalledCliEnvironmentTests(unittest.TestCase):
             )
             self.assertEqual(result.stderr.count("Replaced saved environment"), 1)
             self.assertFalse(record.with_suffix(".pending").exists())
+
+    def test_capture_retries_transient_replace_and_preserves_record_on_exhaustion(self):
+        import io
+        import json
+        import sys
+
+        spec = importlib.util.spec_from_file_location("installed_cli", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        payload = json.dumps(
+            {
+                "environment_variables": {
+                    "CONDA_PREFIX": sys.prefix,
+                    "PATH": str(Path(sys.executable).parent),
+                }
+            }
+        ).encode()
+        original_replace = Path.replace
+        for failures in (1, 3):
+            with self.subTest(failures=failures), tempfile.TemporaryDirectory() as temp:
+                record = Path(temp) / "activation.json"
+                record.write_text('{"prefix":"old dev"}')
+                calls = []
+
+                def replace(source, target):
+                    calls.append(target)
+                    if len(calls) <= failures:
+                        raise PermissionError("reader holds old record")
+                    return original_replace(source, target)
+
+                with (
+                    patch("pathlib.Path.replace", replace),
+                    patch("time.sleep") as sleep,
+                    patch("sys.stdin", io.TextIOWrapper(io.BytesIO(payload))),
+                ):
+                    if failures == 3:
+                        with self.assertRaises(PermissionError):
+                            module.capture(record)
+                        self.assertEqual(
+                            json.loads(record.read_text())["prefix"], "old dev"
+                        )
+                    else:
+                        module.capture(record)
+                        self.assertEqual(
+                            json.loads(record.read_text())["prefix"],
+                            str(Path(sys.prefix).resolve()),
+                        )
+                self.assertEqual(len(calls), min(failures + 1, 3))
+                self.assertEqual(sleep.call_count, min(failures, 2))

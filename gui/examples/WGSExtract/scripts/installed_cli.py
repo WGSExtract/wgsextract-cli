@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 
@@ -33,7 +34,15 @@ def capture(cache: Path) -> None:
         pass
     pending = cache.with_suffix(".pending")
     pending.write_text(json.dumps(document), encoding="utf-8")
-    pending.replace(cache)
+    # A Windows reader may briefly hold the old record without delete sharing.
+    for attempt in range(3):
+        try:
+            pending.replace(cache)
+            break
+        except PermissionError:
+            if attempt == 2:
+                raise
+            time.sleep(0.05)
     if previous_prefix and Path(previous_prefix).resolve() != prefix:
         print(
             f"Replaced saved environment {previous_prefix} with {prefix}.",

@@ -109,6 +109,7 @@ function resetBundleClientState() {
     state.actionResultNotices.clear();
     state.setupRun = null;
     state.cliRuntimeReady = false;
+    state.cliRuntimeError = undefined;
     clearSetupPreflight();
     state.setupPromptVisible = false;
     state.setupPromptDismissed = false;

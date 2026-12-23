@@ -713,7 +713,7 @@ func (s *Server) viewerReferenceResolver(bundleRoot string) viewer.ReferenceReso
 			var resolveErr error
 			pyExec, activatedEnv, resolveErr = jobs.ResolveInstalledRuntimePython(appSupport)
 			if resolveErr != nil {
-				return nil, resolveErr
+				return nil, jobsErrToHTTPError(resolveErr)
 			}
 		}
 		baseEnv := activatedEnv
@@ -1248,6 +1248,10 @@ func (s *Server) handleViewerOpenContext(w http.ResponseWriter, r *http.Request,
 		}
 		var aerr *auth.HTTPError
 		if errors.As(err, &aerr) {
+			if aerr.Code == "setup_required" {
+				writeHTTPError(w, aerr, true)
+				return
+			}
 			if aerr.Status == http.StatusForbidden {
 				writeJSON(w, http.StatusOK, viewer.ProblemResult{Problem: "trackDenied"})
 				return

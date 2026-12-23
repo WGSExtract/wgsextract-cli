@@ -22,6 +22,7 @@ export function bindSetupPromptFocus(app: HTMLElement, opener: FocusSnapshot | n
 }
 
 export function setupNeedsAttention() {
+    if (state.cliRuntimeError) return true;
     const status = state.setupRun?.status;
     if (status === "ok" || status === "warning") {
         return false;
@@ -158,6 +159,7 @@ function setupGlobalStatusTitle() {
 }
 
 function setupGlobalStatusMessage() {
+    if (state.cliRuntimeError) return state.cliRuntimeError;
     switch (state.setupRun?.status) {
         case "running":
             return state.labels.setupRunningTitle ?? "Running setup...";

@@ -1128,3 +1128,72 @@ func TestEventStreamWriterAndUninstallStreamCleanChunkedEOFAndKeepAlive(t *testi
 		}
 	})
 }
+
+func TestStaleActivationOverridesSavedSetupSuccess(t *testing.T) {
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+	bundle, support := t.TempDir(), t.TempDir()
+	manifest := `{"id":"wgs-extract","displayName":"WGS Extract","setup":{"steps":[{"id":"install","kind":"setupScript","label":"Install","value":"scripts/setup.sh"}]},"pages":[{"id":"main","title":"Main","sections":[]}]}`
+	if err := os.WriteFile(filepath.Join(bundle, "manifest.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	saved := []byte(`{"setupRun":{"status":"ok","results":[]}}`)
+	if err := os.WriteFile(filepath.Join(bundle, "state.json"), saved, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(support, "runtime", "wgsextract-cli", "app")
+	for _, name := range []string{"default", "dev"} {
+		prefix := filepath.Join(app, ".pixi", "envs", name)
+		if err := os.MkdirAll(filepath.Join(prefix, "bin"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		python := filepath.Join(prefix, "bin", "python")
+		if runtime.GOOS == "windows" {
+			python = filepath.Join(prefix, "python.exe")
+		}
+		if err := os.WriteFile(python, []byte("must not execute"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := newBundleAssetTestServer(t, Config{BundleRoot: bundle, WorkspaceDir: t.TempDir(), AppSupportDir: support, ListenPort: 48201, APIToken: "tok-stale"})
+	for _, name := range []string{"dev", "default"} {
+		raw, _ := json.Marshal(map[string]any{"prefix": filepath.Join(app, ".pixi", "envs", name)})
+		if err := os.WriteFile(filepath.Join(app, ".pixi", "wgsextract-activation.json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, route := range []string{"/api/manifest", "/api/next/setup"} {
+			req := desktopAssetRequest(http.MethodGet, route, 48201, "tok-stale")
+			if route == "/api/next/setup" {
+				req.Method = http.MethodPost
+				req.Body = io.NopCloser(strings.NewReader("{}"))
+				req.Header.Set("Content-Type", "application/json")
+			}
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, req)
+			var response map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != 200 {
+				t.Fatalf("%s: %s", route, rec.Body.String())
+			}
+			if name == "dev" {
+				if response["cliRuntimeReady"] != false || response["cliRuntimeError"] != "Run Setup again to repair the saved WGS Extract environment." {
+					t.Fatalf("%s did not explain required Setup: %s", route, rec.Body.String())
+				}
+				if route == "/api/manifest" {
+					if response["bundleState"].(map[string]any)["setupRun"] != nil {
+						t.Fatal("stale saved success shown")
+					}
+				} else if response["lastRun"] != nil {
+					t.Fatal("stale lastRun shown")
+				}
+			} else if response["cliRuntimeReady"] != true || response["cliRuntimeError"] != nil {
+				t.Fatalf("repaired runtime still needs Setup: %s", rec.Body.String())
+			}
+		}
+		after, err := os.ReadFile(filepath.Join(bundle, "state.json"))
+		if err != nil || string(after) != string(saved) {
+			t.Fatal("read-only activation check changed saved settings")
+		}
+	}
+}

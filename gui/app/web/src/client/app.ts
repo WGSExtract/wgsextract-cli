@@ -121,6 +121,7 @@ async function bootstrap(locale?: string): Promise<boolean> {
         applyUIModeTerminalVisibilityIfChanged();
         state.setupRun = bundle.bundleState?.setupRun ?? null;
         state.cliRuntimeReady = bundle.cliRuntimeReady === true;
+        state.cliRuntimeError = bundle.cliRuntimeError;
         state.appVersion = bundle.appVersion ?? "";
         state.appVersionDev = bundle.appVersionDev === true;
         state.workspaceLocation = bundle.workspaceLocation ?? null;

@@ -184,7 +184,7 @@ export function renderSetupStatusSection() {
       <div class="setup-status-header">
         <div>
           <h3>${escapeHTML(state.labels.setupTitle ?? "Setup")}</h3>
-          <p class="muted">${escapeHTML(hasSteps ? setupStatusSummary(setupRun) : state.labels.setupNoStepsTitle ?? "No setup steps are needed.")}</p>
+          <p class="muted">${escapeHTML(hasSteps ? (state.cliRuntimeError || setupStatusSummary(setupRun)) : state.labels.setupNoStepsTitle ?? "No setup steps are needed.")}</p>
           ${toolSummary ? `<p class="setup-header-tool">${escapeHTML(toolSummary)}</p>` : ""}
         </div>
         <div class="setup-actions">

@@ -424,7 +424,11 @@ try {
             throw "Could not save activation"
         }
     } catch {
-        Write-Warning "Could not cache CLI activation; commands will continue to run through Pixi. $_"
+        if (Test-Path -LiteralPath $activationPath) {
+            Write-Warning "Could not replace the saved environment. Run Setup again to repair it. $_"
+        } else {
+            Write-Warning "Could not cache CLI activation; commands will continue to run through Pixi. $_"
+        }
     } finally {
         [Console]::OutputEncoding = $previousConsoleEncoding
         $OutputEncoding = $previousOutputEncoding
