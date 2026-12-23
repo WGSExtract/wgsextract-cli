@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from wgsextract_cli.core import _mac_aligner_paths
+from wgsextract_cli.core._mac_aligner_paths import MAC_PACKAGES
 from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.result_context import active_result, warn
@@ -341,10 +343,9 @@ def native_setting(value: str | None) -> str:
 
 
 def apple_silicon() -> bool:
-    return platform.system() == "Darwin" and platform.machine().lower() in {
-        "arm64",
-        "aarch64",
-    }
+    return platform.system() == "Darwin" and _mac_aligner_paths.arm64_process(
+        platform.machine()
+    )
 
 
 def on_linux() -> bool:
@@ -367,19 +368,11 @@ def on_windows_x64() -> bool:
         return False
 
 
-# Installing wgse-bwa-mem2 changes auto's choice of records, not just speed.
-MAC_PACKAGES = ("wgse-bwa", "wgse-bwa-mem3", "wgse-minimap2")
-
-
-def _packaged_path(binary: str) -> Path:
-    return Path(sys.prefix) / "libexec" / "wgse-aligners" / binary
-
-
 def _is_packaged(binary: str, path: str) -> bool:
     return (
         binary in MAC_PACKAGES
         and apple_silicon()
-        and path == str(_packaged_path(binary))
+        and path == str(_mac_aligner_paths.packaged_path(sys.prefix, binary))
     )
 
 
@@ -391,14 +384,11 @@ def build_path(binary: str) -> str | None:
         if configured:
             # Probe explicit paths even when missing, so the usual fallback warns.
             return str(Path(configured).resolve())
-    # Pixi prepends bin to PATH. Keep these packages outside bin so a user
-    # build still wins, even if its capabilities check subsequently fails.
-    path = shutil.which(binary)
-    if path is None and binary in MAC_PACKAGES and apple_silicon():
-        packaged = _packaged_path(binary)
-        if packaged.is_file():
-            return str(packaged)
-    return path
+    if platform.system() == "Darwin":
+        return _mac_aligner_paths.build_path(
+            binary, prefix=sys.prefix, machine=platform.machine()
+        )
+    return shutil.which(binary)
 
 
 def platform_binaries() -> dict[str, str]:

@@ -313,14 +313,19 @@ def optional_dependency_tools() -> list[str]:
     """Return the optional dependency tools that apply to this platform."""
     tools = [tool for tool in OPTIONAL_TOOLS if _built_for_host(tool)]
     if sys.platform == "darwin":
-        from wgsextract_cli.core.native_aligners import (
+        from wgsextract_cli.core._mac_aligner_paths import (
             MAC_PACKAGES,
-            apple_silicon,
+            arm64_process,
             build_path,
         )
 
-        if apple_silicon():
-            tools.extend(tool for tool in MAC_PACKAGES if build_path(tool))
+        machine = platform.machine()
+        if arm64_process(machine):
+            tools.extend(
+                tool
+                for tool in MAC_PACKAGES
+                if build_path(tool, prefix=sys.prefix, machine=machine)
+            )
     return tools
 
 

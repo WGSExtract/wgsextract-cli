@@ -817,9 +817,14 @@ def test_staged_metal_disk_choice(
         memory_explicit=True,
         input_reads=common.InputReads(reads, 151),
     )
-    work = workspace_path(
-        common.aligned_output_path(str(tmp_path), sample.r1, sample.r2, "BAM")
+    # A pipe named input_R1 is staged as reads_R1, but the mapper writes
+    # input_aligned.bam. Its checkpoints follow the original output name.
+    output = (
+        str(tmp_path / "input_aligned.bam")
+        if operation == "align"
+        else common.aligned_output_path(str(tmp_path), sample.r1, sample.r2, "BAM")
     )
+    work = workspace_path(output)
     if checkpoint:
         work.mkdir()
         (work / checkpoint).write_text('{"complete":true}', encoding="utf-8")
