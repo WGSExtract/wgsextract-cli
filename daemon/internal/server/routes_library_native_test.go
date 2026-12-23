@@ -310,13 +310,13 @@ func TestNativeLibraryInvalidationOnAllowedRootsAndJobCompletion(t *testing.T) {
 			})
 		},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:          t.TempDir(),
 		DesktopDataDir:    t.TempDir(),
 		ServerActivityDir: t.TempDir(),
 		Allowed:           []string{canonRoot1, canonRoot2},
 		Spawner:           spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("jobs.NewManager: %v", err)
 	}

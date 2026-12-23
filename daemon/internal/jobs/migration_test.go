@@ -223,11 +223,11 @@ func TestEnsureStartupMigrationRewritesLegacyJobsBeforeNewManager(t *testing.T) 
 	}
 
 	// 2. jobs.NewManager immediately sees migrated qc/coverage, library/facts/detect-sex, and inspect records!
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		JobsDir:    jobsDir,
 		ConfigPath: cfgPath,
 		Allowed:    []string{ws},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

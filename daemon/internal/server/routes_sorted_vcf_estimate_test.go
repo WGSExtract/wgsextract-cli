@@ -46,11 +46,11 @@ func TestSortedVCFEstimateInputPrecedence(t *testing.T) {
 		"schema": "wgsextract.result/1", "command": "vcf sort", "status": "ok", "exit_code": 0,
 		"inputs": []any{fileRecord(source, vcf)}, "outputs": []any{fileRecord(copyPath, packed)},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: realServerTempDir(t), Allowed: []string{root},
 		ServerActivityDir: filepath.Join(realServerTempDir(t), "activity"),
 		Spawner:           &staticResultSpawner{buildResult: func(jobs.WorkerLaunchSpec) map[string]any { return result }},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

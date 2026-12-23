@@ -64,10 +64,10 @@ func newTestCLIOnlyEstimateServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	tmp := t.TempDir()
 	allowed := filepath.Join(tmp, "allowed")
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: filepath.Join(tmp, "jobs"),
 		Allowed: []string{allowed},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -108,9 +108,10 @@ func newTestDesktopServerForDrain(t *testing.T) *Server {
 		t.Fatalf("GenerateAPIToken(mcp): %v", err)
 	}
 	srv, err := New(Config{
-		APIToken:   token,
-		MCPEnabled: true,
-		MCPToken:   mcpToken,
+		MCPJobManager: newTestMCPManager(t, false),
+		APIToken:      token,
+		MCPEnabled:    true,
+		MCPToken:      mcpToken,
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)

@@ -540,7 +540,7 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 	}
 
 	// Verify owner.guard was released cleanly by opening a fresh Manager on jobsDir.
-	reopen, err := jobs.NewManager(jobs.ManagerOptions{JobsDir: jobsDir, Allowed: []string{allowedDir}})
+	reopen, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{JobsDir: jobsDir, Allowed: []string{allowedDir}}))
 	if err != nil {
 		t.Fatalf("expected owner.guard released after shutdown, got: %v", err)
 	}
