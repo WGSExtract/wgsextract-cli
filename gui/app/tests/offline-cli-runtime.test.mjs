@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -15,12 +15,12 @@ const root = path.resolve(import.meta.dirname, "../../..");
 const scripts = path.join(root, "gui/examples/WGSExtract/scripts");
 const installed = existsSync(path.join(root, ".pixi/envs/default/conda-meta/pixi"));
 
-function runInEnvironment(appDir, args) {
+function runInEnvironment(appDir, args, extraEnv = {}) {
   const [command, wrapperArgs] = process.platform === "win32"
     ? ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(scripts, "windows/run-wgsextract-env.ps1")]]
     : ["sh", [path.join(scripts, "posix/run-wgsextract-env.sh")]];
   return new Promise((resolve) => {
-    const child = execFile(command, [...wrapperArgs, ...args], { env: { ...process.env, WGSEXTRACT_APP_DIR: appDir }, timeout: 120_000 },
+    const child = execFile(command, [...wrapperArgs, ...args], { env: { ...process.env, WGSEXTRACT_APP_DIR: appDir, ...extraEnv }, timeout: 120_000 },
       (error, stdout, stderr) => resolve({ exitCode: error ? error.code : 0, stdout, stderr }));
     child.stdin.end();
   });
@@ -34,10 +34,55 @@ test("offline verifiers run the checkout's CLI through the bundle wrapper", {
   try {
     const result = await runInEnvironment(runtime.appDir, ["python", "-c", "import sys, wgsextract_cli; print(sys.prefix)"]);
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.equal(path.resolve(result.stdout.trim()).toLowerCase().endsWith(path.join(".pixi", "envs", "default").toLowerCase()), true, result.stdout);
+    assert.equal(realpathSync(result.stdout.trim()), realpathSync(path.join(root, ".pixi/envs/default")));
   } finally {
     await runtime.dispose();
   }
+});
+
+function activatedDev(appDir) {
+  return { PIXI_IN_SHELL: "1", PIXI_ENVIRONMENT_NAME: "dev", PIXI_PROJECT_MANIFEST: path.join(appDir, "pixi.toml") };
+}
+
+test("the runtime requests default even from an activated dev shell", async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), "wgse-activated-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const app = path.join(home, "app");
+  const prefix = path.join(app, ".pixi/envs/default");
+  await mkdir(path.join(prefix, "conda-meta"), { recursive: true });
+  await writeFile(path.join(prefix, "conda-meta/pixi"), "{}");
+  await writeFile(path.join(app, "pixi.toml"), "");
+  await mkdir(path.join(home, "bin"));
+  await writeFile(path.join(home, "bin/wgsextract.cmd"), "@echo off\r\n");
+  const windows = process.platform === "win32";
+  const pixi = path.join(home, windows ? "pixi.cmd" : "pixi");
+  await writeFile(pixi, windows ? "@echo off\r\necho %*\r\n" : '#!/bin/sh\nprintf "%s\\n" "$*"\n', { mode: 0o755 });
+  const env = { ...activatedDev(app), PIXI: pixi };
+  const result = await runInEnvironment(app, ["python", "probe.py"], env);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout.trim(), "run --no-install --frozen --environment default python probe.py");
+  if (!windows) {
+    // The capture helper reads shell-hook's output from stdin.
+    await mkdir(path.join(prefix, "bin"));
+    await writeFile(path.join(prefix, "bin/python"), "#!/bin/sh\ncat\n", { mode: 0o755 });
+    const capture = await runInEnvironment(app, ["--cache-activation"], env);
+    assert.equal(capture.exitCode, 0, capture.stderr);
+    assert.equal(capture.stdout.trim(), "shell-hook --json --frozen --environment default");
+  }
+});
+
+test("The runtime ignores an inherited activated Pixi environment", {
+  skip: !installed && "Needs the locked default environment.",
+  timeout: 150_000,
+}, async () => {
+  const runtime = await offlineCliAppDir(root);
+  try {
+    const result = await runInEnvironment(runtime.appDir,
+      ["python", "-c", "import sys; print(sys.prefix)"],
+      activatedDev(runtime.appDir));
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(realpathSync(result.stdout.trim()), realpathSync(path.join(root, ".pixi/envs/default")));
+  } finally { await runtime.dispose(); }
 });
 
 test("Windows offline runtime removes only its junction, never the checkout", {

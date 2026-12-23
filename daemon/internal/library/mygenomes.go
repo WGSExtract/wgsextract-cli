@@ -609,14 +609,7 @@ func readConfinedChildBytes(
 	if !meta.IsRegular {
 		return nil, FileStamp{}, false, true, confined.ErrNotRegular
 	}
-	stamp = FileStamp{
-		Dev:         meta.Dev,
-		Ino:         meta.Ino,
-		Size:        meta.Size,
-		MtimeNs:     meta.MtimeNs,
-		CtimeNs:     meta.CtimeNs,
-		BirthTimeNs: meta.BirthTimeNs,
-	}
+	stamp = stampFromMeta(meta)
 	if meta.IsOnlineOnly {
 		return nil, stamp, true, true, nil
 	}
@@ -657,14 +650,7 @@ func readConfinedChildBytes(
 		if maxBytes > 0 && int64(len(b)) > maxBytes {
 			return confined.ErrTooLarge
 		}
-		stamp = FileStamp{
-			Dev:         fmeta.Dev,
-			Ino:         fmeta.Ino,
-			Size:        fmeta.Size,
-			MtimeNs:     fmeta.MtimeNs,
-			CtimeNs:     fmeta.CtimeNs,
-			BirthTimeNs: fmeta.BirthTimeNs,
-		}
+		stamp = stampFromMeta(fmeta)
 		buf = b
 		return nil
 	})
