@@ -1747,6 +1747,7 @@ def test_2977_certification_worker_default_is_resolved_on_execution_host(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     (tmp_path / "test_count.py").write_text(
         "def test_count(request):\n"
         "    assert request.config.workerinput['workercount'] <= 4\n",
@@ -1845,6 +1846,7 @@ def test_2977_certifier_worker_precedence_is_attested_in_log(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("COMPUTE_LEASE_CORES", raising=False)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", environment)
     (tmp_path / "conftest.py").write_text(
         "from tests.conftest import pytest_configure, pytest_unconfigure, pytest_xdist_auto_num_workers\n",
