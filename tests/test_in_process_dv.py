@@ -593,7 +593,7 @@ def test_in_process_dv_discards_devnull_output(
 
 
 def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linux_x86: None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """In-process stdout/stderr delivery matches real subprocess behaviour for
     tempfile wrappers (Windows TemporaryFile is _TemporaryFileWrapper) as well
@@ -604,6 +604,11 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
     fake_nvidia_smi(bindir, gpus)
     set_gpus(gpus, (24_576, 0))
     expose_tool_fakes(monkeypatch, bindir, "docker", "nvidia-smi")
+
+    def unexpected_spawn(*args, **kwargs):
+        pytest.fail("stream-delivery test escaped the in-process stand-in")
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", unexpected_spawn)
     enable_in_process_dv(monkeypatch, docker, gpus=gpus, force=True)
 
     for text_flag in (False, True):
@@ -616,7 +621,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
             ) as err_text,
         ):
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "info", "--format", "{{.Architecture}}"],
                     stdout=out_text,
                     text=text_flag,
@@ -624,7 +630,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
                 == 0
             )
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "image", "inspect", "missing:tag"],
                     stderr=err_text,
                     text=text_flag,
@@ -641,7 +648,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
             tempfile.NamedTemporaryFile(mode="w+b") as err_bin,
         ):
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "info", "--format", "{{.Architecture}}"],
                     stdout=out_bin,
                     text=text_flag,
@@ -649,7 +657,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
                 == 0
             )
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "image", "inspect", "missing:tag"],
                     stderr=err_bin,
                     text=text_flag,
@@ -666,7 +675,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
             tempfile.SpooledTemporaryFile(mode="w+b") as spooled_bin,
         ):
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "info", "--format", "{{.Architecture}}"],
                     stdout=spooled_text,
                     text=text_flag,
@@ -674,7 +684,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
                 == 0
             )
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "info", "--format", "{{.Architecture}}"],
                     stdout=spooled_bin,
                     text=text_flag,
@@ -689,7 +700,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
         text_buf = io.StringIO()
         bin_buf = io.BytesIO()
         assert (
-            popen(
+            process_registry.proc_registry.spawn(
+                "stream-delivery",
                 ["docker", "info", "--format", "{{.Architecture}}"],
                 stdout=text_buf,
                 text=text_flag,
@@ -697,7 +709,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
             == 0
         )
         assert (
-            popen(
+            process_registry.proc_registry.spawn(
+                "stream-delivery",
                 ["docker", "info", "--format", "{{.Architecture}}"],
                 stdout=bin_buf,
                 text=text_flag,
