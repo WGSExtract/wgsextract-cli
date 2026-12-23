@@ -1399,6 +1399,7 @@ def test_call_cnv_cnvpytor_rd_and_baf_vcf(
     assert "set print_filename cnvpytor.vcf" in view_call["stdin"]
 
 
+@needs_tools("samtools")
 def test_call_cnv_cnvpytor_rejects_bad_bin_size(tmp_path: Path):
     bam = tmp_path / "reads.bam"
     sam_to_bam(["@SQ\tSN:chr1\tLN:100"], bam)
