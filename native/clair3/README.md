@@ -1,12 +1,12 @@
 # wgse-clair3: streaming Clair3 on Apple MPS
 
-Code-only osx-arm64 package, version 0.1.0, based on Clair3 2.0.5
+Code-only osx-arm64 package based on Clair3 2.0.5
 (`ca47c1f3e004524ab466857b59df280c8b8cd7ce`). CPU remains the default.
 `call small --caller clair3 --gpu` selects MPS only on Apple Silicon and refuses before
 processing reads if the patched package or PyTorch MPS is unavailable.
 There is no automatic installation, download, or CPU fallback.
-The MPS ploidy/gVCF finalization patch does not apply cleanly to Clair3 2.0.6.
 MPS stays on 2.0.5 in `clair3-mps`, separate from the 2.0.6 CPU environment.
+Moving MPS to 2.0.6 also requires checking its indel and BED changes.
 
 The patch propagates `--device=mps` through both Python pipelines,
 `CallVarBam`, `CallVariantsFromCffi` and `CallVariants`. It deliberately
@@ -21,6 +21,21 @@ MPS hardware remains a separate failure.
 The MPS package also finalizes candidate-free pileup exits through Clair3's
 normal merge/gVCF code, rather than copying diploid calls or losing reference
 blocks before haploid handling runs.
+
+## gVCF likelihood cache
+
+The 0.1.1 recipe (build 3) backports only the
+[Clair3 2.0.6 likelihood cache](https://github.com/HKU-BAL/Clair3/blob/aa4bb3773a54fe1e2ddad5b210dfe92f14945635/preprocess/utils.py).
+Each calculator has fixed scoring settings and reuses at most 4,096 results
+by reference and total read counts. Each site still gets its own reference
+base, position and list of genotype likelihoods. Block formation and
+haploid handling are unchanged. The build checks the patched file against
+the upstream SHA-256. Remove patch 0003 and its hash check when moving to
+2.0.6 or later.
+
+This recipe does not change the released 0.1.0 pin. The caller header still
+reports Clair3 2.0.5. The device check and WGS Extract gVCF provenance also
+identify the installed `wgse-clair3` version.
 
 ## Packaging and release
 

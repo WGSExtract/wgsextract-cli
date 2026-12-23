@@ -32,6 +32,8 @@ const (
 
 // Options configures a native Go library Scanner/Service.
 type Options struct {
+	// WorkspaceDir identifies the existing workspace for an uncreated My Genomes root.
+	WorkspaceDir string
 	// AllowedRoots specifies the host root directories allowed to be scanned.
 	AllowedRoots []string
 	// BrowseRoots optionally restricts /v1/browse and genome selection independently of AllowedRoots.
@@ -431,6 +433,7 @@ func (s *Service) RelocateOptions(oldRoot, newRoot string) Options {
 	opts.RegistryPath = relocateLibraryPrefix(opts.RegistryPath, oldRoot, newRoot)
 	opts.CacheDir = relocateLibraryPrefix(opts.CacheDir, oldRoot, newRoot)
 	opts.MyGenomesRoot = relocateLibraryPrefix(opts.MyGenomesRoot, oldRoot, newRoot)
+	opts.WorkspaceDir = relocateLibraryPrefix(opts.WorkspaceDir, oldRoot, newRoot)
 	if opts.AllowedRoots != nil {
 		relocated := make([]string, len(opts.AllowedRoots))
 		for i, r := range opts.AllowedRoots {
@@ -884,6 +887,7 @@ func buildSnapshotScopeFingerprint(
 		BrowseRoots:      append([]string(nil), normBrowseRoots...),
 		ReferenceRoots:   append([]string(nil), normRefRoots...),
 		MyGenomesRoot:    normMG,
+		WorkspaceDir:     opts.WorkspaceDir,
 		RegistryPath:     opts.RegistryPath,
 		RegistryStatus:   regRes.Status,
 		RegistryStamp:    regStampCopy,
@@ -956,6 +960,8 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 	}
 
 	proj := projectSnapshot(candidate, snapOpts)
+	// Stale inventory is useful immediately; stale filesystem explanations are not.
+	proj.RootDiagnostics = nil
 	if s.cache.currentGen() != startGen {
 		lib, err := s.Snapshot(ctx, snapOpts)
 		return lib, false, err
@@ -2230,6 +2236,21 @@ func (s *Service) validateCachedTree(
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					if _, wasCached := pubDirs[root]; !wasCached {
+						hadMissingDiagnostic := false
+						for _, diagnostic := range pub.snapshot.RootDiagnostics {
+							if normalizeConfiguredPath(diagnostic.Root) != root {
+								continue
+							}
+							if diagnostic.Reason != "missing" {
+								valid = false
+								return nil
+							}
+							hadMissingDiagnostic = true
+						}
+						if hadMissingDiagnostic == uncreatedMyGenomesRoot(root, pub.scope.MyGenomesRoot, pub.scope.WorkspaceDir) {
+							valid = false
+							return nil
+						}
 						continue
 					}
 				}
@@ -2358,6 +2379,7 @@ func (s *Service) scanAndBuild(
 	seenDirs := make(map[string]struct{})
 	refDirs := make(map[string]FileStamp)
 	var scannedDirs []scannedDirResult
+	var rootDiagnostics []LibraryRootDiagnostic
 	totalEntries := 0
 	totalFiles := 0
 	truncated := false
@@ -2904,6 +2926,10 @@ func (s *Service) scanAndBuild(
 			}
 			rootFD, err := confined.OpenDirNoFollow(root)
 			if err != nil {
+				diagnostic := diagnoseRootFailure(configuredRootName(opts, root), err)
+				if diagnostic.Reason != "missing" || !uncreatedMyGenomesRoot(root, normMG, opts.WorkspaceDir) {
+					rootDiagnostics = append(rootDiagnostics, diagnostic)
+				}
 				continue
 			}
 			walkDir(rootFD, walkItem{
@@ -2928,6 +2954,7 @@ func (s *Service) scanAndBuild(
 
 	normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
 	lib, locs, stamps, meta := s.assembleLibrary(ctx, scannedDirs, normRoots, normBrowseRoots, scanRoots, normMG, opts, totalEntries, totalFiles, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	lib.RootDiagnostics = rootDiagnostics
 	pubDirs := make(map[string]publishedDirStamp, len(scannedDirs)+len(refDirs))
 	for refPath, refStamp := range refDirs {
 		pubDirs[refPath] = publishedDirStamp{

@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -194,11 +195,47 @@ def format_layer_summary(host: str, count: int, duration: int, digest: str) -> s
     return f"{host[:25]} {count} pytest {duration}s sha256:{digest}"
 
 
+def pytest_worker_options(
+    command: list[str], workers: int | None, env: Mapping[str, str]
+) -> list[str]:
+    """Keep pytest flags ahead of certification, environment and default counts."""
+    options = [*shlex.split(env.get("PYTEST_ADDOPTS", "")), *command]
+    count: str | None = None
+    maximum: str | None = None
+    for index, option in enumerate(options):
+        value: str | None = None
+        if option in {"-n", "--numprocesses"} and index + 1 < len(options):
+            value = options[index + 1]
+        elif option.startswith("--numprocesses="):
+            value = option.partition("=")[2]
+        elif option.startswith("-n") and not option.startswith("--"):
+            value = option[2:]
+        # Task defaults such as test-ci's -n logical must not erase a numeric
+        # PYTEST_ADDOPTS choice. Later numeric command options still win.
+        if value is not None and value not in {"auto", "logical"}:
+            count = value
+        if option == "--maxprocesses" and index + 1 < len(options):
+            maximum = options[index + 1]
+        elif option.startswith("--maxprocesses="):
+            maximum = option.partition("=")[2]
+    if count is None:
+        if workers is None:
+            try:
+                workers = int(env.get("PYTEST_XDIST_AUTO_NUM_WORKERS", ""))
+            except ValueError:
+                pass
+        count = str(workers) if workers is not None else "logical"
+        if workers is None and maximum is None:
+            maximum = "4"
+    # Repeat explicit settings after the task's own command-line defaults.
+    return ["-n", count, *(["--maxprocesses", maximum] if maximum is not None else [])]
+
+
 def run_layer_result(
     name: str,
     commands: list[list[str]],
     sha: str,
-    workers: int,
+    workers: int | None,
     *,
     stream_output: bool = False,
     clean_pytest_env: bool = False,
@@ -254,12 +291,14 @@ def run_layer_result(
             no_skips = pytest_command and any(
                 suite in command for suite in NO_SKIPS_SUITES
             )
+            env = layer_command_env(
+                name, command, clean_pytest_env=clean_pytest_env or no_skips
+            )
             if pytest_command:
                 xml.unlink(missing_ok=True)
                 command = [
                     *command,
-                    "-n",
-                    str(workers),
+                    *pytest_worker_options(command, workers, env),
                     f"--junitxml={xml}",
                     f"--basetemp={pytest_basetemp(directory, sha, name, index)}",
                 ]
@@ -279,9 +318,6 @@ def run_layer_result(
             stream.write(f"\n$ {json.dumps(command)} (cwd={cwd or '.'})\n")
             stream.flush()
             print(f"{name}: {' '.join(command[:7])}", flush=True)
-            env = layer_command_env(
-                name, command, clean_pytest_env=clean_pytest_env or no_skips
-            )
             try:
                 if stream_output:
                     with subprocess.Popen(
@@ -357,7 +393,7 @@ def run_layer(
     name: str,
     commands: list[list[str]],
     sha: str,
-    workers: int,
+    workers: int | None,
     *,
     stream_output: bool = False,
     clean_pytest_env: bool = False,
@@ -750,7 +786,7 @@ def validate_release_tag(repository: str, tag: str, sha: str) -> None:
 
 
 def run_release_suite(
-    sha: str, workers: int, *, stream_output: bool = False
+    sha: str, workers: int | None, *, stream_output: bool = False
 ) -> tuple[str, str]:
     validate_host_prerequisites()
     validate_environments(
@@ -789,7 +825,7 @@ def run_release_suite(
 
 def certify_release_tag(
     tag: str,
-    workers: int,
+    workers: int | None,
     *,
     remote: str | None = None,
     remote_config: Path = Path("config.toml"),
@@ -868,7 +904,13 @@ def main() -> None:
         action="store_true",
         help="For a remote run, refuse missing prepared inputs instead of provisioning.",
     )
-    parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        choices=range(1, 5),
+        default=None,
+        help="Force this worker count; default: memory-aware, up to four on the execution host.",
+    )
     args = parser.parse_args()
     if args.release_tag:
         if args.prepared_only:

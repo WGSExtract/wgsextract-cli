@@ -1664,10 +1664,11 @@ type preflightBridgeRequest struct {
 }
 
 type preflightBridgeError struct {
-	Status     int                   `json:"status"`
-	Code       string                `json:"code"`
-	Message    string                `json:"message"`
-	OnlineOnly *OnlineOnlyDisclosure `json:"online_only,omitempty"`
+	AdmittedFolder *AdmittedFolderFailure `json:"admitted_folder,omitempty"`
+	Status         int                    `json:"status"`
+	Code           string                 `json:"code"`
+	Message        string                 `json:"message"`
+	OnlineOnly     *OnlineOnlyDisclosure  `json:"online_only,omitempty"`
 }
 
 type preflightBridgeResponse struct {
@@ -1687,7 +1688,7 @@ func (e *PythonPreflightEvaluator) ListOperations(ctx context.Context, pctx Pref
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
-	rt, err := e.resolvePreflightRuntime(nil)
+	rt, err := e.resolvePreflightRuntime(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1734,7 +1735,7 @@ func (e *PythonPreflightEvaluator) OpenAPI(ctx context.Context) (map[string]any,
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
-	rt, err := e.resolvePreflightRuntime(nil)
+	rt, err := e.resolvePreflightRuntime(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1883,7 +1884,7 @@ func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx Prefli
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
-	rt, err := e.resolvePreflightRuntime(nil)
+	rt, err := e.resolvePreflightRuntime(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -2243,7 +2244,7 @@ func (e *PythonPreflightEvaluator) invokeWithRuntime(
 		rt = *preResolved
 	} else {
 		var rerr error
-		rt, rerr = e.resolvePreflightRuntime(iopts.extraArgs)
+		rt, rerr = e.resolvePreflightRuntime(ctx, iopts.extraArgs)
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -2356,10 +2357,11 @@ func (e *PythonPreflightEvaluator) invokeWithRuntime(
 			code = "internal"
 		}
 		return nil, &RequestError{
-			Status:     status,
-			Code:       code,
-			Message:    resp.Error.Message,
-			OnlineOnly: resp.Error.OnlineOnly.Clone(),
+			Status:         status,
+			Code:           code,
+			Message:        resp.Error.Message,
+			OnlineOnly:     resp.Error.OnlineOnly.Clone(),
+			AdmittedFolder: resp.Error.AdmittedFolder,
 		}
 	}
 	return resp.Data, nil

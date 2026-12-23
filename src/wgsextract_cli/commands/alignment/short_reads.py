@@ -127,6 +127,11 @@ def short_read_aligner(
     return "bwa"
 
 
+def _automatic_sort_memory(job: AlignJob) -> bool:
+    requested = job.memory if job.memory_explicit else settings.get("memory_limit")
+    return requested is None or str(requested).strip().lower() == "auto"
+
+
 def short_read_command(
     job: AlignJob,
     ref: str,
@@ -171,13 +176,12 @@ def short_read_command(
     # the order of the pairs that reach BWA, and hence their alignments.
     # Keep the existing streaming fit check: if collation does not fit beside
     # alignment, realign extracts first and sizes the downstream sort then.
-    requested = job.memory if job.memory_explicit else settings.get("memory_limit")
     if (
         aligner.engine != "bwa"
         or aligner.gpu
         or not samblaster
         or additional_ram_bytes
-        or (requested is not None and str(requested).strip().lower() != "auto")
+        or not _automatic_sort_memory(job)
     ):
         return aligner, sorting
     amount, unit = parse_memory(sorting)
@@ -487,9 +491,7 @@ def _bwa_gpu_fit(
         gpu_estimate, gpu_commit = needed(candidates[-1])
         staged_estimate = None
         if native.gpu == "metal" and samblaster:
-            chunk_memory = (
-                memory if job.memory_explicit or settings.get("memory_limit") else "2G"
-            )
+            chunk_memory = "2G" if _automatic_sort_memory(job) else memory
             chunk_amount, chunk_unit = parse_memory(chunk_memory)
             if chunk_amount * (1024 if chunk_unit == "G" else 1) > 2048:
                 chunk_memory = "2G"

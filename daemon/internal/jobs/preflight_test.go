@@ -6,12 +6,13 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func TestComputeOnlineOnlyDigestMatchesPythonGoldenVectors(t *testing.T) {
@@ -278,7 +279,7 @@ func TestValidateSubmissionAdmissionOnlineOnly409DisclosureAndDigest(t *testing.
 }
 
 func TestPythonPreflightEvaluatorSubprocessProtocolAndEnvScrubbing(t *testing.T) {
-	py, err := exec.LookPath("python3")
+	py, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
 		t.Skip("python3 not found on PATH")
 	}

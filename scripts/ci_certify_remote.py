@@ -78,7 +78,13 @@ if release:
 coordinator = shutil.which("agent-coord")
 if release and not coordinator:
     raise ValueError("Remote macOS release certification requires agent-coord")
-cores = request["workers"]
+workers = request["workers"]
+if workers is None:
+    try:
+        workers = int(os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS", ""))
+    except ValueError:
+        pass
+cores = workers or 4
 if release and request["layer"] in {"macos_aligners.yml", "macos_deepvariant.yml"}:
     # One CMake job can spawn HTSlib's make -j4 while other jobs keep running.
     cores += 3
@@ -106,8 +112,16 @@ dirty = subprocess.check_output(
     ["git", "status", "--porcelain", "--untracked-files=all"], encoding="utf-8")
 if head != request["sha"] or dirty:
     raise ValueError("Remote checkout is dirty or HEAD changed before execution")
+if workers is None:
+    try:
+        source = pathlib.Path("scripts/ci_certify_remote_worker.py").read_text(encoding="utf-8")
+    except OSError:
+        source = ""
+    workers = "auto" if "AUTO_WORKERS_PROTOCOL = 1" in source.splitlines() else 4
+    if workers == 4:
+        print("Older certification worker: retaining its four-worker default.", flush=True)
 worker_args = ["scripts/ci_certify_remote_worker.py", request["sha"],
-               request["base"], request["layer"], request["platform"], str(request["workers"])]
+               request["base"], request["layer"], request["platform"], str(workers)]
 command = ["pixi", "run", "--no-install", "python", "-X", "utf8", *worker_args]
 if release:
     command = [sys.executable, "-I", "-X", "utf8", "-u", *worker_args, "--release"]
@@ -133,7 +147,7 @@ def remote_layer(
     pr: dict[str, Any],
     sha: str,
     name: str,
-    workers: int,
+    workers: int | None,
     host: RemoteHost,
     *,
     prepared_only: bool = False,
@@ -163,7 +177,7 @@ def remote_result(
     sha: str,
     base: str,
     name: str,
-    workers: int,
+    workers: int | None,
     *,
     prepared_only: bool = False,
     release: bool = False,
@@ -212,7 +226,7 @@ def verify_remote_result(
 
 
 def remote_release_layer(
-    sha: str, name: str, workers: int, host: RemoteHost, *, weights_url: str = ""
+    sha: str, name: str, workers: int | None, host: RemoteHost, *, weights_url: str = ""
 ) -> tuple[str, str]:
     from scripts.ci_release_gate import MACOS_BUILD_GATES
 
