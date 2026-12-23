@@ -693,9 +693,9 @@ PacBio input gets a long-read caller too, whether detected (read group
 HiFi reads get pbsv's CCS thresholds; detected subreads (CLR, every read group's
 `DS` naming `READTYPE=SUBREAD`) keep its defaults, as does an explicit
 `--caller pbsv` unless `--ccs` is added. When neither pbsv nor
-Sniffles is installed, `call sv` stops and names the `pacbio` Pixi environment
-that provides them, rather than silently falling back to Delly; it never
-installs them. Pass `--caller delly` to use Delly anyway. The result manifest's
+Sniffles is installed, `call sv` stops and names the `pacbio` Pixi environment,
+which provides Sniffles, and pbsv on Linux x64 only, rather than silently
+falling back to Delly; it never installs them. Pass `--caller delly` to use Delly anyway. The result manifest's
 `caller` metric names the tool and `caller_reason` says why it was chosen (for
 example `detected PacBio HiFi reads`, `--pacbio`, or `--caller`).
 
