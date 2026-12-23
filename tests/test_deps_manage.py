@@ -997,3 +997,33 @@ def test_2682_parallel_check_all_dependencies_isolates_timeouts_and_errors(
     assert by_name["bwa"]["version"] == "Error: permission denied"
     assert by_name["minimap2"]["path"] is not None
     assert by_name["minimap2"]["version"] == "minimap2 1.24"
+
+
+@pytest.mark.parametrize("tool", ["pharmcat_python", "cyrius"])
+def test_2964_environment_excluding_host_is_not_offered_for_install(
+    host, fake_pixi, capsys, tool
+):
+    env = PIXI_TOOL_ENVS[tool]
+    fake_pixi.env(env, installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": "linux-aarch64",
+                "environments_info": [
+                    {
+                        "name": env,
+                        "platforms": [{"name": "linux-64", "subdir": "linux-64"}],
+                    }
+                ],
+            }
+        ),
+        list_stdout="unsupported-platform",
+        list_returncode=1,
+    )
+
+    assert pixi_tools.locked_for_platform(tool) is False
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, tool)
+    assert row["status"] == "unavailable"
+    assert row["can_install"] is False
+    assert row["note"]
