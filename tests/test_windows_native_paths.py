@@ -179,11 +179,13 @@ def test_ascii_paths_do_not_read_executable_resources(managed, monkeypatch):
 def test_htslib_explicit_index_paths_are_checked_separately(managed, components):
     executable = managed("samtools")
     output = "D:\\" + "folder\\" * 22 + "reads.bam"
-    index = "D:\\" + "folder\\" * components + "reads.bam.bai"
+    # On POSIX a backslash would make this a single oversized filename.
+    index = "D:/" + "folder/" * components + "reads.bam.bai"
     command = [str(executable), "sort", "-o", f"{output}##idx##{index}"]
     with collecting(result := CommandResult(command="reads sort")):
         windows_native_paths.validate_native_paths(command)
-    expected = {22: [], 35: [index], 50: [str(PureWindowsPath(index).parent)]}
+    filename = PureWindowsPath(index)
+    expected = {22: [], 35: [str(filename)], 50: [str(filename.parent)]}
     assert [w.details["path"] for w in result.warnings] == expected[components]
 
 
