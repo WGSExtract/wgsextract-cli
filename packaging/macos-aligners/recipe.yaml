@@ -1,0 +1,37 @@
+# Package the same signed, smoke-tested file as the standalone archive.
+context:
+  tool: ${{ env.get("WGSE_TOOL") }}
+
+package:
+  name: ${{ tool }}
+  version: ${{ env.get("WGSE_TOOL_VERSION") }}
+
+source:
+  path: ${{ env.get("WGSE_STAGE") }}
+
+build:
+  number: 0
+  string: osxarm64_wgse_${{ build_number }}
+  skip: not (osx and arm64)
+  script:
+    - mkdir -p "$PREFIX/libexec/wgse-aligners"
+    - cp bin/${{ tool }} "$PREFIX/libexec/wgse-aligners/"
+    - cp -R share "$PREFIX/"
+  dynamic_linking:
+    binary_relocation: false
+
+requirements:
+  run:
+    - __osx >=13
+
+tests:
+  - script:
+      - codesign --verify --strict "$PREFIX/libexec/wgse-aligners/${{ tool }}"
+      - '"$PREFIX/libexec/wgse-aligners/${{ tool }}" capabilities --json'
+      - test -s "$PREFIX/share/licenses/${{ tool }}/WGSE-LICENSE"
+
+about:
+  homepage: https://github.com/WGSExtract/wgsextract-cli/tree/main/native
+  license: GPL-3.0-or-later
+  license_file: share/licenses/${{ tool }}/*
+  summary: WGS Extract's Apple silicon build of ${{ tool }}.

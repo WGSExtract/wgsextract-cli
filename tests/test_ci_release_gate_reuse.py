@@ -331,6 +331,12 @@ BUILD_COMMIT = "c" * 40
         (None, "success", set()),
         ("NATIVE_DOCS", "success", set()),
         ("ALIGNER_SOURCE", "success", {"macos_aligners.yml"}),
+        ("packaging/macos-aligners/recipe.yaml", "success", {"macos_aligners.yml"}),
+        (
+            ".github/actions/setup-pixi/action.yml",
+            "success",
+            {"macos_aligners.yml", "macos_clair3.yml"},
+        ),
         (
             "SHARED_NATIVE_TEST",
             "success",

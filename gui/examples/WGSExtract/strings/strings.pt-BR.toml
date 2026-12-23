@@ -1258,7 +1258,7 @@
 "controls.cli.align_gpu.label" = "Usar GPU NVIDIA (Parabricks)"  # i18n-source-hash:35274243
 "controls.cli.align_gpu.tooltip" = "Executar em uma GPU NVIDIA com Parabricks (Linux, Docker)."  # i18n-source-hash:28c41a3a
 "controls.cli.align_native_aligners.label" = "Alinhadores nativos Apple Silicon"  # i18n-source-hash:2865e168
-"controls.cli.align_native_aligners.tooltip" = "auto usa os mais rápidos wgse-bwa, wgse-bwa-mem2 ou wgse-minimap2 quando estão no PATH; off nunca."  # i18n-source-hash:fd582d7c
+"controls.cli.align_native_aligners.tooltip" = "auto usa os alinhadores nativos instalados e procura primeiro no PATH. Escolha off para usar as versões originais."  # i18n-source-hash:576514d6
 "options.cli.value.off.title" = "off"  # i18n-ignore i18n-source-hash:da7a6873
 "controls.cli.realign_format.label" = "Formato de saída"  # i18n-source-hash:c03f08a8
 "controls.cli.realign_format.tooltip" = "Gravar o arquivo realinhado como BAM ou CRAM."  # i18n-source-hash:0ca9b3d5
@@ -1421,7 +1421,7 @@
 "controls.cli.realign_no_gpu_check.label" = "Pular a verificação de memória da GPU"  # i18n-source-hash:4ab16d5b
 "controls.cli.realign_no_gpu_check.tooltip" = "Com a GPU, executar mesmo com pouca memória de GPU ou do sistema."  # i18n-source-hash:4ddcb821
 "controls.cli.realign_native_aligners.label" = "Alinhadores nativos Apple Silicon"  # i18n-source-hash:2865e168
-"controls.cli.realign_native_aligners.tooltip" = "auto usa os mais rápidos wgse-bwa, wgse-bwa-mem2 ou wgse-minimap2 quando estão no PATH; off nunca."  # i18n-source-hash:fd582d7c
+"controls.cli.realign_native_aligners.tooltip" = "auto usa os alinhadores nativos instalados e procura primeiro no PATH. Escolha off para usar as versões originais."  # i18n-source-hash:576514d6
 "controls.cli.realign_force_step.label" = "Reexecutar a partir da etapa"  # i18n-source-hash:0a7e015b
 "controls.cli.realign_force_step.tooltip" = "Reexecutar esta etapa e as que usam suas saídas."  # i18n-source-hash:11d049d1
 "options.cli.value.extract.title" = "extract"  # i18n-ignore i18n-source-hash:e4f23495

@@ -1258,7 +1258,7 @@
 "controls.cli.align_gpu.label" = "NVIDIA-GPU nutzen (Parabricks)"  # i18n-source-hash:35274243
 "controls.cli.align_gpu.tooltip" = "Auf einer NVIDIA-GPU mit Parabricks ausführen (Linux, Docker)."  # i18n-source-hash:28c41a3a
 "controls.cli.align_native_aligners.label" = "Native Aligner für Apple Silicon"  # i18n-source-hash:2865e168
-"controls.cli.align_native_aligners.tooltip" = "auto nutzt die schnelleren wgse-bwa, wgse-bwa-mem2 oder wgse-minimap2, wenn sie im PATH sind; off nie."  # i18n-source-hash:fd582d7c
+"controls.cli.align_native_aligners.tooltip" = "auto verwendet installierte native Aligner und sucht zuerst im PATH. Mit off verwenden Sie die Originalversionen."  # i18n-source-hash:576514d6
 "options.cli.value.off.title" = "off"  # i18n-ignore i18n-source-hash:da7a6873
 "controls.cli.realign_format.label" = "Ausgabeformat"  # i18n-source-hash:c03f08a8
 "controls.cli.realign_format.tooltip" = "Die neu ausgerichtete Datei als BAM oder CRAM schreiben."  # i18n-source-hash:0ca9b3d5
@@ -1421,7 +1421,7 @@
 "controls.cli.realign_no_gpu_check.label" = "GPU-Speicherprüfung überspringen"  # i18n-source-hash:4ab16d5b
 "controls.cli.realign_no_gpu_check.tooltip" = "Mit der GPU trotz zu wenig GPU- oder Hauptspeicher ausführen."  # i18n-source-hash:4ddcb821
 "controls.cli.realign_native_aligners.label" = "Native Aligner für Apple Silicon"  # i18n-source-hash:2865e168
-"controls.cli.realign_native_aligners.tooltip" = "auto nutzt die schnelleren wgse-bwa, wgse-bwa-mem2 oder wgse-minimap2, wenn sie im PATH sind; off nie."  # i18n-source-hash:fd582d7c
+"controls.cli.realign_native_aligners.tooltip" = "auto verwendet installierte native Aligner und sucht zuerst im PATH. Mit off verwenden Sie die Originalversionen."  # i18n-source-hash:576514d6
 "controls.cli.realign_force_step.label" = "Ab Schritt neu ausführen"  # i18n-source-hash:0a7e015b
 "controls.cli.realign_force_step.tooltip" = "Diesen Schritt und die Schritte, die seine Ausgaben nutzen, neu ausführen."  # i18n-source-hash:11d049d1
 "options.cli.value.extract.title" = "extract"  # i18n-ignore i18n-source-hash:e4f23495

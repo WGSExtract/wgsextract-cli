@@ -211,10 +211,14 @@ the input (default `4G`; `0` aligns in one pass):
   finished chunk and appended group. An interrupted or cancelled run
   resumes at its first unfinished chunk or group. Adding or removing a saved
   index does not invalidate completed work. Provenance lists the index form
-  for each chunk in order (`minimap2_chunk_indexes`). Changing the input,
-  reference, format, `--chunk-size`, minimap2 build, CRAM decoding settings,
-  or read extraction settings starts the chunks over. `--no-resume` and
-  `--force` also start over. A rerun that aligns in one pass removes the directory.
+  for each chunk in order (`minimap2_chunk_indexes`). Installing a native build does not switch an
+  interrupted run away from upstream minimap2. If the input, reference,
+  minimap2 or samtools version, or settings no longer match, or a one-pass
+  run would replace completed chunks, WGS Extract stops and keeps the work,
+  including an assembled file awaiting indexing. Restore the original input,
+  reference, tool versions and settings to resume. To discard that work,
+  use `--force-step align` to restart alignment, or `--no-resume` or
+  `--force` to restart the whole run.
 - The records are the same as a single pass's, in the same order. Only the
   header differs: minimap2's `@PG` names the index, and there is no
   `samtools sort` `@PG`.
@@ -259,9 +263,13 @@ wgsextract reads realign \
 - The output goes to the current folder unless `--outdir` says otherwise.
 - Chunks and resuming work as for a local file. The step journal recognises
   the input by the server's `ETag` or `Last-Modified`, so a rerun skips an
-  unchanged input and redoes a changed one. A server sending neither gets no
-  reuse: a rerun starts over.
-- A dropped connection fails the chunk it was in; rerun to resume there.
+  completed alignment for an unchanged input. If the server sends neither
+  header, WGS Extract cannot verify that the input is unchanged. It cannot
+  resume completed chunks and stops rather than discarding them. Use
+  `--force-step align` to start the alignment over. Without completed chunks
+  to protect, a rerun starts over automatically.
+- A dropped connection fails the chunk it was in. If the input can be
+  verified, rerun to resume there.
   Failing to download the index stops the run too. Only a missing index
   (404, or S3's 403) makes the run align in one pass.
 - The URL must be public: one with a query string or credentials (a signed

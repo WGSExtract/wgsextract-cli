@@ -91,6 +91,14 @@ test("linked source directories run without cache arguments", (t) => {
   assert.match(result.stderr, /without a cache/);
 });
 
+test("lint still runs when its folder is reached through a link", (t) => {
+  const { root } = lintFixture(t, `process.exitCode = 7;`);
+  const linked = path.join(path.dirname(root), "checkout");
+  symlinkSync(root, linked, "junction");
+  const result = spawnSync(process.execPath, [path.join(linked, "next/scripts/lint-cached.mjs")], { encoding: "utf8" });
+  assert.equal(result.status, 7, result.stderr);
+});
+
 test("real ESLint replays a cached failure and preserves the exit code", (t) => {
   const eslint = pathToFileURL(path.resolve(import.meta.dirname, "../node_modules/eslint/bin/eslint.js"));
   const { put, lint, cache } = lintFixture(t, `import(${JSON.stringify(eslint.href)});`);

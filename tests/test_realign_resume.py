@@ -221,7 +221,7 @@ def resume_input(
 def _resume_argv(source: str, ref: str, out: Path) -> list[str]:
     return [
         "--input", str(source), "--ref", ref, "--outdir", str(out),
-        "--threads", "2", "--sample", "Ann",
+        "--threads", "2", "--sample", "Ann", "--native-aligners", "off",
     ]  # fmt: skip
 
 
@@ -610,7 +610,7 @@ def test_truncated_outputs_and_changed_settings_redo_their_steps(
     def realign_again(*extra):
         log.write_text("", encoding="utf-8")
         argv = ["--input", str(source), "--ref", ref, "--outdir", str(out),
-                "--threads", "2", "--keep-fastq", *extra]  # fmt: skip
+                "--threads", "2", "--keep-fastq", "--native-aligners", "off", *extra]  # fmt: skip
         done = run_realign_in_process(argv, monkeypatch, shims=shims)
         assert done.returncode == 0, done.stderr
         return done.stderr, log.read_text(encoding="utf-8").splitlines()

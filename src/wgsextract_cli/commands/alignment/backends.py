@@ -625,8 +625,6 @@ def align_minimap2(
         additional_ram_bytes=additional_ram_bytes,
         gpu_bytes=gpu_bytes,
     )
-    aligner.announce()
-    aligner.record()
     align_cmd = [
         *aligner.argv(),
         "-ax",
@@ -652,7 +650,7 @@ def align_minimap2(
     ]
     if job.chunks and upstream and _is_alignment_file(setup.r1):
         try:
-            ChunkedAlignment(
+            chunked = ChunkedAlignment(
                 input=job.chunk_input or setup.r1,
                 output=out_bam,
                 chunks=job.chunks,
@@ -680,11 +678,31 @@ def align_minimap2(
                 resume=job.resume_chunks,
                 restart=job.restart,
                 working_copy_disk=job.working_copy_disk,
-            ).run(before_write=before_write)
+            ).for_resume()
+            if chunked.mapper[0] != align_cmd[0]:
+                aligner = AlignerCommand("minimap2")
+                if saved:
+                    # Recheck the engine and the index rather than relabelling
+                    # a native plan's verified snapshot as upstream.
+                    upstream_job = replace(
+                        job,
+                        native_aligners="off",
+                        index_planned=False,
+                        saved_index=None,
+                    )
+                    plan_minimap2_index(upstream_job, setup.ref)
+                    chunked.saved_index = upstream_job.saved_index
+                    if not chunked.saved_index:
+                        use_fasta()
+            aligner.announce()
+            aligner.record()
+            chunked.run(before_write=before_write)
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e
         record_alignment(out_bam, "minimap2", setup.ref)
         return
+    aligner.announce()
+    aligner.record()
     if saved:
         logging.info("Using saved minimap2 index %s.", saved.path)
 

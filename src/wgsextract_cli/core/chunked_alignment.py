@@ -113,6 +113,29 @@ def read_chunk_checkpoint(
     return state
 
 
+def preserve_finished_chunks(workdir: Path, state: dict[str, Any] | None) -> None:
+    """A different mapper or a one-pass plan must not erase partial results."""
+    # Assembly finishes before indexing and publication. A failed index
+    # leaves the only copy of the completed alignment inside this folder.
+    if (
+        state
+        and state.get("chunks")
+        and (
+            not state.get("done")
+            or any(
+                (workdir / name).is_file() for name in ("assembly.bam", "assembly.cram")
+            )
+        )
+    ):
+        raise WGSExtractError(
+            f"Cannot resume the completed chunks in {workdir} "
+            "with the current input, tools or settings. To resume, restore the original "
+            "input, reference, minimap2 and samtools versions, and settings. A URL without "
+            "an ETag or Last-Modified header cannot be resumed. To discard the chunks "
+            "and start over, use --force-step align, --force or --no-resume."
+        )
+
+
 def parse_size(text: str) -> int:
     """Bytes of a size such as 4G, 500M or 1048576 (0 turns chunking off)."""
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([KMGT]?)i?B?\s*", text, re.I)
@@ -560,10 +583,11 @@ class ChunkedAlignment:
                 Path(index).unlink(missing_ok=True)
 
     def _engine(self) -> str:
-        """The aligner's version, so that another build restarts the work."""
+        """Identify the build before reusing its chunks."""
         command = [self.mapper[0], "--version"]
         try:
-            return run_command(command, capture_output=True, check=False).stdout.strip()
+            probe = run_command(command, capture_output=True, check=False)
+            return probe.stdout.strip() if probe.returncode == 0 else ""
         except OSError:
             return ""
 
@@ -572,6 +596,14 @@ class ChunkedAlignment:
             # Threads don't change the alignment, nor does the backend: --backend
             # auto (the GPU's gap fills) writes the CPU's records, and comes and
             # goes with the GPU's availability.
+            # The Pixi prefix may move. Keep wrapper commands and non-mapper
+            # tools intact, including the released Windows absolute-path keys.
+            if (
+                argv
+                and os.name != "nt"
+                and Path(argv[0]).name in {"wgse-minimap2", "minimap2"}
+            ):
+                argv = [Path(argv[0]).name, *argv[1:]]
             unkeyed = ("-t", "--backend")
             return [
                 a
@@ -612,6 +644,32 @@ class ChunkedAlignment:
         text = json.dumps(plan, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
 
+    def for_resume(self) -> ChunkedAlignment:
+        """A new native installation must not replace the mapper mid-run.
+
+        Released /4 checkpoints store only the plan hash. Try upstream's plan
+        with its live version, never an executable named by checkpoint data.
+        """
+        if (
+            not self.resume
+            or self.restart
+            or Path(self.mapper[0]).name != "wgse-minimap2"
+        ):
+            return self
+        state = read_chunk_checkpoint(self.workdir)
+        if not state or not state.get("chunks"):
+            return self
+        args = self.mapper[1:]
+        if args[:2] == ["--backend", "auto"]:
+            args = args[2:]
+        upstream = replace(
+            self, mapper=["minimap2", *args], indexer=["minimap2", *self.indexer[1:]]
+        )
+        if state.get("key") != upstream._key(output_groups(contigs(self.reference))):
+            return self
+        logging.info("Finishing the interrupted alignment with upstream minimap2.")
+        return upstream
+
     def _state(self, groups: list[Chunk]) -> dict[str, Any]:
         key = self._key(groups)
         if token := execution_context.current().cancel:
@@ -640,6 +698,11 @@ class ChunkedAlignment:
                 self.workdir,
             )
         elif self.workdir.exists():
+            if not self.restart and Path(self.mapper[0]).name in {
+                "minimap2",
+                "wgse-minimap2",
+            }:
+                preserve_finished_chunks(self.workdir, state)
             logging.info("Removing %s, left by an earlier run.", self.workdir)
         shutil.rmtree(self.workdir, ignore_errors=True)
         self.workdir.mkdir(parents=True)
