@@ -313,7 +313,6 @@ verifybamid2 = "==2.0.3"
 # VerifyBamID2 2.0.3 links libomp.dylib but its package omits the runtime dependency.
 llvm-openmp = ">=23.1.7,<24"
 
-
 # Read-backed phasing of long-read calls (`call phase`): WhatsHap, and the
 # faster LongPhase where Bioconda builds it (not Intel macOS or Windows).
 # Opt-in environment (`pixi install -e phasing`) that the CLI runs automatically.
