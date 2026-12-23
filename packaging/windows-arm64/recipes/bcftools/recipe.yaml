@@ -14,12 +14,13 @@ source:
       - ../../../windows/recipes/bcftools/patches/0002-vector-bam-sequence-packing.patch
       - ../../../windows/recipes/bcftools/patches/0003-reuse-cram-buffers.patch
       - ../../../windows/recipes/bcftools/patches/0004-bulk-copy-single-sample.patch
+      - ../htslib/patches/0002-bundled-character-device-flush.patch
   - url: ${{ upstream.bcftools.url }}
     sha256: ${{ upstream.bcftools.sha256 }}
     target_directory: original-source
 
 build:
-  number: 1
+  number: 2
   string: wgse_arm64_${{ build_number }}
   script:
     content:

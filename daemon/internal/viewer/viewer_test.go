@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func minimalBGZF(t *testing.T, text string) []byte {
@@ -102,12 +103,9 @@ func cytobandTableForBuild(build string) string {
 
 func buildTestRsidSQLite(t *testing.T, dbPath, build string, rows [][3]string, withoutRowIDMeta bool) {
 	t.Helper()
-	python, err := exec.LookPath("python3")
+	python, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
-		python, err = exec.LookPath("python")
-		if err != nil {
-			t.Skip("python3/python unavailable to build SQLite fixture")
-		}
+		t.Skip("python3/python unavailable to build SQLite fixture")
 	}
 	rowsJSON, err := json.Marshal(rows)
 	if err != nil {
@@ -119,8 +117,8 @@ func buildTestRsidSQLite(t *testing.T, dbPath, build string, rows [][3]string, w
 	}
 	script := fmt.Sprintf(`
 import json, sqlite3, sys
-db_path, build, rows_json = sys.argv[1], sys.argv[2], sys.argv[3]
-rows = json.loads(rows_json)
+db_path, build = sys.argv[1], sys.argv[2]
+rows = json.load(sys.stdin)
 conn = sqlite3.connect(db_path)
 conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)%s;")
 conn.execute("CREATE TABLE chroms (cid INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);")
@@ -140,7 +138,8 @@ conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", ("count", str(len(ro
 conn.commit()
 conn.close()
 `, withoutClause)
-	cmd := exec.Command(python, "-c", script, dbPath, build, string(rowsJSON))
+	cmd := exec.Command(python, "-c", script, dbPath, build)
+	cmd.Stdin = bytes.NewReader(rowsJSON)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("create sqlite fixture: %v (%s)", err, string(out))
 	}

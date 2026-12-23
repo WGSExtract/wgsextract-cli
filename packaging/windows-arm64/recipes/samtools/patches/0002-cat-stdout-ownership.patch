@@ -1,0 +1,34 @@
+--- a/bam_cat.c
++++ b/bam_cat.c
+@@ -715,7 +715,21 @@
+         print_error_errno("cat", "failed to make output header");
+         goto fail;
+     }
+-    fp = strcmp(outbam, "-")? bgzf_open(outbam, "w") : bgzf_fdopen(fileno(stdout), "w");
++    if (strcmp(outbam, "-")) {
++        fp = bgzf_open(outbam, "w");
++    } else {
++        int output_fd = dup(fileno(stdout));
++        if (output_fd < 0) {
++            print_error_errno("cat", "Couldn't duplicate standard output");
++            goto fail;
++        }
++        fp = bgzf_fdopen(output_fd, "w");
++        if (!fp) {
++            int save_errno = errno;
++            close(output_fd);
++            errno = save_errno;
++        }
++    }
+     if (fp == 0) {
+         print_error_errno("cat", "fail to open output file '%s'", outbam);
+         goto fail;
+@@ -791,6 +805,7 @@
+-    free(buf);
+     if (bgzf_close(fp) < 0) {
++        fp = NULL;  // Do not retry a failed close in the shared cleanup.
+         fprintf(stderr, "[%s] Error on closing '%s'.\n", __func__, outbam);
+         goto fail;
+     }
++    free(buf);
+     for (i = 1; i < nfn; ++i) {     //skip firstfile and close rest

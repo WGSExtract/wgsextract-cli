@@ -162,6 +162,10 @@ func (s *Server) snapshotBundleForRequest(ctx context.Context, r *http.Request) 
 // cannot complete TerminateAll before this run starts.
 func (s *Server) admitBundleRun(expectedGen int64, runID string, active *activeActionRun, cancel context.CancelFunc) (release func(), herr *auth.HTTPError) {
 	s.bundleMu.Lock()
+	if s.serverCtx.Err() != nil {
+		s.bundleMu.Unlock()
+		return nil, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "The server is shutting down.", Code: "server_stopped"}
+	}
 	if s.setupContextChanging || s.bundleGeneration != expectedGen {
 		s.bundleMu.Unlock()
 		return nil, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}

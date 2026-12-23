@@ -9,9 +9,11 @@ import textwrap
 import threading
 import time
 import unittest
+from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import psutil
@@ -752,19 +754,30 @@ deadline = time.monotonic() + 15
 while not Path({str(release)!r}).exists() and time.monotonic() < deadline:
     time.sleep(0.01)
 """
-    launcher = python_tool(
-        tmp_path / "bin",
-        "python",
-        f"""
-import os, subprocess, sys
-if sys.argv[1:3] != ["-m", "wgsextract_cli.main"]:
-    os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
+    launcher_code = f"""
+import subprocess, sys
 subprocess.Popen(
     [{sys.executable!r}, "-c", {descendant!r}], stdout=sys.stdout, stderr=sys.stderr
 )
-""",
-    )
-    monkeypatch.setattr(sys, "executable", str(launcher))
+"""
+    real_spawn = process_registry.ProcessRegistry.spawn
+    leader: subprocess.Popen[bytes] | None = None
+
+    def spawn(
+        registry: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
+        nonlocal leader
+        if list(command[:3]) == [sys.executable, "-m", "wgsextract_cli.main"]:
+            leader = real_spawn(
+                registry, key, [sys.executable, "-c", launcher_code], **kwargs
+            )
+            return leader
+        return real_spawn(registry, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
 
     token = CancelToken()
     child: psutil.Process | None = None
@@ -784,7 +797,10 @@ subprocess.Popen(
             time.sleep(seconds)
             return
         if child is None:
+            assert leader is not None
+            assert leader.wait(timeout=5) == 0
             child = psutil.Process(int(ready.read_text(encoding="utf-8")))
+            assert child.is_running()
             cancelled_at = time.monotonic()
             token.cancel()
             return
