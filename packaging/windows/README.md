@@ -100,8 +100,9 @@ not an executable to which this manifest applies.
 Python, Java, curl, Node, Go and other upstream-distributed tools are not rebuilt
 by this step.
 
-These are recipe changes, not a package release. Existing `windows-tools-15`
-lock pins remain unchanged until the owner builds, qualifies and pins a new set.
+The locked `windows-tools-16` packages include the path manifests and the BWA and
+BWA-MEM2 index filename changes. They predate the CRAM reference path patches,
+which need a later release.
 Native qualification builds made with a private toolchain must record `pacman -Q`
 and compare it with the release's `msys2-packages-used.txt`; they are not release
 artifacts merely because their small-data checks pass.
@@ -212,7 +213,7 @@ and whole-genome confirmation. Apple Silicon bcftools injection is unchanged.
 
 **Release status:** All default and shared Windows x86-64 tool pins, the GKL
 pin for GATK, and the bcftools and htslib pins for PharmCAT use
-[`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
+[`windows-tools-16`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-16).
 See [the Windows performance track](https://github.com/WGSExtract/wgsextract-cli/issues/673)
 for the matched-machine benchmarks and record hashes.
 
@@ -221,7 +222,7 @@ for the matched-machine benchmarks and record hashes.
 ### wgse-bwa (Windows x86-64)
 
 `wgse-bwa` is built from a separate recipe. The default win-64 Pixi environment
-pins `wgse-bwa` from `windows-tools-15`. The Windows build enables Segment Heap.
+pins `wgse-bwa` from `windows-tools-16`. The Windows build enables Segment Heap.
 It uses the MSVC ABI: clang-cl compiles BWA's GNU-style C
 extensions, nvcc uses Visual Studio 2022 `cl.exe` for its host code, and
 lld-link links the executable. It does not use MSYS2. CUDA 13.5 and the
@@ -254,7 +255,7 @@ The `wgse-minimap2` recipe uses the same clang-cl, VS 2022 and
 CUDA 13.5 toolchain as `wgse-bwa`. The GPU is not needed to build, install or
 use its CPU backend. Build it by replacing `wgse-bwa` with `wgse-minimap2`
 in the `rattler-build` command above. The default win-64 Pixi environment
-pins `wgse-minimap2` from `windows-tools-15`.
+pins `wgse-minimap2` from `windows-tools-16`.
 See [Windows alignment](../../docs/windows.md#wgse-minimap2-for-long-reads).
 
 ### GATK kernels

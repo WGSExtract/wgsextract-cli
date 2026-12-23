@@ -101,22 +101,23 @@ update them by running the installer again as an administrator. Add
 `--enable-long-paths` to also turn on Windows long paths (`LongPathsEnabled`)
 for programs that support them; the install itself keeps its paths short.
 
-The current Windows Tools packages can fail on accented and non-Latin file
-and folder names. The CLI warns before running a tool that cannot open a path.
-What the command reports about that file may be wrong or missing, even if the
-command finishes. Copy or rename the input to a short path with plain English
-letters. For a new output, choose a short name and folder instead.
+The tools from `windows-tools-16` open files and folders with accented and
+non-Latin names on Windows 10 version 1903 or later, without changing any
+setting. Paths of 260 characters or more also need an administrator to enable
+Windows long paths (`LongPathsEnabled`). Keep installation and CRAM reference
+paths short.
+
+Older Windows Tools packages can fail on these names. The CLI warns before
+running a tool that cannot open a path. What the command reports about that
+file may be wrong or missing, even if the command finishes. Copy or rename the
+input to a short path with plain English letters. For a new output, choose a
+short name and folder instead.
 
 If Windows would substitute a different existing file, the CLI stops the tool
 to avoid reading or overwriting the wrong file. Two names for the same file
 are allowed. Check the index too: a hard link to a BAM does not link its index.
 Use full paths for outputs. The CLI checks a relative name only if it names an
 existing file in the tool's working folder, not a new relative output.
-
-With the rebuilt packages on Windows 10 version 1903 or later, accented
-and non-Latin names will work without changing any setting. Paths of 260
-characters or more also need an administrator to enable Windows long paths
-(`LongPathsEnabled`). Keep installation and CRAM reference paths short.
 
 To remove it, run `uninstall_windows.bat --scope machine` from an
 administrator's PowerShell (from `%ProgramFiles%\WGSExtract\CLI`,
@@ -434,12 +435,13 @@ the bwa-mem2 index for your reference, run:
 pixi run wgsextract ref index --aligner bwa-mem2 --ref C:\path\to\reference.fa
 ```
 
-The pinned bwa-mem2 `2.3-wgse_2` package from `windows-tools-15` supports
+The pinned bwa-mem2 `2.3-wgse_3` package from `windows-tools-16` supports
 native full-human index construction. It includes the fixes for large-transfer
 and 64-bit-offset corruption tracked in [#264](https://github.com/WGSExtract/wgsextract-cli/issues/264),
 first verified with `windows-tools-8`.
-All five index files for the 3,217,346,917-base GRCh38 reference were verified
-byte-identical to a Linux-built index. Building it needs roughly 80 GB of RAM;
+With the earlier `2.3-wgse_2` build, all five index files for the
+3,217,346,917-base GRCh38 reference were verified byte-identical to a
+Linux-built index. Building it needs roughly 80 GB of RAM;
 the CLI checks its build-memory estimate before starting. Existing indexes and
 the verified published hs38DH index download remain supported.
 `ref index`, alignment and realignment prepare missing FASTA length metadata
@@ -455,7 +457,7 @@ estimate before choosing it. `--aligner bwa` selects the lower-memory option;
 ### wgse-bwa and optional NVIDIA CUDA
 
 The default Pixi environment on Windows x86-64 includes `wgse-bwa` from
-[`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
+[`windows-tools-16`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-16).
 When BWA is selected, `reads align` and `reads realign` use the validated `wgse-bwa.exe`
 from the environment. No manual PATH or configuration changes are needed.
 Run `pixi run wgsextract tools check --tool wgse-bwa` to see the installed path.
@@ -503,7 +505,7 @@ identical decoded BAM records: 99.81% mapped and 99.12% properly paired.
 ### wgse-minimap2 for long reads
 
 The default Pixi environment on Windows x86-64 includes `wgse-minimap2` from
-[`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
+[`windows-tools-16`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-16).
 With `native_aligners = "auto"`, `reads align` and `reads realign` use it instead of
 stock minimap2 for long reads. No manual PATH or configuration changes are
 needed. Run `pixi run wgsextract tools check --tool wgse-minimap2` to see the
