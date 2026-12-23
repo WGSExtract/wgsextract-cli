@@ -17,7 +17,7 @@ from wgsextract_cli.api._specs._ref_library import (
 )
 from wgsextract_cli.core.utils import UsageError
 
-ALIGNER_INDEXES = ("bwa", "bwa-mem2")
+ALIGNER_INDEXES = ("bwa", "bwa-mem2", "minimap2")
 
 
 def resolve_mygenomes_library(library: Path | None) -> str:
@@ -55,8 +55,13 @@ class RefIndexParams(DownloadParams):
     ref: Path | None = _fasta_param()
     aligner: str = param(
         "bwa",
-        help="Aligner index to make (bwa or bwa-mem2; --download fetches hs38DH's bwa-mem2).",
+        help="Aligner index to make. --download fetches only hs38DH's bwa-mem2 index.",
         choices=ALIGNER_INDEXES,
+    )
+    preset: str | None = param(
+        None,
+        help="Required for minimap2. Each human index takes about 6–7 GB on disk and about 13 GB of RAM to build.",
+        choices=("map-ont", "map-pb", "map-hifi"),
     )
     dense_sa: bool = param(
         False,
@@ -89,6 +94,10 @@ class RefIndexParams(DownloadParams):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if self.aligner == "minimap2" and not self.preset:
+            raise UsageError("--aligner minimap2 requires --preset.")
+        if self.preset and self.aligner != "minimap2":
+            raise UsageError("--preset only applies with --aligner minimap2.")
         if not self.dense_sa:
             if self.list_files:
                 raise UsageError("--list requires --dense-sa.")

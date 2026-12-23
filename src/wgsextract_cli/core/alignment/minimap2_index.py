@@ -1,0 +1,333 @@
+"""One verified, single-part minimap2 index per long-read preset."""
+
+import hashlib
+import json
+import logging
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import BinaryIO
+
+from wgsextract_cli.core import execution_context, online_only, read_scope
+from wgsextract_cli.core.alignment import memory
+from wgsextract_cli.core.atomic_output import atomic_write, publish_output_set
+from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
+from wgsextract_cli.core.download_progress import DownloadCancelled
+from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.native_aligners import NativeAligner
+from wgsextract_cli.core.operation_signals import cancel_event, checkpoint
+from wgsextract_cli.core.ref_library.download_manifest import (
+    digest_cache_key,
+    file_digest,
+)
+from wgsextract_cli.core.ref_library.metadata_io import read_fai_lengths
+from wgsextract_cli.core.result_context import warn
+from wgsextract_cli.core.utils import run_command
+
+# Only the upstream engine and its native build qualified on identical records.
+_ENGINE = "2.31-r1302"
+# k, w, flags (bit zero is homopolymer compression). No --idx-no-seq.
+_PARAMETERS = {"map-ont": (15, 10, 0), "map-pb": (19, 10, 1), "map-hifi": (19, 19, 0)}
+_HEADER = struct.Struct("<4s5I")
+_LIMIT = 8192
+BUILD_ADVICE = (
+    "Building a saved human minimap2 index needs about 13 GB of RAM once. "
+    "You can copy or download a matching .mmi and .mmi.json pair from a trusted source instead."
+)
+
+
+def _parameters(preset: str) -> dict[str, object]:
+    k, w, flags = _PARAMETERS[preset]
+    return {
+        "schema": 1,
+        "engine": _ENGINE,
+        "preset": preset,
+        "k": k,
+        "w": w,
+        "flags": flags,
+        "H": bool(flags),
+        "bucket_bits": 14,
+        "I": 8_000_000_000,
+        "parts": 1,
+    }
+
+
+def _engine(native: NativeAligner | None) -> str:
+    version = (
+        native.engine_version
+        if native
+        else run_command(["minimap2", "--version"], capture_output=True).stdout.strip()
+    )
+    if version != _ENGINE:
+        raise ValueError(f"unverified minimap2 engine {version}; expected {_ENGINE}")
+    return f"{native.binary} {native.version}; {version}" if native else version
+
+
+def _inspect(
+    index: Path, preset: str, lengths: dict[str, int], size: int, *, full: bool
+) -> None:
+    """Walk MMI v2 as mm_idx_load does, without allocating vectors from file counts."""
+    k, w, flags = _PARAMETERS[preset]
+    with index.open("rb") as stream:
+        if not lengths or size < _HEADER.size:
+            raise ValueError("truncated index or missing reference dictionary")
+        magic, window, mer, bits, count, options = _HEADER.unpack(
+            _read(stream, _HEADER.size, size)
+        )
+        if (magic, window, mer, bits, options) != (b"MMI\x02", w, k, 14, flags):
+            raise ValueError("wrong MMI version or preset parameters")
+        if count != len(lengths):
+            raise ValueError("multi-part index or different reference dictionary")
+        if not full:
+            return
+        for name, length in lengths.items():
+            n = _read(stream, 1, size)[0]
+            if _read(stream, n, size) != name.encode() or _uint(stream, size) != length:
+                raise ValueError("different reference dictionary")
+        for bucket in range(1 << bits):
+            if not bucket % 1024:
+                checkpoint()
+            # Occurrence vector, then pairs of 64-bit keys and values.
+            for width in (8, 16):
+                offset = _uint(stream, size) * width + stream.tell()
+                if offset > size:
+                    raise ValueError("truncated bucket")
+                stream.seek(offset)
+        end = stream.tell() + ((sum(lengths.values()) + 7) // 8) * 4
+        if end > size:
+            raise ValueError("truncated packed sequence")
+        if end != size:
+            raise ValueError("multi-part index or trailing bytes")
+
+
+def _read(stream: BinaryIO, n: int, size: int) -> bytes:
+    if n > size - stream.tell():
+        raise ValueError("truncated MMI")
+    data = stream.read(n)
+    if len(data) != n:
+        raise ValueError("truncated MMI")
+    return data
+
+
+def _uint(stream: BinaryIO, size: int) -> int:
+    return int.from_bytes(_read(stream, 4, size), "little")
+
+
+def _digest(path: Path) -> str:
+    try:
+        return file_digest(path, cancel_event())[0]
+    except DownloadCancelled:
+        checkpoint()
+        raise
+
+
+def _identity(path: Path) -> tuple[object, ...]:
+    # Python 3.12+ stat has the full Windows 128-bit file ID. The reference
+    # digest key also checks ChangeTime on the handle, not creation time.
+    if sys.platform == "win32" and sys.version_info < (3, 12):
+        raise ValueError("full Windows file ID unavailable")
+    key = digest_cache_key(path)
+    if key is None or not read_scope.may_follow(path) or not online_only.may_read(path):
+        raise ValueError(f"cannot verify local file identity: {path}")
+    return key
+
+
+def _snapshot(ref: Path, index: Path) -> tuple[tuple[object, ...], ...]:
+    return tuple(
+        _identity(path)
+        for path in (ref, index, Path(f"{index}.json"), Path(f"{ref}.fai"))
+    )
+
+
+@dataclass(frozen=True)
+class SavedIndex:
+    path: Path
+    reference_sha256: str
+    index_sha256: str
+    engine: str
+    snapshot: tuple[tuple[object, ...], ...]
+
+    def current(self, ref: str) -> bool:
+        try:
+            return self.snapshot == _snapshot(Path(ref), self.path)
+        except (ValueError, OSError):
+            return False
+
+    def _cache(self) -> Path:
+        key = hashlib.sha256(str(self.path.absolute()).encode()).hexdigest()
+        return wgsextract_cache_root() / "minimap2" / f"{key}.verified"
+
+    def _stamp(self) -> bytes:
+        return hashlib.sha256(
+            json.dumps(
+                (
+                    1,
+                    self.snapshot,
+                    self.engine,
+                    self.reference_sha256,
+                    self.index_sha256,
+                )
+            ).encode()
+        ).digest()
+
+    def verified(self) -> bool:
+        try:
+            with self._cache().open("rb") as cache:
+                return cache.read(33) == self._stamp()
+        except OSError:
+            return False
+
+    def remember(self) -> None:
+        if execution_context.current().read_only:
+            return
+        try:
+            cache = self._cache()
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(cache, self._stamp(), new_mode=0o600)
+        except OSError as error:
+            logging.debug("Cannot cache minimap2 verification: %s", error)
+
+
+def _load(ref: Path, index: Path, preset: str, engine: str) -> SavedIndex:
+    snapshot = _snapshot(ref, index)
+    with Path(f"{index}.json").open("rb") as stream:
+        data = stream.read(_LIMIT + 1)
+    if len(data) > _LIMIT:
+        raise ValueError("oversized index metadata")
+    info = json.loads(data)
+    if not isinstance(info, dict):
+        raise ValueError("invalid index metadata")
+    reference_digest = info.pop("reference_sha256", None)
+    index_digest = info.pop("index_sha256", None)
+    if not all(
+        isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
+        for v in (reference_digest, index_digest)
+    ):
+        raise ValueError("missing or invalid checksums")
+    size = index.stat().st_size
+    if info.pop("size", None) != size:
+        raise ValueError("wrong index size (truncated or replaced)")
+    if json.dumps(info, sort_keys=True) != json.dumps(
+        _parameters(preset), sort_keys=True
+    ):
+        raise ValueError(
+            "index metadata does not match engine, preset, parameters or single-part requirement"
+        )
+    saved = SavedIndex(index, reference_digest, index_digest, engine, snapshot)
+    full = not saved.verified()
+    _inspect(index, preset, read_fai_lengths(ref), size, full=full)
+    if full:
+        if _digest(ref) != reference_digest:
+            raise ValueError("reference checksum changed")
+        if _digest(index) != index_digest:
+            raise ValueError("index checksum changed")
+    if not saved.current(str(ref)):
+        raise ValueError("files changed during verification")
+    if full:
+        saved.remember()
+    return saved
+
+
+def select_index(
+    ref: str, preset: str, native: NativeAligner | None = None
+) -> SavedIndex | None:
+    if preset not in _PARAMETERS:
+        return None
+    index = Path(f"{ref}.{preset}.mmi")
+    manifest = Path(f"{index}.json")
+    try:
+        if not index.exists() and not manifest.exists():
+            return None
+        with online_only.reference_read(index), online_only.reference_read(manifest):
+            return _load(Path(ref), index, preset, _engine(native))
+    except (
+        ValueError,
+        RecursionError,
+        OSError,
+        WGSExtractError,
+        subprocess.SubprocessError,
+    ) as error:
+        warn(
+            "minimap2_index_invalid",
+            f"Cannot use {index}: {error}. Building from the FASTA instead.",
+        )
+        return None
+
+
+def _check_space(ref: Path, preset: str, bases: int) -> None:
+    # hs38: 7.265/5.623/5.756 GB on disk, up to 12.47 GB RSS, 14.74 GB commit.
+    disk = round(bases * (2.6 if preset == "map-ont" else 2.1)) + (1 << 20)
+    ram = round(bases * 4.3) + (64 << 20)
+    commit = bases * 5 + (64 << 20)
+    free = shutil.disk_usage(ref.parent).free
+    available = min(memory.available_memory(), memory.total_memory())
+    logging.info(
+        "Saved %s index: allow %.2f GB disk, %.2f GB RAM (%.2f GB Windows commit).",
+        preset,
+        disk / 1e9,
+        ram / 1e9,
+        commit / 1e9,
+    )
+    if free < disk:
+        raise WGSExtractError(
+            f"Need {disk:,} bytes of disk space beside {ref}; {free:,} available."
+        )
+    if available < ram:
+        raise WGSExtractError(
+            f"Need {ram:,} bytes of RAM; {available:,} available. {BUILD_ADVICE}"
+        )
+    if sys.platform == "win32":
+        limit = memory.windows_available_commit()
+        if limit is not None and limit < commit:
+            raise WGSExtractError(
+                f"Need {commit:,} bytes of Windows commit; {limit:,} available. {BUILD_ADVICE}"
+            )
+
+
+def build_index(ref: Path, preset: str, threads: int | None) -> None:
+    """Caller holds reference_work_lock through faidx, build and publication."""
+    if preset not in _PARAMETERS:
+        raise WGSExtractError(f"Unsupported minimap2 index preset: {preset}")
+    if select_index(str(ref), preset):
+        return
+    index = Path(f"{ref}.{preset}.mmi")
+    try:
+        engine = _engine(None)
+        before = _identity(ref)
+        lengths = read_fai_lengths(ref)
+        _check_space(ref, preset, sum(lengths.values()))
+        with tempfile.TemporaryDirectory(dir=ref.parent, prefix=".mmi-") as work:
+            staged = Path(work) / "index.mmi"
+            manifest = Path(work) / "index.json"
+            run_command(
+                ["minimap2", "-x", preset, "-t", str(threads or 2), "-d", staged, ref]
+            )
+            size = staged.stat().st_size
+            _inspect(staged, preset, lengths, size, full=True)
+            reference_digest = _digest(ref)
+            index_digest = _digest(staged)
+            info = dict(
+                _parameters(preset),
+                reference_sha256=reference_digest,
+                index_sha256=index_digest,
+                size=size,
+            )
+            manifest.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+            if before != _identity(ref):
+                raise ValueError("reference changed while indexing")
+            publish_output_set(
+                {staged: index, manifest: Path(f"{index}.json")}, checkpoint=checkpoint
+            )
+            snapshot = _snapshot(ref, index)
+            if before != snapshot[0]:
+                raise ValueError("reference changed while publishing")
+            SavedIndex(
+                index, reference_digest, index_digest, engine, snapshot
+            ).remember()
+    except ValueError as error:
+        raise WGSExtractError(str(error)) from error
