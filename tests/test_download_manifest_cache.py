@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -306,6 +307,27 @@ def test_file_digest_and_verify_detect_file_replacement_mid_hash(
     assert always_attempts == download_manifest._MAX_UNSTABLE_HASH_RETRIES + 1
 
 
+def _report_change_time(
+    monkeypatch: pytest.MonkeyPatch, file: Path, change_time: Callable[[], int]
+) -> None:
+    """Give ``file`` the change time that a coarser file system would report."""
+    info = file.stat()
+    target = (info.st_dev, info.st_ino)
+
+    def coarse(real: Callable[..., os.stat_result]) -> Callable[..., os.stat_result]:
+        def read(*args: Any, **kwargs: Any) -> os.stat_result:
+            found = real(*args, **kwargs)
+            if (found.st_dev, found.st_ino) != target:
+                return found
+            fields, extra = found.__reduce__()[1]
+            return os.stat_result(fields, {**extra, "st_ctime_ns": change_time()})
+
+        return read
+
+    monkeypatch.setattr(os, "stat", coarse(os.stat))
+    monkeypatch.setattr(os, "fstat", coarse(os.fstat))
+
+
 @pytest.mark.parametrize("platform", ["linux", "win32"])
 def test_1901_same_size_rewrite_within_one_file_time_step_is_hashed_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
@@ -332,9 +354,7 @@ def test_1901_same_size_rewrite_within_one_file_time_step_is_hashed_again(
         clock += round(seconds * 1e9)
 
     monkeypatch.setattr(download_manifest.sys, "platform", platform)
-    monkeypatch.setattr(
-        download_manifest, "_path_change_time", lambda _path, _info: change_time
-    )
+    _report_change_time(monkeypatch, fasta, lambda: change_time)
     monkeypatch.setattr(download_manifest, "fd_change_time", lambda _fd: change_time)
     # POSIX's own change time would tell the two writes apart.
     monkeypatch.setattr(download_manifest, "stat_identity_time_ns", lambda _info: 0)
@@ -385,9 +405,7 @@ def test_1901_rewrites_within_a_two_second_file_time_are_hashed_again(
         clock += round(seconds * 1e9)
 
     monkeypatch.setattr(download_manifest.sys, "platform", "linux")
-    monkeypatch.setattr(
-        download_manifest, "_path_change_time", lambda _path, _info: stamp
-    )
+    _report_change_time(monkeypatch, fasta, lambda: stamp)
     monkeypatch.setattr(download_manifest, "stat_identity_time_ns", lambda _info: 0)
     monkeypatch.setattr(
         download_manifest,
