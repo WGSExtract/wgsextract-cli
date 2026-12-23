@@ -20,7 +20,7 @@ source:
     - ../../../windows/recipes/samtools/patches/0005-cram-reference-paths.patch
 
 build:
-  number: 5
+  number: 6
   string: wgse_arm64_${{ build_number }}
   script:
     content:

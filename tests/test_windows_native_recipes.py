@@ -1,5 +1,6 @@
 """Regression coverage for Windows native tool recipe wiring."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -49,3 +50,16 @@ def test_3001_glimpse_recipe_installs_path_aware_executables():
     assert not any(
         dep.split()[0] == "python" for dep in recipe["requirements"].get("run", [])
     )
+
+
+def test_windows_arm64_candidate_pins_match_the_recipe_builds() -> None:
+    directory = PACKAGING / "windows-arm64"
+    pins = json.loads((directory / "candidate-pins.json").read_text(encoding="utf-8"))
+    builds = {}
+    for name in pins:
+        folder = "python-source" if name == "python" else name
+        recipe = (directory / "recipes" / folder / "recipe.yaml").read_text(
+            encoding="utf-8"
+        )
+        builds[name] = f"wgse_arm64_{yaml.safe_load(recipe)['build']['number']}"
+    assert {name: build for name, (_, build) in pins.items()} == builds
