@@ -1,16 +1,10 @@
 import { spawn } from "node:child_process";
+import testRuntime from "../../app/scripts/node-test-runtime.json" with { type: "json" };
 import { testConcurrencyArgs } from "../../app/scripts/test-workers.mjs";
 
 const child = spawn(
   process.execPath,
-  [
-    "--disable-warning=ExperimentalWarning",
-    "--experimental-strip-types",
-    "--import",
-    "./tests/use-catalogues.mjs",
-    ...testConcurrencyArgs(process.argv.slice(2)),
-    "tests/*.test.*",
-  ],
+  [...testRuntime.nextUnitArgs, ...testConcurrencyArgs(process.argv.slice(2)), "tests/*.test.*"],
   { stdio: "inherit" }
 );
 const forwards = new Map(["SIGINT", "SIGTERM"].map((signal) => [signal, () => child.kill(signal)]));
