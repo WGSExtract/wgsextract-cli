@@ -181,12 +181,17 @@ func UnlinkVerifiedFile(target VerifiedFile, normRoots []string, expectedStamp *
 	if meta.IsSymlink || !meta.IsRegular {
 		return errPathNotAllowed("Refusing to delete a symbolic link or non-regular file.")
 	}
-	curStamp := stampFromMeta(meta)
-	if expectedStamp != nil && !curStamp.sameGeneration(*expectedStamp) {
-		return errLibraryChanged("The file changed before deletion. Refresh and review it again.")
+	confirmed := func(meta confined.FileMeta) error {
+		if expectedStamp != nil && !stampFromMeta(meta).sameGeneration(*expectedStamp) {
+			return errLibraryChanged("The file changed before deletion. Refresh and review it again.")
+		}
+		return nil
 	}
 
-	if uerr := confined.UnlinkChildNoFollow(parentFD, name); uerr != nil {
+	if uerr := confined.UnlinkChildIfNoFollow(parentFD, name, confirmed); uerr != nil {
+		if _, refused := AsAPIError(uerr); refused {
+			return uerr
+		}
 		if errors.Is(uerr, os.ErrNotExist) {
 			return errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 		}

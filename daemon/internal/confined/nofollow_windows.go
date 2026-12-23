@@ -553,7 +553,7 @@ func setDeleteDisposition(h syscall.Handle) error {
 	return nil
 }
 
-func unlinkChildNoFollow(parent *os.File, name string) error {
+func unlinkChildNoFollow(parent *os.File, name string, confirm func(FileMeta) error) error {
 	if strings.ContainsRune(name, ':') {
 		return ErrOutsideRoot
 	}
@@ -578,6 +578,11 @@ func unlinkChildNoFollow(parent *os.File, name string) error {
 	}
 	if meta.IsDir {
 		return ErrNotRegular
+	}
+	if confirm != nil {
+		if err := confirm(meta); err != nil {
+			return err
+		}
 	}
 	return setDeleteDisposition(h)
 }
