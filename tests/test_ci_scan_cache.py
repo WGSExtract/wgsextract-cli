@@ -124,3 +124,21 @@ def test_2297_import_graph_cache_tracks_edited_imports(tmp_path: Path) -> None:
     shutil.copytree(original, edited)
     (edited / reader).write_text("", encoding="utf-8")
     assert select_tests([changed], repository=edited) == []
+
+
+def test_2977_the_selector_graph_drops_raw_scans(tmp_path: Path) -> None:
+    from scripts._ci_select_graph import ImportGraph
+
+    package = tmp_path / "src" / "wgsextract_cli"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "used.py").write_text(
+        'import wgsextract_cli\nNAME = "reads/used.txt"\n', encoding="utf-8"
+    )
+    graph = ImportGraph(tmp_path)
+
+    assert not graph.scans
+    text = graph.module_text["wgsextract_cli.used"]
+    assert text is not None
+    assert "reads/used.txt" in text.strings
+    assert "wgsextract_cli" in text.statements
