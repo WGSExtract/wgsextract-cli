@@ -1,4 +1,6 @@
 <script lang="ts">
+  import BatchTasks from "../../src/batch/BatchTasks.svelte";
+  import { createBatchRun } from "../../src/batch/run.svelte.ts";
   import BatchOutcomes from "../../src/batch/BatchOutcomes.svelte";
   import BatchSheet from "../../src/batch/BatchSheet.svelte";
   import { createJobsApi, type Job } from "../../src/jobs/api.ts";
@@ -36,6 +38,12 @@
       creates: "Coverage",
     },
   });
+  const batch = createBatchRun(
+    () => new Map(),
+    () => {},
+    () => true,
+    async () => {}
+  );
   const people = $derived(person ? [person] : []);
   const unassigned = $derived(person ? [] : [file]);
 </script>
@@ -47,6 +55,15 @@
     op="qc/coverage"
     repairContext={{ person, file }}
     error={{ diagnostic, fallback: "Failed", needsReferenceData: false }}
+  />
+{:else if surface === "batch-tasks"}
+  <BatchTasks
+    {people}
+    {unassigned}
+    jobs={new Map()}
+    batch={{ ...batch, outcomes: [{ item, state: "failed", diagnostic }], succeeded: 0 }}
+    confirm={() => {}}
+    openRequest={undefined}
   />
 {:else if surface === "batch-sheet"}
   <BatchSheet

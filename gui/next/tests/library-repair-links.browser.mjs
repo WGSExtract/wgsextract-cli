@@ -8,6 +8,7 @@ for (const surface of [
   "batch-job",
   "batch-job-legacy",
   "batch-sheet",
+  "batch-tasks",
   "person-job",
   "person-job-legacy",
   "calc",
@@ -52,7 +53,7 @@ for (const surface of [
           }
         );
         const fixture = page.locator("#repair-fixture");
-        if (surface.startsWith("batch-job") || surface === "batch-diagnostic")
+        if (surface.startsWith("batch-job") || surface === "batch-diagnostic" || surface === "batch-tasks")
           await fixture.locator(".batch-outcomes > summary").click();
         if (surface === "batch-sheet") await fixture.getByText("1 needs a decision").click();
         const link = fixture.getByRole("link", { name: "Open index repair", exact: true });
