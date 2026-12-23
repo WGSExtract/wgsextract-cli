@@ -43,6 +43,26 @@ def test_1120_windows_refuses_deepvariant_without_the_package(
     assert "tools model deepvariant" in message
 
 
+def test_1120_windows_hint_says_the_package_is_unreleased() -> None:
+    hint = native_deepvariant.WINDOWS_INSTALL_HINT
+    assert "has not been released yet" in hint
+    assert "build it" in hint
+    assert "packaging/windows/recipes/wgse-deepvariant" in hint
+    assert "install the optional" not in hint
+    tools_hint = tool_catalog.INSTALL_HINTS["wgse-deepvariant"]
+    assert "has not been released yet" in tools_hint
+
+
+@pytest.mark.parametrize("detected", ["pacbio", "clr"])
+def test_1120_windows_refuses_detected_pacbio_reads(
+    windows: list[str], detected: str
+) -> None:
+    windows.append(r"C:\dv\wgse-deepvariant.exe")
+    with pytest.raises(WGSExtractError, match="PacBio.*short-read"):
+        deepvariant._model_type(PARAMS, platform=detected)
+    assert deepvariant._model_type(PARAMS, platform="illumina") == "WGS"
+
+
 def test_1120_windows_uses_the_installed_package(windows: list[str]) -> None:
     windows.append(r"C:\dv\wgse-deepvariant.exe")
     verify_platform_support(PARAMS)

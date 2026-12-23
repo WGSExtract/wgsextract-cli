@@ -342,6 +342,7 @@ it from the [recipe](../packaging/windows/recipes/wgse-deepvariant/recipe.yaml)
 It calls Illumina-style short-read whole genomes (the WGS model) on the CPU
 only. ONT, PacBio, exome and Ultima reads, your own checkpoints and `--gpu`
 are refused; use DeepVariant on Linux, for example under WSL2, for those.
+Reads detected as ONT or PacBio are refused even without an option.
 Windows ARM64 isn't supported.
 
 1. Install the package in a folder of its own. Save this as `pixi.toml` there,

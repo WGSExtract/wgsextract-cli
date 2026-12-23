@@ -57,10 +57,12 @@ INSTALL_HINT = (
     "README.md#installing)."
 )
 WINDOWS_INSTALL_HINT = (
-    "On Windows x64, install the optional CPU-only wgse-deepvariant package and "
-    "put it on PATH, convert Google's WGS model on this computer with "
-    "`wgsextract tools model deepvariant`, and set deepvariant_weights in "
-    "config.toml to the folder it wrote: see docs/windows.md "
+    "On Windows x64, DeepVariant needs the optional CPU-only wgse-deepvariant "
+    "package, which has not been released yet: for now, build it on your "
+    "computer from packaging/windows/recipes/wgse-deepvariant and put it on "
+    "PATH. Then convert Google's WGS model with `wgsextract tools model "
+    "deepvariant` and set deepvariant_weights in config.toml to the folder it "
+    "wrote: see docs/windows.md "
     "(https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/windows.md"
     "#deepvariant-on-windows-x64)."
 )
@@ -125,6 +127,24 @@ def native_only() -> bool:
     """Whether wgse-deepvariant is the only DeepVariant for this system:
     Google's image needs an x86-64 Linux Docker engine."""
     return sys.platform in ("darwin", "win32")
+
+
+def refuse_pacbio(platform: str | None) -> None:
+    """Refuse reads detected as PacBio (HiFi or CLR) when the installed build
+    would call them: it has no PacBio model, and its WGS model is for short
+    reads. Only reads that no option chose a model for come here."""
+    if platform not in ("pacbio", "clr") or not installed():
+        return
+    kind = "PacBio CLR" if platform == "clr" else "PacBio"
+    advice = (
+        "DeepVariant has no model for CLR reads."
+        if platform == "clr"
+        else "Call HiFi reads with --pacbio and Google's image on x86-64 Linux."
+    )
+    raise WGSExtractError(
+        f"These are {kind} reads, and {BINARY} would call them with its "
+        f"short-read WGS model. {advice}"
+    )
 
 
 def install_hint() -> str:

@@ -91,8 +91,9 @@ INSTALL_HINTS = {
     "wgse-deepvariant": "wgse-deepvariant (DeepVariant without Docker): on "
     "Linux `pixi install -e deepvariant` (NVIDIA driver) or the CPU-only "
     "linux-deepvariant package on PATH, on a Mac a macos-deepvariant release on "
-    "PATH, on Windows x64 the CPU-only package on PATH; set deepvariant_weights "
-    "in config.toml (native/deepvariant/README.md).",
+    "PATH; set deepvariant_weights in config.toml. The Windows x64 package has "
+    "not been released yet: build it from its recipe "
+    "(native/deepvariant/README.md).",
     "java17": "Install Java 17 with 'wgsextract tools install java17' (or "
     "install OpenJDK 17 yourself and put it on PATH or set java17_executable "
     "in config.toml). Required by DISCVRSeq VariantQC.",

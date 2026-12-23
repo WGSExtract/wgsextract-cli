@@ -14,3 +14,6 @@
 - `call small --caller deepvariant` with the native `wgse-deepvariant` build no
   longer fails when it calls selected regions into an output folder whose path
   has a space.
+- `call small --caller deepvariant` with the native `wgse-deepvariant` build
+  (Mac, Linux or Windows) now refuses reads detected as PacBio HiFi or CLR when
+  no option chooses a model. It called them with the short-read WGS model.

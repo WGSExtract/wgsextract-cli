@@ -62,13 +62,16 @@ from tests.test_deepvariant import (
 from tests.test_deepvariant import (
     ultima_gpu as ultima_gpu,
 )
+from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.commands.call import deepvariant
+from wgsextract_cli.commands.call.deepvariant_readiness import deepvariant_items
 from wgsextract_cli.core import (
     native_deepvariant,
     parabricks,
 )
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.readiness.model import INCOMPATIBLE
 from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
@@ -764,3 +767,29 @@ def test_1120_native_region_works_in_an_output_folder_with_spaces(
         vcf_calls(linux_native.out / "s_snp.indel.deepvariant.vcf.gz") == sample.calls
     )
     assert not (linux_native.out / deepvariant.WORK_DIRECTORY).exists()
+
+
+HIFI = "@RG\tID:rg\tSM:S\tPL:PACBIO\tDS:READTYPE=CCS"
+CLR = "@RG\tID:rg\tSM:S\tPL:PACBIO\tDS:READTYPE=SUBREAD"
+
+
+@pytest.mark.parametrize("host", ["linux_native", "mac_native"])
+@pytest.mark.parametrize("reads", [HIFI, CLR], ids=["hifi", "clr"])
+def test_1120_native_build_refuses_detected_pacbio_reads(request, host, reads):
+    """Without a model option, PacBio reads got the short-read WGS model."""
+    dv = request.getfixturevalue(host)
+    sample = other_sample(dv, reads)
+    with pytest.raises(WGSExtractError, match="PacBio.*short-read"):
+        call(dv, reads=sample.bam)
+    assert dv.deepvariant.stages() == []
+    assert not (dv.out / deepvariant.WORK_DIRECTORY).exists()
+
+
+def test_1120_ready_reports_detected_pacbio_reads(linux_native):
+    sample = other_sample(linux_native, HIFI)
+    items = deepvariant_items(
+        VcfDeepvariantParams(input=Path(sample.bam)), str(sample.ref)
+    )
+    refused = [item for item in items if item.status == INCOMPATIBLE]
+    assert [item.name for item in refused] == ["reads' platform"]
+    assert "PacBio" in refused[0].detail
