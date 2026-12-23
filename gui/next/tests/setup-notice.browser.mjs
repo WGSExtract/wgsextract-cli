@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import test from "node:test";
+import { launchBrowser } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const noticeText = "The analysis tools need an update. Run Setup to finish updating WGS Extract.";
+
+async function fixture(t, { offline = false, ready = false, consent = "accepted" } = {}) {
+  const url = await startPreview(t, [], {}, { dev: true });
+  const browser = await launchBrowser(t);
+  const state = {
+    revision: 1,
+    steps: [{ id: "install", label: "Install" }],
+    cliRuntimeReady: ready,
+    cliRuntimeManaged: true,
+    running: false,
+  };
+  async function open(path = "library") {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(10000);
+    t.after(() => page.close());
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          network: { mode: offline ? "off" : "full", consent, detectedCost: "unconstrained" },
+          values: {},
+          setupRevision: 1,
+          workspaceRevision: "1",
+        },
+      })
+    );
+    await page.route("**/api/next/setup", (route) => route.fulfill({ json: state }));
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { version: "fixture", people: [], unassigned: [] } })
+    );
+    await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
+    const checked = consent === "pending" ? undefined : page.waitForResponse("**/api/next/setup");
+    await page.goto(`${url}/next/${path}`);
+    await checked;
+    return page;
+  }
+  return { open, state };
+}
+
+test(
+  "#3017 stale tools show one shell notice, keyboard Setup link, and refresh across windows",
+  { timeout: 60000 },
+  async (t) => {
+    const { open, state } = await fixture(t);
+    const page = await open();
+    const other = await open("settings");
+    const notice = page.locator(".setup-notice");
+    await notice.getByText(noticeText, { exact: true }).waitFor();
+    await other.locator(".setup-notice").waitFor();
+    assert.equal(await notice.count(), 1);
+    assert.match(page.url(), /\/library$/);
+    await mkdir("../../out/3017", { recursive: true });
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await page.screenshot({ path: `../../out/3017/setup-notice-${colorScheme}.png` });
+    }
+    const link = notice.getByRole("link", { name: "Open Setup" });
+    await link.focus();
+    await link.press("Enter");
+    await page.waitForURL("**/next/setup");
+    assert.equal(await page.locator(".setup-notice").count(), 0, "Setup already explains the required work");
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    t.after(() => finish.resolve());
+    await page.route("**/api/setup/stream", async (route) => {
+      state.running = true;
+      started.resolve();
+      await finish.promise;
+      state.running = false;
+      state.cliRuntimeReady = true;
+      await route.fulfill({
+        contentType: "application/x-ndjson",
+        body: JSON.stringify({ type: "complete", result: { status: "ok" } }) + "\n",
+      });
+    });
+    await page.getByRole("button", { name: "Run Setup", exact: true }).click();
+    await started.promise;
+    await other.locator(".setup-notice").waitFor({ state: "hidden" });
+    finish.resolve();
+    await page.getByRole("status").filter({ hasText: "Setup complete." }).waitFor();
+    const checked = other.waitForResponse("**/api/next/setup");
+    await other.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await checked;
+    assert.equal(await other.locator(".setup-notice").count(), 0);
+  }
+);
+
+test(
+  "#3017 offline, failed and cancelled Setup keep a recoverable notice; healthy and first launch do not",
+  { timeout: 60000 },
+  async (t) => {
+    const { open, state } = await fixture(t, { offline: true });
+    const page = await open("settings");
+    const notice = page.locator(".setup-notice");
+    await notice.waitFor();
+    await notice
+      .getByText("Setup needs network access. You can still browse your library and saved results.")
+      .waitFor();
+    for (const lastRun of ["failed", undefined]) {
+      state.lastRun = lastRun;
+      state.running = true;
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+      await notice.waitFor({ state: "hidden" });
+      state.running = false;
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+      await notice.waitFor();
+    }
+    state.cliRuntimeReady = true;
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await notice.waitFor({ state: "hidden" });
+    const healthy = await open();
+    await healthy.getByRole("banner").waitFor();
+    assert.equal(await healthy.locator(".setup-notice").count(), 0);
+    state.cliRuntimeReady = false;
+    state.cliRuntimeManaged = false;
+    const developer = await open("settings");
+    assert.equal(
+      await developer.locator(".setup-notice").count(),
+      0,
+      "chosen Python/developer runtime is not managed by Setup"
+    );
+    const first = await fixture(t, { consent: "pending" });
+    const firstPage = await first.open("settings");
+    await firstPage.getByRole("banner").waitFor();
+    assert.equal(await firstPage.locator(".setup-notice").count(), 0);
+  }
+);

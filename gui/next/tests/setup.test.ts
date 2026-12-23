@@ -243,5 +243,10 @@ test("#3007 stale activation opens Setup despite saved success; repair clears it
     cliRuntimeError: "Run Setup again to repair the saved WGS Extract environment.",
   };
   assert.equal(setupNeedsAttention(setup), true);
+  assert.equal(
+    setupNeedsAttention({ ...setup, cliRuntimeError: undefined }),
+    true,
+    "older or missing tools open Setup even offline"
+  );
   assert.equal(setupNeedsAttention({ ...setup, cliRuntimeError: undefined, cliRuntimeReady: true }), false);
 });

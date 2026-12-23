@@ -83,6 +83,7 @@
   import { text as learnText } from "./routes/learn/text.ts";
   import { useLanguage } from "./settings/language.svelte.ts";
   import ServerRecovery from "./settings/ServerRecovery.svelte";
+  import SetupNotice from "./settings/SetupNotice.svelte";
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { installAllowed, shouldQueueStartupAutoRunSetup } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
@@ -937,6 +938,9 @@
       {@render topBar()}
       <!-- Start keyboard navigation after the banner without changing Learn's scroll container. -->
       <div id="main-content" tabindex="-1" bind:this={mainContent}></div>
+      {#if installed && desktopSettings && desktopSettings.network.consent !== "pending"}
+        <SetupNotice settings={desktopSettings} onSetup={bareSetup} />
+      {/if}
       {#if viewerEntry}
         {@const activeEntry = viewerEntry}
         {@const file = activeEntry.file}

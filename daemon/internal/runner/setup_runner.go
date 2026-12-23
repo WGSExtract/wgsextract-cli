@@ -123,6 +123,18 @@ func NewSetupLocker() *SetupLocker {
 	return &SetupLocker{active: make(map[string]struct{})}
 }
 
+// Running reports setup work in any window using this bundle.
+func (l *SetupLocker) Running(bundleRoot string) bool {
+	key, err := filepath.Abs(bundleRoot)
+	if err != nil {
+		key = bundleRoot
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, busy := l.active[key]
+	return busy
+}
+
 // WithLock acquires an exclusive non-blocking lock for bundleRoot while fn runs.
 func (l *SetupLocker) WithLock(bundleRoot string, fn func() error) error {
 	key, err := filepath.Abs(bundleRoot)

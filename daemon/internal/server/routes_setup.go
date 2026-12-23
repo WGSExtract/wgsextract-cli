@@ -238,6 +238,15 @@ func (s *Server) detectWorkingCLIRuntime(ctx context.Context) cliRuntimeStatus {
 	return cliRuntimeStatus{}
 }
 
+// requireCurrentCLI protects bundled download commands not present in older CLIs.
+// Read-only operations keep using the installed runtime until Setup completes.
+func (s *Server) requireCurrentCLI(ctx context.Context, snap bundleSnapshot) *auth.HTTPError {
+	if s.cliRuntimeReadyForManifest(ctx, snap.manifest, snap.bundleRoot) {
+		return nil
+	}
+	return &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "setup_required", Message: "The analysis tools need an update. Run Setup to finish updating WGS Extract."}
+}
+
 func (s *Server) cliRuntimeErrorForManifest(ctx context.Context, manifest *runner.BundleManifest) error {
 	if manifest == nil || (manifest.ID != "" && manifest.ID != "wgs-extract") {
 		return nil
@@ -691,8 +700,13 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 			if herr := checkSetupNetwork(); herr != nil {
 				return nil, herr
 			}
-			if confirmedLargeDownload && isBootstrapLibraryCmd(executable, args) {
-				return append(append([]string(nil), args...), "--allow-large-download"), nil
+			if isSetup && isBootstrapLibraryCmd(executable, args) {
+				if herr := s.requireCurrentCLI(runCtx, snap); herr != nil {
+					return nil, herr
+				}
+				if confirmedLargeDownload {
+					return append(append([]string(nil), args...), "--allow-large-download"), nil
+				}
 			}
 			return args, nil
 		},
@@ -876,15 +890,20 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 		})
 	}
 	state := s.readBundleState(snap.bundleRoot)
-	s.forgetStaleSetupRun(r.Context(), snap.manifest, snap.bundleRoot, state)
+	running := s.setupLocker.Running(snap.bundleRoot)
+	if !running {
+		s.forgetStaleSetupRun(r.Context(), snap.manifest, snap.bundleRoot, state)
+	}
 	var lastRun any
 	if sr, ok := state["setupRun"].(map[string]any); ok && sr != nil {
 		lastRun = sr["status"]
 	}
 	resp := map[string]any{
-		"revision":        snap.setupRevision,
-		"steps":           steps,
-		"cliRuntimeReady": s.cliRuntimeReadyForManifest(r.Context(), snap.manifest, snap.bundleRoot),
+		"revision":          snap.setupRevision,
+		"steps":             steps,
+		"running":           running,
+		"cliRuntimeManaged": strings.TrimSpace(s.cfg.PythonExecutable) == "" && strings.TrimSpace(s.cfg.AppSupportDir) != "",
+		"cliRuntimeReady":   s.cliRuntimeReadyForManifest(r.Context(), snap.manifest, snap.bundleRoot),
 	}
 	if err := s.cliRuntimeErrorForManifest(r.Context(), snap.manifest); err != nil {
 		resp["cliRuntimeError"] = err.Error()
