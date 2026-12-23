@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import mmap
 import os
 import subprocess
 import sys
@@ -416,9 +417,7 @@ def test_1901_rewrites_within_a_two_second_file_time_are_hashed_again(
         pytest.fail("changed bytes passed the check of the bytes they replaced")
 
 
-@pytest.mark.skipif(
-    sys.platform not in {"linux", "darwin"}, reason="local file watches"
-)
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux file leases")
 def test_coarse_time_digest_is_shared_until_a_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -442,6 +441,50 @@ def test_coarse_time_digest_is_shared_until_a_write(
     assert digest.call_count == 2
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux file leases")
+def test_coarse_time_digest_rejects_a_second_mapped_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    monkeypatch.setattr(download_manifest, "reliable_change_times", lambda _: False)
+    monkeypatch.setattr(storage_placement, "local_write_notifications", lambda _: True)
+    with fasta.open("r+b") as stream:
+        mapping = mmap.mmap(stream.fileno(), 0, flags=mmap.MAP_SHARED, trackfd=False)
+    with mapping:
+        mapping[6] = ord("A")
+        key = download_manifest.digest_cache_key(fasta)
+        assert key is not None
+        monkeypatch.setattr(download_manifest, "digest_cache_key", lambda _: key)
+        assert download_manifest.verify_if_recorded(fasta)
+        mapping[6] = ord("T")
+        with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+            download_manifest.verify_if_recorded(fasta)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS vnode notifications")
+@pytest.mark.parametrize("filesystem", ["msdos", "exfat"])
+def test_macos_rehashes_downloads_on_fat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filesystem: str
+) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    listing = f"/dev/disk1 on / ({filesystem}, local)\n"
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kw: subprocess.CompletedProcess(args, 0, listing),
+    )
+    monkeypatch.setattr(
+        download_manifest,
+        "reliable_change_times",
+        storage_placement.reliable_change_times,
+    )
+    digest = Mock(wraps=download_manifest.file_digest)
+    monkeypatch.setattr(download_manifest, "file_digest", digest)
+    assert download_manifest.verify_if_recorded(fasta)
+    assert download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == 2
+
+
 def test_unobservable_writes_require_a_new_digest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -457,7 +500,7 @@ def test_unobservable_writes_require_a_new_digest(
     assert digest.call_count == 2
 
 
-@pytest.mark.skipif(not hasattr(os, "fork"), reason="fork inherits process memory")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux file leases")
 def test_coarse_time_digest_does_not_survive_fork(tmp_path: Path) -> None:
     fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
     # Fork a single-threaded interpreter, not the threaded pytest runner.

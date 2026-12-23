@@ -32,7 +32,10 @@ from wgsextract_cli.core.paths import (
     stat_file_identity,
     stat_identity_time_ns,
 )
-from wgsextract_cli.core.ref_library.download_watch import watch_writes
+from wgsextract_cli.core.ref_library.download_watch import (
+    can_reuse_watched,
+    watch_writes,
+)
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.storage_placement import reliable_change_times
 from wgsextract_cli.core.utils import WGSExtractError
@@ -54,11 +57,13 @@ class _Digest:
     dirty: Callable[[], bool] | None
     resources: ExitStack
 
-    def unchanged(self, key: DigestCacheKey, reliable: bool) -> bool:
+    def unchanged(self, key: DigestCacheKey, reliable: bool, *, reuse: bool) -> bool:
         if self.key != key:
             return False
         if self.dirty is None:
             return reliable
+        if reuse and not can_reuse_watched(key[0]):
+            return False
         try:
             return not self.dirty()
         except OSError:
@@ -235,7 +240,7 @@ def _verify_snapshot(dest: Path, cancel: CancelEvent | None) -> str:
                     with _DIGEST_CACHE_LOCK:
                         cached = _DIGEST_CACHE.pop(key[0], None)
                         if cached is not None:
-                            if cached.unchanged(key, reliable):
+                            if cached.unchanged(key, reliable, reuse=True):
                                 _DIGEST_CACHE[key[0]] = cached
                                 return cached.sha256
                             cached.resources.close()
@@ -256,7 +261,7 @@ def _verify_snapshot(dest: Path, cancel: CancelEvent | None) -> str:
                 if dirty is None and not reliable:
                     return actual
                 entry = _Digest(key, actual, dirty, resources)
-                if not entry.unchanged(key, reliable):
+                if not entry.unchanged(key, reliable, reuse=False):
                     continue
                 _remember(entry)
                 return actual

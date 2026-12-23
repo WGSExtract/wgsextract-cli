@@ -3,6 +3,7 @@
 import ctypes
 import os
 import select
+import signal
 import sys
 from collections.abc import Callable
 from contextlib import ExitStack, closing
@@ -10,9 +11,36 @@ from pathlib import Path
 
 from wgsextract_cli.core import storage_placement
 
+# Vnode notifications miss writes through an existing shared mapping. macOS
+# has no equivalent of the Linux read-lease probe to rule out a live writer.
+_ALLOW_MACOS_VNODE_ONLY_REUSE = False
+
+
+def can_reuse_watched(path: str) -> bool:
+    """Probe for writable handles (including mappings), then let the caller
+    poll the watch for writes or writer closes since hashing began."""
+    if sys.platform != "linux":
+        return sys.platform == "darwin" and _ALLOW_MACOS_VNODE_ONLY_REUSE
+    import fcntl
+
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            # A racing lease break must not deliver the default fatal SIGIO.
+            fcntl.fcntl(fd, fcntl.F_SETSIG, signal.SIGURG)
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+        finally:
+            os.close(fd)
+    except (AttributeError, OSError):
+        return False
+    return True
+
 
 def watch_writes(path: Path, resources: ExitStack) -> Callable[[], bool] | None:
     """Return a dirty check. Any event, including queue overflow, means rehash."""
+    if sys.platform == "darwin" and not _ALLOW_MACOS_VNODE_ONLY_REUSE:
+        return None
     if not storage_placement.local_write_notifications(path):
         return None
     try:
