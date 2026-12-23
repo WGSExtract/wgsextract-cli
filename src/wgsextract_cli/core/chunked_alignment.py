@@ -260,6 +260,11 @@ def chunked_disk(
     return max(aligning[0], assembling[0]), max(aligning[1], assembling[1])
 
 
+def private_index_bytes(bases: int) -> int:
+    """Largest supported long-read MMI, rounded up from hs38 ONT."""
+    return math.ceil(2.4 * bases)
+
+
 def chunked_disk_phases(
     output_bytes: int,
     group_bytes: int,
@@ -310,7 +315,7 @@ def chunked_disk_phases(
         output_bytes + max(output_bytes, group_bytes) * share,
     )
     return (
-        (math.ceil(group_bytes + 2.4 * bases), chunk_spill_bytes),
+        (group_bytes + private_index_bytes(bases), chunk_spill_bytes),
         (math.ceil(assembling), group_spill(share)),
     )
 

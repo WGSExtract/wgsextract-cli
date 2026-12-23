@@ -8,6 +8,7 @@ __lazy_modules__ = [
 ]
 
 import logging
+import os
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
@@ -346,11 +347,12 @@ def plan_minimap2_index(job: AlignJob, ref: str | None) -> None:
     job.index_planned = True
     preset = _minimap2_preset(job)
     if preset == "sr" or not any(
-        Path(f"{ref}.{preset}.mmi{ext}").is_file() for ext in ("", ".json")
+        os.path.lexists(f"{ref}.{preset}.mmi{ext}") for ext in ("", ".json")
     ):
         return
     native = find_native_aligner("minimap2", job.native_aligners, probe=True)
     job.saved_index = select_index(ref, preset, native)
+    job.index_rejected = job.saved_index is None
     if job.saved_index:
         current_result().provenance.params["minimap2_index"] = (
             job.saved_index.parameters()
@@ -496,17 +498,31 @@ def align_minimap2(
     setup = setup._replace(alignment_threads=str(mapper_threads))
     gpu_bytes = aligner_gpu_bytes(aligner, setup.ref, read_count)
     saved = job.saved_index
-    if saved:
-        from wgsextract_cli.core.alignment.memory import MINIMAP2_BUILD_ADVICE
+    if saved and (not saved.current(setup.ref) or not saved.compatible(aligner.native)):
         from wgsextract_cli.core.results import current_result, warn
 
-        if not saved.current(setup.ref) or not saved.compatible(aligner.native):
-            warn(
-                "minimap2_index_changed",
-                f"{saved.path} or its inputs changed. Checking memory to build from the FASTA instead.",
-            )
-            saved = job.saved_index = None
-            current_result().provenance.params.pop("minimap2_index", None)
+        warn(
+            "minimap2_index_changed",
+            f"{saved.path} or its inputs changed. Checking resources to build from the FASTA instead.",
+        )
+        saved = job.saved_index = None
+        job.index_rejected = True
+        current_result().provenance.params.pop("minimap2_index", None)
+        if job.chunks:
+            from wgsextract_cli.core.alignment.memory import reference_bases
+            from wgsextract_cli.core.chunked_alignment import private_index_bytes
+
+            # The earlier chunk preflight excluded this file. Preserve its
+            # other reservations, including those made for working copies.
+            extra = private_index_bytes(reference_bases(setup.ref))
+            job.working_copy_disk += ((setup.outdir, extra),)
+    if job.index_rejected:
+        from wgsextract_cli.core.alignment.memory import MINIMAP2_BUILD_ADVICE
+        from wgsextract_cli.core.resource_estimates import HostRequirement
+
+        start = before_write
+
+        def check_fallback() -> None:
             needed = (
                 estimate_mapping_memory(
                     setup.ref,
@@ -527,6 +543,25 @@ def align_minimap2(
                 raise WGSExtractError(
                     f"Not enough memory to rebuild from FASTA. {MINIMAP2_BUILD_ADVICE}"
                 )
+            if job.chunks:
+                demand = HostRequirement(
+                    "realign", job.working_copy_disk, None, 1, None
+                )
+                if any(v.short or v.free is None for v in demand.volumes()):
+                    raise WGSExtractError(
+                        "Cannot confirm enough disk space for the private minimap2 index and chunk workspace. Free space or restore the saved index."
+                    )
+
+        # Refuse before touching a resumable workspace. Check again after
+        # preflight in case resources changed while preparing the pipeline.
+        check_fallback()
+
+        def start_fallback() -> None:
+            check_fallback()
+            if start:
+                start()
+
+        before_write = start_fallback
     # realign checked a chunked alignment's disk space, chunk by chunk.
     if not job.chunks and not upstream:
         preflight_resources(

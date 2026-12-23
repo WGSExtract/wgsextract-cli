@@ -268,8 +268,9 @@ def test_index_engine_compatibility_includes_native_cuda(reference, caplog):
 
 
 @pytest.mark.parametrize("enough", [True, False])
-def test_index_removed_after_planning_rechecks_fresh_memory(
-    reference, tmp_path, monkeypatch, enough
+@pytest.mark.parametrize("late", [True, False])
+def test_refused_index_rechecks_fresh_memory(
+    reference, tmp_path, monkeypatch, enough, late
 ):
     from wgsextract_cli.commands.alignment import backends
     from wgsextract_cli.commands.reads import align
@@ -295,7 +296,10 @@ def test_index_removed_after_planning_rechecks_fresh_memory(
         index.unlink()
         run(job, **kwargs)
 
-    monkeypatch.setattr(align, "align_minimap2", remove)
+    if late:
+        monkeypatch.setattr(align, "align_minimap2", remove)
+    else:
+        index.write_bytes(b"damaged")
     monkeypatch.setattr(backends, "available_memory", lambda: 16 << 30 if enough else 0)
     output = tmp_path / "out" / "sample_aligned.bam"
     if not enough:

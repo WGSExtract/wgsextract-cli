@@ -93,6 +93,7 @@ class AlignJob:
     resume_chunks: bool = False
     saved_index: SavedIndex | None = None
     index_planned: bool = False
+    index_rejected: bool = False
     # What the chunks read: r1, or a remote r1 with its local index.
     chunk_input: str | None = None
     working_copy_disk: tuple[tuple[str, int], ...] = ()

@@ -176,7 +176,9 @@ def _plan_long_reads(
     index_lengths = long_read_index_lengths(
         selected_aligner, align_cmd._minimap2_preset(job), job.format, reference
     )
-    atomic = chunks is not None or atomic_outputs_enabled()
+    atomic = (
+        chunks is not None or job.saved_index is not None or atomic_outputs_enabled()
+    )
     previous = existing(out_path, "retained", replacement=atomic)
     if extract and extract.run:
         reads = Space(outdir, "retained", disk.fastq if disk else None)
@@ -344,7 +346,8 @@ def _realign_long_reads(
                 )
         return
     if selected_aligner == "minimap2":
-        if not target and not is_url(job.input):
+        # A remote dry run must not fetch a header to discover the target.
+        if not target and not (journal.dry_run and is_url(job.input)):
             target = _long_read_reference(job, target)
         align_cmd.plan_minimap2_index(job, target)
     extract_decision = journal.decide(extract_step) if job.keep_fastq else None

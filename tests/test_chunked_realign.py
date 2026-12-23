@@ -2044,3 +2044,86 @@ def test_realign_saved_minimap2_index_matches_private_mapping(
     assert hashlib.sha256(index.read_bytes()).digest() == digest
     index.unlink()
     assert mapped(tmp_path / "saved") == (observed, programs)
+
+
+@needs_tools("samtools", "minimap2")
+def test_chunked_late_index_loss_checks_disk_again(tmp_path, ont, monkeypatch):
+    from wgsextract_cli import api
+    from wgsextract_cli.commands.reads import align
+
+    target = tmp_path / "target.fa"
+    shutil.copyfile(ont["ref"], target)
+    api.ref.index(api.RefIndexParams(ref=target, aligner="minimap2", preset="map-ont"))
+    index = Path(f"{target}.map-ont.mmi")
+    mapper = align.align_minimap2
+
+    def lose_saved(job, **kwargs):
+        index.unlink()
+        usage = shutil.disk_usage(tmp_path)._replace(free=0)
+        monkeypatch.setattr(shutil, "disk_usage", lambda p: usage)
+        mapper(job, **kwargs)
+
+    monkeypatch.setattr(align, "align_minimap2", lose_saved)
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        ref=target,
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path / "out",
+        chunk_size=_two_chunks(ont["bam"]),
+        threads=1,
+        memory="64M",
+        format="BAM",
+        native_aligners="off",
+    )
+    with pytest.raises(api.CommandFailed, match="disk space.*private minimap2 index"):
+        api.reads.realign(params)
+    assert not (tmp_path / "out/x_aligned.bam").exists()
+
+
+@needs_tools("samtools", "minimap2")
+@needs_url_samtools
+def test_remote_realign_resolves_saved_index_before_memory_check(
+    tmp_path, ont, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from wgsextract_cli import api
+    from wgsextract_cli.commands.alignment import preparation as align_prep
+    from wgsextract_cli.commands.realignment import (
+        preparation as realign_prep,
+    )
+    from wgsextract_cli.commands.realignment import (
+        resources,
+    )
+
+    target = tmp_path / "target.fa"
+    shutil.copyfile(ont["ref"], target)
+    api.ref.index(api.RefIndexParams(ref=target, aligner="minimap2", preset="map-ont"))
+    for module in (align_prep, realign_prep):
+        monkeypatch.setattr(module, "resolve_reference", lambda *args: str(target))
+
+    def budget(*args, saved_index, **kwargs):
+        return SimpleNamespace(total=123456 if saved_index else 999999)
+
+    monkeypatch.setattr(resources, "estimate_mapping_memory", budget)
+    monkeypatch.setattr(
+        resources,
+        "least_mapping_memory",
+        lambda *args, **kwargs: budget(*args, **kwargs).total,
+    )
+    with _serving(ont, "bam") as (_server, _local, url):
+        params = api.ReadsRealignParams(
+            input=url,
+            platform="ont",
+            aligner="minimap2",
+            outdir=tmp_path / "out",
+            chunk_size="0",
+            threads=1,
+            memory="64M",
+            format="BAM",
+            native_aligners="off",
+        )
+        result = api.reads.realign(params)
+    assert result.details["host_requirement"]["memory_bytes"] == 123456
+    assert result.provenance.params["minimap2_index"]["path"] == f"{target}.map-ont.mmi"

@@ -315,7 +315,7 @@ def select_index(
     index = Path(f"{ref}.{preset}.mmi")
     manifest = Path(f"{index}.json")
     try:
-        if not index.exists() and not manifest.exists():
+        if not os.path.lexists(index) and not os.path.lexists(manifest):
             return None
         with online_only.reference_read(index), online_only.reference_read(manifest):
             return _load(Path(ref), index, preset, _engine(native))
@@ -328,7 +328,7 @@ def select_index(
     ) as error:
         warn(
             "minimap2_index_invalid",
-            f"Cannot use {index}: {error}. Building from the FASTA instead.",
+            f"Cannot use {index}: {error}. Checking whether building from the FASTA fits.",
         )
         return None
 
