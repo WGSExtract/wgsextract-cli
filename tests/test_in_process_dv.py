@@ -593,7 +593,7 @@ def test_in_process_dv_discards_devnull_output(
 
 
 def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linux_x86: None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """In-process stdout/stderr delivery matches real subprocess behaviour for
     tempfile wrappers (Windows TemporaryFile is _TemporaryFileWrapper) as well
@@ -604,7 +604,12 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
     fake_nvidia_smi(bindir, gpus)
     set_gpus(gpus, (24_576, 0))
     expose_tool_fakes(monkeypatch, bindir, "docker", "nvidia-smi")
-    enable_in_process_dv(monkeypatch, docker, gpus=gpus, force=True)
+
+    def unexpected_spawn(*args, **kwargs):
+        pytest.fail("stream-delivery test escaped the in-process stand-in")
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", unexpected_spawn)
+    enable_in_process_dv(monkeypatch, docker, force=True)
 
     for text_flag in (False, True):
         with (
@@ -616,7 +621,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
             ) as err_text,
         ):
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "info", "--format", "{{.Architecture}}"],
                     stdout=out_text,
                     text=text_flag,
@@ -624,7 +630,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
                 == 0
             )
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "image", "inspect", "missing:tag"],
                     stderr=err_text,
                     text=text_flag,
@@ -641,7 +648,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
             tempfile.NamedTemporaryFile(mode="w+b") as err_bin,
         ):
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "info", "--format", "{{.Architecture}}"],
                     stdout=out_bin,
                     text=text_flag,
@@ -649,7 +657,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
                 == 0
             )
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "image", "inspect", "missing:tag"],
                     stderr=err_bin,
                     text=text_flag,
@@ -666,7 +675,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
             tempfile.SpooledTemporaryFile(mode="w+b") as spooled_bin,
         ):
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "info", "--format", "{{.Architecture}}"],
                     stdout=spooled_text,
                     text=text_flag,
@@ -674,7 +684,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
                 == 0
             )
             assert (
-                popen(
+                process_registry.proc_registry.spawn(
+                    "stream-delivery",
                     ["docker", "info", "--format", "{{.Architecture}}"],
                     stdout=spooled_bin,
                     text=text_flag,
@@ -911,3 +922,14 @@ def test_alignment_semantic_sha256_hashes_complete_records_ignoring_pg(
     assert base != diff_mate_pos
     assert base != diff_tlen
     assert base != diff_bq
+
+
+@pytest.mark.parametrize("suffix", [".cmd", ".exe"])
+def test_nvidia_smi_launcher_reads_gpu_path_from_python_sidecar(tmp_path, suffix):
+    from tests.fakes.in_process_dv import _extract_nvidia_smi_gpus
+
+    launcher = tmp_path / f"nvidia-smi{suffix}"
+    launcher.write_bytes(b"\x00\xff")
+    gpus = tmp_path / "gpu state.json"
+    launcher.with_suffix(".py").write_text(f"GPUS = {str(gpus)!r}\n", encoding="utf-8")
+    assert _extract_nvidia_smi_gpus(launcher) == gpus
