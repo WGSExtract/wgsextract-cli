@@ -58,8 +58,33 @@ both sides of every differing position to JSONL and exits nonzero on any
 difference. Do not treat F1, genotype agreement or a small score delta as a
 byte match.
 
+## CPU comparison on HG002
+
 The explicit-FMA Windows ARM64 build matched the Linux ARM64 native caller
 on the pilot and 10 Mb slice (23,991 VCF and 241,062 gVCF records on the
-slice). The earlier x64 Windows control differs at 14 positions in each
-slice file. This does not establish identity with Google's TensorFlow
-release: its dense and convolution kernels can group sums differently.
+slice). Both x64 paths matched all 632 VCF and 5,125 gVCF pilot records.
+On the slice, changing the x64 dense loop to ordered FP32 FMA removed 13
+of 14 differences in each file. Only chr20:18690191 remained: QUAL 24.9
+on ARM64 and 24.8 on x64. No genotype, allele or filter changed.
+
+To isolate that score, keep the ARM64 run directory and its small-model
+calls and reference blocks. Rerun its `postprocess_variants` command from
+`plan.txt`, changing only the second `--infile` entry (`inter/cvo.tfrecord`)
+to the x64 big-model file and choosing fresh VCF and gVCF paths. This
+reproduced both x64 record-body hashes. Swapping in the Linux ARM64 file
+reproduced both ARM64 hashes.
+
+All 4,844 big-model probability vectors matched between ARM64 builds and
+between the original and fused x64 builds. Across architectures, 4,807
+vectors differed by at most 1.44e−6, with no change in the most likely
+genotype. At the differing site, `-10 log10(1 - (p_het + p_hom_alt))`
+was 24.8500793 on ARM64 and 24.8499289 on x64. The two values round to
+different tenths. The CPU backends use architecture-specific kernels
+([ONNX Runtime dispatch](https://github.com/microsoft/onnxruntime/blob/v1.31.1/onnxruntime/core/mlas/lib/platform.cpp)).
+The replay identifies big-model inference as the source, not a particular
+convolution or instruction.
+
+For the native small model, prefer explicit FP32 FMA in input order with
+bias added last over compiler-dependent contraction. This does not establish
+identity with Google's TensorFlow release: its dense and convolution kernels
+can group sums differently.
