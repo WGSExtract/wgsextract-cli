@@ -75,12 +75,29 @@ def test_2971_broken_longphase_does_not_skip_whatshap_preflight(
     assert checked == ["whatshap"]
 
 
-@pytest.mark.parametrize("launcher", ["path", "pixi"])
+@pytest.mark.parametrize(
+    "launcher",
+    [
+        "path",
+        "pixi",
+        pytest.param(
+            "symlink",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlink"),
+        ),
+    ],
+)
 def test_2971_broken_longphase_fails_before_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launcher: str
 ) -> None:
     executable = install_longphase(tmp_path, "2.1.1", "h02b7777_0")
-    command = str(executable) if launcher == "path" else "pixi run -e phasing longphase"
+    command = str(executable)
+    if launcher == "pixi":
+        command = "pixi run -e phasing longphase"
+    elif launcher == "symlink":
+        link = tmp_path / "bin" / "longphase"
+        link.parent.mkdir()
+        link.symlink_to(executable)
+        command = str(link)
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(platform, "machine", lambda: "aarch64")
     monkeypatch.setattr(dependencies, "get_tool_path", lambda _tool: command)

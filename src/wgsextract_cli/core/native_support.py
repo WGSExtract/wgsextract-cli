@@ -76,7 +76,7 @@ def _longphase_build_unsupported_reason() -> str | None:
     prefix = (
         pixi_env_prefix("phasing")
         if is_pixi_tool_command(command)
-        else Path(command).parent.parent
+        else Path(command).resolve().parent.parent
     )
     if prefix is None:
         return None
