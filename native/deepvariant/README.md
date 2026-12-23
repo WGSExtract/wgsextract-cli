@@ -14,6 +14,10 @@ on the CPU, and call_variants:
 The WGS model is qualified on both, and on Linux the ONT_R104 model too
 (#739); the others are not.
 
+The [standalone Windows CPU experiment](windows/README.md) applies two
+additional patches outside the package build. It does not enable Windows
+in the CLI.
+
 It is the native port of DeepVariant by IPNP-BIPN
 ([IPNP-BIPN/deepvariant](https://github.com/IPNP-BIPN/deepvariant),
 `feature/apple-silicon-native-v2` at `0b7b9c5`, proposed upstream as
