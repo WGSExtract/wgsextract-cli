@@ -7,6 +7,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -52,8 +53,26 @@ def _read_scans(file: Path) -> dict[str, Scan] | None:
         return None
 
 
+class CommandScan(NamedTuple):
+    scans: dict[str, Scan]
+    trees_parsed_here: int
+
+
 @pytest.fixture(scope="module")
-def scans(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Scan]:
+def command_scan(tmp_path_factory: pytest.TempPathFactory) -> CommandScan:
+    """The full scan, and how many syntax trees it parsed in this process."""
+    before = dependency_scan._file_tree.cache_info().misses
+    scans = _scan_commands(tmp_path_factory)
+    after = dependency_scan._file_tree.cache_info().misses
+    return CommandScan(scans, after - before)
+
+
+@pytest.fixture(scope="module")
+def scans(command_scan: CommandScan) -> dict[str, Scan]:
+    return command_scan.scans
+
+
+def _scan_commands(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Scan]:
     cache_file = shared_basetemp_cache(tmp_path_factory, "command-needs") / "scans.json"
     if (cached := _read_scans(cache_file)) is not None:
         return cached
@@ -76,10 +95,10 @@ def scans(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Scan]:
 
 
 def test_2977_the_command_scan_leaves_no_syntax_trees_in_the_worker(
-    scans: dict[str, Scan],
+    command_scan: CommandScan,
 ) -> None:
-    assert scans
-    assert dependency_scan._file_tree.cache_info().currsize == 0
+    assert command_scan.scans
+    assert command_scan.trees_parsed_here == 0
 
 
 def test_every_runnable_command_declares_its_needs(entries):
