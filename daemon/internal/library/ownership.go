@@ -5,21 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
-// Catalogs may be nested under any inventory root. Bound the metadata walk
-// independently of the file listing; never inspect genome contents here.
+// Match core/mygenomes/library.py's three-level person layout, including
+// Microarray Singlets. Don't descend into a person's data or output trees.
 const (
-	maxOwnershipEntries = 200_000
-	maxOwnershipDepth   = 32
+	maxOwnershipDepth   = 3
+	maxOwnershipFolders = 2_000
 	maxOwnershipBytes   = 16 << 20
+	ownershipTimeout    = 2 * time.Second
 )
 
 func ownershipReadError(path string, cause error) error {
@@ -33,26 +36,26 @@ func ownershipReadError(path string, cause error) error {
 	case errors.Is(cause, confined.ErrOnlineOnly):
 		reason, detail = "online_only", "Make %s available offline before assigning this file."
 	case errors.Is(cause, confined.ErrTooLarge):
-		reason, detail = "limit", "The ownership check reached its limit at %s. Reduce the number or depth of folders or the size of their catalogs."
+		reason, detail = "limit", "The ownership check reached its time or size limit at %s. Check folder access or reduce the number or size of catalogs."
 	}
 	return &APIError{Status: http.StatusConflict, Code: "library_truncated", Reason: reason, Path: path, Message: fmt.Sprintf(detail, path)}
 }
 
 type ownershipWalk struct {
-	inv     *mutationInventory
-	seen    map[string]bool
-	entries int
-	bytes   int64
+	inv                       *mutationInventory
+	seen                      map[string]bool
+	bytes                     int64
+	file, fileID, destination string
 }
 
 // A previous registration in the same batch may have just created a person
 // whose folder is beyond the display budget.
 func (inv *mutationInventory) ownershipPerson(id string) *LibraryPerson {
+	if person := findPerson(inv.lib, id); person != nil || !inv.lib.Truncated {
+		return person
+	}
 	if inv.reg.People[id].Removed {
 		return nil
-	}
-	if person := findPerson(inv.lib, id); person != nil {
-		return person
 	}
 	for _, entry := range inv.allOverlays {
 		if !entry.Removed && PathID(entry.Folder) == id {
@@ -62,16 +65,6 @@ func (inv *mutationInventory) ownershipPerson(id string) *LibraryPerson {
 		}
 	}
 	return nil
-}
-
-func (inv *mutationInventory) otherCatalogClaims(path, personID string) bool {
-	key := PathKey(path)
-	for _, entry := range inv.allOverlays {
-		if _, claimed := entry.OriginByPathKey[key]; claimed && !entry.Removed && PathID(entry.Folder) != personID {
-			return true
-		}
-	}
-	return false
 }
 
 // Check every catalog we will release before creating or saving a destination.
@@ -102,29 +95,89 @@ func (inv *mutationInventory) ownershipSources(path string, dest *MyGenomesEntry
 	return sources, nil
 }
 
-func (inv *mutationInventory) releaseOwnership(ctx context.Context, sources []*MyGenomesEntry, path string) error {
+func ownershipCommitContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}
+
+func (inv *mutationInventory) transferOwnership(ctx context.Context, dest *MyGenomesEntry, sources []*MyGenomesEntry, rec CatalogFileRecord) error {
+	// Keep the original destination for a stamp-checked rollback. addFileToEntry
+	// mutates the file list, exclusions and primary maps in place.
+	next := *dest
+	next.Files = slices.Clone(dest.Files)
+	next.Excluded = slices.Clone(dest.Excluded)
+	next.ExcludedPathKeys = maps.Clone(dest.ExcludedPathKeys)
+	next.PrimaryBySlot = maps.Clone(dest.PrimaryBySlot)
+	next.PrimaryByPathKey = maps.Clone(dest.PrimaryByPathKey)
+	next.OriginByPathKey = maps.Clone(dest.OriginByPathKey)
+	addFileToEntry(&next, rec)
+	if err := WriteGenomeConfigConfined(ctx, &next, inv.isOnlineOnly); err != nil {
+		return err
+	}
+
+	// A disconnected client must not strand two owners between atomic saves.
+	finish, cancel := ownershipCommitContext(ctx)
+	defer cancel()
 	for _, entry := range sources {
-		if removeFilesFromEntryOpt(entry, []string{path}, true) {
-			if err := WriteGenomeConfigConfined(ctx, entry, inv.isOnlineOnly); err != nil {
+		if removeFilesFromEntryOpt(entry, []string{rec.Path}, true) {
+			if err := WriteGenomeConfigConfined(finish, entry, inv.isOnlineOnly); err != nil {
+				rollback, stop := ownershipCommitContext(ctx)
+				defer stop()
+				dest.ConfigStamp = next.ConfigStamp
+				if restoreErr := WriteGenomeConfigConfined(rollback, dest, inv.isOnlineOnly); restoreErr != nil {
+					return errors.Join(err, restoreErr)
+				}
 				return err
 			}
 		}
 	}
-	delete(inv.reg.Assignments, PathID(path))
+	delete(inv.reg.Assignments, PathID(rec.Path))
 	return nil
 }
 
 // completeOwnership runs under the mutation locks. The registry was read in
-// full by mutationInventoryLocked. Supplement only the catalog side, without
+// full by scanForMutationLocked. Supplement only the catalog side, without
 // changing the listing, its version, or the file selected by the caller.
-func (inv *mutationInventory) completeOwnership(ctx context.Context, file string) error {
-	if !inv.lib.Truncated && !inv.provenanceIncomplete {
+func (s *Service) completeOwnership(ctx context.Context, inv *mutationInventory, file, destination string) error {
+	if !inv.lib.Truncated {
 		return nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	walk := ownershipWalk{inv: inv, seen: make(map[string]bool)}
+	budget, cancel := context.WithTimeout(ctx, ownershipTimeout)
+	defer cancel()
+	// A blocked filesystem call may outlive the deadline. Allow just one
+	// read-only probe per service; on timeout discard its private inventory
+	// rather than holding scanMu until a network volume responds.
+	select {
+	case s.ownershipProbe <- struct{}{}:
+	default:
+		return ownershipReadError(file, confined.ErrTooLarge)
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := inv.supplementOwnership(budget, file, destination)
+		<-s.ownershipProbe
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if budget.Err() == nil {
+			return err
+		}
+	case <-budget.Done():
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return ownershipReadError(file, confined.ErrTooLarge)
+}
+
+func (inv *mutationInventory) supplementOwnership(budget context.Context, file, destination string) error {
+	walk := ownershipWalk{inv: inv, seen: make(map[string]bool), file: file, fileID: PathID(file), destination: destination}
 	before := len(inv.allOverlays)
 	err := dataless.WithoutMaterialization(func() error {
 		roots := inv.scanRoots
@@ -136,26 +189,32 @@ func (inv *mutationInventory) completeOwnership(ctx context.Context, file string
 			if walk.seen[PathKey(root)] {
 				continue
 			}
+			if err := budget.Err(); err != nil {
+				return err
+			}
 			fd, err := confined.OpenDirNoFollow(root)
 			if errors.Is(err, os.ErrNotExist) {
 				continue // A new library need not have its My Genomes folder yet.
 			}
 			if err != nil {
-				return ownershipReadError(root, err)
+				if root == inv.normMG || walk.relevant(root, nil) {
+					return ownershipReadError(root, err)
+				}
+				continue
 			}
-			err = walk.dir(ctx, fd, root, 0)
+			err = walk.dir(budget, fd, root, 0)
 			_ = fd.Close()
 			if err != nil {
 				return err
 			}
 		}
-		return ctx.Err()
+		if len(inv.allOverlays) > before {
+			inv.prot.addCatalogs(budget, inv.allOverlays[before:], inv.scanRoots)
+		}
+		return budget.Err()
 	})
 	if err != nil {
 		return err
-	}
-	if len(inv.allOverlays) > before {
-		inv.prot.addCatalogs(inv.allOverlays[before:], inv.scanRoots)
 	}
 	key := PathKey(file)
 	var nearest *MyGenomesEntry
@@ -182,7 +241,26 @@ func (inv *mutationInventory) completeOwnership(ctx context.Context, file string
 			return errFileUnlisted()
 		}
 	}
-	return ctx.Err()
+	return budget.Err()
+}
+
+// A broken unrelated catalog is not evidence of an owner. The selected
+// destination, enclosing folders, registry history and parseable records are.
+func (w *ownershipWalk) relevant(folder string, entry *MyGenomesEntry) bool {
+	pid := PathID(folder)
+	if w.destination == pid || isPathWithinRoot(w.file, folder) || w.inv.reg.Assignments[w.fileID].Person == pid {
+		return true
+	}
+	if saved := w.inv.reg.Registration; saved != nil && saved.FileID == w.fileID && saved.PersonID == pid {
+		return true
+	}
+	if entry == nil || entry.Removed {
+		return false
+	}
+	key := PathKey(w.file)
+	_, recorded := entry.OriginByPathKey[key]
+	_, excluded := entry.ExcludedPathKeys[key]
+	return recorded || excluded || entry.PrimaryByPathKey[key] != ""
 }
 
 func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, depth int) error {
@@ -195,13 +273,17 @@ func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, depth
 		return nil
 	}
 	w.seen[PathKey(path)] = true
-	if depth > maxOwnershipDepth {
+	if len(w.seen) > maxOwnershipFolders {
 		return ownershipReadError(path, confined.ErrTooLarge)
 	}
-	if online, err := w.inv.isOnlineOnly(ctx, path); err != nil {
-		return ownershipReadError(path, err)
-	} else if online {
-		return ownershipReadError(path, confined.ErrOnlineOnly)
+	if online, err := w.inv.isOnlineOnly(ctx, path); err != nil || online {
+		if w.relevant(path, nil) {
+			return ownershipReadError(path, confined.ErrOnlineOnly)
+		}
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if IsReferenceFolder(fd, filepath.Base(path)) {
 		return nil
@@ -209,17 +291,19 @@ func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, depth
 	if err := w.catalog(ctx, fd, path); err != nil {
 		return err
 	}
+	if depth >= maxOwnershipDepth || (depth > 0 && w.inv.catalogByFolder[path] != nil) {
+		return nil
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		batch, err := fd.ReadDir(readDirBatchSize)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return ownershipReadError(path, err)
-		}
-		w.entries += len(batch)
-		if w.entries > maxOwnershipEntries {
-			return ownershipReadError(path, confined.ErrTooLarge)
+			if w.relevant(path, nil) {
+				return ownershipReadError(path, err)
+			}
+			return nil
 		}
 		for _, item := range batch {
 			if !item.IsDir() || !IsVisibleName(item.Name()) || item.Type()&os.ModeSymlink != 0 {
@@ -228,7 +312,10 @@ func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, depth
 			child := filepath.Join(path, item.Name())
 			childFD, err := confined.OpenChildDirNoFollow(fd, item.Name())
 			if err != nil {
-				return ownershipReadError(child, err)
+				if w.relevant(child, nil) {
+					return ownershipReadError(child, err)
+				}
+				continue
 			}
 			err = w.dir(ctx, childFD, child, depth+1)
 			_ = childFD.Close()
@@ -243,15 +330,18 @@ func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, depth
 }
 
 func (w *ownershipWalk) catalog(ctx context.Context, fd *os.File, path string) error {
+	if known := w.inv.catalogByFolder[path]; known != nil && !known.Malformed && !known.ConfigOnlineOnly {
+		return nil
+	}
 	catalog := filepath.Join(path, GenomeConfigFileName)
 	result, stamp := ReadGenomeConfigConfined(ctx, fd, path, w.inv.isOnlineOnly)
-	if result.OnlineOnly {
-		if !w.inv.lib.Truncated && w.inv.unreadableCatalogs[path] {
-			return errOnlineOnly(fmt.Sprintf("Make %s available offline before assigning this file.", catalog))
-		}
-		return ownershipReadError(catalog, confined.ErrOnlineOnly)
-	}
 	if result.Unreadable {
+		if !w.relevant(path, result.Entry) {
+			return nil
+		}
+		if result.OnlineOnly {
+			return ownershipReadError(catalog, confined.ErrOnlineOnly)
+		}
 		meta, err := confined.StatChildNoFollow(fd, GenomeConfigFileName)
 		if meta.IsSymlink {
 			err = confined.ErrSymlink

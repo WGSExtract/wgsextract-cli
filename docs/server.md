@@ -828,15 +828,18 @@ change again; don't resubmit with a new version automatically. An exact
 retry of the latest successful registration can recover its receipt
 without making another edit.
 
-Registration and reassignment check the registry and each person's catalog
-even when the file list is incomplete. The 2,000-file display limit doesn't
-prevent either edit. A separate check can examine up to 200,000 directory
-entries, 32 levels deep, and 16 MiB of additional catalogs. If it can't
-finish, the server returns 409 `library_truncated` before writing. The error
-includes the affected `path` and a `reason`: `unreadable`, `online_only`,
-`link` or `limit`. Correct the access problem or reduce the folder tree or
-catalog size before trying again. Deleting outputs still requires a complete
-file list.
+The 2,000-file display limit doesn't prevent registration or reassignment.
+For incomplete lists, the server checks for additional person catalogs up
+to three folders below each root, stopping at each person’s folder. This
+check has a two-second budget, up to 2,000 folders and 16 MiB of additional
+catalogs. An unreadable folder or catalog only blocks an edit if it contains
+the file, is the requested destination, or a record links it to this file.
+If the check can't finish, the server returns 409 `library_truncated` before
+writing, with the affected `path` and a `reason`: `unreadable`, `online_only`,
+`link` or `limit`. Check access or reduce the number or size of the catalogs
+before trying again. Without a My Genomes root, the registry assignment takes
+precedence and catalog files stay unchanged. Deleting outputs still requires
+a complete file list.
 
 - To rename a person or change their note, send `{version, name, note}` to
   their edit route. Use an empty string to clear a note.

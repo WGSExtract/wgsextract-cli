@@ -1,0 +1,263 @@
+package library
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/synctest"
+)
+
+func ownershipEdit(t *testing.T, ctx context.Context, svc *Service, op, root, destID string) error {
+	t.Helper()
+	lib, err := svc.Snapshot(ctx, SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return editWithVersion(t, ctx, svc, op, root, destID, lib.Version)
+}
+
+func editWithVersion(t *testing.T, ctx context.Context, svc *Service, op, root, destID, version string) error {
+	t.Helper()
+	if op == "move" {
+		_, err := svc.MoveFilePerson(ctx, PathID(filepath.Join(root, "sample.vcf")), MoveFilePersonRequest{Version: version, PersonID: destID})
+		return err
+	}
+	sel, err := svc.ResolveGenomeSelection(ctx, PathID(root), "sample.vcf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Register(ctx, RegisterRequest{Version: version, PersonID: destID, Root: PathID(root), Path: "sample.vcf", FileVersion: sel.FileVersion})
+	return err
+}
+
+func ownershipFixture(t *testing.T, catalog bool) (Options, string, string, string) {
+	t.Helper()
+	base := realTempDir(t)
+	root := filepath.Join(base, "people")
+	src := filepath.Join(root, "Alice", GenomeConfigFileName)
+	dst := filepath.Join(root, "Bob", GenomeConfigFileName)
+	writeFile(t, filepath.Join(root, "sample.vcf"), []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
+	writeFile(t, src, []byte("[entry]\nname = \"Alice\"\n[[files]]\npath = \"../sample.vcf\"\nrole = \"vcf\"\n"))
+	writeFile(t, dst, []byte("[entry]\nname = \"Bob\"\nnote = \"keep\"\n"))
+	opts := Options{AllowedRoots: []string{root}, RegistryPath: filepath.Join(base, "state", "library.json")}
+	if catalog {
+		opts.MyGenomesRoot = root
+	}
+	return opts, root, src, dst
+}
+
+func TestOwnershipUnrelatedCatalogs(t *testing.T) {
+	for _, op := range []string{"move", "register"} {
+		for _, catalog := range []bool{false, true} {
+			for _, problem := range []string{"none", "malformed", "online", "truncated", "deep"} {
+				t.Run(fmt.Sprintf("%s/catalog=%t/%s", op, catalog, problem), func(t *testing.T) {
+					opts, root, src, dst := ownershipFixture(t, catalog)
+					carol := filepath.Join(root, "Carol", GenomeConfigFileName)
+					switch problem {
+					case "malformed", "truncated":
+						writeFile(t, carol, []byte("[entry\n"))
+						if problem == "truncated" {
+							opts.MaxFiles = 1
+						}
+					case "online":
+						writeFile(t, carol, []byte("[entry]\nname = \"Carol\"\n"))
+						opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) { return path == carol, nil }
+					case "deep":
+						deep := root
+						for range 35 {
+							deep = filepath.Join(deep, "d")
+						}
+						writeFile(t, filepath.Join(deep, "unrelated.txt"), nil)
+					}
+					svc := NewService(opts)
+					defer svc.Close()
+					destID := PathID(filepath.Dir(dst))
+					if err := ownershipEdit(t, t.Context(), svc, op, root, destID); err != nil {
+						t.Fatal(err)
+					}
+					opts.MaxFiles = 0
+					full := NewService(opts)
+					defer full.Close()
+					lib, err := full.Snapshot(t.Context(), SnapshotOptions{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					bob := findPerson(lib, destID)
+					if bob == nil || len(bob.Files) != 1 || bob.Files[0].Name != "sample.vcf" {
+						t.Fatalf("expected Bob to own sample.vcf: %+v", bob)
+					}
+					data, err := os.ReadFile(src)
+					if err != nil || strings.Contains(string(data), "sample.vcf") == catalog {
+						t.Fatalf("only catalog-backed edits should release Alice's record: %q, %v", data, err)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestOwnershipInterruptedTransfer(t *testing.T) {
+	for _, op := range []string{"move", "register"} {
+		for _, conflict := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/conflict=%t", op, conflict), func(t *testing.T) {
+				opts, root, src, dst := ownershipFixture(t, true)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				interrupted := false
+				opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) {
+					if path == src && !interrupted {
+						if data, err := os.ReadFile(dst); err == nil && strings.Contains(string(data), "sample.vcf") {
+							interrupted = true
+							if conflict {
+								original, err := os.ReadFile(src)
+								if err != nil {
+									t.Fatal(err)
+								}
+								writeFile(t, src, append(original, []byte("# concurrent edit\n")...))
+							} else {
+								cancel()
+							}
+						}
+					}
+					return false, nil
+				}
+				svc := NewService(opts)
+				defer svc.Close()
+				err := ownershipEdit(t, ctx, svc, op, root, PathID(filepath.Dir(dst)))
+				if !interrupted {
+					t.Fatal("did not reach the source write after the destination")
+				}
+				if conflict {
+					if ae, ok := AsAPIError(err); !ok || ae.Code != "library_changed" {
+						t.Fatalf("expected a source stamp conflict, got %v", err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				for path, want := range map[string]bool{src: conflict, dst: !conflict} {
+					data, err := os.ReadFile(path)
+					if err != nil || strings.Contains(string(data), "sample.vcf") != want ||
+						(path == dst && !strings.Contains(string(data), "keep")) ||
+						(path == src && conflict && !strings.Contains(string(data), "concurrent edit")) {
+						t.Fatalf("unexpected catalog after interruption: %s: %q, %v", path, data, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Registry-only edits have a single authoritative assignment write, not a
+// pair of catalog writes. Interrupt after reading the registry, before saving.
+func TestOwnershipRegistryInterrupted(t *testing.T) {
+	for _, op := range []string{"move", "register"} {
+		for _, conflict := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/conflict=%t", op, conflict), func(t *testing.T) {
+				opts, root, src, dst := ownershipFixture(t, false)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				want := `{"revision":"original"}`
+				writeFile(t, opts.RegistryPath, []byte(want))
+				armed, read, interrupted := false, false, false
+				opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) {
+					if armed && path == opts.RegistryPath {
+						read = true
+					}
+					if read && !interrupted && path == filepath.Join(root, "sample.vcf") {
+						interrupted = true
+						if conflict {
+							want = `{"revision":"concurrent"}`
+							return false, os.WriteFile(opts.RegistryPath, []byte(want), 0o600)
+						}
+						cancel()
+					}
+					return false, nil
+				}
+				svc := NewService(opts)
+				defer svc.Close()
+				lib, err := svc.Snapshot(ctx, SnapshotOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				armed = true
+				err = editWithVersion(t, ctx, svc, op, root, PathID(filepath.Dir(dst)), lib.Version)
+				if !interrupted || err == nil {
+					t.Fatalf("expected interrupted registry edit, got %v", err)
+				}
+				if data, err := os.ReadFile(opts.RegistryPath); err != nil || string(data) != want {
+					t.Fatalf("registry changed after interruption: %q, %v", data, err)
+				}
+				if data, err := os.ReadFile(src); err != nil || !strings.Contains(string(data), "sample.vcf") {
+					t.Fatalf("original claim lost: %q, %v", data, err)
+				}
+			})
+		}
+	}
+}
+
+func TestOwnershipDeadline(t *testing.T) {
+	for _, op := range []string{"move", "register"} {
+		for _, catalog := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/catalog=%t", op, catalog), func(t *testing.T) {
+				opts, root, _, dst := ownershipFixture(t, catalog)
+				opts.MaxFiles = 1
+				synctest.Test(t, func(t *testing.T) {
+					stalled := make(chan struct{})
+					opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) {
+						if path == filepath.Dir(dst) {
+							<-stalled
+						}
+						return false, nil
+					}
+					svc := NewService(opts)
+					defer svc.Close()
+					err := ownershipEdit(t, t.Context(), svc, op, root, PathID(filepath.Dir(dst)))
+					close(stalled)
+					synctest.Wait()
+					if ae, ok := AsAPIError(err); !ok || ae.Code != "library_truncated" || ae.Reason != "limit" {
+						t.Fatalf("expected a bounded ownership check, got %v", err)
+					}
+				})
+				if data, err := os.ReadFile(dst); err != nil || strings.Contains(string(data), "sample.vcf") {
+					t.Fatalf("updated destination on timeout: %q, %v", data, err)
+				}
+				if _, err := os.Stat(opts.RegistryPath); !os.IsNotExist(err) {
+					t.Fatalf("updated registry on timeout: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func BenchmarkOwnershipSupplement(b *testing.B) {
+	root := filepath.Join(realTempDir(b), "people")
+	for i := range 40 {
+		folder := filepath.Join(root, fmt.Sprintf("person-%d", i))
+		writeFile(b, filepath.Join(folder, GenomeConfigFileName), []byte("[entry]\nname = \"Synthetic\"\n"))
+		for j := range 250 {
+			writeFile(b, filepath.Join(folder, "outputs", fmt.Sprintf("file-%d.fastq", j)), []byte("@sample\nACGT\n+\nIIII\n"))
+		}
+	}
+	svc := NewService(Options{AllowedRoots: []string{root}, MyGenomesRoot: root, MaxFiles: 1})
+	defer svc.Close()
+	inv, err := svc.scanForMutationLocked(b.Context())
+	if err != nil || !inv.lib.Truncated {
+		b.Fatalf("expected incomplete file scan, got %v", err)
+	}
+	target := filepath.Join(root, "sample.vcf")
+	b.ResetTimer()
+	for range b.N {
+		check := *inv
+		check.catalogByFolder = make(map[string]*MyGenomesEntry)
+		check.allOverlays = nil
+		if err := svc.completeOwnership(b.Context(), &check, target, ""); err != nil {
+			b.Fatal(err)
+		}
+		if len(check.allOverlays) != 40 {
+			b.Fatalf("found %d of 40 catalogs", len(check.allOverlays))
+		}
+	}
+}

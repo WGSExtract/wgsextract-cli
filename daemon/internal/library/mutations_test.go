@@ -159,6 +159,13 @@ func TestOwnershipEditsBeyondFileLimit(t *testing.T) {
 						return path == source, nil
 					}
 				}
+				// The previous receipt ties this otherwise unreadable external
+				// catalog to the selected file even though the listing omitted it.
+				var registry []byte
+				if tc.wantCode == "library_truncated" {
+					registry = fmt.Appendf(nil, `{"registration":{"file_id":%q,"person_id":%q}}`, PathID(file), PathID(filepath.Dir(source)))
+					writeFile(t, opts.RegistryPath, registry)
+				}
 				svc := NewService(opts)
 				defer svc.Close()
 				lib, err := svc.Snapshot(ctx, SnapshotOptions{})
@@ -186,10 +193,11 @@ func TestOwnershipEditsBeyondFileLimit(t *testing.T) {
 					} else if tc.wantCode == "library_truncated" && !strings.Contains(ae.Message, GenomeConfigFileName) {
 						t.Errorf("missing catalog in error: %v", err)
 					}
-					for _, path := range []string{filepath.Dir(dest), opts.RegistryPath} {
-						if _, err := os.Stat(path); !os.IsNotExist(err) {
-							t.Errorf("refused edit must not create %s: %v", path, err)
-						}
+					if _, err := os.Stat(filepath.Dir(dest)); !os.IsNotExist(err) {
+						t.Errorf("refused edit created a destination: %v", err)
+					}
+					if data, err := os.ReadFile(opts.RegistryPath); string(data) != string(registry) || (registry == nil && !os.IsNotExist(err)) {
+						t.Errorf("refused edit changed registry: %q, %v", data, err)
 					}
 					if data, err := os.ReadFile(source); err != nil || string(data) != tc.catalog {
 						t.Fatalf("original catalog changed: %q, %v", data, err)

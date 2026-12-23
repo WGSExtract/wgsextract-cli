@@ -204,9 +204,10 @@ type Service struct {
 	inflight   *inflightScan
 	bgClosed   bool
 
-	bgCtx    context.Context
-	bgCancel context.CancelFunc
-	bgWG     sync.WaitGroup
+	bgCtx          context.Context
+	bgCancel       context.CancelFunc
+	bgWG           sync.WaitGroup
+	ownershipProbe chan struct{}
 
 	diskWriteMu  sync.Mutex
 	flushTimerMu sync.Mutex
@@ -256,10 +257,11 @@ func NewService(opts Options) *Service {
 	opts.ReferenceRoots = append([]string(nil), opts.ReferenceRoots...)
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	svc := &Service{
-		opts:     opts,
-		cache:    newScanCache(),
-		bgCtx:    bgCtx,
-		bgCancel: bgCancel,
+		opts:           opts,
+		cache:          newScanCache(),
+		bgCtx:          bgCtx,
+		bgCancel:       bgCancel,
+		ownershipProbe: make(chan struct{}, 1),
 	}
 	if strings.TrimSpace(opts.CacheDir) != "" {
 		svc.cache.onDirty = svc.scheduleDiskFlush
@@ -3053,10 +3055,6 @@ type mutationInventory struct {
 // scanForMutationLocked performs a fresh confined inventory while s.policyMu.RLock()
 // and s.scanMu.Lock() are held.
 func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory, error) {
-	return s.mutationInventoryLocked(ctx, false)
-}
-
-func (s *Service) mutationInventoryLocked(ctx context.Context, forOwnership bool) (*mutationInventory, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -3074,9 +3072,6 @@ func (s *Service) mutationInventoryLocked(ctx context.Context, forOwnership bool
 	scanRoots := inventoryScanRoots(normRoots, normMG, opts.AllowedRootsAccessOnly)
 
 	regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
-	if forOwnership && (regRes.Status == RegistryOnlineOnly || regRes.Status == RegistryUnreadable) {
-		return nil, ownershipReadError(opts.RegistryPath, regRes.Err)
-	}
 	switch regRes.Status {
 	case RegistryOnlineOnly:
 		return nil, errOnlineOnly("library.json is online-only; make it available offline first.")

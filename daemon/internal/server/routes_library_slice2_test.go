@@ -100,8 +100,16 @@ func TestNativeLibraryOwnershipLimitHTTP(t *testing.T) {
 	if err := os.WriteFile(file, []byte("@sample\nACGT\n+\nIIII\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	dest := filepath.Join(root, "Original")
+	if err := os.Mkdir(dest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dest, library.GenomeConfigFileName)
+	if err := os.WriteFile(cfg, make([]byte, library.MaxCatalogBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	deep := root
-	for range 33 {
+	for range library.MaxDepth + 1 {
 		deep = filepath.Join(deep, "d")
 	}
 	if err := os.MkdirAll(deep, 0o700); err != nil {
@@ -113,16 +121,16 @@ func TestNativeLibraryOwnershipLimitHTTP(t *testing.T) {
 		t.Fatalf("expected a truncated listing: %s", raw)
 	}
 	resp, raw := doJSONString(t, client, http.MethodPost, desktopBase+"/v1/library/files/"+library.PathID(file)+"/person",
-		map[string]any{"name": "New", "version": lib.Version}, headers)
+		map[string]any{"person_id": library.PathID(dest), "version": lib.Version}, headers)
 	var problem struct {
 		Error struct{ Code, Reason, Path string }
 	}
 	if err := json.Unmarshal([]byte(raw), &problem); err != nil || resp.StatusCode != http.StatusConflict ||
-		problem.Error.Code != "library_truncated" || problem.Error.Reason != "limit" || problem.Error.Path != deep {
+		problem.Error.Code != "library_truncated" || problem.Error.Reason != "limit" || problem.Error.Path != cfg {
 		t.Fatalf("expected ownership limit and folder, got %d: %s", resp.StatusCode, raw)
 	}
-	if _, err := os.Stat(filepath.Join(root, "New")); !os.IsNotExist(err) {
-		t.Fatalf("created a person despite an incomplete ownership check: %v", err)
+	if info, err := os.Stat(cfg); err != nil || info.Size() != library.MaxCatalogBytes+1 {
+		t.Fatalf("changed a catalog despite an incomplete ownership check: %v", err)
 	}
 }
 

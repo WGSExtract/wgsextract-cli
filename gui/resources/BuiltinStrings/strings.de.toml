@@ -3947,7 +3947,7 @@
 "next.library.limit.accessOnly" = "Nur Zugriff erlauben ist aktiviert, daher ändern kleinere erlaubte Ordner die Liste in Meine Genome nicht; öffnen Sie die Datei direkt in einem Werkzeug."  # i18n-source-hash:9fd1f5f2
 "next.library.limit.added" = "Diese Datei wurde hinzugefügt, fehlt aber in dieser unvollständigen Liste. Die Datei selbst ist sicher und kann weiterhin direkt in einem Werkzeug geöffnet werden."  # i18n-source-hash:7054ef86
 "next.library.limit.assignment" = "Es ließ sich nicht prüfen, wem diese Datei gehört. Überprüfen Sie, ob die Bibliotheksordner lesbar und offline verfügbar sind."  # i18n-source-hash:51c51c7a
-"next.library.limit.bound" = "Die Prüfung der Dateizuordnung hat bei %{path} ihr Limit erreicht. Verringern Sie die Anzahl oder Verschachtelung der Ordner oder die Größe ihrer Kataloge."  # i18n-source-hash:ca1d6728
+"next.library.limit.bound" = "Die Prüfung der Dateizuordnung hat bei %{path} das Zeit- oder Größenlimit erreicht. Prüfen Sie den Ordnerzugriff oder verringern Sie die Anzahl oder Größe der Kataloge."  # i18n-source-hash:73993cc8
 "next.library.limit.count.one" = "Die Bibliothek hat nach %{count} aufgelisteten Datei angehalten."  # i18n-source-hash:6412681e
 "next.library.limit.count.other" = "Die Bibliothek hat nach %{count} aufgelisteten Dateien angehalten."  # i18n-source-hash:824bd526
 "next.library.limit.link" = "Die Dateizuordnung lässt sich nicht über eine Verknüpfung bei %{path} prüfen. Verwenden Sie die ursprüngliche Datei oder den ursprünglichen Ordner."  # i18n-source-hash:530ee3f9

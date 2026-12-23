@@ -3947,7 +3947,7 @@
 "next.library.limit.accessOnly" = "Allow access only is on, so smaller allowed folders won’t change the My Genomes list; open the file directly in a tool."
 "next.library.limit.added" = "This file was added, but it isn’t in this incomplete list. The file itself is safe and can still be opened directly in a tool."
 "next.library.limit.assignment" = "Couldn’t check who owns this file. Check that the Library folders are readable and available offline."
-"next.library.limit.bound" = "The ownership check reached its limit at %{path}. Reduce the number or depth of folders or the size of their catalogs."
+"next.library.limit.bound" = "The ownership check reached its time or size limit at %{path}. Check folder access or reduce the number or size of catalogs."
 "next.library.limit.count.one" = "The Library stopped after listing %{count} file."
 "next.library.limit.count.other" = "The Library stopped after listing %{count} files."
 "next.library.limit.link" = "Couldn’t check ownership through a link at %{path}. Use the original file or folder."

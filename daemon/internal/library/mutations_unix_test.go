@@ -4,10 +4,39 @@ package library
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestOwnershipSkipsUnreadableSystemFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses chmod 0000 directory permissions")
+	}
+	for _, op := range []string{"move", "register"} {
+		for _, catalog := range []bool{false, true} {
+			for _, truncated := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/catalog=%t/truncated=%t", op, catalog, truncated), func(t *testing.T) {
+					opts, root, _, dst := ownershipFixture(t, catalog)
+					if truncated {
+						opts.MaxFiles = 1
+					}
+					system := filepath.Join(root, "lost+found")
+					if err := os.Mkdir(system, 0); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = os.Chmod(system, 0o700) })
+					svc := NewService(opts)
+					defer svc.Close()
+					if err := ownershipEdit(t, t.Context(), svc, op, root, PathID(filepath.Dir(dst))); err != nil {
+						t.Fatal(err)
+					}
+				})
+			}
+		}
+	}
+}
 
 func TestOwnershipRefusesLinkedCatalogBeyondFileLimit(t *testing.T) {
 	base := realTempDir(t)
@@ -29,12 +58,12 @@ func TestOwnershipRefusesLinkedCatalogBeyondFileLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.MoveFilePerson(t.Context(), PathID(file), MoveFilePersonRequest{Version: lib.Version, Name: "New"})
+	_, err = svc.MoveFilePerson(t.Context(), PathID(file), MoveFilePersonRequest{Version: lib.Version, PersonID: PathID(filepath.Dir(link))})
 	if ae, ok := AsAPIError(err); !ok || ae.Code != "library_truncated" || ae.Reason != "link" || ae.Path != link {
 		t.Fatalf("expected the linked catalog to block the edit, got %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "New")); !os.IsNotExist(err) {
-		t.Fatalf("unexpected destination: %v", err)
+	if data, err := os.ReadFile(target); err != nil || string(data) != "[entry]\nname = \"Outside\"\n" {
+		t.Fatalf("linked target changed: %q, %v", data, err)
 	}
 }
 

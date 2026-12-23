@@ -225,16 +225,19 @@ func buildCatalogProtectionIndex(overlays []*MyGenomesEntry, scanRoots []string)
 		excludedPathKeys:      make(map[string]struct{}),
 		ambiguousLabFoldKeys:  make(map[string]struct{}),
 	}
-	idx.addCatalogs(overlays, scanRoots)
+	idx.addCatalogs(context.Background(), overlays, scanRoots)
 	return idx
 }
 
-func (idx *catalogProtectionIndex) addCatalogs(overlays []*MyGenomesEntry, scanRoots []string) {
+func (idx *catalogProtectionIndex) addCatalogs(ctx context.Context, overlays []*MyGenomesEntry, scanRoots []string) {
 	for _, ov := range overlays {
 		if ov == nil {
 			continue
 		}
 		for _, cf := range ov.Files {
+			if ctx.Err() != nil {
+				return
+			}
 			if cf.Path == "" {
 				continue
 			}
@@ -258,6 +261,9 @@ func (idx *catalogProtectionIndex) addCatalogs(overlays []*MyGenomesEntry, scanR
 			}
 		}
 		for _, ex := range ov.Excluded {
+			if ctx.Err() != nil {
+				return
+			}
 			resolved := resolveCatalogPath(ov.Folder, ex)
 			if resolved == "" {
 				continue

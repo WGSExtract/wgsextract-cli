@@ -1562,7 +1562,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 	if s.StateDirInAllowedRoots() {
 		return nil, errLibraryReadOnly("Library edits need state outside the genome folders.")
 	}
-	inv, err := s.mutationInventoryLocked(ctx, true)
+	inv, err := s.scanForMutationLocked(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1602,7 +1602,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 		return nil, errNotFound("That file or destination person was not found.")
 	}
 	loc := inv.locations[fileID]
-	if err := inv.completeOwnership(ctx, loc); err != nil {
+	if err := s.completeOwnership(ctx, inv, loc, targetPID); err != nil {
 		return nil, err
 	}
 
@@ -1614,12 +1614,12 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 			return nil, errNotFound("That file or destination person was not found.")
 		}
 		destName = destP.Name
-		if destPersonID == currentOwnerID && !inv.otherCatalogClaims(loc, destPersonID) {
+		if destPersonID == currentOwnerID {
 			return &LibraryFileMoved{Version: inv.lib.Version, PersonID: destPersonID}, nil
 		}
 	}
 
-	if inv.lib.Truncated || inv.provenanceIncomplete {
+	if inv.lib.Truncated {
 		meta, err := statLocalPathNoFollow(loc)
 		if err != nil || !meta.IsRegular || meta.IsSymlink || stampFromMeta(meta) != inv.stamps[fileID] {
 			return nil, errFileChanged()
@@ -1666,7 +1666,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 			st := inv.stamps[fileID]
 			sz := st.Size
 			mt := st.MtimeNs / 1e9
-			addFileToEntry(destEntry, CatalogFileRecord{
+			rec := CatalogFileRecord{
 				Path:   loc,
 				Role:   kindToCatalogRole(fileObj.Kind),
 				Origin: origin,
@@ -1674,14 +1674,12 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 				Mtime:  &mt,
 				Added:  time.Now().UTC().Format("2006-01-02T15:04:05Z"),
 				User:   true,
-			})
-			if werr := WriteGenomeConfigConfined(ctx, destEntry, inv.isOnlineOnly); werr != nil {
-				return nil, werr
 			}
-			// Release from source catalog(s) after destination is safely saved.
-			if err := inv.releaseOwnership(ctx, sources, loc); err != nil {
+			if err := inv.transferOwnership(ctx, destEntry, sources, rec); err != nil {
 				return nil, err
 			}
+			ctx, cancel := ownershipCommitContext(ctx)
+			defer cancel()
 			dropFileFromAllRegistryPrimaries(fileID, inv.reg)
 			newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, false)
 			if verr != nil {
@@ -1692,9 +1690,6 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 	}
 
 	// Registry-only assignment move.
-	if inv.otherCatalogClaims(loc, destPersonID) {
-		return nil, errConflict("Remove the file from its current catalog before assigning it in the registry.")
-	}
 	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
 		return nil, errLibraryReadOnly("Library edits require a configured library state path.")
 	}
@@ -1803,7 +1798,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 	reqDigestBytes := sha256.Sum256(encodePythonCanonicalJSON(reqMap))
 	requestID := hex.EncodeToString(reqDigestBytes[:])
 
-	inv, err := s.mutationInventoryLocked(ctx, true)
+	inv, err := s.scanForMutationLocked(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1829,7 +1824,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 	if vis, ok := inv.reg.Visibility[fileID]; ok && vis.Hidden {
 		return nil, errFileUnlisted()
 	}
-	if err := inv.completeOwnership(ctx, selection.Path); err != nil {
+	if err := s.completeOwnership(ctx, inv, selection.Path, req.PersonID); err != nil {
 		return nil, err
 	}
 
@@ -1878,7 +1873,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 		origin := EffectiveOriginWithIdentity(fileID, selection.Path, fileIdentityFromStamp(selection.Stamp), inv.reg.Origins, inv.allOverlays, inv.prot)
 		sz := selection.Stamp.Size
 		mt := selection.Stamp.MtimeNs / 1e9
-		addFileToEntry(targetEntry, CatalogFileRecord{
+		rec := CatalogFileRecord{
 			Path:   selection.Path,
 			Role:   kindToCatalogRole(selection.Kind),
 			Origin: origin,
@@ -1886,18 +1881,14 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 			Mtime:  &mt,
 			Added:  time.Now().UTC().Format("2006-01-02T15:04:05Z"),
 			User:   true,
-		})
-		targetEntry.Removed = false
-		if werr := WriteGenomeConfigConfined(ctx, targetEntry, inv.isOnlineOnly); werr != nil {
-			return nil, werr
 		}
-		if err := inv.releaseOwnership(ctx, sources, selection.Path); err != nil {
+		if err := inv.transferOwnership(ctx, targetEntry, sources, rec); err != nil {
 			return nil, err
 		}
+		var cancel context.CancelFunc
+		ctx, cancel = ownershipCommitContext(ctx)
+		defer cancel()
 	} else {
-		if inv.otherCatalogClaims(selection.Path, personID) {
-			return nil, errConflict("Remove the file from its current catalog before assigning it in the registry.")
-		}
 		if strings.TrimSpace(inv.opts.RegistryPath) == "" {
 			return nil, errLibraryReadOnly("Library edits require a configured library state path.")
 		}

@@ -3947,7 +3947,7 @@
 "next.library.limit.accessOnly" = "Permitir apenas acesso está ativado, então pastas permitidas menores não mudarão a lista Meus genomas; abra o arquivo diretamente em uma ferramenta."  # i18n-source-hash:9fd1f5f2
 "next.library.limit.added" = "Este arquivo foi adicionado, mas não aparece nesta lista incompleta. O arquivo em si está seguro e ainda pode ser aberto diretamente em uma ferramenta."  # i18n-source-hash:7054ef86
 "next.library.limit.assignment" = "Não foi possível verificar a quem pertence este arquivo. Confira se as pastas da Biblioteca estão legíveis e disponíveis offline."  # i18n-source-hash:51c51c7a
-"next.library.limit.bound" = "A verificação de propriedade atingiu o limite em %{path}. Reduza o número ou a profundidade das pastas ou o tamanho dos catálogos."  # i18n-source-hash:ca1d6728
+"next.library.limit.bound" = "A verificação de propriedade atingiu o limite de tempo ou tamanho em %{path}. Confira o acesso às pastas ou reduza o número ou tamanho dos catálogos."  # i18n-source-hash:73993cc8
 "next.library.limit.count.one" = "A Biblioteca parou após listar %{count} arquivo."  # i18n-source-hash:6412681e
 "next.library.limit.count.other" = "A Biblioteca parou após listar %{count} arquivos."  # i18n-source-hash:824bd526
 "next.library.limit.link" = "Não foi possível verificar a propriedade por meio do link em %{path}. Use o arquivo ou a pasta original."  # i18n-source-hash:530ee3f9
