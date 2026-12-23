@@ -1,5 +1,8 @@
 # CLI resource preflight and reusable estimates
 
+For measured peaks, wall times and limits with 8–10 GB free,
+see [Memory by step on a 16 GB computer](memory-profile-16gb.md).
+
 For measured Apple Silicon GATK PairHMM slice timings, see
 [NEON prototype evidence](hardware.md#experimental-apple-silicon-neon-pairhmm).
 These are not full-chromosome or whole-genome measurements and do not
