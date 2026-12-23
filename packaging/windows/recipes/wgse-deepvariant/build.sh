@@ -3,9 +3,19 @@
 # shellcheck source=../env.sh
 # The shared recipe is sourced through MSYS2's cygpath at build time.
 # shellcheck disable=SC1091
+set -euo pipefail
+# rattler-build starts bash without a login shell, so cygpath isn't on PATH yet.
+export PATH="/usr/bin:$PATH"
 source "$(cygpath -u "$RECIPE_DIR")/../env.sh"
 
 root=$(cygpath -m "$SRC_DIR")
+licenses="$PREFIX_U/Library/share/licenses/wgse-deepvariant"
+mkdir -p "$licenses"
+# The licences of MSYS2's static libraries and of the compiler's runtime.
+for package in bzip2 gcc gettext-runtime libdeflate libiconv libsystre libtre winpthreads xz zlib; do
+    cp -r "/ucrt64/share/licenses/$package" "$licenses/"
+done
+
 build_htslib htslib
 
 # Give ONNX Runtime a name of its own: Windows has an older onnxruntime.dll in
@@ -49,17 +59,8 @@ for dll in $imports; do
     esac
 done
 
-licenses="$PREFIX_U/Library/share/licenses/wgse-deepvariant"
-mkdir -p "$licenses"
 cp stage/share/licenses/wgse-deepvariant/* "$licenses/"
 cp htslib/LICENSE "$licenses/htslib-LICENSE"
 cp htslib/htscodecs/LICENSE.md "$licenses/htscodecs-LICENSE.md"
 cp ort/LICENSE "$licenses/onnxruntime-LICENSE"
 cp ort/ThirdPartyNotices.txt "$licenses/onnxruntime-ThirdPartyNotices.txt"
-# MSYS2's static libraries, and the compiler's runtime.
-for package in bzip2 gcc-libs gettext libdeflate libiconv libsystre libtre-git winpthreads xz zlib; do
-    [ -d "/ucrt64/share/licenses/$package" ] ||
-        { echo "No licence folder for $package" >&2; exit 1; }
-    mkdir -p "$licenses/$package"
-    cp -r "/ucrt64/share/licenses/$package/." "$licenses/$package/"
-done
