@@ -42,6 +42,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.native_support import tool_unsupported_reason
 from wgsextract_cli.core.resource_policy import (
     bcftools_thread_args,
     split_pipeline_threads,
@@ -74,7 +75,7 @@ def require_a_phaser(choice: str | None) -> None:
     """Fail early (before the reads are inspected) when no phaser is installed."""
     if choice:
         verify_dependencies([choice])
-    elif not get_tool_path("longphase"):
+    elif not get_tool_path("longphase") or tool_unsupported_reason("longphase"):
         verify_dependencies(["whatshap"])
 
 
@@ -90,6 +91,7 @@ def choose_phaser(choice: str | None, platform: str | None) -> str:
         verify_dependencies([choice])
         return choice
     if platform in LONG_READ_PLATFORMS and get_tool_path("longphase"):
+        verify_dependencies(["longphase"])
         return "longphase"
     verify_dependencies(["whatshap"])
     return "whatshap"

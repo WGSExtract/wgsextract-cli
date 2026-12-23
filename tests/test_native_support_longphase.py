@@ -9,13 +9,14 @@ from typing import cast
 
 import pytest
 
+from wgsextract_cli.commands.call import phasing
 from wgsextract_cli.core import dependencies, native_support, pixi_tools
 from wgsextract_cli.core.dependency_checks import get_tool_version, verify_dependencies
 from wgsextract_cli.core.errors import WGSExtractError
 
 REASON = (
     "LongPhase 2.1.1 build h02b7777_0 is unavailable on Linux ARM64: its option "
-    "parser loops indefinitely. Install a corrected build before using LongPhase; "
+    "parser loops indefinitely. Use --phaser whatshap; "
     "see https://github.com/WGSExtract/wgsextract-cli/issues/2971."
 )
 
@@ -39,6 +40,39 @@ def install_longphase(tmp_path: Path, version: str, build: str) -> Path:
         encoding="utf-8",
     )
     return executable
+
+
+@pytest.fixture
+def broken_longphase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    executable = install_longphase(tmp_path, "2.1.1", "h02b7777_0")
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(dependencies, "get_tool_path", lambda _tool: str(executable))
+    monkeypatch.setattr(phasing, "get_tool_path", dependencies.get_tool_path)
+
+
+@pytest.mark.parametrize("reads_platform", ["ont", "pacbio"])
+def test_2971_default_long_read_phaser_refuses_broken_longphase(
+    broken_longphase: None, reads_platform: str
+) -> None:
+    with pytest.raises(WGSExtractError) as error:
+        phasing.choose_phaser(None, reads_platform)
+    assert str(error.value) == REASON
+
+
+def test_2971_broken_longphase_does_not_skip_whatshap_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    executable = install_longphase(tmp_path, "2.1.1", "h02b7777_0")
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(dependencies, "get_tool_path", lambda _tool: str(executable))
+    monkeypatch.setattr(phasing, "get_tool_path", dependencies.get_tool_path)
+    checked: list[str] = []
+    monkeypatch.setattr(phasing, "verify_dependencies", checked.extend)
+
+    phasing.require_a_phaser(None)
+    assert checked == ["whatshap"]
 
 
 @pytest.mark.parametrize("launcher", ["path", "pixi"])
