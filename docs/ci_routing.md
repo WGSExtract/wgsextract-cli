@@ -1870,9 +1870,15 @@ Every workflow installs Pixi through `.github/actions/setup-pixi`, which pins
 the release executable by version, platform and SHA-256. Main seeds the
 executable cache separately from the project environment; every consumer
 checks the digest, and a cold download has bounded retries. The action
-validator rejects direct `prefix-dev/setup-pixi` steps. Pixi-binary-only build
-jobs pass `install: "false"` to skip project environment caching. A
-binary-only Windows ARM64 job keeps the Pixi and vcpkg caches warm on a
+validator rejects direct `prefix-dev/setup-pixi` steps. Environment installs
+stream output once per attempt and retry only recognized transient network
+errors, at most twice, after 10 and 30 seconds. Each retry emits a workflow
+warning. Hash mismatches, stale or unsatisfiable locks, missing packages (404),
+disk-full errors and unknown failures stop immediately with Pixi's exit code.
+Pixi retains its resumable install state between attempts; the environment
+cache is saved only after all selected environments install successfully.
+Pixi-binary-only build jobs pass `install: "false"` to skip project environment
+caching. A binary-only Windows ARM64 job keeps the Pixi and vcpkg caches warm on a
 schedule without starting native qualifications. The vcpkg bootstrap verifies
 the native executable against its own digest and checks that its release tag
 matches the pinned ports checkout. Manual mirror/bwa qualification jobs
