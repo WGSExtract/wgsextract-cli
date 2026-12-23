@@ -103,6 +103,11 @@ google/deepvariant#1085) with the patches in [`patches/`](patches):
   the original kernel across unaligned inputs, stripe tails and
   the switch from byte to 16-bit scoring. Other CPUs build the original
   source.
+- **0016** propagates 16-bit Smith–Waterman gap scores across eight
+  stripes in three parallel steps on AArch64. One pass then updates the
+  scores within each stripe. The original loop handles gap costs and
+  stripe lengths outside the shortcut's range. Tests compare long gaps
+  and both fallback cases with the original kernel and scalar scores.
 
 The haploid contract follows Google DeepVariant **v1.10.0**:
 [`postprocess_variants.py`, lines 1070–1092](https://github.com/google/deepvariant/blob/v1.10.0/deepvariant/postprocess_variants.py#L1070-L1092)

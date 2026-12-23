@@ -1,0 +1,109 @@
+Subject: [PATCH] Fold SSW word stripe carries on AArch64 (#2997)
+
+The lazy-F sweep extends gaps without opening new ones. A carry from a
+stripe d lanes back loses d * segLen * extension points, floored at zero.
+Fold shifts of 1, 2 and 4 lanes into the starting carries for one sweep.
+Keep the original iteration for unsupported penalties and distances.
+
+diff --git a/cmake/deps.cmake b/cmake/deps.cmake
+--- a/cmake/deps.cmake
++++ b/cmake/deps.cmake
+@@ -205,6 +205,23 @@
+   if(arm_ssw STREQUAL original_ssw)
+     message(FATAL_ERROR "Expected libssw word gap test not found")
+   endif()
++  set(word_sweep [=[
++        // The lazy sweep extends F only. Each stripe costs segLen extensions.
++        const int fold = weight_gapO > weight_gapE &&
++            segLen <= UINT16_MAX / 4 / (weight_gapE ? weight_gapE : 1);
++        if (fold) {
++            const unsigned step = segLen * weight_gapE;
++            vF = _mm_max_epi16(vF, _mm_subs_epu16(_mm_slli_si128(vF, 2), _mm_set1_epi16(step)));
++            vF = _mm_max_epi16(vF, _mm_subs_epu16(_mm_slli_si128(vF, 4), _mm_set1_epi16(2 * step)));
++            vF = _mm_max_epi16(vF, _mm_subs_epu16(_mm_slli_si128(vF, 8), _mm_set1_epi16(4 * step)));
++        }
++        for (k = 0; k < (fold ? 1 : 8); ++k) {]=])
++  string(REPLACE "for (k = 0; LIKELY(k < 8); ++k) {"
++                 "${word_sweep}" folded_ssw "${arm_ssw}")
++  if(folded_ssw STREQUAL arm_ssw)
++    message(FATAL_ERROR "Expected libssw word sweep not found")
++  endif()
++  set(arm_ssw "${folded_ssw}")
+   set(ssw_c "${CMAKE_CURRENT_BINARY_DIR}/wgse_ssw.c")
+   file(CONFIGURE OUTPUT "${ssw_c}" CONTENT "${arm_ssw}" @ONLY)
+ endif()
+diff --git a/deepvariant/native/ssw_arm_test.cc b/deepvariant/native/ssw_arm_test.cc
+--- a/deepvariant/native/ssw_arm_test.cc
++++ b/deepvariant/native/ssw_arm_test.cc
+@@ -13,5 +13,6 @@
+ // Independent scalar score for the same match, mismatch and gap costs.
+-int ScalarScore(const int8_t* read, const int8_t* ref, int length) {
++int ScalarScore(const int8_t* read, const int8_t* ref, int length,
++                int open, int extend) {
+   std::vector<int> scores(length + 1), vertical(length + 1);
+   int best = 0;
+   for (int i = 0; i < length + 60; ++i) {
+@@ -19,7 +20,7 @@
+     for (int j = 1; j <= length; ++j) {
+       const int previous = scores[j];
+-      vertical[j] = std::max(previous - 8, vertical[j] - 2);
+-      horizontal = std::max(scores[j - 1] - 8, horizontal - 2);
++      vertical[j] = std::max(previous - open, vertical[j] - extend);
++      horizontal = std::max(scores[j - 1] - open, horizontal - extend);
+       const int match = diagonal + (ref[i] == read[j - 1] ? 4 : -6);
+       scores[j] = std::max({0, match, vertical[j], horizontal});
+       best = std::max(best, scores[j]);
+@@ -41,6 +42,8 @@
+-bool Check(int length, int offset, int score_size) {
+-  int8_t matrix[16], query[320], reference[380];
++bool Check(int length, int offset, int score_size, int insertion = 0,
++           int open = 8, int extend = 2) {
++  int8_t matrix[16];
++  std::vector<int8_t> query(length + 16), reference(length + 76);
+   for (int i = 0; i < 16; ++i) matrix[i] = i / 4 == i % 4 ? 4 : -6;
+-  auto* read = query + offset;
+-  auto* ref = reference + ((offset * 3) % 16);
++  auto* read = query.data() + offset;
++  auto* ref = reference.data() + ((offset * 3) % 16);
+   uint32_t state = 2997 + offset;
+@@ -51,6 +54,12 @@
+   // Span both insertions and deletions across stripe boundaries.
+   for (int i = 0; i < length; ++i) {
+-    read[i] = ref[i + 23 + (i > length / 2 ? offset - 8 : 0)];
++    if (insertion) {
++      const int start = (length - insertion) / 2;
++      read[i] = i < start ? ref[i + 23] :
++          i < start + insertion ? 0 : ref[i + 23 - insertion];
++    } else {
++      read[i] = ref[i + 23 + (i > length / 2 ? offset - 8 : 0)];
++    }
+   }
+   std::unique_ptr<s_profile, decltype(&init_destroy)> profile(
+       ssw_init(read, length, matrix, 4, score_size), init_destroy);
+@@ -59,9 +68,10 @@
+     return std::unique_ptr<s_align, decltype(&align_destroy)>(
+-        align(profile.get(), ref, length + 60, 8, 2, 15, 0, 32767, length),
++        align(profile.get(), ref, length + 60, open, extend, 15, 0, 32767,
++              length),
+         align_destroy);
+   };
+   auto expected = run(reference_ssw_align);
+   auto actual = run(ssw_align);
+   return expected && actual && Equal(*expected, *actual) &&
+-         actual->score1 == ScalarScore(read, ref, length);
++         actual->score1 == ScalarScore(read, ref, length, open, extend);
+ }
+@@ -71,6 +81,13 @@
+ int main() {
+   // Force the word kernel, then exercise SSW's byte-to-word fallback.
+   for (int mode : {1, 2}) {
++    // Cross several stripes, then exercise both original-sweep fallbacks.
++    if (!Check(251, 13, mode, 80) || !Check(255, 3, mode, 89) ||
++        !Check(151, 8, mode, 0, 2, 2) ||
++        !Check(521, 8, mode, 0, 255, 254)) {
++      std::fprintf(stderr, "SSW long gap or fallback mismatch: mode=%d\n", mode);
++      return 1;
++    }
+     for (int n : {31, 32, 33, 63, 64, 65, 75, 125, 149, 150, 151, 152, 300}) {
+       for (int offset = 0; offset < 16; ++offset) {
+         if (!Check(n, offset, mode)) {
