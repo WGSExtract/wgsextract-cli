@@ -66,9 +66,16 @@ On first use of a copied pair, WGS Extract checks both SHA-256 digests and
 checks that the index has one part, contains sequence data and matches the
 reference contigs in order, including ALT and decoy contigs. As with the FASTA,
 minimap2 does not use bwa's `.alt` file. Later runs check the metadata,
-header and local file identities. A change triggers full verification again. On filesystems where change times
-may be unreliable, including Linux exFAT and FUSE, WGS Extract checks the
-contents each time, including before and after mapping.
+header and local file identities. A change triggers full verification again.
+On exFAT, FUSE, network drives and unknown filesystems, WGS Extract reads
+both files once per run to verify them. For hs38 and `map-ont` that is about
+8 GB, or at least 80 seconds on a 100 MB/s USB or network drive. Each chunk
+checks file identity before and after mapping instead of repeating those
+checksums. minimap2 still loads the index for each chunk. Do not edit or sync
+an index during a run: some drives cannot reveal a same-size change if the
+timestamp is restored. Without a usable file ID, size and modification time,
+WGS Extract cannot use the saved index.
+
 Only minimap2 engine `2.31-r1302` has been checked for compatibility.
 A damaged or mismatched pair produces a warning and the normal FASTA path;
 move the files to a safe location before running `ref index` again. WGS Extract

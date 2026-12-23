@@ -450,7 +450,7 @@ def test_same_identity_on_weak_mount_never_skips_checksum(
     payload = bytearray(index.read_bytes())
     payload[-1] ^= 1
     index.write_bytes(payload)
-    assert not saved.current(str(reference))
+    assert not saved.current(str(reference), force=True)
     assert mmi.select_index(str(reference), "map-ont") is None
 
 
@@ -595,3 +595,43 @@ def test_publication_crash_leaves_only_retryable_json(reference, monkeypatch):
     assert not index.exists()
     assert Path(f"{index}.json").is_file()
     assert build(reference) == index
+
+
+def test_weak_mount_full_checks_once_per_run(reference, monkeypatch, caplog):
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+
+    index = build(reference)
+    monkeypatch.setattr(mmi, "reliable_change_times", lambda paths: False)
+    digest = mmi.file_digest
+    checks = []
+
+    def observed(path, *args):
+        checks.append(path)
+        return digest(path, *args)
+
+    monkeypatch.setattr(mmi, "file_digest", observed)
+    with caplog.at_level("INFO"):
+        for _ in range(2):
+            saved = mmi.select_index(str(reference), "map-ont")
+            for _ in range(5):
+                saved.require_current(str(reference))
+                saved.require_current(str(reference))
+    assert checks == [reference, index, reference, index]
+    assert "Verifying minimap2 index" in caplog.text
+
+
+def test_index_without_modification_time_falls_back(reference, monkeypatch, caplog):
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+
+    index = build(reference)
+    key = mmi.digest_cache_key
+
+    def missing_time(path):
+        identity = key(path)
+        if path == index:
+            return (*identity[:4], 0, *identity[5:])
+        return identity
+
+    monkeypatch.setattr(mmi, "digest_cache_key", missing_time)
+    assert mmi.select_index(str(reference), "map-ont") is None
+    assert "cannot verify local file identity" in caplog.text

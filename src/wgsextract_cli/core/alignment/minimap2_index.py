@@ -141,7 +141,14 @@ def _identity(path: Path) -> DigestCacheKey:
     if sys.platform == "win32" and sys.version_info < (3, 12):
         raise ValueError("full Windows file ID unavailable")
     key = digest_cache_key(path)
-    if key is None or not read_scope.may_follow(path) or not online_only.may_read(path):
+    if (
+        key is None
+        or not key[2]
+        or key[3] < 0
+        or not key[4]
+        or not read_scope.may_follow(path)
+        or not online_only.may_read(path)
+    ):
         raise ValueError(f"cannot verify local file identity: {path}")
     return key
 
@@ -182,9 +189,11 @@ class SavedIndex:
                 f"Saved index or reference changed during alignment: {self.path}. Restart to check memory and index compatibility. {memory.MINIMAP2_BUILD_ADVICE}"
             )
 
-    def current(self, ref: str) -> bool:
+    def current(self, ref: str, *, force: bool = False) -> bool:
         try:
-            if self.snapshot == _snapshot(Path(ref), self.path) and self.cacheable():
+            # The stamp can be reused across runs only on trusted mounts.
+            # Within one run, even slow volumes use the verified snapshot.
+            if not force and self.snapshot == _snapshot(Path(ref), self.path):
                 return True
             # faidx and a copied pair can change identity without changing
             # content. Do not accept a different valid generation mid-run.
@@ -307,6 +316,10 @@ def _load(
     reference_digest, index_digest, size = _metadata(index, preset)
     saved = SavedIndex(index, reference_digest, index_digest, engine, preset, snapshot)
     full = force or not saved.verified()
+    if full:
+        logging.info(
+            "Verifying minimap2 index %s and reference %s (full checksums).", index, ref
+        )
     _inspect(index, preset, read_fai_lengths(ref), size, full=full)
     if full:
         if _digest(ref) != reference_digest:
