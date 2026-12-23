@@ -797,10 +797,8 @@ func (s *Server) close(httpSrv *http.Server, managers []*jobs.Manager) error {
 	var stopping sync.WaitGroup
 	if s.pm != nil {
 		stopping.Go(func() {
-			if httpSrv == nil {
-				_ = s.pm.TerminateAll(ctx)
-				return
-			}
+			// Refuse later launches first: a setup that treats its stopped step as
+			// a warning would otherwise start the next one and outlive the daemon.
 			if err := s.pm.Shutdown(ctx); err != nil {
 				fmt.Fprintf(os.Stderr, "wgsextractd: process shutdown: %v\n", err)
 			}
