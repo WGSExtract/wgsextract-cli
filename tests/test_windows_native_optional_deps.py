@@ -106,7 +106,10 @@ def test_windows_installer_only_needs_pixi() -> None:
     ):
         assert retired not in installer
     assert "msys2" not in prereqs.lower()
-    assert 'pixi run --manifest-path "%SCRIPT_DIR%pixi.toml" deps-check' in installer
+    assert (
+        'pixi run --environment default --manifest-path "%SCRIPT_DIR%pixi.toml" deps-check'
+        in installer
+    )
 
 
 def _test_conda(message: str) -> bytes:

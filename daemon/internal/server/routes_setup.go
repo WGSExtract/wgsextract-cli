@@ -219,7 +219,7 @@ func (s *Server) detectWorkingCLIRuntime(ctx context.Context) cliRuntimeStatus {
 		return cliRuntimeStatus{}
 	}
 	if strings.TrimSpace(s.cfg.AppSupportDir) != "" || strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")) != "" {
-		if pyPath, _ := jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir); pyPath != "" {
+		if pyPath, _, _ := jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir); pyPath != "" {
 			if s.isOnlineOnlyPath(ctx, pyPath) {
 				return cliRuntimeStatus{}
 			}

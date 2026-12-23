@@ -30,3 +30,57 @@ class InstalledCliEnvironmentTests(unittest.TestCase):
                 self.assertEqual(command[command.index("--environment") + 1], "default")
                 self.assertIn("--no-install", command)
                 self.assertIn("--frozen", command)
+
+    def test_failed_capture_preserves_saved_activation(self):
+        import subprocess
+        import sys
+
+        with tempfile.TemporaryDirectory() as temp:
+            record = Path(temp) / "activation.json"
+            record.write_text('{"prefix":"chosen environment"}', encoding="utf-8")
+            before = record.read_bytes()
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "capture", str(record)],
+                input='{"environment_variables": {"CONDA_PREFIX": "missing"}}',
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(record.read_bytes(), before)
+
+    def test_capture_replaces_stale_record_after_validation(self):
+        import json
+        import subprocess
+        import sys
+
+        with tempfile.TemporaryDirectory() as temp:
+            record = Path(temp) / "activation.json"
+            record.write_text('{"prefix":"previous dev"}', encoding="utf-8")
+            variables = json.loads(
+                (SCRIPT.parents[4] / "tests/fixtures/pixi-dev-shell.json").read_text()
+            )
+            variables = {
+                k: v.format(app=temp, pixi="pixi") for k, v in variables.items()
+            }
+            variables.update(
+                CONDA_PREFIX=sys.prefix,
+                PATH=str(Path(sys.executable).parent),
+                PIXI_ENVIRONMENT_NAME="default",
+            )
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "capture", str(record)],
+                input=json.dumps({"environment_variables": variables}),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                json.loads(record.read_text())["prefix"],
+                str(Path(sys.prefix).resolve()),
+            )
+            self.assertEqual(result.stderr.count("Replaced saved environment"), 1)
+            self.assertFalse(record.with_suffix(".pending").exists())

@@ -414,7 +414,6 @@ try {
         $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
         [Console]::OutputEncoding = $OutputEncoding
         $activationPath = Join-Path $appDir ".pixi\wgsextract-activation.json"
-        Remove-Item -LiteralPath $activationPath -ErrorAction SilentlyContinue
         $activation = & $pixi shell-hook --json --frozen --environment default | Out-String
         if ($LASTEXITCODE -ne 0) { throw "Pixi activation failed" }
         $prefix = ($activation | ConvertFrom-Json).environment_variables.CONDA_PREFIX

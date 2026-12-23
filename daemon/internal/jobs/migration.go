@@ -93,7 +93,7 @@ type StartupMigrationOptions struct {
 	// Executable is the explicit Python interpreter path (optional; falls back to ResolvePython / python3).
 	Executable string
 	// ResolvePython lazily resolves an installed runtime Python executable + activation env.
-	ResolvePython func() (executable string, extraEnv []string)
+	ResolvePython func() (executable string, extraEnv []string, err error)
 	// Env overrides the base environment for Python invocation (optional; scrubbed of GFC_*).
 	Env []string
 	// Timeout bounds the Python migration subprocess (defaults to DefaultMigrationTimeout).
@@ -387,7 +387,11 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 	executable := strings.TrimSpace(opts.Executable)
 	effectiveEnv := opts.Env
 	if executable == "" && opts.ResolvePython != nil {
-		if resolvedExe, resolvedEnv := opts.ResolvePython(); resolvedExe != "" {
+		resolvedExe, resolvedEnv, resolveErr := opts.ResolvePython()
+		if resolveErr != nil {
+			return "", resolveErr
+		}
+		if resolvedExe != "" {
 			executable = resolvedExe
 			if effectiveEnv == nil && resolvedEnv != nil {
 				effectiveEnv = resolvedEnv

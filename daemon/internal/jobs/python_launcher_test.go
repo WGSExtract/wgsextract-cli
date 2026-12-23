@@ -259,11 +259,14 @@ sys.stdout.flush()
 func TestPythonPreflightEvaluatorResolvePythonRuntime(t *testing.T) {
 	eval := &PythonPreflightEvaluator{
 		Cwd: "/tmp/work",
-		ResolvePython: func() (string, []string) {
-			return "/opt/pixi/bin/python", []string{"PIXI_ENV=1"}
+		ResolvePython: func() (string, []string, error) {
+			return "/opt/pixi/bin/python", []string{"PIXI_ENV=1"}, nil
 		},
 	}
-	exe, env, cwd := eval.ResolvePythonRuntime()
+	exe, env, cwd, err := eval.ResolvePythonRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if exe != "/opt/pixi/bin/python" {
 		t.Fatalf("got exe %q, want /opt/pixi/bin/python", exe)
 	}
@@ -280,7 +283,10 @@ func TestPythonPreflightEvaluatorResolvePythonRuntime(t *testing.T) {
 	// Explicit Executable takes precedence over ResolvePython.
 	eval.Executable = "/usr/local/bin/python3"
 	eval.Env = []string{"CUSTOM=1"}
-	exe, env, _ = eval.ResolvePythonRuntime()
+	exe, env, _, err = eval.ResolvePythonRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if exe != "/usr/local/bin/python3" || len(env) != 1 || env[0] != "CUSTOM=1" {
 		t.Fatalf("explicit Executable/Env not honored: exe=%q env=%v", exe, env)
 	}

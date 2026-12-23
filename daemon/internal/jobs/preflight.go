@@ -1590,7 +1590,7 @@ func (l *limitedPreflightEvaluator) PrepareSubmission(ctx context.Context, req P
 // modules over bounded stdin/stdout JSON without touching the jobs owner.guard lock.
 type PythonPreflightEvaluator struct {
 	Executable    string
-	ResolvePython func() (executable string, extraEnv []string)
+	ResolvePython func() (executable string, extraEnv []string, err error)
 	Args          []string
 	Cwd           string
 	Env           []string
@@ -2093,13 +2093,17 @@ func (e *PythonPreflightEvaluator) PreparePublicDownload(
 // ResolvePythonRuntime returns the effective Python executable, base environment,
 // and working directory configured on the evaluator (falling back to ResolvePython
 // and the platform default interpreter name when Executable is empty).
-func (e *PythonPreflightEvaluator) ResolvePythonRuntime() (executable string, env []string, cwd string) {
+func (e *PythonPreflightEvaluator) ResolvePythonRuntime() (executable string, env []string, cwd string, err error) {
 	if e != nil {
 		executable = strings.TrimSpace(e.Executable)
 		env = e.Env
 		cwd = e.Cwd
 		if executable == "" && e.ResolvePython != nil {
-			if resolvedExe, resolvedEnv := e.ResolvePython(); strings.TrimSpace(resolvedExe) != "" {
+			resolvedExe, resolvedEnv, resolveErr := e.ResolvePython()
+			if resolveErr != nil {
+				return "", nil, "", resolveErr
+			}
+			if strings.TrimSpace(resolvedExe) != "" {
 				executable = strings.TrimSpace(resolvedExe)
 				if env == nil && resolvedEnv != nil {
 					env = resolvedEnv
@@ -2114,12 +2118,13 @@ func (e *PythonPreflightEvaluator) ResolvePythonRuntime() (executable string, en
 			executable = "python3"
 		}
 	}
-	return executable, env, cwd
+	return executable, env, cwd, nil
 }
 
-// PythonExecutable returns the configured Python executable path (defaulting to python3/python).
+// PythonExecutable returns the configured Python executable path (defaulting to
+// python3/python for an absent runtime, empty when Setup must repair activation).
 func (e *PythonPreflightEvaluator) PythonExecutable() string {
-	exe, _, _ := e.ResolvePythonRuntime()
+	exe, _, _, _ := e.ResolvePythonRuntime()
 	return exe
 }
 

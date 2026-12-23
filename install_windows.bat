@@ -240,13 +240,13 @@ if /I "%WGSE_SCOPE%"=="machine" (
     if errorlevel 1 goto fail
     rem Users can't write the program folder: compile Python's cache now.
     if "%SKIP_PIXI_INSTALL%"=="0" (
-        pixi run --no-install --frozen python -m compileall -q "!WGSE_MACHINE_CLI!\src"
+        pixi run --no-install --frozen --environment default --manifest-path "!SCRIPT_DIR!pixi.toml" python -m compileall -q "!WGSE_MACHINE_CLI!\src"
         if errorlevel 1 goto fail
     )
 ) else (
     rem Write a user-scope wgsextract.cmd launcher beside install_windows.bat so
     rem CLI-only Windows installs can run wgsextract from any directory or PATH.
-    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$q = [char]34; $dir = $env:SCRIPT_DIR; $launcher = @('@echo off', 'setlocal DisableDelayedExpansion', ('set ' + $q + 'WGSE_DIR=%%~dp0' + $q), ('if not defined PIXI_CACHE_DIR set ' + $q + 'PIXI_CACHE_DIR=%%WGSE_DIR%%tmp\pixi-cache\windows' + $q), ('set ' + $q + 'WGSE_PIXI_PATH=%%USERPROFILE%%\.pixi\bin' + $q), ('if defined PIXI_HOME set ' + $q + 'WGSE_PIXI_PATH=%%PIXI_HOME%%\bin;%%USERPROFILE%%\.pixi\bin' + $q), ('set ' + $q + 'PATH=%%WGSE_PIXI_PATH%%;%%PATH%%' + $q), ('pixi run --no-install --frozen --manifest-path ' + $q + '%%WGSE_DIR%%pixi.toml' + $q + ' wgsextract %%*'), '') -join ([char]13 + [char]10); [IO.File]::WriteAllText((Join-Path $dir 'wgsextract.cmd'), $launcher, (New-Object Text.UTF8Encoding($false)))"
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$q = [char]34; $dir = $env:SCRIPT_DIR; $launcher = @('@echo off', 'setlocal DisableDelayedExpansion', ('set ' + $q + 'WGSE_DIR=%%~dp0' + $q), ('if not defined PIXI_CACHE_DIR set ' + $q + 'PIXI_CACHE_DIR=%%WGSE_DIR%%tmp\pixi-cache\windows' + $q), ('set ' + $q + 'WGSE_PIXI_PATH=%%USERPROFILE%%\.pixi\bin' + $q), ('if defined PIXI_HOME set ' + $q + 'WGSE_PIXI_PATH=%%PIXI_HOME%%\bin;%%USERPROFILE%%\.pixi\bin' + $q), ('set ' + $q + 'PATH=%%WGSE_PIXI_PATH%%;%%PATH%%' + $q), ('pixi run --no-install --frozen --environment default --manifest-path ' + $q + '%%WGSE_DIR%%pixi.toml' + $q + ' wgsextract %%*'), '') -join ([char]13 + [char]10); [IO.File]::WriteAllText((Join-Path $dir 'wgsextract.cmd'), $launcher, (New-Object Text.UTF8Encoding($false)))"
     if errorlevel 1 goto fail
 )
 
@@ -256,9 +256,9 @@ if "%SKIP_CHECKS%"=="0" (
     if errorlevel 1 goto fail
     type nul > "%SCRIPT_DIR%tmp\.managed-help-cache"
     if errorlevel 1 goto fail
-    pixi run wgsextract help --all --json >nul
+    pixi run --environment default --manifest-path "%SCRIPT_DIR%pixi.toml" wgsextract help --all --json >nul
     if errorlevel 1 goto fail
-    pixi run --manifest-path "%SCRIPT_DIR%pixi.toml" deps-check
+    pixi run --environment default --manifest-path "%SCRIPT_DIR%pixi.toml" deps-check
     if errorlevel 1 goto fail
 ) else (
     echo Skipping final tool checks.

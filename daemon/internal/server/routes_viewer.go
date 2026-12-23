@@ -710,7 +710,11 @@ func (s *Server) viewerReferenceResolver(bundleRoot string) viewer.ReferenceReso
 		pyExec := s.cfg.PythonExecutable
 		var activatedEnv []string
 		if pyExec == "" {
-			pyExec, activatedEnv = jobs.ResolveInstalledRuntimePython(appSupport)
+			var resolveErr error
+			pyExec, activatedEnv, resolveErr = jobs.ResolveInstalledRuntimePython(appSupport)
+			if resolveErr != nil {
+				return nil, resolveErr
+			}
 		}
 		baseEnv := activatedEnv
 		if baseEnv == nil {
