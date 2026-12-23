@@ -200,7 +200,7 @@
   </aside>
 {/if}
 {#if !people.length && !files.length}
-  {#if !catalog.truncated()}<LibraryEmpty {canAdd} {createPerson} />{/if}
+  <LibraryEmpty {canAdd} {createPerson} incomplete={catalog.truncated()} />
 {:else}
   {#if needsFix.length || batch.progress}
     <aside class="notice library-notice">

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { formText } from "./form-text.ts";
+  const libraryCatalog = useLibraryCatalog();
   import type { LibrarySourceChoice } from "../components/library-source-picker.ts";
   import UseTypeNotice from "../components/UseTypeNotice.svelte";
   import { desktopLocation } from "../desktop-location.ts";
-  import { useTaskSourceNavigation } from "../library-catalog-context.ts";
+  import { useLibraryCatalog, useTaskSourceNavigation } from "../library-catalog-context.ts";
   import { activeLocale, message as uiText } from "../locale.ts";
   import {
     disallowedForDrafts,
@@ -950,13 +951,19 @@
                 {/each}
               </select>
             </div>
-          {:else}<p class="source-note">{formText.noCompatibleLibraryFilesBrowseAn}</p>{/if}
+          {:else}<p class="source-note" role="status">
+              {libraryCatalog.truncated()
+                ? uiText("next.library.limit.notListed")
+                : formText.noCompatibleLibraryFilesBrowseAn}
+            </p>{/if}
           {#each sourceRows as field (field.name)}
             {#if field !== mate}{@render control(field)}{/if}
           {/each}
         </div>
         {#if file && !choices.some((item) => item.file.id === file) && !multiSelected.some((entry) => entry.file?.id === file)}
-          <p class="source-note">{formText.theLinkedFileIsNotAvailable}</p>
+          <p class="source-note" role="status">
+            {libraryCatalog.truncated() ? uiText("next.library.limit.notListed") : formText.theLinkedFileIsNotAvailable}
+          </p>
         {/if}
         {#if linkedReviewNotice}
           <p class="source-note" role="status">{linkedReviewNotice}</p>

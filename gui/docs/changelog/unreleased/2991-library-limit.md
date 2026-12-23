@@ -1,3 +1,3 @@
 ## Fixed
 
-- The Library now explains when a scan stops before listing all files, shows how many files are listed, and suggests choosing a folder further down. Search and file selection also show when the library list is incomplete.
+- The Library explains when people or files are missing from an incomplete list. Local folder-scanning users can go straight to the allowed-folders setting; access-only and remote users get advice that applies to them. Empty searches remain announced, useful file-readiness reasons remain visible, and Add files reports when an added file is not listed.

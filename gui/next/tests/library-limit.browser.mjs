@@ -3,8 +3,7 @@ import test from "node:test";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
-const notice =
-  "Listed files: 2,000. The Library scan reached its limit; more files or folders remain. Some people and files may not be listed. Choose a folder further down to find them.";
+const notice = "Some people and files aren’t listed. The Library stopped after listing 2,000 files.";
 
 test("Library limit notice survives refresh, qualifies search, and clears for a complete scan", async (t) => {
   const url = await startPreview(t);
@@ -61,7 +60,10 @@ test("Library limit notice survives refresh, qualifies search, and clears for a 
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("searchbox").fill("unlisted-person");
   assert.equal(await dialog.getByText(notice, { exact: true }).count(), 1);
-  assert.equal(await dialog.getByText("No matches.", { exact: true }).count(), 0);
+  assert.equal(
+    await dialog.getByRole("status").filter({ hasText: "Not found among the listed people and files." }).count(),
+    1
+  );
   await page.keyboard.press("Escape");
   truncated = false;
   await page.clock.fastForward(3000);
@@ -90,7 +92,7 @@ test("an incomplete empty scan does not claim an empty Library or missing person
     })
   );
   await page.goto(`${url}/next/`);
-  const emptyNotice = notice.replace("2,000", "0");
+  const emptyNotice = "Some people and files aren’t listed. The Library stopped before it listed any files.";
   await page.locator("main").getByRole("status").filter({ hasText: emptyNotice }).waitFor();
   assert.equal(await page.getByText("Add your first genome", { exact: true }).count(), 0);
   await page.goto(`${url}/next/people/not-listed-abcdef`);
@@ -106,7 +108,10 @@ test("an incomplete empty scan does not claim an empty Library or missing person
   await page.getByRole("region", { name: "Source file" }).getByRole("button", { name: "Choose from Library…" }).click();
   const dialog = page.getByRole("dialog", { name: "Choose a person and file" });
   await dialog.waitFor();
-  assert.equal(await dialog.getByText(notice.replace("2,000", "1"), { exact: true }).count(), 1);
+  assert.equal(await dialog.getByText(notice.replace("2,000 files", "1 file"), { exact: true }).count(), 1);
   await dialog.getByRole("searchbox").fill("not-listed-file");
-  assert.equal(await dialog.getByText("No people or files match that search.", { exact: true }).count(), 0);
+  assert.equal(
+    await dialog.getByRole("status").filter({ hasText: "Not found among the listed people and files." }).count(),
+    1
+  );
 });

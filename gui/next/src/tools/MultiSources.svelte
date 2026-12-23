@@ -220,7 +220,13 @@
       {/each}
     </ul>
   {:else if library}
-    <p class="hint">{message("next.ui.tools.multiSources.no-people-in-the-library-add")}</p>
+    <p class="hint" role="status">
+      {message(
+        catalog.truncated() || library?.truncated
+          ? "next.library.limit.notListed"
+          : "next.ui.tools.multiSources.no-people-in-the-library-add"
+      )}
+    </p>
   {/if}
   {#if unassigned.length}
     <details class="unassigned">

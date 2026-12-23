@@ -7,11 +7,8 @@ const file: GenomeFile = { id: "f", name: "reads.fastq", tag: "FASTQ", size_gb: 
 test("libraryLimitMessage counts listed person and unassigned files, not folders", () => {
   assert.equal(
     libraryLimitMessage(true, [{ id: "p", name: "Synthetic Person", files: [file] }], [file]),
-    "Listed files: 2. The Library scan reached its limit; more files or folders remain. Some people and files may not be listed. Choose a folder further down to find them."
+    "The Library stopped after listing 2 files."
   );
   assert.equal(libraryLimitMessage(false, [], []), undefined);
-  assert.equal(
-    libraryLimitMessage(true, [], []),
-    "Listed files: 0. The Library scan reached its limit; more files or folders remain. Some people and files may not be listed. Choose a folder further down to find them."
-  );
+  assert.equal(libraryLimitMessage(true, [], []), "The Library stopped before it listed any files.");
 });

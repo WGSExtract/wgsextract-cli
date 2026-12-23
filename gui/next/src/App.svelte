@@ -306,6 +306,7 @@
     unassigned: () => unassigned,
     loading: () => loadState === "loading",
     truncated: () => truncated,
+    accessOnly: () => (desktopSettings ? Boolean(desktopSettings.allowedRootsAccessOnly) : undefined),
   });
   const batch = createBatchRun(
     () => jobs.jobs,
@@ -940,6 +941,7 @@
         {@const activeEntry = viewerEntry}
         {@const file = activeEntry.file}
         <div class="page" data-width="wide">
+          <LibraryLimitNotice />
           <LazyView loader={ViewerViewRoute} loadingLabel={text.loading}>
             {#snippet children(ViewerView)}
               <ViewerView
@@ -955,7 +957,8 @@
         <div class="page" data-width="inventory">{@render programToolsPage()}</div>
       {/if}
       <div class="page" data-width={resolved.pageWidth} hidden={!!viewerEntry || !!dependency?.from}>
-        <LibraryLimitNotice />
+        {#if !parsed.settings && !learnRoute && !parsed.reportIssue && !toolSettings && route !== "setup"}<LibraryLimitNotice
+          />{/if}
         {#if updates.failed}<p role="alert">{text.updateFailed}</p>{/if}
         {#if serverFailed && !parsed.settings && !resolved.learn && !parsed.access && (parsed.tasks || parsed.task || parsed.gene || resolved.refSection || parsed.jobsRoute)}
           <ServerRecovery retry={() => void load()} />
@@ -1111,7 +1114,7 @@
                   <p>{text.counts(people.length, files.length)} {text.libraryHelp}</p>
                 {/if}
               </div>
-              {#if canEdit && !parsed.personSlug && !parsed.fileRoute && (loadState !== "ready" || people.length || files.length)}
+              {#if canEdit && !parsed.personSlug && !parsed.fileRoute && (loadState !== "ready" || people.length || files.length || truncated)}
                 <a class="primary" href="/next/add"><Plus size={16} aria-hidden="true" />{text.add}</a>
               {:else if demo && !canEdit && loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
                 <button class="primary" type="button" disabled title={text.addLater}>

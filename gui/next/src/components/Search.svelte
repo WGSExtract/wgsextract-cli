@@ -8,6 +8,7 @@
   import { navigate } from "../router.ts";
   import { searchEntries } from "../search.ts";
   import { text } from "../strings.ts";
+  import { message } from "../locale.ts";
 
   const catalog = useLibraryCatalog();
 
@@ -81,7 +82,7 @@
       <X size={16} aria-hidden="true" />
     </button>
   </div>
-  <LibraryLimitNotice />
+  <div class="search-notice"><LibraryLimitNotice /></div>
   {#if results.length}
     <ul class="search-results">
       {#each results as result (result.key)}
@@ -93,12 +94,17 @@
         </li>
       {/each}
     </ul>
-  {:else if !catalog.truncated()}
-    <p class="search-empty" role="status">{text.noSearchResults}</p>
+  {:else}
+    <p class="search-empty" role="status">
+      {catalog.truncated() ? message("next.library.limit.notListed") : text.noSearchResults}
+    </p>
   {/if}
 </dialog>
 
 <style>
+  .search-notice {
+    margin-inline: 14px;
+  }
   .search-trigger,
   .search-field {
     display: flex;
