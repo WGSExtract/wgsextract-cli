@@ -1460,13 +1460,6 @@ def test_2836_mixed_vcf_runner_annotations_resolve() -> None:
 
 
 def test_2836_mixed_vcf_task_imports_do_not_load_other_runners() -> None:
-    code = """
-import importlib
-import sys
-importlib.import_module(sys.argv[1])
-assert 'wgsextract_cli.commands.vcf.basic' not in sys.modules
-assert sys.argv[2] not in sys.modules
-"""
     for module, forbidden in (
         (
             "wgsextract_cli.commands.annotate.custom",
@@ -1478,7 +1471,13 @@ assert sys.argv[2] not in sys.modules
         ),
         ("wgsextract_cli.commands.vcf.inputs", "wgsextract_cli.commands.call.setup"),
     ):
-        subprocess.run([os.sys.executable, "-c", code, module, forbidden], check=True)
+        code = f"""
+import sys
+import {module}
+assert 'wgsextract_cli.commands.vcf.basic' not in sys.modules
+assert sys.argv[1] not in sys.modules
+"""
+        subprocess.run([os.sys.executable, "-c", code, forbidden], check=True)
 
 
 @needs_htslib

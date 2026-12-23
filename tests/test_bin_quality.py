@@ -1224,9 +1224,7 @@ def test_bin_quality_import_without_pysam(target):
         [
             sys.executable,
             "-c",
-            "import importlib, sys; sys.modules['pysam'] = None; "
-            "importlib.import_module(sys.argv[1])",
-            target,
+            f"import sys; sys.modules['pysam'] = None; import {target}",
         ],
         capture_output=True,
         text=True,

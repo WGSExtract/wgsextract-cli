@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import sys
+import textwrap
 from importlib.util import resolve_name
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,60 @@ _SCANNER = (
 )
 
 
+def _checkout_file(key: ast.expr | None) -> bool:
+    if isinstance(key, ast.JoinedStr) and key.values:
+        key = key.values[-1]
+    return (
+        isinstance(key, ast.Constant)
+        and isinstance(key.value, str)
+        and key.value.endswith(".py")
+    )
+
+
+def _embedded_scan(node: ast.AST, parent: ast.AST | None) -> FileScan | None:
+    """Scan dynamic imports in scripts such as ``python -c`` in their own scope."""
+    if isinstance(parent, (ast.Expr, ast.JoinedStr)):
+        return None
+    if isinstance(node, ast.JoinedStr):
+        text = "".join(
+            part.value
+            for part in node.values
+            if isinstance(part, ast.Constant) and isinstance(part.value, str)
+        )
+    elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+        text = node.value
+    else:
+        return None
+    if "(" not in text or not any(
+        name in text for name in ("import_module", "__import__", "command_handler")
+    ):
+        return None
+    # Synthetic checkout files are input data, not scripts. Tests provide
+    # them either as {path: source} mappings or through write(path, source).
+    if (
+        isinstance(parent, ast.Call)
+        and isinstance(parent.func, ast.Name)
+        and parent.func.id == "write"
+        and len(parent.args) == 2
+        and parent.args[1] is node
+    ):
+        return None
+    if isinstance(parent, ast.DictComp) and _checkout_file(parent.key):
+        return None
+    if isinstance(parent, ast.Dict) and any(
+        value is node and _checkout_file(key)
+        for key, value in zip(parent.keys, parent.values, strict=True)
+    ):
+        return None
+    if isinstance(node, ast.JoinedStr):
+        return {"ops": [["unsafe", ""]]}
+    try:
+        tree = ast.parse(textwrap.dedent(text))
+    except (SyntaxError, ValueError):
+        return {"ops": [["unsafe", ""]]}
+    return scan_module("tests._embedded_script", False, tree)
+
+
 def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     package = name if is_package else name.rpartition(".")[0]
     ops: dict[tuple[str, Any], None] = {}
@@ -114,6 +169,15 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 if alias.name == "command_handler"
             )
     for node in nodes:
+        if isinstance(node, (ast.Constant, ast.JoinedStr)) and (
+            embedded := _embedded_scan(node, parents.get(node))
+        ):
+            for kind, value in embedded["ops"]:
+                if kind == "bound_module":
+                    attrs = None if value[1] is None else tuple(value[1])
+                    add(kind, (value[0], attrs))
+                else:
+                    add(kind, tuple(value) if isinstance(value, list) else value)
         if isinstance(node, ast.Import):
             top_level = _is_module_level(node, parents)
             for alias in node.names:

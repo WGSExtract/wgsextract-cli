@@ -1941,6 +1941,7 @@ def test_2292_gitleaks_config_routes_to_ci_policy_not_cli() -> None:
 
 def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, str]:
     app = "src/wgsextract_cli"
+    groups = ("ancestry", "qc", "reads", "vcf", "report_issue")
     files = {
         f"{app}/commands/registry.py": (
             "from importlib import import_module\n"
@@ -1955,7 +1956,7 @@ def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, s
             "        name,\n"
             '        {"report_issue": "report-issue"}.get(name, name),\n'
             "    )\n"
-            '    for name in ("ancestry", "reads", "vcf", "report_issue")\n'
+            f"    for name in {groups!r}\n"
             ")\n"
         ),
         f"{app}/cli/parser.py": (
@@ -1997,15 +1998,65 @@ def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, s
                 "from wgsextract_cli.cli._lazy import command_handler\n"
                 f'cmd = command_handler("wgsextract_cli.commands.{group}", "run")\n'
             )
-            for group in ("ancestry", "reads", "vcf", "report_issue")
+            for group in groups
         },
-        **{
-            f"{app}/commands/{group}.py": f'NAME = "{group}"\n'
-            for group in ("ancestry", "reads", "vcf", "report_issue")
-        },
+        **{f"{app}/commands/{group}.py": f'NAME = "{group}"\n' for group in groups},
         **extra_files,
     }
     return repository(tmp_path, files), app
+
+
+def test_3030_python_c_dynamic_import_widens_cli_selection(tmp_path: Path) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_script.py": '''
+import subprocess, sys
+from tests.cli_helpers import run_wgsextract
+def test_script():
+    run_wgsextract("qc", "coverage")
+    code = """
+import sys
+from importlib import import_module
+import_module("wgsextract_cli.cli.registration." + sys.argv[1]).register()
+"""
+    subprocess.run([sys.executable, "-c", code, "vcf"], check=True)
+''',
+        },
+    )
+    assert select_tests([f"{app}/cli/registration/vcf.py"], repository=root) == "all"
+
+
+def test_3030_python_c_import_in_helper_selects_its_readers(
+    tmp_path: Path,
+) -> None:
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/unrelated.py": "",
+            "src/wgsextract_cli/used.py": "",
+            "tests/helper.py": (
+                "import subprocess, sys\n"
+                "def probe(module):\n"
+                '    subprocess.run([sys.executable, "-c", '
+                '"import sys; __import__(sys.argv[1])", module], check=True)\n'
+            ),
+            "tests/test_probe.py": "from tests.helper import probe\n",
+            "tests/test_literal.py": (
+                "import subprocess, sys\n"
+                'subprocess.run([sys.executable, "-c", '
+                '"from importlib import import_module as load; '
+                "load('wgsextract_cli.used')\"], check=True)\n"
+            ),
+        },
+    )
+    assert select_tests(["src/wgsextract_cli/unrelated.py"], repository=root) == [
+        "tests/test_probe.py"
+    ]
+    assert select_tests(["src/wgsextract_cli/used.py"], repository=root) == [
+        "tests/test_literal.py",
+        "tests/test_probe.py",
+    ]
 
 
 def test_2606_command_scoped_lazy_cli_selects_only_invoked_groups(

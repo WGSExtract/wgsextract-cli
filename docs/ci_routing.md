@@ -1015,9 +1015,11 @@ Its AST import graph follows transitive imports, relative imports,
 `from package import submodule`, and package initializers. Literal
 `command_handler` targets and the finite `CommandRegistration` registry from
 #804 (lazy CLI startup) are resolved without importing application code.
-Unresolved dynamic imports conservatively include their readers; if a CLI
-entry-point test reaches one, selection fails open to `all`. Literal module
-names used by subprocesses and patch targets also participate.
+The selector checks dynamic imports in embedded Python scripts, including
+`python -c` commands. If it cannot resolve a target, it includes the tests
+that reach that import. If a CLI entry-point test reaches one, selection
+fails open to `all`. Literal module names used by subprocesses and patch
+targets also participate.
 Applicable conftest modules are implicit imports of every test. Shared helper
 imports therefore participate transitively too, including sibling test
 modules used as helpers; their literal file inputs propagate to importers.
