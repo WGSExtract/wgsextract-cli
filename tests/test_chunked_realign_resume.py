@@ -996,9 +996,12 @@ def test_unpublished_assembly_survives_a_mapper_change(chunked_run, name):
         ("CRAM", False, "minimap2", ()),
         ("BAM", True, "input", ()),
         ("BAM", True, "output", ()),
-        ("BAM", True, "older-checkpoint", ("--no-resume",)),
-        ("BAM", True, "one-pass", ()),
-        ("BAM", True, "fastq", ()),
+        ("BAM", True, "older-checkpoint", ()),
+        ("CRAM", True, "older-checkpoint", ()),
+        ("BAM", True, "older-replaced", ("--no-resume",)),
+        ("BAM", True, "unverified", ()),
+        ("BAM", True, "one-pass", ("--force-step", "align")),
+        ("BAM", True, "fastq", ("--force",)),
         ("BAM", True, "unchanged", ()),
     ],
 )
@@ -1056,10 +1059,15 @@ def test_interrupted_publication(
     elif change == "output":
         data = output.read_bytes()
         output.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
-    elif change == "older-checkpoint":
+    elif change in {"older-checkpoint", "older-replaced", "unverified"}:
         state = json.loads(checkpoint.read_bytes())
-        state.pop("publication", None)
+        if change == "unverified":
+            state["publication"] = {}
+        else:
+            state.pop("publication")
         checkpoint.write_text(json.dumps(state), encoding="utf-8")
+        if change == "older-replaced":
+            shutil.copyfile(ont["bam"], output)
     elif change == "one-pass":
         argv[-1] = "0"
     elif change == "fastq":
@@ -1072,11 +1080,14 @@ def test_interrupted_publication(
     before = {p: p.read_bytes() for p in (alignment, index, checkpoint, journal)}
     caplog.set_level("INFO")
     caplog.clear()
-    if change == "unchanged":
+    if change in {"unchanged", "older-checkpoint"}:
         run_wgsextract(*argv)
         assert "Aligning chunk" not in caplog.text
         assert output.read_bytes() == before[output]
         assert not work.exists()
+        assert (
+            json.loads(journal.read_bytes())["steps"]["align"]["status"] == "complete"
+        )
         return
     message = ""
     try:
@@ -1086,11 +1097,51 @@ def test_interrupted_publication(
     assert "Aligning chunk" not in caplog.text
     assert "--force-step align" in message
     assert all(p.exists() and p.read_bytes() == data for p, data in before.items())
+    if change in {"one-pass", "fastq"}:
+        usage = shutil.disk_usage(tmp_path)._replace(free=0)
+        with monkeypatch.context() as patch:
+            patch.setattr(shutil, "disk_usage", lambda _: usage)
+            with pytest.raises(WGSExtractError, match="requirement"):
+                run_wgsextract(*argv, *restart)
+        assert all(p.read_bytes() == data for p, data in before.items())
     if restart:
         run_wgsextract(*argv, *restart)
-        assert "Aligning chunk" in caplog.text
+        if change not in {"one-pass", "fastq"}:
+            assert "Aligning chunk" in caplog.text
         assert not work.exists()
         run_command(["samtools", "quickcheck", output])
+    assert f"finished {fmt} is kept at {alignment}" in message
+    if change in {"output", "older-replaced"}:
+        assert "published file changed" in message
+        assert "Restore the original input" not in message
+    elif change == "unverified":
+        assert "cannot be verified" in message
+        assert "Restore" not in message
+    else:
+        assert "settings changed" in message
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_discard_chunk_workspace_leaves_unrelated_folders_alone(
+    tmp_path: Path, linked: bool
+) -> None:
+    from wgsextract_cli.core.chunked_alignment import discard_chunk_workspace
+
+    output = tmp_path / "sample.bam"
+    work = tmp_path / "sample.bam.chunks"
+    folder = tmp_path / "other" if linked else work
+    folder.mkdir()
+    if linked:
+        try:
+            work.symlink_to(folder, target_is_directory=True)
+        except OSError:
+            pytest.skip("directory symlinks not available")
+    schema = "wgsextract.chunked-alignment/4" if linked else "another-application/1"
+    marker = folder / "state.json"
+    marker.write_text(json.dumps({"schema": schema}), encoding="utf-8")
+    discard_chunk_workspace(output)
+    assert json.loads(marker.read_bytes())["schema"] == schema
+    assert work.is_dir()
 
 
 @pytest.mark.parametrize("schema", [1, 2, 3])

@@ -34,7 +34,7 @@ from collections.abc import Callable, Sequence
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 if TYPE_CHECKING:
     from wgsextract_cli.core.alignment.minimap2_index import SavedIndex
@@ -74,6 +74,11 @@ from wgsextract_cli.core.utils import (
 )
 
 SCHEMA = "wgsextract.chunked-alignment/4"
+_OLDER_SCHEMAS = (
+    "wgsextract.chunked-alignment/1",
+    "wgsextract.chunked-alignment/2",
+    "wgsextract.chunked-alignment/3",
+)
 DEFAULT_CHUNK_SIZE = "4G"
 # The output's contigs are split into about this many groups (and one of
 # the unmapped reads): the largest, sorted beside the output, bounds the
@@ -82,62 +87,92 @@ _OUTPUT_GROUPS = 24
 _UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 
 
+def _finished_path(workdir: Path, published: Path | None) -> Path | None:
+    for name in ("assembly.bam", "assembly.cram"):
+        assembly = workdir / name
+        if assembly.is_file():
+            return assembly
+    return published if published and published.is_file() else None
+
+
 def read_chunk_checkpoint(
     workdir: Path, *, restart: bool = False
 ) -> dict[str, Any] | None:
     """Preserve incompatible work unless the caller explicitly requests a restart."""
     path = workdir / "state.json"
     try:
-        if not path.is_file() or path.is_symlink():
+        if paths.is_reparse_link(workdir.lstat()):
+            return None
+        info = path.lstat()
+        if paths.is_reparse_link(info) or not stat.S_ISREG(info.st_mode):
             return None
         state = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(state, dict):
         return None
-    if not restart and state.get("schema") in (
-        "wgsextract.chunked-alignment/1",
-        "wgsextract.chunked-alignment/2",
-        "wgsextract.chunked-alignment/3",
-    ):
+    if not restart and state.get("schema") in _OLDER_SCHEMAS:
         chunks = state.get("chunks")
         merged = state.get("merged")
         count = len(chunks) if isinstance(chunks, dict) else 0
         groups = len(merged) if isinstance(merged, list) else 0
         if not count and not groups:
             return None  # Nothing finished, so nothing to lose by starting over.
+        kept = ""
+        if state.get("done"):
+            finished = _finished_path(workdir, workdir.with_suffix(""))
+            if finished:
+                kept = f"The finished {finished.suffix[1:].upper()} is kept at {finished}. "
         raise WGSExtractError(
             f"This version cannot resume the older chunk format in {workdir}. Work to redo: "
             f"{count} completed chunk{'s' if count != 1 else ''}, {groups} merged output group{'s' if groups != 1 else ''}. "
-            "Finish the run with the earlier version. To discard that work and start over, "
+            f"{kept}Finish the run with the earlier version. To discard that work and start over, "
             "use --force or --no-resume, or choose Rerun all steps in the app."
         )
     return state
 
 
+def discard_chunk_workspace(output: Path, *, ignore_errors: bool = False) -> None:
+    """Remove only a recognized, non-linked chunk workspace beside this output."""
+    workdir = Path(f"{output}.chunks")
+    state = read_chunk_checkpoint(workdir, restart=True)
+    if state and state.get("schema") in (*_OLDER_SCHEMAS, SCHEMA):
+        logging.info("Removing %s, left by a chunked run.", workdir)
+        shutil.rmtree(workdir, ignore_errors=ignore_errors)
+
+
+def _keep_finished(path: Path, reason: str) -> NoReturn:
+    fmt = path.suffix[1:].upper()
+    raise WGSExtractError(
+        f"{reason} The finished {fmt} is kept at {path}. "
+        "Choose another --outdir to keep it separate, or start over here with "
+        "--force-step align, --force or --no-resume."
+    )
+
+
 def preserve_finished_chunks(
-    workdir: Path, state: dict[str, Any] | None, *, published: Path | None = None
+    workdir: Path,
+    state: dict[str, Any] | None,
+    *,
+    published: Path | None = None,
+    unverifiable: bool = False,
 ) -> None:
     """A different mapper or a one-pass plan must not erase partial results."""
-    if published and published.is_file() and (not state or state.get("done")):
-        raise WGSExtractError(
-            f"Cannot verify the finished alignment at {published} for this run. "
-            "Restore the original input, reference, tools and settings to resume, "
-            "or choose another --outdir. To replace it and start over, use "
-            "--force-step align, --force or --no-resume."
-        )
     # Assembly finishes before indexing and publication. A failed index
     # leaves the only copy of the completed alignment inside this folder.
-    if (
-        state
-        and state.get("chunks")
-        and (
-            not state.get("done")
-            or any(
-                (workdir / name).is_file() for name in ("assembly.bam", "assembly.cram")
+    if not state:
+        if published and published.is_file():
+            _keep_finished(published, "The alignment cannot be verified.")
+    elif state.get("done"):
+        if finished := _finished_path(workdir, published):
+            if unverifiable:
+                _keep_finished(finished, "The alignment cannot be verified.")
+            _keep_finished(
+                finished,
+                "Cannot resume the completed chunks: the input, reference, tools or "
+                "settings changed. Restore the original files, tools and settings to resume.",
             )
-        )
-    ):
+    elif state.get("chunks"):
         raise WGSExtractError(
             f"Cannot resume the completed chunks in {workdir} "
             "with the current input, tools or settings. To resume, restore the original "
@@ -710,7 +745,9 @@ class ChunkedAlignment:
                 )
                 return state
             if state.get("done"):
-                preserve_finished_chunks(self.workdir, state, published=published)
+                preserve_finished_chunks(
+                    self.workdir, state, published=published, unverifiable=True
+                )
             logging.warning(
                 "Restarting the chunked alignment: files an interrupted run kept "
                 "in %s are missing or changed.",
@@ -756,17 +793,36 @@ class ChunkedAlignment:
             # A missing assembly alone does not prove it was published there.
             if state["assembled"] != groups or len(state["chunks"]) != len(self.chunks):
                 return False
-            if assembly.is_file() and "publication" not in state:
-                return True  # An earlier /4 checkpoint, still in the workspace.
-            identity = state.get("publication")
             candidate = assembly if assembly.is_file() else Path(self.output)
-            if not isinstance(identity, dict) or not candidate.is_file():
+            if not candidate.is_file():
                 return False
             try:
-                actual = step_identity.file_identity(candidate)
+                if "publication" not in state:
+                    # Released /4 recorded the splice length, not a digest.
+                    # The matching journal and chunk keys have already been checked.
+                    if not isinstance(state.get("bytes"), int) or state["bytes"] <= 0:
+                        return False
+                    if alignment_splice.matches_finished_size(
+                        candidate, state["bytes"]
+                    ):
+                        return True
+                else:
+                    identity = state["publication"]
+                    if not isinstance(identity, dict) or not identity.get("digest"):
+                        return False
+                    actual = step_identity.file_identity(candidate)
+                    if not identity.get("fingerprint") or not actual["fingerprint"]:
+                        return False
+                    if step_identity.file_drift(identity, actual) is None:
+                        return True
             except (OSError, step_identity.NotARegularFile):
                 return False
-            return step_identity.file_drift(identity, actual) is None
+            _keep_finished(
+                candidate,
+                "The assembled file changed."
+                if candidate == assembly
+                else "The published file changed.",
+            )
         return not state["bytes"] or (
             assembly.is_file() and assembly.stat().st_size >= state["bytes"]
         )

@@ -164,6 +164,16 @@ def _layout(path: PathInput) -> tuple[bytes, int, int]:
     return header, start, size - len(eof)
 
 
+def matches_finished_size(path: Path, size: int) -> bool:
+    """Check a legacy splice offset and the exact marker written by finish()."""
+    eof = CRAM3_EOF if _is_cram(path) else BGZF_EOF
+    if path.stat().st_size != size + len(eof):
+        return False
+    with path.open("rb") as handle:
+        handle.seek(size)
+        return handle.read(len(eof)) == eof
+
+
 def _copy(source: PathInput, output: BinaryIO, start: int, end: int) -> None:
     with open(source, "rb") as handle:
         handle.seek(start)

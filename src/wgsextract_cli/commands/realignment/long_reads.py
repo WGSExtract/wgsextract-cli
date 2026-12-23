@@ -1,7 +1,6 @@
 """Chunked and single-pass long-read realignment."""
 
 import logging
-import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,6 +10,7 @@ from wgsextract_cli.core.alignment.publication import refuse_output_aliases
 from wgsextract_cli.core.atomic_output import atomic_output, atomic_outputs_enabled
 from wgsextract_cli.core.chunked_alignment import (
     ChunkPlan,
+    discard_chunk_workspace,
     parse_size,
     plan_chunks,
     preserve_finished_chunks,
@@ -338,7 +338,7 @@ def _realign_long_reads(
             journal, journal.decide(align_step), out_path, target, threads
         )
         if not journal.dry_run and selected_aligner == "minimap2":
-            shutil.rmtree(workdir, ignore_errors=True)
+            discard_chunk_workspace(Path(out_path), ignore_errors=True)
         if job.keep_fastq and not journal.dry_run:
             if Path(fastq).is_file():
                 current_result().add_output(fastq, "fastq_r1")
@@ -379,13 +379,16 @@ def _realign_long_reads(
     chunk_bytes = parse_size(job.chunk_size)
     chunking = _long_read_chunks(job, selected_aligner, chunk_bytes, outdir)
     plan, chunk_input = chunking or (None, None)
-    if selected_aligner == "minimap2" and not plan and workdir.exists():
-        if not restart_alignment:
-            preserve_finished_chunks(
-                workdir, read_chunk_checkpoint(workdir), published=Path(out_path)
-            )
-        logging.info("Removing %s, left by an interrupted chunked run.", workdir)
-        shutil.rmtree(workdir)
+    if (
+        selected_aligner == "minimap2"
+        and not plan
+        and not restart_alignment
+        and workdir.exists()
+    ):
+        preserve_finished_chunks(
+            workdir, read_chunk_checkpoint(workdir), published=Path(out_path)
+        )
+        discard_chunk_workspace(Path(out_path))
     # The FASTA alignment resolves (from the input's signature without
     # --ref): minimap2 indexes it, as do the chunks.
     reference = _long_read_reference(job, target)
@@ -462,12 +465,12 @@ def _realign_long_reads(
         journal,
         decision,
         lambda start: align_cmd.run(align_job, before_write=start),
-        keep_partial=bool(plan) and decision.partial,
+        chunked=bool(plan),
     )
     # Only now that the align step is recorded: a run killed before keeps
     # the chunks' finished state, so its rerun doesn't realign them.
     if selected_aligner == "minimap2":
-        shutil.rmtree(workdir, ignore_errors=True)
+        discard_chunk_workspace(Path(out_path), ignore_errors=True)
     if is_url(job.input):
         # Downloaded by this run or an interrupted one, chunked or not.
         for index in index_files(job.input, outdir):
