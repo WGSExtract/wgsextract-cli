@@ -2688,6 +2688,180 @@ def test_2290_fixture_repo_rejects_import_error_on_parent_and_accepts_helper_ove
     assert overlay_verdict.classification == "red-green", overlay_verdict.summary
 
 
+_MUL = "\ndef mul(a: int, b: int) -> int:\n    return a * b\n"
+_FIXED_ADD = "def add(a: int, b: int) -> int:\n    return a + b\n"
+_NEW_NAME_TEST = "\ndef test_mul():\n    assert mul(3, 4) == 12\n"
+
+
+def test_3047_fixture_repo_runs_tests_that_do_not_use_a_missing_import(
+    tmp_path: Path,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": _FIXED_ADD + _MUL,
+            "tests/test_new_calc.py": (
+                "from demo.calc import (\n    add,\n    mul,\n)\n"
+                "from demo.calc import mul as product\n"
+                + _NEW_NAME_TEST
+                + "\ndef test_product():\n    assert product(3, 4) == 12\n"
+                "\ndef test_sum():\n    assert add(2, 3) == 5\n"
+                "\nclass TestAdd:\n"
+                "    def test_zero(self):\n        assert add(0, 0) == 0\n"
+                "    def test_negative(self):\n        assert add(1, -1) == 0\n"
+            ),
+        },
+    )
+    head = _commit(repo, "fix add, add mul and test both in one module")
+
+    verdict = verify_red_green(
+        repo=repo, base=base, head=head, python_executable=sys.executable
+    )
+
+    assert verdict.classification == "red-green", verdict.summary
+    assert verdict.red_tests == (
+        "tests.test_new_calc::test_sum",
+        "tests.test_new_calc.TestAdd::test_negative",
+    )
+    assert "tests/test_new_calc.py: mul" in verdict.summary
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "from demo.calc import add, mul\n"
+            + _NEW_NAME_TEST
+            + "\ndef test_zero():\n    assert add(5, 0) == 5\n",
+            id="independent-test-is-green-on-the-parent",
+        ),
+        pytest.param(
+            "from demo.calc import mul\n\n"
+            "def test_mul():\n"
+            "    try:\n        result = mul(3, 4)\n"
+            "    except Exception:\n        result = None\n"
+            "    assert result == 12\n",
+            id="test-swallows-the-missing-name",
+        ),
+        pytest.param(
+            "import pytest\nfrom demo.calc import mul\n\n"
+            "@pytest.fixture\ndef product():\n"
+            "    return mul(3, 4) if 'mul' in globals() else None\n\n"
+            "def test_mul(product):\n    assert product == 12\n",
+            id="fixture-uses-the-missing-name",
+        ),
+        pytest.param(
+            "import demo.calc\nfrom demo.calc import mul\n\n"
+            "def test_attribute():\n    assert demo.calc.mul(3, 4) == 12\n\n"
+            "def test_string():\n    assert hasattr(demo.calc, 'mul')\n",
+            id="tests-mention-the-missing-name",
+        ),
+        pytest.param(
+            "import demo\nfrom demo.new import mul\n\n"
+            "def test_module():\n    assert hasattr(demo, 'new')\n",
+            id="test-mentions-the-missing-module",
+        ),
+        pytest.param(
+            "import pytest\nfrom demo.calc import add, mul\n\n"
+            "@pytest.fixture(autouse=True)\ndef setup():\n    mul(1, 1)\n\n"
+            "def test_sum():\n    assert add(2, 3) == 5\n",
+            id="autouse-fixture-uses-the-missing-name",
+        ),
+        pytest.param(
+            "from demo.calc import add, mul\n\nTWELVE = mul(3, 4)\n\n"
+            "def test_sum():\n    assert add(2, 3) == 5\n",
+            id="module-code-uses-the-missing-name",
+        ),
+        pytest.param(
+            "import pytest\nfrom demo.calc import add, mul\n\n"
+            "@pytest.fixture\ndef total():\n"
+            "    value = add(2, 3)\n    assert value == 5\n    return value\n\n"
+            "def test_sum(total):\n    assert total\n",
+            id="independent-fixture-setup-fails",
+        ),
+    ],
+)
+def test_3047_fixture_repo_missing_import_never_supplies_red(
+    tmp_path: Path, source: str
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": _FIXED_ADD + _MUL,
+            "src/demo/new.py": _MUL,
+            "tests/test_mul.py": source,
+        },
+    )
+    head = _commit(repo, "add mul without a test that reproduces a bug")
+
+    verdict = verify_red_green(
+        repo=repo, base=base, head=head, python_executable=sys.executable
+    )
+
+    assert (verdict.outcome, verdict.classification) == ("fail", "red-green-collection")
+
+
+def test_3047_plan_runs_only_tests_that_use_a_changed_helper(tmp_path: Path) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    module = (
+        "import pytest\n"
+        "from demo.calc import add\n"
+        "\n"
+        "CASES = [(5, 0, 5)]\n"
+        "\n"
+        "def _check(case):\n"
+        "    a, b, total = case\n"
+        "    assert add(a, b) == total\n"
+        "\n"
+        "@pytest.fixture\n"
+        "def checked():\n"
+        "    _check((7, 0, 7))\n"
+        "\n"
+        "def test_cases():\n"
+        "    _check(CASES[-1])\n"
+        "\n"
+        "def test_fixture(checked):\n"
+        "    assert True\n"
+        "\n"
+        "def test_unrelated():\n"
+        "    assert add(9, 0) == 9\n"
+    )
+    _write_files(repo, {"tests/test_calc_cases.py": module})
+    base = _commit(repo, "tests with a shared helper")
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": _FIXED_ADD,
+            "tests/test_calc_cases.py": module.replace(
+                "CASES = [(5, 0, 5)]", "CASES = [(5, 0, 5), (2, 3, 5)]"
+            ),
+        },
+    )
+    constant_head = _commit(repo, "fix add and extend the shared cases")
+    _write_files(
+        repo,
+        {
+            "tests/test_calc_cases.py": module.replace(
+                "    a, b, total = case\n", "    a, b, total = case\n    a, b = b, a\n"
+            )
+        },
+    )
+    helper_head = _commit(repo, "swap the operands in the shared helper")
+
+    path = "tests/test_calc_cases.py"
+    _, constant_targets, _ = plan_changed_tests(repo, base, constant_head, repo, [])
+    _, helper_targets, _ = plan_changed_tests(repo, base, helper_head, repo, [])
+    verdict = verify_red_green(
+        repo=repo, base=base, head=constant_head, python_executable=sys.executable
+    )
+
+    assert constant_targets == [f"{path}::test_cases"]
+    assert helper_targets == [f"{path}::test_cases", f"{path}::test_fixture"]
+    assert verdict.red_tests == ("tests.test_calc_cases::test_cases",)
+
+
 def test_2290_fixture_repo_unions_helper_consumers_with_changed_tests(
     tmp_path: Path,
 ) -> None:

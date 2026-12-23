@@ -318,9 +318,13 @@ it.
   Python-only fixes, and restores the Chromium cache only when a
   `.browser.mjs` file changes.
   - **Python (`tests/`):** AST diff hunks map changes to pytest targets.
-    Executable module-level changes can select a whole module; imports,
-    comments and docstrings alone don't. A changed helper under `tests/` can
-    select its test consumers (up to five modules).
+    A changed module-level helper, fixture or constant selects the tests that
+    use it, directly or through other helpers and fixtures. The whole module
+    runs when the change could affect any test (an autouse fixture, a hook,
+    `pytestmark`, a module-level statement) or no test visibly uses the changed
+    name. Imports, comments and docstrings alone don't select anything. A
+    changed helper under `tests/` can select its test consumers (up to five
+    modules, each run whole).
   - **New UI (`gui/next/tests/`):** the runner resolves static top-level
     `node:test` declarations (`test`, `test.skip`, `test.todo`, `test.only`)
     whose title is a string literal or no-substitution template literal. Case
@@ -362,7 +366,12 @@ it.
   interface. The PR copy only bootstraps the rollout from the advisory base.
 - **Verdict:** `red-green` requires a passing head run and a matching test
   case that failed on the parent. A collection, import, hook, launch or preview
-  error alone does not count, even in the matching module or file. No selected
+  error alone does not count, even in the matching module or file. When a
+  Python test module can't load on the parent only because it imports names the
+  PR adds, the job removes those imports from the parent's copy and runs the
+  selected tests that neither use nor mention the names, inside the same 120 s
+  budget. Only a failure in such a test's body counts; a test that needs the new
+  name never runs there, so the missing name can't supply red. No selected
   tests, all eligible tests passing on both sides, skipped tests without a
   matching red, moved or cosmetically edited GUI cases, and unresolved GUI
   declarations (such as dynamically named top-level tests, `describe`/`it`

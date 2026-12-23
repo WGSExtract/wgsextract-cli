@@ -52,6 +52,13 @@ from scripts.ci_bugfix_policy import (  # noqa: E402
     issues_phrase,
     live_decision,
 )
+from scripts.ci_bugfix_test_graph import (  # noqa: E402
+    ModuleImport,
+    narrowed_targets,
+    tests_without,
+    top_level_imports,
+    without_imports,
+)
 from scripts.ci_bugfix_verdict import (  # noqa: E402
     RECOVERY_HINT,
     RedGreenVerdict,
@@ -519,6 +526,7 @@ def select_changed_test_targets(
     helper_paths: list[str] = []
     candidates: dict[str, str] = {}
     sources: dict[str, str] = {}
+    changed_lines: dict[str, tuple[set[int], set[int]]] = {}
     for status, rel_path in entries:
         if status == "D":
             continue
@@ -546,6 +554,7 @@ def select_changed_test_targets(
                 )
                 targets.extend(touched)
                 sources[rel_path] = source
+                changed_lines[rel_path] = (removed, added)
                 if status == "M" and name.startswith("test_") and touched == [rel_path]:
                     candidates[rel_path] = (
                         parent_source
@@ -556,16 +565,18 @@ def select_changed_test_targets(
                     )
         else:
             helper_paths.append(rel_path)
+    inferred_modules: set[str] = set()
     if helper_paths:
         # Unchanged tests that use a changed helper can be the regression.
         inferred = select_tests(helper_paths, repository=head_tree, known_only=True)
         if isinstance(inferred, list) and 0 < len(inferred) <= MAX_HELPER_MODULES:
-            targets.extend(
+            inferred_modules.update(
                 module
                 for module in inferred
                 if (head_tree / module).is_file()
                 and is_test_filename(PurePosixPath(module).name)
             )
+            targets.extend(module for module in inferred if module in inferred_modules)
     # Plan against the ordinary capped selection. Expanding one module must not
     # evict any other target or cause a helper consumer to be selected twice.
     selected = list(dict.fromkeys(targets))[:MAX_TARGETS]
@@ -620,7 +631,27 @@ def select_changed_test_targets(
         selected[position : position + 1] = [
             f"{path}::{name}" for name in overlay.tests
         ]
+    for path, before in candidates.items():
+        # A module chosen as a helper's consumer runs whole, whatever changed in it.
+        if path not in selected or path in inferred_modules:
+            continue
+        narrowed = _narrow_module(path, before, sources[path], changed_lines[path])
+        if narrowed is not None:
+            position = selected.index(path)
+            selected[position : position + 1] = narrowed
     return selected
+
+
+def _narrow_module(
+    path: str, before: str, after: str, changed: tuple[set[int], set[int]]
+) -> list[str] | None:
+    """Return the tests in `path` that its changes can affect, or None for all."""
+    try:
+        removed = changed[0] & _code_lines(before, ast.parse(before))
+        added = changed[1] & _code_lines(after, ast.parse(after))
+    except (SyntaxError, tokenize.TokenError):
+        return None
+    return narrowed_targets(path, before, after, removed, added)
 
 
 def overlay_test_changes(
@@ -1176,6 +1207,166 @@ def _parallel_pytest_args(
     )
 
 
+# Reports, for each [module, name] pair, whether this tree can import it.
+_IMPORT_PROBE = """
+import importlib, json, sys
+results = []
+for module, name in json.loads(sys.argv[1]):
+    try:
+        loaded = importlib.import_module(module)
+        if name and not hasattr(loaded, name):
+            importlib.import_module(f"{module}.{name}")
+    except ImportError:
+        parts = module.split(".")
+        results.append("missing-name")
+        if module not in sys.modules:
+            # Name the outermost missing package or module.
+            absent = next(
+                (m for m in (".".join(parts[:n]) for n in range(1, len(parts)))
+                 if m not in sys.modules),
+                module,
+            )
+            results[-1] = f"missing:{absent}"
+    except BaseException:
+        results.append("error")
+    else:
+        results.append("ok")
+print("\\n" + json.dumps(results))
+"""
+
+
+def _missing_imports(
+    tree: Path, imports: Sequence[ModuleImport], python_executable: str, timeout: float
+) -> tuple[list[ModuleImport], set[str], set[str]] | None:
+    """Return imports `tree` can't resolve, with the modules present and absent."""
+    with tempfile.TemporaryDirectory(prefix="bugfix-import-probe-") as pycache:
+        try:
+            completed = subprocess.run(
+                [
+                    python_executable,
+                    "-c",
+                    _IMPORT_PROBE,
+                    json.dumps([(item.module, item.name) for item in imports]),
+                ],
+                cwd=tree,
+                env=_pytest_env(tree, Path(pycache)),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                check=False,
+            )
+            results: object = json.loads(completed.stdout.splitlines()[-1])
+        except (IndexError, ValueError, OSError, subprocess.SubprocessError):
+            return None
+    if (
+        completed.returncode
+        or not isinstance(results, list)
+        or len(results) != len(imports)
+        or "error" in results
+    ):
+        return None
+    missing = [
+        item for item, state in zip(imports, results, strict=True) if state != "ok"
+    ]
+    importable = {
+        item.module
+        for item, state in zip(imports, results, strict=True)
+        if state == "missing-name"
+    }
+    absent = {
+        module
+        for item, state in zip(imports, results, strict=True)
+        if str(state).startswith("missing:")
+        for module in (item.module, str(state).partition(":")[2])
+    }
+    return missing, importable, absent
+
+
+def _rerun_without_missing_imports(
+    parent_tree: Path,
+    parent_run: ReplayRunResult,
+    targets: Sequence[str],
+    plan: _OverlayPlan,
+    *,
+    tmp: Path,
+    python_executable: str,
+    deadline: float,
+) -> ReplayRunResult:
+    """Run tests that an unrelated missing import kept from running on the parent.
+
+    A test module that imports a name the PR adds can't load on the parent, which
+    hides tests in it that never use the name. Those tests run here with only that
+    import removed. A test that uses or mentions the name never runs, so its
+    absence can't supply red, and only a test-body failure counts.
+    """
+    unloadable = {
+        name
+        for classname, name, message in parent_run.collection_errors
+        if not classname and message == "collection failure"
+    }
+    eligible: list[str] = []
+    dropped: list[str] = []
+    for path in dict.fromkeys(target.partition("::")[0] for target in targets):
+        module_file = parent_tree / path
+        if (
+            path.removesuffix(".py").replace("/", ".") not in unloadable
+            or path in plan.modules
+            or module_file.is_symlink()
+            or not module_file.is_file()
+        ):
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return parent_run
+        try:
+            source = module_file.read_text(encoding="utf-8")
+            imports = top_level_imports(source)
+            probed = _missing_imports(
+                parent_tree, imports, python_executable, remaining
+            )
+            if probed is None or not probed[0]:
+                continue
+            missing, importable, absent = probed
+            wanted = [target for target in targets if target.partition("::")[0] == path]
+            independent = [
+                test
+                for test in tests_without(path, source, missing, absent)
+                if any(test == w or test.startswith(f"{w}::") for w in wanted)
+            ]
+            if not independent:
+                continue
+            replacement = without_imports(source, missing, importable)
+            ast.parse(replacement)
+        except (SyntaxError, UnicodeError, ValueError):
+            continue
+        module_file.write_text(replacement, encoding="utf-8")
+        eligible += independent
+        dropped += [f"{path}: {item.bound}" for item in missing]
+    remaining = deadline - time.monotonic()
+    if not eligible or remaining <= 0:
+        return parent_run
+    rerun = run_pytest(
+        parent_tree,
+        eligible,
+        junit_path=tmp / "parent-imports.xml",
+        basetemp=tmp / "parent-imports-tmp",
+        python_executable=python_executable,
+        timeout=remaining,
+        extra_args=PARENT_PYTEST_ARGS,
+        call_only=True,
+    )
+    if rerun.runner_errors or not rerun.clean_failed:
+        return parent_run
+    plan.notes.append(
+        "Red came from tests that don't use names missing on the parent "
+        f"({', '.join(dropped[:5])})."
+    )
+    return replace(parent_run, failed=parent_run.failed | rerun.clean_failed)
+
+
 def _is_clean_head(repo: Path, head_sha: str) -> bool:
     try:
         current = resolve_commit(repo, "HEAD")
@@ -1415,6 +1606,7 @@ def _run_verification_with_head(
                     ],
                     plan,
                 )
+                deadline = time.monotonic() + timeout
                 python_parent = run_pytest(
                     parent_tree,
                     python_targets,
@@ -1425,6 +1617,20 @@ def _run_verification_with_head(
                     extra_args=PARENT_PYTEST_ARGS,
                     call_only=bool(plan.modules),
                 )
+                if (
+                    python_parent.collection_errors
+                    and not python_parent.runner_errors
+                    and not python_head.clean_passed & python_parent.clean_failed
+                ):
+                    python_parent = _rerun_without_missing_imports(
+                        parent_tree,
+                        python_parent,
+                        python_targets,
+                        plan,
+                        tmp=tmp,
+                        python_executable=python_executable,
+                        deadline=deadline,
+                    )
             python_verdict = evaluate_red_green(
                 python_head,
                 python_parent,
