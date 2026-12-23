@@ -2033,11 +2033,14 @@ def test_realign_saved_minimap2_index_matches_private_mapping(
             line for line in lines if line.startswith("@PG")
         ]
 
-    expected, _ = mapped(tmp_path / "control")
+    expected, original_programs = mapped(tmp_path / "control")
     api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
     index = Path(f"{ref}.map-ont.mmi")
     digest = hashlib.sha256(index.read_bytes()).digest()
+    assert mapped(tmp_path / "control") == (expected, original_programs)
     observed, programs = mapped(tmp_path / "saved")
     assert observed == expected
     assert f" {index} -" in "\n".join(programs)
     assert hashlib.sha256(index.read_bytes()).digest() == digest
+    index.unlink()
+    assert mapped(tmp_path / "saved") == (observed, programs)

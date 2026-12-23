@@ -568,3 +568,57 @@ def test_2637_key_uses_fast_file_identity_and_guards_online_only_and_remote(
     offline_key = job._key(groups)
     assert len(offline_key) == 64
     assert offline_key != after_decode
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("start_saved", [True, False])
+def test_chunk_resume_crosses_index_forms(
+    tmp_path, chunked_run, monkeypatch, start_saved, caplog
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import chunked_alignment
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+    from wgsextract_cli.core.results import CommandResult, collecting
+
+    ref = tmp_path / "target.fa"
+    shutil.copyfile(chunked_run.reference, ref)
+    run_command(["samtools", "faidx", ref])
+
+    def saved():
+        api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+        return select_index(str(ref), "map-ont")
+
+    first = replace(
+        chunked_run,
+        reference=str(ref),
+        chunks=[[Region("chr1", 1, 50000)], [Region("chr1", 50001, 100000)]],
+        saved_index=saved() if start_saved else None,
+    )
+    run = chunked_alignment.run_pipeline
+
+    def stop(stages, **kwargs):
+        if kwargs.get("description") == "Alignment of chunk 2 of 2":
+            raise WGSExtractError("interrupted")
+        run(stages, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chunked_alignment, "run_pipeline", stop)
+        with pytest.raises(WGSExtractError, match="interrupted"):
+            first.run()
+    state_path = first.workdir / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert list(state["chunks"]) == ["0"]
+    if not start_saved:
+        # Released versions always built a private MMI and recorded no form.
+        state.pop("index_forms", None)
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+    else:
+        first.saved_index.path.unlink()
+    second = replace(first, saved_index=None if start_saved else saved())
+    result = CommandResult("realign")
+    with collecting(result), caplog.at_level("INFO"):
+        second.run()
+    assert "Resuming the chunked alignment: 1 of 2 chunks" in caplog.text
+    assert result.provenance.params["minimap2_chunk_indexes"] == (
+        ["saved", "private"] if start_saved else ["private", "saved"]
+    )

@@ -320,10 +320,6 @@ def _realign_long_reads(
         params={"tags": align_cmd.LONG_READ_TAGS},
         tools=["samtools", "bgzip"],
     )
-    if selected_aligner == "minimap2":
-        if not target and not is_url(job.input):
-            target = _long_read_reference(job, target)
-        align_cmd.plan_minimap2_index(job, target)
     align_step = _align_step(
         job, selected_aligner, target, out_path, {"alignment": job.input}
     )
@@ -347,6 +343,10 @@ def _realign_long_reads(
                     "--force-extract writes one and realigns."
                 )
         return
+    if selected_aligner == "minimap2":
+        if not target and not is_url(job.input):
+            target = _long_read_reference(job, target)
+        align_cmd.plan_minimap2_index(job, target)
     extract_decision = journal.decide(extract_step) if job.keep_fastq else None
     decision = journal.decide(
         align_step, after=[extract_decision] if extract_decision else []

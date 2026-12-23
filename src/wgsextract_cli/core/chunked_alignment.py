@@ -430,6 +430,12 @@ class ChunkedAlignment:
             if missing_chunks:
                 self._align_remaining(state, groups)
             self._assemble(state, groups)
+        result = execution_context.current().result
+        if result:
+            forms = state.get("index_forms", {})
+            result.provenance.params["minimap2_chunk_indexes"] = [
+                forms.get(str(number), "private") for number in range(len(self.chunks))
+            ]
         if self._assembly().is_file():
             assembled = self._assembly()
             run_sam_index(assembled, threads=self.threads)
@@ -528,11 +534,6 @@ class ChunkedAlignment:
             "reference_identity": _local_file_identity(self.reference),
             "mapper": settings(self.mapper),
             "indexer": settings(self.indexer),
-            **(
-                {"minimap2_index": self.saved_index.parameters()}
-                if self.saved_index
-                else {}
-            ),
             "decode": self.decode,
             **({"decode_identities": decode_identities} if decode_identities else {}),
             "reads": self.reads,
@@ -819,6 +820,9 @@ class ChunkedAlignment:
             Path(f"{sorted_chunk}.csi").unlink(missing_ok=True)
         if unplaced is not None:
             unplaced.unlink()
+        state.setdefault("index_forms", {})[str(number)] = (
+            "saved" if self.saved_index else "private"
+        )
         state["chunks"][str(number)] = [
             self._group_file(group, number).stat().st_size
             for group in range(len(groups))

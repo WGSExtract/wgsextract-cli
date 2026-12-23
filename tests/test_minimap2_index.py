@@ -182,7 +182,7 @@ def sam(path):
         ("hifi", "ccs", "map-hifi"),
     ],
 )
-def test_reads_align_saved_index_preserves_sam_and_invalidates_resume(
+def test_reads_align_saved_index_preserves_sam_and_resume(
     reference, tmp_path, platform, preset, canonical
 ):
     from dataclasses import replace
@@ -217,16 +217,25 @@ def test_reads_align_saved_index_preserves_sam_and_invalidates_resume(
         "read2",
     ]
     index = build(reference, canonical)
-    plan = api.reads.align(replace(params, dry_run=True))
+    resumed = api.reads.align(params)
+    assert resumed.metrics["steps_skipped"] == 2
+    assert "minimap2_index" not in resumed.provenance.params
+    assert sam(output) == (fresh, old)
+    forced = replace(params, force_steps=("align",))
+    plan = api.reads.align(replace(forced, dry_run=True))
     assert plan.details["minimap2_index"]["path"] == str(index)
-    result = api.reads.align(params)
+    result = api.reads.align(forced)
     saved, programs = sam(output)
     assert saved == fresh
     assert str(index) not in "\n".join(old)
     assert f" {index} -" in "\n".join(programs)
     assert result.provenance.params["minimap2_index"] == plan.details["minimap2_index"]
     index.write_bytes(b"")
-    api.reads.align(params)
+    resumed = api.reads.align(params)
+    assert resumed.metrics["steps_skipped"] == 2
+    assert resumed.provenance.params["minimap2_index"] == plan.details["minimap2_index"]
+    assert sam(output) == (saved, programs)
+    api.reads.align(forced)
     fallback, programs = sam(output)
     assert fallback == fresh
     assert f" {reference} -" in "\n".join(programs)

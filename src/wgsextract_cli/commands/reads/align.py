@@ -345,11 +345,6 @@ def _align_step_for_job(
             "aligner": aligner,
             "platform": job.platform,
             "preset": job.preset,
-            **(
-                {"minimap2_index": job.saved_index.parameters()}
-                if job.saved_index
-                else {}
-            ),
             "long_read": bool(job.long_read),
             "format": job.format,
             **(
@@ -415,7 +410,6 @@ def run_align(params: ReadsAlignParams) -> None:
         _finish_alignment,
         _index_path,
         _index_step,
-        _launch_decision,
         _resume_alignment,
     )
     from wgsextract_cli.core.results import human_output
@@ -436,8 +430,6 @@ def run_align(params: ReadsAlignParams) -> None:
     outdir = job.outdir or str(absolute_path(input_path).parent)
     out_path = aligned_output_path(outdir, job.r1, job.r2, job.format, selected_aligner)
     target = _resolve_align_target_ref(job)
-    if selected_aligner == "minimap2":
-        plan_minimap2_index(job, target)
     threads, memory = get_resource_defaults(job.threads, job.memory)
     policy = resume_policy(params)
 
@@ -464,6 +456,8 @@ def run_align(params: ReadsAlignParams) -> None:
         if not align_decision.run:
             _resume_alignment(journal, align_decision, out_path, target, threads)
             return
+        if selected_aligner == "minimap2":
+            plan_minimap2_index(job, target)
         if journal.dry_run:
             index_step = _index_step(out_path)
             journal.decide(index_step, after=[align_decision])
@@ -549,7 +543,7 @@ def run_align(params: ReadsAlignParams) -> None:
 
         def before_write() -> None:
             nonlocal aligning
-            aligning = journal.start(_launch_decision(journal, align_decision))
+            aligning = journal.start(align_decision)
 
         with ExitStack() as cleanup, atomic_output_mode(True):
             job.read_cleanup = cleanup
