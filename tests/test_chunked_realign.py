@@ -2157,7 +2157,9 @@ def test_legacy_workdir_survives_default_realign(tmp_path, ont, chunked):
         format="BAM",
         native_aligners="off",
     )
-    with pytest.raises(api.CommandFailed, match="1 completed chunk.*--force"):
+    with pytest.raises(
+        api.CommandFailed, match="1 completed chunk.*--force.*Rerun all steps"
+    ):
         api.reads.realign(params)
     assert json.loads(state.read_text(encoding="utf-8")) == old
     api.reads.realign(replace(params, restart=True))
@@ -2165,8 +2167,9 @@ def test_legacy_workdir_survives_default_realign(tmp_path, ont, chunked):
 
 
 @needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("short", [False, True])
 def test_realign_retries_damaged_saved_index_with_private_copy(
-    tmp_path, ont, monkeypatch
+    tmp_path, ont, monkeypatch, short
 ):
     from wgsextract_cli import api
     from wgsextract_cli.core import chunked_alignment
@@ -2183,7 +2186,25 @@ def test_realign_retries_damaged_saved_index_with_private_copy(
         if kwargs["description"].startswith("Alignment of chunk"):
             targets.append(Path(stages[2][-2]))
             if len(targets) == 2:
+                from wgsextract_cli.core.alignment.memory import reference_bases
+                from wgsextract_cli.core.results import current_result
+
                 index.write_bytes(b"changed")
+                # The first chunk's group files are on disk. Leave exactly the
+                # remaining budget, including the private MMI, or one byte less.
+                work = tmp_path / "out/x_aligned.bam.chunks"
+                completed = sum(
+                    f.stat().st_size for f in work.glob("group-*/chunk-00000.bam")
+                )
+                assert completed > 0
+                [demand] = current_result().details["host_requirement"]["disk"]
+                extra = chunked_alignment.private_index_bytes(
+                    reference_bases(str(target))
+                )
+                free = demand["needed_bytes"] + extra - completed - int(short)
+                monkeypatch.setattr(
+                    shutil, "disk_usage", lambda p: _Usage(10 * free, 0, free)
+                )
 
     monkeypatch.setattr(chunked_alignment, "run_pipeline", change)
     params = api.ReadsRealignParams(
@@ -2198,6 +2219,13 @@ def test_realign_retries_damaged_saved_index_with_private_copy(
         format="BAM",
         native_aligners="off",
     )
+    if short:
+        with pytest.raises(
+            api.CommandFailed, match="disk space.*private minimap2 index"
+        ):
+            api.reads.realign(params)
+        assert targets == [index, index]
+        return
     result = api.reads.realign(params)
     forms = result.provenance.params["minimap2_chunk_indexes"]
     assert forms == ["saved"] + ["private"] * (len(targets) - 2)
@@ -2205,3 +2233,39 @@ def test_realign_retries_damaged_saved_index_with_private_copy(
     assert len(targets) >= 3
     assert set(targets[2:]) == {tmp_path / "out/x_aligned.bam.chunks/reference.mmi"}
     assert index.read_bytes() == b"changed"
+
+
+@needs_tools("samtools", "minimap2")
+def test_completed_realign_journal_precedes_old_workspace(tmp_path, ont):
+    from wgsextract_cli import api
+
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        ref=Path(ont["ref"]),
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path,
+        chunk_size="0",
+        threads=1,
+        memory="64M",
+        format="BAM",
+        native_aligners="off",
+    )
+    api.reads.realign(params)
+    # v0.17.2 could stop after journal completion but before cleanup.
+    work = tmp_path / "x_aligned.bam.chunks"
+    work.mkdir()
+    (work / "state.json").write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.chunked-alignment/3",
+                "done": True,
+                "chunks": {"0": []},
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = api.reads.realign(params)
+    assert result.metrics["steps_skipped"] == 2
+    assert result.metrics["steps_run"] == 0
+    assert not work.exists()

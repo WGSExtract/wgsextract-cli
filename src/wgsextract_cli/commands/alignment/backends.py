@@ -532,7 +532,7 @@ def align_minimap2(
                     "Cannot confirm enough disk space for the private minimap2 index and chunk workspace. Free space or restore the saved index."
                 )
 
-    def use_fasta() -> None:
+    def use_fasta(written: int = 0) -> None:
         nonlocal saved
         if saved is None:
             return
@@ -548,10 +548,13 @@ def align_minimap2(
             from wgsextract_cli.core.alignment.memory import reference_bases
             from wgsextract_cli.core.chunked_alignment import private_index_bytes
 
-            # The earlier chunk preflight excluded this file. Preserve its
-            # other reservations, including those made for working copies.
+            # Credit newly committed groups on the output volume only. The
+            # private index and any separate scratch still need their full space.
             extra = private_index_bytes(reference_bases(setup.ref))
-            job.working_copy_disk += ((setup.outdir, extra),)
+            job.working_copy_disk = tuple(
+                (path, max(0, needed - written) if path == setup.outdir else needed)
+                for path, needed in job.working_copy_disk
+            ) + ((setup.outdir, extra),)
         check_fallback()
 
     if saved and (not saved.current(setup.ref) or not saved.compatible(aligner.native)):

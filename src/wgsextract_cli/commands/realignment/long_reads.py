@@ -324,8 +324,6 @@ def _realign_long_reads(
         tools=["samtools", "bgzip"],
     )
     workdir = Path(out_path + ".chunks")
-    if selected_aligner == "minimap2" and not journal.dry_run and workdir.exists():
-        read_chunk_checkpoint(workdir, restart=journal.policy.restart)
     align_step = _align_step(
         job, selected_aligner, target, out_path, {"alignment": job.input}
     )
@@ -339,7 +337,7 @@ def _realign_long_reads(
             journal, journal.decide(align_step), out_path, target, threads
         )
         if not journal.dry_run and selected_aligner == "minimap2":
-            shutil.rmtree(out_path + ".chunks", ignore_errors=True)
+            shutil.rmtree(workdir, ignore_errors=True)
         if job.keep_fastq and not journal.dry_run:
             if Path(fastq).is_file():
                 current_result().add_output(fastq, "fastq_r1")
@@ -350,6 +348,8 @@ def _realign_long_reads(
                 )
         return
     if selected_aligner == "minimap2":
+        if not journal.dry_run and workdir.exists():
+            read_chunk_checkpoint(workdir, restart=journal.policy.restart)
         # A remote dry run must not fetch a header to discover the target.
         if not target and not (journal.dry_run and is_url(job.input)):
             target = _long_read_reference(job, target)

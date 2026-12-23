@@ -107,7 +107,8 @@ def read_chunk_checkpoint(
         raise WGSExtractError(
             f"This version cannot resume the older chunk format in {workdir}. Work to redo: "
             f"{count} completed chunk{'s' if count != 1 else ''}, {groups} merged output group{'s' if groups != 1 else ''}. "
-            "Finish the run with the earlier version, or use --force or --no-resume to discard that work and start over."
+            "Finish the run with the earlier version. To discard that work and start over, "
+            "use --force or --no-resume, or choose Rerun all steps in the app."
         )
     return state
 
@@ -438,7 +439,7 @@ class ChunkedAlignment:
     reads: list[str]
     decode: list[str]
     saved_index: SavedIndex | None = None
-    prepare_private_index: Callable[[], None] | None = None
+    prepare_private_index: Callable[[int], None] | None = None
     resume: bool = False
     restart: bool = False
     output_profile: str = "default"
@@ -523,6 +524,8 @@ class ChunkedAlignment:
             )  # fmt: skip
             from wgsextract_cli.core.alignment.minimap2_index import IndexChanged
 
+            # Preflight already credited the workspace from earlier runs.
+            resumed = set(state["chunks"])
             for number, chunk in enumerate(self.chunks):
                 for attempt in range(2):
                     try:
@@ -545,7 +548,12 @@ class ChunkedAlignment:
                         if not self.saved_index.current(self.reference, force=True):
                             if self.prepare_private_index is None:
                                 raise
-                            self.prepare_private_index()
+                            written = sum(
+                                sum(sizes)
+                                for key, sizes in state["chunks"].items()
+                                if key not in resumed
+                            )
+                            self.prepare_private_index(written)
                             reader.saved_index = self.saved_index = None
                             index = self._index(state)
             if not self.saved_index:
