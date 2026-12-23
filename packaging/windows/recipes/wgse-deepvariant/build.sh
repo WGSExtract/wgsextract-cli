@@ -36,6 +36,7 @@ cmake -S native/deepvariant -B b -G Ninja \
     -DWGSE_BUILD_JOBS="$JOBS"
 cmake --build b --parallel "$JOBS"
 cmake --install b --prefix "$root/stage"
+strip stage/bin/wgse-deepvariant.exe
 
 "$(cygpath -u "$BUILD_PREFIX")/python.exe" "$COMPAT/../native_paths.py" \
     stage/bin/wgse-deepvariant.exe "$BIN/wgse-deepvariant.exe" \
