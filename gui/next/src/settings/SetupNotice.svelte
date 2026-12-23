@@ -5,7 +5,7 @@
   import { pollWhileVisible } from "../poll-visible.ts";
   import { message } from "../locale.ts";
 
-  let { settings, onSetup }: { settings: DesktopSettings; onSetup: boolean } = $props();
+  let { settings }: { settings: DesktopSettings } = $props();
   let setup = $state<SetupRun>();
   const workspaceRevision = $derived(settings.workspaceRevision);
   const consent = $derived(settings.network.consent);
@@ -32,7 +32,7 @@
   const needed = $derived(setup?.cliRuntimeManaged === true && setup.cliRuntimeReady === false && !!setup.steps.length);
 </script>
 
-{#if needed && !onSetup && !setup?.running && !$localWorkBusy}
+{#if needed && !setup?.running && !$localWorkBusy}
   <aside class="notice setup-notice">
     <div role="status">
       <strong>
