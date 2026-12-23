@@ -466,16 +466,18 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
         if name in {"JobSummary", "JobDetail"}:
             lines.extend(ORDERING_FIELDS.rstrip().splitlines())
         lines.extend(["}", ""])
-    paths = [
-        f'"github.com/WGSExtract/wgsextract-cli/daemon/internal/{name}"'
-        for name in sorted(imports)
-    ]
-    if len(paths) == 1:
-        lines[import_at:import_at] = [f"import {paths[0]}", ""]
-    elif paths:
+    # Keep the Go quotes inside the f-string: a bare "import {...}" reads as an
+    # embedded Python import and makes unrelated changes select this file's tests.
+    module = "github.com/WGSExtract/wgsextract-cli/daemon/internal"
+    if len(imports) == 1:
+        lines[import_at:import_at] = [
+            f'import "{module}/{min(imports)}"',
+            "",
+        ]
+    elif imports:
         lines[import_at:import_at] = [
             "import (",
-            *(f"\t{path}" for path in paths),
+            *(f'\t"{module}/{name}"' for name in sorted(imports)),
             ")",
             "",
         ]
