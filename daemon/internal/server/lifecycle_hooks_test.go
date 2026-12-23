@@ -1177,7 +1177,7 @@ func TestStaleActivationOverridesSavedSetupSuccess(t *testing.T) {
 				t.Fatalf("%s: %s", route, rec.Body.String())
 			}
 			if name == "dev" {
-				if response["cliRuntimeReady"] != false || response["cliRuntimeError"] != "Run Setup again to repair the saved WGS Extract environment." {
+				if response["cliRuntimeReady"] != false || response["cliRuntimeErrorCode"] != "setup_required" || response["cliRuntimeError"] != "Run Setup again to repair the saved WGS Extract environment." {
 					t.Fatalf("%s did not explain required Setup: %s", route, rec.Body.String())
 				}
 				if route == "/api/manifest" {

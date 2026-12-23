@@ -888,6 +888,7 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 	}
 	if err := s.cliRuntimeErrorForManifest(r.Context(), snap.manifest); err != nil {
 		resp["cliRuntimeError"] = err.Error()
+		resp["cliRuntimeErrorCode"] = jobsErrToHTTPError(err).Code
 	}
 	if lastRun != nil {
 		resp["lastRun"] = lastRun

@@ -39,6 +39,9 @@ export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: Fail
     return { title: message("next.jobs.failure.sortedCopyTooLarge") };
   }
   const code = diagnostic?.code;
+  if (code === "setup_required") {
+    return { title: message("app.nextSetup.failed"), href: "/next/setup", label: message("next.settings.setupLink") };
+  }
   if (code === "estimated_disk_shortfall") {
     return { title: message("next.jobs.failure.diskEstimate"), help: message("next.jobs.failure.diskHelp") };
   }

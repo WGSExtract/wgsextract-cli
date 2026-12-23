@@ -158,8 +158,16 @@ function setupGlobalStatusTitle() {
     }
 }
 
+export function setupRepairMessage(): string {
+    if (state.setupRun?.status === "running" || state.setupRun?.status === "failed") return "";
+    return state.cliRuntimeErrorCode === "setup_required"
+        ? state.labels.nextSetupStrings?.failed ?? "WGS Extract couldn’t start its bundled programs. Open Setup to check the installation."
+        : "";
+}
+
 function setupGlobalStatusMessage() {
-    if (state.cliRuntimeError) return state.cliRuntimeError;
+    const repair = setupRepairMessage();
+    if (repair) return repair;
     switch (state.setupRun?.status) {
         case "running":
             return state.labels.setupRunningTitle ?? "Running setup...";

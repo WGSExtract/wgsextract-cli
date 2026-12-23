@@ -14,6 +14,7 @@ export type SetupRun = {
   lastRun?: "ok" | "warning" | "failed";
   cliRuntimeReady?: boolean;
   cliRuntimeError?: string;
+  cliRuntimeErrorCode?: string;
 };
 
 export function shouldQueueStartupAutoRunSetup({

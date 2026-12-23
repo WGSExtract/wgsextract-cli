@@ -133,3 +133,36 @@ class InstalledCliEnvironmentTests(unittest.TestCase):
                         )
                 self.assertEqual(len(calls), min(failures + 1, 3))
                 self.assertEqual(sleep.call_count, min(failures, 2))
+
+    def test_posix_failed_capture_with_saved_record_requests_setup(self):
+        import shutil
+        import subprocess
+
+        if not shutil.which("sh"):
+            self.skipTest("POSIX shell unavailable")
+        source = (SCRIPT.parent / "posix/setup-wgsextract-pixi.sh").read_text()
+        block = source.split(
+            'WGSEXTRACT_APP_DIR="$APP_DIR" sh "$script_dir/run-wgsextract-env.sh"', 1
+        )[1].split("# Once the runtime", 1)[0]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / ".pixi").mkdir()
+            record = root / ".pixi/wgsextract-activation.json"
+            record.write_text('{"prefix":"old dev"}')
+            (root / "run-wgsextract-env.sh").write_text("exit 1\n")
+            script = 'APP_DIR="$1"; script_dir="$1"; log() { printf "%s\\n" "$*"; };\n'
+            script += (
+                'WGSEXTRACT_APP_DIR="$APP_DIR" sh "$script_dir/run-wgsextract-env.sh"'
+                + block
+            )
+            result = subprocess.run(
+                ["sh", "-c", script, "fixture", str(root)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Run Setup again", result.stdout)
+            self.assertNotIn("continue to run through Pixi", result.stdout)
+            self.assertEqual(record.read_text(), '{"prefix":"old dev"}')

@@ -34,16 +34,26 @@
   let log = $state("");
   const scope = new AbortController();
 
-  async function load() {
-    checking = true;
-    error = "";
+  async function load(refresh = false) {
+    if (!refresh) {
+      checking = true;
+      error = "";
+    }
     try {
-      setup = await desktop<SetupRun>("next/setup", {}, scope.signal, settings.workspaceRevision);
-      if (claimOneShotAutoRunSetup(autoRunSetup, setup, settings.network, consumeAutoRunSetup)) {
+      const refreshed = await desktop<SetupRun>("next/setup", {}, scope.signal, settings.workspaceRevision);
+      if (refresh && setup) {
+        setup = {
+          ...setup,
+          cliRuntimeError: refreshed.cliRuntimeError,
+          cliRuntimeErrorCode: refreshed.cliRuntimeErrorCode,
+          cliRuntimeReady: refreshed.cliRuntimeReady,
+        };
+      } else setup = refreshed;
+      if (!refresh && claimOneShotAutoRunSetup(autoRunSetup, setup, settings.network, consumeAutoRunSetup)) {
         void run(true);
       }
     } catch {
-      if (!scope.signal.aborted) error = t.setupPlanError;
+      if (!refresh && !scope.signal.aborted) error = t.setupPlanError;
     } finally {
       checking = false;
     }
@@ -78,13 +88,13 @@
       else status = outcome.status === "warning" ? t.setupWarning : t.setupDone;
       setup = { ...setup, lastRun: outcome.status };
       if (outcome.status !== "failed") {
-        await load();
         finished();
       }
     } catch (cause) {
       if (controller.signal.aborted) status = t.setupCancelled;
       else error = cause instanceof Error ? cause.message : t.setupFailed;
     } finally {
+      await load(true);
       active = undefined;
       step = "";
     }
@@ -147,7 +157,11 @@
     </div>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if setup?.cliRuntimeError}<p role="alert">{setup.cliRuntimeError}</p>{/if}
+  {#if !active && !error && setup?.lastRun !== "failed" && setup?.cliRuntimeErrorCode === "setup_required"}<p
+      role="alert"
+    >
+      {t.setupRepair}
+    </p>{/if}
   <SetupLog {log} />
 </details>
 {#if status}<p role="status">{status}</p>{/if}

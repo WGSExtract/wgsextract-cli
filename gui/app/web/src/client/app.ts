@@ -122,6 +122,7 @@ async function bootstrap(locale?: string): Promise<boolean> {
         state.setupRun = bundle.bundleState?.setupRun ?? null;
         state.cliRuntimeReady = bundle.cliRuntimeReady === true;
         state.cliRuntimeError = bundle.cliRuntimeError;
+        state.cliRuntimeErrorCode = bundle.cliRuntimeErrorCode;
         state.appVersion = bundle.appVersion ?? "";
         state.appVersionDev = bundle.appVersionDev === true;
         state.workspaceLocation = bundle.workspaceLocation ?? null;
@@ -148,6 +149,13 @@ async function bootstrap(locale?: string): Promise<boolean> {
             appendTerminal("config", state.labels.settingsFileLabel, bundle.configWarnings.join("\n"));
         }
         state.activePageID = validPageID(bundle.bundleState?.selectedPageID, bundle.manifest) ?? state.activePageID ?? bundle.manifest.pages[0]?.id;
+        if (new URLSearchParams(location.search).get("setup") === "1") {
+            state.activePageID = setupPageID();
+            state.setupExpanded = true;
+            const url = new URL(location.href);
+            url.searchParams.delete("setup");
+            history.replaceState(null, "", url);
+        }
         state.sectionExpansion = bundle.bundleState?.sectionExpansion ?? {};
         state.fieldValues = bundle.fieldValues ?? initialFieldValues(bundle.manifest);
         state.autoFilledFieldIDs = new Set(bundle.bundleState?.autoFilledFieldIDs);
