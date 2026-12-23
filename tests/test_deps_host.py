@@ -407,3 +407,38 @@ def test_2959_linux_arm64_unavailable_tools_explain_packaged_platforms(
         assert row["note"] == f"{tool} isn't available on Linux ARM64: {reason}."
     finally:
         host_is_arm64.cache_clear()
+
+
+@pytest.mark.parametrize("tool", ["delly", "vep"])
+def test_2968_unix_only_pixi_tools_are_unavailable_on_windows(
+    fake_pixi, monkeypatch, tool
+):
+    from wgsextract_cli.core.optional_tools import tool_row
+
+    fake_pixi.env(tool, installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": "win-64",
+                "environments_info": [
+                    {
+                        "name": tool,
+                        "platforms": [{"name": "linux-64", "subdir": "linux-64"}],
+                    }
+                ],
+            }
+        ),
+        list_returncode=1,
+    )
+    monkeypatch.setattr(sys, "platform", "win32")
+    host_is_arm64.cache_clear()
+    try:
+        row = tool_row({"name": tool, "path": None, "runtime": None}, "optional")
+    finally:
+        host_is_arm64.cache_clear()
+    assert row["status"] == "unavailable"
+    assert row["can_install"] is False
+    assert row["note"] == (
+        f"{tool} isn't available on Windows: Bioconda, its package source, "
+        "builds it for Linux and macOS only."
+    )
