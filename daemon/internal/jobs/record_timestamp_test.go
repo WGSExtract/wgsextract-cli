@@ -232,11 +232,11 @@ func TestOrphanRecoveryPreservesMonotonicSequenceAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      func() time.Time { return time.Date(2026, 12, 16, 11, 0, 0, 0, time.UTC) },
 		Spawner:  newClockedResultSpawner(nil),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -270,11 +270,11 @@ func TestSequenceRestartAfterDeletingHistory(t *testing.T) {
 	}
 	spawner := newClockedResultSpawner(nil)
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      fixedNow,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -304,11 +304,11 @@ func TestSequenceRestartAfterDeletingHistory(t *testing.T) {
 		t.Fatalf("Close 1: %v", err)
 	}
 
-	reopenedPartial, err := NewManager(ManagerOptions{
+	reopenedPartial, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      fixedNow,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager partial reopen: %v", err)
 	}
@@ -341,11 +341,11 @@ func TestSequenceRestartAfterDeletingHistory(t *testing.T) {
 		t.Fatalf("Close 2: %v", err)
 	}
 
-	reopenedEmpty, err := NewManager(ManagerOptions{
+	reopenedEmpty, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      fixedNow,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager empty reopen: %v", err)
 	}

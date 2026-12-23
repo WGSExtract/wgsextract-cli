@@ -65,12 +65,12 @@ func TestMCPLineageMtTwoCallsIsolateDefaultOutdirWithMatchingJobIDs(t *testing.T
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:      t.TempDir(),
 		Allowed:       []string{allowedDir},
 		DefaultOutdir: outRoot,
 		Spawner:       spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

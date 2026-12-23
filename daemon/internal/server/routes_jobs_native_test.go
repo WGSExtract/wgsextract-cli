@@ -135,12 +135,12 @@ func TestNativeV1JobsRoutesCancelSSEAndNoWorkspaceLock(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:    t.TempDir(),
 		MaxJobs:     2,
 		CancelGrace: 2 * time.Second,
 		Spawner:     spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -335,12 +335,12 @@ func TestRemoteSessionRedactionAndRevocationDisconnectsNativeSSE(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:    t.TempDir(),
 		MaxJobs:     1,
 		CancelGrace: time.Second,
 		Spawner:     spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +552,7 @@ func TestRemoteSessionRedactionAndRevocationDisconnectsNativeSSE(t *testing.T) {
 func TestNativeNextLogIncrementalRange(t *testing.T) {
 	t.Parallel()
 	stateDir := t.TempDir()
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:    stateDir,
 		MaxJobs:     1,
 		CancelGrace: time.Second,
@@ -564,7 +564,7 @@ func TestNativeNextLogIncrementalRange(t *testing.T) {
 				})
 			},
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -710,7 +710,7 @@ func TestNativeNextLogIncrementalActiveSplitWrites(t *testing.T) {
 	stateDir := t.TempDir()
 	startedCh := make(chan struct{}, 1)
 	releaseCh := make(chan struct{})
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:    stateDir,
 		MaxJobs:     1,
 		CancelGrace: time.Second,
@@ -727,7 +727,7 @@ func TestNativeNextLogIncrementalActiveSplitWrites(t *testing.T) {
 				})
 			},
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -827,7 +827,7 @@ func TestNativeNextLogIncrementalActiveSplitWrites(t *testing.T) {
 func TestNativeNextLogSameInodeSamePrefixOverwriteAndAppend(t *testing.T) {
 	t.Parallel()
 	stateDir := t.TempDir()
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:    stateDir,
 		MaxJobs:     1,
 		CancelGrace: time.Second,
@@ -839,7 +839,7 @@ func TestNativeNextLogSameInodeSamePrefixOverwriteAndAppend(t *testing.T) {
 				})
 			},
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -993,7 +993,7 @@ func TestNativeNextLogSameInodeSamePrefixOverwriteAndAppend(t *testing.T) {
 
 func TestNativeJobsListETagAndPagination(t *testing.T) {
 	t.Parallel()
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir:    t.TempDir(),
 		MaxJobs:     1,
 		CancelGrace: time.Second,
@@ -1005,7 +1005,7 @@ func TestNativeJobsListETagAndPagination(t *testing.T) {
 				})
 			},
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

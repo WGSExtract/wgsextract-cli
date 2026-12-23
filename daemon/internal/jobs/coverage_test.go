@@ -247,7 +247,7 @@ func TestCoverageIndexBoundsCandidatesAndIgnoresUnrelatedReceipts(t *testing.T) 
 
 func TestPendingToDurableCoverageHandoffDoesNotLoseReceiptOrCloneUnrelated(t *testing.T) {
 	t.Parallel()
-	mgr, err := NewManager(ManagerOptions{StateDir: t.TempDir()})
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{StateDir: t.TempDir()}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
