@@ -497,7 +497,7 @@ func TestTrackValidation_BGZF_Tabix_BigWig_RealFixtures(t *testing.T) {
 }
 
 func TestOfflineAnnotations_Genes_Cytobands_Transcripts_Rsids_And_OnlineOnly(t *testing.T) {
-	root := t.TempDir()
+	root := realViewerTempDir(t)
 	refRoot := filepath.Join(root, "reference")
 	downloads := filepath.Join(refRoot, "downloads")
 	if err := os.MkdirAll(downloads, 0o755); err != nil {
@@ -1286,4 +1286,14 @@ func TestInterleavingFileStoreGrantEvictionServeAndRevoke(t *testing.T) {
 	if afterExpiry != 0 {
 		t.Fatalf("expected 0 sessions after idle expiry, got %d", afterExpiry)
 	}
+}
+
+// realViewerTempDir supplies the canonical root required by no-follow access.
+func realViewerTempDir(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
 }

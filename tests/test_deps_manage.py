@@ -4,6 +4,7 @@ offer "Install and Continue" before a run, as it does for a missing genome."""
 
 import json
 import os
+import platform
 import shlex
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from wgsextract_cli.core.runtime import source_checkout_root
 from wgsextract_cli.core.tool_catalog import (
     INSTALL_HINTS,
     PIXI_TOOL_ENVS,
+    host_is_arm64,
     optional_dependency_tools,
     platform_unavailable_tools,
 )
@@ -997,3 +999,45 @@ def test_2682_parallel_check_all_dependencies_isolates_timeouts_and_errors(
     assert by_name["bwa"]["version"] == "Error: permission denied"
     assert by_name["minimap2"]["path"] is not None
     assert by_name["minimap2"]["version"] == "minimap2 1.24"
+
+
+@pytest.mark.parametrize(
+    ("tool", "reason"),
+    [
+        ("pharmcat_python", "the PharmCAT environment does not include Linux ARM64"),
+        ("cyrius", "WGS Extract packages it for Linux x64 and macOS only"),
+    ],
+)
+def test_2964_environment_excluding_host_is_not_offered_for_install(
+    host, fake_pixi, capsys, monkeypatch, tool, reason
+):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    env = PIXI_TOOL_ENVS[tool]
+    fake_pixi.env(env, installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": "linux-aarch64",
+                "environments_info": [
+                    {
+                        "name": env,
+                        "platforms": [{"name": "linux-64", "subdir": "linux-64"}],
+                    }
+                ],
+            }
+        ),
+        list_stdout="unsupported-platform",
+        list_returncode=1,
+    )
+
+    assert pixi_tools.locked_for_platform(tool) is False
+    host_is_arm64.cache_clear()
+    try:
+        _, document = _json(capsys, "tools", "list")
+    finally:
+        host_is_arm64.cache_clear()
+    row = _row(document, tool)
+    assert row["status"] == "unavailable"
+    assert row["can_install"] is False
+    assert row["note"] == f"{tool} isn't available on Linux ARM64: {reason}."

@@ -28,7 +28,7 @@ func buildTestZip(t *testing.T, member string, method uint16, content []byte) []
 }
 
 func TestZippedMicroarrayKitsClassifiedFromLocalHeader(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	personDir := filepath.Join(root, "Ada")
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestZippedMicroarrayKitsClassifiedFromLocalHeader(t *testing.T) {
 }
 
 func TestRejectedZipWatchedAndRescannedOnRewrite(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	personDir := filepath.Join(root, "Alice")
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
 		t.Fatal(err)

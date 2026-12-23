@@ -138,3 +138,12 @@ def test_cnvpytor_and_spectre_environments_are_locked_across_unix_platforms(
     assert PIXI_TOOL_ENVS["cnvpytor"] == "cnvpytor"
     assert PIXI_TOOL_ENVS["spectre"] == "spectre"
     assert PIXI_TOOL_ENVS["mosdepth"] == "spectre"
+
+
+def test_2967_verifybamid2_apple_silicon_has_its_openmp_runtime(
+    lock_environments: LockEnvironments,
+) -> None:
+    packages = _conda_versions(lock_environments["verifybamid2"]["osx-arm64"])
+    assert "verifybamid2" in packages
+    assert "llvm-openmp" in packages
+    assert Version("23.1.7") <= Version(packages["llvm-openmp"][0]) < Version("24")

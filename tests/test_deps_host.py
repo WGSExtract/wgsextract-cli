@@ -10,7 +10,7 @@ import sys
 import pytest
 
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
-from wgsextract_cli.core import native_support, windows_arm64
+from wgsextract_cli.core import windows_arm64
 from wgsextract_cli.core.tool_catalog import (
     HOST_ONLY_TOOLS,
     PLATFORM_ONLY_TOOLS,
@@ -148,8 +148,7 @@ def test_host_label_names_the_computer_as_people_do(
     )
     # macOS asks sysctl for the CPU: x86-64 Python under Rosetta reports x86_64.
     monkeypatch.setattr(
-        native_support,
-        "run_captured",
+        "wgsextract_cli.core.native_host.run_captured",
         lambda args, **_: subprocess.CompletedProcess(args, 0, "1\n" if arm else "0\n"),
     )
     if system == "linux":
@@ -337,3 +336,108 @@ def test_2682_lockfile_summary_parses_once_for_packages_and_sizes(
     assert packages[("gatk", "linux-64")] == frozenset({"gatk4"})
     assert sizes[("gatk", "linux-64")] == 123456789
     assert load_calls == 1
+
+
+@pytest.mark.parametrize(
+    ("native_machine", "process_machine", "arm_locked", "expected"),
+    [
+        (0x8664, "AMD64", True, "~100 MB"),
+        (0xAA64, "ARM64", True, "~250 MB"),
+        (0xAA64, "AMD64", True, "~250 MB"),
+        (0xAA64, "ARM64", False, None),
+    ],
+)
+def test_tools_download_size_uses_native_windows_architecture(
+    tmp_path, monkeypatch, native_machine, process_machine, arm_locked, expected
+):
+    """ARM64 tool rows must not advertise the x64 environment's download size."""
+    from wgsextract_cli.core import optional_tools, runtime
+
+    arm_entry = (
+        "      win-arm64:\n      - conda: https://example.org/native-1.0-0.conda\n"
+        if arm_locked
+        else ""
+    )
+    (tmp_path / "pixi.lock").write_text(
+        "version: 7\nenvironments:\n  default:\n    packages:\n"
+        "      win-64:\n"
+        "      - conda: https://example.org/x64-1.0-0.conda\n"
+        f"{arm_entry}"
+        "packages:\n"
+        "- conda: https://example.org/x64-1.0-0.conda\n  size: 100000000\n"
+        "- conda: https://example.org/native-1.0-0.conda\n  size: 250000000\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: tmp_path)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(platform, "machine", lambda: process_machine)
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: native_machine)
+    row = optional_tools.tool_row(
+        {"name": "samtools", "path": None, "runtime": None}, "mandatory"
+    )
+    assert row["download_size"] == expected
+
+
+@pytest.mark.parametrize(
+    ("tool", "reason"),
+    [
+        (
+            "sambamba",
+            "WGS Extract packages it for Linux x64 only; samtools sorts instead",
+        ),
+        (
+            "sniffles",
+            "WGS Extract packages it for Linux x64 and macOS, but not Linux ARM64 or Windows",
+        ),
+    ],
+)
+def test_2959_linux_arm64_unavailable_tools_explain_packaged_platforms(
+    monkeypatch: pytest.MonkeyPatch, tool: str, reason: str
+) -> None:
+    from wgsextract_cli.core.optional_tools import unavailable_row
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    host_is_arm64.cache_clear()
+    try:
+        row = unavailable_row(tool)
+        assert row["status"] == "unavailable"
+        assert row["can_install"] is False
+        assert row["note"] == f"{tool} isn't available on Linux ARM64: {reason}."
+    finally:
+        host_is_arm64.cache_clear()
+
+
+@pytest.mark.parametrize("tool", ["delly", "vep"])
+def test_2968_unix_only_pixi_tools_are_unavailable_on_windows(
+    fake_pixi, monkeypatch, tool
+):
+    from wgsextract_cli.core.optional_tools import tool_row
+
+    fake_pixi.env(tool, installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": "win-64",
+                "environments_info": [
+                    {
+                        "name": tool,
+                        "platforms": [{"name": "linux-64", "subdir": "linux-64"}],
+                    }
+                ],
+            }
+        ),
+        list_returncode=1,
+    )
+    monkeypatch.setattr(sys, "platform", "win32")
+    host_is_arm64.cache_clear()
+    try:
+        row = tool_row({"name": tool, "path": None, "runtime": None}, "optional")
+    finally:
+        host_is_arm64.cache_clear()
+    assert row["status"] == "unavailable"
+    assert row["can_install"] is False
+    assert row["note"] == (
+        f"{tool} isn't available on Windows: Bioconda, its package source, "
+        "builds it for Linux and macOS only."
+    )

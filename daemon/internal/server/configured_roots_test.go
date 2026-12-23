@@ -8,7 +8,7 @@ import (
 )
 
 func TestConfiguredDataRootsFromConfigIncludesReflibAndRejectsInvalid(t *testing.T) {
-	base := t.TempDir()
+	base := realServerTempDir(t)
 	reflib := filepath.Join(base, "reflib")
 	genomes := filepath.Join(reflib, "genomes")
 	outdir := filepath.Join(base, "output")

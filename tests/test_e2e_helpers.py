@@ -1,4 +1,5 @@
 import json
+import platform
 import shutil
 import subprocess
 import sys
@@ -229,3 +230,23 @@ def test_1512_completes_seeded_fake_data_without_rewriting_inputs(
     bam_reads = _chr1_read_count(fake / "fake.bam")
     assert cram_reads == bam_reads > 0
     assert _has_chr1_variants(fake / "fake.vcf.gz")
+
+
+@pytest.mark.parametrize("machine", ["aarch64", "arm64"])
+def test_2963_gatk_e2e_skips_unsupported_native_host_even_when_installed(
+    monkeypatch: pytest.MonkeyPatch, machine: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    monkeypatch.setattr(e2e_base, "optional_tool_installed", lambda _tool: True)
+    case = e2e_base.E2EBase()
+    case.fake = True
+
+    def unexpected_run(*args: object, **kwargs: object) -> None:
+        pytest.fail("Unsupported GATK must not run")
+
+    monkeypatch.setattr(case, "run_real", unexpected_run)
+    with pytest.raises(
+        pytest.skip.Exception, match="GATK is not supported on Linux ARM64"
+    ):
+        case.test_37_vcf_gatk_chrm()
