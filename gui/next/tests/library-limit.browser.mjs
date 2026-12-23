@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { withPausedPollClock } from "./poll-clock.mjs";
 
 const notice = "Some people and files aren’t listed. The Library stopped after listing 2,000 files.";
 
@@ -19,14 +20,14 @@ test("Library limit notice survives refresh, qualifies search, and clears for a 
   await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
   await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
   let truncated = true;
-  let reads = 0;
+  let phase = "Initial";
   await page.route("**/v1/library*", (route) =>
     route.fulfill({
       json: {
         people: [
           {
             id: "a".repeat(32),
-            name: `Synthetic Person ${++reads}`,
+            name: `Synthetic ${phase}`,
             files: Array.from({ length: 2000 }, (_, i) => ({
               id: String(i).padStart(64, "0"),
               name: `reads-${i}.fastq`,
@@ -44,35 +45,47 @@ test("Library limit notice survives refresh, qualifies search, and clears for a 
       },
     })
   );
-  await page.goto(`${url}/next/`);
-  await page.getByRole("table", { name: "Library", exact: true }).waitFor();
-  const status = page.locator("main").getByRole("status").filter({ hasText: notice });
-  assert.equal(await status.count(), 1);
-  assert.equal(await status.textContent(), notice);
-  const original = await status.elementHandle();
-  await page.clock.fastForward(3000);
-  await page
-    .getByRole("table", { name: "Library", exact: true })
-    .getByRole("link", { name: "Synthetic Person 3", exact: true })
-    .waitFor(); // locator-guard: dynamic — refresh fixture name
-  assert.equal(await original.evaluate((node) => node.isConnected && node.textContent), notice);
-  await page.getByRole("button", { name: "Search", exact: true }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("searchbox").fill("unlisted-person");
-  assert.equal(await dialog.getByText(notice, { exact: true }).count(), 1);
-  assert.equal(
-    await dialog.getByRole("status").filter({ hasText: "Not found among the listed people and files." }).count(),
-    1
-  );
-  await page.keyboard.press("Escape");
-  truncated = false;
-  await page.clock.fastForward(3000);
-  await page
-    .getByRole("table", { name: "Library", exact: true })
-    .getByRole("link", { name: "Synthetic Person 4", exact: true })
-    .waitFor(); // locator-guard: dynamic — refresh fixture name
-  assert.equal(await page.getByText(notice, { exact: true }).count(), 0);
-  await original.dispose();
+  await withPausedPollClock(page, 10_000, async () => {
+    await page.goto(`${url}/next/`);
+    await page.getByRole("table", { name: "Library", exact: true }).waitFor();
+    const status = page.locator("main").getByRole("status").filter({ hasText: notice });
+    assert.equal(await status.count(), 1);
+    assert.equal(await status.textContent(), notice);
+    const original = await status.elementHandle();
+    phase = "Refreshed";
+    await page.clock.fastForward(3000);
+    await page
+      .getByRole("table", { name: "Library", exact: true })
+      .getByRole("link", { name: "Synthetic Refreshed", exact: true })
+      .waitFor(); // locator-guard: dynamic — refresh fixture name
+    assert.equal(await original.evaluate((node) => node.isConnected && node.textContent), notice);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("searchbox").fill("unlisted-person");
+    assert.equal(await dialog.getByText(notice, { exact: true }).count(), 1);
+    assert.equal(
+      await dialog.getByRole("status").filter({ hasText: "Not found among the listed people and files." }).count(),
+      1
+    );
+    await page.keyboard.press("Escape");
+    // Exercise an additional unchanged refresh without tying assertions to a request count.
+    const extraRefresh = page.waitForResponse((response) => new URL(response.url()).pathname === "/v1/library");
+    await page.clock.fastForward(3000);
+    await (await extraRefresh).finished();
+    await page
+      .getByRole("table", { name: "Library", exact: true })
+      .getByRole("link", { name: "Synthetic Refreshed", exact: true })
+      .waitFor(); // locator-guard: dynamic — refresh fixture name
+    truncated = false;
+    phase = "Complete";
+    await page.clock.fastForward(3000);
+    await page
+      .getByRole("table", { name: "Library", exact: true })
+      .getByRole("link", { name: "Synthetic Complete", exact: true })
+      .waitFor(); // locator-guard: dynamic — refresh fixture name
+    assert.equal(await page.getByText(notice, { exact: true }).count(), 0);
+    await original.dispose();
+  });
 });
 
 test("an incomplete empty scan does not claim an empty Library or missing person or picker files", async (t) => {
