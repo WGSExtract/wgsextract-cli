@@ -4660,6 +4660,10 @@
 "next.remoteSignIn.title" = "Bei WGS Extract anmelden"  # i18n-source-hash:a2b077a8
 "next.remoteSignIn.wrongPassword" = "Falsches Passwort. Versuchen Sie es erneut."  # i18n-source-hash:d8f714b3
 "next.scan.addToExisting" = "Zu vorhandener Person hinzufügen"  # i18n-source-hash:ce3ec26d
+"next.scan.addedNotListed.one" = "Hinzugefügt, aber nicht in dieser unvollständigen Bibliothek aufgelistet:"  # i18n-source-hash:83ec0a12
+"next.scan.addedNotListed.other" = "Hinzugefügt, aber nicht in dieser unvollständigen Bibliothek aufgelistet:"  # i18n-source-hash:83ec0a12
+"next.scan.addedSafe.one" = "Diese Datei ist sicher und kann weiterhin direkt in einem Werkzeug geöffnet werden."  # i18n-source-hash:d31f491c
+"next.scan.addedSafe.other" = "Diese Dateien sind sicher und können weiterhin direkt in einem Werkzeug geöffnet werden."  # i18n-source-hash:8dc89ffd
 "next.scan.cancelDeep" = "Scan abbrechen"  # i18n-source-hash:b37844ba
 "next.scan.cancelFailed" = "Der gründliche Scan konnte nicht abgebrochen werden. Versuchen Sie es erneut."  # i18n-source-hash:cc40fac4
 "next.scan.checkAgain" = "Erneut prüfen"  # i18n-source-hash:e185048c
