@@ -164,15 +164,19 @@ def safe_killpg(pgid, sig):
     os.killpg(pgid, sig)
 
 def active_posix_groups():
+    # A child not yet collected cannot have its PID reused during this scan.
+    # Follow its live row even if it exits while ps is returning the snapshot.
+    child_unreaped = child.poll() is None
     processes = posix_processes()
     # A descendant that changed groups or was reparented is still ours only
-    # while its PID identifies the same live process.
+    # while its PID identifies the same live process. lstart has one-second
+    # resolution: descendant identity assumes no full PID wrap in that second.
+    # The direct child's exit is known exactly; never retain its recycled PID.
     descendants = {
         pid for pid, (_, _, state, started) in processes.items()
-        if not state.startswith("Z") and observed.get(pid) == started
+        if not state.startswith("Z")
+        and (child_unreaped if pid == child.pid else observed.get(pid) == started)
     }
-    if child.poll() is None and child.pid in processes:
-        descendants.add(child.pid)
     while True:
         discovered = {pid for pid, (parent, _, state, _) in processes.items()
                       if parent in descendants and pid not in descendants
@@ -182,7 +186,10 @@ def active_posix_groups():
         descendants.update(discovered)
     observed.clear()
     observed.update({pid: processes[pid][3] for pid in descendants})
-    return {processes[pid][1] for pid in descendants if 1 < processes[pid][1] <= 0x7FFFFFFF}
+    # An exited child alone no longer justifies signalling its old group.
+    child_running = child.poll() is None
+    return {processes[pid][1] for pid in descendants
+            if (pid != child.pid or child_running) and 1 < processes[pid][1] <= 0x7FFFFFFF}
 
 admission = None
 try:
@@ -226,6 +233,8 @@ try:
     while child.poll() is None:
         if job is None:
             active_posix_groups()
+            if child.poll() is not None:
+                break
         try:
             if heartbeats.get(timeout=1) != "alive\n":
                 raise ValueError("Controller disconnected")
@@ -246,8 +255,8 @@ finally:
         job.stop()
     if child is not None:
         if job is None:
+            groups = active_posix_groups()
             for sig in (signal.SIGTERM, signal.SIGKILL):
-                groups = active_posix_groups()
                 if not groups:
                     break
                 for group in groups:
@@ -256,7 +265,8 @@ finally:
                     except ProcessLookupError:
                         pass
                 time.sleep(1)
-            if active_posix_groups():
+                groups = active_posix_groups()
+            if groups:
                 raise ValueError("POSIX process-group termination not confirmed")
         child.wait()
     done.touch()
