@@ -1,12 +1,18 @@
 """Regression coverage for Windows native tool recipe wiring."""
 
 import json
+import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
 PACKAGING = Path(__file__).resolve().parents[1] / "packaging"
+# A dotted name, or one read from another file, as the ARM64 recipes use them.
+_EXPRESSION = re.compile(
+    r"""\$\{\{\s*(?:load_from_file\("(?P<file>[^"]+)"\))?(?P<names>\.?\w+(?:\.\w+)*)\s*\}\}"""
+)
 
 
 @pytest.mark.parametrize(
@@ -52,14 +58,86 @@ def test_3001_glimpse_recipe_installs_path_aware_executables():
     )
 
 
+def _recipe_build(recipe: Path) -> tuple[str, list[str]]:
+    """The name of ``recipe``'s package, then its version and build string."""
+    data = yaml.safe_load(recipe.read_text(encoding="utf-8"))
+    context: dict[str, Any] = {"build_number": data["build"]["number"]}
+
+    def value(match: re.Match[str]) -> Any:
+        found: Any = context
+        if file := match["file"]:
+            found = yaml.safe_load((recipe.parent / file).read_text(encoding="utf-8"))
+        for name in match["names"].strip(".").split("."):
+            found = found[name]
+        return found
+
+    def render(template: str) -> Any:
+        if whole := _EXPRESSION.fullmatch(template):
+            return value(whole)
+        text = _EXPRESSION.sub(lambda match: str(value(match)), template)
+        assert "${{" not in text, f"{recipe} uses an unsupported expression"
+        return text
+
+    for name, template in data.get("context", {}).items():
+        context[name] = render(template)
+    package = data["package"]
+    return package["name"], [
+        render(package["version"]),
+        render(data["build"]["string"]),
+    ]
+
+
+def _arm64_recipe_builds(packaging: Path) -> dict[str, list[str]]:
+    recipes = packaging.glob("windows-arm64/recipes/*/recipe.yaml")
+    return dict(map(_recipe_build, recipes))
+
+
+def _arm64_candidate_pins() -> dict[str, list[str]]:
+    pins = PACKAGING / "windows-arm64" / "candidate-pins.json"
+    found: dict[str, list[str]] = json.loads(pins.read_text(encoding="utf-8"))
+    return found
+
+
 def test_windows_arm64_candidate_pins_match_the_recipe_builds() -> None:
-    directory = PACKAGING / "windows-arm64"
-    pins = json.loads((directory / "candidate-pins.json").read_text(encoding="utf-8"))
-    builds = {}
-    for name in pins:
-        folder = "python-source" if name == "python" else name
-        recipe = (directory / "recipes" / folder / "recipe.yaml").read_text(
-            encoding="utf-8"
-        )
-        builds[name] = f"wgse_arm64_{yaml.safe_load(recipe)['build']['number']}"
-    assert {name: build for name, (_, build) in pins.items()} == builds
+    assert _arm64_candidate_pins() == _arm64_recipe_builds(PACKAGING)
+
+
+@pytest.mark.parametrize(
+    ("file", "old", "new", "changed"),
+    [
+        (
+            "windows/upstream.yaml",
+            'hts_124:\n  version: "',
+            'hts_124:\n  version: "9.',
+            {"bcftools", "htslib", "samtools"},
+        ),
+        (
+            "windows-arm64/recipes/curl/recipe.yaml",
+            'version: "',
+            'version: "9.',
+            {"curl"},
+        ),
+        (
+            "windows-arm64/recipes/htslib/recipe.yaml",
+            "string: wgse_arm64_",
+            "string: wgse_arm64_neon_",
+            {"htslib"},
+        ),
+    ],
+    ids=["shared-version", "own-version", "build-string"],
+)
+def test_windows_arm64_pins_notice_version_or_build_string_drift(
+    tmp_path: Path, file: str, old: str, new: str, changed: set[str]
+) -> None:
+    recipes = PACKAGING.glob("windows-arm64/recipes/*/recipe.yaml")
+    for source in (PACKAGING / "windows" / "upstream.yaml", *recipes):
+        copy = tmp_path / source.relative_to(PACKAGING)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        text = source.read_text(encoding="utf-8")
+        if copy == tmp_path / file:
+            assert text.count(old) == 1
+            text = text.replace(old, new)
+        copy.write_text(text, encoding="utf-8")
+    builds, pins = _arm64_recipe_builds(tmp_path), _arm64_candidate_pins()
+    assert builds.keys() == pins.keys()
+    assert {name for name in pins if pins[name] != builds[name]} == changed
