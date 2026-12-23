@@ -473,10 +473,17 @@ On Windows x86-64, `reads align` and `reads realign` use CUDA automatically when
 `wgse-bwa` reports CUDA available and the alignment fits.
 CUDA needs a supported NVIDIA GPU and driver, not Docker, WSL or a CUDA
 Toolkit installation. It is distinct from the Linux-only `--gpu` Parabricks
-option. Windows can charge CUDA allocations to system commit (RAM plus
-page file) even when physical RAM is available. Preflight can reduce
-sort memory to fit both budgets; it uses the CPU if either check fails
-or available commit cannot be measured.
+option. Windows can run out of commit (memory backed by RAM and the page
+file) while RAM is still free. BWA preflight reports commit separately
+from RAM. It counts the CUDA buffers and index, duplicate marking, sorting
+and any overlapping read extraction. If a launcher limits memory, preflight
+also checks each process's limit and the space left after other processes
+in the same Windows job have taken their share. Preflight can reduce
+sort memory to fit both budgets. An unknown job limit does not disable
+CUDA: preflight still checks system commit and any memory allowance
+reported by the launcher. It uses the CPU if the plan does not fit or
+Windows cannot report system commit. Low commit alone does not make CPU
+realignment extract FASTQ files.
 
 Pass `--no-prefer-native-gpu` to force CPU, or set `prefer_native_gpu = false`
 in `config.toml` for future runs. `--prefer-native-gpu` overrides that setting

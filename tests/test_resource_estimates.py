@@ -356,6 +356,11 @@ def test_h2_envelope_reuses_memory_model_and_scales_disk_by_input_reads(
     reference.write_text(">chr1\nA\n", encoding="utf-8")
     Path(str(reference) + ".fai").write_text("chr1\t3217346917\t0\t1\t2\n", encoding="utf-8")  # fmt: skip
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
+    monkeypatch.setattr(
+        alignment_memory,
+        "windows_commit_limits",
+        lambda: alignment_memory.WindowsCommitLimits(64 * GIB, 20 * GIB),
+    )
     monkeypatch.setattr(pipeline, "_disk_space", lambda _: ("same", 500 * GIB))
     options = {
         "input_paths": [str(source)],
@@ -373,7 +378,14 @@ def test_h2_envelope_reuses_memory_model_and_scales_disk_by_input_reads(
     expected = alignment_memory.estimate_mapping_memory(
         str(reference), "bwa", threads="6", memory="256M", reads=H2_READS
     )
-    memory, disk = estimate.resources
+    if sys.platform == "win32":
+        memory, disk, commit = estimate.resources
+        assert commit.resource == "commit"
+        assert commit.estimated_bytes == expected.total
+        assert commit.status == "OK"
+        assert doubled.resources[2].status == "LOW"
+    else:
+        memory, disk = estimate.resources
     assert memory.estimated_bytes == expected.total
     assert 18 * GIB < expected.total < 19 * GIB
     assert 70e9 < disk.components["temporary"] < 90e9
@@ -390,6 +402,11 @@ def test_shared_volume_is_compared_to_combined_temp_output_and_index_need(
     tmp_path, source, monkeypatch, caplog
 ):
     monkeypatch.setattr(pipeline, "_disk_space", lambda _: ("C:", 90 * GIB))
+    monkeypatch.setattr(
+        alignment_memory,
+        "windows_commit_limits",
+        lambda: alignment_memory.WindowsCommitLimits(64 * GIB, process=6 * GIB),
+    )
     estimate = resources.estimate_resources(
         "align",
         input_paths=[str(source)],
@@ -398,7 +415,12 @@ def test_shared_volume_is_compared_to_combined_temp_output_and_index_need(
         reads=H2_READS,
         output_format="CRAM",
     )
-    memory, disk, unknown = estimate.resources
+    if sys.platform == "win32":
+        memory, disk, commit, process, unknown = estimate.resources
+        assert commit.resource == "commit" and commit.status == "OK"
+        assert process.resource == "process commit" and process.status == "LOW"
+    else:
+        memory, disk, unknown = estimate.resources
     assert unknown.status == "UNKNOWN" and not unknown.paths
     assert disk.components["temporary"] < 90 * GIB
     assert disk.components["output"] < 90 * GIB
