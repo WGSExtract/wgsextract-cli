@@ -58,6 +58,21 @@ both sides of every differing position to JSONL and exits nonzero on any
 difference. Do not treat F1, genotype agreement or a small score delta as a
 byte match.
 
+Inspect the saved comparisons without running the caller again:
+
+```powershell
+python "$scripts/fields.py" out/dv-full/calls.vcf.gz.jsonl out/dv-full/calls.g.vcf.gz.jsonl
+python "$scripts/scores.py" "$control/inter/cvo.tfrecord" out/dv-full/inter/cvo.tfrecord 18690191
+```
+
+`fields.py` lists each changed column or sample field and counts changes
+per file. `scores.py` compares the uncompressed big-model `CallVariantsOutput`
+files for two runs of the same region by position, alleles and alternate
+indices. It reports the maximum absolute probability change and changes to
+the most likely class. Optional positions print each hypothesis before
+allele pruning. Both scripts are diagnostics; the complete-record check
+in `qualify.py` remains the identity test.
+
 ## CPU comparison on HG002
 
 The explicit-FMA Windows ARM64 build matched the Linux ARM64 native caller
@@ -84,7 +99,52 @@ different tenths. The CPU backends use architecture-specific kernels
 The replay identifies big-model inference as the source, not a particular
 convolution or instruction.
 
-For the native small model, prefer explicit FP32 FMA in input order with
-bias added last over compiler-dependent contraction. This does not establish
-identity with Google's TensorFlow release: its dense and convolution kernels
-can group sums differently.
+### Whole chr20
+
+Against the Linux ARM64 CPU control, the original and fused Windows x64
+builds produced 210,390 VCF records and 1,743,980 gVCF records each.
+The counts below apply to **each** file. The same positions differed in
+both files.
+
+| Windows x64 dense loop | Changed records | QUAL | GQ | PL | All other fields |
+|---|---:|---:|---:|---:|---:|
+| Compiler-selected contraction | 53 | 42 | 3 | 8 | 0 |
+| Ordered `std::fma` | 6 | 6 | 0 | 0 | 0 |
+
+All 47 small-model differences disappeared. The six remaining records
+were unchanged from the earlier x64 run. Only QUAL differed, by 0.1;
+genotypes, filters, alleles, depths, annotations and reference blocks
+matched. The two x64 runs had identical probability triples for all
+81,898 big-model hypotheses (maximum absolute difference zero).
+
+| chr20 position | Linux ARM64 QUAL | Windows x64 QUAL | x64 before rounding |
+|---:|---:|---:|---:|
+| 18690191 | 24.9 | 24.8 | 24.84992889 |
+| 28416023 | 2.5 | 2.4 | 2.44999650 |
+| 28836454 | 20.3 | 20.2 | 20.24998992 |
+| 37450327 | 6.6 | 6.5 | 6.54999918 |
+| 49947213 | 20.1 | 20.2 | 20.15000516 |
+| 51504999 | 23.5 | 23.6 | 23.55002251 |
+
+At 37450327 the table uses the retained substitution, not the discarded
+deletion or the joint hypothesis. Every listed x64 score lies within
+0.000072 Phred of the rounding boundary. To distinguish convolution or
+matrix-product drift from softmax rounding, compare pre-softmax logits
+for these examples in diagnostic builds. First verify that exposing the
+logits preserves each platform's original probabilities and optimized
+kernel selection. A different execution plan would confound the comparison.
+
+### Arithmetic recommendation
+
+Use **ordered FP32 `std::fma`, bias last** for all native small-model
+dense layers, including the three-output layer. Dispatch x64 hardware FMA
+at runtime, retaining the library fallback. In three interleaved synthetic
+tests of 64 examples the software path took about 32 times the hardware
+path's median process cycles for the dense loops alone. Both paths gave
+the same results. The software test disabled UCRT FMA3 in the test process
+on an FMA-capable CPU; it was not a test on an older processor.
+
+Keep the optimized FP32 big-model kernels. The remaining scores do not
+justify forcing a slower execution path or changing QUAL rounding. This
+recommendation does not establish identity with Google's TensorFlow
+release: its dense and convolution kernels can group sums differently.
