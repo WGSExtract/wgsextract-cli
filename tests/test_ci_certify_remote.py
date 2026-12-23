@@ -1179,25 +1179,17 @@ def test_2820_optional_only_native_layer_refuses_go_gap_before_tests(
     assert "reference" not in message
 
 
-# What the resource coordinator exports with a six-core, 2 GiB lease.
-_LEASED = {
-    "PYTEST_XDIST_AUTO_NUM_WORKERS": "6",
-    "COMPUTE_LEASE_CORES": "6",
-    "COMPUTE_LEASE_MEM": "2048",
-}
-
-
 @pytest.mark.parametrize(
-    ("modern", "workers", "environment", "expected"),
+    ("modern", "workers", "lease_cores", "expected"),
     [
-        (False, None, {}, "4"),
-        (True, None, {}, "None"),
-        (False, 2, {}, "2"),
-        (True, 2, {}, "2"),
-        (True, None, _LEASED, "None"),
-        (False, None, _LEASED, "4"),
-        (True, 2, _LEASED, "2"),
-        (True, None, {**_LEASED, "COMPUTE_LEASE_CORES": "8"}, "6"),
+        (False, None, None, "4"),
+        (True, None, None, "None"),
+        (False, 2, None, "2"),
+        (True, 2, None, "2"),
+        (True, None, "6", "None"),
+        (False, None, "6", "4"),
+        (True, 2, "6", "2"),
+        (True, None, "8", "6"),
     ],
 )
 def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
@@ -1206,7 +1198,7 @@ def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
     capsys: pytest.CaptureFixture[str],
     modern: bool,
     workers: int | None,
-    environment: dict[str, str],
+    lease_cores: str | None,
     expected: str,
 ) -> None:
     from types import SimpleNamespace
@@ -1230,10 +1222,16 @@ def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(Path, "home", lambda: home)
     monkeypatch.setattr(os, "environ", dict(os.environ))
-    for name in _LEASED:
+    # What the resource coordinator exports with a 2 GiB lease.
+    leased = {
+        "PYTEST_XDIST_AUTO_NUM_WORKERS": "6",
+        "COMPUTE_LEASE_CORES": lease_cores,
+        "COMPUTE_LEASE_MEM": "2048",
+    }
+    for name, value in leased.items():
         monkeypatch.delenv(name, raising=False)
-        if name in environment:
-            monkeypatch.setenv(name, environment[name])
+        if lease_cores and value:
+            monkeypatch.setenv(name, value)
     monkeypatch.setattr(
         shutil, "disk_usage", lambda _path: SimpleNamespace(free=40 * 1024**3)
     )
