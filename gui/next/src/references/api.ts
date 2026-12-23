@@ -29,6 +29,7 @@ export type LocalGenome = {
   bwaIndex: boolean;
   bwaMem2Index: boolean;
   bwaMem3Index: boolean;
+  minimap2Indexes?: string[];
 };
 
 type Annotation = { installed: boolean; file?: string };

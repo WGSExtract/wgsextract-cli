@@ -27,10 +27,12 @@ ENTRIES: dict[str, CommandHelp] = {
     ),
     "ref index": _h(
         "Beside the FASTA: .fai, .dict and the aligner's index files; with "
+        "minimap2, a .<preset>.mmi and .mmi.json pair for reads align and reads realign. With "
         "--dense-sa, builds, lists (--list) or deletes (--delete) wgse-bwa's "
         "optional <FASTA>.wgse-sa<N> dense suffix-array file.",
         "wgsextract ref index --ref hs38.fa",
         "wgsextract ref index --ref hs38.fa --aligner bwa-mem2",
+        "wgsextract ref index --ref hs38.fa --aligner minimap2 --preset map-ont",
         "wgsextract ref index --ref hs38.fa --dense-sa",
     ),
     "ref remove": _h(

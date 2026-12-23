@@ -203,13 +203,15 @@ the input (default `4G`; `0` aligns in one pass):
 - Each chunk's primary reads (those starting in its regions, planned from the
   `.crai` or the BAM's `.bai`) are aligned and sorted on their own, then split
   into about 24 groups of the output's contigs. Unplaced unmapped reads form
-  a chunk and a group of their own. The minimap2 index is built once, beside
-  the output.
+  a chunk and a group of their own. The command uses a verified saved minimap2 index
+  when available. Otherwise it builds one private index beside the output.
 - When every chunk is done, each group is sorted across the chunks and
   appended to the output, and its pieces are deleted.
 - Work lives in `<output>.chunks/`, and `state.json` there records each
   finished chunk and appended group. An interrupted or cancelled run
-  resumes at its first unfinished chunk or group. Changing the input,
+  resumes at its first unfinished chunk or group. Adding or removing a saved
+  index does not invalidate completed work. Provenance lists the index form
+  for each chunk in order (`minimap2_chunk_indexes`). Changing the input,
   reference, format, `--chunk-size`, minimap2 build, CRAM decoding settings,
   or read extraction settings starts the chunks over. `--no-resume` and
   `--force` also start over. A rerun that aligns in one pass removes the directory.
@@ -217,9 +219,17 @@ the input (default `4G`; `0` aligns in one pass):
   header differs: minimap2's `@PG` names the index, and there is no
   `samtools sort` `@PG`.
 
+**Before updating from v0.17.2:** finish interrupted chunked runs in that
+version first. Its version 3 chunk files cannot be resumed with the newer
+version 4 format, which uses BAM for intermediate groups. WGS Extract stops and reports how many
+chunks and groups it would redo. Use `--force` or `--no-resume` only if you
+want to discard that work. Completed `reads realign` journals
+from v0.17.2 still work. Version 4 chunks can resume with or without a saved
+minimap2 index.
+
 Temporary space is then about the largest chunk's sort spills, or the
-largest group's. The output directory needs the output, plus the index
-(about 7.5 GB for hs38) while aligning, plus the largest group while
+largest group's. The output directory needs the output, plus a private index
+(about 7.5 GB for hs38) when no saved index is used, plus the largest group while
 assembling. The preflight checks this, sized from the index, and counts what
 an interrupted run already wrote as done.
 These still align in one pass:

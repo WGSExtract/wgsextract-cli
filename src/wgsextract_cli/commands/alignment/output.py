@@ -7,7 +7,12 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from wgsextract_cli.core.alignment.minimap2_index import SavedIndex
 
 from wgsextract_cli.commands._extract_helpers import cleanup_files
 from wgsextract_cli.core.alignment.fastq import (
@@ -137,6 +142,7 @@ def run_streamed_alignment(
     discarded_fastq: Path | None = None,
     input_bytes: int | None = None,
     before_write: Callable[[], None] | None = None,
+    saved_index: SavedIndex | None = None,
     sort_total_threads: bool = False,
 ) -> None:
     """Run the aligner (after any upstream stages feeding it), mark duplicates
@@ -198,7 +204,9 @@ def run_streamed_alignment(
                 )
             raise
         return
-    with safe_output(out_path) as staged:
+    # A saved index can change while the mapper reads it. Keep the output
+    # private until both checks succeed, including on non-atomic realign runs.
+    with atomic_output(out_path) if saved_index else safe_output(out_path) as staged:
         stages: list[Sequence[object]] = [*(upstream or []), list(align_cmd)]
         if duplicates == "markdup":
             logging.info("Marking duplicates with samtools markdup...")
@@ -236,15 +244,14 @@ def run_streamed_alignment(
             before_write()
         for index in obsolete:
             index.unlink(missing_ok=True)
-        with cleanup_files(
-            on_failure=partial, preserve_outputs=atomic_outputs_enabled()
-        ):
-            run_pipeline(
-                stages,
-                description="Alignment",
-                heartbeat=True,
-                expected_reads=expected_reads,
-            )
+        with cleanup_files(on_failure=partial, preserve_outputs=staged != out_path):
+            with saved_index.mapping(ref) if saved_index else nullcontext():
+                run_pipeline(
+                    stages,
+                    description="Alignment",
+                    heartbeat=True,
+                    expected_reads=expected_reads,
+                )
             warn_discarded_reads(discarded_read_count(discarded_fastq))
             if exact_reads is not None:
                 check_primary_reads(staged, exact_reads, ref, threads=threads)
