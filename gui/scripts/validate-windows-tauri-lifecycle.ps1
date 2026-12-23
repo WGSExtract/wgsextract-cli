@@ -14,6 +14,9 @@ param(
     [int]$SetupTimeoutSeconds = 1800,
     [int]$ShutdownTimeoutSeconds = 30,
     [switch]$SkipSetup,
+    # Leave the runtime that setup installed to the app's uninstaller, rather than removing it with the
+    # running app's own uninstall first, so the run checks that the uninstaller removes it.
+    [switch]$UninstallerRemovesRuntime,
     [switch]$AutomatedAdmin,
     [switch]$PrepareAdminBroker,
     [switch]$RemoveAdminBroker,
@@ -68,10 +71,22 @@ $UserDataMarkers = @(
     (Join-Path $AppDataDirectory "lifecycle-marker.txt"),
     (Join-Path $Runtime "lifecycle-marker.txt")
 )
+# #2999: files an earlier version's package put in the install folder and this one's doesn't have, as an
+# install over it leaves: seven UI scripts, whose names change with their contents, and a removed page.
+$EarlierVersionFiles = @(
+    @("About-Bd8gXyCJ", "Ancestry-xOCyUgV1", "Avatar-CjA9CIog", "Convert-Did3q766", "index-Aq2mPz0L", "Library-9fKx_21b", "Setup-DmN3-kQe" |
+        ForEach-Object { Join-Path $InstallDirectory "app\dist\next\assets\$_.js" })
+    (Join-Path $InstallDirectory "examples\EmbeddedBundle\pages\lifecycle-removed-page.json")
+)
+# The user's own, which a silent uninstall keeps: in the users workspace, and beside the app's settings.
+$UserFiles = @(
+    (Join-Path $WorkspaceDirectory "lifecycle-user-file.txt"),
+    (Join-Path $AppDataDirectory "lifecycle-user-file.txt")
+)
 $script:LegacyReleaseTag = ""
 $UninstallKeyPath = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$ProductName"
-# Where the installer records the folder (MANUPRODUCTKEY) and installs the next time; a silent uninstall keeps
-# it. Its manufacturer is the second part of the identifier, dev.wgsextract-gui.
+# Where the installer records the folder (MANUPRODUCTKEY). Its manufacturer is the second part of the
+# identifier, dev.wgsextract-gui. Releases up to 0.17 leave it on a silent uninstall.
 $InstallLocationKeyPath = "Software\wgsextract-gui\$ProductName"
 
 function Resolve-InstallerPath {
@@ -436,8 +451,8 @@ function Assert-UninstallEntry {
     }
 }
 
-# The next install reads the folder back from this key; checking it keeps $InstallLocationKeyPath right for
-# the uninstall-existing stage, which removes it.
+# Checking the key after an install keeps $InstallLocationKeyPath right for the uninstall stages, which check
+# that it is gone.
 function Assert-InstallLocation {
     param([Parameter(Mandatory = $true)][string]$Scope, [Parameter(Mandatory = $true)][string]$Directory)
 
@@ -579,12 +594,33 @@ function Invoke-Uninstaller {
             Remove-Tree -LiteralPath $copyDirectory.FullName
         }
     }
-    Remove-Tree -LiteralPath $Directory
 }
 
+function Add-FilesToKeepOrRemove {
+    foreach ($file in $EarlierVersionFiles + $UserFiles) {
+        if (Test-Path -LiteralPath $file) {
+            throw "$file exists already; the check needs a name this package doesn't have."
+        }
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+        Write-Utf8File -LiteralPath $file -Value "lifecycle`n"
+    }
+    return "$($EarlierVersionFiles.Count) of an earlier version, $($UserFiles.Count) of the user's"
+}
+
+# #2999: the uninstaller itself leaves nothing of the app: no file in its folder, whichever version put it
+# there, no runtime and no registry key of its own. The user's workspace and settings stay.
 function Uninstall-App {
     Invoke-Uninstaller -Scope $InstallScope -Directory $InstallDirectory
-    Assert-NotExists -Paths @($InstallDirectory, (Get-UninstallKey -Scope $InstallScope))
+    if (Test-Path -LiteralPath $InstallDirectory) {
+        $left = @(Get-ChildItem -LiteralPath $InstallDirectory -Recurse -Force | ForEach-Object { $_.FullName })
+        throw "The uninstaller left $InstallDirectory with $($left.Count) item(s): $($left -join '; ')"
+    }
+    Assert-NotExists -Paths @(
+        $Runtime,
+        (Get-UninstallKey -Scope $InstallScope),
+        (Get-ScopeKey -Scope $InstallScope -KeyPath $InstallLocationKeyPath)
+    )
+    Assert-Exists -Paths $UserFiles
     return "$InstallScope $InstallDirectory"
 }
 
@@ -606,6 +642,8 @@ function Uninstall-ExistingApps {
     $installs = @(Get-ExistingInstalls)
     foreach ($install in $installs) {
         Invoke-Uninstaller -Scope $install.scope -Directory $install.directory
+        # An earlier release's uninstaller can leave files.
+        Remove-Tree -LiteralPath $install.directory
         # Left by an uninstall, or by deleting a folder without one; either would send the next install elsewhere.
         foreach ($keyPath in @($UninstallKeyPath, $InstallLocationKeyPath)) {
             Remove-Item -LiteralPath (Get-ScopeKey -Scope $install.scope -KeyPath $keyPath) -Recurse -Force -ErrorAction SilentlyContinue
@@ -999,9 +1037,12 @@ try {
     else {
         Invoke-Stage -Name "setup" -ScriptBlock { Invoke-SetupValidation -Port $script:appState.port }
     }
-    Invoke-Stage -Name "bundle-uninstall" -ScriptBlock { Invoke-UninstallValidation -Port $script:appState.port -Token $script:appState.token }
+    if (-not $UninstallerRemovesRuntime) {
+        Invoke-Stage -Name "bundle-uninstall" -ScriptBlock { Invoke-UninstallValidation -Port $script:appState.port -Token $script:appState.token }
+    }
     Invoke-Stage -Name "close-window" -ScriptBlock { Stop-InstalledApp -Process $script:appState.process }
     if (-not $KeepInstalled) {
+        Invoke-Stage -Name "add-files-to-keep-or-remove" -ScriptBlock { Add-FilesToKeepOrRemove }
         Invoke-Stage -Name "uninstall" -ScriptBlock { Uninstall-App }
         Invoke-Stage -Name "post-uninstall-process-check" -ScriptBlock { Stop-TargetProcesses }
         Invoke-Stage -Name "clear-bundle-workspace" -ScriptBlock {

@@ -64,7 +64,7 @@ jobs:
       - name: Validate the lifecycle installed for the current user
         shell: pwsh
         timeout-minutes: 15
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope CurrentUser -LogDirectory tmp\tauri-lifecycle\current-user
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope CurrentUser -UninstallerRemovesRuntime -LogDirectory tmp\tauri-lifecycle\current-user
 
       # An administrator upgrading, with no scope flag, from the last 0.14 release, which installed for the
       # current user only: the user's setup and data stay. The 0.14 installer is downloaded from its release.

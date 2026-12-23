@@ -417,6 +417,29 @@ test("Tauri NSIS uninstall always removes the install dir and per-user productNa
     "install-dir cleanup must not depend on the $DeleteAppDataCheckboxState branch");
 });
 
+test("issue #2999: Tauri NSIS uninstall removes earlier versions' UI files and the install record, without following links", async () => {
+  const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
+  const lifecycle = await readFile(new URL("../../scripts/validate-windows-tauri-lifecycle.ps1", import.meta.url), "utf8");
+  const preUninstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_PREUNINSTALL"), hooks.indexOf("!macro NSIS_HOOK_POSTUNINSTALL"));
+  const postUninstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_POSTUNINSTALL"));
+
+  const deletedWhole = ["$INSTDIR\\app\\dist", "$INSTDIR\\app\\web", "$INSTDIR\\examples\\EmbeddedBundle\\pages"];
+  const unindented = preUninstall.replace(/^ +/gm, "");
+  for (const folder of deletedWhole) {
+    assert.ok(unindented.includes(`\${IsUnlinkedFolder} "${folder}"\nPush "${folder}"\nCall un.DeleteUnlinkedFolder`), folder);
+  }
+  // RmDir /r deletes what a link in the folder points to. These are the only folders deleted whole.
+  assert.doesNotMatch(hooks, /^\s*RmDir \/r\s/im);
+  assert.equal([...hooks.matchAll(/^\s*Push "\$INSTDIR/gm)].length, deletedWhole.length);
+  // Only this install's record, and before the hook switches to the current user's keys.
+  assert.match(postUninstall, /ReadRegStr \$0 SHCTX "\$\{MANUPRODUCTKEY\}" ""\s+\$\{If\} \$0 == \$INSTDIR\s+DeleteRegKey SHCTX "\$\{MANUPRODUCTKEY\}"[\s\S]*SetShellVarContext current/);
+  // The installed run fails on what the uninstaller leaves instead of clearing it first.
+  const uninstallApp = lifecycle.slice(lifecycle.indexOf("function Uninstall-App {"), lifecycle.indexOf("function Get-ExistingInstalls"));
+  assert.match(uninstallApp, /The uninstaller left \$InstallDirectory/);
+  assert.match(uninstallApp, /Assert-NotExists[\s\S]*\$Runtime,[\s\S]*\$InstallLocationKeyPath[\s\S]*Assert-Exists -Paths \$UserFiles/);
+  assert.doesNotMatch(uninstallApp, /Remove-Tree/);
+});
+
 function joinedPath(...parts) {
   return parts.join(process.platform === "win32" ? "\\" : "/");
 }

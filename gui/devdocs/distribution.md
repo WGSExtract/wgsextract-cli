@@ -95,6 +95,19 @@ Window close must stop both the app and all matched app processes within
 asynchronous descendant cleanup without killing or ignoring survivors; it logs
 their PIDs, parent PIDs, names, and command lines when waiting or failing.
 
+Before the native uninstall it adds files that an earlier version's package would
+have left (UI scripts with other hashes in their names, a removed page) and files of
+the user's in the workspace and the app's data folder. The uninstaller must remove
+the whole install folder, its uninstall entry and its record of the install folder,
+and keep the user's files. The run for the current user passes
+`-UninstallerRemovesRuntime`, so there the uninstaller, not the running app, also
+removes the runtime that setup installed. An app installed under another product
+name, such as the old WGSExtract Windows WebUI, is not touched.
+
+`app/tests/nsis-uninstall.test.mjs` runs the same uninstall hooks on a test folder,
+with links to folders outside it and without installing or registering anything. It
+needs Windows and `makensis`, and skips without them.
+
 ## CI / release automation
 
 The repository's `.github/workflows/gui-distribution.yml` builds the Tauri app

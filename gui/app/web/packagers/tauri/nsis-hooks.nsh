@@ -1,3 +1,47 @@
+!include "LogicLib.nsh"
+
+; ${If} ${IsUnlinkedFolder} "path": a folder, and not a link or junction to one.
+!macro _IsUnlinkedFolder _a _b _t _f
+  !insertmacro _LOGICLIB_TEMP
+  System::Call 'kernel32::GetFileAttributesW(w "${_b}") i .s'
+  Pop $_LOGICLIB_TEMP
+  ; FILE_ATTRIBUTE_DIRECTORY without FILE_ATTRIBUTE_REPARSE_POINT; a missing path has every bit set.
+  IntOp $_LOGICLIB_TEMP $_LOGICLIB_TEMP & 0x410
+  !insertmacro _= $_LOGICLIB_TEMP 0x10 `${_t}` `${_f}`
+!macroend
+!define IsUnlinkedFolder `"" IsUnlinkedFolder`
+
+; Deletes the folder on the stack and what is in it. A link in it is deleted, but not what it points to,
+; which RmDir /r would delete too (seen with NSIS 3.13).
+Function un.DeleteUnlinkedFolder
+  Exch $R0
+  Push $R1
+  Push $R2
+  ClearErrors
+  FindFirst $R1 $R2 "$R0\*"
+  ${DoUntil} ${Errors}
+    ${If} $R2 != "."
+    ${AndIf} $R2 != ".."
+      ${If} ${IsUnlinkedFolder} "$R0\$R2"
+        Push "$R0\$R2"
+        Call un.DeleteUnlinkedFolder
+      ${Else}
+        ; A file or a link to one, then a link to a folder; each leaves the other kind alone.
+        Delete "$R0\$R2"
+        RmDir "$R0\$R2"
+      ${EndIf}
+    ${EndIf}
+    ClearErrors
+    FindNext $R1 $R2
+  ${Loop}
+  FindClose $R1
+  RmDir "$R0"
+  ClearErrors
+  Pop $R2
+  Pop $R1
+  Pop $R0
+FunctionEnd
+
 !macro NSIS_HOOK_PREINSTALL
   ; Releases up to 0.8.6 named the app's executable gui-for-cli-webui-tauri.exe. Tauri deletes that file
   ; and retargets the shortcuts when installing over one, but only checks whether the new executable runs,
@@ -67,13 +111,13 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  ; Not while the app runs (Tauri checks this again right after the hook).
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   ${If} $UpdateMode <> 1
     ; Remove what the app's setup installed (for WGSExtract: its CLI runtime, and the Pixi and MSYS2 it
     ; installed), with the bundle's own uninstall steps, as the app's uninstall runs them, and its hidden
     ; bundle workspace. The users workspace, with the user's settings, libraries and outputs, goes only if
     ; the user says so; a silent uninstall keeps it.
-    ; Not while the app runs (Tauri checks this again right after the hook).
-    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
     nsExec::ExecToStack '"$INSTDIR\wgsextractd.exe" uninstall-bundle --print-workspace "$INSTDIR\examples\EmbeddedBundle"'
     Pop $0
     Pop $1
@@ -99,10 +143,43 @@
       SetErrorLevel 2
     ${EndIf}
   ${EndIf}
+
+  ; Tauri deletes the files of this version's package by name. An install over an earlier version leaves that
+  ; one's files whose names this package no longer has: the UI's scripts, whose names change with their
+  ; contents, and removed pages. Only the package puts files in these folders, so they go whole, before
+  ; Tauri removes the emptied folders. Everything else goes by name only: another file may be the user's, or
+  ; another program's if the user chose a folder that already had one.
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    ${If} ${IsUnlinkedFolder} "$INSTDIR\app"
+      ${If} ${IsUnlinkedFolder} "$INSTDIR\app\dist"
+        Push "$INSTDIR\app\dist"
+        Call un.DeleteUnlinkedFolder
+      ${EndIf}
+      ${If} ${IsUnlinkedFolder} "$INSTDIR\app\web"
+        Push "$INSTDIR\app\web"
+        Call un.DeleteUnlinkedFolder
+      ${EndIf}
+    ${EndIf}
+    ${If} ${IsUnlinkedFolder} "$INSTDIR\examples"
+    ${AndIf} ${IsUnlinkedFolder} "$INSTDIR\examples\EmbeddedBundle"
+    ${AndIf} ${IsUnlinkedFolder} "$INSTDIR\examples\EmbeddedBundle\pages"
+      Push "$INSTDIR\examples\EmbeddedBundle\pages"
+      Call un.DeleteUnlinkedFolder
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
+    ; The record of this install's folder, which Tauri keeps unless the user deletes the app's data too. A copy
+    ; installed in another folder has its own. An earlier product under another name (WGSExtract Windows
+    ; WebUI) is another app, with its own uninstaller, and stays as it is.
+    ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" ""
+    ${If} $0 == $INSTDIR
+      DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
+      DeleteRegKey /ifempty SHCTX "${MANUKEY}"
+    ${EndIf}
+
     SetShellVarContext current
 
     Delete /REBOOTOK "$INSTDIR\uninstall.exe"
