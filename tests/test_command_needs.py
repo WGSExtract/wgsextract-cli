@@ -3,7 +3,6 @@
 import json
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -12,6 +11,7 @@ from typing import NamedTuple
 import pytest
 
 from tests import dependency_scan
+from tests.bounded_child import run_child
 from tests.dependency_scan import Scan, scan_handlers, tool_vocabulary
 from tests.process_memory import release_module_caches
 from tests.vep_pgs_helpers import shared_basetemp_cache
@@ -80,12 +80,8 @@ def _scan_commands(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Scan]:
     tmp = cache_file.with_name(f"{cache_file.name}.{os.getpid()}.tmp")
     # In a child process: the syntax trees of every module the commands reach
     # take about 300 MB, which this worker would keep for the whole run (#2977).
-    child = subprocess.run(
-        [sys.executable, "-m", "tests.dependency_scan", str(tmp)],
-        cwd=repo_root(),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+    child = run_child(
+        [sys.executable, "-m", "tests.dependency_scan", str(tmp)], cwd=repo_root()
     )
     assert child.returncode == 0, child.stderr
     os.replace(tmp, cache_file)

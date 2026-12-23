@@ -333,7 +333,8 @@ A pytest worker stays alive for the whole suite, so whatever a test module
 keeps stays with it. `tests/conftest.py` empties the memo functions a finished
 test module defines, its dictionaries made with `module_cache(__name__)`, and the
 product's largest reference data. Keep other large data in fixtures, and run
-whole-repository syntax scans or mypy in a child process: memory they free
+whole-repository syntax scans or mypy with `tests.bounded_child.run_child`, which
+stops a hung child before the test deadline: memory they free
 in the worker is often too fragmented to return to the system.
 
 PR/main CI is bounded and cancels superseded runs. A separate lint-only

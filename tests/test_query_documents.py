@@ -1,11 +1,11 @@
 """The public lookup boundary must not turn opaque loaded values back into Any."""
 
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from tests.bounded_child import run_child
 from wgsextract_cli.core.file_lock import build_lock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +43,7 @@ assert_type(page, VariantPage)
     monkeypatch.chdir(ROOT)
     with build_lock(str(lock_path)):
         # In-process, mypy keeps about 200 MB for the rest of the worker's run.
-        checked = subprocess.run(
+        checked = run_child(
             [
                 sys.executable,
                 "-m",
@@ -53,9 +53,6 @@ assert_type(page, VariantPage)
                 "--cache-dir",
                 str(cache_dir),
                 str(source),
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
+            ]
         )
     assert checked.returncode == 0, checked.stdout + checked.stderr
