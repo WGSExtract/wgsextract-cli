@@ -56,15 +56,15 @@ def tool_version(tool: str) -> str | None:
     if tool.lower().startswith("python"):
         return _platform.python_version()
     from wgsextract_cli.core.dependency_checks import (
-        UNKNOWN_TOOL_VERSION,
         get_tool_version,
+        reported_tool_version,
     )
 
     try:
-        text = get_tool_version(tool)
+        text = reported_tool_version(get_tool_version(tool))
     except Exception:  # a version probe must never fail a run
         return None
-    if not text or text == UNKNOWN_TOOL_VERSION or text.startswith("Error"):
+    if not text or text.startswith("Error"):
         return None
     match = _VERSION.search(text)
     return match.group(0) if match else text.strip()[:80]

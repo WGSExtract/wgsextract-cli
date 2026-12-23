@@ -1479,3 +1479,23 @@ assert sys.argv[2] not in sys.modules
         ("wgsextract_cli.commands.vcf.inputs", "wgsextract_cli.commands.call.setup"),
     ):
         subprocess.run([os.sys.executable, "-c", code, module, forbidden], check=True)
+
+
+@needs_htslib
+def test_2969_baq_gate_explains_unreported_version(sample, tmp_path, monkeypatch):
+    from wgsextract_cli.core.utils import MissingDependencyError
+
+    monkeypatch.setattr(bcftools, "get_tool_version", lambda tool: "Unknown")
+    with pytest.raises(MissingDependencyError) as error:
+        _call(
+            "snp",
+            sample,
+            tmp_path / "rejected",
+            "--baq",
+            "--reference-evidence",
+            "gvcf",
+        )
+    assert str(error.value) == (
+        "--baq requires bcftools 1.13 or newer for heuristic BAQ "
+        "(detected: version not reported). Use --no-baq otherwise."
+    )

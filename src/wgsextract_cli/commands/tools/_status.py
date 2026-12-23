@@ -12,8 +12,8 @@ from wgsextract_cli.api._specs.tools import (
 from wgsextract_cli.commands._command_needs import tool_users
 from wgsextract_cli.core import optional_tools
 from wgsextract_cli.core.dependency_checks import (
-    UNKNOWN_TOOL_VERSION,
     check_all_dependencies,
+    reported_tool_version,
 )
 from wgsextract_cli.core.issue_report.environment import host_details
 from wgsextract_cli.core.native_support import require_native_tool
@@ -167,9 +167,7 @@ def _report() -> dict[str, list[dict[str, Any]]]:
         status = _status_text(tool["path"], alt_env=bool(tool.get("alt_env")))
         source = _tool_source(tool)
         version = (
-            f" ({tool['version']})"
-            if tool["version"] and tool["version"] != UNKNOWN_TOOL_VERSION
-            else ""
+            f" ({tool['version']})" if reported_tool_version(tool["version"]) else ""
         )
         human_output(f"{status} {tool['name']:<20} {source}{version}")
 
@@ -181,9 +179,7 @@ def _report() -> dict[str, list[dict[str, Any]]]:
         )
         source = _tool_source(tool)
         version = (
-            f" ({tool['version']})"
-            if tool["version"] and tool["version"] != UNKNOWN_TOOL_VERSION
-            else ""
+            f" ({tool['version']})" if reported_tool_version(tool["version"]) else ""
         )
         human_output(f"{status} {tool['name']:<20} {source}{version}")
 
