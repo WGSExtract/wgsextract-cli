@@ -221,13 +221,13 @@ def _expire_captures(capture, blocked, *timeouts):
             "printf '%s\\n' '#----#' 'Versions:' '  ensembl-vep : 113.0'",
             "ensembl-vep : 113.0",
         ),
-        ("sniffles", "sys.exit(1)", "exit 1", "Available"),
+        ("sniffles", "sys.exit(1)", "exit 1", "Unknown"),
         (
             "pbsv",
             'if args: sys.exit(2)\nprint("Usage: pbsv <tool>"); print("Tools: discover call")',
             'if [ "$#" -gt 0 ]; then exit 2; fi\n'
             "printf '%s\\n' 'Usage: pbsv <tool>' 'Tools: discover call'",
-            "Available",
+            "Unknown",
         ),
     ],
 )
@@ -244,6 +244,87 @@ def test_version_probe_reads_each_tools_way_of_reporting(
         assert get_tool_version(tool, full_banner=True) == (
             "bcftools 1.21\nUsing htslib 1.21"
         )
+
+
+@pytest.mark.parametrize(
+    ("tool", "out", "err", "expected"),
+    [
+        (
+            "spectre",
+            (),
+            (
+                "Matplotlib is building the font cache; this may take a moment.",
+                "spectre::2026-12-22 09:51:37,585::INFO::spectre.spectre>  Spectre input: version",
+                "spectre::2026-12-22 09:51:37,585::INFO::spectre.spectre>  Spectre version: 0.2.1",
+            ),
+            "Spectre version: 0.2.1",
+        ),
+        ("spectre", (), ("Building cache for 12 fonts",), "Unknown"),
+        ("cnvpytor", ("usage: cnvpytor [-h] [-version]",), (), "Unknown"),
+        ("samtools", ("Preparing cache", "samtools 1.25"), (), "samtools 1.25"),
+        ("samtools", ("samtools 1.25",), ("Preparing cache",), "samtools 1.25"),
+        ("fastp", (), ("Preparing cache", "fastp 1.4.0"), "fastp 1.4.0"),
+        ("bwa-mem2", ("Preparing cache", "2.3"), (), "2.3"),
+        (
+            "LongTR",
+            ("LongTR version 638942f-dirty",),
+            (),
+            "LongTR version 638942f-dirty",
+        ),
+        (
+            "java",
+            (),
+            ('openjdk version "25.0.1" 2025-10-21',),
+            'openjdk version "25.0.1" 2025-10-21',
+        ),
+        ("vep", ("ensembl-vep : 116.3",), (), "ensembl-vep : 116.3"),
+        ("granite", ("granite (0.5.0)",), (), "granite (0.5.0)"),
+        ("plink2", ("PLINK v2.0.0-b.1.4 64-bit",), (), "PLINK v2.0.0-b.1.4 64-bit"),
+        (
+            "run-t1k",
+            ("T1K v1.0.10-r263 usage: ./run-t1k [OPTIONS]:",),
+            (),
+            "T1K v1.0.10-r263 usage: ./run-t1k [OPTIONS]:",
+        ),
+        (
+            "ExpansionHunter",
+            (),
+            ("2026-12-22T09:51:43,[Starting ExpansionHunter v5.0.0]",),
+            "ExpansionHunter v5.0.0]",
+        ),
+        ("tabix", ("tabix (htslib) 1.25",), (), "tabix (htslib) 1.25"),
+    ],
+)
+def test_2969_version_probe_selects_version_not_startup_chatter(
+    host, tool, out, err, expected
+):
+    _echo_tool(host, tool, out=out, err=err)
+
+    assert get_tool_version(tool) == expected
+
+
+@pytest.mark.parametrize(
+    "banner",
+    [
+        "The Genome Analysis Toolkit (GATK) v4.6.2.0",
+        "The Genome Analysis Toolkit v4.6.2.0",
+        "rgatk 0.1.0",
+    ],
+)
+def test_2969_gatk_version_banners(host, monkeypatch, banner):
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    _echo_tool(host, "gatk", out=("Preparing runtime", banner))
+
+    assert get_tool_version("gatk") == banner
+
+
+def test_2969_unknown_version_does_not_add_probes(host, tmp_path):
+    log = tmp_path / "probe-runs.log"
+    _tool(host, "spectre", _logging_runs(log) + 'err("Preparing cache")')
+
+    assert get_tool_version("spectre") == "Unknown"
+    assert get_tool_version("spectre") == "Unknown"
+    assert _runs(log) == 1
 
 
 def test_version_probe_without_the_tool(host):
@@ -369,7 +450,7 @@ def test_not_found_in_help_text_is_no_error(host):
         code=1,
     )
 
-    assert get_tool_version("fastp") == "Available"
+    assert get_tool_version("fastp") == "Unknown"
 
 
 def test_a_timed_out_probe_is_retried_with_a_longer_limit(host, monkeypatch):
