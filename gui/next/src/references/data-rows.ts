@@ -62,7 +62,7 @@ export type DataRow = RowMeta &
         name: string;
         build: string;
         viewer: false;
-        state: "downloading" | "installed" | "missing";
+        state: "downloading" | "installed" | "update" | "missing";
         activeJob?: Job;
       }
     | {
@@ -116,6 +116,7 @@ function activeDataJob(jobs: readonly Job[], dataset: string): Job | undefined {
 
 function combinedResourceState(states: ResourceState[]): ResourceState {
   if (states.some((item) => item === "unindexed")) return "unindexed";
+  if (states.some((item) => item === "update")) return "update";
   if (states.some((item) => item === "installed")) return "installed";
   return "missing";
 }
@@ -153,12 +154,14 @@ export function compareBuildKey(a: string, b: string): number {
   return a.localeCompare(b, "en", { sensitivity: "base" });
 }
 
-function annotationBuilds(buildsMap: Record<string, { installed: boolean; file?: string }>): DataBuildState[] {
+function annotationBuilds(
+  buildsMap: Record<string, { installed: boolean; file?: string; updateAvailable?: boolean }>
+): DataBuildState[] {
   return Object.entries(buildsMap)
     .map(([buildKey, item]): DataBuildState => ({
       buildKey,
       buildLabel: t.buildLabel[buildKey] ?? buildKey,
-      state: item.installed ? "installed" : item.file ? "unindexed" : "missing",
+      state: item.installed ? (item.updateAvailable ? "update" : "installed") : item.file ? "unindexed" : "missing",
     }))
     .sort((a, b) => compareBuildKey(a.buildKey, b.buildKey));
 }
@@ -319,15 +322,27 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
 
   if (status.ancestry) {
     const ancestryJob = activeDataJob(jobs, "ancestry");
+    const ancestryMeta = datasetMetadata("ancestry");
+    const ancestryVersion =
+      status.ancestry.updateAvailable && status.ancestry.installedVersion && status.ancestry.availableVersion
+        ? r.versionPair(status.ancestry.installedVersion, status.ancestry.availableVersion)
+        : ancestryMeta.version;
     rows.push({
       kind: "ancestry",
       id: "ancestry",
       name: t.ancestryReference,
       build: t.allBuilds,
       viewer: false,
-      state: ancestryJob ? "downloading" : status.ancestry.installed ? "installed" : "missing",
+      state: ancestryJob
+        ? "downloading"
+        : status.ancestry.installed
+          ? status.ancestry.updateAvailable
+            ? "update"
+            : "installed"
+          : "missing",
       activeJob: ancestryJob,
-      ...datasetMetadata("ancestry"),
+      ...ancestryMeta,
+      version: ancestryVersion,
       diskBytes: sizes.ancestry,
     });
   }

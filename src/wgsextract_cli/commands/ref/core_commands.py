@@ -378,7 +378,7 @@ def run_list(params: RefListParams) -> None:
     """The catalog's genomes with their state in the library, and its
     annotation data, as ``details`` and the CLI's table."""
     reflib_dir = "" if params.catalog_only else str(params.library())
-    catalog = get_available_genomes()
+    catalog = get_available_genomes(reflib_dir or None)
     library = Path(reflib_dir)
     genomes_dir = Path(reference_genomes_dir(reflib_dir)) if reflib_dir else Path()
     remote = (
@@ -422,6 +422,7 @@ def run_list(params: RefListParams) -> None:
                 "remote_bytes": (
                     remote.get(g.get("url") or "")
                     or PINNED_GENOME_SIZES.get(g.get("url") or "")
+                    or g.get("size")
                 ),
                 # Bootstrap ships every catalog genome's N-counts; they matter
                 # once it's here.

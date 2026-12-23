@@ -59,6 +59,14 @@ def bootstrap_guarded_paths(library: Path) -> Iterator[Path]:
         yield Path(f"{archive}{suffix}")
     yield manifest_path(archive)
     yield library / f"{BOOTSTRAP_MARKER_PREFIX}{BOOTSTRAP_VERSION}"
+    from wgsextract_cli.core.data_catalog import data_pack_update
+
+    remote_bootstrap = data_pack_update(
+        "bootstrap", None, bundled_version=BOOTSTRAP_VERSION, reflib_dir=library
+    )
+    effective_ver = remote_bootstrap.get("availableVersion")
+    if isinstance(effective_ver, str) and effective_ver != BOOTSTRAP_VERSION:
+        yield library / f"{BOOTSTRAP_MARKER_PREFIX}{effective_ver}"
     for name in PLOIDY_FILENAMES:
         yield library / name
 

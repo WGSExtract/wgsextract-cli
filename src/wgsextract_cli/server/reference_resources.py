@@ -119,10 +119,14 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
         # The GRCh37_to_GRCh38 chain ships with the bootstrap.
         return [(AADR_ARCHIVE_URL, aadr_archive_path(str(get_params.library())))]
     if ds == "bootstrap":
-        from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME, BOOTSTRAP_URL
+        from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
+        from wgsextract_cli.core.ref_library.processing import (
+            effective_bootstrap_release,
+        )
 
         root = get_params.library()
-        return [(BOOTSTRAP_URL, root / BOOTSTRAP_FILENAME)]
+        _, bootstrap_url, _, _ = effective_bootstrap_release(root)
+        return [(bootstrap_url, root / BOOTSTRAP_FILENAME)]
     if ds == "ancestry":
         from wgsextract_cli.core import ancestry_reference
 
@@ -417,9 +421,14 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
         get_params = cast("DataGetParams", params)
         ds = get_params.dataset
         if ds == "bootstrap":
-            from wgsextract_cli.core.constants import BOOTSTRAP_URL
+            from wgsextract_cli.core.ref_library.processing import (
+                effective_bootstrap_release,
+            )
 
-            return transfer_bytes({BOOTSTRAP_URL}, {})
+            _, bootstrap_url, _, remote_size = effective_bootstrap_release(
+                get_params.library()
+            )
+            return transfer_bytes({bootstrap_url}, {}) or remote_size
         if ds == "ancestry":
             from wgsextract_cli.core import ancestry_reference
 

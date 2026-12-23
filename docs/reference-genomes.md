@@ -11,6 +11,8 @@ been slow and unreliable, so the copies come first (#701).
 For annotation resources, gene maps and benchmark downloads, see
 [download mirrors and source rights](resource-mirrors.md). Their separate
 audit deliberately excludes restricted or unclear third-party data.
+For out-of-band updates to data packs and the reference genome catalog via
+`data-catalog.json`, see [remote data catalog](data-catalog.md).
 
 ## Listing the library
 

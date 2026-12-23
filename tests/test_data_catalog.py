@@ -1,0 +1,644 @@
+"""Tests for remote data-catalog.json schema, caching, merging, and status surfacing (#3020)."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import jsonschema
+import pytest
+
+from tests.network_helpers import blocked_network as blocked_network
+from wgsextract_cli import api
+from wgsextract_cli.api import RefListParams, RefStatusParams
+from wgsextract_cli.commands.ref.library_status import print_ref_status
+from wgsextract_cli.core import data_catalog
+from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
+from wgsextract_cli.core.network_policy import network_options
+from wgsextract_cli.core.ref_library.catalog import (
+    get_available_genomes,
+    merge_genome_catalog,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMA_PATH = (
+    ROOT / "src/wgsextract_cli/assets/schemas/wgsextract.data-catalog.1.schema.json"
+)
+SHA_A = "a" * 64
+SHA_B = "b" * 64
+SHA_C = "c" * 64
+MD5_A = "0123456789abcdef0123456789abcdef"
+
+
+def _sample_catalog(**overrides: Any) -> dict[str, Any]:
+    doc: dict[str, Any] = {
+        "schema_version": 1,
+        "catalog_version": "2026.12.22",
+        "generated_at": "2026-12-22T00:00:00Z",
+        "data_packs": {
+            "bootstrap": {
+                "version": "1.0.99",
+                "min_app_version": "0.17.0",
+                "url": "https://example.org/wgsextract-reference-bootstrap-1.0.99.tar.gz",
+                "sha256": SHA_A,
+                "size": 12_345_678,
+                "parts": [
+                    {
+                        "url": "https://example.org/bootstrap.part0000",
+                        "size": 12_345_678,
+                        "sha256": SHA_A,
+                    }
+                ],
+                "notes": "Updated chip templates.",
+            },
+            "dbsnp-hg38": {
+                "version": "158",
+                "min_app_version": "0.17.0",
+                "url": "https://example.org/dbsnp-158-hg38.vcf.gz",
+                "sha256": SHA_B,
+                "size": 500_000_000,
+            },
+        },
+        "genomes": [
+            {
+                "code": "T2Tv99",
+                "tag": "T2T CHM13",
+                "source": "GitHub",
+                "final": "chm13v99.fa.gz",
+                "url": "https://example.org/chm13v99.fa.gz",
+                "label": "T2T CHM13 v99",
+                "description": "Test remote T2T assembly",
+                "sn_count": 25,
+                "md5": MD5_A,
+                "sha256": SHA_C,
+                "size": 999_000_000,
+                "y_par_masked": True,
+                "min_app_version": "0.17.0",
+                "terms": {
+                    "source_url": "https://example.org/source",
+                    "license": "CC0-1.0",
+                    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+                    "attribution": "Test Consortium",
+                    "restrictions": "None",
+                },
+            }
+        ],
+    }
+    doc.update(overrides)
+    return doc
+
+
+def test_schema_validates_sample_catalog_and_rejects_invalid_shape() -> None:
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    sample = _sample_catalog()
+    jsonschema.validate(instance=sample, schema=schema)
+    parsed = data_catalog.parse_catalog_bytes(json.dumps(sample).encode("utf-8"))
+    assert parsed["catalog_version"] == "2026.12.22"
+
+    bad = _sample_catalog(schema_version=2)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance=bad, schema=schema)
+    with pytest.raises(ValueError, match="schema_version"):
+        data_catalog.validate_catalog_document(bad)
+
+
+@pytest.mark.parametrize(
+    ("mutator", "pattern"),
+    [
+        (lambda d: d.update(schema_version=True), "schema_version"),
+        (lambda d: d.update(extra=1), "unknown field"),
+        (
+            lambda d: d["data_packs"]["bootstrap"].update(url="http://example.org/x"),
+            "scheme https",
+        ),
+        (
+            lambda d: d["data_packs"]["bootstrap"].update(sha256="not-a-sha"),
+            "SHA-256",
+        ),
+        (
+            lambda d: d["data_packs"]["bootstrap"].update(size=10),
+            "total size",
+        ),
+        (
+            lambda d: d["data_packs"]["bootstrap"].update(max_app_version="0.16.0"),
+            "precedes min_app_version",
+        ),
+        (
+            lambda d: d["genomes"][0].update(final="../evil.fa.gz"),
+            "plain filename",
+        ),
+        (
+            lambda d: d["genomes"][0].update(final="nested/evil.fa.gz"),
+            "plain filename",
+        ),
+        (
+            lambda d: d["genomes"][0].update(sha256=""),
+            "SHA-256",
+        ),
+        (
+            lambda d: d["genomes"][0].update(md5="bad"),
+            "MD5",
+        ),
+    ],
+)
+def test_validate_catalog_rejects_unsafe_or_malformed_entries(
+    mutator: Any, pattern: str
+) -> None:
+    doc = _sample_catalog()
+    mutator(doc)
+    with pytest.raises(ValueError, match=pattern):
+        data_catalog.validate_catalog_document(doc)
+
+
+def test_parse_catalog_rejects_oversized_and_invalid_json() -> None:
+    with pytest.raises(ValueError, match="maximum allowed size"):
+        data_catalog.parse_catalog_bytes(b" " * (data_catalog.MAX_CATALOG_BYTES + 1))
+    with pytest.raises(ValueError, match="not valid UTF-8 JSON"):
+        data_catalog.parse_catalog_bytes(b"{not-json")
+
+
+def test_version_compatibility_and_comparison() -> None:
+    assert data_catalog.compare_versions("1.0.3", "1.0.4") == -1
+    assert data_catalog.compare_versions("1.0.3", "1.0.3") == 0
+    assert data_catalog.compare_versions("1.1", "1.0.9") == 1
+    assert data_catalog.compare_versions("v66.p1", "v66.p2") == -1
+    assert data_catalog.compare_versions("2026-11-17", "2026-12-22") == -1
+    assert data_catalog.compare_versions("1.0.3", "snapshot") is None
+    assert data_catalog.is_newer_version("1.0.3", "1.0.4") is True
+    assert data_catalog.is_newer_version("1.0.4", "1.0.3") is False
+    assert data_catalog.is_newer_version("1.0.3", "latest") is False
+
+    doc = _sample_catalog(
+        data_packs={
+            "old-only": {
+                "version": "1.0.0",
+                "min_app_version": "0.10.0",
+                "max_app_version": "0.16.9",
+                "url": "https://example.org/old",
+                "sha256": SHA_A,
+            },
+            "future-only": {
+                "version": "2.0.0",
+                "min_app_version": "0.99.0",
+                "url": "https://example.org/future",
+                "sha256": SHA_B,
+            },
+            "compatible": {
+                "version": "1.1.0",
+                "min_app_version": "0.17.0",
+                "max_app_version": "0.18.0",
+                "url": "https://example.org/ok",
+                "sha256": SHA_C,
+            },
+        }
+    )
+    packs = data_catalog.compatible_data_packs(doc, app_version="0.17.2")
+    assert list(packs) == ["compatible"]
+
+
+def test_refresh_respects_opt_in_network_mode_and_preserves_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache_file = tmp_path / ".data-catalog.json"
+    calls: list[str] = []
+
+    def fake_fetch(url: str, timeout: float) -> bytes:
+        calls.append(url)
+        return json.dumps(_sample_catalog()).encode("utf-8")
+
+    # Disabled by default: never touches network.
+    res = data_catalog.refresh_data_catalog(cache_file=cache_file, fetcher=fake_fetch)
+    assert res.status == "disabled"
+    assert calls == []
+    assert not cache_file.exists()
+
+    # Network mode off: never touches network.
+    with network_options("off", False):
+        res = data_catalog.refresh_data_catalog(
+            allow_update_checks=True, cache_file=cache_file, fetcher=fake_fetch
+        )
+    assert res.status == "offline"
+    assert calls == []
+
+    # Non-HTTPS URL refused without fetching.
+    with network_options("full", False):
+        res = data_catalog.refresh_data_catalog(
+            allow_update_checks=True,
+            url="http://example.org/data-catalog.json",
+            cache_file=cache_file,
+            fetcher=fake_fetch,
+        )
+    assert res.status == "invalid"
+    assert calls == []
+
+    # Valid opt-in fetch writes cache atomically.
+    with network_options("low", False):
+        res = data_catalog.refresh_data_catalog(
+            allow_update_checks=True, cache_file=cache_file, fetcher=fake_fetch
+        )
+    assert res.status == "updated"
+    assert cache_file.is_file()
+    assert len(calls) == 1
+
+    # Identical payload reports unchanged.
+    with network_options("full", False):
+        res = data_catalog.refresh_data_catalog(
+            allow_update_checks=True, cache_file=cache_file, fetcher=fake_fetch
+        )
+    assert res.status == "unchanged"
+
+    # Corrupt remote response keeps last validated cache intact.
+    with network_options("full", False):
+        res = data_catalog.refresh_data_catalog(
+            allow_update_checks=True,
+            cache_file=cache_file,
+            fetcher=lambda _u, _t: b"{corrupt",
+        )
+    assert res.status == "invalid"
+    assert res.catalog is not None
+    assert res.catalog["catalog_version"] == "2026.12.22"
+
+    # Network error keeps last validated cache intact.
+    def boom(_u: str, _t: float) -> bytes:
+        raise OSError("network down")
+
+    with network_options("full", False):
+        res = data_catalog.refresh_data_catalog(
+            allow_update_checks=True, cache_file=cache_file, fetcher=boom
+        )
+    assert res.status == "error"
+    assert res.catalog is not None
+    assert res.catalog["catalog_version"] == "2026.12.22"
+
+
+def test_load_cached_catalog_falls_back_on_corrupt_symlink_and_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_root = tmp_path / "app"
+    lib_dir = tmp_path / "lib"
+    (app_root / "state").mkdir(parents=True)
+    lib_dir.mkdir()
+    monkeypatch.setattr(data_catalog, "app_data_root", lambda: app_root)
+
+    assert data_catalog.load_cached_catalog(lib_dir) is None
+
+    # Corrupt cache file falls back cleanly to None.
+    corrupt = lib_dir / data_catalog.CACHE_FILENAME
+    corrupt.write_text("not json", encoding="utf-8")
+    assert data_catalog.load_cached_catalog(lib_dir) is None
+
+    # App state cache used when library cache is absent/invalid.
+    state_cache = app_root / "state" / data_catalog.STATE_CACHE_FILENAME
+    state_cache.write_text(
+        json.dumps(_sample_catalog(catalog_version="state-v1")), encoding="utf-8"
+    )
+    loaded = data_catalog.load_cached_catalog(lib_dir)
+    assert loaded is not None and loaded["catalog_version"] == "state-v1"
+
+    # Valid library cache takes precedence over app state cache.
+    corrupt.write_text(
+        json.dumps(_sample_catalog(catalog_version="lib-v2")), encoding="utf-8"
+    )
+    loaded = data_catalog.load_cached_catalog(lib_dir)
+    assert loaded is not None and loaded["catalog_version"] == "lib-v2"
+
+    # Symlinked cache is ignored.
+    link = tmp_path / "symlink-catalog.json"
+    os.symlink(corrupt, link)
+    assert data_catalog.load_cached_catalog(cache_file=link) is None
+
+
+def test_merge_genome_catalog_updates_groups_appends_and_guards_filename() -> None:
+    bundled = [
+        {
+            "code": "T2Tv20",
+            "tag": "T2T CHM13",
+            "source": "GitHub",
+            "final": "chm13v2.0_maskedY.fa.gz",
+            "url": "https://old.example.org/chm13.fa.gz",
+            "label": "T2T CHM13 v2.0",
+            "description": "bundled",
+            "sn_count": 25,
+            "md5": MD5_A,
+            "sha256": SHA_A,
+            "size": 100,
+            "y_par_masked": True,
+            "terms": {"license": "CC0-1.0"},
+        },
+        {
+            "code": "hg38",
+            "tag": "hg38h",
+            "source": "GitHub",
+            "final": "hg38.fa.gz",
+            "url": "https://old.example.org/hg38.fa.gz",
+            "label": "hg38",
+            "description": "bundled",
+            "sn_count": 455,
+            "md5": MD5_A,
+            "sha256": SHA_A,
+            "size": 200,
+            "y_par_masked": False,
+            "terms": {"license": "unspecified", "reason": "test"},
+        },
+    ]
+    remote = [
+        # Valid in-place mirror update (same final filename).
+        {
+            "code": "T2Tv20",
+            "source": "GitHub",
+            "final": "chm13v2.0_maskedY.fa.gz",
+            "url": "https://new.example.org/chm13.fa.gz",
+            "label": "T2T CHM13 v2.0",
+            "sha256": SHA_B,
+            "size": 150,
+            "min_app_version": "0.17.0",
+        },
+        # Rejected update attempting to change final filename of existing genome.
+        {
+            "code": "hg38",
+            "source": "GitHub",
+            "final": "different.fa.gz",
+            "url": "https://evil.example.org/different.fa.gz",
+            "label": "hg38 hijacked",
+            "sha256": SHA_C,
+            "size": 300,
+            "min_app_version": "0.17.0",
+        },
+        # New mirror for T2Tv20 grouped beside it.
+        {
+            "code": "T2Tv20",
+            "source": "Mirror2-Alt",
+            "final": "chm13v2.0_maskedY.fa.gz",
+            "url": "https://mirror2.example.org/chm13.fa.gz",
+            "label": "T2T CHM13 v2.0 (Mirror2)",
+            "sha256": SHA_B,
+            "size": 150,
+            "min_app_version": "0.17.0",
+        },
+        # Brand new remote genome appended.
+        _sample_catalog()["genomes"][0],
+    ]
+    merged = merge_genome_catalog(bundled, remote, terms_by_code={})
+    assert [g["code"] for g in merged] == ["T2Tv20", "T2Tv20", "hg38", "T2Tv99"]
+    assert merged[0]["url"] == "https://new.example.org/chm13.fa.gz"
+    assert merged[0]["sha256"] == SHA_B
+    assert merged[1]["source"] == "Mirror2-Alt"
+    assert merged[2]["final"] == "hg38.fa.gz"
+    assert merged[2]["url"] == "https://old.example.org/hg38.fa.gz"
+    assert merged[3]["terms"]["license"] == "CC0-1.0"
+
+
+def test_ref_list_and_ref_status_surface_remote_catalog_updates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app_root = tmp_path / "app"
+    reflib = tmp_path / "reference"
+    (reflib / "aadr").mkdir(parents=True)
+    monkeypatch.setattr(data_catalog, "app_data_root", lambda: app_root)
+
+    # Install bootstrap at current bundled version, AADR placeholder, and gene maps.
+    (reflib / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
+    (reflib / "downloads").mkdir()
+    (reflib / "downloads" / "genes_hg19.tsv").write_text("g\n", encoding="utf-8")
+    (reflib / "downloads" / "genes_hg38.tsv").write_text("g\n", encoding="utf-8")
+    (reflib / "downloads" / "clinvar_hg38.vcf.gz").write_text("v\n", encoding="utf-8")
+    (reflib / "downloads" / "clinvar_hg38.vcf.gz.tbi").write_text(
+        "i\n", encoding="utf-8"
+    )
+    (reflib / "aadr" / "v66.p1.tsv.gz").write_text("a\n", encoding="utf-8")
+    (reflib / "aadr" / "v66.p1_2M.aadr.patch.PUB.snp.gz").write_text(
+        "b\n", encoding="utf-8"
+    )
+
+    doc = _sample_catalog(
+        data_packs={
+            **_sample_catalog()["data_packs"],
+            "aadr": {
+                "version": "v66.p2",
+                "min_app_version": "0.17.0",
+                "url": "https://example.org/aadr-v66.p2.tar.gz",
+                "sha256": SHA_A,
+                "size": 40_000_000,
+            },
+            "gene-map": {
+                "version": "2099-01-01",
+                "min_app_version": "0.17.0",
+                "url": "https://example.org/gene-map.tar.gz",
+                "sha256": SHA_B,
+            },
+            "clinvar-hg38": {
+                "version": "2099-01-01",
+                "min_app_version": "0.17.0",
+                "url": "https://example.org/clinvar-hg38.vcf.gz",
+                "sha256": SHA_C,
+            },
+            "ancestry": {
+                "version": "99",
+                "min_app_version": "99.0.0",
+                "url": "https://example.org/ancestry-v99.npz",
+                "sha256": SHA_C,
+            },
+        }
+    )
+    (reflib / data_catalog.CACHE_FILENAME).write_text(json.dumps(doc), encoding="utf-8")
+    data_catalog.clear_catalog_caches()
+
+    listed_details = api.ref.list(RefListParams(ref=reflib)).details
+    assert listed_details is not None
+    listed = listed_details["genomes"]
+    assert isinstance(listed, list)
+    remote_row = next(g for g in listed if g["code"] == "T2Tv99")
+    assert remote_row["remote_bytes"] == 999_000_000
+    assert remote_row["terms"]["license"] == "CC0-1.0"
+    assert any(g["code"] == "T2Tv99" for g in get_available_genomes(reflib))
+
+    status_details = api.ref.status(RefStatusParams(ref=reflib)).details
+    assert status_details is not None
+    status: dict[str, Any] = dict(status_details)
+    assert status["dataCatalog"]["cached"] is True
+    assert status["dataCatalog"]["catalogVersion"] == "2026.12.22"
+    assert status["bootstrap"]["availableVersion"] == "1.0.99"
+    assert status["bootstrap"]["downloadBytes"] == 12_345_678
+    assert status["bootstrap"]["updateAvailable"] is True
+    assert status["aadr"]["updateAvailable"] is True
+    assert status["geneMap"]["updateAvailable"] is True
+    assert status["annotations"]["clinvar"]["hg38"]["updateAvailable"] is True
+    assert "updateAvailable" not in status["ancestry"]  # filtered by min_app_version
+
+    print_ref_status(status)
+    output = capsys.readouterr().out
+    assert "Bootstrap assets: installed (update available: v1.0.99)" in output
+    assert "Gene maps: installed (update available)" in output
+    assert "update available" in output
+
+    inv_details = api.ref.status(
+        RefStatusParams(ref=reflib, inventory_only=True)
+    ).details
+    assert inv_details is not None
+    inv: dict[str, Any] = dict(inv_details)
+    assert inv["bootstrap"]["updateAvailable"] is True
+    assert inv["managedResources"]["shared"]["aadr"] == "update"
+    assert inv["managedResources"]["hg38"]["gene-map"] == "update"
+    assert inv["annotations"]["clinvar"]["hg38"]["updateAvailable"] is True
+
+
+def test_effective_bootstrap_release_uses_same_major_remote_and_rejects_new_major(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.constants import BOOTSTRAP_MAJOR, BOOTSTRAP_URL
+    from wgsextract_cli.core.ref_library.catalog import library_mirrors
+    from wgsextract_cli.core.ref_library.processing import effective_bootstrap_release
+
+    app_root = tmp_path / "app"
+    reflib = tmp_path / "reference"
+    reflib.mkdir()
+    monkeypatch.setattr(data_catalog, "app_data_root", lambda: app_root)
+
+    # Same-major newer bootstrap is adopted.
+    doc = _sample_catalog()
+    (reflib / data_catalog.CACHE_FILENAME).write_text(json.dumps(doc), encoding="utf-8")
+    data_catalog.clear_catalog_caches()
+    ver, url, sha, size = effective_bootstrap_release(reflib)
+    assert ver == "1.0.99"
+    assert url == "https://example.org/wgsextract-reference-bootstrap-1.0.99.tar.gz"
+    assert sha == SHA_A
+    assert size == 12_345_678
+
+    # `ref get` mirror lookup sees remote genomes with pinned sha256.
+    monkeypatch.setattr(
+        "wgsextract_cli.core.ref_library.catalog._configured_catalog_library",
+        lambda: str(reflib),
+    )
+    data_catalog.clear_catalog_caches()
+    mirrors = library_mirrors("T2Tv99")
+    assert len(mirrors) == 1
+    assert mirrors[0]["sha256"] == SHA_C
+    assert mirrors[0]["url"] == "https://example.org/chm13v99.fa.gz"
+
+    # Cross-major remote bootstrap is ignored so breaking layouts are never pulled out-of-band.
+    next_major = _sample_catalog(
+        data_packs={
+            "bootstrap": {
+                "version": f"{BOOTSTRAP_MAJOR + 1}.0.0",
+                "min_app_version": "0.17.0",
+                "url": "https://example.org/bootstrap-v2.tar.gz",
+                "sha256": SHA_B,
+            }
+        }
+    )
+    (reflib / data_catalog.CACHE_FILENAME).write_text(
+        json.dumps(next_major), encoding="utf-8"
+    )
+    data_catalog.clear_catalog_caches()
+    ver2, url2, _, _ = effective_bootstrap_release(reflib)
+    assert ver2 == BOOTSTRAP_VERSION
+    assert url2 == BOOTSTRAP_URL
+
+
+def test_data_catalog_cli_entrypoint_disabled_and_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(data_catalog, "app_data_root", lambda: tmp_path / "app")
+    assert data_catalog._cli_main(["--ref", str(tmp_path)]) == 0
+    disabled = json.loads(capsys.readouterr().out)
+    assert disabled["status"] == "disabled"
+
+    assert (
+        data_catalog._cli_main(
+            ["--allow-update-checks", "--network", "off", "--ref", str(tmp_path)]
+        )
+        == 0
+    )
+    offline = json.loads(capsys.readouterr().out)
+    assert offline["status"] == "offline"
+
+
+def test_release_script_build_validate_and_sync_reuse_or_create(
+    tmp_path: Path,
+) -> None:
+    from scripts import data_catalog as catalog_script
+
+    built = catalog_script.build_catalog(
+        catalog_version="v0.19.0",
+        min_app_version="0.19.0",
+        generated_at="2026-12-22T00:00:00Z",
+    )
+    assert "bootstrap" in built["data_packs"]
+    assert "dbsnp-hg38" in built["data_packs"]
+    assert any(g["code"] == "T2Tv20" for g in built["genomes"])
+
+    out_path = tmp_path / "data-catalog.json"
+    ref_path = tmp_path / "data-catalog-ref.json"
+    gh_out = tmp_path / "github-output.txt"
+
+    # First release with no existing catalog creates a new one.
+    assert (
+        catalog_script.main(
+            [
+                "sync-release",
+                "--tag",
+                "v0.19.0",
+                "--output",
+                str(out_path),
+                "--ref-output",
+                str(ref_path),
+                "--github-output",
+                str(gh_out),
+            ]
+        )
+        == 0
+    )
+    assert catalog_script.validate_file(out_path)["catalog_version"] == "v0.19.0"
+    assert out_path.with_name("data-catalog.json.sha256").is_file()
+    ref_doc = json.loads(ref_path.read_text(encoding="utf-8"))
+    assert ref_doc["action"] == "create"
+    assert ref_doc["catalog_version"] == "v0.19.0"
+    assert "action=create" in gh_out.read_text(encoding="utf-8")
+
+    # Next app release with identical data packs & genomes reuses the existing latest catalog.
+    reused_out = tmp_path / "reused.json"
+    reused_ref = tmp_path / "reused-ref.json"
+    assert (
+        catalog_script.main(
+            [
+                "sync-release",
+                "--tag",
+                "v0.19.1",
+                "--existing",
+                str(out_path),
+                "--output",
+                str(reused_out),
+                "--ref-output",
+                str(reused_ref),
+            ]
+        )
+        == 0
+    )
+    assert reused_out.read_bytes() == out_path.read_bytes()
+    assert json.loads(reused_ref.read_text(encoding="utf-8"))["action"] == "reuse"
+    assert (
+        json.loads(reused_ref.read_text(encoding="utf-8"))["catalog_version"]
+        == "v0.19.0"
+    )
+
+    # If existing catalog is missing a genome or has an older bootstrap, sync creates a new catalog
+    # while preserving any strictly newer out-of-band pack from existing.
+    stale = json.loads(out_path.read_text(encoding="utf-8"))
+    stale["catalog_version"] = "v0.18.0"
+    stale["data_packs"]["bootstrap"]["version"] = "1.0.0"
+    stale["data_packs"]["aadr"]["version"] = "v99.p1"  # newer out-of-band pack
+    stale["genomes"] = stale["genomes"][:-1]
+    stale_path = tmp_path / "stale.json"
+    stale_path.write_text(json.dumps(stale), encoding="utf-8")
+
+    action, merged_doc, _ = catalog_script.sync_release_catalog(
+        tag="v0.19.2",
+        existing_bytes=stale_path.read_bytes(),
+    )
+    assert action == "create"
+    assert merged_doc["catalog_version"] == "v0.19.2"
+    assert merged_doc["data_packs"]["bootstrap"]["version"] == BOOTSTRAP_VERSION
+    assert merged_doc["data_packs"]["aadr"]["version"] == "v99.p1"
+    assert len(merged_doc["genomes"]) == len(built["genomes"])

@@ -837,19 +837,54 @@ def _record_n_counts(
         logging.warning(f"Could not record the N bases of {name}: {e}")
 
 
+def effective_bootstrap_release(
+    reflib_dir: str | Path | None = None,
+) -> tuple[str, str, str, int | None]:
+    """Return ``(version, url, sha256, size)`` for bootstrap, preferring a newer
+    compatible same-major remote catalog entry when cached."""
+    from wgsextract_cli.core.constants import (
+        BOOTSTRAP_MAJOR,
+        BOOTSTRAP_SHA256,
+        BOOTSTRAP_URL,
+        BOOTSTRAP_VERSION,
+    )
+    from wgsextract_cli.core.data_catalog import data_pack_update, parse_version
+
+    info = data_pack_update(
+        "bootstrap",
+        None,
+        bundled_version=BOOTSTRAP_VERSION,
+        reflib_dir=reflib_dir,
+    )
+    if (
+        info.get("catalogSource") == "remote"
+        and isinstance(info.get("availableVersion"), str)
+        and isinstance(info.get("url"), str)
+        and isinstance(info.get("sha256"), str)
+    ):
+        parsed = parse_version(info["availableVersion"])
+        if parsed is not None and parsed[0] == BOOTSTRAP_MAJOR:
+            size = info.get("downloadBytes")
+            return (
+                info["availableVersion"],
+                info["url"],
+                info["sha256"],
+                size if isinstance(size, int) and not isinstance(size, bool) else None,
+            )
+    return (BOOTSTRAP_VERSION, BOOTSTRAP_URL, BOOTSTRAP_SHA256, None)
+
+
 def download_bootstrap(
     reflib_dir: str,
     cancel_event: CancelEvent | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> bool:
     """Downloads and extracts the reference library bootstrap."""
-    from wgsextract_cli.core.constants import (
-        BOOTSTRAP_FILENAME,
-        BOOTSTRAP_SHA256,
-        BOOTSTRAP_URL,
-        BOOTSTRAP_VERSION,
-    )
+    from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 
+    bootstrap_version, bootstrap_url, bootstrap_sha256, _ = effective_bootstrap_release(
+        reflib_dir
+    )
     require_bootstrap_scope(reflib_dir)
     if not Path(reflib_dir).exists():
         Path(reflib_dir).mkdir(parents=True, exist_ok=True)
@@ -867,10 +902,10 @@ def download_bootstrap(
     dest_path = str(Path(reflib_dir, BOOTSTRAP_FILENAME))
     # An archive left by an interrupted run is re-extracted if it still verifies.
     reuse = Path(dest_path).is_file() and verify_download_sha256(
-        dest_path, BOOTSTRAP_SHA256
+        dest_path, bootstrap_sha256
     )
     if not reuse and not _download_bootstrap_archive(
-        BOOTSTRAP_URL, dest_path, BOOTSTRAP_SHA256, progress_callback, cancel_event
+        bootstrap_url, dest_path, bootstrap_sha256, progress_callback, cancel_event
     ):
         return False
     if cancel_event and cancel_event.is_set():
@@ -882,12 +917,12 @@ def download_bootstrap(
         normalize_bootstrap_layout(reflib_dir)
         if not install_bootstrap_support_files(reflib_dir):
             return False
-        marker = Path(reflib_dir, BOOTSTRAP_MARKER_PREFIX + BOOTSTRAP_VERSION)
+        marker = Path(reflib_dir, BOOTSTRAP_MARKER_PREFIX + bootstrap_version)
         if not read_scope.may_follow(marker):
             raise WGSExtractError(
                 f"Bootstrap marker {marker} is outside the allowed folders."
             )
-        marker.write_text(BOOTSTRAP_SHA256 + "\n", encoding="utf-8", newline="\n")
+        marker.write_text(bootstrap_sha256 + "\n", encoding="utf-8", newline="\n")
         Path(dest_path).unlink()
         manifest_path(Path(dest_path)).unlink(missing_ok=True)
         logging.info("Bootstrap extraction complete.")
@@ -1047,13 +1082,12 @@ def missing_shipped_resources(reflib_dir: str) -> list[str]:
 
 
 def bootstrap_is_current(reflib_dir: str) -> bool:
-    """Whether the current ``BOOTSTRAP_VERSION`` is completely installed."""
-    from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
-
+    """Whether the effective bootstrap release is completely installed."""
+    bootstrap_version, _, _, _ = effective_bootstrap_release(reflib_dir)
     root = Path(reflib_dir)
     if not root.is_dir() or _bootstrap_has_leftover_archive(root):
         return False
-    return (root / (BOOTSTRAP_MARKER_PREFIX + BOOTSTRAP_VERSION)).is_file()
+    return (root / (BOOTSTRAP_MARKER_PREFIX + bootstrap_version)).is_file()
 
 
 def bootstrap_has_support_assets(reflib_dir: str) -> bool:

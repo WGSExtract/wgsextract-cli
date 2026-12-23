@@ -31,7 +31,14 @@ export type LocalGenome = {
   bwaMem3Index: boolean;
 };
 
-type Annotation = { installed: boolean; file?: string };
+type Annotation = {
+  installed: boolean;
+  file?: string;
+  installedVersion?: string;
+  availableVersion?: string;
+  updateAvailable?: boolean;
+  downloadBytes?: number | null;
+};
 export type ResourceState = "installed" | "update" | "unindexed" | "missing";
 export type GnomadRelease = "2.1.1" | "4.1";
 export type AnnotationResourceID =
@@ -76,6 +83,12 @@ export type Inventory = {
     };
     ancestry?: Annotation;
     vepCache: VepInventory;
+    dataCatalog?: {
+      cached: boolean;
+      catalogVersion?: string | null;
+      generatedAt?: string | null;
+      updates?: Record<string, { availableVersion?: string | null; updateAvailable?: boolean }>;
+    };
   };
   listing: { genomes: CatalogGenome[] };
   removalAllowed: boolean;

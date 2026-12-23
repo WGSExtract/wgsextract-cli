@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wgsextract:schema:data-catalog:1",
+  "title": "wgsextract.data-catalog/1",
+  "description": "Remote data-catalog.json manifest for out-of-band data pack and reference genome catalog updates (#3020).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "data_packs", "genomes"],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "catalog_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "minLength": 1
+    },
+    "data_packs": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/dataPack"
+      }
+    },
+    "genomes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/genome"
+      }
+    }
+  },
+  "$defs": {
+    "versionString": {
+      "type": "string",
+      "pattern": "^v?\\d+(?:\\.\\d+)*(?:\\.p\\d+)?$"
+    },
+    "appVersionString": {
+      "type": "string",
+      "pattern": "^v?\\d+(?:\\.\\d+)*$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "md5": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{32})?$"
+    },
+    "httpsUrl": {
+      "type": "string",
+      "pattern": "^https://[^\\s]+$"
+    },
+    "genomeUrl": {
+      "type": "string",
+      "pattern": "^(?:https|ftp)://[^\\s]+$"
+    },
+    "mirrorPart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "size", "sha256"],
+      "properties": {
+        "url": { "$ref": "#/$defs/httpsUrl" },
+        "size": { "type": "integer", "minimum": 1 },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "dataPack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "min_app_version", "url", "sha256"],
+      "properties": {
+        "version": { "type": "string", "minLength": 1 },
+        "min_app_version": { "$ref": "#/$defs/appVersionString" },
+        "max_app_version": {
+          "anyOf": [
+            { "$ref": "#/$defs/appVersionString" },
+            { "type": "null" }
+          ]
+        },
+        "url": { "$ref": "#/$defs/httpsUrl" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "size": { "type": "integer", "minimum": 0 },
+        "build": { "type": "string", "minLength": 1 },
+        "notes": { "type": "string" },
+        "redistributable": { "type": "boolean" },
+        "licence": { "type": "string", "minLength": 1 },
+        "licence_url": { "$ref": "#/$defs/httpsUrl" },
+        "attribution": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 },
+        "parts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/mirrorPart" }
+        }
+      }
+    },
+    "genomeTerms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["license"],
+      "properties": {
+        "source_url": { "$ref": "#/$defs/httpsUrl" },
+        "license": { "type": "string", "minLength": 1 },
+        "license_url": { "$ref": "#/$defs/httpsUrl" },
+        "attribution": { "type": "string" },
+        "restrictions": { "type": "string" },
+        "reason": { "type": "string" }
+      }
+    },
+    "genome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "source", "final", "url", "label", "sha256", "min_app_version"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "source": { "type": "string", "minLength": 1 },
+        "final": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/\\\\.\\s][^/\\\\]*$"
+        },
+        "url": { "$ref": "#/$defs/genomeUrl" },
+        "label": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "sn_count": {
+          "anyOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "null" }
+          ]
+        },
+        "md5": { "$ref": "#/$defs/md5" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "size": {
+          "anyOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "null" }
+          ]
+        },
+        "y_par_masked": {
+          "anyOf": [
+            { "type": "boolean" },
+            { "type": "null" }
+          ]
+        },
+        "min_app_version": { "$ref": "#/$defs/appVersionString" },
+        "max_app_version": {
+          "anyOf": [
+            { "$ref": "#/$defs/appVersionString" },
+            { "type": "null" }
+          ]
+        },
+        "terms": { "$ref": "#/$defs/genomeTerms" }
+      }
+    }
+  }
+}
