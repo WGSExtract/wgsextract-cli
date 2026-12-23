@@ -59,4 +59,9 @@ def _short_alias(folder: Path) -> Iterator[Path | None]:
         try:
             yield alias if usable else None
         finally:
-            alias.unlink(missing_ok=True)
+            # A refused junction can leave an empty folder. rmdir() removes that
+            # or the junction, never the files behind it.
+            if alias.is_symlink():
+                alias.unlink()
+            elif alias.exists() or alias.is_junction():
+                alias.rmdir()

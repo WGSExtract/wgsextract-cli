@@ -18,6 +18,7 @@ import pytest
 
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli.core import runtime, windows_native_paths
+from wgsextract_cli.core.windows_tool_directory import tool_directory
 from wgsextract_cli.main import main
 
 HEADER = (
@@ -130,14 +131,35 @@ def test_2990_sorts_under_long_paths(tmp_path, legacy_tools, scratch, length, he
     assert not list(scratch.iterdir())
 
 
+def refuse_junctions(monkeypatch):
+    def refuse(_target, alias):
+        # Python makes the folder first and leaves it when Windows then refuses.
+        os.mkdir(alias)
+        raise OSError("The file system does not support junctions")
+
+    monkeypatch.setitem(sys.modules, "_winapi", SimpleNamespace(CreateJunction=refuse))
+
+
+def test_2990_refused_junction_leaves_nothing_and_hides_no_error(
+    tmp_path, legacy_tools, scratch, monkeypatch
+):
+    refuse_junctions(monkeypatch)
+    raised: Exception | None = None
+    try:
+        with tool_directory(tmp_path / ("a" * 90) / ("b" * 90) / ("c" * 90)) as cwd:
+            assert cwd is None
+            raise RuntimeError("native error")
+    except Exception as error:
+        raised = error
+    assert repr(raised) == "RuntimeError('native error')"
+    assert not list(scratch.iterdir())
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Rebuilt tools need no alias")
 def test_2990_short_name_failure_keeps_the_native_error(
     tmp_path, legacy_tools, scratch, monkeypatch, capsys
 ):
-    def refuse(*_args):
-        raise OSError("The file system does not support junctions")
-
-    monkeypatch.setitem(sys.modules, "_winapi", SimpleNamespace(CreateJunction=refuse))
+    refuse_junctions(monkeypatch)
     folder = tmp_path / ("a" * 90) / ("b" * 90) / ("c" * 90)
     folder.mkdir(parents=True)
     source = folder / "calls.vcf"
