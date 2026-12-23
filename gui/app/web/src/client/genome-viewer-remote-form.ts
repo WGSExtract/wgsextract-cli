@@ -40,13 +40,14 @@ export function bindRemoteViewer(root: HTMLElement, text: Text, showStatus: (key
     let connection: RemoteViewerStatus = {};
     const importButton = find<HTMLButtonElement>("[data-remote-import]");
     let busy = false;
+    let viewerBusy = false;
     let actions = 0;
     let statusCheck: symbol | undefined;
     // Choosing a configuration doesn't depend on the saved connection, so a status check leaves
     // that button usable (#3031) and locks the rest until the newest check is answered.
     const updateControls = () => {
         element.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button").forEach((control) => {
-            control.disabled = busy || (statusCheck !== undefined && control !== importButton);
+            control.disabled = viewerBusy || busy || (statusCheck !== undefined && control !== importButton);
         });
     };
     const setConnection = (status: RemoteViewerStatus) => {
@@ -61,7 +62,7 @@ export function bindRemoteViewer(root: HTMLElement, text: Text, showStatus: (key
         find<HTMLElement>("[data-remote-plaintext]").hidden = !status.destination?.startsWith("http:");
     };
     const run = async (action: () => Promise<void>) => {
-        if (busy) return;
+        if (busy || viewerBusy) return;
         busy = true;
         actions += 1;
         updateControls();
@@ -118,7 +119,7 @@ export function bindRemoteViewer(root: HTMLElement, text: Text, showStatus: (key
     });
     form.addEventListener("submit", (event) => {
         event.preventDefault();
-        if (!form.reportValidity() || !connection.id) return;
+        if (statusCheck !== undefined || viewerBusy || !form.reportValidity() || !connection.id) return;
         void run(async () => {
             setBusy(true);
             try {
@@ -140,4 +141,8 @@ export function bindRemoteViewer(root: HTMLElement, text: Text, showStatus: (key
             } finally { setBusy(false); }
         });
     });
+    return (locked: boolean) => {
+        viewerBusy = locked;
+        updateControls();
+    };
 }

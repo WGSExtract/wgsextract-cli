@@ -78,6 +78,7 @@ let cachedLibraryGroups: LibraryTrackGroup[] = [];
 let cachedLibraryTruncated = false;
 let currentPrimaryPath = "";
 let currentExtraTrackPaths: string[] = [];
+let setRemoteViewerBusy: ((busy: boolean) => void) | undefined;
 // A result row's build holds only for the file and position it opened with; editing either drops it.
 let requiredBuild = "";
 const root = document.querySelector<HTMLElement>("#genome-viewer");
@@ -242,7 +243,7 @@ try {
 function bindManualForms(root: HTMLElement, labels: Awaited<ReturnType<typeof genomeViewerLabels>>, navigation: HTMLFormElement, host: HTMLElement) {
     const filesForm = required<HTMLFormElement>("[data-files]");
     const libraryForm = required<HTMLFormElement>("[data-library]");
-    bindRemoteViewer(root, text, status, async (session) => {
+    setRemoteViewerBusy = bindRemoteViewer(root, text, status, async (session) => {
         currentPrimaryPath = "";
         currentExtraTrackPaths = [];
         await openTracks(session.files, session.locus, navigation, host);
@@ -430,7 +431,8 @@ async function openLibrary(form: HTMLFormElement, navigation: HTMLFormElement, h
 }
 
 function setBusy(busy: boolean) {
-    root?.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement>("form input, form button, form textarea").forEach((element) => { element.disabled = busy; });
+    root?.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement>("form:not([data-remote-form]) :is(input, button, textarea)").forEach((element) => { element.disabled = busy; });
+    setRemoteViewerBusy?.(busy);
 }
 
 async function openTracks(files: LocalViewerFiles<File | string>, locus: string, navigation: HTMLFormElement, host: HTMLElement, sessionID?: string) {
