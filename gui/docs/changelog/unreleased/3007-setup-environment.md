@@ -1,10 +1,7 @@
 ## Fixed
 
-- Setup works when started from another activated Pixi environment. If an older
-  Setup saved the wrong environment, the app asks you to run Setup again instead
-  of using it. Setup replaces the saved activation only after capturing the
-  default successfully. When a saved activation is still present, Setup reports
-  which environment it replaced. Source upgrades capture a fresh activation.
-- Developer choices through the daemon's `--python` option or
-  `WGSEXTRACT_APP_DIR`, developer checkouts, and separately managed Python
-  environments remain unchanged.
+- Setup now installs the intended analysis tools even when other Python tools are
+  already active. If an earlier installation selected the wrong tools, the app
+  offers a link to Setup to repair them. Setup keeps the previous selection until
+  the replacement is ready and reports what it replaced.
+- Developer-selected Python installations and source checkouts are unchanged.
