@@ -958,6 +958,10 @@ wgsextract call phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa
   `phased_pct`, `phase_blocks` and `block_n50_bp` (block span = last minus
   first phased position, as `whatshap stats` measures it).
 - Linux and macOS only. LongPhase has no Intel-Mac build; WhatsHap is used there.
+  On Linux ARM64 the packaged LongPhase 2.1.1 (build `h02b7777_0`) never
+  finishes reading its options, so WGS Extract doesn't offer or run it
+  ([#2971, LongPhase ARM64 option parsing](https://github.com/WGSExtract/wgsextract-cli/issues/2971));
+  use `--phaser whatshap`.
 
 Measured on HG002 against the GIAB v4.2.1 phased benchmark
 (`whatshap compare`, all assessed pairs), 4 cores:
