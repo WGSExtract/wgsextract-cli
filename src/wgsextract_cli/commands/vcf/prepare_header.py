@@ -10,6 +10,7 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import IO
 
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.core.utils import WGSExtractError, popen
@@ -51,14 +52,22 @@ class Scan:
     )
 
 
-def scan_records(vcf: str, work: Path, *, check_case: bool = False) -> Scan:
+def scan_records(
+    vcf: str,
+    work: Path,
+    *,
+    check_case: bool = False,
+    stdin: IO[bytes] | None = None,
+) -> Scan:
     """Read every record with bcftools, which also names the INFO, FORMAT and
-    FILTER IDs the header doesn't declare."""
+    FILTER IDs the header doesn't declare. ``stdin`` is ``vcf`` already open,
+    for a bcftools that can't open it by name."""
     scan = Scan()
     err_path = work / "scan.err"
     with err_path.open("wb") as err:
         proc = popen(
-            ["bcftools", "view", "--no-version", "-H", vcf],
+            ["bcftools", "view", "--no-version", "-H", "-" if stdin else vcf],
+            stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=err,
             text=True,
