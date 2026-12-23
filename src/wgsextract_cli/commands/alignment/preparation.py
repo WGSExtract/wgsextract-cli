@@ -325,9 +325,7 @@ def _plan_bwa(
         )
 
     workspace = (
-        workspace_path(aligned_output_path(setup.outdir, setup.r1, job.r2, job.format))
-        if aligner.staged
-        else None
+        workspace_path(setup.output_path(job.format)) if aligner.staged else None
     )
 
     def estimate(command: AlignerCommand, sorting: str) -> PreflightEstimate:

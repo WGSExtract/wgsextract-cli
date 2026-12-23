@@ -1,3 +1,4 @@
+import platform
 import re
 import shutil
 import subprocess
@@ -87,10 +88,10 @@ def get_tool_path(tool: str, *, fresh: bool = False) -> str | None:
     Reports pass ``fresh=True`` to pick up external environment changes.
     """
     if tool.startswith("wgse-") and sys.platform == "darwin":
-        from wgsextract_cli.core.native_aligners import MAC_PACKAGES, build_path
+        from wgsextract_cli.core._mac_aligner_paths import MAC_PACKAGES, build_path
 
         if tool in MAC_PACKAGES:
-            return build_path(tool)
+            return build_path(tool, prefix=sys.prefix, machine=platform.machine())
     if tool == "java17":
         return _java17_path(fresh=fresh)
     if tool == "granite":
