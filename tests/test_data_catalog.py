@@ -945,6 +945,7 @@ def test_ref_list_prefers_merged_catalog_size_over_pinned_fallback(
                 "label": pinned["label"],
                 "sha256": SHA_B,
                 "size": new_size,
+                "revision": 2,
                 "min_app_version": "0.17.0",
             }
         ]
@@ -1058,3 +1059,88 @@ def test_online_only_cache_and_ybrowse_manifest_do_not_recall(
     (snap / "manifest.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(ybrowse_core, "reference_read", _raise_online_only)
     assert _ybrowse_snapshot_date(snap) == "2026-10-01"
+
+
+def test_stale_cached_catalog_does_not_override_newer_bundled_genome() -> None:
+    from wgsextract_cli.core.ref_library.catalog import merge_genome_catalog
+
+    bundled = [
+        {
+            "code": "HS38",
+            "source": "NIH",
+            "final": "hs38.fa.gz",
+            "url": "https://new-bundled.example.org/hs38.fa.gz",
+            "label": "GRCh38",
+            "sha256": SHA_B,
+        }
+    ]
+    stale_remote = [
+        {
+            "code": "HS38",
+            "source": "NIH",
+            "final": "hs38.fa.gz",
+            "url": "https://old-cached.example.org/hs38.fa.gz",
+            "label": "GRCh38",
+            "sha256": SHA_A,
+            "min_app_version": "0.18.0",
+            "revision": 1,
+        }
+    ]
+    # Cached catalog from v0.18.0 must not revert bundled v0.19.0 URL/checksum.
+    merged_stale = merge_genome_catalog(
+        bundled,
+        stale_remote,
+        catalog_version="v0.18.0",
+        app_version="0.19.0",
+    )
+    assert merged_stale[0]["url"] == "https://new-bundled.example.org/hs38.fa.gz"
+    assert merged_stale[0]["sha256"] == SHA_B
+
+    # A bumped out-of-band revision (> 1) still overrides the bundled row.
+    fresher_remote = [{**stale_remote[0], "revision": 2}]
+    merged_fresh = merge_genome_catalog(
+        bundled,
+        fresher_remote,
+        catalog_version="v0.18.0",
+        app_version="0.19.0",
+    )
+    assert merged_fresh[0]["url"] == "https://old-cached.example.org/hs38.fa.gz"
+    assert merged_fresh[0]["sha256"] == SHA_A
+
+
+def test_bootstrap_upgrade_skips_in_library_symlinked_template_dir(
+    tmp_path: Path,
+) -> None:
+    import io
+    import tarfile
+
+    from wgsextract_cli.core.ref_library.bootstrap_scope import (
+        BOOTSTRAP_REPLACE_FILES,
+        BOOTSTRAP_REPLACE_PREFIXES,
+    )
+    from wgsextract_cli.core.ref_library.processing import extract_archive_keep_existing
+
+    reflib = tmp_path / "reflib"
+    user_dir = reflib / "my_custom_templates"
+    user_dir.mkdir(parents=True)
+    user_target = user_dir / "sample.csv"
+    user_target.write_text("user-owned-content\n", encoding="utf-8")
+    (reflib / "microarray").mkdir(parents=True)
+    (reflib / "microarray" / "raw_file_templates").symlink_to(
+        user_dir, target_is_directory=True
+    )
+
+    archive = tmp_path / "flat-bootstrap.tar.gz"
+    payload = b"overwritten-by-archive\n"
+    with tarfile.open(archive, "w:gz") as tar:
+        info = tarfile.TarInfo(name="microarray/raw_file_templates/sample.csv")
+        info.size = len(payload)
+        tar.addfile(info, io.BytesIO(payload))
+
+    extract_archive_keep_existing(
+        str(archive),
+        str(reflib),
+        replace_files=BOOTSTRAP_REPLACE_FILES,
+        replace_prefixes=BOOTSTRAP_REPLACE_PREFIXES,
+    )
+    assert user_target.read_text(encoding="utf-8") == "user-owned-content\n"

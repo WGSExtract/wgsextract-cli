@@ -971,6 +971,15 @@ def _download_bootstrap_archive(
     return False
 
 
+def _has_symlink_ancestor_or_self(dest_root: Path, name: PurePosixPath) -> bool:
+    current = dest_root
+    for part in name.parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 def _should_replace_bootstrap_member(
     name: PurePosixPath,
     replace_files: frozenset[str],
@@ -1012,12 +1021,16 @@ def extract_archive_keep_existing(
                 or "__MACOSX" in name.parts
             ):
                 continue
+            if name.is_absolute() or ".." in name.parts:
+                raise WGSExtractError(f"Unsafe path in archive: {member.name}")
+            if (replace_files or replace_prefixes) and _has_symlink_ancestor_or_self(
+                dest_root, name
+            ):
+                continue
             raw_target = dest_root / name
             target = raw_target.resolve()
             if (
-                name.is_absolute()
-                or ".." in name.parts
-                or not target.is_relative_to(dest_root)
+                not target.is_relative_to(dest_root)
                 or not read_scope.may_follow(raw_target)
                 or not read_scope.may_follow(target)
             ):

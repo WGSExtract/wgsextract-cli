@@ -249,11 +249,39 @@ def _genome_terms(
     }
 
 
+def _remote_genome_is_fresher(
+    entry: Mapping[str, Any],
+    *,
+    catalog_version: str | None,
+    app_version: str | None,
+) -> bool:
+    """Return True when a remote genome entry should override a bundled row."""
+    revision = entry.get("revision")
+    if isinstance(revision, int) and not isinstance(revision, bool) and revision > 1:
+        return True
+    if not app_version:
+        return True
+    from wgsextract_cli.core.data_catalog import compare_versions, parse_version
+
+    min_ver = entry.get("min_app_version")
+    if isinstance(min_ver, str):
+        cmp_min = compare_versions(min_ver, app_version)
+        if cmp_min is not None and cmp_min >= 0:
+            return True
+    if isinstance(catalog_version, str) and parse_version(catalog_version) is not None:
+        cmp_cat = compare_versions(catalog_version, app_version)
+        if cmp_cat is not None:
+            return cmp_cat >= 0
+    return False
+
+
 def merge_genome_catalog(
     bundled: Sequence[Mapping[str, Any]],
     remote_entries: Sequence[Mapping[str, Any]],
     *,
     terms_by_code: Mapping[str, dict[str, str]] | None = None,
+    catalog_version: str | None = None,
+    app_version: str | None = None,
 ) -> list[dict[str, Any]]:
     """Merge compatible remote genome entries onto the bundled catalog.
 
@@ -295,6 +323,10 @@ def merge_genome_catalog(
                     final,
                     existing["final"],
                 )
+                continue
+            if not _remote_genome_is_fresher(
+                entry, catalog_version=catalog_version, app_version=app_version
+            ):
                 continue
             for field in (
                 "tag",
@@ -392,7 +424,17 @@ def _load_merged_genomes(
     remote_entries = compatible_genomes(remote_catalog, app_version=app_version)
     if not remote_entries:
         return genomes
-    return merge_genome_catalog(genomes, remote_entries, terms_by_code=terms_by_code)
+    return merge_genome_catalog(
+        genomes,
+        remote_entries,
+        terms_by_code=terms_by_code,
+        catalog_version=(
+            str(remote_catalog["catalog_version"])
+            if remote_catalog and remote_catalog.get("catalog_version")
+            else None
+        ),
+        app_version=app_version,
+    )
 
 
 class _AvailableGenomesLoader:
