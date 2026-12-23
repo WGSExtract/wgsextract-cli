@@ -121,7 +121,14 @@ def _echo_tool(
         if code:
             lines.append(f"exit {code}")
         return _sh_tool(host, name, "\n".join(lines))
-    if not err and code == 0 and len(out) == 1 and out[0].isascii():
+    if (
+        not err
+        and code == 0
+        and len(out) == 1
+        and out[0].isascii()
+        and out[0].strip().lower() not in {"", "on", "off"}
+        and not any(char in out[0] for char in '&|<>^()%!"\r\n')
+    ):
         host.mkdir(parents=True, exist_ok=True)
         launcher = host / f"{name}.cmd"
         launcher.write_bytes(f"@echo {out[0]}\r\n".encode("ascii"))
@@ -1154,9 +1161,10 @@ def test_2969_debug_dependency_info_hides_unknown(host, caplog):
     executable = _echo_tool(host, "fastp", out=("Preparing cache",))
     with caplog.at_level(logging.DEBUG):
         dependency_checks.log_dependency_info(["fastp"])
-    assert (
-        f"Dependency: fastp -> {executable} (version not reported)" in caplog.messages
-    )
+    # Windows resolves PATHEXT's .CMD spelling on a case-insensitive filesystem.
+    resolved = shutil.which("fastp")
+    assert resolved is not None and Path(resolved) == Path(executable)
+    assert f"Dependency: fastp -> {resolved} (version not reported)" in caplog.messages
 
 
 def test_2969_fastvep_gate_explains_unreported_version(host):
@@ -1194,3 +1202,22 @@ def test_2969_bonefish_gate_explains_unreported_version(host, unknown):
         "Update the samtools on PATH (found version not reported)."
     )
     assert str(error.value) == expected
+
+
+@pytest.mark.parametrize(
+    "banner", ["requires Python > 3.8", "version %PATH%", "tool & echo extra", "on", ""]
+)
+def test_echo_tool_preserves_literal_banner(host, tmp_path, banner):
+    """Version banners are data, not cmd.exe redirections or echo switches."""
+    executable = _echo_tool(host, "banner", out=(banner,))
+    result = subprocess.run(
+        [executable],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=10,
+    )
+    assert result.stdout == banner + "\n"
+    assert not result.stderr
