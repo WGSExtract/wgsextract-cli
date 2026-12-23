@@ -16,6 +16,7 @@ source:
     # pipes or sockets, and no unused global named `stat`.
     - patches/0001-windows-native-build.patch
     - patches/0002-index64-chunked-io.patch
+    - patches/0003-length-sized-index-paths.patch
 
 build:
   number: 2
