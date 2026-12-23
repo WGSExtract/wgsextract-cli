@@ -137,7 +137,7 @@ def host_is_arm64() -> bool:
         if (native := windows_native_machine()) is not None:
             return native == IMAGE_FILE_MACHINE_ARM64
     elif sys.platform == "darwin":
-        from wgsextract_cli.core.native_support import _apple_silicon
+        from wgsextract_cli.core.native_host import _apple_silicon
 
         return _apple_silicon()
     return platform.machine().lower() in {"arm64", "aarch64"}
@@ -274,14 +274,14 @@ def imputation_host_supported() -> bool:
 def _x86_deepvariant_host() -> bool:
     """Whether Google's run_deepvariant (x86-64) can be used: ARM64 hosts
     run the native image instead (`call small --caller deepvariant`, `tools check`)."""
-    from wgsextract_cli.core.native_support import is_arm64_docker_host
+    from wgsextract_cli.core.native_host import is_arm64_docker_host
 
     return not is_arm64_docker_host()
 
 
 def _native_deepvariant_host() -> bool:
     """Whether wgse-deepvariant (Apple Silicon, Linux x86-64) can be used."""
-    from wgsextract_cli.core.native_support import is_arm64_docker_host
+    from wgsextract_cli.core.native_host import is_arm64_docker_host
 
     if sys.platform == "darwin":
         return is_arm64_docker_host()
