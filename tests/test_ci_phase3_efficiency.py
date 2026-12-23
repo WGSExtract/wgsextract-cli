@@ -484,6 +484,8 @@ def test_2292_p3_test_install_sh_syntax() -> None:
 def test_2977_hosted_counts_remain_explicit_when_free_memory_varies() -> None:
     import yaml
 
+    from tests.test_intel_macos_release_only import render_matrix_array
+
     # Contract: hosted scheduling is calibrated for logical CPUs, not free RAM.
     parallel_jobs = set()
     for workflow in WORKFLOWS.glob("*.yml"):
@@ -530,7 +532,9 @@ def test_2977_hosted_counts_remain_explicit_when_free_memory_varies() -> None:
     cross = next(
         job for job in gui.values() if job.get("runs-on") == "${{ matrix.os }}"
     )
-    includes = cross["strategy"]["matrix"]["include"]
+    includes = render_matrix_array(
+        cross["strategy"]["matrix"]["include"], {"needs.mac-cert.outputs.certified": ""}
+    )
     assert {row["os"]: row["workers"] for row in includes} == {
         "macos-26": 2,
         "windows-latest": 3,

@@ -78,7 +78,7 @@ def test_glimpse2_pr_build_routing(paths: list[str], expected: set[str]) -> None
     jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
     started = set()
     for job, output in (("build", "win64"), ("build-arm64", "arm64")):
-        if jobs[job].get("needs") != "changes":
+        if "changes" not in jobs[job].get("needs", []):
             # Workflow-level path filtering alone cannot skip an individual job.
             started.add(job)
             continue

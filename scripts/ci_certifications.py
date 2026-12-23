@@ -13,6 +13,21 @@ from typing import Any
 
 PLATFORMS = ("linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64")
 CONTEXTS = {f"local-ci/{name}" for name in (*PLATFORMS, "generic")}
+MACOS_PR_JOBS = {
+    "glimpse2": "build-arm64",
+    "mimalloc": "build",
+    "fastvep": "build",
+    "vep_rs": "build",
+    "gui-rust": "rust",
+    "gui-ci": "test",
+    "gui-dev-setup": "setup",
+    "dev_setup": "setup",
+}
+MACOS_PR_LAYERS = {
+    workflow: f"macos/{workflow}/{job}" for workflow, job in MACOS_PR_JOBS.items()
+}
+ARTIFACT_BUILDS = {"glimpse2", "mimalloc", "fastvep", "vep_rs", "gui-dev-setup"}
+BUILD_CONTEXTS = {f"local-ci/{layer}" for layer in MACOS_PR_LAYERS.values()}
 WRITERS = {"write", "maintain", "admin"}
 RELEASE_MACOS = "macos-arm64"
 RELEASE_TAG_PATTERN = r"v\d+\.\d+\.\d+"
@@ -178,7 +193,9 @@ def macos_release_certified(
 
 
 def certifications(
-    repository: str, event: dict[str, Any], api: Callable[[str], Any] = gh_api
+    repository: str,
+    event: dict[str, Any],
+    api: Callable[[str], Any] = gh_api,
 ) -> set[str]:
     """Only the latest status per context, on a same-repository PR head, counts."""
     pr = event.get("pull_request", {})
@@ -203,7 +220,21 @@ def certifications(
             or trusted["sha"] != candidate.get("sha")
         ):
             return set()
-        return set(commit_certifications(repository, sha, api))
+        statuses = commit_certifications(
+            repository, sha, api, contexts=CONTEXTS | BUILD_CONTEXTS
+        )
+        valid = set(statuses)
+        # Two full unpadded base64url digests fit GitHub's 140-character limit.
+        digest = r"[A-Za-z0-9_-]{43}"
+        for build, layer in MACOS_PR_LAYERS.items():
+            description = statuses.get(layer, {}).get("description")
+            artifact = digest if build in ARTIFACT_BUILDS else "-"
+            if not isinstance(description, str) or not re.fullmatch(
+                rf"[a-z0-9][a-z0-9.-]{{0,23}} \d{{1,6}}s sha256:log={digest} art={artifact}",
+                description,
+            ):
+                valid.discard(layer)
+        return valid
     except (
         subprocess.SubprocessError,
         OSError,
@@ -220,11 +251,16 @@ def main() -> None:
     parser.add_argument("--event", type=Path, required=True)
     parser.add_argument("--repository", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--build", choices=MACOS_PR_JOBS)
     args = parser.parse_args()
     valid = certifications(
         args.repository, json.loads(args.event.read_text(encoding="utf-8"))
     )
     with args.output.open("a", encoding="utf-8") as stream:
+        if args.build:
+            certified = MACOS_PR_LAYERS[args.build] in valid
+            stream.write(f"certified={str(certified).lower()}\n")
+            return
         for name in (*PLATFORMS, "generic"):
             stream.write(f"{name.replace('-', '_')}={str(name in valid).lower()}\n")
     print("Writer-certified layers:", ", ".join(sorted(valid)) or "none")

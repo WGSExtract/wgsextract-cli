@@ -10,7 +10,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
-from scripts.ci_certifications import certifications
+from scripts.ci_certifications import MACOS_PR_LAYERS, certifications
 from scripts.ci_changes import glimpse2_routes, routes
 from scripts.ci_select_tests import os_selection, ready_test_selection, select_tests
 from scripts.ci_test_shards import LANES
@@ -256,15 +256,19 @@ def forecast(
         cli = routes(paths)["cli"]
         tests = ready_test_selection(paths, select_tests(paths))
         lanes = os_selection(paths, tests, cli=cli)
+        valid = (
+            certifications(repository, {"pull_request": pull}, api)
+            if check_certificate and (result or lanes["macos"])
+            else set()
+        )
+        for workflow, layer in MACOS_PR_LAYERS.items():
+            if layer in valid:
+                result.pop(f"{workflow}.yml", None)
         if could_move(files):
             # Only the hosted merge tree can prove a pure move. Never assume
             # its separate hosted import/collection guard is certified.
             result[AREA] = AREA_SHARDS
-        elif lanes["macos"] and (
-            not check_certificate
-            or "macos-arm64"
-            not in certifications(repository, {"pull_request": pull}, api)
-        ):
+        elif lanes["macos"] and "macos-arm64" not in valid:
             result[AREA] = AREA_SHARDS if cli else 1
         return result
     except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):

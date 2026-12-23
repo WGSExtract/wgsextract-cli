@@ -103,6 +103,8 @@ def test_1576_remote_host_lock_is_bound_to_controller_pid(
 
 def attestations(
     *,
+    context: str = "local-ci/linux-x64",
+    description: str = "",
     fork: bool = False,
     state: str = "success",
     stale: bool = False,
@@ -139,7 +141,8 @@ def attestations(
             return {"permission": permission}
         if "/statuses?" in endpoint:
             status = {
-                "context": "local-ci/linux-x64",
+                "context": context,
+                "description": description,
                 "state": state,
                 "url": f"https://api.github.com/repos/{repository}/statuses/abc",
                 "creator": {"login": "certifier"},
@@ -371,7 +374,7 @@ def test_923_attestations_do_not_break_landing_when_ready_run_proves_coverage(
     assert not checks_ready(checks, run_id=10, runs=runs)
 
 
-@pytest.mark.parametrize("layer", ["linux-x64", "generic"])
+@pytest.mark.parametrize("layer", ["linux-x64", "generic", "macos/mimalloc/build"])
 def test_951_setup_error_does_not_block_passing_hosted_ready_run(layer: str) -> None:
     url = "https://github.com/owner/repo/actions/runs/10/job/"
     checks = [

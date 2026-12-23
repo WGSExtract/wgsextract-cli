@@ -680,6 +680,22 @@ def test_1929_standalone_mac_forecasts_follow_ready_workflow_path_filters() -> N
         }, workflow
 
 
+def test_certified_build_only_releases_its_own_mac_slot(capsys: Any) -> None:
+    endpoints = mac_route("success", path=".github/actions/setup-pixi/action.yml")
+    statuses = endpoints[f"repos/{REPO}/commits/{PR_HEAD}/statuses?per_page=100&page=1"]
+    statuses.append(
+        {
+            **statuses[0],
+            "context": "local-ci/macos/glimpse2/build-arm64",
+            "description": f"mini 45s sha256:log={'a' * 43} art={'b' * 43}",
+        }
+    )
+    fake = FakeActions(snapshot(endpoints=endpoints))
+    _, report, _ = invoke(fake, "--pr", "2", capsys=capsys)
+    assert "glimpse2.yml" not in report["macos"]["candidate"]
+    assert report["macos"]["candidate"]["mimalloc.yml"] == 1
+
+
 @pytest.mark.parametrize(
     ("path", "expected_slots"),
     [

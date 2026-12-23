@@ -1,0 +1,103 @@
+"""Only a verified per-job status removes the matching Apple silicon job."""
+
+import hashlib
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from scripts import ci_certify_remote as remote
+from scripts.ci_certifications import MACOS_PR_JOBS
+from scripts.ci_macos_pr_build import run_steps
+from tests.test_ci_certify import attestations
+from tests.test_github_actions_policy import matches_workflow_condition
+from tests.test_intel_macos_release_only import render_matrix_array
+
+CI_POLICY = True
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"fork": True},
+        {"permission": "read"},
+        {"state": "pending"},
+        {"stale": True},
+        {"failed_latest": True},
+        {"changed_verifier": True},
+        {"missing_verifier": True},
+    ],
+)
+def test_writer_build_evidence_is_bound_to_job_and_head(
+    tmp_path: Path, invalid: dict[str, Any]
+) -> None:
+    log = tmp_path / "run.log"
+    log.write_bytes(b"tested")
+    summary = remote.build_summary("mini", 42, log, "ab" * 32)
+    context = "local-ci/macos/glimpse2/build-arm64"
+    assert attestations(context=context, description=summary) == {
+        "macos/glimpse2/build-arm64"
+    }
+    assert not attestations(context=context, description=summary, **invalid)
+    assert not attestations(context=context, description=summary[:-1])
+
+
+@pytest.mark.parametrize("workflow", MACOS_PR_JOBS)
+def test_only_certified_mac_row_is_omitted(workflow: str) -> None:
+    path = Path(".github/workflows", f"{workflow}.yml")
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    assert jobs["mac-cert"]["with"]["workflow"] == workflow
+    job = jobs[MACOS_PR_JOBS[workflow]]
+    assert "mac-cert" in job["needs"]
+
+    def rows(value: str) -> list[Any]:
+        context = {
+            "needs.mac-cert.outputs.certified": value,
+            "github.event_name": "pull_request",
+            "inputs.release_tag": "",
+        }
+        if "strategy" not in job:
+            return (
+                [job["runs-on"]]
+                if matches_workflow_condition(
+                    job["if"][3:-2],
+                    {
+                        **context,
+                        "cancelled()": False,
+                        "github.event.pull_request.draft": False,
+                        "true": True,
+                    },
+                )
+                else []
+            )
+        matrix = job["strategy"]["matrix"]
+        return render_matrix_array(matrix.get("include") or matrix["os"], context)
+
+    hosted = rows("")
+    assert rows("false") == hosted
+    others = [row for row in hosted if "macos-26" not in str(row)]
+    assert len(others) == len(hosted) - 1
+    assert rows("true") == others
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="Requires Bash")
+def test_recipe_failure_cannot_reuse_a_package(tmp_path: Path) -> None:
+    workflow = tmp_path / ".github/workflows/mimalloc.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(
+        "jobs:\n  build:\n    timeout-minutes: 1\n    steps:\n"
+        "      - run: printf package > candidate.conda\n"
+        "      - uses: actions/upload-artifact@sha\n"
+        "        with: {path: '*.conda'}\n",
+        encoding="utf-8",
+    )
+    assert run_steps(tmp_path, "mimalloc") == hashlib.sha256(b"package").hexdigest()
+    workflow.write_text(
+        workflow.read_text(encoding="utf-8").replace("printf package", "exit 1"),
+        encoding="utf-8",
+    )
+    with pytest.raises(subprocess.CalledProcessError):
+        run_steps(tmp_path, "mimalloc")

@@ -338,6 +338,7 @@ def certify(
     generic: bool = False,
     config: Path = Path("config.toml"),
     prepared_only: bool = False,
+    builds: list[str] | None = None,
 ) -> None:
     certify_remote(
         REPOSITORY,
@@ -349,9 +350,42 @@ def certify(
             remote=remote,
             remote_config=config,
             prepared_only=prepared_only,
+            builds=builds,
             workers=1,
         ),
     )
+
+
+@pytest.mark.parametrize(
+    ("options", "success"),
+    [
+        ({"result_extra": {"artifact": "ac" * 32}}, True),
+        ({"result_extra": {"artifact": "ac" * 32}, "moved_pr": True}, False),
+        ({"result_extra": {"artifact": "ac" * 32}, "binding": "d" * 40}, False),
+        ({"result_extra": {"artifact": "-"}}, False),
+    ],
+)
+def test_mac_build_publishes_only_bound_evidence(
+    remote_pr: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    options: dict[str, Any],
+    success: bool,
+) -> None:
+    statuses, locks = transport(
+        monkeypatch, remote_pr, layer="macos/mimalloc/build", **options
+    )
+    if success:
+        certify(remote_pr, builds=["mimalloc"])
+        assert [status["state"] for status in statuses] == ["pending", "success"]
+        assert "sha256:log=" in statuses[-1]["description"]
+    else:
+        with pytest.raises(ValueError):
+            certify(remote_pr, builds=["mimalloc"])
+        assert [status["state"] for status in statuses] == ["pending", "error"]
+    assert {status["context"] for status in statuses} == {
+        "local-ci/macos/mimalloc/build"
+    }
+    assert locks == ["lock", "unlock"]
 
 
 def test_972_remote_success_streams_and_posts_local_log_digest(
