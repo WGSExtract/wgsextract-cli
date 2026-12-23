@@ -9,6 +9,35 @@ import (
 	"testing"
 )
 
+func TestOwnershipRefusesLinkedCatalogBeyondFileLimit(t *testing.T) {
+	base := realTempDir(t)
+	root := filepath.Join(base, "people")
+	file := filepath.Join(root, "sample.fastq")
+	writeFile(t, file, []byte("@sample\nACGT\n+\nIIII\n"))
+	target := filepath.Join(base, "outside.toml")
+	writeFile(t, target, []byte("[entry]\nname = \"Outside\"\n"))
+	link := filepath.Join(root, "Original", GenomeConfigFileName)
+	if err := os.Mkdir(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(Options{AllowedRoots: []string{root}, MyGenomesRoot: root, MaxFiles: 1})
+	defer svc.Close()
+	lib, err := svc.Snapshot(t.Context(), SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.MoveFilePerson(t.Context(), PathID(file), MoveFilePersonRequest{Version: lib.Version, Name: "New"})
+	if ae, ok := AsAPIError(err); !ok || ae.Code != "library_truncated" || ae.Reason != "link" || ae.Path != link {
+		t.Fatalf("expected the linked catalog to block the edit, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "New")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected destination: %v", err)
+	}
+}
+
 func TestMutationsAndDeleteRefuseSymlinkAndRootReplacement(t *testing.T) {
 	ctx := context.Background()
 	svc, allowedRoot, stateDir, _ := newMutationTestFixture(t, true, true)

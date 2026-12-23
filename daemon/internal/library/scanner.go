@@ -3053,6 +3053,10 @@ type mutationInventory struct {
 // scanForMutationLocked performs a fresh confined inventory while s.policyMu.RLock()
 // and s.scanMu.Lock() are held.
 func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory, error) {
+	return s.mutationInventoryLocked(ctx, false)
+}
+
+func (s *Service) mutationInventoryLocked(ctx context.Context, forOwnership bool) (*mutationInventory, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -3070,6 +3074,9 @@ func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory
 	scanRoots := inventoryScanRoots(normRoots, normMG, opts.AllowedRootsAccessOnly)
 
 	regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
+	if forOwnership && (regRes.Status == RegistryOnlineOnly || regRes.Status == RegistryUnreadable) {
+		return nil, ownershipReadError(opts.RegistryPath, regRes.Err)
+	}
 	switch regRes.Status {
 	case RegistryOnlineOnly:
 		return nil, errOnlineOnly("library.json is online-only; make it available offline first.")

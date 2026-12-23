@@ -3,8 +3,10 @@ package library
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -119,76 +121,125 @@ func TestPersonLifecycleAndOptimisticConcurrency(t *testing.T) {
 	}
 }
 
-func TestOwnershipEditsRequireCompleteScan(t *testing.T) {
+func TestOwnershipEditsBeyondFileLimit(t *testing.T) {
+	const claim = "[[files]]\npath = \"../sample.vcf\"\nrole = \"vcf\"\n"
 	for _, operation := range []string{"move", "register"} {
-		t.Run(operation, func(t *testing.T) {
-			ctx := t.Context()
-			base := realTempDir(t)
-			root := filepath.Join(base, "people")
-			file := filepath.Join(root, "sample.vcf")
-			source := filepath.Join(root, "Original", GenomeConfigFileName)
-			dest := filepath.Join(root, "New", GenomeConfigFileName)
-			const catalog = "[[files]]\npath = \"../sample.vcf\"\nrole = \"vcf\"\n"
-			writeFile(t, file, []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
-			writeFile(t, source, []byte(catalog))
-			opts := Options{
-				AllowedRoots:  []string{root},
-				MyGenomesRoot: root,
-				RegistryPath:  filepath.Join(base, "state", "library.json"),
-			}
-			edit := func(svc *Service, version string) error {
-				if operation == "move" {
-					_, err := svc.MoveFilePerson(ctx, PathID(file), MoveFilePersonRequest{Version: version, Name: "New"})
-					return err
+		for _, tc := range []struct {
+			name, catalog, wantCode string
+		}{
+			{"claimed", claim, ""},
+			{"unclaimed", "[entry]\nname = \"Other\"\n", ""},
+			{"unreadable", "[entry\n", "library_truncated"},
+			{"online", claim, "library_truncated"},
+			{"hidden", claim + "hidden = true\n", "file_unlisted"},
+		} {
+			t.Run(operation+"/"+tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				base := realTempDir(t)
+				root := filepath.Join(base, "people")
+				file := filepath.Join(root, "sample.vcf")
+				source := filepath.Join(root, "Original", GenomeConfigFileName)
+				dest := filepath.Join(root, "New", GenomeConfigFileName)
+				writeFile(t, file, []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
+				writeFile(t, source, []byte(tc.catalog))
+				opts := Options{
+					AllowedRoots:  []string{root},
+					MyGenomesRoot: root,
+					RegistryPath:  filepath.Join(base, "state", "library.json"),
+					MaxFiles:      1,
 				}
-				sel, err := svc.ResolveGenomeSelection(ctx, PathID(root), "sample.vcf")
+				if tc.name == "claimed" {
+					opts.MaxFiles = MaxFiles
+					for i := 0; i < MaxFiles; i++ {
+						writeFile(t, filepath.Join(root, fmt.Sprintf("z%04d.fastq", i)), []byte("@sample\nACGT\n+\nIIII\n"))
+					}
+				}
+				if tc.name == "online" {
+					opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) {
+						return path == source, nil
+					}
+				}
+				svc := NewService(opts)
+				defer svc.Close()
+				lib, err := svc.Snapshot(ctx, SnapshotOptions{})
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, err = svc.Register(ctx, RegisterRequest{
-					Version: version, Name: "New", Root: PathID(root), Path: "sample.vcf", FileVersion: sel.FileVersion,
-				})
-				return err
-			}
-			full := NewService(opts)
-			defer full.Close()
-			before, err := full.Snapshot(ctx, SnapshotOptions{})
-			if err != nil || before.Truncated || len(before.People) != 1 || before.People[0].Name != "Original" || len(before.People[0].Files) != 1 {
-				t.Fatalf("expected the original owner on a complete scan: %+v, %v", before, err)
-			}
+				if !lib.Truncated || len(lib.Unassigned) != opts.MaxFiles || len(lib.People) != 0 ||
+					!slices.ContainsFunc(lib.Unassigned, func(f LibraryFile) bool { return f.ID == PathID(file) }) {
+					t.Fatalf("expected loose sample.vcf but no catalog: truncated=%v unassigned=%d people=%d", lib.Truncated, len(lib.Unassigned), len(lib.People))
+				}
+				if operation == "move" {
+					_, err = svc.MoveFilePerson(ctx, PathID(file), MoveFilePersonRequest{Version: lib.Version, Name: "New"})
+				} else {
+					sel, selErr := svc.ResolveGenomeSelection(ctx, PathID(root), "sample.vcf")
+					if selErr != nil {
+						t.Fatal(selErr)
+					}
+					_, err = svc.Register(ctx, RegisterRequest{
+						Version: lib.Version, Name: "New", Root: PathID(root), Path: "sample.vcf", FileVersion: sel.FileVersion,
+					})
+				}
+				if tc.wantCode != "" {
+					if ae, ok := AsAPIError(err); !ok || ae.Status != 409 || ae.Code != tc.wantCode {
+						t.Errorf("expected 409 %s, got %v", tc.wantCode, err)
+					} else if tc.wantCode == "library_truncated" && !strings.Contains(ae.Message, GenomeConfigFileName) {
+						t.Errorf("missing catalog in error: %v", err)
+					}
+					for _, path := range []string{filepath.Dir(dest), opts.RegistryPath} {
+						if _, err := os.Stat(path); !os.IsNotExist(err) {
+							t.Errorf("refused edit must not create %s: %v", path, err)
+						}
+					}
+					if data, err := os.ReadFile(source); err != nil || string(data) != tc.catalog {
+						t.Fatalf("original catalog changed: %q, %v", data, err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				for path, want := range map[string]bool{source: false, dest: true} {
+					data, err := os.ReadFile(path)
+					if err != nil || strings.Contains(string(data), "sample.vcf") != want {
+						t.Errorf("expected %s to claim file=%t: %q, %v", path, want, data, err)
+					}
+				}
+			})
+		}
+	}
+}
 
-			opts.MaxFiles = 1 // Stop after the loose file, before descending into Original.
-			limited := NewService(opts)
-			defer limited.Close()
-			lib, err := limited.Snapshot(ctx, SnapshotOptions{})
-			if err != nil || !lib.Truncated || len(lib.Unassigned) != 1 || lib.Unassigned[0].ID != PathID(file) || len(lib.People) != 0 {
-				t.Fatalf("expected only the apparently unassigned file: %+v, %v", lib, err)
-			}
-			err = edit(limited, lib.Version)
-			if ae, ok := AsAPIError(err); !ok || ae.Status != 409 || ae.Code != "library_truncated" {
-				t.Errorf("expected 409 library_truncated, got %v", err)
-			}
-			for _, path := range []string{filepath.Dir(dest), opts.RegistryPath} {
-				if _, err := os.Stat(path); !os.IsNotExist(err) {
-					t.Errorf("incomplete scan must not create %s: %v", path, err)
-				}
-			}
-			if data, err := os.ReadFile(source); err != nil || string(data) != catalog {
-				t.Fatalf("original catalog changed: %q, %v", data, err)
-			}
-			if data, err := os.ReadFile(dest); err == nil && strings.Contains(string(data), "sample.vcf") {
-				t.Fatal("both the original and new catalogs claim sample.vcf")
-			}
-			if err := edit(full, before.Version); err != nil {
-				t.Fatal(err)
-			}
-			for path, want := range map[string]bool{source: false, dest: true} {
-				data, err := os.ReadFile(path)
-				if err != nil || strings.Contains(string(data), "sample.vcf") != want {
-					t.Errorf("expected %s to claim file=%t: %q, %v", path, want, data, err)
-				}
-			}
-		})
+func TestOwnershipDestinationBeyondFileLimit(t *testing.T) {
+	ctx := t.Context()
+	base := realTempDir(t)
+	root := filepath.Join(base, "people")
+	for _, name := range []string{"one.fastq", "two.fastq"} {
+		writeFile(t, filepath.Join(root, name), []byte("@sample\nACGT\n+\nIIII\n"))
+	}
+	svc := NewService(Options{AllowedRoots: []string{root}, MyGenomesRoot: root, RegistryPath: filepath.Join(base, "state", "library.json"), MaxFiles: 1})
+	defer svc.Close()
+	lib, err := svc.Snapshot(ctx, SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := svc.MoveFilePerson(ctx, PathID(filepath.Join(root, "one.fastq")), MoveFilePersonRequest{Version: lib.Version, Name: "New"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.ResolveGenomeSelection(ctx, PathID(root), "two.fastq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := svc.Register(ctx, RegisterRequest{
+		Version: first.Version, PersonID: first.PersonID, Root: PathID(root), Path: "two.fastq", FileVersion: second.FileVersion,
+	})
+	if err != nil || receipt.PersonID != first.PersonID {
+		t.Fatalf("register into omitted destination: %+v, %v", receipt, err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "New", GenomeConfigFileName))
+	if err != nil || !strings.Contains(string(data), "one.fastq") || !strings.Contains(string(data), "two.fastq") {
+		t.Fatalf("expected both files in one catalog: %q, %v", data, err)
 	}
 }
 

@@ -828,10 +828,15 @@ change again; don't resubmit with a new version automatically. An exact
 retry of the latest successful registration can recover its receipt
 without making another edit.
 
-If the scan reaches a limit, a file may look unassigned even though a
-person's catalog lists it. Registration and reassignment refuse to change
-ownership in that case (409 `library_truncated`). Reduce the number of files
-or folders scanned, then refresh the Library and review the assignment again.
+Registration and reassignment check the registry and each person's catalog
+even when the file list is incomplete. The 2,000-file display limit doesn't
+prevent either edit. A separate check can examine up to 200,000 directory
+entries, 32 levels deep, and 16 MiB of additional catalogs. If it can't
+finish, the server returns 409 `library_truncated` before writing. The error
+includes the affected `path` and a `reason`: `unreadable`, `online_only`,
+`link` or `limit`. Correct the access problem or reduce the folder tree or
+catalog size before trying again. Deleting outputs still requires a complete
+file list.
 
 - To rename a person or change their note, send `{version, name, note}` to
   their edit route. Use an empty string to clear a note.

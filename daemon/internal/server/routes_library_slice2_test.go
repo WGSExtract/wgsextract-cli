@@ -93,6 +93,39 @@ func setupNativeLibraryHTTPServer(t *testing.T, allowDestructive bool) (*Server,
 	return srv, client, ts.URL, remoteBase, remoteCookie, libRoot, wsDir
 }
 
+func TestNativeLibraryOwnershipLimitHTTP(t *testing.T) {
+	_, client, desktopBase, _, _, root, _ := setupNativeLibraryHTTPServer(t, false)
+	headers := map[string]string{auth.APITokenHeader: testDesktopToken}
+	file := filepath.Join(root, "sample.fastq")
+	if err := os.WriteFile(file, []byte("@sample\nACGT\n+\nIIII\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deep := root
+	for range 33 {
+		deep = filepath.Join(deep, "d")
+	}
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, raw := doJSONString(t, client, http.MethodGet, desktopBase+"/v1/library?include_unlisted=1", nil, headers)
+	var lib library.Library
+	if err := json.Unmarshal([]byte(raw), &lib); err != nil || !lib.Truncated {
+		t.Fatalf("expected a truncated listing: %s", raw)
+	}
+	resp, raw := doJSONString(t, client, http.MethodPost, desktopBase+"/v1/library/files/"+library.PathID(file)+"/person",
+		map[string]any{"name": "New", "version": lib.Version}, headers)
+	var problem struct {
+		Error struct{ Code, Reason, Path string }
+	}
+	if err := json.Unmarshal([]byte(raw), &problem); err != nil || resp.StatusCode != http.StatusConflict ||
+		problem.Error.Code != "library_truncated" || problem.Error.Reason != "limit" || problem.Error.Path != deep {
+		t.Fatalf("expected ownership limit and folder, got %d: %s", resp.StatusCode, raw)
+	}
+	if _, err := os.Stat(filepath.Join(root, "New")); !os.IsNotExist(err) {
+		t.Fatalf("created a person despite an incomplete ownership check: %v", err)
+	}
+}
+
 func TestNativeLibrarySlice2MutationsBrowseDisksAndDeleteHTTP(t *testing.T) {
 	t.Parallel()
 	_, client, desktopBase, remoteBase, remoteCookie, libRoot, _ := setupNativeLibraryHTTPServer(t, true)

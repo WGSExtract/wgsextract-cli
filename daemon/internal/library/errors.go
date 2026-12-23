@@ -17,6 +17,8 @@ type APIError struct {
 	Status  int
 	Code    string
 	Message string
+	Reason  string
+	Path    string
 }
 
 func (e *APIError) Error() string {
@@ -121,11 +123,11 @@ func errEditLimit() *APIError {
 	return errConflict("This library has reached its edit limit.")
 }
 
-func errLibraryTruncated(action string) *APIError {
+func errLibraryTruncated() *APIError {
 	return &APIError{
 		Status:  http.StatusConflict,
 		Code:    "library_truncated",
-		Message: fmt.Sprintf("Cannot %s while the library scan is truncated. Reduce the number of files or folders to scan, then refresh the library and try again.", action),
+		Message: "Cannot delete generated outputs while the library scan is truncated.",
 	}
 }
 

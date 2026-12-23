@@ -64,7 +64,7 @@ var formatIndexRules = []formatIndexRule{
 
 func destructiveRemovalBlocker(truncated, provenanceIncomplete, provenanceOnlineOnly bool) error {
 	if truncated {
-		return errLibraryTruncated("delete generated outputs")
+		return errLibraryTruncated()
 	}
 	if provenanceOnlineOnly {
 		return errProvenanceIncomplete(true)
