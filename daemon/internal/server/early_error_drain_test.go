@@ -108,10 +108,9 @@ func newTestDesktopServerForDrain(t *testing.T) *Server {
 		t.Fatalf("GenerateAPIToken(mcp): %v", err)
 	}
 	srv, err := New(Config{
-		MCPJobManager: newTestMCPManager(t, false),
-		APIToken:      token,
-		MCPEnabled:    true,
-		MCPToken:      mcpToken,
+		APIToken:   token,
+		MCPEnabled: true,
+		MCPToken:   mcpToken,
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
