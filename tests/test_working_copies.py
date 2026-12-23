@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
@@ -1215,12 +1215,41 @@ def test_2082_drive_type_reads_platform_volume(
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(Path, "drive", property(lambda _: "C:"))
     monkeypatch.setattr(storage_placement, "windows_remote_drive", lambda _: False)
+    monkeypatch.setattr(drives, "_windows_volume_properties", lambda _: None)
     monkeypatch.setattr(
         drives,
         "command_bytes",
         lambda *argv: b"/dev/test ext4\n" if argv[0] == "findmnt" else output,
     )
     assert drives.drive_speed(tmp_path) == expected
+
+
+@pytest.mark.parametrize(
+    ("properties", "expected"),
+    [
+        ((7, False), "slow"),  # USB SSD
+        ((17, None), "fast"),  # NVMe
+        ((11, False), "fast"),  # SATA SSD
+        ((11, True), "slow"),  # SATA hard disk
+        ((11, None), "asked"),
+        ((14, False), "asked"),  # virtual disk
+        (None, "asked"),
+    ],
+)
+def test_2297_windows_drive_type_starts_powershell_only_without_a_volume_answer(
+    monkeypatch, properties, expected
+):
+    monkeypatch.setattr(drives, "_windows_volume_properties", lambda _: properties)
+    monkeypatch.setattr(drives, "find_runtime", lambda *_names: "powershell")
+    asked = []
+    monkeypatch.setattr(drives, "command_bytes", lambda *argv: asked.append(argv))
+    speed = drives._windows_speed(PureWindowsPath("D:/genomes"))
+    assert ("asked" if asked else speed) == expected
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows volume query")
+def test_2297_windows_volume_answers_for_its_own_drive(tmp_path):
+    assert drives._windows_volume_properties(tmp_path.drive[0]) is not None
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Linux mount table uses POSIX paths")

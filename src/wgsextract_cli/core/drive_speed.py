@@ -5,6 +5,7 @@ import os
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -151,10 +152,98 @@ def _mac_speed(path: Path) -> DriveSpeed:
     return "fast" if info.get("SolidState") is True else "unknown"
 
 
+# STORAGE_BUS_TYPE: iSCSI, USB, SD and MMC; NVMe; then virtual disks and Storage
+# Spaces, whose seek penalty does not describe the disks behind them.
+_SLOW_BUSES = frozenset({7, 9, 12, 13})
+_NVME_BUS = 17
+_VIRTUAL_BUSES = frozenset({14, 15, 16})
+
+
+def _windows_volume_properties(drive: str) -> tuple[int, bool | None] | None:
+    """The volume's bus type and whether seeks cost time, from its driver.
+
+    Needs no administrator rights and answers at once; the storage cmdlets take
+    seconds to load.
+    """
+    if sys.platform == "win32":
+        from ctypes import WinDLL, byref, create_string_buffer
+        from ctypes.wintypes import BOOL, DWORD, HANDLE, LPCWSTR, LPDWORD, LPVOID
+
+        try:
+            kernel = WinDLL("kernel32")
+        except OSError:
+            return None
+        create = kernel.CreateFileW
+        create.argtypes = (LPCWSTR, DWORD, DWORD, LPVOID, DWORD, DWORD, HANDLE)
+        create.restype = HANDLE
+        control = kernel.DeviceIoControl
+        control.argtypes = (
+            HANDLE,
+            DWORD,
+            LPVOID,
+            DWORD,
+            LPVOID,
+            DWORD,
+            LPDWORD,
+            LPVOID,
+        )
+        control.restype = BOOL
+        close = kernel.CloseHandle
+        close.argtypes = (HANDLE,)
+        # No access rights, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING.
+        volume = create(rf"\\.\{drive}:", 0, 0x3, None, 3, 0, None)
+        if volume in (None, HANDLE(-1).value):
+            return None
+
+        def query(property_id: int, needed: int) -> bytes | None:
+            # STORAGE_PROPERTY_QUERY for IOCTL_STORAGE_QUERY_PROPERTY.
+            request = struct.pack("<III", property_id, 0, 0)
+            reply = create_string_buffer(1024)
+            size = DWORD()
+            answered = control(
+                volume,
+                0x2D1400,
+                request,
+                len(request),
+                reply,
+                len(reply),
+                byref(size),
+                None,
+            )
+            return reply.raw if answered and size.value >= needed else None
+
+        try:
+            device = query(0, 32)  # STORAGE_DEVICE_DESCRIPTOR
+            seek = query(7, 9)  # DEVICE_SEEK_PENALTY_DESCRIPTOR
+        finally:
+            close(volume)
+        if device is None:
+            return None
+        (bus,) = struct.unpack_from("<I", device, 28)
+        return bus, None if seek is None else bool(seek[8])
+    return None
+
+
+def _windows_volume_speed(drive: str) -> DriveSpeed:
+    properties = _windows_volume_properties(drive)
+    if properties is None:
+        return "unknown"
+    bus, seek_penalty = properties
+    if bus in _SLOW_BUSES:
+        return "slow"
+    if bus == _NVME_BUS:
+        return "fast"
+    if bus in _VIRTUAL_BUSES or seek_penalty is None:
+        return "unknown"
+    return "slow" if seek_penalty else "fast"
+
+
 def _windows_speed(path: Path) -> DriveSpeed:
     drive = path.drive.rstrip(":")
     if not re.fullmatch(r"[a-zA-Z]", drive):
         return "unknown"
+    if (speed := _windows_volume_speed(drive)) != "unknown":
+        return speed
     query = (
         f"$d = Get-Partition -DriveLetter '{drive}' | Get-Disk; "
         "$p = @(Get-PhysicalDisk | Where-Object { "
