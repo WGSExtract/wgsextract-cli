@@ -201,28 +201,34 @@ def pytest_worker_options(
     """Keep pytest flags ahead of certification, environment and default counts."""
     options = [*shlex.split(env.get("PYTEST_ADDOPTS", "")), *command]
     count: str | None = None
-    maximum = False
+    maximum: str | None = None
     for index, option in enumerate(options):
+        value: str | None = None
         if option in {"-n", "--numprocesses"} and index + 1 < len(options):
-            count = options[index + 1]
+            value = options[index + 1]
         elif option.startswith("--numprocesses="):
-            count = option.partition("=")[2]
+            value = option.partition("=")[2]
         elif option.startswith("-n") and not option.startswith("--"):
-            count = option[2:]
-        if option == "--maxprocesses" or option.startswith("--maxprocesses="):
-            maximum = True
-    if count is not None and count not in {"auto", "logical"}:
-        return []
-    if workers is None:
-        try:
-            workers = int(env.get("PYTEST_XDIST_AUTO_NUM_WORKERS", ""))
-        except ValueError:
-            pass
-    return [
-        "-n",
-        str(workers) if workers is not None else "logical",
-        *(["--maxprocesses=4"] if workers is None and not maximum else []),
-    ]
+            value = option[2:]
+        # Task defaults such as test-ci's -n logical must not erase a numeric
+        # PYTEST_ADDOPTS choice. Later numeric command options still win.
+        if value is not None and value not in {"auto", "logical"}:
+            count = value
+        if option == "--maxprocesses" and index + 1 < len(options):
+            maximum = options[index + 1]
+        elif option.startswith("--maxprocesses="):
+            maximum = option.partition("=")[2]
+    if count is None:
+        if workers is None:
+            try:
+                workers = int(env.get("PYTEST_XDIST_AUTO_NUM_WORKERS", ""))
+            except ValueError:
+                pass
+        count = str(workers) if workers is not None else "logical"
+        if workers is None and maximum is None:
+            maximum = "4"
+    # Repeat explicit settings after the task's own command-line defaults.
+    return ["-n", count, *(["--maxprocesses", maximum] if maximum is not None else [])]
 
 
 def run_layer_result(

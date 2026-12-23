@@ -1369,7 +1369,9 @@ a failing CodeQL app check.
 Each OS runs all tiers with `-n logical --dist loadgroup`. Hosted jobs explicitly
 set `PYTEST_XDIST_AUTO_NUM_WORKERS` to preserve one worker per vCPU: four on
 Ubuntu, Windows x64 and Linux ARM64, three on the 7 GB macOS runner. These counts
-remain aligned with the shard planner, irrespective of available RAM. Local
+remain aligned with the shard planner, irrespective of available RAM. The
+Ubuntu/Windows merge-queue smoke job and Ubuntu Pixi-refresh job explicitly
+retain four workers too. Local
 `-n logical` and `-n auto` use the shared memory budget unless an explicit worker
 count or the xdist environment override is supplied. Without that override,
 `auto` starts from physical cores and `logical` from vCPUs; the former used to

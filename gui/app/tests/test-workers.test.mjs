@@ -93,3 +93,32 @@ test("#2977: the chosen count is printed once, and vm_stat is bounded", (t) => {
     return "invalid";
   } });
 });
+
+test("#2977: v2 file-cache headroom replaces native limit-minus-usage", () => {
+  const files = {
+    "/proc/meminfo": "MemAvailable: 8388608 kB\n",
+    "/proc/self/cgroup": "0::/job\n",
+    "/sys/fs/cgroup/job/cgroup.procs": "42\n",
+    "/sys/fs/cgroup/job/memory.max": String(4 * GiB),
+    "/sys/fs/cgroup/job/memory.current": String(3 * GiB),
+    "/sys/fs/cgroup/job/memory.stat": `inactive_file ${2 * GiB}\n`,
+  };
+  const resources = testResources({
+    platform: "linux", cores: 8, available: GiB,
+    read: (file) => files[file] ?? "",
+  });
+  assert.equal(resources.available, 3 * GiB);
+  assert.equal(testWorkerCount(resources), 2);
+});
+
+test("#2977: a v2 limit without readable usage keeps the native fallback", () => {
+  for (const usage of ["", "invalid"]) {
+    assert.equal(testResources({ platform: "linux", cores: 8, available: GiB,
+      read: (file) => ({
+        "/proc/meminfo": "MemAvailable: 8388608 kB\n",
+        "/sys/fs/cgroup/memory.max": String(4 * GiB),
+        "/sys/fs/cgroup/memory.current": usage,
+      })[file] ?? "",
+    }).available, GiB);
+  }
+});

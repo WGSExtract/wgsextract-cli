@@ -37,24 +37,31 @@ export function testResources({
   }
   if (platform === "linux") {
     const physical = /^MemAvailable:\s+(\d+) kB$/m.exec(text("/proc/meminfo"));
-    if (physical) available = Math.min(available, Number(physical[1]) * 1024);
+    const hostAvailable = physical ? Number(physical[1]) * 1024 : Infinity;
+    let containerAvailable = Infinity;
     const root = "/sys/fs/cgroup";
     const membership = /^0::(.*)$/m.exec(text("/proc/self/cgroup"));
     let group = path.join(root, membership?.[1] ?? "");
     // Container namespaces may expose only the mount root.
     if (!group.startsWith(`${root}/`) || !text(`${group}/cgroup.procs`)) group = root;
     for (;;) {
-      const limit = Number(text(`${group}/memory.max`).trim());
-      const current = Number(text(`${group}/memory.current`).trim());
+      const limitText = text(`${group}/memory.max`).trim();
+      const currentText = text(`${group}/memory.current`).trim();
+      const limit = Number(limitText);
+      const current = Number(currentText);
       const inactive = /^inactive_file (\d+)$/m.exec(text(`${group}/memory.stat`));
-      if (limit > 0 && Number.isFinite(limit) && Number.isFinite(current)) {
-        available = Math.min(available, limit, Math.max(0, limit - current + Number(inactive?.[1] ?? 0)));
+      if (/^\d+$/.test(limitText) && /^\d+$/.test(currentText)
+        && limit > 0 && Number.isFinite(limit) && Number.isFinite(current)) {
+        containerAvailable = Math.min(containerAvailable, limit, Math.max(0, limit - current + Number(inactive?.[1] ?? 0)));
       }
       const [quota, period] = text(`${group}/cpu.max`).trim().split(/\s+/).map(Number);
       if (quota > 0 && period > 0) cores = Math.min(cores, Math.max(1, Math.floor(quota / period)));
       if (group === root) break;
       group = path.dirname(group);
     }
+    // Native remaining memory may count reclaimable v2 file cache as used.
+    // Keep that native constraint only when no usable v2 headroom was read.
+    available = Math.min(hostAvailable, Number.isFinite(containerAvailable) ? containerAvailable : available);
   }
   return { cores, available };
 }

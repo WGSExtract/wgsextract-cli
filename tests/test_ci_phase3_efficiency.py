@@ -477,6 +477,36 @@ def test_2977_hosted_counts_remain_explicit_when_free_memory_varies() -> None:
     import yaml
 
     # Contract: hosted scheduling is calibrated for logical CPUs, not free RAM.
+    parallel_jobs = set()
+    for workflow in WORKFLOWS.glob("*.yml"):
+        data = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        for job_name, job in data.get("jobs", {}).items():
+            for step in job.get("steps", []):
+                script = step.get("run", "")
+                # Include shell commands and quoted Python subprocess argv.
+                automatic = re.search(
+                    r"(?:-n|--numprocesses)[\s\"',=]+(?:auto|logical)\b", script
+                )
+                if not (
+                    automatic
+                    or "ci_run_tests.py" in script
+                    or re.search(r"\btest-ci\b", script)
+                ):
+                    continue
+                environment = {
+                    **data.get("env", {}),
+                    **job.get("env", {}),
+                    **step.get("env", {}),
+                }
+                assert environment.get("PYTEST_XDIST_AUTO_NUM_WORKERS"), (
+                    f"{workflow.name}:{job_name} must pin hosted parallel pytest"
+                )
+                parallel_jobs.add((workflow.name, job_name))
+    assert ("pr_ci.yml", "queue-smoke") in parallel_jobs
+    queue = yaml.safe_load((WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"))[
+        "jobs"
+    ]["queue-smoke"]
+    assert queue["env"]["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "4"
     jobs = yaml.safe_load((WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8"))[
         "jobs"
     ]

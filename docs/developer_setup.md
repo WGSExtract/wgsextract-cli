@@ -257,9 +257,11 @@ includes Linux cgroup v2 limits; it does not inspect cgroup v1 limits. Desktop u
 per worker plus 1 GiB reserved; explicit `--test-concurrency` still wins. On
 macOS a bounded `vm_stat` probe counts free, inactive and speculative pages;
 if unavailable, Node keeps its previous core-based default. Linux retains the
-smaller native/host memory estimate, including native v1 container allowances.
+host MemAvailable bound and reclaimable v2 headroom when readable; otherwise
+it retains the smaller native/host estimate, including native v1 allowances.
 Both runners print the chosen count. Hosted CI pins its prior counts explicitly:
-pytest 4 on Linux/Windows/ARM and 3 on macOS, Node unit tests 3 on Linux/Windows
+pytest 4 on Linux/Windows/ARM and 3 on macOS (including four-worker
+Ubuntu/Windows queue smoke and Ubuntu Pixi refresh), Node unit tests 3 on Linux/Windows
 and 2 on macOS. Browser scripts keep their existing one-worker (or two-worker
 `:fast`) settings.
 
