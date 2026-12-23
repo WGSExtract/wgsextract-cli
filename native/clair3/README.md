@@ -33,6 +33,14 @@ haploid handling are unchanged. The build checks the patched file against
 the upstream SHA-256. Remove patch 0003 and its hash check when moving to
 2.0.6 or later.
 
+On an Apple M-series Mac with 16 GB, builds 2 and 3 gave identical VCF and
+gVCF records on the GPU for public HG002 ONT (chr20:10–15 Mb) and HiFi
+(300 kb) reads. Two runs of the same build also matched. In three alternating
+pairs with two threads, median time for 1 Mb of ONT reads fell from 31.86 to
+15.93 s, and for the HiFi slice from 15.99 to 12.14 s. Peak memory and calls
+without a gVCF were unchanged. Each worker briefly needs 1.1–1.7 GB of memory,
+mostly for the GPU, so more threads need more memory in either build.
+
 This recipe does not change the released 0.1.0 pin. The caller header still
 reports Clair3 2.0.5. The device check and WGS Extract gVCF provenance also
 identify the installed `wgse-clair3` version.
