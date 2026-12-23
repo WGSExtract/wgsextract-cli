@@ -39,24 +39,42 @@ static const wchar_t *arguments(const wchar_t *cmdline)
 
 int main(void)
 {
-	wchar_t exe[MAX_PATH + 64], *slash, *cmdline;
+	wchar_t *exe = NULL, *expanded, *slash, *cmdline;
 	const wchar_t *isa = best_isa(), *args;
 	STARTUPINFOW si;
 	PROCESS_INFORMATION pi;
 	JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
 	HANDLE job;
-	DWORD n, code = 1;
+	DWORD n, capacity = MAX_PATH, code = 1;
 	size_t len;
 
 	if (!isa) {
 		fprintf(stderr, "bwa-mem2 needs a CPU with SSE4.1 or newer.\n");
 		return 1;
 	}
-	n = GetModuleFileNameW(NULL, exe, MAX_PATH);
-	if (n == 0 || n >= MAX_PATH) {
-		fprintf(stderr, "bwa-mem2: can't find its own location (error %lu)\n", GetLastError());
+	for (;;) {
+		exe = (wchar_t *)HeapAlloc(GetProcessHeap(), 0, capacity * sizeof(wchar_t));
+		if (!exe) {
+			fprintf(stderr, "bwa-mem2: cannot allocate its executable path\n");
+			return 1;
+		}
+		n = GetModuleFileNameW(NULL, exe, capacity);
+		if (n && n < capacity) break;
+		DWORD error = GetLastError();
+		HeapFree(GetProcessHeap(), 0, exe);
+		if (!n || capacity == 32768) {
+			fprintf(stderr, "bwa-mem2: can't find its complete location (error %lu)\n", error);
+			return 1;
+		}
+		capacity = capacity > 16384 ? 32768 : capacity * 2;
+	}
+	expanded = (wchar_t *)HeapReAlloc(GetProcessHeap(), 0, exe, (n + 64) * sizeof(wchar_t));
+	if (!expanded) {
+		HeapFree(GetProcessHeap(), 0, exe);
+		fprintf(stderr, "bwa-mem2: cannot allocate its CPU variant path\n");
 		return 1;
 	}
+	exe = expanded;
 	slash = wcsrchr(exe, L'\\');
 	swprintf(slash ? slash + 1 : exe, 64, L"bwa-mem2.%ls.exe", isa);
 	if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) {
