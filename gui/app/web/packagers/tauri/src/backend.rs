@@ -451,6 +451,23 @@ impl BackendProcess {
         Self(Arc::new(Mutex::new(None)))
     }
 
+    /// A backend that is `command`, listening on `port`, with its input and output, which must be piped.
+    #[cfg(test)]
+    pub(crate) fn running(
+        command: Command,
+        port: u16,
+    ) -> (Self, std::process::ChildStdin, std::process::ChildStdout) {
+        let mut process = BackendChild::spawn(command).unwrap();
+        let input = process.child.stdin.take().unwrap();
+        let output = process.child.stdout.take().unwrap();
+        let state = BackendState {
+            process,
+            port,
+            api_token: String::new(),
+        };
+        (Self(Arc::new(Mutex::new(Some(state)))), input, output)
+    }
+
     /// Starts wgsextractd on an OS-assigned port and waits until it reports that port.
     pub(crate) fn launch(
         &self,
