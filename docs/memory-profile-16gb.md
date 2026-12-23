@@ -166,6 +166,30 @@ least one chunk running. On an earlier chr20 test, four concurrent chunks
 used 5.8 GB in 277 s; one used 2.6 GB in 958 s with identical genotypes,
 dosages and probabilities.
 
+### DeepVariant batches on ARM64
+
+On a 16 GiB Apple Silicon Mac, we ran native DeepVariant 0.4.1 (WGS
+1.10.0, Metal FP32, three shards) on the public HG002 35× GRCh38 no-alt
+BAM, chr20:10,000,001–11,000,000. All 2,457 VCF and 23,777 gVCF records
+matched the default batch byte for byte, in order, excluding headers.
+
+| Batch | Peak process-tree RSS (KiB) | Pipeline wall time (s) |
+| ---: | ---: | ---: |
+| 512 (default) | 1,465,184 | 4.408 |
+| 256 | 1,013,712 | 3.700 |
+| 128 | 747,792 | 3.522 |
+
+This slice produced only 478 inference examples, fewer than one full
+default batch. Sampling RSS once a second can miss brief peaks and excludes
+some Metal allocations. The 8.5 GiB RSS watchdog did not trigger. These
+single runs cannot establish whole-chromosome memory use or speed.
+
+The Linux ARM64 image uses CPU inference. At batch 128 the estimate is
+6.75 GiB including the driver, but four concurrent `make_examples` shards
+budget 9 GiB with the driver. At an 8 GiB limit, test at most three shards
+and check postprocessing too. The Mac comparison cannot establish whether
+the Linux image produces identical records at 128.
+
 ## What still needs testing
 
 The 3 GiB jobs could not cover whole-reference mapping, GATK's 6 GiB
