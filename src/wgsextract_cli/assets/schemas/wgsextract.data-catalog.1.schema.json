@@ -125,7 +125,7 @@
         "final": {
           "type": "string",
           "minLength": 1,
-          "pattern": "^[^/\\\\.\\s][^/\\\\]*$"
+          "pattern": "^[^/\\\\:<>\"|?*\\u0000-\\u001f.\\s][^/\\\\:<>\"|?*\\u0000-\\u001f]*$"
         },
         "url": { "$ref": "#/$defs/genomeUrl" },
         "label": { "type": "string", "minLength": 1 },
@@ -156,6 +156,10 @@
             { "$ref": "#/$defs/appVersionString" },
             { "type": "null" }
           ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
         },
         "terms": { "$ref": "#/$defs/genomeTerms" }
       }

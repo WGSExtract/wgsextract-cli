@@ -232,8 +232,24 @@ def _genome_content_key(genome: Mapping[str, Any]) -> dict[str, Any]:
     return {
         k: v
         for k, v in genome.items()
-        if k not in {"min_app_version", "max_app_version"} and v is not None
+        if k not in {"min_app_version", "max_app_version", "revision"} and v is not None
     }
+
+
+def _genome_revision(genome: Mapping[str, Any]) -> int:
+    rev = genome.get("revision")
+    return rev if isinstance(rev, int) and not isinstance(rev, bool) and rev >= 1 else 1
+
+
+def _genome_covered_by(
+    existing_genome: Mapping[str, Any], current_genome: Mapping[str, Any]
+) -> bool:
+    """Whether ``existing_genome`` already covers ``current_genome`` (equal or higher revision)."""
+    if existing_genome.get("final") != current_genome.get("final"):
+        return False
+    if _genome_revision(existing_genome) > _genome_revision(current_genome):
+        return True
+    return _genome_content_key(existing_genome) == _genome_content_key(current_genome)
 
 
 def _pack_covered_by(
@@ -278,7 +294,7 @@ def reusable_existing_catalog(
         ext_genome = existing_by_pair.get(pair)
         if not isinstance(ext_genome, Mapping):
             return False
-        if _genome_content_key(ext_genome) != _genome_content_key(cur_genome):
+        if not _genome_covered_by(ext_genome, cur_genome):
             return False
     return True
 
@@ -303,8 +319,28 @@ def merge_for_new_release(
             ):
                 packs[pack_id] = dict(ext_pack)
 
-    genomes: list[dict[str, Any]] = [dict(g) for g in current["genomes"]]
-    seen_pairs = {(str(g["code"]).upper(), str(g["source"]).upper()) for g in genomes}
+    existing_genomes_by_pair: dict[tuple[str, str], Mapping[str, Any]] = {}
+    if existing and isinstance(existing.get("genomes"), list):
+        existing_genomes_by_pair = {
+            (str(g["code"]).upper(), str(g["source"]).upper()): g
+            for g in existing["genomes"]
+            if isinstance(g, Mapping)
+        }
+
+    genomes: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for cur_genome in current["genomes"]:
+        pair = (str(cur_genome["code"]).upper(), str(cur_genome["source"]).upper())
+        ext_genome = existing_genomes_by_pair.get(pair)
+        if (
+            ext_genome is not None
+            and ext_genome.get("final") == cur_genome.get("final")
+            and _genome_revision(ext_genome) > _genome_revision(cur_genome)
+        ):
+            genomes.append(dict(ext_genome))
+        else:
+            genomes.append(dict(cur_genome))
+        seen_pairs.add(pair)
     if existing and isinstance(existing.get("genomes"), list):
         for ext_genome in existing["genomes"]:
             pair = (str(ext_genome["code"]).upper(), str(ext_genome["source"]).upper())

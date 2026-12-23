@@ -31,12 +31,17 @@ from wgsextract_cli.core.aadr_resources import (
 )
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.constants import BOOTSTRAP_URL, BOOTSTRAP_VERSION
+from wgsextract_cli.core.constants import (
+    BOOTSTRAP_MAJOR,
+    BOOTSTRAP_URL,
+    BOOTSTRAP_VERSION,
+)
 from wgsextract_cli.core.data_catalog import (
     compatible_data_packs,
     data_pack_update,
     is_newer_version,
     load_cached_catalog,
+    parse_version,
 )
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import held
@@ -198,16 +203,54 @@ def _data_catalog_summary(
     }
 
 
+_CYTOBAND_BASELINE_VERSION = "2026-11-20"
+
+
+def _ybrowse_snapshot_date(snapshot_dir: str | Path) -> str | None:
+    """Read a comparable ISO date from a yBrowse snapshot's ``manifest.json``."""
+    import json
+
+    folder = Path(snapshot_dir)
+    manifest_file = folder / "manifest.json"
+    if read_scope.may_follow(manifest_file) and manifest_file.is_file():
+        try:
+            data = json.loads(manifest_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            for key in ("source_date", "retrieved_at", "created_at", "built_at"):
+                raw = data.get(key)
+                if isinstance(raw, str) and len(raw) >= 10:
+                    return raw[:10]
+    return folder.name or None
+
+
+def _regulatory_installed_version(provenance: dict[str, Any] | None) -> str | None:
+    if not isinstance(provenance, dict):
+        return None
+    for key in ("retrieved_at", "created_at", "version"):
+        raw = provenance.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw[:10] if len(raw) >= 10 and raw[4:5] == "-" else raw.strip()
+    return "4"
+
+
 def _pack_installed_version_defaults() -> dict[str, str | None]:
     from wgsextract_cli.core import aadr_resources, haplogrep_trees, mitoleaf
     from wgsextract_cli.ydna.yleaf_native import trees as yleaf_trees
 
+    yleaf_default = yleaf_trees.MANIFEST.get("trees", {}).get(
+        yleaf_trees.DEFAULT_TREE, {}
+    )
+    haplogrep_default = haplogrep_trees.MANIFEST.get("trees", {}).get(
+        haplogrep_trees.DEFAULT_TREE, {}
+    )
     return {
         "aadr": aadr_resources.AADR_VERSION,
         "ancestry": "1",
         "mitoleaf": mitoleaf.VERSION,
-        "yleaf": str(yleaf_trees.MANIFEST.get("version") or "") or None,
-        "haplogrep": str(haplogrep_trees.MANIFEST.get("version") or "") or None,
+        "yleaf": str(yleaf_default.get("version") or "") or None,
+        "haplogrep": str(haplogrep_default.get("version") or "") or None,
     }
 
 
@@ -309,6 +352,21 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
                 ):
                     managed["shared"]["aadr"] = "update"
             for build in ("hg19", "hg38"):
+                cyto_pack = f"cytobands-{build}"
+                if (
+                    cyto_pack in packs
+                    and managed.get(build, {}).get("cytobands") == "installed"
+                ):
+                    info = data_pack_update(
+                        cyto_pack,
+                        _CYTOBAND_BASELINE_VERSION,
+                        bundled_version=_CYTOBAND_BASELINE_VERSION,
+                        packs=packs,
+                    )
+                    catalog_updates[cyto_pack] = info
+                    if info["updateAvailable"]:
+                        managed[build]["cytobands"] = "update"
+            for build in ("hg19", "hg38"):
                 ybrowse_pack = f"ybrowse-{build}"
                 if (
                     ybrowse_pack in packs
@@ -316,7 +374,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
                 ):
                     ybrowse_local = _ybrowse_status(reflib, build)
                     local_ver = (
-                        Path(ybrowse_local["file"]).name
+                        _ybrowse_snapshot_date(ybrowse_local["file"])
                         if ybrowse_local["file"]
                         else None
                     )
@@ -410,8 +468,9 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     yleaf = _yleaf_status(reflib)
     haplogrep = _haplogrep_status(reflib)
     mitoleaf_state = _mitoleaf_status(reflib)
+    regulatory_prov = regulatory_data.provenance(screen)
     regulatory = {
-        "installed": regulatory_data.provenance(screen) is not None,
+        "installed": regulatory_prov is not None,
         "file": str(screen),
     }
     gtex_state = {"installed": gtex_data.installed(gtex), "file": str(gtex)}
@@ -484,13 +543,18 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             "regulatory",
             packs,
             installed=bool(regulatory["installed"]),
+            installed_version=_regulatory_installed_version(regulatory_prov),
+            bundled_version="4",
             updates=catalog_updates,
         )
+        gtex_baseline = _bundled_mirror_version("gtex-hg38")
         _overlay_remote_update(
             gtex_state,
             "gtex-hg38",
             packs,
             installed=bool(gtex_state["installed"]),
+            installed_version=gtex_baseline,
+            bundled_version=gtex_baseline,
             updates=catalog_updates,
         )
         _overlay_remote_update(
@@ -498,7 +562,9 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             "ybrowse-hg38",
             packs,
             installed=bool(ybrowse["installed"]),
-            installed_version=Path(ybrowse["file"]).name if ybrowse["file"] else None,
+            installed_version=_ybrowse_snapshot_date(ybrowse["file"])
+            if ybrowse["file"]
+            else None,
             updates=catalog_updates,
         )
         _overlay_remote_update(
@@ -506,7 +572,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             "ybrowse-hg19",
             packs,
             installed=bool(ybrowse_grch37["installed"]),
-            installed_version=Path(ybrowse_grch37["file"]).name
+            installed_version=_ybrowse_snapshot_date(ybrowse_grch37["file"])
             if ybrowse_grch37["file"]
             else None,
             updates=catalog_updates,
@@ -572,8 +638,17 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         for cyto_build in ("hg19", "hg38"):
             cyto_pack = f"cytobands-{cyto_build}"
             if cyto_pack in packs:
+                from wgsextract_cli.core.cytobands import cytoband_path
+
+                cyto_installed = (
+                    read_scope.may_follow(cytoband_path(reflib, cyto_build))
+                    and cytoband_path(reflib, cyto_build).is_file()
+                )
                 catalog_updates[cyto_pack] = data_pack_update(
-                    cyto_pack, None, packs=packs
+                    cyto_pack,
+                    _CYTOBAND_BASELINE_VERSION if cyto_installed else None,
+                    bundled_version=_CYTOBAND_BASELINE_VERSION,
+                    packs=packs,
                 )
 
     return {
@@ -736,14 +811,20 @@ def _bootstrap_status(
     version = bootstrap_installed_version(reflib) if installed else None
     release = mirror_catalog().get(BOOTSTRAP_URL, {})
     bundled_bytes = release.get("upstream_size_at_audit")
+    eligible_packs: dict[str, dict[str, Any]] = {}
+    if packs and "bootstrap" in packs:
+        remote_ver = packs["bootstrap"].get("version")
+        parsed = parse_version(remote_ver) if isinstance(remote_ver, str) else None
+        if parsed is not None and parsed[0] == BOOTSTRAP_MAJOR:
+            eligible_packs = {"bootstrap": packs["bootstrap"]}
     info = data_pack_update(
         "bootstrap",
         version,
         bundled_version=BOOTSTRAP_VERSION,
         bundled_bytes=bundled_bytes,
-        packs=packs or {},
+        packs=eligible_packs,
     )
-    if updates is not None and packs and "bootstrap" in packs:
+    if updates is not None and "bootstrap" in eligible_packs:
         updates["bootstrap"] = info
     available_version = str(info["availableVersion"] or BOOTSTRAP_VERSION)
     return {

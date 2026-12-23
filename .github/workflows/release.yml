@@ -342,6 +342,7 @@ jobs:
           fi
           if ! gh release view data-catalog --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create data-catalog --repo "$GITHUB_REPOSITORY" --target main \
+              --latest=false \
               --title "WGS Extract Data Catalog" \
               --notes "Out-of-band data-catalog.json manifest (updated from $CATALOG_VERSION)."
           fi

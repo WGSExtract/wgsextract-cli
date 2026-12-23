@@ -47,7 +47,17 @@ _APP_VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)$")
 _APP_VERSION_PREFIX_RE = re.compile(r"^v?(\d+(?:\.\d+)*)")
 _PATCH_VERSION_RE = re.compile(r"^v?(\d+)\.p(\d+)$")
 _ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
-_SAFE_FILENAME_RE = re.compile(r"^[^/\\.\s][^/\\]*$")
+_SAFE_FILENAME_RE = re.compile(r'^[^/\\:<>"|?*\x00-\x1f.\s][^/\\:<>"|?*\x00-\x1f]*$')
+_WINDOWS_RESERVED_STEMS = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
 
 _TOP_LEVEL_KEYS = frozenset(
     {
@@ -94,6 +104,7 @@ _GENOME_KEYS = frozenset(
         "y_par_masked",
         "min_app_version",
         "max_app_version",
+        "revision",
         "terms",
     }
 )
@@ -378,6 +389,15 @@ def _validate_terms(raw: object, label: str) -> dict[str, str]:
     return terms
 
 
+def _is_safe_plain_filename(name: str) -> bool:
+    if not _SAFE_FILENAME_RE.fullmatch(name) or ".." in name:
+        return False
+    if name[-1] in {".", " "}:
+        return False
+    stem = name.split(".", 1)[0].upper()
+    return stem not in _WINDOWS_RESERVED_STEMS
+
+
 def _validate_genome(index: int, raw: object) -> dict[str, Any]:
     label = f"genomes[{index}]"
     if not isinstance(raw, dict):
@@ -386,46 +406,54 @@ def _validate_genome(index: int, raw: object) -> dict[str, Any]:
     code = _require_nonempty_str(raw.get("code"), f"{label}.code")
     source = _require_nonempty_str(raw.get("source"), f"{label}.source")
     final = _require_nonempty_str(raw.get("final"), f"{label}.final")
-    if not _SAFE_FILENAME_RE.fullmatch(final) or ".." in final:
+    if not _is_safe_plain_filename(final):
         raise ValueError(f"{label}.final must be a plain filename: {final!r}.")
     url = _require_url(raw.get("url"), f"{label}.url", schemes=("https", "ftp"))
     menu_label = _require_nonempty_str(raw.get("label"), f"{label}.label")
     sha256 = _require_sha256(raw.get("sha256"), f"{label}.sha256")
     min_ver, max_ver = _validate_version_bounds(raw, label)
-    md5_raw = raw.get("md5", "")
-    if not isinstance(md5_raw, str) or (md5_raw and not _MD5_RE.fullmatch(md5_raw)):
-        raise ValueError(
-            f"{label}.md5 must be empty or a 32-character lowercase hex MD5."
-        )
-    sn_raw = raw.get("sn_count")
-    if sn_raw is not None and (not _is_int(sn_raw) or sn_raw < 1):
-        raise ValueError(f"{label}.sn_count must be a positive integer or null.")
-    size_raw = raw.get("size")
-    if size_raw is not None and (not _is_int(size_raw) or size_raw < 1):
-        raise ValueError(f"{label}.size must be a positive integer or null.")
-    y_par_raw = raw.get("y_par_masked")
-    if y_par_raw is not None and not isinstance(y_par_raw, bool):
-        raise ValueError(f"{label}.y_par_masked must be a boolean or null.")
-    tag = raw.get("tag", "")
-    description = raw.get("description", "")
-    if not isinstance(tag, str) or not isinstance(description, str):
-        raise ValueError(f"{label}.tag and description must be strings.")
     entry: dict[str, Any] = {
         "code": code,
-        "tag": tag,
         "source": source,
         "final": final,
         "url": url,
         "label": menu_label,
-        "description": description,
-        "sn_count": sn_raw,
-        "md5": md5_raw,
         "sha256": sha256,
-        "size": size_raw,
-        "y_par_masked": y_par_raw,
         "min_app_version": min_ver,
         "max_app_version": max_ver,
     }
+    if "md5" in raw:
+        md5_raw = raw["md5"]
+        if not isinstance(md5_raw, str) or (md5_raw and not _MD5_RE.fullmatch(md5_raw)):
+            raise ValueError(
+                f"{label}.md5 must be empty or a 32-character lowercase hex MD5."
+            )
+        entry["md5"] = md5_raw
+    if "sn_count" in raw:
+        sn_raw = raw["sn_count"]
+        if sn_raw is not None and (not _is_int(sn_raw) or sn_raw < 1):
+            raise ValueError(f"{label}.sn_count must be a positive integer or null.")
+        entry["sn_count"] = sn_raw
+    if "size" in raw:
+        size_raw = raw["size"]
+        if size_raw is not None and (not _is_int(size_raw) or size_raw < 1):
+            raise ValueError(f"{label}.size must be a positive integer or null.")
+        entry["size"] = size_raw
+    if "y_par_masked" in raw:
+        y_par_raw = raw["y_par_masked"]
+        if y_par_raw is not None and not isinstance(y_par_raw, bool):
+            raise ValueError(f"{label}.y_par_masked must be a boolean or null.")
+        entry["y_par_masked"] = y_par_raw
+    for str_field in ("tag", "description"):
+        if str_field in raw:
+            if not isinstance(raw[str_field], str):
+                raise ValueError(f"{label}.{str_field} must be a string.")
+            entry[str_field] = raw[str_field]
+    if "revision" in raw:
+        rev = raw["revision"]
+        if not _is_int(rev) or rev < 1:
+            raise ValueError(f"{label}.revision must be a positive integer.")
+        entry["revision"] = rev
     if "terms" in raw:
         entry["terms"] = _validate_terms(raw["terms"], f"{label}.terms")
     return entry
@@ -534,15 +562,9 @@ def _candidate_cache_paths(
 
 
 def active_cache_path(reflib_dir: str | Path | None = None) -> Path | None:
-    """First existing cache file path (library cache before app state), or None."""
+    """First valid cache file path (library cache before app state), or None."""
     for candidate in _candidate_cache_paths(reflib_dir):
-        if not read_scope.may_follow(candidate):
-            continue
-        try:
-            info = os.lstat(candidate)
-        except OSError:
-            continue
-        if not is_reparse_link(info):
+        if _load_one_cache_file(candidate) is not None:
             return candidate
     return None
 
@@ -780,11 +802,20 @@ def _cli_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--url", default=DATA_CATALOG_URL)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
     args = parser.parse_args(argv)
+    reflib = args.ref
+    if not reflib:
+        from wgsextract_cli.core.config import settings
+
+        configured = settings.get("reference_library")
+        if isinstance(configured, str) and configured.strip():
+            candidate = Path(configured.strip())
+            if candidate.is_dir() or (candidate / CACHE_FILENAME).exists():
+                reflib = str(candidate)
     with network_options(args.network, False):
         result = refresh_data_catalog(
             allow_update_checks=args.allow_update_checks,
             url=args.url,
-            reflib_dir=args.ref,
+            reflib_dir=reflib,
             timeout=args.timeout,
         )
     payload = {

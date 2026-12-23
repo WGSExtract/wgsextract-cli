@@ -65,19 +65,24 @@ def run_get(params: RefGetParams) -> None:
             "Give a catalog genome code or --url and --out; "
             "`wgsextract ref list` lists them."
         )
-    _install_from_mirrors(library_mirrors(params.genome), _library(params.ref))
+    reflib_dir = _library(params.ref)
+    _install_from_mirrors(
+        library_mirrors(params.genome, reflib_dir=reflib_dir), reflib_dir
+    )
 
 
 def run_remove(params: RefRemoveParams) -> None:
     """Delete a catalog genome and what it left beside it in the genomes folder."""
-    genome = _catalog_genome(str(params.genome))
     reflib = str(params.library())
+    genome = _catalog_genome(str(params.genome), reflib_dir=reflib)
     _delete_genome(genome, reflib, expected=params.expected)
 
 
-def _catalog_genome(name: str) -> Mapping[str, str]:
+def _catalog_genome(
+    name: str, reflib_dir: str | Path | None = None
+) -> Mapping[str, str]:
     """The catalog genome a code (any case) or file name names."""
-    for genome in get_available_genomes():
+    for genome in get_available_genomes(reflib_dir):
         if name.upper() == genome["code"].upper() or name == genome["final"]:
             return genome
     raise UsageError(

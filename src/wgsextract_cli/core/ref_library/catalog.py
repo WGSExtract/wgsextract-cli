@@ -524,8 +524,10 @@ def is_y_par_masked(code_or_file: str) -> bool | None:
     return None
 
 
-def library_mirrors(install: str) -> Sequence[Mapping[str, str]]:
-    genomes = get_available_genomes()
+def library_mirrors(
+    install: str, reflib_dir: str | Path | None = None
+) -> Sequence[Mapping[str, str]]:
+    genomes = get_available_genomes(reflib_dir)
     choice = install.upper()
     # A code names the genome on every mirror that hosts it, in catalog order.
     targets = [g for g in genomes if g["code"].upper() == choice]

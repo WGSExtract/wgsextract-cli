@@ -134,6 +134,22 @@ def test_schema_validates_sample_catalog_and_rejects_invalid_shape() -> None:
             "plain filename",
         ),
         (
+            lambda d: d["genomes"][0].update(final="C:outside.fa.gz"),
+            "plain filename",
+        ),
+        (
+            lambda d: d["genomes"][0].update(final="bad?.fa.gz"),
+            "plain filename",
+        ),
+        (
+            lambda d: d["genomes"][0].update(final="CON.fa.gz"),
+            "plain filename",
+        ),
+        (
+            lambda d: d["genomes"][0].update(final="trailing."),
+            "plain filename",
+        ),
+        (
             lambda d: d["genomes"][0].update(sha256=""),
             "SHA-256",
         ),
@@ -642,3 +658,146 @@ def test_release_script_build_validate_and_sync_reuse_or_create(
     assert merged_doc["data_packs"]["bootstrap"]["version"] == BOOTSTRAP_VERSION
     assert merged_doc["data_packs"]["aadr"]["version"] == "v99.p1"
     assert len(merged_doc["genomes"]) == len(built["genomes"])
+
+
+def test_copilot_review_fixes_omitted_fields_cache_fallback_bootstrap_major_and_revisions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import data_catalog as catalog_script
+    from wgsextract_cli.commands.ref.genomes import _catalog_genome
+    from wgsextract_cli.commands.ref.library_status import (
+        _pack_installed_version_defaults,
+        _ybrowse_snapshot_date,
+    )
+    from wgsextract_cli.core.constants import BOOTSTRAP_MAJOR
+    from wgsextract_cli.core.ref_library.catalog import library_mirrors
+
+    # 1. Mirror-only remote genome entry omitting md5/tag/description preserves bundled values.
+    mirror_only = data_catalog.validate_catalog_document(
+        {
+            "schema_version": 1,
+            "data_packs": {},
+            "genomes": [
+                {
+                    "code": "T2Tv20",
+                    "source": "GitHub",
+                    "final": "chm13v2.0_maskedY.fa.gz",
+                    "url": "https://mirror.example.org/chm13v2.0_maskedY.fa.gz",
+                    "label": "T2T CHM13 v2.0 (masked Y PAR) (Rec)",
+                    "sha256": SHA_B,
+                    "min_app_version": "0.17.0",
+                }
+            ],
+        }
+    )
+    assert "md5" not in mirror_only["genomes"][0]
+    bundled = [
+        {
+            "code": "T2Tv20",
+            "tag": "T2T CHM13",
+            "source": "GitHub",
+            "final": "chm13v2.0_maskedY.fa.gz",
+            "url": "https://old.example.org/chm13v2.0_maskedY.fa.gz",
+            "label": "T2T CHM13 v2.0 (masked Y PAR) (Rec)",
+            "description": "original description",
+            "sn_count": 25,
+            "md5": MD5_A,
+            "sha256": SHA_A,
+            "size": 100,
+            "y_par_masked": True,
+            "terms": {"license": "CC0-1.0"},
+        }
+    ]
+    merged = merge_genome_catalog(bundled, mirror_only["genomes"], terms_by_code={})
+    assert merged[0]["url"] == "https://mirror.example.org/chm13v2.0_maskedY.fa.gz"
+    assert merged[0]["sha256"] == SHA_B
+    assert merged[0]["md5"] == MD5_A
+    assert merged[0]["tag"] == "T2T CHM13"
+    assert merged[0]["description"] == "original description"
+
+    # 2. Corrupt library cache falls back to valid app-state cache for genomes too.
+    app_root = tmp_path / "app"
+    lib_b = tmp_path / "lib_b"
+    (app_root / "state").mkdir(parents=True)
+    lib_b.mkdir()
+    monkeypatch.setattr(data_catalog, "app_data_root", lambda: app_root)
+    (app_root / "state" / data_catalog.STATE_CACHE_FILENAME).write_text(
+        json.dumps(_sample_catalog()), encoding="utf-8"
+    )
+    (lib_b / data_catalog.CACHE_FILENAME).write_text("{corrupt", encoding="utf-8")
+    data_catalog.clear_catalog_caches()
+    assert data_catalog.active_cache_path(lib_b) == (
+        app_root / "state" / data_catalog.STATE_CACHE_FILENAME
+    )
+    assert any(g["code"] == "T2Tv99" for g in get_available_genomes(lib_b))
+
+    # 3. Scoped genome lookup & removal honor reflib_dir even when app state has no cache.
+    (app_root / "state" / data_catalog.STATE_CACHE_FILENAME).unlink()
+    (lib_b / data_catalog.CACHE_FILENAME).write_text(
+        json.dumps(_sample_catalog()), encoding="utf-8"
+    )
+    data_catalog.clear_catalog_caches()
+    assert library_mirrors("T2Tv99", reflib_dir=lib_b)[0]["sha256"] == SHA_C
+    assert _catalog_genome("T2Tv99", reflib_dir=lib_b)["final"] == "chm13v99.fa.gz"
+
+    # 4. Cross-major bootstrap in remote catalog does not surface updateAvailable in ref status.
+    (lib_b / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
+    (lib_b / "downloads").mkdir()
+    (lib_b / "downloads" / "cytobands_hg38.tsv").write_text("c\n", encoding="utf-8")
+    cross_major = _sample_catalog(
+        data_packs={
+            "bootstrap": {
+                "version": f"{BOOTSTRAP_MAJOR + 1}.0.0",
+                "min_app_version": "0.17.0",
+                "url": "https://example.org/bootstrap-v2.tar.gz",
+                "sha256": SHA_B,
+            },
+            "cytobands-hg38": {
+                "version": "2099-01-01",
+                "min_app_version": "0.17.0",
+                "url": "https://example.org/cytobands_hg38.txt.gz",
+                "sha256": SHA_A,
+            },
+        }
+    )
+    (lib_b / data_catalog.CACHE_FILENAME).write_text(
+        json.dumps(cross_major), encoding="utf-8"
+    )
+    data_catalog.clear_catalog_caches()
+    st_raw = api.ref.status(RefStatusParams(ref=lib_b)).details
+    assert st_raw is not None
+    st: dict[str, Any] = dict(st_raw)
+    assert st["bootstrap"]["updateAvailable"] is False
+    assert st["bootstrap"]["availableVersion"] == BOOTSTRAP_VERSION
+    inv_raw = api.ref.status(RefStatusParams(ref=lib_b, inventory_only=True)).details
+    assert inv_raw is not None
+    inv: dict[str, Any] = dict(inv_raw)
+    assert inv["managedResources"]["hg38"]["cytobands"] == "update"
+
+    # 5. Yleaf / Haplogrep defaults have real versions; yBrowse date reads manifest.json.
+    defaults = _pack_installed_version_defaults()
+    assert defaults["yleaf"] is not None
+    assert defaults["haplogrep"] is not None
+    snap = tmp_path / "abcdef0123456789"
+    snap.mkdir()
+    (snap / "manifest.json").write_text(
+        json.dumps({"retrieved_at": "2026-11-10T12:00:00Z"}), encoding="utf-8"
+    )
+    assert _ybrowse_snapshot_date(snap) == "2026-11-10"
+
+    # 6. Revision-aware sync_release preserves newer out-of-band genome mirror updates.
+    current = catalog_script.build_catalog(
+        catalog_version="v0.19.0",
+        min_app_version="0.19.0",
+        generated_at="2026-12-22T00:00:00Z",
+    )
+    published = json.loads(json.dumps(current))
+    published["genomes"][0]["url"] = "https://cdn.example.org/new-mirror.fa.gz"
+    published["genomes"][0]["sha256"] = SHA_B
+    published["genomes"][0]["revision"] = 2
+    assert catalog_script.reusable_existing_catalog(published, current) is True
+    merged_rel = catalog_script.merge_for_new_release(
+        published, current, catalog_version="v0.19.1"
+    )
+    assert merged_rel["genomes"][0]["url"] == "https://cdn.example.org/new-mirror.fa.gz"
+    assert merged_rel["genomes"][0]["revision"] == 2

@@ -63,16 +63,22 @@ Each `genomes` entry requires:
 - `code`, `source`, `label`, `url` (`https://` or `ftp://`), `sha256`
   (64-character lowercase hex), and `min_app_version` (`max_app_version` is
   optional).
-- `final`: plain filename with no path separators or `..`.
+- `final`: plain filename with no path separators, drive specifiers, Windows
+  filename metacharacters, reserved device names, or `..`.
 - Optional: `tag`, `description`, `sn_count`, `md5` (32-char lowercase hex
-  sequence-dictionary signature), `size`, `y_par_masked`, and `terms`.
+  sequence-dictionary signature), `size`, `y_par_masked`, `revision` (positive
+  integer, default `1`, used by `sync-release` so app releases preserve newer
+  out-of-band mirror/checksum updates), and `terms`.
 
 ## Merge and update rules
 
 - **Data packs:** `wgsextract ref status`, Classic UI Reference Data, and Next
   UI Reference Data compare installed versions against the newest compatible
   version from bundled defaults and the cached catalog. Outdated installed packs
-  report `Update available`.
+  report `Update available`. `data get bootstrap` adopts compatible newer
+  same-major remote bootstrap pins directly; wiring remaining per-pack
+  installers with custom versioned layouts (such as AADR and Ancestry) to
+  consume remote pins is tracked as follow-up work.
 - **Reference genomes:** `merge_genome_catalog()` updates an existing
   `(code, source)` row in place only when its `final` filename matches the
   bundled row, preserving catalog order and leaving locally installed genomes

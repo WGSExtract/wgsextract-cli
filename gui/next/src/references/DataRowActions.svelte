@@ -260,19 +260,21 @@
       </ActionMenu>
     {/if}
   {:else if row.kind === "ancestry"}
-    {#if row.state === "missing"}
+    {#if row.state === "missing" || row.state === "update"}
+      {@const isUpdate = row.state === "update"}
       <div class="action-primary">
         <button
           type="button"
           class="utility-button"
           disabled={downloadBlocked}
-          aria-label={r.install(row.name)}
+          aria-label={isUpdate ? r.update(row.name) : r.install(row.name)}
           onclick={() => review({ kind: "resource", id: "ancestry", label: row.name })}
         >
-          {installLabel}
+          {isUpdate ? r.updateAction : installLabel}
         </button>
       </div>
-    {:else}
+    {/if}
+    {#if row.state === "installed" || row.state === "update"}
       <ActionMenu label={t.actionsFor(row.name)} iconOnly>
         {#snippet children(close: () => void)}
           <div class="action-secondary">
