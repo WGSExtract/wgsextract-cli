@@ -48,7 +48,8 @@ func TestSortedVCFEstimateInputPrecedence(t *testing.T) {
 	}
 	mgr, err := jobs.NewManager(jobs.ManagerOptions{
 		StateDir: realServerTempDir(t), Allowed: []string{root},
-		Spawner: &staticResultSpawner{buildResult: func(jobs.WorkerLaunchSpec) map[string]any { return result }},
+		ServerActivityDir: filepath.Join(realServerTempDir(t), "activity"),
+		Spawner:           &staticResultSpawner{buildResult: func(jobs.WorkerLaunchSpec) map[string]any { return result }},
 	})
 	if err != nil {
 		t.Fatal(err)
