@@ -115,6 +115,13 @@ def _install_cached_mem2_index(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def upstream_aligners(monkeypatch: pytest.MonkeyPatch) -> None:
+    # This module checks upstream @PG records and memory budgets; MEM3 replacements
+    # have their own selection and budget regressions in test_native_aligners*.
+    monkeypatch.setitem(settings, "native_aligners", "off")
+
+
+@pytest.fixture(autouse=True)
 def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_samtools_collate(monkeypatch)
     install_cached_build_parser(monkeypatch)
