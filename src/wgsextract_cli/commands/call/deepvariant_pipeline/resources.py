@@ -97,12 +97,13 @@ def _host_requirement(
     staged_reads: bool,
     work: Path,
     engine: int | None,
+    minimum: PreflightEstimate | None = None,
 ) -> HostRequirement:
     """DeepVariant's host requirement (#690): the estimate's disk (for a
     --region, the share of the input's data it selects, else all of it)
-    beside any CRAM 3.0 copy; its RAM, and the least it can run in
-    (``floor``: one thread, a batch of 256); and its time for the bases it
-    calls on contigs with reads."""
+    beside any CRAM 3.0 copy; its RAM and admission floor
+    (one thread, at most a batch of 256); and its time for the bases it
+    calls on contigs with reads. ``minimum`` affects advice only."""
     lengths = read_fai_lengths(ref)
     try:
         regions = dv_calling_regions(lengths, region) or []
@@ -171,6 +172,10 @@ def _host_requirement(
         "DeepVariant", tuple(disk), memory, threads, hours,
         memory_floor=least, memory_capacity=capacity,
         memory_capacity_source="Docker" if docker_limited else None,
+        memory_minimum=next(
+            (r.estimated_bytes for r in minimum.resources if r.resource == "memory"),
+            None,
+        ) if minimum else None,
     )  # fmt: skip
 
 
