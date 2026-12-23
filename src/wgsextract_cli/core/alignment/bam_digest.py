@@ -32,7 +32,7 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.operation_signals import checkpoint
-from wgsextract_cli.core.process_registry import managed_process
+from wgsextract_cli.core.process_registry import launch_program, managed_process
 from wgsextract_cli.core.result_files import FINGERPRINT_PREFIX
 from wgsextract_cli.core.run_log import record_command
 
@@ -82,7 +82,8 @@ def samtools_checksum_supported(tool: str | None = None) -> bool:
     if cached is not None:
         return cached
     try:
-        proc = subprocess.run(
+        proc = launch_program(
+            subprocess.run,
             [resolved, "checksum", "-h"],
             stdin=subprocess.DEVNULL,
             capture_output=True,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import atexit
 import logging
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import weakref
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
+from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core import stop
@@ -36,6 +38,7 @@ _owned_jobs: weakref.WeakKeyDictionary[subprocess.Popen[Any], WindowsJob] = (
 
 
 _MAX_POSIX_PID = 0x7FFFFFFF
+_ERROR_FILENAME_EXCED_RANGE = 206
 
 
 def _valid_posix_pgid(value: Any) -> int | None:
@@ -112,6 +115,45 @@ def _is_reconcilable_handle(process: subprocess.Popen[Any]) -> bool:
     if process in _owned_jobs or process in _owned_groups:
         return True
     return _valid_posix_pgid(getattr(process, "pid", None)) is not None
+
+
+def _long_windows_program(command: Sequence[Any], error: OSError) -> str | None:
+    """The .exe whose own path made CreateProcess refuse ``command``, if any."""
+    if getattr(error, "winerror", None) != _ERROR_FILENAME_EXCED_RANGE or not command:
+        return None
+    from wgsextract_cli.core.windows_native_paths import _long_path
+
+    name: str = os.fspath(command[0])
+    if not PureWindowsPath(name).suffix:
+        name += ".exe"  # CreateProcess adds it too
+    program = os.path.abspath(name) if os.path.dirname(name) else shutil.which(name)
+    # Windows starts batch files through cmd.exe, which parses the command line
+    # itself; their launch must not change.
+    if (
+        program
+        and PureWindowsPath(program).suffix.casefold() == ".exe"
+        and _long_path(program)
+    ):
+        return program
+    return None
+
+
+def launch_program[T](
+    launch: Callable[..., T], command: Sequence[Any], **kwargs: Any
+) -> T:
+    """Call ``launch``, also when the program's own path is 260 characters or more.
+
+    CreateProcess can't take such a path from the command line (WinError 206),
+    but accepts it as a separate application name. Only that failure is retried,
+    so every launch that works by itself is unchanged.
+    """
+    try:
+        return launch(command, **kwargs)
+    except OSError as error:
+        program = _long_windows_program(command, error)
+        if program is None:
+            raise
+    return launch(command, executable=program, **kwargs)
 
 
 class ProcessRegistry:
@@ -291,7 +333,7 @@ class ProcessRegistry:
             with ownership as env:
                 if env is not None:
                     kwargs["env"] = env
-                process = launch(command, **flags, **kwargs)
+                process = launch_program(launch, command, **flags, **kwargs)
                 if new_group:
                     remember_process_group(process)
                 admitted = self.register_process(key, process)
