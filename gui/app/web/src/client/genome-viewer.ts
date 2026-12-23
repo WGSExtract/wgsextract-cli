@@ -350,7 +350,7 @@ function showViewerProblem(element: HTMLElement, key: string, fileName = "") {
     if (key !== "setupRequired") return;
     const link = document.createElement("a");
     link.textContent = text("openSetup");
-    link.href = new URLSearchParams(location.search).get("from") === "next" || location.pathname === "/viewer/context" ? "/next/setup" : "/?setup=1";
+    link.href = new URLSearchParams(location.search).get("from") === "next" || location.pathname === "/viewer/context" ? "/next/setup" : "/classic/?setup=1";
     link.addEventListener("click", event => {
         if (window.parent === window) return;
         event.preventDefault();

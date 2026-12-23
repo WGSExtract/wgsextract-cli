@@ -1,3 +1,4 @@
+import { closeGenePage } from "./feature-modules.js";
 import { viewerRequestProblem } from "../../../shared/genome-viewer.js";
 import { state } from "./state.js";
 import { setupPageID } from "./view/setup.js";
@@ -82,9 +83,17 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
         if (event.origin !== location.origin || event.source !== frame.contentWindow || closed) return;
         if (event.data?.type === "genomeViewerSetup") {
             closeGenomeViewer();
+            closeGenePage();
             state.activePageID = setupPageID();
             state.setupExpanded = true;
-            scheduleRender();
+            scheduleRender(() => {
+                const target = document.querySelector<HTMLElement>("#app [data-run-setup]:not(:disabled)")
+                    ?? document.querySelector<HTMLElement>("#app .setup-status-card h3");
+                if (target) {
+                    if (target.tagName === "H3") target.tabIndex = -1;
+                    target.focus();
+                }
+            });
             return;
         }
         if (event.data?.type === "genomeViewerRelease" && typeof event.data.requestID === "string") {

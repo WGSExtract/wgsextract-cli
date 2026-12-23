@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import test, { before, after } from "node:test";
+import path from "node:path";
+import { buildClassicClient } from "./classic-client-build.mjs";
+
 import { createServer } from "vite";
 import { launchBrowser } from "./browser.mjs";
 import { parse } from "smol-toml";
+
+let client;
+before(async () => {
+  client = await buildClassicClient();
+});
+after(() => client?.dispose());
 
 const repair = {
   cliRuntimeError: "Run Setup again to repair the saved WGS Extract environment.",
@@ -58,7 +67,10 @@ async function fixture(t) {
     route.fulfill({
       json: {
         localizationCode: "fr",
-        manifest: { pages: [{ id: "settings", title: "Settings", sections: [] }] },
+        manifest: {
+          pages: [{ id: "settings", title: "Settings", sections: [] }],
+          setup: { steps: [{ id: "install", kind: "setupScript", label: "Install", value: "setup.sh" }] },
+        },
         labels: { layoutDirection: "ltr", viewerStrings: strings },
       },
     })
@@ -91,10 +103,7 @@ async function fixture(t) {
   await page.route(/\/(web|shared)\/.*\.js$/, async (route) =>
     route.fulfill({
       contentType: "text/javascript",
-      body: await readFile(
-        new URL(`../../app/dist${new URL(route.request().url()).pathname}`, import.meta.url),
-        "utf8"
-      ),
+      body: await readFile(path.join(client.root, new URL(route.request().url()).pathname), "utf8"),
     })
   );
   return { page, origin, catalogues };
@@ -161,12 +170,18 @@ for (const outcome of ["ok", "failed", "cancel", "refresh-failed"]) {
   );
 }
 
-for (const ui of ["classic", "classic-embedded", "next"]) {
+for (const ui of ["classic", "classic-embedded", "classic-gene", "next"]) {
   for (const action of ["open", "add-track"]) {
     test(`#3007 ${ui} viewer ${action} shows localized Setup repair and a link`, { timeout: 30000 }, async (t) => {
       const { page, origin, catalogues } = await fixture(t);
       await page.route(/\/api\/viewer\/(open|open-context)$/, (route) =>
-        route.fulfill(action === "open" ? rejected : { json: session })
+        route.fulfill(
+          action === "open"
+            ? new URL(route.request().url()).pathname.endsWith("open-context")
+              ? { status: 503, json: { error: { code: "setup_required", message: repair.cliRuntimeError } } }
+              : rejected
+            : { json: session }
+        )
       );
       await page.route("**/api/viewer/add-track", (route) => route.fulfill(rejected));
       await page.route("**/api/viewer/library-tracks", (route) =>
@@ -182,17 +197,25 @@ for (const ui of ["classic", "classic-embedded", "next"]) {
           },
         })
       );
-      if (ui === "classic-embedded") {
+      if (ui === "classic-embedded" || ui === "classic-gene") {
         await page.route(`${origin}/classic-embedded`, (route) =>
           route.fulfill({
             contentType: "text/html",
             body: `<div id="app"><button>Viewer</button></div><script type="module">
           import { api } from "/web/src/client/api.js";
           import { state } from "/web/src/client/state.js";
-          import { openGenomeViewer } from "/web/src/client/genome-viewer-launcher.js";
+          import { openGenePage, openGenomeViewer } from "/web/src/client/feature-modules.js";
+          import { setRender } from "/web/src/client/rerender.js";
+          import { renderSetupStatusSection } from "/web/src/client/view/settings.js";
           const bundle = await api("/api/manifest");
           state.manifest = bundle.manifest;
-          openGenomeViewer("fr", bundle.labels, document.querySelector("button"), "/sample.bam");
+          state.labels = bundle.labels;
+          state.networkSettings = { mode: "full", consent: "accepted", detectedCost: "unconstrained", allowUpdateChecks: false };
+          setRender(() => { document.querySelector("#app").innerHTML = renderSetupStatusSection(); });
+          const opener = document.querySelector("button");
+          if (${JSON.stringify(ui)} === "classic-gene") await openGenePage(opener);
+          const host = document.querySelector(".gene-page-shell");
+          await openGenomeViewer("fr", bundle.labels, opener, "/sample.bam", "", host ? { host } : {});
         </script>`,
           })
         );
@@ -202,7 +225,7 @@ for (const ui of ["classic", "classic-embedded", "next"]) {
         await page.locator('[name="library-path"]').fill("/sample.bam");
         await page.locator("[data-library] button[type=submit]").click();
       } else await page.goto(`${origin}/fixture?viewer`);
-      let surface = ui === "classic-embedded" ? page.frameLocator("iframe") : page;
+      let surface = ui === "classic-embedded" || ui === "classic-gene" ? page.frameLocator("iframe") : page;
       if (action === "add-track") {
         if (ui === "next") surface = page.frameLocator("iframe");
         await surface.locator("[data-add-track]").click();
@@ -218,13 +241,19 @@ for (const ui of ["classic", "classic-embedded", "next"]) {
       assert.match(await link.getAttribute("href"), /setup/);
       assert.equal(await surface.getByText(repair.cliRuntimeError, { exact: true }).count(), 0);
       await link.click();
-      if (ui === "classic-embedded") {
+      if (ui === "classic-embedded" || ui === "classic-gene") {
         await page.locator("iframe").waitFor({ state: "detached" });
+        await page.locator(".gene-page-shell").waitFor({ state: "detached" });
+        assert.equal(await page.locator("#app").isVisible(), true);
+        assert.equal(
+          await page.locator("[data-run-setup]").evaluate((button) => button === document.activeElement),
+          true
+        );
         assert.equal(
           await page.evaluate(async () => (await import("/web/src/client/state.js")).state.activePageID),
           "settings"
         );
-      } else await page.waitForURL(ui === "next" ? "**/next/setup" : "**/?setup=1");
+      } else await page.waitForURL(ui === "next" ? "**/next/setup" : "**/classic/?setup=1");
     });
   }
 }
