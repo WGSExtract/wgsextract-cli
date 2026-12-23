@@ -419,7 +419,7 @@ def _report_resource_estimates(
                         staged=staged,
                     )
                 )
-        return estimate_resources(
+        reported = estimate_resources(
             "realign",
             input_paths=[path for path in input_paths if path],
             output_dir=outdir,
@@ -464,6 +464,13 @@ def _report_resource_estimates(
                 else None
             ),
         )
+
+        if staged and job.retry_without_staging(reported):
+            # Recalculate the CPU plan's sort, floor and time before extraction.
+            chosen.clear()
+            floors.clear()
+            return estimate()
+        return reported
 
     reported = preflight_resources(estimate)
     # BWA builds a missing index beside the reference before it aligns.

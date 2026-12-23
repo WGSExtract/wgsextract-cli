@@ -438,6 +438,24 @@ def plan_short_reads(
         fastq_dir=dest_fastq,
         retire_fastqs=retire_fastqs,
     )
+    if staged and job.retry_without_staging(estimate):
+        return plan_short_reads(
+            job,
+            align,
+            index,
+            extract,
+            reference=reference,
+            outdir=outdir,
+            threads=threads,
+            memory=memory,
+            fastqs=fastqs,
+            streaming=streaming,
+            fused=fused,
+            reads=reads,
+            read_length=read_length,
+            collate_ram=collate_ram,
+            fallback="Not enough space for staged Metal alignment; planning a direct CPU alignment.",
+        )
     components = {
         key: amount
         for row in estimate.resources

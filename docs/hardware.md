@@ -861,7 +861,8 @@ alignments as its upstream release and reads the same index files; `wgse-bwa`,
 `wgse-bwa-mem2` and `wgse-bwa-mem3` can run some of the work on the Metal GPU.
 On macOS 13 or later, WGS Extract looks first on `PATH`, then in the active
 Pixi environment for `wgse-bwa`, `wgse-bwa-mem3` and `wgse-minimap2`.
-`wgse-bwa-mem2` is a [separate download](../native/README.md#installing):
+The default installation does not yet include these packages. You can use
+one without installing the others. `wgse-bwa-mem2` is a [separate download](../native/README.md#installing):
 it can change the [automatic choice](#automatic-short-read-selection) between
 bwa and bwa-mem2. The other three builds do not make that choice.
 

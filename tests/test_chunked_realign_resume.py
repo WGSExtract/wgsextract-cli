@@ -742,21 +742,56 @@ def test_same_content_rewrite_retries_only_affected_chunk(
 
 @pytest.mark.skipif(os.name == "nt", reason="Mac package layout and executable names")
 @needs_tools("samtools", "minimap2")
-def test_resume_restarts_chunks_when_mac_package_replaces_upstream(
-    tmp_path, chunked_run, caplog
+@pytest.mark.parametrize("change", ["new-package", "moved", "missing"])
+def test_resume_keeps_finished_chunks_across_mac_package_changes(
+    tmp_path, chunked_run, caplog, monkeypatch, change
 ):
-    # Same engine and version. The executable alone distinguishes this from
-    # the pre-update upstream run even when its index and all flags match.
+    from wgsextract_cli.core import chunked_alignment
+
     installed = tmp_path / "libexec" / "wgse-aligners" / "wgse-minimap2"
     installed.parent.mkdir(parents=True)
     upstream = shutil.which("minimap2")
     assert upstream is not None
     installed.symlink_to(upstream)
+    original = replace(
+        chunked_run,
+        chunks=[[Region("chr1", 1, 50000)], [Region("chr1", 50001, 100000)]],
+    )
+
+    def packaged(path):
+        return replace(
+            original,
+            mapper=[str(path), *original.mapper[1:]],
+            indexer=[str(path), *original.indexer[1:]],
+        )
+
+    first = original if change == "new-package" else packaged(installed)
+    run = chunked_alignment.run_pipeline
+
+    def stop(stages, **kwargs):
+        if kwargs.get("description") == "Alignment of chunk 2 of 2":
+            raise WGSExtractError("interrupted")
+        run(stages, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chunked_alignment, "run_pipeline", stop)
+        with pytest.raises(WGSExtractError, match="interrupted"):
+            first.run()
+    state = first.workdir / "state.json"
+    before = state.read_bytes()
+    if change == "missing":
+        installed.unlink()
+        with pytest.raises(WGSExtractError, match="completed chunks.*--force"):
+            original.run()
+        assert state.read_bytes() == before
+        return
+    if change == "moved":
+        installed = installed.rename(tmp_path / "wgse-minimap2")
     with caplog.at_level("INFO"):
-        chunked_run.run()
-        caplog.clear()
-        changed = replace(chunked_run, mapper=[str(installed), *chunked_run.mapper[1:]])
-        changed.run()
-    assert "Resuming the chunked alignment" not in caplog.text
-    assert "Aligning chunk" in caplog.text
-    _view("quickcheck", changed.output)
+        resumed = packaged(installed).for_resume()
+        assert resumed.mapper[0] == (
+            "minimap2" if change == "new-package" else str(installed)
+        )
+        resumed.run()
+    assert "Resuming the chunked alignment: 1 of 2" in caplog.text
+    _view("quickcheck", resumed.output)

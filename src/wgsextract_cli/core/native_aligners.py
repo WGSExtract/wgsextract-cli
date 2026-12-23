@@ -100,6 +100,10 @@ class NativeAligner:
     cuda_hardware_supported: bool = False
 
     @property
+    def packaged(self) -> bool:
+        return _is_packaged(self.binary, self.path)
+
+    @property
     def gpu(self) -> str | None:
         """The GPU backend it can run on (metal or cuda), if any."""
         if self.metal_available:
@@ -246,8 +250,10 @@ class AlignerCommand:
             native_aligner_version=self.native.version,
             native_aligner_backend=self.backend,
         )
-        if _is_packaged(self.native.binary, self.native.path):
-            result.add_metrics(native_aligner_source="pixi")
+        if apple_silicon():
+            result.add_metrics(
+                native_aligner_source="pixi" if self.native.packaged else "path"
+            )
         if self.memory_decision:
             decision = self.memory_decision
             result.add_metrics(

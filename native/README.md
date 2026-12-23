@@ -67,7 +67,8 @@ whole-genome qualification to the release workflows.
 ## Installing
 
 The macOS build produces conda packages for `wgse-bwa`, `wgse-bwa-mem3`
-and `wgse-minimap2`. When installed, these live in the default environment's
+and `wgse-minimap2`. None is included in the default installation yet.
+Each can be installed separately. The packages put the executables in the environment's
 `libexec/wgse-aligners`, not `bin`. You don't need to change `PATH`. A copy
 on `PATH` takes priority, even if it fails its checks. In that case the CLI
 warns and uses the upstream tool, not the packaged copy. `wgsextract tools list`

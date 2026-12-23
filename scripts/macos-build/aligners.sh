@@ -39,5 +39,10 @@ for tool in wgse-bwa wgse-bwa-mem2 wgse-bwa-mem3 wgse-minimap2; do
     pixi exec --spec rattler-build==0.77.0 -- rattler-build build \
       --recipe-dir packaging/macos-aligners --target-platform osx-arm64 \
       --output-dir "$out/conda" --no-build-id
-  cp "$out/conda/osx-arm64/$tool-$version-osxarm64_wgse_0.conda" "$out/packages/"
+  artifacts=("$out/conda/osx-arm64/$tool-$version-"*.conda)
+  if [[ ${#artifacts[@]} != 1 || ! -f "${artifacts[0]}" ]]; then
+    echo "Expected one conda package for $tool $version" >&2
+    exit 1
+  fi
+  cp "${artifacts[0]}" "$out/packages/"
 done

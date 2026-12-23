@@ -136,6 +136,10 @@ def _records_native_gpu_preference(
         reads=count,
         read_length=statistics.read_length if statistics else None,
     )
+    # Installing the Mac package must not turn an existing config preference
+    # into a new journal setting for an already completed upstream alignment.
+    if job.prefer_native_gpu is None and plan.native and plan.native.packaged:
+        return False
     return (
         plan.memory_decision is not None and plan.memory_decision.reason == "prefer_gpu"
     )

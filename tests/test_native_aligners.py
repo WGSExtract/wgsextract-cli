@@ -252,6 +252,7 @@ def test_auto_aligns_with_wgse_bwa_on_metal_and_names_it(tmp_path, bwa_bin):
     assert _native(native) == {
         "native_aligner": "wgse-bwa",
         "native_aligner_version": "0.7.1",
+        "native_aligner_source": "path",
         "native_aligner_backend": "metal",
     }
     assert native.provenance.tools["wgse-bwa"] == "0.7.1"
@@ -497,6 +498,7 @@ def test_realign_streams_into_wgse_bwa_and_a_resumed_run_still_names_it(
         == {
             "native_aligner": "wgse-bwa",
             "native_aligner_version": "0.7.1",
+            "native_aligner_source": "path",
             "native_aligner_backend": "metal",
         }
     )
@@ -797,6 +799,7 @@ def test_packaged_bwa_yields_to_path_even_when_the_user_build_fails(
     assert native_aligners.installed_build("bwa").path == str(user)
     _, selected = _align(reads, tmp_path / "selected")
     assert selected.provenance.tools["wgse-bwa"] == "0.7.2"
+    assert selected.metrics["native_aligner_source"] == "path"
     _install_build(bwa_bin, "bwa", status=1)
     upstream, failed = _align(reads, tmp_path / "failed")
     assert not _native(failed)
@@ -827,14 +830,16 @@ def test_mac_package_selection(tmp_path, monkeypatch, bwa_bin, tool):
 @pytest.mark.skipif(HOST_IS_WINDOWS, reason="Mac packages are POSIX executables")
 @pytest.mark.parametrize("gib", [8, 16])
 @pytest.mark.parametrize("complete", [False, True])
+@pytest.mark.parametrize("with_mem3", [False, True])
 def test_auto_keeps_short_read_records_with_packaged_mac_aligners(
-    tmp_path, monkeypatch, mem3_bin, ram, gib, complete
+    tmp_path, monkeypatch, mem3_bin, ram, gib, complete, with_mem3
 ):
     ram(gib * GIB)
     monkeypatch.setattr(native_aligners, "sys", Namespace(prefix=str(tmp_path)))
     package = tmp_path / "libexec" / "wgse-aligners"
     _install_build(package, "bwa", real=str(mem3_bin / "bwa"))
-    _install_bwa_mem3(package, real_bin=mem3_bin)
+    if with_mem3:
+        _install_bwa_mem3(package, real_bin=mem3_bin)
     reads = _mem3_reads(tmp_path)
     if not complete:
         Path(reads.ref + ".0123").unlink()
@@ -842,8 +847,43 @@ def test_auto_keeps_short_read_records_with_packaged_mac_aligners(
     bam, automatic = _align(reads, tmp_path / "auto")
     expected = "bwa-mem2" if complete else "bwa"
     assert upstream.metrics["aligner"] == automatic.metrics["aligner"] == expected
-    assert automatic.metrics["native_aligner_source"] == "pixi"
-    assert automatic.metrics["bwa_mem3_mode"] == (
-        "compat=bwa-mem2" if complete else "compat=bwa-mem"
-    )
+    if with_mem3:
+        assert automatic.metrics["bwa_mem3_mode"] == (
+            "compat=bwa-mem2" if complete else "compat=bwa-mem"
+        )
+    else:
+        assert automatic.metrics.get("native_aligner") == (
+            None if complete else "wgse-bwa"
+        )
     assert _samtools("view", bam) == _samtools("view", baseline)
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.skipif(HOST_IS_WINDOWS, reason="Mac package executables")
+def test_tools_list_shows_only_installed_mac_builds(tmp_path, monkeypatch, bwa_bin):
+    import sys
+
+    from wgsextract_cli.core import dependencies, tool_catalog
+    from wgsextract_cli.core.dependency_checks import check_all_dependencies
+
+    monkeypatch.setattr(native_aligners, "sys", Namespace(prefix=str(tmp_path)))
+    for module in (dependencies, tool_catalog):
+        monkeypatch.setattr(
+            module, "sys", Namespace(platform="darwin", modules=sys.modules)
+        )
+
+    def listed():
+        names = [
+            t
+            for t in tool_catalog.optional_dependency_tools()
+            if t in native_aligners.MAC_PACKAGES
+        ]
+        rows = check_all_dependencies([], names)["optional"]
+        return {r["name"]: r["path"] for r in rows}
+
+    assert not listed()
+    package = tmp_path / "libexec" / "wgse-aligners"
+    package.mkdir(parents=True)
+    for folder in (package, bwa_bin):
+        exe = python_tool(folder, "wgse-bwa", "print('wgse-bwa 0.14.2; BWA 0.7.19')")
+        assert listed() == {"wgse-bwa": str(exe)}

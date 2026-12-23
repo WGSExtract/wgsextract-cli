@@ -1537,7 +1537,7 @@ def test_resuming_needs_only_the_disk_space_left_to_fill(
 
 @pytest.mark.skipif(platform.system() == "Windows", reason="bash PATH shims")
 @needs_tools("samtools", "minimap2")
-def test_a_one_pass_rerun_removes_an_interrupted_runs_chunks(
+def test_a_one_pass_rerun_removes_chunks_only_after_explicit_restart(
     tmp_path, ont, killed_chunked_states
 ):
     """#578 review: rerunning an interrupted chunked realign in one pass
@@ -1548,7 +1548,12 @@ def test_a_one_pass_rerun_removes_an_interrupted_runs_chunks(
     argv = _chunked_argv(ont, out)
     assert (out / "x_aligned.bam.chunks").is_dir()
 
-    run_wgsextract("reads", "realign", *argv, "--chunk-size", "0", "--no-preflight")
+    with pytest.raises(WGSExtractError, match="completed chunks.*--force"):
+        run_wgsextract("reads", "realign", *argv, "--chunk-size", "0", "--no-preflight")
+    assert (out / "x_aligned.bam.chunks" / "state.json").is_file()
+    run_wgsextract(
+        "reads", "realign", *argv, "--chunk-size", "0", "--no-preflight", "--force"
+    )
     assert not (out / "x_aligned.bam.chunks").exists()
     _view("quickcheck", str(out / "x_aligned.bam"))
 

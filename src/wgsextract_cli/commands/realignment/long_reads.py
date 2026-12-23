@@ -13,6 +13,7 @@ from wgsextract_cli.core.chunked_alignment import (
     ChunkPlan,
     parse_size,
     plan_chunks,
+    preserve_finished_chunks,
     read_chunk_checkpoint,
 )
 from wgsextract_cli.core.dependency_checks import (
@@ -379,6 +380,8 @@ def _realign_long_reads(
     chunking = _long_read_chunks(job, selected_aligner, chunk_bytes, outdir)
     plan, chunk_input = chunking or (None, None)
     if selected_aligner == "minimap2" and not plan and workdir.exists():
+        if not journal.policy.restart:
+            preserve_finished_chunks(workdir, read_chunk_checkpoint(workdir))
         logging.info("Removing %s, left by an interrupted chunked run.", workdir)
         shutil.rmtree(workdir)
     # The FASTA alignment resolves (from the input's signature without

@@ -724,3 +724,102 @@ def test_realign_keeps_streaming_when_only_metal_would_not_fit(tmp_path, bwa_bin
     assert "extract" not in steps
     assert not list(outdir.glob("*.fastq.gz"))
     assert result.metrics["native_aligner_backend"] == "cpu"
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.skipif(HOST_IS_WINDOWS, reason="Mac package executables")
+def test_completed_upstream_realign_survives_mac_install_with_gpu_config(
+    tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines
+):
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
+    source = _copy_bam(_bwa_baselines(without_samblaster=True).bam, tmp_path / "old")
+    ram(2 * GIB + _needed(reads, "256M") - GIB // 4)
+    monkeypatch.setattr(native_aligners, "sys", Namespace(prefix=str(tmp_path)))
+    monkeypatch.setitem(settings, "prefer_native_gpu", True)
+    out = tmp_path / "out"
+
+    def run():
+        return _run_realign(
+            source,
+            reads.ref,
+            out,
+            r1=reads.r1,
+            r2=reads.r2,
+            memory="1G",
+            threads=2,
+            no_preflight=True,
+        )
+
+    first = run()
+    (bam,) = out.glob("*_aligned.bam")
+    written = bam.stat().st_mtime_ns
+    _install_build(
+        tmp_path / "libexec" / "wgse-aligners", "bwa", real=str(bwa_bin / "bwa")
+    )
+    resumed = run()
+    assert not _native(first) and not _native(resumed)
+    assert bam.stat().st_mtime_ns == written
+
+
+@pytest.mark.usefixtures("apple_silicon")
+def test_realign_uses_cpu_when_staged_metal_exceeds_disk(
+    tmp_path, request, ram, monkeypatch
+):
+    from tests.fake_tool_launchers import only_tools
+    from wgsextract_cli.commands.realignment.preparation import RealignJob
+    from wgsextract_cli.core import results
+
+    bindir = only_tools(request, "bwa", "samtools", "samblaster")
+    _install_build(bindir, "bwa")
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\nA\n", encoding="ascii")
+    (tmp_path / "ref.fa.fai").write_text(
+        "chr1\t3099922541\t6\t60\t61\n", encoding="ascii"
+    )
+    for suffix in bwa_index.INDEX_SUFFIXES:
+        Path(str(ref) + suffix).touch()
+    source = tmp_path / "input.bam"
+    source.touch()
+    ram(16 * GIB)
+    job = RealignJob(input=str(source), ref=str(ref), outdir=str(tmp_path), threads=4)
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: usage._replace(free=215 * GIB))
+    reads = 830_000_000
+    with results.collecting(results.CommandResult(command="reads realign")):
+        before, _ = realignment_resources._short_read_plan(
+            job,
+            str(ref),
+            threads="4",
+            memory="1G",
+            samblaster=True,
+            reads=reads,
+            read_length=151,
+        )
+        assert before.staged
+        needs = realignment_resources._report_resource_estimates(
+            job,
+            str(ref),
+            str(tmp_path),
+            "4",
+            "1G",
+            reads,
+            input_paths=[str(source)],
+            need_extract=True,
+            paired=True,
+            read_length=151,
+        )
+        disk = realignment_resources._disk_requirements(
+            str(source), str(tmp_path), need_extract=True, reads=reads
+        )
+        realignment_resources._require(job, disk, "4", needs)
+        after, _ = realignment_resources._short_read_plan(
+            job,
+            str(ref),
+            threads="4",
+            memory="1G",
+            samblaster=True,
+            reads=reads,
+            read_length=151,
+        )
+        assert not needs.staged_disk and after.backend == "cpu"
+        assert after.memory_decision.reason == "disk_budget_cpu"

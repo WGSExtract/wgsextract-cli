@@ -278,6 +278,21 @@ def _bwa_setup(
         statistics = fastq_input_statistics(setup.r1, job.r2)
         reads = statistics.reads if statistics is not None else None
         read_length = statistics.read_length if statistics is not None else None
+    job.input_reads = InputReads(reads, read_length)
+    return _plan_bwa(job, setup, mem3, samblaster, read_paths, additional_ram_bytes)
+
+
+def _plan_bwa(
+    job: AlignJob,
+    setup: _AlignSetup,
+    mem3: AlignerCommand | None,
+    samblaster: bool,
+    read_paths: list[str] | None,
+    additional_ram_bytes: int,
+) -> tuple[_AlignSetup, AlignerCommand]:
+    assert job.input_reads is not None
+    reads, read_length = job.input_reads
+    original = setup
     if mem3 is not None:
         aligner = mem3
         dense_suffix_array.other_aligner(
@@ -325,7 +340,7 @@ def _bwa_setup(
         staged=aligner.staged,
     ):
         raise StreamingMemoryUnavailable("Collation exceeds available alignment RAM")
-    preflight_resources(
+    reported = preflight_resources(
         lambda: estimate_resources(
             "align",
             input_paths=read_paths
@@ -366,6 +381,10 @@ def _bwa_setup(
             ),
         )
     )
+    if aligner.staged and job.retry_without_staging(reported):
+        return _plan_bwa(
+            job, original, mem3, samblaster, read_paths, additional_ram_bytes
+        )
     try:
         check_mapping_memory(
             setup.ref,
@@ -389,7 +408,6 @@ def _bwa_setup(
             raise StreamingMemoryUnavailable(str(error)) from error
         raise
     warn_alignment_sort_space(configured_temp_directory() or setup.outdir, reads)
-    job.input_reads = InputReads(reads, read_length)
     if engine == "bwa-mem2" and not bwa_mem2_index_ready(
         aligner.memory_model, setup.ref
     ):

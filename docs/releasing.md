@@ -372,8 +372,10 @@ never become the latest release:
   [native/README.md](../native/README.md)). It also packages the same signed
   executables and notices as `osx-arm64` conda packages, except `wgse-bwa-mem2`.
   Keep that one out of the default environment: it can change automatic selection.
-  After full-genome qualification, pin the three published `.conda` URLs and
-  their release SHA-256 digests beside `wgse-mimalloc` in `pixi.toml`. Check
+  Qualify and pin each tool separately. Start with `wgse-bwa` only, after its
+  full-genome comparison passes. Leave `wgse-bwa-mem3` and `wgse-minimap2`
+  out until each has passed its own comparison. Pin the published `.conda`
+  URL and release SHA-256 digest beside `wgse-mimalloc` in `pixi.toml`. Check
   that only the corresponding `osx-arm64` entries change in `pixi.lock`, then
   test `pixi install --locked` in an empty prefix and repeat offline with a
   populated cache. Do not use local build digests for release assets.

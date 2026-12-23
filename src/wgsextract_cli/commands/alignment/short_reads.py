@@ -149,7 +149,7 @@ def short_read_command(
     the sort memory per thread to use. Without ``announce``, a plan made
     before the alignment (realign's) logs less."""
     tool = short_read_aligner(
-        requested_aligner(job),
+        "bwa" if job.staging_disk_short else requested_aligner(job),
         ref,
         threads=threads,
         alignment_threads=str(stage_thread_plan(job.threads).alignment),
@@ -492,7 +492,7 @@ def _bwa_gpu_fit(
         requested_memory = memory
         gpu_estimate, gpu_commit = needed(candidates[-1])
         staged_estimate = None
-        if native.gpu == "metal" and samblaster:
+        if native.gpu == "metal" and samblaster and not job.staging_disk_short:
             chunk_memory = "2G" if _automatic_sort_memory(job) else memory
             chunk_amount, chunk_unit = parse_memory(chunk_memory)
             if chunk_amount * (1024 if chunk_unit == "G" else 1) > 2048:
@@ -549,7 +549,13 @@ def _bwa_gpu_fit(
                 ), chunk_memory
         reason = "memory_budget_cpu"
         limit = budget
-        if windows_cuda and commit is None:
+        if job.staging_disk_short and native.gpu == "metal":
+            reason = "disk_budget_cpu"
+            logging.info(
+                "Running %s on the CPU: not enough disk space for staged Metal alignment.",
+                native.binary,
+            )
+        elif windows_cuda and commit is None:
             reason = "windows_commit_unavailable_cpu"
             logging.info(
                 "Running %s on the CPU: Windows commit headroom could not be checked.",
@@ -650,7 +656,11 @@ def bwa_mem3_build(job: AlignJob, tool: str, ref: str) -> NativeAligner | None:
     Bioconda's on Linux: find_bwa_mem3) that can write ``tool``'s exact
     records (--compat) for this run, memory aside, or None. It needs the reference's bwa-mem2 index.
     Ultima reads keep BWA, which is qualified for their flow tags."""
-    if tool not in BWA_MEM3_COMPAT or job.platform == "ultima":
+    if (
+        job.staging_disk_short
+        or tool not in BWA_MEM3_COMPAT
+        or job.platform == "ultima"
+    ):
         return None
     if not bwa_mem2.has_bwa_mem3_index(ref):
         return None
