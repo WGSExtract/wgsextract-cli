@@ -697,3 +697,22 @@ func TestRegistryMalformedAndBoundedInputs(t *testing.T) {
 		t.Fatalf("unexpected match for non-existent export")
 	}
 }
+
+func Test2969ToolsItemsHidesUnknownVersion(t *testing.T) {
+	for _, version := range []string{"Unknown", "Available"} {
+		doc := map[string]any{"details": map[string]any{"tools": []any{
+			map[string]any{"name": "cnvpytor", "group": "optional", "status": "installed", "version": version},
+		}}}
+		result, err := ToolsItems(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := result["items"].([]map[string]any)[0]
+		if got := row["values"].(map[string]any)["details"]; got != "" {
+			t.Fatalf("details = %q; want empty", got)
+		}
+		if row["status"] != "installed" {
+			t.Fatalf("status = %v", row["status"])
+		}
+	}
+}

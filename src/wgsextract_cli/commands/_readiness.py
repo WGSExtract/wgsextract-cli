@@ -231,8 +231,11 @@ def run_ready(params: ToolsReadyParams) -> None:
     human_output(f"Readiness: wgsextract {shlex.join(details['command_line'])}")
     host = details["host"]
     human_output(f"Host: {host['os']} {host['machine']}\n")
+    from wgsextract_cli.core.dependency_checks import reported_tool_version
+
     for item in details["items"]:
-        version = f" [{item['version']}]" if item["version"] else ""
+        reported = reported_tool_version(item["version"])
+        version = f" [{reported}]" if reported else ""
         note = "" if item["required"] else " (advisory)"
         human_output(
             f"{item['status']:<12} {item['kind']:<10} {item['name']}{version}{note}"
