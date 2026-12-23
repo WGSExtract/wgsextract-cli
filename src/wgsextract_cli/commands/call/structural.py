@@ -1055,13 +1055,17 @@ def _pacbio_caller(source: str) -> tuple[str, str]:
         return "pbsv", source
     if get_tool_path("sniffles") is not None:
         return "sniffles", f"{source}; pbsv not installed"
-    env = f"the {PIXI_TOOL_ENVS['sniffles']} Pixi environment"
+    setup = (
+        f"The {PIXI_TOOL_ENVS['sniffles']} Pixi environment provides Sniffles on Linux "
+        "and macOS, and pbsv on Linux x64 only. "
+    )
     if install := pixi_install_command("sniffles"):
-        env += f"; install it with: {install}"
+        setup += f"Install it with: {install}. "
     raise MissingDependencyError(
         "PacBio reads need a long-read SV caller, but neither pbsv nor Sniffles "
-        f"is installed (both come in {env}). Pass --caller delly to use the "
-        "short-read caller anyway."
+        f"is installed. {setup}Once installed, this command uses pbsv if present, "
+        "otherwise Sniffles. Pass --caller delly without long-read flags to use "
+        "the short-read caller instead."
     )
 
 
