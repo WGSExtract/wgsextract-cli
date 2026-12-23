@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euxo pipefail
 
+# The cache backport must reproduce HKU-BAL/Clair3 v2.0.6 exactly in this file.
+echo "bd9e1729b954f97df484a3653e71224202fe85ba480955fbe1964f70f4d2e151  preprocess/utils.py" | shasum -a 256 -c -
+
 destination="$PREFIX/share/wgse-clair3"
 mkdir -p "$destination" "$PREFIX/bin"
 cp -R clair3 preprocess postprocess scripts shared "$destination/"
