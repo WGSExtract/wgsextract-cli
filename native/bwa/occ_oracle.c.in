@@ -35,9 +35,9 @@ static inline int wgse_occ_fast(void)
 	return ready > 0;
 }
 
-#if defined(__linux__)
-/* One symbol for the inverse-Psi walk. XOR broadcasts the requested base
- * across the block; only zero pairs inside the prefix count as matches. */
+#ifdef WGSE_NEON_LOCATE
+/* XOR the block with the inverse-Psi walk's repeated symbol. Only zero
+ * pairs inside the prefix count as matches. */
 bwtint_t wgse_locate_occ(const bwt_t *bwt, bwtint_t k, ubyte_t c)
 {
 	bwtint_t pos;

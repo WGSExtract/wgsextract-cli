@@ -26,7 +26,9 @@ void wgse_sort_intervals(size_t n, bwtintv_t *a);
 // The intervals seeded ahead for this read (by the GPU or a block of CPU work), if any.
 int wgse_metal_take(const mem_opt_t *opt, const bwt_t *bwt, const uint8_t *seq, bwtintv_v *out);
 // Single-base prefix counts for the interleaved inverse-Psi walk (occ_oracle.c.in).
-#if defined(__linux__) && defined(__aarch64__)
+// Keep Windows ARM64 on the scalar implementation until tested there.
+#if defined(__aarch64__) && (defined(__linux__) || defined(__APPLE__))
+#define WGSE_NEON_LOCATE 1
 bwtint_t wgse_locate_occ(const bwt_t *bwt, bwtint_t k, ubyte_t c);
 #else
 #define wgse_locate_occ bwt_occ
