@@ -3946,6 +3946,7 @@
 "next.library.limit.added" = "Este arquivo foi adicionado, mas não aparece nesta lista incompleta. O arquivo em si está seguro e ainda pode ser aberto diretamente em uma ferramenta."  # i18n-source-hash:7054ef86
 "next.library.limit.count.one" = "A Biblioteca parou após listar %{count} arquivo."  # i18n-source-hash:6412681e
 "next.library.limit.count.other" = "A Biblioteca parou após listar %{count} arquivos."  # i18n-source-hash:824bd526
+"next.library.limit.linkedNotListed" = "Um arquivo vinculado não está listado nesta Biblioteca incompleta."  # i18n-source-hash:dfc73089
 "next.library.limit.local" = "Para ver o restante, escolha pastas menores nas Configurações, em"  # i18n-source-hash:6e909476
 "next.library.limit.none" = "A Biblioteca parou antes de listar arquivos."  # i18n-source-hash:4de7ec12
 "next.library.limit.notListed" = "Não encontrado entre as pessoas e os arquivos listados."  # i18n-source-hash:ff0314e5

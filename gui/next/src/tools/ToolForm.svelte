@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hasOmittedLinkedFiles } from "../library-limit.ts";
   import { formText } from "./form-text.ts";
   const libraryCatalog = useLibraryCatalog();
   import type { LibrarySourceChoice } from "../components/library-source-picker.ts";
@@ -251,9 +252,14 @@
   const advanced = $derived(rows.filter((field) => field.advanced && !sourceFields.has(field.name)));
   const hasSourceError = $derived(sourceRows.some((field) => field !== mate && errors[field.name]));
   const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
+  const linkedNotListed = $derived(hasOmittedLinkedFiles(library, linkedFiles ?? (file ? [file] : [])));
   const linkedReviewNotice = $derived(
     linkedReviewReason === "unavailable"
-      ? uiText("next.ui.tools.multiSources.a-linked-file-is-not-available")
+      ? uiText(
+          linkedNotListed
+            ? "next.library.limit.linkedNotListed"
+            : "next.ui.tools.multiSources.a-linked-file-is-not-available"
+        )
       : linkedReviewReason === "roles"
         ? uiText("next.ui.tools.trioSources.review-roles")
         : ""
@@ -1007,6 +1013,7 @@
         selected={multiSelected}
         error={errors[multi.field]}
         {linkedMissing}
+        {linkedNotListed}
         disabled={inputsLocked}
         change={chooseMulti}
       />

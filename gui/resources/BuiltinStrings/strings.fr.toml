@@ -3946,6 +3946,7 @@
 "next.library.limit.added" = "Ce fichier a été ajouté, mais il ne figure pas dans cette liste incomplète. Le fichier lui-même est en sécurité et peut toujours être ouvert directement dans un outil."  # i18n-source-hash:7054ef86
 "next.library.limit.count.one" = "La bibliothèque s’est arrêtée après avoir répertorié %{count} fichier."  # i18n-source-hash:6412681e
 "next.library.limit.count.other" = "La bibliothèque s’est arrêtée après avoir répertorié %{count} fichiers."  # i18n-source-hash:824bd526
+"next.library.limit.linkedNotListed" = "Un fichier lié ne figure pas dans cette liste incomplète de la bibliothèque."  # i18n-source-hash:dfc73089
 "next.library.limit.local" = "Pour voir le reste, choisissez des dossiers plus petits dans les paramètres, sous"  # i18n-source-hash:6e909476
 "next.library.limit.none" = "La bibliothèque s’est arrêtée avant de répertorier des fichiers."  # i18n-source-hash:4de7ec12
 "next.library.limit.notListed" = "Introuvable parmi les personnes et les fichiers répertoriés."  # i18n-source-hash:ff0314e5

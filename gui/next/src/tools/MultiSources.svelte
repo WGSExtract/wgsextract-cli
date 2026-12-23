@@ -24,6 +24,7 @@
     disabled,
     error,
     linkedMissing = false,
+    linkedNotListed = false,
     change,
     fixedPeople,
   }: {
@@ -34,6 +35,7 @@
     disabled: boolean;
     error?: string;
     linkedMissing?: boolean;
+    linkedNotListed?: boolean;
     change: (next: PickedSource[]) => void;
   } = $props();
   const people = $derived(fixedPeople ?? peopleFor(rule, library));
@@ -327,7 +329,13 @@
   {#if selected.some(({ file }) => !file)}<p class="hint">
       {message("next.ui.tools.multiSources.links-restore-library-files-only-add")}
     </p>{/if}
-  {#if linkedMissing}<p class="hint">{message("next.ui.tools.multiSources.a-linked-file-is-not-available")}</p>{/if}
+  {#if linkedMissing}<p class="hint" role="status">
+      {message(
+        linkedNotListed
+          ? "next.library.limit.linkedNotListed"
+          : "next.ui.tools.multiSources.a-linked-file-is-not-available"
+      )}
+    </p>{/if}
   {#if notice || error}<p class="problem" role="alert">{notice || error}</p>{/if}
 </section>
 

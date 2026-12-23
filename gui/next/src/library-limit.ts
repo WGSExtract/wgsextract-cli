@@ -1,4 +1,4 @@
-import type { GenomeFile, Person } from "./library.ts";
+import type { GenomeFile, Library, Person } from "./library.ts";
 import { message, plural } from "./locale.ts";
 
 export function libraryLimitMessage(
@@ -11,4 +11,10 @@ export function libraryLimitMessage(
   return count === 0
     ? message("next.library.limit.none")
     : plural({ one: "next.library.limit.count.one", other: "next.library.limit.count.other" }, count);
+}
+
+export function hasOmittedLinkedFiles(library: Library | undefined, ids: readonly string[]): boolean {
+  if (!library?.truncated) return false;
+  const listed = new Set([...library.people.flatMap(({ files }) => files), ...library.unassigned].map(({ id }) => id));
+  return ids.some((id) => !listed.has(id));
 }
