@@ -1156,7 +1156,7 @@
 "next.data.field.after-help" = "Wählen Sie die .manifest.json-Datei des späteren Laufs für dieselbe Aufgabe und Probe."  # i18n-source-hash:8e17f92a
 "next.data.field.align-gpu-help" = "Auf einer NVIDIA-GPU mit Parabricks alignieren (Linux, Docker). Nanopore-Reads brauchen CPU-Alignment, damit ihre Methylierungs-Tags erhalten bleiben."  # i18n-source-hash:e0767dd2
 "next.data.field.aligner-index" = "Zu erstellender Aligner-Index"  # i18n-source-hash:7f9e9342
-"next.data.field.aligner-index-help" = "Der Index von bwa-mem2 aligniert schneller, braucht für ein menschliches Genom aber etwa 17 GB Arbeitsspeicher. Mit erlaubten Downloads wird der hs38DH-Index geladen; jeden anderen zu erstellen braucht etwa 90 GB Arbeitsspeicher."  # i18n-source-hash:12cd9f04
+"next.data.field.aligner-index-help" = "Der Index von bwa-mem2 beschleunigt das Alignment, benötigt für ein menschliches Genom aber etwa 17 GB Arbeitsspeicher. Wenn Downloads erlaubt sind, wird der bwa-mem2-Index für hs38DH heruntergeladen. Für eine andere menschliche Referenz benötigt die Erstellung eines bwa-mem2-Index etwa 90 GB Arbeitsspeicher."  # i18n-source-hash:ac5d1e00
 "next.data.field.alignment-preset" = "Alignment-Voreinstellung"  # i18n-source-hash:5ca5549a
 "next.data.field.alignment-preset-help" = "Gilt nur für minimap2 oder pbmm2. Leer lassen für map-hifi bei PacBio-Reads oder map-ont bei Nanopore-Reads."  # i18n-source-hash:dada6a4b
 "next.data.field.alignment-reference" = "Referenz-FASTA für das Alignment"  # i18n-source-hash:f3ecbbc5
@@ -1454,6 +1454,8 @@
 "next.data.field.reference-code" = "Referenzcode"  # i18n-source-hash:b2acd6af
 "next.data.field.reference-code-help" = "Überschreibt den Referenzcode im Ausgabe-Header. Leer lassen, um den Code der gewählten Referenz zu verwenden."  # i18n-source-hash:d69e965a
 "next.data.field.reference-evidence" = "Referenz-Nachweise"  # i18n-source-hash:5926284e
+"next.data.field.reference-index-preset" = "Index-Voreinstellung für lange Reads"  # i18n-source-hash:e7d39872
+"next.data.field.reference-index-preset-help" = "Wählen Sie die Voreinstellung, mit der Sie Ihre langen Reads alignieren. Für minimap2 ist die Auswahl erforderlich. Lassen Sie das Feld bei anderen Alignern leer. Ein Index für ein menschliches Genom belegt etwa 6–7 GB Speicherplatz. Die Erstellung benötigt etwa 13 GB Arbeitsspeicher."  # i18n-source-hash:d2a1bc67
 "next.data.field.reference-library" = "Referenzbibliothek"  # i18n-source-hash:188f9921
 "next.data.field.region-set" = "Regionssatz"  # i18n-source-hash:f050f5d0
 "next.data.field.region-set-help" = "RefSeq-Promotoren, maskierte CpG-Inseln von UCSC oder geprägte DMRs nur für die Forschung (nur GRCh38)."  # i18n-source-hash:2e1f158e

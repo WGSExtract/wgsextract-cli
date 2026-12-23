@@ -191,6 +191,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ),
     "methylation/regions": ["next.data.field.region-set", "next.data.field.region-set-help"],
     "annotate/vep": ["next.data.field.annotation-preset", "next.data.field.annotation-preset-help"],
+    "ref/index": ["next.data.field.reference-index-preset", "next.data.field.reference-index-preset-help"],
   },
   r1: {
     ...forOps(["reads/convert", "qc/fastp", "reads/archive"], read1),

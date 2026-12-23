@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import path from "node:path";
+// cgroup paths are POSIX paths even when a test models Linux on a Windows host.
+import { posix as path } from "node:path";
 
 const GiB = 1024 ** 3;
 // Unit-test workers peaked near 600 MiB. Allow 0.75 GiB each and 1 GiB for
