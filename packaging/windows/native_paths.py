@@ -290,8 +290,7 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
         # Calling needs model weights, which the package doesn't have.
         run(candidate, "--version", cwd=root)
         result["runtime"] = (
-            "passed: --version; native/deepvariant/windows/README.md records the "
-            "path checks with weights"
+            "passed: --version; file path parity needs model weights, not run here"
         )
         return result
     if candidate.stem in GLIMPSE_HELP_TOOLS:

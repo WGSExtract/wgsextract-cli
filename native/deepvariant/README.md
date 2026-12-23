@@ -12,8 +12,10 @@ on the CPU, and call_variants:
   the CPU (see [Linux x86-64 and NVIDIA GPUs](#linux-x86-64-and-nvidia-gpus-cuda)).
 - on **Windows x64**, with ONNX Runtime on the CPU (see [Windows x64](#windows-x64-cpu)).
 
-The WGS model is qualified on all three, and on Linux the ONT_R104 model too
-(#739); the others are not.
+The WGS model is qualified on the first two, and on Linux the ONT_R104 model
+too (#739); the others are not. For Windows, a
+[comparison build](windows/README.md#cpu-comparison-on-hg002) has been checked
+on chr20; the package itself has not been qualified yet (#1120).
 
 It is the native port of DeepVariant by IPNP-BIPN
 ([IPNP-BIPN/deepvariant](https://github.com/IPNP-BIPN/deepvariant),
