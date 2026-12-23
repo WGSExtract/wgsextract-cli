@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import sys
 import textwrap
 from importlib.util import resolve_name
@@ -77,23 +78,47 @@ def _checkout_file(key: ast.expr | None) -> bool:
     )
 
 
+_SCRIPT = "tests._embedded_script"
+_HOLE = "__ci_interpolation__"
+_IMPORT_LINE = re.compile(r"(?m)(?:^|;)[ \t]*((?:from|import)[ \t]+[^;\n]*)")
+_IMPORT_FORMAT = re.compile(r"%(?:\(\w+\))?[rs]|\{[\w.:!\[\]]*\}")
+
+
+def _script_text(node: ast.AST) -> str:
+    """Keep substitutions visible, including those inside a module name."""
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bytes):
+            return node.value.decode(errors="replace")
+        if isinstance(node.value, str):
+            return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(_script_text(part) for part in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _script_text(node.left) + _script_text(node.right)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "join"
+        and len(node.args) == 1
+        and isinstance(node.args[0], (ast.List, ast.Tuple))
+    ):
+        return _script_text(node.func.value).join(
+            _script_text(part) for part in node.args[0].elts
+        )
+    return _HOLE
+
+
 def _embedded_scan(node: ast.AST, parent: ast.AST | None) -> FileScan | None:
-    """Scan dynamic imports in scripts such as ``python -c`` in their own scope."""
+    """Scan scripts such as ``python -c`` without executing the source."""
     if isinstance(parent, (ast.Expr, ast.JoinedStr)):
         return None
-    if isinstance(node, ast.JoinedStr):
-        text = "".join(
-            part.value
-            for part in node.values
-            if isinstance(part, ast.Constant) and isinstance(part.value, str)
-        )
-    elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-        text = node.value
-    else:
+    text = _script_text(node)
+    if text == _HOLE:
         return None
-    if "(" not in text or not any(
+    dynamic = "(" in text and any(
         name in text for name in ("import_module", "__import__", "command_handler")
-    ):
+    )
+    if not dynamic and "run_module" not in text and "import" not in text:
         return None
     # Synthetic checkout files are input data, not scripts. Tests provide
     # them either as {path: source} mappings or through write(path, source).
@@ -112,13 +137,27 @@ def _embedded_scan(node: ast.AST, parent: ast.AST | None) -> FileScan | None:
         for key, value in zip(parent.keys, parent.values, strict=True)
     ):
         return None
-    if isinstance(node, ast.JoinedStr):
-        return {"ops": [["unsafe", ""]]}
+    # A setup snippet may end with a newline before the first import.
+    text = re.sub(rf"(?m)^{_HOLE}(?=(?:from|import)\s)", "", text)
+    unsafe = dynamic and isinstance(node, ast.JoinedStr)
     try:
         tree = ast.parse(textwrap.dedent(text))
     except (SyntaxError, ValueError):
-        return {"ops": [["unsafe", ""]]}
-    return scan_module("tests._embedded_script", False, tree)
+        # A template or shell wrapper may still contain complete import lines.
+        unsafe |= dynamic or bool(re.search(r"\brun_module\s*\(", text))
+        tree = ast.Module(body=[], type_ignores=[])
+        for statement in _IMPORT_LINE.findall(text):
+            try:
+                tree.body.extend(ast.parse(_IMPORT_FORMAT.sub(_HOLE, statement)).body)
+            except (SyntaxError, ValueError):
+                if re.fullmatch(r"import\s+", statement):
+                    unsafe = True
+    if not tree.body and not unsafe:
+        return None
+    scan = scan_module(_SCRIPT, False, tree)
+    if unsafe:
+        scan["ops"].append(["unsafe", ""])
+    return scan
 
 
 def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
@@ -147,9 +186,21 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             if sym not in lazy_table and sym != "__getattr__"
         ]
     builtin_names = {"__import__"}
-    dynamic_names: set[str] = set()
+    # The import of the loader may live in another concatenated/joined fragment.
+    dynamic_names: set[str] = {"import_module"} if name == _SCRIPT else set()
+    run_names = {"run_module"} if name == _SCRIPT else set()
     lazy_names = {"command_handler"}
     for node in nodes:
+        if (
+            name == _SCRIPT
+            and isinstance(node, ast.ImportFrom)
+            and node.module == "runpy"
+        ):
+            run_names.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "run_module"
+            )
         if isinstance(node, ast.ImportFrom) and node.module == "importlib":
             dynamic_names.update(
                 alias.asname or alias.name
@@ -168,11 +219,16 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 for alias in node.names
                 if alias.name == "command_handler"
             )
+    embedded_cli = False
     for node in nodes:
-        if isinstance(node, (ast.Constant, ast.JoinedStr)) and (
+        if isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call)) and (
             embedded := _embedded_scan(node, parents.get(node))
         ):
             for kind, value in embedded["ops"]:
+                if kind in {"statement", "import", "reference"} and (
+                    value.startswith("tests.") or value in CLI_BOUNDARY
+                ):
+                    embedded_cli = True
                 if kind == "bound_module":
                     attrs = None if value[1] is None else tuple(value[1])
                     add(kind, (value[0], attrs))
@@ -181,6 +237,8 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
         if isinstance(node, ast.Import):
             top_level = _is_module_level(node, parents)
             for alias in node.names:
+                if name == _SCRIPT and _HOLE in alias.name:
+                    add("unsafe")
                 add("statement", alias.name)
                 if alias.asname is not None:
                     attrs = _bound_literal_attrs(
@@ -224,6 +282,8 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             add("statement", prefix)
             for alias in node.names:
                 full = f"{prefix}.{alias.name}" if prefix else alias.name
+                if name == _SCRIPT and _HOLE in full:
+                    add("unsafe")
                 add("statement", full)
                 if prefix:
                     add("from_attr", (prefix, alias.name))
@@ -257,6 +317,24 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             if node is authorized_lazy_call:
                 continue
             func = node.func
+            if name == _SCRIPT and (
+                isinstance(func, ast.Name)
+                and func.id in run_names
+                or isinstance(func, ast.Attribute)
+                and func.attr == "run_module"
+            ):
+                module = _call_argument(node, 0, "mod_name")
+                if (
+                    isinstance(module, ast.Constant)
+                    and isinstance(module.value, str)
+                    and _HOLE not in module.value
+                    and not _IMPORT_FORMAT.search(module.value)
+                ):
+                    add("import", module.value)
+                    add("import", f"{module.value}.__main__")
+                else:
+                    add("unsafe")
+                continue
             builtin = (isinstance(func, ast.Name) and func.id in builtin_names) or (
                 isinstance(func, ast.Attribute) and func.attr == "__import__"
             )
@@ -275,6 +353,10 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             argument = _call_argument(node, 0, "module" if lazy else "name")
             if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
                 target = argument.value
+                if name == _SCRIPT and (
+                    _HOLE in target or _IMPORT_FORMAT.search(target)
+                ):
+                    add("unsafe")
                 if argument.value.startswith("."):
                     supplied = _call_argument(node, 1, "package")
                     if isinstance(supplied, ast.Constant) and isinstance(
@@ -344,7 +426,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     cli_groups: list[str] | None = None
     local_cli_wrappers: dict[str, str] = {}
     verified_cli_boundaries: list[str] = []
-    if name not in CLI_BOUNDARY:
+    if name not in CLI_BOUNDARY and not embedded_cli:
         cli_groups, local_cli_wrappers, verified_cli_boundaries = _scan_cli_groups(
             name,
             package,

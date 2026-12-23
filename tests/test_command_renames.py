@@ -4180,19 +4180,25 @@ def test_2836_reference_dataset_guard_skips_non_candidates(
     test_2836_reference_dataset_imports_use_current_implementations()
 
 
-@pytest.mark.parametrize("module", ["acmg_data", "cytobands", "gtex", "regulatory"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from wgsextract_cli.commands.ref import (\n    acmg_data as ref_acmg_data,\n)\n",
+        "from wgsextract_cli.commands.ref import (\n    cytobands as ref_cytobands,\n)\n",
+        "from wgsextract_cli.commands.ref import (\n    gtex as ref_gtex,\n)\n",
+        "from wgsextract_cli.commands.ref import (\n    regulatory as ref_regulatory,\n)\n",
+    ],
+    ids=["acmg_data", "cytobands", "gtex", "regulatory"],
+)
 @pytest.mark.parametrize(
     "relative", ["src/dispatcher.py", "scripts/dispatcher.py", "tests/dispatcher.py"]
 )
 def test_2836_reference_dataset_guard_rejects_former_import_from_aliases(
-    module: str, relative: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    source: str, relative: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / relative
     path.parent.mkdir(parents=True)
-    path.write_text(
-        f"from wgsextract_cli.commands.ref import (\n    {module} as ref_{module},\n)\n",
-        encoding="utf-8",
-    )
+    path.write_text(source, encoding="utf-8")
     monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
     monkeypatch.setattr(
         f"{__name__}.git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
@@ -4205,15 +4211,12 @@ def test_2836_reference_dataset_guard_rejects_former_import_from_aliases(
 @pytest.mark.parametrize("module", ["acmg_data", "cytobands", "gtex", "regulatory"])
 @pytest.mark.parametrize(
     ("relative", "reference"),
-    [
-        ("scripts/dispatcher.py", "import wgsextract_cli.commands.ref.{module}\n"),
-        (
-            "tests/dispatcher.py",
-            "from wgsextract_cli.commands.ref.{module} import run\n",
-        ),
-        ("docs/dataset.md", "src/wgsextract_cli/commands/ref/{module}.py\n"),
-        ("paths.lock", "wgsextract_cli/commands/ref/{module}.py\n"),
-    ],
+    {
+        "scripts/dispatcher.py": "import wgsextract_cli.commands.ref.{module}\n",
+        "tests/dispatcher.py": "from wgsextract_cli.commands.ref.{module} import run\n",
+        "docs/dataset.md": "src/wgsextract_cli/commands/ref/{module}.py\n",
+        "paths.lock": "wgsextract_cli/commands/ref/{module}.py\n",
+    }.items(),
 )
 def test_2836_reference_dataset_guard_rejects_former_text_references(
     module: str,

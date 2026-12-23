@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import functools
 import io
 import json
@@ -9,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import textwrap
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -2057,6 +2059,177 @@ def test_3030_python_c_import_in_helper_selects_its_readers(
         "tests/test_literal.py",
         "tests/test_probe.py",
     ]
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {
+            "tests/test_child.py": 'code = f"import wgsextract_cli.cli.registration.{name}"'
+        },
+        {"tests/test_child.py": 'code = f"from {name} import register"'},
+        {"tests/test_child.py": 'code = "import %s" % name'},
+        {"tests/test_child.py": 'code = "from {} import register".format(name)'},
+        {
+            "tests/test_child.py": (
+                'setup = "import sys; from importlib import import_module; "\n'
+                'code = setup + "import_module(sys.argv[1])"'
+            )
+        },
+        {
+            "tests/test_child.py": (
+                'code = "\\n".join(["import sys", "from importlib import import_module", '
+                '"import_module(sys.argv[1])"])'
+            )
+        },
+        {
+            "tests/test_child.py": (
+                'code = "\\n".join(["import sys", "from importlib import import_module as load", '
+                '"load(sys.argv[1])"])'
+            )
+        },
+        {"tests/test_child.py": 'code = b"import sys; __import__(sys.argv[1])"'},
+        {
+            "tests/test_child.py": 'code = "import runpy, sys; runpy.run_module(sys.argv[1])"'
+        },
+    ],
+    ids=[
+        "f-import",
+        "f-from",
+        "percent",
+        "format",
+        "concat",
+        "join",
+        "join-alias",
+        "bytes",
+        "runpy",
+    ],
+)
+def test_3030_unresolved_child_imports_select_the_reader(
+    tmp_path: Path, files: dict[str, str]
+) -> None:
+    test = "tests/test_child.py"
+    source = (
+        "import subprocess, sys\nname = sys.argv[1]\n"
+        f"{files[test]}\n"
+        'subprocess.run([sys.executable, "-c", code, name], check=True)\n'
+    )
+    root, app = _lazy_cli_repo(tmp_path, {test: source, "tests/test_other.py": ""})
+    assert select_tests([f"{app}/cli/registration/vcf.py"], repository=root) == [test]
+
+
+@pytest.mark.parametrize(
+    ("changed", "test"),
+    [
+        ("server/worker.py", "tests/test_network_mode.py"),
+        ("main.py", "tests/test_resource_mirrors.py"),
+    ],
+)
+def test_3030_child_imports_select_real_readers(changed: str, test: str) -> None:
+    assert test in select_tests([f"src/wgsextract_cli/{changed}"])
+
+
+def _script_imports(tree: ast.Module) -> set[str]:
+    """Independent inventory of named imports, without using the selector scan."""
+    imports: set[str] = set()
+    loaders = {
+        name: name
+        for name in ("import_module", "__import__", "run_module", "command_handler")
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            imports.add(node.module)
+            for alias in node.names:
+                imports.add(f"{node.module}.{alias.name}")
+                if alias.name in loaders and alias.asname:
+                    loaders[alias.asname] = alias.name
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name):
+            loader = loaders.get(func.id)
+        elif isinstance(func, ast.Attribute):
+            loader = loaders.get(func.attr)
+        else:
+            continue
+        if not loader:
+            continue
+        args = node.args or [
+            kw.value for kw in node.keywords if kw.arg in {"name", "module", "mod_name"}
+        ]
+        if (
+            args
+            and isinstance(args[0], ast.Constant)
+            and isinstance(args[0].value, str)
+        ):
+            target = args[0].value
+            imports.add(target)
+            if loader == "run_module":
+                imports.add(f"{target}.__main__")
+    return imports
+
+
+def test_3030_all_embedded_imports_reach_their_test_file() -> None:
+    graph = import_graph(ROOT)
+    missing = []
+    for name, file in graph.files.items():
+        if not name.startswith("tests.") or not ci_test_dependencies.is_test_filename(
+            file.name
+        ):
+            continue
+        tree = ast.parse(file.read_bytes(), filename=str(file))
+        # Ignore docstrings and files in synthetic checkout fixtures.
+        excluded: set[ast.AST] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Expr):
+                excluded.add(node.value)
+            elif isinstance(node, ast.Dict):
+                excluded.update(
+                    value
+                    for key, value in zip(node.keys, node.values, strict=True)
+                    if key and ".py" in ast.unparse(key)
+                )
+            elif isinstance(node, ast.DictComp) and ".py" in ast.unparse(node.key):
+                excluded.add(node.value)
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "write"
+            ):
+                excluded.update(node.args[1:])
+            elif isinstance(node, ast.JoinedStr):
+                excluded.update(node.values)
+        for node in ast.walk(tree):
+            if node in excluded:
+                continue
+            if isinstance(node, ast.JoinedStr):
+                text = "".join(
+                    str(part.value) if isinstance(part, ast.Constant) else "_"
+                    for part in node.values
+                )
+            elif isinstance(node, ast.Constant) and isinstance(
+                node.value, (str, bytes)
+            ):
+                text = (
+                    node.value
+                    if isinstance(node.value, str)
+                    else node.value.decode(errors="replace")
+                )
+            else:
+                continue
+            if "import" not in text and "run_module" not in text:
+                continue
+            try:
+                script = ast.parse(textwrap.dedent(text))
+            except (SyntaxError, ValueError):
+                continue
+            for target in _script_imports(script):
+                for module in graph.module(target) - graph.reaches(name):
+                    missing.append((name, node.lineno, module))
+    assert not missing, "\n".join(map(str, missing))
 
 
 def test_2606_command_scoped_lazy_cli_selects_only_invoked_groups(

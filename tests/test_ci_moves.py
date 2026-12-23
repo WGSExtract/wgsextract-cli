@@ -434,7 +434,7 @@ def test_1872_pure_move_keeps_import_guards_without_deleted_module_fallback(
     guard = "tests/test_import_layers.py"
     root, base = moved_repository(tmp_path, extra={guard: "def test_layers(): pass\n"})
     package = root / "src" / "wgsextract_cli"
-    if layer != "core":
+    if layer == "api":
         (package / layer).mkdir()
         git(
             root,
@@ -443,7 +443,7 @@ def test_1872_pure_move_keeps_import_guards_without_deleted_module_fallback(
             str(package / layer / "new.py"),
         )
         (package / "core" / "reader.py").write_text(
-            f"from ..{layer}.new import VALUE\n", encoding="utf-8"
+            "from ..api.new import VALUE\n", encoding="utf-8"
         )
     git(root, "add", ".")
     git(root, "commit", "-qm", "move")

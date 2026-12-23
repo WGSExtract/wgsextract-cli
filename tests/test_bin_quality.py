@@ -1214,17 +1214,21 @@ def test_fastq_output_suffix_variants_are_accepted(tmp_path, suffix):
 
 
 @pytest.mark.parametrize(
-    "target",
-    ["wgsextract_cli.commands.reads.bin_quality", "tests.test_bin_quality"],
+    "statement",
+    [
+        "import wgsextract_cli.commands.reads.bin_quality",
+        "import tests.test_bin_quality",
+    ],
+    ids=["wgsextract_cli.commands.reads.bin_quality", "tests.test_bin_quality"],
 )
-def test_bin_quality_import_without_pysam(target):
+def test_bin_quality_import_without_pysam(statement):
     import sys
 
     completed = subprocess.run(
         [
             sys.executable,
             "-c",
-            f"import sys; sys.modules['pysam'] = None; import {target}",
+            "import sys; sys.modules['pysam'] = None; " + statement,
         ],
         capture_output=True,
         text=True,
