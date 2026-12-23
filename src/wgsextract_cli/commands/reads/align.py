@@ -47,6 +47,9 @@ from wgsextract_cli.commands.alignment.backends import (
 from wgsextract_cli.commands.alignment.backends import align_minimap2 as align_minimap2
 from wgsextract_cli.commands.alignment.backends import align_pbmm2 as align_pbmm2
 from wgsextract_cli.commands.alignment.backends import align_ultima as align_ultima
+from wgsextract_cli.commands.alignment.backends import (
+    plan_minimap2_index as plan_minimap2_index,
+)
 from wgsextract_cli.commands.alignment.common import BWA_BATCH_BASES as BWA_BATCH_BASES
 from wgsextract_cli.commands.alignment.common import AlignJob as AlignJob
 from wgsextract_cli.commands.alignment.common import InputReads as InputReads
@@ -427,7 +430,7 @@ def run_align(params: ReadsAlignParams) -> None:
     outdir = job.outdir or str(absolute_path(input_path).parent)
     out_path = aligned_output_path(outdir, job.r1, job.r2, job.format, selected_aligner)
     target = _resolve_align_target_ref(job)
-    threads, _ = get_resource_defaults(job.threads, job.memory)
+    threads, memory = get_resource_defaults(job.threads, job.memory)
     policy = resume_policy(params)
 
     if params.dry_run:
@@ -453,6 +456,8 @@ def run_align(params: ReadsAlignParams) -> None:
         if not align_decision.run:
             _resume_alignment(journal, align_decision, out_path, target, threads)
             return
+        if selected_aligner == "minimap2":
+            plan_minimap2_index(job, target)
         if journal.dry_run:
             index_step = _index_step(out_path)
             journal.decide(index_step, after=[align_decision])
@@ -468,8 +473,64 @@ def run_align(params: ReadsAlignParams) -> None:
                 "threads": int(threads),
                 "outputs": [out_path, _index_path(out_path)],
             }
+            if (
+                selected_aligner == "bwa"
+                and not job.gpu
+                and job.r2
+                and target
+                and Path(target + ".fai").is_file()
+                and duplicate_marker(paired=True) == "samblaster"
+            ):
+                stats = fastq_input_statistics(job.r1, job.r2)
+                filled = sort_memory(
+                    threads,
+                    memory,
+                    input_bytes=regular_files_bytes([job.r1, job.r2]),
+                    log=False,
+                )
+                command, sorting = short_read_command(
+                    job,
+                    target,
+                    threads=threads,
+                    memory=filled,
+                    samblaster=True,
+                    reads=stats.reads if stats else None,
+                    read_length=stats.read_length if stats else None,
+                    announce=False,
+                )
+                if command.engine == "bwa" and not command.gpu:
+                    plan["bwa_sort_memory"] = sorting
+            if selected_aligner == "minimap2" and not job.gpu and is_long_read(job):
+                from wgsextract_cli.commands.realignment.resources import (
+                    _minimap2_needs,
+                )
+                from wgsextract_cli.core.alignment.memory import (
+                    minimap2_startup_seconds,
+                )
+
+                seconds = minimap2_startup_seconds(
+                    target, _minimap2_preset(job), job.saved_index is not None
+                )
+                plan["minimap2_startup_seconds"] = seconds
+                needs = _minimap2_needs(job, [job.r1], target, threads, memory)
+                plan["minimap2_memory_bytes"] = needs.memory
+            if job.saved_index:
+                plan["minimap2_index"] = job.saved_index.parameters()
+
             current_result().set_details(plan)
             human_output(f"Dry run: reads align ({selected_aligner}, {job.platform})")
+            if job.saved_index:
+                human_output(f"  Saved minimap2 index: {job.saved_index.path}")
+            if "minimap2_startup_seconds" in plan:
+                human_output(
+                    f"  Estimated minimap2 index startup: {seconds:.1f} seconds."
+                )
+                if needs.memory is not None:
+                    human_output(
+                        f"  Estimated CPU alignment RAM: {needs.memory / 1024**3:.2f} GiB."
+                    )
+            if "bwa_sort_memory" in plan:
+                human_output(f"  Sort memory per thread: {plan['bwa_sort_memory']}")
             human_output(f"  Read 1:    {plan['r1']}")
             if plan["r2"]:
                 human_output(f"  Read 2:    {plan['r2']}")

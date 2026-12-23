@@ -14,9 +14,8 @@ import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
-import psutil
-
 from wgsextract_cli.core.alignment import bwa_index as bwa_index
+from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.alignment.memory import (
     available_memory,
     estimate_mapping_memory,
@@ -84,10 +83,6 @@ def has_bwa_mem3_index(ref: str) -> bool:
     """Whether bwa-mem3 can map to ``ref``: it has bwa-mem2's index, at least
     the files bwa-mem3 reads."""
     return bwa_index.has_index(ref, BWA_MEM3_INDEX_SUFFIXES, "bwa-mem2")
-
-
-def _total_memory() -> int:
-    return int(psutil.virtual_memory().total)
 
 
 def mapping_memory(
@@ -238,19 +233,23 @@ def ensure_index(ref: str, *, download: bool) -> None:
         if download and prebuilt:
             download_index(ref, prebuilt)
         else:
-            if _total_memory() < build_memory(ref):
-                raise _unbuildable(ref, prebuilt)
+            capacity = alignment_memory.total_memory()
+            if capacity < build_memory(ref):
+                raise _unbuildable(ref, prebuilt, capacity)
             build_index(ref)
 
 
 def check_index(ref: str) -> None:
     """Fail before hours of other work when ensure_index(download=False) would."""
     if not has_index(ref):
-        if _total_memory() < build_memory(ref):
-            raise _unbuildable(ref, prebuilt_index(ref))
+        capacity = alignment_memory.total_memory()
+        if capacity < build_memory(ref):
+            raise _unbuildable(ref, prebuilt_index(ref), capacity)
 
 
-def _unbuildable(ref: str, prebuilt: PrebuiltIndex | None) -> WGSExtractError:
+def _unbuildable(
+    ref: str, prebuilt: PrebuiltIndex | None, capacity: int
+) -> WGSExtractError:
     how = (
         "Run `wgsextract ref index --aligner bwa-mem2 --download` to download the published one"
         if prebuilt
@@ -259,6 +258,6 @@ def _unbuildable(ref: str, prebuilt: PrebuiltIndex | None) -> WGSExtractError:
     )
     return WGSExtractError(
         f"{ref} has no bwa-mem2 index, and building one needs "
-        f"{_gb(build_memory(ref))} of memory (this computer has "
-        f"{_gb(_total_memory())}). {how}, or align with --aligner bwa."
+        f"{_gb(build_memory(ref))} of memory (this run can use "
+        f"{_gb(capacity)}). {how}, or align with --aligner bwa."
     )

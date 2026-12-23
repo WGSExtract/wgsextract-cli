@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { useLibraryCatalog } from "../../library-catalog-context.ts";
+  const catalog = useLibraryCatalog();
   import { ScanLine } from "@lucide/svelte";
   import Avatar from "../../components/Avatar.svelte";
   import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
@@ -111,7 +113,9 @@
               if (target) open?.(approveOnlineOnlyTrack(target.entry), target.opener);
             }}
           />
-        {:else}<p>{viewer.noTracks}</p>{/if}
+        {:else}<p role="status">
+            {catalog.truncated() ? message("next.library.limit.notListed") : viewer.noTracks}
+          </p>{/if}
       </section>
     {/if}
     <section class="access-notes" aria-labelledby="viewer-read">

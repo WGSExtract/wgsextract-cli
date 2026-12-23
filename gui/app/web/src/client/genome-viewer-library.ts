@@ -16,6 +16,7 @@ export interface LibraryTrackGroup {
     tracks: LibraryTrackItem[];
 }
 export interface LibraryTracksResponse {
+    truncated?: boolean;
     groups: LibraryTrackGroup[];
 }
 export type AddLibraryTrackResult = { track: LocalTrack<string> } | { problem: string; fileName?: string };

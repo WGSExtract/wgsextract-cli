@@ -1366,10 +1366,20 @@ a failing CodeQL app check.
 
 ### CLI test time and tiers
 
-Each OS runs all tiers with `-n logical --dist loadgroup`: one worker per
-vCPU. `-n auto` counts physical cores when psutil is installed, so
-it ran two workers on the four-vCPU hosted Ubuntu and Windows runners (#1305,
-CI slowdown); macOS's three vCPUs and ARM64's four are physical either way.
+Each OS runs all tiers with `-n logical --dist loadgroup`. Hosted jobs explicitly
+set `PYTEST_XDIST_AUTO_NUM_WORKERS` to preserve one worker per vCPU: four on
+Ubuntu, Windows x64 and Linux ARM64, three on the 7 GB macOS runner. These counts
+remain aligned with the shard planner, irrespective of available RAM. The
+Ubuntu/Windows merge-queue smoke job and Ubuntu Pixi-refresh job explicitly
+retain four workers too. Local
+`-n logical` and `-n auto` use the shared memory budget unless an explicit worker
+count or the xdist environment override is supplied. Without that override,
+`auto` starts from physical cores and `logical` from vCPUs; the former used to
+select only two workers on four-vCPU Ubuntu/Windows runners (#1305, CI slowdown).
+GUI unit jobs similarly pass explicit concurrency: three on Ubuntu/Windows and
+two on macOS. A memory warning never changes an explicit count, and each runner
+prints its selected count. Older remote certification workers receive their
+historical numeric default (four), not the newer `auto` protocol token.
 Pixi and reference setup run on each allocated runner; installer validation
 and dedicated integration checks run once per OS. The tier definitions remain
 available for local diagnosis:
@@ -1860,9 +1870,15 @@ Every workflow installs Pixi through `.github/actions/setup-pixi`, which pins
 the release executable by version, platform and SHA-256. Main seeds the
 executable cache separately from the project environment; every consumer
 checks the digest, and a cold download has bounded retries. The action
-validator rejects direct `prefix-dev/setup-pixi` steps. Pixi-binary-only build
-jobs pass `install: "false"` to skip project environment caching. A
-binary-only Windows ARM64 job keeps the Pixi and vcpkg caches warm on a
+validator rejects direct `prefix-dev/setup-pixi` steps. Environment installs
+stream output once per attempt and retry only recognized transient network
+errors, at most twice, after 10 and 30 seconds. Each retry emits a workflow
+warning. Hash mismatches, stale or unsatisfiable locks, missing packages (404),
+disk-full errors and unknown failures stop immediately with Pixi's exit code.
+Pixi retains its resumable install state between attempts; the environment
+cache is saved only after all selected environments install successfully.
+Pixi-binary-only build jobs pass `install: "false"` to skip project environment
+caching. A binary-only Windows ARM64 job keeps the Pixi and vcpkg caches warm on a
 schedule without starting native qualifications. The vcpkg bootstrap verifies
 the native executable against its own digest and checks that its release tag
 matches the pinned ports checkout. Manual mirror/bwa qualification jobs

@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from wgsextract_cli.core.runtime_discovery import runtime_on_path
+
 GUEST = Path(__file__).resolve().parents[1] / "scripts" / "installlab" / "guest"
 
 
@@ -14,7 +16,7 @@ def test_1677_1688_gui_actions_use_the_installed_runtime_and_stage_ploidy_in_bot
     tmp_path: Path, platform: str
 ) -> None:
     windows = platform == "windows"
-    shell = shutil.which("pwsh" if windows else "sh")
+    shell = runtime_on_path("pwsh") if windows else shutil.which("sh")
     node = shutil.which("node")
     if not shell or not node or (os.name == "nt" and not windows):
         pytest.skip(f"{platform} runner needs its shell and Node")
@@ -208,7 +210,7 @@ _INFO_COLLECTION_CASES = (
 def _windows_info_collection_runs(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> dict[tuple[str, str], tuple[Path, Path]] | None:
-    shell = shutil.which("pwsh")
+    shell = runtime_on_path("pwsh")
     if shell is None:
         return None
     root = tmp_path_factory.mktemp("gui-info-windows")

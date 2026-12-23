@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { useLibraryCatalog } from "../library-catalog-context.ts";
+  import { message } from "../locale.ts";
+  const catalog = useLibraryCatalog();
   import StateNotice from "../components/StateNotice.svelte";
   import BatchTasks from "../batch/BatchTasks.svelte";
   import type { BatchPlan } from "../batch/plan.ts";
@@ -151,7 +154,11 @@
   {:else}
     <StateNotice
       kind="info"
-      title={resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}
+      title={resolved.personAmbiguous
+        ? text.linkAmbiguous
+        : catalog.truncated()
+          ? message("next.library.limit.notListed")
+          : text.personUnavailable}
       announce="status"
     >
       {#snippet actions()}<a class="back" href={tasksHref()}>{taskText.showAll}</a>{/snippet}

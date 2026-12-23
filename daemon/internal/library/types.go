@@ -70,12 +70,14 @@ const (
 // On Windows, CtimeNs holds NTFS ChangeTime (for internal cache invalidation) while
 // BirthTimeNs holds CreationTime (matching Python's stat_identity_time_ns).
 type FileStamp struct {
-	Dev         uint64 `json:"dev"`
-	Ino         uint64 `json:"ino"`
-	Size        int64  `json:"size"`
-	MtimeNs     int64  `json:"mtime_ns"`
-	CtimeNs     int64  `json:"ctime_ns"`
-	BirthTimeNs int64  `json:"birthtime_ns"`
+	Dev               uint64 `json:"dev"`
+	Ino               uint64 `json:"ino"`
+	Ino128            string `json:"ino128,omitempty"`
+	Ino128Unavailable bool   `json:"ino128_unavailable,omitempty"`
+	Size              int64  `json:"size"`
+	MtimeNs           int64  `json:"mtime_ns"`
+	CtimeNs           int64  `json:"ctime_ns"`
+	BirthTimeNs       int64  `json:"birthtime_ns"`
 }
 
 // Tuple returns the 5-element integer stamp matching Python's file_stamp().
@@ -248,11 +250,12 @@ func (l *Library) Clone() *Library {
 		return nil
 	}
 	cp := &Library{
-		People:     make([]LibraryPerson, len(l.People)),
-		Unassigned: make([]LibraryFile, len(l.Unassigned)),
-		Unlisted:   make([]LibraryFile, len(l.Unlisted)),
-		Truncated:  l.Truncated,
-		Version:    l.Version,
+		People:          make([]LibraryPerson, len(l.People)),
+		Unassigned:      make([]LibraryFile, len(l.Unassigned)),
+		Unlisted:        make([]LibraryFile, len(l.Unlisted)),
+		Truncated:       l.Truncated,
+		Version:         l.Version,
+		RootDiagnostics: append([]LibraryRootDiagnostic(nil), l.RootDiagnostics...),
 	}
 	for i, p := range l.People {
 		cp.People[i] = p.Clone()
@@ -272,6 +275,10 @@ func (l *Library) RedactForSummary() *Library {
 	cp := l.Clone()
 	if cp == nil {
 		return nil
+	}
+	for i := range cp.RootDiagnostics {
+		cp.RootDiagnostics[i].Root = ""
+		cp.RootDiagnostics[i].SuggestedFolder = ""
 	}
 	cp.Unlisted = []LibraryFile{}
 	for i := range cp.People {
@@ -429,6 +436,10 @@ func (l *Library) RedactForRemote() *Library {
 	cp := l.Clone()
 	if cp == nil {
 		return nil
+	}
+	for i := range cp.RootDiagnostics {
+		cp.RootDiagnostics[i].Root = ""
+		cp.RootDiagnostics[i].SuggestedFolder = ""
 	}
 	cp.Unlisted = []LibraryFile{}
 

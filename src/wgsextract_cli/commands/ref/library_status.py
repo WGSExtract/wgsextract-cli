@@ -31,7 +31,11 @@ from wgsextract_cli.core.aadr_resources import (
 )
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.constants import BOOTSTRAP_URL, BOOTSTRAP_VERSION
+from wgsextract_cli.core.constants import (
+    BOOTSTRAP_URL,
+    BOOTSTRAP_VERSION,
+    MINIMAP2_INDEX_PRESETS,
+)
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import held
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
@@ -512,6 +516,7 @@ def print_ref_status(status: dict[str, Any]) -> None:
         ]
         if genome["bwaMem3Index"] and not genome["bwaMem2Index"]:
             aligners.append("bwa-mem3 and wgse-bwa-mem2 0.5.0+; bwa-mem2 needs .0123")
+        aligners.extend(f"minimap2 {preset}" for preset in genome["minimap2Indexes"])
         ready = (
             f"aligner index ({', '.join(aligners)})"
             if aligners
@@ -693,6 +698,14 @@ def _genome_status(reflib: str) -> list[dict[str, Any]]:
                     for ext in (".amb", ".ann", ".bwt", ".pac", ".sa")
                 ),
                 "bwaMem2Index": bwa_mem2.has_index(path),
+                "minimap2Indexes": [
+                    preset
+                    for preset in MINIMAP2_INDEX_PRESETS
+                    if all(
+                        _local_index_file(f"{path}.{preset}.mmi{ext}")
+                        for ext in ("", ".json")
+                    )
+                ],
                 # bwa-mem2's index without its .0123 file, which bwa-mem3 and
                 # wgse-bwa-mem2 0.5.0 and later map with.
                 "bwaMem3Index": bwa_mem2.has_bwa_mem3_index(path),

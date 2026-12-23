@@ -568,3 +568,173 @@ def test_2637_key_uses_fast_file_identity_and_guards_online_only_and_remote(
     offline_key = job._key(groups)
     assert len(offline_key) == 64
     assert offline_key != after_decode
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("start_saved", [True, False])
+def test_chunk_resume_crosses_index_forms(
+    tmp_path, chunked_run, monkeypatch, start_saved, caplog
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import chunked_alignment
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+    from wgsextract_cli.core.results import CommandResult, collecting
+
+    ref = tmp_path / "target.fa"
+    shutil.copyfile(chunked_run.reference, ref)
+    run_command(["samtools", "faidx", ref])
+
+    def saved():
+        api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+        return select_index(str(ref), "map-ont")
+
+    first = replace(
+        chunked_run,
+        reference=str(ref),
+        chunks=[[Region("chr1", 1, 50000)], [Region("chr1", 50001, 100000)]],
+        saved_index=saved() if start_saved else None,
+    )
+    run = chunked_alignment.run_pipeline
+
+    def stop(stages, **kwargs):
+        if kwargs.get("description") == "Alignment of chunk 2 of 2":
+            raise WGSExtractError("interrupted")
+        run(stages, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chunked_alignment, "run_pipeline", stop)
+        with pytest.raises(WGSExtractError, match="interrupted"):
+            first.run()
+    state_path = first.workdir / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert list(state["chunks"]) == ["0"]
+    if not start_saved:
+        # Released versions always built a private MMI and recorded no form.
+        state.pop("index_forms", None)
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+    else:
+        first.saved_index.path.unlink()
+    second = replace(first, saved_index=None if start_saved else saved())
+    result = CommandResult("realign")
+    with collecting(result), caplog.at_level("INFO"):
+        second.run()
+    assert "Resuming the chunked alignment: 1 of 2 chunks" in caplog.text
+    assert result.provenance.params["minimap2_chunk_indexes"] == (
+        ["saved", "private"] if start_saved else ["private", "saved"]
+    )
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("change", ["fai", "index"])
+def test_chunk_index_reverified_before_checkpoint(
+    tmp_path, chunked_run, monkeypatch, change
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import chunked_alignment
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+
+    ref = tmp_path / "target.fa"
+    shutil.copyfile(chunked_run.reference, ref)
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    saved = select_index(str(ref), "map-ont")
+    job = replace(
+        chunked_run,
+        reference=str(ref),
+        chunks=[[Region("chr1", 1, 50000)], [Region("chr1", 50001, 100000)]],
+        saved_index=saved,
+    )
+    run = chunked_alignment.run_pipeline
+
+    def alter(stages, **kwargs):
+        run(stages, **kwargs)
+        if kwargs.get("description") == "Alignment of chunk 1 of 2":
+            if change == "fai":
+                api.ref.index(
+                    api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-hifi")
+                )
+            else:
+                saved.path.write_bytes(b"bad")
+
+    monkeypatch.setattr(chunked_alignment, "run_pipeline", alter)
+    if change == "fai":
+        job.run()
+        assert Path(job.output).is_file()
+    else:
+        with pytest.raises(WGSExtractError, match="index or reference changed"):
+            job.run()
+        state = json.loads((job.workdir / "state.json").read_text(encoding="utf-8"))
+        assert state["chunks"] == {}
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("resume", [True, False])
+def test_older_chunk_format_requires_explicit_restart(chunked_run, resume):
+    job = replace(chunked_run, resume=resume)
+    job.workdir.mkdir()
+    state = {
+        "schema": "wgsextract.chunked-alignment/3",
+        "chunks": {"0": [], "1": []},
+        "merged": [0],
+    }
+    path = job.workdir / "state.json"
+    path.write_text(json.dumps(state), encoding="utf-8")
+    with pytest.raises(
+        WGSExtractError, match="2 completed chunks, 1 merged output group.*--force"
+    ):
+        job.run()
+    assert json.loads(path.read_text(encoding="utf-8")) == state
+    replace(job, restart=True).run()
+    assert (
+        json.loads(path.read_text(encoding="utf-8"))["schema"]
+        == "wgsextract.chunked-alignment/4"
+    )
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("repeat", [False, True])
+def test_same_content_rewrite_retries_only_affected_chunk(
+    tmp_path, chunked_run, monkeypatch, repeat
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import chunked_alignment
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+
+    ref = tmp_path / "target.fa"
+    shutil.copyfile(chunked_run.reference, ref)
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    saved = select_index(str(ref), "map-ont")
+    job = replace(
+        chunked_run,
+        reference=str(ref),
+        chunks=[[Region("chr1", 1, 50000)], [Region("chr1", 50001, 100000)]],
+        saved_index=saved,
+    )
+    run = chunked_alignment.run_pipeline
+    attempts = []
+
+    def alter(stages, **kwargs):
+        run(stages, **kwargs)
+        desc = kwargs["description"]
+        if desc.startswith("Alignment of chunk "):
+            attempts.append(desc)
+            if len(attempts) == 2 or repeat and len(attempts) > 2:
+                tmp = tmp_path / "same.mmi"
+                shutil.copyfile(saved.path, tmp)
+                tmp.replace(saved.path)
+
+    monkeypatch.setattr(chunked_alignment, "run_pipeline", alter)
+    if repeat:
+        with pytest.raises(WGSExtractError, match="changed"):
+            job.run()
+        state = json.loads((job.workdir / "state.json").read_text(encoding="utf-8"))
+        assert list(state["chunks"]) == ["0"]
+        assert list(job.workdir.rglob("chunk-00001.bam*")) == []
+        assert not Path(job.output).exists()
+    else:
+        job.run()
+        assert Path(job.output).is_file()
+    assert attempts == [
+        "Alignment of chunk 1 of 2",
+        "Alignment of chunk 2 of 2",
+        "Alignment of chunk 2 of 2",
+    ]

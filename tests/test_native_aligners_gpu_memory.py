@@ -57,7 +57,7 @@ from wgsextract_cli.commands.realignment import (
 from wgsextract_cli.commands.realignment import (
     resources as realignment_resources,
 )
-from wgsextract_cli.core import config, native_aligners
+from wgsextract_cli.core import config, native_aligners, windows_arm64
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment.memory import (
     bwa_gpu_memory,
@@ -214,6 +214,7 @@ def test_issue1403_windows_automatic_cuda_requires_memory_preflight(
     tmp_path, monkeypatch, ram, caplog, _bwa_baselines, mode, backend, reason
 ):
     """#1403: automatic Windows CUDA still requires the RAM and commit checks."""
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
     monkeypatch.setattr(
         native_aligners,
         "platform",
@@ -305,6 +306,7 @@ def test_issue1403_windows_automatic_cuda_requires_memory_preflight(
 def test_issue1403_realign_respects_windows_cuda_policy_on_resume(
     tmp_path, monkeypatch, ram, _bwa_baselines, streaming, cuda, hardware_supported
 ):
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
     monkeypatch.setattr(
         native_aligners,
         "platform",
@@ -407,6 +409,36 @@ def test_a_mac_too_small_for_metal_runs_wgse_bwa_on_the_cpu(
     assert _mapper(bam).startswith("wgse-bwa mem -K 100000000 ")
     assert _sort_memory(bam) == "256M"
     assert result.metrics["native_aligner_backend"] == "cpu"
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize(("requested", "expected"), [("auto", "2G"), ("512M", "512M")])
+def test_staged_metal_auto_memory_uses_the_default_chunk_budget(
+    tmp_path, bwa_bin, ram, monkeypatch, explicit, requested, expected
+):
+    _install_build(bwa_bin, "bwa")
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\nA\n", encoding="ascii")
+    (tmp_path / "ref.fa.fai").write_text(
+        "chr1\t3099922541\t6\t60\t61\n", encoding="ascii"
+    )
+    ram(13 * GIB)  # 11 GiB after headroom: direct Metal won't fit, staged will.
+    monkeypatch.setitem(settings, "memory_limit", None if explicit else requested)
+    job = common.AlignJob(
+        aligner="bwa", threads=2, memory=requested, memory_explicit=explicit
+    )
+    command, sorting = short_reads.short_read_command(
+        job,
+        str(ref),
+        threads="2",
+        memory="512M",
+        samblaster=True,
+        reads=200_000_000,
+        read_length=150,
+    )
+    assert command.staged and command.backend == "metal"
+    assert sorting == expected
 
 
 @pytest.mark.usefixtures("apple_silicon")

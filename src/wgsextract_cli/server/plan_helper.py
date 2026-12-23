@@ -157,6 +157,7 @@ class ErrorPayload(TypedDict, total=False):
     code: str
     message: str
     online_only: OnlineOnlyErrorPayload
+    admitted_folder: dict[str, str]
 
 
 class SuccessResponse(TypedDict):
@@ -877,7 +878,12 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
                 "references": err.references,
                 "digest": err.digest,
             }
-        return _error_response(err.status, err.code, str(err), online_only=online_only)
+        response = _error_response(
+            err.status, err.code, str(err), online_only=online_only
+        )
+        if isinstance(err, library_scan_helper.AdmittedFolderError):
+            response["error"]["admitted_folder"] = err.admitted_folder
+        return response
     except Exception as exc:
         return _error_response(500, "internal", f"Preflight failed: {exc}")
 

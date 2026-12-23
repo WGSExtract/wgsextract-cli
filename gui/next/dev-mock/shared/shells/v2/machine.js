@@ -41,10 +41,8 @@
     },
     "linux-arm64": {
       gatk: "GATK needs x86 AVX kernels, so it isn’t available on Linux ARM64",
-      pharmcat: "PharmCAT isn’t qualified on Linux ARM64 yet",
       t1k: "T1K isn’t qualified on Linux ARM64 yet",
       expansionhunter: "ExpansionHunter isn’t qualified on Linux ARM64 yet",
-      cyrius: "Cyrius isn’t qualified on Linux ARM64 yet",
       smn: "SMNCopyNumberCaller isn’t qualified on Linux ARM64 yet",
       "dv-models": "Only DeepVariant’s WGS model runs on Linux ARM64",
     },

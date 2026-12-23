@@ -56,6 +56,7 @@ from wgsextract_cli.core import (
     process_registry,
 )
 from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.annotation_resources import (
     ALPHAMISSENSE_URLS,
     CLINVAR_URLS,
@@ -217,7 +218,7 @@ def test_index_bwa_mem2_without_memory_fails_after_the_fai_and_dict(
     tmp_path, monkeypatch
 ):
     ref = _bgzipped_fasta(tmp_path, _random_seqs())
-    monkeypatch.setattr(bwa_mem2, "_total_memory", lambda: 0)
+    monkeypatch.setattr(alignment_memory, "total_memory", lambda: 0)
 
     with pytest.raises(api.CommandFailed, match="Indexing failed: .*--aligner bwa"):
         api.ref.index(RefIndexParams(ref=ref, aligner="bwa-mem2"))

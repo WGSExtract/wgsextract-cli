@@ -223,7 +223,7 @@ func TestStaticCacheAndWarmPoolInvalidateOnExecutableChange(t *testing.T) {
 		t.Fatalf("write dummy exe: %v", err)
 	}
 	dummyEval := &PythonPreflightEvaluator{Executable: dummyExe}
-	rt1, err := dummyEval.resolvePreflightRuntime(nil)
+	rt1, err := dummyEval.resolvePreflightRuntime(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("resolvePreflightRuntime v1: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestStaticCacheAndWarmPoolInvalidateOnExecutableChange(t *testing.T) {
 	if err := os.Chtimes(dummyExe, future, future); err != nil {
 		t.Fatalf("chtimes dummy exe: %v", err)
 	}
-	rt2, err := dummyEval.resolvePreflightRuntime(nil)
+	rt2, err := dummyEval.resolvePreflightRuntime(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("resolvePreflightRuntime v2: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestStaticCacheAndWarmPoolInvalidateOnExecutableChange(t *testing.T) {
 	if err := os.WriteFile(dummyExe, []byte("v3-longer-binary"), 0o700); err != nil {
 		t.Fatalf("rewrite dummy exe: %v", err)
 	}
-	rt3, err := dummyEval.resolvePreflightRuntime(nil)
+	rt3, err := dummyEval.resolvePreflightRuntime(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("resolvePreflightRuntime v3: %v", err)
 	}
@@ -553,7 +553,7 @@ func TestResolvePreflightRuntimePreservesNonNilEmptyEnv(t *testing.T) {
 		Executable: "python3",
 		Env:        []string{},
 	}
-	rt, err := eval.resolvePreflightRuntime(nil)
+	rt, err := eval.resolvePreflightRuntime(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("resolvePreflightRuntime: %v", err)
 	}

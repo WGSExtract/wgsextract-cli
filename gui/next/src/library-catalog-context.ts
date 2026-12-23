@@ -10,6 +10,8 @@ export interface LibraryCatalogContext {
   people: () => readonly Person[];
   unassigned: () => readonly GenomeFile[];
   loading: () => boolean;
+  truncated: () => boolean;
+  accessOnly: () => boolean | undefined;
 }
 
 export interface PreservedToolManualDrafts {
@@ -33,6 +35,8 @@ const emptyCatalog: LibraryCatalogContext = {
   people: () => [],
   unassigned: () => [],
   loading: () => false,
+  truncated: () => false,
+  accessOnly: () => undefined,
 };
 
 export function provideLibraryCatalog(catalog: LibraryCatalogContext) {

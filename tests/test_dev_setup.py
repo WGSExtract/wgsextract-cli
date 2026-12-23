@@ -13,6 +13,8 @@ from threading import Thread
 
 import pytest
 
+from wgsextract_cli.core.runtime_discovery import require_runtime, runtime_on_path
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -212,7 +214,7 @@ def _stage_windows_setup_case(
 def _windows_setup_runs(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> dict[str, subprocess.CompletedProcess[str]]:
-    if shutil.which("pwsh") is None:
+    if runtime_on_path("pwsh") is None:
         return {}
     root = tmp_path_factory.mktemp("dev-setup-windows")
     cases: dict[str, dict[str, str]] = {}
@@ -293,7 +295,7 @@ foreach ($case in $cases) {
     )
     batch = subprocess.run(
         [
-            "pwsh",
+            require_runtime("pwsh"),
             "-NoProfile",
             "-File",
             str(runner),
@@ -320,7 +322,9 @@ foreach ($case in $cases) {
     }
 
 
-@pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell is not installed")
+@pytest.mark.skipif(
+    runtime_on_path("pwsh") is None, reason="PowerShell is not installed"
+)
 @pytest.mark.parametrize(
     ("version", "accepted"), [("0.70.2", False), ("0.82.0", True), ("0.100.0", True)]
 )
@@ -339,7 +343,9 @@ def test_766_windows_setup_checks_pixi_before_installing(
         assert "Environment installation reached" not in result.stdout
 
 
-@pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell is not installed")
+@pytest.mark.skipif(
+    runtime_on_path("pwsh") is None, reason="PowerShell is not installed"
+)
 def test_windows_setup_reads_path_with_platform_separator(
     _windows_setup_runs: dict[str, subprocess.CompletedProcess[str]],
 ) -> None:

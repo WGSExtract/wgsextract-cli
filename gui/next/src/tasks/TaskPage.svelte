@@ -332,7 +332,13 @@
   {#if loading}
     <p role="status">{text.loading}</p>
   {:else}
-    <p role="status">{ambiguous ? text.linkAmbiguous : text.personUnavailable}</p>
+    <p role="status">
+      {ambiguous
+        ? text.linkAmbiguous
+        : catalog.truncated()
+          ? message("next.library.limit.notListed")
+          : text.personUnavailable}
+    </p>
     <a class="back" href={taskHref(task.id)}>{text.useDifferentFile}</a>
   {/if}
 {:else if guidedKind}

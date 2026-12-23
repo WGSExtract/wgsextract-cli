@@ -480,6 +480,11 @@ def rename_noreplace(source: PathInput, destination: PathInput) -> None:
         raise OSError(code, os.strerror(code), str(destination))
 
 
+UNSUPPORTED_RENAME_ERRORS = frozenset(
+    {errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP}
+)
+
+
 def move_new_file(
     source: PathInput,
     destination: PathInput,
@@ -487,7 +492,7 @@ def move_new_file(
     locked: bool = True,
     pins: contextlib.ExitStack | None = None,
 ) -> os.stat_result:
-    """Publish same-directory staging without copying its bytes.
+    """Publish from the destination directory or a staging folder inside it.
 
     Prefer an exclusive native rename, including Windows os.rename. Where a
     filesystem does not support it (for example macOS exFAT), use the same
@@ -498,20 +503,20 @@ def move_new_file(
     Rollback callers must retain ``pins`` through their identity checks.
     """
     staged, final = Path(source), Path(destination)
-    if not staged.parent.samefile(final.parent):
-        raise ValueError("Staged output and destination must be in the same directory")
+    if not (
+        staged.parent.samefile(final.parent)
+        or staged.parent.parent.samefile(final.parent)
+    ):
+        raise ValueError(
+            "Use the same directory as the destination or a staging folder inside it"
+        )
     with _publishing_lock(final, locked):
         stream = _pin_file(staged, pins)
         identity = os.fstat(stream.fileno()) if stream is not None else staged.lstat()
         try:
             rename_noreplace(staged, final)
         except OSError as error:
-            if error.errno not in {
-                errno.ENOSYS,
-                errno.EINVAL,
-                errno.ENOTSUP,
-                errno.EOPNOTSUPP,
-            }:
+            if error.errno not in UNSUPPORTED_RENAME_ERRORS:
                 raise
             if os.path.lexists(final):
                 raise FileExistsError(
