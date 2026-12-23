@@ -17,7 +17,7 @@ import (
 func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 	t.Parallel()
 
-	base := t.TempDir()
+	base := realServerTempDir(t)
 	allowedDir := filepath.Join(base, "allowed")
 	if err := os.MkdirAll(allowedDir, 0o755); err != nil {
 		t.Fatal(err)

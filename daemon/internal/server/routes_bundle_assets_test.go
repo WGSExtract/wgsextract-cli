@@ -677,8 +677,8 @@ func TestRelativeConfigOverrideAdmitsAndExecutesSamePathWithWorkingDirectory(t *
 	}
 	t.Setenv("WGSEXTRACT_APP_DIR", "")
 
-	bundleDir := t.TempDir()
-	wsDir := t.TempDir()
+	bundleDir := realServerTempDir(t)
+	wsDir := realServerTempDir(t)
 	workSubDir := filepath.Join(bundleDir, "subwork")
 	if err := os.MkdirAll(workSubDir, 0o755); err != nil {
 		t.Fatalf("mkdir subwork: %v", err)
@@ -712,8 +712,8 @@ func TestRelativeConfigOverrideAdmitsAndExecutesSamePathWithWorkingDirectory(t *
 		t.Fatalf("rewrite manifest: %v", err)
 	}
 
-	capturedArgFile := filepath.Join(t.TempDir(), "captured-config.txt")
-	venvBin := filepath.Join(t.TempDir(), "bin")
+	capturedArgFile := filepath.Join(realServerTempDir(t), "captured-config.txt")
+	venvBin := filepath.Join(realServerTempDir(t), "bin")
 	if err := os.MkdirAll(venvBin, 0o755); err != nil {
 		t.Fatalf("mkdir venv bin: %v", err)
 	}

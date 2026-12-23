@@ -18,7 +18,7 @@ import (
 )
 
 func TestNativeLibraryStaleWhileRevalidateAndRemoteRedaction(t *testing.T) {
-	base := t.TempDir()
+	base := realServerTempDir(t)
 	libRoot := filepath.Join(base, "genomes")
 	stateDir := filepath.Join(base, "state")
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
@@ -288,10 +288,10 @@ hidden = true
 }
 
 func TestFailedWorkspaceMoveLibraryOnlyReopensService(t *testing.T) {
-	oldWS := t.TempDir()
-	newWS := t.TempDir()
-	libRoot := t.TempDir()
-	cacheDir := t.TempDir()
+	oldWS := realServerTempDir(t)
+	newWS := realServerTempDir(t)
+	libRoot := realServerTempDir(t)
+	cacheDir := realServerTempDir(t)
 
 	aliceDir := filepath.Join(libRoot, "Alice")
 	if err := os.MkdirAll(aliceDir, 0o755); err != nil {
@@ -369,10 +369,10 @@ func TestFailedWorkspaceMoveLibraryOnlyReopensService(t *testing.T) {
 }
 
 func TestFailedWorkspaceMoveRestoresLibraryWhenJobsReopenFails(t *testing.T) {
-	oldWS := t.TempDir()
-	newWS := t.TempDir()
-	libRoot := t.TempDir()
-	cacheDir := t.TempDir()
+	oldWS := realServerTempDir(t)
+	newWS := realServerTempDir(t)
+	libRoot := realServerTempDir(t)
+	cacheDir := realServerTempDir(t)
 	jobsDir := filepath.Join(oldWS, "jobs")
 
 	aliceDir := filepath.Join(libRoot, "Alice")

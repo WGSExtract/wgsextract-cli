@@ -80,6 +80,8 @@ def run(params: ToolsCheckParams, *, debug: bool = False) -> None:
                 logging.debug(f"Found {params.tool} at {path}")
             return
         else:
+            if reason := optional_tools.unavailable_reason(params.tool):
+                raise MissingDependencyError(reason)
             command = pixi_install_command(params.tool)
             hint = f". Run: {command}" if command else ""
             raise MissingDependencyError(f"Tool not found: {params.tool}{hint}")

@@ -773,7 +773,7 @@ func BenchmarkLibraryScan(b *testing.B) {
 
 func TestHG18Build36HeaderAndPathDetection(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realTempDir(t)
 	personDir := filepath.Join(root, "legacy")
 	writeFile(t, filepath.Join(personDir, GenomeConfigFileName), []byte("[entry]\nname = \"Legacy Sample\"\n"))
 
@@ -807,7 +807,7 @@ func TestHG18Build36HeaderAndPathDetection(t *testing.T) {
 }
 
 func TestScanHFASTARecognitionAndReadiness(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	personDir := filepath.Join(root, "ada")
 	writeFile(t, filepath.Join(personDir, GenomeConfigFileName), []byte("[entry]\nname = \"Ada Lovelace\"\n"))
 
