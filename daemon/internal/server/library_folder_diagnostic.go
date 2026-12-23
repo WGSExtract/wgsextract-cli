@@ -41,6 +41,9 @@ func writeFolderScanDiagnosticWithHint(w http.ResponseWriter, cause error, hint 
 	default:
 		return false
 	}
-	writeJSON(w, refusal.Status, map[string]any{"error": map[string]string{"code": refusal.Code, "message": message}, "folder_diagnostic": d})
+	writeJSON(w, refusal.Status, Error{
+		Error:            ErrorDetail{Code: refusal.Code, Message: message},
+		FolderDiagnostic: &d,
+	})
 	return true
 }
