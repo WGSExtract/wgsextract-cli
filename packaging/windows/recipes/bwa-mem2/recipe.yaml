@@ -16,9 +16,10 @@ source:
     # pipes or sockets, and no unused global named `stat`.
     - patches/0001-windows-native-build.patch
     - patches/0002-index64-chunked-io.patch
+    - patches/0003-length-sized-index-paths.patch
 
 build:
-  number: 2
+  number: 3
   string: wgse_${{ build_number }}
   script:
     # MSYS2 UCRT64 builds it (see ../env.sh); MSYS2_ROOT says where it is.
@@ -26,6 +27,10 @@ build:
       MSYS2_ROOT: ${{ env.get("MSYS2_ROOT", default="C:\\msys64") }}
     content:
       - '"%MSYS2_ROOT%\usr\bin\bash.exe" "%RECIPE_DIR%\build.sh"'
+
+requirements:
+  build:
+    - python 3.13.*
 
 tests:
   - script:

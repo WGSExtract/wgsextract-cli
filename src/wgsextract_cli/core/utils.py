@@ -384,6 +384,7 @@ def run_command(
         process = proc_registry.spawn(
             cmd_str,
             cmd_list,
+            private_arguments=private_arguments,
             stdout=proc_stdout,
             stderr=proc_stderr,
             stdin=stdin,
@@ -393,12 +394,14 @@ def run_command(
             env=restricted_hts_env(cmd_list, env),
             cwd=cwd,
         )
-    except OSError as error:
+    except (OSError, WGSExtractError) as error:
         for fd in (stderr_read, stderr_write):
             if fd is not None:
                 os.close(fd)
         _start_relays(relays, launched=False)
-        raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
+        if isinstance(error, OSError):
+            raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
+        raise
 
     relay_threads = _start_relays(relays, launched=True)
     if stderr_read is not None:
@@ -518,9 +521,11 @@ def popen(
             env=restricted_hts_env(cmd_list, env),
             cwd=cwd,
         )
-    except OSError as error:
+    except (OSError, WGSExtractError) as error:
         _start_relays(relays, launched=False)
-        raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
+        if isinstance(error, OSError):
+            raise ToolLaunchError(launch_error_message(cmd_list[0], error)) from error
+        raise
     if isinstance(process, ManagedPopen):
         if interruptible:
             process.make_pipes_interruptible()

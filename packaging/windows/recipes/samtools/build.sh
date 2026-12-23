@@ -18,4 +18,4 @@ mv samtools.exe samtools-mimalloc.exe
 mv .wgse/samtools-system.exe samtools.exe
 bash "$COMPAT/../tests/samtools_allocator.sh" ./samtools.exe ./samtools-mimalloc.exe \
     out/samtools-allocator
-install_exe samtools.exe samtools-mimalloc.exe
+install_path_aware_exe samtools.exe samtools-mimalloc.exe

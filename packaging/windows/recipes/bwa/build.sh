@@ -19,7 +19,7 @@ make -j"$JOBS" CC=gcc \
     INCLUDES="$COMPAT_CPPFLAGS" \
     LDFLAGS="$STATIC_LDFLAGS" \
     LIBS="-lm -lz -lpthread $COMPAT_LIBS"
-install_exe bwa.exe
+install_path_aware_exe bwa.exe
 
 # Exhaustively compare the batched lookup with the scalar implementation on
 # a synthetic index, including different suffix-array sampling intervals.

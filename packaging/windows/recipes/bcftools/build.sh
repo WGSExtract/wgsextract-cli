@@ -43,4 +43,4 @@ rm bcftools.exe
 make -j"$JOBS" AR=gcc-ar LDFLAGS="$STATIC_LDFLAGS $ALLOC_LDFLAGS" bcftools
 bash "$COMPAT/../tests/calling_alloc.sh" .wgse/bcftools-original.exe ./bcftools.exe \
     out/calling-allocator
-install_exe bcftools.exe
+install_path_aware_exe bcftools.exe

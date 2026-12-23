@@ -108,6 +108,16 @@ def lint(_: str) -> list[Command]:
     ]
 
 
+def lint_cached(_: str) -> list[Command]:
+    """Local hooks reuse typed-lint results; CI still uses the uncached action."""
+    return [
+        npm_next("run", "lint:cached")
+        if command == npm_next("run", "lint")
+        else command
+        for command in lint("")
+    ]
+
+
 def test(_: str) -> list[Command]:
     test_dirs = (
         PYTHON_TEST_DIRS if IS_WINDOWS else (*PYTHON_TEST_DIRS, *POSIX_TEST_DIRS)
@@ -190,6 +200,7 @@ ACTIONS: dict[str, tuple[Callable[[str], list[Command]], str, tuple[str, ...]]] 
     "setup": (setup, "", ()),
     "precheck": (precheck, "", ()),
     "lint": (lint, "", ()),
+    "lint-cached": (lint_cached, "", ()),
     "test": (test, "", ()),
     "tauri-check": (tauri_check, "", ()),
     "ci": (ci, "", ()),

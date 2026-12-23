@@ -52,6 +52,13 @@ def test_826_package_moves_preserve_real_chip_concordance_trigger(
     assert ("remote_resources.yml" in selected) is expected
 
 
+def test_native_path_manifest_changes_trigger_windows_tools() -> None:
+    selected = triggered_workflows(
+        ["src/wgsextract_cli/core/windows_native_paths.py"], "pull_request"
+    )
+    assert "windows_tools.yml" in selected
+
+
 def test_1718_benchmark_catalog_move_keeps_url_audit() -> None:
     selected = triggered_workflows(
         ["src/wgsextract_cli/core/benchmark_models.py"], "pull_request"

@@ -6,6 +6,9 @@ from typing import Annotated
 
 from wgsextract_cli.core.docs_links import DOCUMENTED_WARNINGS, diagnostic_url
 from wgsextract_cli.core.output_schema import Constraints
+from wgsextract_cli.core.windows_native_paths import (
+    WINDOWS_NATIVE_PATHS as WINDOWS_NATIVE_PATHS,
+)
 
 Scalar = str | int | float | bool | None
 RESOURCE_REF_MISMATCH_EXCLUDED = "annotation_ref_mismatch_excluded"
@@ -39,6 +42,13 @@ def _same_resource(a: dict[str, Scalar], b: dict[str, Scalar]) -> bool:
 
 def add_warning(warnings: list[ResultWarning], warning: ResultWarning) -> bool:
     """Record a warning unless an advisory for that same condition is present."""
+    if warning.code == WINDOWS_NATIVE_PATHS and any(
+        w.code == warning.code
+        and os.path.normcase(str(w.details.get("path")))
+        == os.path.normcase(str(warning.details.get("path")))
+        for w in warnings
+    ):
+        return False
     if warning.code in {CLOUD_SYNCED_STORAGE, NETWORK_STORAGE} and warning in warnings:
         return False
     if warning.code == RESOURCE_REF_MISMATCH_EXCLUDED and any(
