@@ -642,6 +642,22 @@ the next server replaces it on startup.
 
 ### Library and disk inventory
 
+The optional `root_diagnostics` array describes allowed scan folders that could
+not be used. `reason` is `link`, `missing` or `unreadable`. Only the local
+full-path view (`include_unlisted=1`) includes `root` and an optional
+`suggested_folder`; other views expose only the reason. Link suggestions read
+the first link's stored target and never approve or open it. A missing configured
+My Genomes folder strictly inside an existing workspace is treated as not yet
+created; this exception does not apply to other allowed scan roots. Links and
+unreadable folders are still reported.
+
+The service does not record whether that My Genomes folder existed before.
+Renaming or removing it, or losing a drive mounted there, can therefore leave an
+empty library without a missing-folder notice while the workspace remains
+accessible. An unmounted drive whose empty mount folder remains can also look
+like an empty library. Stale inventory omits diagnostics until fresh revalidation
+completes.
+
 `GET /v1/library` returns `people`, `unassigned`, `unlisted`, `truncated` and
 an opaque `version`. A person has `id`, `name`, `files`, an optional `note`
 and an optional user-entered `relationship`. A person found from
@@ -856,6 +872,14 @@ cancelled/interrupted) jobs do not reserve space; leftover partials still
 count toward filesystem use. Restart recovery does not restore reservations
 for interrupted jobs. Both endpoints require the server token; the
 responses may reveal private names and metadata.
+
+Folder-scan failures preserve their existing HTTP status and error code
+(`path_not_allowed`, `not_found` or `usage`); there are no `folder_*` codes.
+A failure after folder admission may also return `folder_diagnostic` beside
+`error`, with the same fields as an inventory diagnostic. Requests refused
+on path text alone retain their original scope advice and receive no extra
+filesystem inspection. Admission provenance is internal to the helper bridge,
+never a client request field or HTTP response field.
 
 On loopback only, `POST /v1/library/scan` scans one local folder in an
 allowed folder (`path`), grouped by `layout` and `origin_mode` as

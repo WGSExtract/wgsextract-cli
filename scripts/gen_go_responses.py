@@ -68,6 +68,7 @@ LIBRARY = {
         "LibraryReadiness",
         "LibraryPerson",
         "Library",
+        "LibraryRootDiagnostic",
         "LibraryAvatar",
         "LibraryAvatarUpdate",
         "LibraryAvatarRemoval",
