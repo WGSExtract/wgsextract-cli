@@ -143,11 +143,16 @@ def _resolve_contig(name: str, lengths: Mapping[str, int | None]) -> str | None:
         accession_chromosome,
         chromosome_accessions,
         chromosome_aliases,
+        of_another_assembly,
     )
 
     if name in lengths:
         return name
-    aliases = [alias for alias in chromosome_aliases(name) if alias in lengths]
+    aliases = [
+        alias
+        for alias in chromosome_aliases(name)
+        if alias in lengths and not of_another_assembly(name, alias, lengths)
+    ]
     if not aliases and not accession_chromosome(name):
         aliases = [a for a in chromosome_accessions(name) if a in lengths]
     if len(aliases) > 1:

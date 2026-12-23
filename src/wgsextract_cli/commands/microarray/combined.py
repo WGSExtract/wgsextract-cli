@@ -72,7 +72,8 @@ def _open_text(path: str) -> TextIO:
     return open(path, encoding="utf-8")
 
 
-def _fasta_chromosomes(ref_fasta: str) -> set[str]:
+def _fasta_chromosomes(ref_fasta: str) -> dict[str, int]:
+    """The FASTA's contigs and their lengths."""
     fai_path = ref_fasta + ".fai"
     if not Path(fai_path).exists():
         # samtools faidx builds the .fai (and .gzi for bgzipped FASTA).
@@ -80,7 +81,7 @@ def _fasta_chromosomes(ref_fasta: str) -> set[str]:
 
         build_fasta_indexes(ref_fasta)
     with open(fai_path, encoding="utf-8") as f_fai:
-        return {line.split("\t", 1)[0] for line in f_fai}
+        return {(f := line.split("\t"))[0]: int(f[1]) for line in f_fai if line.strip()}
 
 
 def _reference_alleles(

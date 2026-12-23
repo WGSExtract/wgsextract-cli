@@ -8,7 +8,7 @@ import io
 import subprocess
 import tempfile
 import zlib
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -194,7 +194,7 @@ def fetch_reference_region(ref_path: str, region: str) -> tuple[str, bytes]:
 
 
 def read_mask_bed(
-    mask_path: str, ref_contigs: list[str]
+    mask_path: str, ref_contigs: Collection[str]
 ) -> dict[str, list[tuple[int, int]]]:
     """Read 0-based half-open BED intervals mapped onto reference contig names."""
     intervals: dict[str, list[tuple[int, int]]] = {}

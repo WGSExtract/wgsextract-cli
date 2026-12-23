@@ -7,7 +7,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from os import fspath
 from pathlib import Path
 
@@ -15,6 +15,7 @@ from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_hea
 from wgsextract_cli.core.atomic_output import _pin_file
 from wgsextract_cli.core.builds import build_from_contig_lengths, vcf_accession_builds
 from wgsextract_cli.core.chromosomes import (
+    MITOCHONDRIAL_ACCESSION_LENGTHS,
     accession_builds,
     accession_chromosome,
     different_assemblies,
@@ -431,10 +432,17 @@ def check_header_build(
     """Fail when a VCF header's ##contig lengths show a build other than
     ``against``'s."""
     declared = header_contig_lengths(header)
+    contigs = vcf_header_chromosomes(header)
+    mitochondria = {
+        name: length
+        for name in contigs
+        if (length := MITOCHONDRIAL_ACCESSION_LENGTHS.get(name.upper()))
+    }
+    declared = mitochondria | declared
 
     def target(name: str) -> str | None:
         if renames is None:
-            return match_chromosome_name(name, lengths)
+            return match_chromosome_name(name, list(lengths))
         return name if name in lengths else renames.get(name)
 
     mismatched = [
@@ -469,6 +477,12 @@ def check_header_build(
     if not expected and (build := build_from_contig_lengths(lengths)):
         expected = {build}
     named = vcf_accession_builds(header)
+    # CHM13's own chrM is as long as the rCRS, but another sequence.
+    if expected == {"t2t"} and (chr_m := next(filter(target, mitochondria), None)):
+        raise WGSExtractError(
+            f"The VCF was called against a different reference than {against}: "
+            f"{chr_m} is not CHM13's mitochondrion."
+        )
     if expected and not named <= expected:
         raise WGSExtractError(
             f"The VCF was called against a different reference than {against}: "
@@ -538,7 +552,7 @@ def vcf_chromosomes(vcf_path: PathInput) -> list[str]:
 
 def normalize_vcf_chromosomes(
     vcf_path: PathInput | None,
-    target_chroms: Sequence[str],
+    target_chroms: Collection[str],
     workdir: PathInput | None = None,
 ) -> str:
     """

@@ -86,7 +86,7 @@ class AlignmentPileup:
                 "Use an alignment on GRCh38 with standard contig names."
             )
         for name, length in lengths.items():
-            target = match_chromosome_name(name, pgx_lengths)
+            target = match_chromosome_name(name, list(pgx_lengths))
             if target and length != pgx_lengths[target]:
                 raise WGSExtractError(
                     f"Alignment reference mismatch at {name}: BAM/CRAM length "

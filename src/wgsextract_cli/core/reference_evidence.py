@@ -440,7 +440,7 @@ class ReferenceEvidence:
             check_variant_quality=self.check_variant_quality,
             required_reference_ploidy=self.required_reference_ploidy,
         )
-        renamed = normalize_vcf_chromosomes(self.path, list(lengths), str(work))
+        renamed = normalize_vcf_chromosomes(self.path, lengths, str(work))
         split = work / "evidence.split.vcf.gz"
         run_command(
             [

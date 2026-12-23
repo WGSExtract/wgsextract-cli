@@ -21,7 +21,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO
 
-from wgsextract_cli.core.chromosomes import CHM13_MITOCHONDRION, different_assemblies
+from wgsextract_cli.core.chromosomes import (
+    CHM13_MITOCHONDRION,
+    different_assemblies,
+    of_another_assembly,
+)
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
@@ -442,7 +446,11 @@ def gvcf_to_haploid_fasta(
     other = vcf_contig
     if other is None and canon_target == "mt":
         other = next((c for c in vcf_contigs if c.upper() == CHM13_MITOCHONDRION), None)
-    if other and (vcf_contig is None or different_assemblies(ref_contig, other)):
+    if other and (
+        vcf_contig is None
+        or different_assemblies(ref_contig, other)
+        or of_another_assembly(other, ref_contig, ref_lengths)
+    ):
         raise WGSExtractError(
             f"Reference mismatch: the VCF's {other} isn't known to be the "
             f"same sequence as {ref_contig} in reference FASTA {Path(ref_path).name}."
@@ -459,7 +467,7 @@ def gvcf_to_haploid_fasta(
         if vcf_contig
         else iter(())
     )
-    mask_map = read_mask_bed(mask_bed, [ref_contig]) if mask_bed else {}
+    mask_map = read_mask_bed(mask_bed, ref_lengths) if mask_bed else {}
     buf, ins_map = _apply_haploid_records(
         ref_bytes,
         records,
@@ -669,7 +677,7 @@ def cfasta_to_haploid_fasta(
         buf[idx] = ord(base_ch)
 
     if mask_bed:
-        mask_map = read_mask_bed(mask_bed, [contig_name])
+        mask_map = read_mask_bed(mask_bed, {contig_name: length})
         mask_intervals = mask_map.get(contig_name)
         if mask_intervals:
             for start0, end0 in mask_intervals:

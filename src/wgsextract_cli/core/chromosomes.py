@@ -2,6 +2,7 @@
 
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Any
 
 MITOCHONDRIAL_ALIASES = ("chrM", "MT", "chrMT", "M")
 _VENDOR_CHROMS = {"23": "X", "24": "Y", "25": "X", "26": "MT", "XY": "X"}
@@ -159,6 +160,49 @@ _ACCESSION_BUILDS = {
     for name in names
 }
 
+# Each chromosome's length in GRCh37, GRCh38 and T2T-CHM13v2.0.
+_CHROMOSOME_LENGTHS: dict[str, tuple[int, ...]] = {
+    "1": (249250621, 248956422, 248387328),
+    "2": (243199373, 242193529, 242696752),
+    "3": (198022430, 198295559, 201105948),
+    "4": (191154276, 190214555, 193574945),
+    "5": (180915260, 181538259, 182045439),
+    "6": (171115067, 170805979, 172126628),
+    "7": (159138663, 159345973, 160567428),
+    "8": (146364022, 145138636, 146259331),
+    "9": (141213431, 138394717, 150617247),
+    "10": (135534747, 133797422, 134758134),
+    "11": (135006516, 135086622, 135127769),
+    "12": (133851895, 133275309, 133324548),
+    "13": (115169878, 114364328, 113566686),
+    "14": (107349540, 107043718, 101161492),
+    "15": (102531392, 101991189, 99753195),
+    "16": (90354753, 90338345, 96330374),
+    "17": (81195210, 83257441, 84276897),
+    "18": (78077248, 80373285, 80542538),
+    "19": (59128983, 58617616, 61707364),
+    "20": (63025520, 64444167, 66210255),
+    "21": (48129895, 46709983, 45090682),
+    "22": (51304566, 50818468, 51324926),
+    "X": (155270560, 156040895, 154259566),
+    "Y": (59373566, 57227415, 62460029),
+    "MT": (16_569,),
+    "M": (16_571,),
+}
+_ACCESSION_LENGTHS = {
+    name: length
+    for chrom, assemblies in _CHROMOSOME_ACCESSIONS.items()
+    for length, names in zip(_CHROMOSOME_LENGTHS[chrom], assemblies, strict=True)
+    for name in names
+}
+
+# These lengths differ, so a header that omits one can still be checked.
+MITOCHONDRIAL_ACCESSION_LENGTHS = {
+    "NC_012920.1": 16_569,
+    "J01415.2": 16_569,
+    "NC_001807.4": 16_571,
+}
+
 T2T_ACCESSIONS = frozenset(
     {
         CHM13_MITOCHONDRION,
@@ -288,16 +332,57 @@ def different_assemblies(a: str, b: str) -> bool:
     return first is not None and second is not None and first[1] != second[1]
 
 
-def match_chromosome_name(target: str, available: Iterable[str]) -> str | None:
-    """Return the first spelling of ``target`` present in ``available``."""
+def of_another_assembly(accession: str, name: str, lengths: Mapping[str, Any]) -> bool:
+    """Whether the length of contig ``name`` shows that it is not the sequence
+    ``accession`` stands for. An unknown length shows nothing."""
+    known = _ACCESSION_CHROMOSOMES.get(accession.upper())
+    length = lengths.get(name)
+    if known is None or not isinstance(length, int):
+        return False
+    chrom = known[0]
+    if length != _ACCESSION_LENGTHS[accession.upper()]:
+        keys = ("MT", "M") if chrom in ("MT", "M") else (chrom,)
+        return any(length in _CHROMOSOME_LENGTHS[key] for key in keys)
+    # CHM13's chrM is as long as the rCRS, so its other chromosomes must tell.
+    return chrom == "MT" and any(
+        lengths.get(spelling) == _CHROMOSOME_LENGTHS[other][-1]
+        for other in ("1", "Y")
+        for spelling in (other, f"chr{other}")
+    )
+
+
+def match_chromosome_name(
+    target: str, available: Iterable[str], *, length: int | None = None
+) -> str | None:
+    """Return the first spelling of ``target`` present in ``available``.
+
+    An accession is one assembly's sequence. When ``available`` maps names to
+    lengths, or ``length`` gives the target's, a contig whose length belongs to
+    another assembly does not match. A caller that reports such a mismatch
+    itself passes the names alone.
+    """
     names = available if isinstance(available, Collection) else set(available)
+    accession = accession_chromosome(target)
     for alias in chromosome_aliases(target, ignore_prefix_case=True):
         if alias in names:
+            if (
+                accession
+                and isinstance(available, Mapping)
+                and of_another_assembly(target, alias, available)
+            ):
+                return None
             return alias
     # Checked only once the ordinary names miss: this runs once per record.
-    if accession_chromosome(target):
+    if accession:
         return None
-    return next((a for a in chromosome_accessions(target) if a in names), None)
+    return next(
+        (
+            a
+            for a in chromosome_accessions(target)
+            if a in names and not of_another_assembly(a, target, {target: length})
+        ),
+        None,
+    )
 
 
 def _all_names(chrom: str) -> tuple[str, ...]:
@@ -310,23 +395,39 @@ def _all_names(chrom: str) -> tuple[str, ...]:
 
 def chromosome_rename_mapping(
     source_chroms: Sequence[str],
-    target_chroms: Sequence[str],
+    target_chroms: Collection[str],
     *,
     source_lengths: Mapping[str, int] | None = None,
     target_lengths: Mapping[str, int] | None = None,
 ) -> list[tuple[str, str]]:
-    """Reserve exact names, then pair aliases by length and spelling."""
+    """Reserve exact names, then pair aliases by length and spelling.
+
+    A source accession of unknown length is not paired with a target whose
+    length, from ``target_lengths`` or a ``target_chroms`` mapping, belongs to
+    another assembly. When both lengths are known the caller compares them.
+    """
+    known_lengths: Mapping[str, Any] = target_lengths or (
+        target_chroms if isinstance(target_chroms, Mapping) else {}
+    )
     targets = set(target_chroms)
     unclaimed = targets.difference(source_chroms)
     choices: dict[str, list[str]] = {}
     for source in source_chroms:
         if source in targets:
             continue
-        aliases = [alias for alias in _all_names(source) if alias in targets]
+        size = source_lengths.get(source) if source_lengths is not None else None
+        aliases = [
+            alias
+            for alias in _all_names(source)
+            if alias in targets
+            and (
+                size is not None
+                or not of_another_assembly(source, alias, known_lengths)
+            )
+        ]
         if not aliases:
             continue
         available = [alias for alias in aliases if alias in unclaimed] or aliases
-        size = source_lengths.get(source) if source_lengths is not None else None
         if size is not None and target_lengths is not None:
             matching_lengths = [
                 alias for alias in available if target_lengths.get(alias) == size

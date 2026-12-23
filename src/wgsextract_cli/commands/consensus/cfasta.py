@@ -162,7 +162,7 @@ def _bgzip_text_writer(dest: Path, threads: str) -> Iterator[IO[str]]:
 def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
     """Validate and normalize ``--region`` against reference contigs (colon-safe)."""
     raw_chrom, start1, end1 = parse_region_spec(region, known_contigs=set(lengths))
-    matched = match_chromosome_name(raw_chrom, list(lengths))
+    matched = match_chromosome_name(raw_chrom, lengths)
     if not matched:
         raise WGSExtractError(
             f"Region contig '{raw_chrom}' is not in the reference FASTA."
@@ -373,7 +373,7 @@ def _region_supports_delly_cnv(ref: str, region: str | None) -> bool:
             )
         except WGSExtractError:
             return True
-        matched = match_chromosome_name(raw_chrom, list(lengths))
+        matched = match_chromosome_name(raw_chrom, lengths)
         if not matched:
             return True
         contig_len = lengths[matched]

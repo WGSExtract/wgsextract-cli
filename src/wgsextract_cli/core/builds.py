@@ -494,6 +494,9 @@ def detect_build(
             effective_lengths, include_hg18=include_hg18
         ):
             return len_build
+        # Without chr1 or chrY, an accession still names its assembly.
+        if len(named := accession_builds(effective_lengths)) == 1:
+            return named.pop()
 
     # 3. Header assembly/reference metadata (or caller-supplied metadata build).
     meta = (build_from_header_metadata(header) if header else None) or (

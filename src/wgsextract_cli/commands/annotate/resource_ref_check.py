@@ -126,7 +126,7 @@ def check_contig_lengths(
 ) -> set[str]:
     incompatible_mito = set()
     for contig, length in header_contig_lengths(header).items():
-        alias = match_chromosome_name(contig, lengths)
+        alias = match_chromosome_name(contig, list(lengths))
         expected = lengths.get(alias or "")
         if expected is not None and expected != length:
             if (
@@ -737,7 +737,7 @@ def check_bigwig_build_concordance(
     mismatched = [
         f"{name} ({length:,} vs {bw_lengths[other]:,})"
         for name, length in query_lengths.items()
-        if (other := match_chromosome_name(name, bw_lengths))
+        if (other := match_chromosome_name(name, list(bw_lengths)))
         and bw_lengths[other] != length
     ]
     if mismatched:
@@ -787,7 +787,7 @@ def check_annotation_build_concordance(
         ref_lengths = reference_lengths(reference)
         ref_name = Path(reference).name
         for contig, length in query_lengths.items():
-            alias = match_chromosome_name(contig, ref_lengths)
+            alias = match_chromosome_name(contig, list(ref_lengths))
             expected = ref_lengths.get(alias or "")
             if expected is not None and expected != length:
                 raise UsageError(
@@ -818,7 +818,7 @@ def check_annotation_build_concordance(
         exempt_mito_contigs: set[str] = set()
         if expected_lengths and res_lengths:
             for contig, length in res_lengths.items():
-                alias = match_chromosome_name(contig, expected_lengths)
+                alias = match_chromosome_name(contig, list(expected_lengths))
                 expected = expected_lengths.get(alias or "")
                 if expected is None:
                     continue

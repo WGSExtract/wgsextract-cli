@@ -340,7 +340,7 @@ def _reuse_normalized_query(source: str, reference: str, work: str) -> str:
     lengths = reference_lengths(reference)
     header = run_command(["bcftools", "view", "-h", source], capture_output=True).stdout
     check_contig_lengths(header, lengths, is_resource=False)
-    renamed = normalize_vcf_chromosomes(source, list(lengths), work)
+    renamed = normalize_vcf_chromosomes(source, lengths, work)
     ensure_vcf_indexed(renamed)
     return renamed
 
@@ -355,7 +355,7 @@ def _normalize_query(
     contigs = vcf_chromosomes(source)
     output = str(Path(work, "query.vcf.gz"))
     stages: list[list[str]] = []
-    mapping = chromosome_rename_mapping(contigs, list(lengths))
+    mapping = chromosome_rename_mapping(contigs, lengths)
     if mapping:
         rename_path = Path(work, "query-chromosomes.txt")
         rename_path.write_text(
@@ -485,7 +485,7 @@ def _normalize_resource(
         allowed = {
             c for c in contigs if match_chromosome_name(c, lengths)
         } - incompatible_mito
-        mapping = chromosome_rename_mapping(contigs, list(lengths))
+        mapping = chromosome_rename_mapping(contigs, lengths)
         if mapping:
             rename_path = Path(work, "resource-chromosomes.txt")
             names = "".join(f"{a}\t{b}\n" for a, b in mapping)

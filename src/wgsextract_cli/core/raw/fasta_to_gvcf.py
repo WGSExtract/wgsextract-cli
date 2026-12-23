@@ -838,8 +838,7 @@ def consensus_fasta_to_gvcf(
     """Transform a consensus multi-FASTA (``.cfa`` / ``.bfa``) back into a VCFv4.2 gVCF stream."""
     stats = FastaToGvcfStats()
     ref_lengths = reference_contig_lengths(ref_path)
-    ref_contig_list = list(ref_lengths)
-    ref_contig_set = set(ref_contig_list)
+    ref_contig_set = set(ref_lengths)
 
     # Resolve optional --region filter.
     filter_chrom: str | None = None
@@ -849,14 +848,14 @@ def consensus_fasta_to_gvcf(
         raw_c, filter_start1, filter_end1 = parse_region_spec(
             region, known_contigs=ref_contig_set
         )
-        filter_chrom = match_chromosome_name(raw_c, ref_contig_list)
+        filter_chrom = match_chromosome_name(raw_c, ref_lengths)
         if not filter_chrom:
             raise WGSExtractError(f"Region contig '{raw_c}' is not in the reference.")
 
     haploid_set: set[str] = set()
     if haploid_contigs:
         for name in haploid_contigs:
-            matched = match_chromosome_name(name, ref_contig_list)
+            matched = match_chromosome_name(name, ref_lengths)
             haploid_set.add(matched or name)
 
     # Fast O(1) random-access path when extracting a region from an indexed .cfa(.gz) / .bfa.
@@ -941,7 +940,7 @@ def consensus_fasta_to_gvcf(
     # Normalize insertion contig keys to reference contig names.
     norm_insertions: dict[tuple[str, int], InsertionContig] = {}
     for (raw_chrom, pos1), ins_entry in insertions.items():
-        matched = match_chromosome_name(raw_chrom, ref_contig_list) or raw_chrom
+        matched = match_chromosome_name(raw_chrom, ref_lengths) or raw_chrom
         norm_insertions[(matched, pos1)] = ins_entry
 
     consumed: set[tuple[str, int]] = set()
@@ -949,7 +948,7 @@ def consensus_fasta_to_gvcf(
         raw_chrom, seq_start1, seq_end1 = parse_region_spec(
             header.name, known_contigs=ref_contig_set, strict=False
         )
-        ref_chrom = match_chromosome_name(raw_chrom, ref_contig_list)
+        ref_chrom = match_chromosome_name(raw_chrom, ref_lengths)
         if not ref_chrom:
             warn(
                 "contigs_skipped",

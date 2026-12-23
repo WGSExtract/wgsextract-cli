@@ -330,7 +330,7 @@ class IntervalIndex:
 
 
 class ConfidentBed(IntervalIndex):
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, build: str) -> None:
         intervals: dict[str, list[tuple[int, int]]] = {}
         with text_file(path) as source:
             for line in source:
@@ -345,6 +345,7 @@ class ConfidentBed(IntervalIndex):
                     raise UsageError(
                         f"Invalid confident BED interval: {line.strip()}"
                     ) from exc
+                check_accessions(fields[:1], build, "Confident BED")
                 intervals.setdefault(strip_chr_prefix(fields[0]), []).append(
                     (start, end)
                 )
@@ -391,7 +392,6 @@ class EvidenceStates:
         }
         source = evidence.ReferenceEvidence(gvcf, known, required_reference_ploidy=2)
         check_build(source.lengths, build, "Reference evidence gVCF")
-        check_accessions(source.lengths, build, "Reference evidence gVCF")
         self.quality_model = source.quality_model
         self.provenance = source.provenance
         names = {strip_chr_prefix(name): name for name in source.lengths}

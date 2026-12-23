@@ -520,7 +520,7 @@ class ConsensusFastaReader:
         """Match a chromosome name (e.g. ``1`` / ``chr1``, ``MT`` / ``chrM``)."""
         if chrom in self.main_contigs:
             return chrom
-        return match_chromosome_name(chrom, list(self.main_contigs))
+        return match_chromosome_name(chrom, self.contig_lengths)
 
     def _require_indexed(self) -> None:
         if not self.indexed:

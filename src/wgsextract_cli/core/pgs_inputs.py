@@ -23,6 +23,7 @@ def check_build(lengths: dict[str, int], build: str, source: str) -> None:
             f"{source} contig lengths disagree with --build: "
             f"chromosome 1 indicates {display_build(observed)}, not {build}."
         )
+    check_accessions(lengths, build, source)
 
 
 def check_accessions(names: Iterable[str], build: str, source: str) -> None:

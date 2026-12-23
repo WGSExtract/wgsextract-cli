@@ -9,9 +9,17 @@ import pytest
 from wgsextract_cli.commands.ancestry import relate
 from wgsextract_cli.commands.annotate import resource_ref_check
 from wgsextract_cli.commands.health import acmg
+from wgsextract_cli.commands.qc.targets import read_bed
 from wgsextract_cli.commands.vcf import caller_ploidy, merge
 from wgsextract_cli.commands.vcf.compare_inputs import Dictionary
-from wgsextract_cli.core import lookup, pgs_inputs, sample_workspace, sex_inference
+from wgsextract_cli.core import (
+    chromosomes,
+    lookup,
+    pgs,
+    pgs_inputs,
+    sample_workspace,
+    sex_inference,
+)
 from wgsextract_cli.core.alignment.metadata import vcf_metadata_build_hint
 from wgsextract_cli.core.alignment.metrics import infer_sex_call, is_primary_contig
 from wgsextract_cli.core.builds import detect_build, resolve_build
@@ -304,6 +312,14 @@ def test_a_stated_build_cannot_override_accessions():
         AssemblyEvidence.from_vcf(header, "VCF")
 
 
+def test_a_file_without_chr1_is_identified_by_its_accession():
+    lengths = {"NC_000002.12": 242193529}
+    assert detect_build(lengths) == "hg38"
+    assert detect_build({"chr2": 242193529}) is None
+    with pytest.raises(UsageError, match="contradicts"):
+        resolve_build("GRCh37", lengths)
+
+
 def test_accessions_of_two_builds_name_neither():
     header = _LENGTHLESS.format("##contig=<ID=NC_000001.10>\n", "NC_000001.11")
     assert vcf_metadata_build_hint(header) is None
@@ -331,3 +347,95 @@ def test_pgs_refuses_accessions_of_another_build():
     pgs_inputs.check_accessions(["NC_000001.11", "chr2", "MT"], "GRCh38", "VCF")
     with pytest.raises(UsageError, match="accessions are GRCh38, not GRCh37"):
         pgs_inputs.check_accessions(["NC_000001.11"], "GRCh37", "VCF")
+
+
+def test_pgs_refuses_a_partial_dictionary_of_another_build():
+    lengths = {"NC_000002.12": 242193529}
+    pgs_inputs.check_build(lengths, "GRCh38", "cFASTA")
+    with pytest.raises(UsageError, match="accessions are GRCh38, not GRCh37"):
+        pgs_inputs.check_build(lengths, "GRCh37", "cFASTA")
+
+
+def test_pgs_confident_bed_must_be_on_the_scoring_build(tmp_path):
+    bed = tmp_path / "confident.bed"
+    bed.write_text("NC_000001.10\t100\t200\n")
+    assert pgs.ConfidentBed(bed, "GRCh37").contains("1", 150)
+    with pytest.raises(UsageError, match="accessions are GRCh37, not GRCh38"):
+        pgs.ConfidentBed(bed, "GRCh38")
+
+
+@pytest.mark.parametrize("name", ["NC_012920.1", "J01415.2"])
+def test_a_lengthless_rcrs_needs_an_rcrs_reference(name):
+    header = _LENGTHLESS.format("", name)
+    check_header_build(header, {"chr1": 249250621, "MT": 16569}, "--ref")
+    check_header_build(header, {"chr1": 248956422, "chrM": 16569}, "--ref")
+    with pytest.raises(WGSExtractError, match=r"16,569 vs 16,571"):
+        check_header_build(header, {"chr1": 249250621, "chrM": 16571}, "--ref")
+    with pytest.raises(WGSExtractError, match="not CHM13's mitochondrion"):
+        check_header_build(header, {"chr1": 248387328, "chrM": 16569}, "--ref")
+
+
+def test_every_accession_has_the_length_its_build_is_detected_by():
+    for index, build in enumerate(("hg19", "hg38", "t2t")):
+        lengths = {
+            names[index][0]: chromosomes._CHROMOSOME_LENGTHS[chrom][index]
+            for chrom, names in chromosomes._CHROMOSOME_ACCESSIONS.items()
+            if chrom not in ("MT", "M")
+        }
+        assert chromosomes.accession_builds(lengths) == {build}
+        for name, length in lengths.items():
+            detected = resource_ref_check._primary_build_from_lengths(
+                {name: length}, source_label="FASTA"
+            )
+            assert detected == {
+                "hg19": "GRCh37",
+                "hg38": "GRCh38",
+                "t2t": "T2T CHM13",
+            }.get(build)
+
+
+GRCH37 = {"chr1": 249250621, "chr2": 243199373, "chrM": 16571}
+GRCH38 = {"chr1": 248956422, "chr2": 242193529, "chrM": 16569}
+CHM13 = {"chr1": 248387328, "chr2": 242696752, "chrM": 16569}
+
+
+@pytest.mark.parametrize(
+    ("name", "lengths", "expected"),
+    [
+        ("NC_000002.12", GRCH38, "chr2"),
+        ("NC_000002.12", GRCH37, None),
+        ("NC_000002.12", CHM13, None),
+        ("NC_000002.12", {"chr2": 5000}, "chr2"),
+        ("NC_012920.1", GRCH38, "chrM"),
+        ("NC_012920.1", GRCH37, None),
+        ("NC_012920.1", CHM13, None),
+        ("NC_001807.4", GRCH37, "chrM"),
+        ("NC_001807.4", GRCH38, None),
+    ],
+)
+def test_an_accession_matches_only_a_contig_of_its_own_length(name, lengths, expected):
+    assert match_chromosome_name(name, lengths) == expected
+    renames = chromosome_rename_mapping([name], lengths)
+    assert renames == ([(name, expected)] if expected else [])
+    if expected:
+        assert resolved_region(f"{name}:10-20", lengths)[0] == expected
+        assert match_chromosome_name(expected, [name], length=lengths[expected]) == name
+    else:
+        with pytest.raises(ValueError):
+            resolved_region(f"{name}:10-20", lengths)
+        # Without lengths a caller has to compare them itself.
+        assert match_chromosome_name(name, list(lengths)) is not None
+
+
+def test_a_standard_name_skips_an_accession_of_another_length():
+    assert match_chromosome_name("chr2", ["NC_000002.12"], length=243199373) is None
+    assert match_chromosome_name("chr2", ["NC_000002.12"]) == "NC_000002.12"
+
+
+def test_a_bed_of_another_build_is_refused(tmp_path):
+    bed = tmp_path / "targets.bed"
+    bed.write_text("NC_000002.12\t100\t200\n")
+    (target,) = read_bed(bed, GRCH38, option="--bed")
+    assert target.chrom == "chr2"
+    with pytest.raises(UsageError):
+        read_bed(bed, GRCH37, option="--bed")

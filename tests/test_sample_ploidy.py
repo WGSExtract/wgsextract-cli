@@ -26,7 +26,7 @@ from wgsextract_cli.core import sample_ploidy
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.artifact_facts import header_samples
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 pytestmark = needs_htslib
 
@@ -383,9 +383,15 @@ def _make_kit(tmp_path: Path, contig: str) -> Path:
 
 
 def test_microarray_reads_an_accession_named_alignment(tmp_path):
-    out = _make_kit(tmp_path, "NC_000020.11")
+    out = _make_kit(tmp_path, "NC_000020.10")
     export = kit_text(next(out.glob("*23andMe_V4.zip")))
     assert export == "rs1000\t20\t1000\tAA\n"
+
+
+def test_microarray_converts_an_alignment_whose_accession_is_grch38(tmp_path):
+    """The accession is the only sign of the build when chr1 is absent."""
+    with pytest.raises(UsageError, match="GRCh38 input needs the .* liftOver chain"):
+        _make_kit(tmp_path, "NC_000020.11")
 
 
 def test_microarray_refuses_an_alignment_without_kit_chromosomes(tmp_path):
