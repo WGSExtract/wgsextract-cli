@@ -1165,3 +1165,72 @@ def test_2971_a_relocked_longphase_is_offered_again(
     _, document = _json(capsys, "tools", "list")
     row = _row(document, "longphase")
     assert (row["status"], row["can_install"]) == ("missing", True)
+
+
+posix_path_tool = pytest.mark.skipif(
+    HOST_IS_WINDOWS, reason="PATH lookup as Linux can't find a batch file"
+)
+
+
+@posix_path_tool
+def test_2971_a_longphase_installed_between_reports_is_found(lock_longphase, host):
+    from wgsextract_cli.core.dependency_checks import check_all_dependencies
+
+    def report() -> dict:
+        return check_all_dependencies([], ["longphase"])["optional"][0]
+
+    lock_longphase("2.1.1", "h02b7777_0")
+    assert report()["path"] is None
+    # No cache clearing: a server process outlives an install in a terminal.
+    working = _echo_tool(host, "longphase", "LongPhase Ver 2.1.1")
+
+    row = report()
+    assert (row["path"], row["version"]) == (str(working), "LongPhase Ver 2.1.1")
+
+
+@posix_path_tool
+def test_2971_a_working_longphase_does_not_unlock_the_broken_install(
+    lock_longphase, host, fake_pixi, capsys
+):
+    from wgsextract_cli.commands.call.phasing import choose_phaser
+
+    lock_longphase("2.1.1", "h02b7777_0")
+    working = _echo_tool(host, "longphase", "LongPhase Ver 2.1.1")
+    clear_tool_caches()
+
+    code, refused = _json(capsys, "tools", "install", "longphase")
+    assert "build h02b7777_0 is unavailable on Linux ARM64" in json.dumps(refused)
+    assert "/issues/2971." in json.dumps(refused)
+    assert code != 0 and not fake_pixi.installed("phasing")
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert (row["status"], row["path"]) == ("installed", str(working))
+    assert choose_phaser(None, "ont") == "longphase"
+
+
+@posix_path_tool
+def test_2971_an_installed_broken_longphase_can_be_replaced_after_a_relock(
+    lock_longphase, host, capsys
+):
+    lock_longphase("2.1.1", "h02b7777_1")
+    _echo_tool(host, "longphase", "LongPhase Ver 2.1.1")
+    record = host.parent / "conda-meta" / "longphase-2.1.1-h02b7777_0.json"
+    record.parent.mkdir()
+    record.write_text(
+        json.dumps(
+            {
+                "name": "longphase",
+                "version": "2.1.1",
+                "build": "h02b7777_0",
+                "subdir": "linux-aarch64",
+            }
+        ),
+        encoding="utf-8",
+    )
+    clear_tool_caches()
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert row["path"] is None and "h02b7777_0" in row["version"]
+    assert (row["status"], row["can_install"]) == ("missing", True)

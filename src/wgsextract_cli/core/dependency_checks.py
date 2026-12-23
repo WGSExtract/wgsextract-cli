@@ -663,7 +663,9 @@ def too_old(tool: str, version_str: str | None) -> str | None:
 
 
 def _missing_tool_hint(tool: str) -> str | None:
-    unsupported = unsupported_windows_arm64_tool(tool) or tool_unsupported_reason(tool)
+    unsupported = unsupported_windows_arm64_tool(tool) or tool_unsupported_reason(
+        tool, None
+    )
     if unsupported:
         return f"Error: {unsupported}"
     command = pixi_install_command(tool)
@@ -699,7 +701,7 @@ def _dependency_row(tool: str) -> dict[str, Any]:
         if path:
             unsupported = unsupported_windows_arm64_tool(
                 tool
-            ) or tool_unsupported_reason(tool)
+            ) or tool_unsupported_reason(tool, path)
             version = (
                 f"Error: {unsupported}" if unsupported else _tool_version_at(tool, path)
             )

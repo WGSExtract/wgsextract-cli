@@ -29,7 +29,10 @@ from typing import Any
 
 from wgsextract_cli.core import managed_binaries, runtime
 from wgsextract_cli.core.managed_binaries import license_fields, managed_binary
-from wgsextract_cli.core.native_support import tool_unsupported_reason
+from wgsextract_cli.core.native_support import (
+    tool_install_unsupported_reason,
+    tool_unsupported_reason,
+)
 from wgsextract_cli.core.pixi_lock import locked_environment_download_bytes
 from wgsextract_cli.core.pixi_tools import (
     can_manage_environments,
@@ -146,7 +149,9 @@ def unavailable_reason(tool: str) -> str | None:
     its environment or from a release the user installs."""
     if tool in platform_unavailable_tools():
         return unavailable_message(tool)
-    reason = unsupported_windows_arm64_tool(tool) or tool_unsupported_reason(tool)
+    reason = unsupported_windows_arm64_tool(tool) or tool_install_unsupported_reason(
+        tool
+    )
     if reason:
         return reason
     no_build = PIXI_TOOL_ENVS.get(tool) and locked_for_platform(tool) is False
