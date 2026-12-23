@@ -3942,6 +3942,8 @@
 "next.learn.title" = "Learn"
 "next.learn.unknownTerm" = "Glossary entry not found."
 "next.library.indexSubmissionChecking" = "An earlier index submission is still being checked. See Batch results."
+"next.library.limit.notListed" = "Not found among the listed people and files."
+"next.library.limit.notice" = "Listed files: %{count}. The Library scan reached its limit; more files or folders remain. Some people and files may not be listed. Choose a folder further down to find them."
 "next.library.multiSelect.barLabel" = "Selected people"
 "next.library.multiSelect.clear" = "Clear selection"
 "next.library.multiSelect.noTasksFit" = "No multi-person tasks fit these files."

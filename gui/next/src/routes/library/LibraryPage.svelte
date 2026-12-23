@@ -20,10 +20,13 @@
   import type { OpenViewer } from "../access/viewer.ts";
   import TermLink from "../learn/TermLink.svelte";
   import LibraryEmpty from "./LibraryEmpty.svelte";
+  import { useLibraryCatalog } from "../../library-catalog-context.ts";
   import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { fileIssue, isMicroarray } from "./model.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
+
+  const catalog = useLibraryCatalog();
 
   let {
     people,
@@ -197,7 +200,7 @@
   </aside>
 {/if}
 {#if !people.length && !files.length}
-  <LibraryEmpty {canAdd} {createPerson} />
+  {#if !catalog.truncated()}<LibraryEmpty {canAdd} {createPerson} />{/if}
 {:else}
   {#if needsFix.length || batch.progress}
     <aside class="notice library-notice">

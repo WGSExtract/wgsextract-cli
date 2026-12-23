@@ -1,11 +1,15 @@
 <script lang="ts">
+  import LibraryLimitNotice from "./LibraryLimitNotice.svelte";
   import { Search, X } from "@lucide/svelte";
   import Avatar from "./Avatar.svelte";
+  import { useLibraryCatalog } from "../library-catalog-context.ts";
   import { desktopLocation } from "../desktop-location.ts";
   import type { GenomeFile, Person } from "../library.ts";
   import { navigate } from "../router.ts";
   import { searchEntries } from "../search.ts";
   import { text } from "../strings.ts";
+
+  const catalog = useLibraryCatalog();
 
   let { people, unassigned, canAdd }: { people: Person[]; unassigned: GenomeFile[]; canAdd: boolean } = $props();
   const { installed, remote } = desktopLocation();
@@ -77,6 +81,7 @@
       <X size={16} aria-hidden="true" />
     </button>
   </div>
+  <LibraryLimitNotice />
   {#if results.length}
     <ul class="search-results">
       {#each results as result (result.key)}
@@ -88,7 +93,7 @@
         </li>
       {/each}
     </ul>
-  {:else}
+  {:else if !catalog.truncated()}
     <p class="search-empty" role="status">{text.noSearchResults}</p>
   {/if}
 </dialog>

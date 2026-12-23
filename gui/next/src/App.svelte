@@ -25,6 +25,7 @@
   import FixReview from "./routes/library/FixReview.svelte";
   import FileDetailPage from "./routes/library/FileDetailPage.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
+  import LibraryLimitNotice from "./components/LibraryLimitNotice.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
   import { personHref } from "./routes/library/model.ts";
   import {
@@ -173,6 +174,7 @@
     initialNav?.type === "back_forward" && learnHistory(history.state).learnVisit?.path === currentPath()
   );
   let rootDiagnostics: RootDiagnostic[] = $state([]);
+  let truncated = $state(false);
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
   let unlisted: GenomeFile[] = $state([]);
@@ -303,6 +305,7 @@
     people: () => orderedPeople,
     unassigned: () => unassigned,
     loading: () => loadState === "loading",
+    truncated: () => truncated,
   });
   const batch = createBatchRun(
     () => jobs.jobs,
@@ -546,6 +549,7 @@
 
   function applyLibrarySnapshot(library: LibraryReadResult, startedAt: number, retryStopped: boolean) {
     rootDiagnostics = library.root_diagnostics ?? [];
+    truncated = library.truncated === true;
     const previousDisks = disks;
     ({ people, unassigned, unlisted, version } = library);
     disks = library.stale && previousDisks.length > 0 ? previousDisks : library.disks;
@@ -951,6 +955,7 @@
         <div class="page" data-width="inventory">{@render programToolsPage()}</div>
       {/if}
       <div class="page" data-width={resolved.pageWidth} hidden={!!viewerEntry || !!dependency?.from}>
+        <LibraryLimitNotice />
         {#if updates.failed}<p role="alert">{text.updateFailed}</p>{/if}
         {#if serverFailed && !parsed.settings && !resolved.learn && !parsed.access && (parsed.tasks || parsed.task || parsed.gene || resolved.refSection || parsed.jobsRoute)}
           <ServerRecovery retry={() => void load()} />
@@ -1025,7 +1030,7 @@
                   jobsApi,
                   jobs: jobs.jobs,
                   jobsReady: jobs.updated !== undefined,
-                  library: loadState === "ready" ? { people, unassigned, unlisted, version } : undefined,
+                  library: loadState === "ready" ? { people, unassigned, unlisted, version, truncated } : undefined,
                   onSubmitted: watchLibraryJob,
                   openViewer: installed && !remote ? openViewer : undefined,
                   batch: callerBatch,
@@ -1167,11 +1172,23 @@
               {/snippet}
             </StateNotice>
           {:else if parsed.personSlug && !resolved.selection}
-            <StateEmpty title={resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}>
+            <StateEmpty
+              title={resolved.personAmbiguous
+                ? text.linkAmbiguous
+                : truncated
+                  ? message("next.library.limit.notListed")
+                  : text.personUnavailable}
+            >
               {#snippet actions()}<a class="back" href="/next/">{text.allPeople}</a>{/snippet}
             </StateEmpty>
           {:else if parsed.fileRoute && !resolved.file}
-            <StateEmpty title={resolved.fileAmbiguous ? text.linkAmbiguous : message("next.fileDetail.unavailable")}>
+            <StateEmpty
+              title={resolved.fileAmbiguous
+                ? text.linkAmbiguous
+                : truncated
+                  ? message("next.library.limit.notListed")
+                  : message("next.fileDetail.unavailable")}
+            >
               {#snippet actions()}
                 <a class="back" href={resolved.filePerson ? personHref(resolved.filePerson) : "/next/"}>
                   {resolved.filePerson ? resolved.filePerson.name : text.library}

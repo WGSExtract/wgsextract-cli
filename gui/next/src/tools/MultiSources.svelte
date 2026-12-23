@@ -1,5 +1,6 @@
 <script lang="ts">
   import { message } from "../locale.ts";
+  import { useLibraryCatalog } from "../library-catalog-context.ts";
   import { ArrowDown, ArrowUp } from "@lucide/svelte";
   import Avatar from "../components/Avatar.svelte";
   import type { Library } from "../library.ts";
@@ -13,6 +14,8 @@
     type PeopleSourceRow,
     type SourceRule,
   } from "./multi-sources.ts";
+
+  const catalog = useLibraryCatalog();
 
   let {
     rule,
@@ -149,7 +152,9 @@
             <span class="person-copy">
               <strong>{person.name}</strong>
               <span class="hint" id={`${id}-${person.id}`}>
-                {#if !first}{reason}
+                {#if !first}{catalog.truncated() || library?.truncated
+                    ? message("next.library.limit.notListed")
+                    : reason}
                 {:else if blocked}{message("next.ui.tools.multiSources.choose-files-from-one-person-at")}
                 {:else}
                   {first.name}{picks.length > 1

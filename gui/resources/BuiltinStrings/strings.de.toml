@@ -3942,6 +3942,8 @@
 "next.learn.title" = "Lernen"  # i18n-source-hash:b048378e
 "next.learn.unknownTerm" = "Glossareintrag nicht gefunden."  # i18n-source-hash:a8a8aefe
 "next.library.indexSubmissionChecking" = "Eine frühere Index-Anfrage wird noch geprüft. Siehe Stapelergebnisse."  # i18n-source-hash:fbb730ee
+"next.library.limit.notListed" = "Unter den aufgelisteten Personen und Dateien nicht gefunden."  # i18n-source-hash:ff0314e5
+"next.library.limit.notice" = "Aufgelistete Dateien: %{count}. Die Bibliothekssuche hat ihre Grenze erreicht; weitere Dateien oder Ordner sind vorhanden. Einige Personen und Dateien werden möglicherweise nicht aufgelistet. Wählen Sie einen Unterordner, um sie zu finden."  # i18n-source-hash:79546eec
 "next.library.multiSelect.barLabel" = "Ausgewählte Personen"  # i18n-source-hash:49a953a1
 "next.library.multiSelect.clear" = "Auswahl aufheben"  # i18n-source-hash:247fd631
 "next.library.multiSelect.noTasksFit" = "Keine Aufgaben für mehrere Personen passen zu diesen Dateien."  # i18n-source-hash:54b46e01

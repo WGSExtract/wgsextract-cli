@@ -3942,6 +3942,8 @@
 "next.learn.title" = "Aprender"  # i18n-source-hash:b048378e
 "next.learn.unknownTerm" = "Não foi encontrada a entrada do Glossário."  # i18n-source-hash:a8a8aefe
 "next.library.indexSubmissionChecking" = "Um envio anterior de índice ainda está sendo verificado. Veja Resultados em lote."  # i18n-source-hash:fbb730ee
+"next.library.limit.notListed" = "Não encontrado entre as pessoas e os arquivos listados."  # i18n-source-hash:ff0314e5
+"next.library.limit.notice" = "Arquivos listados: %{count}. A busca na Biblioteca atingiu o limite; ainda há arquivos ou pastas. Algumas pessoas e arquivos podem não estar listados. Escolha uma subpasta para encontrá-los."  # i18n-source-hash:79546eec
 "next.library.multiSelect.barLabel" = "Pessoas selecionadas"  # i18n-source-hash:49a953a1
 "next.library.multiSelect.clear" = "Limpar seleção"  # i18n-source-hash:247fd631
 "next.library.multiSelect.noTasksFit" = "Nenhuma tarefa com várias pessoas se aplica a estes arquivos."  # i18n-source-hash:54b46e01
