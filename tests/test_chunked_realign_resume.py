@@ -668,7 +668,7 @@ def test_chunk_index_reverified_before_checkpoint(
 
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("resume", [True, False])
-def test_older_chunk_format_warns_before_discard(chunked_run, caplog, resume):
+def test_older_chunk_format_requires_explicit_restart(chunked_run, resume):
     job = replace(chunked_run, resume=resume)
     job.workdir.mkdir()
     state = {
@@ -678,14 +678,12 @@ def test_older_chunk_format_warns_before_discard(chunked_run, caplog, resume):
     }
     path = job.workdir / "state.json"
     path.write_text(json.dumps(state), encoding="utf-8")
-    job.run()
-    assert (
-        "root",
-        30,
-        "This version cannot resume the older chunk format in "
-        + str(job.workdir)
-        + ". Work to redo: 2 completed chunks, 1 merged output group. To avoid losing work, finish the run with the earlier version before updating.",
-    ) in caplog.record_tuples
+    with pytest.raises(
+        WGSExtractError, match="2 completed chunks, 1 merged output group.*--force"
+    ):
+        job.run()
+    assert json.loads(path.read_text(encoding="utf-8")) == state
+    replace(job, restart=True).run()
     assert (
         json.loads(path.read_text(encoding="utf-8"))["schema"]
         == "wgsextract.chunked-alignment/4"

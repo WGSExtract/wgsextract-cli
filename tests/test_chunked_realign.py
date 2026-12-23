@@ -2127,3 +2127,38 @@ def test_remote_realign_resolves_saved_index_before_memory_check(
         result = api.reads.realign(params)
     assert result.details["host_requirement"]["memory_bytes"] == 123456
     assert result.provenance.params["minimap2_index"]["path"] == f"{target}.map-ont.mmi"
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("chunked", [True, False])
+def test_legacy_workdir_survives_default_realign(tmp_path, ont, chunked):
+    from dataclasses import replace
+
+    from wgsextract_cli import api
+
+    workdir = tmp_path / "x_aligned.bam.chunks"
+    workdir.mkdir()
+    state = workdir / "state.json"
+    old = {
+        "schema": "wgsextract.chunked-alignment/3",
+        "chunks": {"0": []},
+        "merged": [],
+    }
+    state.write_text(json.dumps(old), encoding="utf-8")
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        ref=Path(ont["ref"]),
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path,
+        chunk_size=_two_chunks(ont["bam"]) if chunked else "0",
+        threads=1,
+        memory="64M",
+        format="BAM",
+        native_aligners="off",
+    )
+    with pytest.raises(api.CommandFailed, match="1 completed chunk.*--force"):
+        api.reads.realign(params)
+    assert json.loads(state.read_text(encoding="utf-8")) == old
+    api.reads.realign(replace(params, restart=True))
+    assert not workdir.exists()

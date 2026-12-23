@@ -91,6 +91,7 @@ class AlignJob:
     # whether an interrupted chunked run's work may be resumed.
     chunks: list[Chunk] | None = None
     resume_chunks: bool = False
+    restart: bool = False
     saved_index: SavedIndex | None = None
     index_planned: bool = False
     index_rejected: bool = False

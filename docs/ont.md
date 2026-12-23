@@ -221,8 +221,9 @@ the input (default `4G`; `0` aligns in one pass):
 
 **Before updating from v0.17.2:** finish interrupted chunked runs in that
 version first. Its version 3 chunk files cannot be resumed with the newer
-version 4 format, which uses BAM for intermediate groups. WGS Extract warns
-how many chunks and groups it will redo. Completed `reads realign` journals
+version 4 format, which uses BAM for intermediate groups. WGS Extract stops and reports how many
+chunks and groups it would redo. Use `--force` or `--no-resume` only if you
+want to discard that work. Completed `reads realign` journals
 from v0.17.2 still work. Version 4 chunks can resume with or without a saved
 minimap2 index.
 

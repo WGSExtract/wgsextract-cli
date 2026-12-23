@@ -323,6 +323,9 @@ def _realign_long_reads(
         params={"tags": align_cmd.LONG_READ_TAGS},
         tools=["samtools", "bgzip"],
     )
+    workdir = Path(out_path + ".chunks")
+    if selected_aligner == "minimap2" and not journal.dry_run and workdir.exists():
+        read_chunk_checkpoint(workdir, restart=journal.policy.restart)
     align_step = _align_step(
         job, selected_aligner, target, out_path, {"alignment": job.input}
     )
@@ -375,9 +378,7 @@ def _realign_long_reads(
     chunk_bytes = parse_size(job.chunk_size)
     chunking = _long_read_chunks(job, selected_aligner, chunk_bytes, outdir)
     plan, chunk_input = chunking or (None, None)
-    workdir = Path(out_path + ".chunks")
     if selected_aligner == "minimap2" and not plan and workdir.exists():
-        read_chunk_checkpoint(workdir)
         logging.info("Removing %s, left by an interrupted chunked run.", workdir)
         shutil.rmtree(workdir)
     # The FASTA alignment resolves (from the input's signature without

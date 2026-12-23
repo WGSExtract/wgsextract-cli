@@ -82,8 +82,10 @@ _OUTPUT_GROUPS = 24
 _UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 
 
-def read_chunk_checkpoint(workdir: Path) -> dict[str, Any] | None:
-    """Warn before either chunked or single-pass realignment retires old work."""
+def read_chunk_checkpoint(
+    workdir: Path, *, restart: bool = False
+) -> dict[str, Any] | None:
+    """Preserve incompatible work unless the caller explicitly requests a restart."""
     path = workdir / "state.json"
     try:
         if not path.is_file() or path.is_symlink():
@@ -93,7 +95,7 @@ def read_chunk_checkpoint(workdir: Path) -> dict[str, Any] | None:
         return None
     if not isinstance(state, dict):
         return None
-    if state.get("schema") in (
+    if not restart and state.get("schema") in (
         "wgsextract.chunked-alignment/1",
         "wgsextract.chunked-alignment/2",
         "wgsextract.chunked-alignment/3",
@@ -102,15 +104,10 @@ def read_chunk_checkpoint(workdir: Path) -> dict[str, Any] | None:
         merged = state.get("merged")
         count = len(chunks) if isinstance(chunks, dict) else 0
         groups = len(merged) if isinstance(merged, list) else 0
-        logging.warning(
-            "This version cannot resume the older chunk format in %s. Work to redo: "
-            "%d completed chunk%s, %d merged output group%s. To avoid losing work, "
-            "finish the run with the earlier version before updating.",
-            workdir,
-            count,
-            "" if count == 1 else "s",
-            groups,
-            "" if groups == 1 else "s",
+        raise WGSExtractError(
+            f"This version cannot resume the older chunk format in {workdir}. Work to redo: "
+            f"{count} completed chunk{'s' if count != 1 else ''}, {groups} merged output group{'s' if groups != 1 else ''}. "
+            "Finish the run with the earlier version, or use --force or --no-resume to discard that work and start over."
         )
     return state
 
@@ -442,6 +439,7 @@ class ChunkedAlignment:
     decode: list[str]
     saved_index: SavedIndex | None = None
     resume: bool = False
+    restart: bool = False
     output_profile: str = "default"
     compression_threads: str | None = None
     working_copy_disk: Sequence[tuple[str, int | None]] = ()
@@ -584,7 +582,7 @@ class ChunkedAlignment:
         key = self._key(groups)
         if token := execution_context.current().cancel:
             token.raise_if_cancelled()
-        state = read_chunk_checkpoint(self.workdir)
+        state = read_chunk_checkpoint(self.workdir, restart=self.restart)
         if (
             self.resume
             and state
