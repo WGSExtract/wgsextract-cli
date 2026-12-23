@@ -24,6 +24,13 @@ from windows_manifest import embed, read_manifests, verify_binary_unchanged
 
 VCF_HEADER = b"##fileformat=VCFv4.2\n##contig=<ID=ref,length=2000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
 VCF_RECORDS = b"ref\t1\t.\tA\tC\t.\tPASS\t.\nref\t2\t.\tA\tG\t.\tPASS\t.\n"
+GLIMPSE_HELP_TOOLS = {
+    "GLIMPSE2_concordance",
+    "GLIMPSE2_inspect",
+    "GLIMPSE2_ligate",
+    "GLIMPSE2_phase",
+    "GLIMPSE2_split_reference",
+}
 
 
 def bgzf(data: bytes) -> bytes:
@@ -49,8 +56,9 @@ def run(
         timeout=60,
     )
     if result.returncode:
+        message = result.stderr or result.stdout
         raise RuntimeError(
-            f"{executable.name} exited {result.returncode}: {result.stderr.decode('utf-8', errors='replace')}"
+            f"{executable.name} exited {result.returncode}: {message.decode('utf-8', errors='replace')}"
         )
     return result.stdout
 
@@ -63,10 +71,58 @@ def record_lines(sam: bytes) -> bytes:
     )
 
 
+def glimpse_chunk(executable: Path, root: Path, *, cwd: Path) -> bytes:
+    repo = Path(__file__).resolve().parents[2]
+    panel_fixture = repo / "packaging/glimpse2/tests"
+    for name in ("chunk-panel.vcf.gz", "chunk-panel.vcf.gz.tbi"):
+        shutil.copyfile(panel_fixture / name, root / name)
+    genetic_map = root / "chr20.b38.gmap.gz"
+    shutil.copyfile(
+        repo / "tests/fixtures/imputation_hg002" / genetic_map.name, genetic_map
+    )
+    chunks = root / "chunks.txt"
+    log = root / "chunk.log"
+    run(
+        executable,
+        "--input",
+        root / "chunk-panel.vcf.gz",
+        "--region",
+        "chr20",
+        "--sequential",
+        "--map",
+        genetic_map,
+        "--threads",
+        "1",
+        "--output",
+        chunks,
+        "--log",
+        log,
+        "--window-mb",
+        "0.1",
+        "--buffer-mb",
+        "0.02",
+        "--window-cm",
+        "0.05",
+        "--buffer-cm",
+        "0.01",
+        "--window-count",
+        "200",
+        "--buffer-count",
+        "20",
+        cwd=cwd,
+    )
+    records = chunks.read_bytes()
+    if not records.strip() or not log.stat().st_size:
+        raise AssertionError("GLIMPSE2_chunk did not write chunk records and a log")
+    return records
+
+
 def exercise(executable: Path, root: Path, *, cwd: Path) -> bytes:
     root.mkdir(parents=True)
     command = partial(run, executable, cwd=cwd)
     name = executable.stem
+    if name == "GLIMPSE2_chunk":
+        return glimpse_chunk(executable, root, cwd=cwd)
     vcf = root / "variants.vcf"
     vcf.write_bytes(VCF_HEADER + VCF_RECORDS)
     if name == "htsfile":
@@ -229,6 +285,12 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
     }
     if reason := unsupported_cpu(candidate):
         result["runtime"] = reason
+        return result
+    if candidate.stem in GLIMPSE_HELP_TOOLS:
+        run(candidate, "--help", cwd=root)
+        result["runtime"] = (
+            "passed: --help; file path parity is tested by GLIMPSE2_chunk"
+        )
         return result
     cwd = root / "cwd"
     cwd.mkdir()

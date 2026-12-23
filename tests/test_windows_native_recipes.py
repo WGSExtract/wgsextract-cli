@@ -38,3 +38,14 @@ def test_3005_cram_path_patch_is_applied_to_each_windows_htslib(directory):
         "windows-arm64/recipes/bcftools": "htslib-1.24/",
     }.get(directory, "")
     assert f"+++ b/{target}cram/cram_io.c" in patches[0].read_text(encoding="utf-8")
+
+
+def test_3001_glimpse_recipe_installs_path_aware_executables():
+    directory = PACKAGING / "glimpse2"
+    recipe = yaml.safe_load((directory / "recipe.yaml").read_text(encoding="utf-8"))
+    script = (directory / "build.sh").read_text(encoding="utf-8")
+    assert 'install_path_aware_exe "$tool/bin/GLIMPSE2_$tool.exe"' in script
+    assert any(dep.split()[0] == "python" for dep in recipe["requirements"]["build"])
+    assert not any(
+        dep.split()[0] == "python" for dep in recipe["requirements"].get("run", [])
+    )

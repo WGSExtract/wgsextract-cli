@@ -30,5 +30,5 @@ for tool in chunk concordance inspect ligate phase split_reference; do
         BOOST_LIB_PO=/ucrt64/lib/libboost_program_options-mt.a \
         BOOST_LIB_SE=/ucrt64/lib/libboost_serialization-mt.a \
         DYN_LIBS="$LIBS"
-    install_exe "$tool/bin/GLIMPSE2_$tool.exe"
+    install_path_aware_exe "$tool/bin/GLIMPSE2_$tool.exe"
 done

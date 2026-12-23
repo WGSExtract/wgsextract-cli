@@ -85,10 +85,11 @@ qualification.
 
 Optional pipelines are separate. Released fastvep and vep-rs/cache-builder passed
 accented, non-Latin and over-300-character database-build/annotation checks with
-identical records despite lacking these manifest settings. Released GLIMPSE2_chunk
-passed ASCII/accented paths but failed non-Latin and long log paths (#3001); its
-pipeline retains `install_exe` until it gains its own path gate. GKL is JNI DLL/JAR
-code inside Java's process, not an executable to which this manifest applies.
+identical records despite lacking these manifest settings. The
+[GLIMPSE2 recipe](../glimpse2/README.md) applies the shared manifests and checks
+chunk records on ASCII, accented, non-Latin and long paths. The current released
+GLIMPSE2 package is unchanged. GKL is JNI DLL/JAR code inside Java's process,
+not an executable to which this manifest applies.
 Python, Java, curl, Node, Go and other upstream-distributed tools are not rebuilt
 by this step.
 
