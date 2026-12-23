@@ -58,3 +58,28 @@ def test_runtime_discovery_keeps_relative_path_entries(monkeypatch, tmp_path: Pa
     found = find_runtime("python")
     assert found is not None
     assert Path(found) == tool
+
+
+def test_powershell_skips_relative_directories(monkeypatch, tmp_path: Path):
+    python_tool(tmp_path / "bin", "pwsh", "raise SystemExit(0)\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "bin")
+    assert find_runtime("pwsh") is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows executable lookup")
+def test_windows_powershell_ignores_batch_files_and_current_directory(
+    monkeypatch, tmp_path: Path
+):
+    import shutil
+
+    real = shutil.which("powershell.exe")
+    assert real is not None
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for extension in ("cmd", "bat"):
+        (bindir / f"pwsh.{extension}").write_text("@exit /b 0\n")
+    shutil.copyfile(real, tmp_path / "pwsh.exe")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(bindir))
+    assert find_runtime("pwsh") is None
