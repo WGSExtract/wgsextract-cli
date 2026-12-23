@@ -30,7 +30,6 @@ from tests.htslib_helpers import (
     t2t_stand_in,
     write_fasta,
 )
-from tests.process_memory import module_cache
 from tests.test_clair3 import fake_clair3 as fake_clair3
 from tests.test_clair3 import make_model
 from tests.test_deepvariant import (
@@ -61,9 +60,7 @@ from wgsextract_cli.core.sample_workspace import SampleWorkspace
 pytestmark = needs_htslib
 
 _REAL_SUBPROCESS_RUN = subprocess.run
-_PLOIDY_QUERY_CACHE: dict[tuple[str, tuple[int, ...], str], tuple[int, str, str]] = (
-    module_cache(__name__)
-)
+_PLOIDY_QUERY_CACHE: dict[tuple[str, tuple[int, ...], str], tuple[int, str, str]] = {}
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -171,7 +168,7 @@ def _cache_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
 
 _SEX_PAR_TEMPLATE_CACHE: dict[
     str, tuple[dict[str, bytes], int, dict[str, str], list[str]]
-] = module_cache(__name__)
+] = {}
 
 
 @pytest.fixture(params=["hg38", "hg19"])

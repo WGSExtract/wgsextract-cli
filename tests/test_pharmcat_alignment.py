@@ -22,7 +22,6 @@ from tests.fast_htslib_queries import (
 )
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.prepared_data import cacheable_tool
-from tests.process_memory import module_cache
 from tests.test_pharmcat import (
     REF_SEQS,
     SNPS,
@@ -52,10 +51,8 @@ from wgsextract_cli.main import main
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
-_POSITIONS_CACHE: dict[str | None, tuple[bytes, bytes]] = module_cache(__name__)
-_BAM_ALIGNMENT_CACHE: dict[tuple[str, str | None], tuple[bytes, bytes]] = module_cache(
-    __name__
-)
+_POSITIONS_CACHE: dict[str | None, tuple[bytes, bytes]] = {}
+_BAM_ALIGNMENT_CACHE: dict[tuple[str, str | None], tuple[bytes, bytes]] = {}
 _SESSION_FIXTURE_CACHE: Path | None = None
 
 

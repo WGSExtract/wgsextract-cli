@@ -8,34 +8,24 @@ from __future__ import annotations
 
 import functools
 from types import ModuleType
-from typing import Any
 
 from wgsextract_cli.core._reference_memory import release_reference_caches
 
-_MODULE_CACHES: dict[str, list[dict[Any, Any]]] = {}
-
-
-def module_cache(owner: str) -> dict[Any, Any]:
-    """An empty dictionary that is emptied when the module ``owner`` finishes.
-
-    Call it as ``module_cache(__name__)``. A dictionary doesn't know its module,
-    and other modules may import it, so ownership has to be stated.
-    """
-    cache: dict[Any, Any] = {}
-    _MODULE_CACHES.setdefault(owner, []).append(cache)
-    return cache
-
 
 def release_module_caches(module: ModuleType) -> None:
-    """Empty the memo functions and registered dictionaries ``module`` defines."""
-    for value in vars(module).values():
-        if (
-            isinstance(value, functools._lru_cache_wrapper)
-            and value.__module__ == module.__name__
-        ):
-            value.cache_clear()
-    for cache in _MODULE_CACHES.get(module.__name__, ()):
-        cache.clear()
+    """Empty the memo functions and annotated ``*_CACHE`` dictionaries of ``module``.
+
+    A dictionary doesn't know its module, and other modules may import it. Python
+    records an annotation only in the module that makes it, so an imported
+    dictionary is left alone.
+    """
+    annotated = getattr(module, "__annotations__", {})
+    for name, value in vars(module).items():
+        if isinstance(value, functools._lru_cache_wrapper):
+            if value.__module__ == module.__name__:
+                value.cache_clear()
+        elif name.endswith("_CACHE") and name in annotated and isinstance(value, dict):
+            value.clear()
 
 
 def release_product_data() -> None:

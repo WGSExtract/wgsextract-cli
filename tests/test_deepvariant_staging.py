@@ -34,7 +34,6 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.prepared_data import cacheable_tool
-from tests.process_memory import module_cache
 from tests.test_deepvariant import (
     CORE_TOOLS,
     _require_core_tools,
@@ -86,7 +85,7 @@ except ImportError:  # pragma: no cover - minimal fallback
     _pysam = None
 
 _PYSAM_LOCK = threading.Lock()
-_SAMTOOLS_QUERY_CACHE: dict[tuple[object, ...], str] = module_cache(__name__)
+_SAMTOOLS_QUERY_CACHE: dict[tuple[object, ...], str] = {}
 
 
 def _file_stamp(path: str) -> tuple[str, int, int] | None:

@@ -18,7 +18,6 @@ from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
-from tests.process_memory import module_cache
 from tests.test_pharmcat import SNPS, _release, _vcf
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.api import HealthParalogsParams, health
@@ -54,7 +53,7 @@ _PARAPHASE_SCHEMA = Draft202012Validator(
 )
 _ALIGNMENT_CACHE: dict[
     tuple[tuple[str, ...], int, bool, str | None, str | None], tuple[Path, Path]
-] = module_cache(__name__)
+] = {}
 
 
 @pytest.fixture(autouse=True)

@@ -17,10 +17,8 @@ from tests.test_ci_scheduling import (
 pytest_plugins = ("pytester",)
 
 
-def test_a_finished_module_gives_back_its_own_caches_only(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from tests import process_memory
+def test_a_finished_module_gives_back_its_own_caches_only() -> None:
+    from tests.process_memory import release_module_caches
 
     @functools.cache
     def own(value: int) -> bytes:
@@ -30,20 +28,18 @@ def test_a_finished_module_gives_back_its_own_caches_only(
     def imported(value: int) -> bytes:
         return bytes(value)
 
-    monkeypatch.setattr(process_memory, "_MODULE_CACHES", {})
     module = ModuleType("tests.test_finished")
     own.__module__ = module.__name__
     imported.__module__ = "tests.shared_helper"
-    records = process_memory.module_cache(module.__name__)
-    shared = process_memory.module_cache("tests.shared_helper")
-    vars(module).update(
-        own=own, imported=imported, _RECORDS_CACHE=records, _SHARED_CACHE=shared
-    )
+    exec("_RECORDS_CACHE: dict[str, bytes] = {}", vars(module))
+    records = vars(module)["_RECORDS_CACHE"]
+    shared: dict[str, bytes] = {}
+    vars(module).update(own=own, imported=imported, _SHARED_CACHE=shared)
     own(1)
     imported(1)
     records["row"] = shared["row"] = b"x"
 
-    process_memory.release_module_caches(module)
+    release_module_caches(module)
 
     assert own.cache_info().currsize == 0
     assert imported.cache_info().currsize == 1

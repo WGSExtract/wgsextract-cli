@@ -18,7 +18,6 @@ import pytest
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.prepared_data import cacheable_tool
-from tests.process_memory import module_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core import process_registry
@@ -40,7 +39,7 @@ _BGZF_EOF = (
     b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC\x02\x00\x1b\x00"
     b"\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 )
-_RUN_BYTES_CACHE: dict[tuple[object, ...], tuple[bytes, bytes]] = module_cache(__name__)
+_RUN_BYTES_CACHE: dict[tuple[object, ...], tuple[bytes, bytes]] = {}
 
 _GENOME = {
     name: "".join(random.Random(name).choices("ACGT", k=2000))

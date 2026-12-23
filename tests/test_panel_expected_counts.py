@@ -19,7 +19,6 @@ import pytest
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.prepared_data import cacheable_tool
-from tests.process_memory import module_cache
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
@@ -35,7 +34,7 @@ pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 FIXTURES = Path(__file__).parent / "fixtures" / "panel"
 
 _TEST_GENES = (b"MTHFR", b"AGRN", b"SAMD11", b"PLEKHN1")
-_ANNOTATIONS_CACHE: dict[str, panel_module.Annotations] = module_cache(__name__)
+_ANNOTATIONS_CACHE: dict[str, panel_module.Annotations] = {}
 _ORIG_LOAD_ANNOTATIONS = panel_module.load_annotations.__wrapped__
 
 

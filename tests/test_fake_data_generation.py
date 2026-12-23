@@ -18,7 +18,6 @@ import pytest
 
 from tests.fakes.in_process_callers import _CompletedProcess
 from tests.htslib_helpers import needs_htslib
-from tests.process_memory import module_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
@@ -38,9 +37,7 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
 
 _THIS_FILE = Path(__file__).resolve()
 _FAIDX_REGION_RE = re.compile(r"^([^:]+):(\d+)-(\d+)$")
-_SCALED_BAM_RECORDS_CACHE: dict[tuple[str, int, int], list[list[str]]] = module_cache(
-    __name__
-)
+_SCALED_BAM_RECORDS_CACHE: dict[tuple[str, int, int], list[list[str]]] = {}
 
 SCALED_HG38 = {f"chr{i}": 500000 + i * 1000 for i in range(1, 23)} | {
     "chrX": 600000,
