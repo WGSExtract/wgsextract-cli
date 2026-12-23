@@ -1,4 +1,6 @@
 <script lang="ts">
+  import type { Person } from "../../library.ts";
+  import { libraryRepairContext } from "../../tools/context.ts";
   import { tick } from "svelte";
   import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import {
@@ -19,7 +21,7 @@
   import { message } from "../../locale.ts";
   import JobProgress from "./JobProgress.svelte";
 
-  let { job, api, store }: { job: Job; api?: JobsApi; store: JobsStore } = $props();
+  let { job, api, store, person }: { job: Job; api?: JobsApi; store: JobsStore; person: Person } = $props();
   let consent = $state<{ details: Consent; onlineOnly?: OnlineOnlyApproval }>();
   let onlineOnly = $state<{
     approval?: string;
@@ -70,6 +72,13 @@
 <aside aria-label={message("next.intake.attentionTitle")}>
   <JobFailure
     {job}
+    repairContext={libraryRepairContext(
+      {
+        repair: job.error?.repair ?? job.result?.error?.repair,
+        path: job.inputs?.paths.length === 1 ? job.inputs.paths[0] : undefined,
+      },
+      [person]
+    )}
     review={api ? () => void review() : undefined}
     reviewDisabled={!!pending || store.disconnected || store.alternateAttempts.has(job.id)}
   />

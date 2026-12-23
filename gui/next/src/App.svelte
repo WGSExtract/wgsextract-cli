@@ -1298,13 +1298,14 @@
           close={() => (fixes = undefined)}
           submitted={watchLibraryJob}
           unlist={canEdit ? unlist : undefined}
-          owner={(id) => people.find((person) => person.files.some((file) => file.id === id))?.name}
+          owner={(id) => people.find((person) => person.files.some((file) => file.id === id))}
           failure={repairFailure}
           reserved={batch.isReserved}
           checked={() => void load(false)}
         />{/if}
       {#if batchReview.plan}<BatchSheet
           plan={batchReview.plan}
+          {unassigned}
           {people}
           close={batchReview.close}
           submit={batchReview.submit}

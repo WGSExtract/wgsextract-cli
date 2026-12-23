@@ -382,6 +382,10 @@ test(
     await coverageRegion.getByRole("button", { name: "Calculate coverage", exact: true }).click();
     const rebuildBtn = coverageRegion.getByRole("button", { name: "Rebuild index", exact: true });
     await rebuildBtn.waitFor();
+    const repairLink = coverageRegion.getByRole("link", { name: "Open index repair", exact: true });
+    const repairUrl = new URL(await repairLink.getAttribute("href"), page.url());
+    assert.ok(repairUrl.pathname.split("/")[4]?.endsWith(slugFor(kenId)));
+    assert.ok(repairUrl.pathname.split("/")[5]?.endsWith(slugFor(kenCramId)));
     await rebuildBtn.click();
 
     await coverageRegion.getByText("Calculating…", { exact: true }).waitFor();

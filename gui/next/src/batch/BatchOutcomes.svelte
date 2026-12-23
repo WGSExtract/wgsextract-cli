@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { libraryRepairContext } from "../tools/context.ts";
   import { message } from "../locale.ts";
   import { untrack, type Snippet } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
@@ -6,7 +7,7 @@
   import JobFailure from "../jobs/JobFailure.svelte";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import { jobHref } from "../jobs/format.ts";
-  import type { Person } from "../library.ts";
+  import type { GenomeFile, Person } from "../library.ts";
   import { historicYResultNotice, yResultForceNote, type YResultJob } from "../sample-sex.ts";
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import { resultHeadline } from "../jobs/result-headline.ts";
@@ -18,8 +19,15 @@
     outcomes,
     succeeded,
     people,
+    unassigned = [],
     action,
-  }: { outcomes: BatchOutcome[]; succeeded: number; people: Person[]; action?: Snippet<[BatchOutcome]> } = $props();
+  }: {
+    outcomes: BatchOutcome[];
+    succeeded: number;
+    people: Person[];
+    unassigned?: GenomeFile[];
+    action?: Snippet<[BatchOutcome]>;
+  } = $props();
   const wording = {
     waiting: "Checking",
     queued: "Queued",
@@ -80,9 +88,22 @@
       {@const person = people.find(({ id }) => id === outcome.item.person?.id)}
       {@const displayPerson = person ?? outcome.item.person}
       {@const job = report?.job ?? outcome.job}
-      {@const input = outcome.item.eligibility.kind === "eligible" ? outcome.item.eligibility.params.input : undefined}
+      {@const input =
+        outcome.item.eligibility.kind === "eligible"
+          ? (outcome.item.eligibility.params.vcf_input ?? outcome.item.eligibility.params.input)
+          : undefined}
       {@const file =
-        typeof input === "string" ? person?.files.find((entry) => (entry.location ?? entry.path) === input) : undefined}
+        typeof input === "string"
+          ? (person?.files ?? unassigned).find((entry) => (entry.location ?? entry.path) === input)
+          : undefined}
+      {@const repairContext = libraryRepairContext(
+        {
+          repair: outcome.job?.error?.repair ?? outcome.job?.result?.error?.repair ?? outcome.diagnostic?.repair,
+          path: outcome.diagnostic?.path ?? (typeof input === "string" ? input : undefined),
+        },
+        people,
+        unassigned
+      )}
       {@const historic = outcome.state === "succeeded" && job && historicYResultNotice(job, person, file)}
       <li>
         <div>
@@ -106,9 +127,10 @@
           {/if}
           {#if historic}<div>{historic}</div>{/if}
           {#if outcome.state === "failed" && outcome.job}
-            <JobFailure job={outcome.job} inline />
+            <JobFailure job={outcome.job} {repairContext} inline />
           {:else if outcome.state === "failed" && (outcome.diagnostic || outcome.reason)}
             <FailureNotice
+              {repairContext}
               diagnostic={outcome.diagnostic ?? { message: outcome.reason }}
               op={outcome.item.eligibility.kind === "eligible" ? outcome.item.eligibility.op : ""}
               fallback={outcome.reason}
