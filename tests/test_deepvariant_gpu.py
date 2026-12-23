@@ -65,6 +65,7 @@ from tests.test_deepvariant import (
 from tests.test_deepvariant import (
     rosetta as rosetta,
 )
+from tests.test_host_requirement_memory import memory_probes
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
@@ -657,3 +658,55 @@ def test_deepvariant_rerun_with_finished_stages_warns_instead_of_refusing(
     assert "this DeepVariant run needs" in caplog.text
     assert "Running anyway (finished stages are kept)" in caplog.text
     assert dv.deepvariant.stages() == ["call_variants", "postprocess_variants"]
+
+
+@pytest.mark.parametrize(
+    ("cap", "engine", "subject", "has", "advice"),
+    [
+        (
+            None,
+            2 * GIB,
+            "Docker",
+            "Docker has 2.0 GiB",
+            "Docker needs more memory for this run.",
+        ),
+        (
+            4 * GIB,
+            2 * GIB,
+            "Docker",
+            "Docker has 2.0 GiB",
+            "Docker needs more memory for this run.",
+        ),
+        (
+            2 * GIB,
+            3 * GIB,
+            "The process or container memory allowance",
+            "the process or container memory allowance is 2.0 GiB",
+            "Increase the process or container memory allowance for this run.",
+        ),
+        (
+            2 * GIB,
+            2 * GIB,
+            "The process or container memory allowance",
+            "the process or container memory allowance is 2.0 GiB",
+            "Increase the process or container memory allowance for this run.",
+        ),
+    ],
+)
+def test_deepvariant_names_docker_memory_allowance_2965(
+    dv, monkeypatch, cap, engine, subject, has, advice
+):
+    memory_probes(monkeypatch, physical=15 * GIB, cap=cap)
+    # The command fixture disables cgroup probes; supply its effective capacity
+    # through the public probe. The central tests exercise the OS file reads.
+    monkeypatch.setattr(alignment_memory, "total_memory", lambda: cap or 15 * GIB)
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: cap or 15 * GIB)
+    dv.docker.set(mem_total=engine)
+    with pytest.raises(WGSExtractError) as error:
+        call(dv)
+    assert str(error.value) == (
+        f"{subject} can't meet this DeepVariant run's requirement: it needs "
+        f"at least ~6.5 GiB RAM, but {has}. {advice} "
+        "Rerun with --no-preflight to override (not recommended)."
+    )
+    assert dv.deepvariant.runs("make_examples") == []
