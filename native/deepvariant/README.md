@@ -96,6 +96,13 @@ google/deepvariant#1085) with the patches in [`patches/`](patches):
   denormals, large magnitudes, mixed signs, rounding-sensitive cancellation
   and varied finite FP32 inputs. Both use the same Objective-C++ build flags
   and contraction settings; no tolerance or fast-math override is used.
+- **0015** uses a NEON maximum on AArch64 to check whether any 16-bit
+  Smith–Waterman gap score won its comparison. It needs neither SVE nor
+  SME. ARM builds check scores against a scalar calculation and compare
+  all results, including endpoints, flags and CIGAR operations, against
+  the original kernel across unaligned inputs, stripe tails and
+  the switch from byte to 16-bit scoring. Other CPUs build the original
+  source.
 
 The haploid contract follows Google DeepVariant **v1.10.0**:
 [`postprocess_variants.py`, lines 1070–1092](https://github.com/google/deepvariant/blob/v1.10.0/deepvariant/postprocess_variants.py#L1070-L1092)

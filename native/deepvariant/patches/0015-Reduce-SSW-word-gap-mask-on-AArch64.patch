@@ -1,0 +1,152 @@
+Subject: [PATCH] Reduce the SSW word gap test on AArch64 (#2997)
+
+The 16-bit lazy-F loop only needs to know if any lane won. Each signed
+comparison returns either all bits set or zero, so a byte maximum is zero
+exactly when the original movemask was zero. Use baseline AArch64 NEON;
+keep the pinned source intact for the differential test and other CPUs.
+
+diff --git a/cmake/deps.cmake b/cmake/deps.cmake
+--- a/cmake/deps.cmake
++++ b/cmake/deps.cmake
+@@ -196,4 +196,18 @@
+ # libssw has no CMakeLists — define targets here.
++set(ssw_c "${libssw_SOURCE_DIR}/src/ssw.c")
++if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
++  file(READ "${ssw_c}" original_ssw)
++  # Each comparison lane is all ones or all zeros. The lazy-F loop only
++  # tests for zero, so it doesn't need the individual sign bits.
++  string(REPLACE "_mm_movemask_epi8(_mm_cmpgt_epi16(vF, vH))"
++                 "vmaxvq_u8(vreinterpretq_u8_m128i(_mm_cmpgt_epi16(vF, vH)))"
++                 arm_ssw "${original_ssw}")
++  if(arm_ssw STREQUAL original_ssw)
++    message(FATAL_ERROR "Expected libssw word gap test not found")
++  endif()
++  set(ssw_c "${CMAKE_CURRENT_BINARY_DIR}/wgse_ssw.c")
++  file(CONFIGURE OUTPUT "${ssw_c}" CONTENT "${arm_ssw}" @ONLY)
++endif()
+ add_library(ssw STATIC
+-  "${libssw_SOURCE_DIR}/src/ssw.c"
++  "${ssw_c}"
+   "${libssw_SOURCE_DIR}/src/ssw.h"
+@@ -205,4 +219,19 @@
+ target_include_directories(ssw PUBLIC "${libssw_SOURCE_DIR}")
+-# Apple Clang/arm64: SSW uses SSE2 intrinsics guarded by __SSE2__ —
+-# arm64 does not have SSE2; the fallback scalar path is used automatically.
++if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
++  target_include_directories(ssw PRIVATE "${libssw_SOURCE_DIR}/src")
++  # Link a second copy of the unmodified C kernel under distinct names.
++  add_library(wgse_ssw_reference OBJECT "${libssw_SOURCE_DIR}/src/ssw.c")
++  target_compile_definitions(wgse_ssw_reference PRIVATE
++    ssw_align=reference_ssw_align ssw_init=ref_ssw_init
++    init_destroy=ref_init_destroy align_destroy=ref_align_destroy
++    add_cigar=ref_add_cigar encoded_ops=ref_encoded_ops
++    mark_mismatch=ref_mark_mismatch store_previous_m=ref_store_previous_m)
++  add_executable(wgse_ssw_test
++    "${CMAKE_SOURCE_DIR}/deepvariant/native/ssw_arm_test.cc"
++    $<TARGET_OBJECTS:wgse_ssw_reference>)
++  target_link_libraries(wgse_ssw_test PRIVATE ssw)
++  add_custom_target(wgse_ssw_check
++    COMMAND wgse_ssw_test
++    DEPENDS wgse_ssw_test)
++endif()
+ set(DV_LIBSSW_DIR "${libssw_SOURCE_DIR}" CACHE INTERNAL "libssw source root")
+diff --git a/deepvariant/native/CMakeLists.txt b/deepvariant/native/CMakeLists.txt
+--- a/deepvariant/native/CMakeLists.txt
++++ b/deepvariant/native/CMakeLists.txt
+@@ -628,4 +628,7 @@
+ target_include_directories(deepvariant PRIVATE ${ME_INCLUDE_DIRS})
+ add_dependencies(deepvariant wgse_ploidy_check)
++if(TARGET wgse_ssw_check)
++  add_dependencies(deepvariant wgse_ssw_check)
++endif()
+ if(APPLE)
+   add_dependencies(deepvariant wgse_dense_check)
+diff --git a/deepvariant/native/ssw_arm_test.cc b/deepvariant/native/ssw_arm_test.cc
+new file mode 100644
+--- /dev/null
++++ b/deepvariant/native/ssw_arm_test.cc
+@@ -0,0 +1,84 @@
++#include "src/ssw.h"
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <memory>
++#include <vector>
++
++extern "C" decltype(ssw_align) reference_ssw_align;
++
++namespace {
++
++// Independent scalar score for the same match, mismatch and gap costs.
++int ScalarScore(const int8_t* read, const int8_t* ref, int length) {
++  std::vector<int> scores(length + 1), vertical(length + 1);
++  int best = 0;
++  for (int i = 0; i < length + 60; ++i) {
++    int diagonal = 0, horizontal = 0;
++    for (int j = 1; j <= length; ++j) {
++      const int previous = scores[j];
++      vertical[j] = std::max(previous - 8, vertical[j] - 2);
++      horizontal = std::max(scores[j - 1] - 8, horizontal - 2);
++      const int match = diagonal + (ref[i] == read[j - 1] ? 4 : -6);
++      scores[j] = std::max({0, match, vertical[j], horizontal});
++      best = std::max(best, scores[j]);
++      diagonal = previous;
++    }
++  }
++  return best;
++}
++
++bool Equal(const s_align& a, const s_align& b) {
++  return a.score1 == b.score1 && a.score2 == b.score2 &&
++         a.ref_begin1 == b.ref_begin1 && a.ref_end1 == b.ref_end1 &&
++         a.read_begin1 == b.read_begin1 && a.read_end1 == b.read_end1 &&
++         a.ref_end2 == b.ref_end2 && a.flag == b.flag &&
++         a.cigarLen == b.cigarLen &&
++         (a.cigarLen == 0 || std::equal(a.cigar, a.cigar + a.cigarLen, b.cigar));
++}
++
++bool Check(int length, int offset, int score_size) {
++  int8_t matrix[16], query[320], reference[380];
++  for (int i = 0; i < 16; ++i) matrix[i] = i / 4 == i % 4 ? 4 : -6;
++  auto* read = query + offset;
++  auto* ref = reference + ((offset * 3) % 16);
++  uint32_t state = 2997 + offset;
++  for (int i = 0; i < length + 60; ++i) {
++    state = state * 1664525u + 1013904223u;
++    ref[i] = state >> 30;
++  }
++  // Span both insertions and deletions across stripe boundaries.
++  for (int i = 0; i < length; ++i) {
++    read[i] = ref[i + 23 + (i > length / 2 ? offset - 8 : 0)];
++  }
++  std::unique_ptr<s_profile, decltype(&init_destroy)> profile(
++      ssw_init(read, length, matrix, 4, score_size), init_destroy);
++  if (!profile) return false;
++  auto run = [&](auto align) {
++    return std::unique_ptr<s_align, decltype(&align_destroy)>(
++        align(profile.get(), ref, length + 60, 8, 2, 15, 0, 32767, length),
++        align_destroy);
++  };
++  auto expected = run(reference_ssw_align);
++  auto actual = run(ssw_align);
++  return expected && actual && Equal(*expected, *actual) &&
++         actual->score1 == ScalarScore(read, ref, length);
++}
++
++}  // namespace
++
++int main() {
++  // Force the word kernel, then exercise SSW's byte-to-word fallback.
++  for (int mode : {1, 2}) {
++    for (int n : {31, 32, 33, 63, 64, 65, 75, 125, 149, 150, 151, 152, 300}) {
++      for (int offset = 0; offset < 16; ++offset) {
++        if (!Check(n, offset, mode)) {
++          std::fprintf(stderr, "SSW mismatch: mode=%d length=%d offset=%d\n",
++                       mode, n, offset);
++          return 1;
++        }
++      }
++    }
++  }
++}
