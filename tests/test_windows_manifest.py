@@ -80,3 +80,44 @@ def test_path_qualification_needs_only_the_build_python():
 
     script = Path(__file__).resolve().parents[1] / "packaging/windows/native_paths.py"
     subprocess.run([sys.executable, "-S", str(script), "--help"], check=True)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PE resources")
+@pytest.mark.parametrize("long_path", [False, True], ids=["unicode", "long"])
+def test_2989_2990_vcf_sort_new_copy_with_rebuilt_tools(
+    tmp_path, monkeypatch, long_path
+):
+    import gzip
+
+    from wgsextract_cli.core.windows_native_paths import long_path_environment
+    from wgsextract_cli.main import main
+
+    environment = long_path_environment()
+    if long_path and (environment is None or not environment[1]):
+        pytest.skip("Long Windows paths are not enabled")
+    # Use private copies with the same manifest step as the package build.
+    monkeypatch.chdir(tmp_path)
+    for name in ("bcftools.exe", "tabix.exe"):
+        tool = tmp_path / name
+        shutil.copyfile(Path(sys.prefix, "Library", "bin", name), tool)
+        embed(tool)
+        assert Path(shutil.which(name) or "").samefile(tool)
+
+    folder = tmp_path / "résumé_日本_данные"
+    if long_path:
+        folder = tmp_path / ("a" * 90) / ("b" * 90) / ("c" * 90)
+    folder.mkdir(parents=True)
+    source = folder / ("calls.vcf" if long_path else "échantillon.vcf")
+    header = b"##fileformat=VCFv4.2\n##contig=<ID=1,length=100>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    first = b"1\t1\t.\tA\tC\t.\tPASS\t.\n"
+    second = b"1\t2\t.\tA\tG\t.\tPASS\t.\n"
+    source.write_bytes(header + second + first)
+    main(["vcf", "sort", "--input", str(source), "--new-copy", "--threads", "1"])
+    assert source.read_bytes() == header + second + first
+    output = source.with_name(source.stem + "_sorted.vcf.gz")
+    with gzip.open(output) as stream:
+        assert (
+            b"".join(line for line in stream if not line.startswith(b"#"))
+            == first + second
+        )
+    assert Path(f"{output}.tbi").is_file()
