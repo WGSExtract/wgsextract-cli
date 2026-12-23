@@ -299,7 +299,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `alignment_memory` | `reads align`, `reads realign` | minimap2 is estimated to need more RAM than is available (`aligner`, `estimated_gib`, `available_gib`, and `suggested_threads`/`suggested_memory` that fit, or `null`). The run continues. |
 | `aligner_stalled` | `reads align`, `reads realign` | The aligner reported no progress, and no stage of its pipeline used CPU, for 15 minutes (`tool`, `minutes`): it is waiting on its input or output. A quiet aligner whose pipeline is busy (a slow batch of centromeric long reads, or samtools collate reading the whole input first) is not stalled. |
 | `dense_suffix_array_unused` | `reads align`, `reads realign` asked to use the dense suffix-array file; `ref index --dense-sa` | It wasn't used (`reason`: `other_aligner` with the `aligner` that ran, `missing`, `unusable`, `wgse_bwa_too_old` or `no_wgse_bwa`; `path`, `version`); the alignment ran without it, with the same records. |
-| `native_aligner_unusable` | `reads align`, `reads realign` on Apple Silicon | A `wgse-bwa`, `wgse-bwa-mem2`, `wgse-bwa-mem3` or `wgse-minimap2` on `PATH` failed its `capabilities --json` check or is too old (`binary`, `path`, `aligner`); `aligner` ran instead. |
+| `native_aligner_unusable` | `reads align`, `reads realign` on Apple Silicon | A `wgse-bwa`, `wgse-bwa-mem2`, `wgse-bwa-mem3` or `wgse-minimap2` installed on the computer failed its `capabilities --json` check or is too old (`binary`, `path`, `aligner`); `aligner` ran instead. |
 | `bwa_mem3_fast` | `reads align`, `reads realign` with `--fast` | bwa-mem3's speed preset aligned the reads (`aligner`: the binary), so the alignments differ from BWA's (on 5M HG002 pairs, 3.5% of primary records were placed differently). |
 | `short_read_phasing`, `no_variants_phased` | `call phase` | The reads are not Nanopore or PacBio (`platform`), so read-backed phasing links few variants; or no heterozygous variant (`heterozygous_variants`) was phased. |
 | `high_depth_imputation` | `call impute` | The reads average more than 8x on the autosomes (`depth`): calling them directly is as accurate and keeps rare variants. |
@@ -446,7 +446,9 @@ aligner's place they also record `native_aligner` (for example `wgse-bwa`, or
 `native_aligner_version` and `native_aligner_backend` (`metal` or `cuda`
 when it ran with `--backend auto` for that GPU, which uses the GPU where it can
 and otherwise finishes on the CPU, so the GPU may have done none of the work;
-`cpu` when it ran on the CPU only), and list the build under `tools`. For a
+`cpu` when it ran on the CPU only), and list the build under `tools`. On Apple silicon,
+`native_aligner_source` is `path` for a build found on `PATH` or `pixi` for a
+packaged build in the active environment. Older runs may omit this field. For a
 BAM also `mapped_records` and `unmapped_records` (from the index, without
 decoding reads). CRAM counts come from container headers, which also count
 unmapped reads placed beside their mates, so a CRAM reports `records` only.

@@ -212,6 +212,7 @@ def test_wgse_bwa_mem3_stands_in_with_the_requested_aligners_records(
     assert _native(native) == {
         "native_aligner": "wgse-bwa-mem3",
         "native_aligner_version": "0.2.0",
+        "native_aligner_source": "path",
         "native_aligner_backend": "metal",
     }
     assert native.provenance.tools["wgse-bwa-mem3"] == "0.2.0"

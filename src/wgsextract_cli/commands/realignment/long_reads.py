@@ -13,6 +13,7 @@ from wgsextract_cli.core.chunked_alignment import (
     ChunkPlan,
     parse_size,
     plan_chunks,
+    preserve_finished_chunks,
     read_chunk_checkpoint,
 )
 from wgsextract_cli.core.dependency_checks import (
@@ -324,6 +325,7 @@ def _realign_long_reads(
         tools=["samtools", "bgzip"],
     )
     workdir = Path(out_path + ".chunks")
+    restart_alignment = bool(journal.policy.forced("align"))
     align_step = _align_step(
         job, selected_aligner, target, out_path, {"alignment": job.input}
     )
@@ -349,7 +351,7 @@ def _realign_long_reads(
         return
     if selected_aligner == "minimap2":
         if not journal.dry_run and workdir.exists():
-            read_chunk_checkpoint(workdir, restart=journal.policy.restart)
+            read_chunk_checkpoint(workdir, restart=restart_alignment)
         # A remote dry run must not fetch a header to discover the target.
         if not target and not (journal.dry_run and is_url(job.input)):
             target = _long_read_reference(job, target)
@@ -379,6 +381,8 @@ def _realign_long_reads(
     chunking = _long_read_chunks(job, selected_aligner, chunk_bytes, outdir)
     plan, chunk_input = chunking or (None, None)
     if selected_aligner == "minimap2" and not plan and workdir.exists():
+        if not restart_alignment:
+            preserve_finished_chunks(workdir, read_chunk_checkpoint(workdir))
         logging.info("Removing %s, left by an interrupted chunked run.", workdir)
         shutil.rmtree(workdir)
     # The FASTA alignment resolves (from the input's signature without
@@ -414,6 +418,7 @@ def _realign_long_reads(
         input_cram_opt=decode,
         chunks=plan.chunks if plan else None,
         resume_chunks=decision.partial,
+        restart=restart_alignment,
         chunk_input=chunk_input,
         working_copy_disk=tuple(disk),
     )
