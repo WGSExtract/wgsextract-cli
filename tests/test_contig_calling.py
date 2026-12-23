@@ -757,6 +757,40 @@ def _bodies(
 
 
 @needs_htslib
+@pytest.mark.parametrize("multiple", [False, True])
+def test_arm_serial_snp_preserves_deep_calls_and_header(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    multiple: bool,
+) -> None:
+    from wgsextract_cli.core import tool_catalog
+
+    bam, ref = request.getfixturevalue(
+        "two_sample_deep_patches" if multiple else "deep_patches_sample"
+    )
+    results = []
+    for arm in (False, True):
+        monkeypatch.setattr(tool_catalog, "host_is_arm64", lambda is_arm=arm: is_arm)
+        path = tmp_path / f"serial-{arm}.vcf.gz"
+        contig_calling.call_small_variants(
+            bam,
+            ref,
+            str(path),
+            threads="1",
+            region="chrA:217-27031,chrC:207-17899",
+            profile=[],
+            call_args=["--ploidy", "2", "-P", "0"],
+            contigs={},
+        )
+        headers, body = _read_vcf_parts(path)
+        assert "chrC\t15450\t" in body
+        assert any(" -g " in line for line in headers) == (arm and not multiple)
+        results.append(([h for h in headers if not h.startswith("##bcftools")], body))
+    assert results[0] == results[1]
+
+
+@needs_htslib
 def test_parallel_deep_calls_match_one_stream(
     deep_sample: tuple[str, str], tmp_path: Path
 ) -> None:

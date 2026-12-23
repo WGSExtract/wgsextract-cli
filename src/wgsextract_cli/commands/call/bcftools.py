@@ -303,6 +303,7 @@ def run_small_variants(
                     contigs=contigs,
                     environment=environment,
                     tool_ref=tool_ref,
+                    alignment_header=alignment_header,
                 )
                 if originals:
                     with tempfile.TemporaryDirectory(

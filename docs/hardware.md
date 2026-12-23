@@ -1025,6 +1025,20 @@ The builds are `macos-aligners-N` prerelease assets; see
 command, and a whole genome from `reads realign` to `report`, on the smallest Apple
 Silicon Mac.
 
+### Single-stream SNP calling on ARM64
+
+For one sample with the standard bcftools settings and BAQ off, `call small`
+groups reference-only positions before sending them from `mpileup` to `call`.
+The variant VCF contains neither the reference blocks nor their extra header
+definitions. Parallel SNP workers already group these positions.
+
+On public HG002 subsets, this reduced single-stream calling time by 10–14%
+on Apple silicon and 10% on Windows ARM64. With three interleaved pairs,
+the median for chr20:1,000,000–2,000,000 was 0.203 to 0.176 s on the Mac
+with one thread and 0.304 to 0.273 s on Windows with two threads. The Mac
+tests also covered 101-base reads and windows on chr1–3. All ordered VCF
+records matched within each pair.
+
 ### bcftools with mimalloc
 
 On macOS about a third of `bcftools mpileup`'s time goes to the system

@@ -41,9 +41,9 @@ from functools import partial
 from itertools import chain, groupby
 from pathlib import Path
 from threading import Event
-from typing import IO
+from typing import IO, Literal
 
-from wgsextract_cli.core import stop
+from wgsextract_cli.core import stop, tool_catalog
 from wgsextract_cli.core._interruptible_pipe import interruptible_pipe
 from wgsextract_cli.core.alignment.cram_counts import open_crai
 from wgsextract_cli.core.alignment.idxstats import try_idxstats
@@ -74,6 +74,7 @@ _DENSE_DEPTH = 100
 _LEAD_IN = 10_000
 
 Window = tuple[str, int, int]
+BandMode = Literal["serial", "parallel"]
 
 
 def _cram_contigs(index: str, names: list[str]) -> set[str]:
@@ -149,6 +150,14 @@ def populated_contigs(alignment: str, ref: str) -> dict[str, int]:
     return {name: length for name, length in contigs.items() if name in populated}
 
 
+def _strip_band_headers(output: str, threads: str | None = None) -> list[str]:
+    # mpileup -g adds these definitions, but call -v keeps no blocks.
+    return [
+        "bcftools", "annotate", "--no-version", "-x", "INFO/END,INFO/MIN_DP",
+        *(["--threads", threads] if threads else []), "-Oz", "-o", output, "-",
+    ]  # fmt: skip
+
+
 def _pipeline(
     alignment: str,
     ref: str,
@@ -159,7 +168,7 @@ def _pipeline(
     profile: list[str],
     call_args: list[str],
     indels: bool,
-    bands: bool = False,
+    bands: BandMode | None = None,
     baq: bool = False,
 ) -> list[list[str]]:
     mpileup = ["bcftools", "mpileup", *profile]
@@ -178,6 +187,8 @@ def _pipeline(
         "-v", "-m", "--threads", threads,
     ]  # fmt: skip
     if not indels:
+        if bands == "serial":
+            return [mpileup, [*call, "-Ou"], _strip_band_headers(output)]
         return [mpileup, [*call, "-Oz", "-o", output]]
     return [
         mpileup,
@@ -186,13 +197,15 @@ def _pipeline(
     ]
 
 
-def _single_sample(alignment: str) -> bool:
+def _single_sample(alignment: str, header: str | None = None) -> bool:
     """Whether mpileup sees at most one sample. Indel calling then never
     subsamples (``--max-idepth`` caps all samples' reads at 250), and gVCF
     bands, which group columns by their shallowest sample, list every deep
     column."""
     samples = set()
-    for tags in read_groups(get_bam_header(alignment)):
+    if header is None:
+        header = get_bam_header(alignment)
+    for tags in read_groups(header):
         if "SM" not in tags:
             return False
         samples.add(tags["SM"])
@@ -450,7 +463,7 @@ class _ContigCaller:
     call_args: list[str]
     indels: bool
     baq: bool = False
-    bands: bool = False
+    bands: BandMode | None = None
     workers: int = 1
     cancelled: Event | None = None
     # Added to the calling bcftools' environment (mimalloc on Apple Silicon).
@@ -760,6 +773,7 @@ def call_small_variants(
     baq: bool = False,
     environment: Mapping[str, str] | None = None,
     tool_ref: str | None = None,
+    alignment_header: str | None = None,
 ) -> None:
     """Call into ``output``: per-contig workers for ``contigs`` (from
     `calling_contigs`), or one bcftools stream when it is empty.
@@ -775,6 +789,15 @@ def call_small_variants(
         environment=dict(environment or {}),
     )
     if not contigs:
+        # Collapse reference-only positions before the pipe, as in SNP workers.
+        if (
+            not indels
+            and not baq
+            and not profile
+            and tool_catalog.host_is_arm64()
+            and _single_sample(alignment, alignment_header)
+        ):
+            caller.bands = "serial"
         if region and "{" in region:
             with tempfile.TemporaryDirectory(
                 dir=scratch_parent(Path(output).parent), prefix=".wgse_call_"
@@ -786,7 +809,9 @@ def call_small_variants(
             caller.call(output, ["-r", region] if region else [], region, threads)
         return
 
-    replays = caller.bands = not indels
+    replays = not indels
+    if replays:
+        caller.bands = "parallel"
     batches, caller.workers = calling_jobs(contigs, threads)
     caller.cancelled = Event()
     logging.info(
@@ -836,23 +861,10 @@ def call_small_variants(
         merged = str(Path(work, "merged.vcf.gz"))
         concat = ["bcftools", "concat", "--threads", threads, "-f", str(file_list)]
         if caller.bands:
-            # mpileup -g adds these definitions, but call -v keeps no blocks.
             run_pipeline(
                 [
                     [*concat, "-Ou"],
-                    [
-                        "bcftools",
-                        "annotate",
-                        "--no-version",
-                        "-x",
-                        "INFO/END,INFO/MIN_DP",
-                        "--threads",
-                        threads,
-                        "-Oz",
-                        "-o",
-                        merged,
-                        "-",
-                    ],
+                    _strip_band_headers(merged, threads),
                 ],  # fmt: skip
                 description="SNP gather",
                 stderr_dir=work,
