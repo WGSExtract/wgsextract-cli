@@ -845,6 +845,52 @@ def test_2607_preflight_selects_only_changed_new_ui_test_files(
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_3057_desktop_node_replay_matches_gui_test_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = tmp_path / "tree"
+    app = tree / ci_bugfix_gui.APP_ROOT
+    runner = ROOT / ci_bugfix_gui.APP_ROOT / "scripts" / "run-node-tests.mjs"
+    test_path = ci_bugfix_gui.APP_TEST_ROOT / "storage.test.mjs"
+    _write_files(
+        tree,
+        {
+            str(test_path): (
+                'import assert from "node:assert/strict";\n'
+                'import { test } from "node:test";\n'
+                'test("browser fakes own web storage", () => {\n'
+                '  assert.equal("localStorage" in globalThis, false);\n'
+                "});\n"
+            )
+        },
+    )
+    # Exercise the app's override even on Node releases with a different default.
+    monkeypatch.setenv("NODE_OPTIONS", "--experimental-webstorage")
+    normal = subprocess.run(
+        ["node", str(runner), "tests/storage.test.mjs"],
+        cwd=app,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert normal.returncode == 0, normal.stdout + normal.stderr
+
+    (replay,) = ci_bugfix_gui.run_gui_tests(
+        tree,
+        "head",
+        {
+            str(test_path): [
+                {"name": "browser fakes own web storage", "line": 3, "column": 1}
+            ]
+        },
+        timeout=30.0,
+    )
+    assert replay.exit_code == 0, replay.stdout + replay.stderr
+    assert len(replay.passed) == 1
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
 @pytest.mark.parametrize("package", ["next", "app"])
 def test_2818_node_replay_imports_reporter_as_file_url(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package: str

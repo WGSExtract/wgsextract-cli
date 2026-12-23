@@ -31,7 +31,14 @@ GUI_TEST_ROOTS = (GUI_TEST_ROOT, APP_TEST_ROOT)
 APP_TEST_SUFFIX = ".test.mjs"
 PRODUCTION_PICKER = str(GUI_TEST_ROOT / "web-path-picker.browser.mjs")
 SCRIPTS = Path(__file__).resolve().parent
+NODE_TEST_RUNTIME = APP_ROOT / "scripts/node-test-runtime.json"
+CHECKOUT_ROOT = SCRIPTS.parent
 SETUP_TIMEOUT_SECONDS = 180
+
+
+class NodeTestRuntime(TypedDict):
+    appNodeOptions: list[str]
+    nextUnitArgs: list[str]
 
 
 class GuiTestDiff(TypedDict):
@@ -458,6 +465,17 @@ def _test_name_pattern_option(cases: Sequence[GuiTestCase]) -> str:
     return f"--test-name-pattern=^(?:{pattern})$"
 
 
+def _node_test_runtime(tree: Path) -> NodeTestRuntime:
+    config = tree / NODE_TEST_RUNTIME
+    try:
+        contents = config.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        # Older replay trees and fixture repos don't have their own flags.
+        contents = (CHECKOUT_ROOT / NODE_TEST_RUNTIME).read_text(encoding="utf-8")
+    runtime: NodeTestRuntime = json.loads(contents)
+    return runtime
+
+
 def _run_node(
     tree: Path,
     side: str,
@@ -496,6 +514,7 @@ def _run_node(
     isolated_dir: tempfile.TemporaryDirectory[str] | None = None
     env: dict[str, str] | None = None
     if package_root == APP_ROOT:
+        node_options = _node_test_runtime(tree)["appNodeOptions"]
         # Match gui/app/scripts/run-node-tests.mjs: isolate app data folders so
         # setup/uninstall tests never touch a developer's installed runtime.
         isolated_dir = tempfile.TemporaryDirectory(
@@ -504,6 +523,9 @@ def _run_node(
         isolated_root = Path(isolated_dir.name)
         env = {
             **os.environ,
+            "NODE_OPTIONS": " ".join(
+                (os.environ.get("NODE_OPTIONS", ""), *node_options)
+            ).strip(),
             "LOCALAPPDATA": str(isolated_root / "LocalAppData"),
             "XDG_DATA_HOME": str(isolated_root / "data"),
         }
@@ -613,15 +635,7 @@ def run_gui_tests(
             return runs
         runs.append(
             _run_node(
-                tree,
-                side,
-                unit_files,
-                (
-                    "--experimental-strip-types",
-                    "--import",
-                    "./tests/use-catalogues.mjs",
-                ),
-                budget,
+                tree, side, unit_files, _node_test_runtime(tree)["nextUnitArgs"], budget
             )
         )
     app_items = [
