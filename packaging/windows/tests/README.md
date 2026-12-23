@@ -23,8 +23,12 @@ ASan/UBSan from a fresh, checksum-verified HTSlib 1.25 release archive:
 packaging/windows/tests/validate_sanitizers.sh /path/to/htslib-1.25.tar.bz2 out/hts-sanitizers 2
 ```
 
-The runner requires installed compiler/build dependencies, downloads nothing,
-and refuses existing output directories. It also runs `cram_cache.c` against
+The runner applies the Windows HTSlib recipe's full patch list in order. It
+requires installed compiler/build dependencies, downloads nothing, and refuses
+existing output directories. It encodes CRAM from a reference path longer than
+1,100 characters, checks UR fallback and index recreation, then checks the
+missing-index/reference error and decoding through a `REF_CACHE` template ending
+in `%`. It also runs `cram_cache.c` against
 the exact cache implementation extracted from the patched source. This checks
 retained-memory and size-class caps, min/max bypass, the 12.5% reuse boundary,
 exclusive ownership and shutdown without adding production instrumentation.
