@@ -520,6 +520,43 @@ describe("web-path-picker", { concurrency: SUITE_CONCURRENCY }, () => {
     });
   });
 
+  test("#3031: Classic Viewer can choose a server while the saved one is checked", { timeout: 45_000 }, async () => {
+    await withPickerPage(async ({ page, origin }) => {
+      const held = Promise.withResolvers();
+      const checking = Promise.withResolvers();
+      await page.route(
+        "**/api/viewer/remote/status",
+        async (route) => {
+          checking.resolve();
+          await held.promise;
+          await route.fulfill({ json: {} });
+        },
+        { times: 1 }
+      );
+      await page.goto(`${origin}/viewer`, { waitUntil: "domcontentloaded" });
+      await page.getByText("View files on a remote server", { exact: true }).click();
+      await checking.promise;
+      const choose = page.getByRole("button", { name: "Choose remote server config.toml" });
+      assert.equal(await choose.isEnabled(), true, "the status check must not swallow a click on Choose");
+      await choose.click();
+      const picker = page.getByRole("dialog", { name: "Choose remote server config.toml" });
+      await picker.getByRole("button", { name: rootName }).click();
+      await picker.getByRole("button", { name: connectionConfig }).click();
+      const input = page.getByRole("textbox", { name: "Remote BAM, CRAM or bgzip VCF path" });
+      await input.waitFor();
+
+      // The check started before the import, so its late "not connected" answer is out of date.
+      const late = page.waitForEvent("requestfinished", (request) =>
+        request.url().endsWith("/api/viewer/remote/status")
+      );
+      held.resolve();
+      await late;
+      await page.evaluate(() => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+      assert.equal(await input.isVisible(), true, "a late status answer must not hide the chosen server");
+      assert.equal(await input.isEnabled(), true);
+    });
+  });
+
   test(
     "#2603: Next saves a browser-selected folder and filename without overwriting",
     { timeout: 45_000 },

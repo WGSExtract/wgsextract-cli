@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
-import { withPausedPollClock } from "./poll-clock.mjs";
+import { advancePoll } from "./poll-clock.mjs";
 
 const workspace = "/fixture/workspace";
 const config = `${workspace}/config.toml`;
@@ -23,28 +23,6 @@ function settingsPayload(overrides = {}) {
     network: { mode: "off", consent: "accepted", allowUpdateChecks: false },
     ...overrides,
   };
-}
-
-async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
-  const before = getCount();
-  const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
-  const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
-  const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
-  void response.catch(() => undefined);
-  return withPausedPollClock(page, maxBudgetMs, async (advanced) => {
-    while (getCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getCount() > before) break;
-      const step = Math.min(tickMs, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    // Fake time drives the timer, not real request/response delivery.
-    const settled = await response;
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    await settled.finished();
-    return settled;
-  });
 }
 
 async function desktopPage(t, settings, { installClock = false } = {}) {
@@ -223,7 +201,7 @@ test(
     await advancePoll(
       page,
       () => jobsPolls,
-      (response) => new URL(response.url()).pathname === "/api/next/jobs" && response.request().method() === "GET",
+      (request) => new URL(request.url()).pathname === "/api/next/jobs" && request.method() === "GET",
       5_000
     );
     await page.getByRole("button", { name: "Apply now", exact: true, disabled: false }).waitFor({ timeout: 10_000 });

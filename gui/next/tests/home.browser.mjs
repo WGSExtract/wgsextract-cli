@@ -9,7 +9,7 @@ import test, { after } from "node:test";
 import { assertMainFits, launchBrowser as openBrowser, slugFor } from "./browser.mjs";
 import { choosePersonAction } from "./person-menu.mjs";
 import { startPreview } from "./preview.mjs";
-import { withPausedPollClock } from "./poll-clock.mjs";
+import { advancePoll } from "./poll-clock.mjs";
 
 const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
@@ -21,35 +21,6 @@ const personId = "a".repeat(32);
 const fileId = "b".repeat(64);
 const personPage = `/next/people/${slugFor(personId)}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
-
-async function advancePoll(
-  page,
-  getCount,
-  urlPattern,
-  expectedIntervalMs = 5_000,
-  maxBudgetMs = expectedIntervalMs + 1_000
-) {
-  const before = getCount();
-  const response = page.waitForResponse(urlPattern, { timeout: 5_000 });
-  try {
-    await withPausedPollClock(page, maxBudgetMs, async (advanced) => {
-      while (getCount() === before && advanced < maxBudgetMs) {
-        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-        if (getCount() > before) break;
-        const step = Math.min(1_000, maxBudgetMs - advanced);
-        await page.clock.fastForward(step);
-        advanced += step;
-      }
-      // Fake time drives the timer, not the real network hop to the fixture server.
-      // Let the armed response wait finish before checking its server-side counter.
-      await response;
-      assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    });
-  } catch (error) {
-    void response.catch(() => undefined);
-    throw error;
-  }
-}
 
 test(
   "#2873: bounded poll clock rejects late timers but permits delayed real delivery",
@@ -90,6 +61,40 @@ test(
         await page.evaluate(() => new Promise((resolve) => globalThis.setTimeout(resolve, 25)));
       });
     }
+  }
+);
+
+test(
+  "#3032: advancePoll doesn't take a poll that is still unanswered for the next one",
+  { timeout: 20_000 },
+  async (t) => {
+    let reads = 0;
+    const server = createHttpServer((request, response) => {
+      if (request.url !== "/poll") return response.end("<html><body></body></html>");
+      reads += 1;
+      setTimeout(() => response.end("polled"), 500);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => server.close());
+    const url = `http://127.0.0.1:${server.address().port}`;
+    const browser = await openBrowser(t);
+    const page = await browser.newPage();
+    await page.clock.install();
+    await page.goto(url);
+    const sent = page.waitForRequest(`${url}/poll`);
+    await page.evaluate(() => {
+      // Like the jobs store: the next poll is scheduled only once this one has been answered.
+      const poll = async () => {
+        await (await fetch("/poll")).text();
+        globalThis.setTimeout(() => void poll(), 5_000);
+      };
+      void poll();
+    });
+    await sent;
+    while (reads === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await advancePoll(page, () => reads, `${url}/poll`);
+    assert.equal(reads, 2);
   }
 );
 
