@@ -1305,6 +1305,7 @@
         />{/if}
       {#if batchReview.plan}<BatchSheet
           plan={batchReview.plan}
+          {unassigned}
           {people}
           close={batchReview.close}
           submit={batchReview.submit}

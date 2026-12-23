@@ -267,7 +267,7 @@
     </aside>
   {/if}
   {#if batch.outcomes.length}
-    <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people}>
+    <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people} {unassigned}>
       {#snippet action(outcome: BatchOutcome)}
         {@const file = !outcome.item.resultHref && needsFix.find((file) => repairKey(file) === outcome.item.sourceKey)}
         {#if file && outcome.state === "failed"}

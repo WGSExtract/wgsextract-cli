@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import type { GenomeFile } from "../src/library.ts";
+import type { Description } from "../src/tools/api.ts";
+const repairOperations = JSON.parse(
+  readFileSync(new URL("./fixtures/repair-operations.json", import.meta.url), "utf8")
+) as Record<string, Description>;
 import { fileLinkSlug, personLinkSlug, setUseNamesInLinks, syncRouteEntities } from "../src/router.ts";
-import { repairDraft, repairTarget } from "../src/tools/context.ts";
+import { libraryRepairContext, repairDraft, repairTarget } from "../src/tools/context.ts";
 
 const person = { id: "repair-person", name: "Synthetic # % + ü" };
 const file = { id: "repair-file", name: "unsorted # % + ü.vcf" };
@@ -27,10 +33,15 @@ for (const op of ["reads/index", "reads/sort", "vcf/index", "vcf/compress", "vcf
       assert.equal(url.searchParams.has("input"), false);
       target.remember?.();
       assert.deepEqual(
-        repairDraft(op, url.searchParams.get("repair"), {
-          properties: { input: { type: "string" }, new_copy: { type: "boolean" } },
-        }),
-        { input: path, new_copy: true }
+        repairDraft(
+          op,
+          url.searchParams.get("repair"),
+          repairOperations[op]?.params ?? assert.fail(`Missing schema: ${op}`)
+        ),
+        {
+          [op.startsWith("vcf/") ? "vcf_input" : "input"]: path,
+          ...(op === "vcf/sort" || op === "vcf/compress" ? { new_copy: true } : {}),
+        }
       );
     });
   }
@@ -78,4 +89,33 @@ test("repairTarget: diagnostics without Library context still restore their path
     repairTarget({ repair: { op: "vcf/sort", path, params: { input: path }, requires_consent: true } }, ""),
     undefined
   );
+});
+
+test("repairDraft: VCF aliases select the primary source without changing explicit override precedence", () => {
+  const schema = repairOperations["vcf/sort"]?.params;
+  assert.ok(schema);
+  const inputs: Record<string, string>[] = [
+    { input: path },
+    { vcf_input: path },
+    { input: "/fixture/ignored.vcf", vcf_input: path },
+  ];
+  for (const params of inputs) {
+    const target = repairTarget({ repair: { op: "vcf/sort", path, params } }, "inspect");
+    assert.ok(target);
+    target.remember?.();
+    const url = new URL(target.href, "http://localhost");
+    assert.deepEqual(repairDraft("vcf/sort", url.searchParams.get("repair"), schema), { vcf_input: path });
+  }
+});
+
+test("libraryRepairContext: identical names resolve by affected path and ambiguous or removed paths do not select a file", () => {
+  const first: GenomeFile = { ...file, location: path, tag: "VCF", size_gb: 0.001, status: "ready" };
+  const second = { ...first, id: "second", location: "/fixture/other/" + file.name };
+  const owner = { ...person, files: [first] };
+  const other = { id: "other", name: person.name, files: [second] };
+  const diagnostic = { repair: { op: "vcf/sort" as const, path, params: { input: path } } };
+  assert.deepEqual(libraryRepairContext(diagnostic, [other, owner]), { person: owner, file: first });
+  assert.deepEqual(libraryRepairContext(diagnostic, [other], [first]), { file: first });
+  assert.equal(libraryRepairContext(diagnostic, [other]), undefined);
+  assert.equal(libraryRepairContext(diagnostic, [owner], [first]), undefined);
 });

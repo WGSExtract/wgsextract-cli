@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import repairOperations from "./fixtures/repair-operations.json" with { type: "json" };
 import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
@@ -45,16 +46,7 @@ async function openLibrary(t, source, assigned, review = true) {
   );
   await page.route("**/v1/ops/**", (route) => {
     const op = new URL(route.request().url()).pathname.slice("/v1/ops/".length);
-    return route.fulfill({
-      json: {
-        op,
-        kind: "job",
-        summary: "Synthetic operation",
-        certification: "Tested",
-        command: "fixture",
-        params: { required: ["input"], properties: { input: { type: "string", format: "path" } } },
-      },
-    });
+    return route.fulfill({ json: repairOperations[op] });
   });
   await page.route("**/v1/estimate", (route) =>
     route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
@@ -116,7 +108,10 @@ for (const [kind, op, label] of [
     const target = new URL(page.url());
     assert.equal(target.pathname.split("/")[4], `synthetic-sample-${slugFor(person.id)}`);
     assert.equal(target.searchParams.get("op"), op);
-    await page.getByRole("region", { name: "Source", exact: true }).getByText(source.name, { exact: true }).waitFor();
+    const selection = page.getByRole("region", { name: "Source", exact: true });
+    await selection.getByText(source.name, { exact: true }).waitFor();
+    await selection.getByRole("button", { name: "Change", exact: true }).click();
+    assert.equal(await selection.getByRole("combobox", { name: "Library file", exact: true }).inputValue(), source.id);
   });
 }
 
@@ -175,7 +170,10 @@ test(
     await page.getByRole("dialog").getByRole("link", { name: "Review VCF sort", exact: true }).press("Enter");
     await page.locator('input[type=radio][value="vcf/sort"]:checked').waitFor();
     assert.equal(new URL(page.url()).pathname.split("/")[4], `synthetic-sample-${slugFor(person.id)}`);
-    await page.getByRole("region", { name: "Source", exact: true }).getByText(source.name, { exact: true }).waitFor();
+    const selection = page.getByRole("region", { name: "Source", exact: true });
+    await selection.getByText(source.name, { exact: true }).waitFor();
+    await selection.getByRole("button", { name: "Change", exact: true }).click();
+    assert.equal(await selection.getByRole("combobox", { name: "Library file", exact: true }).inputValue(), source.id);
   }
 );
 

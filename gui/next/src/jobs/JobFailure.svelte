@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { RepairContext } from "../tools/context.ts";
   import { message } from "../locale.ts";
   import type { Job } from "./api.ts";
   import FailureNotice from "./FailureNotice.svelte";
@@ -7,12 +8,14 @@
 
   let {
     job,
+    repairContext,
     inline = false,
     review,
     reviewDisabled,
     reviewButton = $bindable(),
   }: {
     job: Job;
+    repairContext?: RepairContext;
     inline?: boolean;
     review?: () => void;
     reviewDisabled?: boolean;
@@ -29,6 +32,7 @@
 <FailureNotice
   {inline}
   {diagnostic}
+  {repairContext}
   advice={job.failure}
   op={job.op}
   kind={job.status === "interrupted" ? "interrupted" : "failed"}

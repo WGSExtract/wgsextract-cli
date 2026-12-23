@@ -1,4 +1,4 @@
-import type { GenomeFile, Library } from "../library.ts";
+import type { GenomeFile, Library, Person } from "../library.ts";
 import { message } from "../locale.ts";
 import { hirisplexOp } from "../guided/hirisplex-s.ts";
 import { localPath } from "../guided/operations.ts";
@@ -226,6 +226,23 @@ let recentRepair: { op: string; params: Record<string, Draft>; id: string } | un
 
 export type RepairContext = Pick<TaskLinkOptions, "person" | "file">;
 
+/** Resolve only the affected file named by the diagnostic, never another person's default source. */
+export function libraryRepairContext(
+  diagnostic: Pick<Diagnostic, "repair" | "path"> | undefined,
+  people: readonly Person[],
+  unassigned: readonly GenomeFile[] = []
+): RepairContext | undefined {
+  const path = diagnostic?.repair?.path ?? diagnostic?.path;
+  if (!path) return;
+  const matches = [
+    ...people.flatMap((person) =>
+      person.files.filter((file) => sourcePath(file) === path).map((file) => ({ person, file }))
+    ),
+    ...unassigned.filter((file) => sourcePath(file) === path).map((file) => ({ file })),
+  ];
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function repairTarget(
   diagnostic: Pick<Diagnostic, "repair" | "repair_op" | "path">,
   from: string,
@@ -279,7 +296,9 @@ export function repairDraft(op: string, marker: string | null, schema: InputSche
   const names = new Set(fields.map(({ name }) => name));
   const drafts: Record<string, Draft> = {};
   for (const [name, value] of Object.entries(repair.params)) {
-    if (names.has(name)) drafts[name] = value;
+    if (name === "input" && op.startsWith("vcf/") && names.has("vcf_input")) {
+      drafts.vcf_input = repair.params.vcf_input ?? value;
+    } else if (names.has(name)) drafts[name] = value;
     else if (name === "vcf_input" && names.has("input")) drafts.input = value;
   }
   return drafts;
