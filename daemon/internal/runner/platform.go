@@ -59,6 +59,10 @@ func ResolvePlatformCommand(ctx context.Context, executable string, args []strin
 		names = []string{"pwsh", "powershell.exe"}
 	}
 	if len(names) != 0 {
+		// An explicit suffix or spelling may identify a different executable on POSIX.
+		if names[0] != resolved.Executable {
+			names = append([]string{resolved.Executable}, names...)
+		}
 		resolved.Executable, err = FindRuntime(ctx, names...)
 	}
 	return resolved, err

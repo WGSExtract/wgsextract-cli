@@ -156,3 +156,21 @@ func TestRuntimeDiscoveryCancelsWrapperTree(t *testing.T) {
 		t.Fatalf("wrapper child %d survived probe cancellation", pid)
 	}
 }
+func TestRuntimeDiscoveryPreservesRequestedName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("case-sensitive POSIX executable fixture")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for _, name := range []string{"powershell", "pwsh", "python3", "python3.exe"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"powershell", "python3.exe"} {
+		got, err := ResolvePlatformCommand(t.Context(), name, nil)
+		if err != nil || got.Executable != filepath.Join(dir, name) {
+			t.Errorf("requested %q, resolved %q, %v", name, got.Executable, err)
+		}
+	}
+}
