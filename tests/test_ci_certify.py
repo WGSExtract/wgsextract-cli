@@ -1768,6 +1768,62 @@ def test_2977_certification_worker_default_is_resolved_on_execution_host(
 
 
 @pytest.mark.parametrize(
+    ("lease", "options", "workers", "expected"),
+    [
+        (("4", "2048"), [], None, ["-n", "logical", "--maxprocesses", "4"]),
+        (("4", "2048"), [], 3, ["-n", "3"]),
+        (("4", "2048"), ["-n", "2"], None, ["-n", "2"]),
+        (
+            ("4", "2048"),
+            ["--maxprocesses=2"],
+            None,
+            ["-n", "logical", "--maxprocesses", "2"],
+        ),
+        (("6", "2048"), [], None, ["-n", "4"]),
+        (("4", "unknown"), [], None, ["-n", "4"]),
+    ],
+    ids=["leased", "workers", "command", "maximum", "set-by-hand", "no-memory"],
+)
+def test_2977_a_leased_core_count_is_not_an_explicit_worker_count(
+    lease: tuple[str, str],
+    options: list[str],
+    workers: int | None,
+    expected: list[str],
+) -> None:
+    cores, memory = lease
+    environment = {
+        "PYTEST_XDIST_AUTO_NUM_WORKERS": "4",
+        "COMPUTE_LEASE_CORES": cores,
+        "COMPUTE_LEASE_MEM": memory,
+    }
+    assert (
+        ci_certify.pytest_worker_options(["pytest", *options], workers, environment)
+        == expected
+    )
+
+
+def test_2977_leased_certification_runs_the_workers_that_fit_its_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "4")
+    monkeypatch.setenv("COMPUTE_LEASE_CORES", "4")
+    monkeypatch.setenv("COMPUTE_LEASE_MEM", "2048")
+    root = Path(__file__).resolve().parents[1]
+    Path("conftest.py").write_text(
+        "from tests.conftest import pytest_configure, pytest_unconfigure, pytest_xdist_auto_num_workers\n",
+        encoding="utf-8",
+    )
+    Path("test_count.py").write_text("def test_count(): pass\n", encoding="utf-8")
+    Path("pytest.ini").write_text(
+        f"[pytest]\npythonpath = {shlex.quote(str(root))}\n", encoding="utf-8"
+    )
+    command = [sys.executable, "-m", "pytest", "-p", "xdist", "-q", "test_count.py"]
+    _, log = run_layer("generic", [command], "leased", None)
+    assert "pytest workers: 1 (automatic)" in Path(log).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
     ("options", "workers", "environment", "expected"),
     [
         ([], None, "8", 8),
@@ -1785,6 +1841,7 @@ def test_2977_certifier_worker_precedence_is_attested_in_log(
     expected: int,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COMPUTE_LEASE_CORES", raising=False)
     monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", environment)
     (tmp_path / "conftest.py").write_text(
         "from tests.conftest import pytest_configure, pytest_unconfigure, pytest_xdist_auto_num_workers\n",

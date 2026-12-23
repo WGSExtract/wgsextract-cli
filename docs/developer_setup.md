@@ -271,7 +271,7 @@ CPU, bounded by available memory, with `loadgroup` scheduling for both local
 selections and hosted runs. The same memory rule covers `-n auto`, `-n logical`,
 `just check`, `just ci` and certification. Certification defaults to at most four
 workers, chosen on the execution host (older remote workers retain their prior
-four-worker default). Explicit `-n N`, `PYTEST_XDIST_AUTO_NUM_WORKERS` and
+four-worker default). Explicit `-n N`, a `PYTEST_XDIST_AUTO_NUM_WORKERS` set by hand and
 certification `--workers N` remain overrides; an estimate exceeding available memory prints a
 warning rather than changing the requested count. Pytest's explicit numeric
 `-n`/`--numprocesses` and `--maxprocesses` options take precedence, followed by
@@ -279,7 +279,8 @@ certification `--workers`, the xdist environment override, then the memory rule.
 The actual selected count is recorded in the hashed certification log.
 
 The resource coordinator exports `PYTEST_XDIST_AUTO_NUM_WORKERS` from `--cores`
-and the leased memory as `COMPUTE_LEASE_MEM`. Pytest and the desktop unit tests
+and the leased memory as `COMPUTE_LEASE_MEM`. Pytest, local and remote
+certification (still at most four workers) and the desktop unit tests
 apply the memory rule to that lease, on every platform: four cores and 4 GiB
 start two or three pytest workers (Linux deducts what the lease already uses),
 four cores and 2 GiB start one. An environment count
