@@ -260,8 +260,8 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         if conflict := contig_build_conflict(fai_lengths):
             raise UsageError(
                 f"The selected reference FASTA {Path(lib.fasta).name} has "
-                f"inconsistent contig lengths (chr1 indicates {conflict[0]}, "
-                f"chrY indicates {conflict[1]}). Pass a consistent --ref FASTA."
+                f"inconsistent contigs (they indicate both "
+                f"{conflict[0]} and {conflict[1]}). Pass a consistent --ref FASTA."
             )
         if needs_reference:
             reference_build = build_from_contig_lengths(

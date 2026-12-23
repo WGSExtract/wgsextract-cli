@@ -44,9 +44,9 @@ def open_cfasta_metadata(
             lengths = {h.name: len(seq) for h, seq, _ins in reader.iter_contigs()}
         detected = build_name(reader.build) if reader.build else None
         if detected is None and lengths:
-            from wgsextract_cli.core.builds import build_from_chr1_length
+            from wgsextract_cli.core.builds import build_from_contig_lengths
 
-            detected = build_name(build_from_chr1_length(lengths))
+            detected = build_name(build_from_contig_lengths(lengths))
     stated = build_name(given_build) if given_build else None
     if given_build and stated is None:
         raise UsageError(f"--build {given_build!r} isn't GRCh37, GRCh38 or CHM13v2.0.")

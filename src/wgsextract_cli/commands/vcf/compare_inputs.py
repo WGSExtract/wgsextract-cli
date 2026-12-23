@@ -22,6 +22,7 @@ from wgsextract_cli.core.chromosomes import (
     accession_builds,
     accession_chromosome,
     different_assemblies,
+    of_another_assembly,
 )
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import context_thread
@@ -151,6 +152,11 @@ class Dictionary:
                         f"Reference build mismatch: {name} and {seen} are the "
                         "same chromosome in different assemblies."
                     )
+                if of_another_assembly(name, self.names[key], self.lengths):
+                    raise UsageError(
+                        f"Reference build mismatch: {self.names[key]} is not the "
+                        f"sequence {name} names."
+                    )
             mapping[name] = self.names[key]
         if len(set(mapping.values())) != len(names):
             raise UsageError(
@@ -197,6 +203,12 @@ def verify_build(
     for label, source in inputs.items():
         mapping = dictionary.mapping(source.contigs, allow_new=ref is None)
         for name, target in mapping.items():
+            seen = dictionary.accessions.get(_alias_key(name))
+            if seen and of_another_assembly(seen, name, source.lengths):
+                raise UsageError(
+                    f"{label}: reference build mismatch: {name} is not the "
+                    f"sequence {seen} names."
+                )
             length = source.lengths.get(name)
             if length is not None and lengths.setdefault(target, length) != length:
                 raise UsageError(

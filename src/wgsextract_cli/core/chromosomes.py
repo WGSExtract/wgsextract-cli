@@ -225,6 +225,12 @@ def accession_chromosome(name: str) -> str | None:
     return known[0] if known else None
 
 
+def accession_length(name: str) -> int | None:
+    """The length of the primary chromosome an accession names, for a header
+    that leaves it out. None for any other name."""
+    return _ACCESSION_LENGTHS.get(name.upper())
+
+
 def accession_builds(names: Iterable[str]) -> set[str]:
     """The builds (hg19, hg38, t2t) whose accessions are among ``names``."""
     return {build for name in names if (build := _ACCESSION_BUILDS.get(name.upper()))}

@@ -11,7 +11,12 @@ from wgsextract_cli.core.builds import (
     canonical_build,
     vcf_accession_builds,
 )
-from wgsextract_cli.core.chromosomes import accession_chromosome, different_assemblies
+from wgsextract_cli.core.chromosomes import (
+    accession_chromosome,
+    accession_length,
+    different_assemblies,
+    of_another_assembly,
+)
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import chromosome_alias_key, header_attributes
 
@@ -62,7 +67,11 @@ class AssemblyEvidence:
                 }
                 if name := fields.get("id"):
                     length_text = fields.get("length", "")
-                    length = int(length_text) if length_text.isdecimal() else 0
+                    length = (
+                        int(length_text)
+                        if length_text.isdecimal()
+                        else accession_length(name)
+                    )
                     md5 = fields.get("md5", "").lower()
                     if md5 and not re.fullmatch(r"[a-f0-9]{32}", md5):
                         raise UsageError(f"{label}: invalid contig MD5 for {name}.")
@@ -170,8 +179,17 @@ def verify_common_assembly(sources: dict[str, AssemblyEvidence]) -> None:
         _refuse_conflicting_accessions(a, b, label=labels)
         shared = match_contig_names(a, b, label=labels)
         unsupported = False
+        a_lengths = {name: contig.length for name, contig in a.items()}
+        b_lengths = {name: contig.length for name, contig in b.items()}
         for name, target in sorted(shared.items()):
             x, y = a[name], b[target]
+            if of_another_assembly(name, target, b_lengths) or of_another_assembly(
+                target, name, a_lengths
+            ):
+                raise UsageError(
+                    f"Reference build mismatch between {labels}: {x.name} and "
+                    f"{y.name} are different sequences."
+                )
             lengths = x.length is not None and y.length is not None
             digests = x.md5 is not None and y.md5 is not None
             if lengths and x.length != y.length:

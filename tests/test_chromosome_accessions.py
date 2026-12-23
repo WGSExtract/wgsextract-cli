@@ -11,8 +11,9 @@ from wgsextract_cli.commands.annotate import resource_ref_check
 from wgsextract_cli.commands.health import acmg, paraphase, repeats
 from wgsextract_cli.commands.health import common as health_common
 from wgsextract_cli.commands.qc.targets import read_bed
+from wgsextract_cli.commands.report import hirisplex
 from wgsextract_cli.commands.vcf import caller_ploidy, merge
-from wgsextract_cli.commands.vcf.compare_inputs import Dictionary
+from wgsextract_cli.commands.vcf.compare_inputs import Dictionary, Input, verify_build
 from wgsextract_cli.core import (
     chromosomes,
     lookup,
@@ -32,7 +33,9 @@ from wgsextract_cli.core.chromosomes import (
 )
 from wgsextract_cli.core.errors import UsageError, WGSExtractError
 from wgsextract_cli.core.genotype_qc import TARGETS
+from wgsextract_cli.core.lookup.cfasta_lookup import open_cfasta_metadata
 from wgsextract_cli.core.mygenomes import facts
+from wgsextract_cli.core.raw.reader import ConsensusFastaReader
 from wgsextract_cli.core.reference_evidence import ploidy_zero
 from wgsextract_cli.core.region_selection import resolved_region
 from wgsextract_cli.core.sample_ploidy import accession_ploidy_rules
@@ -467,3 +470,124 @@ def test_tools_with_their_own_contig_names_refuse_accessions(build):
     ):
         with pytest.raises(WGSExtractError, match="by accession"):
             refuse()
+
+
+HG19_CHR1, CHM13_CHR1 = 249250621, 248387328
+# An rCRS accession beside a chrM that is hg19's Yoruba sequence, or CHM13's own,
+# which is as long as the rCRS.
+OTHER_MITOCHONDRIA = [(HG19_CHR1, 16571), (CHM13_CHR1, 16569)]
+
+
+def _mito_vcf(chr1: int, name: str, length: int | None = None) -> str:
+    size = f",length={length}" if length else ""
+    return (
+        "##fileformat=VCFv4.2\n"
+        f"##contig=<ID=chr1,length={chr1}>\n"
+        f"##contig=<ID={name}{size}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+    )
+
+
+@pytest.mark.parametrize(("chr1", "chr_m"), OTHER_MITOCHONDRIA)
+@pytest.mark.parametrize("accession_first", [True, False])
+def test_a_trio_refuses_a_lengthless_rcrs_beside_another_chrm(
+    chr1, chr_m, accession_first
+):
+    headers = [_mito_vcf(chr1, "NC_012920.1"), _mito_vcf(chr1, "chrM", chr_m)]
+    if not accession_first:
+        headers.reverse()
+    mother, proband = (AssemblyEvidence.from_vcf(h, "input") for h in headers)
+    with pytest.raises(UsageError, match="Reference build mismatch"):
+        verify_common_assembly({"mother": mother, "proband": proband})
+
+
+def test_a_trio_accepts_a_lengthless_rcrs_beside_the_rcrs():
+    mother = AssemblyEvidence.from_vcf(_mito_vcf(HG19_CHR1, "NC_012920.1"), "mother")
+    proband = AssemblyEvidence.from_vcf(_mito_vcf(HG19_CHR1, "MT", 16569), "proband")
+    verify_common_assembly({"mother": mother, "proband": proband})
+
+
+def _comparison(tmp_path: Path, chr1: int, chr_m: int) -> Dictionary:
+    vcf, ref = tmp_path / "input.vcf", tmp_path / "ref.fa"
+    vcf.write_text(_mito_vcf(chr1, "NC_012920.1"), encoding="utf-8", newline="\n")
+    ref.write_text(">chr1\nA\n", encoding="ascii")
+    Path(f"{ref}.fai").write_text(
+        f"chr1\t{chr1}\t6\t60\t61\nchrM\t{chr_m}\t9\t60\t61\n", encoding="ascii"
+    )
+    return verify_build({"a": Input.read(vcf, None, "a")}, ref, False)
+
+
+@pytest.mark.parametrize(("chr1", "chr_m"), OTHER_MITOCHONDRIA)
+def test_vcf_comparison_refuses_a_lengthless_rcrs_beside_another_chrm(
+    tmp_path, chr1, chr_m
+):
+    with pytest.raises(UsageError, match="build mismatch"):
+        _comparison(tmp_path, chr1, chr_m)
+
+
+@pytest.mark.parametrize(("chr1", "chr_m"), OTHER_MITOCHONDRIA)
+@pytest.mark.parametrize("accession_first", [True, False])
+def test_vcf_comparison_without_a_reference_refuses_another_chrm(
+    tmp_path, chr1, chr_m, accession_first
+):
+    headers = [_mito_vcf(chr1, "NC_012920.1"), _mito_vcf(chr1, "chrM", chr_m)]
+    if not accession_first:
+        headers.reverse()
+    inputs = {}
+    for label, header in zip("ab", headers, strict=True):
+        path = tmp_path / f"{label}.vcf"
+        path.write_text(header, encoding="utf-8", newline="\n")
+        inputs[label] = Input.read(path, None, label)
+    with pytest.raises(UsageError, match="build mismatch"):
+        verify_build(inputs, None, False)
+
+
+def test_vcf_comparison_accepts_a_lengthless_rcrs_beside_the_rcrs(tmp_path):
+    names = _comparison(tmp_path, HG19_CHR1, 16569).mapping(["NC_012920.1"])
+    assert names == {"NC_012920.1": "chrM"}
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+@pytest.mark.parametrize("reference", ["", " [reference=hg19]"])
+def test_a_cfasta_without_chr1_is_identified_by_its_accession(
+    tmp_path, indexed, reference
+):
+    path, header = tmp_path / "sample.cfa", f">NC_000015.10{reference}\n"
+    path.write_text(f"{header}ACGT\n", encoding="ascii", newline="\n")
+    if indexed:
+        Path(f"{path}.fai").write_text(
+            f"NC_000015.10\t4\t{len(header)}\t4\t5\n", encoding="ascii"
+        )
+    with ConsensusFastaReader(path) as reader:
+        assert reader.build == "hg38"
+    assert open_cfasta_metadata(path, None, None)[2] == "GRCh38"
+    with pytest.raises(UsageError, match="doesn't match"):
+        open_cfasta_metadata(path, None, "GRCh37")
+
+
+def test_hirisplex_refuses_a_build_the_cfasta_accession_contradicts(tmp_path):
+    path = tmp_path / "sample.cfa"
+    path.write_text(">NC_000015.10\nACGT\n", encoding="ascii", newline="\n")
+    Path(f"{path}.fai").write_text("NC_000015.10\t4\t14\t4\t5\n", encoding="ascii")
+    params = SimpleNamespace(build="GRCh37", min_dp=0)
+    with pytest.raises(UsageError, match="conflicts with input assembly"):
+        hirisplex._cfasta_calls(params, path)
+
+
+def test_contigs_of_two_builds_identify_neither():
+    lengths = {"chr1": HG19_CHR1, "NC_000015.10": 101991189}
+    assert detect_build(lengths) is None
+    with pytest.raises(UsageError):
+        resolve_build("GRCh37", lengths)
+
+
+def test_merge_refuses_a_lengthless_rcrs_beside_hg19s_chrm(monkeypatch):
+    headers = {
+        "a.vcf": _mito_vcf(HG19_CHR1, "NC_012920.1"),
+        "b.vcf": _mito_vcf(HG19_CHR1, "chrM", 16571),
+    }
+    monkeypatch.setattr(
+        merge, "run_command", lambda cmd, **_: SimpleNamespace(stdout=headers[cmd[-1]])
+    )
+    with pytest.raises(UsageError, match="different reference builds"):
+        merge._refuse_mixed_builds(list(headers))

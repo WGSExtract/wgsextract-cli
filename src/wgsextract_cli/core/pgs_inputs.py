@@ -17,13 +17,13 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 
 def check_build(lengths: dict[str, int], build: str, source: str) -> None:
+    check_accessions(lengths, build, source)
     observed = build_from_chr1_length(lengths)
     if observed is not None and observed != canonical_build(build):
         raise UsageError(
             f"{source} contig lengths disagree with --build: "
             f"chromosome 1 indicates {display_build(observed)}, not {build}."
         )
-    check_accessions(lengths, build, source)
 
 
 def check_accessions(names: Iterable[str], build: str, source: str) -> None:

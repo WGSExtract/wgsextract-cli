@@ -1,6 +1,6 @@
 import hashlib
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 
 from wgsextract_cli.core._header_parsing import sequence_lengths as _sequence_lengths
 from wgsextract_cli.core.chromosomes import accession_builds, chromosome_accessions
@@ -292,11 +292,17 @@ def vcf_accession_builds(header: str) -> set[str]:
 
 
 def build_from_chr1_length(contig_lengths: Mapping[str, int]) -> str | None:
-    """Identify the human assembly from the chr1 length of a sequence dictionary."""
+    """Identify the human assembly from the chr1 length of a sequence dictionary,
+    or without chr1 from the one assembly its accessions name."""
     for name in _CHR1_NAMES:
         if name in contig_lengths:
             return CHR1_LENGTH_BUILDS.get(contig_lengths[name])
-    return None
+    return _accession_build(contig_lengths)
+
+
+def _accession_build(names: Iterable[str]) -> str | None:
+    named = accession_builds(names)
+    return named.pop() if len(named) == 1 else None
 
 
 def _chr1_builds(contig_lengths: Mapping[str, int]) -> set[str]:
@@ -337,7 +343,8 @@ def _chry_builds(
 
 
 def contig_build_conflict(contig_lengths: Mapping[str, int]) -> tuple[str, str] | None:
-    """Return ``(first_build, second_build)`` when chr1/chrY (or alias spellings) disagree, else None."""
+    """Return ``(first_build, second_build)`` when chr1, chrY (or alias
+    spellings) and the contigs' accessions disagree, else None."""
     c1_builds = _chr1_builds(contig_lengths)
     if len(c1_builds) > 1:
         first, second = sorted(c1_builds)[:2]
@@ -350,11 +357,15 @@ def contig_build_conflict(contig_lengths: Mapping[str, int]) -> tuple[str, str] 
     chry_build = next(iter(y_builds), None)
     if chr1_build is not None and chry_build is not None and chr1_build != chry_build:
         return chr1_build, chry_build
+    named = accession_builds(contig_lengths) | c1_builds | y_builds
+    if len(named) > 1:
+        first, second = sorted(named)[:2]
+        return first, second
     return None
 
 
 def has_contig_build_conflict(contig_lengths: Mapping[str, int]) -> bool:
-    """Whether chr1 and chrY lengths in ``contig_lengths`` point to different builds."""
+    """Whether the contigs in ``contig_lengths`` point to different builds."""
     return contig_build_conflict(contig_lengths) is not None
 
 
@@ -383,7 +394,8 @@ def build_from_contig_lengths(
     allowed: Collection[str] | None = None,
     include_hg18: bool = True,
 ) -> str | None:
-    """Identify the assembly from chr1 / chrY contig lengths, requiring agreement when both exist."""
+    """Identify the assembly from chr1 / chrY contig lengths, requiring agreement
+    when both exist, or without either from the contigs' accessions."""
     if not contig_lengths:
         return None
     if contig_build_conflict(contig_lengths) is not None:
@@ -391,7 +403,7 @@ def build_from_contig_lengths(
     chr1_build = _chr1_build_all(contig_lengths)
     y_builds = _chry_builds(contig_lengths)
     chry_build = next(iter(y_builds), None) if len(y_builds) == 1 else None
-    build = chr1_build or chry_build
+    build = chr1_build or chry_build or _accession_build(contig_lengths)
     if build is None:
         return None
     if not include_hg18 and build == "hg18":
@@ -494,9 +506,6 @@ def detect_build(
             effective_lengths, include_hg18=include_hg18
         ):
             return len_build
-        # Without chr1 or chrY, an accession still names its assembly.
-        if len(named := accession_builds(effective_lengths)) == 1:
-            return named.pop()
 
     # 3. Header assembly/reference metadata (or caller-supplied metadata build).
     meta = (build_from_header_metadata(header) if header else None) or (
@@ -556,8 +565,8 @@ def resolve_build(
         conflict = contig_build_conflict(effective_lengths)
         if conflict is not None:
             raise UsageError(
-                f"{subject} has inconsistent contig lengths "
-                f"(chr1 indicates {conflict[0]}, chrY indicates {conflict[1]})."
+                f"{subject} has inconsistent contigs "
+                f"(they indicate both {conflict[0]} and {conflict[1]})."
             )
 
     found = sig_build or (
