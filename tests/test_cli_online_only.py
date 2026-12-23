@@ -92,15 +92,18 @@ def _write_native_fake(
     bindir: Path, name: str, posix_script: bytes, windows_script: bytes
 ) -> Path:
     if os.name == "nt":
-        launcher = bindir / f"{name}.cmd"
-        launcher.write_bytes(windows_script)
         if HOST_IS_WINDOWS_ARM64:
-            command = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", str(launcher)]
+            # python_tool removes {name}.cmd when it creates {name}.exe.
+            payload = bindir / f"{name}-payload.cmd"
+            payload.write_bytes(windows_script)
+            command = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", str(payload)]
             return python_tool(
                 bindir,
                 name,
                 f"import subprocess, sys\nraise SystemExit(subprocess.call({command!r} + sys.argv[1:]))\n",
             )
+        launcher = bindir / f"{name}.cmd"
+        launcher.write_bytes(windows_script)
         return launcher
     launcher = bindir / name
     launcher.write_bytes(posix_script)
