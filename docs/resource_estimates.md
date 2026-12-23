@@ -459,9 +459,18 @@ mapping starts. A `LOW` warning means the run may still exceed available RAM.
 
 ## minimap2 (long reads)
 
-minimap2 builds its index from the reference FASTA in memory on every run;
-WGSExtract keeps no `.mmi` file. Its preflight therefore counts the index for
-the selected preset, plus the larger of the build's scratch and mapping's
+By default minimap2 builds its index in memory from the reference FASTA.
+With a [verified saved index](reference-genomes.md#save-a-minimap2-index-for-long-reads),
+preflight uses the load peak instead of the build peak for ONT and CLR. On
+hs38 we allow 9.3 GB for loading ONT and 7.1 GB for CLR before overhead,
+rounded up from peaks of 8.92 GB and 6.81 GB. For startup we allow about
+8 seconds instead of 80 for ONT and 6 instead of 60 for CLR. First-use
+verification takes extra time. HiFi still exceeded a 9 GiB limit with the
+saved index, so its estimates stay unchanged. A saved index can help on a
+16 GB computer, but it does not reduce sorting, decoding or mapping buffers.
+
+Preflight counts the index for the selected preset, plus the larger of
+indexing scratch and mapping's
 batches and per-thread buffers, plus the sort and a fixed overhead (and
 samblaster for paired `sr` reads). Only samblaster depends on the read count.
 The batches, the threads' buffers and the sort's buffers fill only as reads

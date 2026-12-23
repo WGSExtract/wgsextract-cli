@@ -175,7 +175,7 @@ def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_inval
     with monkeypatch.context() as patch:
         patch.setattr(download_manifest.os, "stat", zero_identity_stat)
         patch.setattr(download_manifest.os, "fstat", zero_identity_fstat)
-        assert download_manifest._digest_cache_key(fasta) is None
+        assert download_manifest.digest_cache_key(fasta) is None
         assert download_manifest.verify_if_recorded(fasta) is True
         assert download_manifest.verify_if_recorded(fasta) is True
         assert digest_calls == 2
@@ -186,7 +186,7 @@ def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_inval
     with monkeypatch.context() as patch:
         patch.setattr(download_manifest.sys, "platform", "win32")
         patch.setattr(download_manifest, "fd_change_time", lambda _fd: None)
-        assert download_manifest._digest_cache_key(fasta) is None
+        assert download_manifest.digest_cache_key(fasta) is None
         assert download_manifest.verify_if_recorded(fasta) is True
         assert download_manifest.verify_if_recorded(fasta) is True
         assert digest_calls == 2

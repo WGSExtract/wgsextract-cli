@@ -99,10 +99,10 @@ def run_index(params: RefIndexParams) -> None:
     ref = fspath(params.ref)
     verify_paths_exist({"--ref": ref})
     with online_only.reference_read(ref), reference_work_lock(Path(ref)):
-        _index_reference(ref, aligner, bool(params.download))
+        _index_reference(ref, aligner, params)
 
 
-def _index_reference(ref: str, aligner: str, download: bool) -> None:
+def _index_reference(ref: str, aligner: str, params: RefIndexParams) -> None:
     from wgsextract_cli.core.atomic_output import atomic_output
     from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
@@ -123,8 +123,12 @@ def _index_reference(ref: str, aligner: str, download: bool) -> None:
         with atomic_output(out_dict, retire_indexes=False) as staged_dict:
             run_command(["samtools", "dict", ref, "-o", staged_dict])
 
-        if aligner == "bwa-mem2":
-            bwa_mem2.ensure_index(ref, download=download)
+        if aligner == "minimap2":
+            from wgsextract_cli.core.alignment.minimap2_index import build_index
+
+            build_index(Path(ref), params.preset or "", params.threads)
+        elif aligner == "bwa-mem2":
+            bwa_mem2.ensure_index(ref, download=bool(params.download))
         else:
             logging.info("Indexing FASTA with bwa index (required for alignment)...")
             from wgsextract_cli.core.alignment.bwa_index import ensure_index

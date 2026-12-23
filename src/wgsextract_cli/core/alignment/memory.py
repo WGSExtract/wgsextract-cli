@@ -83,10 +83,19 @@ BWA_MEM3_CUDA_BYTES = _GIB // 2
 # wgse-minimap2 --cuda's pinned batch buffers and CUDA context: its peak RSS was
 # 0.8 GiB above the CPU backend's for HiFi and ONT at 8 threads (native/README.md).
 MINIMAP2_CUDA_BYTES = _GIB
-# minimap2 2.31 builds its index from the FASTA on every run. On hs38 (3.10
+# Without a saved index, minimap2 2.31 builds from FASTA. On hs38 (3.10
 # Gbases) the build peaked at 11.1-11.3 GiB with every preset but map-pb's
 # homopolymer-compressed 8.6 GiB. The built index (as a saved .mmi) is smaller:
 # the build's scratch is freed before mapping starts.
+MINIMAP2_BUILD_ADVICE = (
+    "Building a saved human minimap2 index needs about 13 GB of RAM once. "
+    "You can copy or download a matching .mmi and .mmi.json pair from a trusted source instead."
+)
+
+
+# Full hs38: saved ONT mapped at up to 8.924 GB private, CLR at 6.806 GB.
+# Keep the higher build estimate for HiFi: loading exceeded a 9 GiB cap.
+_MINIMAP2_LOAD_BYTES_PER_BASE = {"map-ont": 3.0, "map-pb": 2.3}
 _MINIMAP2_BUILD_BYTES_PER_BASE = {"map-pb": 3.05}
 _MINIMAP2_BUILD_DEFAULT = 3.95
 _MINIMAP2_INDEX_BYTES_PER_BASE = {
@@ -205,12 +214,27 @@ def _long_read_preset(preset: str | None) -> bool:
     return preset is not None and preset != "sr"
 
 
+def minimap2_startup_seconds(
+    ref: str | None, preset: str | None, saved_index: bool
+) -> float:
+    """hs38 mapping startup (2 threads), rounded up; not a disk speed guarantee."""
+    fresh, saved = {"map-ont": (80, 8), "map-pb": (60, 6), "map-hifi": (55, 55)}.get(
+        preset or "", (0, 0)
+    )
+    return (
+        (saved if saved_index else fresh)
+        * _model_bases(ref, "minimap2")
+        / 3_099_922_541
+    )
+
+
 def _minimap2_memory(
     bases: int,
     preset: str | None,
     threads: int,
     input_bytes: int | None,
     read_length: float | None = None,
+    saved_index: bool = False,
 ) -> tuple[int, int, int]:
     """(resident index, the build's scratch beyond it, mapping's working
     memory beyond it) for minimap2. An unknown preset gets the largest index.
@@ -230,6 +254,8 @@ def _minimap2_memory(
         bases
         * _MINIMAP2_BUILD_BYTES_PER_BASE.get(preset or "", _MINIMAP2_BUILD_DEFAULT)
     )
+    if saved_index and preset in _MINIMAP2_LOAD_BYTES_PER_BASE:
+        build = math.ceil(bases * _MINIMAP2_LOAD_BYTES_PER_BASE[preset])
     batch = _MINIMAP2_BATCH_BYTES
     per_thread: float = _MINIMAP2_THREAD_BYTES
     if _long_read_preset(preset):
@@ -297,6 +323,7 @@ def least_mapping_memory(
     *,
     memory: str = "256M",
     preset: str | None = None,
+    saved_index: bool = False,
     input_bytes: int | None = None,
     read_length: float | None = None,
     gpu_bytes: int = 0,
@@ -307,14 +334,14 @@ def least_mapping_memory(
     reads, the larger of its index build and its mapping, whichever phase
     the estimate's total picks."""
     one = estimate_mapping_memory(
-        ref, aligner, threads="1", memory=memory, preset=preset,
+        ref, aligner, threads="1", memory=memory, preset=preset, saved_index=saved_index,
         input_bytes=input_bytes, read_length=read_length, gpu_bytes=gpu_bytes,
         **options,
     )  # fmt: skip
     if aligner != "minimap2" or not _long_read_preset(preset):
         return one.essential
     index, build, mapping = _minimap2_memory(
-        _model_bases(ref, aligner), preset, 1, input_bytes, read_length
+        _model_bases(ref, aligner), preset, 1, input_bytes, read_length, saved_index
     )
     return index + max(build, mapping) + gpu_bytes + _PIPELINE_OVERHEAD_BYTES
 
@@ -331,6 +358,7 @@ def estimate_mapping_memory(
     platform: str | None = None,
     read_length: float | None = None,
     preset: str | None = None,
+    saved_index: bool = False,
     input_bytes: int | None = None,
     gpu_bytes: int = 0,
     dense_sa_bytes: int = 0,
@@ -351,7 +379,7 @@ def estimate_mapping_memory(
     if aligner == "minimap2":
         long_read = _long_read_preset(preset)
         index, build, mapping = _minimap2_memory(
-            bases, preset, mapper_threads, input_bytes, read_length
+            bases, preset, mapper_threads, input_bytes, read_length, saved_index
         )
         # A GPU backend's buffers are set up before the index builds or loads.
         build += gpu_bytes
@@ -429,6 +457,7 @@ def check_mapping_memory(
     read_length: float | None = None,
     additional_ram_bytes: int = 0,
     preset: str | None = None,
+    saved_index: bool = False,
     input_bytes: int | None = None,
     gpu_bytes: int = 0,
     dense_sa_bytes: int = 0,
@@ -446,6 +475,7 @@ def check_mapping_memory(
             aligner,
             threads=threads,
             alignment_threads=alignment_threads,
+            saved_index=saved_index,
             memory=memory,
             samblaster=samblaster,
             reads=reads,
@@ -502,11 +532,13 @@ def check_mapping_memory(
         )
     if aligner in {"bwa-mem2", "wgse-bwa-mem2"} or required:
         raise WGSExtractError(message + " Use --aligner bwa for its smaller index.")
-    if aligner == "minimap2":
+    if aligner == "minimap2" and not saved_index:
         message += (
             f" minimap2 builds a {requested.index_resident / _GIB:.1f} GiB index of "
             "the reference however few threads it has."
         )
+        if preset in _MINIMAP2_LOAD_BYTES_PER_BASE:
+            message += f" {MINIMAP2_BUILD_ADVICE}"
     fit = _fitting_settings(
         lambda t, m: estimate(t, m).total + additional_ram_bytes <= available,
         int(threads),

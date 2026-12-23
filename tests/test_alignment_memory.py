@@ -694,3 +694,86 @@ def test_2656_windows_memory_status_struct_layout_and_binding(monkeypatch):
     assert alignment_memory.windows_available_commit() == 12 * GIB
     assert fake_global_memory_status_ex.argtypes == (ctypes.POINTER(status_type),)
     assert fake_global_memory_status_ex.restype is wintypes.BOOL
+
+
+@pytest.mark.parametrize(
+    ("preset", "load_bytes", "seconds"),
+    [("map-ont", 9_299_767_623, 8), ("map-pb", 7_129_821_845, 6)],
+)
+def test_minimap2_saved_index_changes_only_build_peak(
+    tmp_path, preset, load_bytes, seconds
+):
+    ref = _hs38(tmp_path)
+    options = {"samblaster": False, "preset": preset, "memory": "64M"}
+    fresh = alignment_memory.estimate_mapping_memory(
+        ref, "minimap2", input_bytes=100, **options
+    )
+    saved = alignment_memory.estimate_mapping_memory(
+        ref, "minimap2", input_bytes=100, saved_index=True, **options
+    )
+    assert saved.total == ({"map-ont": 9_836_638_535, "map-pb": 7_874_392_408}[preset])
+    assert saved.total < fresh.total
+    assert (
+        alignment_memory.least_mapping_memory(
+            ref, "minimap2", input_bytes=100, saved_index=True, **options
+        )
+        == load_bytes + GIB // 2
+    )
+    assert alignment_memory.minimap2_startup_seconds(ref, preset, True) == seconds
+    large = alignment_memory.estimate_mapping_memory(
+        ref, "minimap2", threads="5", input_bytes=ONT_CRAM_BYTES, **options
+    )
+    assert (
+        alignment_memory.estimate_mapping_memory(
+            ref,
+            "minimap2",
+            threads="5",
+            input_bytes=ONT_CRAM_BYTES,
+            saved_index=True,
+            **options,
+        )
+        == large
+    )
+
+
+def test_minimap2_no_saved_hifi_discount_and_low_memory_advice(tmp_path, monkeypatch):
+    ref = _hs38(tmp_path)
+    options = {"samblaster": False, "threads": "2", "memory": "64M", "input_bytes": 100}
+    fresh = alignment_memory.estimate_mapping_memory(
+        ref, "minimap2", preset="map-hifi", **options
+    )
+    assert (
+        alignment_memory.estimate_mapping_memory(
+            ref, "minimap2", preset="map-hifi", saved_index=True, **options
+        )
+        == fresh
+    )
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 8 * GIB)
+    result = results.CommandResult("align")
+    with results.collecting(result):
+        alignment_memory.check_mapping_memory(
+            ref, "minimap2", preset="map-ont", **options
+        )
+    [warning] = result.warnings
+    assert "13 GB of RAM once" in warning.message
+    assert "copy or download" in warning.message
+
+
+def test_preflight_minimap2_saved_index_uses_measured_load_only_when_selected(tmp_path):
+    ref = _hs38(tmp_path)
+    reads = tmp_path / "long.fq"
+    reads.write_bytes(b"@one\nA\n+\nI\n")
+    options = {
+        "input_paths": [str(reads)],
+        "reference": ref,
+        "output_dir": str(tmp_path),
+        "aligner": "minimap2",
+        "preset": "map-ont",
+        "samblaster": False,
+        "memory": "64M",
+    }
+    fresh = resources.estimate_resources("align", **options)
+    saved = resources.estimate_resources("align", saved_index=True, **options)
+    assert "Estimated minimap2 index startup: 80.0 seconds." in fresh.notes
+    assert "Estimated minimap2 index startup: 8.0 seconds." in saved.notes
+    assert saved.resources[0].estimated_bytes == 9_836_638_535

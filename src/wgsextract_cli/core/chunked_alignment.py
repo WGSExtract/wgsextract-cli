@@ -31,10 +31,13 @@ import re
 import shutil
 import stat
 from collections.abc import Callable, Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from wgsextract_cli.core.alignment.minimap2_index import SavedIndex
 
 from wgsextract_cli.core import execution_context, paths, step_identity
 from wgsextract_cli.core.alignment import splice as alignment_splice
@@ -77,6 +80,37 @@ DEFAULT_CHUNK_SIZE = "4G"
 # extra space assembly needs.
 _OUTPUT_GROUPS = 24
 _UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+
+
+def read_chunk_checkpoint(
+    workdir: Path, *, restart: bool = False
+) -> dict[str, Any] | None:
+    """Preserve incompatible work unless the caller explicitly requests a restart."""
+    path = workdir / "state.json"
+    try:
+        if not path.is_file() or path.is_symlink():
+            return None
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    if not restart and state.get("schema") in (
+        "wgsextract.chunked-alignment/1",
+        "wgsextract.chunked-alignment/2",
+        "wgsextract.chunked-alignment/3",
+    ):
+        chunks = state.get("chunks")
+        merged = state.get("merged")
+        count = len(chunks) if isinstance(chunks, dict) else 0
+        groups = len(merged) if isinstance(merged, list) else 0
+        raise WGSExtractError(
+            f"This version cannot resume the older chunk format in {workdir}. Work to redo: "
+            f"{count} completed chunk{'s' if count != 1 else ''}, {groups} merged output group{'s' if groups != 1 else ''}. "
+            "Finish the run with the earlier version. To discard that work and start over, "
+            "use --force or --no-resume, or choose Rerun all steps in the app."
+        )
+    return state
 
 
 def parse_size(text: str) -> int:
@@ -257,6 +291,11 @@ def chunked_disk(
     return max(aligning[0], assembling[0]), max(aligning[1], assembling[1])
 
 
+def private_index_bytes(bases: int) -> int:
+    """Largest supported long-read MMI, rounded up from hs38 ONT."""
+    return math.ceil(2.4 * bases)
+
+
 def chunked_disk_phases(
     output_bytes: int,
     group_bytes: int,
@@ -264,6 +303,8 @@ def chunked_disk_phases(
     chunk_spill_bytes: int,
     plan: ChunkPlan,
     reference: Sequence[tuple[str, int]],
+    *,
+    saved_index: bool = False,
 ) -> tuple[tuple[int, int], tuple[int, int]]:
     """Output and scratch bytes while mapping chunks and while assembling.
 
@@ -299,13 +340,13 @@ def chunked_disk_phases(
                 for group in groups
             ),
         )
-    bases = sum(length for _, length in reference)
+    bases = 0 if saved_index else sum(length for _, length in reference)
     assembling = max(
         group_bytes + output_bytes * share,
         output_bytes + max(output_bytes, group_bytes) * share,
     )
     return (
-        (math.ceil(group_bytes + 2.4 * bases), chunk_spill_bytes),
+        (group_bytes + private_index_bytes(bases), chunk_spill_bytes),
         (math.ceil(assembling), group_spill(share)),
     )
 
@@ -397,7 +438,10 @@ class ChunkedAlignment:
     indexer: list[str]
     reads: list[str]
     decode: list[str]
+    saved_index: SavedIndex | None = None
+    prepare_private_index: Callable[[int], None] | None = None
     resume: bool = False
+    restart: bool = False
     output_profile: str = "default"
     compression_threads: str | None = None
     working_copy_disk: Sequence[tuple[str, int | None]] = ()
@@ -424,6 +468,12 @@ class ChunkedAlignment:
             if missing_chunks:
                 self._align_remaining(state, groups)
             self._assemble(state, groups)
+        result = execution_context.current().result
+        if result:
+            forms = state.get("index_forms", {})
+            result.provenance.params["minimap2_chunk_indexes"] = [
+                forms.get(str(number), "private") for number in range(len(self.chunks))
+            ]
         if self._assembly().is_file():
             assembled = self._assembly()
             run_sam_index(assembled, threads=self.threads)
@@ -462,7 +512,9 @@ class ChunkedAlignment:
             # output reference headers still belong to the original files.
             reader = replace(self, input=reads, decode=decode)
             reader._preflight(state)
-            index = self._index(state)
+            index = (
+                str(self.saved_index.path) if self.saved_index else self._index(state)
+            )
             complete = next(iter(state["chunks"]), None)
             split = chunk_group_output(
                 self.workdir, [[r.contig for r in group] for group in groups],
@@ -470,9 +522,42 @@ class ChunkedAlignment:
                 self.compression_threads or self.threads,
                 self._group_file(0, int(complete)) if complete is not None else None,
             )  # fmt: skip
+            from wgsextract_cli.core.alignment.minimap2_index import IndexChanged
+
+            # Preflight already credited the workspace from earlier runs.
+            resumed = set(state["chunks"])
             for number, chunk in enumerate(self.chunks):
-                reader._align_chunk(state, number, chunk, groups, index, split)
-            Path(index).unlink(missing_ok=True)
+                for attempt in range(2):
+                    try:
+                        reader._align_chunk(state, number, chunk, groups, index, split)
+                        break
+                    except IndexChanged as error:
+                        # These files have not entered the checkpoint. Never
+                        # discard a group file belonging to an earlier chunk.
+                        for group in range(len(groups)):
+                            self._group_file(group, number).unlink(missing_ok=True)
+                        self._temp(f"chunk-{number:05d}.bam")
+                        self._temp(f"chunk-{number:05d}.unplaced.cram")
+                        if attempt or not self.saved_index:
+                            raise
+                        logging.warning(
+                            "%s Discarding chunk %d and checking the index for one retry.",
+                            error,
+                            number + 1,
+                        )
+                        if not self.saved_index.current(self.reference, force=True):
+                            if self.prepare_private_index is None:
+                                raise
+                            written = sum(
+                                sum(sizes)
+                                for key, sizes in state["chunks"].items()
+                                if key not in resumed
+                            )
+                            self.prepare_private_index(written)
+                            reader.saved_index = self.saved_index = None
+                            index = self._index(state)
+            if not self.saved_index:
+                Path(index).unlink(missing_ok=True)
 
     def _engine(self) -> str:
         """The aligner's version, so that another build restarts the work."""
@@ -531,14 +616,13 @@ class ChunkedAlignment:
         key = self._key(groups)
         if token := execution_context.current().cancel:
             token.raise_if_cancelled()
-        path = self.workdir / "state.json"
-        state: dict[str, Any] | None = None
-        if self.resume:
-            try:
-                state = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                state = None
-        if state and state.get("schema") == SCHEMA and state.get("key") == key:
+        state = read_chunk_checkpoint(self.workdir, restart=self.restart)
+        if (
+            self.resume
+            and state
+            and state.get("schema") == SCHEMA
+            and state.get("key") == key
+        ):
             if self._intact(state, len(groups)):
                 done = len(state["chunks"])
                 logging.info(
@@ -776,20 +860,25 @@ class ChunkedAlignment:
         sort_prefix = self._temp(f"chunk-{number:05d}.sort")
         view = ["-u", "-F", "0x900", *chunk_filter(chunk), *self.decode]
         unplaced = self._unplaced_cram(chunk, number, state)
-        run_pipeline(
-            [
-                self._view(view, self.input, chunk, f"chunk-{number:05d}")
-                if unplaced is None
-                else ["samtools", "view", *view, "-e", _UNPLACED, str(unplaced)],
-                self.reads,
-                [*self.mapper, index, "-"],
-                split.sort(sorted_chunk, sort_prefix, self.threads, self.memory),
-                *split.stages(number),
-            ],
-            description=f"Alignment of chunk {number + 1} of {total}",
-            cancel_event=execution_context.current().cancel,
-            heartbeat=True,
-        )
+        with (
+            self.saved_index.mapping(self.reference)
+            if self.saved_index
+            else nullcontext()
+        ):
+            run_pipeline(
+                [
+                    self._view(view, self.input, chunk, f"chunk-{number:05d}")
+                    if unplaced is None
+                    else ["samtools", "view", *view, "-e", _UNPLACED, str(unplaced)],
+                    self.reads,
+                    [*self.mapper, index, "-"],
+                    split.sort(sorted_chunk, sort_prefix, self.threads, self.memory),
+                    *split.stages(number),
+                ],
+                description=f"Alignment of chunk {number + 1} of {total}",
+                cancel_event=execution_context.current().cancel,
+                heartbeat=True,
+            )
         if not split.splitter:
             for group, regions in enumerate(groups):
                 options = ["--no-PG", "-@", self.compression_threads or self.threads, *split.options,
@@ -803,6 +892,9 @@ class ChunkedAlignment:
             Path(f"{sorted_chunk}.csi").unlink(missing_ok=True)
         if unplaced is not None:
             unplaced.unlink()
+        state.setdefault("index_forms", {})[str(number)] = (
+            "saved" if self.saved_index else "private"
+        )
         state["chunks"][str(number)] = [
             self._group_file(group, number).stat().st_size
             for group in range(len(groups))
