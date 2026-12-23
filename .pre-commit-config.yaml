@@ -135,8 +135,8 @@ repos:
       # they need its dependencies: `just gui-setup`. Run with the app's uv
       # Python, like `just gui-lint`, so no system `python` is needed.
       - id: gui-lint
-        name: gui lint (gui/tools/tasks.py lint)
-        entry: uv run --directory gui --locked python tools/tasks.py lint
+        name: gui lint (complete checks with typed-lint cache)
+        entry: uv run --directory gui --locked python tools/tasks.py lint-cached
         language: system
         pass_filenames: false
         files: ^gui/
