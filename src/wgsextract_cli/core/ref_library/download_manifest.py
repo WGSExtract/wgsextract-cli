@@ -31,6 +31,7 @@ from wgsextract_cli.core.paths import (
     stat_identity_time_ns,
 )
 from wgsextract_cli.core.results import warn
+from wgsextract_cli.core.storage_placement import reliable_change_times
 from wgsextract_cli.core.utils import WGSExtractError
 
 _METHOD = "trust-on-first-use"
@@ -98,15 +99,17 @@ def _path_change_time(resolved: str, expected: os.stat_result) -> int | None:
         os.close(fd)
 
 
+def _change_time_ns(change_time: int) -> int:
+    """A digest key's change time as nanoseconds since 1970."""
+    if sys.platform == "win32":
+        return change_time * 100 - _WINDOWS_EPOCH_NS
+    return change_time
+
+
 def _outlast_file_time_step(change_time: int) -> None:
     """Wait until a later write to a file changed at ``change_time`` must get a
     later time. A same-size rewrite within one step would look unchanged."""
-    changed_ns = (
-        change_time * 100 - _WINDOWS_EPOCH_NS
-        if sys.platform == "win32"
-        else change_time
-    )
-    remaining = changed_ns + _FILE_TIME_STEP_NS - time.time_ns()
+    remaining = _change_time_ns(change_time) + _FILE_TIME_STEP_NS - time.time_ns()
     if remaining > 0:
         time.sleep(min(remaining, _FILE_TIME_STEP_NS) / 1e9)
 
@@ -138,6 +141,17 @@ def digest_cache_key(path: Path) -> DigestCacheKey | None:
     )
 
 
+def _digest_reusable(key: DigestCacheKey) -> bool:
+    """Whether the key must change when the file does, so its digest may be kept.
+
+    FAT, network and unknown file systems can keep one time for seconds, and
+    ext4 with small inodes keeps whole seconds only.
+    """
+    return _change_time_ns(key[6]) % 10**9 != 0 and reliable_change_times(
+        [Path(key[0])]
+    )
+
+
 def clear_digest_cache() -> None:
     """Drop all memoized trust-on-first-use file digests."""
     with _DIGEST_CACHE_LOCK:
@@ -151,20 +165,21 @@ def _cached_file_sha256(dest: Path, cancel: CancelEvent | None) -> str:
             raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
         with reference_read(dest):
             key = digest_cache_key(dest)
-            if key is not None:
+            reusable = key is not None and _digest_reusable(key)
+            if key is not None and reusable:
                 with _DIGEST_CACHE_LOCK:
                     cached = _DIGEST_CACHE.get(key)
                     if cached is not None:
                         _DIGEST_CACHE.move_to_end(key)
                         return cached
-                before_stat = None
-            else:
-                before_stat = _try_stat(dest)
+            before_stat = _try_stat(dest) if key is None else None
         actual, _ = file_digest(dest, cancel)
         with reference_read(dest):
             if key is not None:
                 after_key = digest_cache_key(dest)
                 if after_key == key:
+                    if not reusable:
+                        return actual
                     with _DIGEST_CACHE_LOCK:
                         _DIGEST_CACHE[key] = actual
                         _DIGEST_CACHE.move_to_end(key)
