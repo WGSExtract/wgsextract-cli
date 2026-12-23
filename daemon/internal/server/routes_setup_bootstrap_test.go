@@ -27,7 +27,7 @@ func TestSetupBootstrapAfterInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"unpublished-tag-sha", "uncaptured-detached", "standalone-older-cli", "failed-install"} {
+	for _, scenario := range []string{"unpublished-tag-sha", "uncaptured-detached", "standalone-older-cli", "failed-install", "optional-install-warning"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv("WGSEXTRACT_APP_DIR", "")
 			bundle, support, workspace := t.TempDir(), t.TempDir(), t.TempDir()
@@ -57,11 +57,14 @@ func TestSetupBootstrapAfterInstall(t *testing.T) {
 			if scenario == "unpublished-tag-sha" {
 				installedVersion = strings.Repeat("a", 40)
 			}
+			if scenario == "optional-install-warning" {
+				installedVersion = "v0.17.2"
+			}
 			install := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' '%s' > \"$WGSEXTRACT_GUI_APP_DATA/runtime/wgsextract-cli/app/.wgsextract-release-tag\"\n", installedVersion)
 			if scenario == "uncaptured-detached" {
 				install += "echo 'Activation capture failed; commands will continue through Pixi.' >&2\n"
 			}
-			if scenario == "failed-install" {
+			if scenario == "failed-install" || scenario == "optional-install-warning" {
 				install += "exit 1\n"
 			}
 			files[filepath.Join(bundle, "scripts", "setup-wgsextract-pixi.sh")] = install
@@ -82,6 +85,9 @@ func TestSetupBootstrapAfterInstall(t *testing.T) {
 				// Keep the installed version requirement on the standalone plan too.
 				steps[0].ToolVersionFile = "scripts/release-tag.txt"
 				steps[0].InstalledVersionFile = "{{appData}}/runtime/wgsextract-cli/app/.wgsextract-release-tag"
+			}
+			if scenario == "optional-install-warning" {
+				steps[0].Optional = true
 			}
 			manifest := map[string]any{"id": "wgs-extract", "displayName": "WGS Extract", "setup": map[string]any{"steps": steps}, "pages": []any{map[string]any{"id": "main", "title": "Main", "sections": []any{}}}}
 			raw, _ := json.Marshal(manifest)
@@ -119,11 +125,14 @@ func TestSetupBootstrapAfterInstall(t *testing.T) {
 				}
 			}
 			args, ran := os.ReadFile(filepath.Join(workspace, "bootstrap-args"))
-			if scenario == "standalone-older-cli" || scenario == "failed-install" {
+			if scenario == "optional-install-warning" && !strings.Contains(rec.Body.String(), `"status":"warning"`) {
+				t.Fatalf("optional install did not warn: %s", rec.Body.String())
+			}
+			if scenario == "standalone-older-cli" || scenario == "failed-install" || scenario == "optional-install-warning" {
 				if complete.Status != "failed" || !os.IsNotExist(ran) {
 					t.Fatalf("unsafe bootstrap ran: %+v, %v", complete, ran)
 				}
-				if scenario == "standalone-older-cli" && !strings.Contains(complete.Error, "Run Setup") {
+				if scenario != "failed-install" && !strings.Contains(complete.Error, "Run Setup") {
 					t.Fatalf("missing Setup advice: %+v", complete)
 				}
 				return
