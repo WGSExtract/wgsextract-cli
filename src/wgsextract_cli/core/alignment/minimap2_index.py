@@ -19,8 +19,8 @@ from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.alignment import memory
 from wgsextract_cli.core.atomic_output import (
     atomic_write,
-    publish_new_output_set,
     publish_output_set,
+    rename_noreplace,
 )
 from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.download_progress import DownloadCancelled
@@ -244,7 +244,9 @@ class SavedIndex:
             logging.debug("Cannot cache minimap2 verification: %s", error)
 
 
-def _metadata(index: Path, preset: str) -> tuple[str, str, int]:
+def _metadata(
+    index: Path, preset: str, *, orphan: bool = False
+) -> tuple[str, str, int]:
     with Path(f"{index}.json").open("rb") as stream:
         data = stream.read(_LIMIT + 1)
     if len(data) > _LIMIT:
@@ -259,9 +261,12 @@ def _metadata(index: Path, preset: str) -> tuple[str, str, int]:
         for v in (reference_digest, index_digest)
     ):
         raise ValueError("missing or invalid checksums")
-    size = index.stat().st_size
-    declared = info.pop("size", None)
-    if type(declared) is not int or declared != size or size < _HEADER.size:
+    size = info.pop("size", None)
+    if (
+        type(size) is not int
+        or size < _HEADER.size
+        or (not orphan and index.stat().st_size != size)
+    ):
         raise ValueError("wrong index size (truncated or replaced)")
     if json.dumps(info, sort_keys=True) != json.dumps(
         _parameters(preset), sort_keys=True
@@ -382,10 +387,24 @@ def build_index(ref: Path, preset: str, threads: int | None) -> None:
             shutil.rmtree(abandoned)
     index = Path(f"{ref}.{preset}.mmi")
     sidecar = Path(f"{index}.json")
-    exists = os.path.lexists(index) or os.path.lexists(sidecar)
+    previous: Pair | None = None
+    orphan: VerifiedFile | None = None
     try:
         engine = _engine(None)
-        if exists:
+        if not os.path.lexists(index) and os.path.lexists(sidecar):
+            # A crash after publishing the JSON but before the exclusive MMI
+            # rename leaves only metadata. Never adopt an unrelated JSON.
+            try:
+                with online_only.reference_read(sidecar):
+                    orphan = VerifiedFile(sidecar, _identity(sidecar))
+                    if not orphan.unchanged():
+                        raise ValueError("not a local metadata file")
+                    _metadata(index, preset, orphan=True)
+            except (ValueError, RecursionError, OSError, WGSExtractError) as error:
+                raise WGSExtractError(
+                    f"Cannot verify ownership of {sidecar}: {error}. Move it to a safe location before indexing."
+                ) from error
+        elif os.path.lexists(index):
             try:
                 with (
                     online_only.reference_read(index),
@@ -394,11 +413,11 @@ def build_index(ref: Path, preset: str, threads: int | None) -> None:
                     _load(ref, index, preset, engine)
                 return
             except (ValueError, RecursionError, OSError, WGSExtractError) as error:
-                if not owned_pair(index, preset):
+                previous = owned_pair(index, preset)
+                if not previous:
                     raise WGSExtractError(
                         f"Cannot verify ownership of {index} and {sidecar}: {error}. Move the existing files to a safe location before indexing."
                     ) from error
-                previous = (_identity(index), _identity(sidecar))
         before = _identity(ref)
         lengths = read_fai_lengths(ref)
         _check_space(ref, preset, sum(lengths.values()))
@@ -422,23 +441,34 @@ def build_index(ref: Path, preset: str, threads: int | None) -> None:
             manifest.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
             if before != _identity(ref):
                 raise ValueError("reference changed while indexing")
-            files = {staged: index, manifest: sidecar}
             checkpoint()
-            if exists:
-                if previous != (_identity(index), _identity(sidecar)) or not owned_pair(
-                    index, preset
-                ):
-                    raise ValueError(
-                        f"Existing index changed during build; keeping {index}"
-                    )
-                publish_output_set(files, checkpoint=checkpoint)
+            if previous:
+
+                def unchanged() -> None:
+                    checkpoint()
+                    if previous is None or not all(
+                        item.unchanged() for item in previous
+                    ):
+                        raise ValueError(
+                            f"Existing index changed during build; keeping {index}"
+                        )
+
+                publish_output_set(
+                    {manifest: sidecar, staged: index}, checkpoint=unchanged
+                )
             else:
-                publish_new_output_set(files)
+                # Exclusive same-volume renames need no second copy on exFAT.
+                if orphan and (os.path.lexists(index) or not orphan.discard()):
+                    raise ValueError(
+                        f"Index or metadata changed during build; keeping {sidecar}"
+                    )
+                rename_noreplace(manifest, sidecar)
+                rename_noreplace(staged, index)
         snapshot = _snapshot(ref, index)
         if before != snapshot[0]:
             raise ValueError("reference changed while publishing")
         published = index.stat()
-        # Exclusive publication may copy on filesystems without hard links.
+        # File IDs can change on rename on FAT volumes.
         # Never stamp a different generation as already verified.
         if (
             os.path.samestat(built, published)

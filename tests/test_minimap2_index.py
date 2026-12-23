@@ -544,3 +544,54 @@ def test_retirement_restores_last_instant_swap_without_overwrite(
         assert str(preserved) in caplog.text
     else:
         assert index.read_bytes() == b"new"
+
+
+def test_publish_no_hardlinks_uses_one_copy_and_json_first(reference, monkeypatch):
+    import errno
+    import shutil
+
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+
+    def unsupported(*args, **kwargs):
+        raise OSError(errno.ENOTSUP, "no hard links")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    monkeypatch.setattr(
+        shutil,
+        "copy2",
+        lambda *args, **kwargs: pytest.fail("unexpected publication copy"),
+    )
+    index = build(reference)
+    assert mmi.select_index(str(reference), "map-ont").path == index
+
+
+def test_interrupted_mmi_publication_reuses_only_valid_orphan_metadata(reference):
+    index = build(reference)
+    index.unlink()
+    assert build(reference).is_file()
+    index.unlink()
+    manifest = Path(f"{index}.json")
+    manifest.write_bytes(b"personal")
+    with pytest.raises(api.CommandFailed, match="Cannot verify ownership"):
+        build(reference)
+    assert manifest.read_bytes() == b"personal"
+
+
+def test_publication_crash_leaves_only_retryable_json(reference, monkeypatch):
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+
+    move = mmi.rename_noreplace
+    index = Path(f"{reference}.map-ont.mmi")
+
+    def crash(source, dest):
+        if dest == index:
+            raise OSError("simulated interruption")
+        move(source, dest)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mmi, "rename_noreplace", crash)
+        with pytest.raises(api.CommandFailed, match="simulated interruption"):
+            build(reference)
+    assert not index.exists()
+    assert Path(f"{index}.json").is_file()
+    assert build(reference) == index
