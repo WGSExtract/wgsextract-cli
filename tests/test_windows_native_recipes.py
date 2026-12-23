@@ -64,6 +64,8 @@ def test_3001_glimpse_recipe_installs_path_aware_executables():
                 "src/fastmap.cpp",
             },
         ),
+        ("bwa", {"bntseq.c", "bwase.c", "bwape.c"}),
+        ("wgse-bwa", {"bntseq.c", "bwase.c", "bwape.c"}),
     ],
 )
 def test_2993_3000_aligner_index_paths_have_no_fixed_buffers(package, sources):
