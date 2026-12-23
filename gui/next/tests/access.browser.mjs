@@ -836,6 +836,34 @@ describe("access", { concurrency: SUITE_CONCURRENCY }, () => {
   );
 
   test(
+    "#3031: a late status answer keeps the error of a configuration chosen meanwhile",
+    { timeout: 45_000 },
+    async (t) => {
+      const { page } = await openRemoteFixturePage(t, { onClose: () => {} });
+      const held = Promise.withResolvers();
+      t.after(() => held.resolve());
+      const checking = Promise.withResolvers();
+      await page.route("**/api/viewer/remote/status", async (route) => {
+        checking.resolve();
+        await held.promise;
+        await route.fulfill({ json: { id: "conn-saved", destination: "https://saved.example/v1" } });
+      });
+      await page.route("**/api/viewer/remote/import", (route) =>
+        route.fulfill({ status: 400, json: { error: "remoteConfigurationInvalid" } })
+      );
+      await page.getByText("View files on a remote server", { exact: true }).click();
+      await checking.promise;
+      await page.getByRole("button", { name: "Choose remote server config.toml", exact: true }).click();
+      const failure = page.locator("details.remote-viewer").getByRole("alert");
+      await failure.waitFor();
+      const message = await failure.textContent();
+      held.resolve();
+      await page.getByText("Destination: https://saved.example/v1", { exact: true }).waitFor();
+      assert.deepEqual(await failure.allTextContents(), [message]);
+    }
+  );
+
+  test(
     "#2196: pending remote open disables competing viewer controls and revokes a rejected remote session",
     { timeout: 45_000 },
     async (t) => {

@@ -60,6 +60,64 @@ test("#1160 review: a failed embedded Forget keeps the destination and reports f
     assert.equal(statuses.at(-1), "remoteUnavailable");
 });
 
+/** A bound remote form in an embedded viewer whose requests stay open until the test answers them. */
+async function heldRemoteForm() {
+    class Details extends Element { open = true; }
+    globalThis.HTMLElement = Element;
+    globalThis.HTMLDetailsElement = Details;
+    globalThis.location = { origin };
+    const child = new EventTarget();
+    child.setTimeout = () => 0;
+    child.clearTimeout = () => {};
+    const requests = [];
+    const parent = { postMessage(data) { requests.push(data); } };
+    child.parent = parent;
+    globalThis.window = child;
+    const details = new Details();
+    const controls = new Map(["[data-remote-form]", '[name="remote-consent"]', "[data-remote-destination]",
+        "[data-remote-forget]", "[data-remote-plaintext]", "[data-remote-import]"].map((name) => [name, new Element()]));
+    details.querySelector = (selector) => controls.get(selector);
+    details.querySelectorAll = () => [...controls.values()];
+    const statuses = [];
+    const { bindRemoteViewer } = await import("../dist/web/src/client/genome-viewer-remote-form.js");
+    bindRemoteViewer({ querySelector: () => details }, (key) => key, (key) => statuses.push(key), async () => {}, () => {}, () => {});
+    return {
+        requests, statuses,
+        reopen: () => details.dispatchEvent(new Event("toggle")),
+        click: (selector) => controls.get(selector).dispatchEvent(new Event("click")),
+        disabled: () => ["[data-remote-import]", "[data-remote-forget]", '[name="remote-consent"]']
+            .map((selector) => controls.get(selector).disabled),
+        async answer(index, result) {
+            child.dispatchEvent(message(parent, { type: "genomeViewerRemoteResult", requestID: requests[index].requestID, result }));
+            await settle();
+        },
+    };
+}
+
+test("#3031: overlapping status checks keep Forget and Connect locked until the newest one is answered", async () => {
+    const form = await heldRemoteForm();
+    const saved = { id: "saved", destination: "https://genomes.example/v1" };
+    form.reopen();
+    form.reopen();
+    assert.deepEqual(form.disabled(), [false, true, true]);
+    await form.answer(0, saved);
+    assert.deepEqual(form.disabled(), [false, true, true]);
+    await form.answer(1, saved);
+    assert.deepEqual(form.disabled(), [false, false, false]);
+});
+
+test("#3031: a failed import during a status check leaves the check's lock and keeps its own problem", async () => {
+    const form = await heldRemoteForm();
+    form.reopen();
+    form.click("[data-remote-import]");
+    assert.deepEqual(form.disabled(), [true, true, true]);
+    await form.answer(1, { problem: "remoteConfigurationInvalid" });
+    assert.deepEqual(form.disabled(), [false, true, true]);
+    await form.answer(0, { problem: "remoteUnavailable" });
+    assert.deepEqual(form.disabled(), [false, false, false]);
+    assert.deepEqual(form.statuses, ["remoteConfigurationInvalid"]);
+});
+
 test("#1160 review: superseded remote results cannot replace local files, and embedded release/pagehide revoke grants", async (t) => {
     const parent = new EventTarget(), child = new EventTarget();
     parent.parent = parent;

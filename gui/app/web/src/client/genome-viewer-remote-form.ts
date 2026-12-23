@@ -38,15 +38,21 @@ export function bindRemoteViewer(root: HTMLElement, text: Text, showStatus: (key
     };
     const form = find<HTMLFormElement>("[data-remote-form]");
     let connection: RemoteViewerStatus = {};
+    const importButton = find<HTMLButtonElement>("[data-remote-import]");
     let busy = false;
-    let statusCheck = 0;
-    const setDisabled = (disabled: boolean, selector = "input, button") => {
-        element.querySelectorAll<HTMLInputElement | HTMLButtonElement>(selector).forEach((control) => { control.disabled = disabled; });
+    let actions = 0;
+    let statusCheck: symbol | undefined;
+    // Choosing a configuration doesn't depend on the saved connection, so a status check leaves
+    // that button usable (#3031) and locks the rest until the newest check is answered.
+    const updateControls = () => {
+        element.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button").forEach((control) => {
+            control.disabled = busy || (statusCheck !== undefined && control !== importButton);
+        });
     };
     const setConnection = (status: RemoteViewerStatus) => {
         if (connection.id && status.id !== connection.id) clear();
         connection = status;
-        statusCheck += 1;
+        statusCheck = undefined;
         form.hidden = !status.id || !status.destination;
         find<HTMLInputElement>('[name="remote-consent"]').checked = false;
         find<HTMLElement>("[data-remote-destination]").textContent = status.destination
@@ -57,35 +63,40 @@ export function bindRemoteViewer(root: HTMLElement, text: Text, showStatus: (key
     const run = async (action: () => Promise<void>) => {
         if (busy) return;
         busy = true;
-        setDisabled(true);
+        actions += 1;
+        updateControls();
         try { await action(); }
         catch (error) { showStatus(error instanceof ViewerFileError ? error.code : "remoteUnavailable", true); }
         finally {
             busy = false;
-            setDisabled(false);
+            updateControls();
         }
     };
-    // Choosing a configuration doesn't depend on the saved connection, so this check leaves that
-    // button usable (#3031). Once an action sets a connection, the check's late answer is out of date.
+    // Once an action sets a connection, the check's late answer is out of date. If a newer action
+    // failed instead, the answer still applies but its problem must not replace the action's.
     const checkStatus = async () => {
         if (busy) return;
-        const check = ++statusCheck;
-        setDisabled(true, "input, button:not([data-remote-import])");
+        const check = Symbol("status check");
+        const startedAfter = actions;
+        statusCheck = check;
+        updateControls();
+        const showProblem = (key: string) => { if (actions === startedAfter) showStatus(key, true); };
         try {
             const result = await requestRemoteViewer("status");
             if (check !== statusCheck) return;
-            if ("problem" in result && result.problem) showStatus(result.problem, true);
+            if ("problem" in result && result.problem) showProblem(result.problem);
             else setConnection(result);
         } catch (error) {
-            if (check === statusCheck) showStatus(error instanceof ViewerFileError ? error.code : "remoteUnavailable", true);
+            if (check === statusCheck) showProblem(error instanceof ViewerFileError ? error.code : "remoteUnavailable");
         } finally {
-            if (!busy) setDisabled(false);
+            if (check === statusCheck) statusCheck = undefined;
+            updateControls();
         }
     };
     element.addEventListener("toggle", () => {
         if (element instanceof HTMLDetailsElement && element.open) void checkStatus();
     });
-    find<HTMLButtonElement>("[data-remote-import]").addEventListener("click", () => {
+    importButton.addEventListener("click", () => {
         void run(async () => {
             const result = await requestRemoteViewer("import", { title: text("remoteImport") });
             if ("problem" in result && result.problem) { showStatus("remoteConfigurationInvalid", true); return; }

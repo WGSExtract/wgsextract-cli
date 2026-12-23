@@ -1296,3 +1296,57 @@ func realViewerTempDir(t *testing.T) string {
 	}
 	return root
 }
+
+// TestRemoteStatusReadOverlappedByOtherActions pins what a first read of the saved connection
+// leaves behind when another action runs before the read is stored (#3031): an import that is
+// then cancelled must not lose the saved server, and Forget must not be undone.
+func TestRemoteStatusReadOverlappedByOtherActions(t *testing.T) {
+	const saved = "https://saved.example.test/v1"
+	for _, tc := range []struct {
+		name string
+		act  func(t *testing.T, rc *RemoteConnection)
+		want string
+	}{
+		{"import begins and its picker is cancelled", func(t *testing.T, rc *RemoteConnection) {
+			if _, herr := rc.BeginImport("owner"); herr != nil {
+				t.Fatalf("BeginImport: %v", herr)
+			}
+		}, saved},
+		{"forget", func(t *testing.T, rc *RemoteConnection) {
+			// Forget settles the connection in memory, then waits for the read before deleting the file.
+			forgotten := make(chan *auth.HTTPError, 1)
+			go func() { forgotten <- rc.Forget() }()
+			t.Cleanup(func() {
+				if herr := <-forgotten; herr != nil {
+					t.Errorf("Forget: %v", herr)
+				}
+			})
+			for settled := false; !settled; runtime.Gosched() {
+				rc.stateMu.Lock()
+				settled = rc.loaded
+				rc.stateMu.Unlock()
+			}
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := filepath.Join(t.TempDir(), "remote.toml")
+			content := fmt.Sprintf("url = %q\ntoken = %q\n", saved, "saved_token_abcdefghijklmnopqrstuvwxyz0123456")
+			if err := os.WriteFile(cfg, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			rc := NewRemoteConnection(cfg)
+			rc.afterReadHook = func() { tc.act(t, rc) }
+			first, herr := rc.Status()
+			if herr != nil || first.Destination != tc.want {
+				t.Fatalf("status during the action = %+v, %v; want destination %q", first, herr, tc.want)
+			}
+			rc.afterReadHook = nil
+			// The import route answers a cancelled picker with Status, then finishes the import.
+			after, herr := rc.Status()
+			rc.FinishImport("owner")
+			if herr != nil || after != first {
+				t.Fatalf("status after the action = %+v, %v; want %+v", after, herr, first)
+			}
+		})
+	}
+}

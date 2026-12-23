@@ -63,7 +63,6 @@
     cancelStatusCheck();
     connection = next;
     confirmed = false;
-    error = "";
   }
 
   async function runAction(
@@ -101,10 +100,15 @@
 
   // Choosing a configuration doesn't depend on the saved connection, so this check leaves that
   // button usable (#3031). Once an action sets a connection, the check's late answer is out of date.
+  // If a newer action failed instead, the answer still applies but leaves that action's error alone.
   async function checkStatus() {
     if (busy || !mounted) return;
     cancelStatusCheck();
     const controller = new AbortController();
+    const startGeneration = generation;
+    const showProblem = (code: string) => {
+      if (generation === startGeneration) error = remoteViewerProblemMessage(code);
+    };
     statusCheck = controller;
     checking = true;
     error = "";
@@ -112,11 +116,10 @@
     try {
       const result = await remoteViewerStatus(controller.signal);
       if (statusCheck !== controller) return;
-      if ("problem" in result) error = remoteViewerProblemMessage(result.problem);
+      if ("problem" in result) showProblem(result.problem);
       else applyConnection(result);
     } catch (cause) {
-      if (statusCheck !== controller) return;
-      error = remoteViewerProblemMessage(cause instanceof ViewerFileError ? cause.code : "remoteUnavailable");
+      if (statusCheck === controller) showProblem(cause instanceof ViewerFileError ? cause.code : "remoteUnavailable");
     } finally {
       if (statusCheck === controller) cancelStatusCheck();
     }
