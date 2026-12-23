@@ -830,7 +830,7 @@ without making another edit.
 
 The 2,000-file display limit doesn't prevent registration or reassignment.
 For incomplete lists, the server checks for additional person catalogs up
-to three folders below each root, stopping at each person’s folder. This
+to three folders below each root, including nested person folders. This
 check has a two-second budget, up to 2,000 folders and 16 MiB of additional
 catalogs. An unreadable folder or catalog only blocks an edit if it contains
 the file, is the requested destination, or a record links it to this file.
@@ -849,8 +849,9 @@ If the scan finds another catalog claiming the file, the Library marks it
 with `ownership_conflict: true`. Only the nearest enclosing catalog can claim
 a file by folder location. An explicit record or primary in any catalog
 still counts. When the list is incomplete, another claim may be outside the
-scan. In either case, you can choose the displayed owner again to release
-the other claims without moving the file to a third person.
+scan. Choosing the displayed owner again releases other claims found by
+the scan or the additional check. A catalog more than three folders below
+a root must appear in the regular scan for the server to update it.
 
 - To rename a person or change their note, send `{version, name, note}` to
   their edit route. Use an empty string to clear a note.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -228,6 +229,87 @@ func TestOwnershipSlowSaves(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestOwnershipRegistrationRootCase(t *testing.T) {
+	base := realTempDir(t)
+	root := filepath.Join(base, "data")
+	disk := "Genomes"
+	if runtime.GOOS != "windows" {
+		// Use the same folded spelling on case-sensitive filesystems.
+		disk = strings.ToLower(disk)
+	}
+	mg := filepath.Join(root, "genomes")
+	src := filepath.Join(mg, "Alice", GenomeConfigFileName)
+	dest := filepath.Join(mg, "Bob", GenomeConfigFileName)
+	rel := disk + "/Alice/sample.vcf"
+	writeFile(t, filepath.Join(root, filepath.FromSlash(rel)), []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
+	writeFile(t, src, []byte("[entry]\nname = \"Alice\"\n"))
+	writeFile(t, dest, []byte("[entry]\nname = \"Bob\"\n"))
+	svc := NewService(Options{
+		AllowedRoots: []string{root}, AllowedRootsAccessOnly: true,
+		MyGenomesRoot: mg, RegistryPath: filepath.Join(base, "state", "library.json"),
+	})
+	defer svc.Close()
+	ctx := t.Context()
+	lib, err := svc.Snapshot(ctx, SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel, err := svc.ResolveGenomeSelection(ctx, PathID(root), rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob := PathID(filepath.Dir(dest))
+	req := RegisterRequest{Version: lib.Version, Root: PathID(root), Path: rel, FileVersion: sel.FileVersion, PersonID: bob}
+	receipt, err := svc.Register(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(src); err != nil || !strings.Contains(string(data), "sample.vcf") {
+		t.Errorf("Alice's catalog lacks the exclusion: %q, %v", data, err)
+	}
+	lib, err = svc.Snapshot(ctx, SnapshotOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := findPerson(lib, bob); p == nil || len(p.Files) != 1 || p.Files[0].OwnershipConflict || p.Files[0].ID != receipt.FileID {
+		t.Fatalf("expected Bob as sole owner: %+v", p)
+	}
+	if retry, err := svc.Register(ctx, req); err != nil || *retry != *receipt {
+		t.Fatalf("expected the same receipt on replay: %+v, %v", retry, err)
+	}
+}
+
+func TestOwnershipTruncatedNestedRetry(t *testing.T) {
+	base := realTempDir(t)
+	root := filepath.Join(base, "people")
+	carol := filepath.Join(root, "Carol")
+	file := filepath.Join(carol, "sample.vcf")
+	alice := filepath.Join(root, "Family", "Alice", GenomeConfigFileName)
+	writeFile(t, file, []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
+	writeFile(t, filepath.Join(carol, GenomeConfigFileName), []byte("[entry]\nname = \"Carol\"\n[[files]]\npath = \"sample.vcf\"\nrole = \"vcf\"\n"))
+	writeFile(t, filepath.Join(root, "Family", GenomeConfigFileName), []byte("[entry]\nname = \"Family\"\n"))
+	writeFile(t, alice, []byte("[entry]\nname = \"Alice\"\n[[files]]\npath = \"../../Carol/sample.vcf\"\nrole = \"vcf\"\n"))
+	svc := NewService(Options{
+		AllowedRoots: []string{root}, MyGenomesRoot: root,
+		RegistryPath: filepath.Join(base, "state", "library.json"), MaxFiles: 1,
+	})
+	defer svc.Close()
+	ctx := t.Context()
+	lib, err := svc.Snapshot(ctx, SnapshotOptions{})
+	if err != nil || !lib.Truncated || findPerson(lib, PathID(filepath.Dir(alice))) != nil {
+		t.Fatalf("expected truncated list without Alice: %+v, %v", lib, err)
+	}
+	if p := findPerson(lib, PathID(carol)); p == nil || len(p.Files) != 1 || p.Files[0].OwnershipConflict {
+		t.Fatalf("expected only Carol's claim in the displayed list: %+v", p)
+	}
+	if _, err := svc.MoveFilePerson(ctx, PathID(file), MoveFilePersonRequest{Version: lib.Version, PersonID: PathID(carol)}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(alice); err != nil || strings.Contains(string(data), "sample.vcf") {
+		t.Fatalf("nested catalog still claims the file: %q, %v", data, err)
 	}
 }
 

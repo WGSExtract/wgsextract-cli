@@ -4408,7 +4408,7 @@ func (s *Service) assembleLibrary(
 ) (*Library, map[string]string, map[string]FileStamp, assembledMeta) {
 	// Collect all MyGenomesEntry overlays from scanned directories.
 	var allOverlays []*MyGenomesEntry
-	catalogByFolder := make(map[string]*MyGenomesEntry)
+	catalogByFolder := make(map[string]*MyGenomesEntry) // PathKey(folder) -> catalog
 	unreadableByFolder := make(map[string]bool)
 	unreadableCatalogs := make(map[string]bool) // folder -> onlineOnly
 	workspaceStamps := make(map[string]*FileStamp)
@@ -4443,7 +4443,7 @@ func (s *Service) assembleLibrary(
 			if sd.entry.Catalog.Entry != nil {
 				ov := sd.entry.Catalog.Entry
 				allOverlays = append(allOverlays, ov)
-				catalogByFolder[sd.entry.Path] = ov
+				catalogByFolder[PathKey(sd.entry.Path)] = ov
 				pid := PathID(ov.Folder)
 				if !ov.Removed {
 					for _, cf := range ov.Files {
@@ -4496,7 +4496,7 @@ func (s *Service) assembleLibrary(
 			}
 			return p
 		}
-		ov := catalogByFolder[ownerPath]
+		ov := catalogByFolder[PathKey(ownerPath)]
 		name := defaultName
 		var note, relationship, firstTested string
 		if ov != nil {
@@ -4574,7 +4574,7 @@ func (s *Service) assembleLibrary(
 				anyUnreadable = true
 			}
 			if nearest == nil {
-				if ov, ok := catalogByFolder[cur]; ok {
+				if ov, ok := catalogByFolder[PathKey(cur)]; ok {
 					nearest = ov
 					nearestFolder = cur
 				}
@@ -4673,7 +4673,7 @@ func (s *Service) assembleLibrary(
 					isAssigned = false
 					targetPersonID = ""
 				} else if targetOwner != "" {
-					if ov := catalogByFolder[targetOwner]; ov != nil && ov.Removed {
+					if ov := catalogByFolder[PathKey(targetOwner)]; ov != nil && ov.Removed {
 						isAssigned = false
 						targetPersonID = ""
 					}

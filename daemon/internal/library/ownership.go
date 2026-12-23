@@ -19,7 +19,7 @@ import (
 )
 
 // Match core/mygenomes/library.py's three-level person layout, including
-// Microarray Singlets. Don't descend into a person's data or output trees.
+// Microarray Singlets and entries nested under another person's catalog.
 const (
 	maxOwnershipDepth   = 3
 	maxOwnershipFolders = 2_000
@@ -72,7 +72,7 @@ func (inv *mutationInventory) ownershipPerson(id string) *LibraryPerson {
 // A nested entry owns its own folder. An ancestor can still explicitly
 // record the file or name it as a primary.
 func nearestOwnershipCatalog(path string, catalogs map[string]*MyGenomesEntry) *MyGenomesEntry {
-	for dir := filepath.Dir(path); ; {
+	for dir := filepath.Dir(PathKey(path)); ; {
 		if entry := catalogs[dir]; entry != nil {
 			return entry
 		}
@@ -137,7 +137,7 @@ func markOwnershipConflicts(people []LibraryPerson, locations map[string]string,
 // the displayed owner may have other claims to release, including ones found
 // only by the supplementary scan.
 func (inv *mutationInventory) hasOtherClaim(path, personID string) bool {
-	dest := inv.catalogByFolder[inv.personFolders[personID][0]]
+	dest := inv.catalogByFolder[PathKey(inv.personFolders[personID][0])]
 	if inv.normMG == "" || dest == nil {
 		return false
 	}
@@ -402,7 +402,7 @@ func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, depth
 	if err := w.catalog(ctx, fd, path); err != nil {
 		return err
 	}
-	if depth >= maxOwnershipDepth || (depth > 0 && w.inv.catalogByFolder[path] != nil) {
+	if depth >= maxOwnershipDepth {
 		return nil
 	}
 	for {
@@ -441,7 +441,8 @@ func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, depth
 }
 
 func (w *ownershipWalk) catalog(ctx context.Context, fd *os.File, path string) error {
-	if known := w.inv.catalogByFolder[path]; known != nil && !known.Malformed && !known.ConfigOnlineOnly {
+	key := PathKey(path)
+	if known := w.inv.catalogByFolder[key]; known != nil && !known.Malformed && !known.ConfigOnlineOnly {
 		return nil
 	}
 	catalog := filepath.Join(path, GenomeConfigFileName)
@@ -461,7 +462,7 @@ func (w *ownershipWalk) catalog(ctx context.Context, fd *os.File, path string) e
 		}
 		return ownershipReadError(catalog, err)
 	}
-	if known := w.inv.catalogByFolder[path]; known != nil {
+	if known := w.inv.catalogByFolder[key]; known != nil {
 		if !sameOptionalStamp(known.ConfigStamp, stamp) {
 			return errLibraryChanged("")
 		}
@@ -471,7 +472,7 @@ func (w *ownershipWalk) catalog(ctx context.Context, fd *os.File, path string) e
 			return ownershipReadError(catalog, confined.ErrTooLarge)
 		}
 		w.inv.allOverlays = append(w.inv.allOverlays, entry)
-		w.inv.catalogByFolder[path] = entry
+		w.inv.catalogByFolder[key] = entry
 	}
 	return nil
 }
