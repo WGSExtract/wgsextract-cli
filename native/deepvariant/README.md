@@ -10,12 +10,15 @@ on the CPU, and call_variants:
   image can't run under Docker Desktop's emulation on Apple Silicon (#665).
 - on **Linux x86-64**, with ONNX Runtime: on an NVIDIA GPU through CUDA, or on
   the CPU (see [Linux x86-64 and NVIDIA GPUs](#linux-x86-64-and-nvidia-gpus-cuda)).
+- on **Linux ARM64**, as a [local CPU package](#linux-arm64-cpu-package)
+  with a private ONNX Runtime build. This package is not published.
 - on **Windows x64**, with ONNX Runtime on the CPU (see [Windows x64](#windows-x64-cpu)).
 
-The WGS model is qualified on the first two, and on Linux the ONT_R104 model
-too (#739); the others are not. The unreleased Windows package matches the
-Linux ARM64 build's WGS calls on chr20 except for six rounded QUAL values
-([results](#windows-x64-cpu)); a whole genome hasn't been run on it (#1120).
+The WGS model is qualified on Apple Silicon and Linux x86-64, and on Linux
+x86-64 the ONT_R104 model too (#739). The ARM64 package is experimental.
+The unreleased Windows package matches the Linux ARM64 build's WGS calls
+on chr20 except for six rounded QUAL values ([results](#windows-x64-cpu));
+a whole genome hasn't been run on it (#1120).
 
 It is the native port of DeepVariant by IPNP-BIPN
 ([IPNP-BIPN/deepvariant](https://github.com/IPNP-BIPN/deepvariant),
@@ -484,6 +487,33 @@ as they did when a run stopped during call_variants was resumed. The program
 itself also gives the same records in a folder with a non-Latin name. The
 install was tested on the computer that built it, with only Windows' own folders
 on `PATH`; it has not been tried on a second computer.
+
+## Linux ARM64 CPU package
+
+On a Linux aarch64 host with Pixi, run this from the repository root. Rattler
+builds the CPU package and tests the installed executable and its library
+linkage. The build downloads sources and build dependencies, but no weights.
+
+```bash
+CPU_COUNT=2 pixi exec --spec rattler-build==0.77.0 rattler-build build \
+  --no-build-id -c conda-forge -c bioconda \
+  --recipe-dir packaging/wgse-deepvariant \
+  -m packaging/wgse-deepvariant/variants.yaml \
+  --target-platform linux-aarch64 --output-dir "$PWD/out/conda"
+```
+
+To test WGS calls with the existing DeepVariant 1.10.0 weights in `out/weights`:
+
+```bash
+pixi exec -c "file://$PWD/out/conda" -c conda-forge -c bioconda \
+  --spec 'wgse-deepvariant==0.4.1=linuxaarch64_cpu_wgse_0' --spec samtools \
+  -- bash -c 'bash native/deepvariant/tests/smoke.sh "$(command -v wgse-deepvariant)" out/weights out/smoke-arm64'
+```
+
+The [ARM64 recipe](../../packaging/arm64/onnxruntime/README.md) builds a
+private ONNX Runtime library with KleidiAI. The CLI and Docker defaults are
+unchanged. A direct CMake build still uses the ORT supplied by the caller.
+
 
 ## Installing
 

@@ -1,0 +1,108 @@
+diff --git a/onnxruntime/core/mlas/lib/kleidiai/mlasi_kleidiai.h b/onnxruntime/core/mlas/lib/kleidiai/mlasi_kleidiai.h
+index 1214d54f6..22c521b4f 100644
+--- a/onnxruntime/core/mlas/lib/kleidiai/mlasi_kleidiai.h
++++ b/onnxruntime/core/mlas/lib/kleidiai/mlasi_kleidiai.h
+@@ -389,6 +389,7 @@ void
+     );
+ 
+ #if defined(MLAS_ENABLE_TEST_HOOKS) && defined(USE_KLEIDIAI)
++size_t GetReusedConvFilterImagesForTesting();
+ const char*
+ GetKleidiAIQ4GemmKernelNameForTesting();
+ const char*
+diff --git a/onnxruntime/core/mlas/lib/kleidiai/sgemm_kleidiai.cpp b/onnxruntime/core/mlas/lib/kleidiai/sgemm_kleidiai.cpp
+index e6786d556..c8a1d61de 100644
+--- a/onnxruntime/core/mlas/lib/kleidiai/sgemm_kleidiai.cpp
++++ b/onnxruntime/core/mlas/lib/kleidiai/sgemm_kleidiai.cpp
+@@ -442,6 +442,15 @@ Return Value:
+ 
+ namespace ArmKleidiAI {
+ 
++#if defined(MLAS_ENABLE_TEST_HOOKS) && defined(USE_KLEIDIAI)
++// Count on the dispatching thread, not in the parallel tile loop.
++static thread_local size_t reused_conv_filter_images = 0;
++
++size_t GetReusedConvFilterImagesForTesting() {
++    return reused_conv_filter_images;
++}
++#endif
++
+ static bool
+ GemmBatchImpl(
+     CBLAS_TRANSPOSE TransA,
+@@ -587,6 +596,9 @@ Return Value:
+             if (!ArmKleidiAI::MlasGemmPackB(TransA, TransB, N, K, Data->B, Data->ldb, RhsPackedData)) {
+                 return false;
+             }
++#if defined(MLAS_ENABLE_TEST_HOOKS) && defined(USE_KLEIDIAI)
++            ++reused_conv_filter_images;
++#endif
+         } else {
+             MlasTrySimpleParallel(ThreadPool, BatchSize * 2, [&](ptrdiff_t batch_idx) {
+                 if (batch_idx & 0x1) {
+diff --git a/onnxruntime/test/mlas/unittest/test_conv2d.cpp b/onnxruntime/test/mlas/unittest/test_conv2d.cpp
+index 74355870e..dc4b12c8f 100644
+--- a/onnxruntime/test/mlas/unittest/test_conv2d.cpp
++++ b/onnxruntime/test/mlas/unittest/test_conv2d.cpp
+@@ -4,12 +4,22 @@
+ #include "test_conv2d.h"
+ #include "test_conv2d_fixture.h"
+ 
+-TEST(Conv2d_Float, BatchedFilterPaddingTailsAndFallback) {
+-  const int64_t shape[] = {4, 12};
++#if defined(MLAS_TARGET_ARM64) && defined(USE_KLEIDIAI) && defined(MLAS_ENABLE_TEST_HOOKS)
++#include "core/mlas/lib/kleidiai/mlasi_kleidiai.h"
++#endif
++
++static void CheckBatchedFilterReuse(MLAS_THREADPOOL* pool) {
++#if defined(MLAS_TARGET_ARM64) && defined(USE_KLEIDIAI) && defined(MLAS_ENABLE_TEST_HOOKS)
++  const auto& cpu = MLAS_CPUIDINFO::GetCPUIDInfo();
++  if (!cpu.HasArm_SME() && !cpu.HasArm_SME2()) {
++    GTEST_SKIP() << "Filter reuse requires SME.";
++  }
++  // Both GEMM dimensions exceed the largest two-vector FP32 tile (128).
++  const int64_t shape[] = {11, 13};
+   const int64_t kernel[] = {1, 7};
+   const int64_t ones[] = {1, 1};
+   const int64_t padding[] = {0, 3, 0, 3};
+-  constexpr size_t batches = 3, channels = 5, filters = 65, spatial = 48;
++  constexpr size_t batches = 3, channels = 5, filters = 157, spatial = 11 * 13;
+   MLAS_ACTIVATION activation{};
+   activation.ActivationKind = MlasReluActivation;
+   for (size_t groups : {1u, 2u}) {
+@@ -28,14 +38,33 @@ TEST(Conv2d_Float, BatchedFilterPaddingTailsAndFallback) {
+         params.BackendKernelSelectorConfig = &config;
+         size_t size = 0;
+         MlasConvPrepare(&params, 2, batches, groups, channels, shape, kernel, ones, padding, ones, shape,
+-                        filters, &activation, &size, false, 0.0f, nullptr);
++                        filters, &activation, &size, false, 0.0f, pool);
+         std::vector<float> scratch(size);
++        const size_t before = ArmKleidiAI::GetReusedConvFilterImagesForTesting();
+         MlasConv(&params, x.data() + 1, w.data() + 1, bias.data() + 1, scratch.data(),
+-                 (enabled ? y : reference).data() + 1, nullptr);
++                 (enabled ? y : reference).data() + 1, pool);
++        EXPECT_EQ(ArmKleidiAI::GetReusedConvFilterImagesForTesting() - before,
++                  enabled && groups == 1 ? batches : 0u);
+       }
+       EXPECT_EQ(reference, y);
+     }
+   }
++#else
++  (void)pool;
++  GTEST_SKIP() << "Requires an Arm64 KleidiAI build with MLAS test hooks.";
++#endif
++}
++
++TEST(Conv2d_Float, BatchedFilterPaddingTailsAndFallback) {
++  CheckBatchedFilterReuse(nullptr);
++}
++
++TEST(Conv2d_Float, BatchedFilterPaddingTailsAndFallbackThreadPool) {
++  auto* pool = GetMlasThreadPool();
++  if (pool == nullptr) {
++    GTEST_SKIP() << "No MLAS thread pool available.";
++  }
++  CheckBatchedFilterReuse(pool);
+ }
+ 
+ TEST(Conv2d_HalfConv, PrepareRespectsBackendSelectorConfig) {

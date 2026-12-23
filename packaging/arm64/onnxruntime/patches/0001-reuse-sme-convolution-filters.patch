@@ -1,0 +1,225 @@
+diff --git a/onnxruntime/core/mlas/lib/kleidiai/convolve_kleidiai.cpp b/onnxruntime/core/mlas/lib/kleidiai/convolve_kleidiai.cpp
+index 0fe529d..a688ef2 100644
+--- a/onnxruntime/core/mlas/lib/kleidiai/convolve_kleidiai.cpp
++++ b/onnxruntime/core/mlas/lib/kleidiai/convolve_kleidiai.cpp
+@@ -791,6 +791,13 @@ ArmKleidiAI::MlasConv(
+         return false;
+     }
+ 
++    if (Parameters->BatchCount > 1 && Parameters->GroupCount == 1 && Parameters->Dimensions == 2 &&
++        !Parameters->ChannelsLast && Parameters->Beta == 0.0f &&
++        Parameters->Algorithm == MlasConvAlgorithmExpandThenGemm &&
++        MlasConvWithReusedFilter(Parameters, Input, Filter, Bias, WorkingBuffer, Output, ThreadPool)) {
++        return true;
++    }
++
+     if(!CheckCapabilitiesSme(Parameters)){
+         // Fallback to Default Mlas
+         return false;
+diff --git a/onnxruntime/core/mlas/lib/kleidiai/mlasi_kleidiai.h b/onnxruntime/core/mlas/lib/kleidiai/mlasi_kleidiai.h
+index 221482c..1214d54 100644
+--- a/onnxruntime/core/mlas/lib/kleidiai/mlasi_kleidiai.h
++++ b/onnxruntime/core/mlas/lib/kleidiai/mlasi_kleidiai.h
+@@ -415,6 +415,10 @@ MlasConvPrepare(MLAS_CONV_PARAMETERS* Parameters,
+                 float Beta,
+                 MLAS_THREADPOOL* ThreadPool);
+ 
++bool
++MlasConvWithReusedFilter(const MLAS_CONV_PARAMETERS* Parameters, const float* Input, const float* Filter,
++                         const float* Bias, float* WorkingBuffer, float* Output, MLAS_THREADPOOL* ThreadPool);
++
+ bool
+ MLASCALL
+ MlasConv(
+diff --git a/onnxruntime/core/mlas/lib/kleidiai/sgemm_kleidiai.cpp b/onnxruntime/core/mlas/lib/kleidiai/sgemm_kleidiai.cpp
+index ef599cf..e6786d5 100644
+--- a/onnxruntime/core/mlas/lib/kleidiai/sgemm_kleidiai.cpp
++++ b/onnxruntime/core/mlas/lib/kleidiai/sgemm_kleidiai.cpp
+@@ -440,9 +440,10 @@ Return Value:
+     }
+ }
+ 
+-bool
+-MLASCALL
+-ArmKleidiAI::MlasGemmBatch(
++namespace ArmKleidiAI {
++
++static bool
++GemmBatchImpl(
+     CBLAS_TRANSPOSE TransA,
+     CBLAS_TRANSPOSE TransB,
+     size_t M,
+@@ -450,7 +451,8 @@ ArmKleidiAI::MlasGemmBatch(
+     size_t K,
+     const MLAS_SGEMM_DATA_PARAMS* Data,
+     size_t BatchSize,
+-    MLAS_THREADPOOL* ThreadPool
++    MLAS_THREADPOOL* ThreadPool,
++    std::byte* PackedFilter
+ )
+ /*++
+ 
+@@ -548,8 +550,12 @@ Return Value:
+         return false;
+     }
+ 
+-    g_kai_tls.lhs_packed.resize(lhs_resize);
+-    LhsPackedData = g_kai_tls.lhs_packed.data();
++    if (PackedFilter) {
++        LhsPackedData = PackedFilter;
++    } else {
++        g_kai_tls.lhs_packed.resize(lhs_resize);
++        LhsPackedData = g_kai_tls.lhs_packed.data();
++    }
+ 
+     // RHS packed buffer: use TLS reusable vector to minimize allocations
+     size_t RhsPackedStride = 0;
+@@ -577,19 +583,25 @@ Return Value:
+         g_kai_tls.rhs_packed.resize(rhs_resize);
+         RhsPackedData = g_kai_tls.rhs_packed.data();
+ 
+-        MlasTrySimpleParallel(ThreadPool, BatchSize * 2, [&](ptrdiff_t batch_idx) {
+-            if (batch_idx & 0x1) {
+-                batch_idx >>= 1;
+-                std::byte* LhsPackedPtr = &(LhsPackedData[LhsPackedStride * batch_idx]);
+-                kai_run_lhs_pack_f32p2vlx1_f32_sme(M, K, mr, kr, sr, 0, Data[batch_idx].A, Data[batch_idx].lda * sizeof(float), LhsPackedPtr);
+-            } else {
+-                batch_idx >>= 1;
+-                std::byte* RhsPackedPtr = &(RhsPackedData[RhsPackedStride * batch_idx]);
+-                ArmKleidiAI::MlasGemmPackB(TransA, TransB, N, K,
+-                                           reinterpret_cast<const float*>(Data[batch_idx].B),
+-                                           Data[batch_idx].ldb, RhsPackedPtr);
++        if (PackedFilter) {
++            if (!ArmKleidiAI::MlasGemmPackB(TransA, TransB, N, K, Data->B, Data->ldb, RhsPackedData)) {
++                return false;
+             }
+-        });
++        } else {
++            MlasTrySimpleParallel(ThreadPool, BatchSize * 2, [&](ptrdiff_t batch_idx) {
++                if (batch_idx & 0x1) {
++                    batch_idx >>= 1;
++                    std::byte* LhsPackedPtr = &(LhsPackedData[LhsPackedStride * batch_idx]);
++                    kai_run_lhs_pack_f32p2vlx1_f32_sme(M, K, mr, kr, sr, 0, Data[batch_idx].A, Data[batch_idx].lda * sizeof(float), LhsPackedPtr);
++                } else {
++                    batch_idx >>= 1;
++                    std::byte* RhsPackedPtr = &(RhsPackedData[RhsPackedStride * batch_idx]);
++                    ArmKleidiAI::MlasGemmPackB(TransA, TransB, N, K,
++                                               reinterpret_cast<const float*>(Data[batch_idx].B),
++                                               Data[batch_idx].ldb, RhsPackedPtr);
++                }
++            });
++        }
+     }
+ 
+     // tile iteration dimensions
+@@ -697,3 +709,65 @@ Return Value:
+     });
+     return true;
+ }
++
++}  // namespace ArmKleidiAI
++
++bool
++MLASCALL
++ArmKleidiAI::MlasGemmBatch(
++    CBLAS_TRANSPOSE TransA,
++    CBLAS_TRANSPOSE TransB,
++    size_t M,
++    size_t N,
++    size_t K,
++    const MLAS_SGEMM_DATA_PARAMS* Data,
++    size_t BatchSize,
++    MLAS_THREADPOOL* ThreadPool
++)
++{
++    return GemmBatchImpl(TransA, TransB, M, N, K, Data, BatchSize, ThreadPool, nullptr);
++}
++
++void MlasConvIm2Col(const MLAS_CONV_PARAMETERS*, const float*, float*, size_t, size_t, size_t, size_t);
++
++bool
++ArmKleidiAI::MlasConvWithReusedFilter(const MLAS_CONV_PARAMETERS* Parameters, const float* Input, const float* Filter,
++                                     const float* Bias, float* WorkingBuffer, float* Output, MLAS_THREADPOOL* ThreadPool)
++{
++    const auto M = Parameters->FilterCount;
++    const auto N = Parameters->OutputSize;
++    const auto K = Parameters->K;
++    const auto& kernel = sgemm_gemm.ukernel;
++    if (M < kernel.get_m_step() || N < kernel.get_n_step() || K == 0) {
++        return false;
++    }
++    const auto mr = kernel.get_mr();
++    const auto kr = kernel.get_kr();
++    const auto sr = kernel.get_sr();
++    if (kr != 1 || sr != 1 || !mr || M > SIZE_MAX - (mr - 1) ||
++        MlasDivRoundup(M, mr) * mr > SIZE_MAX / sizeof(float) / K) {
++        return false;
++    }
++    // The same NCHW filter is the left operand of every image's GEMM.
++    // Own its packing only for this call; the next call may reuse the address for other weights.
++    const auto bytes = kai_get_lhs_packed_size_lhs_pack_f32p2vlx1_f32_sme(M, K, mr, kr, sr);
++    std::vector<std::byte> packed(bytes);
++    kai_run_lhs_pack_f32p2vlx1_f32_sme(M, K, mr, kr, sr, 0, Filter, K * sizeof(float), packed.data());
++    MLAS_SGEMM_DATA_PARAMS data;
++    data.A = Filter;
++    data.lda = K;
++    data.B = WorkingBuffer;
++    data.ldb = N;
++    data.ldc = N;
++    for (size_t image = 0; image < Parameters->BatchCount; ++image) {
++        MlasConvIm2Col(Parameters, Input, WorkingBuffer, 0, K, 0, N);
++        data.C = Output;
++        if (!GemmBatchImpl(CblasNoTrans, CblasNoTrans, M, N, K, &data, 1, ThreadPool, packed.data())) {
++            return false;
++        }
++        MlasActivation(Parameters->Activation, Output, Bias, M, N, N);
++        Input += Parameters->InputChannels * Parameters->InputSize;
++        Output += M * N;
++    }
++    return true;
++}
+diff --git a/onnxruntime/test/mlas/unittest/test_conv2d.cpp b/onnxruntime/test/mlas/unittest/test_conv2d.cpp
+index 55d0370..7435587 100644
+--- a/onnxruntime/test/mlas/unittest/test_conv2d.cpp
++++ b/onnxruntime/test/mlas/unittest/test_conv2d.cpp
+@@ -4,6 +4,40 @@
+ #include "test_conv2d.h"
+ #include "test_conv2d_fixture.h"
+ 
++TEST(Conv2d_Float, BatchedFilterPaddingTailsAndFallback) {
++  const int64_t shape[] = {4, 12};
++  const int64_t kernel[] = {1, 7};
++  const int64_t ones[] = {1, 1};
++  const int64_t padding[] = {0, 3, 0, 3};
++  constexpr size_t batches = 3, channels = 5, filters = 65, spatial = 48;
++  MLAS_ACTIVATION activation{};
++  activation.ActivationKind = MlasReluActivation;
++  for (size_t groups : {1u, 2u}) {
++    const size_t images = batches * groups;
++    std::vector<float> x(images * channels * spatial + 1), w(groups * filters * channels * 7 + 1);
++    std::vector<float> y(images * filters * spatial + 1), reference(y.size());
++    std::vector<float> bias(groups * filters + 1);
++    for (size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float>(static_cast<int>(i % 13) - 6);
++    for (size_t i = 0; i < bias.size(); ++i) bias[i] = static_cast<float>(i % 5);
++    for (int pass : {0, 1}) {
++      for (size_t i = 0; i < w.size(); ++i) w[i] = static_cast<float>(static_cast<int>((i + pass) % 11) - 5);
++      for (bool enabled : {false, true}) {
++        MLAS_BACKEND_KERNEL_SELECTOR_CONFIG config;
++        config.use_kleidiai = enabled;
++        MLAS_CONV_PARAMETERS params{};
++        params.BackendKernelSelectorConfig = &config;
++        size_t size = 0;
++        MlasConvPrepare(&params, 2, batches, groups, channels, shape, kernel, ones, padding, ones, shape,
++                        filters, &activation, &size, false, 0.0f, nullptr);
++        std::vector<float> scratch(size);
++        MlasConv(&params, x.data() + 1, w.data() + 1, bias.data() + 1, scratch.data(),
++                 (enabled ? y : reference).data() + 1, nullptr);
++      }
++      EXPECT_EQ(reference, y);
++    }
++  }
++}
++
+ TEST(Conv2d_HalfConv, PrepareRespectsBackendSelectorConfig) {
+   const int64_t input_shape[] = {5, 5};
+   const int64_t kernel_shape[] = {3, 3};
