@@ -361,7 +361,12 @@
 {/if}
 {#if batch.cancelError}<p role="alert">{batch.cancelError}</p>{/if}
 {#if batch.outcomes.length}
-  <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} people={library?.people ?? []}>
+  <BatchOutcomes
+    outcomes={batch.outcomes}
+    succeeded={batch.succeeded}
+    people={library?.people ?? []}
+    unassigned={library?.unassigned ?? []}
+  >
     {#snippet action(outcome: BatchOutcome)}
       {#if batch.canRetry(outcome.item)}
         <button type="button" class="ui-button" onclick={() => batch.retry(outcome.item)}>{label("retry")}</button>

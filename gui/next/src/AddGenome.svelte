@@ -534,7 +534,7 @@
               {#each members as member (key(member.file))}
                 {#if member.receipt}
                   {@const file = owner?.files.find(({ id }) => id === member.receipt?.file_id)}
-                  {#if installed && file}<AddIndex {file} />{/if}
+                  {#if installed && file}<AddIndex {file} person={owner} />{/if}
                   {#if omittedAddedFiles.has(member.receipt.file_id)}<p role="status">
                       {message("next.library.limit.added")}
                     </p>{/if}

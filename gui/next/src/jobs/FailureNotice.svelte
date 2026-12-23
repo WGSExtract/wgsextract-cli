@@ -7,12 +7,13 @@
   import { desktopToken } from "../settings/api.ts";
   import { dependencyTarget } from "../settings/dependency-route.ts";
   import type { Diagnostic } from "../tools/api.ts";
-  import { repairTarget } from "../tools/context.ts";
+  import { repairTarget, type RepairContext } from "../tools/context.ts";
   import { diagnosticAdvice, plainFailure, type FailureAdvice } from "./failure-advice.ts";
   import { jobsText } from "./text.ts";
 
   let {
     diagnostic,
+    repairContext,
     advice,
     op = "",
     fallback,
@@ -23,6 +24,7 @@
     onFolderAllowed,
   }: {
     diagnostic?: Partial<Diagnostic>;
+    repairContext?: RepairContext;
     advice?: FailureAdvice;
     op?: string;
     fallback?: string;
@@ -34,7 +36,7 @@
   } = $props();
   const explanation = $derived(diagnosticAdvice(diagnostic, advice));
   const title = $derived(plainFailure(diagnostic, advice, fallback ?? jobsText.unknownDiagnostic));
-  const repair = $derived(diagnostic && repairTarget(diagnostic, op));
+  const repair = $derived(diagnostic && repairTarget(diagnostic, op, repairContext));
   const allowFolder = $derived(
     diagnostic?.code === "path_not_allowed" && diagnostic.field === "outdir" && diagnostic.path
       ? diagnostic.path
