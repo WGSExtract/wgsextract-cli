@@ -31,7 +31,7 @@ if (-not $existing) {
 }
 Set-Content -Encoding ascii -LiteralPath (Join-Path $bin "wgsextract.cmd") -Value @(
     "@echo off",
-    "pixi run --manifest-path `"%~dp0..\app\pixi.toml`" wgsextract %*"
+    "pixi run --no-install --frozen --environment default --manifest-path `"%~dp0..\app\pixi.toml`" wgsextract %*"
 )
 
 # As setup does, save Pixi's activation so the runner starts the CLI with the
@@ -47,7 +47,7 @@ Push-Location $repo
 try {
     $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
     [Console]::OutputEncoding = $OutputEncoding
-    $hook = & pixi shell-hook --json --frozen | Out-String
+    $hook = & pixi shell-hook --json --frozen --environment default | Out-String
     if ($LASTEXITCODE -ne 0) { throw "pixi shell-hook failed" }
     $hook | & $python -X utf8 $installedCli capture $activation
     if ($LASTEXITCODE -ne 0) { throw "could not save it" }
