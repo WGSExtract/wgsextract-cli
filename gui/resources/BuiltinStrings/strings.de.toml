@@ -316,7 +316,9 @@
 "app.nextSetup.updateAvailable" = "Update verfügbar: %{version}"  # i18n-source-hash:f4e1d476
 "app.nextSetup.updateCheck" = "Nach Updates suchen…"  # i18n-source-hash:e7acf742
 "app.nextSetup.updateCurrent" = "Du verwendest die neueste Version."  # i18n-source-hash:af04d57a
+"app.nextSetup.updateNeeded" = "Die Analyseprogramme müssen aktualisiert werden. Führen Sie die Einrichtung aus, um WGS Extract fertig zu aktualisieren."  # i18n-source-hash:b5c4faca
 "app.nextSetup.updateNotes" = "Versionshinweise"  # i18n-source-hash:cd5af734
+"app.nextSetup.updateOffline" = "Die Einrichtung benötigt Netzwerkzugriff. Sie können weiterhin Ihre Bibliothek und gespeicherten Ergebnisse ansehen."  # i18n-source-hash:424d1099
 "app.nextSetup.updateOpenAbout" = "Programminfo öffnen"  # i18n-source-hash:1f552608
 "app.page.empty.title" = "Keine Seiten"  # i18n-source-hash:d269aee1
 "app.pathPicker.chooseButton.title" = "Auswählen..."  # i18n-source-hash:1f77e839
