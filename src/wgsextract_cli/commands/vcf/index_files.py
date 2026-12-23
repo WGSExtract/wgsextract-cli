@@ -490,7 +490,9 @@ def run_vcf_sort(params: VcfSortParams) -> None:
             dir=final.parent, prefix=".wgse_publish_"
         ) as staging,
         tool_directory(
-            Path(work_dir), always=tool_cannot_open(vcf) or tool_cannot_open(final)
+            Path(work_dir),
+            always=tool_cannot_open(vcf)
+            or tool_cannot_open(Path(staging, "sorted.vcf.gz")),
         ) as cwd,
     ):
         staged = Path(staging, "sorted.vcf.gz")
