@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import stat
 import zlib
+from os import fspath
 from pathlib import Path
 from typing import Literal
 
@@ -30,6 +31,15 @@ def alignment_format(file: Path) -> AlignmentFormat | None:
     except (OSError, EOFError, zlib.error):
         pass  # The alignment tool reports unreadable inputs.
     return None
+
+
+def written_index(path: PathInput, *, fmt: str | None = None) -> str:
+    """The index ``--write-index`` writes beside a BAM or CRAM: x.bam.bai or
+    x.cram.crai. Unnamed, samtools would write a CSI for BAM, which htsjdk
+    tools such as GATK can't read."""
+    file = fspath(path)
+    cram = fmt == "cram" if fmt else file.lower().endswith(".cram")
+    return file + (".crai" if cram else ".bai")
 
 
 def alignment_sidecars(

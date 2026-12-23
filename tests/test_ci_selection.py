@@ -2245,12 +2245,12 @@ def test_3038_embedded_script_forms_select_the_reader(
 @pytest.mark.parametrize(
     ("changed", "test"),
     [
-        ("server/worker.py", "tests/test_network_mode.py"),
-        ("main.py", "tests/test_resource_mirrors.py"),
+        ("src/wgsextract_cli/server/worker.py", "tests/test_network_mode.py"),
+        ("src/wgsextract_cli/main.py", "tests/test_resource_mirrors.py"),
     ],
 )
 def test_3030_child_imports_select_real_readers(changed: str, test: str) -> None:
-    assert test in select_tests([f"src/wgsextract_cli/{changed}"])
+    assert test in select_tests([changed])
 
 
 def _script_imports(tree: ast.Module) -> set[str]:

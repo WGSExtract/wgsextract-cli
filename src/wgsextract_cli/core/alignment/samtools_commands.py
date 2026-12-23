@@ -17,6 +17,9 @@ from wgsextract_cli.core.alignment._host_memory import (
 from wgsextract_cli.core.alignment._host_memory import (
     parse_memory as parse_memory,
 )
+from wgsextract_cli.core.alignment._index_sidecars import (
+    written_index as written_index,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.file_limits import open_file_limit_hint, raise_nofile_limit
@@ -39,15 +42,6 @@ def alignment_index(path: PathInput) -> str | None:
         (str(index) for index in alignment_index_candidates(path) if index.exists()),
         None,
     )
-
-
-def written_index(path: PathInput, *, fmt: str | None = None) -> str:
-    """The index ``--write-index`` writes beside a BAM or CRAM: x.bam.bai or
-    x.cram.crai. Unnamed, samtools would write a CSI for BAM, which htsjdk
-    tools such as GATK can't read."""
-    file = fspath(path)
-    cram = fmt == "cram" if fmt else file.lower().endswith(".cram")
-    return file + (".crai" if cram else ".bai")
 
 
 def indexed_output(path: PathInput) -> str:
