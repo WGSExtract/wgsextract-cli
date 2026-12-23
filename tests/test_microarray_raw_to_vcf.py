@@ -16,6 +16,7 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.errors import DownloadRequired
 from wgsextract_cli.core.imputation_panel import ChromosomePanel
 from wgsextract_cli.core.microarray.raw_to_vcf import convert_raw_to_panel_vcf
+from wgsextract_cli.core.tool_catalog import imputation_host_supported
 from wgsextract_cli.core.utils import MissingDependencyError, UsageError, run_command
 
 needs_htslib = pytest.mark.skipif(
@@ -343,6 +344,9 @@ def test_liftover_reserves_ambiguous_destinations_and_complements_inversions(
 
 
 @needs_htslib
+@pytest.mark.skipif(
+    not imputation_host_supported(), reason="requires a supported imputation host"
+)
 def test_raw_input_without_ref_uses_configured_default_reference_library(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -423,6 +427,9 @@ def test_raw_input_without_ref_uses_configured_default_reference_library(
 
 
 @needs_htslib
+@pytest.mark.skipif(
+    not imputation_host_supported(), reason="requires a supported imputation host"
+)
 def test_missing_liftover_chain_exits_with_missing_prerequisite_code_3(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

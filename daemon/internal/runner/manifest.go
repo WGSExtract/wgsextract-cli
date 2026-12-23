@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 
@@ -598,11 +599,11 @@ func FindConfigEditorControl(manifest *BundleManifest, controlID string) (*Contr
 // HTTP manifest loaders keep using LoadManifestFromRootWithOptions unchanged.
 func manifestFolderDiagnostic(root string, err error) error {
 	// Unix resolves accepted bundle roots first; a link error names something inside.
-	if runtime.GOOS != "windows" {
+	if err == nil || runtime.GOOS != "windows" {
 		return err
 	}
-	if err == nil {
-		return nil
+	if !errors.Is(err, confined.ErrSymlink) && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	link, target := confined.RootLinkHint(root)
 	if link == "" {

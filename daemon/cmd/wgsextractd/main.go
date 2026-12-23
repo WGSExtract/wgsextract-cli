@@ -332,6 +332,7 @@ func runServe(args []string) error {
 	pm := runner.NewProcessManager(runner.ProcessManagerOptions{})
 
 	var (
+		desktopShutdown    bool
 		nativeJobMgr       *jobs.Manager
 		nativeLibrarySvc   *library.Service
 		mcpJobMgr          *jobs.Manager
@@ -588,6 +589,9 @@ func runServe(args []string) error {
 			}
 			nativeJobMgr = mgr
 			defer func() {
+				if desktopShutdown {
+					return
+				}
 				closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
 				_ = nativeJobMgr.Close(closeCtx)
 				closeCancel()
@@ -629,11 +633,14 @@ func runServe(args []string) error {
 				return fmt.Errorf("init ephemeral MCP job manager: %w", merr)
 			}
 			mcpJobMgr = mgr
+			defer os.RemoveAll(mcpTempDir)
 			defer func() {
+				if desktopShutdown {
+					return
+				}
 				closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
 				_ = mcpJobMgr.Close(closeCtx)
 				closeCancel()
-				_ = os.RemoveAll(mcpTempDir)
 			}()
 		}
 	}
@@ -754,12 +761,18 @@ func runServe(args []string) error {
 		}
 	}
 
+	var serveErr error
 	select {
-	case err := <-errCh:
-		return err
+	case serveErr = <-errCh:
 	case <-serveCtx.Done():
 	}
-
+	if injectedByLauncher && !*cliOnly {
+		desktopShutdown = true
+		return errors.Join(serveErr, srv.ShutdownDesktop(httpSrv, nativeJobMgr, mcpJobMgr))
+	}
+	if serveErr != nil {
+		return serveErr
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return httpSrv.Shutdown(ctx)
