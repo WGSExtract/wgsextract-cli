@@ -1,0 +1,381 @@
+--- a/htslib-1.25/cram/cram_io.c
++++ b/htslib-1.25/cram/cram_io.c
+@@ -112,8 +112,4 @@
+ #include "../hts_internal.h"
+ 
+-#ifndef PATH_MAX
+-#define PATH_MAX FILENAME_MAX
+-#endif
+-
+ #define TRIAL_SPAN 70
+ #define NTRIALS 3
+@@ -2237,4 +2233,19 @@
+ }
+ 
++static char *cram_fai_path(const char *fn) {
++    size_t len = strlen(fn);
++    if (len > SIZE_MAX - sizeof(".fai")) {
++        errno = EOVERFLOW;
++        return NULL;
++    }
++
++    char *path = malloc(len + sizeof(".fai"));
++    if (path) {
++        memcpy(path, fn, len);
++        memcpy(path + len, ".fai", sizeof(".fai"));
++    }
++    return path;
++}
++
+ /*
+  * Opens a reference fasta file as a BGZF stream, allowing for
+@@ -2252,10 +2263,11 @@
+ 
+     if (!is_md5 && !hisremote(fn)) {
+-        char fai_file[PATH_MAX];
+-
+-        snprintf(fai_file, PATH_MAX, "%s.fai", fn);
+-        if (access(fai_file, R_OK) != 0)
+-            if (fai_build(fn) != 0)
+-                return NULL;
++        char *fai_file = cram_fai_path(fn);
++        if (!fai_file)
++            return NULL;
++        int missing = access(fai_file, R_OK) != 0;
++        free(fai_file);
++        if (missing && fai_build(fn) != 0)
++            return NULL;
+     }
+ 
+@@ -2285,5 +2297,6 @@
+ static refs_t *refs_load_fai(refs_t *r_orig, const char *fn, int is_err) {
+     hFILE *fp = NULL;
+-    char fai_fn[PATH_MAX];
++    const char *fai_fn;
++    char *fai_alloc = NULL;
+     char line[8192];
+     refs_t *r = r_orig;
+@@ -2308,5 +2321,5 @@
+             goto err;
+         fn_delim += strlen(HTS_IDX_DELIM);
+-        snprintf(fai_fn, PATH_MAX, "%s", fn_delim);
++        fai_fn = fn_delim;
+     } else {
+         /* An index file was provided, instead of the actual reference file */
+@@ -2316,10 +2329,11 @@
+                     goto err;
+             }
+-            snprintf(fai_fn, PATH_MAX, "%s", fn);
++            fai_fn = fn;
+         } else {
+         /* Only the reference file provided. Get the index file name from it */
+             if (!(r->fn = string_dup(r->pool, fn)))
+                 goto err;
+-            snprintf(fai_fn, PATH_MAX, "%.*s.fai", PATH_MAX-5, fn);
++            if (!(fai_fn = fai_alloc = cram_fai_path(fn)))
++                goto err;
+         }
+     }
+@@ -2329,5 +2343,4 @@
+         goto err;
+     }
+-
+     if (!(fp = hopen(fai_fn, "r"))) {
+         hts_log_error("Failed to open index file '%s'", fai_fn);
+@@ -2336,4 +2349,7 @@
+         goto err;
+     }
++    free(fai_alloc);
++    fai_alloc = NULL;
++
+     while (hgets(line, 8192, fp) != NULL) {
+         ref_entry *e = malloc(sizeof(*e));
+@@ -2423,4 +2439,5 @@
+ 
+  err:
++    free(fai_alloc);
+     if (fp)
+         hclose_abruptly(fp);
+@@ -2627,62 +2644,44 @@
+  * Any remaining parts of filename are added to the end with /%s.
+  */
+-static int expand_cache_path(char *path, char *dir, const char *fn) {
+-    char *cp, *start = path;
+-    size_t len;
+-    size_t sz = PATH_MAX;
+-
++static char *expand_cache_path(const char *dir, const char *fn) {
++    const char *cp;
++    kstring_t path = KS_INITIALIZE;
+     while ((cp = strchr(dir, '%'))) {
+-        if (cp-dir >= sz) return -1;
+-        strncpy(path, dir, cp-dir);
+-        path += cp-dir;
+-        sz -= cp-dir;
+-
+-        if (*++cp == 's') {
+-            len = strlen(fn);
+-            if (len >= sz) return -1;
+-            strcpy(path, fn);
+-            path += len;
+-            sz -= len;
+-            fn += len;
+-            cp++;
++        if (kputsn(dir, cp-dir, &path) < 0)
++            goto err;
++        dir = cp++;
++
++        if (*cp == 's') {
++            if (kputs(fn, &path) < 0)
++                goto err;
++            fn += strlen(fn);
++            dir = cp+1;
+         } else if (*cp >= '0' && *cp <= '9') {
+             char *endp;
+-            long l;
+-
+-            l = strtol(cp, &endp, 10);
+-            l = MIN(l, strlen(fn));
++            size_t len = MIN((size_t) strtol(cp, &endp, 10), strlen(fn));
+             if (*endp == 's') {
+-                if (l >= sz) return -1;
+-                strncpy(path, fn, l);
+-                path += l;
+-                fn += l;
+-                sz -= l;
+-                *path = 0;
+-                cp = endp+1;
+-            } else {
+-                if (sz < 3) return -1;
+-                *path++ = '%';
+-                *path++ = *cp++;
++                if (kputsn(fn, len, &path) < 0)
++                    goto err;
++                fn += len;
++                dir = endp+1;
+             }
+-        } else {
+-            if (sz < 3) return -1;
+-            *path++ = '%';
+-            *path++ = *cp++;
+-        }
+-        dir = cp;
+-    }
+-
+-    len = strlen(dir);
+-    if (len >= sz) return -1;
+-    strcpy(path, dir);
+-    path += len;
+-    sz -= len;
+-
+-    len = strlen(fn) + ((*fn && path > start && path[-1] != '/') ? 1 : 0);
+-    if (len >= sz) return -1;
+-    if (*fn && path > start && path[-1] != '/')
+-        *path++ = '/';
+-    strcpy(path, fn);
+-    return 0;
++        }
++
++        if (dir < cp) {
++            // An unrecognized escape is literal.
++            if (kputc('%', &path) < 0 || (*cp && kputc(*cp++, &path) < 0))
++                goto err;
++            dir = cp;
++        }
++    }
++    if (kputs(dir, &path) < 0 ||
++        (*fn && path.l && path.s[path.l-1] != '/' && kputc('/', &path) < 0) ||
++        kputs(fn, &path) < 0)
++        goto err;
++    return ks_release(&path);
++
++ err:
++    ks_free(&path);
++    return NULL;
+ }
+ 
+@@ -2724,9 +2723,9 @@
+     sam_hrec_type_t *ty;
+     sam_hrec_tag_t *tag;
+-    char path[PATH_MAX];
++    char *path = NULL;
+     kstring_t path_tmp = KS_INITIALIZE;
+     char *local_cache = getenv("REF_CACHE");
+     mFILE *mf;
+-    int local_path = 0;
++    struct stat sb;
+ 
+     hts_log_info("Running cram_populate_ref on fd %p, id %d", (void *)fd, id);
+@@ -2744,26 +2743,19 @@
+ 
+     /* Use cache if available */
+-    if (local_cache && *local_cache) {
+-        struct stat sb;
+-        if (expand_cache_path(path, local_cache, tag->str+3) == 0 &&
+-            stat(path, &sb) == 0)
+-            // Found it in the local cache
+-            local_path = 1;
++    if (local_cache && *local_cache &&
++        (path = expand_cache_path(local_cache, tag->str+3)) &&
++        stat(path, &sb) != 0) {
++        free(path);
++        path = NULL;
+     }
+ 
+ #ifndef HAVE_MMAP
+-    char *path2;
+     /* Search local files in REF_PATH; we can open them and return as above */
+-    if (!local_path && (path2 = find_path(tag->str+3, ref_path))) {
+-        int len = snprintf(path, PATH_MAX, "%s", path2);
+-        free(path2);
+-        if (len > 0 && len < PATH_MAX) // in case it's too long
+-            local_path = 1;
+-    }
++    if (!path)
++        path = find_path(tag->str+3, ref_path);
+ #endif
+ 
+     /* Found via REF_CACHE or local REF_PATH file */
+-    if (local_path) {
+-        struct stat sb;
++    if (path) {
+         BGZF *fp;
+ 
+@@ -2775,8 +2767,18 @@
+ 
+             r->fn = string_dup(fd->refs->pool, path);
++            free(path);
++            if (!r->fn) {
++                bgzf_close(fp);
++                return -1;
++            }
+ 
+-            if (fd->refs->fp)
+-                if (bgzf_close(fd->refs->fp) != 0)
++            if (fd->refs->fp) {
++                int ret = bgzf_close(fd->refs->fp);
++                fd->refs->fp = NULL;
++                if (ret != 0) {
++                    bgzf_close(fp);
+                     return -1;
++                }
++            }
+             fd->refs->fp = fp;
+             fd->refs->fn = r->fn;
+@@ -2788,4 +2790,5 @@
+             return 0;
+         }
++        free(path);
+     }
+ 
+@@ -2859,5 +2862,5 @@
+         hFILE *fp;
+ 
+-        if (expand_cache_path(path, local_cache, tag->str+3) < 0) {
++        if (!(path = expand_cache_path(local_cache, tag->str+3))) {
+             return 0; // Not fatal - we have the data already so keep going.
+         }
+@@ -2867,8 +2870,8 @@
+         fp = hts_open_tmpfile(path, "wx", &path_tmp);
+         if (!fp) {
+-            perror(path_tmp.s);
+-            free(path_tmp.s);
+-
+             // Not fatal - we have the data already so keep going.
++            perror(path);
++            free(path);
++            free(path_tmp.s);
+             return 0;
+         }
+@@ -2883,4 +2886,5 @@
+             unlink(path_tmp.s);
+             free(path_tmp.s);
++            free(path);
+             return -1;
+         }
+@@ -2895,4 +2899,5 @@
+             unlink(path_tmp.s);
+             free(path_tmp.s);
++            free(path);
+             return -1;
+         }
+@@ -2906,4 +2911,5 @@
+             unlink(path_tmp.s);
+         }
++        free(path);
+     }
+ 
+@@ -4579,39 +4585,30 @@
+ 
+ /*
+- * Converts 'in' to a full pathname to store in out.
+- * Out must be at least PATH_MAX bytes long.
++ * Returns a full pathname, preserving the input if the cwd is unavailable.
+  */
+-static void full_path(char *out, char *in) {
++static char *full_path(const char *in) {
+     size_t in_l = strlen(in);
+-    if (hisremote(in)) {
+-        if (in_l > PATH_MAX) {
+-            hts_log_error("Reference path is longer than %d", PATH_MAX);
+-            return;
+-        }
+-        strncpy(out, in, PATH_MAX-1);
+-        out[PATH_MAX-1] = 0;
+-        return;
+-    }
+-    if (*in == '/' ||
++    if (hisremote(in) || *in == '/' ||
++#ifdef _WIN32
++        *in == '\\' ||
++#endif
+         // Windows paths
+         (in_l > 3 && toupper_c(*in) >= 'A'  && toupper_c(*in) <= 'Z' &&
+-         in[1] == ':' && (in[2] == '/' || in[2] == '\\'))) {
+-        strncpy(out, in, PATH_MAX-1);
+-        out[PATH_MAX-1] = 0;
+-    } else {
+-        size_t len;
+-
+-        // unable to get dir or out+in is too long
+-        if (!getcwd(out, PATH_MAX) ||
+-            (len = strlen(out))+1+strlen(in) >= PATH_MAX) {
+-            strncpy(out, in, PATH_MAX-1);
+-            out[PATH_MAX-1] = 0;
+-            return;
+-        }
++         in[1] == ':' && (in[2] == '/' || in[2] == '\\')))
++        return strdup(in);
+ 
+-        snprintf(out+len, PATH_MAX - len, "/%s", in);
+-
+-        // FIXME: cope with `pwd`/../../../foo.fa ?
++    // FIXME: cope with `pwd`/../../../foo.fa ?
++    char *cwd = getcwd(NULL, 0);
++    if (!cwd)
++        return errno == ENOMEM ? NULL : strdup(in);
++
++    kstring_t path = KS_INITIALIZE;
++    int ret = kputs(cwd, &path);
++    free(cwd);
++    if (ret < 0 || kputc('/', &path) < 0 || kputsn(in, in_l, &path) < 0) {
++        ks_free(&path);
++        return NULL;
+     }
++    return ks_release(&path);
+ }
+ 
+@@ -4713,7 +4710,10 @@
+ 
+             if (fd->ref_fn) {
+-                char ref_fn[PATH_MAX];
+-                full_path(ref_fn, fd->ref_fn);
+-                if (sam_hdr_update_line(hdr, "SQ", "SN", hdr->hrecs->ref[i].name, "UR", ref_fn, NULL))
++                char *ref_fn = full_path(fd->ref_fn);
++                if (!ref_fn)
++                    return -1;
++                int ret = sam_hdr_update_line(hdr, "SQ", "SN", hdr->hrecs->ref[i].name, "UR", ref_fn, NULL);
++                free(ref_fn);
++                if (ret)
+                     return -1;
+             }

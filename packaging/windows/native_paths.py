@@ -125,7 +125,35 @@ def exercise(executable: Path, root: Path, *, cwd: Path) -> bytes:
         command("index", output)
         if not Path(str(output) + ".bai").is_file():
             raise AssertionError("samtools did not publish its index")
-        return command("view", "--no-PG", "-h", output)
+        bam_records = command("view", "--no-PG", "-h", output)
+        command("faidx", reference)
+        index = reference.with_suffix(".fa.fai")
+        index_contents = index.read_bytes()
+        custom_index = root / "custom.fai"
+        custom_index.write_bytes(index_contents)
+        cram = root / "reads.cram"
+        decoded = []
+        reference_options = (
+            ("-T", reference),
+            ("--output-fmt-option", f"reference={reference}"),
+            ("--output-fmt-option", f"reference={reference}##idx##{custom_index}"),
+        )
+        expected_uri = b"UR:" + str(reference).encode("utf-8")
+        for options in reference_options:
+            command("view", "--no-PG", "-C", *options, "-o", cram, sam)
+            header = command("view", "--no-PG", "-H", cram)
+            if not any(
+                expected_uri in line.split(b"\t")
+                for line in header.splitlines()
+                if line.startswith(b"@SQ\t")
+            ):
+                raise AssertionError("CRAM header lost the reference filename")
+            # No -T here: exercise lookup of the complete @SQ UR path.
+            records = command("view", "--no-PG", cram)
+            if not records:
+                raise AssertionError("CRAM did not decode any records")
+            decoded.append(records)
+        return bam_records + index_contents + b"".join(decoded)
     if name == "samblaster":
         output = root / "marked.sam"
         command("-i", sam, "-o", output)

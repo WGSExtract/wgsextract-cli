@@ -16,12 +16,13 @@ source:
       - patches/0002-bounded-cram-stop-copy.patch
       - patches/0003-vector-bam-sequence-packing.patch
       - patches/0004-reuse-cram-buffers.patch
+      - patches/0005-cram-reference-paths.patch
   - url: ${{ pins.mimalloc.url }}
     sha256: ${{ pins.mimalloc.sha256 }}
     target_directory: mimalloc
 
 build:
-  number: 5
+  number: 6
   string: wgse_${{ build_number }}
   script:
     # MSYS2 UCRT64 builds it (see ../env.sh); MSYS2_ROOT says where it is.

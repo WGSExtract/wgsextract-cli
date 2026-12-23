@@ -37,7 +37,7 @@ are not accepted for post-build resource editing.
 | Package / executables | Previous path manifest | Build coverage |
 | --- | --- | --- |
 | htslib: bgzip, tabix, htsfile | Neither setting | Compression, indexing, format detection |
-| samtools: samtools, samtools-mimalloc | Neither setting | BAM conversion, sorting, indexing |
+| samtools: samtools, samtools-mimalloc | Neither setting | BAM conversion, sorting, indexing; CRAM round trips and reference index lookup |
 | bcftools | Neither setting; plugins are not built | VCF sorting, temporary files, indexing, decoded records |
 | bwa | Neither setting | Index names/bytes and alignment records |
 | bwa-mem2: dispatcher, SSE4.1, SSE4.2, AVX, AVX2, AVX512BW | Neither setting | Every binary's resources/code/data; runnable variants and dispatcher do real index/alignment checks |
@@ -72,9 +72,12 @@ BWA's shared-memory command is disabled by the Windows recipe. Other inspected
 `strcpy`/`sprintf` sites in BWA and minimap2 use length-sized allocations; sequence
 annotation/name buffers are not filesystem paths and were not changed.
 
-**Known limits:** HTSlib 1.24 and 1.25 still truncate some CRAM reference `.fai`
-names to `PATH_MAX`; long-reference CRAM encoding is tracked in #3005. The
-samtools/BCF reheader and collate helpers also retain bounded Windows temporary
+The Windows HTSlib 1.24 and 1.25 recipes also replace fixed-size CRAM reference
+path buffers. The samtools gate checks default and explicit FASTA indexes,
+verifies the complete reference path in the CRAM header, and decodes without an
+explicit reference argument.
+
+**Known limits:** The samtools/BCF reheader and collate helpers retain bounded Windows temporary
 path probes; those unqualified subcommands are not covered by the BAM/VCF gate.
 The recorded source sweep is not a proof that every subcommand accepts every
 Windows path. NTFS, live cloud placeholders and suspend/resume require separate

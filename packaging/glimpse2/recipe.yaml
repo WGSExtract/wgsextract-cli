@@ -21,9 +21,10 @@ source:
       - ../windows/recipes/htslib/patches/0001-bounded-cram-stop-copy.patch
       - ../windows/recipes/htslib/patches/0002-vector-bam-sequence-packing.patch
       - ../windows/recipes/htslib/patches/1.25/0003-reuse-cram-buffers.patch
+      - ../windows/recipes/htslib/patches/0004-cram-reference-paths.patch
 
 build:
-  number: 0
+  number: 1
   string: win64_wgse_${{ build_number }}
   script:
     # MSYS2 UCRT64 builds it (see ../windows/recipes/env.sh); MSYS2_ROOT says where it is.

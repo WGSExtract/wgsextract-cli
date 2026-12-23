@@ -14,9 +14,10 @@ source:
     - ../../../windows/recipes/htslib/patches/0002-vector-bam-sequence-packing.patch
     - ../../../windows/recipes/htslib/patches/0003-reuse-cram-buffers.patch
     - patches/0001-character-device-flush.patch
+    - ../../../windows/recipes/htslib/patches/0004-cram-reference-paths.patch
 
 build:
-  number: 2
+  number: 3
   string: wgse_arm64_${{ build_number }}
   script:
     content:
