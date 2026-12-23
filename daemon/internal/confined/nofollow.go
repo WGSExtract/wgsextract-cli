@@ -60,6 +60,12 @@ func (m FileMeta) ObjectID() ObjectID {
 	return ObjectID{Dev: m.Dev, Ino: m.Ino, Ino128: m.Ino128}
 }
 
+// CompleteID returns ObjectID if it proves that two names mean one object. Use
+// it to permit an action; a match on Ino alone may only refuse one.
+func (m FileMeta) CompleteID() (ObjectID, bool) {
+	return m.ObjectID(), !m.Ino128Unavailable && (m.Dev != 0 || m.Ino != 0)
+}
+
 func validateSingleName(name string) error {
 	if name == "" || name == "." || name == ".." ||
 		strings.ContainsAny(name, "/\\\x00") {

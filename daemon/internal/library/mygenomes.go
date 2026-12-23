@@ -118,10 +118,19 @@ type MyGenomesEntry struct {
 	Raw              map[string]any
 }
 
-// FileIdentity captures the verified kernel (dev, ino) identity of a regular file.
+// FileIdentity captures the verified kernel identity of a regular file.
 type FileIdentity struct {
-	Dev uint64
-	Ino uint64
+	Dev               uint64
+	Ino               uint64
+	Ino128            string
+	Ino128Unavailable bool
+}
+
+// partialID is a file's 64-bit index. On ReFS another file may share it, so a
+// match may only protect a file, never permit anything.
+type partialID struct {
+	dev uint64
+	ino uint64
 }
 
 func (id FileIdentity) Valid() bool {
@@ -129,13 +138,25 @@ func (id FileIdentity) Valid() bool {
 }
 
 func fileIdentityFromStamp(s FileStamp) FileIdentity {
-	return FileIdentity{Dev: s.Dev, Ino: s.Ino}
+	return FileIdentity{Dev: s.Dev, Ino: s.Ino, Ino128: s.Ino128, Ino128Unavailable: s.Ino128Unavailable}
+}
+
+func (id FileIdentity) partial() partialID {
+	return partialID{dev: id.Dev, ino: id.Ino}
+}
+
+// complete returns the identity that may permit an action, if the volume gave one.
+func (id FileIdentity) complete() (confined.ObjectID, bool) {
+	return confined.FileMeta{
+		Dev: id.Dev, Ino: id.Ino, Ino128: id.Ino128, Ino128Unavailable: id.Ino128Unavailable,
+	}.CompleteID()
 }
 
 type catalogProtectionIndex struct {
-	originByIdentity      map[FileIdentity]Origin
-	registryLabIdentities map[FileIdentity]struct{}
-	excludedIdentities    map[FileIdentity]struct{}
+	labIdentities         map[partialID]struct{}
+	generatedIdentities   map[confined.ObjectID]struct{}
+	registryLabIdentities map[partialID]struct{}
+	excludedIdentities    map[partialID]struct{}
 	labPathKeys           map[string]struct{}
 	excludedPathKeys      map[string]struct{}
 	ambiguousLabFoldKeys  map[string]struct{}
@@ -153,13 +174,13 @@ func (p *catalogProtectionIndex) isProtectedLab(filePath string, id FileIdentity
 		return true
 	}
 	if id.Valid() {
-		if o, ok := p.originByIdentity[id]; ok && o == OriginLab {
+		if _, ok := p.labIdentities[id.partial()]; ok {
 			return true
 		}
-		if _, ok := p.registryLabIdentities[id]; ok {
+		if _, ok := p.registryLabIdentities[id.partial()]; ok {
 			return true
 		}
-		if _, ok := p.excludedIdentities[id]; ok {
+		if _, ok := p.excludedIdentities[id.partial()]; ok {
 			return true
 		}
 	}
@@ -218,9 +239,10 @@ func statLocalPathNoFollow(absPath string) (confined.FileMeta, error) {
 // and records case-fold ambiguous aliases when a lab/excluded path cannot be stat'd.
 func buildCatalogProtectionIndex(overlays []*MyGenomesEntry, scanRoots []string) *catalogProtectionIndex {
 	idx := &catalogProtectionIndex{
-		originByIdentity:      make(map[FileIdentity]Origin),
-		registryLabIdentities: make(map[FileIdentity]struct{}),
-		excludedIdentities:    make(map[FileIdentity]struct{}),
+		labIdentities:         make(map[partialID]struct{}),
+		generatedIdentities:   make(map[confined.ObjectID]struct{}),
+		registryLabIdentities: make(map[partialID]struct{}),
+		excludedIdentities:    make(map[partialID]struct{}),
 		labPathKeys:           make(map[string]struct{}),
 		excludedPathKeys:      make(map[string]struct{}),
 		ambiguousLabFoldKeys:  make(map[string]struct{}),
@@ -242,11 +264,13 @@ func buildCatalogProtectionIndex(overlays []*MyGenomesEntry, scanRoots []string)
 			}
 			meta, err := statLocalPathNoFollow(cf.Path)
 			if err == nil && meta.IsRegular && !meta.IsSymlink {
-				id := FileIdentity{Dev: meta.Dev, Ino: meta.Ino}
-				if id.Valid() {
-					if existing, has := idx.originByIdentity[id]; !has || existing != OriginLab {
-						idx.originByIdentity[id] = cf.Origin
+				id := fileIdentityFromStamp(stampFromMeta(meta))
+				if cf.Origin == OriginLab {
+					if id.Valid() {
+						idx.labIdentities[id.partial()] = struct{}{}
 					}
+				} else if full, ok := id.complete(); ok && cf.Origin == OriginGenerated {
+					idx.generatedIdentities[full] = struct{}{}
 				}
 			} else if err != nil && !errors.Is(err, os.ErrNotExist) && cf.Origin == OriginLab {
 				idx.ambiguousLabFoldKeys[strings.ToLower(filepath.Clean(cf.Path))] = struct{}{}
@@ -263,9 +287,9 @@ func buildCatalogProtectionIndex(overlays []*MyGenomesEntry, scanRoots []string)
 			}
 			meta, err := statLocalPathNoFollow(resolved)
 			if err == nil && meta.IsRegular && !meta.IsSymlink {
-				id := FileIdentity{Dev: meta.Dev, Ino: meta.Ino}
+				id := fileIdentityFromStamp(stampFromMeta(meta))
 				if id.Valid() {
-					idx.excludedIdentities[id] = struct{}{}
+					idx.excludedIdentities[id.partial()] = struct{}{}
 				}
 			} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 				idx.ambiguousLabFoldKeys[strings.ToLower(filepath.Clean(resolved))] = struct{}{}
@@ -1328,8 +1352,9 @@ func EffectiveOrigin(
 }
 
 // EffectiveOriginWithIdentity computes whether a file is "lab" or "generated" using both
-// exact PathKey lookup and verified filesystem (dev, ino) identity so case-insensitive
-// macOS spelling differences or hardlinks never defeat lab protection.
+// exact PathKey lookup and verified filesystem identity so case-insensitive
+// macOS spelling differences or hardlinks never defeat lab protection. A 64-bit index
+// can only make a file "lab"; "generated" allows deletion, so it needs the complete ID.
 func EffectiveOriginWithIdentity(
 	fileID, filePath string,
 	id FileIdentity,
@@ -1356,13 +1381,13 @@ func EffectiveOriginWithIdentity(
 	}
 	if prot != nil {
 		if id.Valid() {
-			if o, ok := prot.originByIdentity[id]; ok {
-				if o == OriginLab {
-					return OriginLab
-				}
-				if o == OriginGenerated {
-					foundGenerated = true
-				}
+			if _, lab := prot.labIdentities[id.partial()]; lab {
+				return OriginLab
+			}
+		}
+		if full, ok := id.complete(); ok {
+			if _, generated := prot.generatedIdentities[full]; generated {
+				foundGenerated = true
 			}
 		}
 		if _, ambiguous := prot.ambiguousLabFoldKeys[strings.ToLower(filepath.Clean(filePath))]; ambiguous {
@@ -1388,7 +1413,7 @@ func EffectiveOriginWithIdentity(
 		}
 	}
 	if prot != nil && id.Valid() {
-		if _, excluded := prot.excludedIdentities[id]; excluded {
+		if _, excluded := prot.excludedIdentities[id.partial()]; excluded {
 			return OriginLab
 		}
 	}

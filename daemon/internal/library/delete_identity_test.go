@@ -26,11 +26,11 @@ func TestSharedIndexKeepsAnOwnerThatOnlySharesA64BitIndex(t *testing.T) {
 		"a link to the deleted NTFS file":       {FileStamp{Dev: 1, Ino: 9223372036854775809}, FileStamp{Dev: 1, Ino: 9223372036854775809}, false},
 	} {
 		deletingIDs := map[confined.ObjectID]struct{}{}
-		if id, ok := deletionID(tc.deleting); ok {
+		if id, ok := fileIdentityFromStamp(tc.deleting).complete(); ok {
 			deletingIDs[id] = struct{}{}
 		}
 		owner := diskOwnerRef{key: PathKey(filepath.Join(dir, "other.bam"))}
-		owner.id, owner.hasID = deletionID(tc.owner)
+		owner.id, owner.hasID = fileIdentityFromStamp(tc.owner).complete()
 		cache := dirOwnerCache{dir: {PathKey(index.Path): {owner}}}
 		if got := hasOtherDiskOwner(index, nil, deletingIDs, cache); got != tc.kept {
 			t.Errorf("%s: index kept = %v, want %v", name, got, tc.kept)

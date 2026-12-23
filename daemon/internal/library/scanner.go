@@ -5160,7 +5160,7 @@ func (s *Service) assembleLibrary(
 			}
 			if st, ok := fullStampsByID[fid]; ok {
 				if id := fileIdentityFromStamp(st); id.Valid() {
-					prot.registryLabIdentities[id] = struct{}{}
+					prot.registryLabIdentities[id.partial()] = struct{}{}
 				}
 			}
 		}
