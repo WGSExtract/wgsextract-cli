@@ -5125,3 +5125,44 @@ def test_2981_timeout_during_collection_recovery_keeps_original_import_error(
     )
     assert not verdict.passed, verdict.summary
     assert not verdict.red_tests
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+def test_2981_module_skip_does_not_block_collection_recovery(
+    tmp_path: Path, workers: int
+) -> None:
+    """A module skipped while collecting ran nothing, so the abort still hides red."""
+    repo, _ = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "tests/test_good.py": "def test_selected():\n    assert False, 'selected red'\n",
+            "tests/test_unloadable.py": "raise ImportError('unloadable')\n",
+            "tests/test_skipped.py": (
+                "import pytest\n"
+                "pytest.skip('not on this platform', allow_module_level=True)\n"
+            ),
+        },
+    )
+    parent = run_pytest(
+        repo,
+        [
+            "tests/test_good.py::test_selected",
+            "tests/test_skipped.py",
+            "tests/test_unloadable.py::test_selected",
+        ],
+        junit_path=tmp_path / "parent.xml",
+        basetemp=tmp_path / "parent",
+        timeout=30,
+        extra_args=(
+            *(("-p", "xdist", "-n", str(workers)) if workers else ()),
+            *bugfix_red_green_mod.PARENT_PYTEST_ARGS,
+        ),
+    )
+    assert parent.failed == {("tests.test_good", "test_selected")}
+    assert not parent.passed
+    assert (
+        "",
+        "tests.test_unloadable",
+        "collection failure",
+    ) in parent.collection_errors
