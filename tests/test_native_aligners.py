@@ -866,11 +866,13 @@ def test_tools_list_shows_only_installed_mac_builds(tmp_path, monkeypatch, bwa_b
     from wgsextract_cli.core import dependencies, tool_catalog
     from wgsextract_cli.core.dependency_checks import check_all_dependencies
 
-    monkeypatch.setattr(native_aligners, "sys", Namespace(prefix=str(tmp_path)))
     for module in (dependencies, tool_catalog):
         monkeypatch.setattr(
-            module, "sys", Namespace(platform="darwin", modules=sys.modules)
+            module,
+            "sys",
+            Namespace(platform="darwin", prefix=str(tmp_path), modules=sys.modules),
         )
+        monkeypatch.setattr(module, "platform", native_aligners.platform)
 
     def listed():
         names = [
@@ -887,3 +889,8 @@ def test_tools_list_shows_only_installed_mac_builds(tmp_path, monkeypatch, bwa_b
     for folder in (package, bwa_bin):
         exe = python_tool(folder, "wgse-bwa", "print('wgse-bwa 0.14.2; BWA 0.7.19')")
         assert listed() == {"wgse-bwa": str(exe)}
+        if folder == package:
+            with monkeypatch.context() as patch:
+                patch.setattr(native_aligners.platform, "machine", lambda: "x86_64")
+                assert not listed()
+                assert dependencies.get_tool_path("wgse-bwa") is None
