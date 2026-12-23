@@ -33,12 +33,12 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 	}
 
 	secrets := []string{
-		"/data/secret/input_genome.bam",
-		"/data/secret/dest_verify.cram",
-		"/data/secret/repair_target.fa",
-		"/data/secret/resource_file.fa",
-		"/data/secret/artifact_source.vcf",
-		"/data/secret/manifest.json",
+		filepath.ToSlash(filepath.Join(base, "secret", "input_genome.bam")),
+		filepath.ToSlash(filepath.Join(base, "secret", "dest_verify.cram")),
+		filepath.ToSlash(filepath.Join(base, "secret", "repair_target.fa")),
+		filepath.ToSlash(filepath.Join(base, "secret", "resource_file.fa")),
+		filepath.ToSlash(filepath.Join(base, "secret", "artifact_source.vcf")),
+		filepath.ToSlash(filepath.Join(base, "secret", "manifest.json")),
 		refLibDir,
 		"Secret Person Name",
 	}
@@ -48,6 +48,8 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 	releaseWorker := func() { releaseOnce.Do(func() { close(releaseCh) }) }
 	startedCh := make(chan struct{}, 1)
 	emitLiveCh := make(chan struct{})
+	var emitLiveOnce sync.Once
+	emitLive := func() { emitLiveOnce.Do(func() { close(emitLiveCh) }) }
 	spawner := &serverFakeSpawner{
 		handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
 			return newServerFakeWorker(func(_ jobs.WorkerRequest, _ io.Reader, stdout io.Writer, _ <-chan struct{}) int {
@@ -71,6 +73,7 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
+		emitLive()
 		releaseWorker()
 		_ = mgr.Close(context.Background())
 	}()
@@ -114,7 +117,7 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 			"details":   map[string]any{"conversion": map[string]any{"dest": secrets[1]}},
 			"outputs": []any{
 				map[string]any{
-					"path":   "/data/secret/calls.vcf.gz",
+					"path":   filepath.ToSlash(filepath.Join(base, "secret", "calls.vcf.gz")),
 					"role":   "variants",
 					"exists": true,
 					"artifact": map[string]any{
@@ -198,7 +201,11 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 	assertNoSecretInBody := func(label, body string) {
 		t.Helper()
 		for _, sec := range secrets {
-			if strings.Contains(body, sec) {
+			encoded, err := json.Marshal(sec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(body, sec) || strings.Contains(body, string(encoded[1:len(encoded)-1])) {
 				t.Fatalf("%s leaked secret %q in wire body:\n%s", label, sec, body)
 			}
 		}
@@ -306,7 +313,7 @@ func TestRemoteNextJobsRESTAndSSEZeroPathLeaks(t *testing.T) {
 	}()
 
 	// Trigger live progress + terminal error frames while both remote SSE streams are connected.
-	close(emitLiveCh)
+	emitLive()
 	time.Sleep(50 * time.Millisecond)
 	releaseWorker()
 
