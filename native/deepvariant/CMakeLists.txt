@@ -164,7 +164,7 @@ set(apply_patches "")
 foreach(p IN LISTS port_patches)
     list(APPEND apply_patches COMMAND patch -p1 --forward --batch -i ${p})
 endforeach()
-set(port_download "")
+set(port_download DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 if(WIN32)
     # The archive has a dangling development symlink, which Windows can't
     # create without extra rights: unpack it here, without that link.
@@ -185,7 +185,6 @@ string(SUBSTRING ${patch_hash} 0 12 patch_hash)
 ExternalProject_Add(port
     URL https://github.com/IPNP-BIPN/deepvariant/archive/${PORT_COMMIT}.tar.gz
     URL_HASH SHA256=a66c61c564752faf58fba086d0ff971124d4c6cfa66555b0ef0746003e341d9b
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     ${port_download}
     SOURCE_DIR ${CMAKE_BINARY_DIR}/port-src-${patch_hash}
     BINARY_DIR ${CMAKE_BINARY_DIR}/port-build-${patch_hash}
