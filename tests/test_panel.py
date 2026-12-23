@@ -255,6 +255,8 @@ def test_2977_compact_annotation_records_keep_serialization_and_equality(record)
     import pickle
     from dataclasses import asdict
 
+    # Per-row instance dictionaries would restore tens of MiB across the tables.
+    assert not hasattr(record, "__dict__")
     restored = pickle.loads(pickle.dumps(record))
     assert restored == record
     assert asdict(restored) == asdict(record)
