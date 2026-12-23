@@ -81,11 +81,19 @@ _AUTO_WORKERS = pytest.StashKey[bool]()
 
 @pytest.hookimpl(optionalhook=True, wrapper=True)
 def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int, int]:
-    from tests.worker_resources import available_test_memory, memory_worker_limit
+    from tests.worker_resources import (
+        available_test_memory,
+        leased_test_memory,
+        memory_worker_limit,
+    )
 
     cores = yield
+    available = available_test_memory()
     override = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
-    if override is not None:
+    leased = leased_test_memory(os.environ)
+    if leased is not None:
+        available = min(available, leased)
+    elif override is not None:
         try:
             int(override)
         except ValueError:
@@ -93,7 +101,7 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int,
         else:
             return cores
     config.stash[_AUTO_WORKERS] = True
-    return min(cores, memory_worker_limit(available_test_memory()))
+    return min(cores, memory_worker_limit(available))
 
 
 @pytest.hookimpl(optionalhook=True, tryfirst=True)

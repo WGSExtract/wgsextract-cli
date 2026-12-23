@@ -43,6 +43,7 @@ def _clear_outer_xdist_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
     monkeypatch.delenv("PYTEST_XDIST_WORKER_COUNT", raising=False)
     monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
+    monkeypatch.delenv("COMPUTE_LEASE_CORES", raising=False)
 
 
 def test_shared_smoke_modules_run_on_one_xdist_worker(
@@ -934,3 +935,32 @@ def test_2977_xdist_environment_count_is_explicit(
     result.assert_outcomes(passed=1)
     assert "8 explicit pytest workers need about 11.00 GiB" in result.stderr.str()
     assert result.stderr.str().count("pytest workers: 8") == 1
+
+
+@pytest.mark.parametrize(
+    ("leased_cores", "leased_mib", "expected"),
+    [("4", "4096", 2), ("4", "2048", 1), ("4", "16384", 4), ("6", "2048", 4)],
+    ids=["memory-bound", "one-worker", "roomy", "count-set-by-hand"],
+)
+def test_2977_a_lease_count_fits_the_memory_leased_with_it(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    leased_cores: str,
+    leased_mib: str,
+    expected: int,
+) -> None:
+    _clear_outer_xdist_env(monkeypatch)
+    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "4")
+    monkeypatch.setenv("COMPUTE_LEASE_CORES", leased_cores)
+    monkeypatch.setenv("COMPUTE_LEASE_MEM", leased_mib)
+    pytester.makeconftest(
+        "from tests.conftest import pytest_xdist_auto_num_workers, pytest_configure\n"
+        "from tests import worker_resources\n"
+        "worker_resources.available_test_memory = lambda: 32 * 1024**3\n"
+    )
+    pytester.makepyfile(
+        "def test_count(request):\n"
+        f"    assert request.config.workerinput['workercount'] == {expected}\n"
+    )
+    result = pytester.runpytest_subprocess("-p", "xdist", "-n", "logical")
+    result.assert_outcomes(passed=1)
