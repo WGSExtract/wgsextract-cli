@@ -97,6 +97,6 @@ def _longphase_build_unsupported_reason() -> str | None:
         return None
     return (
         "LongPhase 2.1.1 build h02b7777_0 is unavailable on Linux ARM64: its option "
-        "parser loops indefinitely. Install a corrected build before using LongPhase; "
+        "parser loops indefinitely. Use --phaser whatshap; "
         "see https://github.com/WGSExtract/wgsextract-cli/issues/2971."
     )
