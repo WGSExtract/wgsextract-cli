@@ -13,6 +13,7 @@ from wgsextract_cli.core.chunked_alignment import (
     ChunkPlan,
     parse_size,
     plan_chunks,
+    read_chunk_checkpoint,
 )
 from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
@@ -131,6 +132,8 @@ def _plan_long_reads(
     out_path = str(decision.step.outputs[0])
     scratch = configured_temp_directory() or outdir
     plan = StagePlan(selected_aligner)
+    if job.saved_index:
+        plan.notes.append(f"Use saved minimap2 index {job.saved_index.path}.")
     source = existing(job.input)
     remote = is_url(job.input)
     if remote:
@@ -167,13 +170,16 @@ def _plan_long_reads(
             memory=memory,
             plan=chunks,
             sequences=sequences,
+            saved_index=job.saved_index is not None,
         )
     )
     output = disk.output if disk else None
     index_lengths = long_read_index_lengths(
         selected_aligner, align_cmd._minimap2_preset(job), job.format, reference
     )
-    atomic = chunks is not None or atomic_outputs_enabled()
+    atomic = (
+        chunks is not None or job.saved_index is not None or atomic_outputs_enabled()
+    )
     previous = existing(out_path, "retained", replacement=atomic)
     if extract and extract.run:
         reads = Space(outdir, "retained", disk.fastq if disk else None)
@@ -276,6 +282,12 @@ def _plan_long_reads(
         alignment_atomic=atomic,
         long_read_lengths=index_lengths,
     )
+    if selected_aligner == "minimap2" and not remote:
+        needs = _minimap2_needs(job, [job.input], reference, threads, memory)
+        if needs.memory is not None and needs.hours is not None:
+            plan.notes.append(
+                f"Estimated CPU alignment RAM: {needs.memory / 1024**3:.2f} GiB. Estimated time: {needs.hours * 60:.1f} minutes."
+            )
     plan.emit()
 
 
@@ -311,6 +323,7 @@ def _realign_long_reads(
         params={"tags": align_cmd.LONG_READ_TAGS},
         tools=["samtools", "bgzip"],
     )
+    workdir = Path(out_path + ".chunks")
     align_step = _align_step(
         job, selected_aligner, target, out_path, {"alignment": job.input}
     )
@@ -324,7 +337,7 @@ def _realign_long_reads(
             journal, journal.decide(align_step), out_path, target, threads
         )
         if not journal.dry_run and selected_aligner == "minimap2":
-            shutil.rmtree(out_path + ".chunks", ignore_errors=True)
+            shutil.rmtree(workdir, ignore_errors=True)
         if job.keep_fastq and not journal.dry_run:
             if Path(fastq).is_file():
                 current_result().add_output(fastq, "fastq_r1")
@@ -334,6 +347,13 @@ def _realign_long_reads(
                     "--force-extract writes one and realigns."
                 )
         return
+    if selected_aligner == "minimap2":
+        if not journal.dry_run and workdir.exists():
+            read_chunk_checkpoint(workdir, restart=journal.policy.restart)
+        # A remote dry run must not fetch a header to discover the target.
+        if not target and not (journal.dry_run and is_url(job.input)):
+            target = _long_read_reference(job, target)
+        align_cmd.plan_minimap2_index(job, target)
     extract_decision = journal.decide(extract_step) if job.keep_fastq else None
     decision = journal.decide(
         align_step, after=[extract_decision] if extract_decision else []
@@ -358,7 +378,6 @@ def _realign_long_reads(
     chunk_bytes = parse_size(job.chunk_size)
     chunking = _long_read_chunks(job, selected_aligner, chunk_bytes, outdir)
     plan, chunk_input = chunking or (None, None)
-    workdir = Path(out_path + ".chunks")
     if selected_aligner == "minimap2" and not plan and workdir.exists():
         logging.info("Removing %s, left by an interrupted chunked run.", workdir)
         shutil.rmtree(workdir)
@@ -374,6 +393,7 @@ def _realign_long_reads(
         memory=memory,
         plan=plan,
         reference=reference if plan else None,
+        saved_index=job.saved_index is not None,
         # An interrupted run's chunks are kept or, if they can't be
         # resumed, deleted: either way, that space counts as free.
         done_bytes=_tree_bytes(workdir) if selected_aligner == "minimap2" else 0,

@@ -25,13 +25,17 @@ from wgsextract_cli.core.builds import (
     build_from_path,
     canonical_build,
 )
-from wgsextract_cli.core.constants import REFERENCE_MODELS
+from wgsextract_cli.core.constants import MINIMAP2_INDEX_PRESETS, REFERENCE_MODELS
 from wgsextract_cli.core.file_lock import shared_file_lock
 from wgsextract_cli.core.paths import (
     PathInput,
     absolute_path,
     expand_path,
     is_cloud_offline_path,
+)
+from wgsextract_cli.core.ref_library.index_retirement import (
+    Pair,
+    report_interrupted_removal,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.ref_library.metadata_io import (
@@ -96,12 +100,36 @@ def fasta_prefix(fasta: PathInput) -> str:
 # A genome's download state beside its FASTA, which no tool reads.
 DOWNLOAD_STATE_SIDECARS = (".partial", ".partial.source", ".partial.segments")
 # Files made from a genome's FASTA beside it: download state, indexes, aligner indexes.
+MINIMAP2_SIDECARS = tuple(
+    f".{preset}.mmi{suffix}"
+    for preset in MINIMAP2_INDEX_PRESETS
+    for suffix in ("", ".json")
+)
 GENOME_SIDECARS = (
     *DOWNLOAD_STATE_SIDECARS,
     ".fai", ".gzi", ".dict", ".alt",
     ".amb", ".ann", ".bwt", ".pac", ".sa", ".bwa.pending", ".bwa.complete",
     ".0123", ".bwt.2bit.64", ".bwa-mem2.pending", ".bwa-mem2.complete",
 )  # fmt: skip
+
+
+def verified_indexes(fasta: Path) -> list[Pair]:
+    report_interrupted_removal(fasta)
+    pairs = []
+    for preset in MINIMAP2_INDEX_PRESETS:
+        index = Path(f"{fasta}.{preset}.mmi")
+        if index.is_file():
+            from wgsextract_cli.core.alignment.minimap2_index import owned_pair
+
+            if pair := owned_pair(index, preset):
+                pairs.append(pair)
+    return pairs
+
+
+def managed_genome_files(fasta: Path) -> Iterator[Path]:
+    """Unconditional sidecars. Saved minimap2 pairs require separate verification."""
+    for suffix in GENOME_SIDECARS:
+        yield Path(f"{fasta}{suffix}")
 
 
 def genome_restart_dir(fasta: Path) -> Path:
@@ -144,7 +172,10 @@ def genome_asset_bytes(fasta: Path) -> int:
     files = {
         fasta,
         Path(reference_dict_path(fasta)),
-        *(Path(f"{fasta}{suffix}") for suffix in GENOME_SIDECARS),
+        *(
+            Path(f"{fasta}{suffix}")
+            for suffix in (*GENOME_SIDECARS, *MINIMAP2_SIDECARS)
+        ),
         *fasta.parent.glob(f"{escape(fasta.name)}.wgse-sa[0-9]*"),
     }
     sizes = 0
