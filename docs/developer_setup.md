@@ -284,6 +284,12 @@ Former top-level settings, including `dev_download_cache` and
 
 `wgsextract dev fake-data` generates BAM/CRAM/VCF/FASTQ for tests and reports;
 see [the command reference](https://wgsextract.github.io/wgsextract-cli/commands/dev-fake-data.html).
+The default scaled reference is repetitive: aligning its FASTQ reads can give
+MAPQ 0 and no variant calls, so it is not suitable for validating an
+align-then-call round trip. For a small round-trip test, use
+`tests.htslib_helpers.snp_sample`, which supplies a unique 3 kb reference,
+a BAM/CRAM sample and exact SNP truth. Extract FASTQ from its BAM before
+aligning, and keep caller filters unchanged.
 
 ### Filesystem paths
 
