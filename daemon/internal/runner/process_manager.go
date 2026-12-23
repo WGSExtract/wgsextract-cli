@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"os/exec"
 	"runtime"
 	"sync"
@@ -448,6 +449,11 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 					elevatedGrace = defaultElevatedCancelGrace
 				}
 				elevatedConfirmed = pm.waitForElevatedCancel(elevatedArtifacts, childExitedCh, elevatedGrace)
+				if !elevatedConfirmed && pm.shutdownDeadline.Load() != nil {
+					// taskkill may itself run past the deadline. Record the missing
+					// acknowledgement before attempting to stop the wrapper.
+					fmt.Fprintf(os.Stderr, "wgsextractd: elevated request %s has not confirmed cancellation; keeping its records.\n", elevatedArtifacts.RequestID)
+				}
 			}
 
 			elevatedWrapperAlreadyExited := false

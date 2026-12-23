@@ -20,6 +20,8 @@ const (
 	windowsAdminQueueEnv          = "WGSEXTRACT_GUI_WINDOWS_ADMIN_QUEUE"
 	defaultElevatedCancelGrace    = 5 * time.Second
 	defaultElevatedCancelPoll     = 50 * time.Millisecond
+	// Leave time for a cold taskkill launch and wrapper exit before the desktop deadline.
+	elevatedWrapperStopBudget = 2 * time.Second
 )
 
 // WindowsAdminSettings describes how an elevated Windows process is launched:
@@ -759,7 +761,7 @@ func (pm *ProcessManager) waitForElevatedCancel(artifacts *WindowsAdminArtifacts
 		case <-deadline.C:
 			return artifacts.ConfirmedCompleteOrNeverLaunched()
 		case <-ticker.C:
-			if stop := pm.shutdownDeadline.Load(); stop != nil && time.Until(*stop) <= terminationExitBudget {
+			if stop := pm.shutdownDeadline.Load(); stop != nil && time.Until(*stop) <= elevatedWrapperStopBudget {
 				return artifacts.ConfirmedCompleteOrNeverLaunched()
 			}
 			if artifacts.ConfirmedCompleteOrNeverLaunched() {

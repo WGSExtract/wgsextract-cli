@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -973,6 +974,24 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 		if !ok || code != 7 {
 			raw, _ := os.ReadFile(legacyExitCodePath)
 			t.Fatalf("expected legacy request to synthesize exit code 7, got (%d, %v, raw=%q)", code, ok, string(raw))
+		}
+	})
+}
+
+func TestElevatedShutdownReservesWrapperStopTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pm := NewProcessManager(ProcessManagerOptions{})
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		if err := pm.Shutdown(ctx); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if pm.waitForElevatedCancel(&WindowsAdminArtifacts{}, nil, defaultElevatedCancelGrace) {
+			t.Fatal("missing acknowledgement reported as confirmed")
+		}
+		if elapsed := time.Since(start); elapsed != 2*time.Second {
+			t.Fatalf("waited %s for acknowledgement, want 2s", elapsed)
 		}
 	})
 }
