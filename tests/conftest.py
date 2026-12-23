@@ -26,6 +26,7 @@ from tests.home_isolation import (
 )
 from tests.macos_openmp import sweep_unwritten_openmp_registrations
 from tests.path_budget import utf16_len
+from tests.process_memory import release_module_caches, release_product_data
 from tests.timeout_guard import (
     DEFAULT_TEST_TIMEOUT_SECONDS,
     cancel_active_timeouts,
@@ -279,6 +280,23 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     unconfigure_stderr_fd(config)
 
 
+class _WorkerReports:
+    def __init__(self, stats: dict[str, list[Any]]) -> None:
+        self._stats = stats
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_runtest_logreport(self) -> None:
+        self._stats.clear()
+
+
+def _drop_worker_reports(config: pytest.Config) -> None:
+    """xdist workers send each report to the controller, which prints them. The
+    worker's own silent terminal reporter would also keep every one, with its
+    captured output, until the run ends (#2977)."""
+    if reporter := config.pluginmanager.get_plugin("terminalreporter"):
+        config.pluginmanager.register(_WorkerReports(reporter.stats))
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_enter_pdb() -> None:
     """Disarm per-test timeout guards before entering an interactive debugger."""
@@ -385,6 +403,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             external_state_owner_dirs(_CHECKOUT_STATE)
         )
         _start_repo_scan_warmup(session.config)
+    else:
+        _drop_worker_reports(session.config)
     reload_settings()
 
 
@@ -473,6 +493,13 @@ def _isolate_session_config(
         yield
     settings.clear()
     settings.update(saved)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _release_module_caches(request: pytest.FixtureRequest) -> Iterator[None]:
+    yield
+    release_module_caches(request.module)
+    release_product_data()
 
 
 _HOMES = pytest.StashKey[tuple[Path, "itertools.count[int]"]]()
