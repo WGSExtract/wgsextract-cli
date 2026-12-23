@@ -865,20 +865,22 @@ def run_pytest(
                     )
                     used_xdist = False
                     parallel_args = retry_prefix
-            # Module-level skips are recorded while collecting; no test ran.
-            if replay or timed_out or passed or failed:
+            # A module skipped while collecting has no class name: no test ran.
+            ran_a_skip = any(classname for classname, _ in skipped)
+            if replay or timed_out or passed or failed or ran_a_skip:
                 break
             if parse_junit_runner_errors(junit_path, stdout=stdout, stderr=stderr):
                 break
             if not all(arg in extra_args for arg in PARENT_PYTEST_ARGS):
                 break
-            # A node ID in an unloadable module makes pytest abort before any
-            # other tests run, even with --continue-on-collection-errors.
+            # A node ID in a module that can't load, or that skips itself while
+            # loading, makes pytest abort before any other tests run, even with
+            # --continue-on-collection-errors.
             unloadable = {
                 name
                 for classname, name, message in collection_errors
                 if not classname and message == "collection failure"
-            }
+            } | {name for _, name in skipped}
             collapsed = {
                 target.partition("::")[0]
                 for target in targets

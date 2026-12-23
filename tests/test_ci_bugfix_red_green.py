@@ -5128,8 +5128,9 @@ def test_2981_timeout_during_collection_recovery_keeps_original_import_error(
 
 
 @pytest.mark.parametrize("workers", [0, 2])
+@pytest.mark.parametrize("unloadable", [True, False])
 def test_2981_module_skip_does_not_block_collection_recovery(
-    tmp_path: Path, workers: int
+    tmp_path: Path, workers: int, unloadable: bool
 ) -> None:
     """A module skipped while collecting ran nothing, so the abort still hides red."""
     repo, _ = _make_fixture_repo(tmp_path)
@@ -5150,7 +5151,7 @@ def test_2981_module_skip_does_not_block_collection_recovery(
             "tests/test_good.py::test_selected",
             # Only a node ID makes the aborted run record the module's skip.
             "tests/test_skipped.py::test_selected",
-            "tests/test_unloadable.py::test_selected",
+            *(["tests/test_unloadable.py::test_selected"] if unloadable else []),
         ],
         junit_path=tmp_path / "parent.xml",
         basetemp=tmp_path / "parent",
@@ -5162,8 +5163,4 @@ def test_2981_module_skip_does_not_block_collection_recovery(
     )
     assert parent.failed == {("tests.test_good", "test_selected")}
     assert not parent.passed
-    assert (
-        "",
-        "tests.test_unloadable",
-        "collection failure",
-    ) in parent.collection_errors
+    assert bool(parent.collection_errors) == unloadable
