@@ -78,7 +78,6 @@ func TestMCPCredentialIsolationFromStandaloneHTMLAndRootValidation(t *testing.T)
 	}
 
 	srv, err := New(Config{
-		MCPJobManager:              newTestMCPManager(t, false),
 		APIToken:                   testDesktopToken,
 		APITokenInjectedByLauncher: false, // standalone mode embeds desktop bootstrap token
 		NextDistDir:                nextDir,
@@ -195,7 +194,6 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 
 	// NO EffectiveNetworkMode callback injected!
 	srv, err := New(Config{
-		MCPJobManager:       newTestMCPManager(t, true),
 		APIToken:            testDesktopToken,
 		AppSettingsFilePath: settingsFile,
 		PreflightEvaluator:  pf,
@@ -256,7 +254,6 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 	}
 	pyPF := &jobs.PythonPreflightEvaluator{Executable: pyExec}
 	realSrv, err := New(Config{
-		MCPJobManager:       newTestMCPManager(t, true),
 		APIToken:            testDesktopToken,
 		AppSettingsFilePath: settingsFile,
 		PreflightEvaluator:  pyPF,
@@ -518,7 +515,6 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 
 	t.Run("mcp_active_refused", func(t *testing.T) {
 		srv, err := New(Config{
-			MCPJobManager:  newTestMCPManager(t, false),
 			APIToken:       testDesktopToken,
 			WorkspaceDir:   wsDir,
 			ConfigFilePath: filepath.Join(wsDir, "config.toml"),
