@@ -54,7 +54,13 @@ async function fixture(t) {
       .map(([k, v]) => [k.slice(7), v])
   );
   await page.route("**/api/manifest", (route) =>
-    route.fulfill({ json: { localizationCode: "fr", labels: { layoutDirection: "ltr", viewerStrings: strings } } })
+    route.fulfill({
+      json: {
+        localizationCode: "fr",
+        manifest: { pages: [{ id: "settings", title: "Settings", sections: [] }] },
+        labels: { layoutDirection: "ltr", viewerStrings: strings },
+      },
+    })
   );
   await page.route("**/api/viewer/close", (route) => route.fulfill({ json: {} }));
   // Use real viewer UI; only the genomic rendering dependency is replaced.
@@ -139,8 +145,8 @@ for (const outcome of ["ok", "failed", "cancel", "refresh-failed"]) {
       await page.locator(".utility-actions button").click();
       await started.promise;
       assert.equal(await page.getByText(message, { exact: true }).isVisible(), false);
-      if (outcome === "cancel") await page.locator(".utility-actions button").click();
       const refreshed = page.waitForResponse((r) => r.url().endsWith("/api/next/setup"));
+      if (outcome === "cancel") await page.locator(".utility-actions button").click();
       finish.resolve();
       await refreshed;
       if (outcome !== "refresh-failed") assert.equal(await page.getByText(message, { exact: true }).count(), 0);
@@ -150,7 +156,7 @@ for (const outcome of ["ok", "failed", "cancel", "refresh-failed"]) {
   );
 }
 
-for (const ui of ["classic", "next"]) {
+for (const ui of ["classic", "classic-embedded", "next"]) {
   for (const action of ["open", "add-track"]) {
     test(`#3007 ${ui} viewer ${action} shows localized Setup repair and a link`, { timeout: 30000 }, async (t) => {
       const { page, origin, catalogues } = await fixture(t);
@@ -171,12 +177,27 @@ for (const ui of ["classic", "next"]) {
           },
         })
       );
-      if (ui === "classic") {
+      if (ui === "classic-embedded") {
+        await page.route(`${origin}/classic-embedded`, (route) =>
+          route.fulfill({
+            contentType: "text/html",
+            body: `<div id="app"><button>Viewer</button></div><script type="module">
+          import { api } from "/web/src/client/api.js";
+          import { state } from "/web/src/client/state.js";
+          import { openGenomeViewer } from "/web/src/client/genome-viewer-launcher.js";
+          const bundle = await api("/api/manifest");
+          state.manifest = bundle.manifest;
+          openGenomeViewer("fr", bundle.labels, document.querySelector("button"), "/sample.bam");
+        </script>`,
+          })
+        );
+        await page.goto(`${origin}/classic-embedded`);
+      } else if (ui === "classic") {
         await page.goto(`${origin}/viewer`);
         await page.locator('[name="library-path"]').fill("/sample.bam");
         await page.locator("[data-library] button[type=submit]").click();
       } else await page.goto(`${origin}/fixture?viewer`);
-      let surface = page;
+      let surface = ui === "classic-embedded" ? page.frameLocator("iframe") : page;
       if (action === "add-track") {
         if (ui === "next") surface = page.frameLocator("iframe");
         await surface.locator("[data-add-track]").click();
@@ -191,6 +212,14 @@ for (const ui of ["classic", "next"]) {
       await link.waitFor();
       assert.match(await link.getAttribute("href"), /setup/);
       assert.equal(await surface.getByText(repair.cliRuntimeError, { exact: true }).count(), 0);
+      await link.click();
+      if (ui === "classic-embedded") {
+        await page.locator("iframe").waitFor({ state: "detached" });
+        assert.equal(
+          await page.evaluate(async () => (await import("/web/src/client/state.js")).state.activePageID),
+          "settings"
+        );
+      } else await page.waitForURL(ui === "next" ? "**/next/setup" : "**/?setup=1");
     });
   }
 }
