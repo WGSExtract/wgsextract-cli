@@ -1,0 +1,18 @@
+{
+  "CONDA_DEFAULT_ENV": "wgsextract-cli:dev",
+  "CONDA_PREFIX": "{app}/.pixi/envs/dev",
+  "CONDA_SHLVL": "1",
+  "PIXI_ENVIRONMENT_NAME": "dev",
+  "PIXI_ENVIRONMENT_PLATFORMS": "linux-64,osx-arm64,osx-64,linux-aarch64,win-64",
+  "PIXI_EXE": "{pixi}",
+  "PIXI_IN_SHELL": "1",
+  "PIXI_PROJECT_MANIFEST": "{app}/pixi.toml",
+  "PIXI_PROJECT_NAME": "wgsextract-cli",
+  "PIXI_PROJECT_ROOT": "{app}",
+  "PIXI_PROJECT_VERSION": "0.17.2",
+  "PIXI_PROMPT": "(wgsextract-cli:dev) ",
+  "PIXI_WORKSPACE_MANIFEST": "{app}/pixi.toml",
+  "PIXI_WORKSPACE_NAME": "wgsextract-cli",
+  "PIXI_WORKSPACE_ROOT": "{app}",
+  "PIXI_WORKSPACE_VERSION": "0.17.2"
+}

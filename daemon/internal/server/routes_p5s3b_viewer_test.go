@@ -979,3 +979,71 @@ func TestViewerRemoteRoutes_NetworkMode_Consent_Picker_And_CancelInFlight(t *tes
 		}
 	}
 }
+
+func TestViewerStaleActivationExplainsSetupAtEveryEntry(t *testing.T) {
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+	fileID := strings.Repeat("a", 64)
+	f := newViewerTestFixture(t, func(cfg *Config, fx *viewerTestFixture) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.RequestURI() {
+			case "/v1":
+				_ = json.NewEncoder(w).Encode(map[string]any{"allowed_paths": []string{fx.libraryDir}})
+			case "/v1/library?include_unlisted=1":
+				_ = json.NewEncoder(w).Encode(librarySnapshot{Unassigned: []libraryFileEntry{{ID: fileID, Location: fx.inputBAM, Status: "ready"}}})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(upstream.Close)
+		cfg.UpstreamURL, _ = url.Parse(upstream.URL)
+		cfg.UpstreamToken = "upstream-token-0123456789abcdef0123456789"
+	})
+	opened := f.postJSON(t, "/api/viewer/open", viewerOpenRequest{Path: f.inputBAM}, f.apiToken)
+	var session viewer.Session
+	if err := json.NewDecoder(opened.Body).Decode(&session); err != nil {
+		t.Fatal(err)
+	}
+	opened.Body.Close()
+	if session.ID == "" {
+		t.Fatal("fixture did not open session")
+	}
+	// The next calls use the real installed-runtime resolver, not the fixture.
+	f.srv.cfg.ViewerReferenceResolver = nil
+	app := filepath.Join(f.root, "app-support", "runtime", "wgsextract-cli", "app")
+	prefix := filepath.Join(app, ".pixi", "envs", "dev")
+	if err := os.MkdirAll(prefix, 0755); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]string{"prefix": prefix})
+	if err := os.WriteFile(filepath.Join(app, ".pixi", "wgsextract-activation.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A distinct BAM exercises supplemental header resolution, not duplicate-track handling.
+	extra := filepath.Join(f.libraryDir, "second.bam")
+	data, err := os.ReadFile(f.inputBAM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(extra, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(extra+".bai", []byte("index"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		route string
+		body  any
+	}{
+		{"/api/viewer/open", viewerOpenRequest{Path: f.inputBAM}},
+		{"/api/viewer/open-context", viewerOpenContextRequest{Source: "library", FileID: fileID}},
+		{"/api/viewer/add-track", viewerAddTrackRequest{ID: session.ID, Path: extra}},
+	} {
+		response := f.postJSON(t, tc.route, tc.body, f.apiToken)
+		body, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		if response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "setup_required") || !strings.Contains(string(body), "Run Setup again") {
+			t.Fatalf("%s hides Setup repair: %d %s", tc.route, response.StatusCode, body)
+		}
+	}
+}

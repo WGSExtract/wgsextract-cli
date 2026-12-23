@@ -451,7 +451,7 @@ func hashPathDirs(pathEnv string) [32]byte {
 func (s *Server) currentToolsWatchedPaths() toolsWatchedPaths {
 	pyBin := strings.TrimSpace(s.cfg.PythonExecutable)
 	if pyBin == "" && strings.TrimSpace(s.cfg.AppSupportDir) != "" {
-		pyBin, _ = jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir)
+		pyBin, _, _ = jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir)
 	}
 	pyBinDir := ""
 	if pyBin != "" {

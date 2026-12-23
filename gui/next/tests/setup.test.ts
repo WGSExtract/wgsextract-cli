@@ -232,3 +232,16 @@ test("#2659: one-shot autoRunSetup triggers once on accepted/full desktop startu
     false
   );
 });
+
+test("#3007 stale activation opens Setup despite saved success; repair clears it", async () => {
+  const { setupNeedsAttention } = await import("../src/settings/setup-run.ts");
+  const setup = {
+    revision: 1,
+    steps: [{ id: "install" }],
+    lastRun: "ok" as const,
+    cliRuntimeReady: false,
+    cliRuntimeError: "Run Setup again to repair the saved WGS Extract environment.",
+  };
+  assert.equal(setupNeedsAttention(setup), true);
+  assert.equal(setupNeedsAttention({ ...setup, cliRuntimeError: undefined, cliRuntimeReady: true }), false);
+});

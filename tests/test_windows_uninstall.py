@@ -664,5 +664,5 @@ def test_2787_windows_install_and_uninstall_manage_user_launcher(
         'set "WGSE_PIXI_PATH=%USERPROFILE%\\.pixi\\bin"',
         'if defined PIXI_HOME set "WGSE_PIXI_PATH=%PIXI_HOME%\\bin;%USERPROFILE%\\.pixi\\bin"',
         'set "PATH=%WGSE_PIXI_PATH%;%PATH%"',
-        'pixi run --no-install --frozen --manifest-path "%WGSE_DIR%pixi.toml" wgsextract %*',
+        'pixi run --no-install --frozen --environment default --manifest-path "%WGSE_DIR%pixi.toml" wgsextract %*',
     ]

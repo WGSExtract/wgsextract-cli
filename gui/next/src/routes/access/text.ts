@@ -169,6 +169,9 @@ export const accessText = {
     get indexTool() {
       return message("next.access.viewer.indexTool");
     },
+    get openSetup() {
+      return message("next.settings.setupLink");
+    },
     get setupTools() {
       return message("next.access.viewer.setupTools");
     },
@@ -205,6 +208,9 @@ export const accessText = {
       },
       get unsupportedFile() {
         return message("next.access.viewer.problems.unsupportedFile");
+      },
+      get setupRequired() {
+        return message("app.nextSetup.failed");
       },
       get headerToolMissing() {
         return message("next.access.viewer.problems.headerToolMissing");
