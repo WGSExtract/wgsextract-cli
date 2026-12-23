@@ -871,6 +871,49 @@ def _has_only_constant_defaults(fn: ast.FunctionDef) -> bool:
     )
 
 
+_CHILD_COMMAND_SOURCE = f"""
+import sys
+from {APP_PREFIX}core.config import config_args
+
+def child_command(group: str, *args: str, keep_awake: bool | None = None) -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "{CLI_MAIN}",
+        *config_args(keep_awake=keep_awake),
+        group,
+        *args,
+    ]
+"""
+
+
+def _is_verified_child_command(tree: ast.Module) -> bool:
+    """Verify core.child_command only puts its first argument first on the command line."""
+
+    def without_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
+        first = body[0] if body else None
+        documented = (
+            isinstance(first, ast.Expr)
+            and isinstance(first.value, ast.Constant)
+            and isinstance(first.value.value, str)
+        )
+        return body[1:] if documented else body
+
+    actual = without_docstring(tree.body)
+    expected = ast.parse(_CHILD_COMMAND_SOURCE).body
+    if len(actual) != len(expected):
+        return False
+    function = actual[-1]
+    if not isinstance(function, ast.FunctionDef):
+        return False
+    bare = ast.parse(ast.unparse(function)).body[0]
+    assert isinstance(bare, ast.FunctionDef)
+    bare.body = without_docstring(bare.body)
+    return [ast.dump(node) for node in (*actual[:-1], bare)] == [
+        ast.dump(node) for node in expected
+    ]
+
+
 def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     """Verify tests._vcf_cli_helpers lazy parser/dispatch wrappers match the exact contract."""
     funcs = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.FunctionDef)}

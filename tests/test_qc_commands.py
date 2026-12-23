@@ -129,10 +129,10 @@ def test_fastp_failure_is_reported(tmp_path):
 @pytest.mark.parametrize(
     ("argv", "tool"),
     [
-        (["qc", "fastp", "--r1"], "fastp"),
-        (["qc", "fastqc", "--input"], "fastqc"),
-        (["qc", "multiqc", "--input"], "multiqc"),
-        (["qc", "vcf", "--input"], "bcftools"),
+        (["fastp", "--r1"], "fastp"),
+        (["fastqc", "--input"], "fastqc"),
+        (["multiqc", "--input"], "multiqc"),
+        (["vcf", "--input"], "bcftools"),
     ],
 )
 def test_qc_checks_its_tool_before_running(tmp_path, monkeypatch, argv, tool):
@@ -148,7 +148,7 @@ def test_qc_checks_its_tool_before_running(tmp_path, monkeypatch, argv, tool):
     )
     reads = _fastq(tmp_path / "s.fq", NAMES, 1)
     with pytest.raises(WGSExtractError, match=f"Missing required .*{tool}"):
-        run_wgsextract(*argv, reads, "--outdir", str(tmp_path / "out"))
+        run_wgsextract("qc", *argv, reads, "--outdir", str(tmp_path / "out"))
     assert not (tmp_path / "out").exists()
 
 
@@ -201,10 +201,10 @@ def paired_fastqc(
         r1 = _fastq(root / "sample_R1.fastq", NAMES, 1)
         r2 = _fastq(root / "sample_R2.fastq", NAMES, 2)
         reports = root / "reports"
-        args = ["--json", "qc", "fastqc", "--input", r1, "--r2", r2, "--threads", "2"]
+        args = ["--input", r1, "--r2", r2, "--threads", "2"]
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
-            main([*args, "--outdir", str(reports)])
+            main(["--json", "qc", "fastqc", *args, "--outdir", str(reports)])
         metrics: dict[str, object] = json.loads(stdout.getvalue())["metrics"]
         cached = (args, reports, metrics)
         _paired_fastqc_cache["run"] = cached
@@ -265,7 +265,7 @@ def test_fastqc_reports_both_mates_and_merges_them_when_asked(
     outdir = tmp_path / "out"
     outdir.mkdir()
     (outdir / "multiqc_report.html").write_text("an earlier report", encoding="utf-8")
-    main([*argv, "--outdir", str(outdir), "--multiqc"])
+    main(["--json", "qc", "fastqc", *argv, "--outdir", str(outdir), "--multiqc"])
     result = json.loads(capsys.readouterr().out)
     assert sorted(o["role"] for o in result["outputs"]).count("fastqc_report_zip") == 2
     html = (outdir / "multiqc_report.html").read_text(encoding="utf-8")

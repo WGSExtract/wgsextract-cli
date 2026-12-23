@@ -35,6 +35,7 @@ CLI_DUNDER_MAIN = APP_PREFIX + "__main__"
 CLI_PARSER = APP_PREFIX + "cli.parser"
 CLI_HELP = APP_PREFIX + "cli.help"
 LAZY_LOADER = APP_PREFIX + "cli._lazy"
+CHILD_COMMAND = APP_PREFIX + "core.child_command"
 COMMAND_REGISTRY = APP_PREFIX + "commands.registry"
 REGISTRATION_PREFIX = APP_PREFIX + "cli.registration."
 HELP_INDEX = APP_PREFIX + "cli.help_index"
@@ -54,6 +55,7 @@ CLI_BOUNDARY = frozenset(
         CLI_HELPERS,
         IN_PROCESS_CLI,
         VCF_CLI_HELPERS,
+        CHILD_COMMAND,
     }
 )
 _CLI_ALWAYS_ALL_BOUNDARY = frozenset(

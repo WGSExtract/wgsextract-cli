@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import re
 import sys
+import textwrap
 from importlib.util import resolve_name
 from pathlib import Path
 from typing import Any
@@ -24,8 +26,11 @@ from scripts._ci_select_cli_groups import (
     _scan_cli_groups,
 )
 from scripts._ci_select_constants import (
+    APP_PACKAGE,
     APP_PREFIX,
+    CHILD_COMMAND,
     CLI_BOUNDARY,
+    CLI_DUNDER_MAIN,
     CLI_HELPERS,
     CLI_MAIN,
     CLI_PARSER,
@@ -37,6 +42,7 @@ from scripts._ci_select_constants import (
     FileScan,
 )
 from scripts._ci_select_verifiers import (
+    _is_verified_child_command,
     _is_verified_cli_helpers,
     _is_verified_in_process_cli,
     _is_verified_lazy_main,
@@ -66,6 +72,80 @@ _SCANNER = (
 )
 
 
+_PACKAGES = rf"\b(?:{APP_PACKAGE}|tests|scripts)"
+_EMBEDDED_SOURCE = re.compile(r"\bimport\s|\brunpy\.|(?<!\S)[\"']?-m\b")
+_EMBEDDED_MODULE = re.compile(rf"{_PACKAGES}(?:\.\w+)+")
+_EMBEDDED_FROM = re.compile(
+    rf"\bfrom\s+({_PACKAGES}(?:\.\w+)*)\s+import\s+(\([^)]*\)|[^\n;]+)"
+)
+_EMBEDDED_PACKAGE_RUN = re.compile(
+    rf"(?:\brun_module\(\s*|(?<!\S)[\"']?-m[\"',\s]+)[\"']?{APP_PACKAGE}\b(?!\.)"
+)
+
+
+def _embedded_ops(text: str) -> list[tuple[str, Any]]:
+    """Repository dependencies of a script held in a string, e.g. for ``python -c``.
+
+    A complete script is scanned like a module. Fragments (f-strings, shell
+    wrappers) add every repository name they mention.
+    """
+    if not _EMBEDDED_SOURCE.search(text) or not re.search(_PACKAGES, text):
+        return []
+    ops: dict[tuple[str, Any], None] = {}
+    if _EMBEDDED_PACKAGE_RUN.search(text):
+        ops[("reference", CLI_DUNDER_MAIN)] = None
+    try:
+        tree = ast.parse(textwrap.dedent(text))
+    except (SyntaxError, ValueError):
+        for module in _EMBEDDED_MODULE.findall(text):
+            ops[("reference", module)] = None
+        for module, names in _EMBEDDED_FROM.findall(text):
+            for name in re.findall(r"\w+", re.sub(r"\bas\s+\w+", "", names)):
+                ops[("reference", f"{module}.{name}")] = None
+        return list(ops)
+    for kind, value in scan_module("tests._embedded_script", False, tree)["ops"]:
+        if kind == "bound_module":
+            attrs = None if value[1] is None else tuple(value[1])
+            ops[(kind, (value[0], attrs))] = None
+        elif kind != "unsafe":
+            ops[(kind, tuple(value) if isinstance(value, list) else value)] = None
+    return list(ops)
+
+
+def _string_source(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> str:
+    """The text of a string literal other than a docstring, else ``""``.
+
+    An f-string's values become a name, which keeps a script parseable.
+    """
+    if isinstance(node, ast.JoinedStr):
+        return "".join(
+            part.value
+            if isinstance(part, ast.Constant) and isinstance(part.value, str)
+            else "_"
+            for part in node.values
+        )
+    if (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and not isinstance(parents.get(node), (ast.Expr, ast.JoinedStr))
+    ):
+        return node.value
+    return ""
+
+
+def _reaches_cli(kind: str, value: Any) -> bool:
+    """Whether an embedded script's dependency can start CLI commands.
+
+    Test helpers can re-export CLI entry points, so all of them count.
+    """
+    name = ".".join(value) if kind == "from_attr" else value
+    if kind == "bound_module":
+        name = value[0]
+    return name.startswith("tests.") or any(
+        name == boundary or name.startswith(boundary + ".") for boundary in CLI_BOUNDARY
+    )
+
+
 def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     package = name if is_package else name.rpartition(".")[0]
     ops: dict[tuple[str, Any], None] = {}
@@ -78,6 +158,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
         module_exports[parts] = None
 
     strings: set[str] = set()
+    embedded_cli = False
     nodes, parents, all_nodes = _runtime_nodes_and_parents(tree)
     shadowed_names, names_by_id = _index_name_uses(nodes, parents)
     lazy_table: dict[str, str] = {}
@@ -114,6 +195,9 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 if alias.name == "command_handler"
             )
     for node in nodes:
+        for kind, value in _embedded_ops(_string_source(node, parents)):
+            add(kind, value)
+            embedded_cli = embedded_cli or _reaches_cli(kind, value)
         if isinstance(node, ast.Import):
             top_level = _is_module_level(node, parents)
             for alias in node.names:
@@ -277,6 +361,8 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
         lazy_entrypoint = "in_process_cli"
     elif name == VCF_CLI_HELPERS and _is_verified_vcf_cli_helpers(tree):
         lazy_entrypoint = "vcf_cli_helpers"
+    elif name == CHILD_COMMAND and _is_verified_child_command(tree):
+        lazy_entrypoint = "child_command"
     cli_groups: list[str] | None = None
     local_cli_wrappers: dict[str, str] = {}
     verified_cli_boundaries: list[str] = []
@@ -292,6 +378,9 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             dynamic_names=dynamic_names,
             builtin_names=builtin_names,
         )
+    if embedded_cli:
+        # Only the module's own calls were verified, not the script's.
+        cli_groups, local_cli_wrappers, verified_cli_boundaries = None, {}, []
     return {
         "ops": [
             [

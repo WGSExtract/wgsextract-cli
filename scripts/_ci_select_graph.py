@@ -11,6 +11,7 @@ from pathlib import Path
 from scripts._ci_select_ast import _runtime_nodes
 from scripts._ci_select_cli_groups import _verify_imported_wrapper_calls
 from scripts._ci_select_constants import (
+    CHILD_COMMAND,
     CLI_BOUNDARY,
     CLI_HELPERS,
     CLI_MAIN,
@@ -118,6 +119,13 @@ class ImportGraph:
                 or (
                     (vcs := self.scans.get(VCF_CLI_HELPERS)) is not None
                     and vcs.get("lazy_cli_entrypoint") == "vcf_cli_helpers"
+                )
+            )
+            and (
+                CHILD_COMMAND not in self.files
+                or (
+                    (ccs := self.scans.get(CHILD_COMMAND)) is not None
+                    and ccs.get("lazy_cli_entrypoint") == "child_command"
                 )
             )
         )

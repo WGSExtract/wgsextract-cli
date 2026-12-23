@@ -24,6 +24,7 @@ from scripts._ci_select_constants import (
     _GLOBAL_VALUE_FLAGS,
     _SAFE_PARSER_NON_BUILDER_EXPORTS,
     APP_PREFIX,
+    CHILD_COMMAND,
     CLI_HELPERS,
     CLI_MAIN,
     CLI_PARSER,
@@ -906,7 +907,7 @@ def _scan_cli_groups_inner(
         if isinstance(node, ast.Import):
             for alias in node.names:
                 target = CLI_HELPERS if alias.name == "cli_helpers" else alias.name
-                if target in _CLI_ALWAYS_ALL_BOUNDARY:
+                if target in _CLI_ALWAYS_ALL_BOUNDARY or target == CHILD_COMMAND:
                     return None
                 if target in {
                     CLI_HELPERS,
@@ -945,8 +946,16 @@ def _scan_cli_groups_inner(
                 return None
             for alias in node.names:
                 full = f"{prefix}.{alias.name}" if prefix else alias.name
-                if full in _CLI_ALWAYS_ALL_BOUNDARY:
+                if full in _CLI_ALWAYS_ALL_BOUNDARY or full == CHILD_COMMAND:
                     return None
+                if prefix == CHILD_COMMAND:
+                    touched_boundary = True
+                    verified_boundaries.add(prefix)
+                    if alias.name != "child_command" or not bind_func(
+                        alias.asname or alias.name, "child_command"
+                    ):
+                        return None
+                    continue
                 if prefix in {
                     CLI_HELPERS,
                     CLI_MAIN,
@@ -1570,6 +1579,11 @@ def _scan_cli_groups_inner(
             return _extract_groups_from_elts(
                 elts, parents, safe_argv_loads, pytest_aliases
             )
+        if kind == "child_command":
+            if any(keyword.arg != "keep_awake" for keyword in call.keywords):
+                return None
+            group = _extract_argv_group(call.args)
+            return None if group is None else {group} - {""}
         if kind == "get_cli_command":
             return verify_get_cli_command_use(call)
         if kind == "build_parser":

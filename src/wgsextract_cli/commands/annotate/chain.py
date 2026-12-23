@@ -3,7 +3,6 @@ import logging
 import shutil
 import signal
 import subprocess
-import sys
 from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
@@ -75,7 +74,7 @@ from wgsextract_cli.core import (
 from wgsextract_cli.core._confidence_rules import thresholds_from
 from wgsextract_cli.core.artifacts import ChildRun, ended_as, lineage_args
 from wgsextract_cli.core.atomic_output import atomic_output
-from wgsextract_cli.core.config import config_args
+from wgsextract_cli.core.child_command import child_command
 from wgsextract_cli.core.dependencies import get_tool_path as get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_checks import vcf_record_count
@@ -139,10 +138,6 @@ _VCF_STEPS = {
     "pharmgkb": (_STEP_DATA_ATTRS["pharmgkb"], PHARMGKB_ANNOTATED),
     "regulatory": (_STEP_DATA_ATTRS["regulatory"], REGULATORY_ANNOTATED),
 }
-
-
-def _step_command(ann: str) -> list[str]:
-    return ["annotate", ann]
 
 
 def _step_output(ann: str, step_input: str, step_outdir: str) -> str:
@@ -299,7 +294,7 @@ def _record_step_run(
     return current_result().run.add_child(
         ann,
         document,
-        command=" ".join(_step_command(ann)),
+        command=f"annotate {ann}",
         reason=reason,
         outcome=outcome,
     )
@@ -499,7 +494,7 @@ def _run_steps(
     source: str,
     outdir: Path,
     lib: ReferenceLibrary,
-    child_args: list[str],
+    keep_awake: bool | None,
     step_dirs: list[Path],
     scope: ChainScope | None,
     gtex_table: Path | None,
@@ -561,10 +556,10 @@ def _run_steps(
             outdir / f"chain_step_{position}_{ann}", protected, step_dirs
         )
         output = _step_output(ann, source, str(step_dir))
-        args = [
-            *child_args, *_step_command(ann),
-            "--input", source, "--outdir", str(step_dir),
-        ]  # fmt: skip
+        args = child_command(
+            "annotate", ann, "--input", source, "--outdir", str(step_dir),
+            keep_awake=keep_awake,
+        )  # fmt: skip
         args += [
             "--threads",
             str(params.threads) if params.threads is not None else "auto",
@@ -697,11 +692,6 @@ def run_chain_annotate(
             _plan_manifest_stem(outdir, params, input_file, lib, annotations)
         )
     scope = resolve_scope(input_file, params.region, params.bed, lib.fasta)
-    child_args = [
-        sys.executable, "-m", "wgsextract_cli.main",
-        *config_args(keep_awake=keep_awake),
-    ]  # fmt: skip
-
     logging.info(f"Starting chained annotation with: {', '.join(annotations)}")
     step_dirs: list[Path] = []
     with StepJournal(
@@ -715,7 +705,7 @@ def run_chain_annotate(
                 input_file,
                 outdir,
                 lib,
-                child_args,
+                keep_awake,
                 step_dirs,
                 scope,
                 gtex_table,

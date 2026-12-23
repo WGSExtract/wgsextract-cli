@@ -3379,6 +3379,104 @@ def test_2606_real_repo_lazy_cli_verified() -> None:
     assert import_graph(ROOT).lazy_cli_verified
 
 
+@pytest.mark.parametrize(
+    ("call", "helper_edit", "selected"),
+    [
+        ('child_command("reads", "align", keep_awake=None)', None, False),
+        ("child_command(group)", None, True),
+        ("child_command(*group)", None, True),
+        ('child_command("reads", **group)', None, True),
+        ('child_command("reads", "--full-help")', None, True),
+        ("[child_command][0](group)", None, True),
+        ('child_command("reads")', ("        group,\n", "        'vcf',\n"), True),
+    ],
+)
+def test_2606_child_command_depends_on_the_group_it_names(
+    tmp_path: Path, call: str, helper_edit: tuple[str, str] | None, selected: bool
+) -> None:
+    helper = "src/wgsextract_cli/core/child_command.py"
+    source = (ROOT / helper).read_text(encoding="utf-8")
+    if helper_edit is not None:
+        assert helper_edit[0] in source
+        source = source.replace(*helper_edit)
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            helper: source,
+            "src/wgsextract_cli/core/config.py": "def config_args(**_): return []\n",
+            "src/wgsextract_cli/commands/ancestry.py": (
+                "from wgsextract_cli.core.child_command import child_command\n"
+                f"def run(group): return {call}\n"
+            ),
+            "tests/test_step.py": "from wgsextract_cli.commands import ancestry\n",
+        },
+    )
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_step.py"
+    ]
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == (
+        ["tests/test_step.py"] if selected else []
+    )
+
+
+def test_2606_annotation_chain_starts_only_annotate_commands() -> None:
+    chain = "wgsextract_cli.commands.annotate.chain"
+    assert import_graph(ROOT).module_cli_groups[chain] == {"annotate"}
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        '"from wgsextract_cli.main import main; main([])"',
+        "\"import runpy; runpy.run_module('wgsextract_cli')\"",
+        "f'import sys\\nfrom wgsextract_cli import main as m\\nm.main([{argv!r}])'",
+        "\"from tests.cli_helpers import run_wgsextract as r; r('vcf')\"",
+        '"#!/bin/sh\\nexec python -m wgsextract_cli.main vcf index"',
+    ],
+)
+def test_2606_embedded_script_that_starts_the_cli_selects_every_group(
+    tmp_path: Path, script: str
+) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_script.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                "from wgsextract_cli.main import main\n"
+                'def test_a(): run_wgsextract("ancestry")\n'
+                'def test_m(): main(["ancestry"])\n'
+                f"def test_s(run, argv): run({script})\n"
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_script.py"
+    ]
+
+
+def test_2606_embedded_script_imports_are_dependencies(tmp_path: Path) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_script.py": (
+                '"""Not a script: from wgsextract_cli.commands import vcf."""\n'
+                "def test_s(run): run(\n"
+                '    "from wgsextract_cli.commands import reads; print(reads.NAME)")\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_script.py"
+    ]
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == []
+
+
+def test_2606_policy_lazy_load_test_is_selected_for_cli_startup_changes() -> None:
+    """Its scripts run the CLI in a child process, which the selector missed."""
+    selected = select_tests(["src/wgsextract_cli/cli/argv.py"])
+    assert selected == "all" or "tests/test_config_policy_lazy_load.py" in selected
+
+
 def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
     tmp_path: Path,
 ) -> None:

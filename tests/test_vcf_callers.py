@@ -13,7 +13,6 @@ import sys
 import tempfile
 from argparse import Namespace
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -33,9 +32,8 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.tool_version_cache import install_tool_version_cache
-from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.call import freebayes
 from wgsextract_cli.commands.call import gatk as command_gatk
 from wgsextract_cli.core import paths
@@ -51,15 +49,7 @@ _REF_COPY_CACHE_DIR: Path | None = None
 def _fast_vcf_callers_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-    cached_lazy_parser()
-    orig_build_parser = cli_parser.build_parser
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if lazy:
-            return cached_lazy_parser()
-        return orig_build_parser(lazy=False)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="session", autouse=True)
