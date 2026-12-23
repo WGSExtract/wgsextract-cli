@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import functools
 import tempfile
-from importlib import import_module
 from pathlib import Path
 from types import ModuleType
 
@@ -51,27 +50,29 @@ def test_a_finished_module_gives_back_its_own_caches_only(
     assert (records, shared) == ({}, {"row": b"x"})
 
 
-@pytest.mark.parametrize(
-    ("module", "name", "owner"),
-    [
-        ("test_realign_resume", "_TOOL_VERSION_CACHE", "tool_version_cache._CACHE"),
-        ("test_realign", "_OLD_ALIGNMENT_CACHE", "alignment_test_helpers"),
-    ],
-)
 def test_2977_a_finished_module_keeps_a_dictionary_it_imported(
-    module: str, name: str, owner: str, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from tests import (
+        alignment_test_helpers,
+        test_realign,
+        test_realign_resume,
+        tool_version_cache,
+    )
     from tests.process_memory import release_module_caches
 
-    helper, _, attribute = owner.partition(".")
-    shared = getattr(import_module(f"tests.{helper}"), attribute or name)
-    finished = import_module(f"tests.{module}")
-    assert getattr(finished, name) is shared
-    monkeypatch.setitem(shared, "probe", "kept for the other modules")
+    versions = tool_version_cache._CACHE
+    alignments = alignment_test_helpers._OLD_ALIGNMENT_CACHE
+    assert test_realign_resume._TOOL_VERSION_CACHE is versions
+    assert test_realign._OLD_ALIGNMENT_CACHE is alignments
+    monkeypatch.setitem(versions, "probe", "kept for the other modules")
+    monkeypatch.setitem(alignments, "probe", "kept for the other modules")
 
-    release_module_caches(finished)
+    release_module_caches(test_realign_resume)
+    release_module_caches(test_realign)
 
-    assert shared.get("probe") == "kept for the other modules"
+    assert "probe" in versions
+    assert "probe" in alignments
 
 
 def test_a_finished_module_gives_back_large_product_data() -> None:
