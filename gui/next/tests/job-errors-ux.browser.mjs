@@ -206,11 +206,6 @@ for (const deviceScaleFactor of [1, 2]) {
           element.parentElement.style.marginTop = "400px";
           element.style.height = "180px";
           element.style.overflowY = "auto";
-          // Chromium rounds scrollTop to CSS pixels. Align the synthetic log offset
-          // within the card so full containment is attainable with any font metrics.
-          const card = element.closest("article");
-          const offset = element.getBoundingClientRect().top - card.getBoundingClientRect().top;
-          element.parentElement.style.marginTop = `${400 + Math.ceil(offset) - offset}px`;
         });
         await summary.evaluate((element) => {
           element.focus({ preventScroll: true });
