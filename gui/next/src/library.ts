@@ -82,7 +82,14 @@ export interface Person {
   files: GenomeFile[];
 }
 
+export interface RootDiagnostic {
+  reason: "link" | "missing" | "unreadable";
+  root?: string;
+  suggested_folder?: string;
+}
+
 export interface Library {
+  root_diagnostics?: RootDiagnostic[];
   people: Person[];
   unassigned: GenomeFile[];
   unlisted: GenomeFile[];
@@ -100,6 +107,7 @@ export interface Disk {
 type RealFile = Omit<GenomeFile, "tag" | "size_gb"> & { kind: string; size_bytes: number };
 type WireFile = GenomeFile | RealFile;
 type WireLibrary = {
+  root_diagnostics?: RootDiagnostic[];
   people: (Omit<Person, "files"> & { files: WireFile[] })[];
   unassigned: WireFile[];
   unlisted?: WireFile[];
@@ -182,6 +190,7 @@ export async function readLibrary(
     unassigned: library.unassigned.map(displayFile),
     unlisted: (library.unlisted ?? []).map(displayFile),
     version: library.version,
+    root_diagnostics: library.root_diagnostics,
     disks,
     stale,
   } satisfies LibraryReadResult;

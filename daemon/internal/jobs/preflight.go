@@ -1664,10 +1664,11 @@ type preflightBridgeRequest struct {
 }
 
 type preflightBridgeError struct {
-	Status     int                   `json:"status"`
-	Code       string                `json:"code"`
-	Message    string                `json:"message"`
-	OnlineOnly *OnlineOnlyDisclosure `json:"online_only,omitempty"`
+	AdmittedFolder *AdmittedFolderFailure `json:"admitted_folder,omitempty"`
+	Status         int                    `json:"status"`
+	Code           string                 `json:"code"`
+	Message        string                 `json:"message"`
+	OnlineOnly     *OnlineOnlyDisclosure  `json:"online_only,omitempty"`
 }
 
 type preflightBridgeResponse struct {
@@ -2356,10 +2357,11 @@ func (e *PythonPreflightEvaluator) invokeWithRuntime(
 			code = "internal"
 		}
 		return nil, &RequestError{
-			Status:     status,
-			Code:       code,
-			Message:    resp.Error.Message,
-			OnlineOnly: resp.Error.OnlineOnly.Clone(),
+			Status:         status,
+			Code:           code,
+			Message:        resp.Error.Message,
+			OnlineOnly:     resp.Error.OnlineOnly.Clone(),
+			AdmittedFolder: resp.Error.AdmittedFolder,
 		}
 	}
 	return resp.Data, nil

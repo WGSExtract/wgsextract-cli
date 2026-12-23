@@ -248,11 +248,12 @@ func (l *Library) Clone() *Library {
 		return nil
 	}
 	cp := &Library{
-		People:     make([]LibraryPerson, len(l.People)),
-		Unassigned: make([]LibraryFile, len(l.Unassigned)),
-		Unlisted:   make([]LibraryFile, len(l.Unlisted)),
-		Truncated:  l.Truncated,
-		Version:    l.Version,
+		People:          make([]LibraryPerson, len(l.People)),
+		Unassigned:      make([]LibraryFile, len(l.Unassigned)),
+		Unlisted:        make([]LibraryFile, len(l.Unlisted)),
+		Truncated:       l.Truncated,
+		Version:         l.Version,
+		RootDiagnostics: append([]LibraryRootDiagnostic(nil), l.RootDiagnostics...),
 	}
 	for i, p := range l.People {
 		cp.People[i] = p.Clone()
@@ -272,6 +273,10 @@ func (l *Library) RedactForSummary() *Library {
 	cp := l.Clone()
 	if cp == nil {
 		return nil
+	}
+	for i := range cp.RootDiagnostics {
+		cp.RootDiagnostics[i].Root = ""
+		cp.RootDiagnostics[i].SuggestedFolder = ""
 	}
 	cp.Unlisted = []LibraryFile{}
 	for i := range cp.People {
@@ -429,6 +434,10 @@ func (l *Library) RedactForRemote() *Library {
 	cp := l.Clone()
 	if cp == nil {
 		return nil
+	}
+	for i := range cp.RootDiagnostics {
+		cp.RootDiagnostics[i].Root = ""
+		cp.RootDiagnostics[i].SuggestedFolder = ""
 	}
 	cp.Unlisted = []LibraryFile{}
 

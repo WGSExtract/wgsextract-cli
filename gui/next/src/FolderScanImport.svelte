@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { folderDiagnosticError } from "./root-diagnostics.ts";
   import { pollWhileVisible } from "./poll-visible.ts";
   import { FolderSearch } from "@lucide/svelte";
   import { onDestroy } from "svelte";
@@ -180,9 +181,10 @@
       if (own.signal.aborted) return;
       plan = undefined;
       error =
-        cause instanceof LibraryError && cause.code === "path_not_allowed"
+        folderDiagnosticError(cause, folder.path) ??
+        (cause instanceof LibraryError && cause.code === "path_not_allowed"
           ? text.addOutsideScope
-          : message("next.scan.failed");
+          : message("next.scan.failed"));
     } finally {
       scanning = false;
     }
