@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -26,6 +28,49 @@ class TaskResolutionTests(unittest.TestCase):
                 self.assertEqual(after[:-2], before)
             else:
                 self.assertEqual(after, before)
+
+    def test_next_checkout_keeps_formatter_line_endings_with_autocrlf(self) -> None:
+        """A normal Windows clone must pass Prettier without rewriting its sources."""
+        root = Path(__file__).resolve().parents[3]
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            (checkout / ".gitattributes").write_bytes(
+                (root / ".gitattributes").read_bytes()
+            )
+            paths = [
+                checkout / "gui/next" / name
+                for name in (
+                    "src/check.ts",
+                    "src/View.svelte",
+                    "tests/check.mjs",
+                    "package.json",
+                    "README.md",
+                )
+            ]
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"first line\nsecond line\n")
+            for arguments in (["init", "-q"], ["add", "."]):
+                subprocess.run(
+                    ["git", "-c", "core.autocrlf=true", *arguments],
+                    cwd=checkout,
+                    check=True,
+                    capture_output=True,
+                )
+            for path in paths:
+                path.unlink()
+            subprocess.run(
+                ["git", "-c", "core.autocrlf=true", "checkout-index", "--all"],
+                cwd=checkout,
+                check=True,
+                capture_output=True,
+            )
+            for path in paths:
+                self.assertEqual(
+                    path.read_bytes(),
+                    b"first line\nsecond line\n",
+                    str(path.relative_to(checkout)),
+                )
 
     def test_build_defaults_to_web(self) -> None:
         self.assertEqual(

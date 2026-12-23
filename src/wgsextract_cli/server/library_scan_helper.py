@@ -60,6 +60,16 @@ SCAN_DEPTHS = ("quick", "deep")
 _PLAN_FILES_CHUNK_SIZE = 256
 
 
+class AdmittedFolderError(RequestError):
+    """Internal provenance from folder admission, never an HTTP request field."""
+
+    def __init__(
+        self, status: int, code: str, message: str, path: str, reason: str
+    ) -> None:
+        super().__init__(status, code, message)
+        self.admitted_folder = {"path": path, "reason": reason}
+
+
 def _catalog_error(error: WGSExtractError) -> RequestError:
     return RequestError(409, "conflict", f"My Genomes couldn't be updated: {error}")
 
@@ -245,8 +255,12 @@ def _match_root_for_path(
     if best_replaced >= 0 and (
         best_verified is None or best_replaced >= best_verified[0]
     ):
-        raise RequestError(
-            403, "path_not_allowed", "Symlinks cannot be scanned or imported."
+        raise AdmittedFolderError(
+            403,
+            "path_not_allowed",
+            "Symlinks cannot be scanned or imported.",
+            lexical,
+            "link",
         )
     if best_verified is not None:
         return best_verified[1], best_verified[2]
@@ -295,7 +309,11 @@ def _walk_allowed_path(
     """Anchor traversal directly to a verified link-free approved root and walk
     each relative segment without following any symbolic link."""
 
-    def missing() -> RequestError:
+    def missing(reason: str = "missing") -> RequestError:
+        if want_dir:
+            return AdmittedFolderError(
+                404, "not_found", "Folder not found.", admitted_path, reason
+            )
         return RequestError(
             404 if want_dir else 403,
             "not_found" if want_dir else "path_not_allowed",
@@ -303,6 +321,7 @@ def _walk_allowed_path(
         )
 
     root, parts = _match_root_for_path(raw_path, verified_roots, replaced_roots)
+    admitted_path = str(root.joinpath(*parts))
     if not want_dir and not parts:
         raise RequestError(
             403,
@@ -319,10 +338,12 @@ def _walk_allowed_path(
                     raise missing()
                 info = pinned.lstat(matched)
                 if is_reparse_link(info):
-                    raise RequestError(
+                    raise AdmittedFolderError(
                         403,
                         "path_not_allowed",
                         "Symlinks cannot be scanned or imported.",
+                        admitted_path,
+                        "link",
                     )
                 is_last = idx == len(parts) - 1
                 if is_last and not want_dir:
@@ -338,18 +359,28 @@ def _walk_allowed_path(
                         raise RequestError(
                             400, "usage", "Choose an existing local folder to scan."
                         )
-                    raise missing()
+                    raise RequestError(
+                        404 if want_dir else 403,
+                        "not_found" if want_dir else "path_not_allowed",
+                        "Folder not found." if want_dir else "File not accessible.",
+                    )
                 pinned = stack.enter_context(pinned.child(matched, create=False))
                 current = pinned.path
             return current
     except RequestError:
         raise
     except StagedPathError:
-        raise RequestError(
-            403, "path_not_allowed", "Symlinks cannot be scanned or imported."
+        raise AdmittedFolderError(
+            403,
+            "path_not_allowed",
+            "Symlinks cannot be scanned or imported.",
+            admitted_path,
+            "link",
         ) from None
-    except OSError:
-        raise missing() from None
+    except OSError as exc:
+        raise missing(
+            "missing" if isinstance(exc, FileNotFoundError) else "unreadable"
+        ) from None
 
 
 def _check_entry_writable(entry: Entry, mygenomes_root: Path) -> None:

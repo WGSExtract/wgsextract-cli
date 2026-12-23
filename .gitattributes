@@ -46,3 +46,6 @@ gui/app/shared/generated/report-records.ts text eol=lf merge=generated
 
 # Flat locale tables merge by key when the local driver is installed by just setup.
 gui/resources/BuiltinStrings/strings.*.toml merge=builtin-strings
+
+# Prettier requires LF in the Next UI, including Windows autocrlf checkouts.
+gui/next/** text=auto eol=lf
