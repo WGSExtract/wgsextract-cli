@@ -104,6 +104,8 @@ def read_chunk_checkpoint(
         merged = state.get("merged")
         count = len(chunks) if isinstance(chunks, dict) else 0
         groups = len(merged) if isinstance(merged, list) else 0
+        if not count and not groups:
+            return None  # Nothing finished, so nothing to lose by starting over.
         raise WGSExtractError(
             f"This version cannot resume the older chunk format in {workdir}. Work to redo: "
             f"{count} completed chunk{'s' if count != 1 else ''}, {groups} merged output group{'s' if groups != 1 else ''}. "
@@ -582,6 +584,11 @@ class ChunkedAlignment:
             if not self.saved_index:
                 Path(index).unlink(missing_ok=True)
 
+    @property
+    def _mapper_name(self) -> str:
+        """The mapper without its folder or the .exe that Windows adds."""
+        return Path(self.mapper[0]).name.casefold().removesuffix(".exe")
+
     def _engine(self) -> str:
         """Identify the build before reusing its chunks."""
         command = [self.mapper[0], "--version"]
@@ -650,11 +657,7 @@ class ChunkedAlignment:
         Released /4 checkpoints store only the plan hash. Try upstream's plan
         with its live version, never an executable named by checkpoint data.
         """
-        if (
-            not self.resume
-            or self.restart
-            or Path(self.mapper[0]).name != "wgse-minimap2"
-        ):
+        if not self.resume or self.restart or self._mapper_name != "wgse-minimap2":
             return self
         state = read_chunk_checkpoint(self.workdir)
         if not state or not state.get("chunks"):
@@ -698,10 +701,7 @@ class ChunkedAlignment:
                 self.workdir,
             )
         elif self.workdir.exists():
-            if not self.restart and Path(self.mapper[0]).name in {
-                "minimap2",
-                "wgse-minimap2",
-            }:
+            if not self.restart and self._mapper_name in {"minimap2", "wgse-minimap2"}:
                 preserve_finished_chunks(self.workdir, state)
             logging.info("Removing %s, left by an earlier run.", self.workdir)
         shutil.rmtree(self.workdir, ignore_errors=True)
