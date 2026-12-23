@@ -43,6 +43,7 @@ async function fixture(t) {
   });
   const browser = await launchBrowser(t);
   page = await browser.newPage();
+  page.setDefaultTimeout(10000);
   page.on("pageerror", (error) => console.error("fixture page:", error));
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
   const catalogues = {
@@ -71,7 +72,11 @@ async function fixture(t) {
         trackViews: [],
         on() {},
         search: async () => true,
-        loadTrack: async (config) => ({ ...config }),
+        loadTrack: async (config) => ({
+          ...config,
+          alignmentTrack: { getClickedObject() {}, popupData() {} },
+          coverageTrack: { getClickedObject() {} },
+        }),
         removeTrack() {},
       }),
       removeBrowser() {},
