@@ -39,6 +39,20 @@ def test_1106_packaged_mps_handles_haploid_and_excluded_sex_chromosomes(
         env={**os.environ, "PATH": f"{PREFIX / 'bin'}{os.pathsep}{os.environ['PATH']}"},
         check=True,
     )
+    # Ploidy needs a declared build; contig names alone are not enough.
+    reference = work / "hg38.fa"
+    subprocess.run(
+        [
+            "samtools",
+            "dict",
+            "-a",
+            "GRCh38",
+            "-o",
+            str(reference.with_suffix(".dict")),
+            str(reference),
+        ],
+        check=True,
+    )
     tools = tmp_path / "gpu-boundary"
     python_tool(
         tools,
@@ -60,7 +74,7 @@ os.execve({str(LAUNCHER)!r}, [{str(LAUNCHER)!r}, *sys.argv[1:]],
         api.CallSmallParams(
             caller="clair3",
             input=reads,
-            ref=work / "hg38.fa",
+            ref=reference,
             model=str(work / "model"),
             gpu=True,
             threads=1,
