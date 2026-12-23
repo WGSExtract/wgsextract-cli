@@ -26,6 +26,7 @@ from tests.home_isolation import (
 )
 from tests.macos_openmp import sweep_unwritten_openmp_registrations
 from tests.path_budget import utf16_len
+from tests.process_memory import release_module_caches, release_product_data
 from tests.timeout_guard import (
     DEFAULT_TEST_TIMEOUT_SECONDS,
     cancel_active_timeouts,
@@ -80,11 +81,19 @@ _AUTO_WORKERS = pytest.StashKey[bool]()
 
 @pytest.hookimpl(optionalhook=True, wrapper=True)
 def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int, int]:
-    from tests.worker_resources import available_test_memory, memory_worker_limit
+    from tests.worker_resources import (
+        available_test_memory,
+        leased_test_memory,
+        memory_worker_limit,
+    )
 
     cores = yield
+    available = available_test_memory()
     override = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
-    if override is not None:
+    leased = leased_test_memory(os.environ)
+    if leased is not None:
+        available = min(available, leased)
+    elif override is not None:
         try:
             int(override)
         except ValueError:
@@ -92,7 +101,7 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int,
         else:
             return cores
     config.stash[_AUTO_WORKERS] = True
-    return min(cores, memory_worker_limit(available_test_memory()))
+    return min(cores, memory_worker_limit(available))
 
 
 @pytest.hookimpl(optionalhook=True, tryfirst=True)
@@ -279,6 +288,23 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     unconfigure_stderr_fd(config)
 
 
+class _WorkerReports:
+    def __init__(self, stats: dict[str, list[Any]]) -> None:
+        self._stats = stats
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_runtest_logreport(self) -> None:
+        self._stats.clear()
+
+
+def _drop_worker_reports(config: pytest.Config) -> None:
+    """xdist workers send each report to the controller, which prints them. The
+    worker's own silent terminal reporter would also keep every one, with its
+    captured output, until the run ends (#2977)."""
+    if reporter := config.pluginmanager.get_plugin("terminalreporter"):
+        config.pluginmanager.register(_WorkerReports(reporter.stats))
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_enter_pdb() -> None:
     """Disarm per-test timeout guards before entering an interactive debugger."""
@@ -385,6 +411,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             external_state_owner_dirs(_CHECKOUT_STATE)
         )
         _start_repo_scan_warmup(session.config)
+    else:
+        _drop_worker_reports(session.config)
     reload_settings()
 
 
@@ -473,6 +501,13 @@ def _isolate_session_config(
         yield
     settings.clear()
     settings.update(saved)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _release_module_caches(request: pytest.FixtureRequest) -> Iterator[None]:
+    yield
+    release_module_caches(request.module)
+    release_product_data()
 
 
 _HOMES = pytest.StashKey[tuple[Path, "itertools.count[int]"]]()
@@ -579,14 +614,6 @@ def short_tmp_path() -> Iterator[Path]:
 
 
 @pytest.fixture
-def reference_memory_capacity(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Tiny reference workflows test output, not the host/container RAM floor."""
-    from wgsextract_cli.core.alignment import memory
-
-    monkeypatch.setattr(memory, "total_memory", lambda: 16 * 1024**3)
-
-
-@pytest.fixture
 def ram(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """Set this computer's RAM: ``ram(total, available=total)`` in bytes, as
     psutil reports it, with no Linux cgroup cap below it (the test runner's
@@ -604,6 +631,13 @@ def ram(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
         monkeypatch.setattr(alignment_memory, "_cgroup_limits", lambda: [])
 
     return set_ram
+
+
+@pytest.fixture
+def reference_memory_capacity(ram: Callable[..., None]) -> None:
+    """Tiny reference workflows test output, not this computer's RAM: neither
+    its size nor what other programs or a container's cap leave free."""
+    ram(16 * 1024**3)
 
 
 @pytest.fixture

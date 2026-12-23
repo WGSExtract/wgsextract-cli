@@ -13,6 +13,7 @@ from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fat_volume import exfat_volume as exfat_volume
 from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls, write_fasta
+from tests.process_memory import module_cache
 from tests.test_caller_ploidy import sex_par as sex_par
 from tests.test_clair3 import fake_clair3 as fake_clair3
 from tests.test_clair3 import make_model
@@ -34,7 +35,9 @@ def _cache_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
     install_in_process_caller_fakes(monkeypatch)
 
 
-_SAMPLE_TEMPLATE_CACHE: dict[tuple[tuple[str, ...], str], dict[str, bytes]] = {}
+_SAMPLE_TEMPLATE_CACHE: dict[tuple[tuple[str, ...], str], dict[str, bytes]] = (
+    module_cache(__name__)
+)
 
 
 def _sample(folder: Path, names: tuple[str, ...], build: str):

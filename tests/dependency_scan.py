@@ -10,6 +10,8 @@ per-command tool lists can't drift from what the commands actually check.
 import ast
 import functools
 import inspect
+import json
+import sys
 import textwrap
 import types
 from collections.abc import Callable, Mapping
@@ -341,3 +343,28 @@ def scan_handlers(handlers: Mapping[str, Callable[..., Any]]) -> dict[str, Scan]
     lookup = functools.cache(_function_scan)
     vocab = tool_vocabulary()
     return {path: _scan(handler, lookup, vocab) for path, handler in handlers.items()}
+
+
+def write_command_scans(output: Path) -> None:
+    """Scan every runnable command's handler into ``output`` as JSON."""
+    from wgsextract_cli.cli import help as cli_help
+    from wgsextract_cli.cli import parser
+
+    entries = cli_help.command_index(parser.build_parser()[0])
+    scans = scan_handlers(
+        {entry.path: entry.parser._defaults["func"] for entry in entries}
+    )
+    output.write_text(
+        json.dumps(
+            {
+                path: {name: sorted(values) for name, values in vars(scan).items()}
+                for path, scan in scans.items()
+            },
+            separators=(",", ":"),
+        ),
+        encoding="utf-8",
+    )
+
+
+if __name__ == "__main__":
+    write_command_scans(Path(sys.argv[1]))

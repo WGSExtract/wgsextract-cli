@@ -7,6 +7,8 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from sys import intern
+from typing import NamedTuple
 
 from scripts._ci_select_ast import _runtime_nodes
 from scripts._ci_select_cli_groups import _verify_imported_wrapper_calls
@@ -24,6 +26,13 @@ from scripts._ci_select_scan import _scan_files, scan_module
 
 # String-valued module attributes that cannot reach a re-exported binding.
 _INERT_MODULE_DUNDERS = frozenset({"__doc__", "__file__", "__name__", "__package__"})
+
+
+class ModuleText(NamedTuple):
+    """Imported names and string literals of one module."""
+
+    statements: tuple[str, ...]
+    strings: tuple[str, ...]
 
 
 class ImportGraph:
@@ -79,6 +88,20 @@ class ImportGraph:
             self.import_edges[name] = imports
             self.edges[name] = imports | references
         self._init_lazy_cli_dispatch()
+        # Raw scans outweigh the resolved graph, and every process that selects
+        # tests keeps its graphs: retain only what move analysis reads (#2977).
+        self.module_text: dict[str, ModuleText | None] = {
+            name: None
+            if scan is None
+            else ModuleText(
+                tuple(
+                    intern(value) for kind, value in scan["ops"] if kind == "statement"
+                ),
+                tuple(map(intern, scan["strings"])),
+            )
+            for name, scan in self.scans.items()
+        }
+        self.scans = {}
 
     def _init_lazy_cli_dispatch(self) -> None:
         """Prepare command-scoped registry edges when all CLI entrypoints verify lazy."""

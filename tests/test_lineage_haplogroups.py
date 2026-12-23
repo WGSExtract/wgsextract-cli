@@ -34,6 +34,7 @@ from tests.htslib_helpers import (
 from tests.htslib_helpers import write_fasta as _build_fasta
 from tests.network_helpers import blocked_network as blocked_network
 from tests.prepared_data import cacheable_tool
+from tests.process_memory import module_cache
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
@@ -60,7 +61,9 @@ pytestmark = [needs_htslib, pytest.mark.usefixtures("mini_tree", "reuse_tool_ver
 _HAPLOGREP = '"SampleID"\t"Range"\t"Haplogroup"\t"Rank"\t"Quality"\n'
 _REAL_PYTHON = Path(sys.executable).resolve()
 _IN_PROCESS_HAPLOGREP: dict[Path, tuple[str, int]] = {}
-_FASTA_CACHE: dict[tuple[tuple[str, str], ...], tuple[bytes, bytes]] = {}
+_FASTA_CACHE: dict[tuple[tuple[str, str], ...], tuple[bytes, bytes]] = module_cache(
+    __name__
+)
 _SESSION_CACHE_DIR: Path | None = None
 
 _PYSAM_LOCK = threading.Lock()

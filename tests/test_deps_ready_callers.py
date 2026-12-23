@@ -26,6 +26,7 @@ from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fakes.in_process_dv import enable_in_process_dv
 from tests.fakes.pixi import _read_checkout_sizes
 from tests.htslib_helpers import needs_tools, require_runnable, snp_sample
+from tests.process_memory import module_cache
 from tests.test_clair3 import (
     CORE_TOOLS,
     DORADO_RG,
@@ -71,8 +72,10 @@ PINNED_MODEL = "r1041_e82_400bps_sup_v500"
 _WORKER_TOOL_VERSIONS: dict[
     tuple[str, str], dict[tuple[str, ...], tuple[tuple[object, ...], str]]
 ] = {}
-_PIXI_INFO_CACHE: dict[tuple[object, ...], tuple[str, str]] = {}
-_LOCK_SIZES_CACHE: dict[tuple[Path, object], dict[tuple[str, str], int]] = {}
+_PIXI_INFO_CACHE: dict[tuple[object, ...], tuple[str, str]] = module_cache(__name__)
+_LOCK_SIZES_CACHE: dict[tuple[Path, object], dict[tuple[str, str], int]] = module_cache(
+    __name__
+)
 
 
 def no_pulls(docker) -> None:

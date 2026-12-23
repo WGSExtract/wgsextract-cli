@@ -122,3 +122,13 @@ test("#2977: a v2 limit without readable usage keeps the native fallback", () =>
     }).available, GiB);
   }
 });
+
+test("#2977: a resource lease bounds cores and memory where the system does not", () => {
+  const lease = (COMPUTE_LEASE_CORES, COMPUTE_LEASE_MEM) => testResources({
+    platform: "win32", cores: 12, available: 9 * GiB, env: { COMPUTE_LEASE_CORES, COMPUTE_LEASE_MEM },
+  });
+  assert.deepEqual(lease("4", "2048"), { cores: 4, available: 2 * GiB });
+  assert.equal(testWorkerCount(lease("4", "2048")), 1);
+  assert.deepEqual(lease("64", "65536"), { cores: 12, available: 9 * GiB });
+  assert.deepEqual(lease("", "unknown"), { cores: 12, available: 9 * GiB });
+});
