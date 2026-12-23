@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 import psutil
 import pytest
 
+from tests import bounded_child
 from tests.bounded_child import run_child
 from tests.timeout_guard import remaining_test_time
 
@@ -21,6 +23,12 @@ if sys.orig_argv[1:3] == ["-m", {module!r}]:
         stream.write(str(os.getpid()))
     os.replace({pid_file!r} + ".tmp", {pid_file!r})
     time.sleep(600)
+"""
+_LEAVES_A_DESCENDANT = """
+import subprocess, sys
+sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+with open(sys.argv[1], "w") as stream:
+    stream.write(str(sleeper.pid))
 """
 
 
@@ -76,6 +84,24 @@ def test_2977_a_hung_child_is_stopped_before_its_tests_deadline(
     assert nested.returncode == pytest.ExitCode.TESTS_FAILED, output
     assert f"-m {module}" in output and "and was stopped" in output
     assert "exiting worker" not in output
+
+
+def test_2977_a_descendant_is_stopped_after_its_parent_exited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The child ends at once; its descendant keeps the child's output pipes open.
+    monkeypatch.setattr(bounded_child, "remaining_test_time", lambda: 8.0)
+    pid_file = tmp_path / "descendant.pid"
+    with pytest.raises(pytest.fail.Exception, match="and was stopped"):
+        run_child([sys.executable, "-c", _LEAVES_A_DESCENDANT, str(pid_file)])
+
+    descendant = int(pid_file.read_text(encoding="utf-8"))
+    deadline = time.monotonic() + 5
+    while (survived := _alive(descendant)) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if survived:
+        psutil.Process(descendant).kill()
+    assert not survived
 
 
 def test_2977_a_child_may_use_the_time_its_test_has_left() -> None:
