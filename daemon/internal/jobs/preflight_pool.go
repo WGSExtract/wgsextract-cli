@@ -841,7 +841,7 @@ func (e *PythonPreflightEvaluator) invokeWarmWithIdentity(
 			if msg == "" {
 				msg = "Preflight request failed."
 			}
-			return nil, &RequestError{Status: status, Code: code, Message: msg, OnlineOnly: envResp.Error.OnlineOnly}
+			return nil, &RequestError{Status: status, Code: code, Message: msg, OnlineOnly: envResp.Error.OnlineOnly, AdmittedFolder: envResp.Error.AdmittedFolder}
 		}
 		return envResp.Data, nil
 	}

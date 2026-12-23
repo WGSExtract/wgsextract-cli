@@ -1,0 +1,8 @@
+[
+  {"name":"default", "root":"workspace/mygenomes", "workspace_exists":true, "root_exists":false, "uncreated":true},
+  {"name":"nested", "root":"workspace/new/deep", "workspace_exists":true, "root_exists":false, "uncreated":true},
+  {"name":"workspace-itself", "root":"workspace", "workspace_exists":true, "root_exists":true, "uncreated":false},
+  {"name":"outside", "root":"external", "workspace_exists":true, "root_exists":false, "uncreated":false},
+  {"name":"existing", "root":"workspace/mygenomes", "workspace_exists":true, "root_exists":true, "uncreated":false},
+  {"name":"absent-workspace", "root":"workspace/mygenomes", "workspace_exists":false, "root_exists":false, "uncreated":false}
+]
