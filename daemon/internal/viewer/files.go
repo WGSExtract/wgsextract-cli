@@ -117,8 +117,7 @@ func ParseByteRange(header string, size int64, bodyless bool, maxImplicitBytes i
 
 type grantedFile struct {
 	path               string
-	dev                uint64
-	ino                uint64
+	id                 confined.ObjectID
 	size               int64
 	mtimeNs            int64
 	ctimeNs            int64
@@ -348,8 +347,7 @@ func (fs *FileStore) GrantWithOptions(ctx context.Context, opts GrantOptions) (*
 		}
 		entries[fileID] = grantedFile{
 			path:               item.path,
-			dev:                vf.meta.Dev,
-			ino:                vf.meta.Ino,
+			id:                 vf.meta.ObjectID(),
 			size:               vf.meta.Size,
 			mtimeNs:            vf.meta.MtimeNs,
 			ctimeNs:            vf.meta.CtimeNs,
@@ -489,8 +487,7 @@ func (fs *FileStore) AddTrackFiles(ctx context.Context, id, rootKey string, trac
 		}
 		entries[fileID] = grantedFile{
 			path:      f,
-			dev:       vf.meta.Dev,
-			ino:       vf.meta.Ino,
+			id:        vf.meta.ObjectID(),
 			size:      vf.meta.Size,
 			mtimeNs:   vf.meta.MtimeNs,
 			ctimeNs:   vf.meta.CtimeNs,
@@ -649,7 +646,7 @@ func (fs *FileStore) ServeCfastaSlice(w http.ResponseWriter, r *http.Request, pa
 			return nil, toHTTPError(mapViewerOpenError(err, gf.path))
 		}
 		meta := vf.meta
-		if !meta.IsRegular || meta.Dev != gf.dev || meta.Ino != gf.ino ||
+		if !meta.IsRegular || meta.ObjectID() != gf.id ||
 			meta.Size != gf.size || meta.MtimeNs != gf.mtimeNs || meta.CtimeNs != gf.ctimeNs {
 			_ = vf.Close()
 			return nil, &auth.HTTPError{Status: http.StatusConflict, Message: "Viewer file changed. Open it again."}
@@ -810,7 +807,7 @@ func (fs *FileStore) Serve(w http.ResponseWriter, r *http.Request, pathname stri
 
 	handle := vf.file
 	meta := vf.meta
-	if !meta.IsRegular || meta.Dev != file.dev || meta.Ino != file.ino ||
+	if !meta.IsRegular || meta.ObjectID() != file.id ||
 		meta.Size != file.size || meta.MtimeNs != file.mtimeNs || meta.CtimeNs != file.ctimeNs {
 		return &auth.HTTPError{Status: http.StatusConflict, Message: "Viewer file changed. Open it again."}
 	}
@@ -881,7 +878,7 @@ func (fs *FileStore) Serve(w http.ResponseWriter, r *http.Request, pathname stri
 			if n > 0 {
 				curMeta, merr := confined.FileHandleMeta(handle)
 				if merr != nil || !curMeta.IsRegular ||
-					curMeta.Dev != file.dev || curMeta.Ino != file.ino ||
+					curMeta.ObjectID() != file.id ||
 					curMeta.Size != file.size || curMeta.MtimeNs != file.mtimeNs ||
 					curMeta.CtimeNs != file.ctimeNs {
 					changed = true

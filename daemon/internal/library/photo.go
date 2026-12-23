@@ -190,7 +190,7 @@ func PhotoETag(meta confined.FileMeta) string {
 	if identityNs == 0 {
 		identityNs = meta.CtimeNs
 	}
-	version := fmt.Sprintf("(%d, %d, %d, %d, %d)", meta.Dev, meta.Ino, meta.Size, meta.MtimeNs, identityNs)
+	version := fmt.Sprintf("(%d, %s, %d, %d, %d)", meta.Dev, meta.FileIDText(), meta.Size, meta.MtimeNs, identityNs)
 	sum := sha256.Sum256([]byte(version))
 	return hex.EncodeToString(sum[:])[:32]
 }
@@ -454,7 +454,7 @@ func detectPersonPhotoInDirFD(
 			if merr != nil || !om.IsRegular || om.IsOnlineOnly || om.Size <= 0 || om.Size > MaxPhotoBytes {
 				return confined.ErrNotRegular
 			}
-			if om.Dev != meta.Dev || om.Ino != meta.Ino || om.Size != meta.Size || om.MtimeNs != meta.MtimeNs {
+			if om.ObjectID() != meta.ObjectID() || om.Size != meta.Size || om.MtimeNs != meta.MtimeNs {
 				return confined.ErrNotRegular
 			}
 			buf := make([]byte, PhotoSniffBytes)
@@ -721,7 +721,7 @@ func (s *Service) OpenPersonPhoto(ctx context.Context, personID string, snapOpts
 			return serr
 		}
 		afterMeta, aerr := confined.FileHandleMeta(f)
-		if aerr != nil || afterMeta.Dev != meta.Dev || afterMeta.Ino != meta.Ino ||
+		if aerr != nil || afterMeta.ObjectID() != meta.ObjectID() ||
 			afterMeta.Size != meta.Size || afterMeta.MtimeNs != meta.MtimeNs || afterMeta.CtimeNs != meta.CtimeNs {
 			_ = f.Close()
 			return errPhotoChanged
@@ -809,7 +809,8 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 	}
 
 	// Remove older superseded person_photo.* regular files while leaving all other files intact.
-	// Skip ONLY the exact saved filename or entries with the exact same (Dev, Ino) identity so
+	// Skip ONLY the exact saved filename or entries with the same (Dev, Ino), which on ReFS
+	// may also keep an unrelated file, so
 	// case variants like PERSON_PHOTO.JPG on case-sensitive filesystems are properly removed.
 	var cleanupErr error
 	names, truncated, rerr := readDirNamesBounded(ctx, dirFD, target.maxEntries)

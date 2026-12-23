@@ -240,7 +240,8 @@ func saveArtifactStream(ctx context.Context, destination string, src io.Reader, 
 		if merr != nil {
 			return false
 		}
-		return meta.IsRegular && meta.Dev == partialID.Dev && meta.Ino == partialID.Ino
+		found, known := meta.CompleteID()
+		return meta.IsRegular && known && found == partialID.meta().ObjectID()
 	}
 
 	cleanupPartial := func() {

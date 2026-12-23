@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
@@ -58,6 +59,14 @@ type ObjectID struct {
 // ObjectID returns the most complete identity the volume supplied.
 func (m FileMeta) ObjectID() ObjectID {
 	return ObjectID{Dev: m.Dev, Ino: m.Ino, Ino128: m.Ino128}
+}
+
+// FileIDText is the most complete file ID in decimal, as Python's st_ino shows it.
+func (m FileMeta) FileIDText() string {
+	if m.Ino128 != "" {
+		return m.Ino128
+	}
+	return strconv.FormatUint(m.Ino, 10)
 }
 
 // CompleteID returns ObjectID if it proves that two names mean one object. Use

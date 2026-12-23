@@ -81,8 +81,7 @@ type FileIdentity struct {
 // pinnedRoot records the canonical path and directory identity captured when a static root was granted.
 type pinnedRoot struct {
 	path    string
-	dev     uint64
-	ino     uint64
+	id      confined.ObjectID
 	hasStat bool
 }
 
@@ -97,7 +96,7 @@ func pinAllowedRoots(roots []string) []pinnedRoot {
 		}
 		cleaned := filepath.Clean(raw)
 		canon := cleaned
-		var dev, ino uint64
+		var id confined.ObjectID
 		var hasStat bool
 		_ = dataless.WithoutRecall(func() error {
 			if c, err := filepath.EvalSymlinks(cleaned); err == nil && isLocalAbsolutePath(c) {
@@ -107,8 +106,7 @@ func pinAllowedRoots(roots []string) []pinnedRoot {
 			if err == nil {
 				defer dir.Close()
 				if meta, merr := confined.FileHandleMeta(dir); merr == nil && meta.IsDir {
-					dev = meta.Dev
-					ino = meta.Ino
+					id = meta.ObjectID()
 					hasStat = true
 				}
 			}
@@ -116,8 +114,7 @@ func pinAllowedRoots(roots []string) []pinnedRoot {
 		})
 		out = append(out, pinnedRoot{
 			path:    canon,
-			dev:     dev,
-			ino:     ino,
+			id:      id,
 			hasStat: hasStat,
 		})
 	}
@@ -135,6 +132,11 @@ func metaToIdentity(m confined.FileMeta) FileIdentity {
 		CtimeNs:           m.CtimeNs,
 		IsRegular:         m.IsRegular,
 	}
+}
+
+// meta gives the identity's file ID back in the form that compares and prints it.
+func (id FileIdentity) meta() confined.FileMeta {
+	return confined.FileMeta{Dev: id.Dev, Ino: id.Ino, Ino128: id.Ino128, Ino128Unavailable: id.Ino128Unavailable}
 }
 
 // pythonArtifactIdentity pins a saved file for Python, which compares the whole
@@ -169,13 +171,13 @@ func fileIdentityEqual(a, b FileIdentity) bool {
 }
 
 func fileIdentityHexETag(id FileIdentity) string {
-	raw := fmt.Sprintf("(%d, %d, %d, %d, %d)", id.Dev, id.Ino, id.Size, id.MtimeNs, id.CtimeNs)
+	raw := fmt.Sprintf("(%d, %s, %d, %d, %d)", id.Dev, id.meta().FileIDText(), id.Size, id.MtimeNs, id.CtimeNs)
 	sum := sha256.Sum256([]byte(raw))
 	return `"` + hex.EncodeToString(sum[:]) + `"`
 }
 
 func fileIdentityBase64ETag(id FileIdentity) string {
-	raw := fmt.Sprintf("%d:%d:%d:%d:%d", id.Dev, id.Ino, id.Size, id.MtimeNs, id.CtimeNs)
+	raw := fmt.Sprintf("%d:%s:%d:%d:%d", id.Dev, id.meta().FileIDText(), id.Size, id.MtimeNs, id.CtimeNs)
 	sum := sha256.Sum256([]byte(raw))
 	return `"` + base64.RawURLEncoding.EncodeToString(sum[:]) + `"`
 }
@@ -337,7 +339,7 @@ func verifyPinnedRootDir(dir *os.File, pin *pinnedRoot) error {
 		return nil
 	}
 	meta, err := confined.FileHandleMeta(dir)
-	if err != nil || !meta.IsDir || meta.Dev != pin.dev || meta.Ino != pin.ino {
+	if err != nil || !meta.IsDir || meta.ObjectID() != pin.id {
 		return confined.ErrOutsideRoot
 	}
 	return nil

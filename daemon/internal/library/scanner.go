@@ -4471,7 +4471,7 @@ func (s *Service) assembleLibrary(
 	personFolders := make(map[string][2]string) // personID -> [ownerPath, rootPath]
 	var unassigned []LibraryFile
 	var unlisted []LibraryFile
-	pythonStampsByID := make(map[string][5]int64)
+	pythonStampsByID := make(map[string]stampTuple)
 	fullStampsByID := make(map[string]FileStamp)
 	locationsByID := make(map[string]string)
 	enrichMetaByID := make(map[string]enrichFileMeta)
@@ -4625,7 +4625,7 @@ func (s *Service) assembleLibrary(
 		for _, f := range sd.entry.Files {
 			fileID := PathID(f.Path)
 			pk := PathKey(f.Path)
-			pythonStampsByID[fileID] = f.Stamp.PythonTuple()
+			pythonStampsByID[fileID] = f.Stamp.versionTuple()
 			fullStampsByID[fileID] = f.Stamp
 			locationsByID[fileID] = f.Path
 
@@ -4899,7 +4899,7 @@ func (s *Service) assembleLibrary(
 				OnlineOnly: onlineOnly,
 				Inspected:  info,
 			}
-			pythonStampsByID[fileID] = stamp.PythonTuple()
+			pythonStampsByID[fileID] = stamp.versionTuple()
 			fullStampsByID[fileID] = stamp
 			locationsByID[fileID] = cf.Path
 
@@ -4960,7 +4960,7 @@ func (s *Service) assembleLibrary(
 		}
 		f := *ra.extra
 		pk := PathKey(f.Path)
-		pythonStampsByID[fileID] = f.Stamp.PythonTuple()
+		pythonStampsByID[fileID] = f.Stamp.versionTuple()
 		fullStampsByID[fileID] = f.Stamp
 		locationsByID[fileID] = f.Path
 
@@ -5000,7 +5000,7 @@ func (s *Service) assembleLibrary(
 	// Include visibility-only files not discovered during the directory walk.
 	for fileID, f := range visExtras {
 		pk := PathKey(f.Path)
-		pythonStampsByID[fileID] = f.Stamp.PythonTuple()
+		pythonStampsByID[fileID] = f.Stamp.versionTuple()
 		fullStampsByID[fileID] = f.Stamp
 		locationsByID[fileID] = f.Path
 
@@ -5259,7 +5259,7 @@ func preEnrichPersonMap(p LibraryPerson) map[string]any {
 
 // computePythonLibraryVersion computes the canonical SHA-256 mutation version hash:
 // sha256(encoded_json([id(registry_path), registry.revision, library, stamps])).hexdigest()
-func computePythonLibraryVersion(registryPath, registryRevision string, lib *Library, stamps map[string][5]int64) string {
+func computePythonLibraryVersion(registryPath, registryRevision string, lib *Library, stamps map[string]stampTuple) string {
 	people := make([]any, len(lib.People))
 	for i, p := range lib.People {
 		people[i] = preEnrichPersonMap(p)

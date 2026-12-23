@@ -167,3 +167,12 @@ func TestPythonArtifactIdentityIsExactOrAbsent(t *testing.T) {
 		t.Error("two ReFS files sharing a 64-bit index must differ")
 	}
 }
+
+func TestETagsNameTheCompleteFileID(t *testing.T) {
+	first := FileIdentity{Dev: 1, Ino: 7, Ino128: "18446744073709551623", Size: 3, MtimeNs: 4, CtimeNs: 5}
+	second := first
+	second.Ino128 = "36893488147419103239"
+	if fileIdentityHexETag(first) == fileIdentityHexETag(second) || fileIdentityBase64ETag(first) == fileIdentityBase64ETag(second) {
+		t.Error("two ReFS files sharing a 64-bit index have one ETag")
+	}
+}

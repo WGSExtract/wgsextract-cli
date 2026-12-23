@@ -182,7 +182,7 @@ func UnlinkVerifiedFile(target VerifiedFile, normRoots []string, expectedStamp *
 		return errPathNotAllowed("Refusing to delete a symbolic link or non-regular file.")
 	}
 	curStamp := stampFromMeta(meta)
-	if expectedStamp != nil && curStamp.PythonTuple() != expectedStamp.PythonTuple() {
+	if expectedStamp != nil && !curStamp.sameGeneration(*expectedStamp) {
 		return errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 	}
 
@@ -470,7 +470,7 @@ func computeRemovableOutputsVersion(libraryVersion, personID string, sidecarStam
 	for fid, list := range sidecarStamps {
 		arr := make([]any, len(list))
 		for i, sc := range list {
-			arr[i] = []any{sc.Path, sc.Stamp.PythonTuple()}
+			arr[i] = []any{sc.Path, sc.Stamp.versionTuple()}
 		}
 		encodedStamps[fid] = arr
 	}
@@ -712,7 +712,7 @@ func deleteVerifiedOutputsLocked(
 	addToPlan := func(vf VerifiedFile, expected FileStamp) error {
 		key := PathKey(vf.Path)
 		if existing, exists := planByKey[key]; exists {
-			if existing.stamp.PythonTuple() != expected.PythonTuple() {
+			if !existing.stamp.sameGeneration(expected) {
 				return errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 			}
 			return nil
@@ -742,9 +742,10 @@ func deleteVerifiedOutputsLocked(
 			return nil, errLabFileProtected(f.Name)
 		}
 		expected, hasStamp := stamps[fid]
-		if !hasStamp || verified.Stamp.PythonTuple() != expected.PythonTuple() {
+		if !hasStamp || !verified.Stamp.sameGeneration(expected) {
 			return nil, errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 		}
+		// Clients can't express a complete ReFS ID here, so this only adds a check.
 		if explicitStamps != nil {
 			if reqStamp, ok := explicitStamps[fid]; ok && verified.Stamp.PythonTuple() != reqStamp {
 				return nil, errLibraryChanged("The file changed before deletion. Refresh and review it again.")
@@ -771,7 +772,7 @@ func deleteVerifiedOutputsLocked(
 				return nil, errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 			}
 			for i := range sidecars {
-				if sidecars[i].Path != filteredExp[i].Path || sidecars[i].Stamp.PythonTuple() != filteredExp[i].Stamp.PythonTuple() {
+				if sidecars[i].Path != filteredExp[i].Path || !sidecars[i].Stamp.sameGeneration(filteredExp[i].Stamp) {
 					return nil, errLibraryChanged("The file changed before deletion. Refresh and review it again.")
 				}
 			}

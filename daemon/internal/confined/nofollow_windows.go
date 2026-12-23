@@ -448,7 +448,7 @@ func openVerifiedWindowsRoot(parent *os.File) (*os.Root, error) {
 	}
 	dotMeta, merr := fileHandleMeta(dot)
 	_ = dot.Close()
-	if merr != nil || dotMeta.Dev != parentMeta.Dev || dotMeta.Ino != parentMeta.Ino {
+	if merr != nil || dotMeta.ObjectID() != parentMeta.ObjectID() {
 		_ = root.Close()
 		return nil, ErrSymlink
 	}

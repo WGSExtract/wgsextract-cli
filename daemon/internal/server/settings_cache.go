@@ -9,8 +9,7 @@ import (
 const maxSettingsCacheEntries = 64
 
 type settingsFileStamp struct {
-	dev     uint64
-	ino     uint64
+	id      confined.ObjectID
 	size    int64
 	mtimeNs int64
 	ctimeNs int64
@@ -18,8 +17,7 @@ type settingsFileStamp struct {
 
 func stampFromMeta(m confined.FileMeta) settingsFileStamp {
 	return settingsFileStamp{
-		dev:     m.Dev,
-		ino:     m.Ino,
+		id:      m.ObjectID(),
 		size:    m.Size,
 		mtimeNs: m.MtimeNs,
 		ctimeNs: m.CtimeNs,

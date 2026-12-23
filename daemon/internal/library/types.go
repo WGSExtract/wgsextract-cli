@@ -95,6 +95,27 @@ func (s FileStamp) PythonTuple() [5]int64 {
 	return [5]int64{int64(s.Dev), int64(s.Ino), s.Size, s.MtimeNs, identityNs}
 }
 
+// stampTuple is PythonTuple as decimal digits, with the complete file ID in place
+// of a 64-bit index that isn't it. It is the same text as before on NTFS and POSIX.
+type stampTuple [5]string
+
+func (s FileStamp) versionTuple() stampTuple {
+	var out stampTuple
+	for i, n := range s.PythonTuple() {
+		out[i] = strconv.FormatInt(n, 10)
+	}
+	if s.Ino128 != "" {
+		out[1] = s.Ino128
+	}
+	return out
+}
+
+// sameGeneration reports whether both stamps certainly describe the same unchanged
+// file, so that an action confirmed for one may be applied to the other.
+func (s FileStamp) sameGeneration(other FileStamp) bool {
+	return !s.Ino128Unavailable && !other.Ino128Unavailable && s.versionTuple() == other.versionTuple()
+}
+
 // Clone returns a deep copy of LibrarySex.
 func (s *LibrarySex) Clone() *LibrarySex {
 	if s == nil {
@@ -570,7 +591,7 @@ func PathID(path string) string {
 // FileGeneration computes the canonical per-file generation hash:
 // sha256(encoded_json([file.ID, stamp])).hexdigest().
 func FileGeneration(fileID string, stamp FileStamp) string {
-	raw := encodePythonCanonicalJSON([]any{fileID, stamp.PythonTuple()})
+	raw := encodePythonCanonicalJSON([]any{fileID, stamp.versionTuple()})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -617,14 +638,9 @@ func writePythonJSON(buf *bytes.Buffer, v any) {
 		writePythonJSONString(buf, string(val))
 	case Origin:
 		writePythonJSONString(buf, string(val))
-	case [5]int64:
+	case stampTuple:
 		buf.WriteByte('[')
-		for i, n := range val {
-			if i > 0 {
-				buf.WriteByte(',')
-			}
-			buf.WriteString(strconv.FormatInt(n, 10))
-		}
+		buf.WriteString(strings.Join(val[:], ","))
 		buf.WriteByte(']')
 	case []any:
 		buf.WriteByte('[')
@@ -635,7 +651,7 @@ func writePythonJSON(buf *bytes.Buffer, v any) {
 			writePythonJSON(buf, elem)
 		}
 		buf.WriteByte(']')
-	case map[string][5]int64:
+	case map[string]stampTuple:
 		keys := make([]string, 0, len(val))
 		for k := range val {
 			keys = append(keys, k)

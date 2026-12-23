@@ -1527,10 +1527,10 @@ func computeBrowseFingerprintWithBuffer(parentFD *os.File, name string, buf []by
 
 // ComputeFileVersion computes the exact file_version hash matching library_browse.py:_file_version().
 func ComputeFileVersion(fullPath string, stamp FileStamp, browseFingerprint string) string {
-	t := stamp.PythonTuple()
+	t := stamp.versionTuple()
 	h := sha256.New()
 	h.Write([]byte(fullPath))
-	fmt.Fprintf(h, ":(%d, %d, %d, %d, %d):%s", t[0], t[1], t[2], t[3], t[4], browseFingerprint)
+	fmt.Fprintf(h, ":(%s, %s, %s, %s, %s):%s", t[0], t[1], t[2], t[3], t[4], browseFingerprint)
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -1868,7 +1868,7 @@ func WriteGenomeConfigConfined(
 			if online, oerr := isOnlineOnly(ctx, cfgPath); oerr != nil || online {
 				return errOnlineOnly(fmt.Sprintf("%s in %s is online-only; make it available offline before updating it.", GenomeConfigFileName, entry.Folder))
 			}
-			if entry.ConfigStamp == nil || stampFromMeta(meta).PythonTuple() != entry.ConfigStamp.PythonTuple() {
+			if entry.ConfigStamp == nil || !stampFromMeta(meta).sameGeneration(*entry.ConfigStamp) {
 				return errLibraryChanged("")
 			}
 		} else if errors.Is(serr, os.ErrNotExist) {
@@ -2011,7 +2011,7 @@ func WriteRegistryFileConfined(
 			if online, oerr := isOnlineOnly(ctx, abs); oerr != nil || online {
 				return errOnlineOnly("library.json is online-only; make it available offline first.")
 			}
-			if expectedStamp == nil || stampFromMeta(meta).PythonTuple() != expectedStamp.PythonTuple() {
+			if expectedStamp == nil || !stampFromMeta(meta).sameGeneration(*expectedStamp) {
 				return errLibraryChanged("")
 			}
 			// Verify the on-disk revision matches what we scanned, guarding against coarse-mtime collisions.
@@ -2126,7 +2126,7 @@ func WriteSampleWorkspaceOverrideConfined(
 			return errConflict(fmt.Sprintf("Could not read %s: %v", WorkspaceFileName, rerr))
 		}
 		if exists {
-			if expectedStamp == nil || curStamp.PythonTuple() != expectedStamp.PythonTuple() {
+			if expectedStamp == nil || !curStamp.sameGeneration(*expectedStamp) {
 				return errLibraryChanged("")
 			}
 		} else if expectedStamp != nil {
