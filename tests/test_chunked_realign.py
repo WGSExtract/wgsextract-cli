@@ -44,7 +44,7 @@ from wgsextract_cli.core.resource_estimates import GIB
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
-pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "reference_memory_capacity")
 
 _PYSAM_LOCK = threading.Lock()
 _SAMTOOLS_DICT_MEM: dict[str, str] = {}

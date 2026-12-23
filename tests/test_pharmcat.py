@@ -17,6 +17,7 @@ import pytest
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import RangeServer
+from tests.process_memory import module_cache
 from tests.test_pharmcat_resources import reference_archive
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_bytes, fast_bgzip_index
@@ -203,8 +204,12 @@ if outside.exists():
 REF_SEQS = {"chr1": "ACGT" * 100, "chr2": "TTGCA" * 80}
 
 
-_RELEASE_TEMPLATE_CACHE: dict[tuple[str | None, str | None], dict[str, bytes]] = {}
-_VCF_CACHE: dict[tuple[str, str | None, str | None], tuple[bytes, bytes]] = {}
+_RELEASE_TEMPLATE_CACHE: dict[tuple[str | None, str | None], dict[str, bytes]] = (
+    module_cache(__name__)
+)
+_VCF_CACHE: dict[tuple[str, str | None, str | None], tuple[bytes, bytes]] = (
+    module_cache(__name__)
+)
 
 
 def _append_positions(directory: Path, text: str) -> None:

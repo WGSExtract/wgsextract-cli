@@ -9,6 +9,7 @@ import pytest
 
 from tests.htslib_helpers import needs_htslib
 from tests.htslib_helpers import write_fasta as _build_fasta
+from tests.process_memory import module_cache
 from tests.test_lineage_haplogroups import _vcf
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.core.reference_evidence import (
@@ -25,7 +26,9 @@ from wgsextract_cli.ydna.yleaf_native.custom_trees import file_tree
 
 pytestmark = needs_htslib
 
-_FASTA_CACHE: dict[tuple[tuple[str, str], ...], tuple[bytes, bytes]] = {}
+_FASTA_CACHE: dict[tuple[tuple[str, str], ...], tuple[bytes, bytes]] = module_cache(
+    __name__
+)
 
 
 def write_fasta(path: Path, seqs: dict[str, str]) -> Path:

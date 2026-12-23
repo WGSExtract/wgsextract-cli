@@ -15,6 +15,7 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
+from tests.process_memory import module_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block, bgzip_index_fast
 from wgsextract_cli import api
@@ -28,7 +29,7 @@ pytestmark = [
 ]
 
 _REAL_BUNDLED_MASK = target_cnv_data.bundled_mask
-_BUNDLED_MASK_CACHE: dict[str, target_cnv_data.IntervalMask] = {}
+_BUNDLED_MASK_CACHE: dict[str, target_cnv_data.IntervalMask] = module_cache(__name__)
 
 
 def _cached_bundled_mask(build: str) -> target_cnv_data.IntervalMask:

@@ -1380,7 +1380,8 @@ remain aligned with the shard planner, irrespective of available RAM. The
 Ubuntu/Windows merge-queue smoke job and Ubuntu Pixi-refresh job explicitly
 retain four workers too. Local
 `-n logical` and `-n auto` use the shared memory budget unless an explicit worker
-count or the xdist environment override is supplied. Without that override,
+count or the xdist environment override is supplied. A core count that came with
+a resource lease is not an override: it is bounded by the leased memory. Without an override,
 `auto` starts from physical cores and `logical` from vCPUs; the former used to
 select only two workers on four-vCPU Ubuntu/Windows runners (#1305, CI slowdown).
 GUI unit jobs similarly pass explicit concurrency: three on Ubuntu/Windows and

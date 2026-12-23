@@ -23,6 +23,7 @@ from tests.fakes.in_process_cli import (
     run_cli_in_process,
 )
 from tests.htslib_helpers import require_runnable, sam_to_bam, vcf_calls, write_fasta
+from tests.process_memory import module_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
@@ -50,7 +51,7 @@ _PARSER_LOCK = threading.Lock()
 _PYSAM_LOCK = threading.Lock()
 _REAL_BUILD_PARSER = cli_parser.build_parser
 _RUNNABLE_VERIFIED = False
-_NEON_ASSETS_CACHE: dict[Path, Path] = {}
+_NEON_ASSETS_CACHE: dict[Path, Path] = module_cache(__name__)
 
 
 @pytest.fixture(autouse=True)

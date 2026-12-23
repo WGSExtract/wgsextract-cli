@@ -16,6 +16,7 @@ export function testResources({
   cores = availableParallelism(),
   available = process.availableMemory(),
   query = execFileSync,
+  env = {},
 } = {}) {
   const text = (file) => {
     try { return read(file, "utf8"); } catch { return ""; }
@@ -64,6 +65,10 @@ export function testResources({
     // Keep that native constraint only when no usable v2 headroom was read.
     available = Math.min(hostAvailable, Number.isFinite(containerAvailable) ? containerAvailable : available);
   }
+  // macOS and Windows show neither limit of a resource-coordinator lease above.
+  const leased = (name) => /^[1-9]\d*$/.test(env[name] ?? "") ? Number(env[name]) : Infinity;
+  cores = Math.min(cores, leased("COMPUTE_LEASE_CORES"));
+  available = Math.min(available, leased("COMPUTE_LEASE_MEM") * 1024 ** 2);
   return { cores, available };
 }
 
@@ -71,7 +76,7 @@ export function testWorkerCount({ cores, available }) {
   return Math.max(1, Math.min(cores - 1, Math.floor((available - controllerBytes) / workerBytes)));
 }
 
-export function testConcurrencyArgs(args, resources = testResources()) {
+export function testConcurrencyArgs(args, resources = testResources({ env: process.env })) {
   const explicit = args.findLastIndex((arg) => arg === "--test-concurrency" || arg.startsWith("--test-concurrency="));
   if (explicit !== -1) {
     const count = Number(args[explicit].split("=")[1] ?? args[explicit + 1]);

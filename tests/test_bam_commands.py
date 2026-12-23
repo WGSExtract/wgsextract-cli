@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.process_memory import module_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
@@ -48,9 +49,11 @@ LENGTHS = {"chr1": 5000, "chr2": 3000}
 QUAL = "I" * 50
 COMP = str.maketrans("ACGT", "TGCA")
 
-_RECORDS_CACHE: dict[tuple[str, int, int, str | None], list[tuple[str, ...]]] = {}
-_HEADER_CACHE: dict[tuple[str, int, int], list[str]] = {}
-_CHR2_VIEW_CACHE: dict[tuple[str, int, int], str] = {}
+_RECORDS_CACHE: dict[tuple[str, int, int, str | None], list[tuple[str, ...]]] = (
+    module_cache(__name__)
+)
+_HEADER_CACHE: dict[tuple[str, int, int], list[str]] = module_cache(__name__)
+_CHR2_VIEW_CACHE: dict[tuple[str, int, int], str] = module_cache(__name__)
 
 
 def _revcomp(seq: str) -> str:

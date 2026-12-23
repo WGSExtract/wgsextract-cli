@@ -1,9 +1,11 @@
 """The public lookup boundary must not turn opaque loaded values back into Any."""
 
+import sys
 from pathlib import Path
 
 import pytest
 
+from tests.bounded_child import run_child
 from wgsextract_cli.core.file_lock import build_lock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,8 +16,6 @@ def test_929_lookup_documents_require_narrowing_and_preserve_typed_pages(
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mypy import api as mypy_api
-
     from tests.vep_pgs_helpers import shared_basetemp_cache
 
     source = tmp_path / "lookup_contract.py"
@@ -42,8 +42,12 @@ assert_type(page, VariantPage)
     lock_path = cache_root / "cache.lock"
     monkeypatch.chdir(ROOT)
     with build_lock(str(lock_path)):
-        stdout, stderr, exit_code = mypy_api.run(
+        # In-process, mypy keeps about 200 MB for the rest of the worker's run.
+        checked = run_child(
             [
+                sys.executable,
+                "-m",
+                "mypy",
                 "--config-file",
                 str(ROOT / "pyproject.toml"),
                 "--cache-dir",
@@ -51,4 +55,4 @@ assert_type(page, VariantPage)
                 str(source),
             ]
         )
-    assert exit_code == 0, stdout + stderr
+    assert checked.returncode == 0, checked.stdout + checked.stderr

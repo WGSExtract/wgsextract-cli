@@ -16,6 +16,7 @@ import pytest
 
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.http_server import serving
+from tests.process_memory import module_cache
 from tests.smoke_utils import state_directory_setting
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import bgzip_index_fast, run_cli_in_process
@@ -25,7 +26,7 @@ from wgsextract_cli.core.gene_map import download_gene_maps
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
-_ANNOTATIONS_CACHE: dict[str, panel.Annotations] = {}
+_ANNOTATIONS_CACHE: dict[str, panel.Annotations] = module_cache(__name__)
 
 
 class _FilteredBytesResource:

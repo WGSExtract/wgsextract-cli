@@ -5,6 +5,7 @@ import random
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -243,6 +244,7 @@ import ctypes
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from wgsextract_cli.core import _windows_job as jobs
 from wgsextract_cli.core.alignment.memory import WindowsCommitLimits, windows_commit_limits
 
@@ -1042,3 +1044,14 @@ def test_preflight_minimap2_saved_index_uses_measured_load_only_when_selected(tm
     assert "Estimated minimap2 index startup: 80.0 seconds." in fresh.notes
     assert "Estimated minimap2 index startup: 8.0 seconds." in saved.notes
     assert saved.resources[0].estimated_bytes == 9_836_638_535
+
+
+def test_2977_tiny_reference_workflows_ignore_this_computers_memory(
+    ram: Callable[..., None], request: pytest.FixtureRequest
+) -> None:
+    from wgsextract_cli.core.alignment import memory
+
+    ram(2 * 1024**3, 1024**3)
+    request.getfixturevalue("reference_memory_capacity")
+
+    assert memory.total_memory() == memory.available_memory() == 16 * 1024**3

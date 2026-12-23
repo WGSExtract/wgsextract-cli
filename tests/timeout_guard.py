@@ -77,6 +77,9 @@ class ItemTimeoutBudget:
         self.debugger_disabled = True
 
 
+_CURRENT_BUDGET: ItemTimeoutBudget | None = None
+
+
 def parse_test_timeout(value: str) -> float:
     """Parse ``--test-timeout`` seconds (0 disables the timeout)."""
     try:
@@ -585,10 +588,20 @@ def _clear_item_budget(item: pytest.Item) -> None:
         del item.stash[_ITEM_BUDGET_KEY]
 
 
+def remaining_test_time() -> float | None:
+    """Seconds until the running test's deadline; None when it has none."""
+    budget = _CURRENT_BUDGET
+    if budget is None or budget.total_timeout <= 0 or budget.debugger_disabled:
+        return None
+    return max(0.0, budget.deadline - _REAL_MONOTONIC())
+
+
 @contextmanager
 def enforce_item_phase_timeout(item: pytest.Item, *, phase: str) -> Iterator[None]:
     """Enforce one shared monotonic deadline across setup, call, and teardown."""
+    global _CURRENT_BUDGET
     budget = _get_or_create_item_budget(item)
+    outer, _CURRENT_BUDGET = _CURRENT_BUDGET, budget
     try:
         target_ident = threading.current_thread().ident
         if budget.total_timeout <= 0 or budget.debugger_disabled:
@@ -663,5 +676,6 @@ def enforce_item_phase_timeout(item: pytest.Item, *, phase: str) -> Iterator[Non
         ):
             yield
     finally:
+        _CURRENT_BUDGET = outer
         if phase == "teardown":
             _clear_item_budget(item)
