@@ -115,8 +115,8 @@ export type LibraryAction =
   | { kind: "move"; file: GenomeFile; currentPersonId?: string };
 
 export class LibraryError extends DesktopApiError {
-  constructor(status: number, code?: string, path?: string, folderDiagnostic?: RootDiagnostic) {
-    super(status, { code, path, folderDiagnostic, message: code ?? "library_request_failed" });
+  constructor(status: number, code?: string, path?: string, folderDiagnostic?: RootDiagnostic, reason?: string) {
+    super(status, { code, path, folderDiagnostic, reason, message: code ?? "library_request_failed" });
   }
 }
 
@@ -129,7 +129,7 @@ async function request<T>(path: `/v1/${string}`, signal: AbortSignal, data?: obj
     return desktopJson<T>(response);
   } catch (error) {
     if (error instanceof DesktopApiError) {
-      throw new LibraryError(error.status, error.code, error.path, error.folderDiagnostic);
+      throw new LibraryError(error.status, error.code, error.path, error.folderDiagnostic, error.reason);
     }
     throw error;
   }

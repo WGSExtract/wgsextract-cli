@@ -15,6 +15,7 @@
     type LibraryAction,
   } from "./library-edit.ts";
   import type { Person } from "./library.ts";
+  import { ownershipProblem } from "./library-limit.ts";
   import { message } from "./locale.ts";
   import PersonRemoveConfirm from "./routes/library/PersonRemoveConfirm.svelte";
   import { metaText, removeOutputsErrorMessage, type RemoveOutputsState } from "./routes/library/metadata-text.ts";
@@ -187,7 +188,16 @@
       }
     } catch (reason) {
       if (scope.signal.aborted) return;
-      if (action.kind === "new_person") {
+      if (
+        action.kind === "move" &&
+        reason instanceof LibraryError &&
+        (reason.code === "library_truncated" || reason.code === "ownership_restore_failed")
+      ) {
+        stale = reason.code === "ownership_restore_failed";
+        error = ownershipProblem(reason);
+      } else if (action.kind === "move" && reason instanceof LibraryError && reason.code === "file_unlisted") {
+        error = text.addUnlisted;
+      } else if (action.kind === "new_person") {
         const code = reason instanceof LibraryError ? reason.code : undefined;
         stale = code === "library_changed";
         error = stale
