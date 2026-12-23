@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from wgsextract_cli.core.runtime_discovery import find_runtime
+from wgsextract_cli.core.runtime_discovery import runtime_on_path
 
 REPOSITORY_GUARD = True
 
@@ -69,7 +69,7 @@ def test_first_run_output_settings_keep_the_unset_sentinel(
     shell = (
         shutil.which("sh")
         if platform == "posix"
-        else find_runtime("powershell.exe", "pwsh")
+        else runtime_on_path("powershell.exe", "pwsh")
     )
     if shell is None:
         pytest.skip(f"{platform} bootstrap interpreter unavailable")

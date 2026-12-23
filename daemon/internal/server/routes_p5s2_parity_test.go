@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +20,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 type stubParityPreflight struct {
@@ -1223,7 +1223,7 @@ func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 }
 
 func TestDeepScanChunkedPlanAndReapsChildOnOversizedLine(t *testing.T) {
-	py, err := runner.FindRuntime("python3", "python")
+	py, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
 		t.Skip("python3 not found")
 	}

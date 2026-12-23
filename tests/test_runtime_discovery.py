@@ -136,3 +136,20 @@ def test_tool_lookup_retries_after_missing_runtime(monkeypatch, tmp_path: Path):
     assert get_tool_path("python") is None
     tool = python_tool(tmp_path, "python", "raise SystemExit(0)\n")
     assert Path(get_tool_path("python")) == tool
+
+
+def test_runtime_on_path_does_not_probe_broken_tools(monkeypatch, tmp_path: Path):
+    from wgsextract_cli.core.runtime_discovery import runtime_on_path
+
+    marker = tmp_path / "started"
+    tool = python_tool(
+        tmp_path,
+        "python",
+        f"from pathlib import Path\nPath({str(marker)!r}).touch()\nraise SystemExit(9)\n",
+    )
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert runtime_on_path(tool.name) == str(tool)
+    assert not marker.exists()
+    with pytest.raises(FileNotFoundError, match="^No working runtime found"):
+        require_runtime(tool.name)
+    assert marker.is_file()

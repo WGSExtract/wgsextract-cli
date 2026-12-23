@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from wgsextract_cli.core.runtime_discovery import find_runtime
+from wgsextract_cli.core.runtime_discovery import runtime_on_path
 from wgsextract_cli.core.windows_arm64 import windows_native_machine
 
 ROOT = Path(__file__).resolve().parents[1]
-POWERSHELL = find_runtime("pwsh") or find_runtime("powershell.exe")
+POWERSHELL = runtime_on_path("pwsh", "powershell.exe")
 pytestmark = pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
 _SHARED_XDG_CACHE: Path | None = None
 
@@ -221,7 +221,7 @@ def test_1717_windows_pixi_ownership_round_trips_across_install_and_update(
 ) -> None:
     if sys.platform != "win32" and shell_name == "powershell.exe":
         pytest.skip("Windows PowerShell 5.1 requires native Windows")
-    shell = find_runtime(shell_name)
+    shell = runtime_on_path(shell_name)
     if not shell:
         pytest.fail(f"{shell_name} is required for the ownership round-trip test")
     shared_bin = scenario == "shared-bin"

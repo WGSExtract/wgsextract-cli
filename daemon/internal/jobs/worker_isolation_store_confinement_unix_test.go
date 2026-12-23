@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 // TestHelperSetsidWorkerProcess spawns a real child process in a NEW session (Setsid: true),
@@ -153,7 +154,7 @@ ready:
 
 // P0 #3: Go owner.guard lock interoperates bidirectionally with Python's fcntl.flock on owner.guard.
 func TestOwnerGuardInteroperatesWithPythonFlock(t *testing.T) {
-	python, err := runner.FindRuntime("python3", "python")
+	python, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
 		t.Skip("python3 not found in PATH")
 	}

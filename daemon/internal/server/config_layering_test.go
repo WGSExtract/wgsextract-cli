@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +17,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testhome"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func setupIsolatedLegacyPath(t *testing.T, home string) string {
@@ -542,7 +542,7 @@ func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
 	pyBin := strings.TrimSpace(os.Getenv("WGSE_PYTHON"))
 	if pyBin == "" {
 		var err error
-		pyBin, err = runner.FindRuntime("python3", "python")
+		pyBin, err = testruntime.Python(t, "python3", "python")
 		if err != nil {
 			t.Skip("python interpreter unavailable")
 		}

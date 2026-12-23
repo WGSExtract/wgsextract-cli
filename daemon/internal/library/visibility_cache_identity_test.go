@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 // Finding 3 (P0): [entry].excluded without a matching [[files]] record must be hidden (unlisted),
@@ -518,7 +518,7 @@ func findRepoPython(t *testing.T) (string, string) {
 			return c, srcDir
 		}
 	}
-	if p, err := runner.FindRuntime("python3", "python"); err == nil {
+	if p, err := testruntime.Python(t, "python3", "python"); err == nil {
 		cmd := exec.Command(p, "-c", "import wgsextract_cli.server.library_registry")
 		cmd.Env = append(os.Environ(), "PYTHONPATH="+srcDir)
 		if cmd.Run() == nil {

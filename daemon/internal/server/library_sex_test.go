@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +15,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
@@ -526,7 +526,7 @@ func TestPythonInputSignatureMatchesGoSexReceipt(t *testing.T) {
 
 	pythonBin := os.Getenv("WGSE_PYTHON")
 	if pythonBin == "" {
-		if found, err := runner.FindRuntime("python3", "python"); err == nil {
+		if found, err := testruntime.Python(t, "python3", "python"); err == nil {
 			pythonBin = found
 		}
 	}

@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from wgsextract_cli.core.runtime_discovery import find_runtime
+from wgsextract_cli.core.runtime_discovery import runtime_on_path
 
 ROOT = Path(__file__).resolve().parents[1]
-POWERSHELL = find_runtime("powershell.exe") or find_runtime("pwsh")
+POWERSHELL = runtime_on_path("powershell.exe", "pwsh")
 SCRIPT = (
     ROOT / "gui/examples/WGSExtract/scripts/windows/bootstrap-wgsextract-config.ps1"
 )

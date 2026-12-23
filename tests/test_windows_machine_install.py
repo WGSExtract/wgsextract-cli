@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from wgsextract_cli.core.runtime_discovery import find_runtime
+from wgsextract_cli.core.runtime_discovery import runtime_on_path
 from wgsextract_cli.core.windows_arm64 import windows_native_machine
 
 ROOT = Path(__file__).resolve().parents[1]
-POWERSHELL = find_runtime("pwsh") or find_runtime("powershell.exe")
+POWERSHELL = runtime_on_path("pwsh", "powershell.exe")
 MACHINE_SCRIPT = ROOT / "scripts" / "windows_machine_install.ps1"
 windows_only = pytest.mark.skipif(
     sys.platform != "win32", reason="install_windows.bat runs on Windows"

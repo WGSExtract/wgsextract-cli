@@ -48,7 +48,7 @@ def _powershell(name: str) -> bool:
     return name.lower().removesuffix(".exe") in {"powershell", "pwsh"}
 
 
-def runtime_candidates(*names: str) -> Iterator[str]:
+def _runtime_candidates(*names: str) -> Iterator[str]:
     """Enumerate PATH entries in launch order without executing a runtime."""
     seen: set[Path] = set()
     for name in names:
@@ -75,12 +75,17 @@ def runtime_candidates(*names: str) -> Iterator[str]:
                 yield str(candidate)
 
 
+def runtime_on_path(*names: str) -> str | None:
+    """Find a runtime without launching it, for availability checks only."""
+    return next(_runtime_candidates(*names), None)
+
+
 def find_runtime(*names: str) -> str | None:
     """Return the first candidate that starts; cache checks for at most a minute."""
     checkpoint()
     deadline = time.monotonic() + 4
     inconclusive = None
-    for candidate in runtime_candidates(*names):
+    for candidate in _runtime_candidates(*names):
         checkpoint()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
