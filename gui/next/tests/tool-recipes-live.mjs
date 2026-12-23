@@ -71,6 +71,10 @@ const requiredCopy = {
   "methylation/pileup.table_format": { help: [/parquet also saves/i, /separate parquet file/i] },
   "microarray/make.call_reasons": { help: [/also write/i, /why markers were left blank/i] },
   "consensus/to-gvcf.sample": { label: [/output vcf sample/i], help: [/genotype column/i, /output vcf/i] },
+  "ref/index.preset": {
+    label: [/long-read index preset/i],
+    help: [/align your long reads/i, /for minimap2.*leave it blank for other aligners/i, /13 GB of memory/i],
+  },
   "ref/index.ref": { label: [/reference fasta/i], help: [/index files.*alongside/i] },
   "library/facts/unset.platform": { label: [/clear.*platform override/i], help: [/remove/i] },
   "library/facts/unset.sex": { label: [/clear.*sex override/i], help: [/remove/i] },
