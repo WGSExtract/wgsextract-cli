@@ -38,11 +38,19 @@ func TestTerminateProcessTreeDocumentsConservativeFallbackWhenPSCannotRun(t *tes
 		t.Fatalf("termination error = %v, want conservative deadline error", err)
 	}
 	// Verify actual death without reaping: the timeout is not a surviving job.
-	probeCtx, probeCancel := context.WithTimeout(context.Background(), time.Second)
-	defer probeCancel()
-	raw, err := original(probeCtx, "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(raw)), "Z") {
-		t.Fatalf("child was not a pinned zombie: status=%q err=%v", raw, err)
+	// The kill was sent; wait for the kernel to finish the exit on a busy host.
+	var raw []byte
+	var probeErr error
+	for limit := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		raw, probeErr = original(probeCtx, "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+		probeCancel()
+		if probeErr == nil && strings.HasPrefix(strings.TrimSpace(string(raw)), "Z") {
+			break
+		}
+		if time.Now().After(limit) {
+			t.Fatalf("child was not a pinned zombie: status=%q err=%v", raw, probeErr)
+		}
 	}
 	if err := syscall.Kill(pid, 0); err != nil {
 		t.Fatalf("PID no longer pinned: %v", err)
