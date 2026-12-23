@@ -15,6 +15,11 @@ padding when reconstructing A. There is no SVE or SME requirement.
 
 Only even-numbered suffix samples are kept. The in-memory stride and mask
 both change from 8 to 16 rows; unsampled lookups take more LF steps.
+Each retained sample uses a low 32-bit word and one packed high bit.
+References requiring more than 33 bits are rejected. Disk usage and index
+construction are unchanged. For the public hs38 index the arrays plus
+packed reference occupy 5.10 GiB by calculation, down from 10.10 GiB.
+This excludes the aligner's working memory and is not a measured peak.
 
 Start with a **fresh** upstream tree including its pinned submodules and
 configured HTSlib. Use a separate build directory for each variant. From
