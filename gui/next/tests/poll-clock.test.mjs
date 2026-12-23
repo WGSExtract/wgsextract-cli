@@ -99,14 +99,14 @@ test("withPausedPollClock resumes after the poll fails", async () => {
 });
 
 /** An in-memory page whose poll was sent before the call; the next one follows `intervalMs` after its answer. */
-function pollingPage(intervalMs, { answerAt = 1_000, countOldAnswer = false, firstPauseAt } = {}) {
+function pollingPage(intervalMs, { answerAt = 1_000, countOldAnswer = false, firstPauseAt, priorPoll = true } = {}) {
   const url = "http://127.0.0.1/poll";
   const listeners = { request: new Set(), response: new Set() };
   const waiters = new Set();
-  const state = { reads: 1, delivered: 0, now: 0 };
+  const state = { reads: priorPoll ? 1 : 0, delivered: 0, now: 0 };
   const emit = (event, value) => [...listeners[event]].forEach((listener) => listener(value));
   const request = () => ({ url: () => url, headers: () => ({}) });
-  let due = Infinity;
+  let due = priorPoll ? Infinity : intervalMs;
   const answer = (sent) => {
     const reply = {
       request: () => sent,
@@ -119,7 +119,7 @@ function pollingPage(intervalMs, { answerAt = 1_000, countOldAnswer = false, fir
     for (const waiter of [...waiters]) waiter(reply);
   };
   const old = request();
-  let oldAnswered = false;
+  let oldAnswered = !priorPoll;
   const moveTo = (target) => {
     state.now = target;
     if (!oldAnswered && target >= answerAt) {
@@ -129,7 +129,7 @@ function pollingPage(intervalMs, { answerAt = 1_000, countOldAnswer = false, fir
       answer(old);
     }
     if (target >= due) {
-      due = Infinity;
+      due = priorPoll ? Infinity : due + intervalMs;
       const next = request();
       emit("request", next);
       state.reads += 1;
@@ -165,6 +165,14 @@ function pollingPage(intervalMs, { answerAt = 1_000, countOldAnswer = false, fir
   };
   return { page, state, url };
 }
+
+test("#3039: a counted poll with a delayed reply stops the clock at the request", async () => {
+  for (const intervalMs of [1_000, 5_000]) {
+    const { page, state, url } = pollingPage(intervalMs, { priorPoll: false });
+    await advancePoll(page, () => state.reads, url);
+    assert.deepEqual(state, { reads: 1, delivered: 1, now: intervalMs });
+  }
+});
 
 test("#3039: advancePoll ignores a delayed count for a request sent before the call", async () => {
   const { page, state, url } = pollingPage(5_000, { countOldAnswer: true });
