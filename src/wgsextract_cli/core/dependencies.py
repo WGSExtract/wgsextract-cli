@@ -64,10 +64,6 @@ def get_jar_dir() -> str:
 
 
 def _which_tool(tool: str) -> str | None:
-    if tool in {"python", "python3"}:
-        return find_runtime(tool, "python" if tool == "python3" else "python3")
-    if tool in {"powershell", "powershell.exe", "pwsh"}:
-        return find_runtime(tool, "pwsh", "powershell.exe")
     for executable_name in _tool_executable_names(tool):
         path = shutil.which(executable_name)
         if path:
@@ -106,6 +102,12 @@ def get_tool_path(tool: str, *, fresh: bool = False) -> str | None:
 
 
 def _path_tool(tool: str, *, fresh: bool) -> str | None:
+    # Runtime probes have their own bounded cache. Do not freeze a missing
+    # tool or a timeout fallback for the rest of this process.
+    if tool in {"python", "python3"}:
+        return find_runtime(tool, "python" if tool == "python3" else "python3")
+    if tool in {"powershell", "powershell.exe", "pwsh"}:
+        return find_runtime(tool, "pwsh", "powershell.exe")
     return _which_tool(tool) if fresh else _cached_path_tool(tool)
 
 

@@ -1,8 +1,10 @@
 """Runtime discovery must not mistake a Store alias for a working runtime."""
 
 import os
+import time
 from pathlib import Path
 
+import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool
@@ -25,6 +27,7 @@ def test_runtime_discovery_missing_diagnostic(monkeypatch, tmp_path: Path):
 
 
 def test_runtime_discovery_caches_startup(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(time, "monotonic_ns", lambda: 59_000_000_000)
     calls = tmp_path / "calls"
     tool = python_tool(
         tmp_path,
@@ -83,3 +86,53 @@ def test_windows_powershell_ignores_batch_files_and_current_directory(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", str(bindir))
     assert find_runtime("pwsh") is None
+
+
+def test_runtime_discovery_timeout_is_inconclusive_and_retried(
+    monkeypatch, tmp_path: Path
+):
+    calls = tmp_path / "calls"
+    tool = python_tool(
+        tmp_path,
+        "python",
+        f"""from pathlib import Path
+import subprocess, sys, time
+p = Path({str(calls)!r})
+if not p.exists():
+    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)'])
+    p.write_text(str(child.pid))
+    time.sleep(10)
+p.write_text('ready')
+""",
+    )
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert find_runtime(tool.name) == str(tool)
+    pid = int(calls.read_text())
+    try:
+        assert psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        pass
+    assert find_runtime(tool.name) == str(tool)
+    assert calls.read_text() == "ready"
+
+
+def test_runtime_discovery_respects_caller_cancellation(monkeypatch, tmp_path: Path):
+    from wgsextract_cli.core.execution_context import bound
+    from wgsextract_cli.core.operation_signals import Cancelled, CancelToken
+
+    tool = python_tool(tmp_path, "python", "raise SystemExit(0)\n")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    token = CancelToken()
+    token.cancel()
+    with bound(cancel=token), pytest.raises(Cancelled):
+        find_runtime(tool.name)
+
+
+def test_tool_lookup_retries_after_missing_runtime(monkeypatch, tmp_path: Path):
+    from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+
+    monkeypatch.setenv("PATH", str(tmp_path))
+    clear_tool_caches()
+    assert get_tool_path("python") is None
+    tool = python_tool(tmp_path, "python", "raise SystemExit(0)\n")
+    assert Path(get_tool_path("python")) == tool

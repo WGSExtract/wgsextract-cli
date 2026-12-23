@@ -1,5 +1,4 @@
 ## Fixes
 
-- Python and PowerShell discovery now checks that a candidate starts before using
-  it, tries the next candidate when a Store alias cannot run, and reports when
-  no working runtime is available.
+- When a Python or PowerShell alias cannot start, WGS Extract now tries the
+  next runtime on PATH. A slow start alone no longer rules out a runtime.

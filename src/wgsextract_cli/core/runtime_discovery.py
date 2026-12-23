@@ -3,10 +3,14 @@
 import os
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
+
+from wgsextract_cli.core.operation_signals import checkpoint
+from wgsextract_cli.core.process_registry import managed_process, wait_for_process
 
 
 @lru_cache(maxsize=128)
@@ -16,24 +20,28 @@ def _starts(
     modified: int,
     minute: int,
     powershell: bool,
+    timeout: float,
 ) -> bool:
     args = (
         ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"]
         if powershell
         else ["-I", "-S", "-c", "pass"]
     )
-    try:
-        result = subprocess.run(
-            [path, *args],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=2,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0
+    startup = None
+    if sys.platform == "win32":
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+    # Leave timeouts and launch errors out of the cache. The managed process
+    # owns the entire group/job even if a wrapper launches another interpreter.
+    with managed_process(
+        [path, *args],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        startupinfo=startup,
+    ) as process:
+        return wait_for_process(process, timeout, checkpoint=checkpoint) == 0
 
 
 def _powershell(name: str) -> bool:
@@ -69,20 +77,30 @@ def runtime_candidates(*names: str) -> Iterator[str]:
 
 def find_runtime(*names: str) -> str | None:
     """Return the first candidate that starts; cache checks for at most a minute."""
+    checkpoint()
+    deadline = time.monotonic() + 4
+    inconclusive = None
     for candidate in runtime_candidates(*names):
+        checkpoint()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return inconclusive or candidate
         try:
             info = Path(candidate).stat()
+            if _starts(
+                candidate,
+                info.st_size,
+                info.st_mtime_ns,
+                time.monotonic_ns() // 60_000_000_000,
+                _powershell(Path(candidate).name),
+                min(2.0, remaining),
+            ):
+                return candidate
+        except subprocess.TimeoutExpired:
+            inconclusive = inconclusive or candidate
         except OSError:
             continue
-        if _starts(
-            candidate,
-            info.st_size,
-            info.st_mtime_ns,
-            int(time.monotonic() // 60),
-            _powershell(Path(candidate).name),
-        ):
-            return candidate
-    return None
+    return inconclusive
 
 
 def require_runtime(*names: str) -> str:
