@@ -219,9 +219,16 @@ the input (default `4G`; `0` aligns in one pass):
   header differs: minimap2's `@PG` names the index, and there is no
   `samtools sort` `@PG`.
 
+**Before updating from v0.17.2:** finish interrupted chunked runs in that
+version first. Its version 3 chunk files cannot be resumed with the newer
+version 4 format, which uses BAM for intermediate groups. WGS Extract warns
+how many chunks and groups it will redo. Completed `reads realign` journals
+from v0.17.2 still work. Version 4 chunks can resume with or without a saved
+minimap2 index.
+
 Temporary space is then about the largest chunk's sort spills, or the
-largest group's. The output directory needs the output, plus the index
-(about 7.5 GB for hs38) while aligning, plus the largest group while
+largest group's. The output directory needs the output, plus a private index
+(about 7.5 GB for hs38) when no saved index is used, plus the largest group while
 assembling. The preflight checks this, sized from the index, and counts what
 an interrupted run already wrote as done.
 These still align in one pass:

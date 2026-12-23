@@ -82,6 +82,39 @@ _OUTPUT_GROUPS = 24
 _UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 
 
+def read_chunk_checkpoint(workdir: Path) -> dict[str, Any] | None:
+    """Warn before either chunked or single-pass realignment retires old work."""
+    path = workdir / "state.json"
+    try:
+        if not path.is_file() or path.is_symlink():
+            return None
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    if state.get("schema") in (
+        "wgsextract.chunked-alignment/1",
+        "wgsextract.chunked-alignment/2",
+        "wgsextract.chunked-alignment/3",
+    ):
+        chunks = state.get("chunks")
+        merged = state.get("merged")
+        count = len(chunks) if isinstance(chunks, dict) else 0
+        groups = len(merged) if isinstance(merged, list) else 0
+        logging.warning(
+            "This version cannot resume the older chunk format in %s. Work to redo: "
+            "%d completed chunk%s, %d merged output group%s. To avoid losing work, "
+            "finish the run with the earlier version before updating.",
+            workdir,
+            count,
+            "" if count == 1 else "s",
+            groups,
+            "" if groups == 1 else "s",
+        )
+    return state
+
+
 def parse_size(text: str) -> int:
     """Bytes of a size such as 4G, 500M or 1048576 (0 turns chunking off)."""
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([KMGT]?)i?B?\s*", text, re.I)
@@ -551,14 +584,13 @@ class ChunkedAlignment:
         key = self._key(groups)
         if token := execution_context.current().cancel:
             token.raise_if_cancelled()
-        path = self.workdir / "state.json"
-        state: dict[str, Any] | None = None
-        if self.resume:
-            try:
-                state = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                state = None
-        if state and state.get("schema") == SCHEMA and state.get("key") == key:
+        state = read_chunk_checkpoint(self.workdir)
+        if (
+            self.resume
+            and state
+            and state.get("schema") == SCHEMA
+            and state.get("key") == key
+        ):
             if self._intact(state, len(groups)):
                 done = len(state["chunks"])
                 logging.info(
