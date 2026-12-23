@@ -18,8 +18,9 @@ check_source(fastmap.cpp 76fb401bedd9a5502a4d4ee15523f6bbbb97635e79359869d0379c0
 check_source(main.cpp 968ff9db0c5be110459acc80cb1b71c7de0a0cf807f128289bf847d51363197f)
 
 file(COPY "${SOURCE}/src" DESTINATION "${OUTPUT}")
-file(COPY "${CMAKE_CURRENT_LIST_DIR}/checkpoint.h" DESTINATION "${OUTPUT}/src")
-foreach(step 01-checkpoints)
+file(COPY "${CMAKE_CURRENT_LIST_DIR}/checkpoint.h" "${CMAKE_CURRENT_LIST_DIR}/samples.h"
+    DESTINATION "${OUTPUT}/src")
+foreach(step 01-checkpoints 02-stride)
     execute_process(
         COMMAND "${GIT_EXECUTABLE}" apply --no-index --unidiff-zero "${CMAKE_CURRENT_LIST_DIR}/${step}.patch"
         WORKING_DIRECTORY "${OUTPUT}" COMMAND_ERROR_IS_FATAL ANY)

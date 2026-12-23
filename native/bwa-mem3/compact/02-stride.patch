@@ -1,0 +1,17 @@
+--- a/src/FMI_search.cpp
++++ b/src/FMI_search.cpp
+@@ -951 +951,4 @@
+-    int64_t reference_seq_len_ = (reference_seq_len >> sa_compx) + 1;
++    const int64_t disk_samples = (reference_seq_len >> sa_compx) + 1;
++    ++sa_compx;
++    sa_compx_mask = (1LL << sa_compx) - 1;
++    const int64_t reference_seq_len_ = sa_sample_count();
+@@ -962,2 +965,2 @@
+-    fmi_pread_from_stream(cpstream, cp_file_name, sa_ms_byte, (size_t)sa_ms_bytes, load_nt);
+-    fmi_pread_from_stream(cpstream, cp_file_name, sa_ls_word, (size_t)sa_ls_bytes, load_nt);
++    compact::load_even(cpstream, sa_ms_byte, disk_samples);
++    compact::load_even(cpstream, sa_ls_word, disk_samples);
+--- a/src/FMI_search.h
++++ b/src/FMI_search.h
+@@ -52,0 +53 @@
++#include "samples.h"

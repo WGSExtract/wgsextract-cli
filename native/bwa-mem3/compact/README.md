@@ -13,6 +13,9 @@ indexes and counts above 32 bits. Each block of 64 rows uses four 32-bit
 counts and two 64-bit planes. The decoder excludes the sentinel and tail
 padding when reconstructing A. There is no SVE or SME requirement.
 
+Only even-numbered suffix samples are kept. The in-memory stride and mask
+both change from 8 to 16 rows; unsampled lookups take more LF steps.
+
 Start with a **fresh** upstream tree including its pinned submodules and
 configured HTSlib. Use a separate build directory for each variant. From
 the repository root, with `stock` set to the absolute path to that tree:
@@ -30,8 +33,10 @@ for variant in compact scalar; do
     make -C "$dir" -j2 arch=arm64 EXE=bwa-mem3 CXX=g++ CC=gcc EXTRA_CXXFLAGS="$flags" all
 done
 make -C "$stock" -j2 arch=arm64 EXE=bwa-mem3 CXX=g++ CC=gcc all
-g++ -std=gnu++14 -I"$stock/src" "$here/checkpoint_test.cpp" -o "$work/checkpoint-test"
-"$work/checkpoint-test"
+for test in checkpoint samples; do
+    g++ -std=gnu++14 -I"$stock/src" "$here/${test}_test.cpp" -o "$work/$test-test"
+    "$work/$test-test"
+done
 bash "$here/smoke.sh" "$stock/bwa-mem3" "$work/compact/bwa-mem3" \
     "$work/scalar/bwa-mem3" "$work/smoke"
 ```
