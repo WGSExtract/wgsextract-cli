@@ -5,12 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
+from wgsextract_cli.core import storage_placement
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.ref_library import download_manifest
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
@@ -409,3 +414,71 @@ def test_1901_rewrites_within_a_two_second_file_time_are_hashed_again(
         assert "does not match the SHA-256" in str(error)
     else:
         pytest.fail("changed bytes passed the check of the bytes they replaced")
+
+
+@pytest.mark.skipif(
+    sys.platform not in {"linux", "darwin"}, reason="local file watches"
+)
+def test_coarse_time_digest_is_shared_until_a_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    key = download_manifest.digest_cache_key(fasta)
+    assert key is not None
+    monkeypatch.setattr(download_manifest, "digest_cache_key", lambda _: key)
+    monkeypatch.setattr(download_manifest, "reliable_change_times", lambda _: False)
+    monkeypatch.setattr(
+        storage_placement, "local_write_notifications", lambda _: True, raising=False
+    )
+    digest = Mock(wraps=download_manifest.file_digest)
+    monkeypatch.setattr(download_manifest, "file_digest", digest)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert all(pool.map(download_manifest.verify_if_recorded, [fasta] * 3))
+    assert digest.call_count == 1
+
+    fasta.write_bytes(b">chr1\nTTTT\n")
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == 2
+
+
+def test_unobservable_writes_require_a_new_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    monkeypatch.setattr(download_manifest, "reliable_change_times", lambda _: False)
+    monkeypatch.setattr(
+        storage_placement, "local_write_notifications", lambda _: False, raising=False
+    )
+    digest = Mock(wraps=download_manifest.file_digest)
+    monkeypatch.setattr(download_manifest, "file_digest", digest)
+    assert download_manifest.verify_if_recorded(fasta)
+    assert download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == 2
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="fork inherits process memory")
+def test_coarse_time_digest_does_not_survive_fork(tmp_path: Path) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    # Fork a single-threaded interpreter, not the threaded pytest runner.
+    check = """
+import os, sys
+from pathlib import Path
+from unittest.mock import Mock
+from wgsextract_cli.core import storage_placement
+from wgsextract_cli.core.ref_library import download_manifest as dm
+
+path = Path(sys.argv[1])
+dm.reliable_change_times = lambda _: False
+storage_placement.local_write_notifications = lambda _: True
+dm.file_digest = Mock(wraps=dm.file_digest)
+dm.verify_if_recorded(path)
+dm.verify_if_recorded(path)
+assert dm.file_digest.call_count == 1
+pid = os.fork()
+if not pid:
+    dm.verify_if_recorded(path)
+    os._exit(0 if dm.file_digest.call_count == 2 else 1)
+assert os.waitpid(pid, 0)[1] == 0
+"""
+    subprocess.run([sys.executable, "-c", check, str(fasta)], check=True, timeout=30)
