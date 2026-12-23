@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -247,9 +248,11 @@ func TestDesktopShutdownAfterWorkspaceMove(t *testing.T) {
 		filepath.Join(bundle, "manifest.json"):   `{"id":"shutdown-test","displayName":"Shutdown test","setup":{"steps":[{"id":"setup","kind":"setupScript","value":"scripts/setup.sh"}]},"pages":[{"id":"main","title":"Main","sections":[]}]}`,
 		filepath.Join(bundle, "scripts", "setup.sh"): `#!/bin/sh
 echo $$ > "$WGSEXTRACT_GUI_USERS_WORKSPACE/setup.pid"
+echo ready
 exec /bin/sleep 30
 `,
 		filepath.Join(bundle, "scripts", "setup.ps1"): `[IO.File]::WriteAllText((Join-Path $env:WGSEXTRACT_GUI_USERS_WORKSPACE 'setup.pid'), [string]$PID)
+Write-Output 'ready'
 Start-Sleep -Seconds 30
 `,
 	} {
@@ -308,15 +311,28 @@ Start-Sleep -Seconds 30
 	<-started
 	stream := post("/api/setup/stream", `{"automatic":true}`)
 	defer stream.Body.Close()
-	var pid int
-	for until := time.Now().Add(10 * time.Second); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
-		data, err := os.ReadFile(filepath.Join(destination, "setup.pid"))
-		if err == nil {
-			pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
-			if pid > 1 {
-				break
-			}
+	// Wait for setup itself to report readiness. A cold shell launch is not
+	// part of the desktop shutdown budget.
+	events := json.NewDecoder(stream.Body)
+	for {
+		var event runner.SetupEvent
+		if err := events.Decode(&event); err != nil {
+			t.Fatalf("waiting for setup readiness: %v", err)
 		}
+		if event.Type == "complete" {
+			t.Fatal("setup exited before reporting readiness")
+		}
+		if event.Type == "output" && event.Stream == "stdout" {
+			break
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(destination, "setup.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
 	}
 	if pid <= 1 || runner.ProbeDirectChildLiveness(pid) != runner.ChildLivenessRunning {
 		t.Fatalf("setup not running: pid %d", pid)
@@ -344,7 +360,9 @@ Start-Sleep -Seconds 30
 	if err := <-done; err != nil {
 		t.Errorf("shutdown: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed >= 5*time.Second {
+	elapsed := time.Since(start)
+	t.Logf("desktop shutdown after move: %s", elapsed)
+	if elapsed >= 5*time.Second {
 		t.Errorf("shutdown took %s; desktop would have killed the daemon", elapsed)
 	}
 	if runner.ProbeDirectChildLiveness(pid) != runner.ChildLivenessExited {
