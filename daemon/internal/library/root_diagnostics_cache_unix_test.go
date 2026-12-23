@@ -70,7 +70,7 @@ func TestUncreatedWorkspaceDoesNotHideLinkOrUnreadable(t *testing.T) {
 				}
 				t.Cleanup(func() { _ = os.Chmod(root, 0700) })
 			}
-			svc := NewService(Options{WorkspaceDir: workspace, AllowedRoots: []string{root}})
+			svc := NewService(Options{WorkspaceDir: workspace, MyGenomesRoot: root, AllowedRoots: []string{root}})
 			t.Cleanup(func() { _ = svc.Close() })
 			snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
 			if err != nil || len(snap.RootDiagnostics) != 1 || snap.RootDiagnostics[0].Reason != reason {
@@ -84,7 +84,7 @@ func TestUncreatedWorkspaceDiagnosticTracksWorkspaceExistence(t *testing.T) {
 	base := realTempDir(t)
 	workspace := filepath.Join(base, "workspace")
 	root := filepath.Join(workspace, "mygenomes")
-	svc := NewService(Options{WorkspaceDir: workspace, AllowedRoots: []string{root}})
+	svc := NewService(Options{WorkspaceDir: workspace, MyGenomesRoot: root, AllowedRoots: []string{root}})
 	useSettledObservationClock(svc)
 	t.Cleanup(func() { _ = svc.Close() })
 	check := func(wantDiagnostic bool) {

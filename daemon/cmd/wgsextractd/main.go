@@ -458,9 +458,17 @@ func runServe(args []string) error {
 				return fmt.Errorf("invalid --mygenomes-dir / mygenomes_library: %w", err)
 			}
 		}
+		libraryWorkspaceDir := startupWorkspaceDir
+		if libraryWorkspaceDir != "" {
+			absolute, err := filepath.Abs(libraryWorkspaceDir)
+			if err != nil {
+				return fmt.Errorf("resolve library workspace: %w", err)
+			}
+			libraryWorkspaceDir = absolute
+		}
 		accessOnly, _ := effectiveDoc["server_allowed_paths_access_only"].(bool)
 		nativeLibrarySvc = library.NewService(library.Options{
-			WorkspaceDir:           *workspaceDir,
+			WorkspaceDir:           libraryWorkspaceDir,
 			AllowedRoots:           nativeAllowed,
 			BrowseRoots:            browseAllowed,
 			MyGenomesRoot:          mgDir,

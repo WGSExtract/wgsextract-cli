@@ -4,36 +4,49 @@ package runner
 
 import (
 	"context"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
-func TestManifestLinkedFolderDiagnosticUnix(t *testing.T) {
+func TestLinkedBundleParentWithLinkedManifestKeepsOriginalError(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	real := filepath.Join(base, "real")
-	if err := os.Mkdir(real, 0700); err != nil {
+	parent := filepath.Join(base, "real-parent")
+	bundle := filepath.Join(parent, "bundle")
+	if err := os.MkdirAll(bundle, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(real, "manifest.json"), []byte(`{"id":"test"}`), 0600); err != nil {
+	manifest := filepath.Join(bundle, "manifest.json")
+	if err := os.WriteFile(manifest, []byte(`{"id":"test"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(base, "link")
-	if err := os.Symlink("real", link); err != nil {
+	alias := filepath.Join(base, "linked-parent")
+	if err := os.Symlink(parent, alias); err != nil {
 		t.Fatal(err)
 	}
-	_, err = LoadManifestFromRoot(link)
-	if err != nil {
-		t.Fatalf("Unix bundle link admission changed: %v", err)
+	linkedBundle := filepath.Join(alias, "bundle")
+	if _, err := LoadManifestFromRoot(linkedBundle); err != nil {
+		t.Fatalf("accepted bundle root changed: %v", err)
 	}
-	err = manifestFolderDiagnostic(link, confined.ErrSymlink)
-	if err == nil || !strings.Contains(err.Error(), "use the real path \""+real+"\"") {
-		t.Fatalf("missing link hint: %v", err)
+	if err := os.Rename(manifest, filepath.Join(bundle, "manifest-source.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("manifest-source.json", manifest); err != nil {
+		t.Fatal(err)
+	}
+	_, original := LoadManifestFromRootWithOptions(context.Background(), linkedBundle, nil)
+	_, hinted := LoadManifestFromRoot(linkedBundle)
+	if !errors.Is(original, confined.ErrSymlink) {
+		t.Fatalf("expected inner manifest link refusal: %v", original)
+	}
+	if hinted == nil || hinted.Error() != original.Error() {
+		t.Fatalf("original=%v hinted=%v", original, hinted)
 	}
 }
 

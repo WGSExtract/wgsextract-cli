@@ -410,6 +410,36 @@ def test_a_mac_too_small_for_metal_runs_wgse_bwa_on_the_cpu(
 
 
 @pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize(("requested", "expected"), [("auto", "2G"), ("512M", "512M")])
+def test_staged_metal_auto_memory_uses_the_default_chunk_budget(
+    tmp_path, bwa_bin, ram, monkeypatch, explicit, requested, expected
+):
+    _install_build(bwa_bin, "bwa")
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\nA\n", encoding="ascii")
+    (tmp_path / "ref.fa.fai").write_text(
+        "chr1\t3099922541\t6\t60\t61\n", encoding="ascii"
+    )
+    ram(13 * GIB)  # 11 GiB after headroom: direct Metal won't fit, staged will.
+    monkeypatch.setitem(settings, "memory_limit", None if explicit else requested)
+    job = common.AlignJob(
+        aligner="bwa", threads=2, memory=requested, memory_explicit=explicit
+    )
+    command, sorting = short_reads.short_read_command(
+        job,
+        str(ref),
+        threads="2",
+        memory="512M",
+        samblaster=True,
+        reads=200_000_000,
+        read_length=150,
+    )
+    assert command.staged and command.backend == "metal"
+    assert sorting == expected
+
+
+@pytest.mark.usefixtures("apple_silicon")
 def test_issue747_gpu_does_not_inherit_an_over_budget_cpu_floor(
     tmp_path, bwa_bin, ram, caplog, monkeypatch, _bwa_baselines
 ):

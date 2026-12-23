@@ -1687,7 +1687,8 @@ def test_machine_stats_preserve_report_when_native_cpu_frequency_is_unavailable(
             "<built-in function cpu_freq> returned a result with an exception set"
         )
 
-    monkeypatch.setattr(psutil, "cpu_freq", unavailable_frequency)
+    # psutil has no cpu_freq at all on virtual Macs.
+    monkeypatch.setattr(psutil, "cpu_freq", unavailable_frequency, raising=False)
     stats = machine._machine_stats(tmp_path)
     assert stats["cpu_frequency"] is None
     assert stats["architecture"] == platform.machine()

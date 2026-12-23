@@ -49,6 +49,23 @@ Use the locked package version and upstream source checksum as well as
 `--version` when matching a scientific golden; the reported version alone is
 not evidence that two builds use the same source.
 
+### Optional tools checked on small inputs
+
+Install these environments explicitly before running a command:
+
+| Tool | Install | Commands |
+| --- | --- | --- |
+| PharmCAT 3.4.0 | `pixi install --locked -e pharmcat` | `health pgx`; the PharmCAT pipeline is a separate download |
+| Cyrius 1.1.1 | `pixi install --locked -e cyrius` | `health cyp2d6`; existing noncommercial-use restrictions apply |
+| Sniffles 2.8.1 | `pixi install --locked -e pacbio` | `call sv --caller sniffles`; PacBio calling falls back to Sniffles when pbsv is absent |
+
+Direct native tool runs matched the same versions on Linux x64 on small
+synthetic inputs: multi-gene non-reference PharmCAT diplotypes, Cyrius star
+alleles and a gene deletion, and one insertion, one inversion and one
+heterozygous deletion in Sniffles. Only run timestamps differed. This is small-input
+qualification, not full-WGS or clinical validation. pbmm2 and pbsv remain
+Linux x64-only; the ARM `pacbio` environment provides Sniffles, not those tools.
+
 ## Deliberately unavailable
 
 GATK commands fail fast on Linux ARM64, including `--gpu`: the pinned GKL
@@ -72,8 +89,7 @@ GPU alignment/realignment also fails before preparing inputs or inspecting
 Docker: the Parabricks image is not qualified natively on ARM64. Use the
 native CPU aligners; x86 containers are not an ARM64 fallback.
 
-PharmCAT, Cyrius, SMNCopyNumberCaller, T1K, ExpansionHunter and PacBio-specific binaries are not
-qualified as part of phase 1. Their existing platform restrictions are not a
+SMNCopyNumberCaller, T1K and ExpansionHunter are not qualified as part of phase 1. Their existing platform restrictions are not a
 promise of ARM64 support. Native GKL and DeepVariant are separate #236 phase-2
 work; a Java JIT or an ARM TensorFlow package alone does not satisfy that gate.
 

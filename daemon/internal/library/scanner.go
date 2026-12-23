@@ -32,7 +32,7 @@ const (
 
 // Options configures a native Go library Scanner/Service.
 type Options struct {
-	// WorkspaceDir identifies the existing workspace whose uncreated descendants are expected.
+	// WorkspaceDir identifies the existing workspace for an uncreated My Genomes root.
 	WorkspaceDir string
 	// AllowedRoots specifies the host root directories allowed to be scanned.
 	AllowedRoots []string
@@ -2247,7 +2247,7 @@ func (s *Service) validateCachedTree(
 							}
 							hadMissingDiagnostic = true
 						}
-						if hadMissingDiagnostic == uncreatedWorkspaceRoot(root, pub.scope.WorkspaceDir) {
+						if hadMissingDiagnostic == uncreatedMyGenomesRoot(root, pub.scope.MyGenomesRoot, pub.scope.WorkspaceDir) {
 							valid = false
 							return nil
 						}
@@ -2927,7 +2927,7 @@ func (s *Service) scanAndBuild(
 			rootFD, err := confined.OpenDirNoFollow(root)
 			if err != nil {
 				diagnostic := diagnoseRootFailure(configuredRootName(opts, root), err)
-				if diagnostic.Reason != "missing" || !uncreatedWorkspaceRoot(root, opts.WorkspaceDir) {
+				if diagnostic.Reason != "missing" || !uncreatedMyGenomesRoot(root, normMG, opts.WorkspaceDir) {
 					rootDiagnostics = append(rootDiagnostics, diagnostic)
 				}
 				continue

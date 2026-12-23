@@ -646,9 +646,17 @@ The optional `root_diagnostics` array describes allowed scan folders that could
 not be used. `reason` is `link`, `missing` or `unreadable`. Only the local
 full-path view (`include_unlisted=1`) includes `root` and an optional
 `suggested_folder`; other views expose only the reason. Link suggestions read
-the first link's stored target and never approve or open it. Uncreated folders
-inside an existing workspace are not missing-folder errors. Stale inventory
-omits diagnostics until fresh revalidation completes.
+the first link's stored target and never approve or open it. A missing configured
+My Genomes folder strictly inside an existing workspace is treated as not yet
+created; this exception does not apply to other allowed scan roots. Links and
+unreadable folders are still reported.
+
+The service does not record whether that My Genomes folder existed before.
+Renaming or removing it, or losing a drive mounted there, can therefore leave an
+empty library without a missing-folder notice while the workspace remains
+accessible. An unmounted drive whose empty mount folder remains can also look
+like an empty library. Stale inventory omits diagnostics until fresh revalidation
+completes.
 
 `GET /v1/library` returns `people`, `unassigned`, `unlisted`, `truncated` and
 an opaque `version`. A person has `id`, `name`, `files`, an optional `note`
