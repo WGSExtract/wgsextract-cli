@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -40,6 +41,9 @@ _DIGEST_CACHE_MAX = 256
 _MAX_UNSTABLE_HASH_RETRIES = 2
 _DIGEST_CACHE: OrderedDict[DigestCacheKey, str] = OrderedDict()
 _DIGEST_CACHE_LOCK = threading.Lock()
+# File times advance in steps: 15.6 ms on Windows, up to 10 ms on Linux.
+_FILE_TIME_STEP_NS = 20_000_000
+_WINDOWS_EPOCH_NS = 11_644_473_600 * 10**9
 
 
 def _same_file_snapshot(first: os.stat_result, second: os.stat_result) -> bool:
@@ -94,8 +98,24 @@ def _path_change_time(resolved: str, expected: os.stat_result) -> int | None:
         os.close(fd)
 
 
+def _outlast_file_time_step(change_time: int) -> None:
+    """Wait until a later write to a file changed at ``change_time`` must get a
+    later time. A same-size rewrite within one step would look unchanged."""
+    changed_ns = (
+        change_time * 100 - _WINDOWS_EPOCH_NS
+        if sys.platform == "win32"
+        else change_time
+    )
+    remaining = changed_ns + _FILE_TIME_STEP_NS - time.time_ns()
+    if remaining > 0:
+        time.sleep(min(remaining, _FILE_TIME_STEP_NS) / 1e9)
+
+
 def digest_cache_key(path: Path) -> DigestCacheKey | None:
-    """Stat-validated cache key for a local regular file, or None when uncacheable."""
+    """Stat-validated cache key for a local regular file, or None when uncacheable.
+
+    Bytes read after this returns belong to the key for as long as it matches.
+    """
     try:
         resolved = str(path.resolve())
         info = os.stat(resolved)
@@ -106,6 +126,7 @@ def digest_cache_key(path: Path) -> DigestCacheKey | None:
     change_time = _path_change_time(resolved, info)
     if change_time is None:
         return None
+    _outlast_file_time_step(change_time)
     return (
         resolved,
         info.st_dev,
