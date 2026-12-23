@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import mmap
 import os
 import shutil
 from collections.abc import Callable, Iterator, Set
@@ -30,7 +31,7 @@ _FileStamp = tuple[str, int, int]
 _TemplateIdKey = tuple[str, tuple[_FileStamp, ...]]
 
 
-def _contains_sorted_line(buf: bytes, item: str) -> bool:
+def _contains_sorted_line(buf: bytes | mmap.mmap, item: str) -> bool:
     """Binary search a sorted, newline-delimited UTF-8 byte buffer."""
     if not buf or "\n" in item:
         return False
@@ -84,7 +85,7 @@ class _FastIdSet(Set[str]):
 
     __slots__ = ("_buf", "_count", "_items")
 
-    def __init__(self, buf: bytes, count: int) -> None:
+    def __init__(self, buf: bytes | mmap.mmap, count: int) -> None:
         self._buf = buf
         self._count = count
         self._items: frozenset[str] | None = None
@@ -353,8 +354,12 @@ def _load_packaged_template_ids(format_name: str) -> _FastIdSet:
                     except WGSExtractError:
                         continue
             root = _build_template_ids_cache(format_name, digest, bodies)
-    buf = (root / "ids.sorted.txt").read_bytes()
     count = int((root / "count.txt").read_text(encoding="utf-8").strip())
+    # These content-keyed files are immutable. Map them read-only so workers
+    # share/reclaim their pages instead of retaining ~90 MiB of Python bytes
+    # per session. The map closes when the context's ID set is released.
+    with (root / "ids.sorted.txt").open("rb") as handle:
+        buf = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) if count else b""
     return _FastIdSet(buf, count)
 
 

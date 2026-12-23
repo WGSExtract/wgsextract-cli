@@ -566,6 +566,7 @@ def test_t2t_input_has_its_y_and_mt_extracted_without_realigning(tmp_path):
 
 
 @needs_tools("bwa", "samtools")
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_other_builds_y_and_mt_reads_are_realigned_to_t2t(tmp_path, monkeypatch):
     rng = random.Random(3)
     seqs = {c: "".join(rng.choice("ACGT") for _ in range(3000)) for c in CONTIGS}
