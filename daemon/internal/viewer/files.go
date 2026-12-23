@@ -153,7 +153,12 @@ type GrantOptions struct {
 	TrackPath          PathAuthorizer
 	ApprovedOnlineOnly []string
 	CheckOnlineOnly    OnlineOnlyFunc
+	VerifyTrack        TrackVerifier
 }
+
+// TrackVerifier checks the open track file that is about to be granted. It runs once:
+// later reads only require the granted file to be unchanged.
+type TrackVerifier func(ctx context.Context, canonical string, f *os.File, meta confined.FileMeta) error
 
 // GrantResult holds the newly created session ID, viewer header credential, and opaque file URLs.
 type GrantResult struct {
@@ -335,6 +340,12 @@ func (fs *FileStore) GrantWithOptions(ctx context.Context, opts GrantOptions) (*
 			vf, err = openGuardedViewerFile(ctx, item.path, opts.Roots, true, approved, checkOnlineOnly, nil)
 		} else {
 			vf, err = openLocalViewerFile(ctx, item.path, trackPath, true, approved, checkOnlineOnly)
+		}
+		if err == nil && !item.reference && opts.VerifyTrack != nil {
+			err = opts.VerifyTrack(ctx, vf.canonical, vf.file, vf.meta)
+			if err != nil {
+				_ = vf.Close()
+			}
 		}
 		if err != nil {
 			return nil, mapViewerOpenError(err, item.path)

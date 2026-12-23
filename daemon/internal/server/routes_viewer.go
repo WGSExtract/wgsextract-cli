@@ -1157,13 +1157,18 @@ func (s *Server) handleViewerOpenContext(w http.ResponseWriter, r *http.Request,
 			if !same || sizeMismatch || !viewer.MatchesRecordedMtime(meta.MtimeNs, savedTime, hasSavedTime) {
 				return "", &auth.HTTPError{Status: http.StatusConflict, Message: "trackChanged"}
 			}
-			// Reading an online-only file would download it.
-			checked := checkedFileResult{resolved: canonical, identity: metaToIdentity(meta)}
-			if !meta.IsOnlineOnly && !savedFileMatchesReceipt(ctx, *output, checked, []string{filepath.Dir(canonical)}) {
-				return "", &auth.HTTPError{Status: http.StatusConflict, Message: "trackChanged"}
-			}
 		}
 		return canonical, nil
+	}
+	verifyTrack := func(ctx context.Context, canonical string, f *os.File, meta confined.FileMeta) error {
+		// Reading an online-only file would download it.
+		if canonical != requested || output == nil || output.Fingerprint == "" || meta.IsOnlineOnly {
+			return nil
+		}
+		if fingerprint, ok := pinnedWGSEFP1(ctx, f, metaToIdentity(meta)); !ok || fingerprint != output.Fingerprint {
+			return &auth.HTTPError{Status: http.StatusConflict, Message: "trackChanged"}
+		}
+		return nil
 	}
 
 	isCurrent := func() bool {
@@ -1245,6 +1250,7 @@ func (s *Server) handleViewerOpenContext(w http.ResponseWriter, r *http.Request,
 		ExpandPath:         func(p string) string { return s.expandViewerPath(p, snap.bundleRoot) },
 		CheckOnlineOnly:    s.checkPlatformOnlineOnly,
 		ResolveReference:   s.viewerReferenceResolver(snap.bundleRoot),
+		VerifyTrack:        verifyTrack,
 	})
 	if err != nil {
 		if viewer.IsMissingViewerPath(err) {
