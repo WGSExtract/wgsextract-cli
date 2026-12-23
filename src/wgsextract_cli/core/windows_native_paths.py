@@ -188,7 +188,14 @@ def validate_native_paths(
     name = PureWindowsPath(command[0]).stem.casefold()
     if name not in _PACKAGED_TOOLS and not name.startswith("bwa-mem2."):
         return
-    paths = [arg for arg in command[1:] if PureWindowsPath(arg).is_absolute()]
+    # HTSlib carries output and explicit index paths in one argv token. Keep
+    # the command unchanged, but apply each filesystem limit to each path.
+    paths = [
+        part
+        for argument in command[1:]
+        for part in argument.split("##idx##")
+        if PureWindowsPath(part).is_absolute()
+    ]
     if not any(not path.isascii() or len(path) >= 260 for path in paths):
         return
     encoding = ansi_encoding()

@@ -103,3 +103,24 @@ def test_refused_native_path_closes_unlaunched_stderr_pipe(tmp_path, monkeypatch
         for descriptor in descriptors:
             with suppress(OSError):
                 os.close(descriptor)
+
+
+@pytest.mark.parametrize("long_index", [False, True])
+def test_htslib_explicit_index_paths_are_checked_separately(
+    tmp_path, monkeypatch, long_index
+):
+    executable = tmp_path / "samtools.exe"
+    executable.write_bytes(b"OS resource boundary fixture")
+    executable.chmod(0o755)
+    monkeypatch.setattr(windows_native_paths, "is_windows_host", lambda: True)
+    monkeypatch.setattr(windows_native_paths, "ansi_encoding", lambda: "cp1252")
+    monkeypatch.setattr(windows_native_paths, "read_manifests", lambda _path: {})
+    output = "D:\\" + "folder\\" * 22 + "reads.bam"
+    index = "D:\\" + "folder\\" * (50 if long_index else 22) + "reads.bam.bai"
+    command = [str(executable), "sort", "-o", f"{output}##idx##{index}"]
+    if long_index:
+        with pytest.raises(WGSExtractError) as failed:
+            windows_native_paths.validate_native_paths(command)
+        assert index in str(failed.value)
+    else:
+        windows_native_paths.validate_native_paths(command)
