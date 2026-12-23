@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +24,7 @@ from scripts.ci_certify import HeadSelection, host_platform
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
 from tests.ci_supervisor_trace import (
+    _snapshot,
     supervisor_diagnostics,
     traced_child,
     traced_supervisor,
@@ -768,19 +770,26 @@ def test_972_disconnect_reaps_remote_test_children(
         process.stdin.write(request(run_id, child_script))
         process.stdin.flush()
         pid = int(process.stdout.readline())
-        retry = subprocess.run(
+        with subprocess.Popen(
             supervisor,
             env=env,
-            input=request("b" * 32, "print('retry bootstrapped')"),
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
-            timeout=15,
-            check=False,
-        )
-        assert retry.returncode == 2
-        assert "Another remote certification" in retry.stdout
-        assert "retry bootstrapped" not in retry.stdout
+        ) as retry:
+            try:
+                with supervisor_diagnostics(retry, tmp_path):
+                    refused, _ = retry.communicate(
+                        request("b" * 32, "print('retry bootstrapped')"), timeout=15
+                    )
+            except subprocess.TimeoutExpired:
+                retry.kill()
+                raise
+            assert retry.returncode == 2
+            assert "Another remote certification" in refused
+            assert "retry bootstrapped" not in refused
         if stop == "disconnect":
             process.stdin.close()
         else:
@@ -1259,7 +1268,7 @@ def test_3010_empty_cleanup_does_not_repeat_slow_ps(tmp_path: Path) -> None:
         "import pathlib, subprocess, time\n"
         f"with pathlib.Path({str(calls)!r}).open('a') as log: log.write('scan\\n')\n"
         f"pathlib.Path({str(ready)!r}).touch()\n"
-        "time.sleep(5)\n"
+        "time.sleep(1)\n"
         f"subprocess.run([{shutil.which('ps')!r}, '-axo', "
         "'pid=,ppid=,pgid=,stat=,lstart='], check=True)\n",
         encoding="utf-8",
@@ -1272,7 +1281,7 @@ def test_3010_empty_cleanup_does_not_repeat_slow_ps(tmp_path: Path) -> None:
     )
     run_id = "d" * 32
     with subprocess.Popen(
-        [sys.executable, "-u", "-c", SUPERVISOR],
+        [sys.executable, "-u", "-c", traced_supervisor(SUPERVISOR)],
         env={
             **os.environ,
             "HOME": str(tmp_path),
@@ -1285,11 +1294,14 @@ def test_3010_empty_cleanup_does_not_repeat_slow_ps(tmp_path: Path) -> None:
         encoding="utf-8",
     ) as process:
         assert process.stdin is not None and process.stdout is not None
-        process.stdin.write(json.dumps({"id": run_id, "script": script}) + "\n")
+        process.stdin.write(
+            json.dumps({"id": run_id, "script": traced_child(script)}) + "\n"
+        )
         process.stdin.flush()
         assert process.stdout.readline().strip() == "child finished"
         # Keep stdin open, just like the controller's live SSH connection.
-        assert process.wait(timeout=15) == 0
+        with supervisor_diagnostics(process, tmp_path):
+            assert process.wait(timeout=15) == 0
         assert not process.stdout.read()
     assert calls.read_text(encoding="utf-8").splitlines() == ["scan", "scan"]
     control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
@@ -1463,3 +1475,33 @@ def test_3010_exited_child_group_cleanup_requires_confirmation(
         check=False,
     )
     assert not status.stdout.strip() or status.stdout.strip().startswith("Z")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process table snapshot")
+@pytest.mark.parametrize("stall", ["launch", "running"])
+def test_3010_timeout_snapshot_does_not_wait_for_stuck_ps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stall: str
+) -> None:
+    release = threading.Event()
+    killed = threading.Event()
+
+    class StuckPs:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            if stall == "launch":
+                release.wait(5)
+
+        def poll(self) -> None:
+            return None
+
+        def kill(self) -> None:
+            killed.set()
+
+    monkeypatch.setattr(subprocess, "Popen", StuckPs)
+    try:
+        note = _snapshot(os.getpid(), tmp_path)
+        assert "snapshot timed out" in note
+        if stall == "launch":
+            assert not killed.is_set()
+    finally:
+        release.set()
+    assert killed.wait(1)

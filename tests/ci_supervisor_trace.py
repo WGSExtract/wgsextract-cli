@@ -2,6 +2,8 @@
 
 import os
 import subprocess
+import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,6 +32,7 @@ class TracedProcess(subprocess.Popen):
         self.label = 'ps' if args[0] == 'ps' else 'child'
         trace(self.label, 'start')
         super().__init__(args, *a, **kw)
+        trace(self.label, self.pid, 'spawned')
 
     def poll(self):
         code = super().poll()
@@ -81,25 +84,47 @@ def traced_child(script: str) -> str:
     )
 
 
-def _snapshot(pid: int) -> str:
-    lines = [f"{time.monotonic():.6f} supervisor {pid}"]
-    try:
-        lines.append(f"load {os.getloadavg()}")
-        rows = subprocess.check_output(
-            ["ps", "-axo", "pid=,ppid=,stat=,etime=,time=,comm="],
-            stderr=subprocess.DEVNULL,
-            text=True,
-            errors="replace",
-            timeout=1,
-        ).splitlines()
-    except (OSError, subprocess.SubprocessError) as error:
-        lines.append(f"snapshot failed: {type(error).__name__}")
-    else:
+def _snapshot(pid: int, folder: Path) -> str:
+    start = time.monotonic()
+    deadline = start + 1
+    lines = [f"{start:.6f} supervisor {pid}"]
+
+    def collect() -> None:
+        # Never use a pipe, communicate(), or Popen.__exit__: after a timeout
+        # those can still wait for a stuck ps. Launch itself can also stall.
+        try:
+            lines.append(f"load {os.getloadavg()}")
+            with tempfile.TemporaryFile(dir=folder) as output:
+                proc = subprocess.Popen(
+                    ["ps", "-axo", "pid=,ppid=,stat=,etime=,time=,comm="],
+                    stdout=output,
+                    stderr=subprocess.DEVNULL,
+                )
+                while proc.poll() is None:
+                    if time.monotonic() >= deadline:
+                        proc.kill()
+                        return
+                    time.sleep(0.01)
+                if proc.returncode:
+                    lines.append(f"snapshot ps exited {proc.returncode}")
+                    return
+                output.seek(0)
+                rows = output.read().decode(errors="replace").splitlines()
+        except OSError as error:
+            lines.append(f"snapshot failed: {type(error).__name__}")
+            return
         lines.append(f"{len(rows)} processes; pid ppid stat elapsed cpu command")
         for row in rows:
             fields = row.split(maxsplit=5)
             if len(fields) == 6 and str(pid) in fields[:2]:
                 lines.append(" ".join([*fields[:5], Path(fields[5]).name]))
+
+    worker = threading.Thread(target=collect, daemon=True)
+    worker.start()
+    worker.join(max(0, deadline - time.monotonic()))
+    if time.monotonic() >= deadline:
+        lines.append("snapshot timed out")
+    lines.append(f"snapshot duration {time.monotonic() - start:.6f}s")
     return "\n".join(lines)
 
 
@@ -107,16 +132,33 @@ def _snapshot(pid: int) -> str:
 def supervisor_diagnostics(
     process: subprocess.Popen[str], folder: Path
 ) -> Iterator[None]:
+    if os.name == "nt":
+        yield
+        return
+    stop = threading.Event()
+    events = folder / "events"
+
+    def record(event: str) -> None:
+        with events.open("a", encoding="utf-8") as stream:
+            stream.write(f"{time.monotonic():.6f} test {event} {process.pid}\n")
+
+    def tick() -> None:
+        while not stop.wait(1):
+            record("tick")
+
+    record("wait start")
+    threading.Thread(target=tick, daemon=True).start()
     try:
         yield
     except subprocess.TimeoutExpired as error:
-        if os.name != "nt":
-            # Capture the live state before Popen.__exit__ closes the pipes.
-            snapshot = _snapshot(process.pid)
-            try:
-                timeline = (folder / "events").read_text(encoding="utf-8")
-            except OSError:
-                timeline = "No supervisor events recorded.\n"
-            error.cmd = "remote supervisor"  # Omit the inline program and local paths.
-            error.add_note(timeline + snapshot)
+        # Capture the live state before Popen.__exit__ closes the pipes.
+        snapshot = _snapshot(process.pid, folder)
+        try:
+            timeline = events.read_text(encoding="utf-8")
+        except OSError:
+            timeline = "Supervisor timeline unavailable.\n"
+        error.cmd = "remote supervisor"  # Omit the inline program and local paths.
+        error.add_note(timeline + snapshot)
         raise
+    finally:
+        stop.set()
