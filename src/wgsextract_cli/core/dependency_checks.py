@@ -662,6 +662,16 @@ def too_old(tool: str, version_str: str | None) -> str | None:
     return None
 
 
+def bcftools_sort_threads(args: list[str]) -> list[str]:
+    """``args`` (``--threads N``) if the installed ``bcftools sort`` takes them,
+    otherwise none. Versions before 1.25 reject the option; it only affects
+    speed, so an unreadable version goes without it too."""
+    match = re.match(r"bcftools (\d+)\.(\d+)", get_tool_version("bcftools") or "")
+    if match and (int(match[1]), int(match[2])) >= (1, 25):
+        return args
+    return []
+
+
 def _missing_tool_hint(tool: str) -> str | None:
     unsupported = unsupported_windows_arm64_tool(tool) or tool_unsupported_reason(
         tool, None

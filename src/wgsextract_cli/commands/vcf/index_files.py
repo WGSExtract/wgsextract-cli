@@ -21,7 +21,10 @@ from wgsextract_cli.api.vcf_specs.files import (
 )
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.atomic_output import publish_new_output_set, publish_output_set
-from wgsextract_cli.core.dependency_checks import verify_dependencies
+from wgsextract_cli.core.dependency_checks import (
+    bcftools_sort_threads,
+    verify_dependencies,
+)
 from wgsextract_cli.core.operation_signals import checkpoint, report
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import append_suffix, file_generation
@@ -393,7 +396,7 @@ def _sort_with_declared_header(
     staged: Path,
     work: Path,
     sort_mem: str,
-    threads: str,
+    threads: list[str],
     cwd: str | None,
 ) -> bool:
     """Declare missing contigs/tags using ``vcf repair``'s header planner and
@@ -434,8 +437,7 @@ def _sort_with_declared_header(
                     "sort",
                     "-m",
                     sort_mem,
-                    "--threads",
-                    threads,
+                    *threads,
                     "-T",
                     "sort_repaired" if cwd else str(work / "sort_repaired"),
                     "-Oz",
@@ -479,7 +481,9 @@ def run_vcf_sort(params: VcfSortParams) -> None:
         raise UsageError(problem.message)
     final = _sort_output(vcf, params)
     sort_mem = vcf_sort_memory(params.memory)
-    threads = get_resource_threads(params.threads, stage="sort")
+    threads = bcftools_sort_threads(
+        ["--threads", get_resource_threads(params.threads, stage="sort")]
+    )
     final.parent.mkdir(parents=True, exist_ok=True)
     result = current_result()
     result.expect_output(str(final))
@@ -510,8 +514,7 @@ def run_vcf_sort(params: VcfSortParams) -> None:
                         "sort",
                         "-m",
                         sort_mem,
-                        "--threads",
-                        threads,
+                        *threads,
                         "-T",
                         temp_prefix.name if cwd else str(temp_prefix),
                         "-Oz",
