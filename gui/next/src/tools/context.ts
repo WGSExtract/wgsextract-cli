@@ -4,7 +4,7 @@ import { hirisplexOp } from "../guided/hirisplex-s.ts";
 import { localPath } from "../guided/operations.ts";
 import { catalog } from "./catalog.ts";
 import { describe, newJobId, type Diagnostic } from "./api.ts";
-import { toolTaskHref } from "../tasks/routes.ts";
+import { toolTaskHref, type TaskLinkOptions } from "../tasks/routes.ts";
 import { groupedFields, pathField, type Draft, type InputSchema } from "./schema.ts";
 
 const alignment = ["BAM", "CRAM"];
@@ -224,7 +224,13 @@ const repairFields = new Map([
 ]);
 let recentRepair: { op: string; params: Record<string, Draft>; id: string } | undefined;
 
-export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op" | "path">, from: string) {
+export type RepairContext = Pick<TaskLinkOptions, "person" | "file">;
+
+export function repairTarget(
+  diagnostic: Pick<Diagnostic, "repair" | "repair_op" | "path">,
+  from: string,
+  context?: RepairContext
+) {
   const { repair } = diagnostic;
   const op = repair?.op ?? diagnostic.repair_op;
   if (op === "ref/list") return { href: "/next/references/genomes", label: message("next.settings.reviewReferences") };
@@ -242,7 +248,11 @@ export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op"
   const params = repair?.params ?? (diagnostic.path ? { [field]: diagnostic.path } : undefined);
   const marker = params ? newJobId() : "";
   return {
-    href: toolTaskHref(tool.slug, { op, repair: marker || undefined }),
+    href: toolTaskHref(tool.slug, {
+      ...(op === "ref/index" ? undefined : context),
+      op,
+      repair: marker || undefined,
+    }),
     label: message(
       op === "reads/sort"
         ? "next.jobs.failure.sortRepair"

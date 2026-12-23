@@ -1298,7 +1298,7 @@
           close={() => (fixes = undefined)}
           submitted={watchLibraryJob}
           unlist={canEdit ? unlist : undefined}
-          owner={(id) => people.find((person) => person.files.some((file) => file.id === id))?.name}
+          owner={(id) => people.find((person) => person.files.some((file) => file.id === id))}
           failure={repairFailure}
           reserved={batch.isReserved}
           checked={() => void load(false)}
