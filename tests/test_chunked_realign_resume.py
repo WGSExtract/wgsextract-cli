@@ -962,7 +962,13 @@ def test_resume_keeps_finished_chunks_across_mac_package_changes(
 
 
 @needs_tools("samtools", "minimap2")
-def test_unpublished_assembly_survives_a_mapper_change(chunked_run):
+@pytest.mark.parametrize("name", ["minimap2", "minimap2.exe", "wgse-minimap2.EXE"])
+def test_unpublished_assembly_survives_a_mapper_change(chunked_run, name):
+    # Windows resolves the native build to a path with its extension.
+    chunked_run = replace(
+        chunked_run,
+        mapper=[str(Path("tools", name)), *chunked_run.mapper[1:]],
+    )
     work = chunked_run.workdir
     work.mkdir()
     assembly = work / "assembly.bam"
@@ -977,3 +983,16 @@ def test_unpublished_assembly_survives_a_mapper_change(chunked_run):
     with pytest.raises(WGSExtractError, match="completed chunks.*--force"):
         chunked_run.run()
     assert assembly.read_bytes() == b"finished but not yet indexed"
+
+
+@pytest.mark.parametrize("schema", [1, 2, 3])
+def test_older_format_without_finished_chunks_starts_over(tmp_path, schema):
+    from wgsextract_cli.core.chunked_alignment import read_chunk_checkpoint
+
+    state = {
+        "schema": f"wgsextract.chunked-alignment/{schema}",
+        "chunks": {},
+        "merged": [],
+    }
+    (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    assert read_chunk_checkpoint(tmp_path) is None
