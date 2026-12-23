@@ -31,7 +31,6 @@ from .reads import (
 if TYPE_CHECKING:
     from wgsextract_cli.api._params import Params
     from wgsextract_cli.core.alignment.minimap2_index import SavedIndex
-    from wgsextract_cli.core.resource_estimates import PreflightEstimate
 
 # BWA's default batch size depends on threads and changes pairing statistics.
 BWA_BATCH_BASES = "100000000"
@@ -130,15 +129,6 @@ class AlignJob:
             )
         current_result().add_metrics(output_profile=job.output_profile)
         return job
-
-    def retry_without_staging(self, estimate: PreflightEstimate | None) -> bool:
-        """Replan a staged Metal run once, retaining the selected BWA record family."""
-        if self.staging_disk_short or not estimate:
-            return False
-        self.staging_disk_short = any(
-            row.resource == "disk" and row.status == "LOW" for row in estimate.resources
-        )
-        return self.staging_disk_short
 
     @property
     def read_count(self) -> int | None:

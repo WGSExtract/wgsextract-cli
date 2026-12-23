@@ -115,11 +115,22 @@ def read_chunk_checkpoint(
 
 def preserve_finished_chunks(workdir: Path, state: dict[str, Any] | None) -> None:
     """A different mapper or a one-pass plan must not erase partial results."""
-    if state and state.get("chunks") and not state.get("done"):
+    # Assembly finishes before indexing and publication. A failed index
+    # leaves the only copy of the completed alignment inside this folder.
+    if (
+        state
+        and state.get("chunks")
+        and (
+            not state.get("done")
+            or any(
+                (workdir / name).is_file() for name in ("assembly.bam", "assembly.cram")
+            )
+        )
+    ):
         raise WGSExtractError(
             f"Cannot resume the completed chunks in {workdir} "
             "with this aligner and these settings. Restore the previous aligner version "
-            "and settings to finish, or use --force or --no-resume to discard the chunks "
+            "and settings to finish, or use --force-step align, --force or --no-resume to discard the chunks "
             "and start over."
         )
 

@@ -795,3 +795,21 @@ def test_resume_keeps_finished_chunks_across_mac_package_changes(
         resumed.run()
     assert "Resuming the chunked alignment: 1 of 2" in caplog.text
     _view("quickcheck", resumed.output)
+
+
+@needs_tools("samtools", "minimap2")
+def test_unpublished_assembly_survives_a_mapper_change(chunked_run):
+    work = chunked_run.workdir
+    work.mkdir()
+    assembly = work / "assembly.bam"
+    assembly.write_bytes(b"finished but not yet indexed")
+    state = {
+        "schema": "wgsextract.chunked-alignment/4",
+        "done": True,
+        "chunks": {"0": []},
+        "key": "previous",
+    }
+    (work / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="completed chunks.*--force"):
+        chunked_run.run()
+    assert assembly.read_bytes() == b"finished but not yet indexed"

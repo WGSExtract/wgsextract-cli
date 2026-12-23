@@ -211,10 +211,13 @@ the input (default `4G`; `0` aligns in one pass):
   finished chunk and appended group. An interrupted or cancelled run
   resumes at its first unfinished chunk or group. Adding or removing a saved
   index does not invalidate completed work. Provenance lists the index form
-  for each chunk in order (`minimap2_chunk_indexes`). Changing the input,
-  reference, format, `--chunk-size`, minimap2 build, CRAM decoding settings,
-  or read extraction settings starts the chunks over. `--no-resume` and
-  `--force` also start over. A rerun that aligns in one pass removes the directory.
+  for each chunk in order (`minimap2_chunk_indexes`). Installing a native build does not switch an
+  interrupted run away from upstream minimap2. If the previous mapper or
+  settings no longer match, or a one-pass run would replace completed
+  chunks, WGS Extract stops and keeps the work, including an assembled
+  file awaiting indexing. Restore the previous inputs, mapper and settings
+  to resume. To discard that work, use `--force-step align` to restart
+  alignment, or `--no-resume` or `--force` to restart the whole run.
 - The records are the same as a single pass's, in the same order. Only the
   header differs: minimap2's `@PG` names the index, and there is no
   `samtools sort` `@PG`.

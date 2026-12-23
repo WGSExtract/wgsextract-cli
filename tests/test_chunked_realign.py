@@ -2274,3 +2274,19 @@ def test_completed_realign_journal_precedes_old_workspace(tmp_path, ont):
     assert result.metrics["steps_skipped"] == 2
     assert result.metrics["steps_run"] == 0
     assert not work.exists()
+
+
+@pytest.mark.skipif(platform.system() == "Windows", reason="bash PATH shims")
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("one_pass", [True, False])
+def test_force_step_align_restarts_interrupted_chunks(
+    tmp_path, ont, killed_chunked_states, one_pass
+):
+    out = tmp_path / "out"
+    shutil.copytree(killed_chunked_states[(MAPPING, 3)], out)
+    argv = _chunked_argv(ont, out)
+    if one_pass:
+        argv.extend(["--chunk-size", "0"])
+    run_wgsextract("reads", "realign", *argv, "--no-preflight", "--force-step", "align")
+    assert not (out / "x_aligned.bam.chunks").exists()
+    _view("quickcheck", str(out / "x_aligned.bam"))

@@ -24,7 +24,12 @@ from wgsextract_cli.core.warnings import indexed_read_count
 
 from .mapping import _index_path
 from .preparation import RealignJob
-from .resources import _long_read_disk, _short_read_disk, _short_read_plan
+from .resources import (
+    _long_read_disk,
+    _short_read_disk,
+    _short_read_plan,
+    try_direct_realign,
+)
 
 
 def _ultima_gatk_available() -> bool:
@@ -438,7 +443,24 @@ def plan_short_reads(
         fastq_dir=dest_fastq,
         retire_fastqs=retire_fastqs,
     )
-    if staged and job.retry_without_staging(estimate):
+    if (
+        staged
+        and reference
+        and try_direct_realign(
+            job,
+            estimate,
+            align_cmd.workspace_path(out_path),
+            reference=reference,
+            outdir=outdir,
+            threads=threads,
+            memory=filled,
+            reads=reads,
+            read_length=read_length,
+            input_paths=inputs,
+            need_extract=need_extract,
+            additional_ram_bytes=collate_ram,
+        )
+    ):
         return plan_short_reads(
             job,
             align,
