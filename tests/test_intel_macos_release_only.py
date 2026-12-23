@@ -86,4 +86,8 @@ def test_conda_builds_intel_macos_only_on_publish_dispatch(
         expected_mac_runners["osx-64"] = "macos-15-intel"
     assert platforms == expected
     assert mac_runners == expected_mac_runners
-    assert matches_workflow_condition(jobs["publish"]["if"], context) is releasing
+    condition = jobs["publish"]["if"].removeprefix("${{").removesuffix("}}")
+    for result in ("success", "failure", "skipped"):
+        assert matches_workflow_condition(
+            condition, {**context, "cancelled()": False, "needs.build.result": result}
+        ) is (releasing and result == "success")

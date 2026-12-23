@@ -13,10 +13,38 @@ from scripts import ci_certify_remote as remote
 from scripts.ci_certifications import MACOS_PR_JOBS
 from scripts.ci_macos_pr_build import run_steps
 from tests.test_ci_certify import attestations
-from tests.test_github_actions_policy import matches_workflow_condition
+from tests.test_github_actions_policy import (
+    matches_workflow_condition,
+    top_level_conjuncts,
+)
 from tests.test_intel_macos_release_only import render_matrix_array
 
 CI_POLICY = True
+
+
+@pytest.mark.parametrize("workflow", MACOS_PR_JOBS)
+def test_skipped_mac_verifier_cannot_suppress_dispatch_descendants(
+    workflow: str,
+) -> None:
+    path = Path(".github/workflows", f"{workflow}.yml")
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    downstream = {"mac-cert"}
+    while True:
+        before = len(downstream)
+        for name, job in jobs.items():
+            needs = job.get("needs", [])
+            parents = {needs} if isinstance(needs, str) else set(needs)
+            if not parents & downstream:
+                continue
+            downstream.add(name)
+            clauses = top_level_conjuncts(job.get("if", ""))
+            assert "!cancelled()" in clauses, (
+                f"{workflow}/{name} has implicit success()"
+            )
+            for parent in parents - {"mac-cert", "changes"}:
+                assert f"needs.{parent}.result == 'success'" in clauses
+        if len(downstream) == before:
+            break
 
 
 @pytest.mark.parametrize(
