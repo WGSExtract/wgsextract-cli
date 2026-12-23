@@ -112,12 +112,19 @@ func (d *OnlineOnlyDisclosure) Clone() *OnlineOnlyDisclosure {
 	}
 }
 
+// AdmittedFolderFailure is internal Python admission provenance, not an HTTP field.
+type AdmittedFolderFailure struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
 // RequestError represents a structured HTTP-mappable error returned by job operations.
 type RequestError struct {
-	Status     int
-	Code       string
-	Message    string
-	OnlineOnly *OnlineOnlyDisclosure
+	AdmittedFolder *AdmittedFolderFailure `json:"-"`
+	Status         int
+	Code           string
+	Message        string
+	OnlineOnly     *OnlineOnlyDisclosure
 }
 
 func (e *RequestError) Error() string {

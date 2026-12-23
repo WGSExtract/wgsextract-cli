@@ -17,7 +17,7 @@ import (
 func PrepareDesktopWorkspace(ctx context.Context, sourceRoot, appDataDir, usersRoot string) (string, string, error) {
 	manifest, err := LoadManifestFromRootWithOptions(ctx, sourceRoot, nil)
 	if err != nil {
-		return "", "", err
+		return "", "", manifestFolderDiagnostic(sourceRoot, err)
 	}
 	workspaceRoot := filepath.Join(appDataDir, "BundleWorkspaces", SafePathComponent(manifest.ID))
 	if err := assertAdoptableDesktopWorkspace(workspaceRoot); err != nil {

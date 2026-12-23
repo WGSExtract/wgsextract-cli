@@ -72,6 +72,8 @@
     type LibraryReadResult,
     type Person,
   } from "./library.ts";
+  import { rootDiagnosticMessage } from "./root-diagnostics.ts";
+  import type { RootDiagnostic } from "./library.ts";
   import { text } from "./strings.ts";
   import { message } from "./locale.ts";
   import type { OpenViewer, ViewerEntry } from "./routes/access/viewer.ts";
@@ -170,6 +172,7 @@
   let learnTraversal = $state(
     initialNav?.type === "back_forward" && learnHistory(history.state).learnVisit?.path === currentPath()
   );
+  let rootDiagnostics: RootDiagnostic[] = $state([]);
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
   let unlisted: GenomeFile[] = $state([]);
@@ -542,6 +545,7 @@
   let libraryLoadSettled: Promise<void> | undefined;
 
   function applyLibrarySnapshot(library: LibraryReadResult, startedAt: number, retryStopped: boolean) {
+    rootDiagnostics = library.root_diagnostics ?? [];
     const previousDisks = disks;
     ({ people, unassigned, unlisted, version } = library);
     disks = library.stale && previousDisks.length > 0 ? previousDisks : library.disks;
@@ -1111,6 +1115,9 @@
               {/if}
             </div>
           {/if}
+          {#each rootDiagnostics as diagnostic, index (`${index}:${rootDiagnosticMessage(diagnostic)}`)}
+            <div class="library-feedback" role="alert">{rootDiagnosticMessage(diagnostic)}</div>
+          {/each}
           {#if feedback}
             <div class="library-feedback">
               <span role="status">{feedback}</span>
