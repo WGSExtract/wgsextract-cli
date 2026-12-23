@@ -922,6 +922,14 @@ function bindTrackBarControls() {
     const filterInput = dialog?.querySelector<HTMLInputElement>("[data-dialog-filter]");
     const listContainer = dialog?.querySelector<HTMLElement>("[data-dialog-list]");
     const dialogError = dialog?.querySelector<HTMLElement>("[data-dialog-error]");
+    const incompleteNotice = dialog?.querySelector<HTMLElement>("[data-library-incomplete]");
+    const setLibraryTruncated = (truncated: boolean) => {
+        cachedLibraryTruncated = truncated;
+        if (incompleteNotice) {
+            incompleteNotice.hidden = !truncated;
+            incompleteNotice.textContent = truncated ? text("addTrackIncomplete") : "";
+        }
+    };
 
     bar?.addEventListener("click", (event) => {
         const toggleBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-track-toggle]") : null;
@@ -937,6 +945,7 @@ function bindTrackBarControls() {
         }
         const addBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-add-track]") : null;
         if (addBtn && dialog && listContainer) {
+            setLibraryTruncated(false);
             if (dialogError) {
                 dialogError.textContent = "";
                 dialogError.hidden = true;
@@ -948,17 +957,12 @@ function bindTrackBarControls() {
             void listLibraryTracks()
                 .then((res) => {
                     cachedLibraryGroups = res.groups ?? [];
-                    cachedLibraryTruncated = res.truncated === true;
-                    const notice = dialog.querySelector<HTMLElement>("[data-library-incomplete]");
-                    if (notice) {
-                        notice.hidden = !cachedLibraryTruncated;
-                        notice.textContent = cachedLibraryTruncated ? text("addTrackIncomplete") : "";
-                    }
+                    setLibraryTruncated(res.truncated === true);
                     renderLibraryTrackList(listContainer, cachedLibraryGroups, loadedTrackPaths, filterInput?.value ?? "", addTrackDialogText());
                 })
                 .catch(() => {
                     cachedLibraryGroups = [];
-                    cachedLibraryTruncated = false;
+                    setLibraryTruncated(false);
                     renderLibraryTrackList(listContainer, [], loadedTrackPaths, "", addTrackDialogText());
                 });
         }
