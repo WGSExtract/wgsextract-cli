@@ -104,12 +104,14 @@ for programs that support them; the install itself keeps its paths short.
 The current Windows Tools packages can fail on accented and non-Latin file
 and folder names. The CLI warns before running a tool that cannot open a path.
 What the command reports about that file may be wrong or missing, even if the
-command finishes. Copy or rename the file to a short path with plain English
-letters, then try again. If Windows would turn the name into the name of
-another existing file, the CLI stops the tool to prevent it from reading or
-overwriting the wrong file. Use full paths: for a relative name the CLI can
-only detect this problem when both files already exist. It cannot check a new
-relative output name.
+command finishes. Copy or rename the input to a short path with plain English
+letters. For a new output, choose a short name and folder instead.
+
+If Windows would substitute a different existing file, the CLI stops the tool
+to avoid reading or overwriting the wrong file. Two names for the same file
+are allowed. Check the index too: a hard link to a BAM does not link its index.
+Use full paths for outputs. The CLI checks a relative name only if it names an
+existing file in the tool's working folder, not a new relative output.
 
 With the rebuilt packages on Windows 10 version 1903 or later, accented
 and non-Latin names will work without changing any setting. Paths of 260

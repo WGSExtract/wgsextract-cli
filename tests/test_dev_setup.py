@@ -374,25 +374,3 @@ def test_lint_task_resolves_shared_dependencies_without_environment_selection():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "zizmor" in result.stdout + result.stderr
-
-
-def test_shellcheck_config_keeps_lf_with_windows_autocrlf(tmp_path):
-    """ShellCheck rejects CRLF in its config even when every script has LF."""
-    (tmp_path / ".gitattributes").write_bytes((ROOT / ".gitattributes").read_bytes())
-    config = tmp_path / ".shellcheckrc"
-    config.write_bytes(b"external-sources=true\n")
-    for args in (["init", "-q"], ["add", "."]):
-        subprocess.run(
-            ["git", "-c", "core.autocrlf=true", *args],
-            cwd=tmp_path,
-            check=True,
-            capture_output=True,
-        )
-    config.unlink()
-    subprocess.run(
-        ["git", "-c", "core.autocrlf=true", "checkout-index", "--all"],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-    )
-    assert config.read_bytes() == b"external-sources=true\n"

@@ -6,12 +6,14 @@ from typing import Annotated
 
 from wgsextract_cli.core.docs_links import DOCUMENTED_WARNINGS, diagnostic_url
 from wgsextract_cli.core.output_schema import Constraints
+from wgsextract_cli.core.windows_native_paths import (
+    WINDOWS_NATIVE_PATHS as WINDOWS_NATIVE_PATHS,
+)
 
 Scalar = str | int | float | bool | None
 RESOURCE_REF_MISMATCH_EXCLUDED = "annotation_ref_mismatch_excluded"
 CLOUD_SYNCED_STORAGE = "cloud_synced_storage"
 NETWORK_STORAGE = "network_storage"
-WINDOWS_NATIVE_PATHS = "windows_native_paths"
 
 
 @dataclass

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ctypes
 import json
+import logging
+import re
 import shutil
 import sys
 import xml.etree.ElementTree as ET
@@ -12,6 +14,8 @@ from ctypes import wintypes
 from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 from typing import Any
+
+WINDOWS_NATIVE_PATHS = "windows_native_paths"
 
 ASM = "urn:schemas-microsoft-com:asm.v1"
 
@@ -197,15 +201,38 @@ def ansi_alias(path: str, cwd: str | Path | None = None) -> str | None:
             return None
         if PureWindowsPath(path).is_absolute():
             return alternative if Path(alternative).exists() else None
-        # A relative token might instead be metadata. Only two distinct
-        # regular files in the child's directory establish a collision.
         root = Path(cwd or ".")
-        intended, other = root / path, root / alternative
-        if intended.is_file() and other.is_file() and not intended.samefile(other):
+        if (root / path).is_file() and (root / alternative).is_file():
             return alternative
     except (OSError, UnicodeError):
         pass
     return None
+
+
+def _sidecars(path: Path) -> tuple[Path, ...]:
+    from wgsextract_cli.core.alignment._index_sidecars import alignment_sidecars
+    from wgsextract_cli.core.ref_library.index_paths import (
+        is_fasta_path,
+        reference_indexes,
+    )
+    from wgsextract_cli.core.variant_index_paths import variant_index_candidates
+
+    if is_fasta_path(path):
+        return reference_indexes(path)
+    return alignment_sidecars(path) or variant_index_candidates(path)
+
+
+def _different_sidecars(first: Path, second: Path) -> bool:
+    # A hard link to a BAM need not also link its .bai or .csi.
+    try:
+        if first.name == second.name and first.parent.samefile(second.parent):
+            return False
+        for left, right in zip(_sidecars(first), _sidecars(second), strict=True):
+            if (left.exists() or right.exists()) and not left.samefile(right):
+                return True
+    except (OSError, ValueError):
+        return True
+    return False
 
 
 @lru_cache(maxsize=1)
@@ -276,20 +303,18 @@ def _verify_ownership(prefix: Path, executable: Path) -> None:
 
 
 def _path_arguments(argument: str) -> list[str]:
-    # HTSlib joins two filenames in one argument. Do not interpret lists,
-    # expressions, option values or device paths as ordinary filenames.
-    parts = argument.split("##idx##")
+    # HTSlib joins two filenames with ##idx## and passes a flagstat
+    # reference as a format option. Other option values stay opaque.
+    parts = argument.removeprefix("reference=").split("##idx##")
     if len(parts) > 2:
         return []
     for part in parts:
         parsed = PureWindowsPath(part)
-        if not parsed.is_absolute() and (
-            parsed.anchor or part.startswith(("-", "@")) or part.isascii()
-        ):
+        if not parsed.is_absolute() and (parsed.anchor or part.startswith(("-", "@"))):
             return []
         if part.replace("/", "\\").startswith("\\\\.\\"):
             return []
-        if any(c in part for c in ',;=|<>"?*\t\r\n') or ":" in part[2:]:
+        if any(c in part for c in '|<>"?*\t\r\n') or ":" in part[2:]:
             return []
     return parts
 
@@ -312,6 +337,58 @@ def _manifest_support(path: Path, stamp: tuple[int, int, int]) -> tuple[bool, bo
             )
         )
     return all(item[0] for item in support), all(item[1] for item in support)
+
+
+def _long_path(path: str) -> bool:
+    return len(path.encode("utf-16-le", errors="surrogatepass")) // 2 >= 260
+
+
+def _output_advice(argument: str, utf8: bool, long_path: bool) -> tuple[str, str]:
+    path = PureWindowsPath(argument)
+    # atomic_output inserts a UUID before the suffix, sometimes in a private folder.
+    staged = re.fullmatch(r"\.(.+)\.[0-9a-f]{32}\.partial(\..*)?", path.name)
+    if staged:
+        path = path.with_name(staged[1] + (staged[2] or ""))
+        if path.parent.name.startswith(".wgse_stage_"):
+            path = path.parent.parent / path.name
+    folder = str(path.parent)
+    if (utf8 and needs_utf8(folder)) or (
+        long_path and (_long_path(folder) or (not utf8 and not _long_path(str(path))))
+    ):
+        return (
+            folder,
+            "Choose an output folder with a short path in plain English letters.",
+        )
+    return str(path), "Choose a short output name in plain English letters."
+
+
+def _warn_path(message: str, path: str) -> None:
+    # Use the active result directly: result_context also loads docs and config,
+    # whose initialization can itself launch a process.
+    from wgsextract_cli.core.execution_context import current
+
+    active = current().result
+    if active is None or active.warn(WINDOWS_NATIVE_PATHS, message, path=path):
+        logging.warning(message)
+
+
+def _require_same_file(
+    name: str, intended: Path, other: Path, shown: str, target: str
+) -> None:
+    from wgsextract_cli.core.errors import WGSExtractError
+
+    try:
+        if intended.samefile(other):
+            return
+    except OSError:
+        pass  # An existing alias must be proven safe, even for a new output.
+    message = (
+        f"This Windows build of {name} would use {target} instead of {shown}. "
+        "To avoid reading or overwriting the wrong file, copy or rename the "
+        "intended file to a short path with plain English letters."
+    )
+    _warn_path(message, shown)
+    raise WGSExtractError(message)
 
 
 def validate_native_paths(
@@ -338,7 +415,7 @@ def validate_native_paths(
     ]
     if not paths:
         return
-    from wgsextract_cli.core.pixi_tools import pixi_tool_prefix
+    from wgsextract_cli.core._pixi_env import pixi_tool_prefix
 
     executable = shutil.which(
         command[0], path=env.get("PATH") if env is not None else None
@@ -358,40 +435,64 @@ def validate_native_paths(
     except (OSError, ET.ParseError):
         # Preserve normal launch diagnostics when resources cannot be inspected.
         return
-    from wgsextract_cli.core.result_context import warn
-    from wgsextract_cli.core.result_warnings import WINDOWS_NATIVE_PATHS
 
+    root = Path(cwd or ".")
     for argument in paths:
-        long_path = (
-            len(argument.encode("utf-16-le", errors="surrogatepass")) // 2 >= 260
-        )
+        absolute = PureWindowsPath(argument).is_absolute()
+        intended = Path(argument) if absolute else root / argument
+        try:
+            exists = intended.exists() if absolute else intended.is_file()
+            if not exists and (
+                not absolute
+                or (any(c in argument for c in ",;=") and not intended.parent.is_dir())
+            ):
+                continue  # Could be a label, a list or an expression.
+        except OSError:
+            if not absolute:
+                continue
+            exists = True  # No evidence that this is a new output.
+        long_path = _long_path(argument)
         utf8 = needs_utf8(argument)
-        shown = "a private file path" if private_arguments else argument
+        shown = (
+            "a private file path"
+            if private_arguments
+            else (argument if absolute else str(intended))
+        )
+        sidecar_warning = ""
         if utf8 and (
             not utf8_support
             or (sys.platform == "win32" and sys.getwindowsversion().build < 18362)
         ):
             if alias := ansi_alias(argument, cwd):
-                from wgsextract_cli.core.errors import WGSExtractError
-
-                other = "another existing file" if private_arguments else alias
-                raise WGSExtractError(
-                    f"This Windows build of {name} would use {other} instead of {shown}. "
-                    "To avoid reading or overwriting the wrong file, copy or rename the "
-                    "intended file to a short path with plain English letters."
+                other = Path(alias) if absolute else root / alias
+                target = (
+                    "another existing file"
+                    if private_arguments
+                    else (alias if absolute else str(other))
                 )
-        if not PureWindowsPath(argument).is_absolute():
-            continue
+                _require_same_file(name, intended, other, shown, target)
+                utf8 = False
+                if _different_sidecars(intended, other):
+                    sidecar_warning = (
+                        f"This Windows build of {name} may miss the index for {shown} or read a different one. "
+                        "Use a short path with plain English letters for the file and its index."
+                    )
+        message = ""
         if (long_path and not long_support) or (utf8 and not utf8_support):
+            advice = "Copy or rename it to a short path with plain English letters."
+            if not exists:
+                output, advice = _output_advice(
+                    argument, utf8 and not utf8_support, long_path and not long_support
+                )
+                if not private_arguments:
+                    shown = output
             message = (
                 f"This Windows build of {name} can't open {shown}. "
-                "What the command says about this file may be wrong or missing. "
-                "Copy or rename it to a short path with plain English letters."
+                f"What the command says about this file may be wrong or missing. {advice}"
             )
-        elif utf8 or long_path:
-            if not (advice := _path_warning(utf8, long_path)):
-                continue
-            message = f"{shown}: {advice}"
-        else:
-            continue
-        warn(WINDOWS_NATIVE_PATHS, message, path=shown)
+        elif (utf8 or long_path) and (os_advice := _path_warning(utf8, long_path)):
+            if not exists and not private_arguments:
+                shown, _ = _output_advice(argument, utf8, long_path)
+            message = f"{shown}: {os_advice}"
+        if message or sidecar_warning:
+            _warn_path(f"{message} {sidecar_warning}".strip(), shown)

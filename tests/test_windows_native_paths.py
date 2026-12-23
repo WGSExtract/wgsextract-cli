@@ -2,7 +2,7 @@
 
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -13,10 +13,9 @@ MANIFEST = b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><application xml
 
 
 @pytest.fixture
-def managed(tmp_path, monkeypatch):
+def installed_tool(tmp_path, monkeypatch):
     monkeypatch.setenv("PIXI_PREFIX", str(tmp_path))
     monkeypatch.setattr(runtime, "is_windows_host", lambda: True)
-    monkeypatch.setattr(windows_native_paths, "needs_utf8", lambda path: "日本" in path)
     monkeypatch.setattr(windows_native_paths, "read_manifests", lambda _path: {})
     monkeypatch.setattr(
         windows_native_paths, "long_path_environment", lambda: (19045, True)
@@ -42,6 +41,12 @@ def managed(tmp_path, monkeypatch):
         return str(tool)
 
     return executable
+
+
+@pytest.fixture
+def managed(installed_tool, monkeypatch):
+    monkeypatch.setattr(windows_native_paths, "needs_utf8", lambda path: "日本" in path)
+    return installed_tool
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows code page conversion")
@@ -71,9 +76,13 @@ def test_missing_long_paths_value_keeps_os_build(monkeypatch):
         windows_native_paths.long_path_environment.cache_clear()
 
 
-def test_2989_2990_legacy_native_build_names_path_and_workaround(managed, caplog):
+def test_2989_2990_legacy_native_build_names_path_and_workaround(
+    managed, caplog, drive
+):
     executable = managed("bcftools")
-    source = r"D:\日本\calls.vcf"
+    source = str(drive / "日本.vcf")
+    Path(source).touch()
+    Path(source + ".gz").touch()
 
     with collecting(result := CommandResult(command="vcf sort")):
         for _ in range(2):
@@ -166,17 +175,16 @@ def test_ascii_paths_do_not_read_executable_resources(managed, monkeypatch):
     )
 
 
-@pytest.mark.parametrize("long_index", [False, True])
-def test_htslib_explicit_index_paths_are_checked_separately(managed, long_index):
+@pytest.mark.parametrize("components", [22, 35, 50])
+def test_htslib_explicit_index_paths_are_checked_separately(managed, components):
     executable = managed("samtools")
     output = "D:\\" + "folder\\" * 22 + "reads.bam"
-    index = "D:\\" + "folder\\" * (50 if long_index else 22) + "reads.bam.bai"
+    index = "D:\\" + "folder\\" * components + "reads.bam.bai"
     command = [str(executable), "sort", "-o", f"{output}##idx##{index}"]
     with collecting(result := CommandResult(command="reads sort")):
         windows_native_paths.validate_native_paths(command)
-    assert [w.details["path"] for w in result.warnings] == (
-        [index] if long_index else []
-    )
+    expected = {22: [], 35: [index], 50: [str(PureWindowsPath(index).parent)]}
+    assert [w.details["path"] for w in result.warnings] == expected[components]
 
 
 def test_unmanaged_and_unrecognised_executables_are_silent(
@@ -400,13 +408,13 @@ def test_legacy_tool_cannot_read_or_overwrite_an_existing_alias(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows best-fit mapping")
-def test_best_fit_needs_an_existing_alternative(tmp_path):
+def test_best_fit_needs_an_existing_alternative(tmp_path, installed_tool):
     import ctypes
 
     if ctypes.windll.kernel32.GetACP() != 1252:
         pytest.skip("This mapping is specific to Windows code page 1252")
     intended = str(tmp_path / "ā.sam")
-    assert windows_native_paths.needs_utf8(intended)
+    assert windows_native_paths.needs_utf8(str(intended))
     assert windows_native_paths.ansi_alias(intended) is None
     other = tmp_path / "a.sam"
     other.touch()
@@ -416,4 +424,199 @@ def test_best_fit_needs_an_existing_alternative(tmp_path):
     assert windows_native_paths.ansi_alias("ā.sam", tmp_path) == "a.sam"
     Path(intended).unlink()
     Path(intended).hardlink_to(other)
-    assert windows_native_paths.ansi_alias("ā.sam", tmp_path) is None
+    with collecting(result := CommandResult(command="inspect")):
+        windows_native_paths.validate_native_paths(
+            [installed_tool("samtools"), "view", "ā.sam"], cwd=tmp_path
+        )
+    assert not result.warnings
+
+
+def test_relative_warning_requires_a_file_in_the_child_cwd(managed, tmp_path):
+    cwd = tmp_path / "data"
+    cwd.mkdir()
+    source = cwd / "日本.vcf.gz"
+    source.touch()
+    tool = managed("bcftools")
+    with collecting(result := CommandResult(command="qc segments")):
+        windows_native_paths.validate_native_paths(
+            [tool, "view", "-s", "日本", source.name], cwd=tmp_path
+        )
+        assert not result.warnings
+        windows_native_paths.validate_native_paths(
+            [tool, "view", "-s", "日本", source.name], cwd=cwd
+        )
+    (warning,) = result.warnings
+    assert source.name in warning.message and "Copy or rename" in warning.message
+
+
+@pytest.fixture
+def drive(tmp_path, monkeypatch):
+    if sys.platform == "win32":
+        return tmp_path
+    # Exercise Windows argument parsing with real files on POSIX, too.
+    monkeypatch.chdir(tmp_path)
+    root = Path("D:/data")
+    root.mkdir(parents=True)
+    return root
+
+
+@pytest.mark.parametrize("separator", [",", ";", "="])
+def test_punctuation_in_an_existing_folder_does_not_hide_paths(
+    managed, drive, separator
+):
+    folder = drive / f"日本{separator} 2024"
+    folder.mkdir()
+    source = folder / "calls.vcf.gz"
+    source.touch()
+    with collecting(result := CommandResult(command="inspect")):
+        windows_native_paths.validate_native_paths(
+            [managed("bcftools"), "view", str(source)]
+        )
+    (warning,) = result.warnings
+    assert str(source) in warning.message
+
+
+def test_unwritten_path_with_punctuation_still_checks_for_a_collision(
+    managed, drive, monkeypatch
+):
+    from wgsextract_cli.core.errors import WGSExtractError
+
+    folder = drive / "日本, 2024"
+    folder.mkdir()
+    target = folder / "new.vcf.gz"
+    monkeypatch.setattr(windows_native_paths, "ansi_alias", lambda *_: "other.vcf.gz")
+    with pytest.raises(WGSExtractError, match="wrong file"):
+        windows_native_paths.validate_native_paths(
+            [managed("bcftools"), "view", "-o", str(target)]
+        )
+
+
+def test_flagstat_reference_option_warns_about_the_file(managed, drive):
+    ref = drive / "日本.fa"
+    ref.touch()
+    with collecting(result := CommandResult(command="inspect")):
+        windows_native_paths.validate_native_paths(
+            [managed("samtools"), "flagstat", "--input-fmt-option", f"reference={ref}"]
+        )
+    (warning,) = result.warnings
+    assert warning.details["path"] == str(ref)
+
+
+def test_collision_reason_survives_a_private_cohort_error(
+    managed, monkeypatch, tmp_path
+):
+    import shutil
+
+    from wgsextract_cli.commands.cohort_vcf import _bcf
+    from wgsextract_cli.core.errors import UsageError
+    from wgsextract_cli.core.results import fail_from_exception
+
+    tool = managed("bcftools")
+    monkeypatch.setattr(shutil, "which", lambda *a, **kw: tool)
+    monkeypatch.setattr(windows_native_paths, "ansi_alias", lambda *_: "other.fa")
+    with collecting(result := CommandResult(command="cohort")):
+        with pytest.raises(UsageError) as failed:
+            _bcf(tmp_path, "norm", "-f", "D:/日本.fa", label="sample")
+        fail_from_exception(result, failed.value)
+    assert result.error and "normalization failed" in result.error.message
+    assert "wrong file" in result.error.message
+    assert "日本" not in result.error.message and "other.fa" not in result.error.message
+
+
+@pytest.mark.parametrize("problem", ["folder", "filename", "staging"])
+def test_staged_paths_suggest_the_right_output_change(managed, drive, problem):
+    folder = drive
+    if problem == "folder":
+        folder /= "日本"
+    elif problem == "staging":
+        while len(str(folder)) < 220:
+            folder /= "component"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = "日本" if problem == "filename" else "calls"
+    tool = managed("bcftools")
+    with collecting(result := CommandResult(command="vcf sort")):
+        for token in ("a", "b"):
+            if problem == "folder":
+                name = f"calls-{token}"
+            staged = folder / f".{name}.{token * 32}.partial.vcf.gz"
+            windows_native_paths.validate_native_paths(
+                [tool, "sort", "-o", str(staged)]
+            )
+    (warning,) = result.warnings
+    assert ".partial" not in warning.message and "Copy or rename" not in warning.message
+    if problem == "filename":
+        assert "output name" in warning.message and "日本.vcf.gz" in warning.message
+    else:
+        assert "output folder" in warning.message
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows best-fit mapping")
+@pytest.mark.parametrize("link", ["hardlink", "junction"])
+def test_absolute_alias_to_same_file_is_allowed(tmp_path, link, installed_tool):
+    import ctypes
+
+    if ctypes.windll.kernel32.GetACP() != 1252:
+        pytest.skip("This mapping is specific to Windows code page 1252")
+    folder = tmp_path / "a"
+    folder.mkdir()
+    actual = folder / "data.sam"
+    actual.touch()
+    intended = tmp_path / "ā" / actual.name
+    if link == "junction":
+        from _winapi import CreateJunction
+
+        CreateJunction(str(folder), str(intended.parent))
+    else:
+        intended.parent.mkdir()
+        intended.hardlink_to(actual)
+    assert intended.samefile(actual)
+    assert windows_native_paths.needs_utf8(str(intended))
+    with collecting(result := CommandResult(command="inspect")):
+        windows_native_paths.validate_native_paths(
+            [installed_tool("samtools"), "view", str(intended)]
+        )
+    assert not result.warnings
+
+
+@pytest.mark.parametrize("index", ["absent", "source", "alias", "different", "linked"])
+def test_hardlinked_alignment_checks_index_identity(
+    managed, tmp_path, monkeypatch, index
+):
+    source, other = tmp_path / "日本.bam", tmp_path / "a.bam"
+    source.touch()
+    other.hardlink_to(source)
+    first, second = Path(f"{source}.bai"), Path(f"{other}.bai")
+    if index in {"source", "different", "linked"}:
+        first.touch()
+    if index in {"alias", "different"}:
+        second.touch()
+    if index == "linked":
+        second.hardlink_to(first)
+    monkeypatch.setattr(windows_native_paths, "ansi_alias", lambda *_: other.name)
+    with collecting(result := CommandResult(command="inspect")):
+        windows_native_paths.validate_native_paths(
+            [managed("samtools"), "view", source.name], cwd=tmp_path
+        )
+    if index in {"source", "alias", "different"}:
+        (warning,) = result.warnings
+        assert "index" in warning.message
+    else:
+        assert not result.warnings
+
+
+def test_unverifiable_file_identity_keeps_collision_stop(
+    managed, tmp_path, monkeypatch
+):
+    from wgsextract_cli.core.errors import WGSExtractError
+
+    def denied(*args):
+        raise PermissionError
+
+    (tmp_path / "日本.bam").touch()
+    (tmp_path / "a.bam").touch()
+    monkeypatch.setattr(windows_native_paths, "ansi_alias", lambda *_: "a.bam")
+    monkeypatch.setattr(Path, "samefile", denied)
+    with pytest.raises(WGSExtractError, match="wrong file"):
+        windows_native_paths.validate_native_paths(
+            [managed("samtools"), "view", "日本.bam"], cwd=tmp_path
+        )
