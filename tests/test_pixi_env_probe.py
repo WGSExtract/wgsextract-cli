@@ -26,7 +26,7 @@ from wgsextract_cli import api
 from wgsextract_cli.core import (
     dependency_checks,
     execution_context,
-    native_support,
+    native_host,
     pixi_lock,
     pixi_tools,
     runtime,
@@ -47,7 +47,7 @@ def _x64_host(monkeypatch: pytest.MonkeyPatch) -> None:
     # Windows ARM64 hosts skip probing other environments, and Linux ARM64
     # ones refuse GATK.
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
-    monkeypatch.setattr(native_support.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(native_host.platform, "machine", lambda: "x86_64")
 
 
 def _run(command: str, *args: str) -> str:
