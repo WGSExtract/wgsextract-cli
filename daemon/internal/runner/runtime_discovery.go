@@ -26,15 +26,14 @@ type runtimeProbeResult struct {
 
 var runtimeProbes sync.Map
 
-// FindRuntime prefers a successful probe, but a cold start is not proof that
-// an interpreter is broken. Keep the first timeout as a last resort.
+// FindRuntime preserves PATH priority on slow starts. Only a failed launch or
+// nonzero exit justifies switching interpreters.
 func FindRuntime(ctx context.Context, names ...string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	budget, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	var slow string
 	seen := make(map[string]bool)
 	cwd, _ := os.Getwd()
 	for _, name := range names {
@@ -63,25 +62,16 @@ func FindRuntime(ctx context.Context, names ...string) (string, error) {
 			}
 			seen[candidate] = true
 			if budget.Err() != nil {
-				if slow != "" {
-					return slow, nil
-				}
 				return candidate, nil
 			}
 			ok, inconclusive := runtimeStarts(budget, candidate, args)
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			if ok {
+			if ok || inconclusive {
 				return candidate, nil
 			}
-			if inconclusive && slow == "" {
-				slow = candidate
-			}
 		}
-	}
-	if slow != "" {
-		return slow, nil
 	}
 	return "", fmt.Errorf("No working runtime found (%s). Install a working runtime or select its executable path; a Store alias may be present but unable to start.", strings.Join(names, ", "))
 }

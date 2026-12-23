@@ -81,15 +81,14 @@ def runtime_on_path(*names: str) -> str | None:
 
 
 def find_runtime(*names: str) -> str | None:
-    """Return the first candidate that starts; cache checks for at most a minute."""
+    """Keep PATH priority on slow starts; cache completed probes for up to a minute."""
     checkpoint()
     deadline = time.monotonic() + 4
-    inconclusive = None
     for candidate in _runtime_candidates(*names):
         checkpoint()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return inconclusive or candidate
+            return candidate
         try:
             info = Path(candidate).stat()
             if _starts(
@@ -102,10 +101,11 @@ def find_runtime(*names: str) -> str | None:
             ):
                 return candidate
         except subprocess.TimeoutExpired:
-            inconclusive = inconclusive or candidate
+            checkpoint()
+            return candidate
         except OSError:
             continue
-    return inconclusive
+    return None
 
 
 def require_runtime(*names: str) -> str:

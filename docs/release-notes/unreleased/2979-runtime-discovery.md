@@ -1,4 +1,5 @@
 ## Fixes
 
-- When a Python or PowerShell alias cannot start, WGS Extract now tries the
-  next runtime on PATH. A slow start alone no longer rules out a runtime.
+- WGS Extract keeps the first Python or PowerShell runtime on PATH if its
+  startup check times out. It tries the next runtime only if the first cannot
+  start or returns an error.

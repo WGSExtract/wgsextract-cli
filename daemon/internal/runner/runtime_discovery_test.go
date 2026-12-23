@@ -48,27 +48,27 @@ func TestRuntimeDiscoveryMissingDiagnostic(t *testing.T) {
 	}
 }
 
-func TestRuntimeDiscoveryTimeoutAndCache(t *testing.T) {
+func TestRuntimeDiscoveryKeepsSlowFirstChoice(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX executable fixture")
 	}
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
-	if err := os.WriteFile(filepath.Join(dir, "python3"), []byte("#!/bin/sh\necho call >> '"+calls+"'\nexec /bin/sleep 10\n"), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "python3"), []byte("#!/bin/sh\nif [ -e '"+calls+"' ]; then echo ready >> '"+calls+"'; exit 0; fi\necho call >> '"+calls+"'\nexec /bin/sleep 10\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "python"), []byte("#!/bin/sh\necho success >> '"+calls+"'\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 3; i++ {
 		got, err := FindRuntime(t.Context(), "python3", "python")
-		if err != nil || got != filepath.Join(dir, "python") {
+		if err != nil || got != filepath.Join(dir, "python3") {
 			t.Fatalf("got %q, %v", got, err)
 		}
 	}
 	data, err := os.ReadFile(calls)
-	if err != nil || string(data) != "call\nsuccess\ncall\n" {
+	if err != nil || string(data) != "call\nready\n" {
 		t.Fatalf("calls = %q, %v", data, err)
 	}
 }

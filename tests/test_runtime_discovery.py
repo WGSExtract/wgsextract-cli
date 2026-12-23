@@ -40,11 +40,15 @@ def test_runtime_discovery_caches_startup(monkeypatch, tmp_path: Path):
     assert calls.read_text() == "call\n"
 
 
-def test_runtime_discovery_times_out_and_falls_back(monkeypatch, tmp_path: Path):
-    bad = python_tool(tmp_path, "python3", "import time\ntime.sleep(10)\n")
-    good = python_tool(tmp_path, "python", "raise SystemExit(0)\n")
+def test_runtime_discovery_keeps_slow_first_choice(monkeypatch, tmp_path: Path):
+    slow = python_tool(tmp_path, "python3", "import time\ntime.sleep(10)\n")
+    marker = tmp_path / "fallback-started"
+    fast = python_tool(
+        tmp_path, "python", f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+    )
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert find_runtime(bad.name, good.name) == str(good)
+    assert find_runtime(slow.name, fast.name) == str(slow)
+    assert not marker.exists()
 
 
 def test_runtime_discovery_tries_later_path_entry(monkeypatch, tmp_path: Path):
