@@ -1,5 +1,7 @@
 ## Fixes
 
-- The Tools page no longer offers a Pixi environment for a different operating
-  system. On Apple silicon, DeepVariant keeps its native
-  release instructions instead of offering the Linux-only Pixi environment.
+- `tools list` and `tools install` no longer offer Pixi environments for a
+  different operating system. On Apple silicon, DeepVariant keeps its native
+  installation instructions instead of offering the Linux-only environment.
+  On Windows, `tools list` now reports uninstalled `delly` and `vep` as
+  unavailable rather than missing and explains why.
