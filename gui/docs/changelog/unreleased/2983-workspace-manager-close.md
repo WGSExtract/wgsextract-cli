@@ -1,4 +1,5 @@
 ## Fixed
 
-- Closing the app after moving a workspace now releases the moved job files, so
-  they can be reopened or removed. Jobs still running during shutdown are stopped.
+- After a workspace move, quitting the app stops setup and releases the moved
+  job files. Jobs stopped during shutdown appear as interrupted in job history
+  when you reopen the app.

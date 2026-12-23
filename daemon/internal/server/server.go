@@ -770,14 +770,63 @@ func New(cfg Config) (*Server, error) {
 // (strictly leaving detached opener launches alone), confined file handles, all workspace
 // contexts (including retained streams across workspace switches), and idle connections.
 func (s *Server) Close() error {
-	s.closeOnce.Do(func() { s.closeErr = s.close() })
+	return s.shutdown(nil, nil)
+}
+
+// ShutdownDesktop drains the launcher-facing HTTP server and the caller's job
+// managers together with server-owned work. Close alone never takes ownership
+// of a supplied manager.
+func (s *Server) ShutdownDesktop(httpSrv *http.Server, managers ...*jobs.Manager) error {
+	return s.shutdown(httpSrv, managers)
+}
+
+func (s *Server) shutdown(httpSrv *http.Server, managers []*jobs.Manager) error {
+	s.closeOnce.Do(func() { s.closeErr = s.close(httpSrv, managers) })
 	return s.closeErr
 }
 
-func (s *Server) close() error {
-	ownedNativeJobs := s.takeOwnedNativeJobsForClose()
+func (s *Server) close(httpSrv *http.Server, managers []*jobs.Manager) error {
+	// Tauri kills the daemon after five seconds. Leave the final second for
+	// forced worker termination, persisting interrupted jobs and reaping.
+	grace := 5 * time.Second
+	if httpSrv != nil {
+		grace = 4 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	var stopping sync.WaitGroup
+	if s.pm != nil {
+		stopping.Go(func() {
+			if httpSrv == nil {
+				_ = s.pm.TerminateAll(ctx)
+				return
+			}
+			if err := s.pm.Shutdown(ctx); err != nil {
+				fmt.Fprintf(os.Stderr, "wgsextractd: process shutdown: %v\n", err)
+			}
+		})
+	}
+	s.serverCancel()
+	owned := s.takeOwnedNativeJobsForClose()
+	for _, manager := range append(append(owned, s.mcpOwnedManager), managers...) {
+		if manager != nil {
+			stopping.Go(func() { _ = manager.Close(ctx) })
+		}
+	}
+	if jm := s.currentJobManager(); jm != nil {
+		stopping.Go(func() { _ = jm.Close(ctx) })
+	}
 	if s.remoteListener != nil {
-		s.remoteListener.Stop()
+		stopping.Go(s.remoteListener.Stop)
+	}
+	var firstErr error
+	if httpSrv != nil {
+		httpCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+		firstErr = httpSrv.Shutdown(httpCtx)
+		stop()
+		if firstErr != nil {
+			_ = httpSrv.Close()
+		}
 	}
 	if s.mcpHandler != nil {
 		s.mcpHandler.Close()
@@ -798,35 +847,15 @@ func (s *Server) close() error {
 		closer.Close()
 	}
 	s.sessions.Close()
-	s.serverCancel()
-
-	managerCtx, cancelManagers := context.WithTimeout(context.Background(), 5*time.Second)
-	if s.mcpOwnedManager != nil {
-		_ = s.mcpOwnedManager.Close(managerCtx)
-	}
-	for _, manager := range ownedNativeJobs {
-		_ = manager.Close(managerCtx)
-	}
-	cancelManagers()
+	stopping.Wait()
 	if s.mcpTempDir != "" {
 		_ = os.RemoveAll(s.mcpTempDir)
 	}
-	// A moved workspace may need the full grace period to stop its workers.
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if jm := s.currentJobManager(); jm != nil {
-		_ = jm.Close(shutdownCtx)
-	}
-	if s.pm != nil {
-		_ = s.pm.TerminateAll(shutdownCtx)
-	}
-
 	s.transport.CloseIdleConnections()
 	if tr, ok := s.pickerClient.Transport.(*http.Transport); ok {
 		tr.CloseIdleConnections()
 	}
 
-	var firstErr error
 	for _, r := range []*confined.Reader{s.nextRoot, s.classicWebRoot, s.classicDist} {
 		if err := r.Close(); err != nil && firstErr == nil {
 			firstErr = err
