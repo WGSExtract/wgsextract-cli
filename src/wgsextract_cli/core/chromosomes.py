@@ -344,7 +344,10 @@ def of_another_assembly(accession: str, name: str, lengths: Mapping[str, Any]) -
         keys = ("MT", "M") if chrom in ("MT", "M") else (chrom,)
         return any(length in _CHROMOSOME_LENGTHS[key] for key in keys)
     # CHM13's chrM is as long as the rCRS, so its other chromosomes must tell.
-    return chrom == "MT" and any(
+    # A contig named by accession is the sequence it names.
+    if chrom != "MT" or accession_chromosome(name):
+        return False
+    return any(
         lengths.get(spelling) == _CHROMOSOME_LENGTHS[other][-1]
         for other in ("1", "Y")
         for spelling in (other, f"chr{other}")

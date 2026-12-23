@@ -478,7 +478,16 @@ def check_header_build(
         expected = {build}
     named = vcf_accession_builds(header)
     # CHM13's own chrM is as long as the rCRS, but another sequence.
-    if expected == {"t2t"} and (chr_m := next(filter(target, mitochondria), None)):
+    # A reference that names its own by accession says which it has.
+    chr_m = next(
+        (
+            name
+            for name in mitochondria
+            if (other := target(name)) and not accession_chromosome(other)
+        ),
+        None,
+    )
+    if expected == {"t2t"} and chr_m:
         raise WGSExtractError(
             f"The VCF was called against a different reference than {against}: "
             f"{chr_m} is not CHM13's mitochondrion."

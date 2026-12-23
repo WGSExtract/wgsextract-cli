@@ -15,10 +15,14 @@ import numpy as np
 import pytest
 
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from tests.vep_pgs_helpers import (
+    atomic_fixture_cache,
+    bgzip_index_fast,
+    shared_basetemp_cache,
+)
 from wgsextract_cli import api
 from wgsextract_cli.core import ancestry_reference, pgs_reference, results
-from wgsextract_cli.core.pgs import CURATED
+from wgsextract_cli.core.pgs import CURATED, Genotypes, ScoringFile
 from wgsextract_cli.main import main
 
 FIXTURES = Path(__file__).parent / "fixtures" / "pgs"
@@ -84,6 +88,36 @@ def test_617_missing_site_is_unmatched_never_hom_ref(tmp_path: Path) -> None:
     assert float(rows[0]["match_rate"]) == pytest.approx(2 / 6)
     assert rows[0]["license"] == "CC0-1.0"
     assert rows[0]["citation"] == "Synthetic test fixture"
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_an_indexed_gvcf_named_by_accession_scores_like_chr1(
+    tmp_path: Path, declared: bool
+) -> None:
+    """The index is queried by name, so it must be asked for the accession."""
+    text = (FIXTURES / "sample.vcf").read_text(encoding="utf-8")
+    text = text.replace("#CHROM", "##GVCFBlock20-100=minGQ=20\n#CHROM")
+    renamed = text.replace("chr1", "NC_000001.11")
+    if not declared:
+        renamed = renamed.replace("##contig=<ID=NC_000001.11,length=100>\n", "")
+    counts = []
+    for name, content in (("standard", text), ("accession", renamed)):
+        folder = tmp_path / name
+        folder.mkdir()
+        gvcf = folder / "input.vcf"
+        gvcf.write_text(content, encoding="utf-8", newline="\n")
+        plain = shutil.copyfile(gvcf, folder / "plain.vcf")
+        for source in (plain, Path(bgzip_index_fast(gvcf))):
+            scoring = ScoringFile(FIXTURES / "additive.txt", "GRCh38")
+            work = folder / source.name.replace(".", "_")
+            work.mkdir()
+            calls = Genotypes(source, work / "db", None, "hg38", [scoring])
+            counts.append(
+                calls.db.execute("SELECT * FROM calls ORDER BY pos").fetchall()
+            )
+            calls.close()
+    assert counts[0]
+    assert all(found == counts[0] for found in counts)
 
 
 def test_617_confident_bed_does_not_override_explicit_no_call(tmp_path: Path) -> None:

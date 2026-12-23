@@ -8,7 +8,8 @@ import pytest
 
 from wgsextract_cli.commands.ancestry import relate
 from wgsextract_cli.commands.annotate import resource_ref_check
-from wgsextract_cli.commands.health import acmg
+from wgsextract_cli.commands.health import acmg, paraphase, repeats
+from wgsextract_cli.commands.health import common as health_common
 from wgsextract_cli.commands.qc.targets import read_bed
 from wgsextract_cli.commands.vcf import caller_ploidy, merge
 from wgsextract_cli.commands.vcf.compare_inputs import Dictionary
@@ -439,3 +440,30 @@ def test_a_bed_of_another_build_is_refused(tmp_path):
     assert target.chrom == "chr2"
     with pytest.raises(UsageError):
         read_bed(bed, GRCH37, option="--bed")
+
+
+def test_a_chm13_reference_with_the_rcrs_accession_keeps_it():
+    lengths = {"chr1": 248387328, "NC_012920.1": 16569}
+    for name in ("NC_012920.1", "J01415.2"):
+        assert match_chromosome_name(name, lengths) == "NC_012920.1"
+        assert chromosome_rename_mapping([name], lengths) == (
+            [] if name == "NC_012920.1" else [(name, "NC_012920.1")]
+        )
+        header = f"##fileformat=VCFv4.2\n##contig=<ID={name}>\n"
+        check_header_build(header, lengths, "--ref")
+        with pytest.raises(WGSExtractError, match="not CHM13's mitochondrion"):
+            check_header_build(header, CHM13, "--ref")
+
+
+@pytest.mark.parametrize("build", ["hg19", "hg38"])
+def test_tools_with_their_own_contig_names_refuse_accessions(build):
+    version = {"hg19": 10, "hg38": 11}[build]
+    lengths = {f"NC_000001.{version}": 1}
+    aln = health_common.Alignment("a.bam", lengths, build, False, None, "a", ".", "1")
+    for refuse in (
+        lambda: health_common.illumina_genome(aln, "Cyrius"),
+        lambda: paraphase._genome(aln),
+        lambda: repeats._catalog(aln),
+    ):
+        with pytest.raises(WGSExtractError, match="by accession"):
+            refuse()

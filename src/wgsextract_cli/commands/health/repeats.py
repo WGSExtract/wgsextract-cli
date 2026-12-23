@@ -259,6 +259,7 @@ def classify(
 
 
 def _catalog(aln: Alignment) -> str:
+    aln.require_standard_names("ExpansionHunter's variant catalog")
     prefix = pixi_env_prefix("expansionhunter")
     name = {
         ("hg38", True): "hg38",
