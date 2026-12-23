@@ -20,7 +20,12 @@ import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fast_htslib_queries import install_fast_htslib_queries
-from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.htslib_helpers import (
+    needs_htslib,
+    needs_tools,
+    sam_to_bam,
+    write_fasta,
+)
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import cached_eager_parser, cached_lazy_parser
@@ -460,6 +465,7 @@ def test_info_cache_is_used_before_counting(sample, tmp_path):
     assert depths is not None and depths[AUTOSOMES] == pytest.approx(2.5, rel=0.1)
 
 
+@needs_tools("samtools")
 def test_unknown_depth_and_vcf_inputs_never_warn(tmp_path, caplog):
     caplog.set_level(logging.INFO)
     vcf = tmp_path / "s.vcf.gz"
