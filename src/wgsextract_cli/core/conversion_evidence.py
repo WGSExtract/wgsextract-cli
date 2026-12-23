@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, ClassVar, Protocol, TypedDict
 
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.alignment._index_sidecars import written_index
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.operation_signals import checkpoint, report
 from wgsextract_cli.core.paths import stat_identity_time_ns
@@ -381,8 +382,6 @@ def capture_conversion(
     params: _ConversionCommand, result: CommandResult
 ) -> Iterator[None]:
     """An unavailable receipt must not break the conversion itself."""
-    from wgsextract_cli.core.alignment.samtools_commands import written_index
-
     source_paths = [
         path
         for name in ("input", "r1", "r2")
