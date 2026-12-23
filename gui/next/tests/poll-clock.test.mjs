@@ -99,7 +99,7 @@ test("withPausedPollClock resumes after the poll fails", async () => {
 });
 
 /** An in-memory page whose poll was sent before the call; the next one follows `intervalMs` after its answer. */
-function pollingPage(intervalMs, { answerAt = 1_000 } = {}) {
+function pollingPage(intervalMs, { answerAt = 1_000, countOldAnswer = false, firstPauseAt } = {}) {
   const url = "http://127.0.0.1/poll";
   const listeners = { request: new Set(), response: new Set() };
   const waiters = new Set();
@@ -125,6 +125,7 @@ function pollingPage(intervalMs, { answerAt = 1_000 } = {}) {
     if (!oldAnswered && target >= answerAt) {
       oldAnswered = true;
       due = target + intervalMs;
+      if (countOldAnswer) state.reads += 1;
       answer(old);
     }
     if (target >= due) {
@@ -151,13 +152,36 @@ function pollingPage(intervalMs, { answerAt = 1_000 } = {}) {
         waiters.add(waiter);
       }),
     clock: {
-      pauseAt: async (target) => moveTo(target),
+      pauseAt: async (target) => {
+        if (state.now === 0 && firstPauseAt !== undefined) {
+          moveTo(firstPauseAt);
+          throw pastTarget();
+        }
+        moveTo(target);
+      },
       fastForward: async (step) => moveTo(state.now + step),
       resume: async () => {},
     },
   };
   return { page, state, url };
 }
+
+test("#3039: advancePoll ignores a delayed count for a request sent before the call", async () => {
+  const { page, state, url } = pollingPage(5_000, { countOldAnswer: true });
+  await advancePoll(page, () => state.reads, url);
+  assert.deepEqual([state.reads, state.delivered], [3, 2]);
+});
+
+test("#3039: a retried pause leaves one interval for a poll after an earlier answer", async () => {
+  const { page, state, url } = pollingPage(5_000, { firstPauseAt: 1_100, answerAt: 2_100 });
+  const waitForResponse = page.waitForResponse;
+  page.waitForResponse = (matches) => {
+    assert.ok(state.now >= 7_100, `stopped advancing the clock at ${state.now}ms before the poll at 7100ms`);
+    return waitForResponse(matches);
+  };
+  await advancePoll(page, () => state.reads, url);
+  assert.deepEqual([state.reads, state.delivered], [2, 2]);
+});
 
 test("#3032: advancePoll finds the poll after a late answer and waits for its own delivery", async () => {
   for (const answerAt of [1_000, 3_500, 6_000]) {

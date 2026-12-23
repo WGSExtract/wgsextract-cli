@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 /** Keep real I/O waits from extending a poll's fake-time deadline. */
-export async function withPausedPollClock(page, maxBudgetMs, run) {
+export async function withPausedPollClock(page, maxBudgetMs, run, observe = () => {}) {
   // A future target narrows the race to a stall longer than pauseAdvanceMs.
   // Retry only a stale target, charging elapsed time and the pause advance
   // against the original budget, including after a retry.
@@ -10,6 +10,7 @@ export async function withPausedPollClock(page, maxBudgetMs, run) {
   let now = start;
   try {
     for (let retries = 0; ; retries += 1) {
+      observe(now - start);
       const target = Math.min(now + pauseAdvanceMs, start + maxBudgetMs);
       try {
         await page.clock.pauseAt(target);
@@ -64,45 +65,43 @@ export async function advancePoll(page, getCount, match, expectedIntervalMs = 5_
   const delivered = (reply) => (isEventStream(reply.request()) ? undefined : reply.finished());
   page.on("request", onRequest);
   page.on("response", onResponse);
+  let lastQuiet = 0; // The latest fake time at which no unread reply had arrived.
   try {
-    await withPausedPollClock(page, maxBudgetMs, async (initialAdvance) => {
-      let advanced = initialAdvance;
-      let deadline = maxBudgetMs;
-      let lastQuiet = 0; // The latest fake time at which no unread reply had arrived.
-      let read = 0;
-      for (;;) {
-        await yieldToPage(page);
-        if (getCount() > before) break;
-        if (read < replies.length) {
-          const reply = replies[read];
-          read += 1;
-          await delivered(reply);
-          if (getCount() > before) break;
-          if (isEventStream(reply.request())) continue;
-          assert.ok(!sent.has(reply.request()), `Expected poll within ${maxBudgetMs}ms of fake time`);
-          // This answers a poll sent before the call. The page schedules the next poll only after
-          // that answer, so the budget runs from the earliest time it can have arrived (#3032).
-          deadline = lastQuiet + maxBudgetMs;
-          continue;
+    await withPausedPollClock(
+      page,
+      maxBudgetMs,
+      async (initialAdvance) => {
+        let advanced = initialAdvance;
+        let deadline = maxBudgetMs;
+        let read = 0;
+        for (;;) {
+          await yieldToPage(page);
+          if (read < replies.length) {
+            const reply = replies[read++];
+            await delivered(reply);
+            if (sent.has(reply.request())) {
+              if (getCount() > before) return;
+              if (isEventStream(reply.request())) continue;
+              assert.fail(`Expected poll within ${maxBudgetMs}ms of fake time`);
+            }
+            if (isEventStream(reply.request())) continue;
+            // This answers a poll sent before the call. The page schedules the next poll only
+            // after that answer, so the budget runs from the earliest it could arrive (#3032).
+            deadline = lastQuiet + maxBudgetMs;
+            continue;
+          }
+          lastQuiet = advanced;
+          if (advanced < deadline) {
+            const step = Math.min(tickMs, deadline - advanced);
+            await page.clock.fastForward(step);
+            advanced += step;
+          } else await nextReply();
         }
-        lastQuiet = advanced;
-        if (advanced < deadline) {
-          const step = Math.min(tickMs, deadline - advanced);
-          await page.clock.fastForward(step);
-          advanced += step;
-        } else await nextReply();
+      },
+      (observedAdvance) => {
+        if (!replies.length) lastQuiet = observedAdvance;
       }
-      // Wait for the counted poll itself, not for an older answer. Without a new request, the
-      // counted poll was sent before the call and served after it.
-      for (;;) {
-        const reply = sent.size ? replies.find((item) => sent.has(item.request())) : replies[read];
-        if (reply) {
-          await delivered(reply);
-          return;
-        }
-        await nextReply();
-      }
-    });
+    );
   } finally {
     page.off("request", onRequest);
     page.off("response", onResponse);
