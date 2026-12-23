@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -226,6 +227,73 @@ func TestOwnershipSlowSaves(t *testing.T) {
 					}
 				}
 			})
+		})
+	}
+}
+
+func TestOwnershipRetryAfterFailedRestores(t *testing.T) {
+	for _, op := range []string{"move", "register"} {
+		t.Run(op, func(t *testing.T) {
+			opts, root, alice, bob := ownershipFixture(t, true)
+			writeFile(t, bob, []byte("[entry]\nname = \"Bob\"\n[[files]]\npath = \"../sample.vcf\"\nrole = \"vcf\"\n"))
+			carol := filepath.Join(root, "Carol", GenomeConfigFileName)
+			writeFile(t, carol, []byte("[entry]\nname = \"Carol\"\n"))
+			// Lose the share after releasing Alice. Neither Alice nor Carol
+			// can be restored, leaving Bob and Carol claiming the same file.
+			offline := false
+			opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) {
+				if path == bob && !offline {
+					data, err := os.ReadFile(alice)
+					offline = err == nil && !strings.Contains(string(data), "sample.vcf")
+				}
+				return offline, nil
+			}
+			svc := NewService(opts)
+			ctx := t.Context()
+			destID := PathID(filepath.Dir(carol))
+			err := ownershipEdit(t, ctx, svc, op, root, destID)
+			svc.Close()
+			if ae, ok := AsAPIError(err); !ok || ae.Code != "ownership_restore_failed" ||
+				!strings.Contains(ae.Path, alice) || !strings.Contains(ae.Path, carol) {
+				t.Fatalf("expected both failed restores: %v", err)
+			}
+
+			opts.IsOnlineOnlyPath = nil
+			reconnected := NewService(opts)
+			defer reconnected.Close()
+			checkOwner := func(conflict bool) string {
+				t.Helper()
+				lib, err := reconnected.Snapshot(ctx, SnapshotOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				owner := findPerson(lib, destID)
+				if owner == nil || len(owner.Files) != 1 || owner.Files[0].Name != "sample.vcf" {
+					t.Fatalf("expected Carol as the displayed owner: %+v", owner)
+				}
+				wire, err := json.Marshal(owner.Files[0])
+				if err != nil || strings.Contains(string(wire), `"ownership_conflict":true`) != conflict {
+					t.Errorf("expected ownership conflict %t, got %s: %v", conflict, wire, err)
+				}
+				return lib.Version
+			}
+			version := checkOwner(true)
+			if err := editWithVersion(t, ctx, reconnected, op, root, destID, version); err != nil {
+				t.Fatal(err)
+			}
+			for path, want := range map[string]bool{alice: false, bob: false, carol: true} {
+				data, err := os.ReadFile(path)
+				if err != nil || strings.Contains(string(data), "sample.vcf") != want {
+					t.Errorf("unexpected claim after retry in %s: %q, %v", path, data, err)
+				}
+			}
+			version = checkOwner(false)
+			if err := editWithVersion(t, ctx, reconnected, "move", root, destID, version); err != nil {
+				t.Fatal(err)
+			}
+			if checkOwner(false) != version {
+				t.Error("a move to the sole owner should not change the library")
+			}
 		})
 	}
 }

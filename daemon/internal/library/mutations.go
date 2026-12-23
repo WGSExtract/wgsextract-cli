@@ -1631,7 +1631,7 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 			return nil, errNotFound("That file or destination person was not found.")
 		}
 		destName = destP.Name
-		if destPersonID == currentOwnerID {
+		if destPersonID == currentOwnerID && !inv.hasOtherClaim(loc, destPersonID) {
 			return &LibraryFileMoved{Version: inv.lib.Version, PersonID: destPersonID}, nil
 		}
 	}

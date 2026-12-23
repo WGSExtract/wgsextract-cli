@@ -5059,6 +5059,9 @@ func (s *Service) assembleLibrary(
 		people = append(people, *p)
 	}
 	SortPeople(people)
+	if normMG != "" && len(allOverlays) > 1 {
+		markOwnershipConflicts(people, locationsByID, personOverlay, catalogByFolder)
+	}
 
 	if unassigned == nil {
 		unassigned = []LibraryFile{}
@@ -5203,6 +5206,9 @@ func preEnrichFileMap(f LibraryFile) map[string]any {
 	}
 	if f.Primary {
 		m["primary"] = true
+	}
+	if f.OwnershipConflict {
+		m["ownership_conflict"] = true
 	}
 	if f.Build != "" {
 		m["build"] = f.Build

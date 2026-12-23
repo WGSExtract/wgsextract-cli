@@ -69,6 +69,77 @@ func (inv *mutationInventory) ownershipPerson(id string) *LibraryPerson {
 	return nil
 }
 
+func (entry *MyGenomesEntry) claimsFile(path, key string) bool {
+	_, recorded := entry.OriginByPathKey[key]
+	_, primary := entry.PrimaryByPathKey[key]
+	_, excluded := entry.ExcludedPathKeys[key]
+	return recorded || primary || (!excluded && isPathWithinRoot(path, entry.Folder))
+}
+
+// Index only displayed files, so checking the listing for competing claims
+// doesn't require walking every catalog for every file or opening more files.
+func markOwnershipConflicts(people []LibraryPerson, locations map[string]string, owners, catalogs map[string]*MyGenomesEntry) {
+	type displayedFile struct {
+		file  *LibraryFile
+		owner *MyGenomesEntry
+	}
+	displayed := make(map[string]displayedFile)
+	for _, person := range people {
+		owner := owners[person.ID]
+		if owner == nil {
+			continue
+		}
+		for i := range person.Files {
+			file := &person.Files[i]
+			path := locations[file.ID]
+			key := PathKey(path)
+			displayed[key] = displayedFile{file, owner}
+			for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+				if entry := catalogs[dir]; entry != nil && entry != owner && !entry.Removed && entry.claimsFile(path, key) {
+					file.OwnershipConflict = true
+					break
+				}
+				if dir == filepath.Dir(dir) {
+					break
+				}
+			}
+		}
+	}
+	for _, entry := range catalogs {
+		if entry.Removed {
+			continue
+		}
+		mark := func(key string) {
+			if d, ok := displayed[key]; ok && d.owner != entry {
+				d.file.OwnershipConflict = true
+			}
+		}
+		for key := range entry.OriginByPathKey {
+			mark(key)
+		}
+		for key := range entry.PrimaryByPathKey {
+			mark(key)
+		}
+	}
+}
+
+// A same-owner move is normally a no-op. After an incomplete rollback even
+// the displayed owner may have other claims to release, including ones found
+// only by the supplementary scan.
+func (inv *mutationInventory) hasOtherClaim(path, personID string) bool {
+	dest := inv.catalogByFolder[inv.personFolders[personID][0]]
+	if inv.normMG == "" || dest == nil {
+		return false
+	}
+	key := PathKey(path)
+	for _, entry := range inv.allOverlays {
+		if !entry.Removed && PathKey(entry.Folder) != PathKey(dest.Folder) && entry.claimsFile(path, key) {
+			return true
+		}
+	}
+	return false
+}
+
 // Check every catalog we will release before creating or saving a destination.
 func (inv *mutationInventory) ownershipSources(path string, dest *MyGenomesEntry, action string) ([]*MyGenomesEntry, error) {
 	if err := checkEnclosingUnreadableCatalogs(inv, path, action); err != nil {
@@ -80,10 +151,7 @@ func (inv *mutationInventory) ownershipSources(path string, dest *MyGenomesEntry
 		if dest != nil && PathKey(entry.Folder) == PathKey(dest.Folder) {
 			continue
 		}
-		_, recorded := entry.OriginByPathKey[key]
-		_, primary := entry.PrimaryByPathKey[key]
-		_, excluded := entry.ExcludedPathKeys[key]
-		if !recorded && !primary && (excluded || !isPathWithinRoot(path, entry.Folder)) {
+		if !entry.claimsFile(path, key) {
 			continue
 		}
 		if err := requireWritableCatalog(inv, entry.Folder, entry, action); err != nil {

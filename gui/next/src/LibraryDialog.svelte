@@ -63,7 +63,11 @@
   const isPersonForm = $derived(action.kind === "person" || action.kind === "new_person");
   const removeBlocked = $derived(removing && removeOutputs.deleteOutputs && !removeOutputs.fileIds.length);
   const moveBlocked = $derived(action.kind === "move" && !targetPersonId && !newPersonName.trim());
-  const moveTargets = $derived(action.kind === "move" ? people.filter(({ id }) => id !== action.currentPersonId) : []);
+  const moveTargets = $derived(
+    action.kind === "move"
+      ? people.filter(({ id }) => action.file.ownership_conflict || id !== action.currentPersonId)
+      : []
+  );
   const localFilePath = $derived(
     action.kind === "file" || action.kind === "move"
       ? !remote() && localDesktop()
@@ -100,7 +104,7 @@
       relationship = action.person.relationship ?? "";
       firstTested = action.person.first_tested ?? "";
     } else if (action.kind === "move") {
-      targetPersonId = people.find(({ id }) => id !== action.currentPersonId)?.id ?? "";
+      targetPersonId = action.file.ownership_conflict ? (action.currentPersonId ?? "") : (moveTargets[0]?.id ?? "");
     }
     dialog.showModal();
     if (removing) confirmTitle?.focus();

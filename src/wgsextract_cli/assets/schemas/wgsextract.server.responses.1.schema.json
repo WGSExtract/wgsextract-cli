@@ -964,6 +964,9 @@
         },
         "primary": {
           "type": "boolean"
+        },
+        "ownership_conflict": {
+          "type": "boolean"
         }
       },
       "required": [
