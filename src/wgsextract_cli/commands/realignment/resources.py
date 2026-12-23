@@ -7,8 +7,10 @@ from typing import Any, NamedTuple
 
 from wgsextract_cli.commands.reads import align as align_cmd
 from wgsextract_cli.core.alignment.memory import (
+    MINIMAP2_BUILD_ADVICE,
     estimate_mapping_memory,
     least_mapping_memory,
+    minimap2_startup_seconds,
     reference_bases,
 )
 from wgsextract_cli.core.alignment.samtools_commands import (
@@ -137,6 +139,7 @@ def _long_read_disk(
     memory: str,
     plan: ChunkPlan | None = None,
     sequences: list[tuple[str, int]] | None = None,
+    saved_index: bool = False,
 ) -> _LongReadDisk:
     amount, unit = parse_memory(memory)
     sort_buffer = int(threads) * amount * (GIB if unit == "G" else 1024**2)
@@ -158,6 +161,7 @@ def _long_read_disk(
             chunk.spill,
             plan,
             sequences or [],
+            saved_index=saved_index,
         )
         output_peak = max(phase[0] for phase in phases)
         spill = max(phase[1] for phase in phases)
@@ -177,6 +181,7 @@ def _long_read_disk_requirements(
     plan: ChunkPlan | None = None,
     reference: str | None = None,
     done_bytes: int = 0,
+    saved_index: bool = False,
 ) -> list[tuple[str, int]]:
     """Long reads stream into the aligner without a collate: the peak is the
     sorter's spills beside its output, and an extracted FASTQ when kept. A
@@ -191,6 +196,7 @@ def _long_read_disk_requirements(
         memory=memory,
         plan=plan,
         sequences=contigs(reference) if plan and reference else None,
+        saved_index=saved_index,
     )
     fastq = disk.fastq if extract else 0
     spill, output = disk.spill, disk.output
@@ -229,11 +235,16 @@ def _require(
         enforce=not job.no_preflight,
         disk_advice="Free up space or choose an --outdir on a bigger disk.",
         memory_advice="Lower --threads or --memory.",
+        memory_alternative=MINIMAP2_BUILD_ADVICE
+        if job.index_planned
+        and not job.saved_index
+        and align_cmd._minimap2_preset(job) in {"map-ont", "map-pb"}
+        else "",
     )
 
 
 def _minimap2_needs(
-    job: "RealignJob",
+    job: "align_cmd.AlignJob",
     paths: list[str],
     reference: str | None,
     threads: str,
@@ -258,12 +269,17 @@ def _minimap2_needs(
         "platform": job.platform,
         "preset": preset,
         "input_bytes": None if streaming else files,
+        "saved_index": job.saved_index is not None,
     }
     hours = None
     if preset != "sr":
         size = sum(input_size(path) for path in paths)
-        hours = long_read_alignment_hours(
-            paths[0], size, stage_thread_plan(job.threads).alignment
+        hours = (
+            long_read_alignment_hours(
+                paths[0], size, stage_thread_plan(job.threads).alignment
+            )
+            + minimap2_startup_seconds(resolved, preset, job.saved_index is not None)
+            / 3600
         )
     counted = resolved is not None and (
         reference_bases(resolved) > 0

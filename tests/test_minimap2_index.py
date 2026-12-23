@@ -299,3 +299,20 @@ def test_index_removed_after_planning_rechecks_fresh_memory(
     result = api.reads.align(params)
     assert "minimap2_index" not in result.provenance.params
     assert f" {reference} -" in "\n".join(sam(output)[1])
+
+
+def test_copy_requires_full_verification_before_fast_reuse(
+    reference, tmp_path, monkeypatch
+):
+    import shutil
+
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+
+    index = build(reference)
+    target = tmp_path / "other.fa"
+    for suffix in ("", ".fai", ".map-ont.mmi", ".map-ont.mmi.json"):
+        shutil.copyfile(f"{reference}{suffix}", f"{target}{suffix}")
+    copied = mmi.select_index(str(target), "map-ont")
+    assert copied.index_sha256 == hashlib.sha256(index.read_bytes()).hexdigest()
+    monkeypatch.setattr(mmi, "file_digest", pytest.fail)
+    assert mmi.select_index(str(target), "map-ont") == copied

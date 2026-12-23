@@ -267,6 +267,8 @@ def chunked_disk_phases(
     chunk_spill_bytes: int,
     plan: ChunkPlan,
     reference: Sequence[tuple[str, int]],
+    *,
+    saved_index: bool = False,
 ) -> tuple[tuple[int, int], tuple[int, int]]:
     """Output and scratch bytes while mapping chunks and while assembling.
 
@@ -302,7 +304,7 @@ def chunked_disk_phases(
                 for group in groups
             ),
         )
-    bases = sum(length for _, length in reference)
+    bases = 0 if saved_index else sum(length for _, length in reference)
     assembling = max(
         group_bytes + output_bytes * share,
         output_bytes + max(output_bytes, group_bytes) * share,

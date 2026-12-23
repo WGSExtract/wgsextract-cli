@@ -169,6 +169,7 @@ def _plan_long_reads(
             memory=memory,
             plan=chunks,
             sequences=sequences,
+            saved_index=job.saved_index is not None,
         )
     )
     output = disk.output if disk else None
@@ -278,6 +279,12 @@ def _plan_long_reads(
         alignment_atomic=atomic,
         long_read_lengths=index_lengths,
     )
+    if selected_aligner == "minimap2" and not remote:
+        needs = _minimap2_needs(job, [job.input], reference, threads, memory)
+        if needs.memory is not None and needs.hours is not None:
+            plan.notes.append(
+                f"Estimated CPU alignment RAM: {needs.memory / 1024**3:.2f} GiB. Estimated time: {needs.hours * 60:.1f} minutes."
+            )
     plan.emit()
 
 
@@ -380,6 +387,7 @@ def _realign_long_reads(
         memory=memory,
         plan=plan,
         reference=reference if plan else None,
+        saved_index=job.saved_index is not None,
         # An interrupted run's chunks are kept or, if they can't be
         # resumed, deleted: either way, that space counts as free.
         done_bytes=_tree_bytes(workdir) if selected_aligner == "minimap2" else 0,

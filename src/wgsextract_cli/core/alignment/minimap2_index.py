@@ -35,10 +35,6 @@ _ENGINE = "2.31-r1302"
 _PARAMETERS = {"map-ont": (15, 10, 0), "map-pb": (19, 10, 1), "map-hifi": (19, 19, 0)}
 _HEADER = struct.Struct("<4s5I")
 _LIMIT = 8192
-BUILD_ADVICE = (
-    "Building a saved human minimap2 index needs about 13 GB of RAM once. "
-    "You can copy or download a matching .mmi and .mmi.json pair from a trusted source instead."
-)
 
 
 def _parameters(preset: str) -> dict[str, object]:
@@ -169,7 +165,7 @@ class SavedIndex:
     def require_current(self, ref: str) -> None:
         if not self.current(ref):
             raise WGSExtractError(
-                f"Saved index or reference changed at launch: {self.path}. Restart to check memory and index compatibility. {BUILD_ADVICE}"
+                f"Saved index or reference changed at launch: {self.path}. Restart to check memory and index compatibility. {memory.MINIMAP2_BUILD_ADVICE}"
             )
 
     def current(self, ref: str) -> bool:
@@ -299,13 +295,13 @@ def _check_space(ref: Path, preset: str, bases: int) -> None:
         )
     if available < ram:
         raise WGSExtractError(
-            f"Need {ram:,} bytes of RAM; {available:,} available. {BUILD_ADVICE}"
+            f"Need {ram:,} bytes of RAM; {available:,} available. {memory.MINIMAP2_BUILD_ADVICE}"
         )
     if sys.platform == "win32":
         limit = memory.windows_available_commit()
         if limit is not None and limit < commit:
             raise WGSExtractError(
-                f"Need {commit:,} bytes of Windows commit; {limit:,} available. {BUILD_ADVICE}"
+                f"Need {commit:,} bytes of Windows commit; {limit:,} available. {memory.MINIMAP2_BUILD_ADVICE}"
             )
 
 

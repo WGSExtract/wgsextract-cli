@@ -397,6 +397,7 @@ def _minimap2_command(
             platform=job.platform,
             read_length=read_length,
             preset=preset,
+            saved_index=job.saved_index is not None,
             input_bytes=input_bytes,
             gpu_bytes=gpu_bytes,
         ).total
@@ -496,7 +497,7 @@ def align_minimap2(
     gpu_bytes = aligner_gpu_bytes(aligner, setup.ref, read_count)
     saved = job.saved_index
     if saved:
-        from wgsextract_cli.core.alignment.minimap2_index import BUILD_ADVICE
+        from wgsextract_cli.core.alignment.memory import MINIMAP2_BUILD_ADVICE
         from wgsextract_cli.core.results import current_result, warn
 
         if not saved.current(setup.ref) or not saved.compatible(aligner.native):
@@ -524,7 +525,7 @@ def align_minimap2(
             commit = windows_available_commit() if on_windows_x64() else None
             if needed > available_memory() or (commit is not None and needed > commit):
                 raise WGSExtractError(
-                    f"Not enough memory to rebuild from FASTA. {BUILD_ADVICE}"
+                    f"Not enough memory to rebuild from FASTA. {MINIMAP2_BUILD_ADVICE}"
                 )
     # realign checked a chunked alignment's disk space, chunk by chunk.
     if not job.chunks and not upstream:
@@ -540,6 +541,7 @@ def align_minimap2(
                 memory=setup.sort_budget,
                 aligner="minimap2",
                 preset=preset,
+                saved_index=saved is not None,
                 samblaster=duplicates == "samblaster",
                 reads=read_count,
                 platform=job.platform,
@@ -559,6 +561,7 @@ def align_minimap2(
         platform=job.platform,
         read_length=read_length,
         preset=preset,
+        saved_index=saved is not None,
         additional_ram_bytes=additional_ram_bytes,
     ):
         raise StreamingMemoryUnavailable("Collation exceeds available alignment RAM")
@@ -573,6 +576,7 @@ def align_minimap2(
         platform=job.platform,
         read_length=read_length,
         preset=preset,
+        saved_index=saved is not None,
         input_bytes=input_bytes,
         additional_ram_bytes=additional_ram_bytes,
         gpu_bytes=gpu_bytes,
