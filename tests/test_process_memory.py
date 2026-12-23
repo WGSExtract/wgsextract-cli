@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import functools
+import tempfile
+from pathlib import Path
 from types import ModuleType
 
 import pytest
+
+from tests.test_ci_scheduling import _clear_outer_xdist_env
+from tests.test_ci_scheduling import (
+    _repo_on_subprocess_path as _repo_on_subprocess_path,
+)
 
 pytest_plugins = ("pytester",)
 
@@ -51,20 +58,29 @@ def test_a_finished_module_gives_back_large_product_data() -> None:
 def test_a_worker_does_not_keep_reports(
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in ("WORKER", "WORKER_COUNT", "AUTO_NUM_WORKERS"):
-        monkeypatch.delenv(f"PYTEST_XDIST_{name}", raising=False)
-    pytester.makeconftest(
-        "from tests.conftest import _drop_worker_reports\n"
-        "def pytest_sessionstart(session):\n"
-        "    if hasattr(session.config, 'workerinput'):\n"
-        "        _drop_worker_reports(session.config)\n"
-    )
-    pytester.makepyfile(
-        "def test_first():\n"
-        "    print('captured output')\n"
-        "def test_second(request):\n"
-        "    reporter = request.config.pluginmanager.get_plugin('terminalreporter')\n"
-        "    assert not reporter.stats.get('passed')\n"
-    )
-    result = pytester.runpytest_subprocess("-p", "xdist", "-n", "1")
+    _clear_outer_xdist_env(monkeypatch)
+    # Outside the checkout, whose own pytest settings would put `tests` on the path.
+    with (
+        tempfile.TemporaryDirectory(prefix="wgse-reports-") as outside,
+        monkeypatch.context() as inside,
+    ):
+        inside.chdir(outside)
+        Path("pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+        Path("conftest.py").write_text(
+            "from tests.conftest import _drop_worker_reports\n"
+            "def pytest_sessionstart(session):\n"
+            "    if hasattr(session.config, 'workerinput'):\n"
+            "        _drop_worker_reports(session.config)\n",
+            encoding="utf-8",
+        )
+        Path("test_reports.py").write_text(
+            "def test_first():\n"
+            "    print('captured output')\n"
+            "def test_second(request):\n"
+            "    plugins = request.config.pluginmanager\n"
+            "    assert not plugins.get_plugin('terminalreporter').stats.get('passed')\n",
+            encoding="utf-8",
+        )
+        result = pytester.runpytest_subprocess("-p", "xdist", "-n", "1")
+    assert result.ret == 0, result.stderr.str()
     result.assert_outcomes(passed=2)
