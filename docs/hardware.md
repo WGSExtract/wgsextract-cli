@@ -1049,17 +1049,36 @@ Silicon Mac.
 
 ### Single-stream SNP calling on ARM64
 
-For one sample with the standard bcftools settings and BAQ off, `call small`
+For one sample with the standard bcftools profile and BAQ off, `call small`
 groups reference-only positions before sending them from `mpileup` to `call`.
-The variant VCF contains neither the reference blocks nor their extra header
-definitions. Parallel SNP workers already group these positions.
+This also applies to the SNP step of `call all` and to `reads region`
+when it calls autosomal and chrX SNPs. These calls use one stream with a
+requested region, one thread, `--no-parallel`, only one populated contig,
+or no usable index or matching contig order. Parallel SNP workers already
+group these positions. Indels and gVCF-only calls are unchanged.
 
-On public HG002 subsets, this reduced single-stream calling time by 10–14%
-on Apple silicon and 10% on Windows ARM64. With three interleaved pairs,
-the median for chr20:1,000,000–2,000,000 was 0.203 to 0.176 s on the Mac
-with one thread and 0.304 to 0.273 s on Windows with two threads. The Mac
-tests also covered 101-base reads and windows on chr1–3. All ordered VCF
-records matched within each pair.
+On an Apple silicon Mac, full `call small --variants snp --no-baq --ploidy 2`
+runs on public HG002 NovaSeq chr20 took less time with grouping in 11 of
+12 pairs. The gain was clearest at low depth. Each row shows median wall
+times and compressed VCF sizes from three interleaved pairs. The last
+column is the median percentage of time saved **within each pair**, which
+can differ from the percentage change between the two median times.
+
+| Mean depth | Threads | Default → grouped (s) | VCF.gz bytes before → after | Paired saving |
+| --- | ---: | ---: | ---: | ---: |
+| 30× | 1 | 59.080 → 59.019 | 4,703,757 → 4,703,740 | 2.13% |
+| 30× | 4 | 59.384 → 58.033 | 4,703,757 → 4,703,740 | 2.28% |
+| 3× | 1 | 23.287 → 20.808 | 3,460,600 → 3,460,585 | 10.65% |
+| 3× | 4 | 23.023 → 21.014 | 3,460,600 → 3,460,585 | 9.05% |
+
+At 30×, the one-thread median times were nearly equal and one four-thread
+pair took 8.23% longer with grouping. All ordered records matched exactly
+(106,480 at 30× and 214,133 at 3×). Only `##bcftoolsCommand` and
+`##bcftools_callCommand` differed in the headers. These lines record the
+commands and run date. No reference blocks or extra field definitions
+remained in the variant VCF. A separate two-thread Windows ARM64 check
+on chr20:1,000,000–2,000,000 reduced the SNP pipeline median from 0.304
+to 0.273 s with identical records. It did not cover the full chromosome.
 
 ### bcftools with mimalloc
 

@@ -786,7 +786,8 @@ def test_arm_serial_snp_preserves_deep_calls_and_header(
         headers, body = _read_vcf_parts(path)
         assert "chrC\t15450\t" in body
         assert any(" -g " in line for line in headers) == (arm and not multiple)
-        results.append(([h for h in headers if not h.startswith("##bcftools")], body))
+        provenance = ("##bcftoolsCommand=", "##bcftools_callCommand=")
+        results.append(([h for h in headers if not h.startswith(provenance)], body))
     assert results[0] == results[1]
 
 
