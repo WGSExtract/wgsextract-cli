@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import numpy as np
 
+from wgsextract_cli.core._reference_memory import large_reference_cache
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
@@ -338,6 +339,7 @@ def path(reflib: str | None = None) -> Path:
     return folder(reflib) / NAME
 
 
+@large_reference_cache
 @functools.lru_cache(maxsize=2)
 def _load(file: str, mtime: float) -> PgsReference:
     return PgsReference(Path(file))
