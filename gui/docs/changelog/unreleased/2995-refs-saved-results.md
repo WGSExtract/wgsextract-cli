@@ -13,3 +13,6 @@
   original lab file or a file that replaced the one you confirmed is never
   taken for it
   ([#2995, ReFS file identities](https://github.com/WGSExtract/wgsextract-cli/issues/2995)).
+- Deleting generated files stops before it deletes anything if the library list
+  or the person's genome settings changed and can't be updated afterwards
+  ([#2995, ReFS file identities](https://github.com/WGSExtract/wgsextract-cli/issues/2995)).
