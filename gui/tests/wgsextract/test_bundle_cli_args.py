@@ -462,6 +462,9 @@ class BundleSandbox:
             )
         argv = self.calls.read_bytes().split(b"\0")[:-1]
         call = [arg.decode() for arg in argv]
+        # The cached-launch fallback explicitly selects the installed environment.
+        if call[3:5] == ["--environment", "default"]:
+            del call[3:5]
         if call[:4] != ["run", "--no-install", "--frozen", "wgsextract"]:
             raise AssertionError(
                 f"{script} ran `pixi {' '.join(call)}`, not wgsextract"

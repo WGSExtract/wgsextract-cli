@@ -148,7 +148,7 @@ test("data sources run in the environment setup installed for this workspace", {
   const result = await runInEnvironment(workspace, ["wgsextract", "ref", "list"], { dataSource: true, explicitPixi: false });
 
   assert.equal(result.exitCode, 0, result.stderr);
-  assert.deepEqual(await pixiCalls(workspace), ["run --no-install --frozen wgsextract ref list"]);
+  assert.deepEqual(await pixiCalls(workspace), ["run --no-install --frozen --environment default wgsextract ref list"]);
 });
 
 test("an environment set up from a packaged (MSIX) app counts for the AppData\\Local path that app saw", { skip }, async (t) => {
@@ -169,7 +169,7 @@ test("an environment set up from a packaged (MSIX) app counts for the AppData\\L
   const result = await runInEnvironment(workspace, ["wgsextract", "ref", "list"], options);
 
   assert.equal(result.exitCode, 0, result.stderr);
-  assert.deepEqual(await pixiCalls(workspace), ["run --no-install --frozen wgsextract ref list"]);
+  assert.deepEqual(await pixiCalls(workspace), ["run --no-install --frozen --environment default wgsextract ref list"]);
 });
 
 test("#1052 actions refuse missing environments instead of running host programs", { skip }, async (t) => {

@@ -15,12 +15,12 @@ const root = path.resolve(import.meta.dirname, "../../..");
 const scripts = path.join(root, "gui/examples/WGSExtract/scripts");
 const installed = existsSync(path.join(root, ".pixi/envs/default/conda-meta/pixi"));
 
-function runInEnvironment(appDir, args) {
+function runInEnvironment(appDir, args, extraEnv = {}) {
   const [command, wrapperArgs] = process.platform === "win32"
     ? ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(scripts, "windows/run-wgsextract-env.ps1")]]
     : ["sh", [path.join(scripts, "posix/run-wgsextract-env.sh")]];
   return new Promise((resolve) => {
-    const child = execFile(command, [...wrapperArgs, ...args], { env: { ...process.env, WGSEXTRACT_APP_DIR: appDir }, timeout: 120_000 },
+    const child = execFile(command, [...wrapperArgs, ...args], { env: { ...process.env, WGSEXTRACT_APP_DIR: appDir, ...extraEnv }, timeout: 120_000 },
       (error, stdout, stderr) => resolve({ exitCode: error ? error.code : 0, stdout, stderr }));
     child.stdin.end();
   });
@@ -38,6 +38,20 @@ test("offline verifiers run the checkout's CLI through the bundle wrapper", {
   } finally {
     await runtime.dispose();
   }
+});
+
+test("Windows runtime ignores an inherited activated Pixi environment", {
+  skip: process.platform !== "win32" || (!installed && "Needs the locked default environment."),
+  timeout: 150_000,
+}, async () => {
+  const runtime = await offlineCliAppDir(root);
+  try {
+    const result = await runInEnvironment(runtime.appDir,
+      ["python", "-c", "import sys; print(sys.prefix)"],
+      { PIXI_ENVIRONMENT_NAME: "dev", PIXI_PROJECT_MANIFEST: path.join(root, "pixi.toml") });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(path.resolve(result.stdout.trim()).toLowerCase().endsWith(path.join(".pixi", "envs", "default").toLowerCase()), true, result.stdout);
+  } finally { await runtime.dispose(); }
 });
 
 test("Windows offline runtime removes only its junction, never the checkout", {

@@ -234,7 +234,7 @@ if (-not $pixi) {
 $activation = Join-Path $appDir ".pixi\wgsextract-activation.json"
 $python = Join-Path $prefix "python.exe"
 $executable = $pixi
-$arguments = @("run", "--no-install", "--frozen") + $args
+$arguments = @("run", "--no-install", "--frozen", "--environment", "default") + $args
 # Batch and PowerShell Pixi shims must be invoked by PowerShell, not by the
 # direct launcher's fallback subprocess.
 if ($commandName -eq "wgsextract" -and -not $env:PIXI -and
