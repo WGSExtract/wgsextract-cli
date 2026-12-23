@@ -129,9 +129,10 @@ def preserve_finished_chunks(workdir: Path, state: dict[str, Any] | None) -> Non
     ):
         raise WGSExtractError(
             f"Cannot resume the completed chunks in {workdir} "
-            "with this aligner and these settings. Restore the previous aligner version "
-            "and settings to finish, or use --force-step align, --force or --no-resume to discard the chunks "
-            "and start over."
+            "with the current input, tools or settings. To resume, restore the original "
+            "input, reference, minimap2 and samtools versions, and settings. A URL without "
+            "an ETag or Last-Modified header cannot be resumed. To discard the chunks "
+            "and start over, use --force-step align, --force or --no-resume."
         )
 
 
