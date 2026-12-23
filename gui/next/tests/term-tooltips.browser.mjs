@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launchBrowser, slugFor } from "./browser.mjs";
+import { launchBrowser, pressTab, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 async function withPage(browser, options, fn) {
@@ -80,7 +80,7 @@ test(
         true,
         "Escape leaves focus on the term trigger"
       );
-      await page.keyboard.press("Tab");
+      await pressTab(page);
       assert.equal(
         await trigger.evaluate((node) => node === document.activeElement),
         false,
@@ -94,7 +94,7 @@ test(
 
       // Real keyboard Tab back onto trigger (with pointer away) opens tooltip; Space and Enter toggle it.
       await page.mouse.move(10, 10);
-      await page.keyboard.press("Shift+Tab");
+      await pressTab(page, { backward: true });
       assert.equal(
         await trigger.evaluate((node) => node === document.activeElement),
         true,
