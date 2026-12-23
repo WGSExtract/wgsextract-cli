@@ -58,10 +58,16 @@ set(autotools_env
     "CC=${CMAKE_C_COMPILER}"
     "CFLAGS=-O2 -arch arm64 -mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
 
+set(abseil_patch "")
+if(WIN32)
+    set(abseil_patch PATCH_COMMAND patch -p1 --forward --batch
+        -i ${CMAKE_CURRENT_SOURCE_DIR}/windows/abseil-O_NONBLOCK.patch)
+endif()
 ExternalProject_Add(abseil
     URL https://github.com/abseil/abseil-cpp/archive/refs/tags/20260817.0.tar.gz
     URL_HASH SHA256=f7e05179df39c45434cad433f5783840bb3788ef322976f9138bc6b72b3a107d
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    ${abseil_patch}
     CMAKE_ARGS ${common_args} -DABSL_PROPAGATE_CXX_STD=ON -DABSL_BUILD_TESTING=OFF)
 
 ExternalProject_Add(protobuf
