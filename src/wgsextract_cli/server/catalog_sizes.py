@@ -5,7 +5,7 @@ from collections.abc import Collection, Mapping
 from functools import cache
 from pathlib import Path
 
-from wgsextract_cli.core import online_only
+from wgsextract_cli.core import online_only, prebuilt_indexes
 from wgsextract_cli.core.folder_scope import FolderScope
 from wgsextract_cli.core.ref_library.catalog import PINNED_GENOME_SIZES
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE, cached_sizes
@@ -66,6 +66,8 @@ def _known_size(url: str, sizes: Mapping[str, int]) -> int | None:
         resource.get("size"),
         resource.get("upstream_size_at_audit"),
         _pinned_resource_sizes().get(url),
+        prebuilt_indexes.pinned_sidecar_sizes().get(url),
+        prebuilt_indexes.pinned_dbsnp_sqlite_sizes().get(url),
     ):
         valid = _valid_size(candidate)
         if valid is not None:

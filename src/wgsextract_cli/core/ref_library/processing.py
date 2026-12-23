@@ -13,7 +13,7 @@ import tarfile
 import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
-from typing import BinaryIO, NamedTuple
+from typing import Any, BinaryIO, NamedTuple
 
 from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.annotation_resources import (
@@ -27,6 +27,7 @@ from wgsextract_cli.core.bgzf import (
     VerifiedInputChangedError,
     ensure_bgzf,
     fd_regular_file_identity,
+    is_bgzf,
     is_bgzf_stream,
     is_intact_bgzf,
     open_regular_nofollow,
@@ -44,6 +45,10 @@ from wgsextract_cli.core.par_regions import (
     bcftools_ploidy_x_haploid_bounds,
 )
 from wgsextract_cli.core.paths import dataless_read_refused, is_cloud_offline_path
+from wgsextract_cli.core.prebuilt_indexes import (
+    SidecarBundlePin,
+    lookup_genome_sidecars,
+)
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
@@ -100,6 +105,7 @@ from wgsextract_cli.core.ref_library.layout import (
     download_path,
     downloads_dir,
 )
+from wgsextract_cli.core.ref_library.sidecars import install_prebuilt_sidecars
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -283,18 +289,25 @@ def process_reference_file(
     reference_uri: str | None = None,
     expected_identity: RegularFileIdentity | None = None,
     after_recompress: Callable[[str, RegularFileIdentity], None] | None = None,
+    sidecar_pin: SidecarBundlePin | None = None,
+    expected_signature: str | None = None,
+    expected_sn_count: int | None = None,
+    progress_callback: ProgressCallback | None = None,
 ) -> bool:
     """Recompress ``fasta_path`` to BGZF if needed, then index it.
 
     With ``expected_identity``, ``after_recompress`` gets the BGZF path and the
     identity it was published with once recompression has replaced the input,
-    before indexing starts.
+    before indexing starts. When ``sidecar_pin`` is provided for an already-BGZF
+    file that was not recompressed locally, tries downloading and validating the
+    pinned prebuilt sidecar bundle before falling back to local indexing.
     """
     from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
     logging.info(f"Processing reference: {fasta_path}")
 
     active_identity: RegularFileIdentity | None = None
+    was_recompressed = False
     try:
         if expected_identity is not None:
             with reference_read(fasta_path):
@@ -328,6 +341,7 @@ def process_reference_file(
                     _require_reuse_identity(bgzf_path, expected_identity)
                     active_identity = expected_identity
             else:
+                was_recompressed = True
                 replaced = False
                 published_identity: RegularFileIdentity | None = None
 
@@ -361,6 +375,8 @@ def process_reference_file(
                     if after_recompress is not None:
                         after_recompress(bgzf_path, published_identity)
         else:
+            already_bgzf = is_bgzf(fasta_path)
+            was_recompressed = not already_bgzf
             bgzf_path = ensure_bgzf(fasta_path, status_callback, cancel_event)
     except (OnlineOnlyError, VerifiedInputChangedError):
         raise
@@ -373,6 +389,22 @@ def process_reference_file(
 
     if cancel_event and cancel_event.is_set():
         return False
+
+    if sidecar_pin is not None and not was_recompressed:
+        if install_prebuilt_sidecars(
+            bgzf_path,
+            sidecar_pin,
+            expected_signature=expected_signature,
+            expected_sn_count=expected_sn_count,
+            expected_identity=active_identity,
+            progress_callback=progress_callback,
+            cancel_event=cancel_event,
+            status_callback=status_callback,
+            downloader=download_file,
+        ):
+            return True
+        if cancel_event and cancel_event.is_set():
+            return False
 
     dict_path = reference_dict_path(bgzf_path)
     try:
@@ -406,7 +438,7 @@ def process_reference_file(
 
 
 def download_and_process_genome(
-    genome_data: Mapping[str, str],
+    genome_data: Mapping[str, Any],
     reflib_dir: str,
     progress_callback: ProgressCallback | None = None,
     cancel_event: CancelEvent | None = None,
@@ -432,7 +464,7 @@ def download_and_process_genome(
 
 
 def _prepare_genome(
-    genome_data: Mapping[str, str],
+    genome_data: Mapping[str, Any],
     reflib_dir: str,
     final_path: str,
     progress_callback: ProgressCallback | None,
@@ -609,7 +641,7 @@ def _can_reuse_unindexed_fasta(
 
 
 def _prepare_genome_checked(
-    genome_data: Mapping[str, str],
+    genome_data: Mapping[str, Any],
     reflib_dir: str,
     final_path: str,
     progress_callback: ProgressCallback | None,
@@ -625,6 +657,17 @@ def _prepare_genome_checked(
     processed = False
     # The recompressed FASTA no longer matches the download's checksum.
     record: _RecompressionRecord | None = None
+    expected_signature = str(genome_data.get("md5") or "") or None
+    raw_sn_count = genome_data.get("sn_count")
+    expected_sn_count = raw_sn_count if type(raw_sn_count) is int else None
+    sidecar_pin = lookup_genome_sidecars(
+        source=genome_data.get("source"),
+        fasta_sha256=genome_data.get("sha256"),
+        final=str(genome_data.get("final") or ""),
+        fasta_url=str(genome_data.get("url") or ""),
+        genome_data=genome_data,
+        reflib_dir=reflib_dir,
+    )
     if restart or status != "installed":
         url = genome_data["url"]
         expected = genome_data.get("sha256") or None
@@ -662,6 +705,10 @@ def _prepare_genome_checked(
                     reference_uri=uri,
                     expected_identity=reused.identity,
                     after_recompress=record.write if record else None,
+                    sidecar_pin=None if reused.recompressed else sidecar_pin,
+                    expected_signature=expected_signature,
+                    expected_sn_count=expected_sn_count,
+                    progress_callback=progress_callback,
                 ):
                     return False
                 processed = True
@@ -743,6 +790,10 @@ def _prepare_genome_checked(
                 reference_uri=uri,
                 expected_identity=download_identity,
                 after_recompress=record.write if record else None,
+                sidecar_pin=sidecar_pin,
+                expected_signature=expected_signature,
+                expected_sn_count=expected_sn_count,
+                progress_callback=progress_callback,
             ):
                 return False
         except VerifiedInputChangedError as e:

@@ -16,7 +16,7 @@ from wgsextract_cli.core.resource_releases import pinned_resource
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .catalog_sizes import catalog_sizes, transfer_bytes
-from .job_rerun_plan import catalog_files
+from .job_rerun_plan import _ref_get_sidecar_pin, catalog_files
 from .path_guard import PathGuard, RequestError
 from .preflight_analysis_data import Asset
 
@@ -25,13 +25,14 @@ def estimate_downloads(
     params: Params, guard: PathGuard, prerequisites: set[Asset], *, installer: bool
 ) -> int | None:
     root = configured_reference_library(settings)
+    extra_sizes: dict[str, int] = {}
     if installer:
         library = getattr(params, "library", None)
         if library is not None:
             root = library()
         try:
             with read_scope.limited_to(guard.allows):
-                assets = _installer_assets(params, root, guard)
+                assets = _installer_assets(params, root, guard, extra_sizes)
         except (WGSExtractError, OSError, RequestError, ValueError):
             return None
         if assets is None:
@@ -42,7 +43,7 @@ def estimate_downloads(
 
     @cache
     def sizes(root: str | Path) -> dict[str, int]:
-        return catalog_sizes(root, guard)
+        return {**catalog_sizes(root, guard), **extra_sizes}
 
     total = 0
     for asset in prerequisites:
@@ -54,7 +55,10 @@ def estimate_downloads(
 
 
 def _installer_assets(
-    params: Params, root: str | Path, guard: PathGuard
+    params: Params,
+    root: str | Path,
+    guard: PathGuard,
+    extra_sizes: dict[str, int],
 ) -> set[Asset] | None:
     if isinstance(params, RefGetParams) or (
         isinstance(params, LibraryExamplesParams) and params.download
@@ -68,7 +72,15 @@ def _installer_assets(
             destination = files[0][1]
             if get_genome_status(destination.name, str(root)) == "installed":
                 return set()
-            return {Asset(destination.name, tuple(url for url, _ in files))}
+            assets = {Asset(destination.name, tuple(url for url, _ in files))}
+            sidecar_pin = _ref_get_sidecar_pin(params)
+            if sidecar_pin is not None:
+                if sidecar_pin.size is not None:
+                    extra_sizes[sidecar_pin.url] = sidecar_pin.size
+                assets.add(
+                    Asset(f"{destination.name}.sidecars.tar.gz", (sidecar_pin.url,))
+                )
+            return assets
         return {
             Asset(str(path), (url,))
             for url, path in files

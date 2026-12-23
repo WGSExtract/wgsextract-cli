@@ -11,6 +11,10 @@ from wgsextract_cli.api._specs.library import LibraryExamplesParams
 from wgsextract_cli.api._specs.ref import RefGetParams
 from wgsextract_cli.core.download_progress import parse_ftp_url
 from wgsextract_cli.core.online_only import local_reads_only
+from wgsextract_cli.core.prebuilt_indexes import (
+    SidecarBundlePin,
+    lookup_genome_sidecars,
+)
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.resource_mirrors import (
     is_staging_link,
@@ -175,6 +179,11 @@ def public_download_plan(
             }
         )
         sources = [[source, *_mirror_sources(source)] for source, _ in files]
+        sidecar_pin: SidecarBundlePin | None = None
+        if isinstance(params, RefGetParams) and params.genome:
+            sidecar_pin = _ref_get_sidecar_pin(params)
+            if sidecar_pin is not None:
+                sources.append([sidecar_pin.url])
         origins = _expand_redirect_origins(
             {_origin(source) for group in sources for source in group}
         )
@@ -195,9 +204,16 @@ def public_download_plan(
     selection: object = None
     if isinstance(params, RefGetParams):
         selection = params.genome
-        size = transfer_bytes(
-            [source for source, _ in files], catalog_sizes(params.library(), guard)
-        )
+        known_sizes = catalog_sizes(params.library(), guard)
+        size = transfer_bytes([source for source, _ in files], known_sizes)
+        if size is not None and sidecar_pin is not None:
+            sidecar_bytes = sidecar_pin.size or transfer_bytes(
+                [sidecar_pin.url], known_sizes
+            )
+            if sidecar_bytes is not None:
+                size = (
+                    size + sidecar_bytes if size + sidecar_bytes <= 2**53 - 1 else None
+                )
     if isinstance(params, LibraryExamplesParams) and params.download:
         selection = (
             params.example_ids,
@@ -257,6 +273,25 @@ def check_finished(job: JobSnapshot) -> None:
         raise RequestError(
             409, "active_job", "Wait for this job to finish before rerunning it."
         )
+
+
+def _ref_get_sidecar_pin(params: RefGetParams) -> SidecarBundlePin | None:
+    if not params.genome:
+        return None
+    from wgsextract_cli.core.ref_library.catalog import library_mirrors
+
+    mirrors = library_mirrors(params.genome)
+    if not mirrors:
+        return None
+    primary = mirrors[0]
+    return lookup_genome_sidecars(
+        source=primary.get("source"),
+        fasta_sha256=primary.get("sha256"),
+        final=str(primary.get("final") or ""),
+        fasta_url=str(primary.get("url") or ""),
+        genome_data=primary,
+        reflib_dir=params.library(),
+    )
 
 
 def catalog_files(params: Params) -> list[tuple[str, Path]]:

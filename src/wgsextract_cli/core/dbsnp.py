@@ -10,13 +10,15 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import uuid
 import zlib
 from collections.abc import Callable, Iterator, Sequence
 from functools import partial
+from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.annotation_resources import _check_indexed
@@ -49,6 +51,9 @@ from wgsextract_cli.core.dbsnp_paths import (
     dbsnp_sqlite_path as dbsnp_sqlite_path,
 )
 from wgsextract_cli.core.dbsnp_paths import (
+    dbsnp_sqlite_pin as dbsnp_sqlite_pin,
+)
+from wgsextract_cli.core.dbsnp_paths import (
     dbsnp_vcf_path as dbsnp_vcf_path,
 )
 from wgsextract_cli.core.dbsnp_paths import (
@@ -58,10 +63,16 @@ from wgsextract_cli.core.dbsnp_paths import (
     find_dbsnp_vcf as find_dbsnp_vcf,
 )
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.download_progress import (
+    CancelEvent,
+    DownloadCancelled,
+    ProgressCallback,
+)
+from wgsextract_cli.core.errors import NetworkRestricted
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.online_only import reference_read
+from wgsextract_cli.core.prebuilt_indexes import DbsnpSqlitePin
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
     verify_indexed_download,
@@ -100,6 +111,186 @@ _BATCH_SIZE = 500_000
 _RANGE_BITS = 26
 _SOURCE_RE = re.compile(r"^dbSNP_b([0-9]+)_common$")
 _VCF_RELEASE_RE = re.compile(rb"^##dbSNP_BUILD_ID=([0-9]+)\s*$", re.MULTILINE)
+_MAX_DBSNP_SQLITE_BYTES = 4 * 1024 * 1024 * 1024
+_DECOMPRESS_CHUNK = 1 << 20
+
+
+def _load_zstd() -> Any:
+    if sys.version_info >= (3, 14):
+        return import_module("compression.zstd")
+    return import_module("backports.zstd")
+
+
+def _decompress_prebuilt_sqlite(
+    archive_path: Path,
+    dest_path: Path,
+    fmt: str,
+    *,
+    cancel_event: CancelEvent | None = None,
+    max_bytes: int = _MAX_DBSNP_SQLITE_BYTES,
+) -> tuple[str, int]:
+    """Stream-decompress a ``.zst`` or ``.gz`` SQLite archive, returning ``(sha256, size)``."""
+    digest = hashlib.sha256()
+    total = 0
+    if fmt == "zst":
+        zstd = _load_zstd()
+        zstd_error: type[BaseException] = zstd.ZstdError
+        opener = partial(zstd.open, archive_path, "rb")
+    elif fmt == "gz":
+        zstd_error = zlib.error
+        opener = partial(gzip.open, archive_path, "rb")
+    else:
+        raise WGSExtractError(f"Unsupported prebuilt dbSNP SQLite format: {fmt!r}")
+    try:
+        with opener() as reader, dest_path.open("wb") as writer:
+            while True:
+                if cancel_event and cancel_event.is_set():
+                    raise DownloadCancelled("dbSNP installation cancelled.")
+                chunk = reader.read(_DECOMPRESS_CHUNK)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise WGSExtractError(
+                        f"Decompressed dbSNP SQLite index exceeds {max_bytes} byte limit."
+                    )
+                digest.update(chunk)
+                writer.write(chunk)
+    except zstd_error as exc:
+        raise WGSExtractError(
+            f"Corrupt {fmt} stream in {archive_path.name}: {exc}"
+        ) from exc
+    if total == 0:
+        raise WGSExtractError(f"Decompressed {archive_path.name} is empty.")
+    return digest.hexdigest(), total
+
+
+def _vcf_matches_prebuilt_pin(
+    vcf_path: Path,
+    pin: DbsnpSqlitePin,
+    *,
+    vcf_verified_this_run: bool,
+) -> bool:
+    """Return True when ``vcf_path`` is confirmed to be the exact pinned VCF."""
+    if vcf_verified_this_run:
+        return True
+    expected_size = DBSNP_SIZES.get(DBSNP_SOURCES[pin.build][0])
+    try:
+        if expected_size is not None and vcf_path.stat().st_size != expected_size:
+            return False
+        _verify_sha256(vcf_path, pin.vcf_sha256, vcf_path.name)
+    except OnlineOnlyError:
+        raise
+    except (OSError, WGSExtractError):
+        return False
+    return True
+
+
+def install_prebuilt_rsid_sqlite(
+    sqlite_path: Path,
+    build: str,
+    pin: DbsnpSqlitePin,
+    *,
+    expected_release: str = DBSNP_RELEASE,
+    cancel_event: CancelEvent | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> bool:
+    """Download, verify, decompress, and atomically publish a prebuilt rsID SQLite DB.
+
+    Returns True on success. Returns False on network, checksum, decompression,
+    or validation failure so ``install_dbsnp`` can fall back to local building.
+    Propagates cancellation and ``OnlineOnlyError``.
+    """
+    build = _require_build(build)
+    sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+    logging.info("Downloading prebuilt offline rsID search index (%s)...", build)
+    try:
+        with tempfile.TemporaryDirectory(
+            dir=sqlite_path.parent, prefix=".dbsnp-prebuilt-"
+        ) as work:
+            work_dir = Path(work)
+            archive_path = work_dir / f"{sqlite_path.name}.{pin.format}"
+            if not download_file(
+                pin.url,
+                str(archive_path),
+                progress_callback,
+                cancel_event,
+                expected_sha256=pin.sha256,
+                large=True,
+            ):
+                if cancel_event and cancel_event.is_set():
+                    raise WGSExtractError("dbSNP installation cancelled.")
+                logging.warning(
+                    "Prebuilt rsID index for %s could not be downloaded; building locally.",
+                    build,
+                )
+                return False
+            if cancel_event and cancel_event.is_set():
+                raise WGSExtractError("dbSNP installation cancelled.")
+            _verify_sha256(archive_path, pin.sha256, archive_path.name)
+            staged_sqlite = work_dir / f".{sqlite_path.name}.staged"
+            uncompressed_sha256, uncompressed_size = _decompress_prebuilt_sqlite(
+                archive_path,
+                staged_sqlite,
+                pin.format,
+                cancel_event=cancel_event,
+            )
+            if (
+                pin.uncompressed_sha256 is not None
+                and uncompressed_sha256 != pin.uncompressed_sha256
+            ):
+                raise WGSExtractError(
+                    f"Decompressed SHA-256 mismatch for {sqlite_path.name}: "
+                    f"expected {pin.uncompressed_sha256}, got {uncompressed_sha256}."
+                )
+            if (
+                pin.uncompressed_size is not None
+                and uncompressed_size != pin.uncompressed_size
+            ):
+                raise WGSExtractError(
+                    f"Decompressed size mismatch for {sqlite_path.name}: "
+                    f"expected {pin.uncompressed_size}, got {uncompressed_size}."
+                )
+            if not validate_rsid_sqlite(staged_sqlite, build):
+                raise WGSExtractError(
+                    f"Prebuilt rsID index for {build} failed SQLite schema validation."
+                )
+            actual_release = rsid_sqlite_release(staged_sqlite)
+            if actual_release != expected_release:
+                raise WGSExtractError(
+                    f"Prebuilt rsID index for {build} has release {actual_release!r}, "
+                    f"expected {expected_release!r}."
+                )
+            if cancel_event and cancel_event.is_set():
+                raise WGSExtractError("dbSNP installation cancelled.")
+            os.replace(staged_sqlite, sqlite_path)
+            logging.info(
+                "Installed prebuilt offline rsID search index for %s: %s",
+                build,
+                sqlite_path,
+            )
+            return True
+    except OnlineOnlyError:
+        raise
+    except DownloadCancelled as exc:
+        raise WGSExtractError("dbSNP installation cancelled.") from exc
+    except (
+        NetworkRestricted,
+        OSError,
+        EOFError,
+        zlib.error,
+        sqlite3.Error,
+        ImportError,
+        WGSExtractError,
+    ) as exc:
+        if cancel_event and cancel_event.is_set():
+            raise WGSExtractError("dbSNP installation cancelled.") from exc
+        logging.warning(
+            "Prebuilt rsID index for %s unavailable or invalid (%s); building locally.",
+            build,
+            exc,
+        )
+        return False
 
 
 def dbsnp_status(reflib: str | Path) -> dict[str, dict[str, object]]:
@@ -546,6 +737,7 @@ def install_dbsnp(
         url, expected_sha256 = DBSNP_SOURCES[build]
 
         with build_lock(f"{vcf_path}.lock"):
+            vcf_downloaded_this_run = False
             if not _vcf_ready(vcf_path, build):
                 rsid_indexes = dbsnp_sqlite_copies(reflib, build)
                 _require_in_library(reflib, [vcf_path, sqlite_path, *rsid_indexes])
@@ -565,6 +757,7 @@ def install_dbsnp(
                     raise WGSExtractError(
                         f"Failed to download dbSNP common rsIDs ({build}); rerun to resume."
                     )
+                vcf_downloaded_this_run = True
                 if cancel_event and cancel_event.is_set():
                     raise WGSExtractError("dbSNP installation cancelled.")
                 logging.info("Downloading dbSNP common rsIDs index (%s)...", build)
@@ -605,9 +798,23 @@ def install_dbsnp(
                 or rsid_sqlite_release(sqlite_path) != DBSNP_RELEASE
             ):
                 _require_in_library(reflib, [sqlite_path])
-                build_rsid_sqlite(
-                    vcf_path, sqlite_path, build, cancel_event=cancel_event
-                )
+                installed_prebuilt = False
+                pin = dbsnp_sqlite_pin(build, reflib=reflib)
+                if pin is not None and _vcf_matches_prebuilt_pin(
+                    vcf_path, pin, vcf_verified_this_run=vcf_downloaded_this_run
+                ):
+                    installed_prebuilt = install_prebuilt_rsid_sqlite(
+                        sqlite_path,
+                        build,
+                        pin,
+                        expected_release=DBSNP_RELEASE,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+                if not installed_prebuilt:
+                    build_rsid_sqlite(
+                        vcf_path, sqlite_path, build, cancel_event=cancel_event
+                    )
 
         installed.extend([vcf_path, tbi_path, sqlite_path])
     return installed

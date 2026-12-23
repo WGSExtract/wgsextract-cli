@@ -1,0 +1,978 @@
+"""Tests for prebuilt FASTA sidecar bundles, prebuilt dbSNP SQLite indexes, and build script (#3023)."""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import json
+import random
+import struct
+import subprocess
+import tarfile
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from scripts import build_prebuilt_indexes as builder
+from tests.htslib_helpers import needs_htslib
+from tests.http_server import serving
+from wgsextract_cli.api._specs.data import DataGetParams
+from wgsextract_cli.api._specs.ref import RefGetParams
+from wgsextract_cli.core import dbsnp, prebuilt_indexes
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.network_policy import network_options
+from wgsextract_cli.core.ref_library import processing as rp
+from wgsextract_cli.core.ref_library import sidecars as ref_sidecars
+from wgsextract_cli.core.ref_library.assets import (
+    reference_dict_path,
+    sequence_signature,
+)
+from wgsextract_cli.core.ref_library.catalog import get_genome_status
+from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.server.job_rerun_plan import public_download_plan
+from wgsextract_cli.server.path_guard import PathGuard
+from wgsextract_cli.server.preflight_downloads import estimate_downloads
+from wgsextract_cli.server.reference_resources import resource_download_files
+
+_SAMPLE_VCF = (
+    "##fileformat=VCFv4.2\n"
+    "##source=dbSNP\n"
+    "##dbSNP_BUILD_ID=157\n"
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    "1\t10177\trs367896724\tA\tAC\t.\t.\tCOMMON\n"
+    "1\t13116\trs62635286;rs999999999\tT\tG\t.\t.\tCOMMON\n"
+    "19\t44908684\trs429358\tT\tC\t.\t.\tCOMMON;OLDRS=rs777,rs123456\n"
+    "X\t154032200\trs123456\tG\tA\t.\t.\tCOMMON\n"
+)
+
+
+def _make_bgzf_fasta(path: Path, *, large: bool = False) -> tuple[bytes, str]:
+    """Write a real BGZF FASTA using bgzip and return ``(bytes, sn_ln_signature)``."""
+    rng = random.Random(3023)
+    if large:
+        # Exceed 64 KiB uncompressed so BGZF produces multiple blocks and non-empty .gzi.
+        seq_a = "".join(rng.choice("ACGT") for _ in range(90_000))
+        seq_b = "".join(rng.choice("ACGT") for _ in range(40_000))
+        lines = [">chrA"]
+        lines.extend(seq_a[i : i + 60] for i in range(0, len(seq_a), 60))
+        lines.append(">chrB")
+        lines.extend(seq_b[i : i + 60] for i in range(0, len(seq_b), 60))
+        raw = ("\n".join(lines) + "\n").encode("ascii")
+        sig = sequence_signature({"chrA": len(seq_a), "chrB": len(seq_b)})
+    else:
+        seq_a = "ACGT" * 50
+        seq_b = "TGCA" * 30
+        raw = f">chrA\n{seq_a}\n>chrB\n{seq_b}\n".encode("ascii")
+        sig = sequence_signature({"chrA": len(seq_a), "chrB": len(seq_b)})
+    bgzip = get_tool_path("bgzip") or "bgzip"
+    compressed = subprocess.run(
+        [bgzip, "-c"], input=raw, capture_output=True, check=True
+    ).stdout
+    path.write_bytes(compressed)
+    return compressed, sig
+
+
+def _make_bgzf_vcf(
+    tmp_dir: Path, content: str = _SAMPLE_VCF
+) -> tuple[Path, bytes, bytes]:
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    raw = tmp_dir / "sample.vcf"
+    raw.write_bytes(content.encode("utf-8"))
+    gz = tmp_dir / "sample.vcf.gz"
+    bgzip = get_tool_path("bgzip") or "bgzip"
+    tabix = get_tool_path("tabix") or "tabix"
+    with gz.open("wb") as out_fh:
+        run_command([bgzip, "-c", str(raw)], stdout=out_fh)
+    run_command([tabix, "-f", "-p", "vcf", str(gz)], capture_output=True)
+    tbi = Path(f"{gz}.tbi")
+    return gz, gz.read_bytes(), tbi.read_bytes()
+
+
+def _set_manifest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, payload: dict[str, Any]
+) -> Path:
+    manifest = tmp_path / "prebuilt_indexes.json"
+    manifest.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    monkeypatch.setattr(prebuilt_indexes, "MANIFEST", manifest)
+    prebuilt_indexes.clear_cache()
+    return manifest
+
+
+# --- Catalog lookup & data-catalog.json (#3020) compatibility -----------------
+
+
+def test_prebuilt_catalog_lookup_respects_source_pins_and_data_catalog_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta_sha = "a" * 64
+    sidecar_sha = "b" * 64
+    vcf_sha = "c" * 64
+    sqlite_sha = "d" * 64
+    _set_manifest(
+        monkeypatch,
+        tmp_path,
+        {
+            "schema_version": 1,
+            "genome_sidecars": {
+                fasta_sha: {
+                    "final": "hs38.fa.gz",
+                    "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38.fa.gz",
+                    "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs38.fa.gz.sidecars.tar.gz",
+                    "sha256": sidecar_sha,
+                    "size": 123_456,
+                }
+            },
+            "dbsnp_sqlite": {
+                "hg38": {
+                    "release": "157",
+                    "vcf_sha256": vcf_sha,
+                    "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-common-1/dbsnp_common_hg38.rsid.sqlite.zst",
+                    "sha256": sqlite_sha,
+                    "size": 250_000_000,
+                    "format": "zst",
+                }
+            },
+        },
+    )
+
+    # GitHub mirror resolves; -Alt mirror and unpinned genome do not.
+    pin = prebuilt_indexes.lookup_genome_sidecars(
+        source="GitHub", fasta_sha256=fasta_sha, final="hs38.fa.gz"
+    )
+    assert pin is not None
+    assert pin.sha256 == sidecar_sha
+    assert pin.size == 123_456
+    assert (
+        prebuilt_indexes.lookup_genome_sidecars(
+            source="NIH-Alt", fasta_sha256=fasta_sha, final="hs38.fa.gz"
+        )
+        is None
+    )
+    assert (
+        prebuilt_indexes.lookup_genome_sidecars(
+            source="GitHub", fasta_sha256="", final="hs38.fa.gz"
+        )
+        is None
+    )
+
+    # dbSNP pin matches exact VCF SHA-256 and release; rejects mismatched VCF.
+    db_pin = prebuilt_indexes.lookup_dbsnp_sqlite(
+        "hg38", vcf_sha256=vcf_sha, release="157"
+    )
+    assert db_pin is not None
+    assert db_pin.sha256 == sqlite_sha
+    assert db_pin.format == "zst"
+    assert (
+        prebuilt_indexes.lookup_dbsnp_sqlite("hg38", vcf_sha256="e" * 64, release="157")
+        is None
+    )
+
+    # Cached #3020 .data-catalog.json overrides when min_app_version is compatible
+    # and is ignored when min_app_version is too high.
+    reflib = tmp_path / "reflib"
+    reflib.mkdir()
+    remote_sidecar_sha = "1" * 64
+    remote_sqlite_sha = "2" * 64
+    (reflib / ".data-catalog.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "data_packs": {
+                    "dbsnp-sqlite-hg38": {
+                        "version": "157",
+                        "min_app_version": "0.1.0",
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-common-2/dbsnp_common_hg38.rsid.sqlite.zst",
+                        "sha256": remote_sqlite_sha,
+                        "vcf_sha256": vcf_sha,
+                        "size": 240_000_000,
+                    },
+                    "dbsnp-sqlite-hg19": {
+                        "version": "157",
+                        "min_app_version": "99.0.0",
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-common-2/dbsnp_common_hg19.rsid.sqlite.zst",
+                        "sha256": "3" * 64,
+                        "vcf_sha256": vcf_sha,
+                    },
+                },
+                "genomes": [
+                    {
+                        "code": "hs38",
+                        "source": "GitHub",
+                        "final": "hs38.fa.gz",
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38.fa.gz",
+                        "sha256": fasta_sha,
+                        "min_app_version": "0.1.0",
+                        "sidecars": {
+                            "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-2/hs38.fa.gz.sidecars.tar.gz",
+                            "sha256": remote_sidecar_sha,
+                            "size": 111_111,
+                        },
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    remote_pin = prebuilt_indexes.lookup_genome_sidecars(
+        source="GitHub", fasta_sha256=fasta_sha, final="hs38.fa.gz", reflib_dir=reflib
+    )
+    assert remote_pin is not None and remote_pin.sha256 == remote_sidecar_sha
+    remote_db = prebuilt_indexes.lookup_dbsnp_sqlite(
+        "hg38", vcf_sha256=vcf_sha, release="157", reflib_dir=reflib
+    )
+    assert remote_db is not None and remote_db.sha256 == remote_sqlite_sha
+    assert (
+        prebuilt_indexes.lookup_dbsnp_sqlite(
+            "hg19", vcf_sha256=vcf_sha, release="157", reflib_dir=reflib
+        )
+        is None
+    )
+
+
+# --- Prebuilt FASTA sidecars: download, verification, extraction & fallback ---
+
+
+@needs_htslib
+def test_ref_get_uses_prebuilt_sidecars_and_skips_local_indexing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src_fasta = tmp_path / "src" / "mini.fa.gz"
+    src_fasta.parent.mkdir()
+    fasta_bytes, sig = _make_bgzf_fasta(src_fasta, large=True)
+    fasta_sha = hashlib.sha256(fasta_bytes).hexdigest()
+
+    # Build a real reproducible sidecar bundle using scripts/build_prebuilt_indexes.py.
+    out_dir = tmp_path / "built"
+    record = builder.build_sidecars(
+        "mini.fa.gz", out_dir, fasta=src_fasta, tag="reference-sidecars-test"
+    )
+    bundle_bytes = (out_dir / record["asset_name"]).read_bytes()
+    bundle_sha = record["sha256"]
+
+    with serving(data=None) as server:
+        server.files["mini.fa.gz"] = fasta_bytes
+        server.files[record["asset_name"]] = bundle_bytes
+        fasta_url = server.url_for("mini.fa.gz")
+        bundle_url = server.url_for(record["asset_name"])
+        _set_manifest(
+            monkeypatch,
+            tmp_path,
+            {
+                "schema_version": 1,
+                "genome_sidecars": {
+                    fasta_sha: {
+                        "final": "mini.fa.gz",
+                        "fasta_url": fasta_url,
+                        "url": bundle_url,
+                        "sha256": bundle_sha,
+                        "size": len(bundle_bytes),
+                    }
+                },
+                "dbsnp_sqlite": {},
+            },
+        )
+
+        # Ensure local samtools dict / faidx are NEVER invoked during install.
+        monkeypatch.setattr(
+            rp,
+            "_run_reference_tool",
+            lambda *_a, **_kw: pytest.fail(
+                "local indexing should be skipped when prebuilt sidecars succeed"
+            ),
+        )
+
+        lib = tmp_path / "reflib"
+        genome_row = {
+            "code": "mini",
+            "source": "GitHub",
+            "final": "mini.fa.gz",
+            "url": fasta_url,
+            "label": "Mini Test",
+            "md5": sig,
+            "sha256": fasta_sha,
+            "sn_count": 2,
+        }
+        assert rp.download_and_process_genome(genome_row, str(lib)) is True
+
+        installed = lib / "genomes" / "mini.fa.gz"
+        assert (
+            get_genome_status("mini.fa.gz", str(lib), require_gzi=True) == "installed"
+        )
+        assert Path(f"{installed}.fai").is_file()
+        assert Path(f"{installed}.gzi").is_file()
+        assert Path(reference_dict_path(installed)).is_file()
+        # Confirm samtools faidx region queries work using the prebuilt .fai + .gzi.
+        fetched = run_command(
+            [
+                get_tool_path("samtools") or "samtools",
+                "faidx",
+                str(installed),
+                "chrB:1-20",
+            ],
+            capture_output=True,
+        ).stdout
+        assert fetched.startswith(">chrB:1-20\n")
+        assert len(fetched.splitlines()[1]) == 20
+        # No leftover sidecar staging directories in genomes directory.
+        leftovers = [
+            p.name
+            for p in installed.parent.iterdir()
+            if p.name.startswith(".wgse_sidecars")
+        ]
+        assert leftovers == []
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    "failure_mode",
+    [
+        "missing_404",
+        "sha256_mismatch",
+        "corrupt_tar",
+        "path_traversal",
+        "symlink_entry",
+        "missing_gzi_member",
+        "dict_contig_mismatch",
+        "corrupt_gzi_offset",
+        "zero_gzi_on_multiblock",
+    ],
+)
+def test_ref_get_falls_back_to_local_generation_on_bad_sidecar_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_mode: str
+) -> None:
+    src_fasta = tmp_path / "src" / "mini.fa.gz"
+    src_fasta.parent.mkdir()
+    fasta_bytes, sig = _make_bgzf_fasta(src_fasta, large=True)
+    fasta_sha = hashlib.sha256(fasta_bytes).hexdigest()
+
+    out_dir = tmp_path / "built"
+    record = builder.build_sidecars(
+        "mini.fa.gz", out_dir, fasta=src_fasta, tag="reference-sidecars-test"
+    )
+    good_bundle = out_dir / record["asset_name"]
+
+    def _repack(transform: Any) -> bytes:
+        buf = io.BytesIO()
+        with (
+            tarfile.open(good_bundle, "r:gz") as src_tar,
+            gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0) as gz_out,
+            tarfile.open(fileobj=gz_out, mode="w") as dst_tar,
+        ):
+            transform(src_tar, dst_tar)
+        return buf.getvalue()
+
+    if failure_mode == "missing_404":
+        served_bytes: bytes | None = None
+        pinned_sha = record["sha256"]
+    elif failure_mode == "sha256_mismatch":
+        served_bytes = good_bundle.read_bytes()
+        pinned_sha = "0" * 64
+    elif failure_mode == "corrupt_tar":
+        served_bytes = b"not a valid tar.gz archive"
+        pinned_sha = hashlib.sha256(served_bytes).hexdigest()
+    elif failure_mode == "path_traversal":
+
+        def _trav(src_tar: tarfile.TarFile, dst_tar: tarfile.TarFile) -> None:
+            for member in src_tar.getmembers():
+                raw = src_tar.extractfile(member)
+                assert raw is not None
+                data = raw.read()
+                info = tarfile.TarInfo(
+                    name="../evil.fai" if member.name.endswith(".fai") else member.name
+                )
+                info.size = len(data)
+                dst_tar.addfile(info, io.BytesIO(data))
+
+        served_bytes = _repack(_trav)
+        pinned_sha = hashlib.sha256(served_bytes).hexdigest()
+    elif failure_mode == "symlink_entry":
+
+        def _sym(src_tar: tarfile.TarFile, dst_tar: tarfile.TarFile) -> None:
+            for member in src_tar.getmembers():
+                if member.name.endswith(".fai"):
+                    info = tarfile.TarInfo(name=member.name)
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = "/etc/passwd"
+                    dst_tar.addfile(info)
+                else:
+                    raw = src_tar.extractfile(member)
+                    assert raw is not None
+                    data = raw.read()
+                    info = tarfile.TarInfo(name=member.name)
+                    info.size = len(data)
+                    dst_tar.addfile(info, io.BytesIO(data))
+
+        served_bytes = _repack(_sym)
+        pinned_sha = hashlib.sha256(served_bytes).hexdigest()
+    elif failure_mode == "missing_gzi_member":
+
+        def _drop_gzi(src_tar: tarfile.TarFile, dst_tar: tarfile.TarFile) -> None:
+            for member in src_tar.getmembers():
+                if member.name.endswith(".gzi"):
+                    continue
+                raw = src_tar.extractfile(member)
+                assert raw is not None
+                data = raw.read()
+                info = tarfile.TarInfo(name=member.name)
+                info.size = len(data)
+                dst_tar.addfile(info, io.BytesIO(data))
+
+        served_bytes = _repack(_drop_gzi)
+        pinned_sha = hashlib.sha256(served_bytes).hexdigest()
+    elif failure_mode == "dict_contig_mismatch":
+
+        def _bad_dict(src_tar: tarfile.TarFile, dst_tar: tarfile.TarFile) -> None:
+            for member in src_tar.getmembers():
+                raw = src_tar.extractfile(member)
+                assert raw is not None
+                data = raw.read()
+                if member.name.endswith(".dict"):
+                    data = data.replace(b"SN:chrB", b"SN:chrWRONG")
+                info = tarfile.TarInfo(name=member.name)
+                info.size = len(data)
+                dst_tar.addfile(info, io.BytesIO(data))
+
+        served_bytes = _repack(_bad_dict)
+        pinned_sha = hashlib.sha256(served_bytes).hexdigest()
+    elif failure_mode == "corrupt_gzi_offset":
+
+        def _bad_gzi(src_tar: tarfile.TarFile, dst_tar: tarfile.TarFile) -> None:
+            for member in src_tar.getmembers():
+                raw = src_tar.extractfile(member)
+                assert raw is not None
+                data = raw.read()
+                if member.name.endswith(".gzi"):
+                    # Point to offset 5 (not a BGZF block boundary).
+                    data = struct.pack("<QQQ", 1, 5, 100)
+                info = tarfile.TarInfo(name=member.name)
+                info.size = len(data)
+                dst_tar.addfile(info, io.BytesIO(data))
+
+        served_bytes = _repack(_bad_gzi)
+        pinned_sha = hashlib.sha256(served_bytes).hexdigest()
+    else:  # zero_gzi_on_multiblock
+
+        def _zero_gzi(src_tar: tarfile.TarFile, dst_tar: tarfile.TarFile) -> None:
+            for member in src_tar.getmembers():
+                raw = src_tar.extractfile(member)
+                assert raw is not None
+                data = raw.read()
+                if member.name.endswith(".gzi"):
+                    data = struct.pack("<Q", 0)
+                info = tarfile.TarInfo(name=member.name)
+                info.size = len(data)
+                dst_tar.addfile(info, io.BytesIO(data))
+
+        served_bytes = _repack(_zero_gzi)
+        pinned_sha = hashlib.sha256(served_bytes).hexdigest()
+
+    with serving(data=None) as server:
+        server.files["mini.fa.gz"] = fasta_bytes
+        if served_bytes is not None:
+            server.files["mini.fa.gz.sidecars.tar.gz"] = served_bytes
+        fasta_url = server.url_for("mini.fa.gz")
+        bundle_url = server.url_for("mini.fa.gz.sidecars.tar.gz")
+        _set_manifest(
+            monkeypatch,
+            tmp_path,
+            {
+                "schema_version": 1,
+                "genome_sidecars": {
+                    fasta_sha: {
+                        "final": "mini.fa.gz",
+                        "fasta_url": fasta_url,
+                        "url": bundle_url,
+                        "sha256": pinned_sha,
+                        "size": len(served_bytes) if served_bytes else 1234,
+                    }
+                },
+                "dbsnp_sqlite": {},
+            },
+        )
+        lib = tmp_path / "reflib"
+        genome_row = {
+            "code": "mini",
+            "source": "GitHub",
+            "final": "mini.fa.gz",
+            "url": fasta_url,
+            "label": "Mini Test",
+            "md5": sig,
+            "sha256": fasta_sha,
+            "sn_count": 2,
+        }
+        assert rp.download_and_process_genome(genome_row, str(lib)) is True
+        installed = lib / "genomes" / "mini.fa.gz"
+        assert (
+            get_genome_status("mini.fa.gz", str(lib), require_gzi=True) == "installed"
+        )
+        assert Path(f"{installed}.fai").is_file()
+        assert Path(f"{installed}.gzi").is_file()
+        assert Path(reference_dict_path(installed)).is_file()
+
+
+@needs_htslib
+def test_ref_get_alt_mirror_and_custom_fasta_skip_prebuilt_sidecars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src_fasta = tmp_path / "src" / "mini.fa.gz"
+    src_fasta.parent.mkdir()
+    fasta_bytes, sig = _make_bgzf_fasta(src_fasta, large=False)
+    fasta_sha = hashlib.sha256(fasta_bytes).hexdigest()
+
+    with serving(data=None) as server:
+        server.files["mini.fa.gz"] = fasta_bytes
+        fasta_url = server.url_for("mini.fa.gz")
+        _set_manifest(
+            monkeypatch,
+            tmp_path,
+            {
+                "schema_version": 1,
+                "genome_sidecars": {
+                    fasta_sha: {
+                        "final": "mini.fa.gz",
+                        "fasta_url": fasta_url,
+                        "url": server.url_for("should-not-fetch.tar.gz"),
+                        "sha256": "a" * 64,
+                        "size": 100,
+                    }
+                },
+                "dbsnp_sqlite": {},
+            },
+        )
+        lib = tmp_path / "reflib"
+        alt_row = {
+            "code": "mini",
+            "source": "NIH-Alt",
+            "final": "mini.fa.gz",
+            "url": fasta_url,
+            "label": "Mini Alt",
+            "md5": sig,
+            "sha256": "",
+        }
+        assert rp.download_and_process_genome(alt_row, str(lib)) is True
+        assert all("should-not-fetch" not in str(req) for req in server.requests)
+        assert (
+            get_genome_status("mini.fa.gz", str(lib), require_gzi=True) == "installed"
+        )
+
+    # Custom/uncataloged FASTA processed directly also generates locally.
+    custom = tmp_path / "custom.fa.gz"
+    custom.write_bytes(fasta_bytes)
+    assert rp.process_reference_file(str(custom)) is True
+    assert Path(f"{custom}.fai").is_file()
+    assert Path(f"{custom}.gzi").is_file()
+    assert Path(reference_dict_path(custom)).is_file()
+
+
+@needs_htslib
+def test_prebuilt_sidecars_cancel_stops_without_local_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "mini.fa.gz"
+    fasta_bytes, sig = _make_bgzf_fasta(fasta, large=False)
+    fasta_sha = hashlib.sha256(fasta_bytes).hexdigest()
+    cancel = threading.Event()
+    pin = prebuilt_indexes.SidecarBundlePin(
+        url="https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/mini.fa.gz.sidecars.tar.gz",
+        sha256="a" * 64,
+        fasta_sha256=fasta_sha,
+    )
+
+    def _cancel_download(*_args: object, **_kwargs: object) -> bool:
+        cancel.set()
+        return False
+
+    monkeypatch.setattr(rp, "download_file", _cancel_download)
+    monkeypatch.setattr(
+        rp,
+        "_run_reference_tool",
+        lambda *_a, **_kw: pytest.fail("cancelled install must not fall back locally"),
+    )
+    assert (
+        rp.process_reference_file(
+            str(fasta),
+            cancel_event=cancel,
+            sidecar_pin=pin,
+            expected_signature=sig,
+        )
+        is False
+    )
+    assert not Path(f"{fasta}.fai").exists()
+
+
+# --- Prebuilt dbSNP SQLite: download, verification, decompression & fallback --
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("build", "fmt"), [("hg38", "zst"), ("hg19", "gz"), ("t2t", "zst")]
+)
+def test_dbsnp_install_uses_prebuilt_sqlite_and_skips_local_build(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    build: str,
+    fmt: str,
+) -> None:
+    vcf_path, vcf_bytes, tbi_bytes = _make_bgzf_vcf(tmp_path / "src")
+    vcf_sha = hashlib.sha256(vcf_bytes).hexdigest()
+    tbi_sha = hashlib.sha256(tbi_bytes).hexdigest()
+
+    built_dir = tmp_path / "built"
+    record = builder.build_dbsnp_index(
+        build, built_dir, vcf=vcf_path, fmt=fmt, allow_unpinned=True
+    )
+    archive_bytes = (built_dir / record["asset_name"]).read_bytes()
+
+    with serving(data=None) as server:
+        server.files[f"dbsnp_{build}.vcf.gz"] = vcf_bytes
+        server.files[f"dbsnp_{build}.vcf.gz.tbi"] = tbi_bytes
+        server.files[record["asset_name"]] = archive_bytes
+        vcf_url = server.url_for(f"dbsnp_{build}.vcf.gz")
+        sqlite_url = server.url_for(record["asset_name"])
+        monkeypatch.setitem(dbsnp.DBSNP_SOURCES, build, (vcf_url, vcf_sha))
+        monkeypatch.setitem(dbsnp.DBSNP_INDEX_SHA256, f"{vcf_url}.tbi", tbi_sha)
+        monkeypatch.setitem(dbsnp.DBSNP_SIZES, vcf_url, len(vcf_bytes))
+        _set_manifest(
+            monkeypatch,
+            tmp_path,
+            {
+                "schema_version": 1,
+                "genome_sidecars": {},
+                "dbsnp_sqlite": {
+                    build: {
+                        "release": "157",
+                        "vcf_sha256": vcf_sha,
+                        "url": sqlite_url,
+                        "sha256": record["sha256"],
+                        "size": len(archive_bytes),
+                        "format": fmt,
+                        "uncompressed_sha256": record["uncompressed_sha256"],
+                        "uncompressed_size": record["uncompressed_size"],
+                    }
+                },
+            },
+        )
+        # Local builder MUST NOT run when the prebuilt SQLite succeeds.
+        monkeypatch.setattr(
+            dbsnp,
+            "build_rsid_sqlite",
+            lambda *_a, **_kw: pytest.fail("local SQLite build should be skipped"),
+        )
+
+        reflib = tmp_path / "reflib"
+        installed = dbsnp.install_dbsnp(reflib, (build,))
+        sqlite_dest = dbsnp.dbsnp_sqlite_path(reflib, build)
+        assert sqlite_dest in installed
+        assert sqlite_dest.is_file()
+        assert dbsnp.validate_rsid_sqlite(sqlite_dest, build)
+        assert dbsnp.rsid_sqlite_release(sqlite_dest) == "157"
+        assert dbsnp.lookup_rsid(sqlite_dest, "rs429358") == ("19", 44908684)
+        assert dbsnp.lookup_rsid(sqlite_dest, "rs777") == ("19", 44908684)
+        # No temp staging files left behind.
+        assert not [
+            p for p in sqlite_dest.parent.iterdir() if p.name.startswith(".dbsnp-")
+        ]
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    "failure_mode",
+    [
+        "missing_404",
+        "sha256_mismatch",
+        "corrupt_zst",
+        "wrong_uncompressed_sha256",
+        "wrong_build_sqlite",
+    ],
+)
+def test_dbsnp_falls_back_to_local_build_on_corrupt_or_missing_prebuilt_sqlite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_mode: str
+) -> None:
+    vcf_path, vcf_bytes, tbi_bytes = _make_bgzf_vcf(tmp_path / "src")
+    vcf_sha = hashlib.sha256(vcf_bytes).hexdigest()
+    tbi_sha = hashlib.sha256(tbi_bytes).hexdigest()
+
+    built_dir = tmp_path / "built"
+    build_for_archive = "hg19" if failure_mode == "wrong_build_sqlite" else "hg38"
+    record = builder.build_dbsnp_index(
+        build_for_archive, built_dir, vcf=vcf_path, fmt="zst", allow_unpinned=True
+    )
+    good_bytes = (built_dir / record["asset_name"]).read_bytes()
+
+    if failure_mode == "missing_404":
+        served: bytes | None = None
+        pin_sha = record["sha256"]
+        uncomp_sha = record["uncompressed_sha256"]
+    elif failure_mode == "sha256_mismatch":
+        served = good_bytes
+        pin_sha = "0" * 64
+        uncomp_sha = record["uncompressed_sha256"]
+    elif failure_mode == "corrupt_zst":
+        served = good_bytes[:-8]  # truncated zstd frame
+        pin_sha = hashlib.sha256(served).hexdigest()
+        uncomp_sha = None
+    elif failure_mode == "wrong_uncompressed_sha256":
+        served = good_bytes
+        pin_sha = record["sha256"]
+        uncomp_sha = "f" * 64
+    else:  # wrong_build_sqlite
+        served = good_bytes
+        pin_sha = record["sha256"]
+        uncomp_sha = record["uncompressed_sha256"]
+
+    with serving(data=None) as server:
+        server.files["dbsnp_hg38.vcf.gz"] = vcf_bytes
+        server.files["dbsnp_hg38.vcf.gz.tbi"] = tbi_bytes
+        if served is not None:
+            server.files["dbsnp_common_hg38.rsid.sqlite.zst"] = served
+        vcf_url = server.url_for("dbsnp_hg38.vcf.gz")
+        sqlite_url = server.url_for("dbsnp_common_hg38.rsid.sqlite.zst")
+        monkeypatch.setitem(dbsnp.DBSNP_SOURCES, "hg38", (vcf_url, vcf_sha))
+        monkeypatch.setitem(dbsnp.DBSNP_INDEX_SHA256, f"{vcf_url}.tbi", tbi_sha)
+        monkeypatch.setitem(dbsnp.DBSNP_SIZES, vcf_url, len(vcf_bytes))
+        entry: dict[str, Any] = {
+            "release": "157",
+            "vcf_sha256": vcf_sha,
+            "url": sqlite_url,
+            "sha256": pin_sha,
+            "size": len(served) if served else 100,
+            "format": "zst",
+        }
+        if uncomp_sha is not None:
+            entry["uncompressed_sha256"] = uncomp_sha
+        _set_manifest(
+            monkeypatch,
+            tmp_path,
+            {
+                "schema_version": 1,
+                "genome_sidecars": {},
+                "dbsnp_sqlite": {"hg38": entry},
+            },
+        )
+
+        reflib = tmp_path / "reflib"
+        dbsnp.install_dbsnp(reflib, ("hg38",))
+        sqlite_dest = dbsnp.dbsnp_sqlite_path(reflib, "hg38")
+        assert dbsnp.validate_rsid_sqlite(sqlite_dest, "hg38")
+        assert dbsnp.lookup_rsid(sqlite_dest, "rs429358") == ("19", 44908684)
+
+
+@needs_htslib
+def test_dbsnp_offline_and_custom_vcf_fall_back_to_local_builder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vcf_path, vcf_bytes, tbi_bytes = _make_bgzf_vcf(tmp_path / "src")
+    vcf_sha = hashlib.sha256(vcf_bytes).hexdigest()
+
+    reflib = tmp_path / "reflib"
+    dest_vcf = dbsnp.dbsnp_vcf_path(reflib, "hg38")
+    dest_vcf.parent.mkdir(parents=True)
+    dest_vcf.write_bytes(vcf_bytes)
+    Path(f"{dest_vcf}.tbi").write_bytes(tbi_bytes)
+
+    vcf_url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-common-1/dbsnp157_common_hg38.vcf.gz"
+    monkeypatch.setitem(dbsnp.DBSNP_SOURCES, "hg38", (vcf_url, vcf_sha))
+    monkeypatch.setitem(dbsnp.DBSNP_SIZES, vcf_url, len(vcf_bytes))
+    _set_manifest(
+        monkeypatch,
+        tmp_path,
+        {
+            "schema_version": 1,
+            "genome_sidecars": {},
+            "dbsnp_sqlite": {
+                "hg38": {
+                    "release": "157",
+                    "vcf_sha256": vcf_sha,
+                    "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-common-1/dbsnp_common_hg38.rsid.sqlite.zst",
+                    "sha256": "a" * 64,
+                    "size": 100,
+                    "format": "zst",
+                }
+            },
+        },
+    )
+
+    # 1. Offline mode: network is blocked, so it falls back cleanly to local builder.
+    with network_options("off", False):
+        dbsnp.install_dbsnp(reflib, ("hg38",))
+    sqlite_dest = dbsnp.dbsnp_sqlite_path(reflib, "hg38")
+    assert dbsnp.validate_rsid_sqlite(sqlite_dest, "hg38")
+    assert dbsnp.lookup_rsid(sqlite_dest, "rs429358") == ("19", 44908684)
+
+    # 2. Custom/unpinned VCF (bytes differ from pin.vcf_sha256): skips prebuilt download.
+    sqlite_dest.unlink()
+    custom_vcf_text = _SAMPLE_VCF.replace("rs429358", "rs555555")
+    custom_dir = tmp_path / "custom"
+    custom_dir.mkdir()
+    _, custom_bytes, custom_tbi = _make_bgzf_vcf(custom_dir, custom_vcf_text)
+    dest_vcf.write_bytes(custom_bytes)
+    Path(f"{dest_vcf}.tbi").write_bytes(custom_tbi)
+    monkeypatch.setitem(dbsnp.DBSNP_SIZES, vcf_url, len(custom_bytes))
+    monkeypatch.setattr(
+        dbsnp,
+        "download_file",
+        lambda *_a, **_kw: pytest.fail("custom VCF must not download prebuilt SQLite"),
+    )
+    dbsnp.install_dbsnp(reflib, ("hg38",))
+    assert dbsnp.lookup_rsid(sqlite_dest, "rs555555") == ("19", 44908684)
+
+
+# --- Offline download plan & preflight size disclosure ------------------------
+
+
+def test_download_plan_discloses_pinned_sidecar_and_dbsnp_sqlite_sizes_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hs38_sha = "3006daf69d79db2ec6796937975015986f2114d1da145e5a838304945fe34d57"
+    hg38_vcf_sha = dbsnp.DBSNP_SOURCES["hg38"][1]
+    sidecar_size = 512_000
+    sqlite_size = 260_000_000
+    _set_manifest(
+        monkeypatch,
+        tmp_path,
+        {
+            "schema_version": 1,
+            "genome_sidecars": {
+                hs38_sha: {
+                    "final": "hs38.fa.gz",
+                    "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38.fa.gz",
+                    "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs38.fa.gz.sidecars.tar.gz",
+                    "sha256": "a" * 64,
+                    "size": sidecar_size,
+                }
+            },
+            "dbsnp_sqlite": {
+                "hg38": {
+                    "release": dbsnp.DBSNP_RELEASE,
+                    "vcf_sha256": hg38_vcf_sha,
+                    "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-common-1/dbsnp_common_hg38.rsid.sqlite.zst",
+                    "sha256": "b" * 64,
+                    "size": sqlite_size,
+                    "format": "zst",
+                }
+            },
+        },
+    )
+
+    guard = PathGuard([tmp_path])
+    ref_params = RefGetParams(genome="hs38", ref=tmp_path)
+    ref_plan = public_download_plan(ref_params, guard)
+    expected_ref = 791_434_568 + sidecar_size
+    assert ref_plan["download_bytes"] == expected_ref
+    assert estimate_downloads(ref_params, guard, set(), installer=True) == expected_ref
+
+    db_params = DataGetParams(dataset="dbsnp", build="hg38", ref=tmp_path)
+    db_files = resource_download_files(db_params)
+    assert len(db_files) == 3
+    db_plan = public_download_plan(db_params, guard)
+    expected_db = (
+        dbsnp.DBSNP_SIZES[dbsnp.DBSNP_SOURCES["hg38"][0]]
+        + dbsnp.DBSNP_SIZES[f"{dbsnp.DBSNP_SOURCES['hg38'][0]}.tbi"]
+        + sqlite_size
+    )
+    assert db_plan["download_bytes"] == expected_db
+
+
+# --- Reproducible build/publish script tests ----------------------------------
+
+
+@needs_htslib
+def test_build_script_is_reproducible_updates_catalog_and_supports_dry_run_publish(
+    tmp_path: Path,
+) -> None:
+    # 1. plan-sidecars deduplicates shared SHA-256 (HPPv1/HPPv11) and filters --skip-uploaded.
+    all_plan = builder.plan_sidecars()
+    assert len(all_plan) >= 20
+    assert len({row["sha256"] for row in all_plan}) == len(all_plan)
+    subset = builder.plan_sidecars(
+        only=["hs38.fa.gz", "hs37d5.fa.gz"], uploaded={"hs38.fa.gz.sidecars.tar.gz"}
+    )
+    assert [row["final"] for row in subset] == ["hs37d5.fa.gz"]
+
+    # 2. Reproducible sidecar bundle: two builds yield identical bytes and SHA-256.
+    src_fasta = tmp_path / "src" / "mini.fa.gz"
+    src_fasta.parent.mkdir()
+    _make_bgzf_fasta(src_fasta, large=True)
+    rec1 = builder.build_sidecars(
+        "mini.fa.gz", tmp_path / "run1", fasta=src_fasta, tag="reference-sidecars-1"
+    )
+    rec2 = builder.build_sidecars(
+        "mini.fa.gz", tmp_path / "run2", fasta=src_fasta, tag="reference-sidecars-1"
+    )
+    assert rec1["sha256"] == rec2["sha256"]
+    assert (tmp_path / "run1" / rec1["asset_name"]).read_bytes() == (
+        tmp_path / "run2" / rec2["asset_name"]
+    ).read_bytes()
+
+    # 3. Reproducible dbSNP SQLite build (.zst): two builds yield identical bytes and SHA-256.
+    vcf_path, _, _ = _make_bgzf_vcf(tmp_path / "vcf")
+    db1 = builder.build_dbsnp_index(
+        "hg38", tmp_path / "run1", vcf=vcf_path, fmt="zst", allow_unpinned=True
+    )
+    db2 = builder.build_dbsnp_index(
+        "hg38", tmp_path / "run2", vcf=vcf_path, fmt="zst", allow_unpinned=True
+    )
+    assert db1["sha256"] == db2["sha256"]
+    assert db1["uncompressed_sha256"] == db2["uncompressed_sha256"]
+    assert (tmp_path / "run1" / db1["asset_name"]).read_bytes() == (
+        tmp_path / "run2" / db2["asset_name"]
+    ).read_bytes()
+
+    # 4. update-catalog writes prebuilt_indexes.json and #3020 data-catalog fragment.
+    manifest = tmp_path / "prebuilt_indexes.json"
+    fragment = tmp_path / "data-catalog-fragment.json"
+    updated = builder.update_catalog(
+        [rec1, db1],
+        manifest_path=manifest,
+        data_catalog_fragment=fragment,
+        min_app_version="0.17.2",
+    )
+    assert rec1["fasta_sha256"] in updated["genome_sidecars"]
+    assert "hg38" in updated["dbsnp_sqlite"]
+    frag_data = json.loads(fragment.read_text(encoding="utf-8"))
+    assert "dbsnp-sqlite-hg38" in frag_data["data_packs"]
+    assert "genome-sidecars-mini.fa.gz" in frag_data["data_packs"]
+
+    # 5. notes & dry-run publish validate artifacts against records.
+    notes = builder.format_notes([rec1, db1])
+    assert rec1["sha256"] in notes
+    assert db1["sha256"] in notes
+    actions = builder.publish(
+        "prebuilt-test-1",
+        [
+            tmp_path / "run1" / f"{rec1['asset_name']}.json",
+            tmp_path / "run1" / f"{db1['asset_name']}.json",
+        ],
+        create_release=True,
+        dry_run=True,
+    )
+    assert any("gh release create prebuilt-test-1" in a for a in actions)
+    assert any("SHA256SUMS" in a for a in actions)
+
+    # Tampering with a staged artifact causes publish to abort before uploading.
+    (tmp_path / "run1" / rec1["asset_name"]).write_bytes(b"corrupted")
+    with pytest.raises(SystemExit, match="SHA-256 mismatch"):
+        builder.publish(
+            "prebuilt-test-1",
+            [tmp_path / "run1" / f"{rec1['asset_name']}.json"],
+            dry_run=True,
+        )
+
+
+def test_extract_sidecar_bundle_rejects_duplicate_and_extra_entries(
+    tmp_path: Path,
+) -> None:
+    archive = tmp_path / "bad.tar.gz"
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    with tarfile.open(archive, "w:gz") as tar:
+        for name in ("a.fai", "a.gzi", "a.dict", "extra.txt"):
+            info = tarfile.TarInfo(name=name)
+            data = b"x"
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    with pytest.raises(WGSExtractError, match="Unexpected file"):
+        ref_sidecars.extract_sidecar_bundle(archive, out_dir)
