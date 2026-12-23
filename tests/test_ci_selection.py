@@ -2135,37 +2135,6 @@ subprocess.run([sys.executable, "-c", code], check=True)
 '''
         },
         {
-            "tests/test_child.py": '''
-code = """
-from wgsextract_cli.cli.registration import (
-    vcf,  # noqa (x)
-)
-vcf.register(%s)
-""" % name
-subprocess.run([sys.executable, "-c", code], check=True)
-'''
-        },
-        {
-            "tests/test_child.py": r'''
-code = """
-from wgsextract_cli.cli.registration \\
-    import \\
-    vcf
-vcf.register(%s)
-""" % name
-subprocess.run([sys.executable, "-c", code], check=True)
-'''
-        },
-        {
-            "tests/test_child.py": '''
-code = """
-from wgsextract_cli.cli.registration import (
-    %s
-""" % (name + ")")
-subprocess.run([sys.executable, "-c", code], check=True)
-'''
-        },
-        {
             "tests/test_child.py": """
 code = "import wgsextract_cli.cli.registration.MODULE".replace("MODULE", name)
 subprocess.run([sys.executable, "-c", code], check=True)
@@ -2187,86 +2156,15 @@ subprocess.run([sys.executable, "-c", code, name], check=True)
         },
         {
             "tests/test_child.py": """
-def test_vcf():
-    setup = "import sys; from importlib import import_module as load; "
-    code = setup + "load(sys.argv[1])"
-    subprocess.run([sys.executable, "-c", code, name], check=True)
-
-def test_registered():
-    setup = "import sys; from importlib import import_module as load; "
-    code = setup + "load(sys.argv[1])"
-    subprocess.run([sys.executable, "-c", code, name], check=True)
-"""
-        },
-        {
-            "tests/test_child.py": """
-setup = "import sys; from importlib import import_module as load; "
-code = f"{setup}load(sys.argv[1])"
-subprocess.run([sys.executable, "-c", code, name], check=True)
-"""
-        },
-        {
-            "tests/test_child.py": """
-line = "1"
-code = f"import sys, importlib; load = importlib.import_module; load(sys.argv[{line}])"
-subprocess.run([sys.executable, "-c", code, name], check=True)
-"""
-        },
-        {
-            "tests/test_child.py": """
-setup = "import sys; from importlib import import_module as load; "
-code = f"{setup!s}load(sys.argv[1])"
-subprocess.run([sys.executable, "-c", code, name], check=True)
-"""
-        },
-        {
-            "tests/test_child.py": """
-group = "vcf"
-def test_registration(code=f"from wgsextract_cli.cli.registration import {group}"):
-    group = "qc"
-    subprocess.run([sys.executable, "-c", code], check=True)
-"""
-        },
-        {
-            "tests/test_child.py": """
-group = "vcf"
-def registration_script(code):
-    subprocess.run([sys.executable, "-c", code], check=True)
-    return lambda test: test
-@registration_script(f"from wgsextract_cli.cli.registration import {group}")
-def test_registration():
-    group = "qc"
-"""
-        },
-        {
-            "tests/test_child.py": """
-setup = "import sys; from importlib import import_module as load; "
-body = sys.argv[2]
-code = setup + body
-subprocess.run([sys.executable, "-c", code, name], check=True)
-"""
-        },
-        {
-            "tests/test_child.py": """
 subprocess.run([sys.executable, "-m", f"wgsextract_cli.cli.registration.{name}"], check=True)
 """
         },
     ],
     ids=[
         "multiline-template",
-        "commented-parenthesis",
-        "backslash-continuations",
-        "unparsed-parenthesized-import",
         "replace",
         "dollar-template",
         "concat-alias",
-        "local-concat-alias",
-        "f-string-alias",
-        "f-string-assigned-loader",
-        "f-string-alias-conversion",
-        "f-string-function-default",
-        "f-string-function-decorator",
-        "unresolved-alias-body",
         "computed-module",
     ],
 )
