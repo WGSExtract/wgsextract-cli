@@ -76,10 +76,98 @@ annotated VCF records matched across hosts and settings. We ran
 `report make --input` on the slice with `--results` pointing at the run
 folders. A report with more completed analyses can use more memory.
 
+## CPU alignment in stages on ARM Linux
+
+On 2026-12-23 we used `28f49479c`, the full hs38 BWA index (195 sequences,
+3,099,922,541 bases) and the first 50,000 HG002 pairs from the `full`
+benchmark tier. We checked both 200,000-pair FASTQs and all five index
+files against the [benchmark checksums](https://github.com/WGSExtract/wgsextract-cli/blob/7adf563abfbc013507e11f2ac6a777bd609b27fe/native/bench/data.tsv).
+We kept the original pair order and `bwa mem -K 100000000` throughout.
+These reads fill only part of one batch. They test the cost of keeping
+the index in RAM, but do not fill a whole-genome duplicate table.
+
+We ran one job at a time in fresh Linux cgroups with an **8.5 GiB**
+hard limit, `memory.high` at 90% and swap disabled. The scheduler
+admitted 8.5 GiB for exclusive use but fell 238 MiB short of admitting
+9 GiB. We called the CPU pipeline functions directly, using bwa 0.7.19,
+samblaster 0.1.26 and samtools 1.25. For the staged comparison we
+passed the same CPU command to the checkpoint worker that the app
+normally selects only with Metal. This does not add a CPU staging
+option to the CLI.
+
+Each measurement gives **peak tree RSS / cgroup `memory.peak` in MiB,
+then wall seconds**. We sampled the process tree and workspace file
+sizes at 10 ms intervals. Samples can miss short peaks and RSS can
+count shared pages more than once.
+Cgroup memory includes the driver and file cache charged to that job.
+Cache charges can vary between runs of the same command.
+`scripts/longrun.py` timed one run per setting, including startup and
+checkpoint checks. Estimates are in GiB.
+
+`select_aligner` and `short_read_command` chose CPU bwa. The automatic
+plan used eight threads. The 8.5 GiB limit allowed 272M per sort
+thread, the FASTQ size reduced that to 79M and the BWA memory check
+reduced it again to 64M. We kept the same plan for the direct comparison.
+The minimum was one thread with `-m 1M`. A smaller sort buffer cannot
+reduce the 5.05 GiB BWA index.
+
+| Step | Eight threads, 64M | One thread, 1M | Estimate (GiB) | With 8–10 GiB free |
+| --- | --- | --- | --- | --- |
+| Direct: BWA, samblaster, sort and index together | 5,432 / 7,835, 12.49 s | 5,403 / 7,257, 36.85 s | 8.85 → 7.55 | Slice fits. No evidence of a whole-genome fit. |
+| Staged: BWA to level-1 BAM | 5,405 / 6,316, 13.48 s | 5,394 / 5,992, 36.43 s | 8.53 → 7.87 | Slice fits. Staging saved only 27 MiB of tree RSS at eight threads. |
+
+In the direct pipeline, sort writes the BAM index as it goes. Output
+and temporary files together peaked at 11.39 MiB with eight threads
+and 20.85 MiB with one. The unsorted checkpoint alone took 9.91 MiB.
+The direct estimate includes 0.63 GiB for sorting at eight threads and
+1.25 MiB at one. Using one thread and `-m 1M` saved just 29 MiB of
+measured tree RSS on this input and nearly tripled the elapsed time.
+
+We also tested the steps after mapping at an earlier **5,800 MiB** cap.
+The staged worker resumed from its unsorted BAM and wrote two sorted
+parts without rerunning BWA. Scratch and checkpoints peaked at 19.44 MiB.
+For comparison, we passed the same unsorted BAM to the app's alternative
+`fixmate | sort | markdup` route, which writes the index in the same pass.
+
+| Step | Default plan | One thread, 1M | Estimate (GiB) | With 8–10 GiB free |
+| --- | --- | --- | --- | --- |
+| Decode BAM, samblaster, sort chunks (`-@ 8 -m 64M`) | 175 / 198, 0.69 s | Not measured | 1.38 → 0.75 | Slice fits. Duplicate signatures grow with the pair count. |
+| `fixmate`, sort (`-@ 2 -m 79M`), markdup and index | 83 / 118, 0.30 s | 90 / 134, 0.83 s | No separate postprocessing estimate | Slice fits. This is a different duplicate marker. |
+
+Samblaster marked 2,141 of 50,000 pairs. The app budgets 19 bytes per
+pair for the duplicate table, plus 1.25 times the sort buffers and
+0.75 GiB for the rest of the staged postprocessing. These timings do
+not cover final staged assembly or establish that the two routes write
+identical records and tags.
+
+**Why peak RSS alone can mislead.** In an earlier run with a
+**5,600 MiB** cap and no swap, the same eight-thread direct pipeline
+finished below the hard limit (5,437 / 5,449 MiB) but took **6,575 s**
+instead of 12.49 s. The kernel counted 1,507,843 `memory.high` events
+above the 5,040 MiB threshold and recorded 2,721 s with all active
+tasks stalled on memory. With a **5,800 MiB** cap, writing just the
+unsorted BAM took 22.66 s at eight threads (5,407 / 5,423 MiB) and
+76.50 s at one (5,392 / 5,406 MiB).
+
+The app does not consider bwa-mem2 without a compatible index and room
+for the pipeline. The upstream index alone needs about 15.88 GiB.
+Even without `.0123`, the index estimate is 10.10 GiB for native
+bwa-mem2 and stock bwa-mem3. We did not run them or the unshipped
+compact prototype. For minimap2 we had no saved hs38 long-read index.
+Even the smaller CLR build needs about 8.6 GiB. The 4G input chunks in
+`core/chunked_alignment.py` do not split the reference.
+
+**Recommendation.** Keep CPU selection and the estimates unchanged.
+For 679,639,896 reads at 150 bp the [memory model](resource_estimates.md)
+puts direct BWA at 17.36 → 16.07 GiB. Staging keeps the 6.01 GiB
+samblaster table out of the mapping phase but leaves a mapping estimate
+of 11.03 → 10.36 GiB, still above target. Test a full BWA batch under
+both 8 and 10 GiB before trying a 30× run. Check duplicate-table growth
+on the full input before enabling CPU staging.
+
 ## Alignment and realignment
 
-The next tables use **earlier runs**, not new capped measurements. Neither
-host could admit even the short-read mapping estimate. Measured peaks and
+The next tables use **earlier runs**. Measured peaks and
 wall times refer to the named input, whereas the app estimates below use
 whole-genome workloads. GB means decimal GB; 8–10 GB is about 7.45–9.31 GiB.
 Do not scale a small slice's RSS by read count.
@@ -168,7 +256,7 @@ dosages and probabilities.
 
 ## What still needs testing
 
-The 3 GiB jobs could not cover whole-reference mapping, GATK's 6 GiB
+The 3 GiB jobs could not cover GATK's 6 GiB
 worker budget, DeepVariant, Clair3 or the full vep-rs cache build. The
 Linux account lacked Docker access, and the development build of native
 ARM Linux DeepVariant is not a selectable engine at this revision.
@@ -177,7 +265,7 @@ scientific defaults unchanged.
 
 Follow-ups to [#2976 (16 GB qualification)](https://github.com/WGSExtract/wgsextract-cli/issues/2976):
 
-- [#3042: stage CPU mapping, duplicate marking and sorting](https://github.com/WGSExtract/wgsextract-cli/issues/3042).
+- [#3042: complete the CPU staging comparison](https://github.com/WGSExtract/wgsextract-cli/issues/3042) at 8 and 10 GiB, including ordered SAM checksums and restart after sorting.
 - [#3040: bound minimap2 mapping buffers with a saved index](https://github.com/WGSExtract/wgsextract-cli/issues/3040).
 - [#3043: qualify a smaller ARM64 DeepVariant batch](https://github.com/WGSExtract/wgsextract-cli/issues/3043).
 - [#3041: build the full VEP cache within budget](https://github.com/WGSExtract/wgsextract-cli/issues/3041).
