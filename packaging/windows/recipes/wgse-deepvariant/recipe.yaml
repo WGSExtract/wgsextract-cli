@@ -20,6 +20,7 @@ source:
       - ../htslib/patches/0002-vector-bam-sequence-packing.patch
       - ../htslib/patches/1.25/0003-reuse-cram-buffers.patch
       - ../htslib/patches/0004-cram-reference-paths.patch
+      - patches/0001-read-local-files-only.patch
   - url: https://github.com/microsoft/onnxruntime/releases/download/v${{ onnxruntime }}/onnxruntime-win-x64-${{ onnxruntime }}.zip
     sha256: 5869e26bb25314375f2d5ef1877e3ea06b1543d6c710e6e4a1ec2f7177ab4b2c
     target_directory: ort

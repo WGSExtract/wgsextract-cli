@@ -432,7 +432,7 @@ its output has to match the same hashes in `weights-sha256.txt`.
 
 [`packaging/windows/recipes/wgse-deepvariant`](../../packaging/windows/recipes/wgse-deepvariant/recipe.yaml)
 builds it with MSYS2's UCRT64 GCC. htslib has the same Windows patches as the
-other native Windows tools, and abseil, protobuf, re2 and Boost are the pinned
+other native Windows tools plus one that removes its socket code, and abseil, protobuf, re2 and Boost are the pinned
 sources of the macOS build, all linked statically. On top of the common
 patches it applies those in [`windows/patches`](windows/patches):
 
@@ -446,8 +446,8 @@ patches it applies those in [`windows/patches`](windows/patches):
 
 The package has Microsoft's ONNX Runtime 1.31.1 CPU library under a name of its
 own and depends on conda-forge's `vc14_runtime`. The build runs the ploidy check
-and the bitwise dense-layer check, and stops if a program or library imports a
-DLL that neither Windows nor the package provides, or one for network access.
+and the bitwise dense-layer check. It stops if the program or ONNX Runtime
+imports any DLL outside a short list, which has no Winsock or other network DLL.
 Reads and references must be local files.
 
 With `MSYS2_ROOT` naming an MSYS2 installation that has the packages in
