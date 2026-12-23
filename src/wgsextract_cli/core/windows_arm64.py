@@ -5,21 +5,25 @@ import os
 import shutil
 import struct
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 IMAGE_FILE_MACHINE_ARM64 = 0xAA64
 # Haplogrep 3 and haplocheck align FASTA input with JBWA's foreign JNI kernels.
 FASTA_SUFFIXES = (".fasta", ".fa", ".fas", ".fasta.gz", ".fa.gz")
-BATCH_SUFFIXES = (".cmd", ".bat")
 
 
 def windows_tool_name(program: str) -> str:
     """The tool ``program`` names: ``C:\\x\\GATK.cmd`` is ``gatk``."""
-    name = program.replace("\\", "/").rsplit("/", 1)[-1].lower()
-    for suffix in (".exe", *BATCH_SUFFIXES):
-        if name.endswith(suffix):
-            return name.removesuffix(suffix)
-    return name
+    return PureWindowsPath(program).stem.lower()
+
+
+def _is_script(path: Path) -> bool:
+    """Whether ``path`` holds no program image, whatever its name says. Windows
+    gives such a file to its own interpreter. A broken .exe is not a script."""
+    if path.suffix.lower() in (".exe", ".com"):
+        return False
+    with path.open("rb") as stream:
+        return stream.read(2) != b"MZ"
 
 
 def windows_native_machine() -> int | None:
@@ -127,8 +131,7 @@ def assert_native_windows_command(command: list[str]) -> None:
             "are not qualified"
         )
     executable = Path(shutil.which(command[0]) or command[0])
-    # Windows runs a batch file with its own cmd.exe: there is no PE to check.
-    if executable.suffix.lower() not in BATCH_SUFFIXES and executable.is_file():
+    if executable.is_file() and not _is_script(executable):
         assert_arm64_pe(executable)
 
 

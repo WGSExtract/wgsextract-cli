@@ -228,7 +228,7 @@ def test_arm64_runtime_rejects_configured_x64_binary_before_launch(
     _launches([binary, "mem"])
 
 
-@pytest.mark.parametrize("name", ["tool.cmd", "TOOL.BAT"])
+@pytest.mark.parametrize("name", ["tool.cmd", "TOOL.BAT", "test.Ps1", "tool.VBS"])
 def test_3004_arm64_runtime_starts_batch_wrappers(
     name: str,
     tmp_path: Path,
@@ -245,7 +245,39 @@ def test_3004_arm64_runtime_starts_batch_wrappers(
     assert command == [str(wrapper), "two words"]
 
 
-@pytest.mark.parametrize("name", ["gatk.cmd", "GATK.bat"])
+@pytest.mark.parametrize("name", ["tool.cmd", "TOOL.BAT", "tool.Ps1"])
+def test_3004_arm64_checks_a_program_image_named_like_a_script(
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _native_arm64_python: None,
+) -> None:
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
+    binary = tmp_path / name
+    _write_pe(binary, 0x8664)
+    try:
+        utils._normalize_subprocess_cmd([str(binary)])
+    except WGSExtractError as error:
+        assert "native ARM64 requires" in str(error)
+    else:
+        pytest.fail("an x64 program passed as a script")
+
+
+@pytest.mark.parametrize("content", [b"", b"not a PE"])
+def test_3004_arm64_does_not_take_a_broken_program_for_a_script(
+    content: bytes,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _native_arm64_python: None,
+) -> None:
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
+    binary = tmp_path / "tool.EXE"
+    binary.write_bytes(content)
+    with pytest.raises(WGSExtractError, match="missing DOS header"):
+        utils._normalize_subprocess_cmd([str(binary)])
+
+
+@pytest.mark.parametrize("name", ["gatk.cmd", "GATK.bat", "gatk.Ps1"])
 def test_3004_arm64_batch_wrapper_does_not_hide_an_unsupported_tool(
     name: str,
     tmp_path: Path,
@@ -259,7 +291,9 @@ def test_3004_arm64_batch_wrapper_does_not_hide_an_unsupported_tool(
         utils.run_command([str(wrapper), "HaplotypeCaller"])
 
 
-@pytest.mark.parametrize("wrapper", ["wsl.exe", "bash.exe", "docker.exe", "docker.cmd"])
+@pytest.mark.parametrize(
+    "wrapper", ["wsl.exe", "bash.exe", "docker.exe", "docker.cmd", "docker.Ps1"]
+)
 def test_arm64_runtime_rejects_non_native_tool_substitutes(
     wrapper: str, monkeypatch: pytest.MonkeyPatch, _native_arm64_python: None
 ) -> None:
