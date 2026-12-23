@@ -642,12 +642,6 @@ def publish(
         assets.append((asset_path, expected))
 
     notes_text = format_notes(records)
-    sums_lines = [
-        f"{digest}  {path.name}"
-        for path, digest in sorted(assets, key=lambda item: item[0].name)
-    ]
-    sums_text = "\n".join(sums_lines) + "\n"
-
     actions: list[str] = []
     if dry_run:
         if create_release:
@@ -663,8 +657,6 @@ def publish(
 
     with tempfile.TemporaryDirectory(prefix=".prebuilt-publish-") as work:
         work_dir = Path(work)
-        sums_path = work_dir / "SHA256SUMS"
-        sums_path.write_text(sums_text, encoding="utf-8", newline="\n")
         notes_path = work_dir / "notes.md"
         notes_path.write_text(notes_text, encoding="utf-8", newline="\n")
 
@@ -698,10 +690,10 @@ def publish(
         for asset_path, _ in assets:
             _gh("release", "upload", tag, str(asset_path), *upload_flags)
             actions.append(f"uploaded {asset_path.name}")
-        _gh("release", "upload", tag, str(sums_path), "--clobber")
-        actions.append("uploaded SHA256SUMS")
 
-        # Verify GitHub's recorded SHA-256 digests match every uploaded artifact.
+        # Verify GitHub's recorded SHA-256 digests match every uploaded artifact,
+        # and regenerate SHA256SUMS across all release assets so partial uploads
+        # to an existing tag preserve earlier checksum entries.
         release_info = json.loads(_gh("release", "view", tag, "--json", "assets"))
         by_name = {asset["name"]: asset for asset in release_info.get("assets", [])}
         for asset_path, expected in assets:
@@ -711,6 +703,24 @@ def publish(
                     f"Published digest mismatch for {asset_path.name}: "
                     f"expected sha256:{expected}, got {remote_digest!r}"
                 )
+        merged_sums: dict[str, str] = {}
+        for name, asset in by_name.items():
+            if name == "SHA256SUMS":
+                continue
+            remote_digest = str(asset.get("digest") or "")
+            if re.fullmatch(r"sha256:[0-9a-f]{64}", remote_digest, re.IGNORECASE):
+                merged_sums[name] = remote_digest.split(":", 1)[1].lower()
+        for asset_path, expected in assets:
+            merged_sums[asset_path.name] = expected
+        sums_path = work_dir / "SHA256SUMS"
+        merged_lines = [
+            f"{digest}  {name}" for name, digest in sorted(merged_sums.items())
+        ]
+        sums_path.write_text(
+            "\n".join(merged_lines) + "\n", encoding="utf-8", newline="\n"
+        )
+        _gh("release", "upload", tag, str(sums_path), "--clobber")
+        actions.append("uploaded SHA256SUMS")
         if exists:
             _gh("release", "edit", tag, "--notes-file", str(notes_path))
             actions.append(f"updated release notes for {tag}")

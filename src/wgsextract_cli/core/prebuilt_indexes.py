@@ -19,6 +19,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from wgsextract_cli import __version__
+from wgsextract_cli.core import online_only
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 
 MANIFEST = Path(__file__).parents[1] / "assets" / "prebuilt_indexes.json"
 DATA_CATALOG_FILENAME = ".data-catalog.json"
@@ -61,12 +63,24 @@ def _valid_sha256(value: object) -> str | None:
     return normalized if _SHA256_RE.fullmatch(normalized) else None
 
 
+def _safe_urlsplit(url: str) -> Any:
+    try:
+        return urlsplit(url)
+    except ValueError:
+        return None
+
+
 def _valid_https_url(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     url = value.strip()
-    parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.netloc or any(c.isspace() for c in url):
+    parsed = _safe_urlsplit(url)
+    if (
+        parsed is None
+        or parsed.scheme != "https"
+        or not parsed.netloc
+        or any(c.isspace() for c in url)
+    ):
         return None
     return url
 
@@ -76,8 +90,8 @@ def _valid_download_url(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     url = value.strip()
-    parsed = urlsplit(url)
-    if not parsed.netloc or any(c.isspace() for c in url):
+    parsed = _safe_urlsplit(url)
+    if parsed is None or not parsed.netloc or any(c.isspace() for c in url):
         return None
     if parsed.scheme == "https":
         return url
@@ -96,7 +110,10 @@ def _infer_compression_format(url: str, declared: object) -> str | None:
     if isinstance(declared, str) and declared.strip():
         fmt = declared.strip().lower().lstrip(".")
         return fmt if fmt in {"zst", "gz"} else None
-    lowered = urlsplit(url).path.lower()
+    parsed = _safe_urlsplit(url)
+    if parsed is None:
+        return None
+    lowered = parsed.path.lower()
     if lowered.endswith(".zst") or lowered.endswith(".zstd"):
         return "zst"
     if lowered.endswith(".gz"):
@@ -225,14 +242,15 @@ def _read_cached_data_catalog(reflib_dir: str | Path | None) -> dict[str, Any] |
         return None
     candidate = Path(reflib_dir) / DATA_CATALOG_FILENAME
     try:
-        info = candidate.lstat()
-    except OSError:
-        return None
-    if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_CATALOG_BYTES:
-        return None
-    try:
-        data = json.loads(candidate.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        with online_only.local_reads_only():
+            if not online_only.may_read(candidate):
+                return None
+            info = candidate.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_CATALOG_BYTES:
+                return None
+            with online_only.reference_read(candidate):
+                data = json.loads(candidate.read_text(encoding="utf-8"))
+    except (OSError, ValueError, OnlineOnlyError):
         return None
     if not isinstance(data, dict) or data.get("schema_version") != 1:
         return None

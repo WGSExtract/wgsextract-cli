@@ -210,7 +210,9 @@ def public_download_plan(
             sidecar_bytes = sidecar_pin.size or transfer_bytes(
                 [sidecar_pin.url], known_sizes
             )
-            if sidecar_bytes is not None:
+            if sidecar_bytes is None:
+                size = None
+            else:
                 size = (
                     size + sidecar_bytes if size + sidecar_bytes <= 2**53 - 1 else None
                 )

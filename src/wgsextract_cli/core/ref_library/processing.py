@@ -655,6 +655,7 @@ def _prepare_genome_checked(
     uri = Path(os.path.abspath(final_path)).as_uri() if staging is not None else None
     status = get_genome_status(genome_data["final"], reflib_dir)
     processed = False
+    fasta_verified_for_sidecars = False
     # The recompressed FASTA no longer matches the download's checksum.
     record: _RecompressionRecord | None = None
     expected_signature = str(genome_data.get("md5") or "") or None
@@ -759,6 +760,7 @@ def _prepare_genome_checked(
                 manifest_for=manifest_for,
             ):
                 return False
+            fasta_verified_for_sidecars = bool(expected)
             if staging is None:
                 manifest_path(Path(final_path)).unlink(missing_ok=True)
             if cancel_event and cancel_event.is_set():
@@ -787,7 +789,7 @@ def _prepare_genome_checked(
                 reference_uri=uri,
                 expected_identity=download_identity,
                 after_recompress=record.write if record else None,
-                sidecar_pin=sidecar_pin,
+                sidecar_pin=sidecar_pin if fasta_verified_for_sidecars else None,
                 expected_signature=expected_signature,
                 progress_callback=progress_callback,
             ):

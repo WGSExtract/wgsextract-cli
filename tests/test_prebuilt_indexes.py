@@ -1009,3 +1009,256 @@ def test_bundled_prebuilt_catalog_covers_all_github_genomes_and_dbsnp_builds() -
             db_pin.uncompressed_size is not None
             and db_pin.uncompressed_size > db_pin.size
         )
+
+
+@needs_htslib
+def test_ref_get_skips_prebuilt_sidecars_for_already_installed_unchecked_fasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An already-installed reference (e.g. from an -Alt mirror) is not verified
+    against the GitHub FASTA SHA-256, so prebuilt sidecars must not overwrite its indexes."""
+    src_fasta = tmp_path / "src" / "mini.fa.gz"
+    src_fasta.parent.mkdir()
+    fasta_bytes, sig = _make_bgzf_fasta(src_fasta, large=False)
+    github_sha = "f" * 64  # Different from the already-installed FASTA bytes.
+
+    lib = tmp_path / "reflib"
+    genomes_dir = lib / "genomes"
+    genomes_dir.mkdir(parents=True)
+    installed = genomes_dir / "mini.fa.gz"
+    installed.write_bytes(fasta_bytes)
+    assert rp.process_reference_file(str(installed)) is True
+    assert get_genome_status("mini.fa.gz", str(lib), require_gzi=True) == "installed"
+
+    _set_manifest(
+        monkeypatch,
+        tmp_path,
+        {
+            "schema_version": 1,
+            "genome_sidecars": {
+                github_sha: {
+                    "final": "mini.fa.gz",
+                    "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/mini.fa.gz",
+                    "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/mini.fa.gz.sidecars.tar.gz",
+                    "sha256": "a" * 64,
+                    "size": 1234,
+                }
+            },
+            "dbsnp_sqlite": {},
+        },
+    )
+    monkeypatch.setattr(
+        rp,
+        "install_prebuilt_sidecars",
+        lambda *_a, **_kw: pytest.fail(
+            "prebuilt sidecars must not run on unchecked already-installed FASTA"
+        ),
+    )
+    genome_row = {
+        "code": "mini",
+        "source": "GitHub",
+        "final": "mini.fa.gz",
+        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/mini.fa.gz",
+        "label": "Mini GitHub",
+        "md5": sig,
+        "sha256": github_sha,
+    }
+    assert rp.download_and_process_genome(genome_row, str(lib), restart=False) is True
+
+
+def test_prebuilt_catalog_ignores_malformed_urls_and_cloud_placeholders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import online_only
+
+    fasta_sha = "a" * 64
+    bundled_sidecar_sha = "b" * 64
+    vcf_sha = "c" * 64
+    bundled_sqlite_sha = "d" * 64
+    _set_manifest(
+        monkeypatch,
+        tmp_path,
+        {
+            "schema_version": 1,
+            "genome_sidecars": {
+                fasta_sha: {
+                    "final": "hs38.fa.gz",
+                    "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38.fa.gz",
+                    "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-1/hs38.fa.gz.sidecars.tar.gz",
+                    "sha256": bundled_sidecar_sha,
+                    "size": 300_000,
+                }
+            },
+            "dbsnp_sqlite": {
+                "hg38": {
+                    "release": "157",
+                    "vcf_sha256": vcf_sha,
+                    "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-sqlite-1/dbsnp_common_hg38.rsid.sqlite.zst",
+                    "sha256": bundled_sqlite_sha,
+                    "size": 300_000_000,
+                    "format": "zst",
+                }
+            },
+        },
+    )
+
+    reflib = tmp_path / "reflib"
+    reflib.mkdir()
+    catalog_file = reflib / ".data-catalog.json"
+    # Malformed URL authorities (which make urlsplit() raise ValueError) must be ignored.
+    catalog_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "data_packs": {
+                    "dbsnp-sqlite-hg38": {
+                        "version": "157",
+                        "min_app_version": "0.1.0",
+                        "url": "https://[broken",
+                        "sha256": "1" * 64,
+                        "vcf_sha256": vcf_sha,
+                    }
+                },
+                "genomes": [
+                    {
+                        "code": "hs38",
+                        "source": "GitHub",
+                        "final": "hs38.fa.gz",
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38.fa.gz",
+                        "sha256": fasta_sha,
+                        "min_app_version": "0.1.0",
+                        "sidecars": {
+                            "url": "https://[broken",
+                            "sha256": "2" * 64,
+                        },
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    sidecar_pin = prebuilt_indexes.lookup_genome_sidecars(
+        source="GitHub", fasta_sha256=fasta_sha, final="hs38.fa.gz", reflib_dir=reflib
+    )
+    assert sidecar_pin is not None and sidecar_pin.sha256 == bundled_sidecar_sha
+    db_pin = prebuilt_indexes.lookup_dbsnp_sqlite(
+        "hg38", vcf_sha256=vcf_sha, release="157", reflib_dir=reflib
+    )
+    assert db_pin is not None and db_pin.sha256 == bundled_sqlite_sha
+
+    # Cloud-placeholder .data-catalog.json must not be read/hydrated during offline lookup.
+    catalog_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "data_packs": {
+                    "dbsnp-sqlite-hg38": {
+                        "version": "157",
+                        "min_app_version": "0.1.0",
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-sqlite-9/dbsnp_common_hg38.rsid.sqlite.zst",
+                        "sha256": "9" * 64,
+                        "vcf_sha256": vcf_sha,
+                    }
+                },
+                "genomes": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        online_only, "may_read", lambda path: Path(path) != catalog_file
+    )
+    fallback_db = prebuilt_indexes.lookup_dbsnp_sqlite(
+        "hg38", vcf_sha256=vcf_sha, release="157", reflib_dir=reflib
+    )
+    assert fallback_db is not None and fallback_db.sha256 == bundled_sqlite_sha
+
+
+def test_public_download_plan_returns_none_when_sidecar_size_is_unknown(
+    tmp_path: Path,
+) -> None:
+    hs38_sha = "3006daf69d79db2ec6796937975015986f2114d1da145e5a838304945fe34d57"
+    (tmp_path / ".data-catalog.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "data_packs": {},
+                "genomes": [
+                    {
+                        "code": "hs38",
+                        "source": "GitHub",
+                        "final": "hs38.fa.gz",
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38.fa.gz",
+                        "sha256": hs38_sha,
+                        "min_app_version": "0.1.0",
+                        "sidecars": {
+                            "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-99/hs38.fa.gz.sidecars.tar.gz",
+                            "sha256": "e" * 64,
+                        },
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    guard = PathGuard([tmp_path])
+    params = RefGetParams(genome="hs38", ref=tmp_path)
+    plan = public_download_plan(params, guard)
+    assert plan["download_bytes"] is None
+    assert estimate_downloads(params, guard, set(), installer=True) is None
+
+
+def test_publish_preserves_existing_release_asset_checksums_in_sha256sums(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asset = tmp_path / "new.fa.gz.sidecars.tar.gz"
+    asset.write_bytes(b"new-bundle-bytes")
+    new_sha = hashlib.sha256(b"new-bundle-bytes").hexdigest()
+    old_sha = "1" * 64
+    rec = tmp_path / "new.fa.gz.sidecars.tar.gz.json"
+    rec.write_text(
+        json.dumps(
+            {
+                "kind": "genome_sidecars",
+                "final": "new.fa.gz",
+                "fasta_sha256": "2" * 64,
+                "asset_name": asset.name,
+                "sha256": new_sha,
+                "size": asset.stat().st_size,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    uploaded_sums: list[str] = []
+
+    def fake_run(*_args: object, **_kwargs: object) -> Any:
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+    def fake_gh(*args: str) -> str:
+        if args[:2] == ("release", "view"):
+            return json.dumps(
+                {
+                    "assets": [
+                        {
+                            "name": "earlier.fa.gz.sidecars.tar.gz",
+                            "digest": f"sha256:{old_sha}",
+                        },
+                        {"name": asset.name, "digest": f"sha256:{new_sha}"},
+                        {"name": "SHA256SUMS", "digest": f"sha256:{'0' * 64}"},
+                    ]
+                }
+            )
+        if args[:2] == ("release", "upload") and Path(args[3]).name == "SHA256SUMS":
+            uploaded_sums.append(Path(args[3]).read_text(encoding="utf-8"))
+        return ""
+
+    monkeypatch.setattr(builder.subprocess, "run", fake_run)
+    monkeypatch.setattr(builder, "_gh", fake_gh)
+
+    actions = builder.publish("reference-sidecars-1", [rec], clobber=True)
+    assert "uploaded SHA256SUMS" in actions
+    assert len(uploaded_sums) == 1
+    assert uploaded_sums[0] == (
+        f"{old_sha}  earlier.fa.gz.sidecars.tar.gz\n{new_sha}  {asset.name}\n"
+    )
