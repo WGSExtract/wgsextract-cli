@@ -177,22 +177,24 @@ def genome_asset_bytes(fasta: Path) -> int:
 
 def sequence_dictionary(fasta: PathInput) -> list[dict[str, str]] | None:
     """A FASTA's @SQ tags from its .dict, else from samtools dict (which reads
-    the whole FASTA to compute each sequence's M5); None if neither works."""
-    import subprocess
-
+    the whole FASTA to compute each sequence's M5); None for an empty dictionary."""
+    from wgsextract_cli.core.file_probes import checking
     from wgsextract_cli.core.utils import run_command
 
     dict_path = Path(reference_dict_path(fasta))
-    try:
-        if dict_path.is_file():
-            with online_only.reference_read(dict_path):
-                text = dict_path.read_text(encoding="utf-8")
-        else:
-            with online_only.reference_read(fasta):
-                cmd = ["samtools", "dict", fspath(fasta)]
-                text = run_command(cmd, capture_output=True).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
+    if dict_path.is_file():
+        with (
+            checking("the sequence dictionary", dict_path),
+            online_only.reference_read(dict_path),
+        ):
+            text = dict_path.read_text(encoding="utf-8")
+    else:
+        with (
+            checking("the sequence dictionary", fasta),
+            online_only.reference_read(fasta),
+        ):
+            cmd = ["samtools", "dict", fspath(fasta)]
+            text = run_command(cmd, capture_output=True).stdout
     return header_sequences(text) or None
 
 

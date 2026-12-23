@@ -87,7 +87,7 @@ def test_tool_diagnostic_preserves_result_and_exit(case, legacy, tmp_path, monke
         for path in tmp_path.glob("reference.fa*"):
             path.rename(folder / path.name)
         if case == "reads align":
-            ref.write_bytes(b"")  # unreadable dictionary, even on POSIX
+            ref.write_bytes(b"")  # empty dictionary on POSIX
     if case == "lineage mt":
         source = tmp_path / "sample.sam"
         source.write_text(
@@ -135,9 +135,17 @@ def test_tool_diagnostic_preserves_result_and_exit(case, legacy, tmp_path, monke
     if case.startswith("inspect"):
         assert actual.exit_code == 0
         if case == "inspect vcf":
-            assert "Counts not stored" in actual.text and actual.text == baseline.text
+            assert (
+                "Unknown" in actual.text
+                and "Counts not stored" not in actual.text
+                and actual.text == baseline.text
+            )
     else:
         assert actual.error and baseline.error
+        # samtools dict can succeed with an empty dictionary on the empty FASTA.
+        if case != "reads align":
+            assert actual.exit_code == 1
+            assert "Could not check" in actual.error.message
         assert actual.error.kind == baseline.error.kind
         assert (
             actual.error.message

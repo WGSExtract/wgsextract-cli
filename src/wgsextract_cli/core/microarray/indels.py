@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.microarray.aadr import aadr_lifter, aadr_panel
 from wgsextract_cli.core.microarray.formats import resolve_format_key
 from wgsextract_cli.core.microarray.identity import identity_policy
@@ -56,7 +57,7 @@ _HOM_REF_ALTS = frozenset({".", *SYMBOLIC_REFERENCE_ALTS})
 
 def prepare_indel_vcf(source: str, outdir: str) -> str:
     """Keep preparation local, including when a source is on read-only storage."""
-    if vcf_index_chromosomes(source):
+    if optional_probe(vcf_index_chromosomes, source):
         return source
     return indexed_vcf_copy(source, tempfile.mkdtemp(prefix="IndelInput_", dir=outdir))
 

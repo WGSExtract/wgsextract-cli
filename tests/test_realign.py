@@ -424,7 +424,9 @@ def roomy_disk(monkeypatch):
 @pytest.fixture
 def source(tmp_path):
     path = tmp_path / "x.bam"
-    path.write_bytes(b"data")
+    sam_to_bam(["@SQ\tSN:chr1\tLN:100"], path)
+    path.with_suffix(".sam").unlink()
+    Path(f"{path}.bai").unlink()
     return path
 
 

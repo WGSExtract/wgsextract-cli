@@ -19,6 +19,7 @@ from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.calling_reference import validate_calling_reference
+from wgsextract_cli.core.file_probes import ProbeError
 from wgsextract_cli.core.paths import append_suffix, expand_path
 from wgsextract_cli.core.ref_library.assets import fasta_build, read_fai_lengths
 from wgsextract_cli.core.ref_library.needs import (
@@ -61,9 +62,14 @@ def data_items(
     """The input, reference and annotation items of a command line, then
     every other file its options name."""
     items = input_items(command, args)
-    genome = genome_need(command, args)
-    if genome:
-        items += reference_items(genome, command)
+    try:
+        genome = genome_need(command, args)
+        if genome:
+            items += reference_items(genome, command)
+    except ProbeError as error:
+        items.append(
+            Item("reference", "reference genome", UNVERIFIED, detail=str(error))
+        )
     annotation = annotation_need(command, args)
     if annotation:
         items += [annotation_item(annotation), *_annotation_reference(annotation)]
@@ -152,7 +158,11 @@ def given_file_items(
 def _alignment_items(path: str, command: str) -> list[Item]:
     if not Path(path).is_file():
         return [Item("input", path, MISSING, detail="doesn't exist", path=path)]
-    if not get_bam_header(path):
+    try:
+        header = get_bam_header(path)
+    except ProbeError as error:
+        return [Item("input", path, UNVERIFIED, detail=str(error), path=path)]
+    if not header:
         return [
             Item(
                 "input",
@@ -300,19 +310,25 @@ def reference_items(need: GenomeNeed, command: str) -> list[Item]:
                 allow_reference_subset=command in SUBSET_REFERENCE_COMMANDS,
             )
             item.detail = "its sequences match the input's"
+        except ProbeError as error:
+            item.status, item.detail = UNVERIFIED, str(error)
         except WGSExtractError as error:
             item.status, item.detail = INCOMPATIBLE, str(error)
     elif not has_fai and not ordinary_gzip:
         item.status = UNVERIFIED
         item.detail = "no .fai to compare its sequences with the input's"
-    elif usable_fasta(fasta, need.input, get_bam_header(need.input)):
-        item.detail = "its sequences match the input's"
     else:
-        item.status = INCOMPATIBLE
-        item.detail = (
-            "its sequences don't match the input's: it isn't the reference the "
-            "input was aligned to"
-        )
+        try:
+            if usable_fasta(fasta, need.input, get_bam_header(need.input)):
+                item.detail = "its sequences match the input's"
+            else:
+                item.status = INCOMPATIBLE
+                item.detail = (
+                    "its sequences don't match the input's: it isn't the reference the "
+                    "input was aligned to"
+                )
+        except ProbeError as error:
+            item.status, item.detail = UNVERIFIED, str(error)
     return [item, *fasta_index_items(Path(fasta))]
 
 

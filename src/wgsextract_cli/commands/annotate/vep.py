@@ -30,6 +30,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.errors import CodedError
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.ref_library.assets import fasta_index_build, read_fai_lengths
@@ -303,7 +304,7 @@ def _vep_assembly(
     return (
         params.vep_assembly
         or _assembly_of(lib.build if vcf else lib.confirmed_build)
-        or (_assembly_of(get_vcf_build(vcf)) if vcf else None)
+        or (_assembly_of(optional_probe(get_vcf_build, vcf)) if vcf else None)
     )
 
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.paths import absolute_path, append_suffix
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import (
@@ -52,7 +53,7 @@ def _indexed_contigs(source: str) -> list[str]:
     if indexes and all(
         p.stat().st_mtime_ns >= Path(source).stat().st_mtime_ns for p in indexes
     ):
-        return vcf_index_chromosomes(source)
+        return optional_probe(vcf_index_chromosomes, source) or []
     return []
 
 

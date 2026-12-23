@@ -22,7 +22,6 @@ LOG_MESSAGES = {
     "generating_consensus": "Generating consensus FASTA to {output}...",
     "vcf_indexing": "Indexing VCF: {path}",
     "util_header_retry": "Header fetch failed with reference, retrying without reference...",
-    "util_header_failed": "Failed to fetch BAM header for {path}: {error}",
     "input_required": "--input is required.",
     "ref_required": "--ref is required.",
     "ref_required_for": "--ref is required for {task}.",
