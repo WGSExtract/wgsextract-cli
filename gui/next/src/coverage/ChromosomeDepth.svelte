@@ -43,6 +43,7 @@
   let hoveredBar: string | null = null;
   let tooltipHovered = false;
   let dismissedHoverBar: string | null = null;
+  let clippedHoverBar: string | null = null;
   let suppressFocusBar: string | null = null;
   let leaveTimer: ReturnType<typeof setTimeout> | null = null;
   let pointerDownBar: string | null = null;
@@ -76,6 +77,7 @@
     if (dismissCurrentHover && hoveredBar) {
       dismissedHoverBar = hoveredBar;
     }
+    clippedHoverBar = null;
     tooltipHovered = false;
     activeBar = null;
     activeMode = null;
@@ -138,7 +140,9 @@
       : true;
 
     if (!intersectsViewport || !intersectsPlot) {
+      const clippedHover = activeMode === "hover" ? hoveredBar : null;
       hideTooltip();
+      clippedHoverBar = clippedHover;
       return;
     }
 
@@ -212,6 +216,7 @@
 
   function handlePointerEnter(name: string, event: PointerEvent) {
     if (event.pointerType === "touch") return;
+    clippedHoverBar = null;
     clearLeaveTimer();
     hoveredBar = name;
     if (dismissedHoverBar === name) return;
@@ -220,10 +225,16 @@
     activeMode = "hover";
   }
 
+  function handlePointerMove(name: string, event: PointerEvent) {
+    // WebKit can keep the same hover target across scrolling or resizing without a new pointerenter.
+    if (clippedHoverBar === name && activeBar === null) handlePointerEnter(name, event);
+  }
+
   function handlePointerLeave(name: string, event: PointerEvent) {
     if (event.pointerType === "touch") return;
     if (hoveredBar === name) hoveredBar = null;
     if (dismissedHoverBar === name) dismissedHoverBar = null;
+    if (clippedHoverBar === name) clippedHoverBar = null;
     if (activeMode === "hover" && activeBar === name) {
       scheduleHoverClose(name);
     }
@@ -419,6 +430,7 @@
                     data-active={active ? "true" : undefined}
                     use:registerColumn={row.name}
                     onpointerenter={(event) => handlePointerEnter(row.name, event)}
+                    onpointermove={(event) => handlePointerMove(row.name, event)}
                     onpointerleave={(event) => handlePointerLeave(row.name, event)}
                     onpointerdown={(event) => handlePointerDown(row.name, event)}
                     onpointercancel={() => handlePointerCancel(row.name)}
