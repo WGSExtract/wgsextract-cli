@@ -1,2 +1,2 @@
 ## Fixed
-- Cancelling a job on macOS no longer reports a termination timeout just because `ps` is missing from the daemon’s PATH.
+- Cancelling a job on macOS no longer reports a timeout when the app can't find the system's `ps` tool ([#2958, cancelling jobs](https://github.com/WGSExtract/wgsextract-cli/issues/2958)).
