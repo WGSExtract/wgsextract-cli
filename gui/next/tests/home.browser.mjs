@@ -2929,6 +2929,24 @@ test("#3029: Move file offers the displayed owner only for conflicting catalog c
   }
 });
 
+test("#3029: Move file offers the displayed owner when the list may omit another claim", async (t) => {
+  const { url, people } = await sharedRealEditsPreview(t, { assignable: true });
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/library?include_unlisted=1", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), truncated: true } });
+  });
+  await page.goto(`${url}${personPage}`);
+  await page.getByLabel("Actions for fixture.cram").click();
+  await page.getByRole("button", { name: "Move to another person…" }).click();
+  const target = page.getByRole("dialog").getByRole("combobox");
+  await target.waitFor();
+  const options = await target.locator("option").allTextContents();
+  assert.ok(options.includes(people[0].name), `Truncated move targets: ${options}`);
+  await target.selectOption(personId);
+  assert.equal(await target.inputValue(), personId);
+});
+
 test("#2998: Move file names unrestored catalogs and offers a refresh", async (t) => {
   const { url } = await sharedRealEditsPreview(t, { assignable: true });
   const page = await (await openBrowser(t)).newPage();

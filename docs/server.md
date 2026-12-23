@@ -845,9 +845,12 @@ If a source catalog update fails, the server tries to restore every catalog
 it already saved. If any restore fails, it logs the failure and returns
 500 `ownership_restore_failed` with the affected catalog paths in `path`,
 separated by semicolons. Refresh the Library, then move the file again.
-If another catalog still claims the file, the Library marks it with
-`ownership_conflict: true`. You can choose the displayed owner again to
-release the other claims without moving the file to a third person.
+If the scan finds another catalog claiming the file, the Library marks it
+with `ownership_conflict: true`. Only the nearest enclosing catalog can claim
+a file by folder location. An explicit record or primary in any catalog
+still counts. When the list is incomplete, another claim may be outside the
+scan. In either case, you can choose the displayed owner again to release
+the other claims without moving the file to a third person.
 
 - To rename a person or change their note, send `{version, name, note}` to
   their edit route. Use an empty string to clear a note.

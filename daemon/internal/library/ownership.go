@@ -69,11 +69,26 @@ func (inv *mutationInventory) ownershipPerson(id string) *LibraryPerson {
 	return nil
 }
 
-func (entry *MyGenomesEntry) claimsFile(path, key string) bool {
+// A nested entry owns its own folder. An ancestor can still explicitly
+// record the file or name it as a primary.
+func nearestOwnershipCatalog(path string, catalogs map[string]*MyGenomesEntry) *MyGenomesEntry {
+	for dir := filepath.Dir(path); ; {
+		if entry := catalogs[dir]; entry != nil {
+			return entry
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		dir = parent
+	}
+}
+
+func (entry *MyGenomesEntry) claimsFile(key string, nearest *MyGenomesEntry) bool {
 	_, recorded := entry.OriginByPathKey[key]
 	_, primary := entry.PrimaryByPathKey[key]
 	_, excluded := entry.ExcludedPathKeys[key]
-	return recorded || primary || (!excluded && isPathWithinRoot(path, entry.Folder))
+	return recorded || primary || (entry == nearest && !excluded)
 }
 
 // Index only displayed files, so checking the listing for competing claims
@@ -94,14 +109,9 @@ func markOwnershipConflicts(people []LibraryPerson, locations map[string]string,
 			path := locations[file.ID]
 			key := PathKey(path)
 			displayed[key] = displayedFile{file, owner}
-			for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-				if entry := catalogs[dir]; entry != nil && entry != owner && !entry.Removed && entry.claimsFile(path, key) {
-					file.OwnershipConflict = true
-					break
-				}
-				if dir == filepath.Dir(dir) {
-					break
-				}
+			nearest := nearestOwnershipCatalog(path, catalogs)
+			if nearest != nil && nearest != owner && !nearest.Removed && nearest.claimsFile(key, nearest) {
+				file.OwnershipConflict = true
 			}
 		}
 	}
@@ -132,8 +142,9 @@ func (inv *mutationInventory) hasOtherClaim(path, personID string) bool {
 		return false
 	}
 	key := PathKey(path)
+	nearest := nearestOwnershipCatalog(path, inv.catalogByFolder)
 	for _, entry := range inv.allOverlays {
-		if !entry.Removed && PathKey(entry.Folder) != PathKey(dest.Folder) && entry.claimsFile(path, key) {
+		if !entry.Removed && PathKey(entry.Folder) != PathKey(dest.Folder) && entry.claimsFile(key, nearest) {
 			return true
 		}
 	}
@@ -146,12 +157,13 @@ func (inv *mutationInventory) ownershipSources(path string, dest *MyGenomesEntry
 		return nil, err
 	}
 	key := PathKey(path)
+	nearest := nearestOwnershipCatalog(path, inv.catalogByFolder)
 	var sources []*MyGenomesEntry
 	for _, entry := range inv.allOverlays {
 		if dest != nil && PathKey(entry.Folder) == PathKey(dest.Folder) {
 			continue
 		}
-		if !entry.claimsFile(path, key) {
+		if !entry.claimsFile(key, nearest) {
 			continue
 		}
 		if err := requireWritableCatalog(inv, entry.Folder, entry, action); err != nil {
@@ -203,9 +215,10 @@ func (inv *mutationInventory) transferOwnership(ctx context.Context, dest *MyGen
 	if ctx != nil {
 		ctx = context.WithoutCancel(ctx)
 	}
+	nearest := nearestOwnershipCatalog(rec.Path, inv.catalogByFolder)
 	for _, entry := range sources {
 		next := ownershipCopy(entry)
-		if !removeFilesFromEntryOpt(next, []string{rec.Path}, true) {
+		if !removeFilesFromEntryOpt(next, []string{rec.Path}, entry == nearest) {
 			continue
 		}
 		if err := WriteGenomeConfigConfined(ctx, next, inv.isOnlineOnly); err != nil {

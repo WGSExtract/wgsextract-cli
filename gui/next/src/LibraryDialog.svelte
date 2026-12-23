@@ -15,6 +15,7 @@
     type LibraryAction,
   } from "./library-edit.ts";
   import type { Person } from "./library.ts";
+  import { useLibraryCatalog } from "./library-catalog-context.ts";
   import { ownershipProblem } from "./library-limit.ts";
   import { message } from "./locale.ts";
   import PersonRemoveConfirm from "./routes/library/PersonRemoveConfirm.svelte";
@@ -40,6 +41,7 @@
     ) => void;
   } = $props();
   const { localDesktop, remote } = desktopLocation();
+  const catalog = useLibraryCatalog();
   const scope = new AbortController();
   let dialog: HTMLDialogElement;
   let confirmTitle = $state<HTMLHeadingElement>();
@@ -65,7 +67,9 @@
   const moveBlocked = $derived(action.kind === "move" && !targetPersonId && !newPersonName.trim());
   const moveTargets = $derived(
     action.kind === "move"
-      ? people.filter(({ id }) => action.file.ownership_conflict || id !== action.currentPersonId)
+      ? people.filter(
+          ({ id }) => catalog.truncated() || action.file.ownership_conflict || id !== action.currentPersonId
+        )
       : []
   );
   const localFilePath = $derived(
@@ -104,7 +108,9 @@
       relationship = action.person.relationship ?? "";
       firstTested = action.person.first_tested ?? "";
     } else if (action.kind === "move") {
-      targetPersonId = action.file.ownership_conflict ? (action.currentPersonId ?? "") : (moveTargets[0]?.id ?? "");
+      targetPersonId = action.file.ownership_conflict
+        ? (action.currentPersonId ?? "")
+        : (moveTargets.find(({ id }) => id !== action.currentPersonId)?.id ?? "");
     }
     dialog.showModal();
     if (removing) confirmTitle?.focus();

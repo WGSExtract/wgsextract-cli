@@ -231,6 +231,71 @@ func TestOwnershipSlowSaves(t *testing.T) {
 	}
 }
 
+func TestOwnershipNestedCatalog(t *testing.T) {
+	for _, scenario := range []string{"implicit", "recorded", "malformed-parent", "online-parent", "parent-primary"} {
+		t.Run(scenario, func(t *testing.T) {
+			base := realTempDir(t)
+			root := filepath.Join(base, "people")
+			parent := filepath.Join(root, "Family", GenomeConfigFileName)
+			child := filepath.Join(root, "Family", "Alice", GenomeConfigFileName)
+			file := filepath.Join(filepath.Dir(child), "sample.vcf")
+			opts := Options{AllowedRoots: []string{root}, MyGenomesRoot: root, RegistryPath: filepath.Join(base, "state", "library.json")}
+			family := "[entry]\nname = \"Family\"\n"
+			alice := "[entry]\nname = \"Alice\"\n"
+			switch scenario {
+			case "recorded":
+				alice += "[[files]]\npath = \"sample.vcf\"\nrole = \"vcf\"\n"
+			case "malformed-parent":
+				family += "excluded = 1\n"
+			case "online-parent":
+				opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) { return path == parent, nil }
+			case "parent-primary":
+				family = "vcf = \"Alice/sample.vcf\"\n" + family
+			}
+			writeFile(t, parent, []byte(family))
+			writeFile(t, child, []byte(alice))
+			writeFile(t, file, []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
+			svc := NewService(opts)
+			defer svc.Close()
+			ctx := t.Context()
+			lib, err := svc.Snapshot(ctx, SnapshotOptions{})
+			if err != nil || lib.Truncated {
+				t.Fatalf("expected complete library: %v", err)
+			}
+			id := PathID(filepath.Dir(child))
+			person := findPerson(lib, id)
+			if person == nil || len(person.Files) != 1 || person.Files[0].ID != PathID(file) {
+				t.Fatalf("expected Alice to own the nested file: %+v", person)
+			}
+			if person.Files[0].OwnershipConflict != (scenario == "parent-primary") {
+				t.Errorf("unexpected nested ownership conflict: %t", person.Files[0].OwnershipConflict)
+			}
+			moved, err := svc.MoveFilePerson(ctx, PathID(file), MoveFilePersonRequest{Version: lib.Version, PersonID: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "parent-primary" {
+				data, err := os.ReadFile(parent)
+				if err != nil || strings.Contains(string(data), "sample.vcf") {
+					t.Fatalf("parent's explicit primary not released: %q, %v", data, err)
+				}
+				return
+			}
+			if moved.Version != lib.Version {
+				t.Error("same-owner move changed the library version")
+			}
+			for path, want := range map[string]string{parent: family, child: alice} {
+				if data, err := os.ReadFile(path); err != nil || string(data) != want {
+					t.Errorf("same-owner move rewrote %s: %q, %v", path, data, err)
+				}
+			}
+			if _, err := os.Stat(opts.RegistryPath); !os.IsNotExist(err) {
+				t.Errorf("same-owner move created the registry: %v", err)
+			}
+		})
+	}
+}
+
 func TestOwnershipRetryAfterFailedRestores(t *testing.T) {
 	for _, op := range []string{"move", "register"} {
 		t.Run(op, func(t *testing.T) {
