@@ -47,6 +47,23 @@ def test_central_policy_group_is_exempt_from_scatter_rules() -> None:
         assert scan_text(rel, sample) == []
 
 
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "maxOwnershipDepth = 3",
+        "maxOwnershipFolders = 2_000",
+        "MaxOwnershipBytes int64 = 16 << 20",
+        "ownershipTimeout := 2 * time.Second",
+    ],
+)
+def test_scatter_rejects_duplicate_library_ownership_limits(assignment: str) -> None:
+    rel = "daemon/internal/library/ownership.go"
+    assert scan_text(rel, "maxOwnershipDepth = libraryLimits.MaxOwnershipDepth") == []
+    assert [violation.rule_id for violation in scan_text(rel, assignment)] == [
+        "hardcoded_library_ownership_limit"
+    ]
+
+
 def test_scatter_rules_catch_newly_added_scattered_patterns(tmp_path: Path) -> None:
     src_file = tmp_path / "src" / "wgsextract_cli" / "commands" / "new_feature.py"
     src_file.parent.mkdir(parents=True)

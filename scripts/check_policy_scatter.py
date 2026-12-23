@@ -97,6 +97,20 @@ class ScatterRule:
 
 RULES: tuple[ScatterRule, ...] = (
     ScatterRule(
+        rule_id="hardcoded_library_ownership_limit",
+        pattern=re.compile(
+            r"\b(?:max_?ownership_?(?:depth|folders|bytes)"
+            r"|ownership_?timeout(?:_?seconds)?)"
+            r"(?:[ \t]+[A-Za-z][\w.]*)?[ \t]*:?[ \t]*=[ \t]*[0-9]",
+            re.IGNORECASE | re.ASCII,
+        ),
+        guidance=(
+            "Read Library ownership limits from policy/defaults/limits.json "
+            "via the central policy module."
+        ),
+        hints=("ownership",),
+    ),
+    ScatterRule(
         rule_id="us_clinical_lab_hardcoded",
         pattern=re.compile(r"\bCLIA\s*/\s*CAP\b", re.ASCII),
         guidance=(

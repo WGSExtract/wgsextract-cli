@@ -828,11 +828,13 @@ change again; don't resubmit with a new version automatically. An exact
 retry of the latest successful registration can recover its receipt
 without making another edit.
 
-The 2,000-file display limit doesn't prevent registration or reassignment.
-For incomplete lists, the server checks for additional person catalogs up
-to three folders below each root, including nested person folders. This
-check has a two-second budget, up to 2,000 folders and 16 MiB of additional
-catalogs. An unreadable folder or catalog only blocks an edit if it contains
+The display limit doesn't prevent registration or reassignment. For incomplete
+lists, the server checks for additional person catalogs, including nested
+person folders. The `library` section of the
+[shared limits](https://github.com/WGSExtract/wgsextract-cli/blob/main/policy/defaults/limits.json)
+sets the check's depth, folder, byte and time limits (`max_ownership_depth`,
+`max_ownership_folders`, `max_ownership_bytes` and `ownership_timeout_seconds`).
+An unreadable folder or catalog only blocks an edit if it contains
 the file, is the requested destination, or a record links it to this file.
 If the check can't finish, the server returns 409 `library_truncated` before
 writing, with the affected `path` and a `reason`: `unreadable`, `online_only`,
@@ -850,8 +852,8 @@ with `ownership_conflict: true`. Only the nearest enclosing catalog can claim
 a file by folder location. An explicit record or primary in any catalog
 still counts. When the list is incomplete, another claim may be outside the
 scan. Choosing the displayed owner again releases other claims found by
-the scan or the additional check. A catalog more than three folders below
-a root must appear in the regular scan for the server to update it.
+the scan or the additional check. A catalog below the ownership depth limit
+must appear in the regular scan for the server to update it.
 
 - To rename a person or change their note, send `{version, name, note}` to
   their edit route. Use an empty string to clear a note.
