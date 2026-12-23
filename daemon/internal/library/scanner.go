@@ -26,8 +26,6 @@ const (
 	vcfCopyMaxBytes           = 16 << 20
 	vcfCopyMaxCompressedBytes = vcfCopyMaxBytes + (vcfCopyMaxBytes >> 6) + (64 << 10)
 	vcfCopyCompareChunk       = 256 << 10
-	maxBrowsePathDepth        = 24
-	maxBrowsePathLength       = 4096
 )
 
 // Options configures a native Go library Scanner/Service.
