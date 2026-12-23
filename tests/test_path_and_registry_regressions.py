@@ -1,4 +1,3 @@
-import csv
 import json
 import os
 import signal
@@ -613,26 +612,22 @@ def test_1643_windows_cleanup_kills_break_ignoring_descendants_in_both_trees(tmp
             assert all(parent.poll() is None for parent in parents)
             assert time.monotonic() < deadline, "descendants did not initialize"
             time.sleep(0.05)
-        descendants = [int(path.read_text(encoding="utf-8")) for path in pid_files]
+        descendants = [
+            psutil.Process(int(path.read_text(encoding="utf-8"))) for path in pid_files
+        ]
         registry.cleanup()
         for parent in parents:
             parent.wait(timeout=5)
-        for pid in descendants:
-            listing = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=True,
-                timeout=10,
+        # taskkill returns before the descendants finish exiting. Then compare the
+        # processes, since a PID alone can already belong to a new one (#3055).
+        psutil.wait_procs(descendants, timeout=5)
+        for descendant in descendants:
+            assert not descendant.is_running(), (
+                f"descendant {descendant.pid} survived cleanup"
             )
-            assert not any(
-                len(row) > 1 and row[1] == str(pid)
-                for row in csv.reader(listing.stdout.splitlines())
-            ), f"descendant {pid} survived cleanup"
         descendants.clear()
     finally:
-        remaining = descendants + [
+        remaining = [child.pid for child in descendants if child.is_running()] + [
             parent.pid for parent in parents if parent.poll() is None
         ]
         for pid in remaining:
