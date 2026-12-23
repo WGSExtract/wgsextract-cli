@@ -1,5 +1,6 @@
 """Regression tests for invalidation and cancellation of chunked realignment (#1208)."""
 
+import gzip
 import json
 import os
 import platform
@@ -7,9 +8,11 @@ import random
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
+import zlib
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -37,6 +40,7 @@ from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.api import Cancelled, CancelToken
 from wgsextract_cli.core import execution_context, paths, step_identity
 from wgsextract_cli.core.alignment._chunk_groups import binary_group_splitter_available
+from wgsextract_cli.core.alignment.splice import BGZF_EOF
 from wgsextract_cli.core.chunked_alignment import ChunkedAlignment, Region
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.process_registry import proc_registry
@@ -981,9 +985,34 @@ def test_unpublished_assembly_survives_a_mapper_change(chunked_run, name):
         "key": "previous",
     }
     (work / "state.json").write_text(json.dumps(state), encoding="utf-8")
-    with pytest.raises(WGSExtractError, match="completed chunks.*--force"):
+    with pytest.raises(WGSExtractError, match="cannot confirm.*--force"):
         chunked_run.run()
     assert assembly.read_bytes() == b"finished but not yet indexed"
+
+
+def _replace_with_same_size_bam(path: Path) -> None:
+    """Keep only the first record, padding the header to the same file size."""
+    data = gzip.decompress(path.read_bytes())
+    text_end = 8 + struct.unpack_from("<i", data, 4)[0]
+    offset = text_end + 4
+    for _ in range(struct.unpack_from("<i", data, text_end)[0]):
+        offset += 8 + struct.unpack_from("<i", data, offset)[0]
+    first_end = offset + 4 + struct.unpack_from("<i", data, offset)[0]
+    # Stored BGZF blocks add 31 bytes each, so the final size is exact.
+    space = path.stat().st_size - len(BGZF_EOF)
+    blocks = -(-space // 60_000)
+    padding = space - 31 * blocks - first_end
+    comment = b"@CO\t" + b"x" * (padding - 5) + b"\n"
+    text = data[8:text_end] + comment
+    raw = b"BAM\1" + struct.pack("<i", len(text)) + text + data[text_end:first_end]
+    step = -(-len(raw) // blocks)
+    with path.open("wb") as output:
+        for start in range(0, len(raw), step):
+            part = raw[start : start + step]
+            output.write(BGZF_EOF[:16] + struct.pack("<H", len(part) + 30))
+            output.write(b"\1" + struct.pack("<HH", len(part), len(part) ^ 0xFFFF))
+            output.write(part + struct.pack("<II", zlib.crc32(part), len(part)))
+        output.write(BGZF_EOF)
 
 
 @needs_tools("samtools", "minimap2")
@@ -996,8 +1025,10 @@ def test_unpublished_assembly_survives_a_mapper_change(chunked_run, name):
         ("CRAM", False, "minimap2", ()),
         ("BAM", True, "input", ()),
         ("BAM", True, "output", ()),
-        ("BAM", True, "older-checkpoint", ()),
+        ("BAM", True, "older-checkpoint", ("--force-step", "align")),
         ("CRAM", True, "older-checkpoint", ()),
+        ("BAM", False, "older-checkpoint", ("--force",)),
+        ("BAM", True, "older-same-size", ("--force-step", "align")),
         ("BAM", True, "older-replaced", ("--no-resume",)),
         ("BAM", True, "unverified", ()),
         ("BAM", True, "one-pass", ("--force-step", "align")),
@@ -1059,7 +1090,12 @@ def test_interrupted_publication(
     elif change == "output":
         data = output.read_bytes()
         output.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
-    elif change in {"older-checkpoint", "older-replaced", "unverified"}:
+    elif change in {
+        "older-checkpoint",
+        "older-replaced",
+        "older-same-size",
+        "unverified",
+    }:
         state = json.loads(checkpoint.read_bytes())
         if change == "unverified":
             state["publication"] = {}
@@ -1068,6 +1104,13 @@ def test_interrupted_publication(
         checkpoint.write_text(json.dumps(state), encoding="utf-8")
         if change == "older-replaced":
             shutil.copyfile(ont["bam"], output)
+        elif change == "older-same-size":
+            original = _view("view", str(output))
+            size = output.stat().st_size
+            _replace_with_same_size_bam(output)
+            assert output.stat().st_size == size
+            run_command(["samtools", "quickcheck", output])
+            assert _view("view", str(output)) != original
     elif change == "one-pass":
         argv[-1] = "0"
     elif change == "fastq":
@@ -1080,7 +1123,7 @@ def test_interrupted_publication(
     before = {p: p.read_bytes() for p in (alignment, index, checkpoint, journal)}
     caplog.set_level("INFO")
     caplog.clear()
-    if change in {"unchanged", "older-checkpoint"}:
+    if change == "unchanged":
         run_wgsextract(*argv)
         assert "Aligning chunk" not in caplog.text
         assert output.read_bytes() == before[output]
@@ -1110,13 +1153,16 @@ def test_interrupted_publication(
             assert "Aligning chunk" in caplog.text
         assert not work.exists()
         run_command(["samtools", "quickcheck", output])
+    if change.startswith("older-") or change == "unverified":
+        assert f"Found a {fmt} at {alignment}, but cannot confirm" in message
+        assert f"The {fmt} was left unchanged" in message
+        assert ("saved only the file's size" in message) is (change != "unverified")
+        assert "Restore" not in message
+        return
     assert f"finished {fmt} is kept at {alignment}" in message
-    if change in {"output", "older-replaced"}:
+    if change == "output":
         assert "published file changed" in message
         assert "Restore the original input" not in message
-    elif change == "unverified":
-        assert "cannot be verified" in message
-        assert "Restore" not in message
     else:
         assert "settings changed" in message
 

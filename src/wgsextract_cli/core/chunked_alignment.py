@@ -150,6 +150,22 @@ def _keep_finished(path: Path, reason: str) -> NoReturn:
     )
 
 
+def _keep_unverified(path: Path, state: dict[str, Any] | None) -> NoReturn:
+    fmt = path.suffix[1:].upper()
+    why = (
+        "Its checkpoint is from an earlier version that saved only the file's size, "
+        "which another file can match."
+        if state and "publication" not in state
+        else "Its checkpoint has no usable record of the file's contents."
+    )
+    raise WGSExtractError(
+        f"Found a {fmt} at {path}, but cannot confirm that the interrupted run wrote it. "
+        f"{why} The {fmt} was left unchanged. To keep it, choose another --outdir. "
+        "To realign from the start and replace it, rerun the same command with "
+        "--force-step align (--force or --no-resume also work)."
+    )
+
+
 def preserve_finished_chunks(
     workdir: Path,
     state: dict[str, Any] | None,
@@ -162,11 +178,12 @@ def preserve_finished_chunks(
     # leaves the only copy of the completed alignment inside this folder.
     if not state:
         if published and published.is_file():
-            _keep_finished(published, "The alignment cannot be verified.")
+            _keep_unverified(published, state)
     elif state.get("done"):
         if finished := _finished_path(workdir, published):
-            if unverifiable:
-                _keep_finished(finished, "The alignment cannot be verified.")
+            # Restoring the settings cannot resume a checkpoint without an identity.
+            if unverifiable or "publication" not in state:
+                _keep_unverified(finished, state)
             _keep_finished(
                 finished,
                 "Cannot resume the completed chunks: the input, reference, tools or "
@@ -546,12 +563,9 @@ class ChunkedAlignment:
         if self._assembly().is_file():
             assembled = self._assembly()
             run_sam_index(assembled, threads=self.threads)
-            if "publication" not in state:  # Earlier /4 assembly.
-                state["publication"] = step_identity.file_identity(assembled)
-                self._save(state)
             publish_alignment(assembled, Path(self.output))
         else:
-            # Older checkpoints could publish the BAM before completing its index.
+            # Already published and verified; its index may be incomplete.
             with staged_alignment_index(self.output) as (index, _):
                 run_sam_index(self.output, threads=self.threads, index=index)
 
@@ -797,24 +811,16 @@ class ChunkedAlignment:
             if not candidate.is_file():
                 return False
             try:
-                if "publication" not in state:
-                    # Released /4 recorded the splice length, not a digest.
-                    # The matching journal and chunk keys have already been checked.
-                    if not isinstance(state.get("bytes"), int) or state["bytes"] <= 0:
-                        return False
-                    if alignment_splice.matches_finished_size(
-                        candidate, state["bytes"]
-                    ):
-                        return True
-                else:
-                    identity = state["publication"]
-                    if not isinstance(identity, dict) or not identity.get("digest"):
-                        return False
-                    actual = step_identity.file_identity(candidate)
-                    if not identity.get("fingerprint") or not actual["fingerprint"]:
-                        return False
-                    if step_identity.file_drift(identity, actual) is None:
-                        return True
+                # Earlier /4 checkpoints have no publication identity. Size and
+                # an EOF marker cannot tell this run's output from another file.
+                identity = state.get("publication")
+                if not isinstance(identity, dict) or not identity.get("digest"):
+                    return False
+                actual = step_identity.file_identity(candidate)
+                if not identity.get("fingerprint") or not actual["fingerprint"]:
+                    return False
+                if step_identity.file_drift(identity, actual) is None:
+                    return True
             except (OSError, step_identity.NotARegularFile):
                 return False
             _keep_finished(
