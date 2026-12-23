@@ -561,7 +561,7 @@ func TestSameSecondAndBackwardClockSexEnrichmentSelectsLatest(t *testing.T) {
 		MtimeNs:          mtimeNs,
 		CtimeNs:          mtimeNs,
 		Device:           7,
-		Inode:            99,
+		Inode:            "99",
 		HasStampIdentity: true,
 	}}
 	cands := reopened.MatchSexCandidates(targets, nil, 8)

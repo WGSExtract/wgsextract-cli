@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
 import select
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import textwrap
@@ -662,6 +664,28 @@ def _stat_identity(path: Path) -> dict[str, int]:
         "size": st.st_size,
         "mtime_ns": st.st_mtime_ns,
     }
+
+
+_REFS_ID = 0x1CA4F0 << 64 | 2  # folder and file halves, as Python reports on ReFS
+
+
+@pytest.mark.parametrize("inode", [42, 2**53 + 1, 2**63 + 1, _REFS_ID])
+def test_saved_file_pin_compares_the_complete_file_id(inode: int) -> None:
+    """The daemon sends st_ino exactly; matching half of a ReFS ID isn't enough (#2995)."""
+    info = os.stat_result(
+        (stat.S_IFREG | 0o644, inode, 2**63 + 5, 1, 0, 0, 7, 1, 1, 1),
+        {"st_mtime_ns": 1_000_000_000},
+    )
+    wire = json.loads(
+        f'{{"dev": {2**63 + 5}, "ino": {inode}, "size": 7, "mtime_ns": 1000000000}}'
+    )
+    pin = plan_helper._parse_expected_identity(wire)
+    assert pin is not None
+    assert pin.matches(info)
+    for other in (inode + 1, inode + 2**64, inode ^ 2**127):
+        assert not dataclasses.replace(pin, ino=other).matches(info)
+    if inode == _REFS_ID:
+        assert not dataclasses.replace(pin, ino=inode % 2**64).matches(info)
 
 
 def test_pinned_lookup_verifies_identity_and_refuses_symlinks(

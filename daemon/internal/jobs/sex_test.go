@@ -273,7 +273,7 @@ func TestHistoryStoreAndManagerSexLookup(t *testing.T) {
 		MtimeNs:          mtimeNs,
 		CtimeNs:          mtimeNs,
 		Device:           7,
-		Inode:            99,
+		Inode:            "99",
 		HasStampIdentity: true,
 	}}
 	cands := store.MatchSexCandidates(targets, nil, 8)
@@ -287,9 +287,28 @@ func TestHistoryStoreAndManagerSexLookup(t *testing.T) {
 
 	// Mismatched inode must not match!
 	wrongInode := targets
-	wrongInode[0].Inode = 100
+	wrongInode[0].Inode = "100"
 	if got := store.MatchSexCandidates(wrongInode, nil, 8); len(got) != 0 {
 		t.Fatalf("expected no match on mismatched inode, got %+v", got)
+	}
+
+	// A ReFS file ID must match in full; sharing either half isn't enough.
+	const full = "34628818270977928999206914" // 0x1ca4f0<<64 | 2
+	receipt := ExtractSexReceipt(rec, 0, false)
+	receipt.InputSignature.Inode = full
+	authPaths := map[string]struct{}{normCoveragePath(inputPath): {}}
+	target := targets[0]
+	for inode, want := range map[json.Number]bool{
+		full: true, "2": false, "34628836717722002708758530": false, "34628818270977928999206915": false, "": false,
+	} {
+		target.Inode = inode
+		if got := sexReceiptMatchesTarget(receipt, target, authPaths, nil); got != want {
+			t.Errorf("inode %q matched = %v, want %v", inode, got, want)
+		}
+	}
+	target.Inode, target.HasStampIdentity = full, false
+	if sexReceiptMatchesTarget(receipt, target, authPaths, nil) {
+		t.Error("a file without a complete ID matched")
 	}
 }
 

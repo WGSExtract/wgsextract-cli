@@ -31,6 +31,7 @@ func (s *Server) libraryCoverageLookup(ws workspaceSnapshot) library.CoverageLoo
 		targetsByID := make(map[string]library.CoverageFileTarget, len(targets))
 		for _, t := range targets {
 			targetsByID[t.FileID] = t
+			inode, hasInode := t.Stamp.PythonInode()
 			queryTargets = append(queryTargets, jobs.CoverageQueryTarget{
 				Key:              t.FileID,
 				Path:             t.Path,
@@ -39,8 +40,8 @@ func (s *Server) libraryCoverageLookup(ws workspaceSnapshot) library.CoverageLoo
 				MtimeNs:          t.Stamp.MtimeNs,
 				CtimeNs:          t.Stamp.PythonTuple()[4],
 				Device:           t.Stamp.Dev,
-				Inode:            t.Stamp.Ino,
-				HasStampIdentity: true,
+				Inode:            inode,
+				HasStampIdentity: hasInode,
 			})
 		}
 
@@ -174,6 +175,7 @@ func (s *Server) librarySexLookup(ws workspaceSnapshot) library.SexLookupFunc {
 		targetsByID := make(map[string]library.CoverageFileTarget, len(targets))
 		for _, t := range targets {
 			targetsByID[t.FileID] = t
+			inode, hasInode := t.Stamp.PythonInode()
 			queryTargets = append(queryTargets, jobs.CoverageQueryTarget{
 				Key:              t.FileID,
 				Path:             t.Path,
@@ -182,8 +184,8 @@ func (s *Server) librarySexLookup(ws workspaceSnapshot) library.SexLookupFunc {
 				MtimeNs:          t.Stamp.MtimeNs,
 				CtimeNs:          t.Stamp.PythonTuple()[4],
 				Device:           t.Stamp.Dev,
-				Inode:            t.Stamp.Ino,
-				HasStampIdentity: true,
+				Inode:            inode,
+				HasStampIdentity: hasInode,
 			})
 		}
 

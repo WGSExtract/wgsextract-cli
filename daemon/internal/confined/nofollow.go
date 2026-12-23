@@ -47,6 +47,19 @@ type FileMeta struct {
 	IsOnlineOnly      bool
 }
 
+// ObjectID tells files and folders apart. Windows doesn't promise that Ino is
+// unique on ReFS, so the complete ID takes part whenever Ino can't hold it.
+type ObjectID struct {
+	Dev    uint64
+	Ino    uint64
+	Ino128 string
+}
+
+// ObjectID returns the most complete identity the volume supplied.
+func (m FileMeta) ObjectID() ObjectID {
+	return ObjectID{Dev: m.Dev, Ino: m.Ino, Ino128: m.Ino128}
+}
+
 func validateSingleName(name string) error {
 	if name == "" || name == "." || name == ".." ||
 		strings.ContainsAny(name, "/\\\x00") {

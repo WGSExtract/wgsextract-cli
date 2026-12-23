@@ -96,10 +96,10 @@ class ArtifactIdentity:
             return False
         if self.dev == 0 and self.ino == 0:
             return True
+        # The daemon sends a signed POSIX st_dev as uint64. st_ino is compared
+        # whole: on ReFS it has 128 bits, and half of them prove nothing.
         mask = 0xFFFFFFFFFFFFFFFF
-        return (info.st_dev & mask) == (self.dev & mask) and (info.st_ino & mask) == (
-            self.ino & mask
-        )
+        return (info.st_dev & mask) == (self.dev & mask) and info.st_ino == self.ino
 
 
 def _match_pinned_root(

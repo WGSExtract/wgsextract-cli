@@ -256,8 +256,17 @@ func protectedIndexKeys(retainedPaths []string, prot *catalogProtectionIndex) ma
 }
 
 type diskOwnerRef struct {
-	key string
-	id  FileIdentity
+	key   string
+	id    confined.ObjectID
+	hasID bool
+}
+
+// deletionID identifies a file whose indexes may go with it. ReFS can give an
+// unrelated file the same 64-bit index, so only a complete ID counts here; the
+// lab and retained-file checks keep the 64-bit index, which protects more.
+func deletionID(s FileStamp) (confined.ObjectID, bool) {
+	id := confined.ObjectID{Dev: s.Dev, Ino: s.Ino, Ino128: s.Ino128}
+	return id, !s.Ino128Unavailable && (s.Dev != 0 || s.Ino != 0)
 }
 
 type dirOwnerCache map[string]map[string][]diskOwnerRef // dirPath -> sidecarKey -> owners (nil value means unreadable)
@@ -293,10 +302,8 @@ func dirSidecarOwners(root string, dirParts []string, dirPath string, cache dirO
 				if meta.IsDir {
 					continue
 				}
-				owner = diskOwnerRef{
-					key: PathKey(sibling),
-					id:  FileIdentity{Dev: meta.Dev, Ino: meta.Ino},
-				}
+				owner.key = PathKey(sibling)
+				owner.id, owner.hasID = deletionID(stampFromMeta(meta))
 			}
 			for _, cand := range cands {
 				ck := PathKey(cand)
@@ -318,7 +325,7 @@ func dirSidecarOwners(root string, dirParts []string, dirPath string, cache dirO
 func hasOtherDiskOwner(
 	cand VerifiedFile,
 	deletingKeys map[string]struct{},
-	deletingIDs map[FileIdentity]struct{},
+	deletingIDs map[confined.ObjectID]struct{},
 	cache dirOwnerCache,
 ) bool {
 	ownersBySidecar, ok := dirSidecarOwners(cand.Root, cand.Parts[:len(cand.Parts)-1], filepath.Dir(cand.Path), cache)
@@ -326,10 +333,10 @@ func hasOtherDiskOwner(
 		return true // Fail closed if directory cannot be inspected.
 	}
 	candKey := PathKey(cand.Path)
-	candID := fileIdentityFromStamp(cand.Stamp)
+	candID, hasCandID := deletionID(cand.Stamp)
 	owners := ownersBySidecar[candKey]
 	for _, owner := range owners {
-		if owner.key == candKey || (candID.Valid() && owner.id.Valid() && owner.id == candID) {
+		if owner.key == candKey || (hasCandID && owner.hasID && owner.id == candID) {
 			continue
 		}
 		if owner.key != "" {
@@ -337,7 +344,7 @@ func hasOtherDiskOwner(
 				continue
 			}
 		}
-		if owner.id.Valid() {
+		if owner.hasID {
 			if _, deleting := deletingIDs[owner.id]; deleting {
 				continue
 			}
@@ -353,7 +360,7 @@ func verifiedIndexes(
 	protectedKeys map[string]struct{},
 	protectedIDs map[FileIdentity]struct{},
 	deletingKeys map[string]struct{},
-	deletingIDs map[FileIdentity]struct{},
+	deletingIDs map[confined.ObjectID]struct{},
 	regOrigins map[string]Origin,
 	prot *catalogProtectionIndex,
 	cache dirOwnerCache,
@@ -408,15 +415,15 @@ func removableOutputsPlan(
 	}
 	retained := make([]string, 0, len(locations))
 	deletingKeys := make(map[string]struct{}, len(genIDs))
-	deletingIDs := make(map[FileIdentity]struct{}, len(genIDs))
+	deletingIDs := make(map[confined.ObjectID]struct{}, len(genIDs))
 	protectedIDs := make(map[FileIdentity]struct{}, len(locations))
 	for fid, loc := range locations {
 		st, hasSt := stamps[fid]
 		id := fileIdentityFromStamp(st)
 		if _, isGen := genIDs[fid]; isGen {
 			deletingKeys[PathKey(loc)] = struct{}{}
-			if hasSt && id.Valid() {
-				deletingIDs[id] = struct{}{}
+			if delID, ok := deletionID(st); hasSt && ok {
+				deletingIDs[delID] = struct{}{}
 			}
 		} else {
 			retained = append(retained, loc)
@@ -683,15 +690,15 @@ func deleteVerifiedOutputsLocked(
 	}
 	retained := make([]string, 0, len(locations))
 	deletingKeys := make(map[string]struct{}, len(fileIDs))
-	deletingIDs := make(map[FileIdentity]struct{}, len(fileIDs))
+	deletingIDs := make(map[confined.ObjectID]struct{}, len(fileIDs))
 	protectedIDs := make(map[FileIdentity]struct{}, len(locations))
 	for fid, loc := range locations {
 		st, hasSt := stamps[fid]
 		id := fileIdentityFromStamp(st)
 		if _, deleting := deleteSet[fid]; deleting {
 			deletingKeys[PathKey(loc)] = struct{}{}
-			if hasSt && id.Valid() {
-				deletingIDs[id] = struct{}{}
+			if delID, ok := deletionID(st); hasSt && ok {
+				deletingIDs[delID] = struct{}{}
 			}
 		} else {
 			retained = append(retained, loc)

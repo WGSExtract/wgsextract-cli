@@ -660,12 +660,7 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 			binsChecked := checkJobFileRecord(*binsRec, roots, true)
 			if binsChecked.state == "available" && !binsChecked.onlineOnly &&
 				!s.isOnlineOnlyArtifact(r.Context(), ws, binsChecked.resolved, true) {
-				binsIdentity = &jobs.ArtifactIdentity{
-					Dev:     binsChecked.identity.Dev,
-					Ino:     binsChecked.identity.Ino,
-					Size:    binsChecked.identity.Size,
-					MtimeNs: binsChecked.identity.MtimeNs,
-				}
+				binsIdentity = binsChecked.identity.pythonArtifactIdentity()
 			}
 		}
 	}
@@ -686,11 +681,14 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 
 	pctx := s.buildPreflightContextForWorkspace(ws, local)
 	pctx.Allowed = roots
-	pctx.ExpectedIdentity = &jobs.ArtifactIdentity{
-		Dev:     checked.identity.Dev,
-		Ino:     checked.identity.Ino,
-		Size:    checked.identity.Size,
-		MtimeNs: checked.identity.MtimeNs,
+	pctx.ExpectedIdentity = checked.identity.pythonArtifactIdentity()
+	if pctx.ExpectedIdentity == nil {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "coverage_source_unverified",
+			Message: "The alignment for this result could not be verified.",
+		}, jobServerErrorShape)
+		return
 	}
 
 	callCtx, cancel := context.WithCancel(r.Context())
@@ -856,11 +854,10 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		}
 		pctx := s.buildPreflightContextForWorkspace(ws, local)
 		pctx.Allowed = roots
-		pctx.ExpectedIdentity = &jobs.ArtifactIdentity{
-			Dev:     checked.identity.Dev,
-			Ino:     checked.identity.Ino,
-			Size:    checked.identity.Size,
-			MtimeNs: checked.identity.MtimeNs,
+		pctx.ExpectedIdentity = checked.identity.pythonArtifactIdentity()
+		if pctx.ExpectedIdentity == nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The saved file changed after this job finished.", Code: "file_changed"}, jobServerErrorShape)
+			return
 		}
 
 		lookupCtx, cancel := context.WithCancel(r.Context())

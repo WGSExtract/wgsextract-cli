@@ -21,6 +21,8 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
@@ -65,12 +67,15 @@ var (
 
 // FileIdentity captures kernel stat metadata to detect concurrent file replacement or edits.
 type FileIdentity struct {
-	Dev       uint64
-	Ino       uint64
-	Size      int64
-	MtimeNs   int64
-	CtimeNs   int64
-	IsRegular bool
+	Dev uint64
+	Ino uint64
+	// See confined.FileMeta: the complete Windows file ID when Ino can't hold it.
+	Ino128            string
+	Ino128Unavailable bool
+	Size              int64
+	MtimeNs           int64
+	CtimeNs           int64
+	IsRegular         bool
 }
 
 // pinnedRoot records the canonical path and directory identity captured when a static root was granted.
@@ -121,13 +126,27 @@ func pinAllowedRoots(roots []string) []pinnedRoot {
 
 func metaToIdentity(m confined.FileMeta) FileIdentity {
 	return FileIdentity{
-		Dev:       m.Dev,
-		Ino:       m.Ino,
-		Size:      m.Size,
-		MtimeNs:   m.MtimeNs,
-		CtimeNs:   m.CtimeNs,
-		IsRegular: m.IsRegular,
+		Dev:               m.Dev,
+		Ino:               m.Ino,
+		Ino128:            m.Ino128,
+		Ino128Unavailable: m.Ino128Unavailable,
+		Size:              m.Size,
+		MtimeNs:           m.MtimeNs,
+		CtimeNs:           m.CtimeNs,
+		IsRegular:         m.IsRegular,
 	}
+}
+
+// pythonArtifactIdentity pins a saved file for Python, which compares the whole
+// file ID. It returns nil when Windows could not supply a complete one.
+func (id FileIdentity) pythonArtifactIdentity() *jobs.ArtifactIdentity {
+	inode, ok := library.FileStamp{
+		Ino: id.Ino, Ino128: id.Ino128, Ino128Unavailable: id.Ino128Unavailable,
+	}.PythonInode()
+	if !ok {
+		return nil
+	}
+	return &jobs.ArtifactIdentity{Dev: id.Dev, Ino: inode, Size: id.Size, MtimeNs: id.MtimeNs}
 }
 
 func fileHandleIdentity(f *os.File) (FileIdentity, error) {
@@ -142,6 +161,8 @@ func fileIdentityEqual(a, b FileIdentity) bool {
 	return a.IsRegular == b.IsRegular &&
 		a.Dev == b.Dev &&
 		a.Ino == b.Ino &&
+		a.Ino128 == b.Ino128 &&
+		a.Ino128Unavailable == b.Ino128Unavailable &&
 		a.Size == b.Size &&
 		a.MtimeNs == b.MtimeNs &&
 		a.CtimeNs == b.CtimeNs

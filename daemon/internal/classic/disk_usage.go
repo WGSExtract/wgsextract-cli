@@ -108,7 +108,8 @@ func countMetaSize(meta confined.FileMeta, seenInodes map[string]struct{}) int64
 		return 0
 	}
 	if meta.Nlink > 1 && meta.Ino != 0 {
-		key := fmt.Sprintf("%d:%d", meta.Dev, meta.Ino)
+		id := meta.ObjectID()
+		key := fmt.Sprintf("%d:%d:%s", id.Dev, id.Ino, id.Ino128)
 		if _, exists := seenInodes[key]; exists {
 			return 0
 		}
