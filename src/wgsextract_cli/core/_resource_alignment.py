@@ -2,6 +2,7 @@
 
 import json
 import math
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -13,6 +14,7 @@ from ._resource_inputs import (
     GIB,
     SORT_BYTES_PER_READ,
     LongReadDisk,
+    ResourceEstimate,
     long_read_index_applies,
 )
 from ._resource_operation import DiskDemand, OperationEstimate
@@ -291,6 +293,37 @@ def estimate_alignment(
             notes.append(
                 "Missing reference indexes include an additional build-space allowance."
             )
+    commit: list[ResourceEstimate] = []
+    if sys.platform == "win32" and aligner == "bwa" and not staged:
+        limits = alignment_memory.windows_commit_limits()
+        need = mapping.bwa_commit(gpu_bytes, additional_ram_bytes)
+        commit.append(
+            ResourceEstimate(
+                "commit",
+                need.total,
+                limits.shared,
+                {**memory_components, "cuda_device": need.device},
+            )
+        )
+        if limits.process is not None:
+            commit.append(
+                ResourceEstimate(
+                    "process commit",
+                    need.largest_process,
+                    limits.process,
+                    {"largest_process": need.largest_process},
+                )
+            )
+        if limits.job_unknown:
+            notes.append(
+                "The Windows job limit is unknown. Preflight uses system commit "
+                "and any memory allowance reported by the launcher."
+            )
+        elif limits.job is not None:
+            notes.append(
+                f"The Windows job has {limits.job / GIB:.2f} GiB of commit left "
+                "after counting all processes in the job."
+            )
     return OperationEstimate(
         memory_components,
         output,
@@ -302,6 +335,7 @@ def estimate_alignment(
         )
         if long_read_index_applies(aligner, preset, output_format)
         else None,
+        commit=tuple(commit),
     )
 
 
