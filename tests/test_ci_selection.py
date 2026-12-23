@@ -7,10 +7,12 @@ import functools
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import textwrap
+import tokenize
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -2119,6 +2121,128 @@ def test_3030_unresolved_child_imports_select_the_reader(
 
 
 @pytest.mark.parametrize(
+    "files",
+    [
+        {
+            "tests/test_child.py": '''
+code = """
+from wgsextract_cli.cli.registration import (
+    vcf,
+)
+vcf.register(%s)
+""" % name
+subprocess.run([sys.executable, "-c", code], check=True)
+'''
+        },
+        {
+            "tests/test_child.py": '''
+code = """
+from wgsextract_cli.cli.registration import (
+    vcf,  # noqa (x)
+)
+vcf.register(%s)
+""" % name
+subprocess.run([sys.executable, "-c", code], check=True)
+'''
+        },
+        {
+            "tests/test_child.py": r'''
+code = """
+from wgsextract_cli.cli.registration \\
+    import \\
+    vcf
+vcf.register(%s)
+""" % name
+subprocess.run([sys.executable, "-c", code], check=True)
+'''
+        },
+        {
+            "tests/test_child.py": '''
+code = """
+from wgsextract_cli.cli.registration import (
+    %s
+""" % (name + ")")
+subprocess.run([sys.executable, "-c", code], check=True)
+'''
+        },
+        {
+            "tests/test_child.py": """
+code = "import wgsextract_cli.cli.registration.MODULE".replace("MODULE", name)
+subprocess.run([sys.executable, "-c", code], check=True)
+"""
+        },
+        {
+            "tests/test_child.py": """
+from string import Template
+code = Template("import wgsextract_cli.cli.registration.$name").substitute(name=name)
+subprocess.run([sys.executable, "-c", code], check=True)
+"""
+        },
+        {
+            "tests/test_child.py": """
+setup = "import sys; from importlib import import_module as load; "
+code = setup + "load(sys.argv[1])"
+subprocess.run([sys.executable, "-c", code, name], check=True)
+"""
+        },
+        {
+            "tests/test_child.py": """
+def test_vcf():
+    setup = "import sys; from importlib import import_module as load; "
+    code = setup + "load(sys.argv[1])"
+    subprocess.run([sys.executable, "-c", code, name], check=True)
+
+def test_registered():
+    setup = "import sys; from importlib import import_module as load; "
+    code = setup + "load(sys.argv[1])"
+    subprocess.run([sys.executable, "-c", code, name], check=True)
+"""
+        },
+        {
+            "tests/test_child.py": """
+setup = "import sys; from importlib import import_module as load; "
+code = f"{setup}load(sys.argv[1])"
+subprocess.run([sys.executable, "-c", code, name], check=True)
+"""
+        },
+        {
+            "tests/test_child.py": """
+setup = "import sys; from importlib import import_module as load; "
+body = sys.argv[2]
+code = setup + body
+subprocess.run([sys.executable, "-c", code, name], check=True)
+"""
+        },
+        {
+            "tests/test_child.py": """
+subprocess.run([sys.executable, "-m", f"wgsextract_cli.cli.registration.{name}"], check=True)
+"""
+        },
+    ],
+    ids=[
+        "multiline-template",
+        "commented-parenthesis",
+        "backslash-continuations",
+        "unparsed-parenthesized-import",
+        "replace",
+        "dollar-template",
+        "concat-alias",
+        "local-concat-alias",
+        "f-string-alias",
+        "unresolved-alias-body",
+        "computed-module",
+    ],
+)
+def test_3038_embedded_script_forms_select_the_reader(
+    tmp_path: Path, files: dict[str, str]
+) -> None:
+    test = "tests/test_child.py"
+    source = "import subprocess, sys\nname = sys.argv[1]\n" + files[test]
+    root, app = _lazy_cli_repo(tmp_path, {test: source, "tests/test_other.py": ""})
+    assert select_tests([f"{app}/cli/registration/vcf.py"], repository=root) == [test]
+
+
+@pytest.mark.parametrize(
     ("changed", "test"),
     [
         ("server/worker.py", "tests/test_network_mode.py"),
@@ -2169,6 +2293,24 @@ def _script_imports(tree: ast.Module) -> set[str]:
             imports.add(target)
             if loader == "run_module":
                 imports.add(f"{target}.__main__")
+    return imports
+
+
+def _template_script_imports(text: str) -> set[str]:
+    """Inventory complete logical import lines even if the script cannot parse."""
+    imports: set[str] = set()
+    for start in re.finditer(r"(?m)(?:^|;)[ \t]*(?=(?:from|import)[ \t])", text):
+        source = text[start.end() :]
+        tokens = tokenize.generate_tokens(io.StringIO(source).readline)
+        statement = []
+        try:
+            for token in tokens:
+                if token.type == tokenize.NEWLINE or token.string == ";":
+                    break
+                statement.append((token.type, token.string))
+            imports.update(_script_imports(ast.parse(tokenize.untokenize(statement))))
+        except (SyntaxError, ValueError, tokenize.TokenError):
+            continue
     return imports
 
 
@@ -2223,10 +2365,10 @@ def test_3030_all_embedded_imports_reach_their_test_file() -> None:
             if "import" not in text and "run_module" not in text:
                 continue
             try:
-                script = ast.parse(textwrap.dedent(text))
+                targets = _script_imports(ast.parse(textwrap.dedent(text)))
             except (SyntaxError, ValueError):
-                continue
-            for target in _script_imports(script):
+                targets = _template_script_imports(text)
+            for target in targets:
                 for module in graph.module(target) - graph.reaches(name):
                     missing.append((name, node.lineno, module))
     assert not missing, "\n".join(map(str, missing))

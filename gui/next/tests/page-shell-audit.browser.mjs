@@ -67,6 +67,26 @@ async function openPage(t, width = 1440) {
   return { page, url };
 }
 
+test("#3037: tool checks do not change unrelated paragraph styles", async (t) => {
+  const { page, url } = await openPage(t);
+  const paragraphStyle = (el) => {
+    const style = globalThis.getComputedStyle(el);
+    return { fontSize: style.fontSize, marginTop: style.marginTop, marginBottom: style.marginBottom };
+  };
+  await page.goto(`${url}/next/references/genomes`);
+  const headingCopy = page.locator("main .heading p").first();
+  const baseline = await headingCopy.evaluate(paragraphStyle);
+
+  for (const [route, button] of [
+    ["settings", "Check installed programs"],
+    ["setup", "Check again"],
+  ]) {
+    await page.goto(`${url}/next/${route}`);
+    await page.getByRole("button", { name: button, exact: true }).waitFor();
+    assert.deepEqual(await headingCopy.evaluate(paragraphStyle), baseline, route);
+  }
+});
+
 for (const width of [1920, 1440, 390]) {
   test(`Datasets shares inventory heading, gutters and external controls at ${width}px (#2907 A2)`, async (t) => {
     const { page, url } = await openPage(t, width);

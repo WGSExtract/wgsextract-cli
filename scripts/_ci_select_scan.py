@@ -14,6 +14,7 @@ from scripts._ci_select_ast import (
     _bound_literal_attrs,
     _call_argument,
     _dotted_chain_attrs,
+    _enclosing_function,
     _index_name_uses,
     _is_module_level,
     _is_non_name_rebind,
@@ -80,40 +81,119 @@ def _checkout_file(key: ast.expr | None) -> bool:
 
 _SCRIPT = "tests._embedded_script"
 _HOLE = "__ci_interpolation__"
-_IMPORT_LINE = re.compile(r"(?m)(?:^|;)[ \t]*((?:from|import)[ \t]+[^;\n]*)")
-_IMPORT_FORMAT = re.compile(r"%(?:\(\w+\))?[rs]|\{[\w.:!\[\]]*\}")
+_ALIAS_HOLE = "__ci_unresolved_import_alias__"
+_IMPORT_MODULE_ALIAS = re.compile(r"\bimport_module\s+as\s+\w+")
+_PAREN_IMPORT_START = r"from[ \t]+[^;\n]+?[ \t]+import[ \t]*\("
+_IMPORT_STATEMENT = re.compile(
+    rf"(?m)(?:^|;)[ \t]*({_PAREN_IMPORT_START}(?:#[^\n]*\n|[^)#])*\)"
+    r"|(?:from|import)[ \t]+[^;\n]*)"
+)
+_IMPORT_FORMAT = re.compile(
+    r"%(?:\(\w+\))?[rs]|\{[\w.:!\[\]]*\}|\$(?:[a-zA-Z_]\w*|\{\w+\})"
+)
 
 
-def _script_text(node: ast.AST) -> str:
+def _literal_script_fragments(
+    names: dict[str, list[ast.Name]],
+    parents: dict[ast.AST, ast.AST],
+    shadowed: set[str],
+) -> dict[ast.Name, ast.Constant]:
+    fragments: dict[ast.Name, ast.Constant] = {}
+    for name, uses in names.items():
+        bindings = [use for use in uses if not isinstance(use.ctx, ast.Load)]
+        by_scope: dict[ast.AST | None, list[ast.Constant | None]] = {}
+        for binding in bindings:
+            scope = _enclosing_function(binding, parents)
+            parent = parents.get(binding)
+            value = None
+            if (
+                isinstance(parent, (ast.Assign, ast.AnnAssign))
+                and isinstance(parent.value, ast.Constant)
+                and isinstance(parent.value.value, (str, bytes))
+            ):
+                value = parent.value
+            by_scope.setdefault(scope, []).append(value)
+        if not any(
+            value is not None for values in by_scope.values() for value in values
+        ):
+            continue
+        for use in uses:
+            if not isinstance(use.ctx, ast.Load):
+                continue
+            scope = _enclosing_function(use, parents)
+            while scope is not None and scope not in by_scope:
+                scope = _enclosing_function(scope, parents)
+            values = by_scope.get(scope, [])
+            if name not in shadowed and len(values) == 1 and values[0] is not None:
+                fragments[use] = values[0]
+            elif any(
+                value is not None
+                and isinstance(value.value, str)
+                and _IMPORT_MODULE_ALIAS.search(value.value)
+                for value in values
+            ):
+                fragments[use] = ast.Constant(_ALIAS_HOLE)
+    return fragments
+
+
+def _script_text(node: ast.AST, fragments: dict[ast.Name, ast.Constant]) -> str:
     """Keep substitutions visible, including those inside a module name."""
+    if isinstance(node, ast.Name) and node in fragments:
+        node = fragments[node]
     if isinstance(node, ast.Constant):
         if isinstance(node.value, bytes):
             return node.value.decode(errors="replace")
         if isinstance(node.value, str):
             return node.value
     if isinstance(node, ast.JoinedStr):
-        return "".join(_script_text(part) for part in node.values)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        return _script_text(node.left) + _script_text(node.right)
+        return "".join(_script_text(part, fragments) for part in node.values)
     if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "join"
-        and len(node.args) == 1
-        and isinstance(node.args[0], (ast.List, ast.Tuple))
+        isinstance(node, ast.FormattedValue)
+        and node.conversion == -1
+        and node.format_spec is None
     ):
-        return _script_text(node.func.value).join(
-            _script_text(part) for part in node.args[0].elts
-        )
+        value = node.value
+        if isinstance(value, ast.Name) and value in fragments:
+            value = fragments[value]
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            return value.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _script_text(node.left, fragments) + _script_text(node.right, fragments)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        if (
+            node.func.attr == "join"
+            and len(node.args) == 1
+            and isinstance(node.args[0], (ast.List, ast.Tuple))
+        ):
+            return _script_text(node.func.value, fragments).join(
+                _script_text(part, fragments) for part in node.args[0].elts
+            )
+        if node.func.attr == "replace" and len(node.args) in {2, 3}:
+            token = _script_text(node.args[0], fragments)
+            if token and token != _HOLE:
+                # The replacement can change a module name that otherwise looks literal.
+                replacement = _script_text(node.args[1], fragments)
+                count = -1
+                if len(node.args) == 3:
+                    limit = node.args[2]
+                    if isinstance(limit, ast.Constant) and isinstance(limit.value, int):
+                        count = limit.value
+                    else:
+                        replacement = _HOLE
+                return _script_text(node.func.value, fragments).replace(
+                    token, replacement, count
+                )
     return _HOLE
 
 
-def _embedded_scan(node: ast.AST, parent: ast.AST | None) -> FileScan | None:
+def _embedded_scan(
+    node: ast.AST, parent: ast.AST | None, fragments: dict[ast.Name, ast.Constant]
+) -> FileScan | None:
     """Scan scripts such as ``python -c`` without executing the source."""
     if isinstance(parent, (ast.Expr, ast.JoinedStr)):
         return None
-    text = _script_text(node)
-    if text == _HOLE:
+    text = _script_text(node, fragments)
+    if text in {_HOLE, _ALIAS_HOLE}:
         return None
     dynamic = "(" in text and any(
         name in text for name in ("import_module", "__import__", "command_handler")
@@ -139,18 +219,27 @@ def _embedded_scan(node: ast.AST, parent: ast.AST | None) -> FileScan | None:
         return None
     # A setup snippet may end with a newline before the first import.
     text = re.sub(rf"(?m)^{_HOLE}(?=(?:from|import)\s)", "", text)
-    unsafe = dynamic and isinstance(node, ast.JoinedStr)
+    unsafe = _ALIAS_HOLE in text or (
+        _HOLE in text
+        and (
+            bool(_IMPORT_MODULE_ALIAS.search(text))
+            or (dynamic and isinstance(node, ast.JoinedStr))
+        )
+    )
     try:
         tree = ast.parse(textwrap.dedent(text))
     except (SyntaxError, ValueError):
-        # A template or shell wrapper may still contain complete import lines.
+        # A template or shell wrapper may still contain complete import statements.
         unsafe |= dynamic or bool(re.search(r"\brun_module\s*\(", text))
         tree = ast.Module(body=[], type_ignores=[])
-        for statement in _IMPORT_LINE.findall(text):
+        logical_text = re.sub(r"(#[^\n]*)|\\\r?\n", lambda match: match[1] or " ", text)
+        for statement in _IMPORT_STATEMENT.findall(logical_text):
             try:
                 tree.body.extend(ast.parse(_IMPORT_FORMAT.sub(_HOLE, statement)).body)
             except (SyntaxError, ValueError):
-                if re.fullmatch(r"import\s+", statement):
+                if re.match(_PAREN_IMPORT_START, statement) or re.fullmatch(
+                    r"import\s+", statement
+                ):
                     unsafe = True
     if not tree.body and not unsafe:
         return None
@@ -174,6 +263,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     strings: set[str] = set()
     nodes, parents, all_nodes = _runtime_nodes_and_parents(tree)
     shadowed_names, names_by_id = _index_name_uses(nodes, parents)
+    fragments = _literal_script_fragments(names_by_id, parents, shadowed_names)
     lazy_table: dict[str, str] = {}
     lazy_defined: list[str] = []
     authorized_lazy_call: ast.Call | None = None
@@ -222,7 +312,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     embedded_cli = False
     for node in nodes:
         if isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call)) and (
-            embedded := _embedded_scan(node, parents.get(node))
+            embedded := _embedded_scan(node, parents.get(node), fragments)
         ):
             for kind, value in embedded["ops"]:
                 if kind in {"statement", "import", "reference"} and (
@@ -313,6 +403,21 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 and isinstance(parents.get(node), (ast.List, ast.Tuple))
             ):
                 add("reference", CLI_MAIN)
+        elif isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) >= 3:
+            executable, flag, module_target = node.elts[:3]
+            if (
+                isinstance(executable, ast.Attribute)
+                and executable.attr == "executable"
+                and isinstance(executable.value, ast.Name)
+                and executable.value.id == "sys"
+                and isinstance(flag, ast.Constant)
+                and flag.value == "-m"
+                and not (
+                    isinstance(module_target, ast.Constant)
+                    and isinstance(module_target.value, str)
+                )
+            ):
+                add("unsafe")
         elif isinstance(node, ast.Call):
             if node is authorized_lazy_call:
                 continue
