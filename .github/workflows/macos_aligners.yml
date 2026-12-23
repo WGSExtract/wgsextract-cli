@@ -1,11 +1,10 @@
 name: macOS Aligners
 
-# Builds the optional Apple Silicon rebuilds of BWA (wgse-bwa), BWA-MEM2
+# Builds the Apple Silicon rebuilds of BWA (wgse-bwa), BWA-MEM2
 # (wgse-bwa-mem2), bwa-mem3 (wgse-bwa-mem3) and minimap2 (wgse-minimap2), each
-# with an experimental --metal flag, from native/ on every change to them, and
+# with an experimental --metal flag, from native/, and
 # publishes them to a prerelease when asked:
 # Actions > macOS Aligners > Run workflow, with a new tag such as macos-aligners-1.
-# The wgsextract CLI does not use these builds yet.
 
 on:
   workflow_dispatch:
@@ -36,13 +35,18 @@ jobs:
           scope: aligners-metal
           recipe: ${{ hashFiles('native/**/CMakeLists.txt', '.github/workflows/macos_aligners.yml', 'scripts/macos-build/aligners.sh', 'scripts/macos-build/common.sh') }}
 
+      - name: Set up Pixi
+        uses: ./.github/actions/setup-pixi
+        with:
+          install: "false"
+
       - name: Build and test
         run: bash scripts/macos-build/aligners.sh "$PWD/out" "$(sysctl -n hw.ncpu)"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-aligners
-          path: out/packages/*.tar.gz
+          path: out/packages/
           if-no-files-found: error
 
       - uses: ./.github/actions/compiler-cache
@@ -67,10 +71,10 @@ jobs:
           tag: ${{ inputs.release_tag }}
           tag-prefix: macos-aligners-
           title: macOS aligners ${{ inputs.release_tag }}
-          source: native/
+          source: native/ and packaging/macos-aligners
           artifacts: macos-aligners
-          assets: "*.tar.gz"
+          assets: "*.tar.gz *.conda"
           description: |
-            Optional Apple Silicon (macOS 13+, arm64) rebuilds of BWA 0.7.19, BWA-MEM2 2.3, bwa-mem3 0.16.0 and minimap2 2.31. Not used by the wgsextract CLI yet.
+            Apple Silicon (macOS 13+, arm64) rebuilds of BWA 0.7.19, BWA-MEM2 2.3, bwa-mem3 0.16.0 and minimap2 2.31. The conda packages contain the same binaries as the standalone archives. wgse-bwa-mem2 is standalone only.
             All align on the CPU by default. The EXPERIMENTAL --metal flags offload seeding, locate, seed extension and mate rescue (wgse-bwa), seeding, seed extension and mate rescue (wgse-bwa-mem2), seeding and seed extension (wgse-bwa-mem3), or base-level gap fills of long reads (wgse-minimap2) to the GPU.
             See native/README.md for usage, benchmarks and licences.

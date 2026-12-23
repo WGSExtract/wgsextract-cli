@@ -2,6 +2,7 @@
 
 import logging
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -43,6 +44,7 @@ from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.warnings import get_free_space_needed
 
+from ..alignment.short_reads import DiskFallback, disk_fallback
 from .preparation import (
     RealignJob,
 )
@@ -336,6 +338,72 @@ def _short_read_plan(
     )
 
 
+def try_direct_realign(
+    job: RealignJob,
+    staged: PreflightEstimate,
+    workspace: Path,
+    *,
+    reference: str,
+    outdir: str,
+    threads: str,
+    memory: str,
+    reads: int | None,
+    read_length: float | None,
+    input_paths: list[str],
+    need_extract: bool,
+    additional_ram_bytes: int,
+) -> DiskFallback | None:
+    def cpu_estimate() -> DiskFallback | None:
+        cpu, sorting = _short_read_plan(
+            replace(job, staging_disk_short=True),
+            reference,
+            threads=threads,
+            memory=memory,
+            samblaster=True,
+            reads=reads,
+            read_length=read_length,
+            additional_ram_bytes=additional_ram_bytes,
+        )
+        direct = estimate_resources(
+            "realign",
+            input_paths=input_paths,
+            output_dir=outdir,
+            temp_dir=configured_temp_directory(),
+            reference=reference,
+            threads=threads,
+            alignment_threads=str(stage_thread_plan(job.threads).alignment),
+            memory=sorting,
+            aligner=cpu.memory_model,
+            reads=reads,
+            read_length=read_length,
+            platform=job.platform,
+            additional_ram_bytes=additional_ram_bytes,
+            dense_sa_bytes=cpu.dense_sa_bytes,
+            keep_fastq=job.keep_fastq,
+            extract_fastq=need_extract,
+            fastq_dir=outdir if job.keep_fastq else configured_temp_directory(),
+            output_format=job.format,
+            output_profile=job.output_profile or "default",
+        )
+        # The actual admission check also uses the legacy input-size guard.
+        disk = _disk_requirements(
+            job.input,
+            outdir,
+            need_extract,
+            reads,
+            job.keep_fastq,
+            streaming=bool(additional_ram_bytes),
+        )
+        disk.extend(
+            (r.paths[0], r.components["reference_indexes"])
+            for r in direct.resources
+            if r.paths and "reference_indexes" in r.components
+        )
+        return DiskFallback(cpu, sorting, direct) if _disk_fits(disk) else None
+
+    return disk_fallback(job, staged, workspace, cpu_estimate)
+
+
 class _Needs(NamedTuple):
     """An alignment's RAM at its settings and what it can't run without (its
     floor), each None when not estimated, its approximate hours, and disk it
@@ -402,24 +470,21 @@ def _report_resource_estimates(
             gpu_bytes = align_cmd.aligner_gpu_bytes(aligner, resolved, reads)
             dense_sa_bytes = aligner.dense_sa_bytes
             staged = aligner.staged
-            if reference_bases(resolved) > 0:
-                # Without the reference's size (its .fai or BWA's .ann) a
-                # human reference stands in, even for a tiny one.
-                floors.append(
-                    least_mapping_memory(
-                        resolved,
-                        tool,
-                        memory=sorting,
-                        samblaster=samblaster,
-                        reads=reads,
-                        platform=job.platform,
-                        read_length=read_length,
-                        gpu_bytes=gpu_bytes,
-                        dense_sa_bytes=dense_sa_bytes,
-                        staged=staged,
-                    )
+        workspace = (
+            align_cmd.workspace_path(
+                align_cmd.aligned_output_path(
+                    outdir,
+                    input_paths[0],
+                    input_paths[1]
+                    if not need_extract and len(input_paths) > 1
+                    else None,
+                    job.format,
                 )
-        return estimate_resources(
+            )
+            if staged
+            else None
+        )
+        reported = estimate_resources(
             "realign",
             input_paths=[path for path in input_paths if path],
             output_dir=outdir,
@@ -438,22 +503,7 @@ def _report_resource_estimates(
             dense_sa_bytes=dense_sa_bytes,
             staged=staged,
             keep_fastq=job.keep_fastq,
-            staged_workspace=(
-                str(
-                    align_cmd.workspace_path(
-                        align_cmd.aligned_output_path(
-                            outdir,
-                            input_paths[0],
-                            None
-                            if need_extract
-                            else (input_paths[1] if len(input_paths) > 1 else None),
-                            job.format,
-                        )
-                    )
-                )
-                if staged
-                else None
-            ),
+            staged_workspace=str(workspace) if workspace else None,
             output_format=job.format,
             output_profile=job.output_profile or "default",
             extract_fastq=need_extract,
@@ -464,6 +514,45 @@ def _report_resource_estimates(
                 else None
             ),
         )
+
+        if workspace and resolved:
+            fallback = try_direct_realign(
+                job,
+                reported,
+                workspace,
+                reference=resolved,
+                outdir=outdir,
+                threads=threads,
+                memory=filled,
+                reads=reads,
+                read_length=read_length,
+                input_paths=input_paths,
+                need_extract=need_extract,
+                additional_ram_bytes=additional_ram_bytes,
+            )
+            if fallback:
+                chosen[0], sorting, reported = fallback
+                gpu_bytes = 0
+                dense_sa_bytes = fallback.command.dense_sa_bytes
+                staged = False
+        if resolved and reference_bases(resolved) > 0:
+            # Without the reference's size (its .fai or BWA's .ann) a
+            # human reference stands in, even for a tiny one.
+            floors.append(
+                least_mapping_memory(
+                    resolved,
+                    tool,
+                    memory=sorting,
+                    samblaster=samblaster,
+                    reads=reads,
+                    platform=job.platform,
+                    read_length=read_length,
+                    gpu_bytes=gpu_bytes,
+                    dense_sa_bytes=dense_sa_bytes,
+                    staged=staged,
+                )
+            )
+        return reported
 
     reported = preflight_resources(estimate)
     # BWA builds a missing index beside the reference before it aligns.

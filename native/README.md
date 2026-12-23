@@ -15,9 +15,8 @@ The Windows x86-64 `wgse-minimap2` recipe provides the same choice for
 [long reads](../docs/windows.md#wgse-minimap2-for-long-reads), and the default
 Windows x86-64 Pixi environment includes it too.
 
-Optional macOS arm64 (macOS 13+) rebuilds of the aligners WGS Extract uses,
-published as `macos-aligners-*` prereleases. `wgsextract reads align` and `reads realign`
-run them in place of their upstream aligners when they're on `PATH`, and
+The macOS arm64 (macOS 13+) builds are published as `macos-aligners-*` prereleases. `wgsextract reads align` and `reads realign`
+use them from `PATH` or the active Pixi environment, and
 `wgse-bwa-mem3` with `--compat` in place of bwa or bwa-mem2 (see
 [hardware and acceleration](../docs/hardware.md#apple-silicon-metal)).
 
@@ -67,6 +66,19 @@ whole-genome qualification to the release workflows.
 
 ## Installing
 
+The macOS build produces conda packages for `wgse-bwa`, `wgse-bwa-mem3`
+and `wgse-minimap2`. None is included in the default installation yet.
+Each can be installed separately. The packages put the executables in the environment's
+`libexec/wgse-aligners`, not `bin`. You don't need to change `PATH`. A copy
+on `PATH` takes priority, even if it fails its checks. In that case the CLI
+warns and uses the upstream tool, not the packaged copy. `wgsextract tools list`
+shows the installed versions; each alignment logs the executable it runs.
+`wgse-bwa-mem2` remains a separate download because installing it can change
+which alignments `--aligner auto` writes.
+
+The source build of `wgse-bwa` 0.14.2 uses NEON to locate matches on Apple
+silicon. `macos-aligners-18` has 0.14.1, before that change, along with
+`wgse-bwa-mem2` 0.5.4, `wgse-bwa-mem3` 0.4.1 and `wgse-minimap2` 0.4.1.
 The `macos-aligners-17` (Apple Silicon) prerelease has `wgse-bwa` 0.13.0,
 `wgse-bwa-mem2` 0.5.3, `wgse-bwa-mem3` 0.4.0 and `wgse-minimap2` 0.4.0.
 The `linux-aligners-4` (Linux x86-64 and ARM64) prerelease has `wgse-bwa`
@@ -138,8 +150,8 @@ publishes for each release asset:
 
 ```bash
 mkdir wgse-aligners && cd wgse-aligners
-gh release download macos-aligners-17 -R WGSExtract/wgsextract-cli
-gh release view macos-aligners-17 -R WGSExtract/wgsextract-cli --json assets \
+gh release download macos-aligners-18 -R WGSExtract/wgsextract-cli
+gh release view macos-aligners-18 -R WGSExtract/wgsextract-cli --json assets \
   --jq '.assets[] | "\(.digest | ltrimstr("sha256:"))  \(.name)"' |
   shasum -a 256 -c
 ```
