@@ -249,6 +249,12 @@ BGZF. Closing the original descriptor made samtools' final `fclose(stdout)`
 invoke the UCRT invalid-parameter fast-fail (`0xC0000409`), despite upstream
 intending to ignore `EBADF`. A native header-rewrite regression requires normal
 exit, complete BAM output and byte-identical ordered alignment records.
+BAM `samtools cat` duplicates stdout the same way. It also ignores `SIGTERM`
+while writing there: HTSlib raises that signal when a pipe has no reader, and
+the UCRT default then ends the process with status 3 and no message. `cat`
+checks its BAM writes and close, so it now reports the failure and exits 1.
+Other commands, including CRAM `cat`, keep HTSlib's behavior because they do
+not all check every write.
 BCFtools' private 32-bit region-index symbols are namespaced independently of
 HTSlib's 64-bit region API; duplicate-symbol suppression would join incompatible
 interfaces. The unchanged upstream region-index regression runs with seed 236.
