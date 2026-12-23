@@ -316,7 +316,7 @@
 "app.nextSetup.updateAvailable" = "Mise à jour disponible : %{version}"  # i18n-source-hash:f4e1d476
 "app.nextSetup.updateCheck" = "Rechercher les mises à jour…"  # i18n-source-hash:e7acf742
 "app.nextSetup.updateCurrent" = "Vous utilisez la dernière version."  # i18n-source-hash:af04d57a
-"app.nextSetup.updateNeeded" = "Les outils d’analyse doivent être mis à jour. Lancez la configuration pour terminer la mise à jour de WGS Extract."  # i18n-source-hash:b5c4faca
+"app.nextSetup.updateNeeded" = "Les outils d’analyse doivent être configurés. Lancez la configuration pour terminer la préparation de WGS Extract."  # i18n-source-hash:3344ec78
 "app.nextSetup.updateNotes" = "Notes de version"  # i18n-source-hash:cd5af734
 "app.nextSetup.updateOffline" = "La configuration nécessite un accès au réseau. Vous pouvez toujours consulter votre bibliothèque et vos résultats enregistrés."  # i18n-source-hash:424d1099
 "app.nextSetup.updateOpenAbout" = "Ouvrir À propos"  # i18n-source-hash:1f552608

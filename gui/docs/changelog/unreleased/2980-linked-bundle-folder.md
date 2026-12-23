@@ -1,4 +1,4 @@
 ## Fixed
 
-- When a linked bundle folder is refused, the daemon names the real folder path
-  to use instead. Link and confinement checks are unchanged.
+- If a selected app folder is a link, the app shows the real folder path to open
+  instead. It still checks that files stay within the selected folder.

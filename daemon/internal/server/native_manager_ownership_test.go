@@ -24,9 +24,12 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
-func ownershipManager(t *testing.T, spawner jobs.WorkerSpawner) (*jobs.Manager, jobs.ManagerOptions) {
+func ownershipManager(t *testing.T, spawner jobs.WorkerSpawner, cancelGrace ...time.Duration) (*jobs.Manager, jobs.ManagerOptions) {
 	t.Helper()
 	opts := testManagerOptions(t, jobs.ManagerOptions{JobsDir: filepath.Join(t.TempDir(), "jobs"), Spawner: spawner})
+	if len(cancelGrace) > 0 {
+		opts.CancelGrace = cancelGrace[0]
+	}
 	manager, err := jobs.NewManager(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -230,12 +233,15 @@ func TestDesktopShutdownAfterWorkspaceMove(t *testing.T) {
 	original, opts := ownershipManager(t, &serverFakeSpawner{handler: func(jobs.WorkerLaunchSpec) jobs.WorkerProcess {
 		return newServerFakeWorker(func(_ jobs.WorkerRequest, _ io.Reader, _ io.Writer, terminate <-chan struct{}) int {
 			close(started)
-			// Ignore the cooperative cancel message and consume the full grace period.
+			// Ignore the cooperative cancel message and exercise forced termination.
 			<-terminate
 			close(forced)
 			return 130
 		})
-	}})
+	}}, time.Second)
+	// Keep room for slow real process teardown without raising the five-second
+	// bound. TestDesktopShutdownSharesDeadlineWithCallerManager covers the full
+	// four-second production deadline under a controlled clock.
 	workspace := filepath.Dir(opts.JobsDir)
 	destination := filepath.Join(t.TempDir(), "moved")
 	bundle := t.TempDir()
