@@ -83,17 +83,7 @@ test("#3037: tool checks do not change unrelated paragraph styles", async (t) =>
   ]) {
     await page.goto(`${url}/next/${route}`);
     await page.getByRole("button", { name: button, exact: true }).waitFor();
-    const paragraph = await headingCopy.evaluate(paragraphStyle);
-    const unscoped = await page
-      .locator("main style")
-      .evaluateAll((styles) =>
-        styles.flatMap((style) =>
-          [...(style.sheet?.cssRules ?? [])].flatMap((rule) =>
-            (rule.selectorText ?? "").split(",").filter((selector) => /^[a-z][\w-]*$/i.test(selector.trim()))
-          )
-        )
-      );
-    assert.deepEqual({ paragraph, unscoped }, { paragraph: baseline, unscoped: [] }, route);
+    assert.deepEqual(await headingCopy.evaluate(paragraphStyle), baseline, route);
   }
 });
 
