@@ -160,27 +160,23 @@ import importlib
 import pickle
 import sys
 
-packages = (
-    "wgsextract_cli.commands.microarray",
-    "wgsextract_cli.commands.lookup",
-)
-for module in (
-    *packages,
-    "wgsextract_cli.commands._microarray.reuse",
-    "wgsextract_cli.commands.microarray.compare",
-    "wgsextract_cli.commands.microarray.identify",
-    "wgsextract_cli.commands.microarray.reuse",
-    "wgsextract_cli.commands.microarray.vcf",
-    "wgsextract_cli.commands.lookup.gene",
-):
-    importlib.import_module(module)
+def check(module, *, package=False):
     for forbidden in (
         "wgsextract_cli.commands.microarray.make",
         "wgsextract_cli.commands.lookup.variant",
     ):
-        assert forbidden not in sys.modules, (module, forbidden)
-    if module in packages:
-        assert "pyliftover" not in sys.modules, module
+        assert forbidden not in sys.modules, (module.__name__, forbidden)
+    if package:
+        assert "pyliftover" not in sys.modules, module.__name__
+
+check(importlib.import_module("wgsextract_cli.commands.microarray"), package=True)
+check(importlib.import_module("wgsextract_cli.commands.lookup"), package=True)
+check(importlib.import_module("wgsextract_cli.commands._microarray.reuse"))
+check(importlib.import_module("wgsextract_cli.commands.microarray.compare"))
+check(importlib.import_module("wgsextract_cli.commands.microarray.identify"))
+check(importlib.import_module("wgsextract_cli.commands.microarray.reuse"))
+check(importlib.import_module("wgsextract_cli.commands.microarray.vcf"))
+check(importlib.import_module("wgsextract_cli.commands.lookup.gene"))
 
 from wgsextract_cli.commands.microarray.reuse import Unit
 
