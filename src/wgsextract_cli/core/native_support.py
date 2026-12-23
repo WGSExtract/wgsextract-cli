@@ -7,6 +7,8 @@ from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.native_host import is_arm64_docker_host as is_arm64_docker_host
 from wgsextract_cli.core.native_host import is_linux_arm64 as is_linux_arm64
 
+_BROKEN_LONGPHASE = "longphase-2.1.1-h02b7777_0"
+
 
 def tool_unsupported_reason(tool: str) -> str | None:
     if not is_linux_arm64():
@@ -35,38 +37,49 @@ def require_native_tool(tool: str) -> None:
 
 
 def _longphase_build_unsupported_reason(tool: str) -> str | None:
+    """Why the installed LongPhase, or without one the build ``tools install``
+    would get, can't run. Any other build is accepted."""
     from wgsextract_cli.core.dependencies import get_tool_path
-    from wgsextract_cli.core.pixi_tools import is_pixi_tool_command, pixi_env_prefix
+    from wgsextract_cli.core.pixi_tools import locks_conda_build
 
     # Probe only the caller's tool: a literal here would make the command-needs
     # scan attribute LongPhase to every command checking native support.
     command = get_tool_path(tool)
-    if not command:
+    broken = (
+        _is_broken_longphase(command)
+        if command
+        else locks_conda_build("phasing", "linux-aarch64", _BROKEN_LONGPHASE)
+    )
+    if not broken:
         return None
+    return (
+        "LongPhase 2.1.1 build h02b7777_0 is unavailable on Linux ARM64: its option "
+        "parser loops indefinitely. Use --phaser whatshap; "
+        "see https://github.com/WGSExtract/wgsextract-cli/issues/2971."
+    )
+
+
+def _is_broken_longphase(command: str) -> bool:
+    from wgsextract_cli.core.pixi_tools import is_pixi_tool_command, pixi_env_prefix
+
     prefix = (
         pixi_env_prefix("phasing")
         if is_pixi_tool_command(command)
         else Path(command).resolve().parent.parent
     )
     if prefix is None:
-        return None
-    metadata = prefix / "conda-meta" / "longphase-2.1.1-h02b7777_0.json"
+        return False
+    metadata = prefix / "conda-meta" / f"{_BROKEN_LONGPHASE}.json"
     try:
         record = json.loads(metadata.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
-    if not isinstance(record, dict) or any(
-        record.get(key) != value
+        return False
+    return isinstance(record, dict) and all(
+        record.get(key) == value
         for key, value in {
             "name": "longphase",
             "version": "2.1.1",
             "build": "h02b7777_0",
             "subdir": "linux-aarch64",
         }.items()
-    ):
-        return None
-    return (
-        "LongPhase 2.1.1 build h02b7777_0 is unavailable on Linux ARM64: its option "
-        "parser loops indefinitely. Use --phaser whatshap; "
-        "see https://github.com/WGSExtract/wgsextract-cli/issues/2971."
     )

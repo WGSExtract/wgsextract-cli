@@ -1083,3 +1083,85 @@ def test_2966_linux_arm_optional_tools_are_offered_from_shipped_lock(
     row = _row(document, tool)
     assert row["status"] != "unavailable"
     assert row["can_install"] is True
+
+
+@pytest.fixture
+def lock_longphase(tmp_path, host, fake_pixi, monkeypatch):
+    """A Linux ARM64 workspace whose uninstalled phasing environment locks
+    WhatsHap and the given LongPhase build."""
+    root = tmp_path / "checkout"
+    root.mkdir()
+    (root / "pixi.toml").write_text("", encoding="utf-8")
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: root)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    fake_pixi.env("phasing", installed=False)
+    fake_pixi.set(
+        manifest=str(root / "pixi.toml"),
+        info_stdout=json.dumps(
+            {
+                "platform": "linux-aarch64",
+                "environments_info": [
+                    {
+                        "name": "phasing",
+                        "platforms": [
+                            {"name": "linux-aarch64", "subdir": "linux-aarch64"}
+                        ],
+                    }
+                ],
+            }
+        ),
+    )
+
+    def write(version: str, build: str) -> None:
+        channel = "https://conda.anaconda.org/bioconda"
+        (root / "pixi.lock").write_text(
+            "version: 7\n"
+            "environments:\n"
+            "  phasing:\n"
+            "    packages:\n"
+            "      linux-64:\n"
+            f"      - conda: {channel}/linux-64/longphase-2.1.1-h02b7777_0.conda\n"
+            "      linux-aarch64:\n"
+            f"      - conda: {channel}/linux-aarch64/longphase-{version}-{build}.conda\n"
+            f"      - conda: {channel}/linux-aarch64/whatshap-2.8-py313_1.conda\n"
+            "packages: []\n",
+            encoding="utf-8",
+        )
+
+    host_is_arm64.cache_clear()
+    yield write
+    host_is_arm64.cache_clear()
+
+
+def test_2971_the_locked_broken_longphase_is_not_offered_for_install(
+    lock_longphase, fake_pixi, capsys
+):
+    lock_longphase("2.1.1", "h02b7777_0")
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert (row["status"], row["can_install"]) == ("unavailable", False)
+    assert "build h02b7777_0 is unavailable on Linux ARM64" in row["note"]
+    assert row["note"].endswith("/issues/2971.")
+    assert _row(document, "whatshap")["can_install"] is True
+
+    code, refused = _json(capsys, "tools", "install", "longphase")
+    assert code != 0
+    assert row["note"] in json.dumps(refused)
+    assert not fake_pixi.installed("phasing")
+
+
+@pytest.mark.parametrize(
+    ("version", "build"), [("2.1.1", "h02b7777_1"), ("2.1.2", "h02b7777_0")]
+)
+def test_2971_a_relocked_longphase_is_offered_again(
+    lock_longphase, capsys, version, build
+):
+    lock_longphase("2.1.1", "h02b7777_0")
+    _json(capsys, "tools", "list")
+    lock_longphase(version, build)
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert (row["status"], row["can_install"]) == ("missing", True)

@@ -84,14 +84,19 @@ def coalesced_package_query(
 @lru_cache(maxsize=8)
 def _cached_lockfile_summary(
     path: Path, stamp: FileStamp
-) -> tuple[dict[tuple[str, str], frozenset[str]], dict[tuple[str, str], int]]:
+) -> tuple[
+    dict[tuple[str, str], frozenset[str]],
+    dict[tuple[str, str], int],
+    dict[tuple[str, str], frozenset[str]],
+]:
     loaded = _load_lockfile_v7(path)
     if loaded is None:
-        return {}, {}
+        return {}, {}, {}
     environments, records = loaded
     return (
         _extract_locked_packages(environments, records),
         _extract_locked_environment_sizes(environments, records),
+        _extract_locked_conda_files(environments),
     )
 
 
@@ -175,6 +180,31 @@ def _extract_locked_environment_sizes(
             if total > 0:
                 result[(env, platform)] = total
     return result
+
+
+def _extract_locked_conda_files(
+    environments: dict[object, object],
+) -> dict[tuple[str, str], frozenset[str]]:
+    result: dict[tuple[str, str], frozenset[str]] = {}
+    for env, spec in environments.items():
+        platforms = spec.get("packages") if isinstance(spec, dict) else None
+        if not isinstance(env, str) or not isinstance(platforms, dict):
+            continue
+        for platform, entries in platforms.items():
+            if isinstance(platform, str) and isinstance(entries, list):
+                result[env, platform] = frozenset(
+                    entry["conda"].rsplit("/", 1)[-1]
+                    for entry in entries
+                    if isinstance(entry, dict) and isinstance(entry.get("conda"), str)
+                )
+    return result
+
+
+def cached_locked_conda_files(
+    path: Path, stamp: FileStamp
+) -> dict[tuple[str, str], frozenset[str]]:
+    """Exact conda package files (name-version-build) by (environment, platform)."""
+    return _cached_lockfile_summary(path, stamp)[2]
 
 
 def read_locked_environment_sizes(path: Path) -> dict[tuple[str, str], int]:
