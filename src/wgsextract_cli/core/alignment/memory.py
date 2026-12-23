@@ -559,6 +559,8 @@ def check_mapping_memory(
             " Even one thread exceeds the available-memory estimate: it needs "
             f"{(least.total + additional_ram_bytes) / _GIB:.1f} GiB."
         )
+    if aligner == "bwa" and not gpu_bytes:
+        message += " The CPU alignment may run slowly and use swap space."
     message += f" Continuing with {aligner}."
     if aligner != "minimap2":
         # Without a read count BWA's estimate assumes a 680-million-read
