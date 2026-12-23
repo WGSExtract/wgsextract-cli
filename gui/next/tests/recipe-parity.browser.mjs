@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
-import { withPausedPollClock } from "./poll-clock.mjs";
+import { advancePoll } from "./poll-clock.mjs";
 
 const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
@@ -23,28 +23,6 @@ async function runConcurrent(promises) {
   if (errors.length === 1) throw errors[0];
   if (errors.length > 1) throw new globalThis.AggregateError(errors, "Concurrent browser test flows failed");
   return results.map((result) => result.value);
-}
-
-async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
-  const before = getCount();
-  const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
-  const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
-  const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
-  void response.catch(() => undefined);
-  return withPausedPollClock(page, maxBudgetMs, async (advanced) => {
-    while (getCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getCount() > before) break;
-      const step = Math.min(tickMs, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    // Fake time drives the timer, not real request/response delivery.
-    const settled = await response;
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    await settled.finished();
-    return settled;
-  });
 }
 
 async function triggerDebouncedEstimate(page, trigger, matchRequest, expectedDelayMs = 400) {
@@ -455,9 +433,9 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
         await advancePoll(
           page,
           () => jobsPolls,
-          (response) => {
-            const pathname = new URL(response.url()).pathname;
-            return (pathname === "/v1/jobs" || pathname === "/api/next/jobs") && response.request().method() === "GET";
+          (request) => {
+            const pathname = new URL(request.url()).pathname;
+            return (pathname === "/v1/jobs" || pathname === "/api/next/jobs") && request.method() === "GET";
           },
           5_000
         );

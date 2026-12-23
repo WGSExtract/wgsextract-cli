@@ -81,6 +81,7 @@ type RemoteConnection struct {
 	generation       uint64
 	imports          map[string]uint64
 	beforeRenameHook func()
+	afterReadHook    func()
 }
 
 // NewRemoteConnection creates a RemoteConnection backed by configFile.
@@ -98,26 +99,27 @@ func (rc *RemoteConnection) Status() (RemoteStatus, *auth.HTTPError) {
 
 	rc.stateMu.Lock()
 	loaded := rc.loaded
-	gen := rc.generation
 	cur := rc.connection
 	rc.stateMu.Unlock()
 
 	if !loaded {
 		addr, err := readRemoteConnectionFile(rc.configFile)
-		if err != nil {
-			if !IsMissingViewerPath(err) {
-				return RemoteStatus{}, &auth.HTTPError{Status: http.StatusBadRequest, Message: "remoteConfigurationInvalid"}
-			}
-		} else {
-			id := newUUIDv4()
-			rc.stateMu.Lock()
-			if rc.generation == gen {
+		if err != nil && !IsMissingViewerPath(err) {
+			return RemoteStatus{}, &auth.HTTPError{Status: http.StatusBadRequest, Message: "remoteConfigurationInvalid"}
+		}
+		if rc.afterReadHook != nil {
+			rc.afterReadHook()
+		}
+		id := newUUIDv4()
+		rc.stateMu.Lock()
+		// Only Forget can settle the connection during this read: opMu holds back Import. An import
+		// that has merely begun may still be cancelled, so it must not discard the saved server.
+		if !rc.loaded {
+			if err == nil {
 				rc.connection = &remoteAddress{ID: id, URL: addr.URL, Token: addr.Token}
 			}
-			rc.stateMu.Unlock()
+			rc.loaded = true
 		}
-		rc.stateMu.Lock()
-		rc.loaded = true
 		cur = rc.connection
 		rc.stateMu.Unlock()
 	}

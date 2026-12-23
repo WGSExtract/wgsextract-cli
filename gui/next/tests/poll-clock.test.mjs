@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { withPausedPollClock } from "./poll-clock.mjs";
+import { setImmediate } from "node:timers";
+import { advancePoll, withPausedPollClock } from "./poll-clock.mjs";
 
 const pastTarget = () => new Error("clock.pauseAt: Error: Cannot fast-forward to the past");
 
@@ -95,4 +96,87 @@ test("withPausedPollClock resumes after the poll fails", async () => {
     error
   );
   assert.equal(page.resumed, 1);
+});
+
+/** An in-memory page whose poll was sent before the call; the next one follows `intervalMs` after its answer. */
+function pollingPage(intervalMs, { answerAt = 1_000 } = {}) {
+  const url = "http://127.0.0.1/poll";
+  const listeners = { request: new Set(), response: new Set() };
+  const waiters = new Set();
+  const state = { reads: 1, delivered: 0, now: 0 };
+  const emit = (event, value) => [...listeners[event]].forEach((listener) => listener(value));
+  const request = () => ({ url: () => url, headers: () => ({}) });
+  let due = Infinity;
+  const answer = (sent) => {
+    const reply = {
+      request: () => sent,
+      finished: async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+        state.delivered += 1;
+      },
+    };
+    emit("response", reply);
+    for (const waiter of [...waiters]) waiter(reply);
+  };
+  const old = request();
+  let oldAnswered = false;
+  const moveTo = (target) => {
+    state.now = target;
+    if (!oldAnswered && target >= answerAt) {
+      oldAnswered = true;
+      due = target + intervalMs;
+      answer(old);
+    }
+    if (target >= due) {
+      due = Infinity;
+      const next = request();
+      emit("request", next);
+      state.reads += 1;
+      setImmediate(() => answer(next));
+    }
+  };
+  const page = {
+    on: (event, listener) => listeners[event].add(listener),
+    off: (event, listener) => listeners[event].delete(listener),
+    evaluate: async () => state.now,
+    waitForResponse: (matches) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Timeout 5000ms exceeded")), 50);
+        const waiter = (reply) => {
+          if (!matches(reply)) return;
+          clearTimeout(timer);
+          waiters.delete(waiter);
+          resolve(reply);
+        };
+        waiters.add(waiter);
+      }),
+    clock: {
+      pauseAt: async (target) => moveTo(target),
+      fastForward: async (step) => moveTo(state.now + step),
+      resume: async () => {},
+    },
+  };
+  return { page, state, url };
+}
+
+test("#3032: advancePoll finds the poll after a late answer and waits for its own delivery", async () => {
+  for (const answerAt of [1_000, 3_500, 6_000]) {
+    const { page, state, url } = pollingPage(5_000, { answerAt });
+    await advancePoll(page, () => state.reads, url);
+    assert.deepEqual([state.reads, state.delivered], [2, 2], `old answer at ${answerAt}ms`);
+  }
+});
+
+test("#3032: an answer to an earlier poll never excuses an over-budget interval", async () => {
+  for (const answerAt of [1_000, 3_500, 6_000]) {
+    for (const intervalMs of [6_100, 8_000]) {
+      const { page, state, url } = pollingPage(intervalMs, { answerAt });
+      await assert.rejects(
+        advancePoll(page, () => state.reads, url),
+        /Timeout 5000ms exceeded/,
+        `${intervalMs}ms interval, old answer at ${answerAt}ms`
+      );
+      assert.equal(state.reads, 1);
+    }
+  }
 });
