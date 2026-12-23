@@ -38,9 +38,15 @@
   const analysis = $derived(analyses.find((recipe) => recipe.op === op));
   const choices = $derived(analysis ? analysisPeople(analysis, people) : []);
   const rows = $derived(
-    choices.map(({ person, source, warning, reason }) => {
+    choices.map(({ person, source, warning, reason, reasonIsAbsence }) => {
       const pending = source && reserved(`${op}:${person.id}:${source.file.id}`);
-      return { person, files: source && !pending ? [source] : [], reason: pending ? t.pending : reason, warning };
+      return {
+        person,
+        files: source && !pending ? [source] : [],
+        reason: pending ? t.pending : reason,
+        reasonIsAbsence: !pending && reasonIsAbsence,
+        warning,
+      };
     })
   );
   const picked = $derived(

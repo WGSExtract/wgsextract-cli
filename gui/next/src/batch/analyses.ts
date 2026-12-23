@@ -147,13 +147,17 @@ function rank(file: GenomeFile, path: string) {
 export function analysisPeople(analysis: Analysis, people: Person[]) {
   return orderPeople(people.filter(({ removed }) => !removed)).map((person) => {
     let reason: string = person.files.length ? t.noCompatible : t.noFiles;
+    let reasonIsAbsence = true;
     const compatible = person.files
       .flatMap((file) => {
         const path = file.location ?? file.path;
         if (!path) return [];
         const problem = sourceProblem(analysis, file, path);
         if (problem) {
-          if (problem !== t.noCompatible) reason = problem;
+          if (problem !== t.noCompatible) {
+            reason = problem;
+            reasonIsAbsence = false;
+          }
           return [];
         }
         return [{ path, file, name: file.name, person }];
@@ -172,6 +176,7 @@ export function analysisPeople(analysis: Analysis, people: Person[]) {
       person,
       source,
       reason,
+      reasonIsAbsence,
       warning: source && yDnaEligibility(analysis.op, source.file).unknown ? t.yUnknown : undefined,
     };
   });

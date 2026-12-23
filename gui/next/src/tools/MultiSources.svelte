@@ -131,7 +131,7 @@
     </p>{/if}
   {#if people.length}
     <ul class="people" aria-label={message("next.ui.tools.multiSources.library-people")}>
-      {#each people as { person, files, reason, warning } (person.id)}
+      {#each people as { person, files, reason, reasonIsAbsence, warning } (person.id)}
         {@const picks = selected.filter((entry) => entry.person?.id === person.id)}
         {@const [first] = picks.length ? picks : files}
         {@const blocked = owner && owner.id !== person.id}
@@ -152,7 +152,7 @@
             <span class="person-copy">
               <strong>{person.name}</strong>
               <span class="hint" id={`${id}-${person.id}`}>
-                {#if !first}{catalog.truncated() || library?.truncated
+                {#if !first}{reasonIsAbsence && (catalog.truncated() || library?.truncated)
                     ? message("next.library.limit.notListed")
                     : reason}
                 {:else if blocked}{message("next.ui.tools.multiSources.choose-files-from-one-person-at")}
