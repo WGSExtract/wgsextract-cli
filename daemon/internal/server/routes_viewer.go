@@ -1157,6 +1157,11 @@ func (s *Server) handleViewerOpenContext(w http.ResponseWriter, r *http.Request,
 			if !same || sizeMismatch || !viewer.MatchesRecordedMtime(meta.MtimeNs, savedTime, hasSavedTime) {
 				return "", &auth.HTTPError{Status: http.StatusConflict, Message: "trackChanged"}
 			}
+			// Reading an online-only file would download it.
+			checked := checkedFileResult{resolved: canonical, identity: metaToIdentity(meta)}
+			if !meta.IsOnlineOnly && !savedFileMatchesReceipt(ctx, *output, checked, []string{filepath.Dir(canonical)}) {
+				return "", &auth.HTTPError{Status: http.StatusConflict, Message: "trackChanged"}
+			}
 		}
 		return canonical, nil
 	}
