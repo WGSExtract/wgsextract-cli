@@ -782,9 +782,10 @@ def _pytest_env(tree: Path, pycache_prefix: Path) -> dict[str, str]:
             key.upper() if sys.platform == "win32" else key
         ) in _BLOCKED_PYTEST_ENV_VARS:
             del env[key]
-    env["PYTHONPATH"] = os.pathsep.join(
-        (str(tree / "src"), str(tree), str(tree / "tests"))
-    )
+    # Only `src` must beat the environment's editable install in every child process.
+    # The tree itself is on sys.path through `python -m pytest`; exporting it would
+    # shadow `scripts` or `tests` in a checkout that a test stages elsewhere.
+    env["PYTHONPATH"] = str(tree / "src")
     # A private empty pycache prefix makes Python ignore any pre-existing stale
     # in-tree `.pyc` files without mutating `<tree>/__pycache__`.
     env["PYTHONPYCACHEPREFIX"] = str(pycache_prefix)
@@ -1210,6 +1211,7 @@ def _parallel_pytest_args(
 # Reports, for each [module, name] pair, whether this tree can import it.
 _IMPORT_PROBE = """
 import importlib, json, sys
+sys.path[1:1] = ["tests"]
 results = []
 for module, name in json.loads(sys.argv[1]):
     try:

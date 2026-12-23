@@ -2803,6 +2803,48 @@ def test_3047_fixture_repo_missing_import_never_supplies_red(
     assert (verdict.outcome, verdict.classification) == ("fail", "red-green-collection")
 
 
+def test_3047_fixture_repo_keeps_its_root_out_of_child_import_paths(
+    tmp_path: Path,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    _write_files(repo, {"scripts/__init__.py": "", "scripts/origin.py": "NAME = 1\n"})
+    base = _commit(repo, "repository scripts")
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": _FIXED_ADD,
+            "tests/test_staged.py": (
+                "import subprocess\nimport sys\n\n"
+                "from demo.calc import add\n"
+                "from scripts import origin\n\n"
+                "def test_staged_scripts(tmp_path):\n"
+                "    staged = tmp_path / 'scripts'\n"
+                "    staged.mkdir()\n"
+                "    (staged / '__init__.py').touch()\n"
+                "    (staged / 'origin.py').write_text('NAME = 2')\n"
+                "    (staged / 'run.py').write_text(\n"
+                "        'import sys; sys.path.append(sys.argv[1])\\n'\n"
+                "        'from demo.calc import add\\n'\n"
+                "        'from scripts.origin import NAME; print(NAME, add(2, 3))'\n"
+                "    )\n"
+                "    output = subprocess.check_output(\n"
+                "        [sys.executable, str(staged / 'run.py'), str(tmp_path)], text=True\n"
+                "    )\n"
+                "    assert origin.NAME == 1\n"
+                "    assert output.split() == ['2', str(add(2, 3))]\n"
+                "    assert add(2, 3) == 5\n"
+            ),
+        },
+    )
+    head = _commit(repo, "fix add and test a staged checkout")
+
+    verdict = verify_red_green(
+        repo=repo, base=base, head=head, python_executable=sys.executable
+    )
+
+    assert verdict.classification == "red-green", verdict.summary
+
+
 def test_3047_plan_runs_only_tests_that_use_a_changed_helper(tmp_path: Path) -> None:
     repo, _ = _make_fixture_repo(tmp_path)
     module = (
