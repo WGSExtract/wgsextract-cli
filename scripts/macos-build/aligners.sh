@@ -32,4 +32,12 @@ for tool in wgse-bwa wgse-bwa-mem2 wgse-bwa-mem3 wgse-minimap2; do
   cp "$binary" "$stage/bin/"
   cp -R "$out/prefix/share/licenses/$tool" "$stage/share/licenses/"
   tar -C "$out/stage" -czf "$out/packages/$package.tar.gz" "$package"
+
+  # wgse-bwa-mem2 changes which records auto writes. Keep it standalone.
+  if [[ "$tool" == wgse-bwa-mem2 ]]; then continue; fi
+  WGSE_TOOL="$tool" WGSE_TOOL_VERSION="$version" WGSE_STAGE="$stage" \
+    pixi exec --spec rattler-build==0.77.0 -- rattler-build build \
+      --recipe-dir packaging/macos-aligners --target-platform osx-arm64 \
+      --output-dir "$out/conda" --no-build-id
+  cp "$out/conda/osx-arm64/$tool-$version-osxarm64_wgse_0.conda" "$out/packages/"
 done

@@ -369,7 +369,15 @@ never become the latest release:
 - **macOS aligners** (`macos-aligners-N`): Actions > macOS Aligners > Run
   workflow. It publishes the Apple Silicon `wgse-bwa`, `wgse-bwa-mem2`,
   `wgse-bwa-mem3` and `wgse-minimap2` tarballs built from `native/` (see
-  [native/README.md](../native/README.md)). Each package carries its own version,
+  [native/README.md](../native/README.md)). It also packages the same signed
+  executables and notices as `osx-arm64` conda packages, except `wgse-bwa-mem2`.
+  Keep that one out of the default environment: it can change automatic selection.
+  After full-genome qualification, pin the three published `.conda` URLs and
+  their release SHA-256 digests beside `wgse-mimalloc` in `pixi.toml`. Check
+  that only the corresponding `osx-arm64` entries change in `pixi.lock`, then
+  test `pixi install --locked` in an empty prefix and repeat offline with a
+  populated cache. Do not use local build digests for release assets.
+  Each package carries its own version,
   printed by `--version`: bump its `WGSE_*_VERSION` in the corresponding
   `native/<aligner>/CMakeLists.txt` and, where present, its conda recipe when
   it changes.

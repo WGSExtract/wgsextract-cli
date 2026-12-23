@@ -859,10 +859,13 @@ WGS Extract publishes its own builds of four aligners for Apple Silicon Macs:
 (bwa-mem3 0.16.0) and `wgse-minimap2` (minimap2 2.31). Each writes the same
 alignments as its upstream release and reads the same index files; `wgse-bwa`,
 `wgse-bwa-mem2` and `wgse-bwa-mem3` can run some of the work on the Metal GPU.
-Install them as the [Installing](../native/README.md#installing) section of
-`native/README.md` describes; WGS Extract doesn't install them.
+On macOS 13 or later, WGS Extract looks first on `PATH`, then in the active
+Pixi environment for `wgse-bwa`, `wgse-bwa-mem3` and `wgse-minimap2`.
+`wgse-bwa-mem2` is a [separate download](../native/README.md#installing):
+it can change the [automatic choice](#automatic-short-read-selection) between
+bwa and bwa-mem2. The other three builds do not make that choice.
 
-When one is on `PATH`, `reads align` and `reads realign` run it in place of bwa, bwa-mem2
+When one is installed, `reads align` and `reads realign` run it in place of bwa, bwa-mem2
 or minimap2 (`native_aligners = "auto"`, the default; `--native-aligners off`
 or `native_aligners = "off"` in `config.toml` turns this off). The upstream
 aligner is still needed: it builds missing indexes. Each run asks the build for
@@ -989,7 +992,7 @@ the check, or is older than the oldest supported release, raises the
 
 `--aligner bwa-mem3` asks for bwa-mem3 itself: `wgse-bwa-mem3` on Apple
 Silicon, else (or with `--native-aligners off`) `bwa-mem3` on `PATH`, for
-example from Bioconda on Linux; WGS Extract installs neither, and the run
+example from Bioconda on Linux. The run
 stops if neither is there or the reference lacks bwa-mem2's index. It writes
 bwa's records (`--compat=bwa-mem`). `--fast` (which implies `--aligner
 bwa-mem3`) runs bwa-mem3's speed preset instead, about twice as fast again,

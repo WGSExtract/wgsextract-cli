@@ -311,7 +311,13 @@ def _built_for_host(tool: str) -> bool:
 
 def optional_dependency_tools() -> list[str]:
     """Return the optional dependency tools that apply to this platform."""
-    return [tool for tool in OPTIONAL_TOOLS if _built_for_host(tool)]
+    tools = [tool for tool in OPTIONAL_TOOLS if _built_for_host(tool)]
+    if sys.platform == "darwin":
+        from wgsextract_cli.core.native_aligners import MAC_PACKAGES, apple_silicon
+
+        if apple_silicon():
+            tools.extend(MAC_PACKAGES)
+    return tools
 
 
 def platform_unavailable_tools() -> list[str]:

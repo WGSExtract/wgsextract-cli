@@ -22,6 +22,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -88,7 +89,7 @@ class NativeAligner:
 
     tool: str  # the upstream aligner it builds (its capabilities' engine)
     binary: str
-    command: str  # how to run it: its name on PATH
+    command: str  # name on PATH or the resolved executable
     path: str
     version: str
     engine_version: str
@@ -245,6 +246,8 @@ class AlignerCommand:
             native_aligner_version=self.native.version,
             native_aligner_backend=self.backend,
         )
+        if _is_packaged(self.native.binary, self.native.path):
+            result.add_metrics(native_aligner_source="pixi")
         if self.memory_decision:
             decision = self.memory_decision
             result.add_metrics(
@@ -358,7 +361,23 @@ def on_windows_x64() -> bool:
         return False
 
 
-def _build_path(binary: str) -> str | None:
+# Installing wgse-bwa-mem2 changes auto's choice of records, not just speed.
+MAC_PACKAGES = ("wgse-bwa", "wgse-bwa-mem3", "wgse-minimap2")
+
+
+def _packaged_path(binary: str) -> Path:
+    return Path(sys.prefix) / "libexec" / "wgse-aligners" / binary
+
+
+def _is_packaged(binary: str, path: str) -> bool:
+    return (
+        binary in MAC_PACKAGES
+        and apple_silicon()
+        and path == str(_packaged_path(binary))
+    )
+
+
+def build_path(binary: str) -> str | None:
     if binary == BINARIES["bwa"] and on_windows_x64():
         from wgsextract_cli.core.config import settings
 
@@ -366,7 +385,14 @@ def _build_path(binary: str) -> str | None:
         if configured:
             # Probe explicit paths even when missing, so the usual fallback warns.
             return str(Path(configured).resolve())
-    return shutil.which(binary)
+    # Pixi prepends bin to PATH. Keep these packages outside bin so a user
+    # build still wins, even if its capabilities check subsequently fails.
+    path = shutil.which(binary)
+    if path is None and binary in MAC_PACKAGES and apple_silicon():
+        packaged = _packaged_path(binary)
+        if packaged.is_file():
+            return str(packaged)
+    return path
 
 
 def platform_binaries() -> dict[str, str]:
@@ -462,7 +488,7 @@ def _check(tool: str, binary: str, path: str) -> NativeAligner:
     return NativeAligner(
         tool=tool,
         binary=binary,
-        command=path if windows else binary,
+        command=path if windows or _is_packaged(binary, path) else binary,
         path=path,
         version=str(version),
         engine_version=str(document.get("engine_version") or ""),
@@ -585,10 +611,10 @@ def bwa_mem3_failure() -> str | None:
 
 
 def installed_build(tool: str) -> NativeAligner:
-    """The build on PATH that replaces upstream ``tool``, wherever this runs;
+    """The selected build that replaces upstream ``tool``, wherever this runs;
     NativeAlignerUnusable says why there is none."""
     binary = BINARIES[tool]
-    path = _build_path(binary)
+    path = build_path(binary)
     if path is None:
         raise NativeAlignerUnusable("isn't installed")
     try:
@@ -612,7 +638,7 @@ def find_native_aligner(
     binary = platform_binaries().get(tool)
     if binary is None or native_setting(setting) == "off":
         return None
-    path = _build_path(binary)
+    path = build_path(binary)
     if path is None:
         if quiet or probe:
             return None

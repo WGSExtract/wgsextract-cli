@@ -86,6 +86,11 @@ def get_tool_path(tool: str, *, fresh: bool = False) -> str | None:
     settings. ``clear_tool_caches`` drops host lookups on config reload.
     Reports pass ``fresh=True`` to pick up external environment changes.
     """
+    if tool.startswith("wgse-") and sys.platform == "darwin":
+        from wgsextract_cli.core.native_aligners import MAC_PACKAGES, build_path
+
+        if tool in MAC_PACKAGES:
+            return build_path(tool)
     if tool == "java17":
         return _java17_path(fresh=fresh)
     if tool == "granite":

@@ -10,7 +10,6 @@ __lazy_modules__ = [
 ]
 
 import logging
-import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -42,6 +41,7 @@ from wgsextract_cli.core.native_aligners import (
     AlignerCommand,
     NativeAligner,
     NativeMemoryDecision,
+    build_path,
     bwa_mem3_failure,
     find_bwa_mem3,
     find_native_aligner,
@@ -797,7 +797,7 @@ def bwa_mem3_command(job: AlignJob) -> AlignerCommand:
         if (
             native_setting(job.native_aligners) == "off"
             and "bwa-mem3" in platform_binaries()
-            and shutil.which("wgse-bwa-mem3")
+            and build_path("wgse-bwa-mem3")
         ):
             raise WGSExtractError(
                 f"{option} needs bwa-mem3: wgse-bwa-mem3 is installed, but "

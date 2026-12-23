@@ -1,7 +1,7 @@
 context:
   pins: ${{ load_from_file("../../upstream.yaml") }}
   # native/bwa/CMakeLists.txt's WGSE_BWA_VERSION.
-  version: "0.14.1"
+  version: "0.14.2"
 
 package:
   name: wgse-bwa

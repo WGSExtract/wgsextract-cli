@@ -738,3 +738,25 @@ def test_same_content_rewrite_retries_only_affected_chunk(
         "Alignment of chunk 2 of 2",
         "Alignment of chunk 2 of 2",
     ]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Mac package layout and executable names")
+@needs_tools("samtools", "minimap2")
+def test_resume_restarts_chunks_when_mac_package_replaces_upstream(
+    tmp_path, chunked_run, caplog
+):
+    # Same engine and version. The executable alone distinguishes this from
+    # the pre-update upstream run even when its index and all flags match.
+    installed = tmp_path / "libexec" / "wgse-aligners" / "wgse-minimap2"
+    installed.parent.mkdir(parents=True)
+    upstream = shutil.which("minimap2")
+    assert upstream is not None
+    installed.symlink_to(upstream)
+    with caplog.at_level("INFO"):
+        chunked_run.run()
+        caplog.clear()
+        changed = replace(chunked_run, mapper=[str(installed), *chunked_run.mapper[1:]])
+        changed.run()
+    assert "Resuming the chunked alignment" not in caplog.text
+    assert "Aligning chunk" in caplog.text
+    _view("quickcheck", changed.output)

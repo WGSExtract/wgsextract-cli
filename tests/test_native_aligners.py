@@ -778,3 +778,72 @@ def _linux(monkeypatch, machine):
         "platform",
         Namespace(system=lambda: "Linux", machine=lambda: machine),
     )
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.skipif(HOST_IS_WINDOWS, reason="Mac packages are POSIX executables")
+def test_packaged_bwa_yields_to_path_even_when_the_user_build_fails(
+    tmp_path, monkeypatch, bwa_bin
+):
+    monkeypatch.setattr(native_aligners, "sys", Namespace(prefix=str(tmp_path)))
+    package = tmp_path / "libexec" / "wgse-aligners"
+    exe = _install_build(package, "bwa", real=str(bwa_bin / "bwa"))
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
+    assert native_aligners.installed_build("bwa").command == str(exe)
+    bam, packaged = _align(reads, tmp_path / "packaged")
+    assert packaged.metrics["native_aligner_source"] == "pixi"
+    assert packaged.provenance.tools["wgse-bwa"] == "0.7.1"
+    user = _install_build(bwa_bin, "bwa", _capabilities("bwa", version="0.7.2"))
+    assert native_aligners.installed_build("bwa").path == str(user)
+    _, selected = _align(reads, tmp_path / "selected")
+    assert selected.provenance.tools["wgse-bwa"] == "0.7.2"
+    _install_build(bwa_bin, "bwa", status=1)
+    upstream, failed = _align(reads, tmp_path / "failed")
+    assert not _native(failed)
+    assert any(
+        w.code == "native_aligner_unusable" and w.details["path"] == str(user)
+        for w in failed.warnings
+    )
+    assert _samtools("view", bam) == _samtools("view", upstream)
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("tool", ["bwa", "bwa-mem3", "minimap2", "bwa-mem2"])
+@pytest.mark.skipif(HOST_IS_WINDOWS, reason="Mac packages are POSIX executables")
+def test_mac_package_selection(tmp_path, monkeypatch, bwa_bin, tool):
+    monkeypatch.setattr(native_aligners, "sys", Namespace(prefix=str(tmp_path)))
+    path = _install_build(tmp_path / "libexec" / "wgse-aligners", tool)
+    selected = native_aligners.find_native_aligner(tool, "auto")
+    if tool == "bwa-mem2":
+        assert selected is None
+    else:
+        assert selected and selected.command == str(path)
+    assert native_aligners.find_native_aligner(tool, "off") is None
+    monkeypatch.setattr(native_aligners.platform, "machine", lambda: "x86_64")
+    assert native_aligners.find_native_aligner(tool, "auto") is None
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.skipif(HOST_IS_WINDOWS, reason="Mac packages are POSIX executables")
+@pytest.mark.parametrize("gib", [8, 16])
+@pytest.mark.parametrize("complete", [False, True])
+def test_auto_keeps_short_read_records_with_packaged_mac_aligners(
+    tmp_path, monkeypatch, mem3_bin, ram, gib, complete
+):
+    ram(gib * GIB)
+    monkeypatch.setattr(native_aligners, "sys", Namespace(prefix=str(tmp_path)))
+    package = tmp_path / "libexec" / "wgse-aligners"
+    _install_build(package, "bwa", real=str(mem3_bin / "bwa"))
+    _install_bwa_mem3(package, real_bin=mem3_bin)
+    reads = _mem3_reads(tmp_path)
+    if not complete:
+        Path(reads.ref + ".0123").unlink()
+    baseline, upstream = _align(reads, tmp_path / "off", "--native-aligners", "off")
+    bam, automatic = _align(reads, tmp_path / "auto")
+    expected = "bwa-mem2" if complete else "bwa"
+    assert upstream.metrics["aligner"] == automatic.metrics["aligner"] == expected
+    assert automatic.metrics["native_aligner_source"] == "pixi"
+    assert automatic.metrics["bwa_mem3_mode"] == (
+        "compat=bwa-mem2" if complete else "compat=bwa-mem"
+    )
+    assert _samtools("view", bam) == _samtools("view", baseline)
