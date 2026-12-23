@@ -55,6 +55,7 @@ from wgsextract_cli.core.alignment.read_counts import AlignmentSample as Alignme
 from wgsextract_cli.core.alignment.read_counts import UnpairedSample as UnpairedSample
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.config import settings as settings
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
@@ -423,6 +424,8 @@ def roomy_disk(monkeypatch):
 
 @pytest.fixture
 def source(tmp_path):
+    if get_tool_path("samtools") is None:
+        pytest.skip("samtools not available")
     path = tmp_path / "x.bam"
     sam_to_bam(["@SQ\tSN:chr1\tLN:100"], path)
     path.with_suffix(".sam").unlink()
