@@ -1,0 +1,43 @@
+# Compact index experiment for ARM Linux
+
+This is an opt-in **CPU benchmark**, separate from the packaged x86-64/CUDA
+binary. It uses the same pinned bwa-mem3 0.16.0 sources as
+`packaging/wgse-bwa-mem3`. `prepare.cmake` checks the upstream files and
+patches a generated copy, leaving the source tree and index writer alone.
+Do not use these changes with the GPU or raw seeding API: those consumers
+read the original checkpoints directly.
+
+The loader accepts stock stride-8 `.bwt.2bit.64` files, including older
+bwa-mem2 files without a rate tag. It rejects other layouts, shared
+indexes and counts above 32 bits. Each block of 64 rows uses four 32-bit
+counts and two 64-bit planes. The decoder excludes the sentinel and tail
+padding when reconstructing A. There is no SVE or SME requirement.
+
+Start with a **fresh** upstream tree including its pinned submodules and
+configured HTSlib. Use a separate build directory for each variant. From
+the repository root, with `stock` set to the absolute path to that tree:
+
+```sh
+here=$PWD/native/bwa-mem3/compact
+work=$PWD/out/compact
+mkdir -p "$work"
+for variant in compact scalar; do
+    dir=$work/$variant
+    cmake -DSOURCE="$stock" -DOUTPUT="$dir" -P "$here/prepare.cmake"
+    cp -r "$stock"/{Makefile,version.txt,scripts,ext} "$dir/"
+    flags=
+    if [ "$variant" = scalar ]; then flags=-DWGSE_COMPACT_SCALAR; fi
+    make -C "$dir" -j2 arch=arm64 EXE=bwa-mem3 CXX=g++ CC=gcc EXTRA_CXXFLAGS="$flags" all
+done
+make -C "$stock" -j2 arch=arm64 EXE=bwa-mem3 CXX=g++ CC=gcc all
+g++ -std=gnu++14 -I"$stock/src" "$here/checkpoint_test.cpp" -o "$work/checkpoint-test"
+"$work/checkpoint-test"
+bash "$here/smoke.sh" "$stock/bwa-mem3" "$work/compact/bwa-mem3" \
+    "$work/scalar/bwa-mem3" "$work/smoke"
+```
+
+Use stock `index`, then `mem --compat=bwa-mem` with identical thread
+counts and `-K` for both binaries. The scalar build tests the fallback
+occurrence counts; unrelated upstream ARM kernels still use baseline NEON.
+The smoke test compares every ordered SAM line except `@PG`, including
+tags, reads touching both contig ends and reads containing N.

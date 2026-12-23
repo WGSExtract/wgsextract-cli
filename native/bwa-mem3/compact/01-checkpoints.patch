@@ -1,0 +1,162 @@
+--- a/src/FMI_search.cpp
++++ b/src/FMI_search.cpp
+@@ -405 +405 @@
+-    return ((reference_seq_len >> CP_SHIFT) + 1) * (int64_t)sizeof(CP_OCC);
++    return ((reference_seq_len >> CP_SHIFT) + 1) * (int64_t)sizeof(compact::Checkpoint);
+@@ -634 +634 @@
+-    cp_occ = (CP_OCC *)(base + off);
++    compact::reject("shared indexes not supported");
+@@ -705 +705 @@
+-    cp_occ        = const_cast<CP_OCC *>(cp_occ_src);
++    compact::reject("re-sa not supported");
+@@ -890 +890,2 @@
+-        sa_compx = detect_sa_compx(fileno(cpstream), (int64_t)st.st_size, reference_seq_len, SA_COMPX);
++        sentinel_index = compact::sentinel(fileno(cpstream), st.st_size, reference_seq_len);
++        sa_compx = 3;
+@@ -899,2 +900,2 @@
+-    int64_t cp_occ_bytes = cp_occ_size * sizeof(CP_OCC);
+-    cp_occ = (CP_OCC *)_mm_malloc(cp_occ_bytes, 64);
++    int64_t cp_occ_bytes = cp_occ_size * sizeof(compact::Checkpoint);
++    cp_occ = (compact::Checkpoint *)_mm_malloc(cp_occ_bytes, 64);
+@@ -905 +906 @@
+-    fmi_pread_from_stream(cpstream, cp_file_name, cp_occ, (size_t)cp_occ_bytes, load_nt);
++    compact::load_checkpoints(cpstream, cp_occ, reference_seq_len, sentinel_index);
+@@ -981 +981,0 @@
+-    sentinel_index = -1;
+@@ -983 +983,3 @@
+-    err_fread_noeof(&sentinel_index, sizeof(int64_t), 1, cpstream);
++    int64_t sentinel_check;
++    err_fread_noeof(&sentinel_check, sizeof(int64_t), 1, cpstream);
++    if (sentinel_check != sentinel_index) compact::reject("index changed while loading");
+@@ -2039 +2041 @@
+-        const CP_OCC *const cpo = cp_occ;
++        const compact::Checkpoint *const cpo = cp_occ;
+@@ -3164 +3166,2 @@
+-            uint64_t *one_hot_bwt_str = cp_occ[occ_id_pp_].one_hot_bwt_str;
++            auto decoded = cp_occ[occ_id_pp_].expand(sp, sentinel_index, reference_seq_len);
++            uint64_t *one_hot_bwt_str = decoded.one_hot_bwt_str;
+@@ -3254,24 +3257,2 @@
+-        uint64_t *one_hot_bwt_str = cp_occ[occ_id_pp_].one_hot_bwt_str;
+-        uint8_t b;
+-
+-#if defined(__ARM_NEON) || defined(__aarch64__) || defined(APPLE_SILICON)
+-        /* The BWT symbol at sp is one-hot across the four bit-planes, and the
+-         * bases are close to uniformly distributed, so testing the planes one
+-         * branch at a time mispredicts on most steps. Test all four at once
+-         * and pick the symbol with a ternary over them; the empty case (no plane
+-         * set) is the sentinel row, kept as the one real branch since it is
+-         * nearly never taken. The occurrence count then reuses the k-only
+-         * backward step's NEON popcount, whose d-register loads keep the
+-         * masked word out of the general-purpose file. Symbol priority
+-         * (lowest plane wins) matches the plane-at-a-time test exactly. */
+-        const unsigned t0 = (unsigned)((one_hot_bwt_str[0] >> y_pp_) & 1);
+-        const unsigned t1 = (unsigned)((one_hot_bwt_str[1] >> y_pp_) & 1);
+-        const unsigned t2 = (unsigned)((one_hot_bwt_str[2] >> y_pp_) & 1);
+-        const unsigned t3 = (unsigned)((one_hot_bwt_str[3] >> y_pp_) & 1);
+-        if ((t0 | t1 | t2 | t3) == 0) {
+-            // Sentinel ($) row (no bit-plane set; the x86 arm's planes == 0):
+-            // its suffix-array value is 0 and we walked `offset` LF steps to
+-            // reach it, so the SA entry is 0 + offset. drop_sentinel_offset
+-            // (=> 0) reproduces bwa-mem2's dropped walk for --compat=bwa-mem2;
+-            // the default keeps the accumulated offset, matching the x86 arm
+-            // and the compressed sibling get_sa_entry_compressed.
++        const auto &block = cp_occ[occ_id_pp_];
++        if (__builtin_expect(sp == sentinel_index, 0)) {
+@@ -3281,34 +3262,4 @@
+-        b = (uint8_t)(t0 ? 0 : t1 ? 1 : t2 ? 2 : 3);
+-        const int64_t occ_sp = cp_occ[occ_id_pp_].cp_count[b] +
+-            occ_popcount64(&one_hot_bwt_str[b], &one_hot_mask_array[sp & CP_MASK]);
+-#else
+-        /* As on NEON above: the symbol at sp is one-hot across the four
+-         * bit-planes and the bases are near uniform, so a plane-at-a-time
+-         * branch chain mispredicts on most LF steps, and in this
+-         * multi-lane pipelined resolver a mispredict also discards
+-         * the other lanes' in-flight work. Gather the four plane bits into
+-         * one 4-bit mask and take its lowest set bit, which matches the
+-         * plane-at-a-time test's priority (lowest plane wins). An empty
+-         * mask is the sentinel row, kept as the one real branch since it
+-         * is nearly never taken. */
+-        const unsigned planes =
+-              (unsigned)((one_hot_bwt_str[0] >> y_pp_) & 1)
+-            | ((unsigned)((one_hot_bwt_str[1] >> y_pp_) & 1) << 1)
+-            | ((unsigned)((one_hot_bwt_str[2] >> y_pp_) & 1) << 2)
+-            | ((unsigned)((one_hot_bwt_str[3] >> y_pp_) & 1) << 3);
+-        if (planes == 0) {
+-            // Sentinel ($) row: its suffix-array value is 0, and we have walked
+-            // `offset` LF steps to reach it, so the SA entry is 0 + offset. The
+-            // compressed sibling get_sa_entry_compressed returns `offset` here for
+-            // the same reason. bwa-mem2 set sa_entry = 0 here, dropping the walk
+-            // and reporting positions within the first `offset` bases of the
+-            // concatenated reference up to `offset` bases too far left; that is
+-            // kept only for --compat=bwa-mem2 (drop_sentinel_offset), whose
+-            // contract is to reproduce bwa-mem2's records.
+-            sa_entry = drop_sentinel_offset ? 0 : offset;
+-            return 1;
+-        }
+-        b = (uint8_t)__builtin_ctz(planes);
+-
+-        GET_OCC(sp, b, occ_id_sp, y_sp, occ_sp, one_hot_bwt_str_c_sp, match_mask_sp);
+-#endif
++        const unsigned b = ((block.lo >> y_pp_) & 1) | (((block.hi >> y_pp_) & 1) << 1);
++        const auto word = block.expand(sp, sentinel_index, reference_seq_len).one_hot_bwt_str[b];
++        const int64_t occ_sp = block.cp_count[b] +
++            occ_popcount64(&word, &one_hot_mask_array[sp & CP_MASK]);
+--- a/src/FMI_search.h
++++ b/src/FMI_search.h
+@@ -51,0 +52 @@
++#include "checkpoint.h"
+@@ -63 +64 @@
+-                uint64_t one_hot_bwt_str_c_pp = cp_occ[occ_id_pp].one_hot_bwt_str[c]; \
++                uint64_t one_hot_bwt_str_c_pp = cp_occ[occ_id_pp].expand(pp, sentinel_index, reference_seq_len).one_hot_bwt_str[c]; \
+@@ -222 +223,2 @@
+-    const void     *cp_occ_data()     const { return cp_occ; }
++    const void     *cp_occ_data()     const { compact::reject("raw checkpoint API not supported"); }
++    const void *probe_data() const { return cp_occ; }
+@@ -471 +473 @@
+-        CP_OCC *cp_occ;
++        compact::Checkpoint *cp_occ;
+@@ -529,2 +531,2 @@
+-            const CP_OCC &blk_sp = cp_occ[sp >> CP_SHIFT];
+-            const CP_OCC &blk_ep = cp_occ[ep >> CP_SHIFT];
++            const CP_OCC &blk_sp = cp_occ[sp >> CP_SHIFT].expand(sp, sentinel_index, reference_seq_len);
++            const CP_OCC &blk_ep = cp_occ[ep >> CP_SHIFT].expand(ep, sentinel_index, reference_seq_len);
+@@ -536 +538 @@
+-#if defined(__ARM_NEON) || defined(__aarch64__) || defined(APPLE_SILICON)
++#if !defined(WGSE_COMPACT_SCALAR) && (defined(__ARM_NEON) || defined(__aarch64__) || defined(APPLE_SILICON))
+@@ -591 +593 @@
+-#if defined(__ARM_NEON) || defined(__aarch64__) || defined(APPLE_SILICON)
++#if !defined(WGSE_COMPACT_SCALAR) && (defined(__ARM_NEON) || defined(__aarch64__) || defined(APPLE_SILICON))
+@@ -637,2 +639,2 @@
+-        __attribute__((always_inline)) static inline
+-        SMEM backwardExt_konly_cp(const CP_OCC *cpo, int64_t count_a, SMEM smem, uint8_t a)
++        __attribute__((always_inline)) inline
++        SMEM backwardExt_konly_cp(const compact::Checkpoint *cpo, int64_t count_a, SMEM smem, uint8_t a) const
+@@ -642 +644 @@
+-                const CP_OCC &blk = cpo[sp >> CP_SHIFT];
++                const CP_OCC &blk = cpo[sp >> CP_SHIFT].expand(sp, sentinel_index, reference_seq_len);
+@@ -655,2 +657,2 @@
+-            const CP_OCC &blk_sp = cpo[sp >> CP_SHIFT];
+-            const CP_OCC &blk_ep = cpo[ep >> CP_SHIFT];
++            const CP_OCC &blk_sp = cpo[sp >> CP_SHIFT].expand(sp, sentinel_index, reference_seq_len);
++            const CP_OCC &blk_ep = cpo[ep >> CP_SHIFT].expand(ep, sentinel_index, reference_seq_len);
+--- a/src/fastmap.cpp
++++ b/src/fastmap.cpp
+@@ -3768,0 +3769,2 @@
++    if (opt->meth_mode || opt->compat != compat_target_from_name("bwa-mem"))
++        compact::reject("expected mem --compat=bwa-mem without --meth");
+@@ -3802,4 +3804,4 @@
+-        aux.fmi->cp_occ_data(),
+-        aux.fmi->cp_occ_size_bytes() / (int64_t)sizeof(CP_OCC),
+-        sizeof(CP_OCC),
+-        offsetof(CP_OCC, one_hot_bwt_str));
++        aux.fmi->probe_data(),
++        aux.fmi->cp_occ_size_bytes() / (int64_t)sizeof(compact::Checkpoint),
++        sizeof(compact::Checkpoint),
++        offsetof(compact::Checkpoint, lo));
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -219,0 +220,4 @@
++    if (strcmp(argv[1], "mem") && strcmp(argv[1], "version")) {
++        fprintf(stderr, "bwa-mem3-compact: use stock bwa-mem3 for index, shm and re-sa\n");
++        return 1;
++    }
