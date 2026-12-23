@@ -6,7 +6,10 @@ from __future__ import annotations
 import logging
 import subprocess
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import IO
 
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api.vcf_specs.files import (
@@ -56,6 +59,10 @@ from wgsextract_cli.core.vcf_repair import (
     sort_conflict,
     sort_destination,
     vcf_sort_memory,
+)
+from wgsextract_cli.core.windows_tool_directory import (
+    tool_cannot_open,
+    tool_directory,
 )
 
 from .prepare_header import plan_header, scan_records
@@ -342,9 +349,12 @@ def _sort_output(vcf: Path, params: VcfSortParams) -> Path:
 
 
 def _vcf_record_count(indexed: Path) -> int:
-    records = run_command(
-        ["bcftools", "index", "-n", str(indexed)], capture_output=True
-    ).stdout
+    with tool_directory(indexed.parent) as cwd:
+        records = run_command(
+            ["bcftools", "index", "-n", indexed.name if cwd else str(indexed)],
+            capture_output=True,
+            cwd=cwd,
+        ).stdout
     return int(records.strip() or 0)
 
 
@@ -355,19 +365,47 @@ def _is_missing_header_error(detail: str) -> bool:
     )
 
 
+@contextmanager
+def _sort_input(vcf: Path, cwd: str | None) -> Iterator[tuple[str, IO[bytes] | None]]:
+    """The input argument and stdin: with ``cwd``, bcftools reads an open file
+    because it may be unable to open the VCF by name."""
+    if cwd is None:
+        yield str(vcf), None
+    else:
+        with vcf.open("rb") as stream:
+            yield "-", stream
+
+
+@contextmanager
+def _sort_target(
+    staged: Path, cwd: str | None
+) -> Iterator[tuple[list[str], IO[bytes] | None]]:
+    """The output arguments and stdout, for the same reason."""
+    if cwd is None:
+        yield ["-o", str(staged)], None
+    else:
+        with staged.open("wb") as stream:
+            yield [], stream
+
+
 def _sort_with_declared_header(
     vcf: Path,
     staged: Path,
     work: Path,
     sort_mem: str,
     threads: str,
+    cwd: str | None,
 ) -> bool:
     """Declare missing contigs/tags using ``vcf repair``'s header planner and
     stream the reheadered VCF through ``bcftools sort``."""
-    header = run_command(
-        ["bcftools", "view", "-h", "--no-version", str(vcf)], capture_output=True
-    ).stdout
-    scan = scan_records(str(vcf), work)
+    with _sort_input(vcf, cwd) as (name, stdin):
+        header = run_command(
+            ["bcftools", "view", "-h", "--no-version", name],
+            capture_output=True,
+            stdin=stdin,
+        ).stdout
+    with _sort_input(vcf, cwd) as (_, stdin):
+        scan = scan_records(str(vcf), work, stdin=stdin)
     plan = plan_header(header, scan, None, declared_by="vcf sort")
     if not plan.changed:
         return False
@@ -377,29 +415,41 @@ def _sort_with_declared_header(
     logging.info(
         "Declaring missing VCF header entries for %s before sorting...", vcf.name
     )
-    run_pipeline(
-        [
-            ["bcftools", "view", "--no-version", "-Ov", str(vcf)],
-            ["bcftools", "reheader", "-h", str(header_file), "-"],
+    with (
+        _sort_input(vcf, cwd) as (name, stdin),
+        _sort_target(staged, cwd) as (output, stdout),
+    ):
+        run_pipeline(
             [
-                "bcftools",
-                "sort",
-                "-m",
-                sort_mem,
-                "--threads",
-                threads,
-                "-T",
-                str(work / "sort_repaired"),
-                "-Oz",
-                "-o",
-                str(staged),
-                "-",
+                ["bcftools", "view", "--no-version", "-Ov", name],
+                [
+                    "bcftools",
+                    "reheader",
+                    "-h",
+                    header_file.name if cwd else str(header_file),
+                    "-",
+                ],
+                [
+                    "bcftools",
+                    "sort",
+                    "-m",
+                    sort_mem,
+                    "--threads",
+                    threads,
+                    "-T",
+                    "sort_repaired" if cwd else str(work / "sort_repaired"),
+                    "-Oz",
+                    *output,
+                    "-",
+                ],
             ],
-        ],
-        description=f"Sorting {vcf.name} with declared header lines",
-        cancel_event=cancel_event(),
-        stderr_dir=work,
-    )
+            stdin=stdin,
+            stdout=stdout,
+            cwd=cwd,
+            description=f"Sorting {vcf.name} with declared header lines",
+            cancel_event=cancel_event(),
+            stderr_dir=work,
+        )
     if plan.declared_contigs:
         warn(
             "vcf_sort_contigs_declared",
@@ -439,35 +489,46 @@ def run_vcf_sort(params: VcfSortParams) -> None:
         tempfile.TemporaryDirectory(
             dir=final.parent, prefix=".wgse_publish_"
         ) as staging,
+        tool_directory(
+            Path(work_dir),
+            always=tool_cannot_open(vcf)
+            or tool_cannot_open(Path(staging, "sorted.vcf.gz")),
+        ) as cwd,
     ):
         staged = Path(staging, "sorted.vcf.gz")
         temp_prefix = Path(work_dir, "sort")
         logging.info(f"Sorting {vcf.name} by coordinate position...")
         report("step", "Sort variants", step="Sort variants", step_status="running")
         try:
-            run_command(
-                [
-                    "bcftools",
-                    "sort",
-                    "-m",
-                    sort_mem,
-                    "--threads",
-                    threads,
-                    "-T",
-                    str(temp_prefix),
-                    "-Oz",
-                    "-o",
-                    str(staged),
-                    str(vcf),
-                ],
-                capture_output=True,
-            )
+            with (
+                _sort_input(vcf, cwd) as (name, stdin),
+                _sort_target(staged, cwd) as (output, stdout),
+            ):
+                run_command(
+                    [
+                        "bcftools",
+                        "sort",
+                        "-m",
+                        sort_mem,
+                        "--threads",
+                        threads,
+                        "-T",
+                        temp_prefix.name if cwd else str(temp_prefix),
+                        "-Oz",
+                        *output,
+                        name,
+                    ],
+                    capture_output=True,
+                    stdin=stdin,
+                    stdout=stdout,
+                    cwd=cwd,
+                )
         except subprocess.CalledProcessError as error:
             detail = (error.stderr or error.stdout or "").strip()
             if not (
                 _is_missing_header_error(detail)
                 and _sort_with_declared_header(
-                    vcf, staged, Path(work_dir), sort_mem, threads
+                    vcf, staged, Path(work_dir), sort_mem, threads, cwd
                 )
             ):
                 raise WGSExtractError(
