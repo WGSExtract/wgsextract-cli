@@ -74,7 +74,7 @@ test("truncated batch pickers preserve index, online-only and Y-DNA reasons", as
   await page.getByLabel("Analysis", { exact: true }).selectOption("lineage/y");
   const femaleRow = region
     .locator("li")
-    .filter({ has: page.getByRole("checkbox", { name: "Female evidence", exact: true }) });
+    .filter({ has: page.getByRole("checkbox", { name: "Female evidence", exact: true }) }); // locator-guard: dynamic — synthetic fixture name
   assert.match(await femaleRow.innerText(), /female.*Y|Y.*female/i);
   await assertMainFits(page);
 });

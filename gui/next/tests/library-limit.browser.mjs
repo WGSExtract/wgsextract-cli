@@ -56,7 +56,7 @@ test("Library limit notice survives refresh, qualifies search, and clears for a 
     await page.clock.fastForward(3000);
     await page
       .getByRole("table", { name: "Library", exact: true })
-      .getByRole("link", { name: "Synthetic Refreshed", exact: true })
+      .getByRole("link", { name: "Synthetic Refreshed", exact: true }) // locator-guard: dynamic — synthetic fixture name
       .waitFor(); // locator-guard: dynamic — refresh fixture name
     assert.equal(await original.evaluate((node) => node.isConnected && node.textContent), notice);
     await page.getByRole("button", { name: "Search", exact: true }).click();
@@ -74,14 +74,14 @@ test("Library limit notice survives refresh, qualifies search, and clears for a 
     await (await extraRefresh).finished();
     await page
       .getByRole("table", { name: "Library", exact: true })
-      .getByRole("link", { name: "Synthetic Refreshed", exact: true })
+      .getByRole("link", { name: "Synthetic Refreshed", exact: true }) // locator-guard: dynamic — synthetic fixture name
       .waitFor(); // locator-guard: dynamic — refresh fixture name
     truncated = false;
     phase = "Complete";
     await page.clock.fastForward(3000);
     await page
       .getByRole("table", { name: "Library", exact: true })
-      .getByRole("link", { name: "Synthetic Complete", exact: true })
+      .getByRole("link", { name: "Synthetic Complete", exact: true }) // locator-guard: dynamic — synthetic fixture name
       .waitFor(); // locator-guard: dynamic — refresh fixture name
     assert.equal(await page.getByText(notice, { exact: true }).count(), 0);
     await original.dispose();
