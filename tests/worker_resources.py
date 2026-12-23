@@ -7,11 +7,11 @@ from collections.abc import Mapping
 from wgsextract_cli.core.alignment.memory import available_memory
 
 GIB = 1024**3
-# A full two-worker run on 16 GiB peaked at 3.6 GiB, including file cache.
-# Budget 1.25 GiB per worker plus 1 GiB for shared imports, the controller and
-# transient children (summed RSS double-counts shared pages). Node counterpart:
-# gui/app/scripts/test-workers.mjs.
-WORKER_BYTES = 5 * GIB // 4
+# Full runs: a worker holds about 0.6 GiB, 0.9 GiB in its largest tests; two
+# peaked at 2.4 GiB and six at 3.9 GiB with the controller and child processes,
+# of which fastp takes 1 GiB for any input. Budget 1 GiB per worker plus 1 GiB.
+# Node counterpart: gui/app/scripts/test-workers.mjs.
+WORKER_BYTES = GIB
 CONTROLLER_BYTES = GIB
 
 
