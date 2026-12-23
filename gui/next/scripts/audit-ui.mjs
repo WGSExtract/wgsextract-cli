@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { chromium } from "playwright";
+import { auditLibrary, painted } from "./audit-library.mjs";
 
 function parseArgs(argv) {
   const opts = {
@@ -20,6 +21,7 @@ function parseArgs(argv) {
     json: null,
     warnOnly: false,
     apiBurstLimit: 12,
+    library: false,
     slowApiMs: 250,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -37,10 +39,11 @@ function parseArgs(argv) {
         .map((r) => r.trim())
         .filter(Boolean);
     else if (arg === "--json" && argv[i + 1]) opts.json = argv[++i];
+    else if (arg === "--library") opts.library = true;
     else if (arg === "--warn-only") opts.warnOnly = true;
     else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: node scripts/audit-ui.mjs [--url http://127.0.0.1:8788] [--widths 320,375,402,740,820] [--routes /next/,...] [--json path] [--warn-only]"
+        "Usage: node scripts/audit-ui.mjs [--url http://127.0.0.1:8788] [--widths 320,375,402,740,820] [--routes /next/,...] [--json path] [--warn-only] [--library]"
       );
       process.exit(0);
     }
@@ -80,7 +83,7 @@ async function discoverPersonRoute(browser, baseUrl) {
   }
 }
 
-async function auditPerfAndApis(browser, baseUrl, routes, width, slowApiMs, apiBurstLimit) {
+async function auditPerfAndApis(browser, baseUrl, routes, width, slowApiMs, apiBurstLimit, measureLibrary = false) {
   const reports = [];
   for (const route of routes) {
     const ctx = await browser.newContext({ viewport: { width, height: 874 } });
@@ -126,6 +129,12 @@ async function auditPerfAndApis(browser, baseUrl, routes, width, slowApiMs, apiB
       throw new Error(`Navigation to ${route} failed (${response ? response.status() : "no response"})`);
     }
     await page.locator('#app[data-state="ready"]').waitFor({ timeout: 10_000 });
+    let firstDataRenderMs;
+    if (measureLibrary && route === "/next/") {
+      await page.getByRole("table", { name: "Library", exact: true }).waitFor();
+      await painted(page);
+      firstDataRenderMs = performance.now() - t0;
+    }
     await page.waitForTimeout(300);
     const wallMs = Math.round(performance.now() - t0 - 300);
 
@@ -172,6 +181,9 @@ async function auditPerfAndApis(browser, baseUrl, routes, width, slowApiMs, apiB
       slowApis,
       failedApis,
       pageErrors,
+      ...(firstDataRenderMs !== undefined
+        ? { library: await auditLibrary(browser, page, cdp, firstDataRenderMs) }
+        : {}),
     });
     await ctx.close();
   }
@@ -235,7 +247,15 @@ try {
     if (personRoute) routes.splice(1, 0, personRoute);
   }
 
-  const perf = await auditPerfAndApis(browser, opts.url, routes, opts.perfWidth, opts.slowApiMs, opts.apiBurstLimit);
+  const perf = await auditPerfAndApis(
+    browser,
+    opts.url,
+    routes,
+    opts.perfWidth,
+    opts.slowApiMs,
+    opts.apiBurstLimit,
+    opts.library
+  );
   const layoutIssues = await auditLayoutWidths(browser, opts.url, routes, opts.widths);
 
   console.log("=== PERF & API AUDIT ===");

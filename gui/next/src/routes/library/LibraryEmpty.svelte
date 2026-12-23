@@ -3,12 +3,16 @@
   import { Plus, UserPlus } from "@lucide/svelte";
   import StateEmpty from "../../components/StateEmpty.svelte";
 
-  let { canAdd, createPerson }: { canAdd: boolean; createPerson?: () => void } = $props();
+  let {
+    canAdd,
+    createPerson,
+    incomplete = false,
+  }: { canAdd: boolean; createPerson?: () => void; incomplete?: boolean } = $props();
 </script>
 
 <StateEmpty
-  title={message("next.ui.routes.libraryEmpty.add-your-first-genome")}
-  description={message("next.ui.routes.libraryEmpty.a-bam-cram-fastq-or-vcf")}
+  title={message(incomplete ? "next.library.limit.notListed" : "next.ui.routes.libraryEmpty.add-your-first-genome")}
+  description={incomplete ? undefined : message("next.ui.routes.libraryEmpty.a-bam-cram-fastq-or-vcf")}
 >
   {#snippet actions()}
     {#if canAdd}<a class="ui-button" data-kind="primary" href="/next/add">

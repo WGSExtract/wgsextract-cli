@@ -1441,6 +1441,11 @@ const browseSampleBytes int64 = 4096
 // confined directory handle without following symlinks and without materializing dataless files,
 // matching library_browse.py:_fingerprint() (_SAMPLE = 4096).
 func ComputeBrowseFingerprint(parentFD *os.File, name string) (string, FileStamp, error) {
+	return computeBrowseFingerprintWithBuffer(parentFD, name, nil)
+}
+
+// A nonempty buffer must hold browseSampleBytes and may be reused only between sequential reads.
+func computeBrowseFingerprintWithBuffer(parentFD *os.File, name string, buf []byte) (string, FileStamp, error) {
 	var out string
 	var stamp FileStamp
 	err := dataless.WithoutMaterialization(func() error {
@@ -1460,14 +1465,17 @@ func ComputeBrowseFingerprint(parentFD *os.File, name string) (string, FileStamp
 			return confined.ErrOnlineOnly
 		}
 		size := beforeMeta.Size
+		if len(buf) == 0 {
+			buf = make([]byte, browseSampleBytes)
+		}
 		h := sha256.New()
 		fmt.Fprintf(h, "%d:%d:", size, beforeMeta.MtimeNs)
 		if size <= 3*browseSampleBytes {
-			if _, cerr := io.Copy(h, io.LimitReader(f, 3*browseSampleBytes)); cerr != nil {
+			if _, cerr := io.CopyBuffer(h, io.LimitReader(f, 3*browseSampleBytes), buf); cerr != nil {
 				return cerr
 			}
 		} else {
-			buf := make([]byte, browseSampleBytes)
+			buf = buf[:browseSampleBytes]
 			offsets := [3]int64{
 				0,
 				(size - browseSampleBytes) / 2,
