@@ -1,7 +1,9 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const source = new URL("../../resources/BuiltinIcons/wgse/", import.meta.url);
-const target = new URL("../dist/web/src/client/", import.meta.url);
+const defaultDistDir = fileURLToPath(new URL("../dist/", import.meta.url));
 const root = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">';
 const geometry = {
     circle: ["cx", "cy", "r"],
@@ -48,12 +50,19 @@ function inlineIcon(svg, name) {
     return `${root.slice(0, -1)} class="wgse-icon" aria-hidden="true" focusable="false">${elements.join("")}</svg>`;
 }
 
-const icons = {};
-for (const filename of (await readdir(source)).sort()) {
-    if (!filename.endsWith(".svg")) continue;
-    const name = filename.slice(0, -4);
-    if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`${filename}: invalid icon name`);
-    icons[name] = inlineIcon(await readFile(new URL(filename, source), "utf8"), filename);
+export async function buildWgseIcons(distDir = defaultDistDir) {
+    const target = path.join(distDir, "web/src/client");
+    const icons = {};
+    for (const filename of (await readdir(source)).sort()) {
+        if (!filename.endsWith(".svg")) continue;
+        const name = filename.slice(0, -4);
+        if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`${filename}: invalid icon name`);
+        icons[name] = inlineIcon(await readFile(new URL(filename, source), "utf8"), filename);
+    }
+    await mkdir(target, { recursive: true });
+    await writeFile(path.join(target, "wgse-icons.js"), `export const wgseIcons = ${JSON.stringify(icons)};\n`);
 }
-await mkdir(target, { recursive: true });
-await writeFile(new URL("wgse-icons.js", target), `export const wgseIcons = ${JSON.stringify(icons)};\n`);
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    await buildWgseIcons();
+}

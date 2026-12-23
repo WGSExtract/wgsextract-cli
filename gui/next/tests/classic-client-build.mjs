@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { buildWgseIcons } from "../../app/scripts/build-wgse-icons.mjs";
 import { buildWebAssets } from "../../app/scripts/build-web-assets.mjs";
 
 const app = fileURLToPath(new URL("../../app/", import.meta.url));
@@ -25,6 +26,7 @@ export async function buildClassicClient() {
     await writeFile(path.join(generated, "command-certifications.js"), "export const commandCertifications = {};\n");
     await writeFile(path.join(root, "package.json"), '{"type":"module"}\n');
     await buildWebAssets({ distDir: root, skipIgv: true, skipStyles: true, env: { WGSE_RELEASE_BUILD: "1" } });
+    await buildWgseIcons(root);
     return { root, dispose };
   } catch (error) {
     await dispose();
