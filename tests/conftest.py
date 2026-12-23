@@ -24,6 +24,7 @@ from tests.home_isolation import (
     state_directory_setting,
     target_write_violations,
 )
+from tests.import_isolation import rebind_captured_imports
 from tests.macos_openmp import sweep_unwritten_openmp_registrations
 from tests.path_budget import utf16_len
 from tests.process_memory import release_module_caches, release_product_data
@@ -505,7 +506,10 @@ def _isolate_session_config(
 
 @pytest.fixture(scope="module", autouse=True)
 def _release_module_caches(request: pytest.FixtureRequest) -> Iterator[None]:
+    imported = frozenset(sys.modules)
     yield
+    # Set up before the file's own fixtures, so its fakes are undone by now.
+    rebind_captured_imports(imported)
     release_module_caches(request.module)
     release_product_data()
 
