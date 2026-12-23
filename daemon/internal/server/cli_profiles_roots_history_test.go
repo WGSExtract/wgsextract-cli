@@ -223,7 +223,6 @@ func TestCLIOnlyMCPModeBlocksV1AndDesktopRoutes(t *testing.T) {
 	token, _ := auth.GenerateAPIToken()
 	mcpToken, _ := auth.GenerateAPIToken()
 	srv, err := server.New(server.Config{
-		MCPJobManager:    newTestMCPManager(t, false),
 		APIToken:         token,
 		CLIOnly:          true,
 		MCPEnabled:       true,
