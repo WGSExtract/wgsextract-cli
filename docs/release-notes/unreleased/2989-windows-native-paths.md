@@ -1,4 +1,4 @@
 ## Fixes
 
-- On Windows, the CLI warns before an installed WGS Extract tool runs with a path it cannot open. The command may report wrong or missing information about that file. Use a short path with plain English letters. The CLI stops the tool if Windows would substitute a different existing file. For new outputs, use full paths: the CLI cannot check a new relative name. The current packages have not changed.
-- Once the rebuilt Windows Tools packages ship and the CLI uses them, accented and non-Latin names will work without changing any setting on Windows 10 version 1903 or later. File paths of 260 characters or more also need an administrator to enable Windows long paths (`LongPathsEnabled`).
+- On Windows, the CLI warns before an installed WGS Extract tool runs with a path it cannot open. The command may report wrong or missing information about that file. Use a short path with plain English letters. The CLI stops the tool if Windows would substitute a different existing file. For new outputs, use full paths: the CLI cannot check a new relative name.
+- With the `windows-tools-16` packages, accented and non-Latin names work without changing any setting on Windows 10 version 1903 or later. File paths of 260 characters or more also need an administrator to enable Windows long paths (`LongPathsEnabled`).
