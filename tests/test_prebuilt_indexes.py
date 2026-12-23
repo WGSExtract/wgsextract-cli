@@ -275,10 +275,10 @@ def test_ref_get_uses_prebuilt_sidecars_and_skips_local_indexing(
             },
         )
 
-        # Ensure local samtools dict / faidx are NEVER invoked during install.
+        # Ensure local samtools dict / faidx are NEVER spawned during install.
         monkeypatch.setattr(
             rp,
-            "_run_reference_tool",
+            "popen",
             lambda *_a, **_kw: pytest.fail(
                 "local indexing should be skipped when prebuilt sidecars succeed"
             ),
@@ -588,7 +588,7 @@ def test_prebuilt_sidecars_cancel_stops_without_local_fallback(
     monkeypatch.setattr(rp, "download_file", _cancel_download)
     monkeypatch.setattr(
         rp,
-        "_run_reference_tool",
+        "popen",
         lambda *_a, **_kw: pytest.fail("cancelled install must not fall back locally"),
     )
     assert (
