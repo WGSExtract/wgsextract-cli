@@ -1324,8 +1324,16 @@ def test_several_regions_are_tagged_and_nothing_else(aligned, tmp_path, phaser):
     }
 
 
-def test_2642_phasing_threads_and_piped_whatshap_sort(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("version", "sort_threads"), [("1.25", 6), ("1.24", 1)])
+def test_2642_phasing_threads_and_piped_whatshap_sort(
+    tmp_path, monkeypatch, version, sort_threads
+):
     from wgsextract_cli.commands.call import phasing
+    from wgsextract_cli.core import dependency_checks
+
+    monkeypatch.setattr(
+        dependency_checks, "get_tool_version", lambda _tool: f"bcftools {version}"
+    )
 
     def effective_bcftools_threads(cmd: list[str]) -> int:
         return 1 + int(cmd[cmd.index("--threads") + 1]) if "--threads" in cmd else 1
@@ -1381,8 +1389,8 @@ def test_2642_phasing_threads_and_piped_whatshap_sort(tmp_path, monkeypatch):
     assert "concat" in merge_stages[0] and "-Ou" in merge_stages[0]
     assert "sort" in merge_stages[1] and merge_stages[1][-1] == "-"
     assert effective_bcftools_threads(merge_stages[0]) == 2
-    assert effective_bcftools_threads(merge_stages[1]) == 6
-    assert sum(effective_bcftools_threads(s) for s in merge_stages) == 8
+    # bcftools sort has no --threads before 1.25 (#3049).
+    assert effective_bcftools_threads(merge_stages[1]) == sort_threads
     assert not (tmp_path / "concat.bcf").exists()
 
 
