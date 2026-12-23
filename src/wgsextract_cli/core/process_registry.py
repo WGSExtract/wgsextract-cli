@@ -220,6 +220,9 @@ class ProcessRegistry:
         **kwargs: Any,
     ) -> subprocess.Popen[Any]:
         """Start and register a tool before a Windows launcher can spawn children."""
+        from wgsextract_cli.core.windows_native_paths import validate_native_paths
+
+        validate_native_paths(command, env=kwargs.get("env"))
         if (
             not uses_windows_processes()
             or threading.current_thread() is not threading.main_thread()

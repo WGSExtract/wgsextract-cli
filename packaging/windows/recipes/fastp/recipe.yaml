@@ -23,6 +23,10 @@ build:
     content:
       - '"%MSYS2_ROOT%\usr\bin\bash.exe" "%RECIPE_DIR%\build.sh"'
 
+requirements:
+  build:
+    - python 3.13.*
+
 tests:
   - script:
       - fastp --version

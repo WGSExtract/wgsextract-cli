@@ -32,3 +32,4 @@ rem A CUDA DLL in the import table would prevent CPU startup without the driver.
 dumpbin /dependents "build\bwa\wgse-bwa.exe" > "build\bwa\imports.txt" || exit /b 1
 findstr /i /r /c:"nvcuda[.]dll" /c:"cudart.*[.]dll" "build\bwa\imports.txt" && exit /b 1
 cmake --install build --prefix "%PREFIX%\Library" || exit /b 1
+"%BUILD_PREFIX%\python.exe" "%RECIPE_DIR%\..\..\native_paths.py" "build\bwa\wgse-bwa.exe" "%PREFIX%\Library\bin\wgse-bwa.exe" --result "out\native-paths\wgse-bwa.json" || exit /b 1
