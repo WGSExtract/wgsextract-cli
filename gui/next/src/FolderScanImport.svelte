@@ -711,6 +711,7 @@
     align-items: flex-end;
   }
   .scan-field {
+    min-inline-size: 0;
     display: grid;
     gap: 0.25rem;
     flex: 1 1 13rem;
@@ -721,6 +722,7 @@
   }
   .scan-field input,
   .scan-field select {
+    min-inline-size: 0;
     padding: 0.45rem 0.55rem;
     border-radius: var(--r-sm, 6px);
     border: 1px solid var(--c-border);
