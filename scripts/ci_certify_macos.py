@@ -142,7 +142,7 @@ def extract_deepvariant_weights(
 def run_macos_build_gate(
     sha: str,
     workflow: str,
-    workers: int,
+    workers: int | None,
     *,
     weights_url: str = "",
     stream_output: bool = False,
@@ -155,7 +155,7 @@ def run_macos_build_gate(
     with tempfile.TemporaryDirectory(dir=directory) as work:
         output = Path(work)
         script = f"scripts/macos-build/{name.removeprefix('macos_')}.sh"
-        command = ["bash", script, work, str(workers)]
+        command = ["bash", script, work, str(workers or 4)]
         if workflow == DEEPVARIANT_GATE:
             if not shutil.which("samtools"):
                 raise ValueError(
@@ -193,7 +193,7 @@ def run_macos_build_gate(
 def certify_macos_build_gates(
     repository: str,
     sha: str,
-    workers: int,
+    workers: int | None,
     verify_tag: Callable[[], None],
     *,
     host: RemoteHost | None = None,
