@@ -7104,6 +7104,7 @@
 "viewer.nextViewAt" = "Ver na posição %{locus}"  # i18n-source-hash:2daacfe1
 "viewer.open" = "Abrir arquivos locais"  # i18n-source-hash:71b77366
 "viewer.openLibrary" = "Abrir arquivo da biblioteca"  # i18n-source-hash:a91e3d1e
+"viewer.openSetup" = "Configuração"  # i18n-source-hash:cdd7bb28
 "viewer.privacy" = "A visualização local fica neste computador. A visualização remota envia caminhos e solicitações de intervalos de bytes ao servidor escolhido somente após seu consentimento. Não são usadas referências nem buscas públicas."  # i18n-source-hash:da1aeff4
 "viewer.ready" = "Trilhas locais carregadas. Arraste para navegar, amplie para ver bases individuais ou clique em uma leitura ou variante para ver detalhes."  # i18n-source-hash:f136d021
 "viewer.reference" = "FASTA de referência local e índice"  # i18n-source-hash:2844ca6e
@@ -7147,6 +7148,7 @@
 "viewer.rsidMissing" = "rsIDs comuns do dbSNP (%{file}) não está instalado para %{build}. Abra a página Dados de Referência para baixar rsIDs Comuns do dbSNP (%{build}) e reabra este arquivo. Leituras e coordenadas continuam disponíveis; o visualizador não baixa nada."  # i18n-source-hash:f54262c1
 "viewer.rsidNotFound" = "rsID não encontrado no índice de rsIDs comuns do dbSNP instalado para esta referência. Verifique o rsID ou navegue por símbolo de gene ou coordenadas."  # i18n-source-hash:575dbe4e
 "viewer.rsidSearchUnavailable" = "A busca por rsID requer o banco de dados de rsIDs comuns do dbSNP para esta montagem de referência. Abra a página Dados de Referência para baixar rsIDs Comuns do dbSNP e reabra este arquivo."  # i18n-source-hash:f1da0a0b
+"viewer.setupRequired" = "O WGS Extract não conseguiu iniciar seus programas incluídos. Abra a Configuração para verificar a instalação."  # i18n-source-hash:f1b99e37
 "viewer.showInViewer" = "Mostrar no visualizador"  # i18n-source-hash:155bc8f9
 "viewer.showTrack" = "Mostrar %{track}"  # i18n-source-hash:ebe7a7db
 "viewer.snapshot" = "Captura"  # i18n-source-hash:b08ae37e

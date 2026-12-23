@@ -414,7 +414,6 @@ try {
         $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
         [Console]::OutputEncoding = $OutputEncoding
         $activationPath = Join-Path $appDir ".pixi\wgsextract-activation.json"
-        Remove-Item -LiteralPath $activationPath -ErrorAction SilentlyContinue
         $activation = & $pixi shell-hook --json --frozen --environment default | Out-String
         if ($LASTEXITCODE -ne 0) { throw "Pixi activation failed" }
         $prefix = ($activation | ConvertFrom-Json).environment_variables.CONDA_PREFIX
@@ -425,7 +424,11 @@ try {
             throw "Could not save activation"
         }
     } catch {
-        Write-Warning "Could not cache CLI activation; commands will continue to run through Pixi. $_"
+        if (Test-Path -LiteralPath $activationPath) {
+            Write-Warning "Could not replace the saved environment. Run Setup again to repair it. $_"
+        } else {
+            Write-Warning "Could not cache CLI activation; commands will continue to run through Pixi. $_"
+        }
     } finally {
         [Console]::OutputEncoding = $previousConsoleEncoding
         $OutputEncoding = $previousOutputEncoding

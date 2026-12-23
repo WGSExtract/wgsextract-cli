@@ -153,6 +153,18 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
         }
         // Results from before setup, errors included, may no longer hold now that its tools are installed.
         if (isBundleTokenCurrent(bundleToken) && state.setupRevision === setupRevision) {
+            // Repair can finish before a later step fails or is cancelled. A
+            // status-refresh failure must never overwrite the Setup outcome.
+            if (state.cliRuntimeError) {
+                try {
+                    const runtime = await api<{ cliRuntimeError?: string; cliRuntimeErrorCode?: string; cliRuntimeReady?: boolean }>("/api/next/setup", { body: {} });
+                    if (isBundleTokenCurrent(bundleToken) && state.setupRevision === setupRevision) {
+                        state.cliRuntimeError = runtime.cliRuntimeError;
+                        state.cliRuntimeErrorCode = runtime.cliRuntimeErrorCode;
+                        state.cliRuntimeReady = runtime.cliRuntimeReady === true;
+                    }
+                } catch { /* Keep the last known repair status, not a failed Setup result. */ }
+            }
             clearDataSourceCache();
             clearActionPrecheckCache();
         }

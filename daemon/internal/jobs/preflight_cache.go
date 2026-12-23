@@ -154,7 +154,11 @@ func (e *PythonPreflightEvaluator) resolvePreflightRuntime(ctx context.Context, 
 	executable := e.Executable
 	effectiveEnv := e.Env
 	if executable == "" && e.ResolvePython != nil {
-		if resolvedExe, resolvedEnv := e.ResolvePython(); resolvedExe != "" {
+		resolvedExe, resolvedEnv, resolveErr := e.ResolvePython()
+		if resolveErr != nil {
+			return resolvedPreflightRuntime{}, resolveErr
+		}
+		if resolvedExe != "" {
 			executable = resolvedExe
 			if effectiveEnv == nil && resolvedEnv != nil {
 				effectiveEnv = resolvedEnv
