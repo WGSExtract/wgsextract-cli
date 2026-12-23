@@ -12,6 +12,11 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     regular_files_bytes,
     sort_memory,
 )
+from wgsextract_cli.core.chunked_alignment import (
+    discard_chunk_workspace,
+    preserve_finished_chunks,
+    read_chunk_checkpoint,
+)
 from wgsextract_cli.core.native_aligners import (
     find_native_aligner,
     native_gpu_preference,
@@ -167,13 +172,30 @@ def _align(
     decision: Decision,
     run: Callable[[Callable[[], None]], None],
     *,
-    keep_partial: bool = False,
+    chunked: bool = False,
 ) -> None:
     """Journal alignment only once preflight passes and the mapper is ready."""
+    output = Path(decision.step.outputs[0])
+    forced = journal.policy.forced("align")
+    keep_partial = chunked and decision.partial
+    # Switching to FASTQ or another backend can bypass ChunkedAlignment
+    # entirely. Check before either the mapper or journal.start can clean up.
+    if (
+        not keep_partial
+        and not forced
+        and (decision.record or {}).get("status") == "running"
+    ):
+        workdir = Path(f"{output}.chunks")
+        if workdir.is_dir():
+            preserve_finished_chunks(
+                workdir, read_chunk_checkpoint(workdir), published=output
+            )
     aligning: StepRun | None = None
 
     def before_write() -> None:
         nonlocal aligning
+        if forced and not chunked:
+            discard_chunk_workspace(output)
         aligning = journal.start(decision, keep_partial=keep_partial)
 
     run(before_write)
