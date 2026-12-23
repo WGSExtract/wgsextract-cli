@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli.core.file_lock import build_lock
-from wgsextract_cli.server import queries
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,15 +20,15 @@ def test_929_lookup_documents_require_narrowing_and_preserve_typed_pages(
 
     source = tmp_path / "lookup_contract.py"
     source.write_text(
-        f"""
+        """
 from typing_extensions import assert_type
-from {queries.__name__} import QUERIES, query_variants
+from wgsextract_cli.server.queries import QUERIES, query_variants
 from wgsextract_cli.server.lookup_inputs import VariantInputs
 from wgsextract_cli.server.path_guard import PathGuard
 from wgsextract_cli.server.transport import VariantPage
 
 guard = PathGuard([])
-document = QUERIES["read_manifest"].run(guard, {{"path": "sample.manifest.json"}})
+document = QUERIES["read_manifest"].run(guard, {"path": "sample.manifest.json"})
 assert_type(document, dict[str, object])
 assert_type(document["extension"], object)
 page = query_variants(guard, VariantInputs(path="variants.tsv"))
