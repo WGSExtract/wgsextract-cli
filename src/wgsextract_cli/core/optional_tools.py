@@ -507,6 +507,14 @@ def install(tool: str, *, accept_license: bool = False) -> dict[str, Any]:
         raise MissingDependencyError(
             f"Installed the Pixi environment '{env}', but {tool} still isn't found."
         )
+    if reason := tool_unsupported_reason(tool, path):
+        if _from_environment(path, env):
+            raise WGSExtractError(reason)
+        raise WGSExtractError(
+            f"Installed the Pixi environment '{env}', but {path} is found first and "
+            f"can't be used. {reason} To use the installed {tool}, delete that copy "
+            "or take its folder off PATH."
+        )
     if hint := PIXI_SETUP_HINTS.get(tool):
         logging.info(f"{tool} is installed; {hint}")
     return {"tool": tool, "environment": env, "tools": tools, "path": path}

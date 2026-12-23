@@ -45,16 +45,20 @@ def tool_unsupported_reason(
 def tool_install_unsupported_reason(tool: str) -> str | None:
     """Why ``tools install`` can't provide a working ``tool`` here. A build
     already on this computer, working or broken, doesn't change what the
-    lockfile would install."""
+    lockfile would install. Only the known broken build is refused, so an
+    unreadable lockfile isn't: ``tools install`` checks what it installed."""
     if tool == "longphase" and is_linux_arm64():
-        broken = _locks_broken_longphase()
-        if broken is not None:
-            return _BROKEN_LONGPHASE_REASON if broken else None
+        return _BROKEN_LONGPHASE_REASON if _locks_broken_longphase() else None
     return tool_unsupported_reason(tool)
 
 
 def require_native_tool(tool: str) -> None:
     if reason := tool_unsupported_reason(tool):
+        raise WGSExtractError(reason)
+
+
+def require_installable_tool(tool: str) -> None:
+    if reason := tool_install_unsupported_reason(tool):
         raise WGSExtractError(reason)
 
 
@@ -73,7 +77,7 @@ def _longphase_build_unsupported_reason(
     return _BROKEN_LONGPHASE_REASON if broken else None
 
 
-def _locks_broken_longphase() -> bool | None:
+def _locks_broken_longphase() -> bool:
     from wgsextract_cli.core.pixi_tools import locks_conda_build
 
     return locks_conda_build("phasing", "linux-aarch64", _BROKEN_LONGPHASE)
