@@ -21,6 +21,13 @@ construction are unchanged. For the public hs38 index the arrays plus
 packed reference occupy 5.10 GiB by calculation, down from 10.10 GiB.
 This excludes the aligner's working memory and is not a measured peak.
 
+The fourth patch reads the three arrays in parallel using bwa-mem3's
+checked `pread` loop and worker count. Each worker reads a contiguous
+range in blocks of up to 1 MiB, validates the input and converts directly
+into its portion of the final array. Block boundaries never split a packed
+output byte. No second index, mapped copy or on-disk change is needed.
+`BWA3_LOAD_THREADS=1` selects the upstream single-reader setting.
+
 Start with a **fresh** upstream tree including its pinned submodules and
 configured HTSlib. Use a separate build directory for each variant. From
 the repository root, with `stock` set to the absolute path to that tree:
@@ -50,9 +57,11 @@ Use stock `index`, then `mem --compat=bwa-mem` with identical thread
 counts and `-K` for both binaries. The scalar build tests the fallback
 occurrence counts; unrelated upstream ARM kernels still use baseline NEON.
 The smoke test compares every ordered SAM line except `@PG`, including
-tags, reads touching both contig ends and reads containing N.
+tags, reads touching both contig ends and reads containing N. Its index
+crosses the two-reader threshold. Both one and two readers must match
+stock, including the final partial block.
 
-## ARM Linux measurements
+## ARM Linux measurements before parallel loading
 
 Keep all three steps for the experiment. Each reduced peak resident
 memory on chr1–3, and no paired run on either input added more than 8.12%
@@ -94,7 +103,7 @@ Building the chr20 index once with stock `index -t 4` took 3.845 seconds,
 peaked at 703,100 KiB RSS and wrote 225,556,085 bytes across four files.
 The subgenome runs do not establish a whole-hs38 memory limit.
 
-## Whole hs38: 5 million HG002 pairs
+## Whole hs38 before parallel loading: 5 million HG002 pairs
 
 The compact CPU prototype stayed below 9 GiB at both tested thread counts.
 It saved about 5 GiB of peak RSS but took about 46 seconds longer. Index
@@ -123,4 +132,43 @@ was for a separate 16-thread CLI run writing BAM. The prototype leaves
 more room on a 16 GB machine, but this test did not measure that pipeline
 or a 16-thread compact build. Keep automatic selection unchanged until
 the packaged CPU path has been tested with BAM output on 16 GB hardware,
-including ARM, and the index-load overhead has been addressed.
+including ARM.
+
+## Parallel index loading
+
+On the same WSL host, the serial converter spent 55.31 of 57.19 seconds
+in 189,207 `fread` calls on the three index arrays. It read 16 KiB at a
+time for the high bytes and 64 KiB for the other two arrays. Neither
+version incurred major faults in these phases. These are per-phase
+diagnostics from a four-thread hs38 load with empty input, not mapping
+times. Both versions read the same stride-8 file.
+
+| Phase | Serial seconds | Parallel seconds | Parallel `pread` calls |
+|---|---:|---:|---:|
+| Checkpoint conversion | 30.38 | 7.76 | 5,913 |
+| Retain and pack suffix high bits | 11.28 | 0.88 | 740 |
+| Retain even suffix low words | 15.53 | 3.61 | 2,957 |
+| Seed jump table | 0.013 | 0.011 | |
+| Reference and metadata | 0.99 | 1.10 | |
+| Complete `main_mem` index load | 58.77 | 13.83 | |
+
+Without instrumentation, three interleaved pairs per input gave median
+index loads of 1.35 → 0.38 seconds on chr20 at four threads and
+14.84 → 4.42 seconds on chr1–3 at two threads. All twelve ordered digests
+matched the corresponding results above.
+
+The uninstrumented parallel loader also matched the whole-hs38 digest
+and record count above at both thread counts. The table compares the
+two compact loaders, not stock. Wall times for the new runs include
+process startup and draining the SAM stream.
+
+| Threads | Index load seconds, serial → parallel | Peak RSS GiB, serial → parallel | New wall seconds |
+|---|---:|---:|---:|
+| 4 | 58.78 → 17.10 | 7.56 → 7.63 | 221.54 |
+| 12 | 58.42 → 18.07 | 8.16 → 8.14 | 166.87 |
+
+Loading saved about 41 seconds, but the full runs took longer than the
+earlier serial runs. The `PROCESS()` phase alone rose from 147.59 to
+204.16 seconds at four threads and from 100.96 to 148.76 at twelve.
+The runs were in different sessions on a shared host. Repeat under
+comparable load before drawing conclusions about end-to-end speed.

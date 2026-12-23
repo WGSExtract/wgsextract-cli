@@ -69,18 +69,4 @@ struct Checkpoint {
 
 static_assert(sizeof(CP_OCC) == 64 && sizeof(Checkpoint) == 32, "checkpoint layout changed");
 
-inline void load_checkpoints(FILE *in, Checkpoint *dest, int64_t rows, int64_t sentinel_row) {
-    CP_OCC block[1024];
-    const int64_t count = rows / 64 + 1;
-    for (int64_t off = 0; off < count; off += 1024) {
-        const size_t n = count - off < 1024 ? count - off : 1024;
-        if (std::fread(block, sizeof(CP_OCC), n, in) != n) reject("truncated checkpoints");
-        for (size_t j = 0; j < n; ++j) {
-            const int64_t i = off + j;
-            if (!dest[i].encode(block + j, valid_bits(64 * i, rows, sentinel_row)))
-                reject("invalid checkpoint or occurrence count exceeds 32 bits");
-        }
-    }
-}
-
 } // namespace compact

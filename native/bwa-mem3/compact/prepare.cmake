@@ -19,8 +19,9 @@ check_source(main.cpp 968ff9db0c5be110459acc80cb1b71c7de0a0cf807f128289bf847d513
 
 file(COPY "${SOURCE}/src" DESTINATION "${OUTPUT}")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/checkpoint.h" "${CMAKE_CURRENT_LIST_DIR}/samples.h"
+    "${CMAKE_CURRENT_LIST_DIR}/compact_load.h"
     DESTINATION "${OUTPUT}/src")
-foreach(step 01-checkpoints 02-stride 03-high-bits)
+foreach(step 01-checkpoints 02-stride 03-high-bits 04-parallel-load)
     execute_process(
         COMMAND "${GIT_EXECUTABLE}" apply --no-index --unidiff-zero "${CMAKE_CURRENT_LIST_DIR}/${step}.patch"
         WORKING_DIRECTORY "${OUTPUT}" COMMAND_ERROR_IS_FATAL ANY)
