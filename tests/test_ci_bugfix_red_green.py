@@ -5148,7 +5148,8 @@ def test_2981_module_skip_does_not_block_collection_recovery(
         repo,
         [
             "tests/test_good.py::test_selected",
-            "tests/test_skipped.py",
+            # Only a node ID makes the aborted run record the module's skip.
+            "tests/test_skipped.py::test_selected",
             "tests/test_unloadable.py::test_selected",
         ],
         junit_path=tmp_path / "parent.xml",
