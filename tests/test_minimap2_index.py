@@ -617,9 +617,9 @@ def test_interrupted_mmi_publication_reuses_only_valid_orphan_metadata(reference
 
 
 def test_publication_crash_leaves_only_retryable_json(reference, monkeypatch):
-    from wgsextract_cli.core.alignment import minimap2_index as mmi
+    from wgsextract_cli.core import atomic_output
 
-    move = mmi.rename_noreplace
+    move = atomic_output.rename_noreplace
     index = Path(f"{reference}.map-ont.mmi")
 
     def crash(source, dest):
@@ -628,7 +628,7 @@ def test_publication_crash_leaves_only_retryable_json(reference, monkeypatch):
         move(source, dest)
 
     with monkeypatch.context() as patch:
-        patch.setattr(mmi, "rename_noreplace", crash)
+        patch.setattr(atomic_output, "rename_noreplace", crash)
         with pytest.raises(api.CommandFailed, match="simulated interruption"):
             build(reference)
     assert not index.exists()
@@ -674,3 +674,63 @@ def test_index_without_modification_time_falls_back(reference, monkeypatch, capl
     monkeypatch.setattr(mmi, "digest_cache_key", missing_time)
     assert mmi.select_index(str(reference), "map-ont") is None
     assert "cannot verify local file identity" in caplog.text
+
+
+def test_exfat_without_exclusive_rename_publishes_recovers_and_retires(
+    reference, monkeypatch
+):
+    import errno
+
+    from wgsextract_cli.core import atomic_output
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+    from wgsextract_cli.core.ref_library import index_retirement, removal
+
+    def unsupported(*args):
+        raise OSError(errno.ENOTSUP, "exclusive rename unsupported")
+
+    monkeypatch.setattr(atomic_output, "rename_noreplace", unsupported)
+    monkeypatch.setattr(index_retirement, "rename_noreplace", unsupported)
+    index = build(reference)
+    index.unlink()
+    assert build(reference) == index
+    assert mmi.select_index(str(reference), "map-ont").path == index
+    removal.remove_genome(reference.parent, reference.name)
+    assert not index.exists()
+    assert not Path(f"{index}.json").exists()
+
+
+@pytest.mark.skipif(
+    not Path("/proc/self/fd").is_dir(), reason="Linux open file descriptors"
+)
+def test_mapping_pins_exfat_inode_through_final_identity_check(reference, monkeypatch):
+    """Linux exFAT can assign another inode once the last handle closes.
+
+    Simulate eviction during the sort, after minimap2 closed its own handle.
+    A live descriptor prevents that eviction. No privileged mount is needed.
+    """
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+
+    index = build(reference)
+    saved = mmi.select_index(str(reference), "map-ont")
+    key = mmi.digest_cache_key
+
+    def pinned():
+        return any(
+            p.resolve() == index.resolve() for p in Path("/proc/self/fd").iterdir()
+        )
+
+    checks = []
+
+    def evict(path):
+        identity = key(path)
+        if path == index:
+            checks.append(pinned())
+            if not checks[-1]:
+                return (*identity[:2], identity[2] + 1, *identity[3:])
+        return identity
+
+    monkeypatch.setattr(mmi, "digest_cache_key", evict)
+    with saved.mapping(str(reference)):
+        assert pinned()
+    assert checks == [True, True]
+    assert not pinned()

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from glob import escape
 from pathlib import Path
@@ -20,9 +20,10 @@ from typing import BinaryIO
 from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.alignment import memory
 from wgsextract_cli.core.atomic_output import (
+    _pin_file,
     atomic_write,
+    move_new_file,
     publish_output_set,
-    rename_noreplace,
 )
 from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.download_progress import DownloadCancelled
@@ -204,15 +205,29 @@ class SavedIndex:
     @contextmanager
     def mapping(self, ref: str) -> Iterator[None]:
         """A post-run checksum cannot prove what minimap2 read at launch."""
-        self.require_current(ref)
-        launch = self.snapshot
-        try:
-            yield
-        except (OSError, subprocess.SubprocessError, WGSExtractError):
-            checkpoint()
+        # Keep the inode resident through the final check. Linux exFAT may
+        # assign a new number once minimap2 closes its last handle during sort.
+        with ExitStack() as pins:
+            try:
+                with online_only.reference_read(self.path):
+                    pinned = _pin_file(self.path, pins)
+                self.require_current(ref)
+                launch = self.snapshot
+                if pinned is None or os.fstat(pinned.fileno()).st_ino != launch[1][2]:
+                    raise IndexChanged(
+                        f"Saved index changed before alignment: {self.path}."
+                    )
+            except OSError as error:
+                raise IndexChanged(
+                    f"Cannot hold saved index open: {self.path}: {error}"
+                ) from error
+            try:
+                yield
+            except (OSError, subprocess.SubprocessError, WGSExtractError):
+                checkpoint()
+                self._check_mapped(ref, launch)
+                raise
             self._check_mapped(ref, launch)
-            raise
-        self._check_mapped(ref, launch)
 
     def _check_mapped(self, ref: str, launch: tuple[DigestCacheKey, ...]) -> None:
         fasta = Path(ref)
@@ -533,13 +548,13 @@ def build_index(ref: Path, preset: str, threads: int | None) -> None:
                     {manifest: sidecar, staged: index}, checkpoint=unchanged
                 )
             else:
-                # Exclusive same-volume renames need no second copy on exFAT.
+                # Rename without copying even on exFAT, where hard links may fail.
                 if orphan and (os.path.lexists(index) or not orphan.discard()):
                     raise ValueError(
                         f"Index or metadata changed during build; keeping {sidecar}"
                     )
-                rename_noreplace(manifest, sidecar)
-                rename_noreplace(staged, index)
+                move_new_file(manifest, sidecar)
+                move_new_file(staged, index)
         snapshot = _snapshot(ref, index)
         if before != snapshot[0]:
             raise ValueError("reference changed while publishing")

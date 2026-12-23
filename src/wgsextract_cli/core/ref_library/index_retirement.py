@@ -8,7 +8,10 @@ from dataclasses import dataclass
 from glob import escape
 from pathlib import Path
 
-from wgsextract_cli.core.atomic_output import rename_noreplace
+from wgsextract_cli.core.atomic_output import (
+    UNSUPPORTED_RENAME_ERRORS,
+    rename_noreplace,
+)
 from wgsextract_cli.core.ref_library.download_manifest import (
     DigestCacheKey,
     digest_cache_key,
@@ -25,6 +28,12 @@ class VerifiedFile:
             not self.path.is_symlink() and digest_cache_key(self.path) == self.identity
         )
 
+    def _unlink_if_unchanged(self) -> bool:
+        if not self.unchanged():
+            return False
+        self.path.unlink()
+        return True
+
     def discard(self) -> bool:
         """On POSIX pin the inode and check the entry *after* isolating it.
 
@@ -35,17 +44,19 @@ class VerifiedFile:
         if sys.platform == "win32":
             # The Windows change-time query checks an open descriptor. Ordinary
             # Python file handles must be closed again before deletion.
-            if not self.unchanged():
-                return False
-            path.unlink()
-            return True
+            return self._unlink_if_unchanged()
         private = path.with_name(f".{path.name}.wgse-retiring-{uuid.uuid4().hex}")
         with os.fdopen(
             os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb"
         ) as stream:
             if not self.unchanged():
                 return False
-            rename_noreplace(path, private)
+            try:
+                rename_noreplace(path, private)
+            except OSError as error:
+                if error.errno not in UNSUPPORTED_RENAME_ERRORS:
+                    raise
+                return self._unlink_if_unchanged()
             try:
                 held = os.fstat(stream.fileno())
                 moved = private.lstat()

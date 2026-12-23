@@ -86,7 +86,10 @@ suspect result. Earlier completed chunks remain available.
 Only minimap2 engine `2.31-r1302` has been checked for compatibility.
 A damaged or mismatched pair produces a warning and the normal FASTA path;
 move the files to a safe location before running `ref index` again. WGS Extract
-only removes or replaces an index if its metadata and file checksum match. See [memory estimates](resource_estimates.md#minimap2-long-reads)
+only removes or replaces an index if its metadata and file checksum match.
+On Windows and filesystems without exclusive rename, another program could
+still replace a file between the final check and deletion.
+See [memory estimates](resource_estimates.md#minimap2-long-reads)
 for the limits of this saving.
 
 ## Detecting the genome build
