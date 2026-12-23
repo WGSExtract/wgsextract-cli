@@ -258,6 +258,7 @@
       {@const handlers = boundCallbacks(scopeKey, inputFile.path)}
       {#key `${person?.id ?? "unassigned"}:${op}:${inputFile.id}:${inputFile.path ?? ""}`}
         <PersonCalcStatus
+          repairContext={{ person, file: inputFile }}
           {op}
           starting={calcState.starting}
           job={calcState.job}

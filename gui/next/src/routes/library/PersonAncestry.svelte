@@ -195,6 +195,7 @@
                 {#key `${person.id}:${line.op}:${lineSource?.path ?? ""}`}
                   <PersonCalcStatus
                     op={line.op}
+                    repairContext={{ person, file: lineSource }}
                     starting={lineState.starting}
                     job={lineState.job}
                     jobId={lineState.jobId}
@@ -224,6 +225,7 @@
             <dd>
               <PersonCalcStatus
                 op={line.op}
+                repairContext={{ person, file: lineSource }}
                 starting={lineState.starting}
                 job={lineState.job}
                 jobId={lineState.jobId}
@@ -256,6 +258,7 @@
                   {#key `${person.id}:${line.op}:${lineSource.path ?? ""}`}
                     <PersonCalcStatus
                       op={line.op}
+                      repairContext={{ person, file: lineSource }}
                       error={lineState.error}
                       optionsHref={lineOptionsHref}
                       {api}
@@ -288,6 +291,7 @@
                   {#key `${person.id}:${line.op}:${lineSource.path ?? ""}`}
                     <PersonCalcStatus
                       op={line.op}
+                      repairContext={{ person, file: lineSource }}
                       error={lineState.error}
                       optionsHref={lineOptionsHref}
                       {api}
@@ -409,6 +413,7 @@
       {#key `${person.id}:ancestry/admixture:${admixtureSource?.path ?? ""}`}
         <PersonCalcStatus
           op="ancestry/admixture"
+          repairContext={{ person, file: admixtureSource }}
           starting={admixtureState.starting}
           job={admixtureState.job}
           jobId={admixtureState.jobId}

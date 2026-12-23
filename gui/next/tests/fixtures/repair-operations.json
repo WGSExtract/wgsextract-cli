@@ -1,0 +1,857 @@
+{
+  "reads/index": {
+    "op": "reads/index",
+    "kind": "job",
+    "summary": "Index input (`.bai`/`.crai`) in place, or verify it.",
+    "certification": "Tested",
+    "command": "reads index",
+    "params": {
+      "title": "ReadsIndexParams",
+      "description": "Index input (``.bai``/``.crai``) in place, or verify it.",
+      "type": "object",
+      "properties": {
+        "network": {
+          "type": ["string", "null"],
+          "enum": ["full", "low", "off", null],
+          "description": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "default": null,
+          "x-ui-group": "options",
+          "x-ui-label": "Network",
+          "x-ui-label-key": "tool.reads.index.network.label",
+          "x-ui-help": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "x-ui-help-key": "tool.reads.index.network.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "allow_large_download": {
+          "type": "boolean",
+          "description": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "Allow large download",
+          "x-ui-label-key": "tool.reads.index.allow_large_download.label",
+          "x-ui-help": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "x-ui-help-key": "tool.reads.index.allow_large_download.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "input": {
+          "type": "string",
+          "format": "path",
+          "description": "BAM or CRAM file.",
+          "x-ui-path-kind": "file",
+          "x-ui-group": "essentials",
+          "x-ui-label": "Input file",
+          "x-ui-label-key": "tool.reads.index.input.label",
+          "x-ui-help": "BAM or CRAM file.",
+          "x-ui-help-key": "tool.reads.index.input.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "verify": {
+          "type": "boolean",
+          "description": "Verify existing index instead of rebuilding.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "Verify",
+          "x-ui-label-key": "tool.reads.index.verify.label",
+          "x-ui-help": "Verify existing index instead of rebuilding.",
+          "x-ui-help-key": "tool.reads.index.verify.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "touch": {
+          "type": "boolean",
+          "description": "Refresh valid index mtime with --verify.",
+          "default": true,
+          "x-ui-group": "options",
+          "x-ui-label": "Touch",
+          "x-ui-label-key": "tool.reads.index.touch.label",
+          "x-ui-help": "Refresh valid index mtime with --verify.",
+          "x-ui-help-key": "tool.reads.index.touch.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        }
+      },
+      "required": ["input"],
+      "additionalProperties": false,
+      "x-certification": "Tested",
+      "x-certification-evidence": {
+        "summary": "Index creation checked on fixture alignments.",
+        "links": ["https://github.com/WGSExtract/wgsextract-cli/blob/main/tests/test_bam_commands.py"],
+        "platforms": [],
+        "reviewed": "2026-11-25"
+      },
+      "x-ui-groups": [
+        {
+          "id": "essentials",
+          "label": "Essentials",
+          "label-key": "tool.group.essentials"
+        },
+        {
+          "id": "options",
+          "label": "Options",
+          "label-key": "tool.group.options"
+        }
+      ]
+    }
+  },
+  "reads/sort": {
+    "op": "reads/sort",
+    "kind": "job",
+    "summary": "Coordinate-sort and index the input as `<input>_sorted.bam` (or `.cram`), optionally limited to a region or gene. A whole-file sort first checks that the temporary and final files fit on disk.",
+    "certification": "Tested",
+    "command": "reads sort",
+    "params": {
+      "title": "ReadsSortParams",
+      "description": "Coordinate-sort and index the input as ``<input>_sorted.bam`` (or\n``.cram``), optionally limited to a region or gene. A whole-file sort first\nchecks that the temporary and final files fit on disk.",
+      "type": "object",
+      "properties": {
+        "network": {
+          "type": ["string", "null"],
+          "enum": ["full", "low", "off", null],
+          "description": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "default": null,
+          "x-ui-group": "options",
+          "x-ui-label": "Network",
+          "x-ui-label-key": "tool.reads.sort.network.label",
+          "x-ui-help": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "x-ui-help-key": "tool.reads.sort.network.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "allow_large_download": {
+          "type": "boolean",
+          "description": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "Allow large download",
+          "x-ui-label-key": "tool.reads.sort.allow_large_download.label",
+          "x-ui-help": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "x-ui-help-key": "tool.reads.sort.allow_large_download.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "input": {
+          "type": "string",
+          "format": "path",
+          "description": "BAM or CRAM file.",
+          "x-ui-path-kind": "file",
+          "x-ui-group": "essentials",
+          "x-ui-label": "Input file",
+          "x-ui-label-key": "tool.reads.sort.input.label",
+          "x-ui-help": "BAM or CRAM file.",
+          "x-ui-help-key": "tool.reads.sort.input.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "ref": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "Reference FASTA or library (default: reference_fasta, else header).",
+          "default": null,
+          "x-ui-path-kind": "file_or_directory",
+          "x-ui-group": "essentials",
+          "x-ui-label": "Reference",
+          "x-ui-label-key": "tool.reads.sort.ref.label",
+          "x-ui-help": "Reference FASTA or library (default: reference_fasta, else header).",
+          "x-ui-help-key": "tool.reads.sort.ref.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "outdir": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "Output folder (default: output_directory, else WGSEv6/ beside input, or the input's folder).",
+          "default": null,
+          "x-ui-path-kind": "directory",
+          "x-ui-group": "resources",
+          "x-ui-label": "Output folder",
+          "x-ui-label-key": "tool.reads.sort.outdir.label",
+          "x-ui-help": "Output folder (default: output_directory, else WGSEv6/ beside input, or the input's folder).",
+          "x-ui-help-key": "tool.reads.sort.outdir.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "threads": {
+          "type": ["integer", "null"],
+          "description": "CPU threads (default: cpu_threads or auto).",
+          "default": null,
+          "x-ui-group": "resources",
+          "x-ui-label": "CPU threads",
+          "x-ui-label-key": "tool.reads.sort.threads.label",
+          "x-ui-help": "CPU threads (default: cpu_threads or auto).",
+          "x-ui-help-key": "tool.reads.sort.threads.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "memory": {
+          "type": ["string", "null"],
+          "description": "Memory per thread, e.g. '2G' (default: memory_limit or auto).",
+          "default": null,
+          "x-ui-group": "resources",
+          "x-ui-label": "Memory per thread",
+          "x-ui-label-key": "tool.reads.sort.memory.label",
+          "x-ui-help": "Memory per thread, e.g. '2G' (default: memory_limit or auto).",
+          "x-ui-help-key": "tool.reads.sort.memory.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "region": {
+          "type": ["string", "null"],
+          "description": "Region (chrY:10000-20000), comma-separated regions, or a BED file to limit the output to.",
+          "default": null,
+          "x-ui-group": "options",
+          "x-ui-label": "Region",
+          "x-ui-label-key": "tool.reads.sort.region.label",
+          "x-ui-help": "Region (chrY:10000-20000), comma-separated regions, or a BED file to limit the output to.",
+          "x-ui-help-key": "tool.reads.sort.region.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "gene": {
+          "type": ["string", "null"],
+          "description": "Gene name (e.g. BRCA1; hg19/hg38 library gene map; region wins if both set).",
+          "default": null,
+          "x-ui-group": "options",
+          "x-ui-label": "Gene",
+          "x-ui-label-key": "tool.reads.sort.gene.label",
+          "x-ui-help": "Gene name (e.g. BRCA1; hg19/hg38 library gene map; region wins if both set).",
+          "x-ui-help-key": "tool.reads.sort.gene.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        }
+      },
+      "required": ["input"],
+      "additionalProperties": false,
+      "x-certification": "Tested",
+      "x-certification-evidence": {
+        "summary": "Sort order checked on fixture alignments.",
+        "links": ["https://github.com/WGSExtract/wgsextract-cli/blob/main/tests/test_bam_commands.py"],
+        "platforms": [],
+        "reviewed": "2026-11-25"
+      },
+      "x-ui-groups": [
+        {
+          "id": "essentials",
+          "label": "Essentials",
+          "label-key": "tool.group.essentials"
+        },
+        {
+          "id": "resources",
+          "label": "Resources",
+          "label-key": "tool.group.resources"
+        },
+        {
+          "id": "options",
+          "label": "Options",
+          "label-key": "tool.group.options"
+        }
+      ]
+    }
+  },
+  "vcf/index": {
+    "op": "vcf/index",
+    "kind": "job",
+    "summary": "Index a bgzipped VCF (`.tbi`/`.csi`) or BCF in place, or verify it.",
+    "certification": "Tested",
+    "command": "vcf index",
+    "params": {
+      "title": "VcfIndexParams",
+      "description": "Index a bgzipped VCF (``.tbi``/``.csi``) or BCF in place, or verify it.",
+      "type": "object",
+      "properties": {
+        "network": {
+          "type": ["string", "null"],
+          "enum": ["full", "low", "off", null],
+          "description": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "default": null,
+          "x-ui-group": "options",
+          "x-ui-label": "Network",
+          "x-ui-label-key": "tool.vcf.index.network.label",
+          "x-ui-help": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "x-ui-help-key": "tool.vcf.index.network.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "allow_large_download": {
+          "type": "boolean",
+          "description": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "Allow large download",
+          "x-ui-label-key": "tool.vcf.index.allow_large_download.label",
+          "x-ui-help": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "x-ui-help-key": "tool.vcf.index.allow_large_download.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "input": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "VCF unless ``vcf_input`` is set.",
+          "default": null,
+          "x-ui-path-kind": "file",
+          "x-ui-group": "essentials",
+          "x-ui-label": "Input file",
+          "x-ui-label-key": "tool.vcf.index.input.label",
+          "x-ui-help": "VCF unless ``vcf_input`` is set.",
+          "x-ui-help-key": "tool.vcf.index.input.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "vcf_input": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "VCF input (overrides input; CLI default: default_input_vcf).",
+          "default": null,
+          "x-ui-path-kind": "file",
+          "x-ui-group": "options",
+          "x-ui-label": "Vcf input",
+          "x-ui-label-key": "tool.vcf.index.vcf_input.label",
+          "x-ui-help": "VCF input (overrides input; CLI default: default_input_vcf).",
+          "x-ui-help-key": "tool.vcf.index.vcf_input.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "outdir": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "Output folder (default: output_directory, else WGSEv6/ beside input, or the VCF's folder).",
+          "default": null,
+          "x-ui-path-kind": "directory",
+          "x-ui-group": "resources",
+          "x-ui-label": "Output folder",
+          "x-ui-label-key": "tool.vcf.index.outdir.label",
+          "x-ui-help": "Output folder (default: output_directory, else WGSEv6/ beside input, or the VCF's folder).",
+          "x-ui-help-key": "tool.vcf.index.outdir.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "verify": {
+          "type": "boolean",
+          "description": "Verify existing index instead of rebuilding.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "Verify",
+          "x-ui-label-key": "tool.vcf.index.verify.label",
+          "x-ui-help": "Verify existing index instead of rebuilding.",
+          "x-ui-help-key": "tool.vcf.index.verify.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "touch": {
+          "type": "boolean",
+          "description": "Refresh valid index mtime with --verify.",
+          "default": true,
+          "x-ui-group": "options",
+          "x-ui-label": "Touch",
+          "x-ui-label-key": "tool.vcf.index.touch.label",
+          "x-ui-help": "Refresh valid index mtime with --verify.",
+          "x-ui-help-key": "tool.vcf.index.touch.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "x-certification": "Tested",
+      "x-certification-evidence": {
+        "summary": "Tabix and CSI indexes of fixture VCFs.",
+        "links": ["https://github.com/WGSExtract/wgsextract-cli/blob/main/tests/test_vcf_info.py"],
+        "platforms": [],
+        "reviewed": "2026-11-25"
+      },
+      "x-ui-groups": [
+        {
+          "id": "essentials",
+          "label": "Essentials",
+          "label-key": "tool.group.essentials"
+        },
+        {
+          "id": "resources",
+          "label": "Resources",
+          "label-key": "tool.group.resources"
+        },
+        {
+          "id": "options",
+          "label": "Options",
+          "label-key": "tool.group.options"
+        }
+      ]
+    }
+  },
+  "vcf/compress": {
+    "op": "vcf/compress",
+    "kind": "job",
+    "summary": "BGZF-compress and index a plain or gzip VCF without changing its contents or replacing the input. Rejects BGZF and BCF inputs.",
+    "certification": "Tested",
+    "command": "vcf compress",
+    "params": {
+      "title": "VcfCompressParams",
+      "description": "BGZF-compress and index a plain or gzip VCF without changing its\ncontents or replacing the input. Rejects BGZF and BCF inputs.",
+      "type": "object",
+      "properties": {
+        "network": {
+          "type": ["string", "null"],
+          "enum": ["full", "low", "off", null],
+          "description": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "default": null,
+          "x-ui-group": "options",
+          "x-ui-label": "Network",
+          "x-ui-label-key": "tool.vcf.compress.network.label",
+          "x-ui-help": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "x-ui-help-key": "tool.vcf.compress.network.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "allow_large_download": {
+          "type": "boolean",
+          "description": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "Allow large download",
+          "x-ui-label-key": "tool.vcf.compress.allow_large_download.label",
+          "x-ui-help": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "x-ui-help-key": "tool.vcf.compress.allow_large_download.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "input": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "VCF unless ``vcf_input`` is set.",
+          "default": null,
+          "x-ui-path-kind": "file",
+          "x-ui-group": "essentials",
+          "x-ui-label": "Input file",
+          "x-ui-label-key": "tool.vcf.compress.input.label",
+          "x-ui-help": "VCF unless ``vcf_input`` is set.",
+          "x-ui-help-key": "tool.vcf.compress.input.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "vcf_input": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "VCF input (overrides input; CLI default: default_input_vcf).",
+          "default": null,
+          "x-ui-path-kind": "file",
+          "x-ui-group": "options",
+          "x-ui-label": "Vcf input",
+          "x-ui-label-key": "tool.vcf.compress.vcf_input.label",
+          "x-ui-help": "VCF input (overrides input; CLI default: default_input_vcf).",
+          "x-ui-help-key": "tool.vcf.compress.vcf_input.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "outdir": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "Output folder (default: output_directory, else WGSEv6/ beside input, or the VCF's folder).",
+          "default": null,
+          "x-ui-path-kind": "directory",
+          "x-ui-group": "resources",
+          "x-ui-label": "Output folder",
+          "x-ui-label-key": "tool.vcf.compress.outdir.label",
+          "x-ui-help": "Output folder (default: output_directory, else WGSEv6/ beside input, or the VCF's folder).",
+          "x-ui-help-key": "tool.vcf.compress.outdir.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "output": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "Destination (default: input name in --outdir, adding .gz as needed).",
+          "default": null,
+          "x-ui-path-kind": "file",
+          "x-ui-group": "options",
+          "x-ui-label": "Output",
+          "x-ui-label-key": "tool.vcf.compress.output.label",
+          "x-ui-help": "Destination (default: input name in --outdir, adding .gz as needed).",
+          "x-ui-help-key": "tool.vcf.compress.output.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "new_copy": {
+          "type": "boolean",
+          "description": "Write an indexed BGZF copy beside a plain or gzip VCF; never overwrite.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "New copy",
+          "x-ui-label-key": "tool.vcf.compress.new_copy.label",
+          "x-ui-help": "Write an indexed BGZF copy beside a plain or gzip VCF; never overwrite.",
+          "x-ui-help-key": "tool.vcf.compress.new_copy.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "x-certification": "Tested",
+      "x-certification-evidence": {
+        "summary": "Gzip and plain fixture VCFs recompressed as BGZF, content unchanged.",
+        "links": ["https://github.com/WGSExtract/wgsextract-cli/blob/main/tests/test_vcf_info.py"],
+        "platforms": [],
+        "reviewed": "2026-11-25"
+      },
+      "x-ui-groups": [
+        {
+          "id": "essentials",
+          "label": "Essentials",
+          "label-key": "tool.group.essentials"
+        },
+        {
+          "id": "resources",
+          "label": "Resources",
+          "label-key": "tool.group.resources"
+        },
+        {
+          "id": "options",
+          "label": "Options",
+          "label-key": "tool.group.options"
+        }
+      ]
+    }
+  },
+  "vcf/sort": {
+    "op": "vcf/sort",
+    "kind": "job",
+    "summary": "Coordinate-sort a VCF, gVCF, or BCF into a BGZF-compressed VCF and index it without modifying the input.",
+    "certification": "Tested",
+    "command": "vcf sort",
+    "params": {
+      "title": "VcfSortParams",
+      "description": "Coordinate-sort a VCF, gVCF, or BCF into a BGZF-compressed VCF and\nindex it without modifying the input.",
+      "type": "object",
+      "properties": {
+        "network": {
+          "type": ["string", "null"],
+          "enum": ["full", "low", "off", null],
+          "description": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "default": null,
+          "x-ui-group": "options",
+          "x-ui-label": "Network",
+          "x-ui-label-key": "tool.vcf.sort.network.label",
+          "x-ui-help": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "x-ui-help-key": "tool.vcf.sort.network.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "allow_large_download": {
+          "type": "boolean",
+          "description": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "Allow large download",
+          "x-ui-label-key": "tool.vcf.sort.allow_large_download.label",
+          "x-ui-help": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "x-ui-help-key": "tool.vcf.sort.allow_large_download.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "input": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "VCF unless ``vcf_input`` is set.",
+          "default": null,
+          "x-ui-path-kind": "file",
+          "x-ui-group": "essentials",
+          "x-ui-label": "Input file",
+          "x-ui-label-key": "tool.vcf.sort.input.label",
+          "x-ui-help": "VCF unless ``vcf_input`` is set.",
+          "x-ui-help-key": "tool.vcf.sort.input.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "vcf_input": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "VCF input (overrides input; CLI default: default_input_vcf).",
+          "default": null,
+          "x-ui-path-kind": "file",
+          "x-ui-group": "options",
+          "x-ui-label": "Vcf input",
+          "x-ui-label-key": "tool.vcf.sort.vcf_input.label",
+          "x-ui-help": "VCF input (overrides input; CLI default: default_input_vcf).",
+          "x-ui-help-key": "tool.vcf.sort.vcf_input.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "outdir": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "Output folder (default: output_directory, else WGSEv6/ beside input, or the VCF's folder).",
+          "default": null,
+          "x-ui-path-kind": "directory",
+          "x-ui-group": "resources",
+          "x-ui-label": "Output folder",
+          "x-ui-label-key": "tool.vcf.sort.outdir.label",
+          "x-ui-help": "Output folder (default: output_directory, else WGSEv6/ beside input, or the VCF's folder).",
+          "x-ui-help-key": "tool.vcf.sort.outdir.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "output": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "Destination .vcf.gz (default: <stem>_sorted.vcf.gz in --outdir).",
+          "default": null,
+          "x-ui-path-kind": "file",
+          "x-ui-group": "options",
+          "x-ui-label": "Output",
+          "x-ui-label-key": "tool.vcf.sort.output.label",
+          "x-ui-help": "Destination .vcf.gz (default: <stem>_sorted.vcf.gz in --outdir).",
+          "x-ui-help-key": "tool.vcf.sort.output.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "new_copy": {
+          "type": "boolean",
+          "description": "Write a sorted, indexed BGZF copy beside the input; never overwrite.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "New copy",
+          "x-ui-label-key": "tool.vcf.sort.new_copy.label",
+          "x-ui-help": "Write a sorted, indexed BGZF copy beside the input; never overwrite.",
+          "x-ui-help-key": "tool.vcf.sort.new_copy.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "memory": {
+          "type": ["string", "null"],
+          "description": "Memory per thread, e.g. '2G' (default: memory_limit or auto).",
+          "default": null,
+          "x-ui-group": "resources",
+          "x-ui-label": "Memory per thread",
+          "x-ui-label-key": "tool.vcf.sort.memory.label",
+          "x-ui-help": "Memory per thread, e.g. '2G' (default: memory_limit or auto).",
+          "x-ui-help-key": "tool.vcf.sort.memory.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "threads": {
+          "type": ["integer", "null"],
+          "description": "CPU threads (default: cpu_threads or auto).",
+          "default": null,
+          "x-ui-group": "resources",
+          "x-ui-label": "CPU threads",
+          "x-ui-label-key": "tool.vcf.sort.threads.label",
+          "x-ui-help": "CPU threads (default: cpu_threads or auto).",
+          "x-ui-help-key": "tool.vcf.sort.threads.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "x-certification": "Tested",
+      "x-certification-evidence": {
+        "summary": "Unsorted and sorted fixture VCFs coordinate-sorted into indexed BGZF VCFs.",
+        "links": ["https://github.com/WGSExtract/wgsextract-cli/blob/main/tests/test_vcf_info.py"],
+        "platforms": [],
+        "reviewed": "2026-11-25"
+      },
+      "x-ui-groups": [
+        {
+          "id": "essentials",
+          "label": "Essentials",
+          "label-key": "tool.group.essentials"
+        },
+        {
+          "id": "resources",
+          "label": "Resources",
+          "label-key": "tool.group.resources"
+        },
+        {
+          "id": "options",
+          "label": "Options",
+          "label-key": "tool.group.options"
+        }
+      ]
+    }
+  },
+  "ref/index": {
+    "op": "ref/index",
+    "kind": "job",
+    "summary": "Index a FASTA (`.fai`, `.gzi`, `.dict` and aligner index), or with `--dense-sa` build, list or delete wgse-bwa's optional dense suffix-array files beside its BWA index.",
+    "certification": "Validated",
+    "destructive": true,
+    "command": "ref index",
+    "params": {
+      "title": "RefIndexParams",
+      "description": "Index a FASTA (``.fai``, ``.gzi``, ``.dict`` and aligner index), or with\n``--dense-sa`` build, list or delete wgse-bwa's optional dense suffix-array\nfiles beside its BWA index.",
+      "type": "object",
+      "properties": {
+        "network": {
+          "type": ["string", "null"],
+          "enum": ["full", "low", "off", null],
+          "description": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "default": null,
+          "x-ui-group": "options",
+          "x-ui-label": "Network",
+          "x-ui-label-key": "tool.ref.index.network.label",
+          "x-ui-help": "Outbound network mode; server jobs cannot relax the server's mode.",
+          "x-ui-help-key": "tool.ref.index.network.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "allow_large_download": {
+          "type": "boolean",
+          "description": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "Allow large download",
+          "x-ui-label-key": "tool.ref.index.allow_large_download.label",
+          "x-ui-help": "Confirm bulk transfers in low network mode; other opt-ins still apply.",
+          "x-ui-help-key": "tool.ref.index.allow_large_download.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": true
+        },
+        "download": {
+          "type": ["boolean", "null"],
+          "description": "Allow public reference/model downloads (no sample data uploaded; docs/privacy.md). Default: allow_reference_downloads or off.",
+          "default": null,
+          "x-ui-group": "options",
+          "x-ui-label": "Download",
+          "x-ui-label-key": "tool.ref.index.download.label",
+          "x-ui-help": "Allow public reference/model downloads (no sample data uploaded; docs/privacy.md). Default: allow_reference_downloads or off.",
+          "x-ui-help-key": "tool.ref.index.download.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "ref": {
+          "type": ["string", "null"],
+          "format": "path",
+          "description": "The reference FASTA (required; default: config reference_fasta).",
+          "default": null,
+          "x-ui-path-kind": "file",
+          "x-ui-group": "essentials",
+          "x-ui-label": "Reference",
+          "x-ui-label-key": "tool.ref.index.ref.label",
+          "x-ui-help": "The reference FASTA (required; default: config reference_fasta).",
+          "x-ui-help-key": "tool.ref.index.ref.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "aligner": {
+          "type": "string",
+          "enum": ["bwa", "bwa-mem2", "minimap2"],
+          "description": "Aligner index to make. --download fetches only hs38DH's bwa-mem2 index.",
+          "default": "bwa",
+          "x-ui-group": "options",
+          "x-ui-label": "Aligner",
+          "x-ui-label-key": "tool.ref.index.aligner.label",
+          "x-ui-help": "Aligner index to make. --download fetches only hs38DH's bwa-mem2 index.",
+          "x-ui-help-key": "tool.ref.index.aligner.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "preset": {
+          "type": ["string", "null"],
+          "enum": ["map-ont", "map-pb", "map-hifi", null],
+          "description": "Required for minimap2. Each human index takes about 6\u20137 GB on disk and about 13 GB of RAM to build.",
+          "default": null,
+          "x-ui-group": "options",
+          "x-ui-label": "Preset",
+          "x-ui-label-key": "tool.ref.index.preset.label",
+          "x-ui-help": "Required for minimap2. Each human index takes about 6\u20137 GB on disk and about 13 GB of RAM to build.",
+          "x-ui-help-key": "tool.ref.index.preset.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "dense_sa": {
+          "type": "boolean",
+          "description": "Build, --list or --delete wgse-bwa's dense suffix-array file.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "Dense sa",
+          "x-ui-label-key": "tool.ref.index.dense_sa.label",
+          "x-ui-help": "Build, --list or --delete wgse-bwa's dense suffix-array file.",
+          "x-ui-help-key": "tool.ref.index.dense_sa.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "interval": {
+          "type": ["integer", "null"],
+          "enum": [2, 4, 8, 16, null],
+          "description": "Dense-SA row stride (with --dense-sa; default 16).",
+          "default": null,
+          "x-ui-group": "options",
+          "x-ui-label": "Interval",
+          "x-ui-label-key": "tool.ref.index.interval.label",
+          "x-ui-help": "Dense-SA row stride (with --dense-sa; default 16).",
+          "x-ui-help-key": "tool.ref.index.interval.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "list_files": {
+          "type": "boolean",
+          "description": "With --dense-sa, list dense suffix-array files.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "List files",
+          "x-ui-label-key": "tool.ref.index.list_files.label",
+          "x-ui-help": "With --dense-sa, list dense suffix-array files.",
+          "x-ui-help-key": "tool.ref.index.list_files.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "delete": {
+          "type": "boolean",
+          "description": "With --dense-sa, delete dense suffix-array files.",
+          "default": false,
+          "x-ui-group": "options",
+          "x-ui-label": "Delete",
+          "x-ui-label-key": "tool.ref.index.delete.label",
+          "x-ui-help": "With --dense-sa, delete dense suffix-array files.",
+          "x-ui-help-key": "tool.ref.index.delete.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        },
+        "threads": {
+          "type": ["integer", "null"],
+          "description": "CPU threads (default: cpu_threads or auto).",
+          "default": null,
+          "x-ui-group": "resources",
+          "x-ui-label": "CPU threads",
+          "x-ui-label-key": "tool.ref.index.threads.label",
+          "x-ui-help": "CPU threads (default: cpu_threads or auto).",
+          "x-ui-help-key": "tool.ref.index.threads.help",
+          "x-ui-order": 0,
+          "x-ui-advanced": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "x-certification": "Validated",
+      "x-certification-evidence": {
+        "summary": "Canonical hs38 BWA index used in the HG002 30\u00d7 Windows qualification; other indexes and --dense-sa were not part of that run.",
+        "links": [
+          "https://github.com/WGSExtract/wgsextract-cli/issues/1024#issuecomment-7046241211",
+          "https://github.com/WGSExtract/wgsextract-cli/blob/main/tests/test_ref_commands.py"
+        ],
+        "platforms": ["Windows"],
+        "reviewed": "2026-11-25"
+      },
+      "x-ui-groups": [
+        {
+          "id": "essentials",
+          "label": "Essentials",
+          "label-key": "tool.group.essentials"
+        },
+        {
+          "id": "resources",
+          "label": "Resources",
+          "label-key": "tool.group.resources"
+        },
+        {
+          "id": "options",
+          "label": "Options",
+          "label-key": "tool.group.options"
+        }
+      ],
+      "x-ui-input-alternatives": [[["list_files"], ["delete"]]]
+    }
+  }
+}
