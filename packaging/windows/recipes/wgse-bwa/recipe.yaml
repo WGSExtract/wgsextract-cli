@@ -1,7 +1,7 @@
 context:
   pins: ${{ load_from_file("../../upstream.yaml") }}
   # native/bwa/CMakeLists.txt's WGSE_BWA_VERSION.
-  version: "0.14.1"
+  version: "0.14.2"
 
 package:
   name: wgse-bwa
@@ -18,6 +18,7 @@ source:
     target_directory: bwa
     patches:
       - ../bwa/patches/0001-windows-native-build.patch
+      - ../bwa/patches/0003-length-sized-index-paths.patch
   - url: ${{ pins.bwa_mem3.url }}
     sha256: ${{ pins.bwa_mem3.sha256 }}
     target_directory: mem3
@@ -26,7 +27,7 @@ source:
     target_directory: zlib
 
 build:
-  number: 0
+  number: 1
   string: win64_wgse_${{ build_number }}
   skip:
     - not win64
@@ -35,6 +36,7 @@ build:
 
 requirements:
   build:
+    - python 3.13.*
     - vs_win-64 2022.*
     - clang ==22.1.8
     - lld ==23.1.6

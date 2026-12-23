@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -38,6 +39,33 @@ type ResolvedCommand struct {
 // PlatformCommand translates script and Unix-helper references into OS-native invocations.
 func PlatformCommand(executable string, args []string) (ResolvedCommand, error) {
 	return platformCommandForOS(executable, args, runtime.GOOS)
+}
+
+// ResolvePlatformCommand checks bare runtime names only when preparing to launch.
+func ResolvePlatformCommand(ctx context.Context, executable string, args []string) (ResolvedCommand, error) {
+	resolved, err := PlatformCommand(executable, args)
+	if err != nil {
+		return resolved, err
+	}
+	var names []string
+	switch strings.ToLower(resolved.Executable) {
+	case "python", "python.exe":
+		names = []string{"python", "python3"}
+	case "python3", "python3.exe":
+		names = []string{"python3", "python"}
+	case "powershell", "powershell.exe":
+		names = []string{"powershell.exe", "pwsh"}
+	case "pwsh", "pwsh.exe":
+		names = []string{"pwsh", "powershell.exe"}
+	}
+	if len(names) != 0 {
+		// An explicit suffix or spelling may identify a different executable on POSIX.
+		if names[0] != resolved.Executable {
+			names = append([]string{resolved.Executable}, names...)
+		}
+		resolved.Executable, err = FindRuntime(ctx, names...)
+	}
+	return resolved, err
 }
 
 func platformCommandForOS(executable string, args []string, goos string) (ResolvedCommand, error) {

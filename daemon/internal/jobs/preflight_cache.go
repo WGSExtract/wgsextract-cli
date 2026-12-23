@@ -150,11 +150,15 @@ func executableFingerprint(executable string) string {
 	return exePath
 }
 
-func (e *PythonPreflightEvaluator) resolvePreflightRuntime(extraArgs []string) (resolvedPreflightRuntime, error) {
+func (e *PythonPreflightEvaluator) resolvePreflightRuntime(ctx context.Context, extraArgs []string) (resolvedPreflightRuntime, error) {
 	executable := e.Executable
 	effectiveEnv := e.Env
 	if executable == "" && e.ResolvePython != nil {
-		if resolvedExe, resolvedEnv := e.ResolvePython(); resolvedExe != "" {
+		resolvedExe, resolvedEnv, resolveErr := e.ResolvePython()
+		if resolveErr != nil {
+			return resolvedPreflightRuntime{}, resolveErr
+		}
+		if resolvedExe != "" {
 			executable = resolvedExe
 			if effectiveEnv == nil && resolvedEnv != nil {
 				effectiveEnv = resolvedEnv
@@ -176,7 +180,10 @@ func (e *PythonPreflightEvaluator) resolvePreflightRuntime(extraArgs []string) (
 	if len(extraArgs) > 0 && len(e.Args) == 0 {
 		args = append(args, extraArgs...)
 	}
-	resolved, err := runner.PlatformCommand(executable, args)
+	resolved, err := runner.ResolvePlatformCommand(ctx, executable, args)
+	if ctx != nil && ctx.Err() != nil {
+		return resolvedPreflightRuntime{}, ctx.Err()
+	}
 	if err != nil {
 		return resolvedPreflightRuntime{}, &RequestError{
 			Status:  http.StatusServiceUnavailable,

@@ -20,10 +20,13 @@
   import type { OpenViewer } from "../access/viewer.ts";
   import TermLink from "../learn/TermLink.svelte";
   import LibraryEmpty from "./LibraryEmpty.svelte";
+  import { useLibraryCatalog } from "../../library-catalog-context.ts";
   import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { fileIssue, isMicroarray } from "./model.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
+
+  const catalog = useLibraryCatalog();
 
   let {
     people,
@@ -197,7 +200,7 @@
   </aside>
 {/if}
 {#if !people.length && !files.length}
-  <LibraryEmpty {canAdd} {createPerson} />
+  <LibraryEmpty {canAdd} {createPerson} incomplete={catalog.truncated()} />
 {:else}
   {#if needsFix.length || batch.progress}
     <aside class="notice library-notice">
@@ -264,7 +267,7 @@
     </aside>
   {/if}
   {#if batch.outcomes.length}
-    <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people}>
+    <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people} {unassigned}>
       {#snippet action(outcome: BatchOutcome)}
         {@const file = !outcome.item.resultHref && needsFix.find((file) => repairKey(file) === outcome.item.sourceKey)}
         {#if file && outcome.state === "failed"}

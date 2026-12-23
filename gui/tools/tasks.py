@@ -108,6 +108,16 @@ def lint(_: str) -> list[Command]:
     ]
 
 
+def lint_cached(_: str) -> list[Command]:
+    """Local hooks reuse typed-lint results; CI still uses the uncached action."""
+    return [
+        npm_next("run", "lint:cached")
+        if command == npm_next("run", "lint")
+        else command
+        for command in lint("")
+    ]
+
+
 def test(_: str) -> list[Command]:
     test_dirs = (
         PYTHON_TEST_DIRS if IS_WINDOWS else (*PYTHON_TEST_DIRS, *POSIX_TEST_DIRS)
@@ -190,6 +200,7 @@ ACTIONS: dict[str, tuple[Callable[[str], list[Command]], str, tuple[str, ...]]] 
     "setup": (setup, "", ()),
     "precheck": (precheck, "", ()),
     "lint": (lint, "", ()),
+    "lint-cached": (lint_cached, "", ()),
     "test": (test, "", ()),
     "tauri-check": (tauri_check, "", ()),
     "ci": (ci, "", ()),
@@ -247,13 +258,31 @@ def main(argv: list[str] | None = None) -> int:
         help="Choose the UI for run dev or run browser.",
     )
     parser.add_argument(
+        "--test-concurrency",
+        type=int,
+        help="Explicit Node unit-test worker count for test or ci (default: memory-aware).",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="Print commands without running them."
     )
     args = parser.parse_args(argv)
     if args.ui and (args.action != "run" or args.target not in {"dev", "browser"}):
         parser.error("--ui requires run dev or run browser")
 
+    if args.test_concurrency is not None and (
+        args.action not in {"test", "ci"} or args.test_concurrency < 1
+    ):
+        parser.error("--test-concurrency needs a positive count and test or ci")
     commands = resolve(args.action, args.target)
+    if args.test_concurrency is not None:
+        commands = [
+            [*command, "--", f"--test-concurrency={args.test_concurrency}"]
+            if command[:3]
+            in (["npm", "--prefix", "next"], ["npm", "--prefix", APP_DIR])
+            and command[3:] == ["test"]
+            else command
+            for command in commands
+        ]
     if args.ui == "next":
         commands = [
             npm_next(

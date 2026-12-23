@@ -24,7 +24,12 @@ from wgsextract_cli.core.warnings import indexed_read_count
 
 from .mapping import _index_path
 from .preparation import RealignJob
-from .resources import _long_read_disk, _short_read_disk, _short_read_plan
+from .resources import (
+    _long_read_disk,
+    _short_read_disk,
+    _short_read_plan,
+    try_direct_realign,
+)
 
 
 def _ultima_gatk_available() -> bool:
@@ -349,17 +354,25 @@ def plan_short_reads(
     staged = False
     paired = len(fastqs) == 2
     model = selected
+    inputs = list(fastqs) if map_fastqs else [job.input]
+    sorting = filled = memory
     if (
         selected in align_cmd.BWA_ALIGNERS
         and not job.gpu
         and reference
         and Path(reference + ".fai").is_file()
     ):
-        command, _ = _short_read_plan(
+        filled = align_cmd.sort_memory(
+            threads,
+            memory,
+            input_bytes=align_cmd.regular_files_bytes(inputs),
+            log=False,
+        )
+        command, sorting = _short_read_plan(
             job,
             reference,
             threads=threads,
-            memory=memory,
+            memory=filled,
             samblaster=align_cmd.duplicate_marker(paired=paired) == "samblaster",
             reads=reads,
             read_length=read_length,
@@ -367,6 +380,8 @@ def plan_short_reads(
         )
         backend, model, staged = command.engine, command.memory_model, command.staged
     plan = StagePlan(backend)
+    if backend == "bwa" and not staged and sorting != filled:
+        plan.notes.append(f"Estimated BWA sort memory per thread: {sorting}.")
     if job.input.lower().endswith(".cram"):
         plan.notes.append(
             "Short-read CRAM estimates use input size without counting CRAM records."
@@ -390,7 +405,6 @@ def plan_short_reads(
     previous = existing(out_path, "retained", replacement=atomic)
     # Use the per-read estimator for direct CRAM, GATK and staged Metal;
     # the ordinary short-read guard intentionally keeps its older allowance.
-    inputs = list(fastqs) if map_fastqs else [job.input]
     workspace = (
         str(align_cmd.workspace_path(out_path)) if staged and align.partial else None
     )
@@ -410,7 +424,7 @@ def plan_short_reads(
         temp_dir=scratch,
         reference=reference,
         threads=threads,
-        memory=memory,
+        memory=sorting,
         aligner=model,
         reads=reads,
         read_length=read_length,
@@ -429,6 +443,41 @@ def plan_short_reads(
         fastq_dir=dest_fastq,
         retire_fastqs=retire_fastqs,
     )
+    if (
+        staged
+        and reference
+        and try_direct_realign(
+            job,
+            estimate,
+            align_cmd.workspace_path(out_path),
+            reference=reference,
+            outdir=outdir,
+            threads=threads,
+            memory=filled,
+            reads=reads,
+            read_length=read_length,
+            input_paths=inputs,
+            need_extract=need_extract,
+            additional_ram_bytes=collate_ram,
+        )
+    ):
+        return plan_short_reads(
+            job,
+            align,
+            index,
+            extract,
+            reference=reference,
+            outdir=outdir,
+            threads=threads,
+            memory=memory,
+            fastqs=fastqs,
+            streaming=streaming,
+            fused=fused,
+            reads=reads,
+            read_length=read_length,
+            collate_ram=collate_ram,
+            fallback="Not enough space for staged Metal alignment; planning a direct CPU alignment.",
+        )
     components = {
         key: amount
         for row in estimate.resources

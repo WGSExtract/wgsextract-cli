@@ -35,6 +35,32 @@ static inline int wgse_occ_fast(void)
 	return ready > 0;
 }
 
+#ifdef WGSE_NEON_LOCATE
+/* XOR the block with the inverse-Psi walk's repeated symbol. Only zero
+ * pairs inside the prefix count as matches. */
+bwtint_t wgse_locate_occ(const bwt_t *bwt, bwtint_t k, ubyte_t c)
+{
+	bwtint_t pos;
+	const uint32_t *block;
+	const uint8_t *bases, *mask;
+	uint8x16_t symbol, a, b, pairs = vdupq_n_u8(0x55);
+	if (k >= bwt->seq_len || !wgse_occ_fast()) return bwt_occ(bwt, k, c);
+	pos = k - (k >= bwt->primary);
+	/* A partial last block need not have 32 bytes of packed bases. */
+	if ((pos >> OCC_INTV_SHIFT) >= (bwt->seq_len >> OCC_INTV_SHIFT))
+		return bwt_occ(bwt, k, c);
+	block = bwt_occ_intv(bwt, pos);
+	bases = (const uint8_t*)(block + sizeof(bwtint_t));
+	mask = wgse_occ_mask[(pos & OCC_INTV_MASK) + 1];
+	symbol = vdupq_n_u8(c * 0x55);
+	a = veorq_u8(vld1q_u8(bases), symbol);
+	b = veorq_u8(vld1q_u8(bases + 16), symbol);
+	a = vbicq_u8(vandq_u8(pairs, vld1q_u8(mask)), vorrq_u8(a, vshrq_n_u8(a, 1)));
+	b = vbicq_u8(vandq_u8(pairs, vld1q_u8(mask + 16)), vorrq_u8(b, vshrq_n_u8(b, 1)));
+	return ((const bwtint_t*)block)[c] + vaddvq_u8(vaddq_u8(vcntq_u8(a), vcntq_u8(b)));
+}
+#endif
+
 /* Adds the counts of A, C, G and T among the first n bases of the block's
  * words w to cnt. */
 static inline void wgse_occ_count(const uint32_t *w, int n, bwtint_t cnt[4])

@@ -398,6 +398,7 @@ def check_host_requirement(
     disk_advice: str = "",
     memory_advice: str = "",
     memory_floor_advice: str = "",
+    memory_alternative: str = "",
 ) -> None:
     """Print the one-line host requirement, record it on the result
     (``details.host_requirement``) and refuse a run this computer can't meet:
@@ -489,6 +490,8 @@ def check_host_requirement(
                 if memory_source == "Docker"
                 else "Use a computer with more memory for this run."
             )
+    if memory_alternative:
+        memory_advice = f"{memory_advice} {memory_alternative}"
     fit = "".join(
         f" {advice}"
         for advice, short in ((disk_advice, disk_short), (memory_advice, memory_short))

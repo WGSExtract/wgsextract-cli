@@ -1,7 +1,6 @@
 import functools
 import logging
 import os
-import subprocess
 import sys
 from collections.abc import Collection, Iterator
 from contextlib import nullcontext
@@ -27,6 +26,7 @@ from wgsextract_cli.core.builds import (
     has_contig_build_conflict,
 )
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.paths import PathInput, expand_path
 from wgsextract_cli.core.ref_library.annotation_resolver import (
@@ -535,7 +535,7 @@ class ReferenceLibrary:
                 and probe is None
                 and Path(self.input_path).is_file()
             ):
-                effective_header = get_bam_header(self.input_path) or ""
+                effective_header = optional_probe(get_bam_header, self.input_path) or ""
             if effective_header:
                 from wgsextract_cli.core.variant_files import calculate_bam_md5
 
@@ -558,7 +558,7 @@ class ReferenceLibrary:
         self.build, detected_header = self._detect_build_with_header(
             header_target, root_path, effective_header
         )
-        if not effective_header and detected_header:
+        if effective_header is None and detected_header is not None:
             effective_header = detected_header
         if not signature_match and not unresolved_chm13:
             if (
@@ -581,7 +581,9 @@ class ReferenceLibrary:
                 if self.input_path.lower().endswith((".bam", ".cram")) or is_vcf_path(
                     self.input_path
                 ):
-                    effective_header = get_bam_header(self.input_path) or ""
+                    effective_header = (
+                        optional_probe(get_bam_header, self.input_path) or ""
+                    )
             self._reresolve_fasta_for_build(explicit_fasta, header=effective_header)
 
         if probe is not None:
@@ -660,7 +662,7 @@ class ReferenceLibrary:
             ):
                 from wgsextract_cli.core.alignment.metadata import get_bam_header
 
-                effective_header = get_bam_header(self.input_path) or ""
+                effective_header = optional_probe(get_bam_header, self.input_path) or ""
         search_dirs = reference_search_dirs(self.root, self.input_path)
         fasta = find_fasta_by_signature(
             search_dirs, self.md5, header=effective_header, probe=self._probe
@@ -778,17 +780,17 @@ class ReferenceLibrary:
     def _build_from_header(
         header_target: str, is_vcf: bool, header: str | None, *, probe: bool
     ) -> tuple[str | None, str, sample_workspace.Confidence, str]:
-        try:
-            header = get_bam_header(header_target) if header is None else header
-        except (
-            OSError,
-            subprocess.SubprocessError,
-            RuntimeError,
-            ValueError,
-            TypeError,
-        ) as e:
-            logging.debug(f"ReferenceLibrary: Error reading header: {e}")
-            header = ""
+        if header is None:
+            from wgsextract_cli.core.raw.reader import is_consensus_fasta_path
+
+            # A FASTA has no alignment header. Its own build evidence is read
+            # separately from the index and dictionary.
+            header = (
+                ""
+                if is_fasta_path(header_target)
+                or is_consensus_fasta_path(header_target)
+                else optional_probe(get_bam_header, header_target) or ""
+            )
         lengths = sequence_lengths(header)
         if is_vcf:
             if build := build_from_contig_lengths(

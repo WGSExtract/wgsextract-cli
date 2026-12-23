@@ -779,3 +779,24 @@ def test_stage5_review_regressions(tmp_path: Path) -> None:
     ]
     assert len(lines) == 1
     assert lines[0].startswith("NC_000024.10\t6\t.\tG\tC\t")
+
+
+def test_rcrs_checksum_survives_ordinary_gzip_reference(tmp_path: Path):
+    from wgsextract_cli.commands._lineage.cfasta_mt import cfasta_mt_vcf
+    from wgsextract_cli.core.results import CommandResult, collecting
+
+    rcrs, _ = pinned_sequences()
+    source = _write_indexed_cfa(
+        tmp_path / "sample.cfa.gz",
+        {"chrM": rcrs},
+        sample="MT_SAMPLE",
+        md5s={"chrM": RCRS_MD5},
+    )
+    ref = tmp_path / "genome.fa.gz"
+    ref.write_bytes(gzip.compress(f">chrM\n{rcrs}\n".encode()))
+    with collecting(result := CommandResult(command="lineage mt")):
+        vcf, _ = cfasta_mt_vcf(str(source), ref, tmp_path, str(tmp_path / "mt.vcf.gz"))
+    assert Path(vcf).is_file()
+    assert any(
+        w.code == "probe_failed" and str(ref) in w.message for w in result.warnings
+    )

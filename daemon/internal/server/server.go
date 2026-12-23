@@ -315,6 +315,8 @@ type Server struct {
 
 	serverCtx    context.Context
 	serverCancel context.CancelFunc
+	closeOnce    sync.Once
+	closeErr     error
 
 	listenPort atomic.Int64
 
@@ -415,8 +417,10 @@ type Server struct {
 	mcpOwnedManager     *jobs.Manager
 	mcpTempDir          string
 
-	workspaceMu sync.RWMutex
-	workspace   workspaceSnapshot
+	workspaceMu       sync.RWMutex
+	workspace         workspaceSnapshot
+	ownedNativeJobs   map[*jobs.Manager]struct{}
+	nativeJobsClosing bool
 }
 
 // New constructs a Server, validates upstream configuration, opens confined os.Root handles
@@ -766,8 +770,61 @@ func New(cfg Config) (*Server, error) {
 // (strictly leaving detached opener launches alone), confined file handles, all workspace
 // contexts (including retained streams across workspace switches), and idle connections.
 func (s *Server) Close() error {
+	return s.shutdown(nil, nil)
+}
+
+// ShutdownDesktop drains the launcher-facing HTTP server and the caller's job
+// managers together with server-owned work. Close alone never takes ownership
+// of a supplied manager.
+func (s *Server) ShutdownDesktop(httpSrv *http.Server, managers ...*jobs.Manager) error {
+	return s.shutdown(httpSrv, managers)
+}
+
+func (s *Server) shutdown(httpSrv *http.Server, managers []*jobs.Manager) error {
+	s.closeOnce.Do(func() { s.closeErr = s.close(httpSrv, managers) })
+	return s.closeErr
+}
+
+func (s *Server) close(httpSrv *http.Server, managers []*jobs.Manager) error {
+	// Tauri kills the daemon after five seconds. Leave the final second for
+	// forced worker termination, persisting interrupted jobs and reaping.
+	grace := 5 * time.Second
+	if httpSrv != nil {
+		grace = 4 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	var stopping sync.WaitGroup
+	if s.pm != nil {
+		stopping.Go(func() {
+			// Refuse later launches first: a setup that treats its stopped step as
+			// a warning would otherwise start the next one and outlive the daemon.
+			if err := s.pm.Shutdown(ctx); err != nil {
+				fmt.Fprintf(os.Stderr, "wgsextractd: process shutdown: %v\n", err)
+			}
+		})
+	}
+	s.serverCancel()
+	owned := s.takeOwnedNativeJobsForClose()
+	for _, manager := range append(append(owned, s.mcpOwnedManager), managers...) {
+		if manager != nil {
+			stopping.Go(func() { _ = manager.Close(ctx) })
+		}
+	}
+	if jm := s.currentJobManager(); jm != nil {
+		stopping.Go(func() { _ = jm.Close(ctx) })
+	}
 	if s.remoteListener != nil {
-		s.remoteListener.Stop()
+		stopping.Go(s.remoteListener.Stop)
+	}
+	var firstErr error
+	if httpSrv != nil {
+		httpCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+		firstErr = httpSrv.Shutdown(httpCtx)
+		stop()
+		if firstErr != nil {
+			_ = httpSrv.Close()
+		}
 	}
 	if s.mcpHandler != nil {
 		s.mcpHandler.Close()
@@ -788,29 +845,15 @@ func (s *Server) Close() error {
 		closer.Close()
 	}
 	s.sessions.Close()
-	s.serverCancel()
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if s.mcpOwnedManager != nil {
-		_ = s.mcpOwnedManager.Close(shutdownCtx)
-	}
+	stopping.Wait()
 	if s.mcpTempDir != "" {
 		_ = os.RemoveAll(s.mcpTempDir)
 	}
-	if jm := s.currentJobManager(); jm != nil {
-		_ = jm.Close(shutdownCtx)
-	}
-	if s.pm != nil {
-		_ = s.pm.TerminateAll(shutdownCtx)
-	}
-
 	s.transport.CloseIdleConnections()
 	if tr, ok := s.pickerClient.Transport.(*http.Transport); ok {
 		tr.CloseIdleConnections()
 	}
 
-	var firstErr error
 	for _, r := range []*confined.Reader{s.nextRoot, s.classicWebRoot, s.classicDist} {
 		if err := r.Close(); err != nil && firstErr == nil {
 			firstErr = err
@@ -1113,8 +1156,16 @@ func (s *Server) detachNativeJobsForMove() {
 	s.workspaceMu.Unlock()
 }
 
-func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) {
+func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) error {
 	s.workspaceMu.Lock()
+	if s.nativeJobsClosing {
+		s.workspaceMu.Unlock()
+		return context.Canceled
+	}
+	if s.ownedNativeJobs == nil {
+		s.ownedNativeJobs = make(map[*jobs.Manager]struct{})
+	}
+	s.ownedNativeJobs[mgr] = struct{}{}
 	s.workspace.nativeJobs = mgr
 	s.workspace.nativeLibrary = lib
 	s.workspace.generation++
@@ -1124,6 +1175,7 @@ func (s *Server) rebindNativeServices(mgr *jobs.Manager, lib *library.Service) {
 	}
 	s.invalidateReferencesCache()
 	s.invalidateToolsCache()
+	return nil
 }
 
 // publishNativeAllowedRootsIfGen publishes authoritative allowed roots to nativeLibrary

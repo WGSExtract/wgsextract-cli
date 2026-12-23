@@ -5,7 +5,7 @@
   import AddIndex from "../../AddIndex.svelte";
   import type { JobsApi } from "../../jobs/api.ts";
   import FailureNotice from "../../jobs/FailureNotice.svelte";
-  import type { GenomeFile } from "../../library.ts";
+  import type { GenomeFile, Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import { toolTaskHref } from "../../tasks/routes.ts";
   import { estimate, type Diagnostic } from "../../tools/api.ts";
@@ -34,7 +34,7 @@
     submitted: (id: string) => void;
     unlist?: (file: GenomeFile) => void;
     failure: (file: GenomeFile) => string | undefined;
-    owner: (id: string) => string | undefined;
+    owner: (id: string) => Person | undefined;
     reserved: (id: string) => boolean;
     checked: () => void;
   } = $props();
@@ -110,7 +110,7 @@
     <ul class="fix-list">
       {#each files as file (file.id)}
         {@const fileOwner = owner(file.id)}
-        {@const sources = possibleSources(file, fileOwner)}
+        {@const sources = possibleSources(file, fileOwner?.name)}
         {@const showAddIndex = showReviewAddIndex(file)}
         {@const verifyRepair = verifyIndexRepair(file)}
         {@const verifyFailure = verifyFailures.get(file.id)}
@@ -119,7 +119,7 @@
         {@const resolved = !issueMessage && !diagnoses.has(file.id)}
         {@const directRepairs = fixReviewRepairs(file)}
         {@const repairOrigin = fileOwner
-          ? { surface: "library" as const, people: [fileOwner] }
+          ? { surface: "library" as const, people: [fileOwner.name] }
           : { surface: "library" as const }}
         {@const showBlockerTool =
           !showAddIndex &&
@@ -134,6 +134,7 @@
           {:else}
             <FailureNotice
               inline
+              repairContext={{ person: fileOwner, file }}
               diagnostic={diagnoses.get(file.id) ?? {
                 message: issueMessage,
               }}
@@ -159,7 +160,7 @@
           <div class="fix-actions">
             {#if canEdit && !reserved(file.id)}
               {#each directRepairs as repair (repairKey(repair))}
-                {@const action = repairTarget({ repair }, "")}
+                {@const action = repairTarget({ repair }, "", { person: fileOwner, file })}
                 {#if canInlineRepair(repair)}
                   <InlineRepairAction {repair} origin={repairOrigin} primary onSubmitted={submitted} />
                 {/if}
@@ -190,13 +191,13 @@
                 />
               {/if}
               {#if showAddIndex && !resolved}
-                <AddIndex {file} primary={Boolean(verifyFailure)} onSubmitted={submitted} />
+                <AddIndex {file} person={fileOwner} primary={Boolean(verifyFailure)} onSubmitted={submitted} />
               {/if}
               {#if file.readiness?.fastq_uncompressed}
                 <a
                   class="ui-button"
                   data-size="small"
-                  href={toolTaskHref("merge-fastq", { op: "reads/merge", file })}
+                  href={toolTaskHref("merge-fastq", { op: "reads/merge", person: fileOwner, file })}
                   onclick={() => dialog.close()}
                 >
                   {message("next.data.file-catalog.merge-fastq-files")}
@@ -204,7 +205,7 @@
                 <a
                   class="ui-button"
                   data-size="small"
-                  href={toolTaskHref("align", { op: "reads/align", file })}
+                  href={toolTaskHref("align", { op: "reads/align", person: fileOwner, file })}
                   onclick={() => dialog.close()}
                 >
                   {message("next.data.catalog.align-fastq")}
@@ -214,7 +215,11 @@
                 <a
                   class="ui-button"
                   data-size="small"
-                  href={toolTaskHref("sort-index", { file })}
+                  href={toolTaskHref("sort-index", {
+                    op: isVariant(file) ? "vcf/sort" : "reads/sort",
+                    person: fileOwner,
+                    file,
+                  })}
                   onclick={() => dialog.close()}
                 >
                   {message("next.data.catalog.sort-index")}

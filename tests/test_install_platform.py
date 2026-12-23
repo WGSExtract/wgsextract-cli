@@ -162,7 +162,7 @@ def test_1211_failed_upgrade_keeps_the_previous_app(
         "  printf partial > .pixi/envs/default/keep\n"
         f"{second_upgrade}"
         f"  [ '{step}' != install ] || {{ echo 'injected install failure' >&2; exit 42; }}\n"
-        f'elif [ "$1" = run ] && [ "${{2:-}}" = --manifest-path ] && [ "${{4:-}}" = deps-check ] && [ \'{step}\' = deps ]; then\n'
+        f'elif [ "$1" = run ] && [ "${{2:-}}" = --environment ] && [ "${{3:-}}" = default ] && [ "${{4:-}}" = --manifest-path ] && [ "${{6:-}}" = deps-check ] && [ \'{step}\' = deps ]; then\n'
         "  echo 'injected deps failure' >&2; exit 42\n"
         "fi\n",
         encoding="utf-8",
@@ -770,9 +770,9 @@ def test_2181_installer_runs_manifest_deps_check_task(
     binary = tmp_path / f"pixi-{release_kind}"
     binary.write_text(
         "#!/bin/sh\nset -eu\n"
-        'if [ "$1" = run ] && [ "${2:-}" = --manifest-path ] && [ "${4:-}" = deps-check ]; then\n'
-        '  test -f "$3"\n'
-        f'  grep -F \'deps-check = "{task_cmd}"\' "$3" >> "{seen_log}"\n'
+        'if [ "$1" = run ] && [ "${2:-}" = --environment ] && [ "${3:-}" = default ] && [ "${4:-}" = --manifest-path ] && [ "${6:-}" = deps-check ]; then\n'
+        '  test -f "$5"\n'
+        f'  grep -F \'deps-check = "{task_cmd}"\' "$5" >> "{seen_log}"\n'
         "fi\n",
         encoding="utf-8",
     )
@@ -871,3 +871,53 @@ def test_2850_data_latest_falls_back_to_cli_release(
         assert "Could not determine latest release tag" in result.stderr
         assert "WGSEXTRACT_RELEASE_TAG=<tag>" in result.stderr
         assert not (installation / "app").exists()
+
+
+def test_3007_setup_in_activated_shell_uses_own_default(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    import json
+
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / "source.tar.gz",
+        '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n',
+    )
+    home = tmp_path / "home café"
+    home.mkdir()
+    app = home / "installed tools/app"
+    pixi = tmp_path / "pixi"
+    pixi.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = run ]; then\n'
+        '  case " $* " in *" --environment default "*) ;; *) exit 31;; esac\n'
+        '  case " $* " in *" --manifest-path "*) ;; *) exit 32;; esac\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    pixi.chmod(0o755)
+    variables = json.loads((ROOT / "tests/fixtures/pixi-dev-shell.json").read_text())
+    activated = {k: v.format(app=app, pixi=pixi) for k, v in variables.items()}
+    activated["PATH"] = (
+        str(app / ".pixi/envs/dev/bin") + os.pathsep + os.environ["PATH"]
+    )
+    result = subprocess.run(
+        [str(SH), str(ROOT / "install.sh")],
+        env={
+            **os.environ,
+            **activated,
+            "HOME": str(home),
+            "PIXI": str(pixi),
+            "WGSEXTRACT_NO_OPEN": "1",
+            "WGSEXTRACT_INSTALL_DIR": str(app.parent),
+            "WGSEXTRACT_BIN_DIR": str(home / "bin"),
+            "WGSEXTRACT_ARCHIVE_URL": str(archive),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    launcher = (home / "bin/wgsextract").read_text()
+    assert "--environment default" in launcher

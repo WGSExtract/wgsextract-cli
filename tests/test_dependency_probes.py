@@ -16,7 +16,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tool_launchers import python_tool
+from tests.fake_tool_launchers import (
+    HOST_IS_WINDOWS_ARM64,
+    prepare_tool_launcher,
+    python_tool,
+)
 from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -55,7 +59,7 @@ posix_pixi = pytest.mark.skipif(
 
 @pytest.fixture(autouse=True)
 def _x64_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The fake CMD tools exercise probe parsing, not native ARM64 qualification.
+    # These fixtures exercise probe parsing, not native ARM64 qualification.
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
 
 
@@ -99,7 +103,7 @@ def _tool(host: Path, name: str, body: str) -> str:
 
 def _sh_tool(host: Path, name: str, script: str) -> str:
     """Write a fast POSIX shell stand-in executable."""
-    host.mkdir(parents=True, exist_ok=True)
+    prepare_tool_launcher(host, name)
     path = host / name
     path.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
     path.chmod(0o755)
@@ -121,8 +125,16 @@ def _echo_tool(
         if code:
             lines.append(f"exit {code}")
         return _sh_tool(host, name, "\n".join(lines))
-    if not err and code == 0 and len(out) == 1 and out[0].isascii():
-        host.mkdir(parents=True, exist_ok=True)
+    if (
+        not HOST_IS_WINDOWS_ARM64
+        and not err
+        and code == 0
+        and len(out) == 1
+        and out[0].isascii()
+        and out[0].strip().lower() not in {"", "on", "off"}
+        and not any(char in out[0] for char in '&|<>^()%!"\r\n')
+    ):
+        prepare_tool_launcher(host, name)
         launcher = host / f"{name}.cmd"
         launcher.write_bytes(f"@echo {out[0]}\r\n".encode("ascii"))
         return str(launcher)
@@ -1195,3 +1207,37 @@ def test_2969_bonefish_gate_explains_unreported_version(host, unknown):
         "Update the samtools on PATH (found version not reported)."
     )
     assert str(error.value) == expected
+
+
+@pytest.mark.parametrize(
+    "banner", ["requires Python > 3.8", "version %PATH%", "tool & echo extra", "on", ""]
+)
+def test_echo_tool_preserves_literal_banner(host, tmp_path, banner):
+    """Version banners are data, not cmd.exe redirections or echo switches."""
+    executable = _echo_tool(host, "banner", out=(banner,))
+    result = subprocess.run(
+        [executable],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=10,
+    )
+    assert result.stdout == banner + "\n"
+    assert not result.stderr
+
+
+def test_echo_tool_replaces_sleeping_launcher(host: Path):
+    sleeper = Path(_sleep_tool(host, "samtools"))
+    launchers = {host / ("samtools" + suffix) for suffix in ("", ".cmd", ".exe")}
+    for stale in launchers - {sleeper}:
+        stale.write_bytes(b"stale launcher")
+    replacement = Path(_echo_tool(host, "samtools", out=("samtools 1.21",)))
+    assert {path for path in launchers if path.exists()} == {replacement}
+    resolved = shutil.which("samtools")
+    assert resolved is not None and Path(resolved) == replacement
+    assert (
+        subprocess.check_output([resolved, "--version"], text=True, timeout=10)
+        == "samtools 1.21\n"
+    )

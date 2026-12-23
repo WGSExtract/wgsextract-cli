@@ -15,6 +15,7 @@ from typing import BinaryIO
 from wgsextract_cli.core import read_scope, stop
 from wgsextract_cli.core.bgzf import is_bgzf_stream
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.gtex_data import SEQUENCE
 from wgsextract_cli.core.gtex_pairs import TSV_COLUMNS
 from wgsextract_cli.core.online_only import indexed_fasta_read, reference_read
@@ -148,7 +149,10 @@ class _ReferenceSequence:
         if not self._samtools:
             return None
         try:
-            with indexed_fasta_read(self._reference):
+            with (
+                checking("reference bases", self._reference),
+                indexed_fasta_read(self._reference),
+            ):
                 result = run_command(
                     [
                         self._samtools,
@@ -158,7 +162,8 @@ class _ReferenceSequence:
                     ],
                     capture_output=True,
                 )
-        except (OSError, subprocess.SubprocessError):
+        except ProbeError as error:
+            error.warn()
             return None
         seq = "".join(
             line.strip()

@@ -1728,7 +1728,7 @@ bwtint_t sample_mask(const bwt_t *bwt) {
 // bwt_invPsi(), which bwt.c keeps static.
 inline bwtint_t inverse_psi(const bwt_t *bwt, bwtint_t k) {
     const bwtint_t x = bwt_B0(bwt, k - (k > bwt->primary));
-    return k == bwt->primary ? 0 : bwt->L2[x] + bwt_occ(bwt, k, ubyte_t(x));
+    return k == bwt->primary ? 0 : bwt->L2[x] + wgse_locate_occ(bwt, k, ubyte_t(x));
 }
 
 inline void prefetch_occ(const bwt_t *bwt, bwtint_t k) {

@@ -7,6 +7,7 @@ import re
 import stat
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
@@ -129,6 +130,52 @@ def windows_remote_drive(root: str) -> bool:
 def _filesystem(path: PurePosixPath, mounts: dict[PurePosixPath, str]) -> str | None:
     return next(
         (mounts[parent] for parent in (path, *path.parents) if parent in mounts), None
+    )
+
+
+def reliable_change_times(paths: Iterable[Path]) -> bool:
+    """Only trust change times on known local filesystems, not FUSE or FAT.
+
+    Windows callers must check the handle's FileBasicInfo.ChangeTime instead.
+    """
+    if sys.platform == "win32":
+        from ctypes import WinDLL, create_unicode_buffer
+        from ctypes.wintypes import BOOL, DWORD, LPCWSTR, LPDWORD, LPWSTR
+
+        try:
+            kernel = WinDLL("kernel32")
+            volume = kernel.GetVolumePathNameW
+            volume.argtypes = (LPCWSTR, LPWSTR, DWORD)
+            volume.restype = BOOL
+            info = kernel.GetVolumeInformationW
+            info.argtypes = (
+                LPCWSTR,
+                LPWSTR,
+                DWORD,
+                LPDWORD,
+                LPDWORD,
+                LPDWORD,
+                LPWSTR,
+                DWORD,
+            )
+            info.restype = BOOL
+            root = create_unicode_buffer(32768)
+            name = create_unicode_buffer(256)
+            for path in paths:
+                if (
+                    not volume(str(path), root, len(root))
+                    or windows_remote_drive(root.value)
+                    or not info(root.value, None, 0, None, None, None, name, len(name))
+                    or name.value.casefold() not in {"ntfs", "refs"}
+                ):
+                    return False
+        except OSError:
+            return False
+        return True
+    mounts = _mount_types()
+    reliable = {"apfs", "btrfs", "ext2", "ext3", "ext4", "tmpfs", "xfs", "zfs"}
+    return all(
+        _filesystem(PurePosixPath(path.resolve()), mounts) in reliable for path in paths
     )
 
 

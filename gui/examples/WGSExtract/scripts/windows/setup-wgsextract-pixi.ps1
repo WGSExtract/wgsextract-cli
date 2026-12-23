@@ -360,12 +360,15 @@ try {
     } else {
         $msys2InUserFolder = $false
     }
-    # install_windows.bat saves its runtime defaults in the user's own CLI config
-    # (platformdirs' user_config_dir("wgsextract", "theontho")). The app's commands
-    # use the bundle's config and find MSYS2 through MSYS2_ROOT, so that file is put
-    # back as it was: a user's own CLI settings stay theirs, and none is left behind.
-    $userCliConfig = Join-Path $env:LOCALAPPDATA "theontho\wgsextract\config.toml"
-    $userCliConfigBefore = if (Test-Path -LiteralPath $userCliConfig -PathType Leaf) { [System.IO.File]::ReadAllBytes($userCliConfig) } else { $null }
+    # Legacy installers save runtime defaults through platformdirs (4.9.6 in
+    # v0.2.0, the first Windows installer). Its override keeps those writes in
+    # this transaction, never in the user's config, even if Setup is killed.
+    # The app does not need these defaults: it finds MSYS2 through MSYS2_ROOT.
+    # Leave LOCALAPPDATA alone: prerequisites must still install at their real paths.
+    # platformdirs ignores an override that is not an absolute path.
+    $installerConfigRoot = [IO.Path]::GetFullPath((Join-Path $workDir "installer-config"))
+    New-Item -ItemType Directory -Path $installerConfigRoot | Out-Null
+    $previousConfigRoot = $env:WIN_PD_OVERRIDE_LOCAL_APPDATA
 
     Write-Host "Delegating to upstream install_windows.bat (installs Pixi as needed and the CLI's tools)..."
     Push-Location $appDir
@@ -375,20 +378,12 @@ try {
             $transaction.EnvsDir = $pixiEnvsDirNew
             Save-AppSetupTransaction $journal $transaction
         }
+        $env:WIN_PD_OVERRIDE_LOCAL_APPDATA = $installerConfigRoot
         & $env:ComSpec /d /c "call `"$installBat`""
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     } finally {
+        $env:WIN_PD_OVERRIDE_LOCAL_APPDATA = $previousConfigRoot
         Pop-Location
-        if ($null -ne $userCliConfigBefore) {
-            [System.IO.File]::WriteAllBytes($userCliConfig, $userCliConfigBefore)
-        } elseif (Test-Path -LiteralPath $userCliConfig) {
-            Remove-Item -LiteralPath $userCliConfig -Force
-            foreach ($dir in (Split-Path -Parent $userCliConfig), (Join-Path $env:LOCALAPPDATA "theontho")) {
-                if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
-                    Remove-Item -LiteralPath $dir -Force
-                }
-            }
-        }
     }
 
     if ($usesMsys2 -and -not (Test-MsysInstall -Root $msys2Root)) {
@@ -414,8 +409,7 @@ try {
         $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
         [Console]::OutputEncoding = $OutputEncoding
         $activationPath = Join-Path $appDir ".pixi\wgsextract-activation.json"
-        Remove-Item -LiteralPath $activationPath -ErrorAction SilentlyContinue
-        $activation = & $pixi shell-hook --json --frozen | Out-String
+        $activation = & $pixi shell-hook --json --frozen --environment default | Out-String
         if ($LASTEXITCODE -ne 0) { throw "Pixi activation failed" }
         $prefix = ($activation | ConvertFrom-Json).environment_variables.CONDA_PREFIX
         if (-not $prefix) { throw "Pixi did not activate a Python environment" }
@@ -425,7 +419,11 @@ try {
             throw "Could not save activation"
         }
     } catch {
-        Write-Warning "Could not cache CLI activation; commands will continue to run through Pixi. $_"
+        if (Test-Path -LiteralPath $activationPath) {
+            Write-Warning "Could not replace the saved environment. Run Setup again to repair it. $_"
+        } else {
+            Write-Warning "Could not cache CLI activation; commands will continue to run through Pixi. $_"
+        }
     } finally {
         [Console]::OutputEncoding = $previousConsoleEncoding
         $OutputEncoding = $previousOutputEncoding

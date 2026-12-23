@@ -121,6 +121,11 @@ export function scrollIntoScrollParent(
     desiredTop = effectiveTop;
   }
 
+  // Scroll offsets may be rounded to whole CSS pixels. Round toward the target
+  // so a fractional layout edge cannot leave the revealed content clipped.
+  if (block === "nearest") {
+    desiredTop = desiredTop > currentScrollTop ? Math.ceil(desiredTop) : Math.floor(desiredTop);
+  }
   const nextTop = Math.max(0, Math.min(maxScroll, desiredTop));
   if (typeof container.scrollTo === "function") {
     container.scrollTo({ top: nextTop, behavior });

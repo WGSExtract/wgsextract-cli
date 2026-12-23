@@ -73,8 +73,8 @@ cd "$app_dir"
 if [ "$1" = --cache-activation ]; then
   # Capture outside the activated environment: shell-hook reports the changes
   # it makes, so invoking it inside `pixi run` would omit most of the settings.
-  "$pixi" shell-hook --json --frozen |
+  "$pixi" shell-hook --json --frozen --environment default |
     "$prefix/bin/python" "$script_dir/../installed_cli.py" capture "$activation"
   exit $?
 fi
-exec "$pixi" run --no-install --frozen "$@"
+exec "$pixi" run --no-install --frozen --environment default "$@"

@@ -1,3 +1,6 @@
+# shellcheck shell=bash
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../env.sh
 source "$(cygpath -u "$RECIPE_DIR")/../env.sh"
 
 # fastp counts reads and bases in `long`, which is 64-bit on Linux and macOS
@@ -19,4 +22,4 @@ fi
 # LIBDEFLATE_DLL), so leave them out and define Highway's static build.
 CXXFLAGS="$OPT -g0 $COMPAT_CPPFLAGS -DHWY_STATIC_DEFINE" make -j"$JOBS" CXX=g++ HWY_CFLAGS= DEFLATE_CFLAGS= ISAL_CFLAGS= \
     LD_FLAGS="$STATIC_LDFLAGS -lisal -ldeflate -lhwy -lpthread $COMPAT_LIBS" fastp
-install_exe fastp.exe
+install_path_aware_exe fastp.exe

@@ -25,6 +25,7 @@
   import FixReview from "./routes/library/FixReview.svelte";
   import FileDetailPage from "./routes/library/FileDetailPage.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
+  import LibraryLimitNotice from "./components/LibraryLimitNotice.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
   import { personHref } from "./routes/library/model.ts";
   import {
@@ -72,6 +73,8 @@
     type LibraryReadResult,
     type Person,
   } from "./library.ts";
+  import { rootDiagnosticMessage } from "./root-diagnostics.ts";
+  import type { RootDiagnostic } from "./library.ts";
   import { text } from "./strings.ts";
   import { message } from "./locale.ts";
   import type { OpenViewer, ViewerEntry } from "./routes/access/viewer.ts";
@@ -80,6 +83,7 @@
   import { text as learnText } from "./routes/learn/text.ts";
   import { useLanguage } from "./settings/language.svelte.ts";
   import ServerRecovery from "./settings/ServerRecovery.svelte";
+  import SetupNotice from "./settings/SetupNotice.svelte";
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { installAllowed, shouldQueueStartupAutoRunSetup } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
@@ -170,6 +174,8 @@
   let learnTraversal = $state(
     initialNav?.type === "back_forward" && learnHistory(history.state).learnVisit?.path === currentPath()
   );
+  let rootDiagnostics: RootDiagnostic[] = $state([]);
+  let truncated = $state(false);
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
   let unlisted: GenomeFile[] = $state([]);
@@ -300,6 +306,8 @@
     people: () => orderedPeople,
     unassigned: () => unassigned,
     loading: () => loadState === "loading",
+    truncated: () => truncated,
+    accessOnly: () => (desktopSettings ? Boolean(desktopSettings.allowedRootsAccessOnly) : undefined),
   });
   const batch = createBatchRun(
     () => jobs.jobs,
@@ -542,6 +550,8 @@
   let libraryLoadSettled: Promise<void> | undefined;
 
   function applyLibrarySnapshot(library: LibraryReadResult, startedAt: number, retryStopped: boolean) {
+    rootDiagnostics = library.root_diagnostics ?? [];
+    truncated = library.truncated === true;
     const previousDisks = disks;
     ({ people, unassigned, unlisted, version } = library);
     disks = library.stale && previousDisks.length > 0 ? previousDisks : library.disks;
@@ -928,10 +938,15 @@
       {@render topBar()}
       <!-- Start keyboard navigation after the banner without changing Learn's scroll container. -->
       <div id="main-content" tabindex="-1" bind:this={mainContent}></div>
+      <!-- Setup reads and explains its own status; a hidden notice there would repeat its requests. -->
+      {#if installed && desktopSettings && desktopSettings.network.consent !== "pending" && !bareSetup}
+        <SetupNotice settings={desktopSettings} />
+      {/if}
       {#if viewerEntry}
         {@const activeEntry = viewerEntry}
         {@const file = activeEntry.file}
         <div class="page" data-width="wide">
+          <LibraryLimitNotice />
           <LazyView loader={ViewerViewRoute} loadingLabel={text.loading}>
             {#snippet children(ViewerView)}
               <ViewerView
@@ -947,6 +962,8 @@
         <div class="page" data-width="inventory">{@render programToolsPage()}</div>
       {/if}
       <div class="page" data-width={resolved.pageWidth} hidden={!!viewerEntry || !!dependency?.from}>
+        {#if !parsed.settings && !learnRoute && !parsed.reportIssue && !toolSettings && route !== "setup"}<LibraryLimitNotice
+          />{/if}
         {#if updates.failed}<p role="alert">{text.updateFailed}</p>{/if}
         {#if serverFailed && !parsed.settings && !resolved.learn && !parsed.access && (parsed.tasks || parsed.task || parsed.gene || resolved.refSection || parsed.jobsRoute)}
           <ServerRecovery retry={() => void load()} />
@@ -1021,7 +1038,7 @@
                   jobsApi,
                   jobs: jobs.jobs,
                   jobsReady: jobs.updated !== undefined,
-                  library: loadState === "ready" ? { people, unassigned, unlisted, version } : undefined,
+                  library: loadState === "ready" ? { people, unassigned, unlisted, version, truncated } : undefined,
                   onSubmitted: watchLibraryJob,
                   openViewer: installed && !remote ? openViewer : undefined,
                   batch: callerBatch,
@@ -1102,7 +1119,7 @@
                   <p>{text.counts(people.length, files.length)} {text.libraryHelp}</p>
                 {/if}
               </div>
-              {#if canEdit && !parsed.personSlug && !parsed.fileRoute && (loadState !== "ready" || people.length || files.length)}
+              {#if canEdit && !parsed.personSlug && !parsed.fileRoute && (loadState !== "ready" || people.length || files.length || truncated)}
                 <a class="primary" href="/next/add"><Plus size={16} aria-hidden="true" />{text.add}</a>
               {:else if demo && !canEdit && loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
                 <button class="primary" type="button" disabled title={text.addLater}>
@@ -1111,6 +1128,9 @@
               {/if}
             </div>
           {/if}
+          {#each rootDiagnostics as diagnostic, index (`${index}:${rootDiagnosticMessage(diagnostic)}`)}
+            <div class="library-feedback" role="alert">{rootDiagnosticMessage(diagnostic)}</div>
+          {/each}
           {#if feedback}
             <div class="library-feedback">
               <span role="status">{feedback}</span>
@@ -1160,11 +1180,23 @@
               {/snippet}
             </StateNotice>
           {:else if parsed.personSlug && !resolved.selection}
-            <StateEmpty title={resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}>
+            <StateEmpty
+              title={resolved.personAmbiguous
+                ? text.linkAmbiguous
+                : truncated
+                  ? message("next.library.limit.notListed")
+                  : text.personUnavailable}
+            >
               {#snippet actions()}<a class="back" href="/next/">{text.allPeople}</a>{/snippet}
             </StateEmpty>
           {:else if parsed.fileRoute && !resolved.file}
-            <StateEmpty title={resolved.fileAmbiguous ? text.linkAmbiguous : message("next.fileDetail.unavailable")}>
+            <StateEmpty
+              title={resolved.fileAmbiguous
+                ? text.linkAmbiguous
+                : truncated
+                  ? message("next.library.limit.notListed")
+                  : message("next.fileDetail.unavailable")}
+            >
               {#snippet actions()}
                 <a class="back" href={resolved.filePerson ? personHref(resolved.filePerson) : "/next/"}>
                   {resolved.filePerson ? resolved.filePerson.name : text.library}
@@ -1271,13 +1303,14 @@
           close={() => (fixes = undefined)}
           submitted={watchLibraryJob}
           unlist={canEdit ? unlist : undefined}
-          owner={(id) => people.find((person) => person.files.some((file) => file.id === id))?.name}
+          owner={(id) => people.find((person) => person.files.some((file) => file.id === id))}
           failure={repairFailure}
           reserved={batch.isReserved}
           checked={() => void load(false)}
         />{/if}
       {#if batchReview.plan}<BatchSheet
           plan={batchReview.plan}
+          {unassigned}
           {people}
           close={batchReview.close}
           submit={batchReview.submit}

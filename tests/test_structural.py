@@ -1200,6 +1200,9 @@ def test_pacbio_without_pbsv_or_sniffles_refuses(tmp_path, request, pacbio):
     assert failed.error.kind == "missing_dependency"
     assert "neither pbsv nor Sniffles is installed" in failed.error.message
     assert "pacbio Pixi environment" in failed.error.message
+    assert "Sniffles on Linux and macOS" in failed.error.message
+    assert "pbsv on Linux x64 only" in failed.error.message
+    assert "uses pbsv if present, otherwise Sniffles" in failed.error.message
     assert "--caller delly" in failed.error.message
     assert not failed.outputs
 
@@ -1396,9 +1399,10 @@ def test_call_cnv_cnvpytor_rd_and_baf_vcf(
     assert "set print_filename cnvpytor.vcf" in view_call["stdin"]
 
 
+@needs_tools("samtools")
 def test_call_cnv_cnvpytor_rejects_bad_bin_size(tmp_path: Path):
     bam = tmp_path / "reads.bam"
-    bam.write_bytes(b"")
+    sam_to_bam(["@SQ\tSN:chr1\tLN:100"], bam)
     with pytest.raises(UsageError, match="multiple of 100"):
         _run(
             "cnv",

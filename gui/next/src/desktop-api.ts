@@ -1,4 +1,4 @@
-import type { OnlineOnlyDisclosure } from "../../app/shared/generated/server-transport.ts";
+import type { LibraryRootDiagnostic, OnlineOnlyDisclosure } from "../../app/shared/generated/server-transport.ts";
 import type { BrowsePickerListing } from "../../app/shared/types.js";
 import { readDownloadConsent, type DownloadConsent } from "./jobs/consent.ts";
 import { isRecord } from "./json.ts";
@@ -28,6 +28,7 @@ export interface DesktopProblem {
   path?: string;
   consent?: DownloadConsent;
   onlineOnly?: OnlineOnlyDisclosure;
+  folderDiagnostic?: LibraryRootDiagnostic;
 }
 
 export class DesktopApiError extends Error {
@@ -37,6 +38,7 @@ export class DesktopApiError extends Error {
   readonly path?: string;
   readonly consent?: DownloadConsent;
   readonly onlineOnly?: OnlineOnlyDisclosure;
+  readonly folderDiagnostic?: LibraryRootDiagnostic;
 
   constructor(
     status: number,
@@ -47,6 +49,7 @@ export class DesktopApiError extends Error {
       path?: string;
       consent?: DownloadConsent;
       onlineOnly?: OnlineOnlyDisclosure;
+      folderDiagnostic?: LibraryRootDiagnostic;
     } = {}
   ) {
     super(options.message ?? `Request failed (${status})`);
@@ -56,6 +59,7 @@ export class DesktopApiError extends Error {
     this.path = options.path;
     this.consent = options.consent;
     this.onlineOnly = options.onlineOnly;
+    this.folderDiagnostic = options.folderDiagnostic;
   }
 }
 
@@ -147,6 +151,18 @@ export async function desktopProblem(response: Response): Promise<DesktopProblem
   const field = typeof nested?.field === "string" ? nested.field : undefined;
   const path = typeof nested?.path === "string" ? nested.path : undefined;
   const rawOnlineOnly = body.online_only ?? nested?.online_only;
+  const diagnostic = isRecord(body.folder_diagnostic) ? body.folder_diagnostic : undefined;
+  const reason = diagnostic?.reason;
+  const folderDiagnostic: LibraryRootDiagnostic | undefined =
+    reason === "link" || reason === "missing" || reason === "unreadable"
+      ? {
+          reason,
+          ...(typeof diagnostic?.root === "string" ? { root: diagnostic.root } : {}),
+          ...(typeof diagnostic?.suggested_folder === "string"
+            ? { suggested_folder: diagnostic.suggested_folder }
+            : {}),
+        }
+      : undefined;
   return {
     code: nestedCode ?? flatCode,
     message: nestedMessage ?? flatMessage,
@@ -154,6 +170,7 @@ export async function desktopProblem(response: Response): Promise<DesktopProblem
     path,
     consent: readDownloadConsent(body.consent),
     onlineOnly: readOnlineOnlyDisclosure(rawOnlineOnly),
+    folderDiagnostic,
   };
 }
 

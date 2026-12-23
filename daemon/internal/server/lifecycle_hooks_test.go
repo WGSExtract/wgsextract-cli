@@ -561,6 +561,59 @@ func TestStaleInstalledRuntimeClearsReadyAndSetupRun(t *testing.T) {
 		t.Fatalf("expected stale /api/next/setup ready=false lastRun='', got %+v", nsResp)
 	}
 
+	// #3017: the same status drives a cross-window notice, without disabling
+	// read-only use of an older installed runtime.
+	snap, herr := srv.snapshotBundleForRequest(context.Background(), nil)
+	if herr != nil {
+		t.Fatal(herr)
+	}
+	if !srv.detectWorkingCLIRuntime(context.Background()).Ready {
+		t.Fatal("older runtime must remain usable for existing read-only operations")
+	}
+	if herr := srv.requireCurrentCLI(context.Background(), snap); herr == nil || herr.Code != "setup_required" {
+		t.Fatalf("new download commands must request Setup, got %v", herr)
+	}
+	checkNoticeStatus := func(running, managed bool) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/next/setup", strings.NewReader(`{"metadataOnly":true}`))
+		request.Host = "127.0.0.1:48201"
+		request.RemoteAddr = "127.0.0.1:54321"
+		request.Header.Set(auth.APITokenHeader, "tok-stale")
+		request.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(rec, request)
+		var status map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK || status["running"] != running || status["cliRuntimeManaged"] != managed {
+			t.Fatalf("unexpected Setup notice status: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	checkNoticeStatus(false, true)
+	for _, resource := range []string{"gene-map", "dbsnp", "cytobands"} {
+		rec := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/viewer/install", strings.NewReader(`{"resource":"`+resource+`"}`))
+		request.Host = "127.0.0.1:48201"
+		request.RemoteAddr = "127.0.0.1:54321"
+		request.Header.Set(auth.APITokenHeader, "tok-stale")
+		request.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(rec, request)
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "setup_required") {
+			t.Fatalf("%s must request Setup before executing data get: %d %s", resource, rec.Code, rec.Body.String())
+		}
+	}
+	if err := srv.setupLocker.WithLock(bundleDir, func() error {
+		checkNoticeStatus(true, true)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	checkNoticeStatus(false, true)
+	srv.cfg.PythonExecutable = pyPath
+	checkNoticeStatus(false, false)
+	srv.cfg.PythonExecutable = ""
+
 	// 2. Once runtime is upgraded to v0.17.0, cliRuntimeReady becomes true!
 	if err := os.WriteFile(filepath.Join(appDir, ".wgsextract-release-tag"), []byte("v0.17.0\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -572,6 +625,15 @@ func TestStaleInstalledRuntimeClearsReadyAndSetupRun(t *testing.T) {
 	}
 	if !manResp.CLIRuntimeReady {
 		t.Fatalf("expected cliRuntimeReady=true once installed version matches v0.17.0")
+	}
+	if herr := srv.requireCurrentCLI(context.Background(), snap); herr != nil {
+		t.Fatalf("updated runtime must allow downloads: %v", herr)
+	}
+	if err := os.Remove(pyPath); err != nil {
+		t.Fatal(err)
+	}
+	if herr := srv.requireCurrentCLI(context.Background(), snap); herr == nil || herr.Code != "setup_required" {
+		t.Fatalf("missing runtime must request Setup, got %v", herr)
 	}
 }
 
@@ -1127,4 +1189,73 @@ func TestEventStreamWriterAndUninstallStreamCleanChunkedEOFAndKeepAlive(t *testi
 			t.Fatalf("expected follow-up GET /api/manifest to reuse keep-alive connection after /api/uninstall/stream")
 		}
 	})
+}
+
+func TestStaleActivationOverridesSavedSetupSuccess(t *testing.T) {
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+	bundle, support := t.TempDir(), t.TempDir()
+	manifest := `{"id":"wgs-extract","displayName":"WGS Extract","setup":{"steps":[{"id":"install","kind":"setupScript","label":"Install","value":"scripts/setup.sh"}]},"pages":[{"id":"main","title":"Main","sections":[]}]}`
+	if err := os.WriteFile(filepath.Join(bundle, "manifest.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	saved := []byte(`{"setupRun":{"status":"ok","results":[]}}`)
+	if err := os.WriteFile(filepath.Join(bundle, "state.json"), saved, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(support, "runtime", "wgsextract-cli", "app")
+	for _, name := range []string{"default", "dev"} {
+		prefix := filepath.Join(app, ".pixi", "envs", name)
+		if err := os.MkdirAll(filepath.Join(prefix, "bin"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		python := filepath.Join(prefix, "bin", "python")
+		if runtime.GOOS == "windows" {
+			python = filepath.Join(prefix, "python.exe")
+		}
+		if err := os.WriteFile(python, []byte("must not execute"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := newBundleAssetTestServer(t, Config{BundleRoot: bundle, WorkspaceDir: t.TempDir(), AppSupportDir: support, ListenPort: 48201, APIToken: "tok-stale"})
+	for _, name := range []string{"dev", "default"} {
+		raw, _ := json.Marshal(map[string]any{"prefix": filepath.Join(app, ".pixi", "envs", name)})
+		if err := os.WriteFile(filepath.Join(app, ".pixi", "wgsextract-activation.json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, route := range []string{"/api/manifest", "/api/next/setup"} {
+			req := desktopAssetRequest(http.MethodGet, route, 48201, "tok-stale")
+			if route == "/api/next/setup" {
+				req.Method = http.MethodPost
+				req.Body = io.NopCloser(strings.NewReader("{}"))
+				req.Header.Set("Content-Type", "application/json")
+			}
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, req)
+			var response map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != 200 {
+				t.Fatalf("%s: %s", route, rec.Body.String())
+			}
+			if name == "dev" {
+				if response["cliRuntimeReady"] != false || response["cliRuntimeErrorCode"] != "setup_required" || response["cliRuntimeError"] != "Run Setup again to repair the saved WGS Extract environment." {
+					t.Fatalf("%s did not explain required Setup: %s", route, rec.Body.String())
+				}
+				if route == "/api/manifest" {
+					if response["bundleState"].(map[string]any)["setupRun"] != nil {
+						t.Fatal("stale saved success shown")
+					}
+				} else if response["lastRun"] != nil {
+					t.Fatal("stale lastRun shown")
+				}
+			} else if response["cliRuntimeReady"] != true || response["cliRuntimeError"] != nil {
+				t.Fatalf("repaired runtime still needs Setup: %s", rec.Body.String())
+			}
+		}
+		after, err := os.ReadFile(filepath.Join(bundle, "state.json"))
+		if err != nil || string(after) != string(saved) {
+			t.Fatal("read-only activation check changed saved settings")
+		}
+	}
 }

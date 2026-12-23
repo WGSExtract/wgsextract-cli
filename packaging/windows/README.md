@@ -20,6 +20,81 @@ statically, so it needs only Windows' own DLLs: no MSYS2, Cygwin or WSL on the
 user's PC, and no Linux VM between the tools and the files. Each is a conda
 package (`Library\bin\*.exe`) that `pixi.toml` pins by URL and SHA-256.
 
+## Windows filename qualification
+
+The default native-tool build step is `install_path_aware_exe` in
+`recipes/env.sh`, backed by `native_paths.py`. The two MSVC-ABI aligner recipes
+call the same Python step after installation. Python is a build-only dependency;
+it is not added to these native packages' runtime dependencies.
+
+The step merges UTF-8 `activeCodePage` and `longPathAware` into every embedded
+manifest language, preserving existing execution-level and Segment Heap settings.
+It checks that all code/data sections, their addresses and flags, and any overlay
+are byte-identical before/after embedding. Only resource data and the necessary PE
+size/checksum/resource-directory/section-table fields may change. Signed binaries
+are not accepted for post-build resource editing.
+
+| Package / executables | Previous path manifest | Build coverage |
+| --- | --- | --- |
+| htslib: bgzip, tabix, htsfile | Neither setting | Compression, indexing, format detection |
+| samtools: samtools, samtools-mimalloc | Neither setting | BAM conversion, sorting, indexing |
+| bcftools | Neither setting; plugins are not built | VCF sorting, temporary files, indexing, decoded records |
+| bwa | Neither setting | Index names/bytes and alignment records |
+| bwa-mem2: dispatcher, SSE4.1, SSE4.2, AVX, AVX2, AVX512BW | Neither setting | Every binary's resources/code/data; runnable variants and dispatcher do real index/alignment checks |
+| minimap2 | Neither setting | Index construction and alignment records |
+| fastp | Neither setting | FASTQ input/output and report files |
+| samblaster | Neither setting | SAM input/output records |
+| wgse-bwa | Segment Heap only | Preserve heap setting; index/alignment path gate in its CI recipe |
+| wgse-minimap2 | Neither setting | Index construction and alignment records |
+
+Run the qualification on Windows 10 version 1903 or later (required for
+`activeCodePage`), with Windows long paths (`LongPathsEnabled=1`) enabled by
+an administrator. The manifest alone cannot enable long paths.
+
+Each runnable tool is compared with its original ASCII-path control on generated
+small inputs under ASCII, accented, non-Latin and over-1100-character directories.
+Index sidecars must appear beside their reference, not in the working directory;
+BWA-family index bytes and SAM records must match the control exactly. The
+dispatcher is also exercised from a long Unicode installation directory. The
+package gate passes its native executable explicitly to Windows CreateProcess:
+argv-only launch has a separate MAX_PATH module-name limit (#3004).
+
+An unavailable CPU ISA is reported explicitly, for example
+`not run: CPU lacks AVX512`; its mandatory binary comparison still runs. At least
+one current, hash-matched CPU variant and the dispatcher must actually pass their
+runtime checks. Results are written under the build's `out/native-paths/`.
+
+The path sweep also found application-level buffers that a manifest cannot fix.
+The Windows BWA/BWA-MEM2 recipes use length-sized index filename storage; the
+BWA patch is shared by the `wgse-bwa` recipe. Upstream's POSIX BWA-MEM2 dispatcher
+is not built on Windows; the native Windows dispatcher grows its own path buffer.
+BWA's shared-memory command is disabled by the Windows recipe. Other inspected
+`strcpy`/`sprintf` sites in BWA and minimap2 use length-sized allocations; sequence
+annotation/name buffers are not filesystem paths and were not changed.
+
+**Known limits:** HTSlib 1.24 and 1.25 still truncate some CRAM reference `.fai`
+names to `PATH_MAX`; long-reference CRAM encoding is tracked in #3005. The
+samtools/BCF reheader and collate helpers also retain bounded Windows temporary
+path probes; those unqualified subcommands are not covered by the BAM/VCF gate.
+The recorded source sweep is not a proof that every subcommand accepts every
+Windows path. NTFS, live cloud placeholders and suspend/resume require separate
+qualification.
+
+Optional pipelines are separate. Released fastvep and vep-rs/cache-builder passed
+accented, non-Latin and over-300-character database-build/annotation checks with
+identical records despite lacking these manifest settings. Released GLIMPSE2_chunk
+passed ASCII/accented paths but failed non-Latin and long log paths (#3001); its
+pipeline retains `install_exe` until it gains its own path gate. GKL is JNI DLL/JAR
+code inside Java's process, not an executable to which this manifest applies.
+Python, Java, curl, Node, Go and other upstream-distributed tools are not rebuilt
+by this step.
+
+These are recipe changes, not a package release. Existing `windows-tools-15`
+lock pins remain unchanged until the owner builds, qualifies and pins a new set.
+Native qualification builds made with a private toolchain must record `pacman -Q`
+and compare it with the release's `msys2-packages-used.txt`; they are not release
+artifacts merely because their small-data checks pass.
+
 ## Porting
 
 Unix tools assume what Windows doesn't give them. The recipes deal with:

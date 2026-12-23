@@ -1,3 +1,5 @@
+MINIMAP2_INDEX_PRESETS = ("map-ont", "map-pb", "map-hifi")
+
 SEQUENCERS = {
     "Illumina NS 6000 (Dante)": r"^(A00910|A00925|A00966|A01245):\d+:[a-zA-Z0-9]{9}:\d:\d+:\d+:\d+$",
     "Illumina NS 6000 (FTDNA)": r"^(A00186):\d+:[a-zA-Z0-9]{9}:\d:\d+:\d+:\d+$",

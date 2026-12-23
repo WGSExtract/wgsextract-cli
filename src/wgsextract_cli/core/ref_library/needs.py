@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.chromosomes import has_chr_prefix
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import is_fasta_path, read_fai_lengths
 
@@ -148,7 +149,10 @@ class MissingReference:
 def missing_references(args: argparse.Namespace) -> list[MissingReference]:
     """What the parsed command line ``args`` needs and the library lacks."""
     command = str(getattr(args, "_command", "") or "")
-    needs = (genome_need(command, args), annotation_need(command, args))
+    needs = (
+        optional_probe(genome_need, command, args),
+        optional_probe(annotation_need, command, args),
+    )
     missing = [need.missing for need in needs if need and need.missing]
     if command == "annotate chain" and not getattr(args, "continue_on_error", False):
         names = {
@@ -321,7 +325,7 @@ def genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | None:
     from wgsextract_cli.core.reference_resolver import ReferenceLibrary
     from wgsextract_cli.core.variant_files import calculate_bam_md5
 
-    header = get_bam_header(input_path) or ""
+    header = optional_probe(get_bam_header, input_path)
     if not header:
         return None  # The command itself reports an unreadable input.
     target = _given_path(args, "ref") if realigns else None
@@ -369,15 +373,17 @@ _DEFAULT_VCF_CATALOG_CODES: dict[tuple[str, str], str] = {
 
 def _vcf_present_contigs(vcf_path: str) -> list[str]:
     from wgsextract_cli.core.dependencies import get_tool_path
+    from wgsextract_cli.core.file_probes import ProbeError, checking
     from wgsextract_cli.core.utils import run_command
 
     tabix = get_tool_path("tabix")
     if tabix and any(Path(vcf_path + ext).is_file() for ext in (".tbi", ".csi")):
-        res = run_command([tabix, "-l", vcf_path], capture_output=True, check=False)
-        if res.returncode == 0:
-            chroms = [line.strip() for line in res.stdout.splitlines() if line.strip()]
-            if chroms:
-                return chroms
+        try:
+            with checking("indexed contigs", vcf_path):
+                res = run_command([tabix, "-l", vcf_path], capture_output=True)
+            return [line.strip() for line in res.stdout.splitlines() if line.strip()]
+        except ProbeError as error:
+            error.warn()
     return []
 
 
@@ -447,8 +453,8 @@ def _vcf_genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | Non
     library = _explicit_library(ref)
 
     from wgsextract_cli.core import sample_workspace
+    from wgsextract_cli.core.alignment.metadata import get_bam_header
     from wgsextract_cli.core.builds import canonical_build
-    from wgsextract_cli.core.dependencies import get_tool_path
     from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
     from wgsextract_cli.core.ref_library.catalog import (
         catalog_genome_for,
@@ -456,18 +462,10 @@ def _vcf_genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | Non
     )
     from wgsextract_cli.core.ref_library.models import sequence_lengths
     from wgsextract_cli.core.ref_library.resolver import library_roots
-    from wgsextract_cli.core.utils import run_command
     from wgsextract_cli.core.vcf_reference import identify_vcf_reference
 
     root = library_roots(library).root
-    bcftools = get_tool_path("bcftools")
-    header = ""
-    if bcftools:
-        res = run_command(
-            [bcftools, "view", "-h", vcf], capture_output=True, check=False
-        )
-        if res.returncode == 0:
-            header = res.stdout
+    header = optional_probe(get_bam_header, vcf) or ""
 
     header_lengths = sequence_lengths(header)
     present_contigs = _vcf_present_contigs(vcf)
@@ -642,7 +640,7 @@ def gene_models_need(command: str, args: argparse.Namespace) -> MissingReference
     for path in inputs:
         if not Path(path).is_file():
             return None  # The command itself reports a missing input.
-        header = get_bam_header(path) or ""
+        header = optional_probe(get_bam_header, path) or ""
         lengths = sequence_lengths(header) if header else {}
         if not lengths:
             return None
@@ -765,24 +763,27 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
     if build not in trees.BUILDS:
         input_path = _given_path(args, "input")
         if input_path and Path(input_path).is_file():
-            header = get_bam_header(input_path) or ""
+            from wgsextract_cli.core.raw.reader import (
+                ConsensusFastaReader,
+                is_cfasta_path,
+            )
+
+            header = (
+                ""
+                if is_cfasta_path(input_path)
+                else optional_probe(get_bam_header, input_path) or ""
+            )
             lengths = sequence_lengths(header) if header else {}
             if lengths:
                 build = canonical_build(build_from_chr1_length(lengths))
             if build not in trees.BUILDS and is_vcf_path(input_path):
-                build = canonical_build(get_vcf_build(input_path))
-            if build not in trees.BUILDS:
-                from wgsextract_cli.core.raw.reader import (
-                    ConsensusFastaReader,
-                    is_cfasta_path,
-                )
-
-                if is_cfasta_path(input_path):
-                    try:
-                        with ConsensusFastaReader(input_path) as reader:
-                            build = canonical_build(reader.build)
-                    except OSError:
-                        pass
+                build = canonical_build(get_vcf_build(input_path, header=header))
+            if build not in trees.BUILDS and is_cfasta_path(input_path):
+                try:
+                    with ConsensusFastaReader(input_path) as reader:
+                        build = canonical_build(reader.build)
+                except OSError:
+                    pass
     if build not in trees.BUILDS and ref and is_fasta_path(ref):
         ref_path = Path(ref)
         if ref_path.is_file():
@@ -938,7 +939,7 @@ def missing_reference_error(
             try:
                 from wgsextract_cli.core.alignment.metadata import get_bam_header
 
-                resolved_header = get_bam_header(input_text) or ""
+                resolved_header = optional_probe(get_bam_header, input_text) or ""
             except Exception:
                 resolved_header = ""
     if resolved_header and not resolved_sig and input_text:

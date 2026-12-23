@@ -40,6 +40,11 @@
   "src/wgsextract_cli/commands/vcf/reference_evidence.py": {
     "environ": 1
   },
+  "src/wgsextract_cli/core/_pixi_env.py": {
+    "environ.get() 'CONDA_PREFIX'": 1,
+    "environ.get() 'PIXI_PREFIX'": 1,
+    "environ.get() env_var": 1
+  },
   "src/wgsextract_cli/core/_posix_process_run.py": {
     "environ": 1,
     "environ.get() '_WGSEXTRACT_PROCESS_OWNER'": 1
@@ -72,17 +77,14 @@
     "environ.get() 'PIXI_PROJECT_MANIFEST'": 1
   },
   "src/wgsextract_cli/core/pixi_tools.py": {
-    "environ.get() 'CONDA_PREFIX'": 1,
     "environ.get() 'PATHEXT'": 1,
     "environ.get() 'PIXI_CONFIG_FILE'": 1,
     "environ.get() 'PIXI_ENVIRONMENT_NAME'": 1,
     "environ.get() 'PIXI_EXE'": 1,
     "environ.get() 'PIXI_HOME'": 2,
-    "environ.get() 'PIXI_PREFIX'": 1,
     "environ.get() 'PIXI_PROJECT_MANIFEST'": 1,
     "environ.get() 'PROGRAMDATA'": 1,
     "environ.get() 'XDG_CONFIG_HOME'": 1,
-    "environ.get() env_var": 1,
     "environ.items()": 1
   },
   "src/wgsextract_cli/core/ref_library/downloads.py": {
