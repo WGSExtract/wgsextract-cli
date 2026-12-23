@@ -33,6 +33,65 @@ Use `--list --catalog-only` to see the shipped catalog without reading a
 local library. For a local inventory of genomes and annotation assets
 without opening FASTAs, use `wgsextract ref status --inventory-only`.
 
+## Save a minimap2 index for long reads
+
+To avoid rebuilding the same index on every alignment, choose the preset you
+use for your reads. For Oxford Nanopore reads, run this once:
+
+```sh
+wgsextract ref index --ref hs38.fa.gz --aligner minimap2 --preset map-ont
+```
+
+For PacBio CLR use `map-pb`; for HiFi use `map-hifi`. Each preset needs a
+separate index. On hs38, allow **6–8 GB of free disk space per index** and
+about **13 GB of RAM once** to build it. Windows can need about 15 GB of
+committed memory. WGS Extract checks space before building. `ref index`
+still defaults to bwa. No command downloads a minimap2 index.
+
+If the computer lacks enough memory to build the index, copy or download a
+matching pair from a trusted source. Put both files beside the **exact same
+FASTA** (including its compression). For the example above they are
+`hs38.fa.gz.map-ont.mmi` and `hs38.fa.gz.map-ont.mmi.json`. Keep the
+FASTA and its `.fai` too. `ref status` and the app's reference list show
+which pairs are present, not whether they have passed verification.
+
+`reads align` and `reads realign` automatically use the matching pair when
+running minimap2, including the native CPU and CUDA versions. `ccs` maps to
+`map-hifi` and `subread` to `map-pb`. This does not change which aligner runs.
+Short reads (`sr`), pbmm2 and Parabricks (`--gpu`) do not use these files.
+Use `--dry-run` to see the selection. To stop using a pair, move both files
+out of the folder while no alignment is running.
+
+On first use of a copied pair, WGS Extract checks both SHA-256 digests and
+checks that the index has one part, contains sequence data and matches the
+reference contigs in order, including ALT and decoy contigs. As with the FASTA,
+minimap2 does not use bwa's `.alt` file. Later runs check the metadata,
+header and local file identities. A change triggers full verification again.
+On exFAT, FUSE, network drives and unknown filesystems, WGS Extract reads
+both files once per run to verify them. For hs38 and `map-ont` that is about
+8 GB, or at least 80 seconds on a 100 MB/s USB or network drive. Each chunk
+checks file identity before and after mapping instead of repeating those
+checksums. minimap2 still loads the index for each chunk. Do not edit or sync
+an index during a run: some drives cannot reveal a same-size change if the
+timestamp is restored. Without a usable file ID, size and modification time,
+WGS Extract cannot use the saved index.
+
+If the index changes while minimap2 is reading it, WGS Extract discards
+that alignment or chunk even when the original bytes are back. For inputs
+it can read again, it retries once with a freshly verified index or, if
+resources permit, builds from the FASTA. If the input cannot be replayed,
+the reference changes or the retry fails, it stops without publishing the
+suspect result. Earlier completed chunks remain available.
+
+Only minimap2 engine `2.31-r1302` has been checked for compatibility.
+A damaged or mismatched pair produces a warning and the normal FASTA path;
+move the files to a safe location before running `ref index` again. WGS Extract
+only removes or replaces an index if its metadata and file checksum match.
+On Windows and filesystems without exclusive rename, another program could
+still replace a file between the final check and deletion.
+See [memory estimates](resource_estimates.md#minimap2-long-reads)
+for the limits of this saving.
+
 ## Detecting the genome build
 
 Build detection prefers sequence-dictionary signatures and chromosome lengths
@@ -179,7 +238,7 @@ be using the library: replacing a guard can break locking between processes.
 `wgsextract ref remove CODE` (or the file name, such as
 `hs38.fa.gz`) deletes a catalog genome from the library's genomes folder, as
 the app's Library page does: the FASTA, a partial download, its `.fai`,
-`.gzi` and `.dict`, the bwa and bwa-mem2 indexes, dense suffix-array files,
+`.gzi` and `.dict`, the bwa, bwa-mem2 and saved minimap2 indexes, dense suffix-array files,
 their run manifests and an interrupted index build's staging folders. Its N
 counts stay, since the library bootstrap ships them for every catalog genome.
 Only files in the genomes folder itself are deleted; a link there is removed,
