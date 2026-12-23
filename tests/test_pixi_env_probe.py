@@ -995,9 +995,11 @@ def test_cli8_env_only_tool_still_uses_dedicated_pixi_env(
     ("host", "expected"), [("osx-arm64", False), ("linux-64", None)]
 )
 def test_2968_pixi_distinguishes_incompatible_host_from_unknown_virtual_packages(
-    fake_pixi, host, expected
+    fake_pixi, monkeypatch, host, expected
 ):
-    from wgsextract_cli.core import optional_tools
+    from wgsextract_cli.core import optional_tools, tool_catalog
+
+    monkeypatch.setitem(tool_catalog.HOST_ONLY_TOOLS, "wgse-deepvariant", lambda: True)
 
     prefix = fake_pixi.env("deepvariant", installed=False)
     fake_pixi.set(
