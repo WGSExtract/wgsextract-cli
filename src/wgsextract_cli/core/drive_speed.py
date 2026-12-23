@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 from xml.parsers.expat import ExpatError
 
+from wgsextract_cli.core.runtime_discovery import find_runtime
 from wgsextract_cli.core.storage_placement import StorageInspector
 
 DriveSpeed = Literal["fast", "slow", "unknown"]
@@ -162,9 +163,10 @@ def _windows_speed(path: Path) -> DriveSpeed:
         "@{bus=[string]$d.BusType; media=if ($p.Count -eq 1) "
         "{[string]$p[0].MediaType} else {''}} | ConvertTo-Json -Compress"
     )
-    raw = command_bytes(
-        "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query
-    )
+    shell = find_runtime("powershell", "pwsh")
+    if shell is None:
+        return "unknown"
+    raw = command_bytes(shell, "-NoProfile", "-NonInteractive", "-Command", query)
     if not raw:
         return "unknown"
     try:

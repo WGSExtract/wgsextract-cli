@@ -1309,6 +1309,28 @@ def test_migrate_skips_foreign_json_without_parsing_and_survives_recursion_error
     assert not any("other" in payload for payload in parsed_payloads)
 
 
+def test_shellcheck_config_keeps_lf_with_windows_autocrlf(tmp_path: Path) -> None:
+    """ShellCheck rejects CRLF in its config even when every script has LF."""
+    (tmp_path / ".gitattributes").write_bytes((ROOT / ".gitattributes").read_bytes())
+    config = tmp_path / ".shellcheckrc"
+    config.write_bytes(b"external-sources=true\n")
+    for args in (["init", "-q"], ["add", "."]):
+        subprocess.run(
+            ["git", "-c", "core.autocrlf=true", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+    config.unlink()
+    subprocess.run(
+        ["git", "-c", "core.autocrlf=true", "checkout-index", "--all"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    assert config.read_bytes() == b"external-sources=true\n"
+
+
 def test_gitattributes_patterns_match_existing_files() -> None:
     """Every path-bearing pattern in .gitattributes must still match a file."""
     unmatched: list[str] = []
@@ -1674,36 +1696,6 @@ def _retired_word_tables() -> tuple[
     return word_tables, english_entries, ident_entries, wgse_rx, ops_rx
 
 
-@functools.cache
-def _git_grep_prefilter_args() -> tuple[str, ...]:
-    """Return exact POSIX-ERE alternation for multi-threaded git grep prefiltering."""
-    (
-        cmd_groups,
-        op_groups,
-        english_phrases,
-        _wgse_rx,
-        _ops_rx,
-        pair_groups,
-    ) = _retired_scanner_tables()
-    needles = sorted(
-        {
-            *(tok for _, toks in cmd_groups for tok in toks),
-            *(tok for _, toks in op_groups for tok in toks),
-            *english_phrases,
-            *_BARE_GROUP_COMMANDS,
-            *_IDENT_ANCHORS,
-            "wgsextract ",
-            "/ops/",
-            *(dq_a for (dq_a, _), _ in pair_groups),
-            *(sq_a for (_, sq_a), _ in pair_groups),
-        }
-    )
-    ere_pat = "|".join(
-        re.sub(r"([.^$*+?{}\[\]\\|()])", r"\\\1", needle) for needle in needles
-    )
-    return ("grep", "--text", "-l", "-z", "-E", ere_pat)
-
-
 _CLI_ENTRY_RX = re.compile(
     r"(?:(?<![A-Za-z0-9_./-])(?:wgsextract(?:\.exe)?|run-wgsextract\.(?:sh|ps1))"
     r"|python3?\s+-m\s+wgsextract_cli(?:\.main)?"
@@ -1912,35 +1904,12 @@ def _find_retired_command_references(
     findings: list[str] = []
     root_str = str(root)
 
-    all_rels = [
-        os.fsdecode(name)
-        for name in git_bytes("ls-files", "-z", cwd=root).split(b"\0")
-        if name
-    ]
-    # Multi-threaded C git grep filters large tracked trees to files containing
-    # at least one exact needle; CLI caller files are always scanned too.
-    if len(all_rels) > 50:
-        grep_res = subprocess.run(
-            ["git", *_git_grep_prefilter_args()],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-        if grep_res.returncode in (0, 1):
-            candidates: set[str] = {
-                os.fsdecode(name) for name in grep_res.stdout.split(b"\0") if name
-            }
-            for rel in all_rels:
-                if _is_cli_caller_file(rel):
-                    candidates.add(rel)
-            tracked_rels = sorted(candidates)
-        else:
-            tracked_rels = all_rels
-    else:
-        tracked_rels = all_rels
-
-    # Downloaded reference bundles can contain historical command examples.
-    for rel in tracked_rels:
+    # Filter paths before reading files. A whole-tree git grep -E also ran
+    # the entire alternation over compressed assets on hosted Macs.
+    for name in git_bytes("ls-files", "-z", cwd=root).split(b"\0"):
+        if not name:
+            continue
+        rel = os.fsdecode(name)
         if (
             _is_allowed(rel)
             or "vendor" in rel.split("/")[:-1]
@@ -2228,13 +2197,33 @@ def test_retired_name_scan_matches_exhaustive_regex_scan_on_adversarial_fixtures
     } & set(by_file)
 
 
-def test_git_grep_prefilter_includes_bare_group_commands() -> None:
-    """Prefilter needles must include every bare group command so git grep on
-    Linux/GNU finds the same files as the full-tree fallback on macOS/BSD."""
-    args = _git_grep_prefilter_args()
-    pattern = args[-1]
-    for group in _BARE_GROUP_COMMANDS:
-        assert re.search(rf"(?:^|\|){re.escape(group)}(?:$|\|)", pattern), group
+def test_3010_retired_name_scan_covers_all_tracked_text_extensions(
+    tmp_path: Path,
+) -> None:
+    suffixes = {
+        Path(os.fsdecode(name)).suffix.lower()
+        for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0")
+        if name
+    }
+    targets = {f"sample{suffix}" for suffix in suffixes - _BINARY_SUFFIXES}
+    ignored = {"vendor/library.py", "docs/command-name-changes.md", "archive.gz"}
+    sample = "wgsextract extract ydna-vcf\n" + "".join(
+        f"{group} --json\n" for group in _BARE_GROUP_COMMANDS
+    )
+    for rel in targets | ignored:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(sample, encoding="utf-8")
+    git_bytes("init", "-q", cwd=tmp_path)
+    git_bytes("add", "-f", "--", ".", cwd=tmp_path)
+
+    findings = _find_retired_command_references(tmp_path)
+    by_file = dict(entry.split(": ", 1) for entry in findings)
+    assert set(by_file) == targets
+    for rel, hits in by_file.items():
+        assert "extract ydna-vcf" in hits, rel
+        for group in _BARE_GROUP_COMMANDS:
+            assert f"bare:{group}" in hits, rel
 
 
 def test_retired_name_scan_ignores_untracked_reference_bootstrap(
@@ -2308,22 +2297,17 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
     assert "cli:realign" in by_file["pixi.toml"]
     assert "cli:basecall" in by_file["pixi.toml"]
 
-    # Exercise the large-tree (>50 files) git-grep prefilter branch and confirm
-    # Path.suffix filtering still scans dotfiles like `.lock` while skipping `*.lock`.
-    pad_dir = bad / "docs"
-    pad_dir.mkdir()
-    for idx in range(51):
-        (pad_dir / f"note_{idx}.txt").write_text("clean text\n", encoding="utf-8")
+    # Path.suffix still scans dotfiles like `.lock` while skipping `*.lock`.
     (bad / ".lock").write_text("wgsextract extract ydna-vcf\n", encoding="utf-8")
     (bad / "skip.lock").write_text("wgsextract extract ydna-vcf\n", encoding="utf-8")
     git_bytes("add", "-f", "--", ".", cwd=bad)
-    large_by_file = {
+    with_dotfile = {
         entry.split(": ", 1)[0]: entry.split(": ", 1)[1]
         for entry in _find_retired_command_references(bad)
     }
-    assert set(large_by_file) == {*by_file, ".lock"}
-    assert "extract ydna-vcf" in large_by_file[".lock"]
-    assert "skip.lock" not in large_by_file
+    assert set(with_dotfile) == {*by_file, ".lock"}
+    assert "extract ydna-vcf" in with_dotfile[".lock"]
+    assert "skip.lock" not in with_dotfile
 
     # Control tree with current command paths passes cleanly.
     good = tmp_path / "good"

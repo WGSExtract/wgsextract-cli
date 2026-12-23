@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from wgsextract_cli.core import runtime
+from wgsextract_cli.core.paths import absolute_path, expand_path
 
 
 class PixiPrefixInfo(NamedTuple):
@@ -67,6 +68,39 @@ def current_pixi_prefix_info() -> PixiPrefixInfo | None:
         if isinstance(lock_hash, str) and lock_hash.strip()
         else None,
     )
+
+
+def pixi_tool_prefix(path: str) -> Path | None:
+    """The active Pixi prefix containing a resolved tool, if any."""
+    expanded_path = str(absolute_path(expand_path(path)))
+    pixi_prefix = os.environ.get("PIXI_PREFIX")
+    if pixi_prefix and _is_relative_to(expanded_path, pixi_prefix):
+        return Path(pixi_prefix)
+    conda_prefix = os.environ.get("CONDA_PREFIX")
+    if (
+        conda_prefix
+        and _is_pixi_environment_active()
+        and _is_relative_to(expanded_path, conda_prefix)
+    ):
+        return Path(conda_prefix)
+    prefix_info = current_pixi_prefix_info()
+    if prefix_info is not None and _is_relative_to(
+        expanded_path, str(prefix_info.prefix)
+    ):
+        return prefix_info.prefix
+    return None
+
+
+def _is_pixi_environment_active() -> bool:
+    pixi_env_vars = (
+        "PIXI_EXE",
+        "PIXI_IN_SHELL",
+        "PIXI_PROJECT_MANIFEST",
+        "PIXI_PROJECT_NAME",
+        "PIXI_PROJECT_ROOT",
+        "PIXI_PROJECT_VERSION",
+    )
+    return any(os.environ.get(env_var) for env_var in pixi_env_vars)
 
 
 def pixi_subprocess_env(

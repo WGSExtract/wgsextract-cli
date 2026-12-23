@@ -3,6 +3,9 @@ import { text } from "../strings.ts";
 import { setupLabel as label } from "./setup-labels.ts";
 
 export const settingsText = {
+  get setupRepair() {
+    return message("app.nextSetup.failed");
+  },
   get setup() {
     return message("next.settings.setup");
   },

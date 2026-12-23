@@ -253,8 +253,13 @@ printf '%s\n' "${installed_ref:-$REF}" > "$APP_DIR/.wgsextract-release-tag"
 # Save activation once for desktop calls. An older or externally managed
 # runtime can still run through the existing offline Pixi path.
 WGSEXTRACT_APP_DIR="$APP_DIR" sh "$script_dir/run-wgsextract-env.sh" \
-  --cache-activation ||
-  log "Could not cache CLI activation; commands will continue to run through Pixi."
+  --cache-activation || {
+  if [ -f "$APP_DIR/.pixi/wgsextract-activation.json" ]; then
+    log "Could not replace the saved environment. Run Setup again to repair it."
+  else
+    log "Could not cache CLI activation; commands will continue to run through Pixi."
+  fi
+}
 
 # Once the runtime is installed in the app's data folder, the one an earlier
 # version installed in the workspace is unused: remove it. Its Pixi, cache and

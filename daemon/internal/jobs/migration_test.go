@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func findRepoPythonForMigrationTest(t *testing.T) string {
@@ -32,6 +33,17 @@ func findRepoPythonForMigrationTest(t *testing.T) string {
 	)
 	for _, cand := range candidates {
 		abs := cand
+		if cand == "python3" || cand == "python" {
+			other := "python"
+			if cand == "python" {
+				other = "python3"
+			}
+			found, err := testruntime.Python(t, cand, other)
+			if err != nil {
+				continue
+			}
+			abs = found
+		}
 		if strings.ContainsAny(cand, `/\`) {
 			var err error
 			abs, err = filepath.Abs(cand)

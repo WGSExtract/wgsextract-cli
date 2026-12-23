@@ -52,6 +52,13 @@ def test_826_package_moves_preserve_real_chip_concordance_trigger(
     assert ("remote_resources.yml" in selected) is expected
 
 
+def test_native_path_manifest_changes_trigger_windows_tools() -> None:
+    selected = triggered_workflows(
+        ["src/wgsextract_cli/core/windows_native_paths.py"], "pull_request"
+    )
+    assert "windows_tools.yml" in selected
+
+
 def test_1718_benchmark_catalog_move_keeps_url_audit() -> None:
     selected = triggered_workflows(
         ["src/wgsextract_cli/core/benchmark_models.py"], "pull_request"
@@ -483,3 +490,16 @@ def test_2292_glimpse2_skips_test_imputation_pr_rebuilds_and_keeps_k_selectors_v
             assert any(token in name for name in defined_tests), (
                 f"glimpse2.yml -k token {token!r} matches no test in tests/test_imputation.py"
             )
+
+
+def test_arm64_pytest_jobs_install_native_go_before_using_fake_tools() -> None:
+    workflow = (
+        Path(__file__).resolve().parents[1] / ".github/workflows/windows_arm64.yml"
+    ).read_text(encoding="utf-8")
+    for name in ("native-tests", "qualify"):
+        job = workflow.split(f"\n  {name}:\n", 1)[1].split("python -m pytest", 1)[0]
+        setup = job.split("uses: ./.github/actions/setup-gui", 1)[1].split(
+            "\n      -", 1
+        )[0]
+        assert 'go: "true"' in setup
+        assert "npm-install: none" in setup

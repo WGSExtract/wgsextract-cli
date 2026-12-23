@@ -28,6 +28,7 @@ from typing import Any, TypeVar, cast
 
 import pytest
 
+from tests.fake_tool_launchers import HOST_IS_WINDOWS, HOST_IS_WINDOWS_ARM64
 from tests.fakes.deepvariant import FakeDeepVariant
 from tests.fakes.docker import FakeDocker
 from tests.fakes.in_process_callers import (
@@ -547,7 +548,9 @@ def _file_identity(path: Path) -> tuple[int, int] | None:
 
 
 def _extract_nvidia_smi_gpus(launcher: Path) -> Path | None:
-    script = launcher.with_suffix(".py") if launcher.suffix == ".cmd" else launcher
+    script = (
+        launcher.with_suffix(".py") if launcher.suffix in {".cmd", ".exe"} else launcher
+    )
     try:
         for line in script.read_text(encoding="utf-8").splitlines():
             if line.startswith("GPUS = "):
@@ -605,7 +608,7 @@ def enable_in_process_dv(
     by an interception-specific unit test."""
     if use_real_stand_ins() and not force:
         return
-    ext = ".cmd" if os.name == "nt" else ""
+    ext = ".exe" if HOST_IS_WINDOWS_ARM64 else ".cmd" if HOST_IS_WINDOWS else ""
     bin_dir = docker.root.parent / "bin"
     docker_bin = (bin_dir / f"docker{ext}").resolve()
     nvidia_smi_bin = (bin_dir / f"nvidia-smi{ext}").resolve()

@@ -193,6 +193,7 @@ def test_auto_aligns_long_reads_with_wgse_minimap2(
     assert _native(native) == {
         "native_aligner": "wgse-minimap2",
         "native_aligner_version": "0.1.0",
+        "native_aligner_source": "path",
         "native_aligner_backend": "cpu",
     }
     assert native.provenance.tools["wgse-minimap2"] == "0.1.0"

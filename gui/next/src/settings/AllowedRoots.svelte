@@ -1,4 +1,12 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  let control: HTMLDivElement;
+  onMount(() => {
+    if (location.hash === "#allowed-roots") {
+      control.focus();
+      control.scrollIntoView({ block: "center" });
+    }
+  });
   import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
   import { allowedRootsError, updateAllowedRoots, type AllowedRootsChange } from "./allowed-roots.ts";
   import { pickAllowedFolder, type DesktopSettings } from "./api.ts";
@@ -95,7 +103,7 @@
   }
 </script>
 
-<div class="utility-field allowed-roots">
+<div class="utility-field allowed-roots" id="allowed-roots" tabindex="-1" bind:this={control}>
   <span>{t.roots}<small>{t.rootsHelp}</small></span>
   <div>
     <label class="roots-access-only" style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.5rem;">

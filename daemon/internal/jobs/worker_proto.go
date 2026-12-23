@@ -247,7 +247,7 @@ type WorkerSpawner interface {
 // isolated in its own OS process group via daemon/internal/runner.
 type ExecWorkerSpawner struct {
 	Executable    string
-	ResolvePython func() (executable string, extraEnv []string)
+	ResolvePython func() (executable string, extraEnv []string, err error)
 	Args          []string
 	Cwd           string
 	Env           []string
@@ -265,7 +265,11 @@ func (s *ExecWorkerSpawner) Spawn(ctx context.Context, spec WorkerLaunchSpec) (W
 	resolvedEnv := s.Env
 	args := s.Args
 	if executable == "" && s.ResolvePython != nil {
-		if dynExe, dynEnv := s.ResolvePython(); dynExe != "" {
+		dynExe, dynEnv, resolveErr := s.ResolvePython()
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		if dynExe != "" {
 			executable = dynExe
 			if resolvedEnv == nil && dynEnv != nil {
 				resolvedEnv = dynEnv
@@ -281,7 +285,7 @@ func (s *ExecWorkerSpawner) Spawn(ctx context.Context, spec WorkerLaunchSpec) (W
 			args = []string{"-m", "wgsextract_cli.server.worker"}
 		}
 	}
-	resolved, err := runner.PlatformCommand(executable, args)
+	resolved, err := runner.ResolvePlatformCommand(ctx, executable, args)
 	if err != nil {
 		return nil, err
 	}

@@ -30,6 +30,7 @@ from .reads import (
 
 if TYPE_CHECKING:
     from wgsextract_cli.api._params import Params
+    from wgsextract_cli.core.alignment.minimap2_index import SavedIndex
 
 # BWA's default batch size depends on threads and changes pairing statistics.
 BWA_BATCH_BASES = "100000000"
@@ -78,6 +79,8 @@ class AlignJob:
     # auto or off: WGS Extract's Apple Silicon aligner builds (native_aligners).
     native_aligners: str | None = None
     prefer_native_gpu: bool | None = None
+    # Carry a pre-extraction disk decision through to the mapper.
+    staging_disk_short: bool = False
     # Whether wgse-bwa reads the reference's dense suffix-array file (opt-in).
     dense_suffix_array: bool | None = None
     # samtools options decoding a CRAM r1 (realign's, or _cram_reference's).
@@ -90,6 +93,10 @@ class AlignJob:
     # whether an interrupted chunked run's work may be resumed.
     chunks: list[Chunk] | None = None
     resume_chunks: bool = False
+    restart: bool = False
+    saved_index: SavedIndex | None = None
+    index_planned: bool = False
+    index_rejected: bool = False
     # What the chunks read: r1, or a remote r1 with its local index.
     chunk_input: str | None = None
     working_copy_disk: tuple[tuple[str, int], ...] = ()
@@ -153,6 +160,11 @@ class _AlignSetup(NamedTuple):
     r1: str
     alignment_threads: str | None = None
     compression_threads: str | None = None
+
+    def output_path(self, fmt: str) -> str:
+        # A staged pipe has a temporary filename, not the output stem.
+        ext = ".cram" if fmt == "CRAM" else ".bam"
+        return str(Path(self.outdir, f"{self.stem}_aligned{ext}"))
 
     @property
     def sort_budget(self) -> str:

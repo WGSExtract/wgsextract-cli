@@ -3,7 +3,6 @@
 package confined
 
 import (
-	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -88,11 +87,6 @@ type fileBasicInfo struct {
 	ChangeTime     int64
 	FileAttributes uint32
 	_              uint32
-}
-
-type fileIdInfo struct {
-	VolumeSerialNumber uint64
-	FileId             [16]byte
 }
 
 type fileAttributeTagInfo struct {
@@ -411,35 +405,29 @@ func metaFromHandle(h syscall.Handle) (FileMeta, error) {
 	dev := uint64(byHandle.VolumeSerialNumber)
 	ino := (uint64(byHandle.FileIndexHigh) << 32) | uint64(byHandle.FileIndexLow)
 	var idInfo fileIdInfo
-	r2, _, _ := procGetFileInformationByHandleE.Call(
+	r2, _, queryErr := procGetFileInformationByHandleE.Call(
 		uintptr(h),
 		uintptr(winFileIdInfoClass),
 		uintptr(unsafe.Pointer(&idInfo)),
 		uintptr(unsafe.Sizeof(idInfo)),
 	)
-	if r2 != 0 && idInfo.VolumeSerialNumber != 0 {
-		// Match CPython 3.12+ os.stat(path).st_dev (64-bit NTFS VolumeSerialNumber from FileIdInfo).
-		dev = idInfo.VolumeSerialNumber
-		if idInfo.FileId[8]|idInfo.FileId[9]|idInfo.FileId[10]|idInfo.FileId[11]|idInfo.FileId[12]|idInfo.FileId[13]|idInfo.FileId[14]|idInfo.FileId[15] == 0 {
-			if idLo := binary.LittleEndian.Uint64(idInfo.FileId[:8]); idLo != 0 {
-				ino = idLo
-			}
-		}
-	}
+	dev, ino, ino128, ino128Unavailable := idInfo.identity(dev, ino, r2 != 0, queryErr)
 
 	isReg, isDir, isSymlink, isOnlineOnly := classifyWindowsFileMeta(isDisk, attrs, reparseTag)
 	return FileMeta{
-		Dev:          dev,
-		Ino:          ino,
-		Nlink:        uint64(byHandle.NumberOfLinks),
-		Size:         (int64(byHandle.FileSizeHigh) << 32) | int64(byHandle.FileSizeLow),
-		MtimeNs:      mtimeNs,
-		CtimeNs:      ctimeNs,
-		BirthTimeNs:  birthNs,
-		IsRegular:    isReg,
-		IsDir:        isDir,
-		IsSymlink:    isSymlink,
-		IsOnlineOnly: isOnlineOnly,
+		Dev:               dev,
+		Ino:               ino,
+		Ino128:            ino128,
+		Ino128Unavailable: ino128Unavailable,
+		Nlink:             uint64(byHandle.NumberOfLinks),
+		Size:              (int64(byHandle.FileSizeHigh) << 32) | int64(byHandle.FileSizeLow),
+		MtimeNs:           mtimeNs,
+		CtimeNs:           ctimeNs,
+		BirthTimeNs:       birthNs,
+		IsRegular:         isReg,
+		IsDir:             isDir,
+		IsSymlink:         isSymlink,
+		IsOnlineOnly:      isOnlineOnly,
 	}, nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"os/exec"
 	"runtime"
 	"sync"
@@ -27,6 +28,8 @@ const (
 var (
 	// ErrProcessCancelled indicates a managed child process was cancelled via context or Terminate.
 	ErrProcessCancelled = errors.New("Process cancelled.")
+	// ErrProcessManagerClosed indicates desktop shutdown has begun.
+	ErrProcessManagerClosed = errors.New("Process manager is shutting down.")
 	// ErrProcessTimedOut indicates a managed child process exceeded its configured timeout.
 	ErrProcessTimedOut = errors.New("Process timed out.")
 )
@@ -137,7 +140,8 @@ type ProcessManager struct {
 	mu                   sync.Mutex
 	nextID               uint64
 	active               map[uint64]func(context.Context) error
-	closed               atomic.Bool
+	launchMu             sync.RWMutex
+	shutdownDeadline     atomic.Pointer[time.Time]
 }
 
 // NewProcessManager creates a ProcessManager with safe defaults.
@@ -196,7 +200,13 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		return nil, ErrProcessCancelled
 	}
 
-	resolved, err := PlatformCommand(executable, args)
+	if pm.shutdownDeadline.Load() != nil {
+		return nil, ErrProcessManagerClosed
+	}
+	resolved, err := ResolvePlatformCommand(ctx, executable, args)
+	if ctx.Err() != nil {
+		return nil, ErrProcessCancelled
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -227,6 +237,23 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		return nil, ErrProcessCancelled
 	}
 
+	// Preparing an elevated launch can introduce a new interpreter wrapper.
+	resolved, err = ResolvePlatformCommand(ctx, resolved.Executable, resolved.Args)
+	if ctx.Err() != nil {
+		cleanupElevatedOnce()
+		return nil, ErrProcessCancelled
+	}
+	if err != nil {
+		cleanupElevatedOnce()
+		return nil, err
+	}
+	// Launches can overlap, but each must register before the shutdown snapshot.
+	pm.launchMu.RLock()
+	defer pm.launchMu.RUnlock()
+	if pm.shutdownDeadline.Load() != nil {
+		cleanupElevatedOnce()
+		return nil, ErrProcessManagerClosed
+	}
 	// Deliberately use exec.Command (not exec.CommandContext) so we terminate the entire
 	// process group cleanly with SIGTERM -> grace -> SIGKILL rather than SIGKILL on PID alone.
 	cmd := exec.Command(resolved.Executable, resolved.Args...)
@@ -421,7 +448,12 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 				if elevatedGrace <= 0 {
 					elevatedGrace = defaultElevatedCancelGrace
 				}
-				elevatedConfirmed = waitForElevatedCancel(elevatedArtifacts, childExitedCh, elevatedGrace)
+				elevatedConfirmed = pm.waitForElevatedCancel(elevatedArtifacts, childExitedCh, elevatedGrace)
+				if !elevatedConfirmed && pm.shutdownDeadline.Load() != nil {
+					// taskkill may itself run past the deadline. Record the missing
+					// acknowledgement before attempting to stop the wrapper.
+					fmt.Fprintf(os.Stderr, "wgsextractd: elevated request %s has not confirmed cancellation; keeping its records.\n", elevatedArtifacts.RequestID)
+				}
 			}
 
 			elevatedWrapperAlreadyExited := false
@@ -433,6 +465,10 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 				}
 			}
 
+			grace := pm.opts.TerminationGrace
+			if deadline := pm.shutdownDeadline.Load(); deadline != nil {
+				grace = min(grace, max(0, time.Until(*deadline)-terminationExitBudget))
+			}
 			budget := pm.opts.TerminationGrace + terminationExitBudget
 			if defaultTerminationGrace+terminationExitBudget > budget {
 				budget = defaultTerminationGrace + terminationExitBudget
@@ -444,7 +480,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			if !elevatedWrapperAlreadyExited || (pm.canConfirmTreeByLive && pm.opts.IsTreeAlive(pid)) {
 				treeErrCh := make(chan error, 1)
 				go func() {
-					treeErrCh <- pm.opts.TerminateTree(termCtx, pid, pm.opts.TerminationGrace)
+					treeErrCh <- pm.opts.TerminateTree(termCtx, pid, grace)
 				}()
 
 				select {
@@ -464,9 +500,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			if elevatedCancelActive && !elevatedConfirmed {
 				// Never promote killing the unprivileged wrapper to confirmed termination
 				// when the elevated launcher/broker has not affirmatively published a valid exit code.
-				if err == nil {
-					err = fmt.Errorf("Elevated process %d did not confirm cancellation within %s.", pid, elevatedGrace)
-				}
+				err = errors.Join(err, fmt.Errorf("Elevated process %d did not confirm cancellation. Retained request %s.", pid, elevatedArtifacts.RequestID))
 			}
 
 			stateMu.Lock()
@@ -697,6 +731,19 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			return terminationState
 		},
 	}, nil
+}
+
+// Shutdown prevents new launches and reserves time to kill wrappers even when
+// an elevated cancellation was already pending before desktop shutdown.
+func (pm *ProcessManager) Shutdown(ctx context.Context) error {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(defaultTerminationGrace + terminationExitBudget)
+	}
+	pm.launchMu.Lock()
+	pm.shutdownDeadline.CompareAndSwap(nil, &deadline)
+	pm.launchMu.Unlock()
+	return pm.TerminateAll(ctx)
 }
 
 // TerminateAll stops all currently tracked child processes concurrently and waits for them.

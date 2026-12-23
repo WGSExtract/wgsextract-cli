@@ -13,6 +13,7 @@ import pytest
 
 from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.consent_disclosure import record_consent_access
+from tests.fake_tool_launchers import HOST_IS_WINDOWS_ARM64, python_tool
 from tests.htslib_helpers import needs_tools, write_build_vcf
 from tests.online_only_helpers import _forbid_reads, _offline
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -91,6 +92,16 @@ def _write_native_fake(
     bindir: Path, name: str, posix_script: bytes, windows_script: bytes
 ) -> Path:
     if os.name == "nt":
+        if HOST_IS_WINDOWS_ARM64:
+            # python_tool removes {name}.cmd when it creates {name}.exe.
+            payload = bindir / f"{name}-payload.cmd"
+            payload.write_bytes(windows_script)
+            command = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", str(payload)]
+            return python_tool(
+                bindir,
+                name,
+                f"import subprocess, sys\nraise SystemExit(subprocess.call({command!r} + sys.argv[1:]))\n",
+            )
         launcher = bindir / f"{name}.cmd"
         launcher.write_bytes(windows_script)
         return launcher

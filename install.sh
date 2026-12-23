@@ -567,7 +567,7 @@ write_cli_launcher() {
             printf 'install_dir="$script_dir"\n'
             write_pixi_exports
             write_cli_environment_check
-            printf 'exec %s run --no-install --frozen --manifest-path "$install_dir/app/pixi.toml" wgsextract "$@"\n' "$(quote_sh "$PIXI")"
+            printf 'exec %s run --no-install --frozen --environment default --manifest-path "$install_dir/app/pixi.toml" wgsextract "$@"\n' "$(quote_sh "$PIXI")"
         } > "$1"
     else
         {
@@ -577,7 +577,7 @@ write_cli_launcher() {
             printf 'install_dir=%s\n' "$(quote_sh "$INSTALL_DIR")"
             write_pixi_exports
             write_cli_environment_check
-            printf 'exec %s run --no-install --frozen --manifest-path %s wgsextract "$@"\n' "$(quote_sh "$PIXI")" "$(quote_sh "$APP_DIR/pixi.toml")"
+            printf 'exec %s run --no-install --frozen --environment default --manifest-path %s wgsextract "$@"\n' "$(quote_sh "$PIXI")" "$(quote_sh "$APP_DIR/pixi.toml")"
         } > "$1"
     fi
     chmod +x "$1"
@@ -1011,9 +1011,9 @@ export PIXI_CACHE_DIR
 "$PIXI" install --locked
 
 log "Checking installation..."
-"$PIXI" run wgsextract --help >/dev/null
-"$PIXI" run wgsextract help --all --json >/dev/null
-"$PIXI" run --manifest-path "$APP_DIR/pixi.toml" deps-check >/dev/null
+"$PIXI" run --environment default --manifest-path "$APP_DIR/pixi.toml" wgsextract --help >/dev/null
+"$PIXI" run --environment default --manifest-path "$APP_DIR/pixi.toml" wgsextract help --all --json >/dev/null
+"$PIXI" run --environment default --manifest-path "$APP_DIR/pixi.toml" deps-check >/dev/null
 
 if [ -n "$DETACHED_BACKUP" ]; then
     current_envs="$(CDPATH= cd -P "$APP_DIR/.pixi/envs" && pwd -P)"

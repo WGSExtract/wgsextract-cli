@@ -1,0 +1,23 @@
+import { DesktopApiError } from "./desktop-api.ts";
+import type { RootDiagnostic } from "./library.ts";
+import { message } from "./locale.ts";
+
+const reasonKeys = {
+  link: "next.libraryFolder.link",
+  missing: "next.libraryFolder.missing",
+  unreadable: "next.libraryFolder.unreadable",
+} as const;
+
+export function rootDiagnosticMessage(diagnostic: RootDiagnostic): string {
+  const explanation =
+    diagnostic.reason === "link" && diagnostic.suggested_folder
+      ? message("next.libraryFolder.linkTarget", { folder: diagnostic.suggested_folder })
+      : message(reasonKeys[diagnostic.reason]);
+  return diagnostic.root ? `${diagnostic.root}: ${explanation}` : explanation;
+}
+
+export function folderDiagnosticError(error: unknown, root: string): string | undefined {
+  if (!(error instanceof DesktopApiError)) return;
+  if (!error.folderDiagnostic) return;
+  return rootDiagnosticMessage({ ...error.folderDiagnostic, root: error.folderDiagnostic.root ?? root });
+}

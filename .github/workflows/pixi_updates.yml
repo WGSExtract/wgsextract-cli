@@ -34,6 +34,8 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    env:
+      PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
     timeout-minutes: 45
     outputs:
       changed: ${{ steps.refresh.outputs.changed }}

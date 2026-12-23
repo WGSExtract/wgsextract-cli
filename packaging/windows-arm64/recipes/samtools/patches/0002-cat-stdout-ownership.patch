@@ -1,0 +1,43 @@
+--- a/bam_cat.c
++++ b/bam_cat.c
+@@ -40,2 +40,5 @@
+ #include <stdio.h>
++#ifdef _WIN32
++#include <signal.h>
++#endif
+ #include <stdlib.h>
+@@ -717,3 +720,23 @@
+     }
+-    fp = strcmp(outbam, "-")? bgzf_open(outbam, "w") : bgzf_fdopen(fileno(stdout), "w");
++    if (strcmp(outbam, "-")) {
++        fp = bgzf_open(outbam, "w");
++    } else {
++        int output_fd = dup(fileno(stdout));
++        if (output_fd < 0) {
++            print_error_errno("cat", "Couldn't duplicate standard output");
++            goto fail;
++        }
++#ifdef _WIN32
++        // HTSlib raises SIGTERM when a pipe has no reader, which ends the
++        // process with status 3 and no message. bam_cat checks every write
++        // and the close, so let those failures return and be reported.
++        signal(SIGTERM, SIG_IGN);
++#endif
++        fp = bgzf_fdopen(output_fd, "w");
++        if (!fp) {
++            int save_errno = errno;
++            close(output_fd);
++            errno = save_errno;
++        }
++    }
+     if (fp == 0) {
+@@ -790,4 +813,4 @@
+     }
+-    free(buf);
+     if (bgzf_close(fp) < 0) {
++        fp = NULL;  // Do not retry a failed close in the shared cleanup.
+         fprintf(stderr, "[%s] Error on closing '%s'.\n", __func__, outbam);
+@@ -795,2 +818,3 @@
+     }
++    free(buf);
+     for (i = 1; i < nfn; ++i) {     //skip firstfile and close rest

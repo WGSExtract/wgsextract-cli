@@ -365,6 +365,10 @@ func (s *Server) handleViewerInstall(w http.ResponseWriter, r *http.Request, inf
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Unsupported viewer annotation resource.", Code: "usage"}, false)
 		return
 	}
+	if herr := s.requireCurrentCLI(r.Context(), snap); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
 
 	_, cfgFile := s.loadConfiguredOutputDir(snap.manifest, snap.bundleRoot)
 	extraEnv := map[string]string{}

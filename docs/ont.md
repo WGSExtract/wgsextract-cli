@@ -203,23 +203,37 @@ the input (default `4G`; `0` aligns in one pass):
 - Each chunk's primary reads (those starting in its regions, planned from the
   `.crai` or the BAM's `.bai`) are aligned and sorted on their own, then split
   into about 24 groups of the output's contigs. Unplaced unmapped reads form
-  a chunk and a group of their own. The minimap2 index is built once, beside
-  the output.
+  a chunk and a group of their own. The command uses a verified saved minimap2 index
+  when available. Otherwise it builds one private index beside the output.
 - When every chunk is done, each group is sorted across the chunks and
   appended to the output, and its pieces are deleted.
 - Work lives in `<output>.chunks/`, and `state.json` there records each
   finished chunk and appended group. An interrupted or cancelled run
-  resumes at its first unfinished chunk or group. Changing the input,
-  reference, format, `--chunk-size`, minimap2 build, CRAM decoding settings,
-  or read extraction settings starts the chunks over. `--no-resume` and
-  `--force` also start over. A rerun that aligns in one pass removes the directory.
+  resumes at its first unfinished chunk or group. Adding or removing a saved
+  index does not invalidate completed work. Provenance lists the index form
+  for each chunk in order (`minimap2_chunk_indexes`). Installing a native build does not switch an
+  interrupted run away from upstream minimap2. If the input, reference,
+  minimap2 or samtools version, or settings no longer match, or a one-pass
+  run would replace completed chunks, WGS Extract stops and keeps the work,
+  including an assembled file awaiting indexing. Restore the original input,
+  reference, tool versions and settings to resume. To discard that work,
+  use `--force-step align` to restart alignment, or `--no-resume` or
+  `--force` to restart the whole run.
 - The records are the same as a single pass's, in the same order. Only the
   header differs: minimap2's `@PG` names the index, and there is no
   `samtools sort` `@PG`.
 
+**Before updating from v0.17.2:** finish interrupted chunked runs in that
+version first. Its version 3 chunk files cannot be resumed with the newer
+version 4 format, which uses BAM for intermediate groups. WGS Extract stops and reports how many
+chunks and groups it would redo. Use `--force` or `--no-resume` only if you
+want to discard that work. Completed `reads realign` journals
+from v0.17.2 still work. Version 4 chunks can resume with or without a saved
+minimap2 index.
+
 Temporary space is then about the largest chunk's sort spills, or the
-largest group's. The output directory needs the output, plus the index
-(about 7.5 GB for hs38) while aligning, plus the largest group while
+largest group's. The output directory needs the output, plus a private index
+(about 7.5 GB for hs38) when no saved index is used, plus the largest group while
 assembling. The preflight checks this, sized from the index, and counts what
 an interrupted run already wrote as done.
 These still align in one pass:
@@ -249,9 +263,13 @@ wgsextract reads realign \
 - The output goes to the current folder unless `--outdir` says otherwise.
 - Chunks and resuming work as for a local file. The step journal recognises
   the input by the server's `ETag` or `Last-Modified`, so a rerun skips an
-  unchanged input and redoes a changed one. A server sending neither gets no
-  reuse: a rerun starts over.
-- A dropped connection fails the chunk it was in; rerun to resume there.
+  completed alignment for an unchanged input. If the server sends neither
+  header, WGS Extract cannot verify that the input is unchanged. It cannot
+  resume completed chunks and stops rather than discarding them. Use
+  `--force-step align` to start the alignment over. Without completed chunks
+  to protect, a rerun starts over automatically.
+- A dropped connection fails the chunk it was in. If the input can be
+  verified, rerun to resume there.
   Failing to download the index stops the run too. Only a missing index
   (404, or S3's 403) makes the run align in one pass.
 - The URL must be public: one with a query string or credentials (a signed
@@ -693,9 +711,9 @@ PacBio input gets a long-read caller too, whether detected (read group
 HiFi reads get pbsv's CCS thresholds; detected subreads (CLR, every read group's
 `DS` naming `READTYPE=SUBREAD`) keep its defaults, as does an explicit
 `--caller pbsv` unless `--ccs` is added. When neither pbsv nor
-Sniffles is installed, `call sv` stops and names the `pacbio` Pixi environment
-that provides them, rather than silently falling back to Delly; it never
-installs them. Pass `--caller delly` to use Delly anyway. The result manifest's
+Sniffles is installed, `call sv` stops and names the `pacbio` Pixi environment,
+which provides Sniffles, and pbsv on Linux x64 only, rather than silently
+falling back to Delly; it never installs them. Pass `--caller delly` to use Delly anyway. The result manifest's
 `caller` metric names the tool and `caller_reason` says why it was chosen (for
 example `detected PacBio HiFi reads`, `--pacbio`, or `--caller`).
 

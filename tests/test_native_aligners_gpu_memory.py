@@ -57,7 +57,7 @@ from wgsextract_cli.commands.realignment import (
 from wgsextract_cli.commands.realignment import (
     resources as realignment_resources,
 )
-from wgsextract_cli.core import config, native_aligners
+from wgsextract_cli.core import config, native_aligners, windows_arm64
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment.memory import (
     bwa_gpu_memory,
@@ -214,6 +214,7 @@ def test_issue1403_windows_automatic_cuda_requires_memory_preflight(
     tmp_path, monkeypatch, ram, caplog, _bwa_baselines, mode, backend, reason
 ):
     """#1403: automatic Windows CUDA still requires the RAM and commit checks."""
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
     monkeypatch.setattr(
         native_aligners,
         "platform",
@@ -305,6 +306,7 @@ def test_issue1403_windows_automatic_cuda_requires_memory_preflight(
 def test_issue1403_realign_respects_windows_cuda_policy_on_resume(
     tmp_path, monkeypatch, ram, _bwa_baselines, streaming, cuda, hardware_supported
 ):
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
     monkeypatch.setattr(
         native_aligners,
         "platform",
@@ -407,6 +409,36 @@ def test_a_mac_too_small_for_metal_runs_wgse_bwa_on_the_cpu(
     assert _mapper(bam).startswith("wgse-bwa mem -K 100000000 ")
     assert _sort_memory(bam) == "256M"
     assert result.metrics["native_aligner_backend"] == "cpu"
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize(("requested", "expected"), [("auto", "2G"), ("512M", "512M")])
+def test_staged_metal_auto_memory_uses_the_default_chunk_budget(
+    tmp_path, bwa_bin, ram, monkeypatch, explicit, requested, expected
+):
+    _install_build(bwa_bin, "bwa")
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\nA\n", encoding="ascii")
+    (tmp_path / "ref.fa.fai").write_text(
+        "chr1\t3099922541\t6\t60\t61\n", encoding="ascii"
+    )
+    ram(13 * GIB)  # 11 GiB after headroom: direct Metal won't fit, staged will.
+    monkeypatch.setitem(settings, "memory_limit", None if explicit else requested)
+    job = common.AlignJob(
+        aligner="bwa", threads=2, memory=requested, memory_explicit=explicit
+    )
+    command, sorting = short_reads.short_read_command(
+        job,
+        str(ref),
+        threads="2",
+        memory="512M",
+        samblaster=True,
+        reads=200_000_000,
+        read_length=150,
+    )
+    assert command.staged and command.backend == "metal"
+    assert sorting == expected
 
 
 @pytest.mark.usefixtures("apple_silicon")
@@ -692,3 +724,159 @@ def test_realign_keeps_streaming_when_only_metal_would_not_fit(tmp_path, bwa_bin
     assert "extract" not in steps
     assert not list(outdir.glob("*.fastq.gz"))
     assert result.metrics["native_aligner_backend"] == "cpu"
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.skipif(HOST_IS_WINDOWS, reason="Mac package executables")
+def test_completed_upstream_realign_survives_mac_install_with_gpu_config(
+    tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines
+):
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
+    source = _copy_bam(_bwa_baselines(without_samblaster=True).bam, tmp_path / "old")
+    ram(2 * GIB + _needed(reads, "256M") - GIB // 4)
+    monkeypatch.setattr(native_aligners, "sys", Namespace(prefix=str(tmp_path)))
+    monkeypatch.setitem(settings, "prefer_native_gpu", True)
+    out = tmp_path / "out"
+
+    def run():
+        return _run_realign(
+            source,
+            reads.ref,
+            out,
+            r1=reads.r1,
+            r2=reads.r2,
+            memory="1G",
+            threads=2,
+            no_preflight=True,
+        )
+
+    first = run()
+    (bam,) = out.glob("*_aligned.bam")
+    written = bam.stat().st_mtime_ns
+    _install_build(
+        tmp_path / "libexec" / "wgse-aligners", "bwa", real=str(bwa_bin / "bwa")
+    )
+    resumed = run()
+    assert not _native(first) and not _native(resumed)
+    assert bam.stat().st_mtime_ns == written
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("operation", ["align", "realign"])
+@pytest.mark.parametrize(
+    "case,free,available,checkpoint,cpu",
+    [
+        ("only-cpu", 50, 13, None, True),
+        ("neither-disk", 20, 13, None, False),
+        ("cpu-short-of-ram", 50, 10, None, False),
+        ("only-staged", 80, 11, None, False),
+        ("raw-saved", 50, 13, "alignment.json", False),
+        ("merge-left", 20, 13, "parts.json", False),
+        ("whole-merge", 95, 16, "parts.json", False),
+        ("whole-cpu-too-large", 215, 16, None, False),
+    ],
+)
+def test_staged_metal_disk_choice(
+    tmp_path,
+    request,
+    ram,
+    monkeypatch,
+    caplog,
+    operation,
+    case,
+    free,
+    available,
+    checkpoint,
+    cpu,
+):
+    from tests.disk_volumes import Volumes
+    from tests.fake_tool_launchers import only_tools
+    from wgsextract_cli.commands.realignment.preparation import RealignJob
+    from wgsextract_cli.core import results
+    from wgsextract_cli.core.staged_alignment import workspace_path
+
+    bindir = only_tools(request, "bwa", "samtools", "samblaster")
+    _install_build(bindir, "bwa")
+    sample = _genome_sized_reads(tmp_path, monkeypatch)
+    source = tmp_path / "input.bam"
+    source.touch()
+    # At 200M reads, direct needs ~41 GiB disk and ~11.3 GiB RAM;
+    # staged needs ~60 GiB disk and ~9.3 GiB RAM. At 830M, direct
+    # overflows even 16 GiB and a final merge needs ~105 GiB disk.
+    whole = case.startswith("whole-")
+    reads = 830_000_000 if whole else 200_000_000
+    ram((16 if whole else 13) * GIB, available=available * GIB)
+    job = RealignJob(
+        input=str(source),
+        ref=sample.ref,
+        r1=sample.r1,
+        r2=sample.r2,
+        outdir=str(tmp_path),
+        threads=4,
+        memory="256M",
+        memory_explicit=True,
+        input_reads=common.InputReads(reads, 151),
+    )
+    # A pipe named input_R1 is staged as reads_R1, but the mapper writes
+    # input_aligned.bam. Its checkpoints follow the original output name.
+    output = (
+        str(tmp_path / "input_aligned.bam")
+        if operation == "align"
+        else common.aligned_output_path(str(tmp_path), sample.r1, sample.r2, "BAM")
+    )
+    work = workspace_path(output)
+    if checkpoint:
+        work.mkdir()
+        (work / checkpoint).write_text('{"complete":true}', encoding="utf-8")
+        if checkpoint == "alignment.json":
+            (work / "unsorted.bam").touch()
+    volumes = Volumes(monkeypatch)
+    volumes.sizes[Path(sample.ref + ".bwt")] = 5 * GIB
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda path: usage._replace(free=free * GIB)
+    )
+    caplog.set_level("INFO")
+    with results.collecting(results.CommandResult(command="reads " + operation)):
+        if operation == "align":
+            setup = common._AlignSetup(
+                "4", "256M", str(tmp_path), sample.ref, "input", sample.r1
+            )
+            _, command = preparation._plan_bwa(job, setup, None, True, None, 0)
+        else:
+            needs = realignment_resources._report_resource_estimates(
+                job,
+                sample.ref,
+                str(tmp_path),
+                "4",
+                "256M",
+                reads,
+                input_paths=[sample.r1, sample.r2],
+                need_extract=False,
+                paired=True,
+                read_length=151,
+            )
+            command, _ = realignment_resources._short_read_plan(
+                job,
+                sample.ref,
+                threads="4",
+                memory="256M",
+                samblaster=True,
+                reads=reads,
+                read_length=151,
+            )
+            assert bool(needs.staged_disk) is not cpu, case
+            if case == "whole-merge":
+                assert 95 * GIB < sum(n for _, n in needs.staged_disk) < 115 * GIB
+            if cpu:
+                disk = realignment_resources._disk_requirements(
+                    str(source), str(tmp_path), False, reads
+                )
+                realignment_resources._require(job, disk, "4", needs)
+        assert command.staged is not cpu, case
+        assert command.backend == ("cpu" if cpu else "metal")
+        if cpu:
+            assert command.memory_decision.reason == "disk_budget_cpu"
+            assert "LOW" not in caplog.text
+        else:
+            assert "The direct CPU plan fits" not in caplog.text

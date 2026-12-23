@@ -660,7 +660,7 @@
     <JobProgress job={realign} />
   </aside>
 {:else if work && !active(work)}
-  {#key work.id}<PersonJobFailure job={work} {api} {store} />{/key}
+  {#key work.id}<PersonJobFailure job={work} {api} {store} {person} />{/key}
 {/if}
 {#if fixes.length}
   <aside class="notice library-notice person-notice">

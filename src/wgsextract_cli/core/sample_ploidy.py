@@ -6,18 +6,17 @@ assignment, so a man's chrY would get ploidy 0 (no calls at all).
 
 import contextlib
 import re
-import subprocess
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Protocol
 
-from wgsextract_cli.core.alignment.metadata import read_group_samples
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.builds import ploidy_preset
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.par_regions import par_regions_for_x_length
 from wgsextract_cli.core.sample_types import is_sex
-from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 
 class _PloidySource(Protocol):
@@ -111,11 +110,7 @@ def ploidy_args(
 def alignment_samples(alignment: str) -> list[str]:
     """The sample names bcftools mpileup gives an alignment: its read groups'
     SM, or the file name as given when it has none."""
-    try:
-        header = run_command(["samtools", "view", "-H", alignment], capture_output=True)
-    except (OSError, subprocess.SubprocessError):
-        return [alignment]
-    return read_group_samples(header.stdout) or [alignment]
+    return read_group_samples(get_bam_header(alignment)) or [alignment]
 
 
 def _region_contigs(region: str | None) -> set[str] | None:
@@ -238,8 +233,7 @@ def sex_samples_args(
         return
     contigs = None
     if not region:
-        header = run_command(["samtools", "view", "-H", alignment], capture_output=True)
-        contigs = set(sequence_lengths(header.stdout))
+        contigs = set(sequence_lengths(get_bam_header(alignment)))
     if not sex_dependent_ploidy(ploidy_args, region, contigs=contigs):
         yield []
         return

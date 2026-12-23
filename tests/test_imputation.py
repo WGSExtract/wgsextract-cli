@@ -1499,6 +1499,9 @@ def test_2642_beagle_index_validation_and_pipeline_thread_budget(tmp_path, monke
 
 @needs_htslib
 @pytest.mark.parametrize("chromosomes", [None, "chr20"])
+@pytest.mark.skipif(
+    not imputation_host_supported(), reason="requires a supported imputation host"
+)
 def test_2787_missing_imputation_panel_exits_with_code_3(
     tmp_path: Path, chromosomes: str | None
 ) -> None:

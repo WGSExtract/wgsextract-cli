@@ -1056,7 +1056,13 @@ func TestDesktopSettingsStorageResultOpenAndUIPreference(t *testing.T) {
 		"folder":                 extraRoot,
 		"confirmedCanonicalPath": extraRootCanon,
 	}, map[string]string{auth.APITokenHeader: testDesktopToken})
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), extraRootCanon) {
+	var rootsResult struct {
+		AllowedRoots []string `json:"allowedRoots"`
+	}
+	if err := json.Unmarshal(body, &rootsResult); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || len(rootsResult.AllowedRoots) != 1 || rootsResult.AllowedRoots[0] != extraRootCanon {
 		t.Fatalf("allowed-roots add failed: %d %s", resp.StatusCode, string(body))
 	}
 	// Stale expected -> 409
@@ -1079,7 +1085,10 @@ func TestDesktopSettingsStorageResultOpenAndUIPreference(t *testing.T) {
 		"expected": []string{extraRootCanon},
 		"folder":   extraRootCanon,
 	}, map[string]string{auth.APITokenHeader: testDesktopToken})
-	if resp.StatusCode != http.StatusOK || strings.Contains(string(body), extraRootCanon) {
+	if err := json.Unmarshal(body, &rootsResult); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || len(rootsResult.AllowedRoots) != 0 {
 		t.Fatalf("allowed-roots remove failed: %d %s", resp.StatusCode, string(body))
 	}
 

@@ -785,16 +785,11 @@ def test_person_page_lineage_mt_for_two_people_preserves_both_saved_results(
         ")\n",
         encoding="utf-8",
     )
-    wrapper = tmp_path / ("fake_haplogrep.bat" if os.name == "nt" else "fake_haplogrep")
-    if os.name == "nt":
-        wrapper.write_text(
-            f'@echo off\n"{sys.executable}" "{fake_hg}" %*\n', encoding="utf-8"
-        )
-    else:
-        wrapper.write_text(
-            f'#!/bin/sh\nexec "{sys.executable}" "{fake_hg}" "$@"\n', encoding="utf-8"
-        )
-        wrapper.chmod(0o755)
+    from tests.fake_tool_launchers import python_tool
+
+    wrapper = python_tool(
+        tmp_path, "fake_haplogrep", fake_hg.read_text(encoding="utf-8")
+    )
 
     byron_vcf = tmp_path / "byron_mt.vcf"
     ladan_vcf = tmp_path / "ladan_mt.vcf"

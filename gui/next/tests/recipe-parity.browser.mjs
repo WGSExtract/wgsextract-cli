@@ -854,7 +854,8 @@ for (const [status, label] of [
     );
     await page.goto(`${url}/next/task/align?tool=align&receipt=receipt-state`);
     const receipt = page.getByRole("region", { name: "Job receipt", exact: true });
-    await receipt.getByRole("status").waitFor();
+    // The same region first says that the status is being read.
+    await receipt.getByRole("status").filter({ hasText: label }).waitFor();
     // #2907 D5: removing the success heading must not hide other states.
     assert.equal(await receipt.getByRole("status").innerText(), label);
     assert.equal(await receipt.getByRole("heading", { name: "Job receipt", exact: true }).count(), 1);

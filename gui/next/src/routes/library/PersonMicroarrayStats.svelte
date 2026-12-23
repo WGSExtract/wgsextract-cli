@@ -184,6 +184,7 @@
         {@const handlers = boundStatsCallbacks(scopeKey, file.path)}
         {#key `${person?.id ?? "unassigned"}:microarray/identify:${file.id}:${file.path ?? ""}`}
           <PersonCalcStatus
+            repairContext={{ person, file: file }}
             op="microarray/identify"
             starting={calcState.starting}
             job={calcState.job}
