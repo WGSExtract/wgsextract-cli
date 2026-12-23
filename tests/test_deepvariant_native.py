@@ -5,8 +5,11 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -637,8 +640,44 @@ def test_arm_refuses_emulation_before_reading_input(arm64, engine, image, messag
     assert arm64.docker.runs() == []
 
 
+@pytest.fixture
+def _native_launch_timings(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Correlate slow launches with the remote supervisor's monotonic trace."""
+    start = time.monotonic()
+    launches: list[str] = []
+    item = request.node
+    assert isinstance(item, pytest.Item)
+    init = subprocess.Popen.__init__
+
+    def timed_init(
+        process: subprocess.Popen[Any], args: Any, *a: Any, **kw: Any
+    ) -> None:
+        executable = args[0] if isinstance(args, (list, tuple)) else args
+        name = Path(os.fsdecode(executable)).name
+        before = time.monotonic()
+        try:
+            init(process, args, *a, **kw)
+        finally:
+            line = f"{before:.6f} {name} launch {time.monotonic() - before:.6f}s"
+            launches.append(line)
+            item.add_report_section("call", "process launch", line)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", timed_init)
+    yield
+    elapsed = time.monotonic() - start
+    if elapsed >= 5:
+        item.warn(
+            pytest.PytestWarning(
+                f"Native image test took {elapsed:.3f}s from {start:.6f}:\n"
+                + "\n".join(launches)
+            )
+        )
+
+
 def test_arm_runs_the_native_image_past_its_entrypoint_and_local_launchers(
-    arm64, monkeypatch
+    _native_launch_timings, arm64, monkeypatch
 ):
     """Community ARM images' entrypoints auto-select INT8/BF16 models, and a
     run_deepvariant on PATH isn't audited: each stage runs its own binary in
