@@ -48,6 +48,7 @@ from wgsextract_cli.core.native_aligners import (
     build_path,
     bwa_mem3_failure,
     find_bwa_mem3,
+    find_compact_mem3,
     find_native_aligner,
     native_gpu_preference,
     native_setting,
@@ -72,6 +73,7 @@ if TYPE_CHECKING:
 
 from .common import (
     AlignJob,
+    StreamingMemoryUnavailable,
     ensure_fasta_index,
 )
 
@@ -708,7 +710,10 @@ def bwa_mem3_build(job: AlignJob, tool: str, ref: str) -> NativeAligner | None:
         return None
     if not bwa_mem2.has_bwa_mem3_index(ref):
         return None
-    return find_bwa_mem3(job.native_aligners, instead=tool)
+    native = find_bwa_mem3(job.native_aligners, instead=tool)
+    if native is None and tool == "bwa":
+        return find_compact_mem3(job.native_aligners)
+    return native
 
 
 def bwa_mem3_stand_in(
@@ -744,6 +749,36 @@ def bwa_mem3_stand_in(
         options=(f"--compat={BWA_MEM3_COMPAT[tool]}",),
     )
 
+    return fit_mem3(
+        job,
+        aligner,
+        ref,
+        threads=threads,
+        memory=memory,
+        samblaster=samblaster,
+        reads=reads,
+        read_length=read_length,
+        additional_ram_bytes=additional_ram_bytes,
+    )
+
+
+def fit_mem3(
+    job: AlignJob,
+    aligner: AlignerCommand,
+    ref: str,
+    *,
+    threads: str,
+    memory: str,
+    samblaster: bool,
+    reads: int | None,
+    read_length: float | None,
+    additional_ram_bytes: int,
+) -> AlignerCommand | None:
+    """Keep stock when it fits; compact only implements BWA-compatible output."""
+    tool = aligner.tool
+    explicit = tool == "bwa-mem3"
+    compact_only = aligner.memory_model == "bwa-mem3-compact"
+
     def needed(engine: str, gpu_bytes: int = 0) -> int:
         estimate = estimate_mapping_memory(
             ref,
@@ -763,7 +798,7 @@ def bwa_mem3_stand_in(
 
     stand_in = needed("bwa-mem3", aligner_gpu_bytes(aligner, ref, reads))
     budget = _gpu_budget(additional_ram_bytes)
-    if tool == "bwa":
+    if tool == "bwa" or explicit:
         limit = min(budget, available_memory())
         room = f"the {limit / 1024**3:.1f} GiB of RAM available"
     elif requested_aligner(job) == "auto":
@@ -773,14 +808,51 @@ def bwa_mem3_stand_in(
     else:
         limit = max(budget, needed(bwa_mem2_memory_model(job.native_aligners)))
         room = f"the {budget / 1024**3:.1f} GiB of RAM it can use"
-    if stand_in > limit:
-        logging.info(
-            f"Not using {native.binary} in place of {tool}: the alignment is "
-            f"estimated to need {stand_in / 1024**3:.1f} GiB with it, more than "
-            f"{room}."
-        )
+    if compact_only and stand_in <= limit:
+        if explicit:
+            raise UsageError(
+                "Stock bwa-mem3 fits in memory but isn't installed. Install it "
+                "or use --aligner bwa. The compact build is for low memory only."
+            )
         return None
-    return aligner
+    if stand_in <= limit:
+        return aligner
+    compact = None
+    if aligner.bwa_mem3_mode == "compat=bwa-mem":
+        compact = (
+            aligner.native if compact_only else find_compact_mem3(job.native_aligners)
+        )
+    if compact is not None:
+        if aligner.gpu and needed("bwa-mem3") <= limit:
+            return replace(aligner, gpu=False)
+        size = needed("bwa-mem3-compact")
+        if size <= limit:
+            logging.info(
+                "Using %s: stock bwa-mem3 needs %.2f GiB, compact needs "
+                "%.2f GiB including sorting, with %.2f GiB available.",
+                compact.binary,
+                stand_in / 1024**3,
+                size / 1024**3,
+                limit / 1024**3,
+            )
+            return AlignerCommand(tool, compact, options=aligner.options)
+        if explicit:
+            message = (
+                f"Even compact bwa-mem3 needs {size / 1024**3:.2f} GiB "
+                f"including sorting, with {limit / 1024**3:.2f} GiB available. "
+                "Lower --threads or --memory, or use --aligner bwa."
+            )
+            if additional_ram_bytes:
+                raise StreamingMemoryUnavailable(message)
+            raise WGSExtractError(message)
+    if explicit:
+        return aligner
+    logging.info(
+        f"Not using {aligner.binary} in place of {tool}: the alignment is "
+        f"estimated to need {stand_in / 1024**3:.1f} GiB with it, more than "
+        f"{room}."
+    )
+    return None
 
 
 def bwa_mem2_memory_model(native_aligners: str | None) -> str:
@@ -795,14 +867,14 @@ def bwa_mem2_index_ready(model: str, ref: str) -> bool:
     """Whether ``ref`` has every index file that the aligner of memory
     ``model`` (AlignerCommand.memory_model) reads: bwa-mem3 and wgse-bwa-mem2
     0.5.0 and later don't read the .0123 file."""
-    if model in {"bwa-mem3", "wgse-bwa-mem2"}:
+    if model in {"bwa-mem3", "bwa-mem3-compact", "wgse-bwa-mem2"}:
         return bwa_mem2.has_bwa_mem3_index(ref)
     return bwa_mem2.has_index(ref)
 
 
 def bwa_index_suffixes(model: str) -> tuple[str, ...]:
     """Sidecars read by the selected BWA build, including optional ALT data."""
-    if model in {"bwa-mem3", "wgse-bwa-mem2"}:
+    if model in {"bwa-mem3", "bwa-mem3-compact", "wgse-bwa-mem2"}:
         return (*bwa_mem2.BWA_MEM3_INDEX_SUFFIXES, ".alt")
     if model == "bwa-mem2":
         return (*bwa_mem2.INDEX_SUFFIXES, ".alt")
@@ -835,6 +907,8 @@ def bwa_mem3_command(job: AlignJob) -> AlignerCommand:
         )
     failure = None
     if get_tool_path("bwa-mem3") is None or (failure := bwa_mem3_failure()):
+        if not job.fast and (compact := find_compact_mem3(job.native_aligners)):
+            return AlignerCommand("bwa-mem3", compact, options=options)
         option = "--aligner bwa-mem3" if job.aligner == "bwa-mem3" else "--fast"
         otherwise = (
             "drop --fast"
