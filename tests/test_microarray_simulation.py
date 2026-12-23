@@ -25,6 +25,7 @@ from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
 from tests.microarray_helpers import install_all_sites, kit_text
+from tests.process_memory import module_cache
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
@@ -188,7 +189,7 @@ def _genotypes(path: Path, sep: str = "\t") -> dict[str, str]:
     return {rsid: parts[-1] for rsid, parts in _rows(path, sep).items()}
 
 
-_BASE_LIBRARY_CACHE: dict[Path, tuple[Path, dict[str, str]]] = {}
+_BASE_LIBRARY_CACHE: dict[Path, tuple[Path, dict[str, str]]] = module_cache(__name__)
 
 
 def _ensure_base_library(

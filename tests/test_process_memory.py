@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import tempfile
+from importlib import import_module
 from pathlib import Path
 from types import ModuleType
 
@@ -17,8 +18,10 @@ from tests.test_ci_scheduling import (
 pytest_plugins = ("pytester",)
 
 
-def test_a_finished_module_gives_back_its_own_caches_only() -> None:
-    from tests.process_memory import release_module_caches
+def test_a_finished_module_gives_back_its_own_caches_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests import process_memory
 
     @functools.cache
     def own(value: int) -> bytes:
@@ -28,22 +31,47 @@ def test_a_finished_module_gives_back_its_own_caches_only() -> None:
     def imported(value: int) -> bytes:
         return bytes(value)
 
+    monkeypatch.setattr(process_memory, "_MODULE_CACHES", {})
     module = ModuleType("tests.test_finished")
     own.__module__ = module.__name__
     imported.__module__ = "tests.shared_helper"
-    records: dict[str, bytes] = {"row": b"x"}
-    settings = {"kept": True}
+    records = process_memory.module_cache(module.__name__)
+    shared = process_memory.module_cache("tests.shared_helper")
     vars(module).update(
-        own=own, imported=imported, _RECORDS_CACHE=records, SETTINGS=settings
+        own=own, imported=imported, _RECORDS_CACHE=records, _SHARED_CACHE=shared
     )
     own(1)
     imported(1)
+    records["row"] = shared["row"] = b"x"
 
-    release_module_caches(module)
+    process_memory.release_module_caches(module)
 
     assert own.cache_info().currsize == 0
     assert imported.cache_info().currsize == 1
-    assert (records, settings) == ({}, {"kept": True})
+    assert (records, shared) == ({}, {"row": b"x"})
+
+
+@pytest.mark.parametrize(
+    ("module", "name", "owner"),
+    [
+        ("test_realign_resume", "_TOOL_VERSION_CACHE", "tool_version_cache._CACHE"),
+        ("test_realign", "_OLD_ALIGNMENT_CACHE", "alignment_test_helpers"),
+    ],
+)
+def test_2977_a_finished_module_keeps_a_dictionary_it_imported(
+    module: str, name: str, owner: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.process_memory import release_module_caches
+
+    helper, _, attribute = owner.partition(".")
+    shared = getattr(import_module(f"tests.{helper}"), attribute or name)
+    finished = import_module(f"tests.{module}")
+    assert getattr(finished, name) is shared
+    monkeypatch.setitem(shared, "probe", "kept for the other modules")
+
+    release_module_caches(finished)
+
+    assert shared.get("probe") == "kept for the other modules"
 
 
 def test_a_finished_module_gives_back_large_product_data() -> None:

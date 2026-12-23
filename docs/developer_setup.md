@@ -330,10 +330,10 @@ the type checks, 46 s for the Go tests and about 5 min for the native build, wit
 similar peaks. Downloads and cold compiler caches add time.
 
 A pytest worker stays alive for the whole suite, so whatever a test module
-keeps stays with it. `tests/conftest.py` empties the memo functions and `*_CACHE`
-dictionaries that a finished test module defines, and the product's largest
-reference data. Keep other large data in fixtures, and run whole-repository
-syntax scans or an in-process mypy in a child process: memory they free
+keeps stays with it. `tests/conftest.py` empties the memo functions a finished
+test module defines, its dictionaries made with `module_cache(__name__)`, and the
+product's largest reference data. Keep other large data in fixtures, and run
+whole-repository syntax scans or mypy in a child process: memory they free
 in the worker is often too fragmented to return to the system.
 
 PR/main CI is bounded and cancels superseded runs. A separate lint-only

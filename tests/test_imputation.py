@@ -32,6 +32,7 @@ import pytest
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_htslib
 from tests.prepared_data import cacheable_tool
+from tests.process_memory import module_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.call import imputation as imputation_cmd
@@ -64,7 +65,7 @@ pytestmark = [pytest.mark.usefixtures("reuse_tool_versions")]
 _PYSAM_LOCK = threading.Lock()
 _REAL_GLIMPSE_VERSION = imputation_panel.glimpse_version
 _REAL_PIXI_ENV_PREFIX = pixi_env_prefix
-_GLIMPSE_VERSION_CACHE: dict[str, str] = {}
+_GLIMPSE_VERSION_CACHE: dict[str, str] = module_cache(__name__)
 
 
 def _get_pysam() -> Any:
@@ -503,7 +504,9 @@ def _chip_probes() -> tuple[frozenset[int], frozenset[int]]:
     )
 
 
-_PANEL_COUNTS_CACHE: dict[bytes, dict[tuple[str, str, str], tuple[str, str]]] = {}
+_PANEL_COUNTS_CACHE: dict[bytes, dict[tuple[str, str, str], tuple[str, str]]] = (
+    module_cache(__name__)
+)
 
 
 def _panel_counts(panel: Path) -> dict[tuple[str, str, str], tuple[str, str]]:

@@ -9,16 +9,32 @@ from __future__ import annotations
 import functools
 import sys
 from types import ModuleType
+from typing import Any
+
+_MODULE_CACHES: dict[str, list[dict[Any, Any]]] = {}
+
+
+def module_cache(owner: str) -> dict[Any, Any]:
+    """An empty dictionary that is emptied when the module ``owner`` finishes.
+
+    Call it as ``module_cache(__name__)``. A dictionary doesn't know its module,
+    and other modules may import it, so ownership has to be stated.
+    """
+    cache: dict[Any, Any] = {}
+    _MODULE_CACHES.setdefault(owner, []).append(cache)
+    return cache
 
 
 def release_module_caches(module: ModuleType) -> None:
-    """Empty the memo functions and ``*_CACHE`` dictionaries ``module`` defines."""
-    for name, value in vars(module).items():
-        if isinstance(value, functools._lru_cache_wrapper):
-            if value.__module__ == module.__name__:
-                value.cache_clear()
-        elif name.endswith("_CACHE") and isinstance(value, dict):
-            value.clear()
+    """Empty the memo functions and registered dictionaries ``module`` defines."""
+    for value in vars(module).values():
+        if (
+            isinstance(value, functools._lru_cache_wrapper)
+            and value.__module__ == module.__name__
+        ):
+            value.cache_clear()
+    for cache in _MODULE_CACHES.get(module.__name__, ()):
+        cache.clear()
 
 
 # Reference data that commands keep for one process: 40-60 MB per genome build

@@ -24,6 +24,7 @@ from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.in_process_callers import install_in_process_scripts
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.prepared_data import cacheable_tool
+from tests.process_memory import module_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.health import common, hla, repeats
@@ -217,11 +218,11 @@ _REAL_EXTRACT_READS = hla.extract_reads
 _HLA_EXTRACT_CACHE: dict[
     tuple[bytes, str, tuple[tuple[str, int], ...], str | None, bool],
     tuple[bytes, bytes],
-] = {}
+] = module_cache(__name__)
 _BAM_CACHE_ROOT: Path | None = None
 _BAM_CACHE: dict[
     tuple[tuple[str, ...], tuple[tuple[str, int], ...]], tuple[Path, Path, Path]
-] = {}
+] = module_cache(__name__)
 
 
 def _bam_cache_dir() -> Path:
