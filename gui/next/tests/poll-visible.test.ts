@@ -132,3 +132,50 @@ test("#2785: tickWhileVisible pauses interval while hidden and ticks immediately
   stop();
   assert.equal(visibility.listenerCount(), 0);
 });
+
+test("#3017: paused polling keeps focus and visibility refresh, then resumes timed work", async (t) => {
+  const timers = installControlledTimers(t);
+  const visibility = installVisibilityDocument(t);
+  const globals = globalThis as Record<string, unknown>;
+  const previousWindow = globals.window;
+  const events = new EventTarget();
+  globals.window = events;
+  t.after(() => {
+    if (previousWindow === undefined) delete globals.window;
+    else globals.window = previousWindow;
+  });
+  let busy = false;
+  let runs = 0;
+  const stop = pollWhileVisible(
+    () => {
+      runs += 1;
+      return busy ? undefined : "pause";
+    },
+    5000,
+    { refreshOnFocus: () => true }
+  );
+  t.after(stop);
+  await Promise.resolve();
+  assert.equal(runs, 1);
+  assert.equal(timers.pending().length, 0);
+  assert.equal(visibility.listenerCount(), 1);
+  visibility.setHidden(true);
+  visibility.setHidden(false);
+  await Promise.resolve();
+  assert.equal(runs, 2);
+  assert.equal(timers.pending().length, 0);
+  busy = true;
+  events.dispatchEvent(new Event("focus"));
+  await Promise.resolve();
+  assert.equal(runs, 3);
+  assert.equal(timers.pending().length, 1);
+  busy = false;
+  timers.fireNext();
+  await Promise.resolve();
+  assert.equal(runs, 4);
+  assert.equal(timers.pending().length, 0);
+  stop();
+  events.dispatchEvent(new Event("focus"));
+  assert.equal(runs, 4);
+  assert.equal(visibility.listenerCount(), 0);
+});

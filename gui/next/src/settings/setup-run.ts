@@ -13,6 +13,8 @@ export type SetupRun = {
   steps: SetupStep[];
   lastRun?: "ok" | "warning" | "failed";
   cliRuntimeReady?: boolean;
+  running?: boolean;
+  cliRuntimeManaged?: boolean;
   cliRuntimeError?: string;
   cliRuntimeErrorCode?: string;
 };
@@ -127,5 +129,10 @@ async function readSetupStream(
 }
 
 export function setupNeedsAttention(setup: SetupRun | undefined): boolean {
-  return !!setup?.cliRuntimeError || setup?.lastRun === "warning" || setup?.lastRun === "failed";
+  return (
+    setup?.cliRuntimeReady === false ||
+    !!setup?.cliRuntimeError ||
+    setup?.lastRun === "warning" ||
+    setup?.lastRun === "failed"
+  );
 }
