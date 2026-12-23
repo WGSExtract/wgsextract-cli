@@ -93,3 +93,34 @@ index loading and SAM writes, but not hashing. All digests matched.
 Building the chr20 index once with stock `index -t 4` took 3.845 seconds,
 peaked at 703,100 KiB RSS and wrote 225,556,085 bytes across four files.
 The subgenome runs do not establish a whole-hs38 memory limit.
+
+## Whole hs38: 5 million HG002 pairs
+
+The compact CPU prototype stayed below 9 GiB at both tested thread counts.
+It saved about 5 GiB of peak RSS but took about 46 seconds longer. Index
+loading accounted for about 45 seconds of the difference.
+
+| Threads | Peak RSS GiB, stock → compact | RSS saved | Elapsed seconds | Index load seconds |
+|---|---:|---:|---:|---:|
+| 4 | 12.54 → 7.56 | 39.7% | 159.89 → 206.39 | 14.18 → 58.78 |
+| 12 | 13.19 → 8.16 | 38.1% | 113.13 → 159.40 | 13.85 → 58.42 |
+
+These are single memory qualification runs, stock first, under Linux
+x86-64 on WSL with eight virtual CPUs. Both builds used upstream 0.16.0,
+GCC 15.3, AVX2 and mimalloc 3.3.0. Each ran `mem --compat=bwa-mem
+-K 100000000` on the public `full-5m` input with the same stride-8 index.
+RSS is the aligner process's `wait4` high-water mark, including resident
+file-backed pages. Elapsed and index load times are from bwa-mem3's
+`main_mem` profile, not repeated exclusive timings. No whole-hs38 cycle
+comparison was made.
+
+All four runs produced **10,062,598 records** with the same ordered SAM
+SHA-256 after excluding only `@PG`:
+`a072b52cc77ce404f8ee7b8e8d8b5b89fc5cf383fe068ac5a6b121b746f77a89`.
+
+The [14.7 GiB measurement](../../../docs/hardware.md#bwa-mem3-on-linux)
+was for a separate 16-thread CLI run writing BAM. The prototype leaves
+more room on a 16 GB machine, but this test did not measure that pipeline
+or a 16-thread compact build. Keep automatic selection unchanged until
+the packaged CPU path has been tested with BAM output on 16 GB hardware,
+including ARM, and the index-load overhead has been addressed.
