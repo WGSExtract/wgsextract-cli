@@ -345,8 +345,12 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
     if list(cwd.iterdir()):
         raise AssertionError("Baseline left index files in its working directory")
     cases = [root / "plain", root / "accent-é", root / "日本_данные"]
-    # Just past MAX_PATH, then past the 1024-byte buffers some tools use.
-    for minimum in (300, 1100):
+    # Just past MAX_PATH, then past the 1024-byte buffers some tools use, then
+    # past the 4096-byte PATH_MAX of BWA-MEM2 (Windows itself allows 32,767).
+    minimums = [300, 1100]
+    if candidate.stem.startswith(("bwa", "wgse-bwa")):
+        minimums.append(4200)
+    for minimum in minimums:
         long = root / f"long-{minimum}"
         while len(str(long)) <= minimum:
             long /= "component-" + "x" * 70
@@ -362,7 +366,8 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
                 f"{candidate.name}: records or indexes changed for {path.name}"
             )
     if candidate.stem == "bwa-mem2":
-        installed = long / "installed-日本"
+        # The over-1100-character folder.
+        installed = cases[4] / "installed-日本"
         installed.mkdir()
         for binary in candidate.parent.glob("bwa-mem2*.exe"):
             shutil.copyfile(binary, installed / binary.name)
@@ -372,7 +377,9 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
                 "Long-path dispatcher installation changed records or left stray files"
             )
     result["runtime"] = (
-        "passed: ASCII, accented, non-Latin, >300- and >1100-character paths"
+        "passed: ASCII, accented, non-Latin and long paths, over "
+        + ", ".join(map(str, minimums))
+        + " characters"
     )
     return result
 

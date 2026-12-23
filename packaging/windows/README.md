@@ -53,7 +53,7 @@ an administrator. The manifest alone cannot enable long paths.
 
 Each runnable tool is compared with its original ASCII-path control on generated
 small inputs under ASCII, accented, non-Latin, over-300-character and
-over-1100-character directories.
+over-1100-character directories; BWA and BWA-MEM2 also get one over 4,200.
 Index sidecars must appear beside their reference, not in the working directory;
 BWA-family index bytes and SAM records must match the control exactly. The
 dispatcher is also exercised from a long Unicode installation directory. The

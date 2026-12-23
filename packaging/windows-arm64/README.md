@@ -183,8 +183,9 @@ no genome download is needed and genuine `@PG` command headers are preserved.
 The BWA and BWA-MEM2 recipes also apply the x64 recipes'
 `0003-length-sized-index-paths.patch`, embed the UTF-8 and long-path settings and
 run the x64 path gate ([native_paths.py](../windows/README.md)). Index bytes and
-records must match the short-path control in accented, non-Latin,
-over-300-character and over-1,100-character folders. The build machine needs
+records must match the short-path control in accented and non-Latin folders and in
+ones over 300, 1,100 and 4,200 characters: ARM64 BWA-MEM2's limit was 4,096, not
+1,024. The build machine needs
 Windows long paths enabled. The other ARM64 tools do not carry these settings yet.
 
 The minimap2 recipe translates the upstream `arm_neon=1` Makefile selection
