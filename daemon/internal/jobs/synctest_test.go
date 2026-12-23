@@ -30,7 +30,7 @@ func TestSynctestCancelGraceEscalationToTerminateDeterministically(t *testing.T)
 			})
 		})
 
-		mgr, err := NewManager(ManagerOptions{
+		mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 			JobsDir:           filepath.Join(tmp, "jobs"),
 			MaxJobs:           1,
 			Spawner:           spawner,
@@ -38,7 +38,7 @@ func TestSynctestCancelGraceEscalationToTerminateDeterministically(t *testing.T)
 			KillGrace:         1 * time.Second,
 			DesktopDataDir:    filepath.Join(tmp, "desktop-data"),
 			ServerActivityDir: filepath.Join(tmp, "server-activity"),
-		})
+		}))
 		if err != nil {
 			t.Fatalf("NewManager: %v", err)
 		}
@@ -101,7 +101,7 @@ func TestSynctestWaitTimeoutAndConcurrentCancelDeterministically(t *testing.T) {
 			})
 		})
 
-		mgr, err := NewManager(ManagerOptions{
+		mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 			JobsDir:           filepath.Join(tmp, "jobs"),
 			MaxJobs:           1,
 			Spawner:           spawner,
@@ -109,7 +109,7 @@ func TestSynctestWaitTimeoutAndConcurrentCancelDeterministically(t *testing.T) {
 			KillGrace:         200 * time.Millisecond,
 			DesktopDataDir:    filepath.Join(tmp, "desktop-data"),
 			ServerActivityDir: filepath.Join(tmp, "server-activity"),
-		})
+		}))
 		if err != nil {
 			t.Fatalf("NewManager: %v", err)
 		}

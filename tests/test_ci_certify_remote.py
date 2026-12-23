@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -22,6 +23,12 @@ from scripts import ci_certify, ci_certify_remote_worker
 from scripts.ci_certify import HeadSelection, host_platform
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
+from tests.ci_supervisor_trace import (
+    _snapshot,
+    supervisor_diagnostics,
+    traced_child,
+    traced_supervisor,
+)
 
 CI_POLICY = True
 
@@ -730,21 +737,25 @@ def test_1495_refuses_repository_local_public_https_overrides(
     assert "unmodified public HTTPS" in run.stderr
 
 
-def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
+@pytest.mark.parametrize("stop", ["disconnect", "cancel"])
+@pytest.mark.parametrize("separate_group", [False, True])
+def test_972_disconnect_reaps_remote_test_children(
+    tmp_path: Path, stop: str, separate_group: bool
+) -> None:
     if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
         pytest.skip("Remote supervisor integration needs its 30 GiB disk reserve")
     child_script = (
         "import os, subprocess, sys, time; "
         "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], "
-        "start_new_session=os.name != 'nt'); "
+        f"start_new_session=os.name != 'nt' and {separate_group!r}); "
         "print(child.pid, flush=True); time.sleep(300)"
     )
     run_id = "a" * 32
     env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
-    supervisor = [sys.executable, "-u", "-c", SUPERVISOR]
+    supervisor = [sys.executable, "-u", "-c", traced_supervisor(SUPERVISOR)]
 
     def request(identifier: str, script: str) -> str:
-        return json.dumps({"id": identifier, "script": script}) + "\n"
+        return json.dumps({"id": identifier, "script": traced_child(script)}) + "\n"
 
     with subprocess.Popen(
         supervisor,
@@ -759,23 +770,35 @@ def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
         process.stdin.write(request(run_id, child_script))
         process.stdin.flush()
         pid = int(process.stdout.readline())
-        retry = subprocess.run(
+        with subprocess.Popen(
             supervisor,
             env=env,
-            input=request("b" * 32, "print('retry bootstrapped')"),
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
-            timeout=15,
-            check=False,
-        )
-        assert retry.returncode == 2
-        assert "Another remote certification" in retry.stdout
-        assert "retry bootstrapped" not in retry.stdout
-        process.stdin.close()
-        assert process.wait(timeout=15) == 2
+        ) as retry:
+            try:
+                with supervisor_diagnostics(retry, tmp_path):
+                    refused, _ = retry.communicate(
+                        request("b" * 32, "print('retry bootstrapped')"), timeout=15
+                    )
+            except subprocess.TimeoutExpired:
+                retry.kill()
+                raise
+            assert retry.returncode == 2
+            assert "Another remote certification" in refused
+            assert "retry bootstrapped" not in refused
+        if stop == "disconnect":
+            process.stdin.close()
+        else:
+            control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
+            (control / (run_id + ".cancel")).touch()
+        with supervisor_diagnostics(process, tmp_path):
+            assert process.wait(timeout=15) == 2
         output = process.stdout.read()
-    assert "disconnected" in output
+    assert ("disconnected" if stop == "disconnect" else "cancelled") in output
     control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
     assert (control / (run_id + ".done")).is_file()
     with subprocess.Popen(
@@ -790,7 +813,8 @@ def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
         retry_process.stdin.write(request("c" * 32, "print('retry bootstrapped')"))
         retry_process.stdin.flush()
         assert retry_process.stdout.readline().strip() == "retry bootstrapped"
-        assert retry_process.wait(timeout=15) == 0
+        with supervisor_diagnostics(retry_process, tmp_path):
+            assert retry_process.wait(timeout=15) == 0
     if sys.platform == "win32":
         rows = subprocess.check_output(
             ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
@@ -1147,3 +1171,214 @@ def test_2820_optional_only_native_layer_refuses_go_gap_before_tests(
     message = str(caught.value)
     assert "Offline daemon Go module cache" in message
     assert "reference" not in message
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process identity")
+def test_3010_exited_child_pid_reuse_is_not_signalled(tmp_path: Path) -> None:
+    if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
+        pytest.skip("Remote supervisor integration needs its 30 GiB disk reserve")
+    ready = tmp_path / "ps-ready"
+    record = tmp_path / "child-row"
+    with subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(300)"],
+        start_new_session=True,
+    ) as unrelated:
+        try:
+            fake_ps = tmp_path / "ps"
+            fake_ps.write_text(
+                f"#!{sys.executable}\n"
+                "import os, pathlib, subprocess\n"
+                f"record = pathlib.Path({str(record)!r})\n"
+                "if record.exists():\n"
+                "    pid, parent, group, state, started = record.read_text().split(maxsplit=4)\n"
+                "    started = 'different birth time'\n"
+                f"    print(pid, 1, {unrelated.pid}, state, started)\n"
+                "else:\n"
+                f"    rows = subprocess.check_output([{shutil.which('ps')!r}, '-axo', "
+                "'pid=,ppid=,pgid=,stat=,lstart='], text=True)\n"
+                "    for row in rows.splitlines():\n"
+                "        pid, parent, group, state, started = row.split(maxsplit=4)\n"
+                "        if int(parent) == os.getppid() and int(pid) != os.getpid():\n"
+                "            record.write_text(row)\n"
+                "            print(row)\n"
+                f"    pathlib.Path({str(ready)!r}).touch()\n",
+                encoding="utf-8",
+            )
+            fake_ps.chmod(0o755)
+            script = (
+                "import pathlib, time\n"
+                f"while not pathlib.Path({str(ready)!r}).exists(): time.sleep(0.01)\n"
+                "time.sleep(0.2)\n"
+                "print('child finished', flush=True)\n"
+            )
+            run_id = "e" * 32
+            with subprocess.Popen(
+                [sys.executable, "-u", "-c", SUPERVISOR],
+                env={
+                    **os.environ,
+                    "HOME": str(tmp_path),
+                    "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+                },
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+            ) as process:
+                assert process.stdin is not None and process.stdout is not None
+                process.stdin.write(json.dumps({"id": run_id, "script": script}) + "\n")
+                process.stdin.flush()
+                assert process.stdout.readline().strip() == "child finished"
+                assert process.wait(timeout=15) == 0, process.stdout.read()
+            assert unrelated.poll() is None
+            control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
+            assert (control / (run_id + ".done")).is_file()
+        finally:
+            if unrelated.poll() is None:
+                unrelated.kill()
+            unrelated.wait(timeout=5)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process group cleanup")
+@pytest.mark.parametrize(
+    ("confirmed", "exit_phase"),
+    [(False, "after"), (True, "after"), (True, "loop"), (True, "cleanup")],
+)
+def test_3010_exited_child_group_cleanup_requires_confirmation(
+    tmp_path: Path,
+    confirmed: bool,
+    exit_phase: str,
+) -> None:
+    if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
+        pytest.skip("Remote supervisor integration needs its 30 GiB disk reserve")
+    ready = tmp_path / "descendant-pid"
+    record = tmp_path / "descendant-row"
+    stopped = tmp_path / "descendant-stopped"
+    run_id = "f" * 32
+    done = (
+        tmp_path / "src/wgsextract-cli/out/certify/remote-control" / (run_id + ".done")
+    )
+    fake_ps = tmp_path / "ps"
+    fake_ps.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, subprocess, time\n"
+        f"ready = pathlib.Path({str(ready)!r})\n"
+        f"record = pathlib.Path({str(record)!r})\n"
+        f"phase = {exit_phase!r}\n"
+        f"done = pathlib.Path({str(done)!r})\n"
+        "while not ready.exists() or not ready.read_text(): time.sleep(0.01)\n"
+        f"if record.exists() and not {confirmed!r}:\n"
+        "    print(record.read_text())\n"
+        "else:\n"
+        f"    rows = subprocess.check_output([{shutil.which('ps')!r}, '-axo', "
+        "'pid=,ppid=,pgid=,stat=,lstart='], text=True)\n"
+        "    table = {row.split()[0]: row for row in rows.splitlines()}\n"
+        "    row = table.get(ready.read_text())\n"
+        "    if not record.exists():\n"
+        "        pid, parent, rest = row.split(maxsplit=2)\n"
+        # In both race cases the supervisor already saw the direct child
+        # in an earlier snapshot, before the grandchild appeared.
+        "        prior = record.with_suffix('.prior')\n"
+        "        if phase != 'after' and not prior.exists():\n"
+        "            print(table[parent])\n"
+        "            prior.touch()\n"
+        "            if phase == 'cleanup': done.with_suffix('.cancel').touch()\n"
+        "            raise SystemExit\n"
+        # During cleanup the grandchild is already reparented, so only
+        # signalling the previously observed child's group can stop it.
+        "        if phase == 'cleanup': rows = rows.replace(row, f'{pid} 1 {rest}')\n"
+        "        record.write_text(row)\n"
+        # Hold this snapshot until the direct child has exited but cannot
+        # yet be reaped by the supervisor, which is waiting for our output.
+        "        if phase != 'after':\n"
+        f"            while not subprocess.check_output([{shutil.which('ps')!r}, '-o', "
+        "'stat=', '-p', parent], text=True).strip().startswith('Z'): time.sleep(0.01)\n"
+        "    elif row is None or row.split()[3].startswith('Z'):\n"
+        "        assert not done.exists()\n"
+        f"        pathlib.Path({str(stopped)!r}).touch()\n"
+        "    print(rows, end='')\n",
+        encoding="utf-8",
+    )
+    fake_ps.chmod(0o755)
+    # The race cases must also terminate on a broken supervisor that misses
+    # the descendant and writes .done without signalling it.
+    sleeper = (
+        "import pathlib, time\ndeadline = time.monotonic() + 300\n"
+        f"while time.monotonic() < deadline and not pathlib.Path({str(done)!r}).exists(): time.sleep(0.1)"
+        if exit_phase != "after"
+        else "import time; time.sleep(300)"
+    )
+    script = (
+        "import pathlib, subprocess, sys, time\n"
+        f"child = subprocess.Popen([sys.executable, '-c', {sleeper!r}])\n"
+        f"pathlib.Path({str(ready)!r}).write_text(str(child.pid))\n"
+        f"while not pathlib.Path({str(record)!r}).exists(): time.sleep(0.01)\n"
+        "time.sleep(0.2)\n"
+        "print('child finished', flush=True)\n"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-u", "-c", SUPERVISOR],
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+        },
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+    ) as process:
+        assert process.stdin is not None and process.stdout is not None
+        process.stdin.write(json.dumps({"id": run_id, "script": script}) + "\n")
+        process.stdin.flush()
+        if exit_phase == "cleanup":
+            assert "cancelled" in process.stdout.readline()
+        assert process.stdout.readline().strip() == "child finished"
+        code = process.wait(timeout=15)
+        output = process.stdout.read()
+    assert done.exists() is confirmed
+    assert stopped.exists() is confirmed
+    if confirmed:
+        assert code == (2 if exit_phase == "cleanup" else 0), output
+    else:
+        assert code != 0
+        assert "POSIX process-group termination not confirmed" in output
+    status = subprocess.run(
+        [shutil.which("ps") or "ps", "-o", "stat=", "-p", ready.read_text()],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert not status.stdout.strip() or status.stdout.strip().startswith("Z")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process table snapshot")
+@pytest.mark.parametrize("stall", ["launch", "running"])
+def test_3010_timeout_snapshot_does_not_wait_for_stuck_ps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stall: str
+) -> None:
+    release = threading.Event()
+    killed = threading.Event()
+
+    class StuckPs:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            if stall == "launch":
+                release.wait()
+
+        def poll(self) -> None:
+            return None
+
+        def kill(self) -> None:
+            killed.set()
+
+    monkeypatch.setattr(subprocess, "Popen", StuckPs)
+    try:
+        note = _snapshot(os.getpid(), tmp_path)
+        assert "snapshot timed out" in note
+        if stall == "launch":
+            assert not killed.is_set()
+    finally:
+        release.set()
+    assert killed.wait(10)

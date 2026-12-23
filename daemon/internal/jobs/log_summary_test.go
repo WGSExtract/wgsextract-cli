@@ -240,12 +240,12 @@ func TestManagerUnexpectedExitEnrichesAndRedactsErrorFromLogTail(t *testing.T) {
 		},
 	}
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir:          dir,
 		Spawner:           spawner,
 		DesktopDataDir:    filepath.Join(dir, "desktop"),
 		ServerActivityDir: filepath.Join(dir, "activity"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

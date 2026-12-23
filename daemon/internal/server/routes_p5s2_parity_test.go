@@ -180,13 +180,13 @@ func startParityTestServer(
 ) (*Server, *httptest.Server, string, *jobs.Manager, *library.Service) {
 	t.Helper()
 	stateDir := realServerTempDir(t)
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:           filepath.Join(stateDir, "jobs"),
 		Allowed:           allowed,
 		Spawner:           spawner,
 		DesktopDataDir:    filepath.Join(stateDir, "desktop"),
 		ServerActivityDir: filepath.Join(stateDir, "activity"),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -532,13 +532,13 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 	}
 
 	stateDir := t.TempDir()
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:           filepath.Join(stateDir, "jobs"),
 		Allowed:           []string{allowedDir},
 		Spawner:           spawner,
 		DesktopDataDir:    filepath.Join(stateDir, "desktop"),
 		ServerActivityDir: filepath.Join(stateDir, "activity"),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

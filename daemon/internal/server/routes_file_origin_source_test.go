@@ -142,13 +142,13 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 		return curTime
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: filepath.Join(base, "jobs"),
 		Allowed: []string{allowedDir},
 		MaxJobs: 4,
 		Now:     nowFn,
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,13 +388,13 @@ func TestGuidedSourceLookupFileDetailQCOperationsFingerprintVerified(t *testing.
 		return curTime
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: filepath.Join(base, "jobs"),
 		Allowed: []string{allowedDir},
 		MaxJobs: 4,
 		Now:     nowFn,
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

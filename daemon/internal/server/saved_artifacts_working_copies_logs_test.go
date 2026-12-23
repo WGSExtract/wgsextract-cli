@@ -279,11 +279,11 @@ func TestRemoteSavedReportAndVariantsRedactPathsAndPinIdentity(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,10 +473,10 @@ func TestWorkingCopiesReflectRevokedRootsWithoutRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{rootA, rootB},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,10 +585,10 @@ func TestMixedModeRestartDefersWhenUpstreamBusyOrUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: filepath.Join(base, "jobs"),
 		Allowed: []string{},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -720,20 +720,20 @@ func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing
 		},
 	}
 
-	mgr1, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr1, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: filepath.Join(base, "jobs1"),
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer mgr1.Close(context.Background())
 
-	mgr2, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr2, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: filepath.Join(base, "jobs2"),
 		Allowed: []string{allowedDir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -987,13 +987,13 @@ func TestGuidedSourceLookupSampleIdentityAndLatestFinishOrder(t *testing.T) {
 		return curTime
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: filepath.Join(base, "jobs"),
 		Allowed: []string{allowedDir},
 		MaxJobs: 4,
 		Now:     nowFn,
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1185,11 +1185,11 @@ func TestNativeLogDownloadSharesETagAndIfRangeParity(t *testing.T) {
 			return map[string]any{"schema": "wgsextract.result/1", "command": "tools list", "status": "ok", "exit_code": 0}
 		},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: filepath.Join(base, "jobs"),
 		Allowed: []string{},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

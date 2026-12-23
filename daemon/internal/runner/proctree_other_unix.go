@@ -6,16 +6,27 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
 
+// processStatusCommand keeps both process-table and child probes on the same
+// system tool on Darwin, even when the daemon has a restricted PATH.
+var processStatusCommand = func(ctx context.Context, args ...string) *exec.Cmd {
+	executable := "ps"
+	if runtime.GOOS == "darwin" {
+		executable = "/bin/ps"
+	}
+	return exec.CommandContext(ctx, executable, args...)
+}
+
 func listProcesses() ([]procEntry, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ps", "-axo", "pid=,ppid=,pgid=,stat=")
+	cmd := processStatusCommand(ctx, "-axo", "pid=,ppid=,pgid=,stat=")
 	raw, err := cmd.Output()
 	if err != nil {
 		return nil, false
@@ -47,7 +58,7 @@ func listProcesses() ([]procEntry, bool) {
 func probeDirectChildLiveness(pid int) ChildLiveness {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ps", "-o", "stat=", "-p", strconv.Itoa(pid))
+	cmd := processStatusCommand(ctx, "-o", "stat=", "-p", strconv.Itoa(pid))
 	raw, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError

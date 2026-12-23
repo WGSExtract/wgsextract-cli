@@ -455,13 +455,13 @@ func TestNativeJobReceiptExactNsClosesSameSecondInvalidationHole(t *testing.T) {
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		MaxJobs: 2,
 		Now:     nowFn,
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,12 +552,12 @@ func TestNativeJobReceiptExactNsClosesSameSecondInvalidationHole(t *testing.T) {
 	if err := mgr.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	reloadedMgr, err := jobs.NewManager(jobs.ManagerOptions{
+	reloadedMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		MaxJobs: 2,
 		Now:     nowFn,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,842 @@
+[
+  {
+    "tool": "samtools",
+    "output": "samtools 1.25",
+    "expected": "samtools 1.25",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "bcftools",
+    "output": "bcftools 1.25",
+    "expected": "bcftools 1.25",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "tabix",
+    "output": "tabix (htslib) 1.25",
+    "expected": "tabix (htslib) 1.25",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "bgzip",
+    "output": "bgzip (htslib) 1.25",
+    "expected": "bgzip (htslib) 1.25",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "bwa",
+    "output": "Version: 0.7.19-r1273",
+    "expected": "Version: 0.7.19-r1273",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "python3",
+    "output": "Python 3.13.16",
+    "expected": "Python 3.13.16",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "tar",
+    "output": "tar (GNU tar) 1.35",
+    "expected": "tar (GNU tar) 1.35",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "bwa-mem2",
+    "output": "2.2.1",
+    "expected": "2.2.1",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "bwa-mem3",
+    "output": "0.16.0",
+    "expected": "0.16.0",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "minimap2",
+    "output": "2.31-r1302",
+    "expected": "2.31-r1302",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "samblaster",
+    "output": "samblaster: Version 0.1.26",
+    "expected": "samblaster: Version 0.1.26",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "fastp",
+    "output": "fastp 1.4.0",
+    "expected": "fastp 1.4.0",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "fastqc",
+    "output": "FastQC v0.13.0",
+    "expected": "FastQC v0.13.0",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "multiqc",
+    "output": "multiqc, version 1.35",
+    "expected": "multiqc, version 1.35",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "delly",
+    "output": "Delly version: v2.8.2",
+    "expected": "Delly version: v2.8.2",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "mosdepth",
+    "output": "mosdepth 0.3.14",
+    "expected": "mosdepth 0.3.14",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "freebayes",
+    "output": "version:  v1.3.10",
+    "expected": "version:  v1.3.10",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "vep",
+    "output": "ensembl-vep          : 116.3",
+    "expected": "ensembl-vep          : 116.3",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "vep-rs",
+    "output": "vep 0.5.0",
+    "expected": "vep 0.5.0",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "fastvep",
+    "output": "fastvep 0.5.0",
+    "expected": "fastvep 0.5.0",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "run_clair3.sh",
+    "output": "Clair3 v2.0.6",
+    "expected": "Clair3 v2.0.6",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "modkit",
+    "output": "modkit 0.6.4",
+    "expected": "modkit 0.6.4",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "verifybamid2",
+    "output": "Version:2.0.3",
+    "expected": "Version:2.0.3",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "somalier",
+    "output": "somalier version: 0.3.7",
+    "expected": "somalier version: 0.3.7",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "plink2",
+    "output": "PLINK v2.0.0-b.1.4 64-bit (7 Nov 2026)",
+    "expected": "PLINK v2.0.0-b.1.4 64-bit (7 Nov 2026)",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "whatshap",
+    "output": "2.8",
+    "expected": "2.8",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "longphase",
+    "output": "LongPhase Ver 2.1.1",
+    "expected": "LongPhase Ver 2.1.1",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "curl",
+    "output": "curl 8.23.0 (aarch64-conda-linux-gnu) libcurl/8.23.0 OpenSSL/3.6.5 zlib/1.3.2 zstd/1.5.7 libpsl/0.23.1 libssh2/1.11.1 nghttp2/1.71.0 mit-krb5/1.22.2",
+    "expected": "curl 8.23.0 (aarch64-conda-linux-gnu) libcurl/8.23.0 OpenSSL/3.6.5 zlib/1.3.2 zstd/1.5.7 libpsl/0.23.1 libssh2/1.11.1 nghttp2/1.71.0 mit-krb5/1.22.2",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "java",
+    "output": "openjdk 25.0.1-internal 2025-10-21",
+    "expected": "openjdk 25.0.1-internal 2025-10-21",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "haplogrep3",
+    "output": "Haplogrep 3 3.2.2",
+    "expected": "Haplogrep 3 3.2.2",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "haplocheck",
+    "output": "haplocheck 1.3.3",
+    "expected": "haplocheck 1.3.3",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "htsfile",
+    "output": "htsfile (htslib) 1.25",
+    "expected": "htsfile (htslib) 1.25",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "paraphase",
+    "output": "3.3.1",
+    "expected": "3.3.1",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "run-t1k",
+    "output": "T1K v1.0.10-r263 usage: ./run-t1k [OPTIONS]:",
+    "expected": "T1K v1.0.10-r263 usage: ./run-t1k [OPTIONS]:",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "ExpansionHunter",
+    "output": "2026-12-22T09:51:43,[Starting ExpansionHunter v5.0.0]",
+    "expected": "ExpansionHunter v5.0.0",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "LongTR",
+    "output": "LongTR version 638942f-dirty",
+    "expected": "LongTR version 638942f-dirty",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "strkit",
+    "output": "0.25.0",
+    "expected": "0.25.0",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "java17",
+    "output": "openjdk 17.0.21.1-internal 2026-11-17",
+    "expected": "openjdk 17.0.21.1-internal 2026-11-17",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "samtools",
+    "output": "samtools 1.25",
+    "expected": "samtools 1.25",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "bcftools",
+    "output": "bcftools 1.25",
+    "expected": "bcftools 1.25",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "tabix",
+    "output": "tabix (htslib) 1.25",
+    "expected": "tabix (htslib) 1.25",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "bgzip",
+    "output": "bgzip (htslib) 1.25",
+    "expected": "bgzip (htslib) 1.25",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "bwa",
+    "output": "Version: 0.7.19-r1273",
+    "expected": "Version: 0.7.19-r1273",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "tar",
+    "output": "tar (GNU tar) 1.35",
+    "expected": "tar (GNU tar) 1.35",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "bwa-mem2",
+    "output": "2.2.1",
+    "expected": "2.2.1",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "bwa-mem3",
+    "output": "0.16.0",
+    "expected": "0.16.0",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "minimap2",
+    "output": "2.31-r1302",
+    "expected": "2.31-r1302",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "sniffles",
+    "output": "Sniffles2, Version 2.8.1",
+    "expected": "Sniffles2, Version 2.8.1",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "samblaster",
+    "output": "samblaster: Version 0.1.26",
+    "expected": "samblaster: Version 0.1.26",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "fastp",
+    "output": "fastp 1.4.0",
+    "expected": "fastp 1.4.0",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "fastqc",
+    "output": "FastQC v0.13.0",
+    "expected": "FastQC v0.13.0",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "multiqc",
+    "output": "multiqc, version 1.35",
+    "expected": "multiqc, version 1.35",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "delly",
+    "output": "Delly version: v2.8.2",
+    "expected": "Delly version: v2.8.2",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "mosdepth",
+    "output": "mosdepth 0.3.14",
+    "expected": "mosdepth 0.3.14",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "freebayes",
+    "output": "version:  v1.3.10",
+    "expected": "version:  v1.3.10",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "vep",
+    "output": "ensembl-vep          : 116.3",
+    "expected": "ensembl-vep          : 116.3",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "vep-rs",
+    "output": "vep 0.5.0",
+    "expected": "vep 0.5.0",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "fastvep",
+    "output": "fastvep 0.5.0",
+    "expected": "fastvep 0.5.0",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "gatk",
+    "output": "The Genome Analysis Toolkit (GATK) v4.6.2.0",
+    "expected": "The Genome Analysis Toolkit (GATK) v4.6.2.0",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "rgatk",
+    "output": "rgatk 0.1.0",
+    "expected": "rgatk 0.1.0",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "run_clair3.sh",
+    "output": "Clair3 v2.0.6",
+    "expected": "Clair3 v2.0.6",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "modkit",
+    "output": "modkit 0.6.4",
+    "expected": "modkit 0.6.4",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "verifybamid2",
+    "output": "Version:2.0.3",
+    "expected": "Version:2.0.3",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "somalier",
+    "output": "somalier version: 0.3.7",
+    "expected": "somalier version: 0.3.7",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "plink2",
+    "output": "PLINK v2.0.0-b.1.4 M1 (7 Nov 2026)",
+    "expected": "PLINK v2.0.0-b.1.4 M1 (7 Nov 2026)",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "whatshap",
+    "output": "2.8",
+    "expected": "2.8",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "longphase",
+    "output": "LongPhase Ver 2.1.1",
+    "expected": "LongPhase Ver 2.1.1",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "curl",
+    "output": "curl 8.23.0 (aarch64-apple-darwin20.0.0) libcurl/8.23.0 OpenSSL/3.6.5 zlib/1.3.2 zstd/1.6.0 libpsl/0.23.1 libssh2/1.11.1 nghttp2/1.71.0 mit-krb5/1.22.2",
+    "expected": "curl 8.23.0 (aarch64-apple-darwin20.0.0) libcurl/8.23.0 OpenSSL/3.6.5 zlib/1.3.2 zstd/1.6.0 libpsl/0.23.1 libssh2/1.11.1 nghttp2/1.71.0 mit-krb5/1.22.2",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "java",
+    "output": "openjdk 27.0.1.1 2026-11-17",
+    "expected": "openjdk 27.0.1.1 2026-11-17",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "haplogrep3",
+    "output": "Haplogrep 3 3.2.2",
+    "expected": "Haplogrep 3 3.2.2",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "haplocheck",
+    "output": "haplocheck 1.3.3",
+    "expected": "haplocheck 1.3.3",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "htsfile",
+    "output": "htsfile (htslib) 1.25",
+    "expected": "htsfile (htslib) 1.25",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "pharmcat_python",
+    "output": "Python 3.12.16",
+    "expected": "Python 3.12.16",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "paraphase",
+    "output": "3.3.1",
+    "expected": "3.3.1",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "run-t1k",
+    "output": "T1K v1.0.10-r263 usage: ./run-t1k [OPTIONS]:",
+    "expected": "T1K v1.0.10-r263 usage: ./run-t1k [OPTIONS]:",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "ExpansionHunter",
+    "output": "2026-12-22T10:31:15,[Starting ExpansionHunter v5.0.0]",
+    "expected": "ExpansionHunter v5.0.0",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "LongTR",
+    "output": "LongTR version 638942f-dirty",
+    "expected": "LongTR version 638942f-dirty",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "strkit",
+    "output": "0.25.0",
+    "expected": "0.25.0",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "java17",
+    "output": "openjdk 17.0.21.1 2026-11-17 LTS",
+    "expected": "openjdk 17.0.21.1 2026-11-17 LTS",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "discvrseq",
+    "output": "Version: 1.3.92",
+    "expected": "Version: 1.3.92",
+    "source": "macOS Apple silicon fleet report"
+  },
+  {
+    "tool": "tar",
+    "output": "bsdtar 3.7.4 - libarchive 3.7.4 zlib/1.2.13",
+    "expected": "bsdtar 3.7.4 - libarchive 3.7.4 zlib/1.2.13",
+    "source": "documented bsdtar --version format (libarchive)"
+  },
+  {
+    "tool": "cyrius_python",
+    "output": "Python 3.12.16",
+    "expected": "Python 3.12.16",
+    "source": "documented Python --version; cyrius interpreter alias"
+  },
+  {
+    "tool": "java",
+    "output": "openjdk 25 2025-09-16",
+    "expected": "openjdk 25 2025-09-16",
+    "source": "documented OpenJDK GA banner"
+  },
+  {
+    "tool": "java17",
+    "output": "openjdk 17 2021-09-14",
+    "expected": "openjdk 17 2021-09-14",
+    "source": "documented OpenJDK GA banner"
+  },
+  {
+    "tool": "java",
+    "output": "java 25 2025-09-16",
+    "expected": "java 25 2025-09-16",
+    "source": "documented JDK GA banner"
+  },
+  {
+    "tool": "bonefish",
+    "output": "bonefish 0.5.0",
+    "expected": "bonefish 0.5.0",
+    "source": "tests/test_pacbio_realign.py"
+  },
+  {
+    "tool": "pbmm2",
+    "output": "pbmm2 1.13.0",
+    "expected": "pbmm2 1.13.0",
+    "source": "tests/test_align_read_files.py"
+  },
+  {
+    "tool": "pbsv",
+    "output": "pbsv 2.9.0",
+    "expected": "pbsv 2.9.0",
+    "source": "documented pbsv --version format"
+  },
+  {
+    "tool": "sambamba",
+    "output": "sambamba 1.0.1",
+    "expected": "sambamba 1.0.1",
+    "source": "documented sambamba --version format"
+  },
+  {
+    "tool": "dorado",
+    "output": "dorado 2.2.0",
+    "expected": "dorado 2.2.0",
+    "source": "tests/test_deps_host.py"
+  },
+  {
+    "tool": "run_deepvariant",
+    "output": "1.10.0",
+    "expected": "1.10.0",
+    "source": "tests/test_dependency_probes.py"
+  },
+  {
+    "tool": "wgse-deepvariant",
+    "output": "deepvariant 0.2.0",
+    "expected": "deepvariant 0.2.0",
+    "source": "tests/test_dependency_probes.py"
+  },
+  {
+    "tool": "granite",
+    "output": "granite (0.5.0)",
+    "expected": "granite (0.5.0)",
+    "source": "Existing test fixture (not a fleet capture)"
+  },
+  {
+    "tool": "gatk",
+    "output": "The Genome Analysis Toolkit v4.6.2.0",
+    "expected": "The Genome Analysis Toolkit v4.6.2.0",
+    "source": "tests/test_dependency_probes.py"
+  },
+  {
+    "tool": "gatk",
+    "output": "rgatk 0.1.0",
+    "expected": "rgatk 0.1.0",
+    "source": "tests/test_dependency_probes.py"
+  },
+  {
+    "tool": "java",
+    "output": "openjdk version \"25.0.1\" 2025-10-21",
+    "expected": "openjdk version \"25.0.1\" 2025-10-21",
+    "source": "tests/test_dependency_probes.py"
+  },
+  {
+    "tool": "spectre",
+    "output": "Matplotlib is building the font cache; this may take a moment.\nspectre::2026-12-22 09:51:37,585::INFO::spectre.spectre>  Spectre input: version\nspectre::2026-12-22 09:51:37,585::INFO::spectre.spectre>  Spectre version: 0.2.1",
+    "expected": "Spectre version: 0.2.1",
+    "source": "recorded Spectre startup; tests/test_dependency_probes.py"
+  },
+  {
+    "tool": "spectre",
+    "output": "requires Python > 3.8",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "requires Python >= 3.8",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "Warning: Python 3.12.16 is required",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "warning 3.8",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "Error loading library 1.2",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "Traceback (most recent call last):",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "File \"/opt/python3.12/tool.py\", line 10",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "/opt/tool/3.8/bin",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "C:\\tools\\3.8\\tool.exe",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "https://example.org/3.8",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "2026.12.22 10:30:45",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "2026-12-22T10:30:45.123",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "usage: tool 3.8 [OPTIONS]",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "Usage: tool --version",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "Building cache for 12 fonts",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "OpenJDK 64-Bit Server VM",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "requires Python > version 3.8",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "> 3.8",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "unlisted 3.8 requires Python 3.12",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "unlisted 3.8 warning: incomplete installation",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "samtools",
+    "output": "Preparing cache\nsamtools 1.25",
+    "expected": "samtools 1.25",
+    "source": "tier precedence regression"
+  },
+  {
+    "tool": "samtools",
+    "output": "helper 1.2\nsamtools 1.25",
+    "expected": "samtools 1.25",
+    "source": "tier precedence regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "unlisted 3.8",
+    "expected": "unlisted 3.8",
+    "source": "tier precedence regression"
+  },
+  {
+    "tool": "samtools",
+    "output": "3.8",
+    "expected": "3.8",
+    "source": "tier precedence regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "openjdk 25 2025-09-16",
+    "expected": "Unknown",
+    "source": "undotted GA only for Java tools regression"
+  },
+  {
+    "tool": "cnvpytor",
+    "output": "usage: cnvpytor [-h] [-version] [-root ROOT [ROOT ...]] [-download]",
+    "expected": "Unknown",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "vep-cache-builder",
+    "output": "Build VEP JSON transcript cache from Ensembl GFF3 + protein FASTA",
+    "expected": "Unknown",
+    "source": "Linux ARM64 fleet report"
+  },
+  {
+    "tool": "spectre",
+    "output": "Using Python 3.12.1",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "Loading libfoo 2.3",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "Compiled with htslib 1.21",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "this tool was tested with samtools 1.20",
+    "expected": "Unknown",
+    "source": "negative diagnostic regression"
+  },
+  {
+    "tool": "spectre",
+    "output": "Unlisted Variant Tool 3.8",
+    "expected": "Unlisted Variant Tool 3.8",
+    "source": "multiword fallback regression"
+  },
+  {
+    "tool": "samtools",
+    "output": "libfoo 2.3\nsamtools 1.25",
+    "expected": "samtools 1.25",
+    "source": "dependency banner order regression"
+  },
+  {
+    "tool": "samtools",
+    "output": "samtools 1.25\nlibfoo 2.3",
+    "expected": "samtools 1.25",
+    "source": "dependency banner order regression"
+  },
+  {
+    "tool": "vep-rs",
+    "output": "libfoo 2.3\nvep 0.5.0",
+    "expected": "vep 0.5.0",
+    "source": "dependency banner order regression"
+  },
+  {
+    "tool": "vep-rs",
+    "output": "vep 0.5.0\nlibfoo 2.3",
+    "expected": "vep 0.5.0",
+    "source": "dependency banner order regression"
+  },
+  {
+    "tool": "bwa-mem3",
+    "output": "libfoo 2.3\n0.16.0",
+    "expected": "0.16.0",
+    "source": "dependency banner order regression"
+  },
+  {
+    "tool": "bwa-mem3",
+    "output": "0.16.0\nlibfoo 2.3",
+    "expected": "0.16.0",
+    "source": "dependency banner order regression"
+  },
+  {
+    "tool": "samtools",
+    "output": "libfoo 2.3",
+    "expected": "Unknown",
+    "source": "version-gated tool cannot use unnamed fallback regression"
+  },
+  {
+    "tool": "samtools",
+    "output": "Version: 2.3\nsamtools 1.25",
+    "expected": "samtools 1.25",
+    "source": "#2969 round-2 named-before-labelled regression"
+  },
+  {
+    "tool": "samtools",
+    "output": "Version: 0.1.19",
+    "expected": "Version: 0.1.19",
+    "source": "samtools 0.1.x documented labelled banner"
+  },
+  {
+    "tool": "bwa-mem3",
+    "output": "libfoo 2.3",
+    "expected": "Unknown",
+    "source": "#2969 round-2 dependency-only version-gate regression"
+  },
+  {
+    "tool": "granite",
+    "output": "granite (0.5.1) is a collection of software to work with genomic variants. The",
+    "expected": "granite (0.5.1) is a collection of software to work with genomic variants. The",
+    "source": "Recorded optional sweep (Linux ARM64)"
+  }
+]

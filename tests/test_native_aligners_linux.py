@@ -688,6 +688,7 @@ def test_linux_wgse_bwa_mem3_goes_ahead_of_wgse_bwa_on_cuda(
     [
         (None, "bwa-mem3 mem --compat=bwa-mem ", "bwa-mem3"),
         ("print('0.15.0')\n", "bwa mem ", "bwa"),
+        ("print('Preparing cache')\n", "bwa mem ", "bwa"),
     ],
 )
 def test_linux_unusable_wgse_bwa_mem3_warns_naming_what_aligns_instead(
@@ -711,6 +712,9 @@ def test_linux_unusable_wgse_bwa_mem3_warns_naming_what_aligns_instead(
         "path": str(build),
         "aligner": aligner,
     }
+    if bioconda == "print('Preparing cache')\n":
+        assert "no recognizable version" in warnings["bwa-mem3"].message
+        assert "Unknown" not in warnings["bwa-mem3"].message
 
 
 @pytest.mark.usefixtures("linux_x86_64", "glibc_2_44")

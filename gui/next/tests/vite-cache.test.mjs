@@ -179,18 +179,18 @@ test(
       const seedEntries = readdirSync(nodeModules).filter((name) => name.startsWith(seedName));
       assert.deepEqual(seedEntries, [seedName], "Loser staging directories must be cleaned up");
       assert.equal(new Set(clones.map((c) => c.dir)).size, 3, "Each preview must receive a distinct cacheDir");
-      const seedIno = statSync(path.join(privateSeed, "deps", "_metadata.json")).ino;
-      const seedSvelteIno = statSync(path.join(privateSeed, "_svelte_metadata.json")).ino;
+      const seedIno = statSync(path.join(privateSeed, "deps", "_metadata.json"), { bigint: true }).ino;
+      const seedSvelteIno = statSync(path.join(privateSeed, "_svelte_metadata.json"), { bigint: true }).ino;
       for (const clone of clones) {
         assert.equal(hasSeedArtifacts(clone.dir), true);
         // _svelte_metadata.json must be copied (separate inode) because vite-plugin-svelte rewrites it in place.
-        assert.notEqual(statSync(path.join(clone.dir, "_svelte_metadata.json")).ino, seedSvelteIno);
+        assert.notEqual(statSync(path.join(clone.dir, "_svelte_metadata.json"), { bigint: true }).ino, seedSvelteIno);
       }
       // Subsequent call must reuse the existing published seed without rebuilding it.
       const warmClone = await preparePreviewCache(nextRoot, t.signal, { seedDir: privateSeed, warmSeed });
       try {
         assert.equal(warmCalls, 3);
-        assert.equal(statSync(path.join(privateSeed, "deps", "_metadata.json")).ino, seedIno);
+        assert.equal(statSync(path.join(privateSeed, "deps", "_metadata.json"), { bigint: true }).ino, seedIno);
       } finally {
         warmClone.cleanup();
       }
@@ -467,14 +467,14 @@ test(
             },
           });
           const runMetaPath = path.join(clone.dir, "deps", "_metadata.json");
-          const preStartMetaIno = statSync(runMetaPath).ino;
+          const preStartMetaIno = statSync(runMetaPath, { bigint: true }).ino;
           const url = await startPreview(
             { signal: controller.signal, after: (hook) => hooks.push(hook) },
             ["--cache-dir", clone.dir, "--mock-speed", "10"]
           );
           const res = await fetch(\`\${url}/next/src/main.ts\`);
           const body = await res.text();
-          const runMetaIno = statSync(runMetaPath).ino;
+          const runMetaIno = statSync(runMetaPath, { bigint: true }).ino;
           process.send({
             type: "done",
             pid: process.pid,
@@ -501,6 +501,8 @@ test(
     const previewWorkers = Array.from({ length: 3 }, () =>
       spawn(process.execPath, ["--input-type=module", "-e", previewWorkerScript], {
         stdio: ["ignore", "ignore", "pipe", "ipc"],
+        // The workers report file identities as BigInt, which JSON messages can't carry.
+        serialization: "advanced",
       })
     );
     const previewStderr = new Map();
@@ -546,7 +548,7 @@ test(
       `Expected at least two workers to enter cold seed preparation before publication, got ${coldEntries}`
     );
 
-    const realSeedIno = statSync(path.join(realSeed, "deps", "_metadata.json")).ino;
+    const realSeedIno = statSync(path.join(realSeed, "deps", "_metadata.json"), { bigint: true }).ino;
     for (const reply of previewReplies) {
       assert.equal(
         reply.type,
