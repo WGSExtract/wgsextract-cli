@@ -3,10 +3,16 @@
 import json
 import os
 import re
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
+from tests import dependency_scan
 from tests.dependency_scan import Scan, scan_handlers, tool_vocabulary
+from tests.process_memory import release_module_caches
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import parser
@@ -19,6 +25,7 @@ from wgsextract_cli.commands._command_needs import (
 )
 from wgsextract_cli.commands._help_catalog import COMMAND_HELP
 from wgsextract_cli.commands.qc.coverage import cmd_coverage
+from wgsextract_cli.core.runtime import repo_root
 from wgsextract_cli.core.warnings import EXPECTED_TIME
 from wgsextract_cli.main import main
 
@@ -28,47 +35,51 @@ def entries() -> list[cli_help.CommandEntry]:
     return cli_help.command_index(parser.build_parser()[0])
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _drop_syntax_trees() -> Iterator[None]:
+    yield
+    release_module_caches(dependency_scan)
+
+
+def _read_scans(file: Path) -> dict[str, Scan] | None:
+    try:
+        payload = json.loads(file.read_text(encoding="utf-8"))
+        return {
+            path: Scan(**{name: set(values) for name, values in row.items()})
+            for path, row in payload.items()
+        }
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
 @pytest.fixture(scope="module")
-def scans(
-    entries: list[cli_help.CommandEntry], tmp_path_factory: pytest.TempPathFactory
-) -> dict[str, Scan]:
+def scans(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Scan]:
     cache_file = shared_basetemp_cache(tmp_path_factory, "command-needs") / "scans.json"
-    if cache_file.is_file():
-        try:
-            payload = json.loads(cache_file.read_text(encoding="utf-8"))
-            return {
-                path: Scan(
-                    set(row["checked"]),
-                    set(row["optional"]),
-                    set(row["mentioned"]),
-                    set(row["warning_keys"]),
-                )
-                for path, row in payload.items()
-            }
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-    computed = scan_handlers(
-        {entry.path: entry.parser._defaults["func"] for entry in entries}
-    )
+    if (cached := _read_scans(cache_file)) is not None:
+        return cached
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     tmp = cache_file.with_name(f"{cache_file.name}.{os.getpid()}.tmp")
-    tmp.write_text(
-        json.dumps(
-            {
-                path: {
-                    "checked": sorted(s.checked),
-                    "optional": sorted(s.optional),
-                    "mentioned": sorted(s.mentioned),
-                    "warning_keys": sorted(s.warning_keys),
-                }
-                for path, s in computed.items()
-            },
-            separators=(",", ":"),
-        ),
+    # In a child process: the syntax trees of every module the commands reach
+    # take about 300 MB, which this worker would keep for the whole run (#2977).
+    child = subprocess.run(
+        [sys.executable, "-m", "tests.dependency_scan", str(tmp)],
+        cwd=repo_root(),
+        capture_output=True,
+        text=True,
         encoding="utf-8",
     )
+    assert child.returncode == 0, child.stderr
     os.replace(tmp, cache_file)
+    computed = _read_scans(cache_file)
+    assert computed is not None
     return computed
+
+
+def test_2977_the_command_scan_leaves_no_syntax_trees_in_the_worker(
+    scans: dict[str, Scan],
+) -> None:
+    assert scans
+    assert dependency_scan._file_tree.cache_info().currsize == 0
 
 
 def test_every_runnable_command_declares_its_needs(entries):
