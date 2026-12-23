@@ -214,8 +214,15 @@ def _format_download_size(size_bytes: int) -> str:
 
 
 def _pixi_host_platform() -> str | None:
-    """Host Pixi platform for lockfile lookups (Windows ARM64 runs win-64 Pixi envs)."""
+    """Native host Pixi platform for lockfile download-size lookups."""
     if sys.platform == "win32":
+        from wgsextract_cli.core.windows_arm64 import (
+            IMAGE_FILE_MACHINE_ARM64,
+            windows_native_machine,
+        )
+
+        if windows_native_machine() == IMAGE_FILE_MACHINE_ARM64:
+            return "win-arm64"
         return "win-64"
     return managed_binaries.host_platform()
 
