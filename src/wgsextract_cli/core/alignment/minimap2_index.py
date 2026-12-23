@@ -28,8 +28,14 @@ from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.native_aligners import NativeAligner
 from wgsextract_cli.core.operation_signals import cancel_event, checkpoint
 from wgsextract_cli.core.ref_library.download_manifest import (
+    DigestCacheKey,
     digest_cache_key,
     file_digest,
+)
+from wgsextract_cli.core.ref_library.index_retirement import (
+    Pair,
+    VerifiedFile,
+    report_interrupted_removal,
 )
 from wgsextract_cli.core.ref_library.metadata_io import read_fai_lengths
 from wgsextract_cli.core.result_context import warn
@@ -129,7 +135,7 @@ def _digest(path: Path) -> str:
         raise
 
 
-def _identity(path: Path) -> tuple[object, ...]:
+def _identity(path: Path) -> DigestCacheKey:
     # Python 3.12+ stat has the full Windows 128-bit file ID. The reference
     # digest key also checks ChangeTime on the handle, not creation time.
     if sys.platform == "win32" and sys.version_info < (3, 12):
@@ -140,7 +146,7 @@ def _identity(path: Path) -> tuple[object, ...]:
     return key
 
 
-def _snapshot(ref: Path, index: Path) -> tuple[tuple[object, ...], ...]:
+def _snapshot(ref: Path, index: Path) -> tuple[DigestCacheKey, ...]:
     return tuple(
         _identity(path)
         for path in (ref, index, Path(f"{index}.json"), Path(f"{ref}.fai"))
@@ -154,7 +160,7 @@ class SavedIndex:
     index_sha256: str
     engine: str
     preset: str
-    snapshot: tuple[tuple[object, ...], ...]
+    snapshot: tuple[DigestCacheKey, ...]
 
     def parameters(self) -> dict[str, str]:
         return {
@@ -266,21 +272,23 @@ def _metadata(index: Path, preset: str) -> tuple[str, str, int]:
     return reference_digest, index_digest, size
 
 
-def owned_pair(index: Path, preset: str) -> bool:
+def owned_pair(index: Path, preset: str) -> Pair | None:
     """Check the file itself, even when its original FASTA is gone or stale."""
     manifest = Path(f"{index}.json")
     try:
         if any(p.is_symlink() or not p.is_file() for p in (index, manifest)):
-            return False
+            return None
         with online_only.reference_read(index), online_only.reference_read(manifest):
             before = (_identity(index), _identity(manifest))
             _, expected, _ = _metadata(index, preset)
-            return _digest(index) == expected and before == (
+            if _digest(index) == expected and before == (
                 _identity(index),
                 _identity(manifest),
-            )
+            ):
+                return VerifiedFile(index, before[0]), VerifiedFile(manifest, before[1])
+            return None
     except (ValueError, RecursionError, OSError, WGSExtractError):
-        return False
+        return None
 
 
 def _load(
@@ -367,6 +375,7 @@ def build_index(ref: Path, preset: str, threads: int | None) -> None:
     """Caller holds reference_work_lock through faidx, build and publication."""
     if preset not in _PARAMETERS:
         raise WGSExtractError(f"Unsupported minimap2 index preset: {preset}")
+    report_interrupted_removal(ref)
     prefix = f".{ref.name}.mmi-index-"
     for abandoned in ref.parent.glob(escape(prefix) + "*"):
         if abandoned.is_dir() and not abandoned.is_symlink():

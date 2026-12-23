@@ -38,11 +38,13 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_dict_path,
     reference_genomes_dir,
     reference_work_lock,
+    verified_indexes,
 )
 from wgsextract_cli.core.ref_library.download_manifest import (
     genome_source_manifest_folder,
     manifest_path,
 )
+from wgsextract_cli.core.ref_library.index_retirement import remove_verified_indexes
 from wgsextract_cli.core.ref_library.layout import download_dirs, downloads_dir
 from wgsextract_cli.core.results import MANIFEST_SUFFIX, manifest_path_for
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -336,7 +338,7 @@ def vep_release_paths(
 
 def genome_paths(fasta: Path) -> list[Path]:
     """What a genome leaves beside its FASTA: the FASTA, a partial download,
-    its indexes (samtools, bwa, bwa-mem2, minimap2 and dense suffix arrays),
+    its unconditional indexes (saved minimap2 files are checked separately),
     its sequence dictionary and their run manifests, and staging from an
     interrupted replacement or index build. Not its N counts, which the library bootstrap
     ships for every catalog genome."""
@@ -461,6 +463,8 @@ def remove_genome(
                         f"Another run is building {lock.name.removesuffix('.lock')}"
                         f" ({lock}); delete {name} once it has finished."
                     )
+            # Hash large index pairs before locking settings.
+            pairs = verified_indexes(fasta)
             config = get_config_path().resolve()
             try:
                 config = stack.enter_context(shared_file_lock(config, timeout=10))
@@ -515,6 +519,7 @@ def remove_genome(
                 if path.is_dir() and not path.is_symlink() and path not in staging:
                     raise WGSExtractError(f"{path} is a folder; not deleting {name}.")
             sizes = {path: _size(path) for path in found}
+            index_sizes = remove_verified_indexes(pairs)
             removed = remove([*found, *locks])
             deleted = True
     finally:
@@ -523,7 +528,7 @@ def remove_genome(
         # only those this call made.
         for guard in guards if deleted else ours:
             guard.unlink(missing_ok=True)
-    return {path: sizes[path] for path in removed if path in sizes}
+    return index_sizes | {path: sizes[path] for path in removed if path in sizes}
 
 
 def remove_test_genome(datasets: Path) -> dict[Path, int]:

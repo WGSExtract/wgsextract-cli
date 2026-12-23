@@ -452,3 +452,95 @@ def test_same_identity_on_weak_mount_never_skips_checksum(
     index.write_bytes(payload)
     assert not saved.current(str(reference))
     assert mmi.select_index(str(reference), "map-ont") is None
+
+
+@pytest.mark.parametrize("action", ["remove", "replace", "process", "cancel"])
+def test_replaced_index_kept_after_ownership_check(
+    reference, monkeypatch, action, caplog
+):
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+    from wgsextract_cli.core.ref_library import processing, removal
+
+    first = build(reference)
+    second = build(reference, "map-pb")
+    digest = mmi.file_digest
+
+    def replace_earlier(path, *args):
+        if path == second:
+            tmp = first.with_name("user.mmi")
+            tmp.write_bytes(b"user index")
+            tmp.replace(first)
+        return digest(path, *args)
+
+    monkeypatch.setattr(mmi, "file_digest", replace_earlier)
+    if action == "remove":
+        removal.remove_genome(reference.parent, reference.name)
+    elif action == "replace":
+        other = reference.with_name("replacement.fa")
+        other.write_bytes(b">other\nAG\n")
+        other.with_suffix(".dict").write_bytes(b"dict")
+        processing._publish_genome_replacement(other, reference, None)
+    elif action == "process":
+        processing._remove_genome_indexes(str(reference))
+    else:
+        processing._remove_genome_files(str(reference))
+    assert first.read_bytes() == b"user index"
+    assert Path(f"{first}.json").is_file()
+    assert "changed after verification" in caplog.text
+    assert not second.exists()
+
+
+def test_removal_verifies_index_before_settings_lock(reference, monkeypatch):
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+    from wgsextract_cli.core.ref_library import removal
+
+    index = build(reference)
+    events = []
+    digest = mmi.file_digest
+    lock = removal.shared_file_lock
+
+    def record_lock(*args, **kwargs):
+        events.append("settings")
+        return lock(*args, **kwargs)
+
+    def record_digest(path, *args):
+        if path == index:
+            events.append("digest")
+        return digest(path, *args)
+
+    monkeypatch.setattr(removal, "shared_file_lock", record_lock)
+    monkeypatch.setattr(mmi, "file_digest", record_digest)
+    removal.remove_genome(reference.parent, reference.name)
+    assert events == ["digest", "settings"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX private retirement")
+@pytest.mark.parametrize("occupied", [True, False])
+def test_retirement_restores_last_instant_swap_without_overwrite(
+    reference, monkeypatch, occupied, caplog
+):
+    from wgsextract_cli.core.ref_library import index_retirement, removal
+
+    index = build(reference)
+    move = index_retirement.rename_noreplace
+
+    def swap(source, dest):
+        if source == index:
+            new = index.with_name("new.mmi")
+            new.write_bytes(b"new")
+            new.replace(index)
+            move(source, dest)
+            if occupied:
+                index.write_bytes(b"later")
+        else:
+            move(source, dest)
+
+    monkeypatch.setattr(index_retirement, "rename_noreplace", swap)
+    removal.remove_genome(reference.parent, reference.name)
+    if occupied:
+        assert index.read_bytes() == b"later"
+        [preserved] = reference.parent.glob(".*.wgse-retiring-*")
+        assert preserved.read_bytes() == b"new"
+        assert str(preserved) in caplog.text
+    else:
+        assert index.read_bytes() == b"new"

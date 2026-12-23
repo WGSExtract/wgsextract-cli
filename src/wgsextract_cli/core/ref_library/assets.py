@@ -33,6 +33,10 @@ from wgsextract_cli.core.paths import (
     expand_path,
     is_cloud_offline_path,
 )
+from wgsextract_cli.core.ref_library.index_retirement import (
+    Pair,
+    report_interrupted_removal,
+)
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.ref_library.metadata_io import (
     DISCLOSURE_PROBE as DISCLOSURE_PROBE,
@@ -109,16 +113,21 @@ GENOME_SIDECARS = (
 )  # fmt: skip
 
 
-def managed_genome_files(fasta: Path) -> Iterator[Path]:
-    """Deletion candidates under the reference lock. MMI names alone are not ownership."""
+def verified_indexes(fasta: Path) -> list[Pair]:
+    report_interrupted_removal(fasta)
+    pairs = []
     for preset in MINIMAP2_INDEX_PRESETS:
         index = Path(f"{fasta}.{preset}.mmi")
         if index.is_file():
             from wgsextract_cli.core.alignment.minimap2_index import owned_pair
 
-            if owned_pair(index, preset):
-                yield index
-                yield Path(f"{index}.json")
+            if pair := owned_pair(index, preset):
+                pairs.append(pair)
+    return pairs
+
+
+def managed_genome_files(fasta: Path) -> Iterator[Path]:
+    """Unconditional sidecars. Saved minimap2 pairs require separate verification."""
     for suffix in GENOME_SIDECARS:
         yield Path(f"{fasta}{suffix}")
 

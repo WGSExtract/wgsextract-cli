@@ -55,6 +55,7 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir,
     reference_work_lock,
     sequence_signature,
+    verified_indexes,
     verify_sequence_signature,
 )
 from wgsextract_cli.core.ref_library.bootstrap_scope import (
@@ -96,6 +97,7 @@ from wgsextract_cli.core.ref_library.downloads import (
     download_file,
     verify_download_sha256,
 )
+from wgsextract_cli.core.ref_library.index_retirement import remove_verified_indexes
 from wgsextract_cli.core.ref_library.layout import (
     download_path,
     downloads_dir,
@@ -215,6 +217,7 @@ def download_gnomad(
 
 def _remove_genome_files(base_path: str) -> None:
     """The FASTA, everything made from it, and its sequence dictionary."""
+    remove_verified_indexes(verified_indexes(Path(base_path)))
     for path in [
         Path(base_path),
         *managed_genome_files(Path(base_path)),
@@ -268,6 +271,7 @@ def _require_reuse_identity(path: str, expected: RegularFileIdentity | None) -> 
 
 def _remove_genome_indexes(base_path: str) -> None:
     """Remove generated index sidecars without touching the FASTA itself."""
+    remove_verified_indexes(verified_indexes(Path(base_path)))
     for path in [
         *managed_genome_files(Path(base_path)),
         Path(reference_dict_path(base_path)),
@@ -785,6 +789,7 @@ def _publish_genome_replacement(
         if cancel and cancel.is_set():
             raise DownloadCancelled(f"{dest.name} installation cancelled.")
 
+    pairs = verified_indexes(dest)
     retired = list(managed_genome_files(dest))
     retired.append(Path(reference_dict_path(dest)))
     outputs = {Path(reference_dict_path(staged)): retired[-1]}
@@ -799,6 +804,7 @@ def _publish_genome_replacement(
         checkpoint=checkpoint,
         finalize=checkpoint,
     )
+    remove_verified_indexes(pairs)
 
 
 def _record_n_counts(

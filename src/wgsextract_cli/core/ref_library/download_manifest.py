@@ -35,10 +35,10 @@ from wgsextract_cli.core.utils import WGSExtractError
 _METHOD = "trust-on-first-use"
 
 # (resolved_path, dev, ino, size, mtime_ns, identity_time_ns, change_time)
-_DigestCacheKey = tuple[str, int, int, int, int, int, int]
+DigestCacheKey = tuple[str, int, int, int, int, int, int]
 _DIGEST_CACHE_MAX = 256
 _MAX_UNSTABLE_HASH_RETRIES = 2
-_DIGEST_CACHE: OrderedDict[_DigestCacheKey, str] = OrderedDict()
+_DIGEST_CACHE: OrderedDict[DigestCacheKey, str] = OrderedDict()
 _DIGEST_CACHE_LOCK = threading.Lock()
 
 
@@ -94,7 +94,7 @@ def _path_change_time(resolved: str, expected: os.stat_result) -> int | None:
         os.close(fd)
 
 
-def digest_cache_key(path: Path) -> _DigestCacheKey | None:
+def digest_cache_key(path: Path) -> DigestCacheKey | None:
     """Stat-validated cache key for a local regular file, or None when uncacheable."""
     try:
         resolved = str(path.resolve())
