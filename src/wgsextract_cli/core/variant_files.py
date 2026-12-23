@@ -13,7 +13,12 @@ from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
 from wgsextract_cli.core.atomic_output import _pin_file
-from wgsextract_cli.core.chromosomes import accession_chromosome, different_assemblies
+from wgsextract_cli.core.builds import build_from_contig_lengths, vcf_accession_builds
+from wgsextract_cli.core.chromosomes import (
+    accession_builds,
+    accession_chromosome,
+    different_assemblies,
+)
 from wgsextract_cli.core.chromosomes import (
     chromosome_accessions as chromosome_accessions,
 )
@@ -458,6 +463,17 @@ def check_header_build(
             f"contig lengths differ (VCF vs {against}): "
             + ", ".join(mismatched[:5])
             + (f" and {len(mismatched) - 5} more" if len(mismatched) > 5 else "")
+        )
+    # Without lengths, an accession still names its build.
+    expected = accession_builds(lengths)
+    if not expected and (build := build_from_contig_lengths(lengths)):
+        expected = {build}
+    named = vcf_accession_builds(header)
+    if expected and not named <= expected:
+        raise WGSExtractError(
+            f"The VCF was called against a different reference than {against}: "
+            f"its contig accessions are {', '.join(sorted(named))}, not "
+            f"{', '.join(sorted(expected))}."
         )
 
 

@@ -7,12 +7,14 @@ from types import SimpleNamespace
 import pytest
 
 from wgsextract_cli.commands.ancestry import relate
+from wgsextract_cli.commands.annotate import resource_ref_check
 from wgsextract_cli.commands.health import acmg
 from wgsextract_cli.commands.vcf import caller_ploidy, merge
 from wgsextract_cli.commands.vcf.compare_inputs import Dictionary
-from wgsextract_cli.core import sample_workspace, sex_inference
+from wgsextract_cli.core import lookup, pgs_inputs, sample_workspace, sex_inference
+from wgsextract_cli.core.alignment.metadata import vcf_metadata_build_hint
 from wgsextract_cli.core.alignment.metrics import infer_sex_call, is_primary_contig
-from wgsextract_cli.core.builds import detect_build
+from wgsextract_cli.core.builds import detect_build, resolve_build
 from wgsextract_cli.core.chromosomes import (
     chromosome_accessions,
     chromosome_name,
@@ -21,6 +23,7 @@ from wgsextract_cli.core.chromosomes import (
 )
 from wgsextract_cli.core.errors import UsageError, WGSExtractError
 from wgsextract_cli.core.genotype_qc import TARGETS
+from wgsextract_cli.core.mygenomes import facts
 from wgsextract_cli.core.reference_evidence import ploidy_zero
 from wgsextract_cli.core.region_selection import resolved_region
 from wgsextract_cli.core.sample_ploidy import accession_ploidy_rules
@@ -31,6 +34,7 @@ from wgsextract_cli.core.vcf_headers import (
     match_contig_names,
     verify_common_assembly,
 )
+from wgsextract_cli.core.vcf_reference import identify_vcf_reference
 
 CHROMOSOMES = [*map(str, range(1, 23)), "X", "Y"]
 
@@ -159,7 +163,8 @@ def test_the_vcf_build_check_compares_accessions_of_two_assemblies(renames):
         )
     check_header_build(header, {"NC_000024.9": 59_373_566}, "--ref", renames=renames)
     check_header_build(header, {"CM000686.1": 59_373_566}, "--ref")
-    check_header_build(header, {"NC_000001.11": 248_956_422}, "--ref")
+    with pytest.raises(WGSExtractError, match="accessions are hg19, not hg38"):
+        check_header_build(header, {"NC_000001.11": 248_956_422}, "--ref")
 
 
 def test_vcf_comparison_refuses_accessions_of_two_assemblies():
@@ -263,3 +268,66 @@ def test_relate_has_no_sites_for_accession_names():
     item = SimpleNamespace(header=header, path="sample.bam")
     with pytest.raises(WGSExtractError, match="no hg19 sites file for contigs"):
         relate._sites_for(item, "library")
+
+
+_LENGTHLESS = "##fileformat=VCFv4.2\n{}##contig=<ID={}>\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "build"),
+    [
+        ("NC_000001.10", "hg19"),
+        ("CM000664.2", "hg38"),
+        ("NC_060948.1", "t2t"),
+        ("NC_012920.1", None),
+        ("chr1", None),
+    ],
+)
+def test_an_accession_names_the_build_without_a_length(name, build, tmp_path):
+    header = _LENGTHLESS.format("", name)
+    assert vcf_metadata_build_hint(header) == build
+    assert detect_build(header=header) == build
+    assert AssemblyEvidence.from_vcf(header, "VCF").build == build
+    assert facts._header_build(header) == build
+    assert resource_ref_check._resolve_vcf_header_build(
+        header, {}, source_label="VCF"
+    ) == {"hg19": "GRCh37", "hg38": "GRCh38", "t2t": "T2T CHM13"}.get(build or "")
+    source = SimpleNamespace(lengths={}, contigs=[name], header=header)
+    assert lookup.header_build(source) == lookup.build_name(build)
+
+
+def test_a_stated_build_cannot_override_accessions():
+    header = _LENGTHLESS.format("##reference=file:///hg19.fa\n", "NC_000001.11")
+    with pytest.raises(UsageError, match="contradicts"):
+        resolve_build("GRCh37", header=header)
+    with pytest.raises(UsageError, match="conflicting reference build"):
+        AssemblyEvidence.from_vcf(header, "VCF")
+
+
+def test_accessions_of_two_builds_name_neither():
+    header = _LENGTHLESS.format("##contig=<ID=NC_000001.10>\n", "NC_000001.11")
+    assert vcf_metadata_build_hint(header) is None
+    assert detect_build(header=header) is None
+
+
+def test_record_accessions_identify_a_vcf_with_no_contig_lines(tmp_path):
+    vcf = tmp_path / "sample.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "NC_000002.12\t100\t.\tA\tG\t.\tPASS\t.\n"
+    )
+    assert identify_vcf_reference(str(vcf), ref_lib_dir=str(tmp_path)).build == "hg38"
+
+
+@pytest.mark.parametrize("chr1", ["chr1", "NC_000001.10"])
+def test_a_lengthless_accession_vcf_needs_its_own_build(chr1):
+    grch37 = {chr1: 249250621}
+    check_header_build(_LENGTHLESS.format("", "NC_000001.10"), grch37, "--ref")
+    with pytest.raises(WGSExtractError, match="different reference than --ref"):
+        check_header_build(_LENGTHLESS.format("", "NC_000001.11"), grch37, "--ref")
+
+
+def test_pgs_refuses_accessions_of_another_build():
+    pgs_inputs.check_accessions(["NC_000001.11", "chr2", "MT"], "GRCh38", "VCF")
+    with pytest.raises(UsageError, match="accessions are GRCh38, not GRCh37"):
+        pgs_inputs.check_accessions(["NC_000001.11"], "GRCh37", "VCF")

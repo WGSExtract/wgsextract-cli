@@ -18,6 +18,7 @@ from wgsextract_cli.core.builds import (
     T2T_PR1_ALIASES,
     canonical_build,
     reference_header_name,
+    vcf_accession_builds,
 )
 from wgsextract_cli.core.chromosomes import chromosome_name, is_mitochondrial
 from wgsextract_cli.core.cytobands import CHROMOSOME_LENGTHS
@@ -396,8 +397,10 @@ def _primary_build_from_lengths(
 
 
 def _vcf_header_metadata_build(header: str, *, source_label: str) -> str | None:
-    """Major Build declared by VCF ##assembly=, ##reference=, or ##contig assembly=."""
-    found: set[str] = set()
+    """Major Build declared by VCF ##assembly=, ##reference=, or ##contig assembly=,
+    or by the accessions its contigs are named with."""
+    names = {"hg19": "GRCh37", "hg38": "GRCh38", "t2t": "T2T CHM13"}
+    found = {names[build] for build in vcf_accession_builds(header)}
     for line in header.splitlines():
         lower = line.lower()
         if lower.startswith("##assembly="):

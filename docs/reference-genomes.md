@@ -51,7 +51,9 @@ Chromosomes are recognized as `1`, `chr1`, or their RefSeq or GenBank
 accession in GRCh37, GRCh38 or T2T-CHM13v2.0 (`NC_000001.11`, `CM000663.2`),
 taken from NCBI's assembly reports. An accession's version identifies its
 assembly, so `NC_000001.10` (GRCh37) never matches `NC_000001.11` (GRCh38),
-and a version of neither is not recognized. CHM13's mitochondrion
+and a version of neither is not recognized. A chromosome's accession also
+identifies a VCF's build when its header gives no contig lengths, and a
+`--build` or `--ref` of another build is refused. CHM13's mitochondrion
 (`CP068254.1`) is as long as the rCRS but starts at another position, so it is
 not matched to `chrM` except when making a microarray file from CHM13 data.
 Sex-chromosome ploidy follows the same names. `microarray make` refuses an

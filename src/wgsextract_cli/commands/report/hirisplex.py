@@ -25,6 +25,7 @@ from wgsextract_cli.core.builds import (
 )
 from wgsextract_cli.core.calling_reference import validate_calling_reference
 from wgsextract_cli.core.chromosomes import (
+    accession_builds,
     chromosome_accessions,
     chromosome_aliases,
     match_chromosome_name,
@@ -220,7 +221,13 @@ def _write_targets(
             *chromosome_aliases(marker.chrom),
             *chromosome_accessions(marker.chrom),
         )
-        candidates = [name for name in names if name in order]
+        # Another build's accession is another sequence: these positions don't
+        # apply to it.
+        candidates = [
+            name
+            for name in names
+            if name in order and accession_builds([name]) <= {build}
+        ]
         if not all_aliases:
             candidates = candidates[:1]
         intervals.extend(
@@ -433,11 +440,15 @@ def _vcf_calls(
     verify_dependencies(["bcftools"])
     header = run_command(["bcftools", "view", "-h", path], capture_output=True).stdout
     evidence = AssemblyEvidence.from_vcf(header, "Input VCF")
-    build = _choose_build(params, evidence.build)
+    indexed_contigs = _indexed_contigs(path)
+    # The header need not declare the contigs its records use.
+    named = accession_builds(indexed_contigs)
+    build = _choose_build(
+        params, evidence.build or (named.pop() if len(named) == 1 else None)
+    )
     names = header_samples(header)
     sample = names[vcf_sample_index(names, params.sample, path=path)]
     current_result().add_metrics(vcf_multisample=len(names) > 1)
-    indexed_contigs = _indexed_contigs(path)
     targets = work / "targets.tsv"
     # An unindexed header can be partial. Probe both spellings rather than
     # returning early, so the shared subsetter can detect and repair it.

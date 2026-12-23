@@ -35,12 +35,13 @@ from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.pgs_inputs import Reference as Reference
-from wgsextract_cli.core.pgs_inputs import check_build
+from wgsextract_cli.core.pgs_inputs import check_accessions, check_build
 from wgsextract_cli.core.raw.cfasta_evidence import load_cfasta_pgs_calls
 from wgsextract_cli.core.raw.reader import is_cfasta_path
 from wgsextract_cli.core.reference_resolver import header_contig_lengths
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS, Thresholds
+from wgsextract_cli.core.variant_files import vcf_header_chromosomes
 from wgsextract_cli.policy import (
     default_clinical_disclaimer,
     is_pgs_author_license,
@@ -390,6 +391,7 @@ class EvidenceStates:
         }
         source = evidence.ReferenceEvidence(gvcf, known, required_reference_ploidy=2)
         check_build(source.lengths, build, "Reference evidence gVCF")
+        check_accessions(source.lengths, build, "Reference evidence gVCF")
         self.quality_model = source.quality_model
         self.provenance = source.provenance
         names = {strip_chr_prefix(name): name for name in source.lengths}
@@ -504,6 +506,7 @@ class Genotypes:
         samples = header_samples(header)
         self.sample = samples[vcf_sample_index(samples, sample, path=vcf)]
         check_build(header_contig_lengths(header), build, "VCF")
+        check_accessions(vcf_header_chromosomes(header), build, "VCF")
         positions = pgs_sites.load(self.db, (scoring.sites() for scoring in scores))
         # A gVCF of only single-base reference records (ALT ".") is known by
         # its header: WGS Extract's reference-evidence line or GATK's bands.
@@ -528,12 +531,17 @@ class Genotypes:
         with popen(command, stdout=subprocess.PIPE, text=True) as process:
             assert process.stdout is not None
             batch = []
+            previous = ""
             for n, line in enumerate(process.stdout):
                 if n % 10000 == 0:
                     checkpoint()
                 chrom, raw_pos, end, ref, alt, gt, sample_filter, filt = line.rstrip(
                     "\n"
                 ).split("\t")
+                # The header need not declare the contigs its records use.
+                if chrom != previous:
+                    check_accessions([chrom], build, "VCF")
+                    previous = chrom
                 pos = int(raw_pos)
                 end_pos = max(int(end) if end != "." else pos, pos + len(ref) - 1)
                 if not self.is_gvcf and (

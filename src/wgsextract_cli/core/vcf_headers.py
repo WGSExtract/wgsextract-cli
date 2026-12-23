@@ -9,6 +9,7 @@ from wgsextract_cli.core.builds import (
     build_from_path,
     build_from_reference_header,
     canonical_build,
+    vcf_accession_builds,
 )
 from wgsextract_cli.core.chromosomes import accession_chromosome, different_assemblies
 from wgsextract_cli.core.utils import UsageError
@@ -47,7 +48,7 @@ class AssemblyEvidence:
     @classmethod
     def from_vcf(cls, header: str, label: str) -> "AssemblyEvidence":
         contigs: list[Contig] = []
-        builds: set[str | None] = set()
+        builds: set[str | None] = set(vcf_accession_builds(header))
         for line in header.splitlines():
             key, _, value = line.partition("=")
             if key == "##reference":

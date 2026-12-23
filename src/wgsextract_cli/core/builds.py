@@ -3,7 +3,7 @@ import re
 from collections.abc import Collection, Mapping
 
 from wgsextract_cli.core._header_parsing import sequence_lengths as _sequence_lengths
-from wgsextract_cli.core.chromosomes import chromosome_accessions
+from wgsextract_cli.core.chromosomes import accession_builds, chromosome_accessions
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.vcf_header import attributes as _vcf_attributes
@@ -280,6 +280,17 @@ def build_from_reference_header(value: str) -> str | None:
     return build_from_path(reference_header_name(value))
 
 
+def vcf_accession_builds(header: str) -> set[str]:
+    """The builds named by the accessions a VCF header's ##contig lines declare,
+    which need no lengths to identify them."""
+    prefix = "##contig=<"
+    return accession_builds(
+        _vcf_attributes(line[len(prefix) : -1]).get("ID", "").strip('"')
+        for line in header.splitlines()
+        if line.startswith(prefix) and line.endswith(">")
+    )
+
+
 def build_from_chr1_length(contig_lengths: Mapping[str, int]) -> str | None:
     """Identify the human assembly from the chr1 length of a sequence dictionary."""
     for name in _CHR1_NAMES:
@@ -417,6 +428,9 @@ def build_from_header_metadata(header: str) -> str | None:
     """Recognise a single unambiguous build from BAM/CRAM @SQ AS/UR or VCF header metadata."""
     if not header:
         return None
+    # An accession is exact; the text below may only name a file or folder.
+    if named := vcf_accession_builds(header):
+        return next(iter(named)) if len(named) == 1 else None
     found: set[str] = set()
     for line in header.splitlines():
         if line.startswith("@SQ"):

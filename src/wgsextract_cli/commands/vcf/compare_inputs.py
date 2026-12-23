@@ -18,7 +18,11 @@ from wgsextract_cli.core.builds import (
     build_from_path,
     build_from_reference_header,
 )
-from wgsextract_cli.core.chromosomes import accession_chromosome, different_assemblies
+from wgsextract_cli.core.chromosomes import (
+    accession_builds,
+    accession_chromosome,
+    different_assemblies,
+)
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.process_registry import terminate_trees
@@ -91,7 +95,7 @@ class Input:
             option=f"--sample {label}=SAMPLE",
         )
         contigs, lengths = vcf_header_chromosomes(header), sequence_lengths(header)
-        detected = {build_from_chr1_length(lengths)}
+        detected = {build_from_chr1_length(lengths), *accession_builds(contigs)}
         for line in header.splitlines():
             key, _, value = line.partition("=")
             if key == "##reference":

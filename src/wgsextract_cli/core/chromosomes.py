@@ -149,6 +149,16 @@ _ACCESSION_CHROMOSOMES = {
 # its reference is CHM13 may translate it.
 CHM13_MITOCHONDRION = "CP068254.1"
 
+# The build each accession belongs to. GRCh37 and GRCh38 share the rCRS, so a
+# mitochondrial accession names none.
+_ACCESSION_BUILDS = {
+    name: build
+    for chrom, assemblies in _CHROMOSOME_ACCESSIONS.items()
+    if chrom not in {"MT", "M"}
+    for build, names in zip(("hg19", "hg38", "t2t"), assemblies, strict=True)
+    for name in names
+}
+
 T2T_ACCESSIONS = frozenset(
     {
         CHM13_MITOCHONDRION,
@@ -169,6 +179,11 @@ def accession_chromosome(name: str) -> str | None:
         return None
     known = _ACCESSION_CHROMOSOMES.get(name.upper())
     return known[0] if known else None
+
+
+def accession_builds(names: Iterable[str]) -> set[str]:
+    """The builds (hg19, hg38, t2t) whose accessions are among ``names``."""
+    return {build for name in names if (build := _ACCESSION_BUILDS.get(name.upper()))}
 
 
 def chromosome_accessions(chrom: str) -> tuple[str, ...]:

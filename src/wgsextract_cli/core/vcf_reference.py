@@ -38,7 +38,11 @@ from wgsextract_cli.core.builds import (
     canonical_build,
     display_build,
 )
-from wgsextract_cli.core.chromosomes import chromosome_name, has_chr_prefix
+from wgsextract_cli.core.chromosomes import (
+    accession_builds,
+    chromosome_name,
+    has_chr_prefix,
+)
 from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE, REFERENCE_MODELS
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.paths import is_cloud_offline_path
@@ -574,6 +578,19 @@ def identify_vcf_reference(
     # Layer 3: Fast streaming body sampling.
     sites, max_pos, body_naming = _stream_vcf_snps(path_str, max_snps=max_snps)
     naming = header_naming or body_naming
+
+    # Layer 3: Accessions in the records, which a header need not declare.
+    named = accession_builds({site.chrom for site in sites})
+    if len(named) == 1:
+        build = named.pop()
+        return VcfReferenceDetection(
+            model=None,
+            build=build,
+            major_build=display_build(build),
+            signature=signature,
+            naming=naming,
+            evidence="body contig accessions",
+        )
 
     # Layer 3a: REF-allele fingerprinting against installed reference FASTAs.
     if ref_lib_dir is None:
