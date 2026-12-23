@@ -10,9 +10,11 @@ on the CPU, and call_variants:
   image can't run under Docker Desktop's emulation on Apple Silicon (#665).
 - on **Linux x86-64**, with ONNX Runtime: on an NVIDIA GPU through CUDA, or on
   the CPU (see [Linux x86-64 and NVIDIA GPUs](#linux-x86-64-and-nvidia-gpus-cuda)).
+- on **Linux ARM64**, as a [local CPU package](#linux-arm64-cpu-package)
+  with a private ONNX Runtime build. This package is not published.
 
-The WGS model is qualified on both, and on Linux the ONT_R104 model too
-(#739); the others are not.
+The WGS model is qualified on Apple Silicon and Linux x86-64, and on Linux
+x86-64 the ONT_R104 model too (#739). The ARM64 package is experimental.
 
 It is the native port of DeepVariant by IPNP-BIPN
 ([IPNP-BIPN/deepvariant](https://github.com/IPNP-BIPN/deepvariant),
@@ -417,6 +419,32 @@ To build it, `cmake -S native/deepvariant` in an environment with conda-forge's
 `onnxruntime-cpp`, with `-DCMAKE_PREFIX_PATH` naming it, or build the package
 with `rattler-build build -c conda-forge -c bioconda --recipe-dir packaging/wgse-deepvariant -m
 packaging/wgse-deepvariant/variants.yaml`.
+
+## Linux ARM64 CPU package
+
+On a Linux aarch64 host with Pixi, run this from the repository root. Rattler
+builds the CPU package and tests the installed executable and its library
+linkage. The build downloads sources and build dependencies, but no weights.
+
+```bash
+CPU_COUNT=2 pixi exec --spec rattler-build==0.77.0 rattler-build build \
+  --no-build-id -c conda-forge -c bioconda \
+  --recipe-dir packaging/wgse-deepvariant \
+  -m packaging/wgse-deepvariant/variants.yaml \
+  --target-platform linux-aarch64 --output-dir "$PWD/out/conda"
+```
+
+To test WGS calls with the existing DeepVariant 1.10.0 weights in `out/weights`:
+
+```bash
+pixi exec -c "file://$PWD/out/conda" -c conda-forge -c bioconda \
+  --spec 'wgse-deepvariant==0.4.1=linuxaarch64_cpu_wgse_0' --spec samtools \
+  -- bash -c 'bash native/deepvariant/tests/smoke.sh "$(command -v wgse-deepvariant)" out/weights out/smoke-arm64'
+```
+
+The [ARM64 recipe](../../packaging/arm64/onnxruntime/README.md) builds a
+private ONNX Runtime library with KleidiAI. The CLI and Docker defaults are
+unchanged. A direct CMake build still uses the ORT supplied by the caller.
 
 ## Installing
 
