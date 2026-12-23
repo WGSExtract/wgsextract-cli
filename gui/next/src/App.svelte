@@ -938,8 +938,9 @@
       {@render topBar()}
       <!-- Start keyboard navigation after the banner without changing Learn's scroll container. -->
       <div id="main-content" tabindex="-1" bind:this={mainContent}></div>
-      {#if installed && desktopSettings && desktopSettings.network.consent !== "pending"}
-        <SetupNotice settings={desktopSettings} onSetup={bareSetup} />
+      <!-- Setup reads and explains its own status; a hidden notice there would repeat its requests. -->
+      {#if installed && desktopSettings && desktopSettings.network.consent !== "pending" && !bareSetup}
+        <SetupNotice settings={desktopSettings} />
       {/if}
       {#if viewerEntry}
         {@const activeEntry = viewerEntry}
