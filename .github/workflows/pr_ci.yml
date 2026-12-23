@@ -204,7 +204,7 @@ jobs:
               --repository "$GITHUB_REPOSITORY" --output-name macos --github-output out/shard-timings/macos.outputs &
           fi
           if [ "$WINDOWS" != '[]' ] && [ "$WINDOWS_CERTIFIED" != true ]; then
-            timeout 45 python3 -m scripts.ci_test_shards --os windows --selection "$WINDOWS" \
+            timeout 45 python3 -m scripts.ci_test_shards --os windows --pull-request --selection "$WINDOWS" \
               --repository "$GITHUB_REPOSITORY" --output-name windows --github-output out/shard-timings/windows.outputs &
           fi
           wait

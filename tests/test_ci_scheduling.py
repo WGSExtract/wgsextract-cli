@@ -339,6 +339,40 @@ def test_1492_ubuntu_pr_budget_includes_selector_and_receipt(
     )
 
 
+@pytest.mark.parametrize(
+    ("seconds", "nightly_count", "ready_count"),
+    [
+        (228, 2, 1),
+        (336, 2, 2),  # Serial would lose the timeout margin.
+        (475, 3, 2),
+        (680, 3, 3),  # Even two jobs would lose the margin.
+    ],
+)
+def test_2292_windows_ready_charges_repeated_setup_without_losing_tests(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    seconds: int,
+    nightly_count: int,
+    ready_count: int,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("tests").mkdir()
+    files = [
+        "tests/test_imputation.py",
+        *(f"tests/test_cost_{i}.py" for i in range(11)),
+    ]
+    for path in files:
+        Path(path).touch()
+    selection = json.dumps(files)
+    durations = dict.fromkeys(files, float(seconds))
+    assert len(plan("windows", selection, durations)) == nightly_count
+    shards = plan("windows", selection, durations, pull_request=True)
+    assert len(shards) == ready_count
+    groups = [json.loads(shard["selection"] or selection) for shard in shards]
+    assert files[0] in groups[0]
+    assert sorted(path for group in groups for path in group) == sorted(files)
+
+
 def test_1492_partial_nightly_artifacts_do_not_seed_shard_estimates() -> None:
     def report(module: str, duration: float) -> bytes:
         stream = io.BytesIO()

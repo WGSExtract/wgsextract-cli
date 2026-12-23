@@ -1524,6 +1524,13 @@ planner reserves 75 seconds for that selector setup and receipt job when
 checking both wall time and the 5% aggregate budget. The manual Ubuntu run
 does not perform these PR-only steps or include that allowance.
 
+On Windows, ready PRs charge 120 seconds per additional runner against the
+same 5% budget. Checkout, Pixi, daemon setup and other steps outside `Run
+Tests` took at least two minutes on each of 48 sampled secondary runners.
+If using fewer jobs would leave less than the 1.4× timeout margin below,
+the planner keeps the original split. This changes only how Windows PRs
+group the selected files. Full scheduled runs retain their existing split.
+
 The lead job keeps the `all` label, seeds shared caches, and runs one-off
 checks; ARM64 retains `native`. The other jobs use `shard-2` and `shard-3`.
 Passed-test manifests keep `test-pass-v1-<os>-<label>` keys, but a module's

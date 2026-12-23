@@ -29,6 +29,9 @@ MAX_JUNIT_BYTES = 16 * 1024 * 1024
 SHARD_API = partial(gh_api_bytes, timeout=15)
 # Reserve 35 s for selector Pixi/setup/fetch and 40 s for the receipt job.
 UBUNTU_PR_SHARD_OVERHEAD = 75
+# Windows PRs repeat checkout, Pixi and daemon setup on each extra runner.
+WINDOWS_PR_REPEATED_SETUP = 120
+WINDOWS_JOB_TIMEOUT = 54 * 60
 
 
 @dataclass(frozen=True)
@@ -178,6 +181,8 @@ def plan(
     wall = worker_wall(groups, lane)
     baseline = wall + lane.lead_setup
     overhead = UBUNTU_PR_SHARD_OVERHEAD if os == "ubuntu" and pull_request else 0
+    windows_pr = os == "windows" and pull_request
+    fallback: list[Shard] | None = None
     desired = min(
         lane.max_jobs,
         len(groups),
@@ -196,7 +201,7 @@ def plan(
             and max(jobs) + overhead < baseline
             and sum(jobs) + overhead <= 1.05 * baseline
         ):
-            return [
+            shards: list[Shard] = [
                 {
                     "label": "all" if index == 0 else f"shard-{index + 1}",
                     "selection": json.dumps(
@@ -208,6 +213,19 @@ def plan(
                 }
                 for index, shard in enumerate(bins)
             ]
+            if not windows_pr:
+                return shards
+            # Retain the original split if a cheaper plan would consume
+            # the 1.4x timeout margin used to size the hosted job.
+            pr_jobs = [jobs[0], *(t + WINDOWS_PR_REPEATED_SETUP for t in times[1:])]
+            if fallback is not None and 1.4 * max(pr_jobs) > WINDOWS_JOB_TIMEOUT:
+                return fallback
+            if sum(pr_jobs) <= 1.05 * baseline:
+                return shards
+            if fallback is None:
+                fallback = shards
+    if fallback is not None and 1.4 * baseline > WINDOWS_JOB_TIMEOUT:
+        return fallback
     return serial(round(wall), selection if gate else "", gate)
 
 
