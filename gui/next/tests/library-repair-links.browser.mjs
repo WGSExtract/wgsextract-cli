@@ -55,7 +55,7 @@ for (const surface of [
         const fixture = page.locator("#repair-fixture");
         if (surface.startsWith("batch-job") || surface === "batch-diagnostic" || surface === "batch-tasks")
           await fixture.locator(".batch-outcomes > summary").click();
-        if (surface === "batch-sheet") await fixture.getByText("1 needs a decision").click();
+        if (surface === "batch-sheet") await fixture.getByText("1 needs a decision").click(); // locator-guard: dynamic — count and words are joined at run time
         const link = fixture.getByRole("link", { name: "Open index repair", exact: true });
         const target = new URL(await link.getAttribute("href"), url);
         assert.ok(target.pathname.split("/")[4]?.endsWith(slugFor("owner")) || !assigned);
