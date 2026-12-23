@@ -1795,7 +1795,7 @@ def test_2977_certifier_worker_precedence_is_attested_in_log(
         encoding="utf-8",
     )
     (tmp_path / "pytest.ini").write_text(
-        f"[pytest]\npythonpath = {Path(__file__).resolve().parents[1]}\n",
+        f'[pytest]\npythonpath = "{Path(__file__).resolve().parents[1].as_posix()}"\n',
         encoding="utf-8",
     )
     command = [
@@ -1852,7 +1852,7 @@ def test_2977_addopts_worker_options_survive_the_task_logical_default(
     monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
     monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "8")
     (tmp_path / "pytest.ini").write_text(
-        f"[pytest]\npythonpath = {Path(__file__).resolve().parents[1]}\n",
+        f'[pytest]\npythonpath = "{Path(__file__).resolve().parents[1].as_posix()}"\n',
         encoding="utf-8",
     )
     (tmp_path / "conftest.py").write_text(
