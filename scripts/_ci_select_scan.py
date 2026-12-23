@@ -161,9 +161,13 @@ def _script_text(node: ast.AST, fragments: dict[str, ast.Constant] | None) -> st
 
 
 def _embedded_ops(
-    node: ast.AST, parent: ast.AST | None, fragments: dict[str, ast.Constant]
+    node: ast.AST,
+    parents: dict[ast.AST, ast.AST],
+    names: dict[str, list[ast.Name]],
+    fragments: dict[str, ast.Constant],
 ) -> Iterator[list[Any]]:
     """Scan scripts such as ``python -c`` without executing the source."""
+    parent = parents.get(node)
     if isinstance(parent, (ast.Expr, ast.JoinedStr)):
         return
     # Synthetic checkout files are input data, not scripts. Tests provide
@@ -186,7 +190,7 @@ def _embedded_ops(
     text = _script_text(node, fragments)
     if scan := _scan_script_text(node, text):
         yield from scan["ops"]
-    yield from _additional_script_ops(node, text)
+    yield from _additional_script_ops(node, text, parents, names)
 
 
 _LOADER_NAMES = "import_module|__import__|run_module|command_handler"
@@ -239,7 +243,48 @@ def _assigned_loader_ops(text: str) -> Iterator[list[Any]]:
             yield ["unsafe", ""]
 
 
-def _additional_script_ops(node: ast.AST, expanded: str) -> Iterator[list[Any]]:
+def _combined_fragment(
+    node: ast.AST,
+    parents: dict[ast.AST, ast.AST],
+    names: dict[str, list[ast.Name]],
+) -> bool:
+    """A literal call proves nothing about calls in the rest of a script."""
+    pending = [node]
+    seen: set[str] = set()
+    while pending:
+        part = pending.pop()
+        parent = parents.get(part)
+        if isinstance(parent, (ast.BinOp, ast.FormattedValue, ast.Attribute)):
+            return True
+        if isinstance(parent, (ast.List, ast.Tuple, ast.keyword, ast.Dict)):
+            pending.append(parent)
+        if (
+            isinstance(parent, ast.Call)
+            and isinstance(parent.func, ast.Attribute)
+            and parent.func.attr in {"join", "format", "format_map", "replace"}
+        ):
+            return True
+        if isinstance(parent, (ast.Assign, ast.AnnAssign)) and parent.value is part:
+            targets = (
+                parent.targets if isinstance(parent, ast.Assign) else [parent.target]
+            )
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id not in seen:
+                    seen.add(target.id)
+                    pending.extend(
+                        use
+                        for use in names.get(target.id, ())
+                        if isinstance(use.ctx, ast.Load)
+                    )
+    return False
+
+
+def _additional_script_ops(
+    node: ast.AST,
+    expanded: str,
+    parents: dict[ast.AST, ast.AST],
+    names: dict[str, list[ast.Name]],
+) -> Iterator[list[Any]]:
     # Keep the original scan above, including its literal substitutions. Also
     # scan without any bindings: a name might refer to a parameter, import,
     # class attribute or a different local at the point of evaluation.
@@ -256,12 +301,18 @@ def _additional_script_ops(node: ast.AST, expanded: str) -> Iterator[list[Any]]:
         # A loader bound in a setup fragment can be used in another string
         # (including an f-string or an opaque body). Do not assume a unique
         # assignment or try to emulate Python scope rules across fragments.
-        yield from _assigned_loader_ops(text)
-        if any(
-            _HOLE in text or not re.search(rf"\b{alias}\s*\(", text)
-            for alias in _LOADER_ALIAS.findall(text)
-        ):
-            yield ["unsafe", ""]
+        aliases = _LOADER_ALIAS.findall(text)
+        if aliases or _ASSIGNED_LOADER.search(text):
+            # Widths, conversions and nested format fields can all disguise
+            # a target or add a second call after an apparently literal one.
+            if (
+                _HOLE in text
+                or re.search(r"[%{$]", text)
+                or _combined_fragment(node, parents, names)
+                or any(not re.search(rf"\b{alias}\s*\(", text) for alias in aliases)
+            ):
+                yield ["unsafe", ""]
+            yield from _assigned_loader_ops(text)
 
         # Recover a leading setup placeholder and logical import lines. Strip
         # comments only in this extra pass, never in the original source.
@@ -371,7 +422,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     embedded_cli = False
     for node in nodes:
         if isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call)):
-            for kind, value in _embedded_ops(node, parents.get(node), fragments):
+            for kind, value in _embedded_ops(node, parents, names_by_id, fragments):
                 if kind in {"statement", "import", "reference"} and (
                     value.startswith("tests.") or value in CLI_BOUNDARY
                 ):

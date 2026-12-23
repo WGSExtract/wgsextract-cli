@@ -2072,6 +2072,74 @@ def test_3044_embedded_scan_never_selects_less() -> None:
         ),
         pytest.param(
             {
+                "child.py": """code = "import sys, importlib; load = importlib.import_module; load('json'); " + body"""
+            },
+            id="alias-opaque-body",
+        ),
+        pytest.param(
+            {
+                "child.py": """code = "import sys, importlib; load = importlib.import_module; load('json')\\n{}".format(body)"""
+            },
+            id="alias-format-body",
+        ),
+        pytest.param(
+            {
+                "child.py": """s = "import sys, importlib; load = importlib.import_module; load('json'); "
+code = f"{s}load(sys.argv[1])"
+"""
+            },
+            id="alias-f-string-body",
+        ),
+        pytest.param(
+            {
+                "child.py": """s = "import sys, importlib; load = importlib.import_module; load('json'); "
+code = "{setup}load(sys.argv[1])".format(setup=s)
+"""
+            },
+            id="alias-format-argument",
+        ),
+        pytest.param(
+            {
+                "child.py": """def a():
+    s = "import sys, importlib; load = importlib.import_module; load('json'); "
+    return s + "load(sys.argv[1])"
+def b():
+    s = "import sys, importlib; load = importlib.import_module; load('json'); "
+    return s + "load(sys.argv[1])"
+code = b()
+"""
+            },
+            id="alias-two-functions-body",
+        ),
+        pytest.param(
+            {
+                "child.py": """code = "import sys, importlib; load = importlib.import_module; load('wgsextract_cli.%-3s')" % "vcf" """
+            },
+            id="alias-percent-width",
+        ),
+        pytest.param(
+            {
+                "child.py": """s = "import sys; from importlib import import_module as load; load('json'); "
+code = f"{s}load(sys.argv[1])"
+"""
+            },
+            id="import-alias-f-string-body",
+        ),
+        pytest.param(
+            {
+                "child.py": """def a():
+    s = "import sys; from importlib import import_module as load; load('json'); "
+    return s + "load(sys.argv[1])"
+def b():
+    s = "import sys; from importlib import import_module as load; load('json'); "
+    return s + "load(sys.argv[1])"
+code = b()
+"""
+            },
+            id="import-alias-two-functions-body",
+        ),
+        pytest.param(
+            {
                 "child.py": 'code = "from wgsextract_cli import (\\n vcf, # noqa (x)\\n)\\nprint(%s)" % name'
             },
             id="commented-parenthesis",
