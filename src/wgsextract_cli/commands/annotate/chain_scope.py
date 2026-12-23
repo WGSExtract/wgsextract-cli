@@ -20,7 +20,7 @@ from wgsextract_cli.core.region_selection import (
     resolved_region,
 )
 from wgsextract_cli.core.results import current_result, warn
-from wgsextract_cli.core.utils import UsageError, popen, run_command
+from wgsextract_cli.core.utils import UsageError, optional_probe, popen, run_command
 from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
     vcf_index_chromosomes,
@@ -52,7 +52,7 @@ def _indexed_contigs(source: str) -> list[str]:
     if indexes and all(
         p.stat().st_mtime_ns >= Path(source).stat().st_mtime_ns for p in indexes
     ):
-        return vcf_index_chromosomes(source)
+        return optional_probe(vcf_index_chromosomes, source) or []
     return []
 
 

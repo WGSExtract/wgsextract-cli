@@ -33,7 +33,7 @@ from wgsextract_cli.core.ref_library.needs import (
     usable_fasta,
 )
 from wgsextract_cli.core.remote_input import is_url
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.utils import ProbeError, WGSExtractError
 
 from .model import (
     INCOMPATIBLE,
@@ -152,7 +152,11 @@ def given_file_items(
 def _alignment_items(path: str, command: str) -> list[Item]:
     if not Path(path).is_file():
         return [Item("input", path, MISSING, detail="doesn't exist", path=path)]
-    if not get_bam_header(path):
+    try:
+        header = get_bam_header(path)
+    except ProbeError as error:
+        return [Item("input", path, UNVERIFIED, detail=str(error), path=path)]
+    if not header:
         return [
             Item(
                 "input",
@@ -300,19 +304,25 @@ def reference_items(need: GenomeNeed, command: str) -> list[Item]:
                 allow_reference_subset=command in SUBSET_REFERENCE_COMMANDS,
             )
             item.detail = "its sequences match the input's"
+        except ProbeError as error:
+            item.status, item.detail = UNVERIFIED, str(error)
         except WGSExtractError as error:
             item.status, item.detail = INCOMPATIBLE, str(error)
     elif not has_fai and not ordinary_gzip:
         item.status = UNVERIFIED
         item.detail = "no .fai to compare its sequences with the input's"
-    elif usable_fasta(fasta, need.input, get_bam_header(need.input)):
-        item.detail = "its sequences match the input's"
     else:
-        item.status = INCOMPATIBLE
-        item.detail = (
-            "its sequences don't match the input's: it isn't the reference the "
-            "input was aligned to"
-        )
+        try:
+            if usable_fasta(fasta, need.input, get_bam_header(need.input)):
+                item.detail = "its sequences match the input's"
+            else:
+                item.status = INCOMPATIBLE
+                item.detail = (
+                    "its sequences don't match the input's: it isn't the reference the "
+                    "input was aligned to"
+                )
+        except ProbeError as error:
+            item.status, item.detail = UNVERIFIED, str(error)
     return [item, *fasta_index_items(Path(fasta))]
 
 

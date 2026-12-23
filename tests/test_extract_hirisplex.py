@@ -26,6 +26,7 @@ from tests.server_helpers import work as work
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
+from wgsextract_cli.commands.inspect import InspectParams
 from wgsextract_cli.commands.report import hirisplex as export
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -312,6 +313,10 @@ def test_vcf_accepts_legacy_tabix_index_without_record_counts(tmp_path):
         ["bcftools", "index", "-s", vcf], capture_output=True, check=False
     )
     assert stats.returncode != 0
+    info = api.inspect.inspect(InspectParams(input=vcf))
+    assert "Counts not stored" in info.text
+    assert info.details["records"] is None and info.details["present_contigs"]
+    assert not any(w.code == "probe_failed" for w in info.warnings)
     assert _rows(_run(vcf, tmp_path, sample="personal-name")) == DOSAGES
     assert index.read_bytes() == recorded
 

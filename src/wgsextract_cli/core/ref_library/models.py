@@ -27,6 +27,7 @@ from wgsextract_cli.core.ref_library.mitochondrial import (
     header_md5,
     sequence_md5,
 )
+from wgsextract_cli.core.utils import optional_probe
 from wgsextract_cli.core.vcf_header import attributes
 
 _VCF_CONTIG_PREFIX = "##contig=<"
@@ -91,7 +92,7 @@ def _mito(header: str, lengths: dict[str, int], reference: str | None) -> str:
                 return ""
             md5 = header_md5(header, name)
             if not md5 and reference and Path(reference + ".fai").is_file():
-                sequence = fasta_mito(reference, name)
+                sequence = optional_probe(fasta_mito, reference, name)
                 md5 = sequence_md5(sequence) if sequence else None
             return {RCRS_MD5: "rCRS", CHM13_CHRM_MD5: CHM13_CHRM}.get(md5 or "", "")
     return ""

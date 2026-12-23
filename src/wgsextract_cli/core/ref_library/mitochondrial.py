@@ -15,7 +15,7 @@ from functools import cache
 from pathlib import Path
 from typing import NamedTuple
 
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import ProbeError, WGSExtractError, checking, run_command
 
 RCRS_MD5 = "c68f52674c9fb33aef52dcf399755519"
 CHM13_CHRM_MD5 = "ec493a132ac4823aa696e37109f64972"
@@ -45,12 +45,27 @@ def fasta_mito(fasta: str, chr_m: str) -> str | None:
     """The FASTA's mitochondrial sequence under any of its names, or None."""
     from wgsextract_cli.core.chromosomes import chromosome_aliases
 
+    failure = None
     for name in dict.fromkeys((chr_m, *chromosome_aliases(chr_m))):
-        result = run_command(
-            ["samtools", "faidx", fasta, name], capture_output=True, check=False
-        )
-        if result.returncode == 0 and result.stdout.count("\n") > 1:
+        try:
+            with checking(f"the {name} sequence", fasta):
+                result = run_command(
+                    ["samtools", "faidx", fasta, name], capture_output=True
+                )
+        except ProbeError as error:
+            failure = failure or error
+            continue
+        if result.stdout.count("\n") > 1:
             return "".join(result.stdout.splitlines()[1:])
+    if failure:
+        from wgsextract_cli.core.ref_library.assets import read_fai_lengths
+
+        # An indexed FASTA may genuinely lack all mitochondrial aliases.
+        lengths = read_fai_lengths(fasta)
+        if not lengths or any(
+            name in lengths for name in (chr_m, *chromosome_aliases(chr_m))
+        ):
+            raise failure
     return None
 
 

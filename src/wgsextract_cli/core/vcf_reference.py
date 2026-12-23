@@ -54,7 +54,7 @@ from wgsextract_cli.core.ref_library.models import (
     sequence_lengths,
 )
 from wgsextract_cli.core.tool_commands import _tool_command_parts
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import ProbeError, checking, run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 
 _RSID_RE = re.compile(r"^rs(\d{1,12})$", re.IGNORECASE)
@@ -318,12 +318,15 @@ def _match_ref_bases(
         for offset in range(0, len(queries), 200):
             batch = queries[offset : offset + 200]
             regions = [r for r, _ in batch]
-            res = run_command(
-                [samtools, "faidx", str(fasta), *regions],
-                capture_output=True,
-                check=False,
-            )
-            if res.returncode != 0 or not res.stdout:
+            try:
+                with checking("reference bases", fasta):
+                    res = run_command(
+                        [samtools, "faidx", str(fasta), *regions], capture_output=True
+                    )
+            except ProbeError as error:
+                error.warn()
+                break
+            if not res.stdout:
                 continue
             fetched: dict[str, str] = {}
             current_region: str | None = None

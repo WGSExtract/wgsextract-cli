@@ -28,7 +28,7 @@ from wgsextract_cli.core.readiness.model import (
     Item,
     status_of,
 )
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.utils import WGSExtractError, optional_probe
 
 from .clair3 import (
     GpuSetup,
@@ -58,7 +58,7 @@ def clair3_items(params: VcfClair3Params, reads: str | None) -> list[Item]:
         tool = tool_item(CLAIR3)
         tool.evidence["backend"] = "cpu"
         items.append(tool)
-    header = get_bam_header(reads) if reads else ""
+    header = (optional_probe(get_bam_header, reads) or "") if reads else ""
     if header:
         try:
             require_ont_read_groups(header)

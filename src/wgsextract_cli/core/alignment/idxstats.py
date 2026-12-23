@@ -7,7 +7,12 @@ from os import fspath
 from typing import Any, NamedTuple
 
 from wgsextract_cli.core.paths import PathInput
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import (
+    ProbeError,
+    ToolExecutionError,
+    checking,
+    run_command,
+)
 
 # CRAM idxstats decodes every container; more than 4 threads only slows it.
 MAX_IDXSTATS_THREADS = 4
@@ -97,15 +102,16 @@ def try_idxstats(
 ) -> list[IdxStatsRow] | None:
     """Run ``samtools idxstats`` with ``check=False``, returning None on error."""
     invoke = run_command if runner is None else runner
+    cmd = idxstats_command(path, threads=threads, cap_threads=cap_threads)
     try:
-        res = invoke(
-            idxstats_command(path, threads=threads, cap_threads=cap_threads),
-            capture_output=True,
-            check=False,
-        )
-    except OSError:
-        return None
-    if res.returncode != 0:
+        with checking("alignment counts", path):
+            res = invoke(cmd, capture_output=True, check=False)
+            if res.returncode:
+                raise ToolExecutionError(
+                    res.returncode, cmd, stderr=getattr(res, "stderr", None)
+                )
+    except ProbeError as error:
+        error.warn()
         return None
     try:
         return parse_idxstats_text(str(res.stdout))

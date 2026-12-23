@@ -13,6 +13,7 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir,
     resolve_reference_library,
 )
+from wgsextract_cli.core.utils import optional_probe
 
 from .metrics import contig_key, load_n_counts
 
@@ -102,6 +103,6 @@ def alignment_n_lengths(alignment: str, reference: str | None) -> ReferenceNs:
     from wgsextract_cli.core.ref_library.models import sequence_lengths
     from wgsextract_cli.core.variant_files import calculate_bam_md5
 
-    header = get_bam_header(alignment, reference)
+    header = optional_probe(get_bam_header, alignment, reference)
     signature = calculate_bam_md5(alignment, header=header) if header else None
     return reference_n_lengths(sequence_lengths(header or ""), signature, reference)

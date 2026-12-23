@@ -25,7 +25,12 @@ from wgsextract_cli.core.region_selection import (
     is_region_file,
     region_items,
 )
-from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+from wgsextract_cli.core.utils import (
+    UsageError,
+    WGSExtractError,
+    optional_probe,
+    run_command,
+)
 
 # Google's image; Bioconda's deepvariant has shipped no DeepVariant since 1.8.
 DEFAULT_IMAGE = "google/deepvariant:1.10.0"
@@ -187,7 +192,7 @@ def _require_ont_x86(model_type: str) -> None:
 
 def _warn_ont_chemistry(alignment: str, ref: str) -> None:
     metadata = []
-    for line in get_bam_header(alignment, ref).splitlines():
+    for line in (optional_probe(get_bam_header, alignment, ref) or "").splitlines():
         if line.startswith("@PG\t"):
             metadata.append(line)
         elif (fields := read_group_fields(line)) is not None:

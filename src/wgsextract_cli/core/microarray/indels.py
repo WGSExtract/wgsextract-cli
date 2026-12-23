@@ -37,7 +37,12 @@ from wgsextract_cli.core.microarray.templates import (
 )
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.reference_evidence_records import reference_depth
-from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
+from wgsextract_cli.core.utils import (
+    WGSExtractError,
+    optional_probe,
+    run_command,
+    run_pipeline,
+)
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
     is_vcf_path,
@@ -56,7 +61,7 @@ _HOM_REF_ALTS = frozenset({".", *SYMBOLIC_REFERENCE_ALTS})
 
 def prepare_indel_vcf(source: str, outdir: str) -> str:
     """Keep preparation local, including when a source is on read-only storage."""
-    if vcf_index_chromosomes(source):
+    if optional_probe(vcf_index_chromosomes, source):
         return source
     return indexed_vcf_copy(source, tempfile.mkdtemp(prefix="IndelInput_", dir=outdir))
 

@@ -28,7 +28,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import Intervals, selected_intervals
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError, optional_probe, run_command
 from wgsextract_cli.core.warnings import GB, check_free_space, get_free_space_needed
 
 
@@ -214,7 +214,9 @@ def indexed_slice_bytes(
     try:
         names = [
             next(field[3:] for field in line.split("\t") if field.startswith("SN:"))
-            for line in get_bam_header(alignment, ref).splitlines()
+            for line in (
+                optional_probe(get_bam_header, alignment, ref) or ""
+            ).splitlines()
             if line.startswith("@SQ\t")
         ]
         if not names or not all(names) or len(set(names)) != len(names):

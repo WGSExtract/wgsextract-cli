@@ -21,7 +21,12 @@ from wgsextract_cli.core.reference_evidence import (
     State,
     record_state,
 )
-from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
+from wgsextract_cli.core.utils import (
+    WGSExtractError,
+    optional_probe,
+    popen,
+    run_command,
+)
 from wgsextract_cli.core.variant_confidence import Thresholds
 from wgsextract_cli.core.variant_files import vcf_index_chromosomes
 
@@ -122,7 +127,7 @@ def query_vcf(
     indexed = any(Path(str(path) + suffix).is_file() for suffix in (".tbi", ".csi"))
     regions = []
     if indexed:
-        contigs = vcf_index_chromosomes(path)
+        contigs = optional_probe(vcf_index_chromosomes, path)
         if contigs:
             regions = [name for name in contigs if name in Y_NAMES]
             if not regions:

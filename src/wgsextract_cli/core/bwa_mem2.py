@@ -27,7 +27,7 @@ from wgsextract_cli.core.ref_library.downloads import (
     download_file,
     verify_download_sha256,
 )
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError, optional_probe, run_command
 
 INDEX_SUFFIXES = (".0123", ".amb", ".ann", ".bwt.2bit.64", ".pac")
 # bwa-mem3 maps with the same index, without the .0123 file.
@@ -158,7 +158,7 @@ def _gb(n: int) -> str:
 def contig_fingerprint(ref: str) -> str | None:
     """SHA-256 of the reference's contig names, lengths and sequence MD5s, in
     order, from its sequence dictionary (made with samtools dict if missing)."""
-    sequences = sequence_dictionary(ref)
+    sequences = optional_probe(sequence_dictionary, ref)
     if not sequences or any("M5" not in tags for tags in sequences):
         logging.debug(f"No sequence dictionary with MD5s for {ref}")
         return None

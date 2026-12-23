@@ -39,11 +39,13 @@ from wgsextract_cli.core.temp_directory import input_scratch_directory
 from .sidecar_permissions import apply_source_read_mode
 from .utils import (
     MissingDependencyError,
+    ProbeError,
     UsageError,
     WGSExtractError,
+    checking,
     run_command,
 )
-from .variant_index_paths import short_index_sibling
+from .variant_index_paths import short_index_sibling, variant_index_candidates
 from .variant_integrity import variant_end_problem
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz", ".gvcf", ".gvcf.gz", ".gvcf.bgz")
@@ -441,11 +443,20 @@ def check_header_build(
 
 def vcf_index_chromosomes(vcf_path: PathInput) -> list[str]:
     """Return contigs listed in a bgzipped VCF index."""
+    if not any(index.is_file() for index in variant_index_candidates(Path(vcf_path))):
+        return []  # Streaming callers also accept unindexed inputs.
     try:
-        res = run_command(["bcftools", "index", "-s", vcf_path], capture_output=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        logging.debug(f"Could not inspect VCF chromosome index for {vcf_path}: {e}")
-        return []
+        with checking("indexed contigs", vcf_path):
+            res = run_command(
+                ["bcftools", "index", "-s", vcf_path], capture_output=True
+            )
+    except ProbeError as error:
+        # Older tabix indexes can support region queries but not counts.
+        try:
+            with checking("indexed contigs", vcf_path):
+                res = run_command(["tabix", "-l", vcf_path], capture_output=True)
+        except ProbeError:
+            raise error from None
     return [
         line.split("\t", 1)[0]
         for line in (res.stdout or "").splitlines()
@@ -709,14 +720,16 @@ def is_unaligned(
         return False
     if isinstance(cram_opt, (str, os.PathLike)):
         cram_opt = ["-T", fspath(cram_opt)]
-    head = run_command(
-        ["samtools", "head", "-h", "0", "-n", str(UNALIGNED_SAMPLE_RECORDS + 1)]
-        + list(cram_opt or [])
-        + [fspath(bam_path)],
-        capture_output=True,
-        check=False,
-    )
-    if head.returncode != 0:
+    try:
+        with checking("whether reads are aligned", bam_path):
+            head = run_command(
+                ["samtools", "head", "-h", "0", "-n", str(UNALIGNED_SAMPLE_RECORDS + 1)]
+                + list(cram_opt or [])
+                + [fspath(bam_path)],
+                capture_output=True,
+            )
+    except ProbeError as error:
+        error.warn()
         return False
     records = [line.split("\t", 4) for line in str(head.stdout).splitlines() if line]
     if not records or not all(
@@ -744,8 +757,8 @@ def _index_counts_no_mapped(bam_path: PathInput) -> bool:
 def get_file_version(filepath: PathInput) -> str:
     """Retrieve the format and version of a genomic file using htsfile."""
     try:
-        res = run_command(["htsfile", filepath], capture_output=True, check=False)
-        if res.returncode == 0:
+        with checking("the file format", filepath):
+            res = run_command(["htsfile", filepath], capture_output=True)
             # Output format: "path:\tFormat version X sequence data", e.g.
             # "file.cram:\tCRAM version 3.1 sequence data". Split at the tab: a
             # Windows path has a colon of its own (C:\...).
@@ -755,6 +768,6 @@ def get_file_version(filepath: PathInput) -> str:
                 # Clean up "sequence data" suffix if present
                 version_info = version_info.replace(" sequence data", "")
                 return version_info
-    except (OSError, subprocess.SubprocessError):
-        logging.debug("Could not determine file version with htsfile for %s", filepath)
+    except ProbeError as error:
+        error.warn()
     return "Unknown"

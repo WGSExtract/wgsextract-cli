@@ -2,7 +2,6 @@
 
 import os
 import re
-import subprocess
 import zlib
 from functools import lru_cache
 from pathlib import Path
@@ -20,7 +19,14 @@ from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.remote_input import is_url, remote_file
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.sample_types import is_platform
-from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+from wgsextract_cli.core.utils import (
+    ProbeError,
+    UsageError,
+    WGSExtractError,
+    checking,
+    optional_probe,
+    run_command,
+)
 
 _READ_GROUPS = "read-group PL tag"
 _READ_NAME = "first read name pattern"
@@ -143,7 +149,9 @@ def warn_mixed_platforms(
     """Warn (on the result manifest too) about a mixed-platform input where
     that is harmless, saying what this command does with it; returns its
     platforms, or [] when it isn't mixed."""
-    if reads is None or not (platforms := mixed_platforms(reads, reference)):
+    if reads is None or not (
+        platforms := optional_probe(mixed_platforms, reads, reference)
+    ):
         return []
     warn(
         "mixed_platforms",
@@ -335,37 +343,41 @@ def _input_platform(
 ) -> tuple[str | None, str | None]:
     """(platform, how it was found)."""
     if path.lower().endswith((".bam", ".cram", ".sam")):
-        if platforms := _header_platforms(path, reference, size, mtime, ctime):
+        try:
+            platforms = _header_platforms(path, reference, size, mtime, ctime)
+        except ProbeError as error:
+            if strict:
+                raise
+            error.warn()
+            platforms = ()
+        if platforms:
             known = len(platforms) == 1 and platforms[0] in _PLATFORMS.values()
             return platforms[0] if known else None, _READ_GROUPS
         try:
-            result = run_command(
-                [
-                    "samtools",
-                    "head",
-                    "-h",
-                    "0",
-                    "-n",
-                    "1",
-                    *(["--reference", reference] if reference else []),
-                    path,
-                ],
-                capture_output=True,
-                check=False,
-            )
-            if result.returncode:
-                raise subprocess.CalledProcessError(
-                    result.returncode, result.args, result.stdout, result.stderr
+            with checking("read names", path):
+                result = run_command(
+                    [
+                        "samtools",
+                        "head",
+                        "-h",
+                        "0",
+                        "-n",
+                        "1",
+                        *(["--reference", reference] if reference else []),
+                        path,
+                    ],
+                    capture_output=True,
                 )
             qname = result.stdout.split("\t", 1)[0].strip()
-        except (OSError, subprocess.SubprocessError) as error:
+        except ProbeError as error:
             if strict and path.lower().endswith(".cram"):
                 raise WGSExtractError(
                     "Unable to probe CRAM read names for platform detection; "
                     "ONT cannot be excluded. Supply the original decoding FASTA "
                     "(--input-ref for realign); refusing to silently choose "
-                    "paired short-read defaults."
+                    f"paired short-read defaults. {error}"
                 ) from error
+            error.warn()
             return None, None
         return platform_from_metadata(qname=qname), _READ_NAME
     if Path(path).is_file():

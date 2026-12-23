@@ -23,6 +23,7 @@ from wgsextract_cli.core.ref_library.mitochondrial import (
 )
 from wgsextract_cli.core.results import Scalar, current_result
 from wgsextract_cli.core.temp_directory import move_file
+from wgsextract_cli.core.utils import optional_probe
 
 CALLS = "mutserve_heteroplasmies.vcf.gz"
 SITE_EVIDENCE = "mutserve_heteroplasmies.raw.txt.gz"
@@ -110,7 +111,7 @@ def keep(
                 "sensitivity near positions 1 and 16,569 is reduced.",
             )
     current_result().add_metrics(**metrics)
-    sequence = fasta_mito(fasta, contig)
+    sequence = optional_probe(fasta_mito, fasta, contig)
     details: dict[str, object] = {
         "caller": "mutserve",
         "version": version,

@@ -42,6 +42,7 @@ from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import (
     WGSExtractError,
+    checking,
     popen,
     run_command,
     run_pipeline,
@@ -136,11 +137,8 @@ def split_snps_by_chrom(ref_vcf_tab: str, outdir: str) -> dict[str, str]:
 
 
 def _target_tab_chromosomes(ref_vcf_tab: str) -> list[str]:
-    try:
+    with checking("indexed contigs", ref_vcf_tab):
         res = run_command(["tabix", "-l", ref_vcf_tab], capture_output=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        logging.debug(f"Could not list target chromosomes for {ref_vcf_tab}: {e}")
-        return []
     return [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
 
 

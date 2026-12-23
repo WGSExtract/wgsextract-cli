@@ -1,7 +1,6 @@
 import functools
 import logging
 import os
-import subprocess
 import sys
 from collections.abc import Collection, Iterator
 from contextlib import nullcontext
@@ -64,6 +63,7 @@ from wgsextract_cli.core.ref_library.models import (
     sequence_lengths,
 )
 from wgsextract_cli.core.sample_context import WorkspaceBeyondBounds, known_within
+from wgsextract_cli.core.utils import optional_probe
 
 _UNKNOWN_SIGNATURE = "0" * 32
 _PREFLIGHT_PROBE = ReferenceProbe()
@@ -778,17 +778,14 @@ class ReferenceLibrary:
     def _build_from_header(
         header_target: str, is_vcf: bool, header: str | None, *, probe: bool
     ) -> tuple[str | None, str, sample_workspace.Confidence, str]:
-        try:
-            header = get_bam_header(header_target) if header is None else header
-        except (
-            OSError,
-            subprocess.SubprocessError,
-            RuntimeError,
-            ValueError,
-            TypeError,
-        ) as e:
-            logging.debug(f"ReferenceLibrary: Error reading header: {e}")
-            header = ""
+        if header is None:
+            # A FASTA has no alignment header. Its own build evidence is read
+            # separately from the index and dictionary.
+            header = (
+                ""
+                if is_fasta_path(header_target)
+                else optional_probe(get_bam_header, header_target) or ""
+            )
         lengths = sequence_lengths(header)
         if is_vcf:
             if build := build_from_contig_lengths(

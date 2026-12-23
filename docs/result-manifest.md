@@ -284,6 +284,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 
 | Code | Raised by | Meaning |
 | --- | --- | --- |
+| `probe_failed` | `inspect` and other commands with optional file checks | The tool could not check a fact. The message names the file and gives the reason. For an unreadable VCF index, `inspect` keeps exit code 0, sets `details.counts_unknown` to `true` and leaves `details.records` and `metrics.records` as `null`. |
 | `low_coverage` | `inspect --detailed`, variant calling, lineage, `microarray`, `methylation`, `health smn` | Depth is below a threshold (`depth`, `threshold`). |
 | `aligner_not_calibrated` | `health smn` | The @PG aligner isn't bwa-like (BWA, DRAGEN, Isaac), which SMNCopyNumberCaller is calibrated on (`aligner`). |
 | `possible_silent_carrier` | `health smn` | Two SMN1 copies with g.27134T>G, associated with a 2+0 silent carrier (`g27134tg_copy_number`). |
@@ -364,6 +365,12 @@ as generic warnings.
 | 2 | Usage error: a missing or invalid option, or an argument-parsing error. |
 | 3 | Missing dependency: a required external tool is absent, will not run, or is too old, including when a command reports it as part of its own failure message. |
 | 128+N | Stopped by signal N (130 for Ctrl-C). |
+
+When a required header or reference check fails, `qc segments`, `lineage mt`,
+`reads align`, `reads realign` and `vcf site-evidence` report the tool error
+in `error.message` (`kind: failure`, exit 1). A successful check that finds
+incompatible builds in `qc segments` or a mismatched CRAM reference in
+`reads align` still gives a usage error (exit 2).
 
 How refusals are classified:
 

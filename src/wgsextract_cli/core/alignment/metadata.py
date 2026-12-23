@@ -29,22 +29,17 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_dictionary,
 )
 from wgsextract_cli.core.ref_library.models import sequence_lengths
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import ProbeError, checking, run_command
 
 
 def _bcftools_vcf_header(path: str) -> str:
     from wgsextract_cli.core.dependencies import get_tool_path
 
-    try:
-        if bcftools := get_tool_path("bcftools"):
-            result = run_command(
-                [bcftools, "view", "-h", path], capture_output=True, check=False
-            )
-            if result.returncode == 0:
-                return result.stdout
-    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError, TypeError):
-        logging.debug("Unable to read VCF header with bcftools.", exc_info=True)
-    return ""
+    bcftools = get_tool_path("bcftools")
+    if not bcftools:
+        raise ProbeError(f"Could not check the header for {path}: bcftools not found.")
+    with checking("the VCF header", path):
+        return run_command([bcftools, "view", "-h", path], capture_output=True).stdout
 
 
 def get_bam_header(
@@ -64,7 +59,9 @@ def get_bam_header(
 
     samtools = get_tool_path("samtools")
     if samtools is None:
-        return ""
+        raise ProbeError(
+            f"Could not check the header for {bam_path}: samtools not found."
+        )
     cmd = [samtools, "view", "-H"]
 
     if is_cram and cram_opt:
@@ -76,38 +73,17 @@ def get_bam_header(
 
     cmd.append(bam_path)
 
-    try:
-        result = run_command(cmd, capture_output=True)
-        return result.stdout
-    except (
-        OSError,
-        subprocess.SubprocessError,
-        RuntimeError,
-        ValueError,
-        TypeError,
-    ) as e:
-        # A CRAM header is readable without the reference; retry without -T.
-        if is_cram and cram_opt:
-            try:
-                logging.debug(LOG_MESSAGES["util_header_retry"])
-                result = run_command(
-                    [samtools, "view", "-H", bam_path], capture_output=True
-                )
-                return result.stdout
-            except (
-                OSError,
-                subprocess.SubprocessError,
-                RuntimeError,
-                ValueError,
-                TypeError,
-            ):
-                logging.debug(
-                    "Header fetch retry without CRAM reference failed.",
-                    exc_info=True,
-                )
-
-        logging.error(LOG_MESSAGES["util_header_failed"].format(path=bam_path, error=e))
-        return ""
+    with checking("the alignment header", bam_path):
+        try:
+            return run_command(cmd, capture_output=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            if not (is_cram and cram_opt):
+                raise
+            # A CRAM header is readable without the reference; retry without -T.
+            logging.debug(LOG_MESSAGES["util_header_retry"])
+            return run_command(
+                [samtools, "view", "-H", bam_path], capture_output=True
+            ).stdout
 
 
 def bam_header_with_sequences(path: PathInput, header: str | None) -> str | None:

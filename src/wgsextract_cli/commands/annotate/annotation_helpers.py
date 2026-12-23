@@ -45,6 +45,7 @@ from wgsextract_cli.core.temp_directory import (
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
+    checking,
     get_resource_threads,
     popen,
     run_command,
@@ -235,11 +236,8 @@ def annotation_chromosomes(annotation_path: str) -> list[str]:
     """Contigs in an indexed annotation resource (VCF or tabix-indexed TSV)."""
     if is_vcf_path(annotation_path, bcf=False):
         return vcf_index_chromosomes(annotation_path)
-    try:
+    with checking("indexed contigs", annotation_path):
         res = run_command(["tabix", "-l", annotation_path], capture_output=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        logging.debug(f"Could not list contigs of {annotation_path}: {e}")
-        return []
     return [line for line in (res.stdout or "").splitlines() if line.strip()]
 
 
