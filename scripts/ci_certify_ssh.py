@@ -165,13 +165,17 @@ def safe_killpg(pgid, sig):
 
 def active_posix_groups():
     processes = posix_processes()
+    child_running = child.poll() is None
     # A descendant that changed groups or was reparented is still ours only
-    # while its PID identifies the same live process.
+    # while its PID identifies the same live process. lstart has one-second
+    # resolution: descendant identity assumes no full PID wrap in that second.
+    # The direct child's exit is known exactly; never retain its recycled PID.
     descendants = {
         pid for pid, (_, _, state, started) in processes.items()
         if not state.startswith("Z") and observed.get(pid) == started
+        and (pid != child.pid or child_running)
     }
-    if child.poll() is None and child.pid in processes:
+    if child_running and child.pid in processes:
         descendants.add(child.pid)
     while True:
         discovered = {pid for pid, (parent, _, state, _) in processes.items()
@@ -226,6 +230,8 @@ try:
     while child.poll() is None:
         if job is None:
             active_posix_groups()
+            if child.poll() is not None:
+                break
         try:
             if heartbeats.get(timeout=1) != "alive\n":
                 raise ValueError("Controller disconnected")
@@ -246,8 +252,8 @@ finally:
         job.stop()
     if child is not None:
         if job is None:
+            groups = active_posix_groups()
             for sig in (signal.SIGTERM, signal.SIGKILL):
-                groups = active_posix_groups()
                 if not groups:
                     break
                 for group in groups:
@@ -256,7 +262,8 @@ finally:
                     except ProcessLookupError:
                         pass
                 time.sleep(1)
-            if active_posix_groups():
+                groups = active_posix_groups()
+            if groups:
                 raise ValueError("POSIX process-group termination not confirmed")
         child.wait()
     done.touch()
