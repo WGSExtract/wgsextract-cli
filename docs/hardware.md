@@ -575,7 +575,18 @@ the original. Doubling sort memory saved 14% wall time and cut spill by 3.83 GiB
 but added 0.68 GiB RSS. This staged run does not establish that the higher
 memory setting is safe alongside mapping. The opt-in `fast` profile saved 21%
 wall time for 21% more CRAM bytes; CRAM level 1 saved 18% for 9% more bytes.
-Level-1 BAM saved 48% wall time for 12% more bytes. Defaults are unchanged.
+Level-1 BAM saved 48% wall time for 12% more bytes. Neither level-1 setting
+is a default.
+
+On ARM64, streamed alignment uses compression level 4 for the final BAM
+written by `samtools sort` or `samtools markdup`. CRAM, sort spills and
+x86 settings are unchanged. On an Apple silicon Mac, level 4 saved 39–48%
+of sort time and 42–50% of markdup time, including writing the index. BAMs
+were 2.4–3.0% larger. These are stage times, not whole alignment times.
+The three interleaved pairs per case used public HG002 subsets on chr20
+and chr1–3, 101- and 151-base reads, and one to four threads. On Windows
+ARM64, the two-thread chr20 test saved 32% and 30% respectively. All ordered
+SAM records matched within each pair.
 
 Short reads stream from the aligner through samblaster into `samtools sort`
 (or through `samtools fixmate`, `sort` and `markdup` for single-end reads or

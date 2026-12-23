@@ -938,6 +938,44 @@ def test_repair_bam_reports_unreadable_input(tmp_path):
 
 
 @needs_tools("samtools")
+@pytest.mark.parametrize("duplicates", ["markdup", None])
+def test_arm_streamed_bam_keeps_indexed_records_and_unmapped_tail(
+    tmp_path, monkeypatch, duplicates
+):
+    from wgsextract_cli.core import tool_catalog
+
+    seq = "ACGT" * 25 + "A"
+    reads = tmp_path / "reads.sam"
+    reads.write_text(
+        "@SQ\tSN:chr1\tLN:10000\n"
+        + "".join(
+            f"r{i}\t0\tchr1\t{i}\t60\t101M\t*\t0\t0\t{seq}\t{'I' * 101}\n"
+            for i in range(513, 0, -1)
+        )
+        + "tail\t4\t*\t0\t0\t*\t*\t0\t0\tACG\tIII\n",
+        encoding="ascii",
+    )
+    decoded = []
+    for arm in (False, True):
+        monkeypatch.setattr(tool_catalog, "host_is_arm64", lambda is_arm=arm: is_arm)
+        bam = str(tmp_path / f"out-{arm}.bam")
+        align.run_streamed_alignment(
+            ["samtools", "view", "-h", str(reads)],
+            bam,
+            threads="1",
+            memory="4M",
+            fmt="BAM",
+            ref="unused.fa",
+            duplicates=duplicates,
+        )
+        assert any("level=4" in line for line in _programs(bam)) is arm
+        decoded.append(_samtools("view", bam))
+        assert _samtools("view", "-c", bam, "chr1:513-513").strip() == "101"
+        assert _samtools("view", bam, "*").startswith("tail\t4\t")
+    assert decoded[0] == decoded[1]
+
+
+@needs_tools("samtools")
 def test_markdup_fallback_marks_a_duplicate_pair(tmp_path):
     """Two identical pairs from the aligner: the second is flagged a duplicate."""
     seq, qual = "ACGT" * 25, "I" * 100

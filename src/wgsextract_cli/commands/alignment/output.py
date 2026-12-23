@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from wgsextract_cli.core.alignment.minimap2_index import SavedIndex
 
 from wgsextract_cli.commands._extract_helpers import cleanup_files
+from wgsextract_cli.core import tool_catalog
 from wgsextract_cli.core.alignment.fastq import (
     check_primary_reads,
     discarded_read_count,
@@ -58,6 +59,15 @@ def record_alignment(out_path: str, aligner: str, ref: str) -> None:
     current_result().add_metrics(aligner=aligner, **counts)
 
 
+def _streamed_output_options(fmt: str, profile: str) -> list[str]:
+    if fmt == "CRAM":
+        return output_profile_options(profile)
+    if fmt == "BAM" and tool_catalog.host_is_arm64():
+        # Level 4 cuts the final encoder's CPU cost for about 3% more BAM bytes.
+        return ["--output-fmt-option", "level=4"]
+    return []
+
+
 def _sort_and_mark_stages(
     out_path: str,
     *,
@@ -75,8 +85,7 @@ def _sort_and_mark_stages(
     directory = configured_temp_directory()
     tmp = str(Path(directory, "align")) if directory else f"{out_path}.tmp"
     out_fmt = ["-O", "CRAM", "--reference", ref] if fmt == "CRAM" else ["-O", "BAM"]
-    if fmt == "CRAM":
-        out_fmt += output_profile_options(output_profile)
+    out_fmt += _streamed_output_options(fmt, output_profile)
     fixmate_t, raw_sort_t, markdup_t = split_pipeline_threads(
         threads, (1, 2, 3), caps=(2, None, None)
     )
@@ -231,8 +240,7 @@ def run_streamed_alignment(
                 input_bytes=input_bytes,
                 total_threads=sort_total_threads,
             )
-            if fmt == "CRAM":
-                sort += output_profile_options(output_profile)
+            sort += _streamed_output_options(fmt, output_profile)
             if duplicates == "samblaster":
                 logging.info("Using samblaster for marking duplicates...")
                 stages.append(["samblaster"])
