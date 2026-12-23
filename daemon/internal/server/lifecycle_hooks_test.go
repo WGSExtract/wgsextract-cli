@@ -576,7 +576,7 @@ func TestStaleInstalledRuntimeClearsReadyAndSetupRun(t *testing.T) {
 	checkNoticeStatus := func(running, managed bool) {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/next/setup", strings.NewReader("{}"))
+		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/next/setup", strings.NewReader(`{"metadataOnly":true}`))
 		request.Host = "127.0.0.1:48201"
 		request.RemoteAddr = "127.0.0.1:54321"
 		request.Header.Set(auth.APITokenHeader, "tok-stale")

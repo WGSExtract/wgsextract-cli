@@ -863,8 +863,10 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 	if !s.requireDesktopRoute(w, r, info) {
 		return
 	}
-	var ignored map[string]any
-	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &ignored); herr != nil {
+	var body struct {
+		MetadataOnly bool `json:"metadataOnly"`
+	}
+	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
@@ -898,16 +900,21 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 	if sr, ok := state["setupRun"].(map[string]any); ok && sr != nil {
 		lastRun = sr["status"]
 	}
+	managed := strings.TrimSpace(s.cfg.PythonExecutable) == "" && strings.TrimSpace(s.cfg.AppSupportDir) != ""
 	resp := map[string]any{
 		"revision":          snap.setupRevision,
 		"steps":             steps,
 		"running":           running,
-		"cliRuntimeManaged": strings.TrimSpace(s.cfg.PythonExecutable) == "" && strings.TrimSpace(s.cfg.AppSupportDir) != "",
-		"cliRuntimeReady":   s.cliRuntimeReadyForManifest(r.Context(), snap.manifest, snap.bundleRoot),
+		"cliRuntimeManaged": managed,
 	}
-	if err := s.cliRuntimeErrorForManifest(r.Context(), snap.manifest); err != nil {
-		resp["cliRuntimeError"] = err.Error()
-		resp["cliRuntimeErrorCode"] = jobsErrToHTTPError(err).Code
+	// Managed readiness reads activation/version files and filesystem metadata.
+	// A chosen Python may need an import probe; never launch it for the notice.
+	if !body.MetadataOnly || managed {
+		resp["cliRuntimeReady"] = s.cliRuntimeReadyForManifest(r.Context(), snap.manifest, snap.bundleRoot)
+		if err := s.cliRuntimeErrorForManifest(r.Context(), snap.manifest); err != nil {
+			resp["cliRuntimeError"] = err.Error()
+			resp["cliRuntimeErrorCode"] = jobsErrToHTTPError(err).Code
+		}
 	}
 	if lastRun != nil {
 		resp["lastRun"] = lastRun

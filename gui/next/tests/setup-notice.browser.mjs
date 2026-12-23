@@ -6,7 +6,7 @@ import { startPreview } from "./preview.mjs";
 
 const noticeText = "The analysis tools need an update. Run Setup to finish updating WGS Extract.";
 
-async function fixture(t, { offline = false, ready = false, consent = "accepted" } = {}) {
+async function fixture(t, { offline = false, ready = false, consent = "accepted", controlledClock = false } = {}) {
   const url = await startPreview(t, [], {}, { dev: true });
   const browser = await launchBrowser(t);
   const state = {
@@ -16,8 +16,14 @@ async function fixture(t, { offline = false, ready = false, consent = "accepted"
     cliRuntimeManaged: true,
     running: false,
   };
+  let reads = 0;
   async function open(path = "library") {
     const page = await browser.newPage();
+    if (controlledClock) {
+      const time = new Date("2024-01-01T00:00:00Z");
+      await page.clock.install({ time });
+      await page.clock.pauseAt(time);
+    }
     page.setDefaultTimeout(10000);
     t.after(() => page.close());
     await page.addInitScript(() => {
@@ -33,7 +39,10 @@ async function fixture(t, { offline = false, ready = false, consent = "accepted"
         },
       })
     );
-    await page.route("**/api/next/setup", (route) => route.fulfill({ json: state }));
+    await page.route("**/api/next/setup", (route) => {
+      reads += 1;
+      return route.fulfill({ json: state });
+    });
     await page.route("**/v1/library?include_unlisted=1", (route) =>
       route.fulfill({ json: { version: "fixture", people: [], unassigned: [] } })
     );
@@ -43,7 +52,7 @@ async function fixture(t, { offline = false, ready = false, consent = "accepted"
     await checked;
     return page;
   }
-  return { open, state };
+  return { open, state, reads: () => reads };
 }
 
 test(
@@ -132,5 +141,39 @@ test(
     const firstPage = await first.open("settings");
     await firstPage.getByRole("banner").waitFor();
     assert.equal(await firstPage.locator(".setup-notice").count(), 0);
+  }
+);
+
+test(
+  "#3017 healthy notice status waits for focus; needed and running poll until ready",
+  { timeout: 30000 },
+  async (t) => {
+    const { open, state, reads } = await fixture(t, { ready: true, controlledClock: true });
+    const page = await open("settings");
+    const notice = page.locator(".setup-notice");
+    await page.getByRole("banner").waitFor();
+    const initialReads = reads();
+    await page.clock.runFor(15000);
+    assert.equal(reads(), initialReads, "healthy installations do not poll on a timer");
+
+    state.cliRuntimeReady = false;
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await notice.waitFor();
+    assert.equal(reads(), initialReads + 1, "focus still refreshes a paused notice");
+
+    state.running = true;
+    await page.clock.runFor(5000);
+    await notice.waitFor({ state: "hidden" });
+    assert.equal(reads(), initialReads + 2);
+
+    state.running = false;
+    state.cliRuntimeReady = true;
+    const checked = page.waitForResponse("**/api/next/setup");
+    await page.clock.runFor(5000);
+    await checked;
+    assert.equal(reads(), initialReads + 3, "running Setup keeps polling until ready");
+    await page.clock.runFor(15000);
+    assert.equal(reads(), initialReads + 3, "completion pauses polling again without a reload");
+    assert.equal(await notice.count(), 0);
   }
 );

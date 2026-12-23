@@ -13,8 +13,15 @@
     setup = undefined;
     return pollWhileVisible(
       async (signal) => {
-        const refreshed = await desktop<SetupRun>("next/setup", {}, signal, revision);
-        if (!signal.aborted) setup = refreshed;
+        try {
+          const refreshed = await desktop<SetupRun>("next/setup", { metadataOnly: true }, signal, revision);
+          if (!signal.aborted) setup = refreshed;
+        } catch {
+          // Keep the last known status; idle installations retry on focus.
+        }
+        return setup?.cliRuntimeManaged && (setup.running || (setup.cliRuntimeReady === false && setup.steps.length))
+          ? undefined
+          : "pause";
       },
       5000,
       { refreshOnFocus: () => true }
