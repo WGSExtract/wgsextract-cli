@@ -583,11 +583,12 @@ func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
 			Args:       []string{"-m", "wgsextract_cli.server.worker"},
 		}
 		mgr, err := jobs.NewManager(jobs.ManagerOptions{
-			JobsDir:      realServerTempDir(t),
-			WorkspaceDir: wsDir,
-			ConfigPath:   cfgPath,
-			Allowed:      []string{home},
-			Spawner:      spawner,
+			JobsDir:           realServerTempDir(t),
+			ServerActivityDir: filepath.Join(realServerTempDir(t), "activity"),
+			WorkspaceDir:      wsDir,
+			ConfigPath:        cfgPath,
+			Allowed:           []string{home},
+			Spawner:           spawner,
 		})
 		if err != nil {
 			t.Fatalf("NewManager: %v", err)
