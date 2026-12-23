@@ -20,7 +20,6 @@ import logging
 import os
 import re
 import struct
-import subprocess
 import tempfile
 from array import array
 from bisect import bisect_left
@@ -33,6 +32,7 @@ from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.builds import CHR1_LENGTH_BUILDS, canonical_build
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.paths import online_only_message
 from wgsextract_cli.core.ref_library.assets import (
     FASTA_EXTENSIONS,
@@ -470,14 +470,15 @@ def _fetch_contig_intervals(
         region_list.write("".join(f"{region}\n" for region in by_region).encode())
         region_list.seek(0)
         try:
-            proc = run_command(
-                [samtools, "faidx", "-r", "-", str(fasta_path)],
-                capture_output=True,
-                check=True,
-                stdin=region_list,
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            logging.debug("samtools faidx failed for %s: %s", fasta_contig, error)
+            with checking(f"reference bases on {fasta_contig}", fasta_path):
+                proc = run_command(
+                    [samtools, "faidx", "-r", "-", str(fasta_path)],
+                    capture_output=True,
+                    check=True,
+                    stdin=region_list,
+                )
+        except ProbeError as error:
+            error.warn()
             return
     current_key: str | None = None
     seq_chunks: list[str] = []

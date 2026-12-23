@@ -41,6 +41,7 @@ from wgsextract_cli.core.builds import (
 from wgsextract_cli.core.chromosomes import chromosome_name, has_chr_prefix
 from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE, REFERENCE_MODELS
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.process_registry import managed_process
 from wgsextract_cli.core.ref_library.assets import (
@@ -318,12 +319,15 @@ def _match_ref_bases(
         for offset in range(0, len(queries), 200):
             batch = queries[offset : offset + 200]
             regions = [r for r, _ in batch]
-            res = run_command(
-                [samtools, "faidx", str(fasta), *regions],
-                capture_output=True,
-                check=False,
-            )
-            if res.returncode != 0 or not res.stdout:
+            try:
+                with checking("reference bases", fasta):
+                    res = run_command(
+                        [samtools, "faidx", str(fasta), *regions], capture_output=True
+                    )
+            except ProbeError as error:
+                error.warn()
+                break
+            if not res.stdout:
                 continue
             fetched: dict[str, str] = {}
             current_region: str | None = None

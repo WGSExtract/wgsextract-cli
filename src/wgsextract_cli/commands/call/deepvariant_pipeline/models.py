@@ -20,6 +20,7 @@ from wgsextract_cli.core.containers import (
     host_path,
     require_image,
 )
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.native_support import is_arm64_docker_host
 from wgsextract_cli.core.region_selection import (
     is_region_file,
@@ -187,7 +188,7 @@ def _require_ont_x86(model_type: str) -> None:
 
 def _warn_ont_chemistry(alignment: str, ref: str) -> None:
     metadata = []
-    for line in get_bam_header(alignment, ref).splitlines():
+    for line in (optional_probe(get_bam_header, alignment, ref) or "").splitlines():
         if line.startswith("@PG\t"):
             metadata.append(line)
         elif (fields := read_group_fields(line)) is not None:

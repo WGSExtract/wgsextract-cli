@@ -22,6 +22,7 @@ from wgsextract_cli.core.alignment.memory import (
     reference_bases,
 )
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.ref_library.assets import sequence_dictionary
 from wgsextract_cli.core.ref_library.downloads import (
     download_file,
@@ -158,7 +159,7 @@ def _gb(n: int) -> str:
 def contig_fingerprint(ref: str) -> str | None:
     """SHA-256 of the reference's contig names, lengths and sequence MD5s, in
     order, from its sequence dictionary (made with samtools dict if missing)."""
-    sequences = sequence_dictionary(ref)
+    sequences = optional_probe(sequence_dictionary, ref)
     if not sequences or any("M5" not in tags for tags in sequences):
         logging.debug(f"No sequence dictionary with MD5s for {ref}")
         return None

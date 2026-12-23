@@ -12,6 +12,7 @@ from wgsextract_cli.api._specs.call_variants import VcfClair3Params
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.parabricks import gpu_driver_version, gpu_memory
 from wgsextract_cli.core.readiness.components import (
     image_item,
@@ -58,7 +59,7 @@ def clair3_items(params: VcfClair3Params, reads: str | None) -> list[Item]:
         tool = tool_item(CLAIR3)
         tool.evidence["backend"] = "cpu"
         items.append(tool)
-    header = get_bam_header(reads) if reads else ""
+    header = (optional_probe(get_bam_header, reads) or "") if reads else ""
     if header:
         try:
             require_ont_read_groups(header)

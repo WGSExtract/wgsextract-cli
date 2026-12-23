@@ -19,6 +19,7 @@ from wgsextract_cli.core.chunked_alignment import (
 from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.remote_input import (
@@ -32,9 +33,7 @@ from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.steps import Decision, Step, StepJournal
 from wgsextract_cli.core.temp_directory import configured_temp_directory
-from wgsextract_cli.core.utils import (
-    run_pipeline,
-)
+from wgsextract_cli.core.utils import run_pipeline
 
 from ..alignment.bonefish import verify_bonefish
 from .mapping import (
@@ -94,7 +93,7 @@ def _long_read_chunks(
     if index or not is_url(job.input):
         plan = plan_chunks(
             job.input,
-            get_bam_header(job.input),
+            optional_probe(get_bam_header, job.input) or "",
             chunk_bytes,
             index=index,
             input_bytes=size,
