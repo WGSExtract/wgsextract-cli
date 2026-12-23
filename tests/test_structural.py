@@ -1401,7 +1401,7 @@ def test_call_cnv_cnvpytor_rd_and_baf_vcf(
 
 def test_call_cnv_cnvpytor_rejects_bad_bin_size(tmp_path: Path):
     bam = tmp_path / "reads.bam"
-    bam.write_bytes(b"")
+    sam_to_bam(["@SQ\tSN:chr1\tLN:100"], bam)
     with pytest.raises(UsageError, match="multiple of 100"):
         _run(
             "cnv",

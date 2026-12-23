@@ -16,6 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from wgsextract_cli.core.chromosomes import chromosome_aliases
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.reference_evidence import (
     ReferenceEvidence,
     State,
@@ -122,7 +123,7 @@ def query_vcf(
     indexed = any(Path(str(path) + suffix).is_file() for suffix in (".tbi", ".csi"))
     regions = []
     if indexed:
-        contigs = vcf_index_chromosomes(path)
+        contigs = optional_probe(vcf_index_chromosomes, path)
         if contigs:
             regions = [name for name in contigs if name in Y_NAMES]
             if not regions:
