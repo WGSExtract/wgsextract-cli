@@ -13,6 +13,7 @@ source:
       # 64-bit file offsets, no POSIX pipes/sockets/shared memory, and size_t logs.
       - patches/0001-windows-native-build.patch
       - patches/0002-batched-suffix-array-lookups.patch
+      - patches/0003-length-sized-index-paths.patch
   - path: ../../../../native/bwa
     target_directory: wgse-cpu
 

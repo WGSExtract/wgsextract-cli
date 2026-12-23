@@ -18,6 +18,7 @@ source:
     target_directory: bwa
     patches:
       - ../bwa/patches/0001-windows-native-build.patch
+      - ../bwa/patches/0003-length-sized-index-paths.patch
   - url: ${{ pins.bwa_mem3.url }}
     sha256: ${{ pins.bwa_mem3.sha256 }}
     target_directory: mem3
