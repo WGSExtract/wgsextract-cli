@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from tests import darwin_spawn
 from tests.home_isolation import (
     StateSnapshot,
     external_state_owner_dirs,
@@ -242,6 +243,7 @@ def _check_needs_tools(item: pytest.Item) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    darwin_spawn.install()
     configure_stderr_fd(config)
     workers = config.getoption("numprocesses", None)
     if not hasattr(config, "workerinput") and isinstance(workers, int) and workers > 0:
