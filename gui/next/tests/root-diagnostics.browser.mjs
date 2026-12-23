@@ -50,8 +50,8 @@ test("linked library roots explain the real folder without hiding healthy people
   await page.goto(`${url}/next/`);
   await page
     .getByRole("table", { name: "Library", exact: true })
-    .getByRole("link", { name: "Synthetic Person", exact: true })
-    .waitFor(); // locator-guard: dynamic — synthetic fixture name
+    .getByRole("link", { name: "Synthetic Person", exact: true }) // locator-guard: dynamic — synthetic fixture name
+    .waitFor();
   if (process.env.ROOT_DIAGNOSTIC_SCREENSHOT) await page.screenshot({ path: process.env.ROOT_DIAGNOSTIC_SCREENSHOT });
   const notices = page.getByRole("alert");
   assert.match(
@@ -64,8 +64,8 @@ test("linked library roots explain the real folder without hiding healthy people
   await page.clock.fastForward(3_000);
   await page
     .getByRole("table", { name: "Library", exact: true })
-    .getByRole("link", { name: "Refreshed Person", exact: true })
-    .waitFor(); // locator-guard: dynamic — synthetic fixture name
+    .getByRole("link", { name: "Refreshed Person", exact: true }) // locator-guard: dynamic — synthetic fixture name
+    .waitFor();
   assert.equal(
     await original.evaluate((node) => node.isConnected),
     true,
