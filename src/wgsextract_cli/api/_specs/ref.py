@@ -15,6 +15,7 @@ from wgsextract_cli.api._specs._ref_library import (
     _InLibrary,
     _library_named,
 )
+from wgsextract_cli.core.constants import MINIMAP2_INDEX_PRESETS
 from wgsextract_cli.core.utils import UsageError
 
 ALIGNER_INDEXES = ("bwa", "bwa-mem2", "minimap2")
@@ -61,7 +62,7 @@ class RefIndexParams(DownloadParams):
     preset: str | None = param(
         None,
         help="Required for minimap2. Each human index takes about 6–7 GB on disk and about 13 GB of RAM to build.",
-        choices=("map-ont", "map-pb", "map-hifi"),
+        choices=MINIMAP2_INDEX_PRESETS,
     )
     dense_sa: bool = param(
         False,

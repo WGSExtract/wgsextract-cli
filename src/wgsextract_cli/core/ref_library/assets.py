@@ -25,7 +25,7 @@ from wgsextract_cli.core.builds import (
     build_from_path,
     canonical_build,
 )
-from wgsextract_cli.core.constants import REFERENCE_MODELS
+from wgsextract_cli.core.constants import MINIMAP2_INDEX_PRESETS, REFERENCE_MODELS
 from wgsextract_cli.core.file_lock import shared_file_lock
 from wgsextract_cli.core.paths import (
     PathInput,
@@ -96,7 +96,13 @@ def fasta_prefix(fasta: PathInput) -> str:
 # A genome's download state beside its FASTA, which no tool reads.
 DOWNLOAD_STATE_SIDECARS = (".partial", ".partial.source", ".partial.segments")
 # Files made from a genome's FASTA beside it: download state, indexes, aligner indexes.
+MINIMAP2_SIDECARS = tuple(
+    f".{preset}.mmi{suffix}"
+    for preset in MINIMAP2_INDEX_PRESETS
+    for suffix in ("", ".json")
+)
 GENOME_SIDECARS = (
+    *MINIMAP2_SIDECARS,
     *DOWNLOAD_STATE_SIDECARS,
     ".fai", ".gzi", ".dict", ".alt",
     ".amb", ".ann", ".bwt", ".pac", ".sa", ".bwa.pending", ".bwa.complete",
@@ -385,7 +391,10 @@ def reference_files(fasta: PathInput) -> tuple[Path, ...]:
         *(
             Path(f"{fasta}{suffix}")
             for suffix in GENOME_SIDECARS
-            if suffix not in (*DOWNLOAD_STATE_SIDECARS, ".fai", ".gzi")
+            # Optional minimap2 pairs are guarded separately at selection;
+            # an offline pair must not block other aligners or the FASTA path.
+            if suffix
+            not in (*DOWNLOAD_STATE_SIDECARS, *MINIMAP2_SIDECARS, ".fai", ".gzi")
         ),
         *(side_file(fspath(fasta), interval) for interval in INTERVALS),
     )

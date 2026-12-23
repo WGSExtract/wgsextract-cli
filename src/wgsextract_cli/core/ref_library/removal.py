@@ -336,7 +336,7 @@ def vep_release_paths(
 
 def genome_paths(fasta: Path) -> list[Path]:
     """What a genome leaves beside its FASTA: the FASTA, a partial download,
-    its indexes (samtools, bwa, bwa-mem2 and wgse-bwa's dense suffix arrays),
+    its indexes (samtools, bwa, bwa-mem2, minimap2 and dense suffix arrays),
     its sequence dictionary and their run manifests, and staging from an
     interrupted replacement or index build. Not its N counts, which the library bootstrap
     ships for every catalog genome."""
@@ -370,11 +370,12 @@ def genome_paths(fasta: Path) -> list[Path]:
 
 
 def _staging_folders(fasta: Path) -> list[Path]:
-    """The folders bwa and bwa-mem2 index builds stage in beside ``fasta``."""
+    """The folders aligner index builds stage in beside ``fasta``."""
     name = escape(fasta.name)
     return sorted(
         path
         for pattern in (
+            f".{name}.mmi-index-*",
             f".{name}.bwa-index-*",
             f".{name}.bwa-mem2-index-*",
             f".{name}.bwa-mem2-download",

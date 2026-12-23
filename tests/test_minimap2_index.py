@@ -148,7 +148,7 @@ def test_ref_index_two_builders_publish_one_complete_pair(reference):
     assert first == second
     saved = mmi.select_index(str(reference), "map-ont")
     assert saved.index_sha256 == hashlib.sha256(first.read_bytes()).hexdigest()
-    assert list(reference.parent.glob(".mmi-*")) == []
+    assert list(reference.parent.glob(".*.mmi-index-*")) == []
 
 
 def test_ref_index_low_memory_reports_copy_option(reference, monkeypatch):

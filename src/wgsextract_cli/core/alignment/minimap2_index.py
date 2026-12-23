@@ -317,7 +317,9 @@ def build_index(ref: Path, preset: str, threads: int | None) -> None:
         before = _identity(ref)
         lengths = read_fai_lengths(ref)
         _check_space(ref, preset, sum(lengths.values()))
-        with tempfile.TemporaryDirectory(dir=ref.parent, prefix=".mmi-") as work:
+        with tempfile.TemporaryDirectory(
+            dir=ref.parent, prefix=f".{ref.name}.mmi-index-"
+        ) as work:
             staged = Path(work) / "index.mmi"
             manifest = Path(work) / "index.json"
             run_command(
