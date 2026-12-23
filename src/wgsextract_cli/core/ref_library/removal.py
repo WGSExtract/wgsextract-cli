@@ -29,12 +29,12 @@ from wgsextract_cli.core.config import get_config_path, read_toml, settings
 from wgsextract_cli.core.dbsnp_paths import DBSNP_BUILDS
 from wgsextract_cli.core.file_lock import exclusive_lock, held, shared_file_lock
 from wgsextract_cli.core.ref_library.assets import (
-    GENOME_SIDECARS,
     annotation_vcf_names,
     configured_reference_library,
     genome_index_locks,
     genome_restart_dir,
     is_configured_reference,
+    managed_genome_files,
     reference_dict_path,
     reference_genomes_dir,
     reference_work_lock,
@@ -342,7 +342,7 @@ def genome_paths(fasta: Path) -> list[Path]:
     ships for every catalog genome."""
     made = [
         fasta,
-        *(Path(f"{fasta}{ext}") for ext in GENOME_SIDECARS),
+        *managed_genome_files(fasta),
         Path(reference_dict_path(fasta)),
     ]
     name = escape(fasta.name)

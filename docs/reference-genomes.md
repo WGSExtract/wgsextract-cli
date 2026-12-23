@@ -69,7 +69,8 @@ minimap2 does not use bwa's `.alt` file. Later runs check the metadata,
 header and local file identities. A change triggers full verification again.
 Only minimap2 engine `2.31-r1302` has been checked for compatibility.
 A damaged or mismatched pair produces a warning and the normal FASTA path;
-run `ref index` again to replace it. See [memory estimates](resource_estimates.md#minimap2-long-reads)
+move the files to a safe location before running `ref index` again. WGS Extract
+only removes or replaces an index if its metadata and file checksum match. See [memory estimates](resource_estimates.md#minimap2-long-reads)
 for the limits of this saving.
 
 ## Detecting the genome build

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import struct
@@ -10,12 +11,17 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from glob import escape
 from pathlib import Path
 from typing import BinaryIO
 
 from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.alignment import memory
-from wgsextract_cli.core.atomic_output import atomic_write, publish_output_set
+from wgsextract_cli.core.atomic_output import (
+    atomic_write,
+    publish_new_output_set,
+    publish_output_set,
+)
 from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.errors import WGSExtractError
@@ -209,8 +215,7 @@ class SavedIndex:
             logging.debug("Cannot cache minimap2 verification: %s", error)
 
 
-def _load(ref: Path, index: Path, preset: str, engine: str) -> SavedIndex:
-    snapshot = _snapshot(ref, index)
+def _metadata(index: Path, preset: str) -> tuple[str, str, int]:
     with Path(f"{index}.json").open("rb") as stream:
         data = stream.read(_LIMIT + 1)
     if len(data) > _LIMIT:
@@ -226,7 +231,8 @@ def _load(ref: Path, index: Path, preset: str, engine: str) -> SavedIndex:
     ):
         raise ValueError("missing or invalid checksums")
     size = index.stat().st_size
-    if info.pop("size", None) != size:
+    declared = info.pop("size", None)
+    if type(declared) is not int or declared != size or size < _HEADER.size:
         raise ValueError("wrong index size (truncated or replaced)")
     if json.dumps(info, sort_keys=True) != json.dumps(
         _parameters(preset), sort_keys=True
@@ -234,6 +240,33 @@ def _load(ref: Path, index: Path, preset: str, engine: str) -> SavedIndex:
         raise ValueError(
             "index metadata does not match engine, preset, parameters or single-part requirement"
         )
+    return reference_digest, index_digest, size
+
+
+def owned_pair(index: Path, preset: str) -> bool:
+    """Check the file itself, even when its original FASTA is gone or stale."""
+    manifest = Path(f"{index}.json")
+    try:
+        if any(p.is_symlink() or not p.is_file() for p in (index, manifest)):
+            return False
+        with online_only.reference_read(index), online_only.reference_read(manifest):
+            before = (_identity(index), _identity(manifest))
+            _, expected, _ = _metadata(index, preset)
+            return _digest(index) == expected and before == (
+                _identity(index),
+                _identity(manifest),
+            )
+    except (ValueError, RecursionError, OSError, WGSExtractError):
+        return False
+
+
+def _load(ref: Path, index: Path, preset: str, engine: str) -> SavedIndex:
+    if not Path(f"{index}.json").is_file():
+        raise ValueError(f"missing metadata file {index}.json")
+    if not index.is_file():
+        raise ValueError(f"missing index file {index}")
+    snapshot = _snapshot(ref, index)
+    reference_digest, index_digest, size = _metadata(index, preset)
     saved = SavedIndex(index, reference_digest, index_digest, engine, snapshot)
     full = not saved.verified()
     _inspect(index, preset, read_fai_lengths(ref), size, full=full)
@@ -309,23 +342,40 @@ def build_index(ref: Path, preset: str, threads: int | None) -> None:
     """Caller holds reference_work_lock through faidx, build and publication."""
     if preset not in _PARAMETERS:
         raise WGSExtractError(f"Unsupported minimap2 index preset: {preset}")
-    if select_index(str(ref), preset):
-        return
+    prefix = f".{ref.name}.mmi-index-"
+    for abandoned in ref.parent.glob(escape(prefix) + "*"):
+        if abandoned.is_dir() and not abandoned.is_symlink():
+            shutil.rmtree(abandoned)
     index = Path(f"{ref}.{preset}.mmi")
+    sidecar = Path(f"{index}.json")
+    exists = os.path.lexists(index) or os.path.lexists(sidecar)
     try:
         engine = _engine(None)
+        if exists:
+            try:
+                with (
+                    online_only.reference_read(index),
+                    online_only.reference_read(sidecar),
+                ):
+                    _load(ref, index, preset, engine)
+                return
+            except (ValueError, RecursionError, OSError, WGSExtractError) as error:
+                if not owned_pair(index, preset):
+                    raise WGSExtractError(
+                        f"Cannot verify ownership of {index} and {sidecar}: {error}. Move the existing files to a safe location before indexing."
+                    ) from error
+                previous = (_identity(index), _identity(sidecar))
         before = _identity(ref)
         lengths = read_fai_lengths(ref)
         _check_space(ref, preset, sum(lengths.values()))
-        with tempfile.TemporaryDirectory(
-            dir=ref.parent, prefix=f".{ref.name}.mmi-index-"
-        ) as work:
+        with tempfile.TemporaryDirectory(dir=ref.parent, prefix=prefix) as work:
             staged = Path(work) / "index.mmi"
             manifest = Path(work) / "index.json"
             run_command(
                 ["minimap2", "-x", preset, "-t", str(threads or 2), "-d", staged, ref]
             )
-            size = staged.stat().st_size
+            built = staged.stat()
+            size = built.st_size
             _inspect(staged, preset, lengths, size, full=True)
             reference_digest = _digest(ref)
             index_digest = _digest(staged)
@@ -338,12 +388,29 @@ def build_index(ref: Path, preset: str, threads: int | None) -> None:
             manifest.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
             if before != _identity(ref):
                 raise ValueError("reference changed while indexing")
-            publish_output_set(
-                {staged: index, manifest: Path(f"{index}.json")}, checkpoint=checkpoint
-            )
-            snapshot = _snapshot(ref, index)
-            if before != snapshot[0]:
-                raise ValueError("reference changed while publishing")
+            files = {staged: index, manifest: sidecar}
+            checkpoint()
+            if exists:
+                if previous != (_identity(index), _identity(sidecar)) or not owned_pair(
+                    index, preset
+                ):
+                    raise ValueError(
+                        f"Existing index changed during build; keeping {index}"
+                    )
+                publish_output_set(files, checkpoint=checkpoint)
+            else:
+                publish_new_output_set(files)
+        snapshot = _snapshot(ref, index)
+        if before != snapshot[0]:
+            raise ValueError("reference changed while publishing")
+        published = index.stat()
+        # Exclusive publication may copy on filesystems without hard links.
+        # Never stamp a different generation as already verified.
+        if (
+            os.path.samestat(built, published)
+            and built.st_mtime_ns == published.st_mtime_ns
+            and built.st_size == published.st_size
+        ):
             SavedIndex(
                 index, reference_digest, index_digest, engine, snapshot
             ).remember()

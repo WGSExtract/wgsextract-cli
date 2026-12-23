@@ -102,12 +102,25 @@ MINIMAP2_SIDECARS = tuple(
     for suffix in ("", ".json")
 )
 GENOME_SIDECARS = (
-    *MINIMAP2_SIDECARS,
     *DOWNLOAD_STATE_SIDECARS,
     ".fai", ".gzi", ".dict", ".alt",
     ".amb", ".ann", ".bwt", ".pac", ".sa", ".bwa.pending", ".bwa.complete",
     ".0123", ".bwt.2bit.64", ".bwa-mem2.pending", ".bwa-mem2.complete",
 )  # fmt: skip
+
+
+def managed_genome_files(fasta: Path) -> Iterator[Path]:
+    """Deletion candidates under the reference lock. MMI names alone are not ownership."""
+    for preset in MINIMAP2_INDEX_PRESETS:
+        index = Path(f"{fasta}.{preset}.mmi")
+        if index.is_file():
+            from wgsextract_cli.core.alignment.minimap2_index import owned_pair
+
+            if owned_pair(index, preset):
+                yield index
+                yield Path(f"{index}.json")
+    for suffix in GENOME_SIDECARS:
+        yield Path(f"{fasta}{suffix}")
 
 
 def genome_restart_dir(fasta: Path) -> Path:
@@ -150,7 +163,10 @@ def genome_asset_bytes(fasta: Path) -> int:
     files = {
         fasta,
         Path(reference_dict_path(fasta)),
-        *(Path(f"{fasta}{suffix}") for suffix in GENOME_SIDECARS),
+        *(
+            Path(f"{fasta}{suffix}")
+            for suffix in (*GENOME_SIDECARS, *MINIMAP2_SIDECARS)
+        ),
         *fasta.parent.glob(f"{escape(fasta.name)}.wgse-sa[0-9]*"),
     }
     sizes = 0
@@ -391,10 +407,7 @@ def reference_files(fasta: PathInput) -> tuple[Path, ...]:
         *(
             Path(f"{fasta}{suffix}")
             for suffix in GENOME_SIDECARS
-            # Optional minimap2 pairs are guarded separately at selection;
-            # an offline pair must not block other aligners or the FASTA path.
-            if suffix
-            not in (*DOWNLOAD_STATE_SIDECARS, *MINIMAP2_SIDECARS, ".fai", ".gzi")
+            if suffix not in (*DOWNLOAD_STATE_SIDECARS, ".fai", ".gzi")
         ),
         *(side_file(fspath(fasta), interval) for interval in INTERVALS),
     )

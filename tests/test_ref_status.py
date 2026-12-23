@@ -745,5 +745,6 @@ def test_ref_status_minimap2_pairs_and_removal_are_preset_specific(tmp_path, cap
     assert genome["sizeBytes"] == 25
     print_ref_status(status)
     assert "minimap2 map-ont, minimap2 map-hifi" in capsys.readouterr().out
+    before = {p.name: p.read_bytes() for p in genomes.glob("hs38.fa.gz.*")}
     remove_genome(genomes, ref.name)
-    assert list(genomes.glob("hs38.fa.gz.*")) == [genomes / "hs38.fa.gz.foreign.mmi"]
+    assert {p.name: p.read_bytes() for p in genomes.glob("hs38.fa.gz.*")} == before

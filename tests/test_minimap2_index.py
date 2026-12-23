@@ -316,3 +316,60 @@ def test_copy_requires_full_verification_before_fast_reuse(
     assert copied.index_sha256 == hashlib.sha256(index.read_bytes()).hexdigest()
     monkeypatch.setattr(mmi, "file_digest", pytest.fail)
     assert mmi.select_index(str(target), "map-ont") == copied
+
+
+@pytest.mark.parametrize("action", ["remove", "replace", "process", "cancel"])
+def test_genome_cleanup_preserves_unowned_indexes(reference, action):
+    from wgsextract_cli.core.ref_library import processing, removal
+
+    owned = build(reference)
+    damaged = build(reference, "map-pb")
+    damaged.write_bytes(b"not the published index")
+    personal = Path(f"{reference}.map-hifi.mmi")
+    personal.write_bytes(b"personal")
+    if action == "remove":
+        removal.remove_genome(reference.parent, reference.name)
+    elif action == "replace":
+        new = reference.with_name("replacement.fa")
+        new.write_bytes(b">other\nAG\n")
+        new.with_suffix(".dict").write_bytes(b"dict")
+        processing._publish_genome_replacement(new, reference, None)
+    elif action == "process":
+        processing._remove_genome_indexes(str(reference))
+    else:
+        processing._remove_genome_files(str(reference))
+    assert personal.read_bytes() == b"personal"
+    assert damaged.read_bytes() == b"not the published index"
+    assert Path(f"{damaged}.json").is_file()
+    assert not owned.exists()
+    assert not Path(f"{owned}.json").exists()
+
+
+@pytest.mark.parametrize("metadata", [None, b"{}"])
+def test_ref_index_never_overwrites_user_index(reference, metadata, caplog):
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+
+    index = Path(f"{reference}.map-ont.mmi")
+    index.write_bytes(b"personal")
+    if metadata is not None:
+        Path(f"{index}.json").write_bytes(metadata)
+    assert select_index(str(reference), "map-ont") is None
+    if metadata is None:
+        assert "missing metadata file" in caplog.text
+    with pytest.raises(api.CommandFailed, match="Cannot verify ownership.*Move"):
+        build(reference)
+    assert index.read_bytes() == b"personal"
+
+
+def test_ref_index_clears_abandoned_private_stage_before_space_check(
+    reference, monkeypatch
+):
+    from wgsextract_cli.core.alignment import memory
+
+    abandoned = reference.parent / f".{reference.name}.mmi-index-old"
+    abandoned.mkdir()
+    (abandoned / "index.mmi").write_bytes(b"interrupted")
+    monkeypatch.setattr(memory, "available_memory", lambda: 0)
+    with pytest.raises(api.CommandFailed, match="13 GB"):
+        build(reference)
+    assert not abandoned.exists()
