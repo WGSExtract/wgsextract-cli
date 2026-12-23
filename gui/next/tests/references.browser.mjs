@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import test, { after, before, describe } from "node:test";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser, pressTab } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w4/", import.meta.url));
@@ -324,7 +324,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     const result = dbsnpRow.getByRole("link", { name: "View job result" });
     await result.waitFor();
     assert.equal(await result.getAttribute("href"), "/next/jobs/verify-dbsnp");
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(await result.evaluate((element) => element === document.activeElement), true);
     await (await referenceAction(dbsnpRow, "Verify dbSNP common rsIDs · Build 38")).click();
     await dbsnpRow.getByRole("alert").waitFor();
@@ -335,7 +335,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
     await remove.click();
     const dialog = page.getByRole("dialog", { name: "Remove dbSNP common rsIDs · Build 38?" }); // locator-guard: dynamic — composed reference name and build
     await dialog.getByRole("button", { name: "Keep it" }).focus();
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(
       await dialog
         .getByRole("button", { name: "Remove dbSNP common rsIDs · Build 38" }) // locator-guard: dynamic — fixture-derived name, path or reference build label

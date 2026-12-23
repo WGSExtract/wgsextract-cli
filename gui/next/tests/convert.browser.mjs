@@ -7,7 +7,7 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { assertMainFits, launchBrowser, pressTab, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 import { withPausedPollClock } from "./poll-clock.mjs";
 
@@ -147,7 +147,7 @@ test(
     );
     await page.getByText("All options", { exact: true }).click();
     await page.getByRole("textbox", { name: "From", exact: true }).focus();
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(await formats.evaluate((group) => group.contains(document.activeElement)), true);
     await page.keyboard.press("Space");
     assert.ok(await formats.getByRole("radio", { checked: true }).count());
