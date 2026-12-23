@@ -1017,10 +1017,12 @@ Its AST import graph follows transitive imports, relative imports,
 #804 (lazy CLI startup) are resolved without importing application code.
 The selector scans Python source in string and byte literals, including
 `python -c` commands. It follows static imports, literal dynamic imports
-and `runpy.run_module` targets. It can combine literal fragments joined
-with `+` or `join`. It does not execute code to discover generated scripts.
+and `runpy.run_module` targets, including multiline imports in templates.
+It can combine literal fragments joined with `+` or `join`. It does not
+execute code to discover generated scripts.
 When it detects an import with an unresolved target, including an
-interpolated module name, it includes the tests that reach the import.
+interpolated module name or a computed `sys.executable -m` target, it
+includes the tests that reach the import.
 If a CLI entry-point test reaches one, selection fails open to `all`.
 Literal module names used by subprocesses and patch targets also participate.
 Applicable conftest modules are implicit imports of every test. Shared helper
