@@ -228,7 +228,38 @@ def test_arm64_runtime_rejects_configured_x64_binary_before_launch(
     _launches([binary, "mem"])
 
 
-@pytest.mark.parametrize("wrapper", ["wsl.exe", "bash.exe", "docker.exe"])
+@pytest.mark.parametrize("name", ["tool.cmd", "TOOL.BAT"])
+def test_3004_arm64_runtime_starts_batch_wrappers(
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _native_arm64_python: None,
+) -> None:
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
+    wrapper = tmp_path / name
+    wrapper.write_text("@exit /b 3\r\n", encoding="ascii")
+    try:
+        command = utils._normalize_subprocess_cmd([str(wrapper), "two words"])
+    except WGSExtractError as error:
+        pytest.fail(f"a batch wrapper was refused: {error}")
+    assert command == [str(wrapper), "two words"]
+
+
+@pytest.mark.parametrize("name", ["gatk.cmd", "GATK.bat"])
+def test_3004_arm64_batch_wrapper_does_not_hide_an_unsupported_tool(
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _native_arm64_python: None,
+) -> None:
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
+    wrapper = tmp_path / name
+    wrapper.write_text("@exit /b 3\r\n", encoding="ascii")
+    with pytest.raises(WGSExtractError, match="Java GATK is not supported"):
+        utils.run_command([str(wrapper), "HaplotypeCaller"])
+
+
+@pytest.mark.parametrize("wrapper", ["wsl.exe", "bash.exe", "docker.exe", "docker.cmd"])
 def test_arm64_runtime_rejects_non_native_tool_substitutes(
     wrapper: str, monkeypatch: pytest.MonkeyPatch, _native_arm64_python: None
 ) -> None:

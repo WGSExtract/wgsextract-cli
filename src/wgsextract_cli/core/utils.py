@@ -205,10 +205,10 @@ def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
         from wgsextract_cli.core.windows_arm64 import (
             assert_native_windows_command,
             unsupported_windows_arm64_tool,
+            windows_tool_name,
         )
 
-        executable_name = cmd_list[0].replace("\\", "/").rsplit("/", 1)[-1]
-        tool = executable_name.lower().removesuffix(".exe")
+        tool = windows_tool_name(cmd_list[0])
         if "org.broadinstitute.hellbender.Main" in cmd_list:
             tool = "gatk"
         if reason := unsupported_windows_arm64_tool(tool):

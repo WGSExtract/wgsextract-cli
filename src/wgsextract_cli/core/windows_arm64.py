@@ -10,6 +10,16 @@ from pathlib import Path
 IMAGE_FILE_MACHINE_ARM64 = 0xAA64
 # Haplogrep 3 and haplocheck align FASTA input with JBWA's foreign JNI kernels.
 FASTA_SUFFIXES = (".fasta", ".fa", ".fas", ".fasta.gz", ".fa.gz")
+BATCH_SUFFIXES = (".cmd", ".bat")
+
+
+def windows_tool_name(program: str) -> str:
+    """The tool ``program`` names: ``C:\\x\\GATK.cmd`` is ``gatk``."""
+    name = program.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    for suffix in (".exe", *BATCH_SUFFIXES):
+        if name.endswith(suffix):
+            return name.removesuffix(suffix)
+    return name
 
 
 def windows_native_machine() -> int | None:
@@ -104,20 +114,21 @@ def assert_native_windows_command(command: list[str]) -> None:
             "Windows ARM64: the bundled JBWA JNI kernels are not qualified. Use "
             "VCF input."
         )
-    name = command[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
-    if name.removesuffix(".exe") in ("wsl", "wslhost", "bash", "sh", "docker"):
+    tool = windows_tool_name(command[0])
+    if tool in ("wsl", "wslhost", "bash", "sh", "docker"):
         raise ValueError(
             "Native Windows ARM64 does not support WSL, Unix compatibility shells "
             "or containers as tool substitutes"
         )
-    if name.removesuffix(".exe") == "pixi" and command[1:2] == ["run"]:
+    if tool == "pixi" and command[1:2] == ["run"]:
         raise ValueError(
             "Native Windows ARM64 requires tools from the active ARM64 environment "
             "or direct native executable paths; cross-environment Pixi wrappers "
             "are not qualified"
         )
     executable = Path(shutil.which(command[0]) or command[0])
-    if executable.is_file():
+    # Windows runs a batch file with its own cmd.exe: there is no PE to check.
+    if executable.suffix.lower() not in BATCH_SUFFIXES and executable.is_file():
         assert_arm64_pe(executable)
 
 
