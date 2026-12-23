@@ -227,6 +227,13 @@ The experimental Clair3 ONNX smoke runs separately on `windows-latest` for
 changes to its runtime, fixture, workflow or Pixi dependencies, or by manual
 dispatch. It uses synthetic tensors and does not fetch model weights.
 
+For GLIMPSE2 pull requests, the `changes` job routes Windows packaging inputs
+to `build` and ARM64 recipe inputs to `build-arm64`. Both jobs use the upstream
+pins in `packaging/windows/upstream.yaml`. Changes to those pins, the workflow,
+the shared setup-pixi, compiler-cache or apt-install actions, or the HG002
+imputation fixture select both jobs. The macOS capacity forecast uses the
+ARM64 route. Manual runs still build the chosen target.
+
 These are estimates from the pre-routing workflow medians, not billing claims.
 Native build/package time depends on architecture and CUDA compilation; routing
 does not promise to make those builds faster. The overall 40% weekly reduction
