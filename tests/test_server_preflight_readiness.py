@@ -388,6 +388,67 @@ def test_2896_sorted_copy_needs_current_files_in_read_scope(tmp_path: Path) -> N
     assert verified_sorted_copy(source, guard, stamps) is None
 
 
+_MAIN_IDENTITY = (
+    Path(__file__).resolve().parents[1] / "daemon/internal/library/testdata"
+)
+
+
+def test_2992_main_verdict_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wgsextract_cli.server.library_variant_facts import _key
+
+    records = json.loads((_MAIN_IDENTITY / "main-variant-verdicts.json").read_bytes())
+    expected = {}
+    for name, stamp in (
+        ("main.vcf", (1, 2, 7, 100, 200)),
+        ("ntfs.vcf", (14007595053694415887, 9223372036854775809, 7, 100, 200)),
+    ):
+        for resolved in (f"/fixture/{name}", rf"C:\fixture\{name}"):
+            # Use main's resolved native path bytes even on a different OS.
+            with monkeypatch.context() as patch:
+                patch.setattr(Path, "resolve", lambda self, path=resolved: path)
+                expected[_key(Path(name), stamp)] = [
+                    "variant_truncated",
+                    "Saved diagnosis from main",
+                ]
+    assert records == expected
+
+
+def test_2992_main_sorted_copy_stamps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = json.loads((_MAIN_IDENTITY / "main-sorted-copy.json").read_bytes())
+    folder = tmp_path.resolve()
+    source = folder / "calls.vcf"
+    copy = folder / "calls_sorted.vcf.gz"
+    files = (source, copy, folder / "calls_sorted.vcf.gz.csi")
+    for path in files:
+        path.write_bytes(b"fixture")
+    lstat = Path.lstat
+
+    def ntfs_stat(path: Path, *args: Any, **kwargs: Any) -> Any:
+        info = lstat(path, *args, **kwargs)
+        if path not in files:
+            return info
+        fields = {
+            name: getattr(info, name) for name in dir(info) if name.startswith("st_")
+        }
+        fields.update(
+            st_dev=14007595053694415887,
+            st_ino=9223372036854775809 + files.index(path),
+            st_mtime_ns=100,
+            st_ctime_ns=300,
+            st_birthtime_ns=300,
+        )
+        return SimpleNamespace(**fields)
+
+    monkeypatch.setattr(Path, "lstat", ntfs_stat)
+    stamps = {str(folder / name): stamp for name, stamp in saved.items()}
+    guard = PathGuard([folder])
+    assert verified_sorted_copy(source, guard, stamps) == copy
+    stamps[str(files[2])][1] += 1
+    assert verified_sorted_copy(source, guard, stamps) is None
+
+
 @pytest.mark.parametrize(
     ("live_inode", "saved_inode", "matches"),
     [
@@ -433,7 +494,9 @@ def test_2992_sorted_copy_compares_full_unsigned_identity(
 
     # The kernel metadata seam supplies an exact ReFS or NTFS identifier.
     monkeypatch.setattr(Path, "lstat", stat_with_inode)
-    stamps = {str(path): list(file_stamp(path.lstat())) for path in files}
+    stamps: dict[str, list[object]] = {
+        str(path): list(file_stamp(path.lstat())) for path in files
+    }
     stamps[str(source)][1] = saved_inode
     found = verified_sorted_copy(source, PathGuard([folder]), stamps)
     assert found == (copy if matches else None)
