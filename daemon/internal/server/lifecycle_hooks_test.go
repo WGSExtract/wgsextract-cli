@@ -561,6 +561,59 @@ func TestStaleInstalledRuntimeClearsReadyAndSetupRun(t *testing.T) {
 		t.Fatalf("expected stale /api/next/setup ready=false lastRun='', got %+v", nsResp)
 	}
 
+	// #3017: the same status drives a cross-window notice, without disabling
+	// read-only use of an older installed runtime.
+	snap, herr := srv.snapshotBundleForRequest(context.Background(), nil)
+	if herr != nil {
+		t.Fatal(herr)
+	}
+	if !srv.detectWorkingCLIRuntime(context.Background()).Ready {
+		t.Fatal("older runtime must remain usable for existing read-only operations")
+	}
+	if herr := srv.requireCurrentCLI(context.Background(), snap); herr == nil || herr.Code != "setup_required" {
+		t.Fatalf("new download commands must request Setup, got %v", herr)
+	}
+	checkNoticeStatus := func(running, managed bool) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/next/setup", strings.NewReader(`{"metadataOnly":true}`))
+		request.Host = "127.0.0.1:48201"
+		request.RemoteAddr = "127.0.0.1:54321"
+		request.Header.Set(auth.APITokenHeader, "tok-stale")
+		request.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(rec, request)
+		var status map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK || status["running"] != running || status["cliRuntimeManaged"] != managed {
+			t.Fatalf("unexpected Setup notice status: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	checkNoticeStatus(false, true)
+	for _, resource := range []string{"gene-map", "dbsnp", "cytobands"} {
+		rec := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/viewer/install", strings.NewReader(`{"resource":"`+resource+`"}`))
+		request.Host = "127.0.0.1:48201"
+		request.RemoteAddr = "127.0.0.1:54321"
+		request.Header.Set(auth.APITokenHeader, "tok-stale")
+		request.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(rec, request)
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "setup_required") {
+			t.Fatalf("%s must request Setup before executing data get: %d %s", resource, rec.Code, rec.Body.String())
+		}
+	}
+	if err := srv.setupLocker.WithLock(bundleDir, func() error {
+		checkNoticeStatus(true, true)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	checkNoticeStatus(false, true)
+	srv.cfg.PythonExecutable = pyPath
+	checkNoticeStatus(false, false)
+	srv.cfg.PythonExecutable = ""
+
 	// 2. Once runtime is upgraded to v0.17.0, cliRuntimeReady becomes true!
 	if err := os.WriteFile(filepath.Join(appDir, ".wgsextract-release-tag"), []byte("v0.17.0\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -572,6 +625,15 @@ func TestStaleInstalledRuntimeClearsReadyAndSetupRun(t *testing.T) {
 	}
 	if !manResp.CLIRuntimeReady {
 		t.Fatalf("expected cliRuntimeReady=true once installed version matches v0.17.0")
+	}
+	if herr := srv.requireCurrentCLI(context.Background(), snap); herr != nil {
+		t.Fatalf("updated runtime must allow downloads: %v", herr)
+	}
+	if err := os.Remove(pyPath); err != nil {
+		t.Fatal(err)
+	}
+	if herr := srv.requireCurrentCLI(context.Background(), snap); herr == nil || herr.Code != "setup_required" {
+		t.Fatalf("missing runtime must request Setup, got %v", herr)
 	}
 }
 
