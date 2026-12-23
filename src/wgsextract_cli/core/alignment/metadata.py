@@ -21,6 +21,7 @@ from wgsextract_cli.core.builds import (
     build_from_path,
     reference_header_name,
 )
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library.assets import (
@@ -29,7 +30,7 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_dictionary,
 )
 from wgsextract_cli.core.ref_library.models import sequence_lengths
-from wgsextract_cli.core.utils import ProbeError, checking, run_command
+from wgsextract_cli.core.utils import MissingDependencyError, run_command
 
 
 def _bcftools_vcf_header(path: str) -> str:
@@ -37,7 +38,8 @@ def _bcftools_vcf_header(path: str) -> str:
 
     bcftools = get_tool_path("bcftools")
     if not bcftools:
-        raise ProbeError(f"Could not check the header for {path}: bcftools not found.")
+        reason = MissingDependencyError("bcftools not found.")
+        raise ProbeError(f"Could not check the header for {path}: {reason}") from reason
     with checking("the VCF header", path):
         return run_command([bcftools, "view", "-h", path], capture_output=True).stdout
 
@@ -59,9 +61,10 @@ def get_bam_header(
 
     samtools = get_tool_path("samtools")
     if samtools is None:
+        reason = MissingDependencyError("samtools not found.")
         raise ProbeError(
-            f"Could not check the header for {bam_path}: samtools not found."
-        )
+            f"Could not check the header for {bam_path}: {reason}"
+        ) from reason
     cmd = [samtools, "view", "-H"]
 
     if is_cram and cram_opt:

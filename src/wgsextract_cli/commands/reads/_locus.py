@@ -1,4 +1,5 @@
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.region_selection import (
@@ -6,7 +7,6 @@ from wgsextract_cli.core.region_selection import (
     is_region_file,
     literal_region,
 )
-from wgsextract_cli.core.utils import optional_probe
 
 
 def extracted_locus(region: str, alignment: PathInput) -> str | None:

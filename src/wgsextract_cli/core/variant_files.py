@@ -23,6 +23,7 @@ from wgsextract_cli.core.chromosomes import (
     match_chromosome_name as match_chromosome_name,
 )
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import (
     PathInput,
@@ -37,14 +38,7 @@ from wgsextract_cli.core.ref_library.resolver import (
 from wgsextract_cli.core.temp_directory import input_scratch_directory
 
 from .sidecar_permissions import apply_source_read_mode
-from .utils import (
-    MissingDependencyError,
-    ProbeError,
-    UsageError,
-    WGSExtractError,
-    checking,
-    run_command,
-)
+from .utils import MissingDependencyError, UsageError, WGSExtractError, run_command
 from .variant_index_paths import short_index_sibling, variant_index_candidates
 from .variant_integrity import variant_end_problem
 
@@ -441,9 +435,13 @@ def check_header_build(
         )
 
 
+def has_variant_index(path: PathInput) -> bool:
+    return any(index.is_file() for index in variant_index_candidates(Path(path)))
+
+
 def vcf_index_chromosomes(vcf_path: PathInput) -> list[str]:
     """Return contigs listed in a bgzipped VCF index."""
-    if not any(index.is_file() for index in variant_index_candidates(Path(vcf_path))):
+    if not has_variant_index(vcf_path):
         return []  # Streaming callers also accept unindexed inputs.
     try:
         with checking("indexed contigs", vcf_path):
@@ -456,7 +454,7 @@ def vcf_index_chromosomes(vcf_path: PathInput) -> list[str]:
             with checking("indexed contigs", vcf_path):
                 res = run_command(["tabix", "-l", vcf_path], capture_output=True)
         except ProbeError:
-            raise error from None
+            raise error from error.__cause__
     return [
         line.split("\t", 1)[0]
         for line in (res.stdout or "").splitlines()

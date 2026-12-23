@@ -16,6 +16,7 @@ import shutil
 from pathlib import Path
 
 from wgsextract_cli.core import mt_heteroplasmy as mt
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     fasta_mito,
@@ -23,7 +24,6 @@ from wgsextract_cli.core.ref_library.mitochondrial import (
 )
 from wgsextract_cli.core.results import Scalar, current_result
 from wgsextract_cli.core.temp_directory import move_file
-from wgsextract_cli.core.utils import optional_probe
 
 CALLS = "mutserve_heteroplasmies.vcf.gz"
 SITE_EVIDENCE = "mutserve_heteroplasmies.raw.txt.gz"

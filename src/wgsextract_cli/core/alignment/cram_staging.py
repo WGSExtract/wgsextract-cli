@@ -25,10 +25,11 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     validate_crai_order,
     written_index,
 )
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import Intervals, selected_intervals
-from wgsextract_cli.core.utils import WGSExtractError, optional_probe, run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.warnings import GB, check_free_space, get_free_space_needed
 
 

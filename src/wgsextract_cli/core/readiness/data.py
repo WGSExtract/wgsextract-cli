@@ -19,6 +19,7 @@ from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.calling_reference import validate_calling_reference
+from wgsextract_cli.core.file_probes import ProbeError
 from wgsextract_cli.core.paths import append_suffix, expand_path
 from wgsextract_cli.core.ref_library.assets import fasta_build, read_fai_lengths
 from wgsextract_cli.core.ref_library.needs import (
@@ -33,7 +34,7 @@ from wgsextract_cli.core.ref_library.needs import (
     usable_fasta,
 )
 from wgsextract_cli.core.remote_input import is_url
-from wgsextract_cli.core.utils import ProbeError, WGSExtractError
+from wgsextract_cli.core.utils import WGSExtractError
 
 from .model import (
     INCOMPATIBLE,
@@ -61,9 +62,14 @@ def data_items(
     """The input, reference and annotation items of a command line, then
     every other file its options name."""
     items = input_items(command, args)
-    genome = genome_need(command, args)
-    if genome:
-        items += reference_items(genome, command)
+    try:
+        genome = genome_need(command, args)
+        if genome:
+            items += reference_items(genome, command)
+    except ProbeError as error:
+        items.append(
+            Item("reference", "reference genome", UNVERIFIED, detail=str(error))
+        )
     annotation = annotation_need(command, args)
     if annotation:
         items += [annotation_item(annotation), *_annotation_reference(annotation)]

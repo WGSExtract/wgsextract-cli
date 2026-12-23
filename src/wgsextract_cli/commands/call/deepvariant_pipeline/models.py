@@ -20,17 +20,13 @@ from wgsextract_cli.core.containers import (
     host_path,
     require_image,
 )
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.native_support import is_arm64_docker_host
 from wgsextract_cli.core.region_selection import (
     is_region_file,
     region_items,
 )
-from wgsextract_cli.core.utils import (
-    UsageError,
-    WGSExtractError,
-    optional_probe,
-    run_command,
-)
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 # Google's image; Bioconda's deepvariant has shipped no DeepVariant since 1.8.
 DEFAULT_IMAGE = "google/deepvariant:1.10.0"

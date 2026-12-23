@@ -21,9 +21,9 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.chromosomes import has_chr_prefix
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import is_fasta_path, read_fai_lengths
-from wgsextract_cli.core.utils import optional_probe
 
 # Commands that read the reference sequence even for a BAM: variant calling,
 # consensus sequences, typing and the like.
@@ -149,7 +149,10 @@ class MissingReference:
 def missing_references(args: argparse.Namespace) -> list[MissingReference]:
     """What the parsed command line ``args`` needs and the library lacks."""
     command = str(getattr(args, "_command", "") or "")
-    needs = (genome_need(command, args), annotation_need(command, args))
+    needs = (
+        optional_probe(genome_need, command, args),
+        optional_probe(annotation_need, command, args),
+    )
     missing = [need.missing for need in needs if need and need.missing]
     if command == "annotate chain" and not getattr(args, "continue_on_error", False):
         names = {
@@ -370,7 +373,8 @@ _DEFAULT_VCF_CATALOG_CODES: dict[tuple[str, str], str] = {
 
 def _vcf_present_contigs(vcf_path: str) -> list[str]:
     from wgsextract_cli.core.dependencies import get_tool_path
-    from wgsextract_cli.core.utils import ProbeError, checking, run_command
+    from wgsextract_cli.core.file_probes import ProbeError, checking
+    from wgsextract_cli.core.utils import run_command
 
     tabix = get_tool_path("tabix")
     if tabix and any(Path(vcf_path + ext).is_file() for ext in (".tbi", ".csi")):
@@ -773,7 +777,7 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
             if lengths:
                 build = canonical_build(build_from_chr1_length(lengths))
             if build not in trees.BUILDS and is_vcf_path(input_path):
-                build = canonical_build(get_vcf_build(input_path))
+                build = canonical_build(get_vcf_build(input_path, header=header))
             if build not in trees.BUILDS and is_cfasta_path(input_path):
                 try:
                     with ConsensusFastaReader(input_path) as reader:

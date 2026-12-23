@@ -16,17 +16,13 @@ from dataclasses import replace
 from pathlib import Path
 
 from wgsextract_cli.core.chromosomes import chromosome_aliases
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.reference_evidence import (
     ReferenceEvidence,
     State,
     record_state,
 )
-from wgsextract_cli.core.utils import (
-    WGSExtractError,
-    optional_probe,
-    popen,
-    run_command,
-)
+from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_confidence import Thresholds
 from wgsextract_cli.core.variant_files import vcf_index_chromosomes
 

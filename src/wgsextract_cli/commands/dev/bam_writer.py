@@ -5,14 +5,9 @@ from heapq import heappop, heappush
 from pathlib import Path
 
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.tool_commands import _tool_command_parts
-from wgsextract_cli.core.utils import (
-    ProbeError,
-    WGSExtractError,
-    checking,
-    popen,
-    run_command,
-)
+from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 
 SamWriter = Callable[[str], object]
 SequenceProvider = Callable[[int, int, int], str]

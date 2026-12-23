@@ -178,7 +178,8 @@ def genome_asset_bytes(fasta: Path) -> int:
 def sequence_dictionary(fasta: PathInput) -> list[dict[str, str]] | None:
     """A FASTA's @SQ tags from its .dict, else from samtools dict (which reads
     the whole FASTA to compute each sequence's M5); None for an empty dictionary."""
-    from wgsextract_cli.core.utils import checking, run_command
+    from wgsextract_cli.core.file_probes import checking
+    from wgsextract_cli.core.utils import run_command
 
     dict_path = Path(reference_dict_path(fasta))
     if dict_path.is_file():

@@ -18,6 +18,7 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.download_progress import format_bytes
 from wgsextract_cli.core.file_origin import extract_vcf_origin, is_clair3_header_line
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.imputed_vcf import describe as describe_imputation
 from wgsextract_cli.core.imputed_vcf import imputation_info
 from wgsextract_cli.core.paths import absolute_path
@@ -27,7 +28,7 @@ from wgsextract_cli.core.ref_library.assets import (
     resolve_reference_library,
 )
 from wgsextract_cli.core.results import current_result, human_output, warn
-from wgsextract_cli.core.utils import ProbeError, checking, run_command
+from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import (
     get_file_version,
     verify_paths_exist,

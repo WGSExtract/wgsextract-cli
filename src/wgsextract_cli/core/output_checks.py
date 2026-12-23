@@ -12,9 +12,10 @@ import subprocess
 from wgsextract_cli.core.alignment.cram_counts import cram_container_totals
 from wgsextract_cli.core.alignment.idxstats import try_idxstats
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.results import current_result, warn
-from wgsextract_cli.core.utils import ProbeError, checking, popen, run_command
+from wgsextract_cli.core.utils import popen, run_command
 
 # Fewer variants than this can legitimately miss every annotation (a chrM VCF
 # has no ClinVar hits); a whole sample's VCF can't.
@@ -27,6 +28,8 @@ def vcf_record_count(vcf: PathInput) -> int | None:
     htsjdk indexes omit counts. Confirm a reported zero with one record,
     retaining None rather than inventing a count for a nonempty VCF.
     """
+    if not os.path.isfile(vcf):
+        return None
     try:
         with checking("record counts", vcf):
             res = run_command(

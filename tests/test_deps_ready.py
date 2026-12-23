@@ -969,3 +969,18 @@ def test_2969_ready_hides_unknown_version_without_losing_runnable(monkeypatch):
     assert "runnable     tool       fastp" in result.text.splitlines()
     assert result.details["items"][0]["version"] == "Unknown"
     assert result.details["items"][0]["status"] == "runnable"
+
+
+def test_ready_keeps_report_on_unreadable_annotation_header(offline, tmp_path, capsys):
+    source = tmp_path / "broken.vcf.gz"
+    source.write_bytes(b"unreadable")
+    _, details = ready(
+        capsys,
+        "annotate",
+        "clinvar",
+        "--vcf-input",
+        str(source),
+        "--ref",
+        str(tmp_path),
+    )
+    assert item(details, "input")["name"] == str(source)

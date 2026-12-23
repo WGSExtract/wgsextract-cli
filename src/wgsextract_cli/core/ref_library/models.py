@@ -19,6 +19,7 @@ from wgsextract_cli.core.constants import (
     REFERENCE_MODELS,
     REFGEN_BY_SNCOUNT,
 )
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     CHM13_CHRM_MD5,
@@ -27,7 +28,6 @@ from wgsextract_cli.core.ref_library.mitochondrial import (
     header_md5,
     sequence_md5,
 )
-from wgsextract_cli.core.utils import optional_probe
 from wgsextract_cli.core.vcf_header import attributes
 
 _VCF_CONTIG_PREFIX = "##contig=<"

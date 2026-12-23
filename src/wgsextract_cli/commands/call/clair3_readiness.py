@@ -12,6 +12,7 @@ from wgsextract_cli.api._specs.call_variants import VcfClair3Params
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.parabricks import gpu_driver_version, gpu_memory
 from wgsextract_cli.core.readiness.components import (
     image_item,
@@ -28,7 +29,7 @@ from wgsextract_cli.core.readiness.model import (
     Item,
     status_of,
 )
-from wgsextract_cli.core.utils import WGSExtractError, optional_probe
+from wgsextract_cli.core.utils import WGSExtractError
 
 from .clair3 import (
     GpuSetup,

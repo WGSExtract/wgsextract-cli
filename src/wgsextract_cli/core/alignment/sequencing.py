@@ -15,18 +15,12 @@ from wgsextract_cli.core.alignment.fastq_platform import (
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.constants import SEQUENCERS
+from wgsextract_cli.core.file_probes import ProbeError, checking, optional_probe
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.remote_input import is_url, remote_file
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.sample_types import is_platform
-from wgsextract_cli.core.utils import (
-    ProbeError,
-    UsageError,
-    WGSExtractError,
-    checking,
-    optional_probe,
-    run_command,
-)
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 _READ_GROUPS = "read-group PL tag"
 _READ_NAME = "first read name pattern"
@@ -333,6 +327,27 @@ def _detect_platform(
 
 
 @lru_cache(maxsize=128)
+def _first_read_name(
+    path: str, reference: str | None, size: int, mtime: int, ctime: int
+) -> str:
+    """Cache successful reads by file revision, never a failed decode."""
+    with checking("read names", path):
+        result = run_command(
+            [
+                "samtools",
+                "head",
+                "-h",
+                "0",
+                "-n",
+                "1",
+                *(["--reference", reference] if reference else []),
+                path,
+            ],
+            capture_output=True,
+        )
+    return result.stdout.split("\t", 1)[0].strip()
+
+
 def _input_platform(
     path: str,
     reference: str | None,
@@ -354,21 +369,7 @@ def _input_platform(
             known = len(platforms) == 1 and platforms[0] in _PLATFORMS.values()
             return platforms[0] if known else None, _READ_GROUPS
         try:
-            with checking("read names", path):
-                result = run_command(
-                    [
-                        "samtools",
-                        "head",
-                        "-h",
-                        "0",
-                        "-n",
-                        "1",
-                        *(["--reference", reference] if reference else []),
-                        path,
-                    ],
-                    capture_output=True,
-                )
-            qname = result.stdout.split("\t", 1)[0].strip()
+            qname = _first_read_name(path, reference, size, mtime, ctime)
         except ProbeError as error:
             if strict and path.lower().endswith(".cram"):
                 raise WGSExtractError(

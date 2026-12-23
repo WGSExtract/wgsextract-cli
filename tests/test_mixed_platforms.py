@@ -551,4 +551,5 @@ def test_sv_calling_on_a_missing_input_gives_the_missing_path_error(
     missing = tmp_path / "missing.bam"
     result = api.call.sv(api.CallSvParams(input=missing, outdir=tmp_path), check=False)
     assert result.exit_code and "missing.bam" in result.error.message
-    assert "Failed to fetch BAM header" not in caplog.text
+    assert "Could not check the alignment header" not in result.error.message
+    assert "samtools view -H" not in caplog.text

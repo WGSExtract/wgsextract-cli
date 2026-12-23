@@ -41,6 +41,7 @@ from wgsextract_cli.core.builds import (
 from wgsextract_cli.core.chromosomes import chromosome_name, has_chr_prefix
 from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE, REFERENCE_MODELS
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.process_registry import managed_process
 from wgsextract_cli.core.ref_library.assets import (
@@ -54,7 +55,7 @@ from wgsextract_cli.core.ref_library.models import (
     sequence_lengths,
 )
 from wgsextract_cli.core.tool_commands import _tool_command_parts
-from wgsextract_cli.core.utils import ProbeError, checking, run_command
+from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 
 _RSID_RE = re.compile(r"^rs(\d{1,12})$", re.IGNORECASE)

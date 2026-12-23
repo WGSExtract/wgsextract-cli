@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.microarray.aadr import aadr_lifter, aadr_panel
 from wgsextract_cli.core.microarray.formats import resolve_format_key
 from wgsextract_cli.core.microarray.identity import identity_policy
@@ -37,12 +38,7 @@ from wgsextract_cli.core.microarray.templates import (
 )
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.reference_evidence_records import reference_depth
-from wgsextract_cli.core.utils import (
-    WGSExtractError,
-    optional_probe,
-    run_command,
-    run_pipeline,
-)
+from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
     is_vcf_path,

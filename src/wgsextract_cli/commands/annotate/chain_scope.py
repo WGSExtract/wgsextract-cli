@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.paths import absolute_path, append_suffix
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import (
@@ -20,7 +21,7 @@ from wgsextract_cli.core.region_selection import (
     resolved_region,
 )
 from wgsextract_cli.core.results import current_result, warn
-from wgsextract_cli.core.utils import UsageError, optional_probe, popen, run_command
+from wgsextract_cli.core.utils import UsageError, popen, run_command
 from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
     vcf_index_chromosomes,

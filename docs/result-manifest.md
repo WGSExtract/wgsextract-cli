@@ -366,11 +366,17 @@ as generic warnings.
 | 3 | Missing dependency: a required external tool is absent, will not run, or is too old, including when a command reports it as part of its own failure message. |
 | 128+N | Stopped by signal N (130 for Ctrl-C). |
 
+If neither bcftools nor the on-disk VCF header can identify the samples,
+`inspect` reports `null` for `details.sample_count` and `metrics.samples`
+instead of reporting a sites-only file. Other available fields are kept.
+
 When a required header or reference check fails, `qc segments`, `lineage mt`,
 `reads align`, `reads realign` and `vcf site-evidence` report the tool error
 in `error.message` (`kind: failure`, exit 1). A successful check that finds
 incompatible builds in `qc segments` or a mismatched CRAM reference in
 `reads align` still gives a usage error (exit 2).
+A failed check for Ultima flow tags also exits 1. The caller cannot choose
+a model from an unreadable sample of reads.
 
 How refusals are classified:
 

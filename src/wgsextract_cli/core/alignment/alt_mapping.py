@@ -7,8 +7,9 @@ on the chromosome, or lands on the ALT copy, and variant callers lose those
 regions (HLA among them). WGS Extract v4 aligned to hs38DH this way.
 """
 
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.paths import PathInput
-from wgsextract_cli.core.utils import ProbeError, checking, run_command
+from wgsextract_cli.core.utils import run_command
 
 # chr1_KI270762v1_alt is placed at chr1:2,448,811-2,791,270; in this window it
 # matches the chromosome closely enough that every read is ambiguous without
@@ -22,6 +23,10 @@ UNAWARE_MAPQ0_FRACTION = 0.9
 def alt_unaware(alignment: PathInput, ref: str | None = None) -> bool | None:
     """Whether the alignment has ALT contigs but wasn't mapped ALT-aware;
     None when it can't tell (no ALT contigs, too few reads, unreadable)."""
+    from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+
+    if not alignment_index(alignment):
+        return None
     try:
         with checking("ALT-aware mapping", alignment):
             header = run_command(

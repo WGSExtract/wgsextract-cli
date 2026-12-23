@@ -15,7 +15,8 @@ from functools import cache
 from pathlib import Path
 from typing import NamedTuple
 
-from wgsextract_cli.core.utils import ProbeError, WGSExtractError, checking, run_command
+from wgsextract_cli.core.file_probes import ProbeError, checking
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 RCRS_MD5 = "c68f52674c9fb33aef52dcf399755519"
 CHM13_CHRM_MD5 = "ec493a132ac4823aa696e37109f64972"

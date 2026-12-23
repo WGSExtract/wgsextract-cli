@@ -17,6 +17,7 @@ from wgsextract_cli.core import utils
 from wgsextract_cli.core.alignment import metadata
 from wgsextract_cli.core.calling_reference import validate_calling_reference
 from wgsextract_cli.core.errors import UsageError, WGSExtractError
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.ref_library import mitochondrial as mito
 from wgsextract_cli.core.results import CommandResult, collecting
 
@@ -152,8 +153,98 @@ def test_indexed_contigs_failure_is_not_an_empty_index(tmp_path, monkeypatch):
         variant_files.vcf_index_chromosomes(source)
     with collecting(result := CommandResult(command="inspect")):
         for _ in range(2):
-            assert (
-                utils.optional_probe(variant_files.vcf_index_chromosomes, source)
-                is None
-            )
+            assert optional_probe(variant_files.vcf_index_chromosomes, source) is None
     assert [w.code for w in result.warnings] == ["probe_failed"]
+
+
+def test_failed_ultima_flow_check_cannot_select_short_read_defaults(monkeypatch):
+    from wgsextract_cli.core import ultima
+
+    monkeypatch.setattr(ultima, "run_command", fail_tool)
+    with pytest.raises(
+        WGSExtractError, match="flow tags.*reads.cram.*device unreadable"
+    ):
+        ultima.flow_data("reads.cram", "@RG\tID:x\tPL:ULTIMA\tFO:TGCA\n")
+
+
+def test_unreadable_alignment_cannot_supply_a_sample_name(tmp_path):
+    from wgsextract_cli.core.sample_ploidy import alignment_samples
+
+    with pytest.raises(WGSExtractError, match="header.*missing.bam"):
+        alignment_samples(str(tmp_path / "missing.bam"))
+
+
+def test_failed_platform_probe_can_recover_without_changing_reads(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli.core.alignment import sequencing
+
+    reads = tmp_path / "reads.sam"
+    reads.write_bytes(b"@SQ\tSN:1\tLN:4\n@RG\tID:x\tPL:ONT\n")
+    with collecting(result := CommandResult(command="inspect")):
+        with monkeypatch.context() as patch:
+            patch.setattr(metadata, "run_command", fail_tool)
+            patch.setattr(sequencing, "run_command", fail_tool)
+            assert sequencing.input_platform(reads) is None
+        assert sequencing.input_platform(reads) == "ont"
+    assert any("device unreadable" in w.message for w in result.warnings)
+
+
+@pytest.mark.parametrize("name", ["reads.bam", "calls.vcf"])
+def test_required_header_missing_dependency(name, monkeypatch):
+    from wgsextract_cli.core import dependencies
+    from wgsextract_cli.core.results import fail_from_exception
+
+    monkeypatch.setattr(dependencies, "get_tool_path", lambda tool: None)
+    with pytest.raises(WGSExtractError) as failed:
+        metadata.get_bam_header(name)
+    result = CommandResult(command="inspect")
+    fail_from_exception(result, failed.value)
+    assert result.exit_code == 3 and name in result.error.message
+
+
+def test_probe_does_not_swallow_interruption(monkeypatch):
+    def stop(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(metadata, "run_command", stop)
+    with pytest.raises(KeyboardInterrupt):
+        metadata.get_bam_header("reads.cram", "ref.fa")
+
+
+def test_unindexed_microarray_target_uses_original_table(tmp_path):
+    from wgsextract_cli.commands.microarray.vcf import _prepare_vcf_target_tab_for_input
+
+    targets = tmp_path / "sites.tsv"
+    targets.write_bytes(b"1\t1\trs1\n")
+    assert _prepare_vcf_target_tab_for_input(
+        str(targets), "calls.vcf.gz", str(tmp_path), ["1"]
+    ) == str(targets)
+
+
+def test_failed_tabix_cannot_confirm_resource_bounds(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.annotate import resource_ref_check
+
+    resource = tmp_path / "sites.tsv.gz"
+    resource.touch()
+    (tmp_path / "sites.tsv.gz.tbi").touch()
+    monkeypatch.setattr(resource_ref_check, "run_command", fail_tool)
+    with pytest.raises(WGSExtractError, match="sites.tsv.gz.*device unreadable"):
+        resource_ref_check._probe_indexed_out_of_bounds(
+            str(resource), {"1": 100}, resource.name, "scores", is_vcf=False
+        )
+
+
+def test_microarray_missing_reference_bases_are_explained(tmp_path, monkeypatch):
+    from wgsextract_cli.core.microarray import ref_bases
+
+    ref = tmp_path / "genome.fa"
+    ref.write_bytes(b">1\nACGT\n")
+    (tmp_path / "genome.fa.fai").write_bytes(b"1\t4\t3\t4\t5\n")
+    monkeypatch.setattr(ref_bases, "run_command", fail_tool)
+    with collecting(result := CommandResult(command="microarray")):
+        assert ref_bases.fetch_fasta_bases(ref, {"1": [2]}) == {}
+    assert any(
+        "device unreadable" in w.message and str(ref) in w.message
+        for w in result.warnings
+    )

@@ -111,46 +111,6 @@ class ToolLaunchError(MissingDependencyError, OSError):
     """A clean dependency error that remains catchable as an OS failure."""
 
 
-class ProbeError(WGSExtractError):
-    """The tool could not check a fact, as distinct from finding nothing."""
-
-    def warn(self) -> None:
-        from wgsextract_cli.core.results import warn
-
-        warn("probe_failed", str(self))
-
-
-@contextlib.contextmanager
-def checking(fact: str, path: PathInput) -> Iterator[None]:
-    """Add the input to checked command failures without losing stderr."""
-    try:
-        yield
-    except (OSError, subprocess.SubprocessError) as error:
-        reason = (
-            ToolExecutionError(error.returncode, error.cmd, stderr=error.stderr)
-            if isinstance(error, subprocess.CalledProcessError)
-            else error
-        )
-        raise ProbeError(
-            f"Could not check {fact} for {redact_urls(str(path))}: {reason}"
-        ) from error
-
-
-_P = ParamSpec("_P")
-_R = TypeVar("_R")
-
-
-def optional_probe(
-    probe: Callable[_P, _R], /, *args: _P.args, **kwargs: _P.kwargs
-) -> _R | None:
-    """Keep a partial report, recording why this fact is unknown."""
-    try:
-        return probe(*args, **kwargs)
-    except ProbeError as error:
-        error.warn()
-        return None
-
-
 def get_resource_defaults(
     threads_arg: int | str | None = None,
     memory_arg: str | None = None,
@@ -260,6 +220,8 @@ def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
     return cmd_list
 
 
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 _SUBCOMMAND = re.compile(r"[a-z][a-z0-9_-]*")
 
 

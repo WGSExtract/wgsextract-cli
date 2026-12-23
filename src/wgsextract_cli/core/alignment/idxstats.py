@@ -6,13 +6,9 @@ from collections.abc import Callable
 from os import fspath
 from typing import Any, NamedTuple
 
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.paths import PathInput
-from wgsextract_cli.core.utils import (
-    ProbeError,
-    ToolExecutionError,
-    checking,
-    run_command,
-)
+from wgsextract_cli.core.utils import ToolExecutionError, run_command
 
 # CRAM idxstats decodes every container; more than 4 threads only slows it.
 MAX_IDXSTATS_THREADS = 4

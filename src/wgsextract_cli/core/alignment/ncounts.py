@@ -7,13 +7,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.ref_library import ncount_table
 from wgsextract_cli.core.ref_library.assets import (
     n_count_paths,
     reference_genomes_dir,
     resolve_reference_library,
 )
-from wgsextract_cli.core.utils import optional_probe
 
 from .metrics import contig_key, load_n_counts
 

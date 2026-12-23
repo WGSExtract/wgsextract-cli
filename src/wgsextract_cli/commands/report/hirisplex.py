@@ -30,6 +30,7 @@ from wgsextract_cli.core.chromosomes import (
     strip_chr_prefix,
 )
 from wgsextract_cli.core.dependency_checks import verify_dependencies
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.hirisplex_panel import PANEL, Marker
 from wgsextract_cli.core.microarray.chm13_indels import likelihood_gq
 from wgsextract_cli.core.microarray.quality import MicroarrayQuality
@@ -47,12 +48,7 @@ from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.reference_evidence_records import reference_depth
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.temp_directory import scratch_parent
-from wgsextract_cli.core.utils import (
-    UsageError,
-    optional_probe,
-    run_command,
-    run_pipeline,
-)
+from wgsextract_cli.core.utils import UsageError, run_command, run_pipeline
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
