@@ -421,6 +421,10 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info req
 		"bundleGeneration":      snap.generation,
 		"cliRuntimeReady":       cliRuntimeReady,
 	}
+	if err := s.cliRuntimeErrorForManifest(r.Context(), snap.manifest); err != nil {
+		payload["cliRuntimeError"] = err.Error()
+		payload["cliRuntimeErrorCode"] = jobsErrToHTTPError(err).Code
+	}
 	if stateWarning != "" {
 		payload["stateWarning"] = stateWarning
 	}

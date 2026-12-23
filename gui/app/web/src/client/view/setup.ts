@@ -22,6 +22,7 @@ export function bindSetupPromptFocus(app: HTMLElement, opener: FocusSnapshot | n
 }
 
 export function setupNeedsAttention() {
+    if (state.cliRuntimeError) return true;
     const status = state.setupRun?.status;
     if (status === "ok" || status === "warning") {
         return false;
@@ -157,7 +158,16 @@ function setupGlobalStatusTitle() {
     }
 }
 
+export function setupRepairMessage(): string {
+    if (state.setupRun?.status === "running" || state.setupRun?.status === "failed") return "";
+    return state.cliRuntimeErrorCode === "setup_required"
+        ? state.labels.nextSetupStrings?.failed ?? "WGS Extract couldn’t start its bundled programs. Open Setup to check the installation."
+        : "";
+}
+
 function setupGlobalStatusMessage() {
+    const repair = setupRepairMessage();
+    if (repair) return repair;
     switch (state.setupRun?.status) {
         case "running":
             return state.labels.setupRunningTitle ?? "Running setup...";

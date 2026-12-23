@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import test, { before, after } from "node:test";
+import { buildClassicClient } from "./classic-client-build.mjs";
+
 import { launchBrowser } from "./browser.mjs";
+
+let client;
+before(async () => {
+  client = await buildClassicClient();
+});
+after(() => client?.dispose());
 
 // Serve the compiled viewer and its public track-bar renderer, without genomic input or igv decoding.
 test("a failed viewer Library reload clears the previous incomplete-list notice", async (t) => {
@@ -39,7 +47,7 @@ test("a failed viewer Library reload clears the previous incomplete-list notice"
     if (path.startsWith("/web/") || path.startsWith("/shared/"))
       return route.fulfill({
         contentType: "text/javascript",
-        body: await readFile(new URL(`../../app/dist${path}`, import.meta.url), "utf8"),
+        body: await readFile(client.root + path, "utf8"),
       });
     return route.fulfill({ status: 404 });
   });

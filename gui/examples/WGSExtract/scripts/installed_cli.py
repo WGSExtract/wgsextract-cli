@@ -3,11 +3,11 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 
 def capture(cache: Path) -> None:
-    cache.unlink(missing_ok=True)
     # Windows PowerShell can prepend a BOM when piping native stdin.
     variables = json.loads(sys.stdin.buffer.read())["environment_variables"]
     prefix = Path(sys.prefix).resolve()
@@ -27,9 +27,27 @@ def capture(cache: Path) -> None:
     if not path_entries:
         raise ValueError("Pixi did not activate the installed tool directories")
     document = {"prefix": str(prefix), "path": path_entries, "variables": variables}
+    previous_prefix = None
+    try:
+        previous_prefix = json.loads(cache.read_text(encoding="utf-8"))["prefix"]
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
     pending = cache.with_suffix(".pending")
     pending.write_text(json.dumps(document), encoding="utf-8")
-    pending.replace(cache)
+    # A Windows reader may briefly hold the old record without delete sharing.
+    for attempt in range(3):
+        try:
+            pending.replace(cache)
+            break
+        except PermissionError:
+            if attempt == 2:
+                raise
+            time.sleep(0.05)
+    if previous_prefix and Path(previous_prefix).resolve() != prefix:
+        print(
+            f"Replaced saved environment {previous_prefix} with {prefix}.",
+            file=sys.stderr,
+        )
 
 
 def launch(cache: Path, pixi: str, args: list[str]) -> None:

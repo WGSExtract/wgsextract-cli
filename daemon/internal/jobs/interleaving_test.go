@@ -807,3 +807,30 @@ func TestInterleavingPreflightPoolConcurrentInvokeReapAndClose(t *testing.T) {
 		}
 	})
 }
+
+type setupRequiredSpawner struct{}
+
+func (setupRequiredSpawner) Spawn(context.Context, WorkerLaunchSpec) (WorkerProcess, error) {
+	return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "setup_required", Message: "Run Setup again to repair the saved WGS Extract environment."}
+}
+func TestWorkerLaunchPreservesSetupRequiredCode(t *testing.T) {
+	mgr := newInterleavingManager(t, setupRequiredSpawner{}, 1)
+	snap, err := mgr.Submit(SubmitRequest{Op: "bam/stats", Params: map[string]any{"outdir": t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := mgr.SubscribeJob(snap.ID(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+	waitForEvent(t, sub, func(ev JobEvent) bool { return ev.Type == "status" && ev.Status == StatusFailed })
+	snap, err = mgr.Get(snap.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := snap.Record().Error
+	if failure == nil || failure.Code == nil || *failure.Code != "setup_required" {
+		t.Fatalf("lost Setup error code: %+v", failure)
+	}
+}

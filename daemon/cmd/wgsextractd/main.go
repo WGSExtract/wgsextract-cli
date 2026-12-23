@@ -494,13 +494,13 @@ func runServe(args []string) error {
 
 	if *nativeJobs || *mcpEnabled {
 		pyExec := resolvedPyExec
-		var resolvePy func() (string, []string)
+		var resolvePy func() (string, []string, error)
 		if pyExec == "" {
 			supportDir := *appSupportDir
 			if supportDir == "" {
 				supportDir = runner.AppSupportDirectory()
 			}
-			resolvePy = func() (string, []string) {
+			resolvePy = func() (string, []string, error) {
 				return jobs.ResolveInstalledRuntimePython(supportDir)
 			}
 		}
@@ -795,7 +795,7 @@ func buildStartupMigrationOptions(
 	myGenomesDir, defaultOutdir string,
 	readOnly bool,
 	pyExec string,
-	resolvePy func() (string, []string),
+	resolvePy func() (string, []string, error),
 ) jobs.StartupMigrationOptions {
 	migrationExtraRoots := make([]string, 0, len(nativeAllowed)+2)
 	migrationExtraRoots = append(migrationExtraRoots, nativeAllowed...)

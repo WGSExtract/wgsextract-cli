@@ -425,3 +425,71 @@ def test_2850_windows_data_latest_falls_back_to_cli_release(
         assert result.returncode != 0
         assert "Could not determine latest release tag" in result.stderr
         assert "WGSEXTRACT_RELEASE_TAG" in result.stderr
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
+def test_3007_machine_launcher_pins_default(tmp_path):
+    source = MACHINE_SCRIPT.read_text(encoding="utf-8")
+    function = source.split("function Write-Launcher {", 1)[1].split(
+        "\nfunction Write-MachineConfig", 1
+    )[0]
+    script = tmp_path / "launcher.ps1"
+    pixi = tmp_path / "pixi.exe"
+    pixi.write_text("test executable")
+    script.write_text(
+        "param($InstallDir, $DataRoot, $PixiExe)\n"
+        "function Write-Utf8File($Path, $Value) { [IO.File]::WriteAllText($Path, $Value) }\n"
+        "function Write-Launcher {" + function + "\nWrite-Launcher\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [
+            str(POWERSHELL),
+            "-NoProfile",
+            "-File",
+            str(script),
+            str(tmp_path),
+            str(tmp_path / "data"),
+            str(pixi),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    launcher = (tmp_path / "bin/wgsextract.cmd").read_text()
+    assert "--environment default" in launcher
+    assert f'--manifest-path "{tmp_path / "pixi.toml"}"' in launcher
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
+def test_3007_failed_setup_capture_preserves_record_and_requests_setup(tmp_path):
+    source = (
+        ROOT / "gui/examples/WGSExtract/scripts/windows/setup-wgsextract-pixi.ps1"
+    ).read_text()
+    block = source.split("    Push-Location $appDir\n    $previousConsoleEncoding", 1)[
+        1
+    ].split("    $manifestItems =", 1)[0]
+    record = tmp_path / ".pixi/wgsextract-activation.json"
+    record.parent.mkdir()
+    record.write_text('{"prefix":"old dev"}')
+    pixi = tmp_path / "pixi.ps1"
+    pixi.write_text("$global:LASTEXITCODE = 1\n")
+    script = tmp_path / "capture.ps1"
+    script.write_text(
+        "param($appDir, $pixi)\nPush-Location $appDir\n$previousConsoleEncoding"
+        + block,
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [str(POWERSHELL), "-NoProfile", "-File", str(script), str(tmp_path), str(pixi)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert record.read_text() == '{"prefix":"old dev"}'
+    assert "Run Setup again" in result.stdout
+    assert "commands will continue" not in result.stdout
