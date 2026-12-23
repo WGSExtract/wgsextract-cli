@@ -1,5 +1,6 @@
 """Semantic genotype and source-status regressions for report delta."""
 
+import json
 import os
 import shutil
 from collections.abc import Iterator
@@ -24,6 +25,7 @@ from tests.vcf_pipeline_helpers import cached_lazy_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.run_delta import compare
 
 pytestmark = needs_htslib
 
@@ -74,6 +76,26 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         tmp_ptr.write_text(str(manifest), encoding="utf-8")
         os.replace(tmp_ptr, manifest_ptr)
         return {"november": manifest}
+
+
+def test_2969_an_unreported_tool_version_is_not_a_change(
+    runs: dict[str, Path], tmp_path: Path
+) -> None:
+    # Released versions saved "Available" for these; new runs leave them out.
+    def manifest(name: str, tools: dict[str, str]) -> Path:
+        document = json.loads(runs["november"].read_text(encoding="utf-8"))
+        document["provenance"]["tools"] = tools
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(document), encoding="utf-8")
+        return path
+
+    delta = compare(
+        manifest("before", {"cnvpytor": "Available", "delly": "Unknown", "vep": "1.0"}),
+        manifest("after", {"vep": "1.1"}),
+    )
+    assert [c for c in delta["changes"] if c["area"] == "tool"] == [
+        {"area": "tool", "key": "vep", "before": "1.0", "after": "1.1"}
+    ]
 
 
 @pytest.mark.parametrize(
