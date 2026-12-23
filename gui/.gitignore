@@ -45,6 +45,8 @@ app/web/packagers/tauri/resources/daemon/
 app/web/packagers/tauri/resources/node/
 app/web/packagers/tauri/resources/EmbeddedBundle/
 app/web/packagers/tauri/resources/branding.json
+app/web/packagers/tauri/resources/package-files/
+app/web/packagers/tauri/resources/package-folders.nsh
 app/web/packagers/tauri/target/
 examples/*/temp/
 examples/*/logs/

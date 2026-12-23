@@ -7,6 +7,7 @@ import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { loadBundleMetadata } from "./bundle-metadata.mjs";
+import { packageFilesPath, packageFoldersPath, preparePackageFiles } from "./package-files.mjs";
 import {
   resolveExplicitTauriTarget,
   resolveTauriDaemonTarget,
@@ -71,6 +72,7 @@ export async function main(
   let tauriArgs = appArgs === -1 ? [...argv] : argv.slice(0, appArgs);
   const launchArgs = appArgs === -1 ? [] : argv.slice(appArgs);
   let explicitTarget = null;
+  let windowsPackage = false;
 
   if (tauriArgs[0] === "build" || tauriArgs[0] === "dev") {
     const targetOptions = { platform, arch, env };
@@ -79,6 +81,7 @@ export async function main(
     }
     const resolvedTarget = resolveTauriDaemonTarget(tauriArgs, targetOptions);
     explicitTarget = resolveExplicitTauriTarget(tauriArgs, env);
+    windowsPackage = tauriArgs[0] === "build" && resolvedTarget.targetTriple.includes("-windows-");
     if (explicitTarget) {
       tauriArgs = withTauriTargetArg(tauriArgs, explicitTarget.targetTriple);
     }
@@ -94,6 +97,7 @@ export async function main(
   await prepareBrandingHook({
     development: isDevelopmentBuild(tauriArgs),
     targetTriple: explicitTarget?.targetTriple ?? null,
+    windowsPackage,
     env,
   });
   let styles;
@@ -109,7 +113,7 @@ export async function main(
   }
 }
 
-async function prepareBranding({ development = false, targetTriple = null, env = process.env } = {}) {
+async function prepareBranding({ development = false, targetTriple = null, windowsPackage = false, env = process.env } = {}) {
   const baseConfigPath = path.join(tauriDir, "tauri.conf.json");
   const baseConfig = JSON.parse(await readFile(baseConfigPath, "utf8"));
   const bundlePath = resolveEmbeddedBundlePath();
@@ -162,6 +166,12 @@ async function prepareBranding({ development = false, targetTriple = null, env =
   };
   configureUpdater(generatedConfig);
   configureMacOSSigning(generatedConfig);
+  if (windowsPackage) {
+    generatedConfig.bundle = {
+      ...generatedConfig.bundle,
+      resources: await preparePackageFiles(generatedConfig.bundle.resources, appVersion),
+    };
+  }
   await writeFile(generatedConfigPath, `${JSON.stringify(generatedConfig, null, 2)}\n`, "utf8");
   return { appName, appVersion, bundlePath };
 }
@@ -360,6 +370,8 @@ async function cleanupGeneratedFiles() {
   await rm(generatedConfigPath, { force: true });
   await rm(generatedBrandingPath, { force: true });
   await rm(generatedBundlePath, { recursive: true, force: true });
+  await rm(packageFilesPath, { recursive: true, force: true });
+  await rm(packageFoldersPath, { force: true });
 }
 
 async function loadDevConfig() {

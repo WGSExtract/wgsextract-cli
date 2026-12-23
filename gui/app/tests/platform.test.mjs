@@ -417,20 +417,18 @@ test("Tauri NSIS uninstall always removes the install dir and per-user productNa
     "install-dir cleanup must not depend on the $DeleteAppDataCheckboxState branch");
 });
 
-test("issue #2999: Tauri NSIS uninstall removes earlier versions' UI files and the install record, without following links", async () => {
+test("issue #2999: Tauri NSIS uninstall removes earlier versions' listed files and the install record, without following links", async () => {
   const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
   const lifecycle = await readFile(new URL("../../scripts/validate-windows-tauri-lifecycle.ps1", import.meta.url), "utf8");
   const preUninstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_PREUNINSTALL"), hooks.indexOf("!macro NSIS_HOOK_POSTUNINSTALL"));
   const postUninstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_POSTUNINSTALL"));
 
-  const deletedWhole = ["$INSTDIR\\app\\dist", "$INSTDIR\\app\\web", "$INSTDIR\\examples\\EmbeddedBundle\\pages"];
-  const unindented = preUninstall.replace(/^ +/gm, "");
-  for (const folder of deletedWhole) {
-    assert.ok(unindented.includes(`\${IsUnlinkedFolder} "${folder}"\nPush "${folder}"\nCall un.DeleteUnlinkedFolder`), folder);
-  }
-  // RmDir /r deletes what a link in the folder points to. These are the only folders deleted whole.
-  assert.doesNotMatch(hooks, /^\s*RmDir \/r\s/im);
-  assert.equal([...hooks.matchAll(/^\s*Push "\$INSTDIR/gm)].length, deletedWhole.length);
+  // No file is the app's because of the folder it is in: a user can keep even their workspace there.
+  assert.doesNotMatch(hooks, /^\s*(RmDir \/r\s|FindFirst|Function un\.)/im);
+  assert.match(preUninstall, /nsExec::ExecToLog '"\$INSTDIR\\wgsextractd\.exe" remove-package-files "\$INSTDIR\\\."'/);
+  // Links go in every mode, before Tauri deletes anything through them.
+  assert.match(preUninstall, /\n {2}\$\{EndIf\}\n\n {2}!include "\$\{PACKAGEFOLDERS\}"\n/);
+  assert.match(hooks, /!macro UnlinkFolder folder[\s\S]*?RmDir "\$INSTDIR\\\$\{folder\}"[\s\S]*?SetErrorLevel 2\s+Abort/);
   // Only this install's record, and before the hook switches to the current user's keys.
   assert.match(postUninstall, /ReadRegStr \$0 SHCTX "\$\{MANUPRODUCTKEY\}" ""\s+\$\{If\} \$0 == \$INSTDIR\s+DeleteRegKey SHCTX "\$\{MANUPRODUCTKEY\}"[\s\S]*SetShellVarContext current/);
   // The installed run fails on what the uninstaller leaves instead of clearing it first.

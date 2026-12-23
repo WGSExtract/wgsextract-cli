@@ -95,9 +95,20 @@ Window close must stop both the app and all matched app processes within
 asynchronous descendant cleanup without killing or ignoring survivors; it logs
 their PIDs, parent PIDs, names, and command lines when waiting or failing.
 
-Before the native uninstall it adds files that an earlier version's package would
-have left (UI scripts with other hashes in their names, a removed page) and files of
-the user's in the workspace and the app's data folder. The uninstaller must remove
+The uninstaller never deletes a file because of the folder it is in: a user can keep
+anything in the install folder, even their workspace. Tauri deletes this version's
+files by name. A Windows build also lists the files it installs, with their SHA-256,
+in `package-files/` of the install folder (`app/scripts/package-files.mjs`), where the
+lists of versions installed before it stay. `wgsextractd remove-package-files` deletes
+the listed files that still have the listed contents, then the folders that leaves
+empty. `earlier-release-files.txt` is the list for releases 0.8.5 to 0.17.2, which had
+none; it was made from their published installers and needs no additions. A package
+folder that was replaced with a link is unlinked first, or the uninstall stops, so
+nothing behind it is deleted.
+
+Before the native uninstall the lifecycle run adds files that an earlier version's
+package would have left and listed (UI scripts with other hashes in their names, a
+removed page) and files of the user's in the workspace and the app's data folder. The uninstaller must remove
 the whole install folder, its uninstall entry and its record of the install folder,
 and keep the user's files. The run for the current user passes
 `-UninstallerRemovesRuntime`, so there the uninstaller, not the running app, also
@@ -105,7 +116,8 @@ removes the runtime that setup installed. An app installed under another product
 name, such as the old WGSExtract Windows WebUI, is not touched.
 
 `app/tests/nsis-uninstall.test.mjs` runs the same uninstall hooks on a test folder,
-with links to folders outside it and without installing or registering anything. It
+with a workspace and links to other folders in it, and without installing or
+registering anything. It
 needs Windows and `makensis`, and skips without them.
 
 ## CI / release automation

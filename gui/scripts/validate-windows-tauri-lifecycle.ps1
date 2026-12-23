@@ -71,8 +71,9 @@ $UserDataMarkers = @(
     (Join-Path $AppDataDirectory "lifecycle-marker.txt"),
     (Join-Path $Runtime "lifecycle-marker.txt")
 )
-# #2999: files an earlier version's package put in the install folder and this one's doesn't have, as an
-# install over it leaves: seven UI scripts, whose names change with their contents, and a removed page.
+# #2999: files that an earlier version's package put in the install folder and listed there, and this one's
+# doesn't have, as an install over it leaves: seven UI scripts, whose names change with their contents, and a
+# removed page.
 $EarlierVersionFiles = @(
     @("About-Bd8gXyCJ", "Ancestry-xOCyUgV1", "Avatar-CjA9CIog", "Convert-Did3q766", "index-Aq2mPz0L", "Library-9fKx_21b", "Setup-DmN3-kQe" |
         ForEach-Object { Join-Path $InstallDirectory "app\dist\next\assets\$_.js" })
@@ -604,6 +605,15 @@ function Add-FilesToKeepOrRemove {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
         Write-Utf8File -LiteralPath $file -Value "lifecycle`n"
     }
+    # The earlier package's list of them, named and written as scripts/package-files.mjs does.
+    $lines = foreach ($file in $EarlierVersionFiles) {
+        $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$digest  $($file.Substring($InstallDirectory.Length + 1).Replace('\', '/'))`n"
+    }
+    $list = Join-Path $InstallDirectory "package-files\lifecycle.txt"
+    Write-Utf8File -LiteralPath $list -Value ($lines -join "")
+    $digest = (Get-FileHash -LiteralPath $list -Algorithm SHA256).Hash.ToLowerInvariant()
+    Rename-Item -LiteralPath $list -NewName "lifecycle-$($digest.Substring(0, 16)).txt"
     return "$($EarlierVersionFiles.Count) of an earlier version, $($UserFiles.Count) of the user's"
 }
 

@@ -1,46 +1,28 @@
 !include "LogicLib.nsh"
 
-; ${If} ${IsUnlinkedFolder} "path": a folder, and not a link or junction to one.
-!macro _IsUnlinkedFolder _a _b _t _f
-  !insertmacro _LOGICLIB_TEMP
-  System::Call 'kernel32::GetFileAttributesW(w "${_b}") i .s'
-  Pop $_LOGICLIB_TEMP
-  ; FILE_ATTRIBUTE_DIRECTORY without FILE_ATTRIBUTE_REPARSE_POINT; a missing path has every bit set.
-  IntOp $_LOGICLIB_TEMP $_LOGICLIB_TEMP & 0x410
-  !insertmacro _= $_LOGICLIB_TEMP 0x10 `${_t}` `${_f}`
-!macroend
-!define IsUnlinkedFolder `"" IsUnlinkedFolder`
+; One UnlinkFolder for each folder of the package, written by scripts/package-files.mjs for each build.
+!define PACKAGEFOLDERS "${__FILEDIR__}\resources\package-folders.nsh"
 
-; Deletes the folder on the stack and what is in it. A link in it is deleted, but not what it points to,
-; which RmDir /r would delete too (seen with NSIS 3.13).
-Function un.DeleteUnlinkedFolder
-  Exch $R0
-  Push $R1
-  Push $R2
-  ClearErrors
-  FindFirst $R1 $R2 "$R0\*"
-  ${DoUntil} ${Errors}
-    ${If} $R2 != "."
-    ${AndIf} $R2 != ".."
-      ${If} ${IsUnlinkedFolder} "$R0\$R2"
-        Push "$R0\$R2"
-        Call un.DeleteUnlinkedFolder
-      ${Else}
-        ; A file or a link to one, then a link to a folder; each leaves the other kind alone.
-        Delete "$R0\$R2"
-        RmDir "$R0\$R2"
-      ${EndIf}
+; Tauri deletes the package's files by path, so in a package folder that someone replaced with a link or junction
+; it would delete files elsewhere that have the same names. Remove such a link, never what it points to, or stop
+; the uninstall before anything is deleted through it.
+!macro UnlinkFolder folder
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\${folder}") i .r0'
+  ; FILE_ATTRIBUTE_DIRECTORY and FILE_ATTRIBUTE_REPARSE_POINT; a missing path has every bit set.
+  IntOp $1 $0 & 0x410
+  ${If} $0 <> -1
+  ${AndIf} $1 = 0x410
+    DetailPrint "Removing the link $INSTDIR\${folder}, not what it points to..."
+    RmDir "$INSTDIR\${folder}"
+    System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\${folder}") i .r0'
+    ${If} $0 <> -1
+      DetailPrint "$INSTDIR\${folder} is a link that could not be removed."
+      MessageBox MB_ICONSTOP|MB_OK "$INSTDIR\${folder} is a link to another folder and could not be removed. The uninstall stopped so that no files there are deleted. Remove the link, then uninstall again." /SD IDOK
+      SetErrorLevel 2
+      Abort
     ${EndIf}
-    ClearErrors
-    FindNext $R1 $R2
-  ${Loop}
-  FindClose $R1
-  RmDir "$R0"
-  ClearErrors
-  Pop $R2
-  Pop $R1
-  Pop $R0
-FunctionEnd
+  ${EndIf}
+!macroend
 
 !macro NSIS_HOOK_PREINSTALL
   ; Releases up to 0.8.6 named the app's executable gui-for-cli-webui-tauri.exe. Tauri deletes that file
@@ -144,28 +126,17 @@ FunctionEnd
     ${EndIf}
   ${EndIf}
 
-  ; Tauri deletes the files of this version's package by name. An install over an earlier version leaves that
-  ; one's files whose names this package no longer has: the UI's scripts, whose names change with their
-  ; contents, and removed pages. Only the package puts files in these folders, so they go whole, before
-  ; Tauri removes the emptied folders. Everything else goes by name only: another file may be the user's, or
-  ; another program's if the user chose a folder that already had one.
-  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-    ${If} ${IsUnlinkedFolder} "$INSTDIR\app"
-      ${If} ${IsUnlinkedFolder} "$INSTDIR\app\dist"
-        Push "$INSTDIR\app\dist"
-        Call un.DeleteUnlinkedFolder
-      ${EndIf}
-      ${If} ${IsUnlinkedFolder} "$INSTDIR\app\web"
-        Push "$INSTDIR\app\web"
-        Call un.DeleteUnlinkedFolder
-      ${EndIf}
-    ${EndIf}
-    ${If} ${IsUnlinkedFolder} "$INSTDIR\examples"
-    ${AndIf} ${IsUnlinkedFolder} "$INSTDIR\examples\EmbeddedBundle"
-    ${AndIf} ${IsUnlinkedFolder} "$INSTDIR\examples\EmbeddedBundle\pages"
-      Push "$INSTDIR\examples\EmbeddedBundle\pages"
-      Call un.DeleteUnlinkedFolder
-    ${EndIf}
+  !include "${PACKAGEFOLDERS}"
+
+  ; Tauri deletes this version's files by name. An install over an earlier version leaves that one's files whose
+  ; names this package no longer has, such as the UI's scripts, whose names change with their contents. Delete
+  ; those too, but only files with a path and contents that a package's list has: the user can keep anything in
+  ; the install folder, even their workspace. A folder goes only when it is empty.
+  nsExec::ExecToLog '"$INSTDIR\wgsextractd.exe" remove-package-files "$INSTDIR\."'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "Removing earlier versions' files failed ($0)."
+    SetErrorLevel 2
   ${EndIf}
 !macroend
 

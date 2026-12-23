@@ -94,6 +94,8 @@ func main() {
 			os.Exit(runValidateBundle(os.Args[2:]))
 		case "uninstall-bundle":
 			os.Exit(runUninstallBundle(os.Args[2:]))
+		case "remove-package-files":
+			os.Exit(runRemovePackageFiles(os.Args[2:]))
 		case "test-bundle":
 			os.Exit(runner.RunBundleTestCLI(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 		}
@@ -155,6 +157,18 @@ func runUninstallBundle(args []string) int {
 		return 1
 	}
 	return code
+}
+
+func runRemovePackageFiles(args []string) int {
+	if len(args) != 1 || strings.HasPrefix(args[0], "--") {
+		fmt.Fprintln(os.Stderr, "Usage: wgsextractd remove-package-files <install-folder>")
+		return 2
+	}
+	if err := runner.RemovePackageFiles(args[0], os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "Could not remove some of the app's files: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func runProbeDataless() int {

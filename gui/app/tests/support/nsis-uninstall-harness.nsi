@@ -10,7 +10,8 @@ Name "${PRODUCTNAME}"
 OutFile "${OUTFILE}"
 RequestExecutionLevel user
 SilentInstall silent
-SilentUnInstall silent
+; The uninstaller is silent only with /S; without it, it asks about the user's workspace.
+UninstPage instfiles
 
 !include "LogicLib.nsh"
 !include "${HOOKS}"
@@ -54,6 +55,7 @@ Section
 SectionEnd
 
 Function un.onInit
+  StrCpy $UpdateMode ${UPDATEMODE}
   System::Call 'advapi32::RegLoadAppKeyW(w "${HIVE}", *p .r1, i 0xF003F, i 0, i 0) i .r0'
   ${If} $0 != 0
     SetErrorLevel 70
@@ -64,6 +66,7 @@ Function un.onInit
 FunctionEnd
 
 Section Uninstall
+  SetAutoClose true
   WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" "$INSTDIR\uninstall.exe"
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" "${RECORDEDFOLDER}"
   WriteRegStr SHCTX "${OTHERPRODUCTKEY}" "" "D:\elsewhere"
