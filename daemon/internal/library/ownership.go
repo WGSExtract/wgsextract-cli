@@ -45,7 +45,7 @@ func ownershipReadError(path string, cause error) error {
 
 type ownershipWalk struct {
 	inv                       *mutationInventory
-	seen                      map[string]bool
+	remainingDepth            map[string]int
 	bytes                     int64
 	file, fileID, destination string
 }
@@ -288,7 +288,7 @@ func (s *Service) completeOwnership(ctx context.Context, inv *mutationInventory,
 }
 
 func (inv *mutationInventory) supplementOwnership(budget context.Context, file, destination string) error {
-	walk := ownershipWalk{inv: inv, seen: make(map[string]bool), file: file, fileID: PathID(file), destination: destination}
+	walk := ownershipWalk{inv: inv, remainingDepth: make(map[string]int), file: file, fileID: PathID(file), destination: destination}
 	before := len(inv.allOverlays)
 	err := dataless.WithoutMaterialization(func() error {
 		roots := inv.scanRoots
@@ -297,7 +297,7 @@ func (inv *mutationInventory) supplementOwnership(budget context.Context, file, 
 			roots = append([]string{inv.normMG}, roots...)
 		}
 		for _, root := range roots {
-			if walk.seen[PathKey(root)] {
+			if walk.remainingDepth[PathKey(root)] == maxOwnershipDepth {
 				continue
 			}
 			if err := budget.Err(); err != nil {
@@ -313,7 +313,7 @@ func (inv *mutationInventory) supplementOwnership(budget context.Context, file, 
 				}
 				continue
 			}
-			err = walk.dir(budget, fd, root, 0)
+			err = walk.dir(budget, fd, root, maxOwnershipDepth)
 			_ = fd.Close()
 			if err != nil {
 				return err
@@ -374,17 +374,22 @@ func (w *ownershipWalk) relevant(folder string, entry *MyGenomesEntry) bool {
 	return recorded || excluded || entry.PrimaryByPathKey[key] != ""
 }
 
-func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, depth int) error {
+func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, remaining int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if w.seen[PathKey(path)] || slices.ContainsFunc(w.inv.normRefRoots, func(root string) bool {
+	// A nested scan root can reach deeper than the first pass from My Genomes.
+	key := PathKey(path)
+	if previous, seen := w.remainingDepth[key]; seen && previous >= remaining {
+		return nil
+	}
+	if slices.ContainsFunc(w.inv.normRefRoots, func(root string) bool {
 		return isPathWithinRoot(path, root)
 	}) {
 		return nil
 	}
-	w.seen[PathKey(path)] = true
-	if len(w.seen) > maxOwnershipFolders {
+	w.remainingDepth[key] = remaining
+	if len(w.remainingDepth) > maxOwnershipFolders {
 		return ownershipReadError(path, confined.ErrTooLarge)
 	}
 	if online, err := w.inv.isOnlineOnly(ctx, path); err != nil || online {
@@ -402,7 +407,7 @@ func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, depth
 	if err := w.catalog(ctx, fd, path); err != nil {
 		return err
 	}
-	if depth >= maxOwnershipDepth {
+	if remaining == 0 {
 		return nil
 	}
 	for {
@@ -428,7 +433,7 @@ func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, depth
 				}
 				continue
 			}
-			err = w.dir(ctx, childFD, child, depth+1)
+			err = w.dir(ctx, childFD, child, remaining-1)
 			_ = childFD.Close()
 			if err != nil {
 				return err

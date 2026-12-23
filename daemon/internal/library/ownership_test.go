@@ -313,6 +313,29 @@ func TestOwnershipTruncatedNestedRetry(t *testing.T) {
 	}
 }
 
+func TestOwnershipTruncatedOverlappingRoots(t *testing.T) {
+	opts, root, _, dst := ownershipFixture(t, true)
+	nested := filepath.Join(root, "A")
+	opts.AllowedRoots = append(opts.AllowedRoots, nested)
+	opts.MaxDepth = 2
+	deep := filepath.Join(nested, "B", "C", "D")
+	catalog := filepath.Join(deep, GenomeConfigFileName)
+	writeFile(t, catalog, []byte("[entry]\nname = \"D\"\n[[files]]\npath = \"../../../../sample.vcf\"\nrole = \"vcf\"\n"))
+	svc := NewService(opts)
+	defer svc.Close()
+	ctx := t.Context()
+	lib, err := svc.Snapshot(ctx, SnapshotOptions{})
+	if err != nil || !lib.Truncated || findPerson(lib, PathID(deep)) != nil {
+		t.Fatalf("expected truncated list without D: %+v, %v", lib, err)
+	}
+	if err := editWithVersion(t, ctx, svc, "move", root, PathID(filepath.Dir(dst)), lib.Version); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(catalog); err != nil || strings.Contains(string(data), "sample.vcf") {
+		t.Fatalf("catalog under overlapping root still claims the file: %q, %v", data, err)
+	}
+}
+
 func TestOwnershipNestedCatalog(t *testing.T) {
 	for _, scenario := range []string{"implicit", "recorded", "malformed-parent", "online-parent", "parent-primary"} {
 		t.Run(scenario, func(t *testing.T) {
