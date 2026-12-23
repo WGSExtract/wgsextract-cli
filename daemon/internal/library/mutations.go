@@ -514,6 +514,19 @@ func checkEnclosingUnreadableCatalogs(inv *mutationInventory, loc, action string
 	return nil
 }
 
+func (inv *mutationInventory) writeRegistry(ctx context.Context) error {
+	if inv.ownershipTransferred {
+		var cancel context.CancelFunc
+		ctx, cancel = ownershipCommitContext(ctx)
+		defer cancel()
+	}
+	stamp, err := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly)
+	if err == nil {
+		inv.regStamp, inv.regLoadedRevision = stamp, inv.reg.Revision
+	}
+	return err
+}
+
 func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutationInventory, requireRegistry bool) (string, error) {
 	if strings.TrimSpace(inv.opts.RegistryPath) == "" {
 		if requireRegistry {
@@ -522,13 +535,18 @@ func (s *Service) commitRegistryAndRescanLocked(ctx context.Context, inv *mutati
 	} else {
 		inv.reg.Registration = nil
 		inv.reg.Revision = newHexToken16()
-		if _, err := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly); err != nil {
+		if err := inv.writeRegistry(ctx); err != nil {
 			_ = s.invalidateCacheDurable()
 			return "", err
 		}
 	}
 	if ierr := s.invalidateCacheDurable(); ierr != nil {
 		return "", ierr
+	}
+	// A cancellation during the catalog transfer must not strand the edit
+	// without its receipt. Never carry a write deadline into the fresh scan.
+	if inv.ownershipTransferred && ctx != nil && ctx.Err() != nil {
+		ctx = context.WithoutCancel(ctx)
 	}
 	fresh, err := s.scanForMutationLocked(ctx)
 	if err != nil {
@@ -1678,8 +1696,6 @@ func (s *Service) MoveFilePerson(ctx context.Context, fileID string, req MoveFil
 			if err := inv.transferOwnership(ctx, destEntry, sources, rec); err != nil {
 				return nil, err
 			}
-			ctx, cancel := ownershipCommitContext(ctx)
-			defer cancel()
 			dropFileFromAllRegistryPrimaries(fileID, inv.reg)
 			newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, false)
 			if verr != nil {
@@ -1885,9 +1901,6 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 		if err := inv.transferOwnership(ctx, targetEntry, sources, rec); err != nil {
 			return nil, err
 		}
-		var cancel context.CancelFunc
-		ctx, cancel = ownershipCommitContext(ctx)
-		defer cancel()
 	} else {
 		if strings.TrimSpace(inv.opts.RegistryPath) == "" {
 			return nil, errLibraryReadOnly("Library edits require a configured library state path.")
@@ -1909,40 +1922,24 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*LibraryRe
 	}
 
 	// Write registry with new revision, then compute final version and persist replay receipt.
-	rev := newHexToken16()
-	inv.reg.Revision = rev
-	inv.reg.Registration = nil
-	var postFirstWriteStamp *FileStamp
-	if strings.TrimSpace(inv.opts.RegistryPath) != "" {
-		st, werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly)
-		if werr != nil {
-			_ = s.invalidateCacheDurable()
-			return nil, werr
-		}
-		postFirstWriteStamp = st
-	}
-	if ierr := s.invalidateCacheDurable(); ierr != nil {
-		return nil, ierr
-	}
-	fresh, err := s.scanForMutationLocked(ctx)
+	version, err := s.commitRegistryAndRescanLocked(ctx, inv, false)
 	if err != nil {
 		return nil, err
 	}
 	receipt := &LibraryRegistration{
 		PersonID: personID,
 		FileID:   fileID,
-		Version:  fresh.lib.Version,
+		Version:  version,
 	}
 	if strings.TrimSpace(inv.opts.RegistryPath) != "" {
 		inv.reg.Registration = &RegistrationReplay{
 			Request:  requestID,
 			PersonID: personID,
 			FileID:   fileID,
-			Version:  fresh.lib.Version,
+			Version:  version,
 		}
-		// Keep the exact revision so fresh.lib.Version stays valid for the next edit!
-		inv.reg.Revision = rev
-		if _, werr := WriteRegistryFileConfined(ctx, inv.opts.RegistryPath, inv.reg, postFirstWriteStamp, rev, inv.isOnlineOnly); werr != nil {
+		// Keep the revision so the returned version stays valid for the next edit.
+		if werr := inv.writeRegistry(ctx); werr != nil {
 			_ = s.invalidateCacheDurable()
 			return nil, werr
 		}

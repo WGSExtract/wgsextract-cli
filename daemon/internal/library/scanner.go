@@ -3038,6 +3038,7 @@ type mutationInventory struct {
 	reg                  *RegistryFile
 	regStamp             *FileStamp
 	regLoadedRevision    string
+	ownershipTransferred bool
 	lib                  *Library
 	locations            map[string]string
 	stamps               map[string]FileStamp

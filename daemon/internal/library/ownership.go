@@ -87,7 +87,7 @@ func (inv *mutationInventory) ownershipSources(path string, dest *MyGenomesEntry
 		if err := requireWritableCatalog(inv, entry.Folder, entry, action); err != nil {
 			return nil, err
 		}
-		if !isAuthorizedCatalogDir(entry.Folder, inv.normRoots, inv.normMG) || !isDirWritable(entry.Folder) {
+		if !isAuthorizedCatalogDir(entry.Folder, inv.normRoots, inv.normMG) {
 			return nil, errLibraryReadOnly(fmt.Sprintf("Cannot update %s in %s. Check the folder permissions.", GenomeConfigFileName, entry.Folder))
 		}
 		sources = append(sources, entry)
@@ -102,37 +102,50 @@ func ownershipCommitContext(ctx context.Context) (context.Context, context.Cance
 	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 }
 
+// Save a copy so the original file records, exclusions and primary slots
+// remain available for a stamp-checked rollback.
+func ownershipCopy(entry *MyGenomesEntry) *MyGenomesEntry {
+	next := *entry
+	next.Files = slices.Clone(entry.Files)
+	next.Excluded = slices.Clone(entry.Excluded)
+	next.ExcludedPathKeys = maps.Clone(entry.ExcludedPathKeys)
+	next.PrimaryBySlot = maps.Clone(entry.PrimaryBySlot)
+	next.PrimaryByPathKey = maps.Clone(entry.PrimaryByPathKey)
+	next.OriginByPathKey = maps.Clone(entry.OriginByPathKey)
+	return &next
+}
+
 func (inv *mutationInventory) transferOwnership(ctx context.Context, dest *MyGenomesEntry, sources []*MyGenomesEntry, rec CatalogFileRecord) error {
-	// Keep the original destination for a stamp-checked rollback. addFileToEntry
-	// mutates the file list, exclusions and primary maps in place.
-	next := *dest
-	next.Files = slices.Clone(dest.Files)
-	next.Excluded = slices.Clone(dest.Excluded)
-	next.ExcludedPathKeys = maps.Clone(dest.ExcludedPathKeys)
-	next.PrimaryBySlot = maps.Clone(dest.PrimaryBySlot)
-	next.PrimaryByPathKey = maps.Clone(dest.PrimaryByPathKey)
-	next.OriginByPathKey = maps.Clone(dest.OriginByPathKey)
-	addFileToEntry(&next, rec)
-	if err := WriteGenomeConfigConfined(ctx, &next, inv.isOnlineOnly); err != nil {
+	next := ownershipCopy(dest)
+	addFileToEntry(next, rec)
+	if err := WriteGenomeConfigConfined(ctx, next, inv.isOnlineOnly); err != nil {
 		return err
 	}
+	dest.ConfigStamp = next.ConfigStamp
+	written := []*MyGenomesEntry{dest}
 
 	// A disconnected client must not strand two owners between atomic saves.
 	finish, cancel := ownershipCommitContext(ctx)
 	defer cancel()
 	for _, entry := range sources {
-		if removeFilesFromEntryOpt(entry, []string{rec.Path}, true) {
-			if err := WriteGenomeConfigConfined(finish, entry, inv.isOnlineOnly); err != nil {
-				rollback, stop := ownershipCommitContext(ctx)
-				defer stop()
-				dest.ConfigStamp = next.ConfigStamp
-				if restoreErr := WriteGenomeConfigConfined(rollback, dest, inv.isOnlineOnly); restoreErr != nil {
-					return errors.Join(err, restoreErr)
-				}
-				return err
-			}
+		next := ownershipCopy(entry)
+		if !removeFilesFromEntryOpt(next, []string{rec.Path}, true) {
+			continue
 		}
+		if err := WriteGenomeConfigConfined(finish, next, inv.isOnlineOnly); err != nil {
+			rollback, stop := ownershipCommitContext(ctx)
+			defer stop()
+			for _, original := range slices.Backward(written) {
+				if restoreErr := WriteGenomeConfigConfined(rollback, original, inv.isOnlineOnly); restoreErr != nil {
+					err = errors.Join(err, restoreErr)
+				}
+			}
+			return err
+		}
+		entry.ConfigStamp = next.ConfigStamp
+		written = append(written, entry)
 	}
+	inv.ownershipTransferred = true
 	delete(inv.reg.Assignments, PathID(rec.Path))
 	return nil
 }

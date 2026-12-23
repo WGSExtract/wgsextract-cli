@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 func ownershipEdit(t *testing.T, ctx context.Context, svc *Service, op, root, destID string) error {
@@ -96,6 +97,96 @@ func TestOwnershipUnrelatedCatalogs(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestOwnershipSlowRescan(t *testing.T) {
+	for _, op := range []string{"move", "register"} {
+		t.Run(op, func(t *testing.T) {
+			opts, root, _, dst := ownershipFixture(t, true)
+			synctest.Test(t, func(t *testing.T) {
+				delayed := false
+				opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) {
+					if path == filepath.Join(root, "sample.vcf") && !delayed {
+						if _, err := os.Stat(opts.RegistryPath); err == nil {
+							delayed = true
+							time.Sleep(6 * time.Second)
+						}
+					}
+					return false, nil
+				}
+				svc := NewService(opts)
+				defer svc.Close()
+				lib, err := svc.Snapshot(t.Context(), SnapshotOptions{})
+				if err != nil || lib.Truncated {
+					t.Fatalf("expected complete library: %v", err)
+				}
+				edit := func() error {
+					return editWithVersion(t, t.Context(), svc, op, root, PathID(filepath.Dir(dst)), lib.Version)
+				}
+				if err := edit(); err != nil || !delayed {
+					t.Fatalf("expected success after slow final scan (delayed=%t): %v", delayed, err)
+				}
+				if op == "register" {
+					if err := edit(); err != nil {
+						t.Fatalf("replay with the original version: %v", err)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestOwnershipSecondSourceConflict(t *testing.T) {
+	for _, op := range []string{"move", "register"} {
+		t.Run(op, func(t *testing.T) {
+			opts, root, alice, bob := ownershipFixture(t, true)
+			carol := filepath.Join(root, "Carol", GenomeConfigFileName)
+			writeFile(t, carol, []byte("[entry]\nname = \"Carol\"\n"))
+			file := filepath.Join(root, "Bob", "sample.vcf")
+			if err := os.Rename(filepath.Join(root, "sample.vcf"), file); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, alice, []byte("[entry]\nname = \"Alice\"\n[[files]]\npath = \"../Bob/sample.vcf\"\nrole = \"vcf\"\n"))
+			// Alice claims Bob's file. Race Bob's exclusion after Alice releases it.
+			conflict := false
+			opts.IsOnlineOnlyPath = func(_ context.Context, path string) (bool, error) {
+				if path == bob && !conflict {
+					if data, err := os.ReadFile(alice); err == nil && !strings.Contains(string(data), "sample.vcf") {
+						conflict = true
+						writeFile(t, bob, []byte("[entry]\nname = \"Bob\"\nnote = \"concurrent edit\"\n"))
+					}
+				}
+				return false, nil
+			}
+			svc := NewService(opts)
+			defer svc.Close()
+			ctx := t.Context()
+			lib, err := svc.Snapshot(ctx, SnapshotOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			destID := PathID(filepath.Dir(carol))
+			if op == "move" {
+				_, err = svc.MoveFilePerson(ctx, PathID(file), MoveFilePersonRequest{Version: lib.Version, PersonID: destID})
+			} else {
+				sel, selErr := svc.ResolveGenomeSelection(ctx, PathID(root), "Bob/sample.vcf")
+				if selErr != nil {
+					t.Fatal(selErr)
+				}
+				_, err = svc.Register(ctx, RegisterRequest{Version: lib.Version, PersonID: destID, Root: PathID(root), Path: "Bob/sample.vcf", FileVersion: sel.FileVersion})
+			}
+			if ae, ok := AsAPIError(err); !conflict || !ok || ae.Code != "library_changed" {
+				t.Fatalf("expected a second source conflict: %v", err)
+			}
+			for path, want := range map[string]bool{alice: true, bob: false, carol: false} {
+				data, err := os.ReadFile(path)
+				if err != nil || strings.Contains(string(data), "sample.vcf") != want ||
+					(path == bob && !strings.Contains(string(data), "concurrent edit")) {
+					t.Errorf("unexpected catalog after conflict: %s: %q, %v", path, data, err)
+				}
+			}
+		})
 	}
 }
 
