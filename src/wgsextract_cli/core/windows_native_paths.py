@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import json
 import logging
+import os
 import re
 import shutil
 import sys
@@ -222,13 +223,22 @@ def _sidecars(path: Path) -> tuple[Path, ...]:
     return alignment_sidecars(path) or variant_index_candidates(path)
 
 
+def _same_file(first: Path, second: Path) -> bool:
+    """An unavailable file ID cannot prove that an ANSI alias is safe."""
+    try:
+        left, right = first.stat(), second.stat()
+    except OSError:
+        return False
+    return bool(left.st_ino) and os.path.samestat(left, right)
+
+
 def _different_sidecars(first: Path, second: Path) -> bool:
     # A hard link to a BAM need not also link its .bai or .csi.
     try:
-        if first.name == second.name and first.parent.samefile(second.parent):
+        if first.name == second.name and _same_file(first.parent, second.parent):
             return False
         for left, right in zip(_sidecars(first), _sidecars(second), strict=True):
-            if (left.exists() or right.exists()) and not left.samefile(right):
+            if (left.exists() or right.exists()) and not _same_file(left, right):
                 return True
     except (OSError, ValueError):
         return True
@@ -362,32 +372,36 @@ def _output_advice(argument: str, utf8: bool, long_path: bool) -> tuple[str, str
     return str(path), "Choose a short output name in plain English letters."
 
 
-def _warn_path(message: str, path: str) -> None:
+def _warn_path(message: str, path: str, *, log: bool = True) -> None:
     # Use the active result directly: result_context also loads docs and config,
     # whose initialization can itself launch a process.
     from wgsextract_cli.core.execution_context import current
 
     active = current().result
-    if active is None or active.warn(WINDOWS_NATIVE_PATHS, message, path=path):
+    if active is not None and not active.warn(WINDOWS_NATIVE_PATHS, message, path=path):
+        return
+    if log:
         logging.warning(message)
 
 
 def _require_same_file(
-    name: str, intended: Path, other: Path, shown: str, target: str
+    name: str, intended: Path, other: Path, shown: str, target: str, exists: bool
 ) -> None:
     from wgsextract_cli.core.errors import WGSExtractError
 
-    try:
-        if intended.samefile(other):
-            return
-    except OSError:
-        pass  # An existing alias must be proven safe, even for a new output.
+    if _same_file(intended, other):
+        return
+    advice = (
+        "Copy or rename the intended file to a short path with plain English letters."
+    )
+    if not exists:
+        _, advice = _output_advice(str(intended), True, _long_path(str(intended)))
     message = (
         f"This Windows build of {name} would use {target} instead of {shown}. "
-        "To avoid reading or overwriting the wrong file, copy or rename the "
-        "intended file to a short path with plain English letters."
+        f"Stopped to avoid reading or overwriting the wrong file. {advice}"
     )
-    _warn_path(message, shown)
+    # Preserve the reason through wrapped failures; the error handler logs it.
+    _warn_path(message, shown, log=False)
     raise WGSExtractError(message)
 
 
@@ -470,13 +484,18 @@ def validate_native_paths(
                     if private_arguments
                     else (alias if absolute else str(other))
                 )
-                _require_same_file(name, intended, other, shown, target)
+                _require_same_file(name, intended, other, shown, target, exists)
                 utf8 = False
                 if _different_sidecars(intended, other):
                     sidecar_warning = (
                         f"This Windows build of {name} may miss the index for {shown} or read a different one. "
                         "Use a short path with plain English letters for the file and its index."
                     )
+            elif not exists and not needs_utf8(intended.name):
+                # A new output may be reachable through a junction to its folder.
+                parent = intended.parent
+                if alias := ansi_alias(str(parent)):
+                    utf8 = not _same_file(parent, Path(alias))
         message = ""
         if (long_path and not long_support) or (utf8 and not utf8_support):
             advice = "Copy or rename it to a short path with plain English letters."

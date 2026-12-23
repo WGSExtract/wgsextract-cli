@@ -1,13 +1,14 @@
 """Windows path diagnostics reflect the managed tool's own manifest."""
 
 import json
+import os
 import sys
 from pathlib import Path, PureWindowsPath
 
 import pytest
 
 from wgsextract_cli.core import runtime, windows_native_paths
-from wgsextract_cli.core.results import CommandResult, collecting
+from wgsextract_cli.core.results import CommandResult, collecting, fail_from_exception
 
 MANIFEST = b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage><longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware></windowsSettings></application></assembly>'
 
@@ -394,17 +395,29 @@ def test_native_command_paths_at_windows_boundaries(
 
 @pytest.mark.parametrize("output", [False, True])
 def test_legacy_tool_cannot_read_or_overwrite_an_existing_alias(
-    managed, monkeypatch, output
+    managed, monkeypatch, output, caplog, drive
 ):
     from wgsextract_cli.core.errors import WGSExtractError
     from wgsextract_cli.core.utils import run_command
 
-    intended = "D:/日本/file.bam"
+    folder = drive / "日本"
+    folder.mkdir()
+    intended = str(folder / "file.bam")
+    if not output:
+        Path(intended).touch()
     other = "D:/other/file.bam"
     monkeypatch.setattr(windows_native_paths, "ansi_alias", lambda *_: other)
     command = [managed("samtools"), "view", *(["-o"] if output else []), intended]
-    with pytest.raises(WGSExtractError) as error:
-        run_command(command, check=False, capture_output=True)
+    with collecting(result := CommandResult(command="reads convert")):
+        with pytest.raises(WGSExtractError) as error:
+            run_command(command, check=False, capture_output=True)
+        fail_from_exception(result, error.value)
+    assert caplog.text.count("wrong file") == 1
+    if output:
+        assert "output folder" in str(error.value)
+        assert "copy or rename" not in str(error.value).lower()
+    else:
+        assert "Copy or rename" in str(error.value)
     assert intended in str(error.value) and other in str(error.value)
     assert "wrong file" in str(error.value)
 
@@ -511,7 +524,6 @@ def test_collision_reason_survives_a_private_cohort_error(
 
     from wgsextract_cli.commands.cohort_vcf import _bcf
     from wgsextract_cli.core.errors import UsageError
-    from wgsextract_cli.core.results import fail_from_exception
 
     tool = managed("bcftools")
     monkeypatch.setattr(shutil, "which", lambda *a, **kw: tool)
@@ -574,9 +586,13 @@ def test_absolute_alias_to_same_file_is_allowed(tmp_path, link, installed_tool):
     assert intended.samefile(actual)
     assert windows_native_paths.needs_utf8(str(intended))
     with collecting(result := CommandResult(command="inspect")):
-        windows_native_paths.validate_native_paths(
-            [installed_tool("samtools"), "view", str(intended)]
-        )
+        tool = installed_tool("samtools")
+        windows_native_paths.validate_native_paths([tool, "view", str(intended)])
+        if link == "junction":
+            output = intended.with_name("new.bam")
+            windows_native_paths.validate_native_paths(
+                [tool, "view", "-o", str(output)]
+            )
     assert not result.warnings
 
 
@@ -611,14 +627,49 @@ def test_unverifiable_file_identity_keeps_collision_stop(
 ):
     from wgsextract_cli.core.errors import WGSExtractError
 
-    def denied(*args):
-        raise PermissionError
+    original = Path.stat
+
+    def denied(path, *args, **kwargs):
+        if path.name == "a.bam":
+            raise PermissionError
+        return original(path, *args, **kwargs)
 
     (tmp_path / "日本.bam").touch()
     (tmp_path / "a.bam").touch()
     monkeypatch.setattr(windows_native_paths, "ansi_alias", lambda *_: "a.bam")
-    monkeypatch.setattr(Path, "samefile", denied)
+    monkeypatch.setattr(Path, "stat", denied)
     with pytest.raises(WGSExtractError, match="wrong file"):
         windows_native_paths.validate_native_paths(
             [managed("samtools"), "view", "日本.bam"], cwd=tmp_path
         )
+
+
+@pytest.mark.parametrize("sidecar", [False, True])
+def test_zero_file_ids_do_not_prove_identity(managed, tmp_path, monkeypatch, sidecar):
+    from wgsextract_cli.core.errors import WGSExtractError
+
+    first, other = tmp_path / "日本.bam", tmp_path / "a.bam"
+    first.touch()
+    if sidecar:
+        other.hardlink_to(first)
+        first, other = Path(f"{first}.bai"), Path(f"{other}.bai")
+        first.touch()
+    other.touch()
+    original = Path.stat
+
+    def no_id(path, *args, **kwargs):
+        info = original(path, *args, **kwargs)
+        if path in (first, other):
+            return os.stat_result((info.st_mode, 0, *info[2:]))
+        return info
+
+    monkeypatch.setattr(Path, "stat", no_id)
+    monkeypatch.setattr(windows_native_paths, "ansi_alias", lambda *_: "a.bam")
+    command = [managed("samtools"), "view", "日本.bam"]
+    with collecting(result := CommandResult(command="inspect")):
+        if sidecar:
+            windows_native_paths.validate_native_paths(command, cwd=tmp_path)
+            assert any("index" in w.message for w in result.warnings)
+        else:
+            with pytest.raises(WGSExtractError, match="wrong file"):
+                windows_native_paths.validate_native_paths(command, cwd=tmp_path)
