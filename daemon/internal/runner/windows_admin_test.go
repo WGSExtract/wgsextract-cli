@@ -339,7 +339,7 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 	if _, err := exec.LookPath("pwsh"); err != nil {
 		t.Skip("pwsh not available on PATH")
 	}
-	pwsh, err := FindRuntime("pwsh")
+	pwsh, err := FindRuntime(t.Context(), "pwsh")
 	if err != nil {
 		t.Fatal(err)
 	}

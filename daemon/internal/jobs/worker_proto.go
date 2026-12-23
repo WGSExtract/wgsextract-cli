@@ -281,7 +281,7 @@ func (s *ExecWorkerSpawner) Spawn(ctx context.Context, spec WorkerLaunchSpec) (W
 			args = []string{"-m", "wgsextract_cli.server.worker"}
 		}
 	}
-	resolved, err := runner.ResolvePlatformCommand(executable, args)
+	resolved, err := runner.ResolvePlatformCommand(ctx, executable, args)
 	if err != nil {
 		return nil, err
 	}

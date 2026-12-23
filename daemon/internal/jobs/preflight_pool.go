@@ -452,7 +452,7 @@ func (e *PythonPreflightEvaluator) Prewarm(ctx context.Context) error {
 	if e.IdleTTL > 0 {
 		e.pool.setIdleTTL(e.IdleTTL)
 	}
-	rt, err := e.resolvePreflightRuntime(nil)
+	rt, err := e.resolvePreflightRuntime(ctx, nil)
 	if err != nil {
 		return err
 	}

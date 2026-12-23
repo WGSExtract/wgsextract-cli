@@ -1,11 +1,16 @@
 package runner
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestRuntimeDiscoverySkipsUnusableCandidate(t *testing.T) {
@@ -19,14 +24,14 @@ func TestRuntimeDiscoverySkipsUnusableCandidate(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", dir)
-	got, err := FindRuntime("python3", "python")
+	got, err := FindRuntime(t.Context(), "python3", "python")
 	if err != nil || got != filepath.Join(dir, "python") {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
 
 func TestRuntimeDiscoveryPythonStarts(t *testing.T) {
-	python, err := FindRuntime("python3", "python")
+	python, err := FindRuntime(t.Context(), "python3", "python")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +42,7 @@ func TestRuntimeDiscoveryPythonStarts(t *testing.T) {
 
 func TestRuntimeDiscoveryMissingDiagnostic(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	_, err := FindRuntime("python3", "python")
+	_, err := FindRuntime(t.Context(), "python3", "python")
 	if err == nil || err.Error() != "No working runtime found (python3, python). Install a working runtime or select its executable path; a Store alias may be present but unable to start." {
 		t.Fatalf("error = %v", err)
 	}
@@ -52,18 +57,18 @@ func TestRuntimeDiscoveryTimeoutAndCache(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "python3"), []byte("#!/bin/sh\necho call >> '"+calls+"'\nexec /bin/sleep 10\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "python"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "python"), []byte("#!/bin/sh\necho success >> '"+calls+"'\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
 	for i := 0; i < 2; i++ {
-		got, err := FindRuntime("python3", "python")
+		got, err := FindRuntime(t.Context(), "python3", "python")
 		if err != nil || got != filepath.Join(dir, "python") {
 			t.Fatalf("got %q, %v", got, err)
 		}
 	}
 	data, err := os.ReadFile(calls)
-	if err != nil || string(data) != "call\n" {
+	if err != nil || string(data) != "call\nsuccess\ncall\n" {
 		t.Fatalf("calls = %q, %v", data, err)
 	}
 }
@@ -103,5 +108,51 @@ func TestSetupCommandPreviewDoesNotRequireRuntime(t *testing.T) {
 	}
 	if cmd.Executable != want || len(cmd.Arguments) != 1 || cmd.Arguments[0] != filepath.Join(dir, "example.py") {
 		t.Fatalf("preview = %+v", cmd)
+	}
+}
+
+func TestRuntimeDiscoveryOnlySlowCandidate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "python3")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec /bin/sleep 10\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	got, err := FindRuntime(t.Context(), "python3", "python")
+	if err != nil || got != path {
+		t.Fatalf("inconclusive probe = %q, %v", got, err)
+	}
+}
+
+func TestRuntimeDiscoveryCancelsWrapperTree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "python3")
+	childFile := filepath.Join(dir, "child")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n/bin/sleep 10 &\necho $! > '"+childFile+"'\nwait\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	_, err := NewProcessManager(ProcessManagerOptions{}).Start(ctx, "python3", nil, RunOptions{})
+	if !errors.Is(err, ErrProcessCancelled) {
+		t.Errorf("cancelled discovery error = %v", err)
+	}
+	data, err := os.ReadFile(childFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ProbeDirectChildLiveness(pid) != ChildLivenessExited {
+		t.Fatalf("wrapper child %d survived probe cancellation", pid)
 	}
 }

@@ -14,7 +14,7 @@ func Python(t *testing.T, names ...string) (string, error) {
 	t.Helper()
 	for _, name := range names {
 		if _, err := exec.LookPath(name); err == nil {
-			found, err := runner.FindRuntime(names...)
+			found, err := runner.FindRuntime(t.Context(), names...)
 			if err != nil {
 				t.Fatal(err)
 			}

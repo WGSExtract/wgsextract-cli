@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -41,7 +42,7 @@ func PlatformCommand(executable string, args []string) (ResolvedCommand, error) 
 }
 
 // ResolvePlatformCommand checks bare runtime names only when preparing to launch.
-func ResolvePlatformCommand(executable string, args []string) (ResolvedCommand, error) {
+func ResolvePlatformCommand(ctx context.Context, executable string, args []string) (ResolvedCommand, error) {
 	resolved, err := PlatformCommand(executable, args)
 	if err != nil {
 		return resolved, err
@@ -58,7 +59,7 @@ func ResolvePlatformCommand(executable string, args []string) (ResolvedCommand, 
 		names = []string{"pwsh", "powershell.exe"}
 	}
 	if len(names) != 0 {
-		resolved.Executable, err = FindRuntime(names...)
+		resolved.Executable, err = FindRuntime(ctx, names...)
 	}
 	return resolved, err
 }

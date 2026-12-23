@@ -360,7 +360,7 @@ func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*Harden
 		}
 	}
 
-	resolved, err := runner.ResolvePlatformCommand(executable, opts.Args)
+	resolved, err := runner.ResolvePlatformCommand(ctx, executable, opts.Args)
 	if err != nil {
 		return nil, err
 	}

@@ -196,7 +196,10 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		return nil, ErrProcessCancelled
 	}
 
-	resolved, err := ResolvePlatformCommand(executable, args)
+	resolved, err := ResolvePlatformCommand(ctx, executable, args)
+	if ctx.Err() != nil {
+		return nil, ErrProcessCancelled
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +231,11 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 	}
 
 	// Preparing an elevated launch can introduce a new interpreter wrapper.
-	resolved, err = ResolvePlatformCommand(resolved.Executable, resolved.Args)
+	resolved, err = ResolvePlatformCommand(ctx, resolved.Executable, resolved.Args)
+	if ctx.Err() != nil {
+		cleanupElevatedOnce()
+		return nil, ErrProcessCancelled
+	}
 	if err != nil {
 		cleanupElevatedOnce()
 		return nil, err

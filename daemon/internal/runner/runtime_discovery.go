@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -25,48 +26,114 @@ type runtimeProbeResult struct {
 
 var runtimeProbes sync.Map
 
-// FindRuntime selects a runtime that completes a bounded startup check, not just
-// a PATH entry (Windows Store aliases can exist without a working interpreter).
-func FindRuntime(names ...string) (string, error) {
+// FindRuntime prefers a successful probe, but a cold start is not proof that
+// an interpreter is broken. Keep the first timeout as a last resort.
+func FindRuntime(ctx context.Context, names ...string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	budget, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var slow string
+	seen := make(map[string]bool)
+	cwd, _ := os.Getwd()
 	for _, name := range names {
+		args := []string{"-I", "-S", "-c", "pass"}
+		base := strings.TrimSuffix(strings.ToLower(name), ".exe")
+		shell := base == "powershell" || base == "pwsh"
+		if shell {
+			args = []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"}
+			if runtime.GOOS == "windows" {
+				name = base + ".exe"
+			}
+		}
 		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-			// Match exec.LookPath's refusal to implicitly execute from the current directory.
-			if !filepath.IsAbs(dir) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			if !filepath.IsAbs(dir) || shell && strings.EqualFold(filepath.Clean(dir), cwd) {
 				continue
 			}
 			candidate, err := exec.LookPath(filepath.Join(dir, name))
-			if err != nil {
+			if err != nil || seen[candidate] {
 				continue
 			}
-			args := []string{"-I", "-S", "-c", "pass"}
-			if strings.Contains(strings.ToLower(name), "powershell") || strings.Contains(strings.ToLower(name), "pwsh") {
-				args = []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"}
+			if shell && runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(candidate), ".exe") {
+				continue
 			}
-			if runtimeStarts(candidate, args) {
+			seen[candidate] = true
+			if budget.Err() != nil {
+				if slow != "" {
+					return slow, nil
+				}
 				return candidate, nil
 			}
+			ok, inconclusive := runtimeStarts(budget, candidate, args)
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			if ok {
+				return candidate, nil
+			}
+			if inconclusive && slow == "" {
+				slow = candidate
+			}
 		}
+	}
+	if slow != "" {
+		return slow, nil
 	}
 	return "", fmt.Errorf("No working runtime found (%s). Install a working runtime or select its executable path; a Store alias may be present but unable to start.", strings.Join(names, ", "))
 }
 
-func runtimeStarts(path string, args []string) bool {
+func runtimeStarts(parent context.Context, path string, args []string) (ok, inconclusive bool) {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
-		return false
+		return false, false
 	}
 	key := runtimeProbeKey{path, info.Size(), info.ModTime().UnixNano(), strings.Join(args, "\x00"), strings.Join(os.Environ(), "\x00")}
 	if cached, ok := runtimeProbes.Load(key); ok {
 		result := cached.(runtimeProbeResult)
 		if time.Now().Before(result.expires) {
-			return result.ok
+			return result.ok, false
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, args...)
-	// No pipes or buffered output: a broken alias cannot fill memory or hold a drain open.
-	ok := cmd.Run() == nil && ctx.Err() == nil
+	if ctx.Err() != nil {
+		return false, true
+	}
+	// No pipes: a wrapper cannot fill a buffer or hold a drain open.
+	cmd := exec.Command(path, args...)
+	tree, err := StartProcessInTree(cmd, false)
+	if err != nil {
+		return false, ctx.Err() != nil
+	}
+	defer tree.Close()
+	// Keep the PID pinned until the tree is stopped; cmd.Wait reaps it.
+	exited := make(chan error, 1)
+	pid := cmd.Process.Pid
+	go func() { exited <- WaitDirectChildWithoutReap(pid) }()
+	select {
+	case err := <-exited:
+		inconclusive = err != nil
+	case <-ctx.Done():
+		inconclusive = true
+	}
+	if inconclusive {
+		if tree != nil {
+			_ = tree.Terminate(context.Background())
+		} else {
+			cleanup, stop := context.WithTimeout(context.Background(), time.Second)
+			_ = TerminateProcessTree(cleanup, pid, 0)
+			stop()
+		}
+		_ = cmd.Process.Kill()
+	}
+	ok = cmd.Wait() == nil
+	if inconclusive || ctx.Err() != nil {
+		return false, true
+	}
 	runtimeProbes.Store(key, runtimeProbeResult{ok, time.Now().Add(time.Minute)})
-	return ok
+	return ok, false
 }
