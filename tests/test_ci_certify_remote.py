@@ -22,6 +22,11 @@ from scripts import ci_certify, ci_certify_remote_worker
 from scripts.ci_certify import HeadSelection, host_platform
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
+from tests.ci_supervisor_trace import (
+    supervisor_diagnostics,
+    traced_child,
+    traced_supervisor,
+)
 
 CI_POLICY = True
 
@@ -745,10 +750,10 @@ def test_972_disconnect_reaps_remote_test_children(
     )
     run_id = "a" * 32
     env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
-    supervisor = [sys.executable, "-u", "-c", SUPERVISOR]
+    supervisor = [sys.executable, "-u", "-c", traced_supervisor(SUPERVISOR)]
 
     def request(identifier: str, script: str) -> str:
-        return json.dumps({"id": identifier, "script": script}) + "\n"
+        return json.dumps({"id": identifier, "script": traced_child(script)}) + "\n"
 
     with subprocess.Popen(
         supervisor,
@@ -781,7 +786,8 @@ def test_972_disconnect_reaps_remote_test_children(
         else:
             control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
             (control / (run_id + ".cancel")).touch()
-        assert process.wait(timeout=15) == 2
+        with supervisor_diagnostics(process, tmp_path):
+            assert process.wait(timeout=15) == 2
         output = process.stdout.read()
     assert ("disconnected" if stop == "disconnect" else "cancelled") in output
     control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
@@ -798,7 +804,8 @@ def test_972_disconnect_reaps_remote_test_children(
         retry_process.stdin.write(request("c" * 32, "print('retry bootstrapped')"))
         retry_process.stdin.flush()
         assert retry_process.stdout.readline().strip() == "retry bootstrapped"
-        assert retry_process.wait(timeout=15) == 0
+        with supervisor_diagnostics(retry_process, tmp_path):
+            assert retry_process.wait(timeout=15) == 0
     if sys.platform == "win32":
         rows = subprocess.check_output(
             ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
