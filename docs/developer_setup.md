@@ -281,7 +281,8 @@ The actual selected count is recorded in the hashed certification log.
 The resource coordinator exports `PYTEST_XDIST_AUTO_NUM_WORKERS` from `--cores`
 and the leased memory as `COMPUTE_LEASE_MEM`. Pytest and the desktop unit tests
 apply the memory rule to that lease, on every platform: four cores and 4 GiB
-start three pytest workers, four cores and 2 GiB start one. An environment count
+start two or three pytest workers (Linux deducts what the lease already uses),
+four cores and 2 GiB start one. An environment count
 that differs from the leased cores was set by hand and is kept.
 
 ### Development on 16 GB
@@ -302,7 +303,7 @@ and 2 on macOS. Browser scripts keep their existing one-worker (or two-worker
 `:fast`) settings.
 
 Measured on a 16 GB Apple silicon Mac with 12 cores and about 9 GB available.
-Nothing was swapped out, and at least 6 GB stayed available throughout:
+Nothing was swapped out, and about 6 GB stayed available throughout:
 
 | Command | Peak memory | Wall time |
 | :--- | :--- | :--- |
@@ -310,7 +311,8 @@ Nothing was swapped out, and at least 6 GB stayed available throughout:
 | Both `npm ci --ignore-scripts` installs, empty cache | 0.2 GiB | 5 s |
 | `pixi run lint` | 0.1 GiB | 5 s |
 | `pixi run typecheck`, no mypy cache | 2.1 GiB | 9 s |
-| `pixi run test-ci`, six workers (automatic) | 3.9 GiB | 5 min 15 s |
+| `pixi run test-ci`, eight workers (automatic) | 5.5 GiB | 4 min 10 s |
+| `pixi run test-ci`, six workers | 3.9 GiB | 5 min 15 s |
 | `pixi run test-ci`, two workers | 2.1 GiB | 11 min 45 s |
 | `go test ./...` from `daemon/` | 0.9 GiB | 30 s |
 | Web UI build (`npm --prefix gui/app run build` then `build:next`) | 0.9 GiB | 4 s |
@@ -320,7 +322,7 @@ Nothing was swapped out, and at least 6 GB stayed available throughout:
 | `npm --prefix gui/next run test:browser` | 1.6 GiB | 6 min 30 s |
 
 Peaks are the sampled sum of each process's own memory. On a 16 GB Linux ARM64
-laptop two workers finished the suite inside a 4 GiB cap in 10 min 20 s, with
+laptop two workers finished the suite inside a 4 GiB cap in about 10 min, with
 2.4 GiB of program memory, and one worker inside 2 GiB in 28 min. A Linux x64
 computer limited to four cores took 37 s for
 the type checks, 46 s for the Go tests and about 5 min for the native build, with
