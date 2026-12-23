@@ -39,9 +39,14 @@ export function bindRemoteViewer(root: HTMLElement, text: Text, showStatus: (key
     const form = find<HTMLFormElement>("[data-remote-form]");
     let connection: RemoteViewerStatus = {};
     let busy = false;
+    let statusCheck = 0;
+    const setDisabled = (disabled: boolean, selector = "input, button") => {
+        element.querySelectorAll<HTMLInputElement | HTMLButtonElement>(selector).forEach((control) => { control.disabled = disabled; });
+    };
     const setConnection = (status: RemoteViewerStatus) => {
         if (connection.id && status.id !== connection.id) clear();
         connection = status;
+        statusCheck += 1;
         form.hidden = !status.id || !status.destination;
         find<HTMLInputElement>('[name="remote-consent"]').checked = false;
         find<HTMLElement>("[data-remote-destination]").textContent = status.destination
@@ -52,20 +57,33 @@ export function bindRemoteViewer(root: HTMLElement, text: Text, showStatus: (key
     const run = async (action: () => Promise<void>) => {
         if (busy) return;
         busy = true;
-        element.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button").forEach((control) => { control.disabled = true; });
+        setDisabled(true);
         try { await action(); }
         catch (error) { showStatus(error instanceof ViewerFileError ? error.code : "remoteUnavailable", true); }
         finally {
             busy = false;
-            element.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button").forEach((control) => { control.disabled = false; });
+            setDisabled(false);
+        }
+    };
+    // Choosing a configuration doesn't depend on the saved connection, so this check leaves that
+    // button usable (#3031). Once an action sets a connection, the check's late answer is out of date.
+    const checkStatus = async () => {
+        if (busy) return;
+        const check = ++statusCheck;
+        setDisabled(true, "input, button:not([data-remote-import])");
+        try {
+            const result = await requestRemoteViewer("status");
+            if (check !== statusCheck) return;
+            if ("problem" in result && result.problem) showStatus(result.problem, true);
+            else setConnection(result);
+        } catch (error) {
+            if (check === statusCheck) showStatus(error instanceof ViewerFileError ? error.code : "remoteUnavailable", true);
+        } finally {
+            if (!busy) setDisabled(false);
         }
     };
     element.addEventListener("toggle", () => {
-        if (element instanceof HTMLDetailsElement && element.open) void run(async () => {
-            const result = await requestRemoteViewer("status");
-            if ("problem" in result && result.problem) showStatus(result.problem, true);
-            else setConnection(result);
-        });
+        if (element instanceof HTMLDetailsElement && element.open) void checkStatus();
     });
     find<HTMLButtonElement>("[data-remote-import]").addEventListener("click", () => {
         void run(async () => {

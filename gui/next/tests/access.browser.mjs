@@ -801,6 +801,41 @@ describe("access", { concurrency: SUITE_CONCURRENCY }, () => {
   }
 
   test(
+    "#3031: a remote server can be chosen while the saved one is still being checked",
+    { timeout: 45_000 },
+    async (t) => {
+      const { page } = await openRemoteFixturePage(t, { onClose: () => {} });
+      const held = Promise.withResolvers();
+      t.after(() => held.resolve());
+      const checking = Promise.withResolvers();
+      const answered = Promise.withResolvers();
+      await page.route("**/api/viewer/remote/status", async (route) => {
+        checking.resolve();
+        await held.promise;
+        await route.fulfill({ json: { id: "conn-old", destination: "https://old.example/v1" } }).catch(() => undefined);
+        answered.resolve();
+      });
+      await page.route("**/api/viewer/remote/import", (route) =>
+        route.fulfill({ json: { id: "conn-new", destination: "https://new.example/v1" } })
+      );
+      await page.getByText("View files on a remote server", { exact: true }).click();
+      await checking.promise;
+      const choose = page.getByRole("button", { name: "Choose remote server config.toml", exact: true });
+      assert.equal(await choose.isEnabled(), true, "the status check must not swallow a click on Choose");
+      await choose.click();
+      const destination = page.getByText("Destination: https://new.example/v1", { exact: true });
+      await destination.waitFor();
+
+      // The check started before the import, so its late answer is out of date.
+      held.resolve();
+      await answered.promise;
+      await page.evaluate(() => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+      assert.equal(await destination.isVisible(), true, "a late status answer must not replace the chosen server");
+      assert.equal(await page.locator('[name="remote-path"]').isEnabled(), true);
+    }
+  );
+
+  test(
     "#2196: pending remote open disables competing viewer controls and revokes a rejected remote session",
     { timeout: 45_000 },
     async (t) => {

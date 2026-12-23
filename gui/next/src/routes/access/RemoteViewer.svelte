@@ -25,6 +25,7 @@
 
   let connection = $state<RemoteViewerStatus>({});
   let busy = $state(false);
+  let checking = $state(false);
   let error = $state("");
   let errorNetworkBlocked = $state(false);
   let remotePath = $state("");
@@ -38,8 +39,10 @@
   let mounted = true;
   let generation = 0;
   let pending: { id?: string; controller: AbortController } | undefined;
+  let statusCheck: AbortController | undefined;
 
   const plaintext = $derived(isPlaintextHttpDestination(connection.destination));
+  const locked = $derived(busy || checking);
   const showOfflineNotice = $derived(networkBlocked || errorNetworkBlocked);
 
   function cancelPending(keepalive = false) {
@@ -50,9 +53,17 @@
     if (current.id) void viewerPost("close", { id: current.id }, keepalive).catch(() => {});
   }
 
+  function cancelStatusCheck() {
+    statusCheck?.abort();
+    statusCheck = undefined;
+    checking = false;
+  }
+
   function applyConnection(next: RemoteViewerStatus) {
+    cancelStatusCheck();
     connection = next;
     confirmed = false;
+    error = "";
   }
 
   async function runAction(
@@ -88,17 +99,31 @@
     }
   }
 
+  // Choosing a configuration doesn't depend on the saved connection, so this check leaves that
+  // button usable (#3031). Once an action sets a connection, the check's late answer is out of date.
+  async function checkStatus() {
+    if (busy || !mounted) return;
+    cancelStatusCheck();
+    const controller = new AbortController();
+    statusCheck = controller;
+    checking = true;
+    error = "";
+    errorNetworkBlocked = false;
+    try {
+      const result = await remoteViewerStatus(controller.signal);
+      if (statusCheck !== controller) return;
+      if ("problem" in result) error = remoteViewerProblemMessage(result.problem);
+      else applyConnection(result);
+    } catch (cause) {
+      if (statusCheck !== controller) return;
+      error = remoteViewerProblemMessage(cause instanceof ViewerFileError ? cause.code : "remoteUnavailable");
+    } finally {
+      if (statusCheck === controller) cancelStatusCheck();
+    }
+  }
+
   function handleToggle(event: ToggleEvent & { currentTarget: HTMLDetailsElement }) {
-    if (!event.currentTarget.open) return;
-    void runAction(async (signal, _requestID, isCurrent) => {
-      const result = await remoteViewerStatus(signal);
-      if (!isCurrent()) return;
-      if ("problem" in result) {
-        error = remoteViewerProblemMessage(result.problem);
-        return;
-      }
-      applyConnection(result);
-    });
+    if (event.currentTarget.open) void checkStatus();
   }
 
   function importConfig() {
@@ -134,7 +159,7 @@
 
   function submitRemote(event: SubmitEvent) {
     event.preventDefault();
-    if (busy || !mounted || networkBlocked || !connection.id || !connection.destination) return;
+    if (locked || !mounted || networkBlocked || !connection.id || !connection.destination) return;
     if (!form?.reportValidity()) return;
     if (!confirmed) {
       error = t.consentRequired;
@@ -198,12 +223,14 @@
       mounted = false;
       generation += 1;
       cancelPending(true);
+      cancelStatusCheck();
     };
     const onPageShow = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
       mounted = true;
       generation += 1;
       cancelPending(false);
+      cancelStatusCheck();
       busy = false;
       connecting = false;
       error = "";
@@ -218,6 +245,7 @@
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       cancelPending(true);
+      cancelStatusCheck();
       connecting = false;
     };
   });
@@ -230,7 +258,7 @@
     <div class="remote-actions">
       <button class="ui-button" type="button" disabled={busy} onclick={importConfig}>{t.chooseConfig}</button>
       {#if connection.id}
-        <button class="ui-button" type="button" disabled={busy} onclick={forgetConfig}>{t.forget}</button>
+        <button class="ui-button" type="button" disabled={locked} onclick={forgetConfig}>{t.forget}</button>
       {/if}
     </div>
     <p class="remote-destination" role="status" dir="auto">
@@ -263,7 +291,7 @@
             spellcheck="false"
             maxlength="4096"
             required
-            disabled={busy}
+            disabled={locked}
             bind:value={remotePath}
             oninput={clearConsent}
           />
@@ -278,7 +306,7 @@
             spellcheck="false"
             maxlength="4096"
             required
-            disabled={busy}
+            disabled={locked}
             bind:value={remoteIndex}
             oninput={clearConsent}
           />
@@ -293,7 +321,7 @@
             spellcheck="false"
             maxlength="4096"
             required
-            disabled={busy}
+            disabled={locked}
             aria-describedby="remote-reference-help"
             bind:value={remoteReference}
             oninput={clearConsent}
@@ -311,13 +339,13 @@
             placeholder="chr1:1000-2000"
             maxlength="128"
             required
-            disabled={busy}
+            disabled={locked}
             bind:value={remoteLocus}
             oninput={clearConsent}
           />
         </label>
         <label class="remote-consent">
-          <input type="checkbox" name="remote-consent" required disabled={busy} bind:checked={confirmed} />
+          <input type="checkbox" name="remote-consent" required disabled={locked} bind:checked={confirmed} />
           <span>{t.consent}</span>
         </label>
         <div>
@@ -326,7 +354,7 @@
             class="ui-button"
             data-kind="primary"
             type="submit"
-            disabled={busy || networkBlocked}
+            disabled={locked || networkBlocked}
           >
             {t.open}
           </button>
