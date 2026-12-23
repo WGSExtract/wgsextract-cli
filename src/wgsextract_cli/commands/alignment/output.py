@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -244,16 +245,13 @@ def run_streamed_alignment(
         for index in obsolete:
             index.unlink(missing_ok=True)
         with cleanup_files(on_failure=partial, preserve_outputs=staged != out_path):
-            if saved_index:
-                saved_index.require_current(ref)
-            run_pipeline(
-                stages,
-                description="Alignment",
-                heartbeat=True,
-                expected_reads=expected_reads,
-            )
-            if saved_index:
-                saved_index.require_current(ref)
+            with saved_index.mapping(ref) if saved_index else nullcontext():
+                run_pipeline(
+                    stages,
+                    description="Alignment",
+                    heartbeat=True,
+                    expected_reads=expected_reads,
+                )
             warn_discarded_reads(discarded_read_count(discarded_fastq))
             if exact_reads is not None:
                 check_primary_reads(staged, exact_reads, ref, threads=threads)

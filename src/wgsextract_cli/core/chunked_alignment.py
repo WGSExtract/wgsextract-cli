@@ -31,7 +31,7 @@ import re
 import shutil
 import stat
 from collections.abc import Callable, Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -438,6 +438,7 @@ class ChunkedAlignment:
     reads: list[str]
     decode: list[str]
     saved_index: SavedIndex | None = None
+    prepare_private_index: Callable[[], None] | None = None
     resume: bool = False
     restart: bool = False
     output_profile: str = "default"
@@ -520,8 +521,33 @@ class ChunkedAlignment:
                 self.compression_threads or self.threads,
                 self._group_file(0, int(complete)) if complete is not None else None,
             )  # fmt: skip
+            from wgsextract_cli.core.alignment.minimap2_index import IndexChanged
+
             for number, chunk in enumerate(self.chunks):
-                reader._align_chunk(state, number, chunk, groups, index, split)
+                for attempt in range(2):
+                    try:
+                        reader._align_chunk(state, number, chunk, groups, index, split)
+                        break
+                    except IndexChanged as error:
+                        # These files have not entered the checkpoint. Never
+                        # discard a group file belonging to an earlier chunk.
+                        for group in range(len(groups)):
+                            self._group_file(group, number).unlink(missing_ok=True)
+                        self._temp(f"chunk-{number:05d}.bam")
+                        self._temp(f"chunk-{number:05d}.unplaced.cram")
+                        if attempt or not self.saved_index:
+                            raise
+                        logging.warning(
+                            "%s Discarding chunk %d and checking the index for one retry.",
+                            error,
+                            number + 1,
+                        )
+                        if not self.saved_index.current(self.reference, force=True):
+                            if self.prepare_private_index is None:
+                                raise
+                            self.prepare_private_index()
+                            reader.saved_index = self.saved_index = None
+                            index = self._index(state)
             if not self.saved_index:
                 Path(index).unlink(missing_ok=True)
 
@@ -826,24 +852,25 @@ class ChunkedAlignment:
         sort_prefix = self._temp(f"chunk-{number:05d}.sort")
         view = ["-u", "-F", "0x900", *chunk_filter(chunk), *self.decode]
         unplaced = self._unplaced_cram(chunk, number, state)
-        if self.saved_index:
-            self.saved_index.require_current(self.reference)
-        run_pipeline(
-            [
-                self._view(view, self.input, chunk, f"chunk-{number:05d}")
-                if unplaced is None
-                else ["samtools", "view", *view, "-e", _UNPLACED, str(unplaced)],
-                self.reads,
-                [*self.mapper, index, "-"],
-                split.sort(sorted_chunk, sort_prefix, self.threads, self.memory),
-                *split.stages(number),
-            ],
-            description=f"Alignment of chunk {number + 1} of {total}",
-            cancel_event=execution_context.current().cancel,
-            heartbeat=True,
-        )
-        if self.saved_index:
-            self.saved_index.require_current(self.reference)
+        with (
+            self.saved_index.mapping(self.reference)
+            if self.saved_index
+            else nullcontext()
+        ):
+            run_pipeline(
+                [
+                    self._view(view, self.input, chunk, f"chunk-{number:05d}")
+                    if unplaced is None
+                    else ["samtools", "view", *view, "-e", _UNPLACED, str(unplaced)],
+                    self.reads,
+                    [*self.mapper, index, "-"],
+                    split.sort(sorted_chunk, sort_prefix, self.threads, self.memory),
+                    *split.stages(number),
+                ],
+                description=f"Alignment of chunk {number + 1} of {total}",
+                cancel_event=execution_context.current().cancel,
+                heartbeat=True,
+            )
         if not split.splitter:
             for group, regions in enumerate(groups):
                 options = ["--no-PG", "-@", self.compression_threads or self.threads, *split.options,

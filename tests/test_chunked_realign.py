@@ -2162,3 +2162,46 @@ def test_legacy_workdir_survives_default_realign(tmp_path, ont, chunked):
     assert json.loads(state.read_text(encoding="utf-8")) == old
     api.reads.realign(replace(params, restart=True))
     assert not workdir.exists()
+
+
+@needs_tools("samtools", "minimap2")
+def test_realign_retries_damaged_saved_index_with_private_copy(
+    tmp_path, ont, monkeypatch
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import chunked_alignment
+
+    target = tmp_path / "target.fa"
+    shutil.copyfile(ont["ref"], target)
+    api.ref.index(api.RefIndexParams(ref=target, aligner="minimap2", preset="map-ont"))
+    index = Path(f"{target}.map-ont.mmi")
+    run = chunked_alignment.run_pipeline
+    targets = []
+
+    def change(stages, **kwargs):
+        run(stages, **kwargs)
+        if kwargs["description"].startswith("Alignment of chunk"):
+            targets.append(Path(stages[2][-2]))
+            if len(targets) == 2:
+                index.write_bytes(b"changed")
+
+    monkeypatch.setattr(chunked_alignment, "run_pipeline", change)
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        ref=target,
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path / "out",
+        chunk_size=_two_chunks(ont["bam"]),
+        threads=1,
+        memory="64M",
+        format="BAM",
+        native_aligners="off",
+    )
+    result = api.reads.realign(params)
+    forms = result.provenance.params["minimap2_chunk_indexes"]
+    assert forms == ["saved"] + ["private"] * (len(targets) - 2)
+    assert targets[:2] == [index, index]
+    assert len(targets) >= 3
+    assert set(targets[2:]) == {tmp_path / "out/x_aligned.bam.chunks/reference.mmi"}
+    assert index.read_bytes() == b"changed"

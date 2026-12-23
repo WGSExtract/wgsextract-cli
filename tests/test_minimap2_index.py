@@ -388,10 +388,13 @@ def test_ref_index_clears_abandoned_private_stage_before_space_check(
     assert not abandoned.exists()
 
 
-def test_streamed_index_changed_during_load_never_publishes(
-    reference, tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    "change", ["same", "twice", "damaged", "reference", "low-memory", "one-shot"]
+)
+def test_streamed_index_changed_during_load_discards_attempt(
+    reference, tmp_path, monkeypatch, change, caplog
 ):
-    from wgsextract_cli.commands.alignment import output
+    from wgsextract_cli.commands.alignment import backends, output
 
     index = build(reference)
     reads = tmp_path / "sample.fasta"
@@ -401,9 +404,29 @@ def test_streamed_index_changed_during_load_never_publishes(
     )
     run = output.run_pipeline
 
+    if change == "one-shot":
+        monkeypatch.setattr(backends, "regular_files_bytes", lambda paths: None)
+    attempts = []
+
     def mutate(stages, **kwargs):
+        attempts.append(stages[0][-2])
         run(stages, **kwargs)
-        index.write_bytes(b"corrupt")
+        if change == "twice" or len(attempts) == 1:
+            if change == "reference":
+                reference.write_bytes(b">other\nT\n")
+            if change == "low-memory":
+                monkeypatch.setattr(backends, "available_memory", lambda: 0)
+            data = index.read_bytes()
+            index.write_bytes(b"corrupt")
+            if change in ("same", "twice"):
+                index.write_bytes(data)
+                os.utime(
+                    index,
+                    ns=(
+                        index.stat().st_atime_ns,
+                        index.stat().st_mtime_ns + 1000000000,
+                    ),
+                )
 
     monkeypatch.setattr(output, "run_pipeline", mutate)
     params = api.ReadsAlignParams(
@@ -417,8 +440,24 @@ def test_streamed_index_changed_during_load_never_publishes(
         native_aligners="off",
         format="BAM",
     )
-    with pytest.raises(api.CommandFailed, match="index or reference changed"):
+    if change in ("same", "damaged"):
         api.reads.align(params)
+        target = str(index if change == "same" else reference)
+        assert attempts == [str(index), target]
+        assert "Discarding" in caplog.text
+        assert f" {target} {reads}" in "\n".join(
+            sam(tmp_path / "out/sample_aligned.bam")[1]
+        )
+        return
+    expected = {
+        "one-shot": "cannot be replayed",
+        "twice": "changed",
+        "reference": "reference changed",
+        "low-memory": "Not enough memory",
+    }[change]
+    with pytest.raises(api.CommandFailed, match=expected):
+        api.reads.align(params)
+    assert len(attempts) == (2 if change == "twice" else 1)
     assert not (tmp_path / "out/sample_aligned.bam").exists()
     assert not (tmp_path / "out/sample_aligned.bam.bai").exists()
 

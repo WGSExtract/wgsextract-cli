@@ -688,3 +688,53 @@ def test_older_chunk_format_requires_explicit_restart(chunked_run, resume):
         json.loads(path.read_text(encoding="utf-8"))["schema"]
         == "wgsextract.chunked-alignment/4"
     )
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("repeat", [False, True])
+def test_same_content_rewrite_retries_only_affected_chunk(
+    tmp_path, chunked_run, monkeypatch, repeat
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import chunked_alignment
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+
+    ref = tmp_path / "target.fa"
+    shutil.copyfile(chunked_run.reference, ref)
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    saved = select_index(str(ref), "map-ont")
+    job = replace(
+        chunked_run,
+        reference=str(ref),
+        chunks=[[Region("chr1", 1, 50000)], [Region("chr1", 50001, 100000)]],
+        saved_index=saved,
+    )
+    run = chunked_alignment.run_pipeline
+    attempts = []
+
+    def alter(stages, **kwargs):
+        run(stages, **kwargs)
+        desc = kwargs["description"]
+        if desc.startswith("Alignment of chunk "):
+            attempts.append(desc)
+            if len(attempts) == 2 or repeat and len(attempts) > 2:
+                tmp = tmp_path / "same.mmi"
+                shutil.copyfile(saved.path, tmp)
+                tmp.replace(saved.path)
+
+    monkeypatch.setattr(chunked_alignment, "run_pipeline", alter)
+    if repeat:
+        with pytest.raises(WGSExtractError, match="changed"):
+            job.run()
+        state = json.loads((job.workdir / "state.json").read_text(encoding="utf-8"))
+        assert list(state["chunks"]) == ["0"]
+        assert list(job.workdir.rglob("chunk-00001.bam*")) == []
+        assert not Path(job.output).exists()
+    else:
+        job.run()
+        assert Path(job.output).is_file()
+    assert attempts == [
+        "Alignment of chunk 1 of 2",
+        "Alignment of chunk 2 of 2",
+        "Alignment of chunk 2 of 2",
+    ]

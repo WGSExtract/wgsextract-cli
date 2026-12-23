@@ -10,6 +10,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from glob import escape
 from pathlib import Path
@@ -160,6 +162,10 @@ def _snapshot(ref: Path, index: Path) -> tuple[DigestCacheKey, ...]:
     )
 
 
+class IndexChanged(WGSExtractError):
+    """The mapper could have read a partially replaced index."""
+
+
 @dataclass
 class SavedIndex:
     path: Path
@@ -185,9 +191,66 @@ class SavedIndex:
 
     def require_current(self, ref: str) -> None:
         if not self.current(ref):
-            raise WGSExtractError(
-                f"Saved index or reference changed during alignment: {self.path}. Restart to check memory and index compatibility. {memory.MINIMAP2_BUILD_ADVICE}"
+            raise IndexChanged(
+                f"Saved index or reference changed before alignment: {self.path}."
             )
+
+    def require_reference(self, ref: str) -> None:
+        if _digest(Path(ref)) != self.reference_sha256:
+            raise WGSExtractError(
+                "The reference changed. Restart with the intended FASTA."
+            )
+
+    @contextmanager
+    def mapping(self, ref: str) -> Iterator[None]:
+        """A post-run checksum cannot prove what minimap2 read at launch."""
+        self.require_current(ref)
+        launch = self.snapshot
+        try:
+            yield
+        except (OSError, subprocess.SubprocessError, WGSExtractError):
+            checkpoint()
+            self._check_mapped(ref, launch)
+            raise
+        self._check_mapped(ref, launch)
+
+    def _check_mapped(self, ref: str, launch: tuple[DigestCacheKey, ...]) -> None:
+        fasta = Path(ref)
+        try:
+            observed = _snapshot(fasta, self.path)
+            if observed == launch:
+                return
+            if observed[1] != launch[1]:
+                raise ValueError("MMI identity changed")
+            # Only ancillary files may be accepted again by content. Never
+            # hash the MMI to accept a changed generation after a run.
+            if observed[0] != launch[0]:
+                self.require_reference(ref)
+            if observed[2] != launch[2]:
+                with online_only.reference_read(Path(f"{self.path}.json")):
+                    reference_digest, index_digest, _ = _metadata(
+                        self.path, self.preset
+                    )
+                if (reference_digest, index_digest) != (
+                    self.reference_sha256,
+                    self.index_sha256,
+                ):
+                    raise ValueError("metadata changed")
+            if observed[3] != launch[3]:
+                _inspect(
+                    self.path,
+                    self.preset,
+                    read_fai_lengths(fasta),
+                    launch[1][3],
+                    full=True,
+                )
+            if observed != _snapshot(fasta, self.path):
+                raise ValueError("changed during verification")
+            self.snapshot = observed
+        except (OSError, ValueError, RecursionError) as error:
+            raise IndexChanged(
+                f"Saved index or reference changed during alignment: {self.path} ({error})."
+            ) from error
 
     def current(self, ref: str, *, force: bool = False) -> bool:
         try:

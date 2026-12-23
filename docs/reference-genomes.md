@@ -76,6 +76,13 @@ an index during a run: some drives cannot reveal a same-size change if the
 timestamp is restored. Without a usable file ID, size and modification time,
 WGS Extract cannot use the saved index.
 
+If the index changes while minimap2 is reading it, WGS Extract discards
+that alignment or chunk even when the original bytes are back. For inputs
+it can read again, it retries once with a freshly verified index or, if
+resources permit, builds from the FASTA. If the input cannot be replayed,
+the reference changes or the retry fails, it stops without publishing the
+suspect result. Earlier completed chunks remain available.
+
 Only minimap2 engine `2.31-r1302` has been checked for compatibility.
 A damaged or mismatched pair produces a warning and the normal FASTA path;
 move the files to a safe location before running `ref index` again. WGS Extract
