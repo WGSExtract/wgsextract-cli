@@ -807,6 +807,8 @@ class ChunkedAlignment:
             cancel_event=execution_context.current().cancel,
             heartbeat=True,
         )
+        if self.saved_index:
+            self.saved_index.require_current(self.reference)
         if not split.splitter:
             for group, regions in enumerate(groups):
                 options = ["--no-PG", "-@", self.compression_threads or self.threads, *split.options,

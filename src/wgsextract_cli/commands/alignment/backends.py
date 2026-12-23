@@ -641,15 +641,6 @@ def align_minimap2(
         return
     if saved:
         logging.info("Using saved minimap2 index %s.", saved.path)
-        start = before_write
-
-        def check_index() -> None:
-            if start:
-                start()
-            if saved:
-                saved.require_current(setup.ref)
-
-        before_write = check_index
     align_cmd += [str(saved.path) if saved else setup.ref, reads]
     try:
         run_streamed_alignment(
@@ -666,6 +657,7 @@ def align_minimap2(
             expected_reads=read_count if upstream else None,
             exact_reads=job.exact_reads,
             before_write=before_write,
+            saved_index=saved,
             input_bytes=regular_files_bytes(read_files) if upstream else input_bytes,
             sort_total_threads=job.sort_threads is not None,
         )

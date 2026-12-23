@@ -7,6 +7,7 @@ import re
 import stat
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
@@ -129,6 +130,20 @@ def windows_remote_drive(root: str) -> bool:
 def _filesystem(path: PurePosixPath, mounts: dict[PurePosixPath, str]) -> str | None:
     return next(
         (mounts[parent] for parent in (path, *path.parents) if parent in mounts), None
+    )
+
+
+def reliable_change_times(paths: Iterable[Path]) -> bool:
+    """Only trust POSIX ctime on known local filesystems, not FUSE or FAT.
+
+    Windows callers must check the handle's FileBasicInfo.ChangeTime instead.
+    """
+    if sys.platform == "win32":
+        return True
+    mounts = _mount_types()
+    reliable = {"apfs", "btrfs", "ext2", "ext3", "ext4", "tmpfs", "xfs", "zfs"}
+    return all(
+        _filesystem(PurePosixPath(path.resolve()), mounts) in reliable for path in paths
     )
 
 

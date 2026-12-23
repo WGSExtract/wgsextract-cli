@@ -622,3 +622,45 @@ def test_chunk_resume_crosses_index_forms(
     assert result.provenance.params["minimap2_chunk_indexes"] == (
         ["saved", "private"] if start_saved else ["private", "saved"]
     )
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("change", ["fai", "index"])
+def test_chunk_index_reverified_before_checkpoint(
+    tmp_path, chunked_run, monkeypatch, change
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import chunked_alignment
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+
+    ref = tmp_path / "target.fa"
+    shutil.copyfile(chunked_run.reference, ref)
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    saved = select_index(str(ref), "map-ont")
+    job = replace(
+        chunked_run,
+        reference=str(ref),
+        chunks=[[Region("chr1", 1, 50000)], [Region("chr1", 50001, 100000)]],
+        saved_index=saved,
+    )
+    run = chunked_alignment.run_pipeline
+
+    def alter(stages, **kwargs):
+        run(stages, **kwargs)
+        if kwargs.get("description") == "Alignment of chunk 1 of 2":
+            if change == "fai":
+                api.ref.index(
+                    api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-hifi")
+                )
+            else:
+                saved.path.write_bytes(b"bad")
+
+    monkeypatch.setattr(chunked_alignment, "run_pipeline", alter)
+    if change == "fai":
+        job.run()
+        assert Path(job.output).is_file()
+    else:
+        with pytest.raises(WGSExtractError, match="index or reference changed"):
+            job.run()
+        state = json.loads((job.workdir / "state.json").read_text(encoding="utf-8"))
+        assert state["chunks"] == {}

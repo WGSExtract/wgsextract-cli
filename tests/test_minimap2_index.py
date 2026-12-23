@@ -382,3 +382,69 @@ def test_ref_index_clears_abandoned_private_stage_before_space_check(
     with pytest.raises(api.CommandFailed, match="13 GB"):
         build(reference)
     assert not abandoned.exists()
+
+
+def test_streamed_index_changed_during_load_never_publishes(
+    reference, tmp_path, monkeypatch
+):
+    from wgsextract_cli.commands.alignment import output
+
+    index = build(reference)
+    reads = tmp_path / "sample.fasta"
+    reads.write_text(
+        ">read\n" + reference.read_text(encoding="ascii").splitlines()[1][:1500] + "\n",
+        encoding="ascii",
+    )
+    run = output.run_pipeline
+
+    def mutate(stages, **kwargs):
+        run(stages, **kwargs)
+        index.write_bytes(b"corrupt")
+
+    monkeypatch.setattr(output, "run_pipeline", mutate)
+    params = api.ReadsAlignParams(
+        r1=reads,
+        ref=reference,
+        aligner="minimap2",
+        platform="ont",
+        outdir=tmp_path / "out",
+        threads=1,
+        memory="64M",
+        native_aligners="off",
+        format="BAM",
+    )
+    with pytest.raises(api.CommandFailed, match="index or reference changed"):
+        api.reads.align(params)
+    assert not (tmp_path / "out/sample_aligned.bam").exists()
+    assert not (tmp_path / "out/sample_aligned.bam.bai").exists()
+
+
+@pytest.mark.parametrize("filesystem", ["exfat", "fuse.sshfs", "fuseblk"])
+def test_same_identity_on_weak_mount_never_skips_checksum(
+    reference, monkeypatch, filesystem
+):
+    import sys
+    from pathlib import PurePosixPath
+
+    from wgsextract_cli.core import storage_placement
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+
+    if sys.platform != "linux":
+        pytest.skip("Linux mount types")
+    monkeypatch.setattr(
+        storage_placement,
+        "linux_mounts",
+        lambda: {PurePosixPath("/"): (filesystem, "/dev/volume")},
+    )
+    index = build(reference)
+    saved = mmi.select_index(str(reference), "map-ont")
+    key = mmi.digest_cache_key
+    unchanged = key(index)
+    monkeypatch.setattr(
+        mmi, "digest_cache_key", lambda p: unchanged if p == index else key(p)
+    )
+    payload = bytearray(index.read_bytes())
+    payload[-1] ^= 1
+    index.write_bytes(payload)
+    assert not saved.current(str(reference))
+    assert mmi.select_index(str(reference), "map-ont") is None

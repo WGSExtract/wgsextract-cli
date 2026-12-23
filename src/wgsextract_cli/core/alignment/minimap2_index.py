@@ -33,6 +33,7 @@ from wgsextract_cli.core.ref_library.download_manifest import (
 )
 from wgsextract_cli.core.ref_library.metadata_io import read_fai_lengths
 from wgsextract_cli.core.result_context import warn
+from wgsextract_cli.core.storage_placement import reliable_change_times
 from wgsextract_cli.core.utils import run_command
 
 # Only the upstream engine and its native build qualified on identical records.
@@ -146,12 +147,13 @@ def _snapshot(ref: Path, index: Path) -> tuple[tuple[object, ...], ...]:
     )
 
 
-@dataclass(frozen=True)
+@dataclass
 class SavedIndex:
     path: Path
     reference_sha256: str
     index_sha256: str
     engine: str
+    preset: str
     snapshot: tuple[tuple[object, ...], ...]
 
     def parameters(self) -> dict[str, str]:
@@ -171,13 +173,27 @@ class SavedIndex:
     def require_current(self, ref: str) -> None:
         if not self.current(ref):
             raise WGSExtractError(
-                f"Saved index or reference changed at launch: {self.path}. Restart to check memory and index compatibility. {memory.MINIMAP2_BUILD_ADVICE}"
+                f"Saved index or reference changed during alignment: {self.path}. Restart to check memory and index compatibility. {memory.MINIMAP2_BUILD_ADVICE}"
             )
 
     def current(self, ref: str) -> bool:
         try:
-            return self.snapshot == _snapshot(Path(ref), self.path)
-        except (ValueError, OSError):
+            if self.snapshot == _snapshot(Path(ref), self.path) and self.cacheable():
+                return True
+            # faidx and a copied pair can change identity without changing
+            # content. Do not accept a different valid generation mid-run.
+            with (
+                online_only.reference_read(self.path),
+                online_only.reference_read(Path(f"{self.path}.json")),
+            ):
+                verified = _load(
+                    Path(ref), self.path, self.preset, self.engine, force=True
+                )
+            if verified.parameters() != self.parameters():
+                return False
+            self.snapshot = verified.snapshot
+            return True
+        except (ValueError, RecursionError, OSError, WGSExtractError):
             return False
 
     def _cache(self) -> Path:
@@ -197,7 +213,14 @@ class SavedIndex:
             ).encode()
         ).digest()
 
+    def cacheable(self) -> bool:
+        # digest_cache_key starts with the resolved path, including when a
+        # sidecar points to another volume.
+        return reliable_change_times(Path(str(key[0])) for key in self.snapshot)
+
     def verified(self) -> bool:
+        if not self.cacheable():
+            return False
         try:
             with self._cache().open("rb") as cache:
                 return cache.read(33) == self._stamp()
@@ -205,7 +228,7 @@ class SavedIndex:
             return False
 
     def remember(self) -> None:
-        if execution_context.current().read_only:
+        if execution_context.current().read_only or not self.cacheable():
             return
         try:
             cache = self._cache()
@@ -260,22 +283,24 @@ def owned_pair(index: Path, preset: str) -> bool:
         return False
 
 
-def _load(ref: Path, index: Path, preset: str, engine: str) -> SavedIndex:
+def _load(
+    ref: Path, index: Path, preset: str, engine: str, *, force: bool = False
+) -> SavedIndex:
     if not Path(f"{index}.json").is_file():
         raise ValueError(f"missing metadata file {index}.json")
     if not index.is_file():
         raise ValueError(f"missing index file {index}")
     snapshot = _snapshot(ref, index)
     reference_digest, index_digest, size = _metadata(index, preset)
-    saved = SavedIndex(index, reference_digest, index_digest, engine, snapshot)
-    full = not saved.verified()
+    saved = SavedIndex(index, reference_digest, index_digest, engine, preset, snapshot)
+    full = force or not saved.verified()
     _inspect(index, preset, read_fai_lengths(ref), size, full=full)
     if full:
         if _digest(ref) != reference_digest:
             raise ValueError("reference checksum changed")
         if _digest(index) != index_digest:
             raise ValueError("index checksum changed")
-    if not saved.current(str(ref)):
+    if snapshot != _snapshot(ref, index):
         raise ValueError("files changed during verification")
     if full:
         saved.remember()
@@ -412,7 +437,7 @@ def build_index(ref: Path, preset: str, threads: int | None) -> None:
             and built.st_size == published.st_size
         ):
             SavedIndex(
-                index, reference_digest, index_digest, engine, snapshot
+                index, reference_digest, index_digest, engine, preset, snapshot
             ).remember()
     except ValueError as error:
         raise WGSExtractError(str(error)) from error
