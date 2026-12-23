@@ -74,6 +74,8 @@ MAX_HTML_INJECT_BYTES = 16 * 1024 * 1024
 MAX_CHUNK_LINE_BYTES = 4096
 MAX_TRAILER_HEADERS = 64
 STREAM_CHUNK_BYTES = 65536
+REJECT_DRAIN_MAX_BYTES = 65536
+REJECT_DRAIN_TIMEOUT_SECONDS = 1.0
 UPSTREAM_CONNECT_TIMEOUT_SECONDS = 30.0
 QUEUE_LOCK_TIMEOUT_SECONDS = 30.0
 
@@ -1716,9 +1718,12 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
         extra_headers: Sequence[tuple[str, str]] = (),
         send_body: bool = True,
     ) -> None:
-        if status >= 400 and self._has_request_body() and not self._body_consumed:
+        early_rejection = status >= 400 and not self._body_consumed
+        if early_rejection:
             self.close_connection = True
         self.send_response(status)
+        if early_rejection:
+            self.send_header("Connection", "close")
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         for name, value in extra_headers:
@@ -1727,6 +1732,28 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
         if send_body and body:
             self.wfile.write(body)
             self.wfile.flush()
+        if early_rejection:
+            self._drain_rejected_request()
+
+    def _drain_rejected_request(self) -> None:
+        # Closing with unread request bytes can reset TCP on Windows and lose
+        # the rejection response. Finish sending first, then discard a bounded
+        # amount in this connection's daemon thread; never dispatch these bytes.
+        deadline = time.monotonic() + REJECT_DRAIN_TIMEOUT_SECONDS
+        remaining = REJECT_DRAIN_MAX_BYTES
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while remaining:
+                seconds = deadline - time.monotonic()
+                if seconds <= 0:
+                    break
+                self.connection.settimeout(seconds)
+                data = self.rfile.read1(min(STREAM_CHUNK_BYTES, remaining))
+                if not data:
+                    break
+                remaining -= len(data)
+        except OSError:
+            pass  # The client may close, reset, or leave its write side open.
 
     def _send_json(self, status: int, payload: Mapping[str, Any]) -> None:
         encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")

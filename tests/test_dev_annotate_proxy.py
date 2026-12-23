@@ -1737,3 +1737,169 @@ console.log(JSON.stringify({
         "dev-build-bar-right",
     ]
     assert result["btnCount"] == 2
+
+
+@pytest.mark.parametrize(
+    ("headers", "status", "error"),
+    [
+        (
+            {"Content-Type": "application/json"},
+            403,
+            "missing or ambiguous Origin header for state change",
+        ),
+        (
+            {"Origin": "https://example.org:8443", "Content-Type": "text/plain"},
+            415,
+            "Content-Type: application/json required",
+        ),
+    ],
+)
+def test_early_rejection_survives_body_arriving_after_response_headers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, headers, status, error
+) -> None:
+    headers_sent = threading.Event()
+    body_sent = threading.Event()
+    closed = threading.Event()
+    unread_at_close = []
+    end_headers = proxy.DevAnnotateHandler.end_headers
+    shutdown_request = proxy.DevAnnotateServer.shutdown_request
+
+    def synchronized_headers(handler):
+        end_headers(handler)
+        headers_sent.set()
+        assert body_sent.wait(5)
+
+    def record_close(server, request):
+        request.setblocking(False)
+        try:
+            unread_at_close.append(request.recv(65536, socket.MSG_PEEK))
+        except BlockingIOError:
+            unread_at_close.append(b"")
+        finally:
+            shutdown_request(server, request)
+            closed.set()
+
+    monkeypatch.setattr(proxy.DevAnnotateHandler, "end_headers", synchronized_headers)
+    monkeypatch.setattr(proxy.DevAnnotateServer, "shutdown_request", record_close)
+    with _running_proxy(tmp_path, allowed_origins=("https://example.org:8443",)) as (
+        addr,
+        _upstream,
+        state,
+        _queue,
+    ):
+        conn = http.client.HTTPConnection(*addr, timeout=5)
+        try:
+            body = b'{"note":"not accepted"}'
+            conn.putrequest("POST", "/__dev/annotations")
+            conn.putheader("Content-Length", str(len(body)))
+            for name, value in headers.items():
+                conn.putheader(name, value)
+            conn.endheaders()
+            assert headers_sent.wait(5)
+            conn.send(body)
+            assert conn.sock is not None
+            conn.sock.shutdown(socket.SHUT_WR)
+            body_sent.set()
+            assert closed.wait(5)
+            # Contract: unread TCP data at close can discard the response on
+            # Windows. Check the cause even when this kernel keeps the response.
+            assert unread_at_close == [b""]
+            response = conn.getresponse()
+            assert response.status == status
+            assert response.getheader("Connection") == "close"
+            assert json.loads(response.read()) == {"error": error}
+            assert state.request_count == 0
+        finally:
+            body_sent.set()
+            conn.close()
+
+
+def test_early_rejection_drain_has_one_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handler = proxy.DevAnnotateHandler.__new__(proxy.DevAnnotateHandler)
+    timeouts = []
+    reads = []
+    shutdowns = []
+
+    class Connection:
+        def shutdown(self, direction):
+            shutdowns.append(direction)
+
+        def settimeout(self, seconds):
+            timeouts.append(seconds)
+
+    class Trickle:
+        def read1(self, size):
+            reads.append(size)
+            return b"x"
+
+    handler.connection = Connection()
+    handler.rfile = Trickle()
+    clock = iter([100, 100, 100.4, 100.8, 101])
+    monkeypatch.setattr(proxy.time, "monotonic", lambda: next(clock))
+    handler._drain_rejected_request()
+    assert shutdowns == [socket.SHUT_WR]
+    assert timeouts == pytest.approx([1, 0.6, 0.2])
+    assert reads == [65536, 65535, 65534]
+
+
+@pytest.mark.parametrize("ending", ["overflow", "timeout", "reset"])
+def test_early_rejection_drain_is_bounded(ending: str) -> None:
+    handler = proxy.DevAnnotateHandler.__new__(proxy.DevAnnotateHandler)
+    reads = []
+
+    class Connection:
+        def shutdown(self, direction):
+            assert direction == socket.SHUT_WR
+
+        def settimeout(self, seconds):
+            assert 0 < seconds <= 1
+
+    class Incoming:
+        def read1(self, size):
+            reads.append(size)
+            if ending == "timeout":
+                raise TimeoutError("client never closes")
+            if ending == "reset":
+                raise ConnectionResetError("client reset")
+            return b"x" * size
+
+    handler.connection = Connection()
+    handler.rfile = Incoming()
+    handler._drain_rejected_request()
+    assert reads == [65536]
+
+
+def test_early_rejection_drain_does_not_block_requests_or_shutdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draining = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    drain = proxy.DevAnnotateHandler._drain_rejected_request
+
+    def delayed_drain(handler):
+        assert threading.current_thread() is not threading.main_thread()
+        draining.set()
+        try:
+            assert release.wait(5)
+            drain(handler)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(
+        proxy.DevAnnotateHandler, "_drain_rejected_request", delayed_drain
+    )
+    try:
+        with _running_proxy(tmp_path) as (addr, _upstream, _state, _queue):
+            status, _, _ = _http_request(addr, "POST", "/__dev/annotations", body=b"{}")
+            assert status == 403
+            assert draining.wait(5)
+            status, _, _ = _http_request(addr, "GET", "/__dev/annotations")
+            assert status == 200
+            assert not finished.is_set()
+        assert not finished.is_set()
+    finally:
+        release.set()
+        assert finished.wait(5)
