@@ -693,7 +693,7 @@ def test_older_chunk_format_requires_explicit_restart(chunked_run, resume):
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("repeat", [False, True])
 def test_same_content_rewrite_retries_only_affected_chunk(
-    tmp_path, chunked_run, monkeypatch, repeat
+    tmp_path, chunked_run, monkeypatch, repeat, caplog
 ):
     from wgsextract_cli import api
     from wgsextract_cli.core import chunked_alignment
@@ -718,9 +718,38 @@ def test_same_content_rewrite_retries_only_affected_chunk(
         if desc.startswith("Alignment of chunk "):
             attempts.append(desc)
             if len(attempts) == 2 or repeat and len(attempts) > 2:
-                tmp = tmp_path / "same.mmi"
-                shutil.copyfile(saved.path, tmp)
-                tmp.replace(saved.path)
+                if os.name == "nt":
+                    # A live Windows reader may forbid replacement, but permits
+                    # a writer sharing the existing file to change its contents.
+                    from wgsextract_cli.core.ref_library.index_retirement import (
+                        VerifiedFile,
+                        digest_cache_key,
+                        remove_verified_indexes,
+                    )
+
+                    tmp = tmp_path / "same.mmi"
+                    shutil.copyfile(saved.path, tmp)
+                    with pytest.raises(PermissionError) as refused:
+                        tmp.replace(saved.path)
+                    assert refused.value.winerror == 5
+                    metadata = Path(f"{saved.path}.json")
+                    pair = tuple(
+                        VerifiedFile(path, digest_cache_key(path))
+                        for path in (saved.path, metadata)
+                    )
+                    # The mapping pin shares deletion; an ordinary external
+                    # reader can forbid it. Retirement must explain that refusal.
+                    with saved.path.open("rb"):
+                        assert remove_verified_indexes([pair]) == {}
+                    assert f"Could not safely retire {saved.path}:" in caplog.text
+                    assert "[WinError 32]" in caplog.text
+                    content = saved.path.read_bytes()
+                    with saved.path.open("r+b") as stream:
+                        stream.write(content)
+                else:
+                    tmp = tmp_path / "same.mmi"
+                    shutil.copyfile(saved.path, tmp)
+                    tmp.replace(saved.path)
 
     monkeypatch.setattr(chunked_alignment, "run_pipeline", alter)
     if repeat:
@@ -738,3 +767,38 @@ def test_same_content_rewrite_retries_only_affected_chunk(
         "Alignment of chunk 2 of 2",
         "Alignment of chunk 2 of 2",
     ]
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("cancel", [False, True])
+def test_saved_index_mapping_releases_handles_after_run_or_cancel(
+    tmp_path, chunked_run, monkeypatch, cancel
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import chunked_alignment
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+
+    ref = tmp_path / "target.fa"
+    shutil.copyfile(chunked_run.reference, ref)
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    saved = select_index(str(ref), "map-ont")
+    job = replace(chunked_run, reference=str(ref), saved_index=saved)
+    run = chunked_alignment.run_pipeline
+
+    def interrupt(stages, **kwargs):
+        run(stages, **kwargs)
+        if cancel and kwargs["description"].startswith("Alignment of chunk "):
+            raise Cancelled("Cancelled during mapping")
+
+    monkeypatch.setattr(chunked_alignment, "run_pipeline", interrupt)
+    if cancel:
+        with pytest.raises(Cancelled, match="Cancelled during mapping"):
+            job.run()
+    else:
+        job.run()
+        assert Path(job.output).is_file()
+    replacement = tmp_path / "replacement.mmi"
+    shutil.copyfile(saved.path, replacement)
+    replacement.replace(saved.path)
+    saved.path.unlink()
+    assert not saved.path.exists()
