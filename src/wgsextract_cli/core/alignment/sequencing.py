@@ -16,17 +16,11 @@ from wgsextract_cli.core.alignment.fastq_platform import (
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.constants import SEQUENCERS
-from wgsextract_cli.core.errors import NativePathError
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.remote_input import is_url, remote_file
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.sample_types import is_platform
-from wgsextract_cli.core.utils import (
-    NativePathFailure,
-    UsageError,
-    WGSExtractError,
-    run_command,
-)
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 _READ_GROUPS = "read-group PL tag"
 _READ_NAME = "first read name pattern"
@@ -359,8 +353,6 @@ def _input_platform(
                 capture_output=True,
                 check=False,
             )
-            if isinstance(result, NativePathFailure):
-                raise NativePathError(result.stderr)
             if result.returncode:
                 raise subprocess.CalledProcessError(
                     result.returncode, result.args, result.stdout, result.stderr
@@ -368,8 +360,6 @@ def _input_platform(
             qname = result.stdout.split("\t", 1)[0].strip()
         except (OSError, subprocess.SubprocessError) as error:
             if strict and path.lower().endswith(".cram"):
-                if isinstance(error, NativePathError):
-                    raise
                 raise WGSExtractError(
                     "Unable to probe CRAM read names for platform detection; "
                     "ONT cannot be excluded. Supply the original decoding FASTA "

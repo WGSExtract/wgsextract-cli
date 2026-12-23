@@ -1,15 +1,12 @@
-"""Windows tool-path admission reflects the executable's manifest capabilities."""
+"""Windows path diagnostics reflect the managed tool's own manifest."""
 
 import json
-import os
 import sys
-from contextlib import suppress
 from pathlib import Path
 
 import pytest
 
 from wgsextract_cli.core import runtime, windows_native_paths
-from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.results import CommandResult, collecting
 
 MANIFEST = b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage><longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware></windowsSettings></application></assembly>'
@@ -55,16 +52,38 @@ def test_windows_code_pages():
     assert not windows_native_paths.needs_utf8("日本", 65001)
 
 
-def test_2989_2990_legacy_native_build_names_path_and_workaround(managed):
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")
+def test_missing_long_paths_value_keeps_os_build(monkeypatch):
+    import winreg
+
+    def missing(key, name):
+        assert name == "LongPathsEnabled"
+        raise FileNotFoundError
+
+    monkeypatch.setattr(winreg, "QueryValueEx", missing)
+    windows_native_paths.long_path_environment.cache_clear()
+    try:
+        assert windows_native_paths.long_path_environment() == (
+            sys.getwindowsversion().build,
+            False,
+        )
+    finally:
+        windows_native_paths.long_path_environment.cache_clear()
+
+
+def test_2989_2990_legacy_native_build_names_path_and_workaround(managed, caplog):
     executable = managed("bcftools")
     source = r"D:\日本\calls.vcf"
 
-    with pytest.raises(WGSExtractError) as failed:
-        windows_native_paths.validate_native_paths([str(executable), "view", source])
-
-    assert source in str(failed.value)
-    assert "bcftools" in str(failed.value)
-    assert "short" in str(failed.value) and "ASCII" in str(failed.value)
+    with collecting(result := CommandResult(command="vcf sort")):
+        for _ in range(2):
+            windows_native_paths.validate_native_paths([executable, "view", source])
+        windows_native_paths.validate_native_paths([executable, "view", source + ".gz"])
+    assert len(result.warnings) == 2
+    assert [r.message for r in caplog.records] == [w.message for w in result.warnings]
+    message = result.warnings[0].message
+    assert source in message and "bcftools" in message
+    assert "wrong or missing" in message and "plain English letters" in message
 
 
 @pytest.mark.parametrize(
@@ -125,9 +144,14 @@ def test_unrelated_active_environment_is_not_managed(managed, tmp_path, record):
         metadata.unlink()
     else:
         metadata.write_text(json.dumps(record), encoding="utf-8")
-    windows_native_paths.validate_native_paths(
-        [executable, "view", "D:/" + "日本/" * 100 + "calls.bam"]
-    )
+    command = [executable, "view", "D:/" + "日本/" * 100 + "calls.bam"]
+    with collecting(result := CommandResult(command="inspect")):
+        windows_native_paths.validate_native_paths(command)
+        assert not result.warnings
+        # The same prefix can finish installing after the first probe.
+        managed("samtools")
+        windows_native_paths.validate_native_paths(command)
+        assert len(result.warnings) == 1
 
 
 def test_ascii_paths_do_not_read_executable_resources(managed, monkeypatch):
@@ -142,44 +166,17 @@ def test_ascii_paths_do_not_read_executable_resources(managed, monkeypatch):
     )
 
 
-def test_refused_native_path_closes_unlaunched_stderr_pipe(managed, monkeypatch):
-    from wgsextract_cli.core.utils import run_command
-
-    executable = managed("bcftools")
-    descriptors = []
-    real_pipe = os.pipe
-
-    def pipe():
-        pair = real_pipe()
-        descriptors.extend(pair)
-        return pair
-
-    monkeypatch.setattr(os, "pipe", pipe)
-    try:
-        with pytest.raises(WGSExtractError):
-            run_command([executable, "view", r"D:\日本\calls.vcf"])
-        assert descriptors
-        for descriptor in descriptors:
-            with pytest.raises(OSError):
-                os.fstat(descriptor)
-    finally:
-        for descriptor in descriptors:
-            with suppress(OSError):
-                os.close(descriptor)
-
-
 @pytest.mark.parametrize("long_index", [False, True])
 def test_htslib_explicit_index_paths_are_checked_separately(managed, long_index):
     executable = managed("samtools")
     output = "D:\\" + "folder\\" * 22 + "reads.bam"
     index = "D:\\" + "folder\\" * (50 if long_index else 22) + "reads.bam.bai"
     command = [str(executable), "sort", "-o", f"{output}##idx##{index}"]
-    if long_index:
-        with pytest.raises(WGSExtractError) as failed:
-            windows_native_paths.validate_native_paths(command)
-        assert index in str(failed.value)
-    else:
+    with collecting(result := CommandResult(command="reads sort")):
         windows_native_paths.validate_native_paths(command)
+    assert [w.details["path"] for w in result.warnings] == (
+        [index] if long_index else []
+    )
 
 
 def test_unmanaged_and_unrecognised_executables_are_silent(
@@ -191,12 +188,14 @@ def test_unmanaged_and_unrecognised_executables_are_silent(
         pytest.fail("unmanaged executables must not be probed")
 
     monkeypatch.setattr(windows_native_paths, "read_manifests", no_probe)
-    windows_native_paths.validate_native_paths([managed("bwa-mem2.custom"), path])
-    monkeypatch.setenv("PIXI_PREFIX", str(tmp_path / "other"))
-    windows_native_paths.validate_native_paths([managed("samtools"), path])
+    with collecting(result := CommandResult(command="inspect")):
+        windows_native_paths.validate_native_paths([managed("bwa-mem2.custom"), path])
+        monkeypatch.setenv("PIXI_PREFIX", str(tmp_path / "other"))
+        windows_native_paths.validate_native_paths([managed("samtools"), path])
+    assert not result.warnings
 
 
-def test_legacy_build_allows_ambiguous_arguments(managed):
+def test_legacy_build_allows_ambiguous_arguments(managed, caplog):
     path = "D:/" + "日本/" * 100 + "reads.bam"
     windows_native_paths.validate_native_paths(
         [
@@ -215,17 +214,20 @@ def test_legacy_build_allows_ambiguous_arguments(managed):
             "日本.bam",
         ]
     )
+    assert not caplog.records
 
 
 @pytest.mark.parametrize("prefix", ["D:/", "//server/share/"])
-def test_legacy_tool_refuses_at_260_utf16_units(managed, prefix):
+def test_legacy_tool_warns_at_260_utf16_units(managed, prefix):
     executable = managed("bwa-mem2.avx2")
     path = prefix + "a" * (259 - len(prefix))
-    windows_native_paths.validate_native_paths([executable, path])
-    with pytest.raises(WGSExtractError):
-        windows_native_paths.validate_native_paths([executable, path + "b"])
-    with pytest.raises(WGSExtractError):
-        windows_native_paths.validate_native_paths([executable, path[:-1] + "😀"])
+    with collecting(result := CommandResult(command="reads align")):
+        windows_native_paths.validate_native_paths([executable, path])
+        assert not result.warnings
+        windows_native_paths.validate_native_paths(
+            [executable, path + "b", path[:-1] + "😀"]
+        )
+    assert len(result.warnings) == 2
 
 
 def _convert_command(monkeypatch, source, ref, output):
@@ -374,5 +376,44 @@ def test_native_command_paths_at_windows_boundaries(
         ),
         *_qc_commands(monkeypatch, tmp_path, bam),
     ]
-    for tool, *args in commands:
-        windows_native_paths.validate_native_paths([tools[tool], *map(str, args)])
+    with collecting(result := CommandResult(command="test")):
+        for tool, *args in commands:
+            windows_native_paths.validate_native_paths([tools[tool], *map(str, args)])
+    assert not result.warnings
+
+
+@pytest.mark.parametrize("output", [False, True])
+def test_legacy_tool_cannot_read_or_overwrite_an_existing_alias(
+    managed, monkeypatch, output
+):
+    from wgsextract_cli.core.errors import WGSExtractError
+    from wgsextract_cli.core.utils import run_command
+
+    intended = "D:/日本/file.bam"
+    other = "D:/other/file.bam"
+    monkeypatch.setattr(windows_native_paths, "ansi_alias", lambda *_: other)
+    command = [managed("samtools"), "view", *(["-o"] if output else []), intended]
+    with pytest.raises(WGSExtractError) as error:
+        run_command(command, check=False, capture_output=True)
+    assert intended in str(error.value) and other in str(error.value)
+    assert "wrong file" in str(error.value)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows best-fit mapping")
+def test_best_fit_needs_an_existing_alternative(tmp_path):
+    import ctypes
+
+    if ctypes.windll.kernel32.GetACP() != 1252:
+        pytest.skip("This mapping is specific to Windows code page 1252")
+    intended = str(tmp_path / "ā.sam")
+    assert windows_native_paths.needs_utf8(intended)
+    assert windows_native_paths.ansi_alias(intended) is None
+    other = tmp_path / "a.sam"
+    other.touch()
+    assert windows_native_paths.ansi_alias(intended) == str(other)
+    assert windows_native_paths.ansi_alias("ā.sam", tmp_path) is None
+    Path(intended).touch()
+    assert windows_native_paths.ansi_alias("ā.sam", tmp_path) == "a.sam"
+    Path(intended).unlink()
+    Path(intended).hardlink_to(other)
+    assert windows_native_paths.ansi_alias("ā.sam", tmp_path) is None

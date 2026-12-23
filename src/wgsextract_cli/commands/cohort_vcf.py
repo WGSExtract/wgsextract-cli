@@ -19,7 +19,6 @@ from wgsextract_cli.core.builds import (
     build_from_chr1_length,
     build_from_reference_header,
 )
-from wgsextract_cli.core.errors import NativePathError
 from wgsextract_cli.core.reference_evidence import GQ, HEADER_KEY, ReferenceEvidence
 from wgsextract_cli.core.reference_resolver import header_contig_lengths
 from wgsextract_cli.core.region_selection import comma_region_items, literal_region
@@ -73,8 +72,6 @@ def _bcf(work: Path, operation: str, *args: object, label: str) -> str:
             capture_output=True,
             private_arguments=True,
         ).stdout
-    except NativePathError:
-        raise
     except (OSError, WGSExtractError, subprocess.SubprocessError) as error:
         if operation == "norm":
             raise UsageError(

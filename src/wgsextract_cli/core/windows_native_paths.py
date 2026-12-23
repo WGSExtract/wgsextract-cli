@@ -13,8 +13,6 @@ from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
-from wgsextract_cli.core.errors import NativePathError
-
 ASM = "urn:schemas-microsoft-com:asm.v1"
 
 APPLICATION = "urn:schemas-microsoft-com:asm.v3"
@@ -147,14 +145,11 @@ _PACKAGED_TOOLS = frozenset(
 )
 
 
-def needs_utf8(path: str, code_page: int = 0) -> bool:
-    """Ask Windows, not Python's codec aliases (e.g. GBK omits cp936's euro)."""
-    if path.isascii() or sys.platform != "win32":
-        return False
+@lru_cache(maxsize=1)
+def _ansi_api() -> Any:
+    if sys.platform != "win32":
+        raise OSError("Windows ANSI conversion requires native Windows")
     api = ctypes.WinDLL("kernel32", use_last_error=True)
-    code_page = code_page or api.GetACP()
-    if code_page == 65001:
-        return False
     convert = api.WideCharToMultiByte
     convert.argtypes = [
         wintypes.UINT,
@@ -167,10 +162,50 @@ def needs_utf8(path: str, code_page: int = 0) -> bool:
         ctypes.POINTER(wintypes.BOOL),
     ]
     convert.restype = ctypes.c_int
+    return api
+
+
+def needs_utf8(path: str, code_page: int = 0) -> bool:
+    """Ask Windows, not Python's codec aliases (e.g. GBK omits cp936's euro)."""
+    if path.isascii() or sys.platform != "win32":
+        return False
+    api = _ansi_api()
+    code_page = code_page or api.GetACP()
+    if code_page == 65001:
+        return False
+    convert = api.WideCharToMultiByte
     substituted = wintypes.BOOL()
     # WC_NO_BEST_FIT_CHARS forces substitutions to use the default character.
     size = convert(code_page, 0x400, path, -1, None, 0, None, ctypes.byref(substituted))
     return bool(size and substituted.value)
+
+
+def ansi_alias(path: str, cwd: str | Path | None = None) -> str | None:
+    """Model the best-fit conversion Windows performs for a legacy argv."""
+    if sys.platform != "win32":
+        return None
+    convert = _ansi_api().WideCharToMultiByte
+    size = convert(0, 0, path, -1, None, 0, None, None)
+    if not size:
+        return None
+    buffer = ctypes.create_string_buffer(size)
+    if not convert(0, 0, path, -1, buffer, size, None, None):
+        return None
+    try:
+        alternative = buffer.value.decode("mbcs")
+        if alternative == path or "?" in alternative:
+            return None
+        if PureWindowsPath(path).is_absolute():
+            return alternative if Path(alternative).exists() else None
+        # A relative token might instead be metadata. Only two distinct
+        # regular files in the child's directory establish a collision.
+        root = Path(cwd or ".")
+        intended, other = root / path, root / alternative
+        if intended.is_file() and other.is_file() and not intended.samefile(other):
+            return alternative
+    except (OSError, UnicodeError):
+        pass
+    return None
 
 
 @lru_cache(maxsize=1)
@@ -184,7 +219,10 @@ def long_path_environment() -> tuple[int, bool] | None:
         with winreg.OpenKey(
             winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem"
         ) as key:
-            value, kind = winreg.QueryValueEx(key, "LongPathsEnabled")
+            try:
+                value, kind = winreg.QueryValueEx(key, "LongPathsEnabled")
+            except FileNotFoundError:
+                return sys.getwindowsversion().build, False
     except OSError:
         return None
     if kind != winreg.REG_DWORD:
@@ -216,10 +254,9 @@ def _path_warning(utf8: bool, long_path: bool) -> str | None:
     return None
 
 
-@lru_cache(maxsize=16)
-def _package_executables(prefix: Path) -> frozenset[Path]:
+@lru_cache(maxsize=64)
+def _verify_ownership(prefix: Path, executable: Path) -> None:
     """Use installed files, not just an active environment or a familiar name."""
-    executables: set[Path] = set()
     for record in (prefix / "conda-meta").glob("*wgse_*.json"):
         try:
             package = json.loads(record.read_text(encoding="utf-8"))
@@ -230,25 +267,27 @@ def _package_executables(prefix: Path) -> frozenset[Path]:
         ):
             continue
         files = package.get("files")
-        if isinstance(files, list):
-            executables.update(
-                prefix / file
-                for file in files
-                if isinstance(file, str) and file.lower().endswith(".exe")
-            )
-    return frozenset(executables)
+        if isinstance(files, list) and any(
+            isinstance(file, str) and prefix / file == executable for file in files
+        ):
+            return
+    # A prefix may still be installing. Do not cache a negative lookup.
+    raise FileNotFoundError(executable)
 
 
-def _absolute_paths(argument: str) -> list[str]:
+def _path_arguments(argument: str) -> list[str]:
     # HTSlib joins two filenames in one argument. Do not interpret lists,
     # expressions, option values or device paths as ordinary filenames.
     parts = argument.split("##idx##")
     if len(parts) > 2:
         return []
     for part in parts:
-        if not PureWindowsPath(part).is_absolute() or part.replace(
-            "/", "\\"
-        ).startswith("\\\\.\\"):
+        parsed = PureWindowsPath(part)
+        if not parsed.is_absolute() and (
+            parsed.anchor or part.startswith(("-", "@")) or part.isascii()
+        ):
+            return []
+        if part.replace("/", "\\").startswith("\\\\.\\"):
             return []
         if any(c in part for c in ',;=|<>"?*\t\r\n') or ":" in part[2:]:
             return []
@@ -276,7 +315,11 @@ def _manifest_support(path: Path, stamp: tuple[int, int, int]) -> tuple[bool, bo
 
 
 def validate_native_paths(
-    command: Sequence[str], *, env: Mapping[str, str] | None = None
+    command: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+    private_arguments: bool = False,
+    cwd: str | Path | None = None,
 ) -> None:
     # Packaging imports the resource helpers with only the standard library.
     from wgsextract_cli.core.runtime import is_windows_host
@@ -290,7 +333,7 @@ def validate_native_paths(
         part
         for argument in command[1:]
         if len(argument) >= 260 or not argument.isascii()
-        for part in _absolute_paths(argument)
+        for part in _path_arguments(argument)
         if len(part) >= 260 or not part.isascii()
     ]
     if not paths:
@@ -307,8 +350,7 @@ def validate_native_paths(
         return
     try:
         path = Path(executable).resolve()
-        if path not in _package_executables(prefix.resolve()):
-            return
+        _verify_ownership(prefix.resolve(), path)
         info = path.stat()
         utf8_support, long_support = _manifest_support(
             path, (info.st_ino, info.st_size, info.st_mtime_ns)
@@ -316,21 +358,40 @@ def validate_native_paths(
     except (OSError, ET.ParseError):
         # Preserve normal launch diagnostics when resources cannot be inspected.
         return
-    long_path = utf8 = False
+    from wgsextract_cli.core.result_context import warn
+    from wgsextract_cli.core.result_warnings import WINDOWS_NATIVE_PATHS
+
     for argument in paths:
-        needs_long = (
+        long_path = (
             len(argument.encode("utf-16-le", errors="surrogatepass")) // 2 >= 260
         )
-        long_path |= needs_long
-        utf8 |= needs_utf8(argument)
-        if (needs_long and not long_support) or (utf8 and not utf8_support):
-            raise NativePathError(
-                f"{name} cannot use {argument} with this Windows tool build. "
-                "Choose short paths with plain ASCII names for inputs, outputs and temporary files. "
-                "Native tools need UTF-8 and long-path support to use these paths."
-            )
-    if (utf8 or long_path) and (message := _path_warning(utf8, long_path)):
-        from wgsextract_cli.core.result_context import warn
-        from wgsextract_cli.core.result_warnings import WINDOWS_NATIVE_PATHS
+        utf8 = needs_utf8(argument)
+        shown = "a private file path" if private_arguments else argument
+        if utf8 and (
+            not utf8_support
+            or (sys.platform == "win32" and sys.getwindowsversion().build < 18362)
+        ):
+            if alias := ansi_alias(argument, cwd):
+                from wgsextract_cli.core.errors import WGSExtractError
 
-        warn(WINDOWS_NATIVE_PATHS, message)
+                other = "another existing file" if private_arguments else alias
+                raise WGSExtractError(
+                    f"This Windows build of {name} would use {other} instead of {shown}. "
+                    "To avoid reading or overwriting the wrong file, copy or rename the "
+                    "intended file to a short path with plain English letters."
+                )
+        if not PureWindowsPath(argument).is_absolute():
+            continue
+        if (long_path and not long_support) or (utf8 and not utf8_support):
+            message = (
+                f"This Windows build of {name} can't open {shown}. "
+                "What the command says about this file may be wrong or missing. "
+                "Copy or rename it to a short path with plain English letters."
+            )
+        elif utf8 or long_path:
+            if not (advice := _path_warning(utf8, long_path)):
+                continue
+            message = f"{shown}: {advice}"
+        else:
+            continue
+        warn(WINDOWS_NATIVE_PATHS, message, path=shown)

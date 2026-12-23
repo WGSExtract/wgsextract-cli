@@ -102,8 +102,16 @@ update them by running the installer again as an administrator. Add
 for programs that support them; the install itself keeps its paths short.
 
 The current Windows Tools packages can fail on accented and non-Latin file
-and folder names. Until the rebuilt packages ship, use short paths with plain
-ASCII names. With those packages on Windows 10 version 1903 or later, accented
+and folder names. The CLI warns before running a tool that cannot open a path.
+What the command reports about that file may be wrong or missing, even if the
+command finishes. Copy or rename the file to a short path with plain English
+letters, then try again. If Windows would turn the name into the name of
+another existing file, the CLI stops the tool to prevent it from reading or
+overwriting the wrong file. Use full paths: for a relative name the CLI can
+only detect this problem when both files already exist. It cannot check a new
+relative output name.
+
+With the rebuilt packages on Windows 10 version 1903 or later, accented
 and non-Latin names will work without changing any setting. Paths of 260
 characters or more also need an administrator to enable Windows long paths
 (`LongPathsEnabled`). Keep installation and CRAM reference paths short.

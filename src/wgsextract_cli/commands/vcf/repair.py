@@ -32,7 +32,6 @@ from wgsextract_cli.commands.vcf.prepare_header import (
 )
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependency_checks import verify_dependencies
-from wgsextract_cli.core.errors import NativePathError
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.ref_library.assets import (
     fasta_build,
@@ -43,7 +42,6 @@ from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.utils import (
-    NativePathFailure,
     UsageError,
     WGSExtractError,
     get_resource_threads,
@@ -100,8 +98,6 @@ def input_index_status(path: str, compression: str, records: int) -> str:
     counted = run_command(
         ["bcftools", "index", "--nrecords", path], capture_output=True, check=False
     )
-    if isinstance(counted, NativePathFailure):
-        raise NativePathError(counted.stderr)
     if counted.returncode or counted.stdout.strip() != str(records):
         return "invalid"
     return "valid"

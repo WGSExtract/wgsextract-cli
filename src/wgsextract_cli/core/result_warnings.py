@@ -41,7 +41,10 @@ def _same_resource(a: dict[str, Scalar], b: dict[str, Scalar]) -> bool:
 def add_warning(warnings: list[ResultWarning], warning: ResultWarning) -> bool:
     """Record a warning unless an advisory for that same condition is present."""
     if warning.code == WINDOWS_NATIVE_PATHS and any(
-        w.code == warning.code for w in warnings
+        w.code == warning.code
+        and os.path.normcase(str(w.details.get("path")))
+        == os.path.normcase(str(warning.details.get("path")))
+        for w in warnings
     ):
         return False
     if warning.code in {CLOUD_SYNCED_STORAGE, NETWORK_STORAGE} and warning in warnings:
