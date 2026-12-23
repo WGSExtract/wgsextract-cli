@@ -10,6 +10,7 @@ __lazy_modules__ = [
 
 import logging
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -52,6 +53,7 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.resource_estimates import (
+    PreflightEstimate,
     estimate_resources,
     preflight_resources,
 )
@@ -101,9 +103,11 @@ from .common import (
     ensure_bwa_index,
 )
 from .short_reads import (
+    DiskFallback,
     aligner_gpu_bytes,
     bwa_mem2_index_ready,
     bwa_mem3_command,
+    disk_fallback,
     require_bwa_mem3_index,
     short_read_command,
     stand_in_label,
@@ -278,6 +282,21 @@ def _bwa_setup(
         statistics = fastq_input_statistics(setup.r1, job.r2)
         reads = statistics.reads if statistics is not None else None
         read_length = statistics.read_length if statistics is not None else None
+    job.input_reads = InputReads(reads, read_length)
+    return _plan_bwa(job, setup, mem3, samblaster, read_paths, additional_ram_bytes)
+
+
+def _plan_bwa(
+    job: AlignJob,
+    setup: _AlignSetup,
+    mem3: AlignerCommand | None,
+    samblaster: bool,
+    read_paths: list[str] | None,
+    additional_ram_bytes: int,
+) -> tuple[_AlignSetup, AlignerCommand]:
+    assert job.input_reads is not None
+    reads, read_length = job.input_reads
+    original = setup
     if mem3 is not None:
         aligner = mem3
         dense_suffix_array.other_aligner(
@@ -296,14 +315,85 @@ def _bwa_setup(
             additional_ram_bytes=additional_ram_bytes,
         )
         setup = setup._replace(memory=memory)
-    plan = stage_thread_plan(job.threads, metal=aligner.gpu)
-    plan.record()
-    mapper_threads = (
-        min(plan.alignment, job.alignment_threads)
-        if job.alignment_threads is not None
-        else plan.alignment
+
+    def mapper_threads(command: AlignerCommand) -> str:
+        count = stage_thread_plan(job.threads, metal=command.gpu).alignment
+        return str(
+            min(count, job.alignment_threads)
+            if job.alignment_threads is not None
+            else count
+        )
+
+    workspace = (
+        workspace_path(aligned_output_path(setup.outdir, setup.r1, job.r2, job.format))
+        if aligner.staged
+        else None
     )
-    setup = setup._replace(alignment_threads=str(mapper_threads))
+
+    def estimate(command: AlignerCommand, sorting: str) -> PreflightEstimate:
+        return estimate_resources(
+            "align",
+            input_paths=read_paths
+            if read_paths is not None
+            else [path for path in (job.r1, job.r2) if path],
+            output_dir=setup.outdir,
+            temp_dir=configured_temp_directory(),
+            reference=setup.ref,
+            threads=setup.threads,
+            alignment_threads=mapper_threads(command),
+            memory=sorting,
+            aligner=command.memory_model,
+            samblaster=samblaster,
+            reads=reads,
+            platform=job.platform,
+            read_length=read_length,
+            additional_ram_bytes=additional_ram_bytes,
+            gpu_bytes=aligner_gpu_bytes(command, setup.ref, reads),
+            dense_sa_bytes=command.dense_sa_bytes,
+            staged=command.staged,
+            retire_fastqs=job.retire_fastqs,
+            staged_workspace=str(workspace) if command.staged else None,
+            output_format=job.format,
+            output_profile=job.output_profile or "default",
+            duplicate_marking=(
+                "gatk-flow"
+                if job.platform == "ultima"
+                and get_tool_path(resolve_gatk_tool()[0]) is not None
+                else None
+            ),
+        )
+
+    def choose() -> PreflightEstimate:
+        nonlocal aligner, setup
+        staged = estimate(aligner, setup.sort_budget)
+        if workspace is None:
+            return staged
+
+        def cpu_estimate() -> DiskFallback:
+            cpu, sorting = short_read_command(
+                replace(job, staging_disk_short=True),
+                setup.ref,
+                threads=setup.threads,
+                memory=original.sort_budget,
+                samblaster=samblaster,
+                reads=reads,
+                read_length=read_length,
+                additional_ram_bytes=additional_ram_bytes,
+                announce=False,
+            )
+            return DiskFallback(cpu, sorting, estimate(cpu, sorting))
+
+        if candidate := disk_fallback(job, staged, workspace, cpu_estimate):
+            aligner = candidate.command
+            setup = setup._replace(memory=candidate.sorting)
+            return candidate.estimate
+        return staged
+
+    preflight_resources(choose)
+    if workspace is not None:
+        aligner.announce()
+    stage_thread_plan(job.threads, metal=aligner.gpu).record()
+    setup = setup._replace(alignment_threads=mapper_threads(aligner))
     # The memory model of the aligner that runs (bwa-mem3 in another's place,
     # or wgse-bwa-mem2 without the .0123 file).
     engine = aligner.engine
@@ -325,47 +415,6 @@ def _bwa_setup(
         staged=aligner.staged,
     ):
         raise StreamingMemoryUnavailable("Collation exceeds available alignment RAM")
-    preflight_resources(
-        lambda: estimate_resources(
-            "align",
-            input_paths=read_paths
-            if read_paths is not None
-            else [path for path in (job.r1, job.r2) if path],
-            output_dir=setup.outdir,
-            temp_dir=configured_temp_directory(),
-            reference=setup.ref,
-            threads=setup.threads,
-            alignment_threads=setup.alignment_threads,
-            memory=setup.sort_budget,
-            aligner=model,
-            samblaster=samblaster,
-            reads=reads,
-            platform=job.platform,
-            read_length=read_length,
-            additional_ram_bytes=additional_ram_bytes,
-            gpu_bytes=gpu_bytes,
-            dense_sa_bytes=aligner.dense_sa_bytes,
-            staged=aligner.staged,
-            retire_fastqs=job.retire_fastqs,
-            staged_workspace=(
-                str(
-                    workspace_path(
-                        aligned_output_path(setup.outdir, setup.r1, job.r2, job.format)
-                    )
-                )
-                if aligner.staged
-                else None
-            ),
-            output_format=job.format,
-            output_profile=job.output_profile or "default",
-            duplicate_marking=(
-                "gatk-flow"
-                if job.platform == "ultima"
-                and get_tool_path(resolve_gatk_tool()[0]) is not None
-                else None
-            ),
-        )
-    )
     try:
         check_mapping_memory(
             setup.ref,
@@ -389,7 +438,6 @@ def _bwa_setup(
             raise StreamingMemoryUnavailable(str(error)) from error
         raise
     warn_alignment_sort_space(configured_temp_directory() or setup.outdir, reads)
-    job.input_reads = InputReads(reads, read_length)
     if engine == "bwa-mem2" and not bwa_mem2_index_ready(
         aligner.memory_model, setup.ref
     ):

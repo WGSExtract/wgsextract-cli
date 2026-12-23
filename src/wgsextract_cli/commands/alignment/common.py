@@ -79,6 +79,8 @@ class AlignJob:
     # auto or off: WGS Extract's Apple Silicon aligner builds (native_aligners).
     native_aligners: str | None = None
     prefer_native_gpu: bool | None = None
+    # Carry a pre-extraction disk decision through to the mapper.
+    staging_disk_short: bool = False
     # Whether wgse-bwa reads the reference's dense suffix-array file (opt-in).
     dense_suffix_array: bool | None = None
     # samtools options decoding a CRAM r1 (realign's, or _cram_reference's).
