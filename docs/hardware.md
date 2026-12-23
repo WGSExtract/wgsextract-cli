@@ -575,18 +575,40 @@ the original. Doubling sort memory saved 14% wall time and cut spill by 3.83 GiB
 but added 0.68 GiB RSS. This staged run does not establish that the higher
 memory setting is safe alongside mapping. The opt-in `fast` profile saved 21%
 wall time for 21% more CRAM bytes; CRAM level 1 saved 18% for 9% more bytes.
-Level-1 BAM saved 48% wall time for 12% more bytes. Neither level-1 setting
-is a default.
+Level-1 BAM saved 48% wall time for 12% more bytes. Defaults are unchanged.
 
-On ARM64, streamed alignment uses compression level 4 for the final BAM
-written by `samtools sort` or `samtools markdup`. CRAM, sort spills and
-x86 settings are unchanged. On an Apple silicon Mac, level 4 saved 39–48%
-of sort time and 42–50% of markdup time, including writing the index. BAMs
-were 2.4–3.0% larger. These are stage times, not whole alignment times.
-The three interleaved pairs per case used public HG002 subsets on chr20
-and chr1–3, 101- and 151-base reads, and one to four threads. On Windows
-ARM64, the two-thread chr20 test saved 32% and 30% respectively. All ordered
-SAM records matched within each pair.
+**BAM compression during ARM64 alignment (#2997).** Keep the samtools
+default. Level 4 saved at most 1.8% of `reads align` wall time for
+3.45–3.90% more BAM bytes. Level 5 saved at most 1.2% for 1.39–1.44% more
+bytes. Both slowed the samblaster route on Linux. The faster encoder made
+little difference once the measurement included mapping.
+
+Each cell lists **default / level 5 / level 4**. Wall time, CPU time and
+file size are medians of three interleaved runs per setting. Peak memory
+is the largest sum of process-tree RSS sampled every 100 ms; shared pages
+can count more than once. BAM sizes exclude the index.
+
+| ARM64 host and route | Wall s | CPU s | Peak MiB | BAM MB (decimal) |
+| --- | ---: | ---: | ---: | ---: |
+| Apple silicon, samblaster | 165.21 / 164.16 / 163.85 | 1324 / 1315 / 1312 | 4264 / 4301 / 4366 | 379.47 / 384.77 / 394.28 |
+| Apple silicon, markdup | 168.64 / 166.63 / 165.60 | 1325 / 1318 / 1315 | 3553 / 3708 / 3688 | 397.31 / 403.01 / 411.02 |
+| Linux, samblaster | 224.06 / 225.25 / 226.32 | 1788 / 1781 / 1787 | 2524 / 2516 / 2492 | 379.51 / 384.81 / 394.32 |
+| Linux, markdup | 229.37 / 227.78 / 226.26 | 1792 / 1784 / 1777 | 2021 / 2021 / 2005 | 397.36 / 403.07 / 411.07 |
+
+The runs used public HG002 NovaSeq chr20 pairs (3,282,396 on the Mac,
+3,284,167 on Linux), an indexed chr20 reference and
+`reads align --aligner bwa --native-aligners off --threads 8 --memory 64M`.
+Timing included the CLI through indexed BAM output. Ordered SAM records
+matched for all nine runs within each host and route. The samblaster route
+spilled four files and the markdup route 19. [Samtools 1.25 writes spills
+at level 1](https://github.com/samtools/samtools/blob/1.25/bam_sort.c#L3606-L3612)
+regardless of the final encoder setting.
+
+Scaling these bytes per read to 30× coverage of 3.1 billion bases at 151
+bases per read gives about 35.6 / 36.1 / 37.0 GB with samblaster and
+37.3 / 37.8 / 38.5 GB with markdup. These are projections, not measured
+whole genomes. The tests did not cover x86, standalone `reads sort` or
+the staged GPU merge, which already writes level-3 BAM.
 
 Short reads stream from the aligner through samblaster into `samtools sort`
 (or through `samtools fixmate`, `sort` and `markdup` for single-end reads or

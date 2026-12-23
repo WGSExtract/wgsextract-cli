@@ -1,4 +1,4 @@
-"""Lossless alignment output profiles; the default keeps samtools' CRAM settings."""
+"""Lossless alignment output profiles; the default keeps samtools' defaults."""
 
 import subprocess
 
