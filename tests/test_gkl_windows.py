@@ -11,6 +11,10 @@ from typing import Any
 
 import pytest
 
+from wgsextract_cli.core.windows_arm64 import unsupported_windows_arm64_tool
+
+_GATK_UNSUPPORTED = unsupported_windows_arm64_tool("gatk")
+
 _GKL_TESTS_DIR = (
     Path(__file__).resolve().parents[1] / "packaging/windows/recipes/gkl/tests"
 )
@@ -31,6 +35,9 @@ def genome(tmp_path_factory: pytest.TempPathFactory) -> Any:
     return test_vcf_callers.genome.__wrapped__(tmp_path_factory)
 
 
+@pytest.mark.skipif(
+    bool(_GATK_UNSUPPORTED), reason=_GATK_UNSUPPORTED or "GATK platform support"
+)
 @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows kernel gate")
 def test_windows_gatk_loads_native_utils_omp_pairhmm_and_smithwaterman(
     genome, tmp_path, capfd
@@ -71,6 +78,9 @@ def test_windows_gatk_loads_native_utils_omp_pairhmm_and_smithwaterman(
     )
 
 
+@pytest.mark.skipif(
+    bool(_GATK_UNSUPPORTED), reason=_GATK_UNSUPPORTED or "GATK platform support"
+)
 @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows launcher")
 def test_windows_gatk_accepts_launcher_java_options():
     from wgsextract_cli.core.utils import run_command

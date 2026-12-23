@@ -833,13 +833,19 @@ def test_certify_finds_the_windows_installer_without_current_directory_search() 
         )
         if command[0] == "cmd"
     )
+    from wgsextract_cli.core.windows_arm64 import windows_native_machine
+
     root = Path(__file__).resolve().parents[1]
     environment = {**os.environ, "NoDefaultCurrentDirectoryInExePath": "1"}
     result = subprocess.run(
         installer, cwd=root, env=environment, capture_output=True, encoding="utf-8"
     )  # fmt: skip
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "Dry run only" in result.stdout
+    if windows_native_machine() == 0xAA64:
+        assert result.returncode == 1
+        assert "Native Windows ARM64 (win-arm64) is not yet qualified." in result.stdout
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "Dry run only" in result.stdout
 
 
 def test_2401_layer_command_env_strips_leaked_python_env_vars() -> None:

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func TestIsSafeKillPIDBounds(t *testing.T) {
@@ -76,10 +76,7 @@ func TestIsSafeKillPIDBounds(t *testing.T) {
 }
 
 func TestRunHardenedPythonScrubsEnvAndPrependsBin(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
-	if err != nil {
-		realPy, err = exec.LookPath("python")
-	}
+	realPy, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
 		t.Skip("python interpreter not found")
 	}
@@ -192,10 +189,7 @@ func TestRunHardenedPythonCancelledContextFailsFast(t *testing.T) {
 }
 
 func TestRunHardenedPythonOversizedStdoutTruncatesAndTerminates(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
-	if err != nil {
-		realPy, err = exec.LookPath("python")
-	}
+	realPy, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
 		t.Skip("python interpreter not found")
 	}
@@ -231,10 +225,7 @@ time.sleep(30)
 }
 
 func TestRunHardenedPythonDrainsLargeStderrWithoutDeadlock(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
-	if err != nil {
-		realPy, err = exec.LookPath("python")
-	}
+	realPy, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
 		t.Skip("python interpreter not found")
 	}
@@ -296,10 +287,7 @@ func TestPythonPreflightEvaluatorResolvePythonRuntime(t *testing.T) {
 }
 
 func TestRunHardenedPythonParentExitsEarlyDescendantKilledCrossPlatform(t *testing.T) {
-	realPy, err := exec.LookPath("python3")
-	if err != nil {
-		realPy, err = exec.LookPath("python")
-	}
+	realPy, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
 		t.Skip("python interpreter not found")
 	}

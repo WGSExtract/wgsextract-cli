@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/viewer"
 )
 
@@ -241,12 +242,9 @@ func (f *viewerTestFixture) postJSON(t *testing.T, route string, body any, token
 
 func createRsidSQLiteFixture(t *testing.T, dbPath, build string) {
 	t.Helper()
-	python, err := exec.LookPath("python3")
+	python, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
-		python, err = exec.LookPath("python")
-		if err != nil {
-			t.Skip("python3/python unavailable")
-		}
+		t.Skip("python3/python unavailable")
 	}
 	script := `
 import sqlite3, sys

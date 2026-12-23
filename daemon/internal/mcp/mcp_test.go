@@ -382,7 +382,8 @@ func TestMCPLifecycleInitializeToolsListAndToolsCall(t *testing.T) {
 	}
 
 	// Option B (#2616) path_not_allowed and output_not_writable returned as structured isError=true results.
-	outsideCall := postMCP(t, rwHandler, rwSID, `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"call_small","arguments":{"input":"/outside/evil.bam","outdir":"/outside/out"}}}`)
+	outside := t.TempDir()
+	outsideCall := postMCP(t, rwHandler, rwSID, fmt.Sprintf(`{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"call_small","arguments":{"input":%q,"outdir":%q}}}`, filepath.Join(outside, "evil.bam"), filepath.Join(outside, "out")))
 	if !strings.Contains(outsideCall.Body.String(), `"isError":true`) || !strings.Contains(outsideCall.Body.String(), `"path_not_allowed"`) {
 		t.Fatalf("expected structured path_not_allowed tool error, got %s", outsideCall.Body.String())
 	}

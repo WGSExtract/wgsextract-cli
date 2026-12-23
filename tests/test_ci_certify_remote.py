@@ -814,6 +814,8 @@ def test_remote_worker_emits_pytest_count_and_duration(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr("platform.machine", lambda: "x86_64")
     monkeypatch.chdir(tmp_path)
     suite = tmp_path / "test_worker_timing.py"
     suite.write_text(
@@ -1004,6 +1006,8 @@ def test_2803_remote_host_rejects_invalid_mem_lease(
 def test_2820_remote_native_worker_refuses_go_gap_before_tests_or_setup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prepared_only: bool
 ) -> None:
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr("platform.machine", lambda: "x86_64")
     monkeypatch.chdir(tmp_path)
 
     def git(*args: str) -> str:

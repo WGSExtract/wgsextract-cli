@@ -14,6 +14,7 @@ from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.core import dependency_checks, pixi_tools, utils, windows_arm64
+from wgsextract_cli.core.runtime_discovery import require_runtime
 from wgsextract_cli.core.utils import ToolLaunchError, WGSExtractError
 
 posix_only = pytest.mark.skipif(
@@ -44,7 +45,7 @@ def test_native_process_audit_drains_both_full_output_pipes(tmp_path: Path) -> N
         f"-Prefix {quote(tmp_path)} -Report {quote(report)}"
     )
     subprocess.run(
-        ["pwsh", "-NoProfile", "-Command", command],
+        [require_runtime("pwsh"), "-NoProfile", "-Command", command],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -317,4 +318,8 @@ def test_native_arm64_installer_refuses_before_bootstrap() -> None:
     )
     assert result.returncode == 1
     assert "win-arm64" in result.stdout
+    assert (
+        "Track native CLI toolchain qualification in issue #2950 and desktop distribution in issue #2951."
+        in result.stdout.splitlines()
+    )
     assert "Ensuring Pixi" not in result.stdout
