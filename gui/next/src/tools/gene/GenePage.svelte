@@ -102,7 +102,7 @@
       (draft.vcf && !calls) ||
       (draft.person && !library?.people.some(({ id }) => id === draft.person))
     ) {
-      failure = t("library.unavailableSelection");
+      failure = library?.truncated ? message("next.library.limit.notListed") : t("library.unavailableSelection");
       return;
     }
     const snapshot = $state.snapshot(draft);
