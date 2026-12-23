@@ -49,7 +49,7 @@ func TestDeletionStopsWhenOnlyTheCompleteFileIDChanged(t *testing.T) {
 			[]string{PathID(made)}, generated,
 			map[string]string{PathID(made): made}, map[string]FileStamp{PathID(made): confirmed},
 			[]string{root}, nil, nil, true, true,
-			map[string][]sidecarStamp{PathID(made): {{Path: index, Stamp: confirmedIndex}}}, nil,
+			map[string][]sidecarStamp{PathID(made): {{Path: index, Stamp: confirmedIndex}}}, nil, nil,
 		)
 		return err
 	}

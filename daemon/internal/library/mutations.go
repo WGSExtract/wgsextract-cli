@@ -824,6 +824,12 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		for _, f := range person.Files {
 			personFileMap[f.ID] = f
 		}
+		delPaths := make([]string, 0, len(req.DeleteFileIDs))
+		for _, fid := range req.DeleteFileIDs {
+			if loc, ok := inv.locations[fid]; ok {
+				delPaths = append(delPaths, loc)
+			}
+		}
 		deleted, err = deleteVerifiedOutputsLocked(
 			req.DeleteFileIDs,
 			personFileMap,
@@ -836,15 +842,12 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 			true,
 			sidecarStamps,
 			nil,
+			func() error {
+				return inv.checkDeletionCanBeRecorded(ctx, map[string][]string{personID: delPaths}, personCatalog)
+			},
 		)
 		if err != nil {
 			return nil, err
-		}
-		delPaths := make([]string, 0, len(req.DeleteFileIDs))
-		for _, fid := range req.DeleteFileIDs {
-			if loc, ok := inv.locations[fid]; ok {
-				delPaths = append(delPaths, loc)
-			}
 		}
 		syncDeletedOutputCatalogs(ctx, personID, delPaths, inv)
 		for _, fid := range req.DeleteFileIDs {

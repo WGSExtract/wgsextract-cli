@@ -1806,6 +1806,16 @@ func WriteGenomeConfigConfined(
 	entry *MyGenomesEntry,
 	isOnlineOnly func(context.Context, string) (bool, error),
 ) error {
+	return writeGenomeConfig(ctx, entry, isOnlineOnly, true)
+}
+
+// writeGenomeConfig makes every check of a write, and writes only if commit is set.
+func writeGenomeConfig(
+	ctx context.Context,
+	entry *MyGenomesEntry,
+	isOnlineOnly func(context.Context, string) (bool, error),
+	commit bool,
+) error {
 	if entry == nil || entry.Folder == "" {
 		return errPathNotAllowed("Invalid My Genomes folder.")
 	}
@@ -1826,7 +1836,7 @@ func WriteGenomeConfigConfined(
 	if len(data) == 0 || data[len(data)-1] != '\n' {
 		data = append(data, '\n')
 	}
-	if int64(len(data)) > MaxCatalogBytes {
+	if commit && int64(len(data)) > MaxCatalogBytes {
 		return errEditLimit()
 	}
 
@@ -1878,6 +1888,9 @@ func WriteGenomeConfigConfined(
 		} else {
 			return errCatalogSaveFailed(entry.Folder, serr)
 		}
+		if !commit {
+			return nil
+		}
 
 		if werr := confined.WriteFileAtomicInDir(dirFD, GenomeConfigFileName, data, 0o600); werr != nil {
 			if errors.Is(werr, confined.ErrSymlink) || errors.Is(werr, confined.ErrNotRegular) {
@@ -1914,6 +1927,19 @@ func WriteRegistryFileConfined(
 	expectedStamp *FileStamp,
 	expectedRevision string,
 	isOnlineOnly func(context.Context, string) (bool, error),
+) (*FileStamp, error) {
+	return writeRegistryFile(ctx, registryPath, reg, expectedStamp, expectedRevision, isOnlineOnly, true)
+}
+
+// writeRegistryFile makes every check of a write, and writes only if commit is set.
+func writeRegistryFile(
+	ctx context.Context,
+	registryPath string,
+	reg *RegistryFile,
+	expectedStamp *FileStamp,
+	expectedRevision string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+	commit bool,
 ) (*FileStamp, error) {
 	trimmed := strings.TrimSpace(registryPath)
 	if trimmed == "" {
@@ -1961,7 +1987,7 @@ func WriteRegistryFileConfined(
 			restoreReserve++
 		}
 	}
-	if len(payload)+restoreReserve > MaxRegistryBytes {
+	if commit && len(payload)+restoreReserve > MaxRegistryBytes {
 		return nil, errEditLimit()
 	}
 
@@ -2034,6 +2060,9 @@ func WriteRegistryFileConfined(
 			}
 		} else {
 			return errRegistrySaveFailed(serr)
+		}
+		if !commit {
+			return nil
 		}
 
 		if werr := confined.WriteFileAtomicInDir(dirFD, baseName, payload, 0o600); werr != nil {

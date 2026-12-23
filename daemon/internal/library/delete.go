@@ -601,6 +601,13 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		}
 	}
 
+	deletedByOwner := make(map[string][]string)
+	for _, fid := range req.FileIDs {
+		if loc, ok := inv.locations[fid]; ok {
+			pid := ownerByFID[fid]
+			deletedByOwner[pid] = append(deletedByOwner[pid], loc)
+		}
+	}
 	deleted, err := deleteVerifiedOutputsLocked(
 		req.FileIDs,
 		candidateFiles,
@@ -613,19 +620,13 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 		deleteSidecars,
 		expectedSidecars,
 		req.FileStamps,
+		func() error { return inv.checkDeletionCanBeRecorded(ctx, deletedByOwner, nil) },
 	)
 	if err != nil {
 		return nil, err
 	}
 
 	// Sync affected genome-config.toml catalogs and clean library.json entries.
-	deletedByOwner := make(map[string][]string)
-	for _, fid := range req.FileIDs {
-		if loc, ok := inv.locations[fid]; ok {
-			pid := ownerByFID[fid]
-			deletedByOwner[pid] = append(deletedByOwner[pid], loc)
-		}
-	}
 	for pid, paths := range deletedByOwner {
 		syncDeletedOutputCatalogs(ctx, pid, paths, inv)
 	}
@@ -658,7 +659,31 @@ func (s *Service) DeleteOutputs(ctx context.Context, req DeleteOutputsRequest) (
 	}, nil
 }
 
-// deleteVerifiedOutputsLocked validates every requested file and sidecar before unlinking any.
+// checkDeletionCanBeRecorded makes the checks that writing the catalogs and the
+// registry makes after a deletion, while nothing is deleted yet. extra is a catalog
+// that changes as well.
+func (inv *mutationInventory) checkDeletionCanBeRecorded(ctx context.Context, pathsByPerson map[string][]string, extra *MyGenomesEntry) error {
+	for personID, paths := range pathsByPerson {
+		for _, entry := range catalogsNamingFiles(personID, paths, inv) {
+			if err := writeGenomeConfig(ctx, entry, inv.isOnlineOnly, false); err != nil {
+				return err
+			}
+		}
+	}
+	if extra != nil {
+		if err := writeGenomeConfig(ctx, extra, inv.isOnlineOnly, false); err != nil {
+			return err
+		}
+	}
+	if inv.opts.RegistryPath == "" {
+		return nil
+	}
+	_, err := writeRegistryFile(ctx, inv.opts.RegistryPath, inv.reg, inv.regStamp, inv.regLoadedRevision, inv.isOnlineOnly, false)
+	return err
+}
+
+// deleteVerifiedOutputsLocked validates every requested file and sidecar, then calls
+// beforeUnlink, before unlinking any.
 func deleteVerifiedOutputsLocked(
 	fileIDs []string,
 	candidateFiles map[string]LibraryFile,
@@ -671,6 +696,7 @@ func deleteVerifiedOutputsLocked(
 	deleteSidecars bool,
 	expectedSidecars map[string][]sidecarStamp,
 	explicitStamps map[string][5]int64,
+	beforeUnlink func() error,
 ) ([]string, error) {
 	if !allowDestructive {
 		return nil, errDestructiveDisabled()
@@ -785,6 +811,11 @@ func deleteVerifiedOutputsLocked(
 		}
 	}
 
+	if beforeUnlink != nil {
+		if err := beforeUnlink(); err != nil {
+			return nil, err
+		}
+	}
 	deleted := make([]string, 0, len(planOrder))
 	for _, key := range planOrder {
 		target := planByKey[key]
@@ -835,8 +866,17 @@ func (s *Service) CheckPathsNotLabProtected(ctx context.Context, paths []string)
 }
 
 func syncDeletedOutputCatalogs(ctx context.Context, personID string, deletedPaths []string, inv *mutationInventory) {
+	for _, entry := range catalogsNamingFiles(personID, deletedPaths, inv) {
+		if removeFilesFromEntry(entry, deletedPaths) {
+			_ = WriteGenomeConfigConfined(ctx, entry, inv.isOnlineOnly)
+		}
+	}
+}
+
+// catalogsNamingFiles returns the writable catalogs to update when paths are deleted.
+func catalogsNamingFiles(personID string, deletedPaths []string, inv *mutationInventory) []*MyGenomesEntry {
 	if len(deletedPaths) == 0 {
-		return
+		return nil
 	}
 	delKeys := make(map[string]struct{}, len(deletedPaths))
 	for _, p := range deletedPaths {
@@ -867,6 +907,7 @@ func syncDeletedOutputCatalogs(ctx context.Context, personID string, deletedPath
 		}
 	}
 
+	var entries []*MyGenomesEntry
 	for _, folder := range folders {
 		if !isAuthorizedCatalogDir(folder, inv.normRoots, inv.normMG) {
 			continue
@@ -875,11 +916,26 @@ func syncDeletedOutputCatalogs(ctx context.Context, personID string, deletedPath
 		if !ok || ov == nil || ov.Malformed || ov.ConfigOnlineOnly {
 			continue
 		}
-		changed := removeFilesFromEntry(ov, deletedPaths)
-		if changed {
-			_ = WriteGenomeConfigConfined(ctx, ov, inv.isOnlineOnly)
+		if entryNamesFile(ov, delKeys) {
+			entries = append(entries, ov)
 		}
 	}
+	return entries
+}
+
+// entryNamesFile reports whether removeFilesFromEntry would change the entry.
+func entryNamesFile(entry *MyGenomesEntry, keys map[string]struct{}) bool {
+	for _, cf := range entry.Files {
+		if _, hit := keys[PathKey(cf.Path)]; hit {
+			return true
+		}
+	}
+	for _, target := range entry.PrimaryBySlot {
+		if _, hit := keys[PathKey(target)]; hit {
+			return true
+		}
+	}
+	return false
 }
 
 func isAuthorizedCatalogDir(dirPath string, normRoots []string, normMG string) bool {

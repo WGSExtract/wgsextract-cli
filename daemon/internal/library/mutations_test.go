@@ -573,7 +573,7 @@ func TestDeletionPlanningAndAdmissionUsePolicyDeletableOrigin(t *testing.T) {
 		"empty-id": files[0],
 		"gen-id":   files[1],
 	}
-	_, err = deleteVerifiedOutputsLocked([]string{"empty-id"}, candidateMap, locs, stamps, []string{root}, nil, nil, true, false, nil, nil)
+	_, err = deleteVerifiedOutputsLocked([]string{"empty-id"}, candidateMap, locs, stamps, []string{root}, nil, nil, true, false, nil, nil, nil)
 	if ae, ok := AsAPIError(err); !ok || ae.Status != 403 || ae.Code != defaultLibraryPolicy.LabFileProtectedCode() {
 		t.Fatalf("expected 403 %s for empty origin in deleteVerifiedOutputsLocked, got %v", defaultLibraryPolicy.LabFileProtectedCode(), err)
 	}
