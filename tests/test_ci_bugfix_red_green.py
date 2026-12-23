@@ -575,6 +575,9 @@ def _ensure_shared_fixture_template(cache_dir: Path) -> tuple[Path, str]:
             _write_files(
                 template,
                 {
+                    str(ci_bugfix_gui.NODE_TEST_RUNTIME): (
+                        ROOT / ci_bugfix_gui.NODE_TEST_RUNTIME
+                    ).read_text(encoding="utf-8"),
                     "src/demo/__init__.py": "",
                     "src/demo/calc.py": (
                         "def add(a: int, b: int) -> int:\n"
@@ -885,9 +888,84 @@ def test_3057_desktop_node_replay_matches_gui_test_runtime(
             ]
         },
         timeout=30.0,
+        runtime=ci_bugfix_gui.load_node_test_runtime(ROOT, [str(test_path)]),
     )
     assert replay.exit_code == 0, replay.stdout + replay.stderr
     assert len(replay.passed) == 1
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+@pytest.mark.parametrize(
+    "remove_runtime", [False, True], ids=["changed-flags", "missing-head-config"]
+)
+def test_3057_gui_replay_uses_head_runtime_on_both_sides(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    remove_runtime: bool,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    test_path = str(ci_bugfix_gui.APP_TEST_ROOT / "storage.test.mjs")
+    runtime_path = str(ci_bugfix_gui.NODE_TEST_RUNTIME)
+    _write_files(repo, {runtime_path: '{"appNodeOptions":[],"nextUnitArgs":[]}'})
+    base = _commit(repo, "parent uses native Node web storage")
+    _write_files(
+        repo,
+        {
+            runtime_path: (
+                None
+                if remove_runtime
+                else '{"appNodeOptions":["--no-experimental-webstorage"],"nextUnitArgs":[]}'
+            ),
+            test_path: (
+                'import assert from "node:assert/strict";\n'
+                'import { test } from "node:test";\n'
+                'test("browser fakes own web storage", () => {\n'
+                '  assert.equal("localStorage" in globalThis, false);\n'
+                "});\n"
+            ),
+        },
+    )
+    head = _commit(repo, "change only runtime flags and add the test to replay")
+    monkeypatch.setenv("NODE_OPTIONS", "--experimental-webstorage")
+    monkeypatch.setattr(bugfix_red_green_mod, "prepare_gui_parser", lambda _tree: None)
+    monkeypatch.setattr(
+        bugfix_red_green_mod, "prepare_gui", lambda _tree, _targets: None
+    )
+    monkeypatch.setattr(
+        bugfix_red_green_mod,
+        "changed_gui_cases",
+        lambda _tree, _diffs: {
+            test_path: [
+                {"name": "browser fakes own web storage", "line": 3, "column": 1}
+            ]
+        },
+    )
+
+    if remove_runtime:
+        exit_code = bugfix_main(
+            [
+                "verify",
+                "--repo",
+                str(repo),
+                "--base",
+                base,
+                "--head",
+                head,
+                "--bug-issues",
+                "[3057]",
+            ]
+        )
+        err = capsys.readouterr().err
+        assert exit_code == 1
+        assert (
+            "Bugfix red->green check error: Missing Node test runtime configuration in the head checkout"
+            in err
+        )
+        assert runtime_path in err
+    else:
+        verdict = verify_red_green(repo=repo, base=base, head=head, bug_issues=[3057])
+        assert verdict.classification == "green-green", verdict.summary
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
@@ -927,6 +1005,7 @@ def test_2818_node_replay_imports_reporter_as_file_url(
         "head",
         {target: [{"name": "portable", "line": 2, "column": 1}]},
         timeout=30.0,
+        runtime=ci_bugfix_gui.load_node_test_runtime(ROOT, [target]),
     )
 
     # Node imports custom reporters as ESM, so drive letters must not be schemes.
@@ -2026,6 +2105,9 @@ def test_2607_node_replay_timeout_terminates_spawned_child_processes(
                 ]
             },
             timeout=30.0,
+            runtime=ci_bugfix_gui.load_node_test_runtime(
+                ROOT, [f"{gui}/tests/hang.test.mjs"]
+            ),
         )
         assert len(runs) == 1
         assert runs[0].timed_out is True
@@ -3736,6 +3818,7 @@ def test_2666_mixed_pr_short_circuits_gui_after_python_proves_red_green(
         _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
         _timeout: float,
         *,
+        runtime: ci_bugfix_gui.NodeTestRuntime,
         deadline: float | None = None,
     ) -> list[ReplayRunResult]:
         gui_calls.append(f"run_gui_tests:{side}")
@@ -3808,6 +3891,7 @@ def test_2666_mixed_pr_falls_through_to_gui_when_python_has_no_red(
         _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
         _timeout: float,
         *,
+        runtime: ci_bugfix_gui.NodeTestRuntime,
         deadline: float | None = None,
     ) -> list[ReplayRunResult]:
         gui_sides.append(side)
@@ -3886,6 +3970,7 @@ def test_2666_mixed_pr_fails_closed_when_python_head_fails(
         _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
         _timeout: float,
         *,
+        runtime: ci_bugfix_gui.NodeTestRuntime,
         deadline: float | None = None,
     ) -> list[ReplayRunResult]:
         gui_calls.append(f"run_gui_tests:{side}")
@@ -3988,6 +4073,7 @@ def test_2666_gui_browser_timeout_scales_independently_and_honors_small_override
         _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
         timeout: float,
         *,
+        runtime: ci_bugfix_gui.NodeTestRuntime,
         deadline: float | None = None,
     ) -> list[ReplayRunResult]:
         recorded_gui.append((side, timeout, deadline))

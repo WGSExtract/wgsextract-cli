@@ -353,8 +353,8 @@ it.
     locked `gui/app` dependencies and runs `npm run build` in disposable head
     and parent worktrees, filters edited/added cases with
     `--test-name-pattern`, and isolates `LOCALAPPDATA`/`XDG_DATA_HOME`.
-    Desktop app and New UI unit replay use the same Node runtime flags as
-    their normal test runners, from `gui/app/scripts/node-test-runtime.json`.
+    Desktop app and New UI unit replay use the head's Node runtime flags on
+    both sides, from the normal runners' `gui/app/scripts/node-test-runtime.json`.
   After running the selected tests on head, the job overlays head's `tests/`,
   `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree
   and reruns the same targets, with a shared 120 s test budget per side (across
