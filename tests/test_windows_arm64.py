@@ -296,6 +296,45 @@ def test_3004_arm64_checks_the_program_windows_starts_not_an_earlier_script(
     assert (Path(started[0]), started[1:]) == (program, ["view"])
 
 
+@pytest.mark.parametrize("entry", [".", "second"])
+@pytest.mark.parametrize("name", ["tool", "tool.exe", "tool.cmd"])
+def test_3004_arm64_starts_an_absolute_path_from_a_relative_path_entry(
+    _script_before_program: Path, monkeypatch: pytest.MonkeyPatch, entry: str, name: str
+) -> None:
+    program = _script_before_program
+    _write_pe(program, 0xAA64)
+    program.with_name("tool.cmd").write_text("@exit /b 3\r\n", encoding="ascii")
+    monkeypatch.chdir(program.parent if entry == "." else program.parents[1])
+    monkeypatch.setenv("PATH", entry)
+    started = Path(utils._normalize_subprocess_cmd([name])[0])
+    assert started.is_absolute()
+    assert started.samefile(
+        program.with_name("tool.cmd" if name == "tool.cmd" else "tool.exe")
+    )
+
+
+@pytest.mark.parametrize("name", ["second/tool", "second/tool.exe", "second/tool.cmd"])
+def test_3004_arm64_makes_a_relative_program_absolute(
+    _script_before_program: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    program = _script_before_program
+    _write_pe(program, 0xAA64)
+    program.with_name("tool.cmd").write_text("@exit /b 3\r\n", encoding="ascii")
+    monkeypatch.chdir(program.parents[1])
+    started = Path(utils._normalize_subprocess_cmd([name])[0])
+    assert started.is_absolute()
+    assert started.samefile(
+        program.with_name("tool.cmd" if name.endswith(".cmd") else "tool.exe")
+    )
+
+
+def test_3004_arm64_does_not_search_again_for_a_missing_relative_program(
+    _script_before_program: Path,
+) -> None:
+    started = utils._normalize_subprocess_cmd(["missing/tool"])[0]
+    assert Path(started) == Path.cwd() / "missing" / "tool"
+
+
 def test_3004_arm64_refuses_a_name_that_only_a_script_has(
     _script_before_program: Path,
 ) -> None:

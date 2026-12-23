@@ -126,6 +126,7 @@ def _checked_program(name: str) -> str:
 
     CreateProcess adds only .exe to a name, unlike PATHEXT lookups such as
     ``shutil.which``: for ``tool`` those can find a tool.cmd it never starts.
+    The answer is absolute, as Windows would search again for a relative one.
     """
     has_extension = bool(PureWindowsPath(name).suffix)
     if any(separator in name for separator in "\\/:"):
@@ -135,8 +136,10 @@ def _checked_program(name: str) -> str:
             assert_arm64_pe(given)
         if (not exists or not has_extension) and program.is_file():
             assert_arm64_pe(program)
-            return name if exists else str(program)
-        return name
+            return str((given if exists else program).absolute())
+        if not exists and PureWindowsPath(name).root:
+            return name  # no search happens: let the launch report it missing
+        return str(given.absolute())
     folders = _search_folders(name)
     for candidate in [name] * has_extension + [f"{name}.exe"]:
         for folder in folders:
@@ -144,7 +147,7 @@ def _checked_program(name: str) -> str:
             if path.is_file():
                 if not _is_script(path):
                     assert_arm64_pe(path)
-                return str(path)
+                return str(path.absolute())
     raise FileNotFoundError(
         f"Could not find {name if has_extension else f'{name}.exe'} to start it. "
         "A script must be named with its extension."
