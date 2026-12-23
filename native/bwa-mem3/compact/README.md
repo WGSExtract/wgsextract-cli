@@ -172,3 +172,30 @@ earlier serial runs. The `PROCESS()` phase alone rose from 147.59 to
 204.16 seconds at four threads and from 100.96 to 148.76 at twelve.
 The runs were in different sessions on a shared host. Repeat under
 comparable load before drawing conclusions about end-to-end speed.
+
+## ARM Linux whole-hs38 confirmation
+
+On a 16 GB ARM64 laptop, the parallel compact build aligned the same
+5 million HG002 pairs under an 8.5 GiB cgroup limit with swap disabled.
+Both runs used NEON, GCC 16.1.1, mimalloc 3.3.0 and the same `--compat`
+and `-K` settings as x86-64. Each had eight cores available. Both passed the
+50,000-pair sizing run, then matched all **10,062,598 ordered records**
+and the x86-64 SAM digest above, excluding only `@PG`.
+
+| Build | Threads | Aligner exit | Peak RSS GiB | `memory.peak` GiB | Wall seconds | Swap | OOM kills |
+|---|---:|---|---:|---:|---:|---:|---:|
+| Parallel compact | 4 | 0 | 7.508 | 7.656 | 125.38 | 0 | 0 |
+| Parallel compact | 8 | 0 | 7.519 | 7.656 | 79.80 | 0 | 0 |
+| Stock, sizing run only | 4 | SIGTERM | 8.224 | ≥8.281 | 3,673.24 | 0 | 0 |
+
+RSS is the aligner's `wait4` peak, including resident file-backed pages.
+`memory.peak` covers the whole cgroup, including the sizing run and file
+cache. Stock was still loading the index after an hour. The monitor
+timed out without stopping it, so we stopped it with SIGTERM. The table
+uses the last live cgroup reading before the signal. Stock recorded
+829,445 `memory.high` events but no `memory.max`, OOM or OOM-kill events.
+It emitted no records and never reached the 5-million-pair run.
+
+These measurements support the compact CPU path under the tested cap.
+They do not establish a stock completion time, a stock OOM, or the peak
+of an entire BAM-writing pipeline.
