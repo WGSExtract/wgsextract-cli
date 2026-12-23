@@ -7,7 +7,11 @@ from pathlib import Path
 
 from wgsextract_cli.core.alignment.samtools_commands import regular_files_bytes
 from wgsextract_cli.core.certification import CertificationLevel
-from wgsextract_cli.core.dependency_checks import get_tool_version, verify_dependencies
+from wgsextract_cli.core.dependency_checks import (
+    get_tool_version,
+    reported_tool_version,
+    verify_dependencies,
+)
 from wgsextract_cli.core.reference_resolver import read_fai_lengths
 from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.results import current_result, warn
@@ -41,7 +45,7 @@ def verify_bonefish() -> None:
     if not triplet or tuple(map(int, triplet.groups())) < (0, 5, 2):
         raise UsageError(
             f"bonefish 0.5.2 or later is required to preserve modification tags "
-            f"on full-length records (found {version or 'unknown version'}). "
+            f"on full-length records (found {reported_tool_version(version) or 'version not reported'}). "
             + INSTALL_HINTS["bonefish"]
         )
     samtools = get_tool_version("samtools") or ""
@@ -49,7 +53,7 @@ def verify_bonefish() -> None:
     if not release or tuple(map(int, release.groups())) < (1, 13):
         raise UsageError(
             "bonefish requires samtools 1.13 or later to read tagged FASTQ. "
-            f"Update the samtools on PATH (found {samtools or 'unknown version'})."
+            f"Update the samtools on PATH (found {reported_tool_version(samtools) or 'version not reported'})."
         )
 
 
