@@ -546,7 +546,7 @@ func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
 		}
 	}
 
-	home := t.TempDir()
+	home := realServerTempDir(t)
 	legacyCfg := setupIsolatedLegacyPath(t, home)
 	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
 		t.Fatal(err)
@@ -583,7 +583,7 @@ func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
 			Args:       []string{"-m", "wgsextract_cli.server.worker"},
 		}
 		mgr, err := jobs.NewManager(jobs.ManagerOptions{
-			JobsDir:      t.TempDir(),
+			JobsDir:      realServerTempDir(t),
 			WorkspaceDir: wsDir,
 			ConfigPath:   cfgPath,
 			Allowed:      []string{home},

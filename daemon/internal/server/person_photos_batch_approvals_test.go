@@ -400,7 +400,7 @@ func (w *blockingDeadlineResponseWriter) Write(p []byte) (int, error) {
 
 func TestNativePersonPhotoStreamInterruptsBlockedWriteOnCancellation(t *testing.T) {
 	t.Parallel()
-	base := t.TempDir()
+	base := realServerTempDir(t)
 	root := filepath.Join(base, "genomes")
 	stateDir := filepath.Join(base, "state")
 	aliceDir := filepath.Join(root, "Alice")
@@ -466,7 +466,7 @@ func TestNativePersonPhotoStreamInterruptsBlockedWriteOnCancellation(t *testing.
 
 func TestNativePersonPhotoThumbnailsETagCachingAndInvalidation(t *testing.T) {
 	t.Parallel()
-	base := t.TempDir()
+	base := realServerTempDir(t)
 	root := filepath.Join(base, "genomes")
 	stateDir := filepath.Join(base, "state")
 	aliceDir := filepath.Join(root, "Alice")

@@ -139,6 +139,13 @@ def _encode_tool_entry(
         return None
     exe_stamp = fingerprint[1]
     install_stamp = fingerprint[2]
+    if install_stamp is not None and (
+        not isinstance(install_stamp, tuple)
+        or any(type(value) is not int for value in install_stamp)
+    ):
+        # Pixi workspace fingerprints are structured; the disk cache decoder
+        # accepts only numeric stamps. Keep their real probe results in memory.
+        return None
     extras = []
     for extra in fingerprint[3:]:
         if (
@@ -908,3 +915,23 @@ def test_2181_dense_sa_readiness_checks_wgse_bwa_only_for_build(
         )
         assert mode_code == 0, mode_details
         assert all(i["kind"] != "tool" for i in mode_details["items"])
+
+
+def test_tool_version_disk_cache_declines_structured_install_stamps(tmp_path):
+    stamp = (tmp_path / "manifest", (1, 2))
+    encoded = _encode_tool_entry(
+        ("pixi", "run", "run_clair3.sh"), (tmp_path / "pixi", (3, 4), stamp), "2.0.6"
+    )
+    assert encoded is None
+
+
+def test_tool_version_disk_cache_round_trips_numeric_install_stamps(tmp_path):
+    key = ("samtools", "--version")
+    fingerprint = (tmp_path / "samtools", (1, 2), (3, 4))
+    encoded = _encode_tool_entry(key, fingerprint, "samtools 1.25")
+    assert encoded is not None
+    assert _decode_tool_entry(json.loads(json.dumps(encoded))) == (
+        key,
+        fingerprint,
+        "samtools 1.25",
+    )

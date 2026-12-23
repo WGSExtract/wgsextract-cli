@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -1674,3 +1675,21 @@ def test_2606_p7_benchmark_subprocess_honors_execution_monkeypatches(
     assert (
         _subprocess._tool_active_for_benchmark("sambamba", "/usr/bin/sambamba") is True
     )
+
+
+def test_machine_stats_preserve_report_when_native_cpu_frequency_is_unavailable(
+    tmp_path, monkeypatch
+):
+    import psutil
+
+    def unavailable_frequency():
+        raise SystemError(
+            "<built-in function cpu_freq> returned a result with an exception set"
+        )
+
+    monkeypatch.setattr(psutil, "cpu_freq", unavailable_frequency)
+    stats = machine._machine_stats(tmp_path)
+    assert stats["cpu_frequency"] is None
+    assert stats["architecture"] == platform.machine()
+    assert stats["logical_cores"] == psutil.cpu_count(logical=True)
+    assert stats["ram_total"] == machine._format_bytes(psutil.virtual_memory().total)

@@ -223,7 +223,9 @@ def _cpu_frequency() -> str | None:
         return None
     try:
         frequency = cpu_freq()
-    except (OSError, AttributeError, RuntimeError):
+    except (OSError, AttributeError, RuntimeError, SystemError):
+        # psutil's macOS extension can wrap unavailable CPU frequency data in
+        # SystemError. Optional telemetry must not prevent a benchmark run.
         return None
     return _format_cpu_frequency(frequency.current) if frequency else None
 

@@ -35,7 +35,7 @@ func makePlainGzip(data []byte) []byte {
 }
 
 func TestVCFReadinessQuickCompressQuickSortAndConflicts(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	sample := filepath.Join(root, "Alice")
 	if err := os.MkdirAll(sample, 0o755); err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func TestVCFReadinessQuickCompressQuickSortAndConflicts(t *testing.T) {
 
 	svc := NewService(Options{
 		AllowedRoots: []string{root},
-		RegistryPath: filepath.Join(t.TempDir(), "library.json"),
+		RegistryPath: filepath.Join(realTempDir(t), "library.json"),
 	})
 	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
 	if err != nil {
@@ -160,8 +160,8 @@ func TestVCFReadinessQuickCompressQuickSortAndConflicts(t *testing.T) {
 }
 
 func TestVCFReadinessVariantVerdictsCachingPossibleSourcesAndOnlineOnlySafety(t *testing.T) {
-	root := t.TempDir()
-	stateDir := t.TempDir()
+	root := realTempDir(t)
+	stateDir := realTempDir(t)
 	sample := filepath.Join(root, "Bob")
 	if err := os.MkdirAll(sample, 0o755); err != nil {
 		t.Fatal(err)
@@ -264,7 +264,7 @@ func TestVCFReadinessVariantVerdictsCachingPossibleSourcesAndOnlineOnlySafety(t 
 }
 
 func TestCheckPathsNotLabProtectedEnforcesCatalogAndRegistryLabOriginals(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	personDir := filepath.Join(root, "Carol")
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -298,7 +298,7 @@ origin = "generated"
 	svc := NewService(Options{
 		AllowedRoots:     []string{root},
 		MyGenomesRoot:    root,
-		RegistryPath:     filepath.Join(t.TempDir(), "library.json"),
+		RegistryPath:     filepath.Join(realTempDir(t), "library.json"),
 		AllowDestructive: true,
 	})
 
@@ -319,7 +319,7 @@ origin = "generated"
 	}
 
 	// 4. Out-of-scope file is refused with 403 path_not_allowed.
-	outside := filepath.Join(t.TempDir(), "outside.bam")
+	outside := filepath.Join(realTempDir(t), "outside.bam")
 	_ = os.WriteFile(outside, []byte("bam"), 0o644)
 	err = svc.CheckPathsNotLabProtected(context.Background(), []string{outside})
 	if ae, ok := AsAPIError(err); !ok || ae.Status != 403 || ae.Code != "path_not_allowed" {
@@ -328,7 +328,7 @@ origin = "generated"
 }
 
 func TestVariantVerdictsLookupMatches64BitAnd32BitWindowsDevAndBirthTime(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "combined.vcf.gz")
+	path := filepath.Join(realTempDir(t), "combined.vcf.gz")
 	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func TestVariantVerdictsLookupMatches64BitAnd32BitWindowsDevAndBirthTime(t *test
 
 // #2888: a plain VCF whose copy names are taken must never be offered a fix whose preflight refuses.
 func TestVCFReadinessCopyNameConflictsOfferOnlyWorkingFixes(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	sample := filepath.Join(root, "Alice")
 	if err := os.MkdirAll(sample, 0o755); err != nil {
 		t.Fatal(err)
@@ -399,7 +399,7 @@ func TestVCFReadinessCopyNameConflictsOfferOnlyWorkingFixes(t *testing.T) {
 
 	svc := NewService(Options{
 		AllowedRoots: []string{root},
-		RegistryPath: filepath.Join(t.TempDir(), "library.json"),
+		RegistryPath: filepath.Join(realTempDir(t), "library.json"),
 	})
 	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
 	if err != nil {
@@ -434,7 +434,7 @@ func TestVCFReadinessCopyNameConflictInReadOnlyFolderOffersNoFix(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a POSIX folder this user can't write")
 	}
-	root := t.TempDir()
+	root := realTempDir(t)
 	sample := filepath.Join(root, "Alice")
 	if err := os.MkdirAll(sample, 0o755); err != nil {
 		t.Fatal(err)
@@ -453,7 +453,7 @@ func TestVCFReadinessCopyNameConflictInReadOnlyFolderOffersNoFix(t *testing.T) {
 
 	svc := NewService(Options{
 		AllowedRoots: []string{root},
-		RegistryPath: filepath.Join(t.TempDir(), "library.json"),
+		RegistryPath: filepath.Join(realTempDir(t), "library.json"),
 	})
 	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
 	if err != nil {
