@@ -60,9 +60,14 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?:
   }
   if (op === "ref/index") {
     if (drafts.dense_sa === true) {
-      return ["aligner", "download", ...(drafts.list_files === true || drafts.delete === true ? ["interval"] : [])];
+      return [
+        "aligner",
+        "preset",
+        "download",
+        ...(drafts.list_files === true || drafts.delete === true ? ["interval"] : []),
+      ];
     }
-    return ["interval", "list_files", "delete", "threads"];
+    return ["interval", "list_files", "delete", "threads", ...(drafts.aligner === "minimap2" ? [] : ["preset"])];
   }
   if (op === "inspect") {
     const raw = typeof drafts.input === "string" ? drafts.input.trim().toLowerCase() : "";

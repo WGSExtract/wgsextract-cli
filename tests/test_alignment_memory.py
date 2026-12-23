@@ -1,7 +1,11 @@
+import ctypes
 import hashlib
 import json
 import random
 import shutil
+import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,8 +16,9 @@ from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta, write_read_pairs
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.commands.alignment import common, short_reads
+from wgsextract_cli.core import _windows_job, native_aligners, results
 from wgsextract_cli.core import resource_estimates as resources
-from wgsextract_cli.core import results
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -29,6 +34,268 @@ _SELF_SOURCE_DIGEST = hashlib.sha256(
 GIB = 1024**3
 MIB = 1024**2
 ULTIMA_READS = 313_736_048
+
+
+def _windows_commit(monkeypatch, system, job, process_available=None):
+    def performance_info(pointer, size):
+        if system is None:
+            return 0
+        info = pointer._obj
+        info.PageSize = 4096
+        info.CommitLimit = 64 * GIB // info.PageSize
+        info.CommitTotal = (64 * GIB - system) // info.PageSize
+        return 1
+
+    def memory_status(pointer):
+        if process_available is None:
+            return 0
+        pointer._obj.available_commit = process_available
+        return 1
+
+    api = SimpleNamespace(
+        GetPerformanceInfo=performance_info, GlobalMemoryStatusEx=memory_status
+    )
+    monkeypatch.setattr(_windows_job, "memory_limits", lambda: job)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **kw: api, raising=False)
+
+
+@pytest.mark.parametrize("operation", ["align", "realign"])
+def test_2987_cuda_preflight_reports_commit_separately_from_ram(
+    tmp_path, monkeypatch, operation
+):
+    _windows_commit(monkeypatch, 9 * GIB, _windows_job.JobMemory(unknown=True))
+    ref = tmp_path / "hs38.fa"
+    Path(f"{ref}.fai").write_text("chr1\t3099922541\t0\t1\t2\n", encoding="utf-8")
+    estimate = resources.estimate_resources(
+        operation,
+        input_paths=[],
+        output_dir=str(tmp_path),
+        reference=str(ref),
+        aligner="bwa",
+        threads="3",
+        memory="149M",
+        reads=100_000,
+        gpu_bytes=alignment_memory.bwa_gpu_memory(str(ref), 100_000),
+        available_ram=42 * GIB,
+    )
+    rows = {r.resource: r for r in estimate.resources}
+    assert rows["memory"].status == "OK"
+    assert "commit" in rows
+    assert rows["commit"].status == "LOW"
+    assert rows["commit"].available_bytes == 9 * GIB
+    assert rows["commit"].estimated_bytes > 9_600_000_000
+    assert rows["commit"].components["sort"] == rows["memory"].components["sort"]
+    assert rows["commit"].components["samblaster"] > 0
+    assert any("Windows job limit is unknown" in note for note in estimate.notes)
+
+
+@pytest.mark.parametrize(
+    ("system", "job", "expected_gpu", "budget"),
+    [
+        (45 * GIB, _windows_job.JobMemory(), True, None),
+        (45 * GIB, _windows_job.JobMemory(unknown=True), True, None),
+        (9 * GIB, _windows_job.JobMemory(unknown=True), False, 9 * GIB),
+        (45 * GIB, _windows_job.JobMemory(17 * GIB, 0), True, None),
+        (9 * GIB, _windows_job.JobMemory(), False, 9 * GIB),
+        (
+            32 * GIB,
+            _windows_job.JobMemory(9 * GIB, 100 * MIB),
+            False,
+            9 * GIB - 100 * MIB,
+        ),
+        (32 * GIB, _windows_job.JobMemory(15 * GIB, 0), True, None),
+        (32 * GIB, _windows_job.JobMemory(15 * GIB, GIB), False, 14 * GIB),
+        (32 * GIB, _windows_job.JobMemory(process=14 * GIB), True, None),
+        (32 * GIB, _windows_job.JobMemory(process=10 * GIB), False, 10 * GIB),
+        (None, _windows_job.JobMemory(), False, None),
+        (None, _windows_job.JobMemory(17 * GIB, 0), False, None),
+    ],
+    ids=[
+        "ample",
+        "unknown-job-ample",
+        "unknown-job-short",
+        "known-17g-job",
+        "small-page-file",
+        "job",
+        "empty-job",
+        "siblings",
+        "per-child",
+        "process-cap",
+        "unknown",
+        "unknown-system-known-job",
+    ],
+)
+def test_2987_windows_bwa_plan_counts_the_whole_job_but_separate_children(
+    tmp_path, monkeypatch, ram, caplog, system, job, expected_gpu, budget
+):
+    caplog.set_level("INFO")
+    ram(64 * GIB)
+    candidate = native_aligners.NativeAligner(
+        "bwa", "wgse-bwa", "wgse-bwa", "wgse-bwa", "0.14.1", "0.7.19", False, True
+    )
+    monkeypatch.setattr(short_reads, "find_native_aligner", lambda *args: candidate)
+    monkeypatch.setattr(short_reads, "on_windows_x64", lambda: True)
+    _windows_commit(monkeypatch, system, job)
+    ref = tmp_path / "hs38.fa"
+    Path(f"{ref}.fai").write_text("chr1\t3099922541\t0\t1\t2\n", encoding="utf-8")
+    plan, sorting = short_reads.short_read_command(
+        common.AlignJob(aligner="bwa", threads=3, memory="149M", memory_explicit=True),
+        str(ref),
+        threads="3",
+        memory="149M",
+        samblaster=True,
+        reads=100_000,
+        read_length=150,
+        announce=False,
+    )
+    assert plan.gpu is expected_gpu
+    assert plan.engine == "bwa"
+    assert sorting == "149M"
+    if budget is not None:
+        assert "using the graphics card (CUDA)" in caplog.text
+        assert "raise the launcher's memory limit" in caplog.text
+        assert plan.memory_decision.reason == "windows_commit_budget_cpu"
+        assert plan.memory_decision.budget_bytes == budget
+        assert plan.memory_decision.estimate_bytes > budget
+
+
+def test_2987_windows_cpu_fallback_retains_the_commit_sort_bound(monkeypatch, ram):
+    ram(64 * GIB)
+    candidate = native_aligners.NativeAligner(
+        "bwa", "wgse-bwa", "wgse-bwa", "wgse-bwa", "0.14.1", "0.7.19", False, True
+    )
+    monkeypatch.setattr(short_reads, "find_native_aligner", lambda *args: candidate)
+    monkeypatch.setattr(short_reads, "on_windows_x64", lambda: True)
+    _windows_commit(monkeypatch, 12 * GIB, _windows_job.JobMemory())
+    plan, sorting = short_reads.short_read_command(
+        common.AlignJob(aligner="bwa", threads=4),
+        "",
+        threads="4",
+        memory="1G",
+        samblaster=True,
+        reads=100_000,
+        read_length=150,
+        announce=False,
+    )
+    assert not plan.gpu
+    assert sorting == "256M"
+    assert plan.memory_decision.sort_memory_actual == sorting
+
+
+def test_2987_streaming_realign_counts_collation_beside_sort(monkeypatch, ram):
+    ram(64 * GIB)
+    monkeypatch.setattr(short_reads, "on_windows_x64", lambda: True)
+    _windows_commit(monkeypatch, 32 * GIB, _windows_job.JobMemory(16 * GIB, GIB))
+    options = {
+        "threads": "3",
+        "memory": "149M",
+        "reads": 100_000,
+        "samblaster": True,
+        "platform": None,
+        "read_length": 150,
+        "gpu_bytes": alignment_memory.bwa_gpu_memory(None, 100_000),
+    }
+    assert short_reads.streaming_mapping_fits(
+        "", "bwa", **options, additional_ram_bytes=64 * MIB
+    )
+    assert not short_reads.streaming_mapping_fits(
+        "", "bwa", **options, additional_ram_bytes=GIB
+    )
+
+
+def test_2987_windows_commit_does_not_force_cpu_realign_to_extract(monkeypatch, ram):
+    ram(64 * GIB)
+    monkeypatch.setattr(short_reads, "on_windows_x64", lambda: True)
+    _windows_commit(monkeypatch, 42 * GIB, _windows_job.JobMemory(7 * GIB, 0))
+    assert short_reads.streaming_mapping_fits(
+        "",
+        "bwa",
+        threads="1",
+        memory="149M",
+        samblaster=True,
+        reads=100_000,
+        platform="illumina",
+        read_length=150,
+        additional_ram_bytes=64 * MIB,
+    )
+
+
+def test_2987_windows_process_available_commit_still_bounds_cuda(monkeypatch):
+    _windows_commit(monkeypatch, 42 * GIB, _windows_job.JobMemory(), 8 * GIB)
+    limits = alignment_memory.windows_commit_limits()
+    gpu = alignment_memory.bwa_gpu_memory(None, 100_000)
+    mapping = alignment_memory.estimate_mapping_memory(
+        None, "bwa", threads="3", memory="149M", reads=100_000, gpu_bytes=gpu
+    )
+    assert limits.budget(mapping.bwa_commit(gpu)).short
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="real Windows job objects")
+@pytest.mark.parametrize("silent", [False, True], ids=["desktop", "uv"])
+def test_2987_uncapped_launcher_cannot_hide_an_outer_job_limit(silent):
+    # Isolate the job memberships: the runner must not inherit this cap.
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import ctypes
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from wgsextract_cli.core import _windows_job as jobs
+from wgsextract_cli.core.alignment.memory import WindowsCommitLimits, windows_commit_limits
+
+def join(flags):
+    job = jobs._create(None, None)
+    limits = jobs._ExtendedLimits()
+    limits.BasicLimitInformation.LimitFlags = flags
+    if flags & 0x200:
+        limits.JobMemoryLimit = 1024**3
+        limits.ProcessMemoryLimit = 768 * 1024**2
+    if not jobs._set_info(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not jobs._assign(job, -1):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+join(0x300)
+outer = jobs.memory_limits()
+if sys.argv[1] == "uv":
+    join(0x3000)
+    inner = windows_commit_limits()
+else:
+    command = [
+        sys.executable, "-c",
+        "import json, sys; sys.stdin.buffer.read(1); "
+        "from wgsextract_cli.core.alignment.memory import windows_commit_limits; "
+        "print(json.dumps(windows_commit_limits()))",
+    ]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        job = jobs.WindowsJob(int(proc._handle))
+        try:
+            output, _ = proc.communicate(b"x", timeout=20)
+            inner = WindowsCommitLimits(*json.loads(output))
+        finally:
+            job.close()
+print(json.dumps([outer.remaining, outer.process, inner.shared, inner.process, inner.job_unknown]))
+""",
+            "uv" if silent else "desktop",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    remaining, process, nested, nested_process, unknown = json.loads(result.stdout)
+    assert 0 < remaining < GIB
+    assert process == 768 * MIB
+    assert 0 < nested < GIB
+    if silent:
+        assert 0 < nested_process <= process
+    else:
+        assert unknown
 
 
 @pytest.mark.parametrize(("total_gib", "expected"), [(16, "682M"), (32, "1G")])
@@ -777,3 +1044,14 @@ def test_preflight_minimap2_saved_index_uses_measured_load_only_when_selected(tm
     assert "Estimated minimap2 index startup: 80.0 seconds." in fresh.notes
     assert "Estimated minimap2 index startup: 8.0 seconds." in saved.notes
     assert saved.resources[0].estimated_bytes == 9_836_638_535
+
+
+def test_2977_tiny_reference_workflows_ignore_this_computers_memory(
+    ram: Callable[..., None], request: pytest.FixtureRequest
+) -> None:
+    from wgsextract_cli.core.alignment import memory
+
+    ram(2 * 1024**3, 1024**3)
+    request.getfixturevalue("reference_memory_capacity")
+
+    assert memory.total_memory() == memory.available_memory() == 16 * 1024**3

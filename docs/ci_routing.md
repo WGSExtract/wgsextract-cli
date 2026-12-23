@@ -1015,9 +1015,16 @@ Its AST import graph follows transitive imports, relative imports,
 `from package import submodule`, and package initializers. Literal
 `command_handler` targets and the finite `CommandRegistration` registry from
 #804 (lazy CLI startup) are resolved without importing application code.
-Unresolved dynamic imports conservatively include their readers; if a CLI
-entry-point test reaches one, selection fails open to `all`. Literal module
-names used by subprocesses and patch targets also participate.
+The selector scans Python source in string and byte literals, including
+`python -c` commands. It follows static imports, literal dynamic imports
+and `runpy.run_module` targets, including multiline imports in templates.
+It can combine literal fragments joined with `+` or `join`. It does not
+execute code to discover generated scripts.
+When it detects an import with an unresolved target, including an
+interpolated module name or a computed `sys.executable -m` target, it
+includes the tests that reach the import.
+If a CLI entry-point test reaches one, selection fails open to `all`.
+Literal module names used by subprocesses and patch targets also participate.
 Applicable conftest modules are implicit imports of every test. Shared helper
 imports therefore participate transitively too, including sibling test
 modules used as helpers; their literal file inputs propagate to importers.
@@ -1373,7 +1380,8 @@ remain aligned with the shard planner, irrespective of available RAM. The
 Ubuntu/Windows merge-queue smoke job and Ubuntu Pixi-refresh job explicitly
 retain four workers too. Local
 `-n logical` and `-n auto` use the shared memory budget unless an explicit worker
-count or the xdist environment override is supplied. Without that override,
+count or the xdist environment override is supplied. A core count that came with
+a resource lease is not an override: it is bounded by the leased memory. Without an override,
 `auto` starts from physical cores and `logical` from vCPUs; the former used to
 select only two workers on four-vCPU Ubuntu/Windows runners (#1305, CI slowdown).
 GUI unit jobs similarly pass explicit concurrency: three on Ubuntu/Windows and

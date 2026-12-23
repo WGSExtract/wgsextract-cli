@@ -44,7 +44,7 @@ from wgsextract_cli.core.resource_estimates import GIB
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
-pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "reference_memory_capacity")
 
 _PYSAM_LOCK = threading.Lock()
 _SAMTOOLS_DICT_MEM: dict[str, str] = {}
@@ -439,7 +439,7 @@ def _chunk_size(source):
     return str(os.path.getsize(source) // 8)
 
 
-def _two_chunks(source):
+def _two_chunks(source: str | Path) -> str:
     """A chunk size splitting ``source`` into two or three chunks (still
     multi-chunk, fewer subprocess rounds where exact 8-chunk counts aren't needed)."""
     return str(os.path.getsize(source) // 2)
@@ -2084,6 +2084,49 @@ def test_chunked_late_index_loss_checks_disk_again(tmp_path, ont, monkeypatch):
     with pytest.raises(api.CommandFailed, match="disk space.*private minimap2 index"):
         api.reads.realign(params)
     assert not (tmp_path / "out/x_aligned.bam").exists()
+
+
+@needs_tools("samtools", "minimap2")
+def test_fastq_realign_loads_saved_index_with_too_little_ram_to_build(
+    tmp_path: Path, ont: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from wgsextract_cli import api
+    from wgsextract_cli.core.alignment import memory
+
+    target = tmp_path / "target.fa"
+    shutil.copyfile(ont["ref"], target)
+    reads = tmp_path / "reads.fastq"
+    reads.write_bytes(b"@one\nACGT\n+\nIIII\n")
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        r1=reads,
+        ref=target,
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path / "out",
+        threads=1,
+        memory="64M",
+        format="BAM",
+        native_aligners="off",
+    )
+    api.ref.index(api.RefIndexParams(ref=target, aligner="minimap2", preset="map-ont"))
+    # Size the tiny real index like hs38: 12 GB fits loading but not building.
+    monkeypatch.setattr(memory, "reference_bases", lambda _: 3_099_922_541)
+    monkeypatch.setattr(memory, "total_memory", lambda: 12_000_000_000)
+    monkeypatch.setattr(memory, "available_memory", lambda: 12_000_000_000)
+    report = api.reads.realign(replace(params, no_preflight=True))
+    assert report.details is not None
+    requirement = report.details["host_requirement"]
+    assert isinstance(requirement, dict)
+    assert requirement["memory_floor_bytes"] < 12_000_000_000
+    result = api.reads.realign(replace(params, restart=True))
+    index = result.provenance.params["minimap2_index"]
+    assert isinstance(index, dict) and index["path"] == f"{target}.map-ont.mmi"
+    Path(f"{target}.map-ont.mmi").unlink()
+    with pytest.raises(api.CommandFailed, match="at least .* RAM"):
+        api.reads.realign(replace(params, restart=True))
 
 
 @needs_tools("samtools", "minimap2")

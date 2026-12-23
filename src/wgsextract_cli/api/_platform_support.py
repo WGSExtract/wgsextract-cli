@@ -7,7 +7,10 @@ import platform
 import sys
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.core.native_support import require_native_tool
+from wgsextract_cli.core.native_support import (
+    require_installable_tool,
+    require_native_tool,
+)
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.tool_catalog import (
     clair3_host_supported,
@@ -199,7 +202,13 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
             "rgatk" if _rgatk_bypasses_java_gatk_block(args) else "gatk"
         )
     if command == "tools" and (tools_tool := getattr(args, "tool", None)):
-        require_native_tool(str(tools_tool))
+        name = (
+            args.COMMAND if isinstance(args, Params) else getattr(args, "_command", "")
+        )
+        if name == "tools install":
+            require_installable_tool(str(tools_tool))
+        else:
+            require_native_tool(str(tools_tool))
     small_caller = _small_caller(args, command, subcommand)
     if small_caller:
         if small_caller in {"gatk", "deepvariant"}:

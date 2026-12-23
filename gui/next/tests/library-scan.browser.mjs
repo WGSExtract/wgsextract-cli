@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser, pressTab } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 import { withPausedPollClock } from "./poll-clock.mjs";
 
@@ -414,7 +414,7 @@ test("#2890: Library groups New person in the toolbar above storage at desktop a
     );
     const allFiles = toolbar.getByRole("radio", { name: "All files", exact: true });
     await allFiles.focus();
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(
       await newPerson.evaluate((element) => element === document.activeElement),
       true,

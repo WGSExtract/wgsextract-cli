@@ -1180,8 +1180,17 @@ def test_2820_optional_only_native_layer_refuses_go_gap_before_tests(
 
 
 @pytest.mark.parametrize(
-    ("modern", "workers", "expected"),
-    [(False, None, "4"), (True, None, "None"), (False, 2, "2"), (True, 2, "2")],
+    ("modern", "workers", "lease_cores", "expected"),
+    [
+        (False, None, None, "4"),
+        (True, None, None, "None"),
+        (False, 2, None, "2"),
+        (True, 2, None, "2"),
+        (True, None, "6", "None"),
+        (False, None, "6", "4"),
+        (True, 2, "6", "2"),
+        (True, None, "8", "6"),
+    ],
 )
 def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
     tmp_path: Path,
@@ -1189,6 +1198,7 @@ def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
     capsys: pytest.CaptureFixture[str],
     modern: bool,
     workers: int | None,
+    lease_cores: str | None,
     expected: str,
 ) -> None:
     from types import SimpleNamespace
@@ -1212,7 +1222,16 @@ def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(Path, "home", lambda: home)
     monkeypatch.setattr(os, "environ", dict(os.environ))
-    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
+    # What the resource coordinator exports with a 2 GiB lease.
+    leased = {
+        "PYTEST_XDIST_AUTO_NUM_WORKERS": "6",
+        "COMPUTE_LEASE_CORES": lease_cores,
+        "COMPUTE_LEASE_MEM": "2048",
+    }
+    for name, value in leased.items():
+        monkeypatch.delenv(name, raising=False)
+        if lease_cores and value:
+            monkeypatch.setenv(name, value)
     monkeypatch.setattr(
         shutil, "disk_usage", lambda _path: SimpleNamespace(free=40 * 1024**3)
     )

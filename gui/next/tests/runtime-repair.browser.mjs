@@ -7,6 +7,7 @@ import { buildClassicClient } from "./classic-client-build.mjs";
 import { createServer } from "vite";
 import { launchBrowser } from "./browser.mjs";
 import { parse } from "smol-toml";
+import { lucideDirectImports } from "../scripts/lucide-direct.mjs";
 
 let client;
 before(async () => {
@@ -33,6 +34,8 @@ async function fixture(t) {
     base: "/",
     server: { host: "127.0.0.1", port: 0, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
+    // Nothing pre-bundles here, so a barrel import would load all ~4,600 Lucide modules on each page.
+    plugins: [{ ...lucideDirectImports(), apply: "serve" }],
     appType: "custom",
   });
   server.middlewares.use("/fixture", async (_req, res) => {
@@ -260,7 +263,12 @@ for (const ui of ["classic", "classic-embedded", "classic-gene", "next"]) {
 
 test("#3007 real FailureNotice links Setup with localized advice", { timeout: 30000 }, async (t) => {
   const { page, origin, catalogues } = await fixture(t);
+  let iconRequests = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/@lucide/svelte/")) iconRequests += 1;
+  });
   await page.goto(`${origin}/fixture?failure`);
+  assert.ok(iconRequests < 200, `The fixture loaded ${iconRequests} icon modules`);
   await page.getByText(catalogues.fr["app.nextSetup.failed"], { exact: true }).waitFor();
   assert.equal(
     await page.getByRole("link", { name: catalogues.fr["next.settings.setupLink"], exact: true }).getAttribute("href"),

@@ -36,6 +36,7 @@ mod native_picker;
 mod native_strings;
 #[cfg(target_os = "macos")]
 mod network_cost;
+mod startup_failure;
 mod update_e2e_overlay;
 
 use menu::{
@@ -134,6 +135,7 @@ fn main() {
         .expect("could not register shutdown signals");
 
     let started_at = Instant::now();
+    let exit = |code| std::process::exit(code);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -166,7 +168,7 @@ fn main() {
             started_at,
             rendered: AtomicBool::new(false),
         })
-        .setup(move |app| {
+        .setup(startup_failure::recording(exit, move |app| {
             print_metric(started_at, "appSetupStarted");
             let paths = AppPaths::resolve(app, explicit_daemon_path.as_deref())?;
             let settings_file =
@@ -308,7 +310,7 @@ fn main() {
                 &format!("Installed version: {application_version}"),
             );
             Ok(())
-        })
+        }))
         .build(tauri::generate_context!())
         .expect("failed to build WGS Extract GUI Tauri app");
     #[cfg(unix)]

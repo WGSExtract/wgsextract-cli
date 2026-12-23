@@ -1083,3 +1083,197 @@ def test_2966_linux_arm_optional_tools_are_offered_from_shipped_lock(
     row = _row(document, tool)
     assert row["status"] != "unavailable"
     assert row["can_install"] is True
+
+
+@pytest.fixture
+def lock_longphase(tmp_path, host, fake_pixi, monkeypatch):
+    """A Linux ARM64 workspace whose uninstalled phasing environment locks
+    WhatsHap and the given LongPhase build."""
+    root = tmp_path / "checkout"
+    root.mkdir()
+    (root / "pixi.toml").write_text("", encoding="utf-8")
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: root)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    prefix = fake_pixi.env("phasing", locked=("whatshap", "longphase"), installed=False)
+    fake_pixi.set(
+        manifest=str(root / "pixi.toml"),
+        info_stdout=json.dumps(
+            {
+                "platform": "linux-aarch64",
+                "environments_info": [
+                    {
+                        "name": "phasing",
+                        "prefix": str(prefix),
+                        "platforms": [
+                            {"name": "linux-aarch64", "subdir": "linux-aarch64"}
+                        ],
+                    }
+                ],
+            }
+        ),
+    )
+
+    def write(version: str, build: str) -> None:
+        channel = "https://conda.anaconda.org/bioconda"
+        (root / "pixi.lock").write_text(
+            "version: 7\n"
+            "environments:\n"
+            "  phasing:\n"
+            "    packages:\n"
+            "      linux-64:\n"
+            f"      - conda: {channel}/linux-64/longphase-2.1.1-h02b7777_0.conda\n"
+            "      linux-aarch64:\n"
+            f"      - conda: {channel}/linux-aarch64/longphase-{version}-{build}.conda\n"
+            f"      - conda: {channel}/linux-aarch64/whatshap-2.8-py313_1.conda\n"
+            "packages: []\n",
+            encoding="utf-8",
+        )
+
+    host_is_arm64.cache_clear()
+    yield write
+    host_is_arm64.cache_clear()
+
+
+def test_2971_the_locked_broken_longphase_is_not_offered_for_install(
+    lock_longphase, fake_pixi, capsys
+):
+    lock_longphase("2.1.1", "h02b7777_0")
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert (row["status"], row["can_install"]) == ("unavailable", False)
+    assert "build h02b7777_0 is unavailable on Linux ARM64" in row["note"]
+    assert row["note"].endswith("/issues/2971.")
+    assert _row(document, "whatshap")["can_install"] is True
+
+    code, refused = _json(capsys, "tools", "install", "longphase")
+    assert code != 0
+    assert row["note"] in json.dumps(refused)
+    assert not fake_pixi.installed("phasing")
+
+
+@pytest.mark.parametrize(
+    ("version", "build"), [("2.1.1", "h02b7777_1"), ("2.1.2", "h02b7777_0")]
+)
+def test_2971_a_relocked_longphase_is_offered_again(
+    lock_longphase, capsys, version, build
+):
+    lock_longphase("2.1.1", "h02b7777_0")
+    _json(capsys, "tools", "list")
+    lock_longphase(version, build)
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert (row["status"], row["can_install"]) == ("missing", True)
+
+
+posix_path_tool = pytest.mark.skipif(
+    HOST_IS_WINDOWS, reason="PATH lookup as Linux can't find a batch file"
+)
+
+
+@posix_path_tool
+def test_2971_a_longphase_installed_between_reports_is_found(lock_longphase, host):
+    from wgsextract_cli.core.dependency_checks import check_all_dependencies
+
+    def report() -> dict:
+        return check_all_dependencies([], ["longphase"])["optional"][0]
+
+    lock_longphase("2.1.1", "h02b7777_0")
+    assert report()["path"] is None
+    # No cache clearing: a server process outlives an install in a terminal.
+    working = _echo_tool(host, "longphase", "LongPhase Ver 2.1.1")
+
+    row = report()
+    assert (row["path"], row["version"]) == (str(working), "LongPhase Ver 2.1.1")
+
+
+@posix_path_tool
+def test_2971_a_working_longphase_does_not_unlock_the_broken_install(
+    lock_longphase, host, fake_pixi, capsys
+):
+    from wgsextract_cli.commands.call.phasing import choose_phaser
+
+    lock_longphase("2.1.1", "h02b7777_0")
+    working = _echo_tool(host, "longphase", "LongPhase Ver 2.1.1")
+    clear_tool_caches()
+
+    code, refused = _json(capsys, "tools", "install", "longphase")
+    assert "build h02b7777_0 is unavailable on Linux ARM64" in json.dumps(refused)
+    assert "/issues/2971." in json.dumps(refused)
+    assert code != 0 and not fake_pixi.installed("phasing")
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert (row["status"], row["path"]) == ("installed", str(working))
+    assert choose_phaser(None, "ont") == "longphase"
+
+
+def _conda_longphase(prefix: Path, build: str) -> Path:
+    """LongPhase in ``prefix`` as conda installs it, with its package record."""
+    record = prefix / "conda-meta" / f"longphase-2.1.1-{build}.json"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(
+        json.dumps(
+            {
+                "name": "longphase",
+                "version": "2.1.1",
+                "build": build,
+                "subdir": "linux-aarch64",
+            }
+        ),
+        encoding="utf-8",
+    )
+    return _echo_tool(prefix / "bin", "longphase", "LongPhase Ver 2.1.1")
+
+
+@posix_path_tool
+def test_2971_a_broken_longphase_on_path_is_reported_after_a_repaired_install(
+    lock_longphase, host, fake_pixi, tmp_path, capsys, monkeypatch
+):
+    from wgsextract_cli.commands.call.phasing import choose_phaser
+    from wgsextract_cli.core.errors import WGSExtractError
+
+    lock_longphase("2.1.1", "h02b7777_1")
+    _conda_longphase(fake_pixi.root / "envs" / "phasing", "h02b7777_1")
+    broken = _conda_longphase(tmp_path / "conda", "h02b7777_0")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(broken.parent), str(host)]))
+    clear_tool_caches()
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert row["path"] is None and "h02b7777_0" in row["version"]
+    assert (row["status"], row["can_install"]) == ("missing", True)
+
+    code, conflict = _json(capsys, "tools", "install", "longphase")
+    assert code != 0 and fake_pixi.installed("phasing")
+    message = conflict["error"]["message"]
+    assert str(broken) in message and "/issues/2971." in message
+    assert "off PATH" in message
+    with pytest.raises(WGSExtractError, match="h02b7777_0 is unavailable"):
+        choose_phaser(None, "ont")
+
+    # The remedy the message names.
+    monkeypatch.setenv("PATH", str(host))
+    clear_tool_caches()
+    code, installed = _json(capsys, "tools", "install", "longphase")
+    assert code == 0 and "-e phasing" in installed["details"]["path"]
+    assert choose_phaser(None, "ont") == "longphase"
+
+
+@posix_path_tool
+@pytest.mark.parametrize("build", ["h02b7777_0", "h02b7777_1"])
+@pytest.mark.parametrize("lock", [None, "not: [a lock"])
+def test_2971_an_unknown_lock_ignores_the_installed_longphase(
+    lock_longphase, host, tmp_path, monkeypatch, lock, build
+):
+    from wgsextract_cli.core.optional_tools import unavailable_reason
+
+    if lock is not None:
+        (tmp_path / "checkout" / "pixi.lock").write_text(lock, encoding="utf-8")
+    executable = _conda_longphase(tmp_path / "conda", build)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(executable.parent), str(host)]))
+    clear_tool_caches()
+
+    assert unavailable_reason("longphase") is None

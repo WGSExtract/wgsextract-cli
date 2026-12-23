@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -30,6 +31,7 @@ from wgsextract_cli.core.paths import (
     stat_identity_time_ns,
 )
 from wgsextract_cli.core.results import warn
+from wgsextract_cli.core.storage_placement import reliable_change_times
 from wgsextract_cli.core.utils import WGSExtractError
 
 _METHOD = "trust-on-first-use"
@@ -40,6 +42,9 @@ _DIGEST_CACHE_MAX = 256
 _MAX_UNSTABLE_HASH_RETRIES = 2
 _DIGEST_CACHE: OrderedDict[DigestCacheKey, str] = OrderedDict()
 _DIGEST_CACHE_LOCK = threading.Lock()
+# File times advance in steps: 15.6 ms on Windows, up to 10 ms on Linux.
+_FILE_TIME_STEP_NS = 20_000_000
+_WINDOWS_EPOCH_NS = 11_644_473_600 * 10**9
 
 
 def _same_file_snapshot(first: os.stat_result, second: os.stat_result) -> bool:
@@ -94,8 +99,26 @@ def _path_change_time(resolved: str, expected: os.stat_result) -> int | None:
         os.close(fd)
 
 
+def _change_time_ns(change_time: int) -> int:
+    """A digest key's change time as nanoseconds since 1970."""
+    if sys.platform == "win32":
+        return change_time * 100 - _WINDOWS_EPOCH_NS
+    return change_time
+
+
+def _outlast_file_time_step(change_time: int) -> None:
+    """Wait until a later write to a file changed at ``change_time`` must get a
+    later time. A same-size rewrite within one step would look unchanged."""
+    remaining = _change_time_ns(change_time) + _FILE_TIME_STEP_NS - time.time_ns()
+    if remaining > 0:
+        time.sleep(min(remaining, _FILE_TIME_STEP_NS) / 1e9)
+
+
 def digest_cache_key(path: Path) -> DigestCacheKey | None:
-    """Stat-validated cache key for a local regular file, or None when uncacheable."""
+    """Stat-validated cache key for a local regular file, or None when uncacheable.
+
+    Bytes read after this returns belong to the key for as long as it matches.
+    """
     try:
         resolved = str(path.resolve())
         info = os.stat(resolved)
@@ -106,6 +129,7 @@ def digest_cache_key(path: Path) -> DigestCacheKey | None:
     change_time = _path_change_time(resolved, info)
     if change_time is None:
         return None
+    _outlast_file_time_step(change_time)
     return (
         resolved,
         info.st_dev,
@@ -114,6 +138,17 @@ def digest_cache_key(path: Path) -> DigestCacheKey | None:
         info.st_mtime_ns,
         stat_identity_time_ns(info),
         change_time,
+    )
+
+
+def _digest_reusable(key: DigestCacheKey) -> bool:
+    """Whether the key must change when the file does, so its digest may be kept.
+
+    FAT, network and unknown file systems can keep one time for seconds, and
+    ext4 with small inodes keeps whole seconds only.
+    """
+    return _change_time_ns(key[6]) % 10**9 != 0 and reliable_change_times(
+        [Path(key[0])]
     )
 
 
@@ -130,20 +165,21 @@ def _cached_file_sha256(dest: Path, cancel: CancelEvent | None) -> str:
             raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
         with reference_read(dest):
             key = digest_cache_key(dest)
-            if key is not None:
+            reusable = key is not None and _digest_reusable(key)
+            if key is not None and reusable:
                 with _DIGEST_CACHE_LOCK:
                     cached = _DIGEST_CACHE.get(key)
                     if cached is not None:
                         _DIGEST_CACHE.move_to_end(key)
                         return cached
-                before_stat = None
-            else:
-                before_stat = _try_stat(dest)
+            before_stat = _try_stat(dest) if key is None else None
         actual, _ = file_digest(dest, cancel)
         with reference_read(dest):
             if key is not None:
                 after_key = digest_cache_key(dest)
                 if after_key == key:
+                    if not reusable:
+                        return actual
                     with _DIGEST_CACHE_LOCK:
                         _DIGEST_CACHE[key] = actual
                         _DIGEST_CACHE.move_to_end(key)

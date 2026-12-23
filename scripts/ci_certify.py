@@ -45,6 +45,7 @@ from scripts.ci_changes import (  # noqa: E402
 )
 from scripts.ci_optional_tools import SUITES, selected_suites  # noqa: E402
 from scripts.ci_select_tests import ci_test_targets, os_selection, select_tests  # noqa: E402
+from scripts.ci_worker_lease import leased_test_memory  # noqa: E402
 
 
 def host_platform() -> str:
@@ -219,7 +220,9 @@ def pytest_worker_options(
         elif option.startswith("--maxprocesses="):
             maximum = option.partition("=")[2]
     if count is None:
-        if workers is None:
+        # A lease's own core count is a default, not a choice: leave it to the
+        # suite, which also fits it to the leased memory (#2977).
+        if workers is None and leased_test_memory(env) is None:
             try:
                 workers = int(env.get("PYTEST_XDIST_AUTO_NUM_WORKERS", ""))
             except ValueError:

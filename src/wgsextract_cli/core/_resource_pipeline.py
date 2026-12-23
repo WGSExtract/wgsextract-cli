@@ -222,6 +222,7 @@ def estimate_resources(
             estimate.memory,
         ),
         *disks,
+        *estimate.commit,
     ]
     if operation in {"align", "realign"} and not reference:
         resources.append(ResourceEstimate("disk", None, None, {}))

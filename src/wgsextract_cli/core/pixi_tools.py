@@ -615,6 +615,24 @@ def locked_for_platform(tool: str) -> bool | None:
     return PIXI_TOOL_PACKAGES.get(tool, tool) in packages
 
 
+def locks_conda_build(env: str, platform: str, build: str) -> bool:
+    """Whether this installation's own lockfile, the one ``tools install`` uses,
+    gives ``env`` on ``platform`` exactly the conda package ``build``
+    (name-version-build). Needs no Pixi."""
+    root = runtime.source_checkout_root()
+    if root is None:
+        return False
+    lockfile = root / "pixi.lock"
+    stamp = file_stamp(lockfile)
+    if stamp is None:
+        return False
+    with hold_metadata_lock(_metadata_lock):
+        files = pixi_lock.cached_locked_conda_files(lockfile, stamp)
+    return not files.get((env, platform), frozenset()).isdisjoint(
+        {f"{build}.conda", f"{build}.tar.bz2"}
+    )
+
+
 def _probe_environment(
     prefix: str, tool_names: list[str], windows: bool, allow_path: bool = False
 ) -> str | None:

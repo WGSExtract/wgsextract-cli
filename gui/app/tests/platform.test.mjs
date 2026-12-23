@@ -243,6 +243,26 @@ test("Tauri hands test harnesses the token only next to the port file they asked
   assert.match(lifecycle, /TryAddWithoutValidation\("x-gfc-token",\s*\$Token\)/);
 });
 
+test("issue #3008: a failed Tauri launch saves its reason and stops the backend before the app ends", async () => {
+  const source = (name) => readFile(new URL(`../web/packagers/tauri/src/${name}`, import.meta.url), "utf8").catch(() => "");
+  const main = await source("main.rs");
+  const failure = await source("startup_failure.rs");
+  const wrapper = failure.slice(failure.indexOf("fn recording"), failure.indexOf("fn save"));
+
+  // All of setup is covered, window creation included: nothing it does with `?` escapes the wrapper.
+  assert.match(main, /\.setup\(startup_failure::recording\(/);
+  assert.equal([...main.matchAll(/\.setup\(/g)].length, 1);
+  assert.match(failure, /app\.path\(\)\.app_log_dir\(\)/);
+  assert.ok(
+    wrapper.indexOf("save(app") > 0 && wrapper.indexOf("save(app") < wrapper.indexOf("backend.terminate()"),
+    "the reason is saved before the wait for the backend to stop",
+  );
+  // Left to Tauri's panic, a launch that fails before it has a window never ends on Windows.
+  assert.match(failure, /const EXIT_CODE: i32 = 101;/);
+  assert.match(wrapper, /backend\.terminate\(\);\s*\}\s*exit\(EXIT_CODE\);/);
+  assert.match(main, /let exit = \|code\| std::process::exit\(code\);/);
+});
+
 test("Tauri updater menu follows platform menu conventions", async () => {
   const menuRs = await readFile(new URL("../web/packagers/tauri/src/menu.rs", import.meta.url), "utf8");
   const mainRs = await readFile(new URL("../web/packagers/tauri/src/main.rs", import.meta.url), "utf8");

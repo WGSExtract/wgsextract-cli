@@ -204,9 +204,10 @@ type Service struct {
 	inflight   *inflightScan
 	bgClosed   bool
 
-	bgCtx    context.Context
-	bgCancel context.CancelFunc
-	bgWG     sync.WaitGroup
+	bgCtx          context.Context
+	bgCancel       context.CancelFunc
+	bgWG           sync.WaitGroup
+	ownershipProbe chan struct{}
 
 	diskWriteMu  sync.Mutex
 	flushTimerMu sync.Mutex
@@ -256,10 +257,11 @@ func NewService(opts Options) *Service {
 	opts.ReferenceRoots = append([]string(nil), opts.ReferenceRoots...)
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	svc := &Service{
-		opts:     opts,
-		cache:    newScanCache(),
-		bgCtx:    bgCtx,
-		bgCancel: bgCancel,
+		opts:           opts,
+		cache:          newScanCache(),
+		bgCtx:          bgCtx,
+		bgCancel:       bgCancel,
+		ownershipProbe: make(chan struct{}, 1),
 	}
 	if strings.TrimSpace(opts.CacheDir) != "" {
 		svc.cache.onDirty = svc.scheduleDiskFlush
@@ -3036,6 +3038,7 @@ type mutationInventory struct {
 	reg                  *RegistryFile
 	regStamp             *FileStamp
 	regLoadedRevision    string
+	ownershipTransferred bool
 	lib                  *Library
 	locations            map[string]string
 	stamps               map[string]FileStamp
@@ -4405,7 +4408,7 @@ func (s *Service) assembleLibrary(
 ) (*Library, map[string]string, map[string]FileStamp, assembledMeta) {
 	// Collect all MyGenomesEntry overlays from scanned directories.
 	var allOverlays []*MyGenomesEntry
-	catalogByFolder := make(map[string]*MyGenomesEntry)
+	catalogByFolder := make(map[string]*MyGenomesEntry) // PathKey(folder) -> catalog
 	unreadableByFolder := make(map[string]bool)
 	unreadableCatalogs := make(map[string]bool) // folder -> onlineOnly
 	workspaceStamps := make(map[string]*FileStamp)
@@ -4440,7 +4443,7 @@ func (s *Service) assembleLibrary(
 			if sd.entry.Catalog.Entry != nil {
 				ov := sd.entry.Catalog.Entry
 				allOverlays = append(allOverlays, ov)
-				catalogByFolder[sd.entry.Path] = ov
+				catalogByFolder[PathKey(sd.entry.Path)] = ov
 				pid := PathID(ov.Folder)
 				if !ov.Removed {
 					for _, cf := range ov.Files {
@@ -4493,7 +4496,7 @@ func (s *Service) assembleLibrary(
 			}
 			return p
 		}
-		ov := catalogByFolder[ownerPath]
+		ov := catalogByFolder[PathKey(ownerPath)]
 		name := defaultName
 		var note, relationship, firstTested string
 		if ov != nil {
@@ -4571,7 +4574,7 @@ func (s *Service) assembleLibrary(
 				anyUnreadable = true
 			}
 			if nearest == nil {
-				if ov, ok := catalogByFolder[cur]; ok {
+				if ov, ok := catalogByFolder[PathKey(cur)]; ok {
 					nearest = ov
 					nearestFolder = cur
 				}
@@ -4670,7 +4673,7 @@ func (s *Service) assembleLibrary(
 					isAssigned = false
 					targetPersonID = ""
 				} else if targetOwner != "" {
-					if ov := catalogByFolder[targetOwner]; ov != nil && ov.Removed {
+					if ov := catalogByFolder[PathKey(targetOwner)]; ov != nil && ov.Removed {
 						isAssigned = false
 						targetPersonID = ""
 					}
@@ -5056,6 +5059,9 @@ func (s *Service) assembleLibrary(
 		people = append(people, *p)
 	}
 	SortPeople(people)
+	if normMG != "" && len(allOverlays) > 1 {
+		markOwnershipConflicts(people, locationsByID, personOverlay, catalogByFolder)
+	}
 
 	if unassigned == nil {
 		unassigned = []LibraryFile{}
@@ -5200,6 +5206,9 @@ func preEnrichFileMap(f LibraryFile) map[string]any {
 	}
 	if f.Primary {
 		m["primary"] = true
+	}
+	if f.OwnershipConflict {
+		m["ownership_conflict"] = true
 	}
 	if f.Build != "" {
 		m["build"] = f.Build

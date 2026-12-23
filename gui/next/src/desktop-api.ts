@@ -23,6 +23,7 @@ export interface DesktopRequestInit extends DesktopFetchInit {
 
 export interface DesktopProblem {
   code?: string;
+  reason?: string;
   message?: string;
   field?: string;
   path?: string;
@@ -34,27 +35,18 @@ export interface DesktopProblem {
 export class DesktopApiError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly reason?: string;
   readonly field?: string;
   readonly path?: string;
   readonly consent?: DownloadConsent;
   readonly onlineOnly?: OnlineOnlyDisclosure;
   readonly folderDiagnostic?: LibraryRootDiagnostic;
 
-  constructor(
-    status: number,
-    options: {
-      code?: string;
-      message?: string;
-      field?: string;
-      path?: string;
-      consent?: DownloadConsent;
-      onlineOnly?: OnlineOnlyDisclosure;
-      folderDiagnostic?: LibraryRootDiagnostic;
-    } = {}
-  ) {
+  constructor(status: number, options: DesktopProblem = {}) {
     super(options.message ?? `Request failed (${status})`);
     this.status = status;
     this.code = options.code;
+    this.reason = options.reason;
     this.field = options.field;
     this.path = options.path;
     this.consent = options.consent;
@@ -165,6 +157,7 @@ export async function desktopProblem(response: Response): Promise<DesktopProblem
       : undefined;
   return {
     code: nestedCode ?? flatCode,
+    ...(typeof nested?.reason === "string" ? { reason: nested.reason } : {}),
     message: nestedMessage ?? flatMessage,
     field,
     path,

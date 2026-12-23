@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,14 @@ from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.ref_library import download_manifest
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import CommandResult, collecting
+
+
+@pytest.fixture(autouse=True)
+def _reliable_change_times(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests cover reuse, whatever file system the test folder is on."""
+    monkeypatch.setattr(
+        download_manifest, "reliable_change_times", lambda _paths: True, raising=False
+    )
 
 
 def _write_fasta_and_manifest(
@@ -295,3 +305,125 @@ def test_file_digest_and_verify_detect_file_replacement_mid_hash(
         with pytest.raises(OSError, match="File changed while computing SHA-256"):
             download_manifest.verify_if_recorded(fasta)
     assert always_attempts == download_manifest._MAX_UNSTABLE_HASH_RETRIES + 1
+
+
+def _report_change_time(
+    monkeypatch: pytest.MonkeyPatch, file: Path, change_time: Callable[[], int]
+) -> None:
+    """Give ``file`` the change time that a coarser file system would report."""
+    info = file.stat()
+    target = (info.st_dev, info.st_ino)
+
+    def coarse(real: Callable[..., os.stat_result]) -> Callable[..., os.stat_result]:
+        def read(*args: Any, **kwargs: Any) -> os.stat_result:
+            found = real(*args, **kwargs)
+            if (found.st_dev, found.st_ino) != target:
+                return found
+            fields, extra = found.__reduce__()[1]
+            return os.stat_result(fields, {**extra, "st_ctime_ns": change_time()})
+
+        return read
+
+    monkeypatch.setattr(os, "stat", coarse(os.stat))
+    monkeypatch.setattr(os, "fstat", coarse(os.fstat))
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_1901_same_size_rewrite_within_one_file_time_step_is_hashed_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    """Windows file times advance every 15.6 ms, so two quick writes can share one."""
+    download_manifest.clear_digest_cache()
+    good, bad = b">chr1\nACGTACGT\n", b">chr1\nTTTTTTTT\n"
+    fasta, _manifest = _write_fasta_and_manifest(tmp_path / "genomes", "hg38.fa", good)
+    step = 15_625_000
+    clock = 1_800_000_000 * 10**9 // step * step
+    change_time = 0
+
+    def write(content: bytes) -> None:
+        nonlocal change_time
+        fasta.write_bytes(content)
+        stamp = clock // step * step
+        os.utime(fasta, ns=(stamp, stamp))
+        change_time = (
+            stamp // 100 + 116_444_736_000_000_000 if platform == "win32" else stamp
+        )
+
+    def sleep(seconds: float) -> None:
+        nonlocal clock
+        clock += round(seconds * 1e9)
+
+    monkeypatch.setattr(download_manifest.sys, "platform", platform)
+    _report_change_time(monkeypatch, fasta, lambda: change_time)
+    monkeypatch.setattr(download_manifest, "fd_change_time", lambda _fd: change_time)
+    # POSIX's own change time would tell the two writes apart.
+    monkeypatch.setattr(download_manifest, "stat_identity_time_ns", lambda _info: 0)
+    monkeypatch.setattr(time, "time_ns", lambda: clock)
+    monkeypatch.setattr(time, "sleep", sleep)
+
+    write(good)
+    assert download_manifest.verify_if_recorded(fasta) is True
+    write(bad)
+    try:
+        download_manifest.verify_if_recorded(fasta)
+    except WGSExtractError as error:
+        assert "does not match the SHA-256" in str(error)
+    else:
+        pytest.fail("changed bytes passed the check of the bytes they replaced")
+    write(good)
+    try:
+        assert download_manifest.verify_if_recorded(fasta) is True
+    except WGSExtractError as error:
+        pytest.fail(f"restored bytes were refused: {error}")
+
+
+@pytest.mark.parametrize(
+    ("phase", "reliable"),
+    [(0, True), (300_000_000, False)],
+    ids=["whole-seconds", "unknown-file-system"],
+)
+def test_1901_rewrites_within_a_two_second_file_time_are_hashed_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: int, reliable: bool
+) -> None:
+    """FAT keeps times in steps of two seconds, far longer than any wait."""
+    download_manifest.clear_digest_cache()
+    good, bad = b">chr1\nACGTACGT\n", b">chr1\nTTTTTTTT\n"
+    fasta, _manifest = _write_fasta_and_manifest(tmp_path / "genomes", "hg38.fa", good)
+    step = 2 * 10**9
+    clock = 1_800_000_000 * 10**9 + phase
+    stamp = clock
+
+    def write(content: bytes) -> None:
+        nonlocal clock, stamp
+        clock += 100_000_000
+        stamp = (clock - phase) // step * step + phase
+        fasta.write_bytes(content)
+        os.utime(fasta, ns=(stamp, stamp))
+
+    def sleep(seconds: float) -> None:
+        nonlocal clock
+        clock += round(seconds * 1e9)
+
+    monkeypatch.setattr(download_manifest.sys, "platform", "linux")
+    _report_change_time(monkeypatch, fasta, lambda: stamp)
+    monkeypatch.setattr(download_manifest, "stat_identity_time_ns", lambda _info: 0)
+    monkeypatch.setattr(
+        download_manifest,
+        "reliable_change_times",
+        lambda _paths: reliable,
+        raising=False,
+    )
+    monkeypatch.setattr(time, "time_ns", lambda: clock)
+    monkeypatch.setattr(time, "sleep", sleep)
+
+    write(good)
+    first = download_manifest.digest_cache_key(fasta)
+    assert download_manifest.verify_if_recorded(fasta) is True
+    write(bad)
+    assert download_manifest.digest_cache_key(fasta) == first
+    try:
+        download_manifest.verify_if_recorded(fasta)
+    except WGSExtractError as error:
+        assert "does not match the SHA-256" in str(error)
+    else:
+        pytest.fail("changed bytes passed the check of the bytes they replaced")

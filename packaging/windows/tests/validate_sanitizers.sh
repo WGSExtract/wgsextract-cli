@@ -19,11 +19,31 @@ printf '%s  %s\n' 158c271e4e2986bb2dd11283b640edc10c56695b293df77a109ce994803037
 mkdir -p "$build"
 exec > >(tee "$build/validation.log") 2>&1
 tar -xjf "$archive" --strip-components=1 -C "$build"
-for name in 0001-bounded-cram-stop-copy 0002-vector-bam-sequence-packing 1.25/0003-reuse-cram-buffers; do
-    patch --batch --forward -p1 -d "$build" < "$root/packaging/windows/recipes/htslib/patches/$name.patch"
-done
+recipe="$root/packaging/windows/recipes/htslib"
+# Read the recipe's source.patches block in order. Refuse an unsupported
+# format rather than quietly testing only some of the patches.
+if ! patches=$(awk '
+    /^source:[[:space:]]*$/ { source = 1; next }
+    /^[^#[:space:]]/ { source = patches = 0 }
+    source && /^  patches:[[:space:]]*$/ { patches = 1; next }
+    patches && /^[[:space:]]*(#.*)?$/ { next }
+    patches && /^  [^[:space:]]/ { patches = 0 }
+    patches {
+        if ($0 !~ /^    - [^[:space:]]+\.patch([[:space:]]+#.*|[[:space:]]*)$/)
+            exit 2
+        print $2
+    }
+' "$recipe/recipe.yaml") || [[ -z $patches ]]; then
+    echo "Expected a block list of patch paths under source.patches in $recipe/recipe.yaml" >&2
+    exit 2
+fi
+while IFS= read -r name; do
+    printf 'Applying recipe patch %s\n' "$name"
+    patch --batch --forward -p1 -d "$build" < "$recipe/$name"
+done <<< "$patches"
 cd "$build"
-flags=(-O2 -g -march=x86-64-v2 -DHTS_ALLOW_UNALIGNED=0 '-fsanitize=address,undefined' -fno-sanitize-recover=all -fno-omit-frame-pointer)
+flags=(-O2 -g -DHTS_ALLOW_UNALIGNED=0 '-fsanitize=address,undefined' -fno-sanitize-recover=all -fno-omit-frame-pointer)
+if [[ $(gcc -dumpmachine) == x86_64-* ]]; then flags+=(-march=x86-64-v2); fi
 # Verify the macro selecting the glibc test path before the expensive build.
 printf '#include <features.h>\n#if !defined(__GLIBC__) || !defined(__SANITIZE_ADDRESS__)\n#error Requires glibc and GCC ASan\n#endif\nint main(void){return 0;}\n' > capability.c
 gcc "${flags[@]}" capability.c -o capability
@@ -41,6 +61,15 @@ for test in cram_stop bam_seq cram_buffers; do
     make -f validation.mk validation CC=gcc CFLAGS="${flags[*]}" TEST="$tests/$test.c" OUTPUT="$test"
     "./$test"
 done
+make -f validation.mk validation CC=gcc CFLAGS="${flags[*]}" \
+    TEST="$tests/cram_reference_paths.c" OUTPUT=cram_reference_paths
+reference_dir="$build/reference-paths"
+printf -v component 'segment-%080d' 0
+while (( ${#reference_dir} <= 1100 )); do
+    reference_dir+="/$component"
+done
+mkdir -p "$reference_dir"
+(cd "$reference_dir" && "$build/cram_reference_paths")
 "$tests/validate_cache.sh" "$build" "$build/cache-invariants"
 for probe in uaf bounds; do
     status=0

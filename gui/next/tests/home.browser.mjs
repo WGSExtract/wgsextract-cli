@@ -9,7 +9,7 @@ import test, { after } from "node:test";
 import { assertMainFits, launchBrowser as openBrowser, slugFor } from "./browser.mjs";
 import { choosePersonAction } from "./person-menu.mjs";
 import { startPreview } from "./preview.mjs";
-import { withPausedPollClock } from "./poll-clock.mjs";
+import { advancePoll } from "./poll-clock.mjs";
 
 const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
@@ -21,35 +21,6 @@ const personId = "a".repeat(32);
 const fileId = "b".repeat(64);
 const personPage = `/next/people/${slugFor(personId)}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
-
-async function advancePoll(
-  page,
-  getCount,
-  urlPattern,
-  expectedIntervalMs = 5_000,
-  maxBudgetMs = expectedIntervalMs + 1_000
-) {
-  const before = getCount();
-  const response = page.waitForResponse(urlPattern, { timeout: 5_000 });
-  try {
-    await withPausedPollClock(page, maxBudgetMs, async (advanced) => {
-      while (getCount() === before && advanced < maxBudgetMs) {
-        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-        if (getCount() > before) break;
-        const step = Math.min(1_000, maxBudgetMs - advanced);
-        await page.clock.fastForward(step);
-        advanced += step;
-      }
-      // Fake time drives the timer, not the real network hop to the fixture server.
-      // Let the armed response wait finish before checking its server-side counter.
-      await response;
-      assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    });
-  } catch (error) {
-    void response.catch(() => undefined);
-    throw error;
-  }
-}
 
 test(
   "#2873: bounded poll clock rejects late timers but permits delayed real delivery",
@@ -90,6 +61,40 @@ test(
         await page.evaluate(() => new Promise((resolve) => globalThis.setTimeout(resolve, 25)));
       });
     }
+  }
+);
+
+test(
+  "#3032: advancePoll doesn't take a poll that is still unanswered for the next one",
+  { timeout: 20_000 },
+  async (t) => {
+    let reads = 0;
+    const server = createHttpServer((request, response) => {
+      if (request.url !== "/poll") return response.end("<html><body></body></html>");
+      reads += 1;
+      setTimeout(() => response.end("polled"), 500);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => server.close());
+    const url = `http://127.0.0.1:${server.address().port}`;
+    const browser = await openBrowser(t);
+    const page = await browser.newPage();
+    await page.clock.install();
+    await page.goto(url);
+    const sent = page.waitForRequest(`${url}/poll`);
+    await page.evaluate(() => {
+      // Like the jobs store: the next poll is scheduled only once this one has been answered.
+      const poll = async () => {
+        await (await fetch("/poll")).text();
+        globalThis.setTimeout(() => void poll(), 5_000);
+      };
+      void poll();
+    });
+    await sent;
+    while (reads === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await advancePoll(page, () => reads, `${url}/poll`);
+    assert.equal(reads, 2);
   }
 );
 
@@ -2897,6 +2902,106 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   const gvcf = review.getByRole("listitem").filter({ hasText: "blocks.g.vcf" });
   await gvcf.getByText("Comparison is available for small single-sample VCFs", { exact: false }).waitFor();
   assert.equal(await gvcf.getByRole("button", { name: "Compare genotypes" }).count(), 0);
+});
+
+async function expectOwnershipProblem(form, reason) {
+  const alert = form.getByRole("alert");
+  await alert.waitFor();
+  assert.match(await alert.innerText(), reason);
+  assert.match(await alert.innerText(), /Original\/genome-config\.toml/);
+  assert.equal(await form.getByRole("button", { name: "Refresh library" }).count(), 0);
+}
+
+test("#3029: Move file offers the displayed owner only for conflicting catalog claims", async (t) => {
+  const { url, people } = await sharedRealEditsPreview(t, { assignable: true });
+  const page = await (await openBrowser(t)).newPage();
+  for (const conflict of [false, true]) {
+    people[0].files[0].ownership_conflict = conflict;
+    await page.goto(`${url}${personPage}`);
+    await page.getByLabel("Actions for fixture.cram").click();
+    await page.getByRole("button", { name: "Move to another person…" }).click();
+    const dialog = page.getByRole("dialog");
+    const target = dialog.getByRole("combobox");
+    await target.waitFor();
+    const options = await target.locator("option").allTextContents();
+    assert.ok(options.includes("Bob"), `Missing other person in ${options}`);
+    assert.equal(options.includes(people[0].name), conflict, `Move targets: ${options}`);
+    if (!conflict) continue;
+    await target.selectOption(personId);
+    const request = page.waitForRequest(`**/v1/library/files/${fileId}/person`);
+    await dialog.getByRole("button", { name: "Move file", exact: true }).click();
+    assert.equal((await request).postDataJSON().person_id, personId);
+  }
+});
+
+test("#3029: Move file offers the displayed owner when the list may omit another claim", async (t) => {
+  const { url, people } = await sharedRealEditsPreview(t, { assignable: true });
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/library?include_unlisted=1", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), truncated: true } });
+  });
+  await page.goto(`${url}${personPage}`);
+  await page.getByLabel("Actions for fixture.cram").click();
+  await page.getByRole("button", { name: "Move to another person…" }).click();
+  const target = page.getByRole("dialog").getByRole("combobox");
+  await target.waitFor();
+  const options = await target.locator("option").allTextContents();
+  assert.ok(options.includes(people[0].name), `Truncated move targets: ${options}`);
+  await target.selectOption(personId);
+  assert.equal(await target.inputValue(), personId);
+});
+
+test("#2998: Move file names unrestored catalogs and offers a refresh", async (t) => {
+  const { url } = await sharedRealEditsPreview(t, { assignable: true });
+  const page = await (await openBrowser(t)).newPage();
+  await page.route(`**/v1/library/files/${fileId}/person`, (route) =>
+    route.fulfill({
+      status: 500,
+      json: {
+        error: { code: "ownership_restore_failed", reason: "restore_failed", path: "Original/genome-config.toml" },
+      },
+    })
+  );
+  await page.goto(`${url}${personPage}`);
+  await page.getByLabel("Actions for fixture.cram").click();
+  await page.getByRole("button", { name: "Move to another person…" }).click();
+  await page.getByRole("button", { name: "Move file", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  assert.match(await dialog.getByRole("alert").innerText(), /Original\/genome-config\.toml.*move the file again/i);
+  await dialog.getByRole("button", { name: "Refresh library" }).waitFor();
+});
+
+test("#2998: Add file identifies the online-only catalog blocking assignment", async (t) => {
+  const { url } = await sharedRealEditsPreview(t, { assignable: true });
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/library/register", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: { code: "library_truncated", reason: "online_only", path: "Original/genome-config.toml" } },
+    })
+  );
+  await page.goto(`${url}/next/`);
+  await page.getByRole("link", { name: "Choose a person", exact: true }).click();
+  await page.getByLabel("Whose is it?").selectOption({ label: "Bob" });
+  await page.getByRole("button", { name: "Add file", exact: true }).click();
+  await expectOwnershipProblem(page.getByRole("main"), /available offline/i);
+});
+
+test("#2998: Move file identifies the unreadable catalog blocking reassignment", async (t) => {
+  const { url } = await sharedRealEditsPreview(t, { assignable: true });
+  const page = await (await openBrowser(t)).newPage();
+  await page.route(`**/v1/library/files/${fileId}/person`, (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: { code: "library_truncated", reason: "unreadable", path: "Original/genome-config.toml" } },
+    })
+  );
+  await page.goto(`${url}${personPage}`);
+  await page.getByLabel("Actions for fixture.cram").click();
+  await page.getByRole("button", { name: "Move to another person…" }).click();
+  await page.getByRole("button", { name: "Move file", exact: true }).click();
+  await expectOwnershipProblem(page.getByRole("dialog"), /couldn’t read/i);
 });
 
 test(

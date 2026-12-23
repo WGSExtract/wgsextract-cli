@@ -79,9 +79,13 @@ coordinator = shutil.which("agent-coord")
 if release and not coordinator:
     raise ValueError("Remote macOS release certification requires agent-coord")
 workers = request["workers"]
-if workers is None:
+default_workers = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS", "")
+# As scripts/ci_worker_lease.py: a lease's own core count is a default, not a choice.
+leased = (default_workers == os.environ.get("COMPUTE_LEASE_CORES")
+          and os.environ.get("COMPUTE_LEASE_MEM", "").isdecimal())
+if workers is None and not leased:
     try:
-        workers = int(os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS", ""))
+        workers = int(default_workers)
     except ValueError:
         pass
 cores = workers or 4

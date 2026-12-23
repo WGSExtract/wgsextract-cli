@@ -1747,6 +1747,7 @@ def test_2977_certification_worker_default_is_resolved_on_execution_host(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     (tmp_path / "test_count.py").write_text(
         "def test_count(request):\n"
         "    assert request.config.workerinput['workercount'] <= 4\n",
@@ -1785,6 +1786,8 @@ def test_2977_certifier_worker_precedence_is_attested_in_log(
     expected: int,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("COMPUTE_LEASE_CORES", raising=False)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", environment)
     (tmp_path / "conftest.py").write_text(
         "from tests.conftest import pytest_configure, pytest_unconfigure, pytest_xdist_auto_num_workers\n",
@@ -1795,9 +1798,10 @@ def test_2977_certifier_worker_precedence_is_attested_in_log(
         f"    assert request.config.workerinput['workercount'] == {expected}\n",
         encoding="utf-8",
     )
+    root = Path(__file__).resolve().parents[1]
+    imports = " ".join(shlex.quote(str(path)) for path in (root, root / "src"))
     (tmp_path / "pytest.ini").write_text(
-        f"[pytest]\npythonpath = {shlex.quote(str(Path(__file__).resolve().parents[1]))}\n",
-        encoding="utf-8",
+        f"[pytest]\npythonpath = {imports}\n", encoding="utf-8"
     )
     command = [
         sys.executable,
@@ -1852,9 +1856,10 @@ def test_2977_addopts_worker_options_survive_the_task_logical_default(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
     monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "8")
+    root = Path(__file__).resolve().parents[1]
+    imports = " ".join(shlex.quote(str(path)) for path in (root, root / "src"))
     (tmp_path / "pytest.ini").write_text(
-        f"[pytest]\npythonpath = {shlex.quote(str(Path(__file__).resolve().parents[1]))}\n",
-        encoding="utf-8",
+        f"[pytest]\npythonpath = {imports}\n", encoding="utf-8"
     )
     (tmp_path / "conftest.py").write_text(
         "from tests.conftest import pytest_configure, pytest_unconfigure, pytest_xdist_auto_num_workers\n",

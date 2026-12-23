@@ -7,7 +7,7 @@ from tests.worker_resources import GIB, memory_worker_limit
 
 @pytest.mark.parametrize(
     ("available", "expected"),
-    [(0, 1), (2 * GIB, 1), (4 * GIB, 2), (6 * GIB, 4), (10 * GIB, 7)],
+    [(0, 1), (2 * GIB, 1), (4 * GIB, 3), (6 * GIB, 5), (10 * GIB, 9)],
 )
 def test_memory_worker_limit_reserves_controller_and_child_headroom(
     available: int, expected: int

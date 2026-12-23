@@ -149,6 +149,107 @@ class MappingMemory(NamedTuple):
         table and read-scaled transients can swap, slowly (#690)."""
         return self.index_resident + self.working + _PIPELINE_OVERHEAD_BYTES
 
+    def bwa_commit(self, gpu_bytes: int, collation: int = 0) -> "BwaCommit":
+        """Windows charges the WDDM device index and scratch as well as the
+        host buffers already in working memory (#1119, #2987). Include any
+        implicit dense SA in the device copy, too."""
+        device = self.index_resident + max(0, gpu_bytes - _GIB // 4) if gpu_bytes else 0
+        largest = self.overhead + max(
+            self.index_resident + self.working + device,
+            self.samblaster,
+            self.sort,
+            collation,
+        )
+        return BwaCommit(self.total + collation + device, largest, device)
+
+
+class BwaCommit(NamedTuple):
+    total: int
+    largest_process: int
+    device: int
+
+
+class CommitCheck(NamedTuple):
+    needed: int
+    available: int | None
+
+    @property
+    def short(self) -> bool:
+        return self.available is not None and self.needed > self.available
+
+
+class WindowsCommitLimits(NamedTuple):
+    system: int | None
+    job: int | None = None
+    process: int | None = None
+    job_unknown: bool = False
+
+    @property
+    def shared(self) -> int | None:
+        if self.system is None:
+            return None
+        return min(self.system, self.job) if self.job is not None else self.system
+
+    def budget(self, need: BwaCommit) -> CommitCheck:
+        """The tightest check. Each child gets its own process allowance."""
+        shared = self.shared
+        if self.process is not None and (
+            shared is None or self.process - need.largest_process < shared - need.total
+        ):
+            return CommitCheck(need.largest_process, self.process)
+        return CommitCheck(need.total, shared)
+
+
+class _PerformanceInformation(ctypes.Structure):
+    _fields_ = [
+        ("cb", ctypes.c_uint32),
+        ("CommitTotal", ctypes.c_size_t),
+        ("CommitLimit", ctypes.c_size_t),
+        ("CommitPeak", ctypes.c_size_t),
+        ("PhysicalTotal", ctypes.c_size_t),
+        ("PhysicalAvailable", ctypes.c_size_t),
+        ("SystemCache", ctypes.c_size_t),
+        ("KernelTotal", ctypes.c_size_t),
+        ("KernelPaged", ctypes.c_size_t),
+        ("KernelNonpaged", ctypes.c_size_t),
+        ("PageSize", ctypes.c_size_t),
+        ("HandleCount", ctypes.c_uint32),
+        ("ProcessCount", ctypes.c_uint32),
+        ("ThreadCount", ctypes.c_uint32),
+    ]
+
+
+def windows_commit_limits() -> WindowsCommitLimits:
+    """System and job headroom are shared; the process cap applies separately."""
+    if sys.platform != "win32":
+        return WindowsCommitLimits(None)
+    from ctypes import wintypes
+
+    from wgsextract_cli.core import _windows_job
+
+    job = _windows_job.memory_limits()
+    system = None
+    try:
+        info = _PerformanceInformation()
+        query = ctypes.WinDLL("psapi", use_last_error=True).GetPerformanceInfo
+        query.argtypes = (ctypes.POINTER(_PerformanceInformation), wintypes.DWORD)
+        query.restype = wintypes.BOOL
+        if (
+            query(ctypes.byref(info), ctypes.sizeof(info))
+            and info.PageSize
+            and info.CommitLimit
+        ):
+            system = max(0, info.CommitLimit - info.CommitTotal) * info.PageSize
+    except (AttributeError, OSError):
+        pass
+    try:
+        process = windows_available_commit()
+    except (AttributeError, OSError):
+        process = None
+    if job.process is not None:
+        process = min(process, job.process) if process is not None else job.process
+    return WindowsCommitLimits(system, job.remaining, process, job.unknown)
+
 
 class _WindowsMemoryStatus(ctypes.Structure):
     _fields_ = [

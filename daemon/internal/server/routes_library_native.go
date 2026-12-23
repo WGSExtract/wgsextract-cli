@@ -895,6 +895,12 @@ func (s *Server) writeNativeLibraryError(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if ae, ok := library.AsAPIError(err); ok {
+		if jobServerErrorShape && ae.Reason != "" {
+			writeJSON(w, ae.Status, map[string]any{"error": map[string]string{
+				"code": ae.Code, "message": ae.Message, "reason": ae.Reason, "path": ae.Path,
+			}})
+			return
+		}
 		writeHTTPError(w, &auth.HTTPError{
 			Status:  ae.Status,
 			Code:    ae.Code,

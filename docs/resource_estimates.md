@@ -1,5 +1,8 @@
 # CLI resource preflight and reusable estimates
 
+For measured peaks, wall times and limits with 8–10 GB free,
+see [Memory by step on a 16 GB computer](memory-profile-16gb.md).
+
 For measured Apple Silicon GATK PairHMM slice timings, see
 [NEON prototype evidence](hardware.md#experimental-apple-silicon-neon-pairhmm).
 These are not full-chromosome or whole-genome measurements and do not
@@ -310,6 +313,28 @@ at the risk of heavy swap. Explicit `--memory` is retained on an override;
 default/config memory is capped at 256M, subject to general sort limits.
 [Windows CUDA](windows.md#wgse-bwa-and-optional-nvidia-cuda) is automatic when
 RAM and commit both fit, and never bypasses either check.
+The BWA `commit` row compares the concurrent pipeline with the smaller of
+system commit remaining (limit minus current charge) and the current Windows
+job's remaining allowance. The estimate adds a device copy of the index
+and CUDA scratch to the RAM estimate, which already includes pinned host
+buffers, samblaster and sort. A separate `process commit` row compares the
+largest single stage against the memory available to a process, including
+any per-process limit. For launchers such as uv that put Python in a job
+its children do not inherit, a small Python process checks which limits
+the alignment tools inherit. If a nested job hides the limit, preflight
+notes this and checks the remaining system commit and any allowance
+reported by the programs that launched WGS Extract. An unknown job limit
+alone does not disable CUDA. If CUDA does not fit, the CPU fallback can
+reduce sort memory to 256M per thread to fit the commit budget. Low commit
+alone does not force CPU realignment to extract FASTQ files.
+
+The Windows check on hs38DH used 50,000 pairs of 150-base reads, or 15 million
+bases (15% of one `-K 100000000` batch). With 149M per sort thread, the CUDA
+estimate was 14.60 GiB for two workers and 14.78 GiB for three. Sampled private
+commit peaked at 11.20 and 11.37 GiB. That difference is not all spare memory:
+allowing for the [7.96 GB full-batch BWA measurement](hardware.md) leaves
+roughly 1.5 GiB of estimated margin. This was not a full-depth genome test.
+
 `--no-prefer-native-gpu` forces CPU on Windows. The manifest's
 `native_aligner_backend_reason`, `native_aligner_memory_estimate_bytes`,
 `native_aligner_memory_budget_bytes`, `native_aligner_sort_memory_requested`

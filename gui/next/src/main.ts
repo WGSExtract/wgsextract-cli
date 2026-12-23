@@ -1,5 +1,6 @@
 import { mount } from "svelte";
 import Root from "./Root.svelte";
+import { documentParsed } from "./document-parsed.ts";
 import enCoreCatalogue from "virtual:next-catalogue/en/core";
 import { ensureLocaleLoaded, installCatalogues, registerSectionLoaders, systemLocale } from "./locale.ts";
 import { preloadRoute } from "./route-loaders.ts";
@@ -37,7 +38,9 @@ registerSectionLoaders({
 });
 const initialLocale = systemLocale(navigator.languages);
 const initialTasks: Promise<unknown>[] = [
-  preloadRoute(routeFromLocation(location.pathname, location.search)).catch(() => undefined),
+  documentParsed()
+    .then(() => preloadRoute(routeFromLocation(location.pathname, location.search)))
+    .catch(() => undefined),
 ];
 if (initialLocale !== "en") {
   initialTasks.push(ensureLocaleLoaded(initialLocale).catch(() => undefined));

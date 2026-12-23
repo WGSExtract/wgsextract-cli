@@ -79,15 +79,13 @@ def references_removed(graph: ImportGraph, renames: dict[str, str], root: Path) 
             return True
     renamed_files = [Path(path).name for path in renames]
     for name in graph.files:
-        scan = graph.scans[name]
-        if scan is None:
+        text = graph.module_text[name]
+        if text is None:
             raise SyntaxError(f"cannot scan {graph.files[name]}")
-        if any(
-            kind == "statement" and missing(value) for kind, value in scan["ops"]
-        ) or any(
-            any(old in text for old in old_modules)
-            or any(file_name in text for file_name in renamed_files)
-            for text in scan["strings"]
+        if any(missing(value) for value in text.statements) or any(
+            any(old in string for old in old_modules)
+            or any(file_name in string for file_name in renamed_files)
+            for string in text.strings
         ):
             return True
     return False

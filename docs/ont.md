@@ -229,7 +229,9 @@ version 4 format, which uses BAM for intermediate groups. WGS Extract stops and 
 chunks and groups it would redo. Use `--force` or `--no-resume` only if you
 want to discard that work. Completed `reads realign` journals
 from v0.17.2 still work. Version 4 chunks can resume with or without a saved
-minimap2 index.
+minimap2 index. If a development build from before this check stopped after assembling the whole
+BAM or CRAM, a newer version leaves that file unchanged and asks for a restart:
+the saved progress holds only its size, which cannot prove what the file contains.
 
 Temporary space is then about the largest chunk's sort spills, or the
 largest group's. The output directory needs the output, plus a private index
@@ -958,6 +960,10 @@ wgsextract call phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa
   `phased_pct`, `phase_blocks` and `block_n50_bp` (block span = last minus
   first phased position, as `whatshap stats` measures it).
 - Linux and macOS only. LongPhase has no Intel-Mac build; WhatsHap is used there.
+  On Linux ARM64 the packaged LongPhase 2.1.1 (build `h02b7777_0`) never
+  finishes reading its options, so WGS Extract doesn't offer or run it
+  ([#2971, LongPhase ARM64 option parsing](https://github.com/WGSExtract/wgsextract-cli/issues/2971));
+  use `--phaser whatshap`.
 
 Measured on HG002 against the GIAB v4.2.1 phased benchmark
 (`whatshap compare`, all assessed pairs), 4 cores:

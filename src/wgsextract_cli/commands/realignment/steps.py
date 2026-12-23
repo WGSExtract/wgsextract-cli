@@ -537,7 +537,7 @@ def _run_steps(
             read_length=read_length,
             additional_ram_bytes=additional_ram_bytes,
         )
-    elif minimap2 and not job.gpu:
+    elif minimap2 and not job.gpu and not align_cmd.is_long_read(job):
         # Short reads with --aligner minimap2 (--preset sr).
         needs = _minimap2_needs(
             job,
@@ -592,6 +592,7 @@ def _run_steps(
             memory=memory,
         )
         if minimap2:
+            align_cmd.plan_minimap2_index(job, target)
             needs = _minimap2_needs(job, [job.r1], target, threads, memory)
     else:
         disk = _disk_requirements(

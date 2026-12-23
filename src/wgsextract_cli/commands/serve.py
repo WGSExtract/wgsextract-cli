@@ -29,6 +29,7 @@ from wgsextract_cli.core.config import (
     typed_settings,
 )
 from wgsextract_cli.core.folder_scope import is_disallowed_root_path, is_network_path
+from wgsextract_cli.core.process_registry import launch_program
 from wgsextract_cli.core.results import json_mode
 from wgsextract_cli.core.users_workspace import users_workspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -800,7 +801,8 @@ def _serve_go(
             mcp_discovery_file=private_mcp_discovery,
         )
         try:
-            proc = subprocess.Popen(
+            proc: subprocess.Popen[bytes] = launch_program(
+                subprocess.Popen,
                 cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL if ready_json else None,

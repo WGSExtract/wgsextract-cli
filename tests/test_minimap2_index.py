@@ -13,7 +13,10 @@ from wgsextract_cli import api
 from wgsextract_cli.api import RefIndexParams
 from wgsextract_cli.core.errors import UsageError
 
-pytestmark = needs_tools("samtools", "minimap2")
+pytestmark = [
+    needs_tools("samtools", "minimap2"),
+    pytest.mark.usefixtures("reference_memory_capacity"),
+]
 
 
 @pytest.fixture

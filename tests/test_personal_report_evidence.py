@@ -604,21 +604,28 @@ def test_2311_path_scrubber_handles_hostile_100k_inputs_linearly(
     expected_n = expected_prefix + unit * count_n
     expected_4n = expected_prefix + unit * count_4n
 
-    t0 = time.process_time()
-    for _ in range(5):
+    # Windows counts CPU time in 15.6 ms ticks, although it reports a resolution of
+    # 100 ns. Repeat the short input for at least 12 ticks, so one tick matters little.
+    minimum_ns = 200_000_000
+    rounds = cpu_n = 0
+    start = time.process_time_ns()
+    while cpu_n < minimum_ns and rounds < 1_000_000:
         actual_n = pr._scrub_absolute_paths(raw_n)
-    cpu_n = time.process_time() - t0
+        rounds += 1
+        cpu_n = time.process_time_ns() - start
+    assert cpu_n >= minimum_ns, f"{rounds} rounds took only {cpu_n} ns of CPU time"
 
-    t1 = time.process_time()
-    for _ in range(5):
+    start = time.process_time_ns()
+    for _ in range(rounds):
         actual_4n = pr._scrub_absolute_paths(raw_4n)
-    cpu_4n = time.process_time() - t1
+    cpu_4n = time.process_time_ns() - start
 
     assert actual_n == expected_n
     assert actual_4n == expected_4n
-    # O(N) scales ~4x from N to 4N; O(N^2) backtracking scales ~16x.
-    assert cpu_4n <= max(cpu_n * 10, 0.05), (
-        f"path scrubbing scaled super-linearly: N={cpu_n:.4f}s, 4N={cpu_4n:.4f}s"
+    # For the same rounds, O(N) takes ~4x from N to 4N; O(N^2) backtracking ~16x.
+    assert cpu_4n <= cpu_n * 10, (
+        f"path scrubbing scaled super-linearly over {rounds} rounds: "
+        f"N={cpu_n / 1e9:.4f}s, 4N={cpu_4n / 1e9:.4f}s"
     )
 
 

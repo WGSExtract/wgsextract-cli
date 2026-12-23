@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { assertMainFits, launchBrowser, settledBoundingBoxes } from "./browser.mjs";
+import { assertMainFits, launchBrowser, pressTab, settledBoundingBoxes } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/anneb4/", import.meta.url));
@@ -96,7 +96,7 @@ test(
     await page.keyboard.press("Space");
     const related = page.getByRole("dialog", { name: "Related tools", exact: true });
     await related.waitFor();
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(
       await related
         .getByRole("link")

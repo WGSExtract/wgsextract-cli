@@ -271,22 +271,25 @@ CPU, bounded by available memory, with `loadgroup` scheduling for both local
 selections and hosted runs. The same memory rule covers `-n auto`, `-n logical`,
 `just check`, `just ci` and certification. Certification defaults to at most four
 workers, chosen on the execution host (older remote workers retain their prior
-four-worker default). Explicit `-n N`, `PYTEST_XDIST_AUTO_NUM_WORKERS` and
+four-worker default). Explicit `-n N`, a `PYTEST_XDIST_AUTO_NUM_WORKERS` set by hand and
 certification `--workers N` remain overrides; an estimate exceeding available memory prints a
 warning rather than changing the requested count. Pytest's explicit numeric
 `-n`/`--numprocesses` and `--maxprocesses` options take precedence, followed by
 certification `--workers`, the xdist environment override, then the memory rule.
 The actual selected count is recorded in the hashed certification log.
 
-The resource coordinator exports `PYTEST_XDIST_AUTO_NUM_WORKERS` from `--cores`.
-That is an explicit count, not a memory-aware suggestion: on a 16 GB computer,
-reserve as many cores as you want pytest workers (for example two cores and
-4 GiB). The memory rule does not override such leases.
+The resource coordinator exports `PYTEST_XDIST_AUTO_NUM_WORKERS` from `--cores`
+and the leased memory as `COMPUTE_LEASE_MEM`. Pytest, local and remote
+certification (still at most four workers) and the desktop unit tests
+apply the memory rule to that lease, on every platform: four cores and 4 GiB
+start two or three pytest workers (Linux deducts what the lease already uses),
+four cores and 2 GiB start one. An environment count
+that differs from the leased cores was set by hand and is kept.
 
 ### Development on 16 GB
 
 Leave about 8–10 GB available and run the commands below one at a time; no worker
-tuning is needed. Automatic pytest counts reserve 1.25 GiB per worker plus 1 GiB
+tuning is needed. Automatic pytest counts reserve 1 GiB per worker plus 1 GiB
 for shared imports, the controller and transient children. The Python probe
 includes Linux cgroup v2 limits; it does not inspect cgroup v1 limits. Desktop unit tests use one Node helper for both UIs, with 0.75 GiB
 per worker plus 1 GiB reserved; explicit `--test-concurrency` still wins. On
@@ -300,26 +303,39 @@ Ubuntu/Windows queue smoke and Ubuntu Pixi refresh), Node unit tests 3 on Linux/
 and 2 on macOS. Browser scripts keep their existing one-worker (or two-worker
 `:fast`) settings.
 
-Measurements with cached dependencies and small test data:
+Measured on a 16 GB Apple silicon Mac with 12 cores and about 9 GB available.
+Nothing was swapped out, and about 6 GB stayed available throughout:
 
 | Command | Peak memory | Wall time |
 | :--- | :--- | :--- |
-| Locked Pixi dev install / both `npm ci --ignore-scripts` installs | 0.3 / 0.4 GiB | 5 / 8 s |
-| `pixi run lint` / `pixi run typecheck` | 0.2 / 2.2 GiB | 10 / 37 s |
-| `pixi run test-ci` (two workers) | 3.6 GiB charged to the process group | about 10 min |
-| `go test ./...` from `daemon/` | 1.1 GiB | 46 s |
-| Web UI build (`npm --prefix gui/app run build` then `build:next`) | 1.0 GiB | 14 s |
-| Native desktop build (`npm --prefix gui/app run tauri:build`) | 2.7 GiB | about 5 min |
-| Next unit tests under a 4 GiB allowance | 2.2–2.3 GiB | 43–55 s |
-| Classic unit tests (`npm --prefix gui/app test`) | 1.0–1.2 GiB | 10–14 s |
-| `npm --prefix gui/next run test:browser` | 2.3 GiB | about 12 min |
+| `pixi install --locked -e dev`, empty cache | 0.5 GiB | 16 s |
+| Both `npm ci --ignore-scripts` installs, empty cache | 0.2 GiB | 5 s |
+| `pixi run lint` | 0.1 GiB | 5 s |
+| `pixi run typecheck`, no mypy cache | 2.1 GiB | 9 s |
+| `pixi run test-ci`, eight workers (automatic) | 5.5 GiB | 4 min 10 s |
+| `pixi run test-ci`, six workers | 3.9 GiB | 5 min 15 s |
+| `pixi run test-ci`, two workers | 2.1 GiB | 11 min 45 s |
+| `go test ./...` from `daemon/` | 0.9 GiB | 30 s |
+| Web UI build (`npm --prefix gui/app run build` then `build:next`) | 0.9 GiB | 4 s |
+| Native desktop build (`npm --prefix gui/app run tauri:build`), no earlier build | 2.7 GiB | 39 s |
+| Next unit tests (`npm --prefix gui/next test`), ten workers (automatic) | 3.4 GiB | 13 s |
+| Classic unit tests (`npm --prefix gui/app test`) | 0.8 GiB | 8 s |
+| `npm --prefix gui/next run test:browser` | 1.6 GiB | 6 min 30 s |
 
-The full-suite measurement used a 16 GB Linux ARM64 computer with a 4 GiB
-process-group cap. The other rows used Linux x64 with at most four reserved CPU
-cores and a 6 GiB cap, except the noted 4 GiB unit-test run. Those rows sum sampled
-process-tree RSS; shared pages can be counted more than once. Downloads, cold
-compiler caches and different CPUs change the timings. The limits are test-run
-allowances, not reductions to any analysis memory requirement.
+Peaks are the sampled sum of each process's own memory. On a 16 GB Linux ARM64
+laptop two workers finished the suite inside a 4 GiB cap in about 10 min, with
+2.4 GiB of program memory, and one worker inside 2 GiB in 28 min. A Linux x64
+computer limited to four cores took 37 s for
+the type checks, 46 s for the Go tests and about 5 min for the native build, with
+similar peaks. Downloads and cold compiler caches add time.
+
+A pytest worker stays alive for the whole suite, so whatever a test module
+keeps stays with it. `tests/conftest.py` empties the memo functions a finished
+test module defines, its dictionaries made with `module_cache(__name__)`, and the
+product's largest reference data. Keep other large data in fixtures, and run
+whole-repository syntax scans or mypy with `tests.bounded_child.run_child`, which
+stops a hung child before the test deadline: memory they free
+in the worker is often too fragmented to return to the system.
 
 PR/main CI is bounded and cancels superseded runs. A separate lint-only
 environment runs Ruff, workflows and strict mypy without reference downloads;
