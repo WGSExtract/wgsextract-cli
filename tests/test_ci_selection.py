@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from scripts import (
+    _ci_select_scan,
     ci_changes,
     ci_moves,
     ci_run_tests,
@@ -2008,6 +2009,174 @@ def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, s
         **extra_files,
     }
     return repository(tmp_path, files), app
+
+
+def test_3044_embedded_scan_never_selects_less(monkeypatch: pytest.MonkeyPatch) -> None:
+    tracked = subprocess.check_output(
+        ["git", "ls-files", "-z", "*.py"], cwd=ROOT, text=True
+    )
+    paths = tracked.rstrip("\0").split("\0")
+    assert paths and paths[0]
+    current = import_graph(ROOT)
+    selected = {path: select_tests([path]) for path in paths}
+    # Rebuild the old graph without using (or poisoning) the shared scan cache.
+    with monkeypatch.context() as patch:
+        patch.setattr(_ci_select_scan, "_additional_script_ops", lambda *_: ())
+        old = ci_select_tests.ImportGraph(
+            ROOT, parse=lambda p: ast.parse(p.read_text(encoding="utf-8"))
+        )
+        patch.setattr(ci_select_tests, "import_graph", lambda _: old)
+        patch.setattr(
+            ci_select_tests,
+            "selection_context",
+            functools.cache(ci_select_tests.selection_context.__wrapped__),
+        )
+        baseline = {path: select_tests([path]) for path in paths}
+    assert old.unsafe <= current.unsafe
+    wider = fallbacks = 0
+    for path, before in baseline.items():
+        after = selected[path]
+        if after == "all":
+            fallbacks += before != "all"
+        else:
+            assert before != "all", path
+            assert not (missing := set(before) - set(after)), (path, missing)
+        wider += before != after
+    print(
+        f"{len(paths)} paths, {len(current.files)} modules, {wider} wider, "
+        f"{fallbacks} extra fallbacks, extra unsafe: {sorted(current.unsafe - old.unsafe)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {
+                "child.py": 'code = "from wgsextract_cli import (\\n vcf, # noqa (x)\\n)\\nprint(%s)" % name'
+            },
+            id="commented-parenthesis",
+        ),
+        pytest.param(
+            {
+                "child.py": 'code = "from wgsextract_cli \\\\\\n import \\\\\\n vcf\\nprint(%s)" % name'
+            },
+            id="continued",
+        ),
+        pytest.param(
+            {"child.py": 'code = "from wgsextract_cli import (\\n %s" % (name + ")")'},
+            id="unfinished",
+        ),
+        pytest.param(
+            {
+                "child.py": """
+def a():
+    setup = "import sys; from importlib import import_module as load; "
+    return setup + "load(sys.argv[1])"
+def b():
+    setup = "import sys; from importlib import import_module as load; "
+    return setup + "load(sys.argv[1])"
+code = b()
+"""
+            },
+            id="two-functions",
+        ),
+        pytest.param(
+            {
+                "child.py": 'setup = "import sys; from importlib import import_module as load; "\n'
+                'code = f"{setup}load(sys.argv[1])"'
+            },
+            id="f-string",
+        ),
+        pytest.param(
+            {
+                "child.py": 'setup = "import sys; from importlib import import_module as load; "\n'
+                'code = f"{setup!s}load(sys.argv[1])"'
+            },
+            id="conversion",
+        ),
+        pytest.param(
+            {
+                "child.py": 'setup = "import sys; from importlib import import_module as load; "\n'
+                "body = sys.argv[2]\ncode = setup + body"
+            },
+            id="unknown-body",
+        ),
+        pytest.param(
+            {
+                "child.py": 'group = "qc"; code = (lambda group="vcf": "import wgsextract_cli." + group)()'
+            },
+            id="lambda",
+        ),
+        pytest.param(
+            {"child.py": 'code = "import wgsextract_cli." + name.replace("_", "")'},
+            id="replace",
+        ),
+        pytest.param(
+            {
+                "child.py": 'code = "{setup}\\\nimport wgsextract_cli.vcf".format(setup="import sys; ")'
+            },
+            id="format",
+        ),
+        pytest.param(
+            {
+                "child.py": 'line = "1"\ncode = f"import sys, importlib; load = importlib.import_module; '
+                'load(sys.argv[{line}])"'
+            },
+            id="assigned-loader",
+        ),
+        pytest.param(
+            {
+                "child.py": 'group = "vcf"\ndef f(code=f"from wgsextract_cli import {group}"):\n'
+                '    group = "qc"\n    return code\ncode = f()'
+            },
+            id="default",
+        ),
+        pytest.param(
+            {
+                "child.py": 'group = "vcf"\ndef save(s): return lambda f: s\n'
+                '@save(f"from wgsextract_cli import {group}")\ndef code(): group = "qc"'
+            },
+            id="decorator",
+        ),
+        pytest.param(
+            {
+                "child.py": 'group = "qc"\ndef f():\n    from settings import group\n'
+                '    return "import wgsextract_cli." + group\ncode = f()'
+            },
+            id="imported-binding",
+        ),
+        pytest.param(
+            {
+                "child.py": 'group = "qc"\nclass C:\n    group = "vcf"\ncode = "import wgsextract_cli." + C.group'
+            },
+            id="class-attribute",
+        ),
+        pytest.param(
+            {
+                "child.py": 'group = "qc"\ncode = (lambda group="vcf": "".join(["import wgsextract_cli.", group]))()'
+            },
+            id="join",
+        ),
+        pytest.param(
+            {
+                "child.py": 'group = b"qc"\ncode = (lambda group=b"vcf": b"import wgsextract_cli." + group)()'
+            },
+            id="bytes",
+        ),
+    ],
+)
+def test_3044_script_selects_reader(tmp_path: Path, files: dict[str, str]) -> None:
+    test = "tests/test_child.py"
+    reader = (
+        "import subprocess, sys\nname = sys.argv[1]\n"
+        f"{files['child.py']}\n"
+        'subprocess.run([sys.executable, "-c", code, name], check=True)\n'
+    )
+    ast.parse(reader)
+    changed = "src/wgsextract_cli/vcf.py"
+    root = repository(tmp_path, {test: reader, "tests/test_other.py": "", changed: ""})
+    assert select_tests([changed], repository=root) == [test]
 
 
 def test_3030_python_c_dynamic_import_widens_cli_selection(tmp_path: Path) -> None:
