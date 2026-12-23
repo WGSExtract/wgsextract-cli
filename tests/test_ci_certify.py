@@ -1802,10 +1802,13 @@ def test_2977_a_leased_core_count_is_not_an_explicit_worker_count(
     )
 
 
+@pytest.mark.parametrize("inherited", ["", "-n 2", "-n0"])
 def test_2977_leased_certification_runs_the_workers_that_fit_its_memory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inherited: str
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    # Options from whoever runs this suite are explicit and would win (see below).
+    monkeypatch.setenv("PYTEST_ADDOPTS", inherited)
     monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "4")
     monkeypatch.setenv("COMPUTE_LEASE_CORES", "4")
     monkeypatch.setenv("COMPUTE_LEASE_MEM", "2048")
@@ -1819,7 +1822,7 @@ def test_2977_leased_certification_runs_the_workers_that_fit_its_memory(
         f"[pytest]\npythonpath = {shlex.quote(str(root))}\n", encoding="utf-8"
     )
     command = [sys.executable, "-m", "pytest", "-p", "xdist", "-q", "test_count.py"]
-    _, log = run_layer("generic", [command], "leased", None)
+    _, log = run_layer("generic", [command], "leased", None, clean_pytest_env=True)
     assert "pytest workers: 1 (automatic)" in Path(log).read_text(encoding="utf-8")
 
 
