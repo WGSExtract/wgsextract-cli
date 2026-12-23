@@ -177,7 +177,7 @@ export function renderLibraryTrackList(
         sections.push(`<section class="viewer-dialog-group"><h3>${escapeHTML(group.label)}</h3><ul class="viewer-dialog-list">${rows}</ul></section>`);
     }
     if (!sections.length) {
-        container.innerHTML = `<p class="viewer-dialog-empty">${escapeHTML(labels.empty)}</p>`;
+        container.innerHTML = `<p class="viewer-dialog-empty" role="status">${escapeHTML(labels.empty)}</p>`;
         return;
     }
     container.innerHTML = sections.join("");

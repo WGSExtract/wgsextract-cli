@@ -89,6 +89,7 @@ export interface RootDiagnostic {
 }
 
 export interface Library {
+  truncated?: boolean;
   root_diagnostics?: RootDiagnostic[];
   people: Person[];
   unassigned: GenomeFile[];
@@ -107,6 +108,7 @@ export interface Disk {
 type RealFile = Omit<GenomeFile, "tag" | "size_gb"> & { kind: string; size_bytes: number };
 type WireFile = GenomeFile | RealFile;
 type WireLibrary = {
+  truncated?: boolean;
   root_diagnostics?: RootDiagnostic[];
   people: (Omit<Person, "files"> & { files: WireFile[] })[];
   unassigned: WireFile[];
@@ -191,6 +193,7 @@ export async function readLibrary(
     unlisted: (library.unlisted ?? []).map(displayFile),
     version: library.version,
     root_diagnostics: library.root_diagnostics,
+    truncated: library.truncated === true,
     disks,
     stale,
   } satisfies LibraryReadResult;

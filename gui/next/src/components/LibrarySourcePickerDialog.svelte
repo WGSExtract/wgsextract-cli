@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LibraryLimitNotice from "./LibraryLimitNotice.svelte";
   import { tick } from "svelte";
   import { Check, FolderOpen, Plus, Search, X } from "@lucide/svelte";
   import { desktopLocation } from "../desktop-location.ts";
@@ -202,11 +203,18 @@
     {/if}
 
     <div class="source-picker-body">
+      <LibraryLimitNotice />
       {#if loading}
         <p class="source-picker-empty" role="status">{text.loading}</p>
       {:else if !hasAnyEntries}
         <div class="source-picker-empty">
-          <p>{message("next.ui.components.librarySourcePicker.empty-library")}</p>
+          <p role="status">
+            {message(
+              catalog.truncated()
+                ? "next.library.limit.notListed"
+                : "next.ui.components.librarySourcePicker.empty-library"
+            )}
+          </p>
           <a class="ui-button" data-size="small" href="/next/add" onclick={closeDialog}>
             <Plus size={16} aria-hidden="true" />
             {message("next.ui.components.librarySourcePicker.add-to-library")}
@@ -214,7 +222,11 @@
         </div>
       {:else if view.groups.length === 0}
         <div class="source-picker-empty">
-          <p>{message("next.ui.components.librarySourcePicker.no-matches")}</p>
+          <p role="status">
+            {message(
+              catalog.truncated() ? "next.library.limit.notListed" : "next.ui.components.librarySourcePicker.no-matches"
+            )}
+          </p>
         </div>
       {:else}
         {#each view.groups as group (group.id)}

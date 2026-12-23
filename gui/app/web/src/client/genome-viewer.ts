@@ -75,6 +75,7 @@ let managedTracks: ManagedTrackEntry[] = [];
 let loadedTrackPaths = new Set<string>();
 let trackCounter = 0;
 let cachedLibraryGroups: LibraryTrackGroup[] = [];
+let cachedLibraryTruncated = false;
 let currentPrimaryPath = "";
 let currentExtraTrackPaths: string[] = [];
 // A result row's build holds only for the file and position it opened with; editing either drops it.
@@ -184,6 +185,7 @@ try {
         <div class="viewer-dialog-body">
           <input type="search" data-dialog-filter class="viewer-dialog-filter" placeholder="${escapeAttribute(text("addTrackFilter"))}" autocomplete="off" spellcheck="false">
           <p data-dialog-error class="inline-error" role="alert" hidden></p>
+          <p data-library-incomplete role="status" hidden></p>
           <div data-dialog-list class="viewer-dialog-groups"></div>
         </div>
         <div class="viewer-dialog-footer">
@@ -906,7 +908,7 @@ function addTrackDialogText() {
         title: text("addTrackTitle"),
         filterPlaceholder: text("addTrackFilter"),
         loading: text("addTrackLoading"),
-        empty: text("addTrackEmpty"),
+        empty: text(cachedLibraryTruncated ? "addTrackNotListed" : "addTrackEmpty"),
         loaded: text("addTrackLoaded"),
         onlineOnly: text("addTrackOnlineOnly"),
         needsFix: text("addTrackNeedsFix"),
@@ -920,6 +922,14 @@ function bindTrackBarControls() {
     const filterInput = dialog?.querySelector<HTMLInputElement>("[data-dialog-filter]");
     const listContainer = dialog?.querySelector<HTMLElement>("[data-dialog-list]");
     const dialogError = dialog?.querySelector<HTMLElement>("[data-dialog-error]");
+    const incompleteNotice = dialog?.querySelector<HTMLElement>("[data-library-incomplete]");
+    const setLibraryTruncated = (truncated: boolean) => {
+        cachedLibraryTruncated = truncated;
+        if (incompleteNotice) {
+            incompleteNotice.hidden = !truncated;
+            incompleteNotice.textContent = truncated ? text("addTrackIncomplete") : "";
+        }
+    };
 
     bar?.addEventListener("click", (event) => {
         const toggleBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-track-toggle]") : null;
@@ -935,6 +945,7 @@ function bindTrackBarControls() {
         }
         const addBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-add-track]") : null;
         if (addBtn && dialog && listContainer) {
+            setLibraryTruncated(false);
             if (dialogError) {
                 dialogError.textContent = "";
                 dialogError.hidden = true;
@@ -946,10 +957,12 @@ function bindTrackBarControls() {
             void listLibraryTracks()
                 .then((res) => {
                     cachedLibraryGroups = res.groups ?? [];
+                    setLibraryTruncated(res.truncated === true);
                     renderLibraryTrackList(listContainer, cachedLibraryGroups, loadedTrackPaths, filterInput?.value ?? "", addTrackDialogText());
                 })
                 .catch(() => {
                     cachedLibraryGroups = [];
+                    setLibraryTruncated(false);
                     renderLibraryTrackList(listContainer, [], loadedTrackPaths, "", addTrackDialogText());
                 });
         }

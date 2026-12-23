@@ -4112,7 +4112,7 @@ func (s *Service) verifyAliasAssignment(
 		Stamp:       stamp,
 	}
 	if !onlineOnly && assign.Fingerprint != "" {
-		fp, ferr := s.getOrComputeBrowseFP(targetParentFD, targetBase, targetFullPath, stamp)
+		fp, ferr := s.getOrComputeBrowseFP(targetParentFD, targetBase, targetFullPath, stamp, nil)
 		if ferr != nil {
 			if errors.Is(ferr, confined.ErrOnlineOnly) {
 				onlineOnly = true
@@ -4202,7 +4202,7 @@ func (s *Service) verifyRegistryFile(
 	stamp := stampFromMeta(meta)
 
 	if checkFP && !onlineOnly {
-		fp, ferr := s.getOrComputeBrowseFP(parentFD, base, fullPath, stamp)
+		fp, ferr := s.getOrComputeBrowseFP(parentFD, base, fullPath, stamp, nil)
 		if ferr != nil {
 			if errors.Is(ferr, confined.ErrOnlineOnly) {
 				onlineOnly = true
@@ -4271,12 +4271,12 @@ func openRelParentNoFollow(absRoot, relSlash string) (*os.File, bool, string, er
 	return cur, true, parts[len(parts)-1], nil
 }
 
-func (s *Service) getOrComputeBrowseFP(parentFD *os.File, name, fullPath string, expectedStamp FileStamp) (string, error) {
+func (s *Service) getOrComputeBrowseFP(parentFD *os.File, name, fullPath string, expectedStamp FileStamp, buffer []byte) (string, error) {
 	if fp, ok := s.cache.getBrowseFP(fullPath, expectedStamp); ok {
 		return fp, nil
 	}
 	observedAtNs := s.observationNs()
-	fp, actualStamp, err := ComputeBrowseFingerprint(parentFD, name)
+	fp, actualStamp, err := computeBrowseFingerprintWithBuffer(parentFD, name, buffer)
 	if err != nil {
 		return "", err
 	}
@@ -4299,6 +4299,7 @@ func (s *Service) attachDesktopSelections(
 	if lib == nil || len(normRoots) == 0 {
 		return
 	}
+	fingerprintBuffer := make([]byte, browseSampleBytes)
 	attachOne := func(f *LibraryFile) {
 		if f.Status == StatusOnlineOnly || f.OnlineOnly {
 			return
@@ -4345,7 +4346,7 @@ func (s *Service) attachDesktopSelections(
 		if stampFromMeta(meta) != expectedStamp {
 			return
 		}
-		fp, ferr := s.getOrComputeBrowseFP(parentFD, base, fullPath, expectedStamp)
+		fp, ferr := s.getOrComputeBrowseFP(parentFD, base, fullPath, expectedStamp, fingerprintBuffer)
 		if ferr != nil {
 			if errors.Is(ferr, confined.ErrOnlineOnly) {
 				f.Status = StatusOnlineOnly

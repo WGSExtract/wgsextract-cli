@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { importedFilesNotListed } from "./folder-scan-import.ts";
   import { folderDiagnosticError } from "./root-diagnostics.ts";
   import { pollWhileVisible } from "./poll-visible.ts";
   import { FolderSearch } from "@lucide/svelte";
@@ -22,7 +23,7 @@
   } from "./library-edit.ts";
   import type { Library, Person } from "./library.ts";
   import { bytes } from "./jobs/format.ts";
-  import { formatNumber, message } from "./locale.ts";
+  import { formatNumber, message, plural } from "./locale.ts";
   import { routeHref } from "./router.ts";
   import { personHref } from "./routes/library/model.ts";
   import { pickFolder } from "./settings/api.ts";
@@ -52,6 +53,7 @@
   let error = $state("");
   let plan = $state<ScanPlan>();
   let imported = $state<ImportItem[]>();
+  let omittedImportedFiles = $state<string[]>([]);
   let planVersion = $state("");
   let notice = $state("");
   // The running deep scan's progress, and what it scans. A failed progress
@@ -167,6 +169,7 @@
     error = "";
     notice = "";
     imported = undefined;
+    omittedImportedFiles = [];
     releasePlans();
     try {
       const { scan_id, ...result } = await scanFolder(folder.path, folder.layout, folder.originMode, own.signal);
@@ -388,7 +391,9 @@
       if (quick?.id !== scanId) discardScans(quick?.id);
       quick = undefined;
       imported = result.imported;
-      await refresh();
+      const library = await refresh();
+      if (own.signal.aborted) return;
+      omittedImportedFiles = importedFilesNotListed(result.imported, library);
     } catch (reason) {
       if (own.signal.aborted) return;
       if (stalePlan(reason)) await replan(reason.code);
@@ -509,6 +514,25 @@
     {@const total = imported.reduce((sum, item) => sum + item.added.length, 0)}
     <div class="scan-done" role="status">
       <strong>{message("next.scan.imported", { count: String(total) })}</strong>
+      {#if omittedImportedFiles.length}
+        <div class="scan-omitted-files">
+          <p>
+            {plural(
+              { one: "next.scan.addedNotListed.one", other: "next.scan.addedNotListed.other" },
+              omittedImportedFiles.length
+            )}
+          </p>
+          <ul>
+            {#each omittedImportedFiles as path (path)}<li><code>{path}</code></li>{/each}
+          </ul>
+          <p>
+            {plural(
+              { one: "next.scan.addedSafe.one", other: "next.scan.addedSafe.other" },
+              omittedImportedFiles.length
+            )}
+          </p>
+        </div>
+      {/if}
       <div class="scan-done-links">
         <a class="ui-button" data-kind="primary" data-size="small" href={routeHref("")}>{text.allPeople}</a>
         {#if people.length === 1 && people[0]}
@@ -650,6 +674,11 @@
 </section>
 
 <style>
+  .scan-omitted-files {
+    flex-basis: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .folder-scan {
     display: grid;
     gap: 0.9rem;
@@ -682,6 +711,7 @@
     align-items: flex-end;
   }
   .scan-field {
+    min-inline-size: 0;
     display: grid;
     gap: 0.25rem;
     flex: 1 1 13rem;
@@ -692,6 +722,7 @@
   }
   .scan-field input,
   .scan-field select {
+    min-inline-size: 0;
     padding: 0.45rem 0.55rem;
     border-radius: var(--r-sm, 6px);
     border: 1px solid var(--c-border);
