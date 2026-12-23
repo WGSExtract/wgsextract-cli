@@ -238,9 +238,13 @@ def test_library_inventory_envelopes_preserve_references_and_field_order() -> No
     assert person.index('json:"avatar,') < person.index('json:"sex_evidence,')
     assert "type LibraryFile struct" in rendered
     inventory = rendered.split("type Library struct {", 1)[1].split("}", 1)[0]
-    assert 'People     []LibraryPerson `json:"people"`' in inventory
-    assert 'Unassigned []LibraryFile   `json:"unassigned"`' in inventory
-    assert 'Unlisted   []LibraryFile   `json:"unlisted"`' in inventory
+    # gofmt realigns every column when a longer field name is added.
+    fields = [line.split() for line in inventory.splitlines() if line.strip()]
+    assert fields[:3] == [
+        ["People", "[]LibraryPerson", '`json:"people"`'],
+        ["Unassigned", "[]LibraryFile", '`json:"unassigned"`'],
+        ["Unlisted", "[]LibraryFile", '`json:"unlisted"`'],
+    ]
 
 
 def test_library_person_order_metadata_still_follows_schema_changes() -> None:
