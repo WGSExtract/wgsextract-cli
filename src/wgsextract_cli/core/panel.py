@@ -17,6 +17,7 @@ from importlib import resources
 from pathlib import Path
 from sys import intern
 
+from wgsextract_cli.core._reference_memory import large_reference_cache
 from wgsextract_cli.core.builds import build_from_chr1_length, display_build
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.panel_presets import PRESETS, preset_genes
@@ -65,6 +66,7 @@ class Annotations:
 _BASIS_RANK = {"mane_select": 0, "refseq_select": 1, "longest": 2}
 
 
+@large_reference_cache
 @cache
 def load_annotations(build: str) -> Annotations:
     if build not in BUILDS:
