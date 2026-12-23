@@ -115,7 +115,7 @@ def test_2843_ci_and_hook_run_same_locked_zizmor_task() -> None:
     assert re.search(hook["files"], ".github/zizmor.yml")
     manifest = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))
     lint_task = manifest["feature"]["dev"]["tasks"]["lint"]
-    assert "zizmor" in lint_task["depends-on"]
+    assert {"task": "zizmor", "environment": "dev"} in lint_task["depends-on"]
     assert "zizmor" not in shlex.split(lint_task["cmd"])
 
 
