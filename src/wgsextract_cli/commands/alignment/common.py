@@ -161,6 +161,11 @@ class _AlignSetup(NamedTuple):
     alignment_threads: str | None = None
     compression_threads: str | None = None
 
+    def output_path(self, fmt: str) -> str:
+        # A staged pipe has a temporary filename, not the output stem.
+        ext = ".cram" if fmt == "CRAM" else ".bam"
+        return str(Path(self.outdir, f"{self.stem}_aligned{ext}"))
+
     @property
     def sort_budget(self) -> str:
         assert self.memory is not None

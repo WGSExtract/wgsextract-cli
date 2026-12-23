@@ -427,3 +427,33 @@ def test_issue1206_stream_resume_still_warns_about_discarded_reads(
     assert [
         w.details["reads"] for w in streamed.warnings if w.code == warnings[0].code
     ] == [1]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Metal workspace uses POSIX files")
+def test_cpu_switch_removes_only_owned_partial_under_worker_lock(tmp_path):
+    from wgsextract_cli.core.file_lock import exclusive_lock
+    from wgsextract_cli.core.staged_alignment import discard_partial_mapping
+
+    workspace = workspace_path(str(tmp_path / "sample.bam"))
+    workspace.mkdir(mode=0o700)
+    other = workspace / "keep.bam"
+    other.write_bytes(b"keep")
+    partial = workspace / "unsorted.partial.bam"
+    partial.write_bytes(b"unfinished")
+    discard_partial_mapping(workspace)
+    assert partial.is_file()  # No worker ticket.
+    ticket = workspace / "worker-ticket"
+    ticket.write_text("0123456789abcdef" * 2, encoding="ascii")
+    partial.unlink()
+    partial.symlink_to(other)
+    discard_partial_mapping(workspace)
+    assert partial.is_symlink()
+    partial.unlink()
+    partial.write_bytes(b"unfinished")
+    with exclusive_lock(workspace.with_name(workspace.name + "-worker")):
+        with pytest.raises(WGSExtractError, match="lock"):
+            discard_partial_mapping(workspace)
+        assert partial.is_file()
+    discard_partial_mapping(workspace)
+    assert not partial.exists()
+    assert other.read_bytes() == b"keep" and ticket.is_file()

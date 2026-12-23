@@ -341,7 +341,13 @@ includes the guard's safety reserve once per guarded filesystem, the extraction
 collation phase, and one bounded intermediate merge group. Merge fan-in stays
 at64 regardless of the operating system's file-descriptor limit.
 
-Reasons are `memory_budget_cpu`, `memory_budget_metal_staged`,
+If staged Metal needs more disk space than is free, `reads align` and
+`reads realign` can switch to direct CPU alignment (`disk_budget_cpu`).
+They do so only before a checkpoint exists and only when the CPU plan fits
+available RAM and disk space on every volume. Otherwise the staged plan
+and its space checks still apply. The switch keeps BWA's records.
+
+Reasons are `memory_budget_cpu`, `disk_budget_cpu`, `memory_budget_metal_staged`,
 `memory_budget_metal_low_sort` (or CUDA),
 and `prefer_gpu`; preference reasons/journal changes occur only when it
 replaces the RAM-safe plan. `alignment_mode="staged_metal"` and the checkpoint,

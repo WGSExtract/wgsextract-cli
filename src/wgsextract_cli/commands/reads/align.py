@@ -628,8 +628,11 @@ def align_bwa(
         additional_ram_bytes=additional_ram_bytes,
     )
 
-    ext = ".cram" if job.format == "CRAM" else ".bam"
-    out_bam = str(Path(setup.outdir, f"{setup.stem}_aligned{ext}"))
+    out_bam = setup.output_path(job.format)
+    if job.staging_disk_short and not aligner.gpu:
+        from wgsextract_cli.core.staged_alignment import discard_partial_mapping
+
+        discard_partial_mapping(workspace_path(out_bam))
 
     logging.info(
         LOG_MESSAGES["aligning_reads"].format(
