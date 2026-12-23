@@ -17,6 +17,7 @@ import struct
 import subprocess
 import tempfile
 import zlib
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -114,6 +115,27 @@ def glimpse_chunk(executable: Path, root: Path, *, cwd: Path) -> bytes:
     records = chunks.read_bytes()
     if not records.strip() or not log.stat().st_size:
         raise AssertionError("GLIMPSE2_chunk did not write chunk records and a log")
+    return records
+
+
+def legacy_bwa(
+    command: Callable[..., bytes], reference: Path, fastq: Path, mate: Path
+) -> bytes:
+    """aln, samse and sampe build index paths apart from mem's loader."""
+    alignments = []
+    for reads in (fastq, mate):
+        alignment = reads.with_suffix(".sai")
+        command("aln", "-f", alignment, reference, reads)
+        alignments.append(alignment)
+    outputs = [command("samse", reference, alignments[0], fastq)]
+    for options in ((), ("-P",)):
+        outputs.append(command("sampe", *options, reference, *alignments, fastq, mate))
+    records = b""
+    for output in outputs:
+        lines = record_lines(output)
+        if b"\tref\t101\t" not in lines:
+            raise AssertionError("Legacy BWA did not align the read to its origin")
+        records += lines
     return records
 
 
@@ -255,6 +277,13 @@ def exercise(executable: Path, root: Path, *, cwd: Path) -> bytes:
                 f"{name} did not publish its reference indexes beside the input"
             )
         records = record_lines(command("mem", "-t", "1", reference, fastq))
+        if not name.startswith("bwa-mem2"):
+            mate = root / "mates.fq"
+            mate_read = sequence[350:500].translate(str.maketrans("ACGT", "TGCA"))[::-1]
+            mate.write_bytes(
+                f"@read\n{mate_read}\n+\n{'I' * len(mate_read)}\n".encode("ascii")
+            )
+            records += legacy_bwa(command, reference, fastq, mate)
         prefix = root / "custom-prefix"
         command("index", "-p", prefix, reference)
         for suffix in suffixes:

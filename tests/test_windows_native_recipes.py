@@ -155,6 +155,8 @@ def test_windows_arm64_pins_notice_version_or_build_string_drift(
                 "src/fastmap.cpp",
             },
         ),
+        ("bwa", {"bntseq.c", "bwase.c", "bwape.c"}),
+        ("wgse-bwa", {"bntseq.c", "bwase.c", "bwape.c"}),
     ],
 )
 def test_2993_3000_aligner_index_paths_have_no_fixed_buffers(package, sources):

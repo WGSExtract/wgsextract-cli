@@ -75,7 +75,9 @@ annotation/name buffers are not filesystem paths and were not changed.
 
 For BWA and BWA-MEM2 the gate also builds an index under an explicit `-p` prefix,
 requires every index file beside its reference and none in the working directory,
-and checks that `mem` reads the `.alt` file.
+and checks that `mem` reads the `.alt` file. For the two BWA packages it runs
+`aln`, `samse` and `sampe` (with and without `-P`), which build their own index
+paths.
 
 The Windows HTSlib 1.24 and 1.25 recipes also replace fixed-size CRAM reference
 path buffers. The samtools gate checks default and explicit FASTA indexes,
