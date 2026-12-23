@@ -191,11 +191,52 @@ def _embedded_ops(
 
 _LOADER_NAMES = "import_module|__import__|run_module|command_handler"
 _LOADER_ALIAS = re.compile(rf"\b(?:{_LOADER_NAMES})\s+as\s+(\w+)")
-_ASSIGNED_LOADER = re.compile(rf"\b\w+\s*=\s*(?:\w+\.)?(?:{_LOADER_NAMES})\b(?!\s*\()")
+_ASSIGNED_LOADER = re.compile(rf"\b(\w+)\s*=\s*(?:\w+\.)?({_LOADER_NAMES})\b(?!\s*\()")
 _SETUP_PLACEHOLDER = re.compile(
     rf"(?m)^[ \t]*(?:{_IMPORT_FORMAT.pattern})(?=(?:from|import)\s)"
 )
 _PAREN_IMPORT = re.compile(r"from[ \t]+[^;\n]+?[ \t]+import[ \t]*\(")
+
+
+def _assigned_loader_ops(text: str) -> Iterator[list[Any]]:
+    aliases = _ASSIGNED_LOADER.findall(text)
+    if not aliases:
+        return
+    try:
+        tree = ast.parse(textwrap.dedent(text))
+    except (SyntaxError, ValueError):
+        yield ["unsafe", ""]
+        return
+    nodes, parents, _ = _runtime_nodes_and_parents(tree)
+    for alias, loader in aliases:
+        called = False
+        for use in nodes:
+            if not (
+                isinstance(use, ast.Name)
+                and use.id == alias
+                and isinstance(use.ctx, ast.Load)
+            ):
+                continue
+            call = parents[use]
+            if not (
+                isinstance(call, ast.Call)
+                and call.func is use
+                and len(call.args) == 1
+                and not call.keywords
+                and isinstance(call.args[0], ast.Constant)
+                and isinstance(target := call.args[0].value, str)
+                and not target.startswith(".")
+                and _HOLE not in target
+                and not _IMPORT_FORMAT.search(target)
+            ):
+                yield ["unsafe", ""]
+                return
+            called = True
+            yield ["import", target]
+            if loader == "run_module":
+                yield ["import", f"{target}.__main__"]
+        if not called:
+            yield ["unsafe", ""]
 
 
 def _additional_script_ops(node: ast.AST, expanded: str) -> Iterator[list[Any]]:
@@ -215,7 +256,8 @@ def _additional_script_ops(node: ast.AST, expanded: str) -> Iterator[list[Any]]:
         # A loader bound in a setup fragment can be used in another string
         # (including an f-string or an opaque body). Do not assume a unique
         # assignment or try to emulate Python scope rules across fragments.
-        if _ASSIGNED_LOADER.search(text) or any(
+        yield from _assigned_loader_ops(text)
+        if any(
             _HOLE in text or not re.search(rf"\b{alias}\s*\(", text)
             for alias in _LOADER_ALIAS.findall(text)
         ):
