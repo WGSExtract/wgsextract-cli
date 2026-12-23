@@ -79,6 +79,11 @@ and checks that `mem` reads the `.alt` file. For the two BWA packages it runs
 `aln`, `samse` and `sampe` (with and without `-P`), which build their own index
 paths.
 
+The same script checks `wgse-bwa` on Linux and macOS, without a manifest: folders
+up to the system's path limit (4,095 bytes on Linux, 1,023 on macOS) must give the
+control's indexes and records, and longer paths must be refused with an error, not
+a crash. The Windows ARM64 BWA recipes run it as the x64 ones do.
+
 The Windows HTSlib 1.24 and 1.25 recipes also replace fixed-size CRAM reference
 path buffers. The samtools gate checks default and explicit FASTA indexes,
 verifies the complete reference path in the CRAM header, and decodes without an

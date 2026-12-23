@@ -28,9 +28,12 @@ source:
   - url: https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/${{ index_fix_commit }}/packaging/windows/tests/mem2_io.cpp
     sha256: 8164b8b8d666398092077191b01fb6aa5c0faa3f304c11aae0f7cf6b7b7e34a6
     target_directory: index64
+  # Applied after the pinned index64 patch, which its context includes.
+  - path: ../../../windows/recipes/bwa-mem2/patches/0003-length-sized-index-paths.patch
+    target_directory: index64
 
 build:
-  number: 0
+  number: 1
   string: wgse_arm64_${{ build_number }}
   script:
     - 'pwsh.exe -NoProfile -File "%RECIPE_DIR%\build.ps1"'

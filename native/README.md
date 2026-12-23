@@ -1450,7 +1450,9 @@ On Windows x86-64, `wgse-bwa` and `wgse-minimap2` build with
 compiler). [windows/](windows/) supplies the POSIX functions MSVC lacks, with
 [packaging/windows/compat](../packaging/windows/compat/); BWA's source must
 carry the Windows bwa package's
-[0001 patch](../packaging/windows/recipes/bwa/patches/0001-windows-native-build.patch):
+[0001](../packaging/windows/recipes/bwa/patches/0001-windows-native-build.patch) and
+[0003](../packaging/windows/recipes/bwa/patches/0003-length-sized-index-paths.patch)
+patches. On Linux and macOS, CMake applies 0003 itself:
 
 ```powershell
 cmake -S native -B out/native-win -G Ninja -DCMAKE_BUILD_TYPE=Release `

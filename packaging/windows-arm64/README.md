@@ -180,6 +180,13 @@ threads and requires the complete ordered SAM body to match Linux BWA
 The reference and reads are generated with Python's seeded `random.Random(236)`;
 no genome download is needed and genuine `@PG` command headers are preserved.
 
+The BWA and BWA-MEM2 recipes also apply the x64 recipes'
+`0003-length-sized-index-paths.patch`, embed the UTF-8 and long-path settings and
+run the x64 path gate ([native_paths.py](../windows/README.md)). Index bytes and
+records must match the short-path control in accented, non-Latin,
+over-300-character and over-1,100-character folders. The build machine needs
+Windows long paths enabled. The other ARM64 tools do not carry these settings yet.
+
 The minimap2 recipe translates the upstream `arm_neon=1` Makefile selection
 into clang-cl/CMake: the three extension kernels use the bundled sse2neon
 header, not x86 dispatch. `_M_ARM64` excludes hybrid code generation and
