@@ -35,6 +35,7 @@ from wgsextract_cli.core import (
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.dependency_checks import (
+    bcftools_at_least,
     check_all_dependencies,
     get_tool_version,
     verify_dependencies,
@@ -61,6 +62,28 @@ posix_pixi = pytest.mark.skipif(
 def _x64_host(monkeypatch: pytest.MonkeyPatch) -> None:
     # These fixtures exercise probe parsing, not native ARM64 qualification.
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
+
+
+@pytest.mark.parametrize(
+    ("banner", "minimum", "supported"),
+    [
+        (None, (1, 25), False),
+        ("bcftools development build", (1, 25), False),
+        ("bcftools 1.3", (1, 25), False),
+        ("bcftools 1.24.99", (1, 25), False),
+        ("bcftools 1.25.1", (1, 25), True),
+        ("bcftools 1.25-rc1", (1, 25), True),
+        ("bcftools 1.19", (1, 19), True),
+    ],
+)
+def test_bcftools_at_least(
+    monkeypatch: pytest.MonkeyPatch,
+    banner: str | None,
+    minimum: tuple[int, int],
+    supported: bool,
+) -> None:
+    monkeypatch.setattr(dependency_checks, "get_tool_version", lambda _tool: banner)
+    assert bcftools_at_least(*minimum) is supported
 
 
 @pytest.fixture
