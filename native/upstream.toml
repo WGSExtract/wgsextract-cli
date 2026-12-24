@@ -31,6 +31,7 @@ recipes = [
   "native/bwa/CMakeLists.txt",
   "native/bwa-mem2/CMakeLists.txt",
   "packaging/wgse-bwa-mem3/recipe.yaml",
+  "packaging/wgse-bwa-mem3-compact/recipe.yaml",
   "packaging/wgse-bwa/recipe.yaml",
   "packaging/windows/recipes/wgse-bwa/recipe.yaml",
 ]
