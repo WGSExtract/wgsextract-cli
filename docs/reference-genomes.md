@@ -220,7 +220,7 @@ URL. MD5-pinned benchmark files enter the dev cache only after verification.
 
 ## The test genome
 
-`wgsextract library examples --test-genome --install` downloads and verifies the small
+`wgsextract library examples get --test-genome` downloads and verifies the small
 HG00096 dataset. Its human-readable status identifies it as **WGS Extract hg19
 mini benchmark genome**, the same title shown by the app. The status and path
 are also available in the JSON result's `details`.

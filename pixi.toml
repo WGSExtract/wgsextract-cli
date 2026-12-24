@@ -274,7 +274,7 @@ somalier = ">=0.3.7,<0.4"
 # PLINK 2 cross-checks a PGS Catalog score's matched-set sum
 # (`health pgs --plink2-check`). Opt-in environment (`pixi install -e plink2`);
 # Bioconda builds it for Linux and macOS, not Windows, where
-# `wgsextract tools install plink2` downloads the official build instead.
+# `wgsextract tools get plink2` downloads the official build instead.
 [feature.plink2]
 platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 
