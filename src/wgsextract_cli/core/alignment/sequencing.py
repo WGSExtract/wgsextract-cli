@@ -3,7 +3,6 @@
 import os
 import re
 import zlib
-from functools import lru_cache
 from pathlib import Path
 
 from wgsextract_cli.core import sample_workspace
@@ -78,27 +77,9 @@ def read_group_platforms(header: str) -> list[str]:
     )
 
 
-@lru_cache(maxsize=128)
-def _header_platforms(
-    path: str, reference: str | None, size: int, mtime: int, ctime: int
-) -> tuple[str, ...]:
-    """read_group_platforms of an alignment's header, read once per file
-    revision (a URL's is keyed by its HEAD)."""
-    return tuple(read_group_platforms(get_bam_header(path, reference)))
-
-
-def _alignment_platforms(reads: PathInput, reference: PathInput | None) -> list[str]:
-    ref = str(reference) if reference else None
-    if is_url(reads):
-        remote = remote_file(os.fspath(reads))
-        key = (os.fspath(reads), ref, remote.size, hash(remote.fingerprint), 0)
-    else:
-        stat = Path(reads).stat()
-        key = (
-            str(Path(reads).resolve()), ref, stat.st_size, stat.st_mtime_ns,
-            stat.st_ctime_ns,
-        )  # fmt: skip
-    return list(_header_platforms(*key))
+def _header_platforms(path: str, reference: str | None) -> list[str]:
+    """Read the header anew: a same-size reheader can preserve timestamps."""
+    return read_group_platforms(get_bam_header(path, reference))
 
 
 def mixed_platforms(
@@ -108,9 +89,14 @@ def mixed_platforms(
     (such as ONT and Illumina reads merged), else []."""
     if reads is None or not str(reads).lower().endswith((".bam", ".cram", ".sam")):
         return []
-    if not is_url(reads) and not Path(reads).is_file():
-        return []
-    platforms = _alignment_platforms(reads, reference)
+    if is_url(reads):
+        path = os.fspath(reads)
+        remote_file(path)
+    else:
+        if not Path(reads).is_file():
+            return []
+        path = str(Path(reads).resolve())
+    platforms = _header_platforms(path, str(reference) if reference else None)
     return platforms if len(platforms) > 1 else []
 
 
@@ -189,17 +175,14 @@ def input_platform(
     if is_url(reads):
         if strict:
             refuse_mixed_platforms(reads, reference, "--platform")
-        # A remote file has no sample workspace; its HEAD keys the cache.
-        remote = remote_file(os.fspath(reads))
+        # Validate remote input even when the caller supplied a platform.
+        remote_file(os.fspath(reads))
         return (
             override
             or _input_platform(
                 os.fspath(reads),
                 str(reference) if reference else None,
-                remote.size,
-                hash(remote.fingerprint),
-                0,
-                strict,
+                strict=strict,
             )[0]
         )
     if not Path(reads).is_file():
@@ -282,16 +265,13 @@ def _detect_platform(
 ) -> tuple[str | None, str | None]:
     path = Path(reads)
     try:
-        stat = path.stat()
+        resolved = str(path.resolve(strict=True))
     except OSError:
         return None, None
     platform, method, statistics = _input_platform(
-        str(path.resolve()),
+        resolved,
         str(reference) if reference else None,
-        stat.st_size,
-        stat.st_mtime_ns,
-        stat.st_ctime_ns,
-        strict,
+        strict=strict,
     )
     confidence: sample_workspace.Confidence = (
         "low" if platform is None else "high" if method == _READ_GROUPS else "medium"
@@ -331,20 +311,18 @@ def _first_read_name(path: str, reference: str | None) -> str:
 def _input_platform(
     path: str,
     reference: str | None,
-    size: int,
-    mtime: int,
-    ctime: int,
+    *,
     strict: bool = False,
 ) -> tuple[str | None, str | None, dict[str, float] | None]:
     """(platform, how it was found, statistics from a FASTQ sample)."""
     if path.lower().endswith((".bam", ".cram", ".sam")):
         try:
-            platforms = _header_platforms(path, reference, size, mtime, ctime)
+            platforms = _header_platforms(path, reference)
         except ProbeError as error:
             if strict:
                 raise
             error.warn()
-            platforms = ()
+            platforms = []
         if platforms:
             known = len(platforms) == 1 and platforms[0] in _PLATFORMS.values()
             return platforms[0] if known else None, _READ_GROUPS, None
