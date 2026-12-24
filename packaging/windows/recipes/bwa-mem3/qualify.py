@@ -74,6 +74,10 @@ def qualify(build: Path, destination: Path, root: Path, arch: str) -> None:
         )
         if caps["cpu_available"] is not True or caps["qualified"] is not False:
             raise AssertionError(f"Unexpected CPU qualification: {caps}")
+        if arch == "x64":
+            # Version and capability probes must run before the engine exists.
+            engine = binary.with_suffix(".engine.dll")
+            shutil.copyfile(build / engine.name, engine)
     limit_child_memory(900)
     check(stock, root / "pairs", compact)
     check_parallel_load(stock, root / "parallel")
