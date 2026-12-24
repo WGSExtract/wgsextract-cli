@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -81,10 +82,56 @@ func TestPhotoETagDistinguishesCompleteFileIDs(t *testing.T) {
 	}
 }
 
+func TestShouldRemoveSupersededPhoto(t *testing.T) {
+	t.Parallel()
+	full := confined.FileMeta{Dev: 17, Ino: 42, Ino128: "18446744073709551658"}
+	colliding := full
+	colliding.Ino128 = "36893488147419103274"
+	alias := full
+	alias.Ino = 99 // The complete ID, not the independent legacy index, identifies the file.
+	unknown := full
+	unknown.Ino128Unavailable = true
+	legacy := confined.FileMeta{Dev: 17, Ino: 42}
+	for _, tc := range []struct {
+		name         string
+		entry, saved confined.FileMeta
+		remove       bool
+		wantErr      error
+	}{
+		{"colliding legacy index", colliding, full, true, nil},
+		{"same complete ID", alias, full, false, nil},
+		{"same legacy ID", legacy, legacy, false, nil},
+		{"distinct legacy ID", confined.FileMeta{Dev: 17, Ino: 43}, legacy, true, nil},
+		{"different volume", confined.FileMeta{Dev: 18, Ino: 42, Ino128: full.Ino128}, full, true, nil},
+		{"unavailable entry ID", unknown, full, false, confined.ErrUnknownIdentity},
+		{"empty entry ID", confined.FileMeta{}, full, false, confined.ErrUnknownIdentity},
+		{"unavailable saved ID", full, unknown, false, confined.ErrUnknownIdentity},
+		{"empty saved ID", full, confined.FileMeta{}, false, confined.ErrUnknownIdentity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remove, err := shouldRemoveSupersededPhoto(tc.entry, tc.saved)
+			if remove != tc.remove || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("shouldRemoveSupersededPhoto = (%v, %v), want (%v, %v)", remove, err, tc.remove, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestPhotoCleanupUnknownIdentityReportsSavedUpload(t *testing.T) {
+	t.Parallel()
+	err := mapPhotoCleanupError(confined.ErrUnknownIdentity)
+	apiErr, ok := err.(*APIError)
+	if !ok || apiErr.Code != "file_identity_unavailable" || apiErr.Status != http.StatusConflict ||
+		!strings.Contains(apiErr.Message, "uploaded photo was saved") || !strings.Contains(apiErr.Message, "remove the older person_photo file") {
+		t.Fatalf("cleanup error must explain the saved upload and leftover file: %#v", err)
+	}
+}
+
 func TestPersonPhotoReportsMissingFileIdentity(t *testing.T) {
 	t.Parallel()
 	for _, err := range []error{
 		mapPhotoOpenError(confined.ErrUnknownIdentity),
+		mapPhotoCleanupError(confined.ErrUnknownIdentity),
 		mapPhotoWriteError(confined.ErrUnknownIdentity, "Could not save person photo."),
 	} {
 		result, ok := err.(*APIError)

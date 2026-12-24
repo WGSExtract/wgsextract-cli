@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -844,7 +845,7 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 	}
 
 	// Remove older superseded person_photo.* regular files while leaving all other files intact.
-	// Skip ONLY the exact saved filename or entries with the exact same (Dev, Ino) identity so
+	// Skip the exact saved filename or entries with the same complete file identity so
 	// case variants like PERSON_PHOTO.JPG on case-sensitive filesystems are properly removed.
 	var cleanupErr error
 	names, truncated, rerr := readDirNamesBounded(ctx, dirFD, target.maxEntries)
@@ -870,7 +871,14 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 			if em.IsSymlink || !em.IsRegular {
 				continue
 			}
-			if em.Dev == savedMeta.Dev && em.Ino == savedMeta.Ino && (em.Dev != 0 || em.Ino != 0) {
+			remove, identityErr := shouldRemoveSupersededPhoto(em, savedMeta)
+			if identityErr != nil {
+				log.Printf("wgsextractd: uploaded person photo saved; older photo %q left in place: %v", name, identityErr)
+				if cleanupErr == nil {
+					cleanupErr = identityErr
+				}
+			}
+			if !remove {
 				continue
 			}
 			if uerr := confined.UnlinkChildNoFollow(dirFD, name); uerr != nil && !errors.Is(uerr, os.ErrNotExist) {
@@ -988,7 +996,18 @@ func isSameDetectedPhoto(detected *DetectedPhoto, saved DetectedPhoto) bool {
 		detected.ETag == saved.ETag
 }
 
+// An unknown ID cannot prove that an entry is distinct from the saved photo.
+func shouldRemoveSupersededPhoto(entry, saved confined.FileMeta) (bool, error) {
+	if !entry.ObjectID().Valid() || !saved.ObjectID().Valid() {
+		return false, confined.ErrUnknownIdentity
+	}
+	return !entry.SameObject(saved), nil
+}
+
 func mapPhotoCleanupError(err error) error {
+	if errors.Is(err, confined.ErrUnknownIdentity) {
+		return &APIError{Status: http.StatusConflict, Code: "file_identity_unavailable", Message: "The uploaded photo was saved, but could not be selected. The drive did not provide a file ID to verify an older photo; remove the older person_photo file and try again."}
+	}
 	if errors.Is(err, confined.ErrSymlink) || errors.Is(err, confined.ErrOutsideRoot) || errors.Is(err, os.ErrPermission) {
 		return &APIError{Status: http.StatusForbidden, Code: "path_not_allowed", Message: photoCleanupShadowMessage}
 	}
