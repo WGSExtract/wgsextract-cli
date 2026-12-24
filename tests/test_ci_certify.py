@@ -15,6 +15,7 @@ import tempfile
 import time
 import zipfile
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -358,6 +359,9 @@ def test_2952_windows_certification_uses_native_host_and_python_image(
 ) -> None:
     monkeypatch.setattr("platform.system", lambda: "Windows")
     monkeypatch.setattr("platform.machine", lambda: "AMD64")
+    monkeypatch.setattr(
+        "scripts.ci_certify.windows_architecture", lambda: windows_arm64
+    )
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: host)
     monkeypatch.setattr(windows_arm64, "pe_machine", lambda _path: image)
     if refusal is None:
@@ -365,6 +369,18 @@ def test_2952_windows_certification_uses_native_host_and_python_image(
     else:
         with pytest.raises(ValueError, match=refusal):
             host_platform()
+
+
+def test_2952_windows_check_comes_from_the_certifier_not_the_pr_head(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    older_head = ModuleType("wgsextract_cli.core.windows_arm64")
+    monkeypatch.setitem(sys.modules, older_head.__name__, older_head)
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "executable", __file__)
+    with pytest.raises(ValueError, match="Cannot certify on this Windows host"):
+        host_platform()
 
 
 @pytest.mark.parametrize("bucket", ["pass", "fail", "pending"])
