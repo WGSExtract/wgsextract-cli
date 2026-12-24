@@ -196,15 +196,7 @@
         taskIconFor("pgs")
       )}
     {/if}
-    {#if transition && !exports}
-      <p class="task-after">{message("next.ui.routes.personTasks.after-the-realign")}</p>
-      {@render item(
-        jobHref(transition.id),
-        message("next.personTasks.followRealign"),
-        message("next.personTasks.followRealignNote"),
-        "genome"
-      )}
-    {:else if blockedAlignment}
+    {#if blockedAlignment && (!transition || exports)}
       <p class="task-after">{message("next.ui.routes.personTasks.after-the-fix")}</p>
       {#if !callsOnly && !exports}{@render afterFix(
           text.makeDna,
