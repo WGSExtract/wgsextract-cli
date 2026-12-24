@@ -12,8 +12,8 @@ func parseCoverageOutcome(raw []byte) (*CoverageOutcome, error) {
 	if err := validateCoverageObject(raw, "CoverageOutcome"); err != nil {
 		return nil, err
 	}
-	// Decode each validated final field separately. Unmarshalling the whole
-	// object into a struct would merge duplicate summary objects into its map.
+	// Decode each validated final field separately so duplicate summary
+	// objects preserve the established last-summary-wins behavior.
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
