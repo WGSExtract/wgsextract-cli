@@ -52,7 +52,9 @@ def read_buffer_log(path: Path) -> tuple[float, int, int]:
 def write_reads(path: Path, reference: str, lengths: list[int]) -> None:
     with path.open("w", encoding="ascii", newline="\n") as stream:
         for index, length in enumerate(lengths):
-            start = index * 7 % (len(reference) - length)
+            # Stay off the first bases: BWA-MEM2 2.3 (x64 too, unlike BWA) places
+            # some 100-base reads from positions 6 and 7 at position 1.
+            start = 20 + index * 7 % (len(reference) - length - 20)
             read = reference[start : start + length]
             stream.write(f"@{start + 1}:{index}\n{read}\n+\n{'I' * length}\n")
 
