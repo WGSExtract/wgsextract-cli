@@ -1,0 +1,67 @@
+// Linux test shim: fail exactly one kernel-facing output write with ENOSPC.
+#define _GNU_SOURCE
+#define _LARGEFILE64_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int failed;
+static int matches(int fd) {
+  const char* target = getenv("WGSE_TEST_FAIL_OUTPUT");
+  if (!target) return 0;
+  char link[64], path[4096];
+  snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+  ssize_t n = readlink(link, path, sizeof(path) - 1);
+  if (n < 0) return 0;
+  path[n] = '\0';
+  return strcmp(path, target) == 0;
+}
+
+static void report(const char* message) {
+  ssize_t (*real_write)(int, const void*, size_t) = dlsym(RTLD_NEXT, "write");
+  real_write(STDERR_FILENO, message, strlen(message));
+}
+
+static int inject(int fd) {
+  if (getenv("WGSE_TEST_FAIL_CLOSE") || !matches(fd) ||
+      !__sync_bool_compare_and_swap(&failed, 0, 1)) return 0;
+  report("INJECTED_ONE_ENOSPC_AT_OUTPUT_FD\n");
+  errno = ENOSPC;
+  return 1;
+}
+
+ssize_t write(int fd, const void* buffer, size_t size) {
+  if (inject(fd)) return -1;
+  ssize_t (*real_write)(int, const void*, size_t) = dlsym(RTLD_NEXT, "write");
+  return real_write(fd, buffer, size);
+}
+
+ssize_t pwrite(int fd, const void* buffer, size_t size, off_t offset) {
+  if (inject(fd)) return -1;
+  ssize_t (*real_write)(int, const void*, size_t, off_t) =
+      dlsym(RTLD_NEXT, "pwrite");
+  return real_write(fd, buffer, size, offset);
+}
+
+ssize_t pwrite64(int fd, const void* buffer, size_t size, off64_t offset) {
+  if (inject(fd)) return -1;
+  ssize_t (*real_write)(int, const void*, size_t, off64_t) =
+      dlsym(RTLD_NEXT, "pwrite64");
+  return real_write(fd, buffer, size, offset);
+}
+
+int close(int fd) {
+  int fail = getenv("WGSE_TEST_FAIL_CLOSE") && matches(fd) &&
+             __sync_bool_compare_and_swap(&failed, 0, 1);
+  int (*real_close)(int) = dlsym(RTLD_NEXT, "close");
+  int result = real_close(fd);
+  if (fail) {
+    report("INJECTED_ONE_EIO_AT_CLOSE\n");
+    errno = EIO;
+    return -1;
+  }
+  return result;
+}

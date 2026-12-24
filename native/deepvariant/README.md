@@ -683,6 +683,27 @@ propagates TFRecord file-close errors. Its Linux test injects a close error
 and separately checks a buffered write failing at flush. Neither patch
 changes successful output records.
 
+Patch **0018** (0.4.2, #3084) also checks small-model CVO and gVCF shard
+serialization, writes and closes in make_examples. Those writers previously
+ignored the result, including a failed buffered flush at close. A full disk
+could therefore silently remove small-model calls or reference blocks.
+Using the reference/BAM retained by `tests/smoke.sh`, run this additional
+Linux release gate (no inference required):
+
+```sh
+cc -shared -fPIC native/deepvariant/tests/fail_output_write.c -ldl \
+  -o out/fail_output_write.so
+python native/deepvariant/tests/make_examples_write_errors.py "$new" \
+  out/smoke/reference.fa out/smoke/reads.bam "$weights/wgs_small_weights" \
+  out/fail_output_write.so out/make-examples-write-errors
+```
+
+It injects one failure at the actual output file's `write(2)` or `close(2)`
+for each shard type. Run the same regression against the pre-0018 binary
+and retain the matching red result. Compare successful control calls and
+gVCF bytes after postprocessing; raw protobuf TFRecords can serialize map
+entries in different orders without changing their contents.
+
 ## Licences
 
 The weights archive includes Google's BSD-3-Clause DeepVariant source notice.
