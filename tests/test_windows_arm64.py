@@ -27,6 +27,7 @@ from wgsextract_cli.core import (
     windows_arm64,
 )
 from wgsextract_cli.core.alignment import bam_digest, profiles
+from wgsextract_cli.core.readiness.components import package_build
 from wgsextract_cli.core.runtime_discovery import require_runtime
 from wgsextract_cli.core.utils import ToolLaunchError, WGSExtractError
 from wgsextract_cli.server import preflight, preflight_readiness
@@ -802,6 +803,11 @@ def test_3063_arm64_bwa_mem2_aligns_few_reads_without_a_huge_buffer(tmp_path):
     bwa = shutil.which("bwa-mem2")
     if platform.system() != "Windows" or platform.machine() != "ARM64" or not bwa:
         pytest.skip("needs native Windows ARM64 bwa-mem2")
+    # Every build reports version 2.3; the recipe's own gate runs this smoke test too.
+    build = package_build(bwa, "bwa-mem2") or "unpackaged"
+    number = build.removeprefix("wgse_arm64_")
+    if not number.isdecimal() or int(number) < 2:
+        pytest.skip(f"bwa-mem2 build {build} lacks #3063's fix (from wgse_arm64_2)")
     # Checks every record's position, and that one and four threads agree.
     smoke = root / "tests/bwa_smoke.py"
     command = [sys.executable, str(smoke), "--bwa", bwa, "--output", str(tmp_path)]
