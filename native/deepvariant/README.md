@@ -663,6 +663,32 @@ build the explicit fixture targets or retain a pre-0015 binary. Building a
 second native port just for that comparison adds a full native build to CI.
 Do not substitute smoke success for these gates.
 
+On the fresh 0.4.2 Linux package, `tests/smoke.sh` must also run and pass
+its ONT_R104 section with ONT weights present. The script otherwise exits
+successfully without running ONT. Let `new` be the fresh installed executable
+and `weights` the converted weights directory; require its ONT success line:
+
+```sh
+(
+  set -e
+  test -s "$weights/ont_r104.dvw"
+  test -d "$weights/ont_r104_small_weights"
+  mkdir -p out
+  sh native/deepvariant/tests/smoke.sh "$new" "$weights" out/release-smoke \
+    > out/release-smoke.log 2>&1
+  grep -F 'smoke: ONT_R104 called ' out/release-smoke.log
+)
+```
+
+Retain this log and `out/release-smoke/ont.log`, including the passing read
+phasing assertions, before publishing. A skipped ONT section does not pass.
+
+The affected-version lists in the release notes are attributed from tagged
+source, not tests of every published archive. Before these checks, ignored
+intermediate write errors could remove calls from both VCF and gVCF. The
+reference-block TFRecord reader can treat even a partial record as EOF,
+so gVCF reference blocks could also disappear silently.
+
 Build `wgse_postprocess_fixture`, `wgse_postprocess_merge_fixture` and
 `wgse_tfrecord_close_test` explicitly in the patched port. Let `old` be the
 pre-0015 binary, `new` the candidate, and `bin` the port build's `bin` directory:
