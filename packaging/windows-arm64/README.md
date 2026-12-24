@@ -228,7 +228,9 @@ Do not reject or identify this oracle from the reported version alone.
 Upstream BWA-MEM2 reserves its read buffers for the largest `-K` batch: 1.4 GB
 for the CLI's 100,000,000 bases. Windows commits all of it, so the ARM64 build
 aborted on a small input under a memory limit. `0002-batch-sized-read-buffers.patch`
-starts small and lets upstream's own regrowth follow each batch.
+starts small and lets upstream's own regrowth follow each batch; if memory runs out
+there, it exits with an error. The smoke gate runs under a memory cap that upstream's
+reservation exceeds.
 
 The staged HTS 1.24 recipe reuses all three unchanged x64 CRAM/BAM optimization
 patches, static pinned compression/TRE dependencies and the existing regressions.

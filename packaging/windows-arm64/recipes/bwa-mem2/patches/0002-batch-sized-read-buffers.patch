@@ -1,6 +1,19 @@
 --- a/src/fastmap.cpp
 +++ b/src/fastmap.cpp
-@@ -456,7 +456,9 @@
+@@ -240,7 +240,11 @@
+             w.regs = (mem_alnreg_v *) calloc(w.nreads, sizeof(mem_alnreg_v));
+             w.chain_ar = (mem_chain_v*) malloc (w.nreads * sizeof(mem_chain_v));
+             w.seedBuf = (mem_seed_t *) calloc(sizeof(mem_seed_t), w.nreads * AVG_SEEDS_PER_READ);
+-            assert(w.regs != NULL); assert(w.chain_ar != NULL); assert(w.seedBuf != NULL);
++            if (w.regs == NULL || w.chain_ar == NULL || w.seedBuf == NULL) {
++                fprintf(stderr, "bwa-mem2: out of memory growing read buffers to %d reads; "
++                        "lower -K or threads\n", w.nreads);
++                exit(EXIT_FAILURE);
++            }
+         }
+
+         fprintf(stderr, "[0000] Calling mem_process_seqs.., task: %d\n", task++);
+@@ -456,7 +460,9 @@
      }
  #endif
 
