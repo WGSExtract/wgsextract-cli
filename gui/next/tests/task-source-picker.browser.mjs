@@ -461,6 +461,7 @@ test(
     await page.goto(`${url}/next/task/pgs/${slugFor("byron-1")}`);
     const sourceSection = page.getByRole("region", { name: "Source" });
     await sourceSection.waitFor();
+    assert.equal(await page.getByRole("main").locator("header .task-avatar:visible").count(), 1);
     await sourceSection.getByRole("button", { name: "Change" }).click();
     assert.equal(await page.getByRole("button", { name: "Change person or file…" }).count(), 0);
     assert.equal(await page.getByRole("button", { name: /From Library/ }).count(), 0);

@@ -62,6 +62,10 @@
       (task) => !(task.id === "haplogroups" && !sources.length)
     )
   );
+  const showAfterFix = $derived(blockedAlignment && (!transition || Boolean(exports)));
+  const hasPrimaryRows = $derived(
+    Boolean(exports || microarrayOnly || cfastaSources.length || shortList.length || showAfterFix)
+  );
 
   const href = (task: TaskDefinition) => personTaskHref(task, person, [...sources, ...reads], preferred);
 
@@ -92,129 +96,131 @@
 {/snippet}
 
 <aside class="person-section">
-  <div class="person-section-head">
-    <h2>
-      {callsOnly
-        ? message("next.personTasks.doWithVcf")
-        : cfastaOnly
-          ? message("next.personTasks.doWithCfasta")
-          : microarrayOnly
-            ? message(
-                microarraySources.length > 1
-                  ? "next.personTasks.doWithMicroarrayPlural"
-                  : "next.personTasks.doWithMicroarray"
-              )
-            : reads.length && !sources.length && !blockedAlignment
-              ? message("next.personTasks.whatYouCanDo")
-              : text.doWithGenome}
-    </h2>
-  </div>
-  <div class="sheet sheet-rows person-options">
-    {#if exports}
-      {@render item(jobHref(exports.id), text.dnaReady, text.dnaTest, "microarray")}
-    {/if}
-    {#if microarrayOnly}
-      {@const singleMicroarray = microarraySources.length === 1 ? microarraySources[0] : undefined}
-      {@render item(
-        toolTaskHref("chip-info", { person, file: singleMicroarray }),
-        message("next.personTasks.microarrayInfo"),
-        message("next.personTasks.microarrayInfoNote"),
-        "microarray"
-      )}
-      {@render item(
-        microarraySources.length >= 2
-          ? taskHref("raw-data", { tool: "compare-raw", person, sources: microarraySources.slice(0, 2) })
-          : toolTaskHref("compare-raw", { person, file: singleMicroarray }),
-        message("next.personTasks.microarrayCompare"),
-        message("next.personTasks.microarrayCompareNote"),
-        "microarray"
-      )}
-      {@render item(
-        toolTaskHref("liftover-raw", { person, file: singleMicroarray }),
-        message("next.personTasks.microarrayLiftover"),
-        message("next.personTasks.microarrayLiftoverNote"),
-        "reference-genome"
-      )}
-      {#if microarraySources.length >= 2}
+  {#if hasPrimaryRows}
+    <div class="person-section-head">
+      <h2>
+        {callsOnly
+          ? message("next.personTasks.doWithVcf")
+          : cfastaOnly
+            ? message("next.personTasks.doWithCfasta")
+            : microarrayOnly
+              ? message(
+                  microarraySources.length > 1
+                    ? "next.personTasks.doWithMicroarrayPlural"
+                    : "next.personTasks.doWithMicroarray"
+                )
+              : reads.length && !sources.length && !blockedAlignment
+                ? message("next.personTasks.whatYouCanDo")
+                : text.doWithGenome}
+      </h2>
+    </div>
+    <div class="sheet sheet-rows person-options">
+      {#if exports}
+        {@render item(jobHref(exports.id), text.dnaReady, text.dnaTest, "microarray")}
+      {/if}
+      {#if microarrayOnly}
+        {@const singleMicroarray = microarraySources.length === 1 ? microarraySources[0] : undefined}
         {@render item(
-          toolTaskHref("merge-raw", { person }),
-          message("next.personTasks.microarrayMerge"),
-          message("next.personTasks.microarrayMergeNote"),
-          taskIconFor("raw-data")
+          toolTaskHref("chip-info", { person, file: singleMicroarray }),
+          message("next.personTasks.microarrayInfo"),
+          message("next.personTasks.microarrayInfoNote"),
+          "microarray"
+        )}
+        {@render item(
+          microarraySources.length >= 2
+            ? taskHref("raw-data", { tool: "compare-raw", person, sources: microarraySources.slice(0, 2) })
+            : toolTaskHref("compare-raw", { person, file: singleMicroarray }),
+          message("next.personTasks.microarrayCompare"),
+          message("next.personTasks.microarrayCompareNote"),
+          "microarray"
+        )}
+        {@render item(
+          toolTaskHref("liftover-raw", { person, file: singleMicroarray }),
+          message("next.personTasks.microarrayLiftover"),
+          message("next.personTasks.microarrayLiftoverNote"),
+          "reference-genome"
+        )}
+        {#if microarraySources.length >= 2}
+          {@render item(
+            toolTaskHref("merge-raw", { person }),
+            message("next.personTasks.microarrayMerge"),
+            message("next.personTasks.microarrayMergeNote"),
+            taskIconFor("raw-data")
+          )}
+        {/if}
+      {/if}
+      {#if cfastaSources.length}
+        {@const singleCfasta = cfastaSources.length === 1 ? cfastaSources[0] : undefined}
+        {@render item(
+          toolTaskHref("file-info", { person, file: singleCfasta, op: "inspect" }),
+          message("next.personTasks.cfastaInfo"),
+          message("next.personTasks.cfastaInfoNote"),
+          "cfasta"
+        )}
+        {@render item(
+          toolTaskHref("cfasta-compare", { person, file: singleCfasta }),
+          message("next.personTasks.cfastaCompare"),
+          message("next.personTasks.cfastaCompareNote"),
+          "cfasta"
+        )}
+        {@render item(
+          toolTaskHref("cfasta-phase", { person, file: singleCfasta }),
+          message("next.personTasks.cfastaPhase"),
+          message("next.personTasks.cfastaPhaseNote"),
+          "cfasta"
+        )}
+        {@render item(
+          toolTaskHref("consensus-fasta", { person, file: singleCfasta, op: "consensus/to-gvcf" }),
+          message("next.personTasks.cfastaToGvcf"),
+          message("next.personTasks.cfastaToGvcfNote"),
+          "vcf"
         )}
       {/if}
-    {/if}
-    {#if cfastaSources.length}
-      {@const singleCfasta = cfastaSources.length === 1 ? cfastaSources[0] : undefined}
-      {@render item(
-        toolTaskHref("file-info", { person, file: singleCfasta, op: "inspect" }),
-        message("next.personTasks.cfastaInfo"),
-        message("next.personTasks.cfastaInfoNote"),
-        "cfasta"
-      )}
-      {@render item(
-        toolTaskHref("cfasta-compare", { person, file: singleCfasta }),
-        message("next.personTasks.cfastaCompare"),
-        message("next.personTasks.cfastaCompareNote"),
-        "cfasta"
-      )}
-      {@render item(
-        toolTaskHref("cfasta-phase", { person, file: singleCfasta }),
-        message("next.personTasks.cfastaPhase"),
-        message("next.personTasks.cfastaPhaseNote"),
-        "cfasta"
-      )}
-      {@render item(
-        toolTaskHref("consensus-fasta", { person, file: singleCfasta, op: "consensus/to-gvcf" }),
-        message("next.personTasks.cfastaToGvcf"),
-        message("next.personTasks.cfastaToGvcfNote"),
-        "vcf"
-      )}
-    {/if}
-    {#each shortList as task (task.id)}
-      {@render item(href(task), label(task), note(task), taskIconFor(task.id))}
-      {#if task.id === "haplogroups" && showYUnavailable}
+      {#each shortList as task (task.id)}
+        {@render item(href(task), label(task), note(task), taskIconFor(task.id))}
+        {#if task.id === "haplogroups" && showYUnavailable}
+          {@render item(
+            toolTaskHref("mt-haplogroup", {
+              person,
+              file:
+                [...alignmentInputs, ...calls, ...cfastaSources].length === 1
+                  ? [...alignmentInputs, ...calls, ...cfastaSources][0]
+                  : undefined,
+            }),
+            "Find mtDNA haplogroup",
+            "Use mitochondrial DNA instead",
+            "mtdna"
+          )}
+        {/if}
+      {/each}
+      {#if cfastaOnly && healthTasks.acknowledged}
         {@render item(
-          toolTaskHref("mt-haplogroup", {
-            person,
-            file:
-              [...alignmentInputs, ...calls, ...cfastaSources].length === 1
-                ? [...alignmentInputs, ...calls, ...cfastaSources][0]
-                : undefined,
-          }),
-          "Find mtDNA haplogroup",
-          "Use mitochondrial DNA instead",
-          "mtdna"
+          toolTaskHref("pgs", { person, file: cfastaSources.length === 1 ? cfastaSources[0] : undefined }),
+          message("next.personTasks.cfastaPgs"),
+          message("next.personTasks.cfastaPgsNote"),
+          taskIconFor("pgs")
         )}
       {/if}
-    {/each}
-    {#if cfastaOnly && healthTasks.acknowledged}
-      {@render item(
-        toolTaskHref("pgs", { person, file: cfastaSources.length === 1 ? cfastaSources[0] : undefined }),
-        message("next.personTasks.cfastaPgs"),
-        message("next.personTasks.cfastaPgsNote"),
-        taskIconFor("pgs")
-      )}
-    {/if}
-    {#if blockedAlignment && (!transition || exports)}
-      <p class="task-after">{message("next.ui.routes.personTasks.after-the-fix")}</p>
-      {#if !callsOnly && !exports}{@render afterFix(
-          text.makeDna,
-          message("next.personTasks.makeDnaNote"),
-          taskIconFor("microarray")
-        )}{/if}
-      {@render afterFix(
-        message("next.personTasks.callVariants"),
-        message("next.personTasks.callVariantsNote"),
-        taskIconFor("variants")
-      )}
-      {@render afterFix(
-        message("next.personTasks.convert"),
-        message("next.personTasks.convertNote"),
-        taskIconFor("convert")
-      )}
-    {/if}
-  </div>
+      {#if showAfterFix}
+        <p class="task-after">{message("next.ui.routes.personTasks.after-the-fix")}</p>
+        {#if !callsOnly && !exports}{@render afterFix(
+            text.makeDna,
+            message("next.personTasks.makeDnaNote"),
+            taskIconFor("microarray")
+          )}{/if}
+        {@render afterFix(
+          message("next.personTasks.callVariants"),
+          message("next.personTasks.callVariantsNote"),
+          taskIconFor("variants")
+        )}
+        {@render afterFix(
+          message("next.personTasks.convert"),
+          message("next.personTasks.convertNote"),
+          taskIconFor("convert")
+        )}
+      {/if}
+    </div>
+  {/if}
   {#if showYUnavailable}
     <details class="person-more-tasks">
       <summary>{message("next.personTasks.moreTasks")}</summary>

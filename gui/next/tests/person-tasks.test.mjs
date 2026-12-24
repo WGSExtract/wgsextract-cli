@@ -31,8 +31,11 @@ test("Person tasks leave active realignment to the progress banner without adver
   };
   const { body: blocked } = render(PersonTasks, { props });
   assert.match(blocked, /After the fix/);
+  assert.match(blocked, /class="sheet sheet-rows person-options\b/);
   const { body: realigning } = render(PersonTasks, {
     props: { ...props, transition: { id: "active-realignment", op: "reads/realign", status: "running" } },
   });
   assert.doesNotMatch(realigning, /\/next\/jobs\/active-realignment|After the fix/);
+  assert.doesNotMatch(realigning, /<h2\b|class="sheet sheet-rows person-options\b/);
+  assert.match(realigning, /<a class="person-more\b/);
 });
