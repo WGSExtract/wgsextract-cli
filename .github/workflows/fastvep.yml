@@ -25,8 +25,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  mac-cert:
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    permissions:
+      contents: read
+      statuses: read
+    uses: ./.github/workflows/verify-macos-build.yml
+    with:
+      workflow: fastvep
+
   build:
-    if: ${{ github.event.pull_request.draft != true }}
+    needs: mac-cert
+    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
     strategy:
       fail-fast: false
       matrix:
@@ -34,9 +44,10 @@ jobs:
           ${{ fromJSON(format('[
             {{"platform":"linux-64","runner":"ubuntu-latest"}},
             {{"platform":"linux-aarch64","runner":"ubuntu-24.04-arm"}},
-            {{"platform":"osx-arm64","runner":"macos-26"}},
-            {{"platform":"win-64","runner":"windows-latest"}}{0}
-          ]', github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+            {{"platform":"win-64","runner":"windows-latest"}}{0}{1}
+          ]', needs.mac-cert.outputs.certified != 'true'
+          && ', {"platform":"osx-arm64","runner":"macos-26"}' || '',
+          github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
           && ', {"platform":"osx-64","runner":"macos-15-intel"}' || '')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -60,7 +71,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15

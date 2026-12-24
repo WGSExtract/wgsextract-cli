@@ -37,6 +37,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  mac-cert:
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    permissions:
+      contents: read
+      statuses: read
+    uses: ./.github/workflows/verify-macos-build.yml
+    with:
+      workflow: glimpse2
+
   changes:
     if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
@@ -63,7 +72,7 @@ jobs:
     needs: changes
     # Manual dispatch skips the diff job, so it cannot use the implicit success() check.
     if: >-
-      ${{ !cancelled() &&
+      ${{ !cancelled() && github.event.pull_request.draft != true &&
           ((github.event_name == 'workflow_dispatch' && inputs.target == 'win-64') ||
            (needs.changes.result == 'success' && needs.changes.outputs.win64 == 'true')) }}
     runs-on: windows-latest
@@ -167,17 +176,18 @@ jobs:
             GLIMPSE2 (odelaneau/GLIMPSE, MIT) built natively for Windows, as a conda package that Pixi installs.
 
   build-arm64:
-    needs: changes
+    needs: [changes, mac-cert]
     if: >-
-      ${{ !cancelled() &&
+      ${{ !cancelled() && github.event.pull_request.draft != true &&
           ((github.event_name == 'workflow_dispatch' && inputs.target == 'arm64') ||
            (needs.changes.result == 'success' && needs.changes.outputs.arm64 == 'true')) }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { platform: osx-arm64, runner: macos-26 }
-          - { platform: linux-aarch64, runner: ubuntu-24.04-arm }
+        include: >-
+          ${{ fromJSON(needs.mac-cert.outputs.certified == 'true'
+            && '[{"platform":"linux-aarch64","runner":"ubuntu-24.04-arm"}]'
+            || '[{"platform":"osx-arm64","runner":"macos-26"},{"platform":"linux-aarch64","runner":"ubuntu-24.04-arm"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -205,7 +215,7 @@ jobs:
           bin="$PWD/out/candidate/.pixi/envs/default/bin"
           case "$TARGET" in
             osx-arm64) test "$(lipo -archs "$bin/GLIMPSE2_phase")" = arm64 ;;
-            linux-aarch64) file "$bin/GLIMPSE2_phase" | grep -q 'ARM aarch64' ;;
+            linux-aarch64) grep -q 'ARM aarch64' <<< "$(file "$bin/GLIMPSE2_phase")" ;;
           esac
           pixi run --locked -e dev env PATH="$bin:$PWD/.pixi/envs/dev/bin:$PATH" \
             python -m pytest -q -o addopts="" --basetemp=out/glimpse-arm64 \

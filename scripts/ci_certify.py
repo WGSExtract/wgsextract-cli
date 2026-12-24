@@ -23,6 +23,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.ci_certifications import (  # noqa: E402
+    MACOS_PR_JOBS,
     RELEASE_MACOS,
     RELEASE_TAG_PATTERN,
     WRITERS,
@@ -896,6 +897,12 @@ def main() -> None:
     mode.add_argument("--platform-only", action="store_true")
     mode.add_argument("--generic-only", action="store_true")
     mode.add_argument(
+        "--builds",
+        choices=MACOS_PR_JOBS,
+        nargs="+",
+        help="Certify just these macOS PR workflow jobs on a registered Mac.",
+    )
+    mode.add_argument(
         "--release-tag",
         metavar="vX.Y.Z",
         help="Certify this release tag on native macOS ARM64.",
@@ -915,6 +922,8 @@ def main() -> None:
         help="Force this worker count; default: memory-aware, up to four on the execution host.",
     )
     args = parser.parse_args()
+    if args.builds and (not args.remote or args.prepared_only):
+        parser.error("--builds requires --remote and a fresh build")
     if args.release_tag:
         if args.prepared_only:
             parser.error("--release-tag always requires prepared CLI environments")
