@@ -579,6 +579,16 @@ def test_command_help_lists_global_options_in_one_short_group(capsys):
     assert options.count("--input") == 1
 
 
+@pytest.mark.parametrize("command", ["align", "realign"])
+def test_cram_profile_help_shows_the_measured_archive_tradeoff(command, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["reads", command, "--help"])
+
+    assert exc.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "archive: 3.1x write time, 9.4% smaller on HG002" in help_text
+
+
 def test_a_command_option_clashing_with_a_global_option_is_rejected(monkeypatch):
     class Clashing:
         @staticmethod
