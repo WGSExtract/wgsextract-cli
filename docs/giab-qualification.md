@@ -30,7 +30,10 @@ Choose a shared writable cache outside worktrees. `fetch` is the only
 qualification step that downloads files; it verifies the checksum of each
 download before use. The [qualification manifest][manifest] pins exact URLs
 and checksums for references, truth, indexes and selected GIAB v3.6 BEDs.
-Allow disk for the compressed archives and unpacked, indexed FASTAs.
+Scoring verifies the unpacked FASTA and its index against pinned checksums.
+If the unpacked FASTA no longer matches, remove it from the cache and run
+`fetch` again to extract and index a clean copy. Allow disk for the compressed
+archives and unpacked, indexed FASTAs.
 
 ```sh
 cache="$HOME/scratch/giab"

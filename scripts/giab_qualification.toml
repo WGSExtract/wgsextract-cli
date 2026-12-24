@@ -2,22 +2,30 @@ sample = "HG002"
 stratification_version = "3.6"
 stratification_base = "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/genome-stratifications/v3.6/"
 
+# The FASTA pins hash the uncompressed bytes of the verified archives.
+# FAI pins hash fresh samtools faidx output from those same FASTAs.
 [references.xy-grch38]
 version = "GCA_000001405.15 GRCh38 no-alt analysis set"
 url = "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/references/GRCh38/GCA_000001405.15_GRCh38_no_alt_analysis_set.fasta.gz"
 md5 = "3a3347eae0893f96ecf495d1c39e2284"
+fasta_sha256 = "9cce8b926416dd96b152deea85188495b75f7ac8d634cc723a017067be8702b7"
+fai_sha256 = "502a1b8fb73ccd53285c28a0f12df90c818b4fe3de1e862ef47c593ef1a0a4b4"
 strata = "GRCh38"
 
 [references.q100-grch38]
 version = "GRCh38 GIABv3 masked no-alt analysis set with decoys"
 url = "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/references/GRCh38/GRCh38_GIABv3_no_alt_analysis_set_maskedGRC_decoys_MAP2K3_KMT2C_KCNJ18.fasta.gz"
 md5 = "939ce19062d1462c09b88c55faca4d76"
+fasta_sha256 = "0713026dfdd61fb1cd68be4b9689a9e5c55c8708a3843248b0b574506fd0f0e9"
+fai_sha256 = "41a18c49dd97005d216e9313ba4bd3c646e1110f728e7988183aa44e3f000ad9"
 strata = "GRCh38"
 
 [references.q100-chm13]
 version = "T2T-CHM13v2.0, Y PAR masked, uppercase"
 url = "https://giab-test-data.s3.amazonaws.com/CHM13v2.0/reference/chm13v2.0_maskedY_toupper.fa.gz"
 sha256 = "1a83f700bf5b4f6902e452efa48d95b942495578e625daac63ee7696143a0f0c"
+fasta_sha256 = "4af74a4f55ef1c27a071566968340a96d2f9a70d59ab0e3662f1602bd3a798be"
+fai_sha256 = "3ee1a643eebb9f9fd8a5c89ac92daab04dd47daa2683bd043f28c87d9b56a702"
 strata = "CHM13"
 
 # URLs are the base followed by the exact published filename. MD5 values come
