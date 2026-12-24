@@ -845,7 +845,9 @@ def test_3067_windows_bwa_mem2_packages_are_told_apart_by_build(
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(dependencies, "get_tool_path", lambda tool: str(exe))
+    # Windows' shutil.which spells the suffix as PATHEXT does.
+    found = exe.with_suffix(".EXE") if os.name == "nt" else exe
+    monkeypatch.setattr(dependencies, "get_tool_path", lambda tool: str(found))
 
     command = native_aligners.AlignerCommand("bwa-mem2")
     assert command.fixes_mem2_start is fixed
