@@ -840,7 +840,7 @@ func TestP3S2WritersRejectOversizedTOMLAndPreserveOriginal(t *testing.T) {
 
 	// 1. Near-1-MiB genome-config.toml.
 	cfgPath := filepath.Join(folder, GenomeConfigFileName)
-	bigPad := strings.Repeat("x", MaxCatalogBytes-120)
+	bigPad := strings.Repeat("x", int(MaxCatalogBytes)-120)
 	origCfg := []byte(fmt.Sprintf("[entry]\nname = \"Big\"\nkind = \"genome\"\nnote = %q\n", bigPad))
 	if int64(len(origCfg)) > MaxCatalogBytes {
 		t.Fatalf("test fixture origCfg already exceeds limit: %d", len(origCfg))
@@ -868,7 +868,7 @@ func TestP3S2WritersRejectOversizedTOMLAndPreserveOriginal(t *testing.T) {
 
 	// 2. Near-1-MiB wgsextract.sample.toml (overflow including sampleWorkspaceHeader).
 	wsPath := filepath.Join(folder, WorkspaceFileName)
-	wsPad := strings.Repeat("z", MaxWorkspaceBytes-len(sampleWorkspaceHeader)-40)
+	wsPad := strings.Repeat("z", int(MaxWorkspaceBytes)-len(sampleWorkspaceHeader)-40)
 	origWS := []byte(fmt.Sprintf("schema = %q\n\n[outputs]\n[outputs.pad]\ndata = %q\n", WorkspaceSchemaID, wsPad))
 	if int64(len(origWS)) > MaxWorkspaceBytes {
 		t.Fatalf("test fixture origWS already exceeds limit: %d", len(origWS))

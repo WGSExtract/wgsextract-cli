@@ -13,6 +13,7 @@ import tempfile
 import time
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, TypedDict
 
@@ -31,7 +32,14 @@ GUI_TEST_ROOTS = (GUI_TEST_ROOT, APP_TEST_ROOT)
 APP_TEST_SUFFIX = ".test.mjs"
 PRODUCTION_PICKER = str(GUI_TEST_ROOT / "web-path-picker.browser.mjs")
 SCRIPTS = Path(__file__).resolve().parent
+NODE_TEST_RUNTIME = APP_ROOT / "scripts/node-test-runtime.json"
 SETUP_TIMEOUT_SECONDS = 180
+
+
+@dataclass(frozen=True)
+class NodeTestRuntime:
+    app_node_options: tuple[str, ...] = ()
+    next_unit_args: tuple[str, ...] = ()
 
 
 class GuiTestDiff(TypedDict):
@@ -458,12 +466,39 @@ def _test_name_pattern_option(cases: Sequence[GuiTestCase]) -> str:
     return f"--test-name-pattern=^(?:{pattern})$"
 
 
+def load_node_test_runtime(head_tree: Path, targets: Sequence[str]) -> NodeTestRuntime:
+    if not any(
+        is_app_test_file(path) or (is_next_test_file(path) and _is_unit_test(path))
+        for path in targets
+    ):
+        return NodeTestRuntime()
+    try:
+        contents = (head_tree / NODE_TEST_RUNTIME).read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            f"Missing Node test runtime configuration in the head checkout: {NODE_TEST_RUNTIME}"
+        ) from exc
+    config = json.loads(contents)
+
+    def flags(key: str) -> tuple[str, ...]:
+        value = config.get(key) if isinstance(config, dict) else None
+        if not isinstance(value, list) or not all(
+            isinstance(arg, str) for arg in value
+        ):
+            raise ValueError(f"{NODE_TEST_RUNTIME}: {key} must be a list of Node flags")
+        return tuple(value)
+
+    return NodeTestRuntime(flags("appNodeOptions"), flags("nextUnitArgs"))
+
+
 def _run_node(
     tree: Path,
     side: str,
     targets: Mapping[str, Sequence[GuiTestCase]],
     options: Sequence[str],
     timeout: float,
+    *,
+    node_options: Sequence[str] = (),
 ) -> ReplayRunResult:
     roots = {_package_root(path) for path in targets}
     if len(roots) != 1:
@@ -504,6 +539,9 @@ def _run_node(
         isolated_root = Path(isolated_dir.name)
         env = {
             **os.environ,
+            "NODE_OPTIONS": " ".join(
+                (os.environ.get("NODE_OPTIONS", ""), *node_options)
+            ).strip(),
             "LOCALAPPDATA": str(isolated_root / "LocalAppData"),
             "XDG_DATA_HOME": str(isolated_root / "data"),
         }
@@ -575,6 +613,7 @@ def run_gui_tests(
     cases_by_file: Mapping[str, list[GuiTestCase]],
     timeout: float,
     *,
+    runtime: NodeTestRuntime,
     deadline: float | None = None,
 ) -> list[ReplayRunResult]:
     side_deadline = time.monotonic() + timeout if deadline is None else deadline
@@ -611,19 +650,7 @@ def run_gui_tests(
         if budget <= 0:
             runs.append(budget_exhausted(list(unit_files)))
             return runs
-        runs.append(
-            _run_node(
-                tree,
-                side,
-                unit_files,
-                (
-                    "--experimental-strip-types",
-                    "--import",
-                    "./tests/use-catalogues.mjs",
-                ),
-                budget,
-            )
-        )
+        runs.append(_run_node(tree, side, unit_files, runtime.next_unit_args, budget))
     app_items = [
         (path, cases)
         for path, cases in cases_by_file.items()
@@ -646,7 +673,12 @@ def run_gui_tests(
             return runs
         runs.append(
             _run_node(
-                tree, side, {path: cases}, (_test_name_pattern_option(cases),), budget
+                tree,
+                side,
+                {path: cases},
+                (_test_name_pattern_option(cases),),
+                budget,
+                node_options=runtime.app_node_options,
             )
         )
     # Browser suites use their existing Vite dev preview, with one dependency

@@ -1744,14 +1744,14 @@ func (s *Server) serveCLIOnlyHTTP(w http.ResponseWriter, r *http.Request, listen
 		}
 		allowedPaths := make([]string, 0, len(s.cfg.PreflightAllowed))
 		allowedPaths = append(allowedPaths, s.cfg.PreflightAllowed...)
-		writeJSON(w, http.StatusOK, map[string]any{
-			"name":          "wgsextract",
-			"version":       s.cfg.CLIVersion,
-			"ops":           "/v1/ops",
-			"jobs":          "/v1/jobs",
-			"openapi":       "/v1/openapi.json",
-			"lookups":       []string{"/v1/manifest", "/v1/variants", "/v1/report"},
-			"allowed_paths": allowedPaths,
+		writeJSON(w, http.StatusOK, Index{
+			Name:         "wgsextract",
+			Version:      s.cfg.CLIVersion,
+			Ops:          "/v1/ops",
+			Jobs:         "/v1/jobs",
+			OpenAPI:      "/v1/openapi.json",
+			Lookups:      []string{"/v1/manifest", "/v1/variants", "/v1/report"},
+			AllowedPaths: allowedPaths,
 		})
 		return
 	}
@@ -1857,12 +1857,7 @@ func writeHTTPError(w http.ResponseWriter, err error, jobServerReq bool) {
 		if code == "" {
 			code = "bridge_request_failed"
 		}
-		writeJSON(w, status, map[string]any{
-			"error": map[string]any{
-				"code":    code,
-				"message": msg,
-			},
-		})
+		writeJSON(w, status, Error{Error: ErrorDetail{Code: code, Message: msg}})
 		return
 	}
 	payload := map[string]any{"error": msg}

@@ -1,0 +1,9 @@
+{
+  "appNodeOptions": ["--no-experimental-webstorage"],
+  "nextUnitArgs": [
+    "--disable-warning=ExperimentalWarning",
+    "--experimental-strip-types",
+    "--import",
+    "./tests/use-catalogues.mjs"
+  ]
+}

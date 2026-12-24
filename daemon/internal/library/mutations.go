@@ -19,11 +19,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
-const (
-	// MaxRegistryRecords bounds total records permitted in library.json.
-	MaxRegistryRecords = 2_000
-	singletsFolderName = "Microarray Singlets"
-)
+const singletsFolderName = "Microarray Singlets"
 
 var (
 	libraryVersionRe   = regexp.MustCompile(`^[a-f0-9]{64}$`)

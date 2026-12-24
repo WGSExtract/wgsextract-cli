@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import testRuntime from "./node-test-runtime.json" with { type: "json" };
 import { testConcurrencyArgs } from "./test-workers.mjs";
 
 function discoverTests() {
@@ -87,7 +88,7 @@ const child = spawn(process.execPath, [
   env: mergeEnvCaseInsensitive(process.env, {
     // Node 25 enables native Web Storage. Browser fakes (including child
     // fixtures) own this boundary, as they do on the CI Node 24 runtime.
-    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --no-experimental-webstorage`.trim(),
+    NODE_OPTIONS: [process.env.NODE_OPTIONS ?? "", ...testRuntime.appNodeOptions].join(" ").trim(),
     LOCALAPPDATA: path.join(isolatedRoot, "LocalAppData"),
     XDG_DATA_HOME: path.join(isolatedRoot, "data"),
     WGSE_TEST_HANDLE_DUMP: path.join(isolatedRoot, "handle-dump.log"),
