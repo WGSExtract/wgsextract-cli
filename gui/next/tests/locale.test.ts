@@ -259,3 +259,20 @@ test("#2896: sorted-copy size guidance is localized for Library and estimate dia
     assert.equal(diagnosticAdvice({ code: "variant_not_indexable", message: reason })?.title, expected);
   }
 });
+
+test("#3066: an outdated CLI in the genome viewer points to Setup in every language", async (t) => {
+  const { activeLocale, setLocale } = await import("../src/locale.ts");
+  const { accessText } = await import("../src/routes/access/text.ts");
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  for (const [locale, setup] of [
+    ["en", "Run Setup to update"],
+    ["de", "Einrichtung"],
+    ["fr", "configuration"],
+    ["pt-BR", "Configuração"],
+  ] as const) {
+    setLocale(locale);
+    const shown = accessText.viewer.problems.cliUpdateRequired;
+    assert.ok(shown.includes(setup) && shown.includes("ARM64"), `${locale}: ${shown}`);
+  }
+});

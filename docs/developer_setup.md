@@ -59,6 +59,12 @@ Use `config.toml`, flags and portable path placeholders instead. Machine-path
 exceptions cover synthetic fixtures, docs examples and fixed test/container
 accounts.
 
+Start external tools with `run_command`, `popen` or `run_pipeline` from
+`core/utils.py`, or with `launch_program`, `managed_process` or `run_captured`
+from `core/process_registry.py`. They check a tool's architecture on Windows
+ARM64; a direct `subprocess` call doesn't. `tests/test_tool_launch_guard.py`
+fails for a direct call that isn't in its `ALLOWED` list with a reason.
+
 ### Full checks on Windows
 
 The setup smoke tests need only the native tools above. The full developer
