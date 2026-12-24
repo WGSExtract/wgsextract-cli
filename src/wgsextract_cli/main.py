@@ -70,21 +70,21 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) 
         start_parent_monitor,
     )
     from .core import stop
-    from .core.command_migration import NewerDataError, refuse_newer_data
+    from .core.command_migration import SavedDataError, refuse_newer_data
     from .core.process_registry import cleanup_processes
     from .core.run_log import RunLogError, run_logging
+
+    # Before the run log and every other write. No command is exempt: even
+    # `sign verify` saves a last-run record.
+    try:
+        refuse_newer_data()
+    except SavedDataError as exc:
+        print(f"wgsextract: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
 
     configure_logging(debug=args.debug, quiet=args.quiet)
     shutdown.enter_context(signal_handlers())
     start_parent_monitor(args.parent_pid)
-
-    if not (args.command == "sign" and getattr(args, "sign_cmd", None) == "verify"):
-        # Before the run log and every other write.
-        try:
-            refuse_newer_data()
-        except NewerDataError as exc:
-            print(f"wgsextract: error: {exc}", file=sys.stderr)
-            raise SystemExit(1) from None
 
     # The desktop starts its server before submitting a job and keeps it idle
     # between jobs. The app guards submissions; each worker owns its own lease.
@@ -113,7 +113,7 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) 
 
                     try:
                         ensure_migrated()
-                    except NewerDataError as exc:
+                    except SavedDataError as exc:
                         print(f"wgsextract: error: {exc}", file=sys.stderr)
                         raise SystemExit(1) from None
                     except Exception as exc:

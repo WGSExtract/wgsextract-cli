@@ -95,7 +95,7 @@ func main() {
 		case "uninstall-bundle":
 			os.Exit(runUninstallBundle(os.Args[2:]))
 		case "test-bundle":
-			os.Exit(runner.RunBundleTestCLI(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+			os.Exit(runTestBundle(os.Args[2:]))
 		}
 	}
 	if err := runServe(os.Args[1:]); err != nil {
@@ -155,6 +155,14 @@ func runUninstallBundle(args []string) int {
 		return 1
 	}
 	return code
+}
+
+func runTestBundle(args []string) int {
+	ctx := context.Background()
+	// Without --workspace this runs in the bundle's real workspace.
+	return runner.RunBundleTestCLI(ctx, args, os.Stdout, os.Stderr, func(folders ...string) error {
+		return jobs.RefuseNewerData(ctx, folders...)
+	})
 }
 
 func runProbeDataless() int {
@@ -317,16 +325,41 @@ func runServe(args []string) error {
 		}()
 	}
 
+	// Everything this server writes belongs to one of these folders: the job
+	// store and library registry's state folder, the workspace, or the app's own.
+	refuseNewerData := func(workspaces ...string) error {
+		dirs := append(workspaces, *appSupportDir)
+		if *jobsDirFlag != "" {
+			dirs = append(dirs, jobs.ResolveMigrationStateDir(*jobsDirFlag, "", ""))
+		}
+		if *libraryRegistryFlag != "" {
+			beside := filepath.Join(filepath.Dir(*libraryRegistryFlag), "jobs")
+			dirs = append(dirs, jobs.ResolveMigrationStateDir(beside, "", ""))
+		}
+		return jobs.RefuseNewerData(serveCtx, dirs...)
+	}
+
 	if !*cliOnly && *bundleRoot != "" {
 		if *appSupportDir == "" {
 			*appSupportDir = runner.AppSupportDirectory()
 		}
-		managedRoot, usersRoot, err := runner.PrepareDesktopWorkspace(serveCtx, *bundleRoot, *appSupportDir, *workspaceDir)
+		// Preparing the workspace already writes, so check the folders it chooses first.
+		managedRoot, usersRoot, err := runner.PrepareDesktopWorkspaceChecked(serveCtx, *bundleRoot, *appSupportDir, *workspaceDir, refuseNewerData)
 		if err != nil {
 			return fmt.Errorf("prepare desktop workspace: %w", err)
 		}
 		*bundleRoot = managedRoot
 		*workspaceDir = usersRoot
+	}
+	// Before any service starts: opening the library, for one, can rewrite entries.
+	explicitCfgPath := strings.TrimSpace(*configFile)
+	explicitConfig := explicitCfgPath != ""
+	startupWorkspaceDir := resolveStartupWorkspaceDir(explicitConfig, *workspaceDir, *appSupportDir)
+	if err := refuseNewerData(*workspaceDir, startupWorkspaceDir); err != nil {
+		if sigCtx.Err() != nil {
+			return nil
+		}
+		return err
 	}
 
 	pm := runner.NewProcessManager(runner.ProcessManagerOptions{})
@@ -366,9 +399,6 @@ func runServe(args []string) error {
 		}
 	}
 
-	explicitCfgPath := strings.TrimSpace(*configFile)
-	explicitConfig := explicitCfgPath != ""
-	startupWorkspaceDir := resolveStartupWorkspaceDir(explicitConfig, *workspaceDir, *appSupportDir)
 	var resolvedPyExec string
 	if *pythonBin != "" {
 		pyExec := *pythonBin
@@ -390,6 +420,13 @@ func runServe(args []string) error {
 	})
 	if cfgErr != nil {
 		return fmt.Errorf("load configuration: %w", cfgErr)
+	}
+	// The CLI records its migrations here, and they cover the same genomes and results.
+	if err := refuseNewerData(stringFromConfigDoc(effectiveDoc, "state_directory")); err != nil {
+		if sigCtx.Err() != nil {
+			return nil
+		}
+		return err
 	}
 
 	if *nativeJobs && resolvedJobsDir == "" {
@@ -537,29 +574,6 @@ func runServe(args []string) error {
 		}
 
 		if *nativeJobs {
-			// Use nativeAllowed (not jobAllowed) so reference libraries from
-			// ConfiguredDataRootsFromConfig are not passed as migration targets.
-			migOpts := buildStartupMigrationOptions(
-				resolvedJobsDir,
-				*workspaceDir,
-				*appSupportDir,
-				explicitConfig,
-				effectiveCfgPath,
-				effectiveDoc,
-				nativeAllowed,
-				*myGenomesDirFlag,
-				defaultOutdir,
-				*mcpEnabled && !*mcpAllowJobs,
-				pyExec,
-				resolvePy,
-			)
-			// Checked first, before this server writes anything beside the data.
-			if err := jobs.RefuseNewerData(serveCtx, migOpts); err != nil {
-				if serveCtx.Err() != nil {
-					return nil
-				}
-				return err
-			}
 			if !*cliOnly && *bundleRoot != "" {
 				cleanupActivity := prepareDesktopJobActivity()
 				defer cleanupActivity()
@@ -568,11 +582,27 @@ func runServe(args []string) error {
 			// Skip in --cli-only mode because `wgsextract serve` already runs ensure_migrated()
 			// under the CLI state directory's lock before spawning wgsextractd.
 			if !*cliOnly {
+				// Use nativeAllowed (not jobAllowed) so reference libraries from
+				// ConfiguredDataRootsFromConfig are not passed as migration targets.
+				migOpts := buildStartupMigrationOptions(
+					resolvedJobsDir,
+					*workspaceDir,
+					*appSupportDir,
+					explicitConfig,
+					effectiveCfgPath,
+					effectiveDoc,
+					nativeAllowed,
+					*myGenomesDirFlag,
+					defaultOutdir,
+					*mcpEnabled && !*mcpAllowJobs,
+					pyExec,
+					resolvePy,
+				)
 				migOut, migErr := jobs.EnsureStartupMigration(serveCtx, migOpts)
 				if serveCtx.Err() != nil {
 					return nil
 				}
-				if errors.Is(migErr, jobs.ErrNewerData) {
+				if errors.Is(migErr, jobs.ErrNewerData) || errors.Is(migErr, jobs.ErrUnreadableMarker) {
 					return migErr
 				}
 				if migErr != nil {

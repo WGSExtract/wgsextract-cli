@@ -15,12 +15,14 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import itertools
 import json
 import logging
 import math
 import os
 import stat
 import sys
+import time
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path, PurePath
@@ -59,7 +61,15 @@ DIGEST_JOURNAL_FILENAME = "command-migration.digests.jsonl"
 IN_PROGRESS_FILENAME = "command-migration.in-progress.json"
 _AUTO_LOCK_TIMEOUT = 10.0
 _EXPLICIT_LOCK_TIMEOUT = 120.0
-_MAX_MIGRATION_METADATA_BYTES = 10 << 20  # 10 MiB, matches Go config/marker caps
+_MAX_MIGRATION_METADATA_BYTES = 10 << 20  # 10 MiB, matches Go's config cap
+# Earlier releases didn't limit what they wrote, so read more than is written now.
+_MAX_MARKER_READ_BYTES = 64 << 20  # matches Go's maxMigrationMarkerBytes
+_MAX_MARKER_WRITE_BYTES = 8 << 20  # below the 10 MiB earlier releases can read
+_MARKER_READ_ATTEMPTS = 5
+# About 140 bytes each. A dropped digest only means that a cohort still naming
+# that old result has to be pointed at the current file by hand.
+_MAX_MARKER_DIGESTS = 20_000
+_MAX_MARKER_SKIPPED_FILES = 1_000
 
 LEGACY_CUSTOM_EXTRACT = "extract custom"
 LEGACY_LIBRARY_COMMANDS = frozenset(
@@ -742,35 +752,72 @@ def marker_path(state_dir: Path | None = None) -> Path:
     return (state_dir or state_directory()) / MARKER_FILENAME
 
 
-class NewerDataError(WGSExtractError):
+class SavedDataError(WGSExtractError):
+    """This release must not write to the saved data."""
+
+
+class NewerDataError(SavedDataError):
     """The saved data was migrated by a later release than this one."""
 
 
-def _stored_marker(path: Path) -> dict[str, Any] | None:
-    """The marker or in-progress record at ``path``, whichever version wrote it.
+class UnreadableMarkerError(SavedDataError):
+    """A marker exists but doesn't say which release migrated the data."""
 
-    Raises ``NewerDataError`` for a later version: this release can't tell what
-    it changed, so nothing may be read or written on its word."""
-    raw = _read_regular_file_bytes(path)
+
+def _marker_bytes(path: Path) -> bytes | None:
+    """The marker's content, or None only if there is no such file.
+
+    Retries, because another process replacing the file looks like a failed read."""
+    for attempt in range(_MARKER_READ_ATTEMPTS):
+        if attempt:
+            time.sleep(0.05)
+        try:
+            os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError as exc:
+            raise _unreadable_marker(path, exc.strerror or str(exc)) from exc
+        raw = _read_regular_file_bytes(path, max_bytes=_MAX_MARKER_READ_BYTES)
+        if raw is not None:
+            return raw
+    raise _unreadable_marker(path, "not a readable file, or too large")
+
+
+def _unreadable_marker(path: Path, reason: str) -> UnreadableMarkerError:
+    return UnreadableMarkerError(
+        f"Cannot tell which WGS Extract version last updated this data, so nothing "
+        f"was changed: {path} can't be read ({reason}). Restore the file from a "
+        "backup. If you have never used a newer WGS Extract with this folder, you "
+        "can delete the file instead."
+    )
+
+
+def _stored_marker(path: Path) -> dict[str, Any] | None:
+    """The marker or in-progress record at ``path``, whichever version wrote it;
+    None only if there is no such file.
+
+    Raises ``SavedDataError`` for a later version or a file that can't be read:
+    this release can't tell what changed, so nothing may be written."""
+    raw = _marker_bytes(path)
     if raw is None:
         return None
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return None
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise _unreadable_marker(path, "damaged") from None
     if (
-        isinstance(data, dict)
-        and data.get("schema") == MARKER_SCHEMA
-        and isinstance(data.get("version"), int)
+        not isinstance(data, dict)
+        or data.get("schema") != MARKER_SCHEMA
+        or type(data.get("version")) is not int
     ):
-        if data["version"] > MIGRATION_VERSION:
-            raise NewerDataError(
-                f"This data was written by a newer WGS Extract (data version "
-                f"{data['version']}; this version supports up to "
-                f"{MIGRATION_VERSION}). Update WGS Extract to use it: {path.parent}"
-            )
-        return data
-    return None
+        raise _unreadable_marker(path, "damaged")
+    if data["version"] > MIGRATION_VERSION:
+        raise NewerDataError(
+            f"This data was written by a newer WGS Extract (data version "
+            f"{data['version']}; this version supports up to "
+            f"{MIGRATION_VERSION}). Update WGS Extract to use it: {path.parent}"
+        )
+    return data
 
 
 def _read_marker(path: Path) -> dict[str, Any] | None:
@@ -780,8 +827,10 @@ def _read_marker(path: Path) -> dict[str, Any] | None:
 
 
 def refuse_newer_data(state_dir: Path | None = None) -> None:
-    """Raise ``NewerDataError`` if a later release migrated, or began migrating,
-    the data this state folder tracks. Reads only."""
+    """Raise ``SavedDataError`` if a later release migrated, or began migrating,
+    the data this state folder tracks, or if that can't be told. Reads only.
+
+    Every process that can write saved data calls this before its first write."""
     marker = marker_path(state_dir)
     for path in (marker, _in_progress_path(marker)):
         _stored_marker(path)
@@ -950,7 +999,7 @@ def _update_marker_checked_targets(
         payload["checked_root_targets"] = dict(sorted(checked_root_targets.items()))
     else:
         payload.pop("checked_root_targets", None)
-    encoded = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    encoded = _encode_marker(payload)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         from wgsextract_cli.core.atomic_output import atomic_write
@@ -958,6 +1007,58 @@ def _update_marker_checked_targets(
         atomic_write(path, encoded)
     except OSError as exc:
         logging.warning("Could not update command migration marker %s: %s", path, exc)
+
+
+def _newest(digests: Mapping[str, str], limit: int) -> dict[str, str]:
+    """The last ``limit`` entries; digests are kept oldest first."""
+    return dict(itertools.islice(digests.items(), max(0, len(digests) - limit), None))
+
+
+def _encode_marker(payload: Mapping[str, Any]) -> bytes:
+    """The marker as JSON, small enough for every release to read.
+
+    Its history grows with each migration, so only the newest part is kept. If
+    long paths still make it too large, whole optional parts go: a folder no
+    longer listed as migrated is only scanned again."""
+    bounded = dict(payload)
+    bounded["skipped_files"] = list(bounded.get("skipped_files") or ())[
+        :_MAX_MARKER_SKIPPED_FILES
+    ]
+    digests = bounded.get("migrated_digests") or {}
+    if len(digests) > _MAX_MARKER_DIGESTS:
+        bounded["migrated_digests"] = _newest(digests, _MAX_MARKER_DIGESTS)
+        logging.warning(
+            "Kept the newest %d of %d result checksums changed by command-name "
+            "migration. A cohort that still names an older result may need that "
+            "result added again.",
+            _MAX_MARKER_DIGESTS,
+            len(digests),
+        )
+    if pending := bounded.get("pending_cohort_repairs"):
+        # Every folder keeps an entry, so it is still repaired when it returns;
+        # migrated_digests supplies the rest.
+        share = max(1, _MAX_MARKER_DIGESTS // len(pending))
+        bounded["pending_cohort_repairs"] = {
+            root: _newest(owed, share) for root, owed in pending.items()
+        }
+    for optional in (
+        None,
+        "skipped_files",
+        "checked_root_targets",
+        "pending_cohort_repairs",
+        "migrated_digests",
+        "migrated_roots",
+        "missing_roots",
+    ):
+        if optional is not None:
+            bounded.pop(optional, None)
+            logging.warning(
+                "The command-name migration record is too large; left out %s.", optional
+            )
+        encoded = (json.dumps(bounded, indent=2) + "\n").encode("utf-8")
+        if len(encoded) <= _MAX_MARKER_WRITE_BYTES:
+            break
+    return encoded
 
 
 def _marker_digests(marker: Mapping[str, Any] | None) -> dict[str, str]:
@@ -1047,16 +1148,16 @@ def _write_marker(
     if checked_root_targets:
         payload["checked_root_targets"] = dict(sorted(checked_root_targets.items()))
     if migrated_digests:
-        payload["migrated_digests"] = dict(sorted(migrated_digests.items()))
+        payload["migrated_digests"] = dict(migrated_digests)
     if pending_cohort_repairs:
         normalized_pending = {
-            root: dict(sorted(digests.items()))
+            root: dict(digests)
             for root, digests in sorted(pending_cohort_repairs.items())
             if digests
         }
         if normalized_pending:
             payload["pending_cohort_repairs"] = normalized_pending
-    encoded = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    encoded = _encode_marker(payload)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         from wgsextract_cli.core.atomic_output import atomic_write
