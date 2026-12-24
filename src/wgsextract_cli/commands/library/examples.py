@@ -3,12 +3,14 @@ import logging
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
 
 import tomli_w
 
 from wgsextract_cli.api._cli import cli_handler
+from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
 from wgsextract_cli.api._specs._examples_catalog import (
     ASPERA_MAX_BANDWIDTH,
@@ -26,7 +28,9 @@ from wgsextract_cli.api._specs._examples_catalog import (
     _target_root,
 )
 from wgsextract_cli.api._specs.library import (
-    LibraryExamplesParams,
+    LibraryExamplesGetParams,
+    LibraryExamplesListParams,
+    LibraryExamplesRemoveParams,
     _download_paths,
     _filename,
     _partial_path,
@@ -99,7 +103,7 @@ def _planned_downloads(
 
 
 def catalog_download_plan(
-    params: LibraryExamplesParams,
+    params: LibraryExamplesGetParams,
 ) -> list[tuple[str, Path]]:
     """Local-only plan; no Aspera authentication or connection checks."""
     collection = _target_root(params.mygenomes_library) / COLLECTION_DIR
@@ -222,8 +226,13 @@ def _print_plan(
     return {"id": example.example_id, "label": example.label, "files": files}
 
 
-def run_list(params: LibraryExamplesParams) -> None:
-    """List available example genomes with metadata and usage instructions."""
+def run_list(params: LibraryExamplesListParams) -> None:
+    """List available example genomes, or report the test genome."""
+    if params.test_genome:
+        from wgsextract_cli.commands.library.mini_genome import report_test_genome
+
+        report_test_genome(params)
+        return
     collection = _target_root(params.mygenomes_library) / COLLECTION_DIR
     listed = []
     human_output(f"Target collection: {collection}")
@@ -253,7 +262,7 @@ def run_list(params: LibraryExamplesParams) -> None:
     current_result().set_details({"collection": str(collection), "examples": listed})
 
 
-def run_download(params: LibraryExamplesParams) -> None:
+def run_download(params: LibraryExamplesGetParams) -> None:
     """Download selected example genomes and generate genome config files."""
     selected = _select_examples(params.example_ids, params.all, params.tag)
     aspera_key = os.fspath(params.aspera_key) if params.aspera_key else None
@@ -309,23 +318,37 @@ def run_download(params: LibraryExamplesParams) -> None:
         )
 
 
-def run_examples(params: LibraryExamplesParams) -> None:
-    """Dispatch ``library examples`` to test-genome, download or catalog listing."""
+def run_get(params: LibraryExamplesGetParams) -> None:
+    """Download the test genome or the chosen examples."""
     if params.test_genome:
-        from wgsextract_cli.commands.library.mini_genome import run_test_genome
+        from wgsextract_cli.commands.library.mini_genome import get_test_genome
 
-        run_test_genome(params)
-    elif params.download:
-        run_download(params)
+        get_test_genome(params)
     else:
-        run_list(params)
+        run_download(params)
 
 
-def cmd_examples(args: argparse.Namespace) -> None:
-    # As `ref status`: only an explicit --ref outranks config reference_library.
-    if "ref" not in getattr(args, "_explicit_dests", set()):
-        args.ref = None
-    _cli_examples(args)
+def run_remove(params: LibraryExamplesRemoveParams) -> None:
+    """Remove the test genome."""
+    from wgsextract_cli.commands.library.mini_genome import remove_test_genome
+
+    remove_test_genome(params)
 
 
-_cli_examples = cli_handler(LibraryExamplesParams, run_examples)
+def _handler(
+    cls: type[Params], impl: Callable[..., None]
+) -> Callable[[argparse.Namespace], None]:
+    run = cli_handler(cls, impl)
+
+    def handler(args: argparse.Namespace) -> None:
+        # As `ref status`: only an explicit --ref outranks config reference_library.
+        if "ref" not in getattr(args, "_explicit_dests", set()):
+            args.ref = None
+        run(args)
+
+    return handler
+
+
+cmd_list = _handler(LibraryExamplesListParams, run_list)
+cmd_get = _handler(LibraryExamplesGetParams, run_get)
+cmd_remove = _handler(LibraryExamplesRemoveParams, run_remove)

@@ -15,6 +15,8 @@ The card frame allows inline styles but no scripts, so the karyogram is
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy"]
+
 import logging
 import re
 from collections.abc import Sequence

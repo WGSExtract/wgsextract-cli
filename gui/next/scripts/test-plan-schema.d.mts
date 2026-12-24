@@ -61,6 +61,7 @@ export interface ValidatedPlanStep {
   requiresNetwork: boolean;
   consent: PlanConsent | null;
   params: Record<string, unknown>;
+  presetParams?: string[];
   actions: PlanAction[];
   assertions: PlanAssertion[];
   timeoutMs: number;

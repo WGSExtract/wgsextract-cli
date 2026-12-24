@@ -277,7 +277,7 @@ optional `--vcf-input` BAF/LOH and `--bin-size`, default 10,000 bp) and
 optional `--vcf-input` SNVs for LOH).
 On Linux and macOS, install the optional caller environments with
 `pixi install --locked -e delly`, `-e cnvpytor` or `-e spectre` (or
-`wgsextract tools install delly|cnvpytor|spectre`). WGS Extract finds them in
+`wgsextract tools get delly|cnvpytor|spectre`). WGS Extract finds them in
 those environments; Delly still requires htslib 1.24, while samtools and
 bcftools 1.25 use htslib 1.25.
 ONT/PacBio detection or `--ont`, `--pacbio`, or `--long-read` selects Sniffles

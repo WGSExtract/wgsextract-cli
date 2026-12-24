@@ -711,7 +711,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     ),
     "output"
   ),
-  "library/facts": recipe(
+  "library/facts/show": recipe(
     "next.data.run.sample-show.action",
     "next.data.run.sample-show.output",
     "next.data.run.sample-show.lesson",

@@ -44,7 +44,7 @@ test(
     };
     const zeroSpeedDownload = {
       id: "dl-zero",
-      op: "library/examples",
+      op: "library/examples/get",
       params: { download: true },
       lane: "download",
       kind: "job",

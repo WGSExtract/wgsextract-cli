@@ -107,3 +107,57 @@ test("#2785: viewerPost bounds close but allows long opens and lookups, preservi
     }))
   );
 });
+
+test("#2785: settings and job requests keep structured HTTP error details", async (t) => {
+  const url = await startPreview(t, [], {}, { dev: true });
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route("**/next/request-test", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Request test</title>" })
+  );
+  await page.route(/\/api\/next\/(settings|jobs\/test-job)\b/, (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: { code: "test_problem", message: "Problem detail", field: "selected", reason: "conflict" } },
+    })
+  );
+  await page.goto(`${url}/next/request-test`);
+  const errors = await page.evaluate(async () => {
+    const { desktop, DesktopResponseError } = await import("/next/src/settings/api.ts");
+    const { createJobsApi, JobRequestError } = await import("/next/src/jobs/api.ts");
+    const jobs = createJobsApi(false, () => "");
+    const signal = new AbortController().signal;
+    return Promise.all(
+      [
+        { request: () => desktop("next/settings"), ErrorClass: DesktopResponseError },
+        { request: () => jobs.get("test-job", signal), ErrorClass: JobRequestError },
+      ].map(async ({ request, ErrorClass }) => {
+        try {
+          await request();
+          return null;
+        } catch (error) {
+          return {
+            expectedClass: error instanceof ErrorClass,
+            status: error.status,
+            code: error.code,
+            message: error.message,
+            field: error.field,
+            reason: error.reason,
+          };
+        }
+      })
+    );
+  });
+  assert.deepEqual(
+    errors,
+    Array.from({ length: 2 }, () => ({
+      expectedClass: true,
+      status: 409,
+      code: "test_problem",
+      message: "Problem detail",
+      field: "selected",
+      reason: "conflict",
+    }))
+  );
+});

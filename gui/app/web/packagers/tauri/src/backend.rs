@@ -16,7 +16,7 @@ use std::os::unix::process::CommandExt;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-use crate::{child_process_path, AppPaths};
+use crate::{child_process_path, saved_data::SavedDataRefused, AppPaths};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -416,6 +416,28 @@ impl BackendChild {
         self.child.try_wait().map(|status| status.is_some())
     }
 
+    /// The code it exited with; None while it runs or if a signal ended it.
+    #[cfg(unix)]
+    fn exit_code(&self) -> Option<i32> {
+        // SAFETY: as in has_exited; the child stays unreaped, so its group ID stays valid.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let read = libc::waitid(
+                libc::P_PID,
+                self.child.id() as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            );
+            (read == 0 && info.si_pid() != 0 && info.si_code == libc::CLD_EXITED)
+                .then(|| info.si_status())
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn exit_code(&mut self) -> Option<i32> {
+        self.child.try_wait().ok().flatten()?.code()
+    }
+
     #[cfg(unix)]
     fn signal_group(&self, signal: libc::c_int) {
         // SAFETY: spawn made this unreaped child's PID its process-group ID.
@@ -558,6 +580,9 @@ fn wait_for_port_file(
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     while Instant::now() < deadline {
         if process.has_exited()? {
+            if let Some(refused) = process.exit_code().and_then(SavedDataRefused::from_exit_code) {
+                return Err(refused.into());
+            }
             return Err("WebUI backend exited during startup".into());
         }
         if let Ok(contents) = fs::read_to_string(port_file) {

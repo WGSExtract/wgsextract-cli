@@ -226,7 +226,7 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
         name = (
             args.COMMAND if isinstance(args, Params) else getattr(args, "_command", "")
         )
-        if name == "tools install":
+        if name == "tools get":
             require_installable_tool(str(tools_tool))
         else:
             require_native_tool(str(tools_tool))

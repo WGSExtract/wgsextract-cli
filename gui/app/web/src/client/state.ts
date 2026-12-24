@@ -51,6 +51,7 @@ export function createInitialState(): WebUIState {
         configValues: {},
         configFilePaths: {},
         dataSourcePayloads: new Map(),
+        staleDataSourcePayloads: new Map(),
         dataSourceErrors: new Map(),
         loadingDataSources: new Set(),
         toggledSections: new Set(),

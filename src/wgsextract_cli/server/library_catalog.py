@@ -131,12 +131,8 @@ def match_catalog(signature: str, header: str) -> CatalogMatch | None:
     return CatalogMatch(models, named, checksums)
 
 
-@lru_cache(maxsize=256)
-def _read_checksums(path: Path, _stamp: tuple[int, ...]) -> str | None:
-    with path.open("rb") as stream:
-        raw = stream.read(_DICT_LIMIT + 1)
-    if len(raw) > _DICT_LIMIT:
-        return None
+@lru_cache(maxsize=4)
+def _read_checksums(raw: bytes) -> str | None:
     return _checksum_digest(header_sequences(raw.decode("utf-8")))
 
 
@@ -150,8 +146,12 @@ def _dictionary_checksums(path: Path) -> str | None:
             and not is_cloud_offline(info)
             and info.st_size <= _DICT_LIMIT
         ):
-            stamp = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-            return _read_checksums(path, stamp)
+            # A same-size edit within one filesystem tick can leave the stamp
+            # unchanged. Reuse parsing only for identical dictionary bytes.
+            with path.open("rb") as stream:
+                raw = stream.read(_DICT_LIMIT + 1)
+            if len(raw) <= _DICT_LIMIT:
+                return _read_checksums(raw)
     except (OSError, UnicodeError):
         pass
     return None

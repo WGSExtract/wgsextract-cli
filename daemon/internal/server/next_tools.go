@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -418,43 +417,14 @@ func (s *Server) submitDepsListJob(ctx context.Context, ws workspaceSnapshot) (s
 }
 
 func (s *Server) followUpstreamJobEvents(ctx context.Context, ws workspaceSnapshot, jobID string, onProgress func(toolCheckProgress)) error {
-	targetURL := url.URL{
-		Scheme: ws.upstream.Scheme,
-		Host:   ws.upstream.Host,
-		Path:   "/v1/jobs/" + jobID + "/events",
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL.String(), nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+ws.upstreamToken)
-	resp, err := s.upstreamClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return nil
-	}
 	if onProgress == nil {
-		// Drain the SSE stream until the job reaches a terminal event and the server closes it.
-		_, err = io.Copy(io.Discard, resp.Body)
-		return err
+		return s.readUpstreamJobEvents(ctx, ws, jobID, 0, nil)
 	}
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 4096), 64*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+	return s.readUpstreamJobEvents(ctx, ws, jobID, 64*1024, func(_ string, payload string) {
 		if progress, ok := parseToolProbeProgress([]byte(payload)); ok {
 			onProgress(progress)
 		}
-	}
-	return scanner.Err()
+	})
 }
 
 func normalizeToolInventoryDetails(details map[string]any, diagnostics bool) []any {

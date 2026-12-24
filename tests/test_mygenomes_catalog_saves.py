@@ -129,7 +129,7 @@ def test_2275_a_job_keeps_a_malformed_lab_record_and_removal_still_refuses(
     assert "Could not update the My Genomes library" in caplog.text
     assert jane.config_path.read_bytes() == before
     code, text = _code_and_text(
-        "--json", "library", "remove", "Jane", "--delete-outputs",
+        "--json", "library", "remove", "Jane", "--remove-outputs",
         "--mygenomes-library", str(library),
     )  # fmt: skip
     assert code != 0

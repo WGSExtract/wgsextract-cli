@@ -610,7 +610,7 @@ class SampleWorkspace:
         return "current" if current == entry.get("fingerprint") else "changed"
 
     def describe(self, file: PathInput | None = None) -> WorkspaceView:
-        """The workspace as JSON-ready data, for ``library facts`` and the API."""
+        """The workspace as JSON-ready data, for ``library facts show`` and the API."""
         doc = self._load()
         files: dict[str, FileView] = {}
         for key, value in doc.section("detected").items():

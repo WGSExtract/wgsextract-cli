@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -838,9 +839,18 @@ def _cli_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--url", default=DATA_CATALOG_URL)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
     args = parser.parse_args(argv)
+    from wgsextract_cli.core.command_migration import (
+        SavedDataError,
+        refuse_newer_data,
+    )
     from wgsextract_cli.core.config import ensure_settings_loaded, settings
 
     ensure_settings_loaded()
+    try:
+        refuse_newer_data()
+    except SavedDataError as exc:
+        print(f"data_catalog: {exc}", file=sys.stderr)
+        return 1
     reflib = args.ref
     if not reflib:
         configured = settings.get("reference_library")

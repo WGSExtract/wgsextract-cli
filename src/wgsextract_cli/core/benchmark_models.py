@@ -52,7 +52,7 @@ EXCLUDED_OPERATIONS = "VEP, DeepVariant, Yleaf, Haplogrep"
 PROGRESS_STEP_WIDTH = 68
 
 
-# The test genome `library examples --test-genome` installs.
+# The test genome `library examples get --test-genome` installs.
 DEFAULT_REAL_DATASET_URL = mini_genome.URL
 
 

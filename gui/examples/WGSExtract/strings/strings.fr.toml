@@ -1484,9 +1484,9 @@
 "actions.tools.tool-management.tool-install-licensed.confirm.message" = "{{row.name}} est distribué sous la {{row.license}} : {{row.licenseTerms}}. Lisez-la sur {{row.licenseUrl}}. Ne l’installez que si vous acceptez ces conditions."  # i18n-source-hash:d089e2ea
 "actions.tools.tool-management.tool-install-licensed.confirm.title" = "Accepter la licence de {{row.name}} ?"  # i18n-source-hash:149ec63b
 "actions.tools.tool-management.tool-install-licensed.title" = "Installer"  # i18n-source-hash:fd6c3ebf
-"actions.tools.tool-management.tool-install-licensed.tooltip" = "Télécharge et installe cet outil une fois sa licence acceptée (wgsextract tools install --accept-license)."  # i18n-source-hash:cf17ddd2
+"actions.tools.tool-management.tool-install-licensed.tooltip" = "Télécharge et installe cet outil une fois sa licence acceptée (wgsextract tools get --accept-license)."  # i18n-source-hash:277360e9
 "actions.tools.tool-management.tool-install.title" = "Installer"  # i18n-source-hash:fd6c3ebf
-"actions.tools.tool-management.tool-install.tooltip" = "Télécharge et installe cet outil optionnel (wgsextract tools install)."  # i18n-source-hash:71ad835a
+"actions.tools.tool-management.tool-install.tooltip" = "Télécharge et installe cet outil optionnel (wgsextract tools get)."  # i18n-source-hash:93e77d79
 "actions.tools.tool-management.tool-uninstall.title" = "Désinstaller"  # i18n-source-hash:a735da1d
 "actions.tools.tool-management.tool-uninstall.tooltip" = "Supprime cet outil optionnel installé (wgsextract tools remove)."  # i18n-source-hash:c4bbc141
 "actions.tools.tool-management.tool-uninstall.confirm.title" = "Désinstaller {{row.name}} ?"  # i18n-source-hash:3cd24944

@@ -1247,3 +1247,13 @@ test("#2161: both segment comparison samples select VCF sources only", () => {
   assert.deepEqual(sourceFormats("qc/segments", "input"), ["VCF"]);
   assert.deepEqual(sourceFormats("qc/segments", "input2"), ["VCF"]);
 });
+
+test("#3074: listing and removing dense suffix-array files never offers a whole genome", () => {
+  for (const op of ["ref/list", "ref/remove"]) {
+    const drafts = initialRecipeDrafts(op, "sort-index");
+    assert.deepEqual(drafts, { dense_sa: true });
+    const hidden = inactiveFields(op, drafts);
+    assert.ok(hidden.includes("genome") && hidden.includes("expected"), op);
+    assert.ok(!hidden.includes("ref") && !hidden.includes("dense_sa"), op);
+  }
+});

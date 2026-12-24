@@ -194,6 +194,10 @@ func stepAppliesToPlatform(platforms []string, cur string) bool {
 
 // SetupCommandForStep resolves a SetupStep into an executable SetupCommand.
 func SetupCommandForStep(step SetupStep, bundleRoot, usersWorkspace, appDataDir string) (SetupCommand, error) {
+	return setupCommandForStep(step, bundleRoot, bundleRoot, usersWorkspace, appDataDir)
+}
+
+func setupCommandForStep(step SetupStep, scriptRoot, bundleRoot, usersWorkspace, appDataDir string) (SetupCommand, error) {
 	workingDir := bundleRoot
 	if step.WorkingDirectory != "" {
 		var err error
@@ -225,7 +229,7 @@ func SetupCommandForStep(step SetupStep, bundleRoot, usersWorkspace, appDataDir 
 		execArgs = []string{"brew", "list", val}
 	case "bundledScript", "setupScript":
 		var err error
-		execPath, err = ResolvePlatformScriptPath(step.Value, bundleRoot)
+		execPath, err = ResolvePlatformScriptPath(step.Value, scriptRoot)
 		if err != nil {
 			return SetupCommand{}, err
 		}
@@ -264,6 +268,10 @@ type SetupRunOptions struct {
 	AppDataDir     string
 	Labels         map[string]string
 	Locker         *SetupLocker
+	uninstall      bool
+	// scriptRoot, if set, is the bundle whose scripts run; paths and data still
+	// belong to the workspace passed as bundleRoot.
+	scriptRoot string
 	// TransformArgs optionally adjusts step arguments before execution (for example appending --allow-large-download).
 	TransformArgs func(executable string, args []string) ([]string, error)
 }
@@ -330,6 +338,7 @@ func RunUninstall(
 	emit SetupEmit,
 	opts SetupRunOptions,
 ) (SetupSummary, error) {
+	opts.uninstall = true
 	run := func() (SetupSummary, error) {
 		var steps []SetupStep
 		if manifest != nil && manifest.Uninstall != nil {
@@ -350,6 +359,12 @@ func RunUninstall(
 	}
 	return run()
 }
+
+// uninstallPartialExitCode is how an uninstall script says it finished but kept
+// files on purpose. Shells exit 2 for a script that is missing or doesn't parse,
+// before any cleanup, so 2 is a failure like any other code. No release used 2:
+// their scripts exit 1 when something is left, which also stops later removals.
+const uninstallPartialExitCode = 10
 
 func runStepSet(
 	ctx context.Context,
@@ -380,7 +395,11 @@ func runStepSet(
 		if err := ctx.Err(); err != nil {
 			return SetupSummary{}, errors.New("Setup cancelled.")
 		}
-		cmd, err := SetupCommandForStep(step, bundleRoot, opts.UsersWorkspace, opts.AppDataDir)
+		scriptRoot := opts.scriptRoot
+		if scriptRoot == "" {
+			scriptRoot = bundleRoot
+		}
+		cmd, err := setupCommandForStep(step, scriptRoot, bundleRoot, opts.UsersWorkspace, opts.AppDataDir)
 		if err != nil {
 			return SetupSummary{}, err
 		}
@@ -423,6 +442,8 @@ func runStepSet(
 		status := "failed"
 		if res.ExitCode != nil && *res.ExitCode == 0 {
 			status = "ok"
+		} else if opts.uninstall && res.ExitCode != nil && *res.ExitCode == uninstallPartialExitCode {
+			status = "partial"
 		} else if step.Optional {
 			status = "warning"
 		}
@@ -449,7 +470,9 @@ func runStepSet(
 			overall = "failed"
 			break
 		}
-		if r.Status == "warning" {
+		if r.Status == "partial" {
+			overall = "partial"
+		} else if r.Status == "warning" && overall == "ok" {
 			overall = "warning"
 		}
 	}

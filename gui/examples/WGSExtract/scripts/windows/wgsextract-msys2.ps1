@@ -16,6 +16,10 @@ function Get-WGSExtractMsys2Root {
     return Join-Path (Get-WGSExtractUserFolder) "msys64"
 }
 
+function Get-WGSExtractMsys2StartMenu {
+    return Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\MSYS2"
+}
+
 function Get-WGSExtractUserFolder {
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     return Join-Path $env:SystemDrive "WGSExtract\$sid"
@@ -24,10 +28,10 @@ function Get-WGSExtractUserFolder {
 # Creates the user's folder under %SystemDrive%\WGSExtract readable and writable
 # by them alone (folders made in the drive's root are otherwise modifiable by
 # every user). Returns whether it was created now.
-function New-WGSExtractUserFolder {
+function New-WGSExtractUserFolder([string]$InstallId) {
     $folder = Get-WGSExtractUserFolder
     if (Test-Path -LiteralPath $folder) { return $false }
-    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    if (-not (New-SetupDirectory $folder $InstallId)) { return $false }
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     & icacls.exe $folder /inheritance:r /grant:r "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not restrict access to $folder." }

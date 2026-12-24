@@ -436,6 +436,7 @@
             "arguments": [
               "library",
               "facts",
+              "show",
               "--input",
               "{{bam_path}}"
             ],

@@ -98,7 +98,9 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--dataset-sha256",
         "--dataset-cache-dir",
     ),
-    "library examples": ("--aspera-key", "--mygenomes-library"),
+    "library examples list": ("--mygenomes-library",),
+    "library examples get": ("--aspera-key", "--mygenomes-library"),
+    "library examples remove": ("--mygenomes-library",),
     "report-issue": ("--log-lines", "--max-url-length"),
     "ancestry roh": (
         "--imprinted-regions",

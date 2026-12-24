@@ -383,6 +383,11 @@ def _annotation_resources(reflib_dir: str) -> dict[str, dict[str, bool]]:
 def run_list(params: RefListParams) -> None:
     """The catalog's genomes with their state in the library, and its
     annotation data, as ``details`` and the CLI's table."""
+    if params.dense_sa:
+        from .dense_sa import list_dense_sa
+
+        list_dense_sa(params)
+        return
     reflib_dir = "" if params.catalog_only else str(params.library())
     catalog = available_genomes_for(get_available_genomes, reflib_dir or None)
     library = Path(reflib_dir)

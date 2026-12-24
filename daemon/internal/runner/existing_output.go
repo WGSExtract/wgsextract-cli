@@ -31,7 +31,7 @@ var (
 		"vcf index": {}, "sign verify": {},
 	}
 	excludedFlags = map[string]struct{}{
-		"--list": {}, "--list-presets": {}, "--status": {}, "--dry-run": {}, "--delete": {},
+		"--list-presets": {}, "--status": {}, "--dry-run": {},
 	}
 	forceFlags = map[string]struct{}{
 		"--force": {}, "--no-resume": {}, "--restart": {},

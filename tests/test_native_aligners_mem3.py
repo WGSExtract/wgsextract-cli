@@ -56,7 +56,7 @@ from tests.test_native_aligners import (
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.commands.realignment import steps as realign_steps
-from wgsextract_cli.core import native_aligners, progress, utils
+from wgsextract_cli.core import native_aligners, progress, utils, windows_arm64
 from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory,
 )
@@ -125,6 +125,48 @@ def _install_build(bindir, engine, capabilities=None, status=0, real=None):
 def _install_wgse_bwa_mem2(bindir, version):
     caps = _capabilities("bwa-mem2", version=version, metal_available=False)
     return _install_build(bindir, "bwa-mem2", capabilities=caps, real="bwa")
+
+
+@pytest.mark.parametrize("arch", ["AMD64", "ARM64"])
+def test_windows_mem3_uses_installed_cpu_mapper(tmp_path, mem3_bin, monkeypatch, arch):
+    reads = _mem3_reads(tmp_path)
+    _install_bwa_mem3(
+        mem3_bin, capabilities=_capabilities("bwa-mem3", metal_available=False)
+    )
+    monkeypatch.setattr(
+        native_aligners,
+        "platform",
+        Namespace(system=lambda: "Windows", machine=lambda: arch),
+    )
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: None)
+
+    _, result = _align(reads, tmp_path / "mapped", "--aligner", "bwa-mem2")
+    assert result.metrics["native_aligner"] == "wgse-bwa-mem3"
+    assert result.metrics["native_aligner_backend"] == "cpu"
+    assert result.metrics["bwa_mem3_mode"] == "compat=bwa-mem2"
+
+
+def test_windows_mem3_without_avx2_falls_back_to_mem2(tmp_path, mem3_bin, monkeypatch):
+    reads = _mem3_reads(tmp_path)
+    for name in ("wgse-bwa-mem3", "wgse-bwa-mem3-compact"):
+        _install_bwa_mem3(
+            mem3_bin,
+            name=name,
+            capabilities=_capabilities("bwa-mem3", cpu_available=False),
+        )
+    monkeypatch.setattr(
+        native_aligners,
+        "platform",
+        Namespace(system=lambda: "Windows", machine=lambda: "AMD64"),
+    )
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: None)
+
+    _, result = _align(reads, tmp_path / "fallback", "--aligner", "bwa-mem2")
+    assert result.metrics["aligner"] == "bwa-mem2"
+    assert "native_aligner" not in result.metrics
+    assert any("AVX2" in warning.message for warning in result.warnings)
+    with pytest.raises(WGSExtractError, match="AVX2"):
+        _align(reads, tmp_path / "explicit", "--aligner", "bwa-mem3")
 
 
 @pytest.fixture(autouse=True)

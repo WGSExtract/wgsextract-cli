@@ -11,10 +11,12 @@ from wgsextract_cli.core.results import CommandResult
 from ._runtime import CancelToken, ProgressCallback, execute
 from ._specs.library import METHODS as METHODS
 from ._specs.library import LibraryAddParams as LibraryAddParams
-from ._specs.library import LibraryExamplesParams as LibraryExamplesParams
+from ._specs.library import LibraryExamplesGetParams as LibraryExamplesGetParams
+from ._specs.library import LibraryExamplesListParams as LibraryExamplesListParams
+from ._specs.library import LibraryExamplesRemoveParams as LibraryExamplesRemoveParams
 from ._specs.library import LibraryFactsDetectSexParams as LibraryFactsDetectSexParams
-from ._specs.library import LibraryFactsParams as LibraryFactsParams
 from ._specs.library import LibraryFactsSetParams as LibraryFactsSetParams
+from ._specs.library import LibraryFactsShowParams as LibraryFactsShowParams
 from ._specs.library import LibraryFactsUnsetParams as LibraryFactsUnsetParams
 from ._specs.library import LibraryImportParams as LibraryImportParams
 from ._specs.library import LibraryListParams as LibraryListParams
@@ -140,8 +142,8 @@ def migrate(
     )
 
 
-def facts(
-    params: LibraryFactsParams,
+def facts_show(
+    params: LibraryFactsShowParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
@@ -165,7 +167,7 @@ def facts_set(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Set sample overrides; ``details`` is the workspace afterwards, as ``facts``."""
+    """Set sample overrides; ``details`` is the workspace afterwards, as ``facts_show``."""
     from wgsextract_cli.commands.library.facts import run_set
 
     return execute(params, run_set, progress=progress, cancel=cancel, check=check)
@@ -178,7 +180,7 @@ def facts_unset(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Remove sample overrides; ``details`` is the workspace afterwards, as ``facts``."""
+    """Remove sample overrides; ``details`` is the workspace afterwards, as ``facts_show``."""
     from wgsextract_cli.commands.library.facts import run_unset
 
     return execute(params, run_unset, progress=progress, cancel=cancel, check=check)
@@ -201,25 +203,54 @@ def facts_detect_sex(
     )
 
 
-def examples(
-    params: LibraryExamplesParams,
+def examples_list(
+    params: LibraryExamplesListParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """List or download curated 1000 Genomes example datasets, or report,
-    install or delete the small hg19 benchmark test genome."""
-    from wgsextract_cli.commands.library.examples import run_examples
+    """List curated 1000 Genomes example datasets, or report the small hg19
+    benchmark test genome."""
+    from wgsextract_cli.commands.library.examples import run_list
 
-    return execute(params, run_examples, progress=progress, cancel=cancel, check=check)
+    return execute(params, run_list, progress=progress, cancel=cancel, check=check)
+
+
+def examples_get(
+    params: LibraryExamplesGetParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Download curated 1000 Genomes example datasets, or the small hg19
+    benchmark test genome."""
+    from wgsextract_cli.commands.library.examples import run_get
+
+    return execute(params, run_get, progress=progress, cancel=cancel, check=check)
+
+
+def examples_remove(
+    params: LibraryExamplesRemoveParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Remove the small hg19 benchmark test genome from the library."""
+    from wgsextract_cli.commands.library.examples import run_remove
+
+    return execute(params, run_remove, progress=progress, cancel=cancel, check=check)
 
 
 __all__ = [
     "LibraryAddParams",
-    "LibraryExamplesParams",
+    "LibraryExamplesGetParams",
+    "LibraryExamplesListParams",
+    "LibraryExamplesRemoveParams",
     "LibraryFactsDetectSexParams",
-    "LibraryFactsParams",
+    "LibraryFactsShowParams",
     "LibraryFactsSetParams",
     "LibraryFactsUnsetParams",
     "LibraryImportParams",
@@ -231,10 +262,12 @@ __all__ = [
     "LibraryShowParams",
     "METHODS",
     "add",
-    "examples",
-    "facts",
+    "examples_get",
+    "examples_list",
+    "examples_remove",
     "facts_detect_sex",
     "facts_set",
+    "facts_show",
     "facts_unset",
     "import_plan",
     "list_entries",

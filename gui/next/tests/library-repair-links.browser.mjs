@@ -8,6 +8,7 @@ for (const surface of [
   "batch-job",
   "batch-job-legacy",
   "batch-sheet",
+  "batch-sheet-fr",
   "batch-tasks",
   "person-job",
   "person-job-legacy",
@@ -19,7 +20,8 @@ for (const surface of [
       { timeout: 45_000 },
       async (t) => {
         const url = await startPreview(t, [], {}, { dev: true });
-        const page = await (await launchBrowser(t)).newPage();
+        const french = surface === "batch-sheet-fr";
+        const page = await (await launchBrowser(t)).newPage(french ? { locale: "fr" } : {});
         t.after(() => page.close());
         page.setDefaultTimeout(12_000);
         const file = {
@@ -47,7 +49,7 @@ for (const surface of [
           },
           {
             fixtureUrl: `/next/@fs${new URL("./fixtures/LibraryRepairLinks.svelte", import.meta.url).pathname}`,
-            surface,
+            surface: french ? "batch-sheet" : surface,
             person,
             file,
           }
@@ -55,8 +57,18 @@ for (const surface of [
         const fixture = page.locator("#repair-fixture");
         if (surface.startsWith("batch-job") || surface === "batch-diagnostic" || surface === "batch-tasks")
           await fixture.locator(".batch-outcomes > summary").click();
-        if (surface === "batch-sheet") await fixture.getByText("1 needs a decision").click(); // locator-guard: dynamic — count and words are joined at run time
-        const link = fixture.getByRole("link", { name: "Open index repair", exact: true });
+        if (surface === "batch-sheet" || french) {
+          const summary = fixture.getByRole("dialog").locator("summary").first();
+          assert.equal(
+            (await summary.innerText()).replace(/\s+/g, " ").trim(),
+            french ? "1 demande une décision" : "1 needs a decision"
+          );
+          await summary.click();
+        }
+        const link = fixture.getByRole("link", {
+          name: french ? "Ouvrir la réparation de l’index" : "Open index repair",
+          exact: true,
+        });
         const target = new URL(await link.getAttribute("href"), url);
         assert.ok(target.pathname.split("/")[4]?.endsWith(slugFor("owner")) || !assigned);
         if (!assigned) assert.equal(target.pathname.split("/")[4], "unassigned");

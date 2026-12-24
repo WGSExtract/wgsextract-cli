@@ -90,7 +90,7 @@ test("all 4 shipped scenario plans validate against the declarative schema and u
   assert.ok(hg19Plan);
   assert.equal(hg19Plan.requiresNetwork, true);
   const hg19Ops = new Set(hg19Plan.steps.map((step) => step.op).filter(Boolean));
-  for (const op of ["library/examples", "ref/get", "ref/check", "inspect", "qc/coverage", "microarray/make"]) {
+  for (const op of ["library/examples/get", "ref/get", "ref/check", "inspect", "qc/coverage", "microarray/make"]) {
     assert.ok(hg19Ops.has(op), `fresh-install-default-hg19-test-genome must cover ${op}`);
   }
 
@@ -699,6 +699,11 @@ test("--real --server-json is rejected with actionable guidance and --desktop-ur
   );
 });
 
+const HG19_TRIO_OVERRIDES = {
+  trio_mother: "/data/mother.vcf.gz",
+  trio_father: "/data/father.vcf.gz",
+};
+
 test("--all --real supports plan-scoped overrides and prevalidates all plans before launching servers/browsers", async () => {
   assert.deepEqual(parseOverrideKey("bam_path"), { planId: null, key: "bam_path" });
   assert.deepEqual(parseOverrideKey("aadr-2m-opt-in:ref_fasta"), { planId: "aadr-2m-opt-in", key: "ref_fasta" });
@@ -735,12 +740,15 @@ test("--all --real supports plan-scoped overrides and prevalidates all plans bef
     ref_fasta: "/data/hg19.fa.gz",
   });
 
-  // Full --all --real --dry-run succeeds with scoped overrides across aadr-2m-opt-in & hs38dh-ladan-microarray.
+  const trioOverrides = {
+    "fresh-install-default-hg19-test-genome:trio_mother": HG19_TRIO_OVERRIDES.trio_mother,
+    "fresh-install-default-hg19-test-genome:trio_father": HG19_TRIO_OVERRIDES.trio_father,
+  };
   const dryAllReal = await runAllTestPlans({
     mode: "real",
     dryRun: true,
     allowNetwork: true,
-    overrides: parsedArgs.overrides,
+    overrides: { ...parsedArgs.overrides, ...trioOverrides },
   });
   assert.equal(dryAllReal.report.status, "passed");
   assert.equal(dryAllReal.results.length, 4);
@@ -764,6 +772,7 @@ test("--all --real supports plan-scoped overrides and prevalidates all plans bef
       overrides: {
         bam_path: "/data/global.bam",
         "aadr-2m-opt-in:ref_fasta": "/data/hg19.fa.gz",
+        ...trioOverrides,
         // Missing fresh-install-hs38dh-ladan-microarray:mygenomes_library
       },
       _deps: {
@@ -1821,15 +1830,28 @@ test("validatePlan rejects step params that no check-inputs or submit-task actio
       )
     );
   }
+});
 
-  // The navigation-only hg19 steps keep their routes and assertions without unused params.
-  const { plan } = loadPlanFile(path.join(SHIPPED_PLANS_DIR, HG19_PLAN));
-  for (const id of ["convert-bam-cram", "align-fastq", "trio-analysis", "mt-haplogroup", "unindex-alignment"]) {
-    const step = plan.steps.find((candidate) => candidate.id === id);
-    assert.ok(step && step.kind === "task" && step.op && step.assertions.length > 0, `${id} still navigates`);
-    assert.deepEqual(step.params, {});
-    assert.deepEqual(step.actions, []);
-  }
+test("validatePlan rejects undeclared preset fields and incomplete task confirmations", () => {
+  const withStep = (overrides: Record<string, unknown>) =>
+    minimalValidPlan({
+      steps: [
+        {
+          id: "convert",
+          kind: "task",
+          route: "/next/task/convert?selector=bam",
+          op: "reads/convert",
+          params: { input: "/a.cram", to: "bam" },
+          actions: [{ type: "submit-task" }],
+          ...overrides,
+        },
+      ],
+    });
+  assert.throws(() => validatePlan(withStep({ presetParams: ["from"] })), /presetParams must list keys declared/);
+  assert.throws(
+    () => validatePlan(withStep({ actions: [{ type: "submit-task", confirmName: "Run" }] })),
+    /task confirmation requires non-empty "dialogName" and "confirmName"/
+  );
 });
 
 test("validatePlan accepts request expectations only on click and review-consent actions", () => {
@@ -1965,16 +1987,18 @@ test("executeBrowserStep checks each verify-hg19 click against its own ref/check
   );
 });
 
-test("check-inputs verifies the estimate request of each shipped check-only step", async () => {
+test("check-inputs verifies each declared estimate field before a submission", async () => {
   for (const id of [
     "realign-and-align-reads",
     "extract-regions-and-subset",
     "call-structural-variants",
     "call-small-freebayes",
   ]) {
-    const step = shippedStep(HG19_PLAN, id);
+    const step = structuredClone(shippedStep(HG19_PLAN, id));
     assert.ok(step.op);
     const op = step.op;
+    step.actions = step.actions.filter((action) => action.type === "check-inputs");
+    step.assertions = [{ type: "api-op", op, status: "ok" }];
     const expected = resolveStepParams(step.params);
     const checkOnly = (params: Record<string, unknown>) => {
       let autoCheck: PendingPost | undefined;
@@ -1998,7 +2022,8 @@ test("check-inputs verifies the estimate request of each shipped check-only step
       new RegExp(`Check inputs request for ${op} does not match the declared params: field "input" differs`),
       "/synthetic/WRONG"
     );
-    assert.equal(wrong.writes.length, Object.keys(step.params).length, `${id} applies every declared control`);
+    const editableParams = Object.keys(step.params).filter((key) => !step.presetParams?.includes(key));
+    assert.equal(wrong.writes.length, editableParams.length, `${id} applies every editable control`);
 
     const correct = checkOnly(expected);
     await correct.run(step);
@@ -2352,6 +2377,7 @@ test("self-spawned real download scenarios reject deferred desktop consent befor
       planPath: path.join(SHIPPED_PLANS_DIR, HG19_PLAN),
       mode: "real",
       allowNetwork: true,
+      overrides: HG19_TRIO_OVERRIDES,
       _deps: {
         startServer: () => {
           launches++;

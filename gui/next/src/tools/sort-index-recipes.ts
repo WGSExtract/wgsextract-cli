@@ -46,4 +46,16 @@ export const sortIndexRecipes = {
     "next.data.run.ref-index.lesson",
     "ref"
   ),
+  "ref/list": recipe(
+    "next.data.catalog.list-dense-sa",
+    "next.data.run.dense-sa-list.output",
+    "next.data.run.dense-sa-list.lesson",
+    "ref"
+  ),
+  "ref/remove": recipe(
+    "next.data.catalog.remove-dense-sa",
+    "next.data.run.dense-sa-remove.output",
+    "next.data.run.dense-sa-remove.lesson",
+    "ref"
+  ),
 } as const;

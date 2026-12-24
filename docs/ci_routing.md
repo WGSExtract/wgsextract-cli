@@ -672,17 +672,23 @@ st_ctime_ns]` for its verified inputs and hs38 FASTA indexes in
 
 Keep owner PRs in draft while reviewing. Run the scoped local preflight, batch
 fixes, and finish the review of the current pushed SHA before requesting
-certification. Use the single automatic Copilot round or record a local review
-of that head. Read the diff and map every finding to a fix or a recorded decline.
+certification. Complete the single automatic Copilot round or record a local
+review of that head. Read the diff and map every finding to a fix or a recorded decline.
 If no substantive review completed on an earlier head, including when Copilot
 never finished, the local review must be substantive. Fix verification covers
 only already-reviewed scope; review new scope substantively and keep independent
-review for risky content. Handle all actionable threads and obtain any required
-approvals. Do not certify each round. Attempt each eligible layer once on that
-head, reuse only valid evidence for that SHA, and
-cancel stale work. Do not refresh a mergeable PR merely because main advanced.
+review by a model different from the author's for risky content. Handle all actionable threads and obtain any required
+approvals. Trivial site/docs batches need only the Copilot round. Push one
+batch of fixes per review round. Do not re-request Copilot after a fix or
+merge push. If findings keep coming after two fix rounds, keep the PR in draft
+and escalate to the owner.
+
+Do not certify each round. Attempt each eligible layer once on that head,
+reuse only valid evidence for that SHA, and cancel stale work. Refresh only
+for conflicts or if main changed the same area, such as generated files or
+the help budget.
 If a necessary fix or refresh changes the SHA, return to draft and settle review
-again before certification or a new ready matrix.
+again before certification or a new ready matrix. Drafts run no validation jobs.
 
 Use the existing ready router, not a separate path allowlist:
 
@@ -1365,6 +1371,12 @@ never run the Rust check matrix. Keeping `gui-ci.yml` separate preserves its
 broader PR paths, nightly schedule, lost-runner reporting, and independent
 PR cancellation group. No GUI job is part of the `required` area verdict.
 
+The existing routed Linux New UI browser shards replay the four Classic-derived
+plans against the offline mock. Scheduled and manual runs retain the aggregate
+report, per-plan reports and step logs as `new-ui-offline-scenarios-shard-*`.
+This uses the existing browser run; it adds no runner or PR run. These artifacts
+do not qualify the real desktop server or the CLI.
+
 Intel macOS (`macos-15-intel`) builds run only for releases. GUI distribution
 includes the Intel installer when given a release `tag`, both for Release
 preflight and for repairing a published release. Untagged installer builds
@@ -1664,7 +1676,7 @@ whose ref is gone.
 
 Agents enqueue with `gh pr merge PR --squash --auto --match-head-commit SHA` after
 every check, advisory ones included, is green, and don't update branches that
-are merely BEHIND (see [Babysitting a PR](../AGENTS.md#babysitting-a-pr)).
+are merely BEHIND (see the [babysitting runbook](../.agents/skills/ci-pr-autopilot/SKILL.md)).
 Wait for checks with a nonempty structured report rather than a fixed count:
 
 ```sh
@@ -1701,7 +1713,7 @@ reviews/threads and mergeability separately; enqueue with
 The readiness gate runs only on PRs before enqueueing, not on merge-group
 commits. Queue runs need only the `required` set; their smaller matrix must not
 be rejected for omitting the PR-only gate or advisory jobs.
-See [Babysitting a PR](../AGENTS.md#babysitting-a-pr) for the enqueueing policy.
+See the [babysitting runbook](../.agents/skills/ci-pr-autopilot/SKILL.md) for the enqueueing policy.
 This validator does not itself merge anything.
 
 Auto-merge never enqueues a PR that conflicts with its base, and GitHub
@@ -1729,13 +1741,61 @@ group's base), it also fails a release (a change that adds a `vX.Y.Z.md` or
 bumps the version) if fragments remain or the desktop changelog is missing
 the release's dated entry.
 
+### Owner batch PRs
+
+Follow the [supervisor and issue queue rules](../AGENTS.md#supervisor-model-and-issue-queue)
+for timing, slots and exceptions.
+
+1. Keep one accumulator branch, `batch/<yyyymmdd-hhmm>`. After a topic
+   passes focused tests, merge it into the accumulator with `git merge --no-ff`
+   and resolve conflicts at that point. Before merging a bug topic, record the
+   regression selector, the base and topic SHAs and the matching red and green
+   logs. The hosted gate accepts matching assertion failures, not collection
+   errors or timeouts. It supports Python, GUI Node or browser tests; Go alone
+   cannot qualify.
+2. Before opening the draft, run scoped local lint, relevant tests and type
+   checks, freshness checks and gitleaks. Start the PR body with one line,
+   `(AI): Closes #123, Closes #456`, repeating `Closes` for each issue whose
+   acceptance criteria the batch meets. Use `Part of #N` for partial work.
+   Include one row per bug with links to its evidence or an owner-approved
+   reason: the hosted gate proves only one matching failure per PR. Open one
+   draft PR and start a fresh accumulator from `main`. Post an `(AI):` comment
+   on each included issue with the draft link and validation evidence.
+3. Before readiness, copy each retained topic's commit subject and issue
+   number into the PR body's `Topics` section. The squash commit uses the PR
+   title and description. Keep closing keywords on the first line, not in
+   `Topics`. Do not split routine batches into per-issue PRs.
+4. Fix failures on the batch branch. If a topic breaks the batch and has no
+   quick fix, revert its merge with `git revert -m 1` and defer dependent
+   topics. Remove the affected closing references, red/green rows and `Topics`
+   entries, update the affected issues, and carry the topics into the next
+   batch once fixed. If the PR was already ready, return it to draft and
+   rerun all checks after editing closing references. Undo a landed topic
+   with a follow-up fix.
+
 ### Ready admission
 
 The Free plan runs at most 20 hosted jobs at once and GitHub gives queued
 jobs no priority, so a burst of ready PRs starves the merge queue (#1373).
-Before `gh pr ready`, agents run `python scripts/ci_capacity.py --wait --pr N`.
-It reads PRs, workflow runs and jobs through `gh api` (read-only) and exits 0
-when admission is fine. The `priority` label, added to PRs from non-bot
+Before `gh pr ready`, note the draft head and ensure `out/` exists. Launch
+the following as one attached background command with a completion notification:
+
+```sh
+python scripts/ci_capacity.py --wait --pr N --timeout 7200 > out/ci-admission-N.log 2>&1
+```
+
+Keep the exit status and log with the [admission evidence](#admission-wait-evidence).
+Transfer the wait to the supervisor and yield or do other eligible work. The
+script owns the backoff; do not poll in model turns or chain `gh pr ready`
+to the command.
+
+The script reads PRs, workflow runs and jobs through `gh api` (read-only)
+and exits 0 when admission is fine. A timeout, error or interruption leaves
+the PR in draft. On exit 0, verify that the PR still has the recorded head
+and is still a draft, and that no other admission intervened. Discard success
+if any of those checks fails; get fresh evidence before acting.
+
+The `priority` label, added to PRs from non-bot
 collaborators with write access other than `theontho`, lets the named PR skip
 the capacity gate. For other PRs, the gate exits 3 (hold) while any job for a
 priority PR or any `merge_group` job is queued for a runner, or more than
