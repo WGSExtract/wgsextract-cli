@@ -4,6 +4,7 @@ import hashlib
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,8 @@ import yaml
 from scripts import ci_certify_remote as remote
 from scripts.ci_certifications import MACOS_PR_JOBS
 from scripts.ci_macos_pr_build import run_steps
-from tests.test_ci_certify import attestations
+from tests import test_ci_certify
+from tests.ci_certify_helpers import build_tree
 from tests.test_github_actions_policy import (
     matches_workflow_condition,
     top_level_conjuncts,
@@ -21,6 +23,35 @@ from tests.test_github_actions_policy import (
 from tests.test_intel_macos_release_only import render_matrix_array
 
 CI_POLICY = True
+
+
+def build_attestations(
+    *, context: str, description: str, changed_input: str = "", **options: Any
+) -> set[str]:
+    """Certify a macOS build status through the shared attestation fixture."""
+    certifications = test_ci_certify.certifications
+
+    def with_build_status(
+        repository: str, event: dict[str, Any], api: Callable[[str], Any]
+    ) -> set[str]:
+        def build_api(endpoint: str) -> Any:
+            if "/git/trees/" in endpoint:
+                if changed_input == "unavailable":
+                    raise subprocess.CalledProcessError(403, ["gh"])
+                if changed_input == "truncated":
+                    return {**build_tree(), "truncated": True}
+                return build_tree(changed_input if "/abc?" in endpoint else "")
+            response = api(endpoint)
+            if "/statuses?" in endpoint:
+                build = {"context": context, "description": description}
+                return [{**status, **build} for status in response]
+            return response
+
+        return certifications(repository, event, build_api)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(test_ci_certify, "certifications", with_build_status)
+        return test_ci_certify.attestations(**options)
 
 
 @pytest.mark.parametrize("workflow", MACOS_PR_JOBS)
@@ -73,17 +104,17 @@ def test_writer_build_evidence_is_bound_to_job_and_head(
     log.write_bytes(b"tested")
     summary = remote.build_summary("mini", 42, log, "ab" * 32)
     context = "local-ci/macos/glimpse2/build-arm64"
-    assert attestations(context=context, description=summary) == {
+    assert build_attestations(context=context, description=summary) == {
         "macos/glimpse2/build-arm64"
     }
-    assert not attestations(context=context, description=summary, **invalid)
-    assert not attestations(context=context, description=summary[:-1])
+    assert not build_attestations(context=context, description=summary, **invalid)
+    assert not build_attestations(context=context, description=summary[:-1])
 
 
 def test_unrelated_workflow_pin_does_not_block_build(tmp_path: Path) -> None:
     log = tmp_path / "run.log"
     log.write_bytes(b"tested")
-    assert attestations(
+    assert build_attestations(
         context="local-ci/macos/glimpse2/build-arm64",
         description=remote.build_summary("mini", 42, log, "ab" * 32),
         changed_input=".github/workflows/mimalloc.yml",

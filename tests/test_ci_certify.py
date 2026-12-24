@@ -43,7 +43,7 @@ from scripts.ci_certify_remote import acquire_host_lock
 from scripts.ci_certify_setup import prepare_wheels
 from scripts.ci_select_tests import select_tests
 from scripts.pr_checks_ready import checks_ready
-from tests.ci_certify_helpers import ReleaseCheckout, build_tree
+from tests.ci_certify_helpers import ReleaseCheckout
 from tests.ci_routing_helpers import run_router
 from tests.timeout_guard import DEFAULT_TEST_TIMEOUT_SECONDS
 
@@ -103,9 +103,6 @@ def test_1576_remote_host_lock_is_bound_to_controller_pid(
 
 def attestations(
     *,
-    context: str = "local-ci/linux-x64",
-    description: str = "",
-    changed_input: str = "",
     fork: bool = False,
     state: str = "success",
     stale: bool = False,
@@ -126,12 +123,6 @@ def attestations(
     }
 
     def api(endpoint: str) -> Any:
-        if "/git/trees/" in endpoint:
-            if changed_input == "unavailable":
-                raise subprocess.CalledProcessError(403, ["gh"])
-            if changed_input == "truncated":
-                return {**build_tree(), "truncated": True}
-            return build_tree(changed_input if "/abc?" in endpoint else "")
         if "/contents/" in endpoint:
             if missing_verifier:
                 raise subprocess.CalledProcessError(404, ["gh"])
@@ -148,8 +139,7 @@ def attestations(
             return {"permission": permission}
         if "/statuses?" in endpoint:
             status = {
-                "context": context,
-                "description": description,
+                "context": "local-ci/linux-x64",
                 "state": state,
                 "url": f"https://api.github.com/repos/{repository}/statuses/abc",
                 "creator": {"login": "certifier"},

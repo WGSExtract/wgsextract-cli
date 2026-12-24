@@ -34,6 +34,7 @@ from scripts.ci_bugfix_red_green import (
 )
 from scripts.ci_bugfix_verdict import ReplayRunResult
 from scripts.ci_test_dependencies import ROOT
+from tests.node_runtime_helpers import node_runtime_files
 from tests.test_ci_required import LINUX_BASH, workflow_shell
 from wgsextract_cli.core.file_lock import build_lock
 
@@ -575,9 +576,6 @@ def _ensure_shared_fixture_template(cache_dir: Path) -> tuple[Path, str]:
             _write_files(
                 template,
                 {
-                    str(ci_bugfix_gui.NODE_TEST_RUNTIME): (
-                        ROOT / ci_bugfix_gui.NODE_TEST_RUNTIME
-                    ).read_text(encoding="utf-8"),
                     "src/demo/__init__.py": "",
                     "src/demo/calc.py": (
                         "def add(a: int, b: int) -> int:\n"
@@ -1104,6 +1102,7 @@ def test_2607_fixture_repo_replays_only_edited_or_added_node_cases(
             f"{gui}/tests/unchanged.test.ts": "throw Error('must not run');\n",
             test: imports + context,
             ".gitignore": "node_modules/\n",
+            **node_runtime_files(),
         },
     )
     parent = _commit(repo, "GUI code with bug and existing test")
@@ -1380,6 +1379,7 @@ def test_2607_fixture_repo_ignores_moved_renamed_and_cosmetic_node_edits(
         monkeypatch,
         typescript_entry,
         {
+            **node_runtime_files(),
             f"{gui}/src/value.ts": "export const value = 0;\n",
             **{
                 f"{gui}/tests/{name}": imports + body
@@ -1725,6 +1725,7 @@ def test_2607_retained_case_in_file_a_does_not_suppress_new_same_body_case_in_fi
         monkeypatch,
         typescript_entry,
         {
+            **node_runtime_files(),
             f"{gui}/src/a.ts": "export const subject = () => 1;\n",
             f"{gui}/src/b.ts": "export const subject = () => 0;\n",
             f"{gui}/tests/a.test.ts": body
@@ -1893,7 +1894,10 @@ def test_2607_assertion_error_with_timeout_text_stays_assertion_red(
         tmp_path,
         monkeypatch,
         typescript_entry,
-        {f"{gui}/src/value.mjs": 'export const actual = "wrong diagnostic";\n'},
+        {
+            **node_runtime_files(),
+            f"{gui}/src/value.mjs": 'export const actual = "wrong diagnostic";\n',
+        },
         {
             f"{gui}/src/value.mjs": 'export const actual = "Timeout 30000ms exceeded";\n',
             f"{gui}/tests/timeout-text.test.mjs": (
@@ -2018,7 +2022,10 @@ def test_2607_dynamic_import_syntax_error_is_load_error_while_json_parse_stays_f
         tmp_path,
         monkeypatch,
         typescript_entry,
-        {f"{gui}/{rel}": content for rel, content in parent_files.items()},
+        {
+            **node_runtime_files(),
+            **{f"{gui}/{rel}": content for rel, content in parent_files.items()},
+        },
         {f"{gui}/{rel}": content for rel, content in head_files.items()},
     )
     verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
@@ -2030,6 +2037,26 @@ def test_2607_dynamic_import_syntax_error_is_load_error_while_json_parse_stays_f
         assert not verdict.passed
         assert verdict.red_tests == ()
     assert _worktree_count(repo) == 1
+
+
+def _pid_is_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        result = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        return f'"{pid}"' in result.stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def test_2607_node_replay_timeout_terminates_spawned_child_processes(
@@ -2091,7 +2118,7 @@ def test_2607_node_replay_timeout_terminates_spawned_child_processes(
                 for pid in json.loads(pid_file.read_text(encoding="utf-8"))
             ]
             observed["children"] = children
-            observed["alive_before"] = [child.is_running() for child in children]
+            observed["alive_before"] = [_pid_is_alive(child.pid) for child in children]
             return super().communicate(input=input, timeout=0.05)
 
     monkeypatch.setattr(subprocess, "Popen", TriggerTimeoutOnceChildrenStart)
@@ -4570,6 +4597,7 @@ def test_2290_fixture_repo_replays_changed_gui_app_tests(
             f"{gui_app}/tests/unchanged.test.mjs": "throw new Error('must not run');\n",
             test: imports + untouched + context,
             ".gitignore": "node_modules/\n",
+            **node_runtime_files(),
         },
     )
     parent = _commit(repo, "desktop app with bug and existing test")
@@ -4729,6 +4757,7 @@ def test_2290_gui_app_build_emits_dist_and_leaves_repo_checkout_untouched(
         repo,
         {
             ".gitignore": "node_modules/\ndist/\ngui/app/shared/generated/\n",
+            **node_runtime_files(),
             **_locked_local_node_dependency(gui_next, "typescript", typescript_entry),
             **app_pkg_files,
             f"{gui_app}/scripts/build.mjs": build_script,
@@ -4797,6 +4826,7 @@ def test_2290_changed_gui_cases_runs_on_trusted_parent_before_prepare_gui(
         repo_cosmetic,
         {
             ".gitignore": "node_modules/\n",
+            **node_runtime_files(),
             **_locked_local_node_dependency(gui_next, "typescript", typescript_entry),
             **app_pkg_files,
             f"{gui_app}/scripts/dev.mjs": "export const ok = true;\n",
@@ -4845,6 +4875,7 @@ def test_2290_changed_gui_cases_runs_on_trusted_parent_before_prepare_gui(
         repo_tamper,
         {
             ".gitignore": "node_modules/\n",
+            **node_runtime_files(),
             **_locked_local_node_dependency(gui_next, "typescript", typescript_entry),
             **app_pkg_clean,
             f"{gui_app}/scripts/dev.mjs": "export const val = 0;\n",
@@ -4910,6 +4941,7 @@ def test_2290_mixed_next_and_app_same_filename_cases_do_not_collide(
             f"{gui_app}/package.json": '{"type":"module"}',
             f"{gui_app}/scripts/val.mjs": "export const val = 0;\n",
             ".gitignore": "node_modules/\n",
+            **node_runtime_files(),
         },
     )
     parent = _commit(repo, "parent with app bug and green next module")

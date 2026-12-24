@@ -25,7 +25,6 @@ from scripts import ci_certify, ci_certify_remote_worker
 from scripts.ci_certify import HeadSelection, host_platform
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
-from tests.ci_certify_helpers import build_tree
 from tests.ci_supervisor_trace import (
     _snapshot,
     supervisor_diagnostics,
@@ -229,7 +228,6 @@ def transport(
     lock_interrupted: bool = False,
     remote_environment: dict[str, str] | None = None,
     result_extra: dict[str, Any] | None = None,
-    changed_input: str = "",
     comments: list[str] | None = None,
 ) -> tuple[list[dict[str, str]], list[str]]:
     popen = subprocess.Popen
@@ -315,12 +313,6 @@ def transport(
                 fields = dict(part.split("=", 1) for part in command if "=" in part)
                 if "state" in fields:
                     statuses.append(fields)
-                elif "/git/trees/" in command[2]:
-                    output = json.dumps(
-                        build_tree(
-                            changed_input if pr["head"]["sha"] in command[2] else ""
-                        )
-                    )
                 else:
                     response = (
                         {**pr, "head": {**pr["head"], "sha": "c" * 40}}
@@ -348,7 +340,6 @@ def certify(
     generic: bool = False,
     config: Path = Path("config.toml"),
     prepared_only: bool = False,
-    builds: list[str] | None = None,
 ) -> None:
     certify_remote(
         REPOSITORY,
@@ -360,61 +351,9 @@ def certify(
             remote=remote,
             remote_config=config,
             prepared_only=prepared_only,
-            builds=builds,
             workers=1,
         ),
     )
-
-
-@pytest.mark.parametrize(
-    ("options", "success"),
-    [
-        ({"result_extra": {"artifact": "ac" * 32}}, True),
-        ({"result_extra": {"artifact": "ac" * 32}, "moved_pr": True}, False),
-        ({"result_extra": {"artifact": "ac" * 32}, "binding": "d" * 40}, False),
-        ({"result_extra": {"artifact": "-"}}, False),
-    ],
-)
-def test_mac_build_publishes_only_bound_evidence(
-    remote_pr: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-    options: dict[str, Any],
-    success: bool,
-) -> None:
-    statuses, locks = transport(
-        monkeypatch, remote_pr, layer="macos/mimalloc/build", **options
-    )
-    if success:
-        certify(remote_pr, builds=["mimalloc"])
-        assert [status["state"] for status in statuses] == ["pending", "success"]
-        assert "sha256:log=" in statuses[-1]["description"]
-    else:
-        with pytest.raises(ValueError):
-            certify(remote_pr, builds=["mimalloc"])
-        assert [status["state"] for status in statuses] == ["pending", "error"]
-    assert {status["context"] for status in statuses} == {
-        "local-ci/macos/mimalloc/build"
-    }
-    assert locks == ["lock", "unlock"]
-
-
-@pytest.mark.parametrize(
-    "changed",
-    [
-        ".github/actions",
-        ".github/workflows/verify-macos-build.yml",
-        ".github/workflows/mimalloc.yml",
-        "scripts/ci_macos_pr_build.py",
-        "scripts/ci_certifications.py",
-    ],
-)
-def test_changed_build_setup_refused_before_lease_or_publication(
-    remote_pr: dict[str, Any], monkeypatch: pytest.MonkeyPatch, changed: str
-) -> None:
-    statuses, locks = transport(monkeypatch, remote_pr, changed_input=changed)
-    with pytest.raises(ValueError, match="use hosted CI for mimalloc"):
-        certify(remote_pr, builds=["mimalloc"])
-    assert not locks and not statuses
 
 
 def test_972_remote_success_streams_and_posts_local_log_digest(
