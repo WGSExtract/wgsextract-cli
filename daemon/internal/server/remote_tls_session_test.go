@@ -112,6 +112,33 @@ func TestRemoteTLSSessionsAcrossRestart(t *testing.T) {
 	check(plain.Name+"="+secure.Value, false)
 	client.Jar = jar
 	check("", false)
-	login()
+	secondPlain := login()
 	check("", true)
+
+	// HTTPS receives both names. Sign-out must expire both cookies and revoke
+	// both sessions, while leaving the first (unpresented) HTTP session alone.
+	restart(true)
+	check("", true)
+	resp, _ := doJSON(t, client, http.MethodPost, base+"/api/remote-access/logout", map[string]any{}, map[string]string{"Origin": base})
+	if resp.StatusCode != http.StatusOK || len(jar.Cookies(resp.Request.URL)) != 0 {
+		t.Errorf("HTTPS logout: status %d, %d cookies remain", resp.StatusCode, len(jar.Cookies(resp.Request.URL)))
+	}
+	client.Jar = nil
+	check(secure.Name+"="+secure.Value, false)
+	restart(false)
+	check(secondPlain.Name+"="+secondPlain.Value, false)
+	check(plain.Name+"="+plain.Value, true)
+
+	// The desktop port never authenticates a remote session, but logout
+	// there must still revoke a presented HTTPS cookie (#2647).
+	restart(true)
+	secure = login()
+	desktop, _ := startDesktopTestServer(t, srv)
+	resp, _ = doJSON(t, client, http.MethodPost, desktop.URL+"/api/remote-access/logout", map[string]any{}, map[string]string{
+		"Origin": desktop.URL, "Cookie": secure.Name + "=" + secure.Value,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("desktop logout: status %d", resp.StatusCode)
+	}
+	check(secure.Name+"="+secure.Value, false)
 }

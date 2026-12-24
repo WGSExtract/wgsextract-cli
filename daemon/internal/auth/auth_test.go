@@ -642,7 +642,7 @@ func TestMultiHeaderCookieParsingAndGuardNonLoopbackTokenRejection(t *testing.T)
 	req := httptest.NewRequest(http.MethodGet, "http://192.0.2.10:48121/api/next/library", nil)
 	req.Header.Add("Cookie", "theme=dark")
 	req.Header.Add("Cookie", RemoteSessionCookie+"="+validVal)
-	if !HasSessionCookie(req) {
+	if !HasSessionCookie(CookieHeaderValue(req), false) {
 		t.Fatal("HasSessionCookie missed wgse_session in second Cookie header field")
 	}
 	id, _, ok := ParseSessionCookie(CookieHeaderValue(req), false)

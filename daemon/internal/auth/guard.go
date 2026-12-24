@@ -322,15 +322,15 @@ func sessionCookieName(https bool) string {
 	return RemoteSessionCookie
 }
 
-// HasSessionCookie checks all Cookie header fields for this transport.
-func HasSessionCookie(r *http.Request) bool {
-	return len(ExtractNamedCookies(CookieHeaderValue(r), sessionCookieName(IsHTTPSRequest(r)))) > 0
+// HasSessionCookie checks for the session cookie name used by this transport.
+func HasSessionCookie(cookieHeader string, https bool) bool {
+	return len(ExtractNamedCookies(cookieHeader, sessionCookieName(https))) > 0
 }
 
 // HasRemoteSessionCookie is true when a request carries a session cookie on non-desktop traffic
 // (remote listener, forwarded proxy traffic, or non-loopback host/socket) (#2647).
 func HasRemoteSessionCookie(r *http.Request, listenPort int) bool {
-	return !IsLocalDesktopRequest(r, listenPort) && HasSessionCookie(r)
+	return !IsLocalDesktopRequest(r, listenPort) && HasSessionCookie(CookieHeaderValue(r), IsHTTPSRequest(r))
 }
 
 // IsJobServerBridgePath reports whether pathname targets the /v1 upstream job-server bridge.

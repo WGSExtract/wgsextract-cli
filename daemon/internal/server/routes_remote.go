@@ -334,32 +334,45 @@ func (s *Server) handleRemoteLogout(w http.ResponseWriter, r *http.Request, info
 		return
 	}
 
-	if info.remoteSession != nil {
-		if _, err := s.sessions.RevokeSession(info.remoteSession.ID); err != nil {
+	// HTTPS browsers may also send an old HTTP cookie. Desktop-port logout
+	// skips authentication (#2647), so resolve each presented name against
+	// its own stored transport, never against the other transport's session.
+	header := auth.CookieHeaderValue(r)
+	https := auth.IsHTTPSRequest(r)
+	presented := false
+	for _, secure := range []bool{https, !https} {
+		var err error
+		if secure == https && info.remoteSession != nil {
+			_, err = s.sessions.RevokeSession(info.remoteSession.ID)
+		} else if auth.HasSessionCookie(header, secure) {
+			fp := ""
+			if info.config.PasswordHash != "" {
+				fp = auth.PasswordFingerprint(info.config.PasswordHash)
+			}
+			err = s.sessions.RevokeFromCookieHeader(header, fp, secure)
+		} else {
+			continue
+		}
+		if err != nil {
 			writeHTTPError(w, err, false)
 			return
 		}
-	} else if auth.HasSessionCookie(r) {
-		// Resolve and revoke the presented cookie in one locked store operation after
-		// flushing/recovering the store. This covers both:
-		//   1. Direct desktop-port / desktop-token logout (#2647), where serveHTTP skipped cookie auth.
-		//   2. Remote logout where the store was unreadable during serveHTTP and recovered before logout.
-		fp := ""
-		if info.config.PasswordHash != "" {
-			fp = auth.PasswordFingerprint(info.config.PasswordHash)
-		}
-		if err := s.sessions.RevokeFromCookieHeader(auth.CookieHeaderValue(r), fp, auth.IsHTTPSRequest(r)); err != nil {
-			writeHTTPError(w, err, false)
-			return
-		}
-	} else {
+		presented = true
+	}
+	if !presented {
 		if err := s.sessions.FlushPendingRevocations(); err != nil {
 			writeHTTPError(w, err, false)
 			return
 		}
 	}
 
-	http.SetCookie(w, auth.BuildSessionCookie("", auth.IsHTTPSRequest(r), true))
+	http.SetCookie(w, auth.BuildSessionCookie("", https, true))
+	if https {
+		// This name was also used for Secure cookies behind TLS proxies.
+		legacy := auth.BuildSessionCookie("", false, true)
+		legacy.Secure = true
+		http.SetCookie(w, legacy)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
