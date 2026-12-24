@@ -455,7 +455,7 @@ def _run(args: argparse.Namespace) -> None:
         listen_port = listener.port
 
     from wgsextract_cli.core.command_migration import (
-        NewerDataError,
+        SavedDataError,
         ensure_migrated,
     )
 
@@ -463,7 +463,7 @@ def _run(args: argparse.Namespace) -> None:
     if not (transport and not args.allow_jobs):
         try:
             ensure_migrated(extra_roots=explicit_roots)
-        except NewerDataError:
+        except SavedDataError:
             raise
         except Exception as exc:
             logging.warning(

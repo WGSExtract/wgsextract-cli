@@ -131,13 +131,14 @@ def test_ensure_migrated_records_skipped_missing_and_warns_on_marker_error(
     finally:
         os.chmod(readonly, 0o644)
 
-    # Unwritable marker path (a directory named command-migration.json) exercises
-    # _write_marker's real warning after acquiring the sibling .guard lock.
-    unwritable_marker_state = tmp_path / "unwritable_marker_state"
-    (unwritable_marker_state / MARKER_FILENAME).mkdir(parents=True)
+    # A marker that can't be written is reported; the migration still counts.
+    def _full_disk(path: Path, _content: bytes) -> None:
+        raise OSError(f"No space left on device: {path}")
+
     caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        result_unwritable = ensure_migrated(state_dir=unwritable_marker_state)
+    with monkeypatch.context() as mp, caplog.at_level(logging.WARNING):
+        mp.setattr("wgsextract_cli.core.atomic_output.atomic_write", _full_disk)
+        result_unwritable = ensure_migrated(state_dir=tmp_path / "unwritable_state")
     assert result_unwritable is not None
     assert any(
         "Could not write command migration marker" in r.message for r in caplog.records
@@ -1659,7 +1660,8 @@ def test_read_isolated_config_and_marker_reject_symlinks_and_fifos(
 
     # Non-regular directory paths are rejected.
     assert command_migration._read_isolated_config_values(tmp_path) == {}
-    assert command_migration._read_marker(tmp_path) is None
+    with pytest.raises(command_migration.UnreadableMarkerError):
+        command_migration._read_marker(tmp_path)
 
     # Symlinks to regular config/marker files must be rejected without following.
     cfg_symlink = tmp_path / "symlink-config.toml"
@@ -1674,7 +1676,8 @@ def test_read_isolated_config_and_marker_reject_symlinks_and_fifos(
 
     if symlinks_supported:
         assert command_migration._read_isolated_config_values(cfg_symlink) == {}
-        assert command_migration._read_marker(marker_symlink) is None
+        with pytest.raises(command_migration.UnreadableMarkerError):
+            command_migration._read_marker(marker_symlink)
 
         # Isolated CLI invocation with a symlinked config must not read linked_outdir.
         iso_state = tmp_path / "iso_state"
@@ -1708,7 +1711,8 @@ def test_read_isolated_config_and_marker_reject_symlinks_and_fifos(
         started = time.monotonic()
         assert command_migration._read_isolated_config_values(fifo_cfg) == {}
         assert command_migration._read_isolated_config_values(fifo_cfg_link) == {}
-        assert command_migration._read_marker(fifo_marker) is None
+        with pytest.raises(command_migration.UnreadableMarkerError):
+            command_migration._read_marker(fifo_marker)
 
         # Also verify _cli_main --isolated with a FIFO config does not block.
         fifo_state = tmp_path / "fifo_state"
@@ -2862,17 +2866,24 @@ def _tree(root: Path) -> dict[str, bytes | None]:
     }
 
 
-@pytest.mark.parametrize(
-    "filename", [MARKER_FILENAME, command_migration.IN_PROGRESS_FILENAME]
-)
-def test_3074_newer_data_is_refused_before_any_write(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    filename: str,
-) -> None:
-    from wgsextract_cli.main import main
+def _marker_json(version: object, **extra: object) -> bytes:
+    document = {"schema": command_migration.MARKER_SCHEMA, "version": version}
+    return json.dumps(document | {"migrated_roots": [], "roots": []} | extra).encode()
 
+
+_CURRENT = command_migration.MIGRATION_VERSION
+_UNUSABLE_MARKERS = {
+    "newer": _marker_json(_CURRENT + 1),
+    "newer, over 10 MiB": _marker_json(_CURRENT + 1, pad="x" * (10 << 20)),
+    "empty": b"",
+    "truncated": _marker_json(_CURRENT)[:20],
+    "no version": _marker_json(None),
+    "other schema": _marker_json(_CURRENT, schema="x"),
+}
+
+
+@pytest.fixture
+def _state_with_a_retired_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     state_dir = tmp_path / "state"
     jobs_dir = state_dir / "server" / "jobs"
     jobs_dir.mkdir(parents=True)
@@ -2882,34 +2893,137 @@ def test_3074_newer_data_is_refused_before_any_write(
         ),
         encoding="utf-8",
     )
-    (state_dir / filename).write_text(
-        json.dumps(
-            {
-                "schema": command_migration.MARKER_SCHEMA,
-                "version": command_migration.MIGRATION_VERSION + 1,
-                "migrated_roots": [],
-                "roots": [],
-            }
-        ),
-        encoding="utf-8",
-    )
     monkeypatch.setattr(
         "wgsextract_cli.core.last_run.state_directory", lambda: state_dir
     )
+    return state_dir
+
+
+@pytest.mark.parametrize(
+    "filename", [MARKER_FILENAME, command_migration.IN_PROGRESS_FILENAME]
+)
+@pytest.mark.parametrize("problem", _UNUSABLE_MARKERS)
+def test_3074_newer_or_unreadable_data_is_refused_before_any_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    _state_with_a_retired_job: Path,
+    problem: str,
+    filename: str,
+) -> None:
+    from wgsextract_cli.core import data_catalog
+    from wgsextract_cli.main import main
+
+    state_dir = _state_with_a_retired_job
+    jobs_dir = state_dir / "server" / "jobs"
+    (state_dir / filename).write_bytes(_UNUSABLE_MARKERS[problem])
+    newer = problem.startswith("newer")
+    message = "written by a newer WGS Extract" if newer else "Cannot tell which"
+
+    def _started(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the server started")
+
+    monkeypatch.setattr(serve_cmd, "_serve_go", _started)
     before = _tree(tmp_path)
 
-    with pytest.raises(
-        command_migration.NewerDataError, match="written by a newer WGS Extract"
-    ):
+    with pytest.raises(command_migration.SavedDataError, match=message):
         ensure_migrated(state_dir=state_dir, jobs_dir=jobs_dir)
+    with pytest.raises(command_migration.SavedDataError, match=message):
+        api.tools.list(api.tools.ToolsListParams())
+    log = str(tmp_path / "run.log")
     for argv in (
-        ["tools", "list"],
+        ["--log-file", log, "tools", "list"],
+        ["--log-file", log, "sign", "verify", str(tmp_path / "x.json")],
         ["library", "migrate", str(jobs_dir)],
         ["serve", "--port", "0"],
+        ["serve", "--mcp"],
     ):
         capsys.readouterr()
         with pytest.raises(SystemExit) as exc:
             main(argv)
         assert exc.value.code == 1
-        assert "written by a newer WGS Extract" in capsys.readouterr().err
+        assert message in capsys.readouterr().err
+    assert command_migration._cli_main(["--state-dir", str(state_dir)]) == 1
+    assert data_catalog._cli_main(["--ref", str(tmp_path)]) == 1
     assert _tree(tmp_path) == before
+
+
+def test_3074_commands_that_run_beside_newer_data_write_nothing(
+    tmp_path: Path, _state_with_a_retired_job: Path
+) -> None:
+    (_state_with_a_retired_job / MARKER_FILENAME).write_bytes(
+        _UNUSABLE_MARKERS["newer"]
+    )
+    before = _tree(tmp_path)
+    for argv in (["--version"], ["help"], ["help", "tools"], ["tools", "--help"]):
+        assert run_cli_in_process(argv)[0] == 0
+    assert _tree(tmp_path) == before
+
+
+def test_3074_marker_that_cannot_be_opened_or_is_too_large_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / MARKER_FILENAME
+    command_migration.refuse_newer_data(tmp_path)  # absent
+
+    marker.mkdir()
+    with pytest.raises(command_migration.UnreadableMarkerError):
+        command_migration.refuse_newer_data(tmp_path)
+    marker.rmdir()
+
+    marker.write_bytes(_marker_json(_CURRENT))
+    monkeypatch.setattr(command_migration, "_MAX_MARKER_READ_BYTES", 10)
+    with pytest.raises(command_migration.UnreadableMarkerError):
+        command_migration.refuse_newer_data(tmp_path)
+
+
+def test_3074_marker_replaced_while_it_is_read_is_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / MARKER_FILENAME).write_bytes(_marker_json(_CURRENT))
+    read = command_migration._read_regular_file_bytes
+    results = iter([None])
+    monkeypatch.setattr(
+        command_migration,
+        "_read_regular_file_bytes",
+        lambda path, **kw: next(results, b"") and None or read(path, **kw),
+    )
+    command_migration.refuse_newer_data(tmp_path)
+
+
+def _digest(number: int) -> str:
+    return f"{number:064x}"
+
+
+@pytest.mark.parametrize("long_paths", [False, True])
+def test_3074_marker_history_stays_below_the_size_every_release_reads(
+    tmp_path: Path, long_paths: bool
+) -> None:
+    digests = {_digest(n): _digest(n + 1_000_000) for n in range(25_000, 0, -1)}
+    folder = "/" + "/".join(["d" * 200] * 15) if long_paths else ""
+    roots = [f"{folder}/genomes/{n}" for n in range(3_000 if long_paths else 10)]
+    marker = tmp_path / MARKER_FILENAME
+    assert command_migration._write_marker(
+        marker,
+        command_migration.MigrationSummary(
+            version=_CURRENT, scanned=0, rewritten=0, unchanged=0, skipped=0, roots=()
+        ),
+        migrated_roots=roots,
+        skipped_files=[f"{folder}/skipped/{n}" for n in range(2_000)],
+        missing_roots=[],
+        migrated_digests=digests,
+        pending_cohort_repairs=dict.fromkeys(roots, digests),
+    )
+
+    assert marker.stat().st_size <= 8 << 20
+    command_migration.refuse_newer_data(tmp_path)
+    saved = command_migration._read_marker(marker)
+    assert saved is not None
+    if not long_paths:
+        # The newest history survives, and every folder is still owed its repair.
+        kept = saved["migrated_digests"]
+        assert list(kept.items()) == list(digests.items())[-len(kept) :]
+        assert len(kept) == 20_000
+        assert list(saved["pending_cohort_repairs"]) == sorted(roots)
+        assert all(saved["pending_cohort_repairs"].values())
+        assert saved["migrated_roots"] == sorted(roots)

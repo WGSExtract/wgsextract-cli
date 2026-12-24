@@ -33,3 +33,6 @@
 - If a later WGS Extract release has already updated your saved jobs and
   results, this one now stops with "This data was written by a newer WGS
   Extract" before it writes anything, instead of continuing.
+  It also stops if the record that says which release last updated them
+  (`command-migration.json`) is damaged or can't be read; the message says how
+  to recover. This applies to every command, including `sign verify`.

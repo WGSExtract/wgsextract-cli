@@ -206,6 +206,8 @@ type BundleTestOptions struct {
 	ProcessManager    *ProcessManager
 	MaxOutputBytes    int
 	MaxErrorBytes     int
+	// BeforeWrite, if set, checks the chosen workspace folders before the first write there.
+	BeforeWrite func(folders ...string) error
 }
 
 // BundleTestCLIArgs holds parsed CLI flags for `wgsextractd test-bundle`.
@@ -599,7 +601,7 @@ func parseKeyValueArg(raw, optionName string) (string, string, error) {
 }
 
 // RunBundleTestCLI implements the `wgsextractd test-bundle` subcommand. Returns exit code (0 or 1).
-func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
+func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writer, beforeWrite func(folders ...string) error) int {
 	if stdout == nil {
 		stdout = os.Stdout
 	}
@@ -679,7 +681,8 @@ func RunBundleTestCLI(ctx context.Context, argv []string, stdout, stderr io.Writ
 	defer cleanup()
 
 	opts := BundleTestOptions{
-		DryRun: args.DryRun,
+		DryRun:      args.DryRun,
+		BeforeWrite: beforeWrite,
 		ProgressHandler: func(ev BundleTestEvent) {
 			if ev.Type == "message" {
 				writeLogLine(ev.Text)
@@ -801,7 +804,7 @@ func RunBundleTest(ctx context.Context, bundlePath string, plan BundleTestPlan, 
 	if appDataDir == "" {
 		appDataDir = AppSupportDirectory()
 	}
-	workspaceRoot, usersRoot, err := prepareBundleTestWorkspace(sourceManifest, sourceRoot, opts.WorkspaceDir, opts.UsersWorkspaceDir, appDataDir)
+	workspaceRoot, usersRoot, err := prepareBundleTestWorkspace(sourceManifest, sourceRoot, opts.WorkspaceDir, opts.UsersWorkspaceDir, appDataDir, opts.BeforeWrite)
 	if err != nil {
 		return BundleTestReport{}, err
 	}
@@ -926,6 +929,7 @@ type bundleTestRuntime struct {
 func prepareBundleTestWorkspace(
 	manifest *BundleManifest,
 	sourceRoot, explicitWorkspace, explicitUsers, appDataDir string,
+	beforeWrite func(folders ...string) error,
 ) (workspaceRoot, usersRoot string, err error) {
 	if explicitWorkspace != "" {
 		workspaceRoot, err = filepath.Abs(explicitWorkspace)
@@ -955,6 +959,11 @@ func prepareBundleTestWorkspace(
 		}
 	}
 
+	if beforeWrite != nil {
+		if err := beforeWrite(usersRoot, workspaceRoot); err != nil {
+			return "", "", err
+		}
+	}
 	if err := prepareBundleWorkspaceCopy(manifest, sourceRoot, workspaceRoot); err != nil {
 		return "", "", err
 	}

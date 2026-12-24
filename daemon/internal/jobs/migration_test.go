@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -447,37 +448,67 @@ func TestEnsureStartupMigrationExplicitConfigIsolation(t *testing.T) {
 }
 
 func TestEnsureStartupMigrationRefusesNewerData(t *testing.T) {
-	for _, name := range []string{MigrationMarkerFilename, MigrationInProgressFilename} {
-		for _, readOnly := range []bool{false, true} {
-			ws := t.TempDir()
-			jobsDir := filepath.Join(ws, "server", "jobs")
-			if err := os.MkdirAll(jobsDir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			writeJSONFixture(t, filepath.Join(ws, name), map[string]any{
-				"schema":  MigrationMarkerSchema,
-				"version": ExpectedMigrationVersion + 1,
+	marker := func(version int, padding int) []byte {
+		return fmt.Appendf(nil, `{"schema":%q,"version":%d,"pad":%q}`,
+			MigrationMarkerSchema, version, strings.Repeat("x", padding))
+	}
+	for _, tc := range []struct {
+		name    string
+		content []byte
+		want    error
+	}{
+		{"newer", marker(ExpectedMigrationVersion+1, 0), ErrNewerData},
+		{"newer, over 10 MiB", marker(ExpectedMigrationVersion+1, 10<<20), ErrNewerData},
+		{"over the read limit", marker(ExpectedMigrationVersion, maxMigrationMarkerBytes), ErrUnreadableMarker},
+		{"empty", nil, ErrUnreadableMarker},
+		{"truncated", marker(ExpectedMigrationVersion, 0)[:20], ErrUnreadableMarker},
+		{"no version", []byte(`{"schema":"` + MigrationMarkerSchema + `"}`), ErrUnreadableMarker},
+		{"other schema", []byte(`{"schema":"x","version":1}`), ErrUnreadableMarker},
+		{"current", marker(ExpectedMigrationVersion, 0), nil},
+	} {
+		for _, name := range []string{MigrationMarkerFilename, MigrationInProgressFilename} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				ws := t.TempDir()
+				jobsDir := filepath.Join(ws, "server", "jobs")
+				if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(ws, name), tc.content, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := RefuseNewerData(context.Background(), "", ws); !errors.Is(err, tc.want) {
+					t.Fatalf("RefuseNewerData = %v, want %v", err, tc.want)
+				}
+				if tc.want == nil {
+					return
+				}
+				_, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+					JobsDir: jobsDir,
+					RunPython: func(context.Context, []string) error {
+						t.Error("migration ran")
+						return nil
+					},
+				})
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("EnsureStartupMigration = %v, want %v", err, tc.want)
+				}
 			})
-			opts := StartupMigrationOptions{
-				JobsDir:      jobsDir,
-				WorkspaceDir: ws,
-				ReadOnly:     readOnly,
-				RunPython: func(context.Context, []string) error {
-					t.Error("migration ran on newer data")
-					return nil
-				},
-			}
-			// A read-only server doesn't migrate, but still writes beside the data.
-			err := RefuseNewerData(context.Background(), opts)
-			if !errors.Is(err, ErrNewerData) || !strings.Contains(err.Error(), "written by a newer WGS Extract") {
-				t.Fatalf("%s: RefuseNewerData = %v", name, err)
-			}
-			_, err = EnsureStartupMigration(context.Background(), opts)
-			if !readOnly && !errors.Is(err, ErrNewerData) {
-				t.Fatalf("%s: EnsureStartupMigration = %v", name, err)
-			}
 		}
 	}
+	t.Run("a folder in its place", func(t *testing.T) {
+		ws := t.TempDir()
+		if err := os.Mkdir(filepath.Join(ws, MigrationMarkerFilename), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := RefuseNewerData(context.Background(), ws); !errors.Is(err, ErrUnreadableMarker) {
+			t.Fatalf("RefuseNewerData = %v", err)
+		}
+	})
+	t.Run("no marker", func(t *testing.T) {
+		if err := RefuseNewerData(context.Background(), t.TempDir()); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestEnsureStartupMigrationReRunsOnOlderMarkerOrInProgress(t *testing.T) {
@@ -519,8 +550,9 @@ func TestEnsureStartupMigrationReRunsOnOlderMarkerOrInProgress(t *testing.T) {
 		"missing_roots":  []string{},
 	})
 	writeJSONFixture(t, filepath.Join(stateDir, MigrationInProgressFilename), map[string]any{
-		"schema": MigrationMarkerSchema,
-		"roots":  []string{resolvedJobs},
+		"schema":  MigrationMarkerSchema,
+		"version": ExpectedMigrationVersion,
+		"roots":   []string{resolvedJobs},
 	})
 	out, err = EnsureStartupMigration(context.Background(), StartupMigrationOptions{
 		JobsDir:      jobsDir,

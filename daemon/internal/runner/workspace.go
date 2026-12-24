@@ -15,6 +15,12 @@ import (
 // PrepareDesktopWorkspace copies the installed bundle into app-owned storage before
 // setup or saved-state writes, using the ownership markers recognized by uninstall.
 func PrepareDesktopWorkspace(ctx context.Context, sourceRoot, appDataDir, usersRoot string) (string, string, error) {
+	return PrepareDesktopWorkspaceChecked(ctx, sourceRoot, appDataDir, usersRoot, nil)
+}
+
+// PrepareDesktopWorkspaceChecked is PrepareDesktopWorkspace with a check of the
+// folders it chose. If beforeWrite fails, nothing has been written.
+func PrepareDesktopWorkspaceChecked(ctx context.Context, sourceRoot, appDataDir, usersRoot string, beforeWrite func(folders ...string) error) (string, string, error) {
 	manifest, err := LoadManifestFromRootWithOptions(ctx, sourceRoot, nil)
 	if err != nil {
 		return "", "", manifestFolderDiagnostic(sourceRoot, err)
@@ -30,6 +36,11 @@ func PrepareDesktopWorkspace(ctx context.Context, sourceRoot, appDataDir, usersR
 		}
 		if usersRoot == "" {
 			usersRoot = workspaceRoot
+		}
+	}
+	if beforeWrite != nil {
+		if err := beforeWrite(usersRoot, workspaceRoot); err != nil {
+			return "", "", err
 		}
 	}
 	if err := prepareBundleWorkspaceCopy(manifest, sourceRoot, workspaceRoot); err != nil {

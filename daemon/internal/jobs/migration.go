@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -45,7 +46,8 @@ const (
 	// inside Tauri's 15-second desktop backend startup deadline.
 	DefaultMigrationTimeout = 8 * time.Second
 
-	maxMigrationMarkerBytes  = 10 << 20 // 10 MiB
+	// Matches command_migration._MAX_MARKER_READ_BYTES; that writes at most 8 MiB.
+	maxMigrationMarkerBytes  = 64 << 20
 	maxMigrationConfigBytes  = 10 << 20 // 10 MiB
 	maxMigrationOutputBytes  = 64 << 10 // 64 KiB
 	migrationPipeDrainGrace  = 2 * time.Second
@@ -151,45 +153,79 @@ func ResolveMigrationStateDir(jobsDir, workspaceDir, appSupportDir string) strin
 // migrating. This release can't tell what changed, so it must not write there.
 var ErrNewerData = errors.New("this data was written by a newer WGS Extract")
 
-// RefuseNewerData returns ErrNewerData when the state folder that
-// EnsureStartupMigration would use belongs to a later release. It only reads.
-func RefuseNewerData(ctx context.Context, opts StartupMigrationOptions) error {
-	jobsDir := cleanNonEmptyPath(opts.JobsDir)
-	if jobsDir == "" || isNetworkRootPath(jobsDir) {
-		return nil
-	}
-	stateDir := cleanNonEmptyPath(opts.StateDir)
-	if stateDir == "" {
-		stateDir = ResolveMigrationStateDir(jobsDir, opts.WorkspaceDir, opts.AppSupportDir)
-	}
-	if stateDir == "" || isNetworkRootPath(stateDir) {
-		return nil
-	}
-	return refuseNewerData(ctx, stateDir)
-}
+// ErrUnreadableMarker reports a marker that exists but doesn't say which release
+// migrated the data. It is never treated as absent.
+var ErrUnreadableMarker = errors.New("cannot tell which WGS Extract version last updated this data, so nothing was changed")
 
-func refuseNewerData(ctx context.Context, stateDir string) error {
-	for _, name := range []string{MigrationMarkerFilename, MigrationInProgressFilename} {
-		raw, err := readRegularFileBounded(ctx, filepath.Join(stateDir, name), false, maxMigrationMarkerBytes)
-		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
-			}
-			continue // Missing or unreadable: migration decides what to do.
-		}
-		var doc struct {
-			Schema  string `json:"schema"`
-			Version int    `json:"version"`
-		}
-		if json.Unmarshal(raw, &doc) != nil || doc.Schema != MigrationMarkerSchema {
+// RefuseNewerData returns ErrNewerData or ErrUnreadableMarker when this release
+// must not write to the data that any of stateDirs tracks. It only reads. Call it
+// before a process's first write; empty names are ignored.
+func RefuseNewerData(ctx context.Context, stateDirs ...string) error {
+	seen := make(map[string]struct{}, len(stateDirs))
+	for _, raw := range stateDirs {
+		dir := cleanNonEmptyPath(raw)
+		if _, done := seen[dir]; dir == "" || done {
 			continue
 		}
-		if doc.Version > ExpectedMigrationVersion {
-			return fmt.Errorf("%w (data version %d; this version supports up to %d). Update WGS Extract to use it: %s",
-				ErrNewerData, doc.Version, ExpectedMigrationVersion, stateDir)
+		seen[dir] = struct{}{}
+		for _, name := range []string{MigrationMarkerFilename, MigrationInProgressFilename} {
+			if err := checkMarkerVersion(ctx, filepath.Join(dir, name)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func checkMarkerVersion(ctx context.Context, path string) error {
+	unreadable := func(reason string) error {
+		return fmt.Errorf("%w: %s can't be read (%s). Restore the file from a backup. If you have never used a newer WGS Extract with this folder, you can delete the file instead",
+			ErrUnreadableMarker, path, reason)
+	}
+	raw, err := readMarker(ctx, path)
+	if isAbsent(err) {
+		return nil
+	}
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return unreadable("not a readable file, or too large")
+	}
+	var doc struct {
+		Schema  string `json:"schema"`
+		Version *int   `json:"version"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Schema != MigrationMarkerSchema || doc.Version == nil {
+		return unreadable("damaged")
+	}
+	if *doc.Version > ExpectedMigrationVersion {
+		return fmt.Errorf("%w (data version %d; this version supports up to %d). Update WGS Extract to use it: %s",
+			ErrNewerData, *doc.Version, ExpectedMigrationVersion, filepath.Dir(path))
+	}
+	return nil
+}
+
+func isAbsent(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// readMarker retries, because another process replacing the file looks like a failed read.
+func readMarker(ctx context.Context, path string) (raw []byte, err error) {
+	for attempt := range 5 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		raw, err = readRegularFileBounded(ctx, path, false, maxMigrationMarkerBytes)
+		if err == nil || isAbsent(err) || ctx.Err() != nil {
+			return raw, err
+		}
+	}
+	return nil, err
 }
 
 // EnsureStartupMigration runs one-time on-disk command/op name migration before
@@ -231,7 +267,7 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 		out.Skipped = "no_state_dir"
 		return out, nil
 	}
-	if err := refuseNewerData(runCtx, stateDir); err != nil {
+	if err := RefuseNewerData(runCtx, stateDir); err != nil {
 		return out, err
 	}
 

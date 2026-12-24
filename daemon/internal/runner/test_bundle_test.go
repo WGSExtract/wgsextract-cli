@@ -188,7 +188,7 @@ func TestRunBundleTest_SetupAndActionProgressAndUsersWorkspace(t *testing.T) {
 		"--log", logPath,
 		"--quiet",
 		bundleRoot,
-	}, &outBuf, &errBuf)
+	}, &outBuf, &errBuf, nil)
 	if code != 0 {
 		t.Fatalf("RunBundleTestCLI exited %d: stderr=%s", code, errBuf.String())
 	}

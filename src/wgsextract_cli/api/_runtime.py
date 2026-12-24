@@ -391,6 +391,7 @@ def execute(
     loaded or selected one (see ``use_config``).
     """
     from wgsextract_cli.core.atomic_output import output_publication_scope
+    from wgsextract_cli.core.command_migration import refuse_newer_data
     from wgsextract_cli.core.workspace_activity import workspace_use
 
     read_only = _runs_concurrently(params)
@@ -400,6 +401,8 @@ def execute(
         workspace_use(),
         output_publication_scope(),
     ):
+        # Library callers and the server's job workers don't go through main().
+        refuse_newer_data()
         result, error, created, card, config = _run(
             params,
             impl,
