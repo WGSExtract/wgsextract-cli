@@ -102,7 +102,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   force: {
     ...forOps(["lineage/y", "lineage/y-private", "lineage/y-str"], yForce),
-    "library/examples": ["next.data.field.redownload", "next.data.field.redownload-help"],
+    "library/examples/get": ["next.data.field.redownload", "next.data.field.redownload-help"],
     "qc/multiqc": ["next.data.recipe.replace-an-existing-report", "next.data.recipe.allow-the-new-multiqc-report-to"],
     "annotate/vep": ["next.data.field.rerun-existing-output"],
   },
@@ -125,9 +125,6 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       "next.data.recipe.also-report-hmc-from-a-compatible",
     ],
     "methylation/regions": ["next.data.recipe.include-hydroxymethylation", "next.data.field.regions-5hmc-help"],
-  },
-  install: {
-    "library/examples": ["next.data.field.install-test-genome", "next.data.field.install-test-genome-help"],
   },
   long_read: {
     "call/cnv": ["next.data.field.long-read-data", "next.data.field.cnv-long-read-help"],

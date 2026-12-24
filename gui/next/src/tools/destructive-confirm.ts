@@ -24,14 +24,9 @@ const IGNORED_GENERIC_PARAMS = new Set(["network", "allow_large_download", "dry_
 
 export function needsDestructiveConfirmation(
   operation: Pick<Description, "destructive" | "params"> | undefined,
-  dryRun = false,
-  params?: Params
+  dryRun = false
 ): boolean {
-  if (dryRun || operation?.destructive !== true) return false;
-  if (params && operation.params?.properties && Object.hasOwn(operation.params.properties, "delete")) {
-    return params.delete === true;
-  }
-  return true;
+  return !dryRun && operation?.destructive === true;
 }
 
 function stringParam(value: Params[string] | undefined): string {

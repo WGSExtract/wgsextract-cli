@@ -59,7 +59,7 @@ test("#2301: every operation reachable from the old tool catalog maps to a task"
 
 test("#2301: nothing is command-line only; every API operation has a task or its own page", () => {
   // Reference, program and example data stay on their own pages; the caller matrix runs the bcftools callers.
-  const ownPage = /^(?:ref|data|tools)\/|^library\/(?:examples|list|show|scan|add|remove|set)$/;
+  const ownPage = /^(?:ref|data|tools)\/|^library\/(?:examples\/(?:get|list|remove)|list|show|scan|add|remove|set)$/;
   const callerMatrix = new Set(["call/small"]);
   // A generator of small fake genomes for tests, not a person's task.
   const developerOnly = new Set(["dev/fake-data"]);
@@ -490,7 +490,7 @@ test("#2301: Phase 3 cleanup removes legacy CLI-catalog group metadata while kee
   for (const entry of catalog) {
     assert.equal("group" in entry, false, `${entry.slug} must not carry legacy CLI-catalog group metadata`);
   }
-  assert.equal(compactRecipes.size, 54);
+  assert.equal(compactRecipes.size, 56);
   assert.equal(compactRecipes.has("reads/sort"), true);
   assert.equal(compactRecipes.has("lineage/y"), true);
   assert.equal(compactRecipes.has("call/small"), false);

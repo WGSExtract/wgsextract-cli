@@ -53,7 +53,7 @@
       "title": "Review consent and install small test genome",
       "kind": "reference-action",
       "route": "/next/references/examples",
-      "op": "library/examples",
+      "op": "library/examples/get",
       "dependsOn": ["fresh-install-setup"],
       "requiresNetwork": true,
       "consent": {
@@ -71,7 +71,7 @@
       ],
       "assertions": [
         { "type": "heading", "name": "Datasets" },
-        { "type": "api-op", "op": "library/examples", "status": "succeeded" }
+        { "type": "api-op", "op": "library/examples/get", "status": "succeeded" }
       ],
       "timeoutMs": 60000
     },

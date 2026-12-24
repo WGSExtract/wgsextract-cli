@@ -29,7 +29,7 @@ REQUIRED_TOOLS = {
 
 
 def _add_tool_dirs_to_path() -> None:
-    """Where these tools install without landing on PATH: cargo's bin, and
+    """Where these programs install without landing on PATH: cargo's bin, and
     Homebrew's keg-only llvm and lld."""
     candidates = [Path.home() / ".cargo" / "bin"]
     brew = shutil.which("brew")

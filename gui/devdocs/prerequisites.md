@@ -40,7 +40,7 @@ The app runs `command` with the command line appended, in the bundle workspace. 
 - `id` names the item when the app asks for it to be installed.
 - `installArguments` are run with `command.executable` to install the item. They are `null` when the app can't install it.
 
-WGSExtract also reports a missing optional tool (`"kind": "tool"`, installed with `wgsextract tools install <tool>`, or `null` for a tool the user installs).
+WGSExtract also reports a missing optional tool (`"kind": "tool"`, installed with `wgsextract tools get <tool>`, or `null` for a tool the user installs).
 
 An empty list means the action can run. So does a check that exits non-zero, prints no such report, or takes longer than a minute. The app logs why on its console and runs the action, which then reports the problem itself.
 
