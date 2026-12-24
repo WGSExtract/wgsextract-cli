@@ -2,10 +2,12 @@
 revision reported on the reverse strand that way; corrected (the default) never
 changes a call."""
 
+import os
+
 import pytest
 
 from tests.microarray_helpers import microarray_params
-from wgsextract_cli.core.microarray import quirks
+from wgsextract_cli.core.microarray import quirks, templates
 from wgsextract_cli.core.microarray.templates import convert_to_vendor_format
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -28,13 +30,9 @@ def table(tmp_path, monkeypatch):
         path = tmp_path / "strand.tsv"
         path.write_text(HEADER + "".join(rows), encoding="utf-8")
         monkeypatch.setattr(quirks, "STRAND_TABLE", path)
-        quirks.load_strand_quirks.cache_clear()
-        quirks.vendor_strand_flips.cache_clear()
         return path
 
-    yield write
-    quirks.load_strand_quirks.cache_clear()
-    quirks.vendor_strand_flips.cache_clear()
+    return write
 
 
 def _export(tmp_path, template: str, **kwargs) -> list[str]:
@@ -90,6 +88,21 @@ def test_default_output_is_unchanged_by_the_table(tmp_path, table):
     assert quirks.quirks_mode(microarray_params(quirks=None)) == "corrected"
 
 
+def test_vendor_flips_recheck_same_size_corrections_edit(tmp_path, table, monkeypatch):
+    table(FIXED_LATER)
+    monkeypatch.setattr(templates, "_PACKAGED_TEMPLATES", tmp_path)
+    corrections = tmp_path / "corrections.tsv"
+    corrections.write_bytes(b"23andMe_V3\trsP\t1\t1000\t1001\n")
+    assert quirks.vendor_strand_flips("23andMe_V3") == {("rsQ", "1", "1000")}
+
+    before = corrections.stat()
+    corrections.write_bytes(b"23andMe_V3\trsQ\t1\t1000\t1001\n")
+    os.utime(corrections, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    with pytest.raises(WGSExtractError, match="rsQ is already relocated"):
+        quirks.vendor_strand_flips("23andMe_V3")
+
+
 @pytest.mark.parametrize(
     "row",
     [
@@ -129,6 +142,4 @@ def test_mode_comes_from_config_unless_given(monkeypatch):
 
 
 def test_packaged_table_loads():
-    quirks.load_strand_quirks.cache_clear()
-
     assert quirks.load_strand_quirks()
