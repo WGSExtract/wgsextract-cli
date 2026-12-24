@@ -506,9 +506,6 @@ def test_3060_container_pacbio_model(dv, monkeypatch, ram, gpu, read_type):
 @pytest.mark.parametrize(
     ("groups", "found"),
     [
-        (["READTYPE=CCS", "READTYPE=SUBREAD"], "READTYPE CCS, SUBREAD"),
-        (["READTYPE=CCS;BINDINGKIT=1 READTYPE=SUBREAD;X=1"], "READTYPE CCS, SUBREAD"),
-        (["READTYPE=SUBREAD;X=1 READTYPE=CCS"], "READTYPE CCS, SUBREAD"),
         (["READTYPE=CCS", ""], "READTYPE CCS, and some name none"),
         ([""], "name no READTYPE"),
         (["READTYPE=UNKNOWN"], "name no READTYPE"),
@@ -532,6 +529,30 @@ def test_3060_pacbio_model_needs_every_read_group_to_say_hifi(
     call(dv, "--pacbio")  # the user's choice
     (plan,) = dv.deepvariant.runs("run_deepvariant")
     assert plan["opts"]["model_type"] == "PACBIO"
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        ["PACBIO\tDS:READTYPE=CCS", "PACBIO\tDS:READTYPE=SUBREAD"],
+        ["PACBIO\tDS:READTYPE=CCS;BINDINGKIT=1 READTYPE=SUBREAD;X=1"],
+        ["PACBIO\tDS:READTYPE=SUBREAD;X=1 READTYPE=CCS"],
+        ["PACBIO", "PACBIO\tDS:READTYPE=SUBREAD"],
+        ["ILLUMINA", "PACBIO\tDS:READTYPE=SUBREAD"],
+    ],
+)
+@pytest.mark.parametrize("option", ["--pacbio", "--model-type=PACBIO"])
+def test_3060_an_explicit_model_does_not_override_clr_read_groups(
+    dv, monkeypatch, groups, option
+):
+    monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
+    header = "\n".join(
+        f"@RG\tID:rg{i or ''}\tSM:S\tPL:{group}" for i, group in enumerate(groups)
+    )
+    dv.sample = other_sample(dv, header)
+    with pytest.raises(WGSExtractError, match="READTYPE=SUBREAD.*no model for CLR"):
+        call(dv, option)
+    assert dv.docker.runs() == []
 
 
 def test_3060_pacbio_checkpoint_skips_installed_native_build(linux_native):
