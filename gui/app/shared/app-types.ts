@@ -377,6 +377,7 @@ export interface WebUIState {
     configValues: ValueMap;
     configFilePaths: StringMap;
     dataSourcePayloads: Map<string, DataSourcePayload>;
+    staleDataSourcePayloads: Map<string, DataSourcePayload>;
     dataSourceErrors: Map<string, DataSourceError>;
     loadingDataSources: Set<string>;
     /** Collapsible sections the user opened or closed from their default, by "pageID/sectionID". */
