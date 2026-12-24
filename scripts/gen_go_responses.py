@@ -93,6 +93,8 @@ SERVER = {
         "JobHistoryRemoved",
         "LibrarySuggestionEvidence",
         "LibrarySuggestion",
+        "LibraryDeepScan",
+        "LibraryImportResult",
     )
 }
 
@@ -113,6 +115,8 @@ ALPHABETICAL_MODELS = {
     ("server", "Error"),
     ("server", "LibrarySuggestionEvidence"),
     ("server", "LibrarySuggestion"),
+    ("server", "LibraryDeepScan"),
+    ("server", "LibraryImportResult"),
 }
 # Suggestion validation decodes JSON numbers as float64. Keep that representation
 # even for integer-valued fields, preserving large values and negative zero.
@@ -405,6 +409,35 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                 if prop != {"$ref": "#/$defs/CoverageSummary"}:
                     raise ValueError("Expected CoverageOutcome summary reference")
                 typ = "map[string]any"
+            elif (
+                package == "server"
+                and name == "LibraryDeepScan"
+                and key
+                in {
+                    "plan",
+                    "progress",
+                }
+            ):
+                # The streaming protocol preserves unknown nested keys. A
+                # present but empty plan is distinct from an absent plan.
+                ref = {"plan": "LibraryScanResult", "progress": "LibraryScanProgress"}[
+                    key
+                ]
+                if prop != {"$ref": f"#/$defs/{ref}"}:
+                    raise ValueError(f"Expected LibraryDeepScan {key} reference")
+                typ = "*map[string]any" if key == "plan" else "map[string]any"
+            elif (
+                package == "server"
+                and name == "LibraryImportResult"
+                and key == "imported"
+            ):
+                # The helper is decoded as an object, not as a validated item list.
+                if prop != {
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/LibraryImportItem"},
+                }:
+                    raise ValueError("Expected LibraryImportResult item reference")
+                typ = "any"
             else:
                 typ = go_type(prop, references)
             if key in INT64_FIELDS and typ in {"int", "*int"}:

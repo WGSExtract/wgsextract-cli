@@ -81,6 +81,92 @@ func TestNativeErrorResponseContract(t *testing.T) {
 	})
 }
 
+func TestNativeDeepScanResponseContract(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+	id := strings.Repeat("a", 32)
+	progress := map[string]any{"entries": 2, "files": 4, "folders": 1, "extra": false}
+	plan := map[string]any{
+		"schema": "test", "scanned": []string{"/test&scan"}, "layout": "auto",
+		"origin_mode": "mixed", "depth": "deep", "entries": []any{}, "singlets": []any{},
+		"extra": []any{nil, false},
+	}
+	privatePlan := make(map[string]any, len(plan)+1)
+	for key, item := range plan {
+		privatePlan[key] = item
+	}
+	privatePlan["fingerprints"] = map[string]string{"0": "not public"}
+
+	for _, tc := range []struct {
+		name   string
+		scan   *activeDeepScan
+		legacy map[string]any
+	}{
+		{
+			name: "running",
+			scan: &activeDeepScan{id: id, state: "running"},
+			legacy: map[string]any{
+				"scan_id": id, "state": "running", "progress": map[string]any{"entries": 0, "files": 0, "folders": 0},
+			},
+		},
+		{
+			name: "done with open fields",
+			scan: &activeDeepScan{id: id, state: "done", progress: progress, plan: privatePlan},
+			legacy: map[string]any{
+				"scan_id": id, "state": "done", "progress": progress, "plan": plan,
+			},
+		},
+		{
+			name: "failed",
+			scan: &activeDeepScan{id: id, state: "failed", progress: progress,
+				errPayload: &ErrorDetail{Code: "internal", Message: "The scan failed."}},
+			legacy: map[string]any{
+				"scan_id": id, "state": "failed", "progress": progress,
+				"error": map[string]string{"code": "internal", "message": "The scan failed."},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeJSON(rec, http.StatusOK, tc.scan.viewLocked())
+			checkNativeResponseBytes(t, defs, "LibraryDeepScan", rec, http.StatusOK, tc.legacy)
+		})
+	}
+}
+
+func TestNativeDeepScanPreservesEmptyPlan(t *testing.T) {
+	scan := activeDeepScan{id: "id", state: "done", plan: map[string]any{"fingerprints": map[string]string{}}}
+	got, err := json.Marshal(scan.viewLocked())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"plan":{},"progress":{"entries":0,"files":0,"folders":0},"scan_id":"id","state":"done"}`
+	if string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestNativeLibraryImportResponseContract(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+	version := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name     string
+		imported []any
+	}{
+		{name: "empty", imported: []any{}},
+		{name: "items", imported: []any{map[string]any{
+			"added": []string{"a", "b"}, "created": false, "id": "person-id",
+			"name": "A&B", "extra": map[string]any{"count": float64(2)},
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeJSON(rec, http.StatusOK, LibraryImportResult{Version: version, Imported: tc.imported})
+			checkNativeResponseBytes(t, defs, "LibraryImportResult", rec, http.StatusOK,
+				map[string]any{"version": version, "imported": tc.imported})
+		})
+	}
+}
+
 func checkNativeResponseBytes(t *testing.T, defs map[string]map[string]any, name string, rec *httptest.ResponseRecorder, status int, legacy any) {
 	t.Helper()
 	var want bytes.Buffer

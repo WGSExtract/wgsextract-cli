@@ -1276,7 +1276,7 @@ else:
 		t.Fatalf("unexpected progress: %v", prog)
 	}
 
-	doneCh := make(chan map[string]string, 1)
+	doneCh := make(chan *ErrorDetail, 1)
 	go func() {
 		_, _, _, ep := runDeepScanSubprocess(
 			context.Background(), py, jobs.LibraryScanRequest{Path: "oversized"}, make(chan struct{}), nil,
@@ -1285,7 +1285,7 @@ else:
 	}()
 	select {
 	case ep := <-doneCh:
-		if ep == nil || ep["code"] != "internal" {
+		if ep == nil || ep.Code != "internal" {
 			t.Fatalf("expected internal error on oversized line, got %v", ep)
 		}
 	case <-time.After(5 * time.Second):

@@ -97,7 +97,14 @@ Raw-byte snapshots compare the previous map writer and the generated writer.
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Library scan/import models and remaining response envelopes await migration.
+- The native deep-scan status envelope, `LibraryDeepScan`, uses the generated
+  model and the generated `ErrorDetail`. It retains the old map writer's key
+  order, along with open plan and progress objects from the scan helper.
+  Retained fingerprints stay private. The import writer uses the generated
+  `LibraryImportResult` envelope. Its `imported` member still uses the helper's
+  decoded value, including null for a missing member. The snapshot version
+  still comes from Go, not the helper. Quick scan and open scan/import
+  payloads await migration.
 - Other definitions (Estimate, diagnostics, download targets, rerun and variant pages) remain in their existing
   writers.
 - Desktop string errors, MCP errors, and native errors with extra payload
