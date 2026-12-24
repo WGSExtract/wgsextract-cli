@@ -26,6 +26,8 @@ function Invoke-LegacyUninstallResidue {
     $legacyRuntime = Join-Path $bundleWorkspace "runtime\wgsextract-cli"
     $target = Join-Path $InstallDirectory "wgsextract-gui.exe"
     $notes = Join-Path $InstallDirectory "app\dist\qualification-user-notes.txt"
+    $workspaceMarker = Join-Path $WorkspaceDirectory ".users-workspace"
+    $workspaceMarkerText = "WGS Extract users workspace`n"
     $marker = "Keep this qualification fixture.`n"
     $preserved = @(
         (Join-Path $WorkspaceDirectory "My Genomes\fixture.txt"),
@@ -60,6 +62,7 @@ function Invoke-LegacyUninstallResidue {
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
             Write-Utf8File -LiteralPath $file -Value $marker
         }
+        Write-Utf8File -LiteralPath $workspaceMarker -Value $workspaceMarkerText
         New-ResidueShortcut -Path $desktopShortcut -Target $target
         New-ResidueShortcut -Path $CurrentUserStartMenuShortcut -Target $target
         New-ResidueShortcut -Path $otherShortcut -Target $preserved[1]
@@ -82,6 +85,8 @@ function Invoke-LegacyUninstallResidue {
         Assert-Exists -Paths @((Join-Path $InstallDirectory "uninstall.exe"))
         Invoke-Uninstaller -Scope "CurrentUser" -Directory $InstallDirectory
         # A failed uninstall must remain visible; no cleanup runs before or after these assertions.
+        Assert-Exists -Paths @($workspaceMarker)
+        if ([IO.File]::ReadAllText($workspaceMarker) -cne $workspaceMarkerText) { throw "Users workspace marker changed." }
         $remaining = @(Get-ChildItem -LiteralPath $InstallDirectory -Recurse -File -Force |
             Where-Object { $_.FullName -ne $notes })
         if ($remaining.Count) { throw "Files left by the uninstaller: $($remaining.FullName -join '; ')" }
