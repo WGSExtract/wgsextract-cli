@@ -221,16 +221,19 @@ def test_every_example_parses_to_its_own_command(entries, built_parser):
 def test_example_genome_examples_name_catalog_entries():
     ids = {example.example_id for example in EXAMPLES}
     tags = {tag for example in EXAMPLES for tag in example.tags}
-    assert COMMAND_HELP["library examples"].examples
-    for example in COMMAND_HELP["library examples"].examples:
+    examples = [
+        *COMMAND_HELP["library examples list"].examples,
+        *COMMAND_HELP["library examples get"].examples,
+    ]
+    named = []
+    for example in examples:
         words = shlex.split(example)
-        idx = words.index("examples") + 1
-        rest = words[idx:]
+        verb, *rest = words[words.index("examples") + 1 :]
         if "--tag" in rest:
             assert rest[rest.index("--tag") + 1] in tags
-        elif "--download" in rest:
-            pos = [w for w in rest if not w.startswith("-")]
-            assert pos and pos[0] in ids
+        elif verb == "get":
+            named += [w for w in rest if not w.startswith("-")]
+    assert named and set(named) <= ids
 
 
 def test_top_level_help_starts_with_the_core_journey(capsys):
@@ -869,7 +872,7 @@ def test_a_deprecated_command_still_runs_warns_and_is_listed_apart(
     [
         (["ref", "catalog"], "unknown 'ref' subcommand 'catalog'"),
         (["vep", "--input", "x.vcf.gz"], "unknown command 'vep'"),
-        (["data", "--ref", "/tmp"], "required: <command>"),
+        (["data", "--ref", "/tmp"], "give a subcommand: list, status, get"),
     ],
 )
 def test_removed_duplicate_commands_are_usage_errors(argv, error, capsys):

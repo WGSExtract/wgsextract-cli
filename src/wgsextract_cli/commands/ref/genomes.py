@@ -76,6 +76,11 @@ def run_get(params: RefGetParams) -> None:
 
 def run_remove(params: RefRemoveParams) -> None:
     """Delete a catalog genome and what it left beside it in the genomes folder."""
+    if params.dense_sa:
+        from .dense_sa import remove_dense_sa
+
+        remove_dense_sa(params)
+        return
     reflib = str(params.library())
     genome = _catalog_genome(str(params.genome), reflib_dir=reflib)
     _delete_genome(genome, reflib, expected=params.expected)

@@ -46,7 +46,7 @@ wgsextract tools needs -- microarray make --input sample.cram --formats 23andme_
 wgsextract tools ready -- call small --input sample.cram
 
 # Try the public example genome or manage your saved genome library
-wgsextract library examples --test-genome --install
+wgsextract library examples get --test-genome
 wgsextract library list
 
 # Run an end-to-end analysis workflow and build a personal report

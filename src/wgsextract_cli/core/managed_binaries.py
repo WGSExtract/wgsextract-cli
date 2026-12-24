@@ -1,15 +1,15 @@
-"""Optional tools ``tools install`` unpacks from an official release archive,
+"""Optional tools ``tools get`` unpacks from an official release archive,
 where no Pixi build exists for the platform: PLINK 2 on Windows, and Dorado.
 
 Each release is pinned by URL and SHA-256, downloaded only by an explicit
-``tools install``, and unpacked under ``managed_binary_dir(tool)``: a release
+``tools get``, and unpacked under ``managed_binary_dir(tool)``: a release
 folder as ``release`` whatever its version, so a newer pin replaces it. A
 reinstall or uninstall first moves the old copy aside, so a file in use leaves
 it whole; removing that copy afterwards is best-effort. A per-tool lock lets one
 install or uninstall of a tool run at a time. Uninstall removes only what install unpacked: that folder may hold
 the user's files.
 A release under a restrictive licence (Dorado's is research-only) installs only
-once the user accepts it (``tools install TOOL --accept-license``).
+once the user accepts it (``tools get TOOL --accept-license``).
 """
 
 from __future__ import annotations
@@ -223,7 +223,7 @@ def install(tool: str, spec: ManagedBinary, *, accept_license: bool) -> dict[str
         raise UsageError(
             f"{tool} is licensed under the {spec.license.name}: "
             f"{spec.license.terms} (read it at {spec.license.url}). To accept "
-            f"it and install, run: wgsextract tools install {tool} --accept-license"
+            f"it and install, run: wgsextract tools get {tool} --accept-license"
         )
     with _tool_lock(tool):
         return _install(tool, spec)

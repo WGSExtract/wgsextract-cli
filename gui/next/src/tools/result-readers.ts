@@ -137,7 +137,7 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["changed_files", "count"],
     ],
   },
-  "library/facts": { inspection: true },
+  "library/facts/show": { inspection: true },
   "library/facts/set": { inspection: true },
   "library/facts/unset": { inspection: true },
   "library/facts/detect-sex": {

@@ -730,7 +730,7 @@ def test_a_sex_override_that_the_reads_contradict_is_flagged(
         "recorded": "Female",
     }
     assert all(value not in warning.message for value in ("dad", "Male", "Female"))
-    shown = api.library.facts(api.LibraryFactsParams(input=bam)).details
+    shown = api.library.facts_show(api.LibraryFactsShowParams(input=bam)).details
     assert "somalier_sex" in str(shown) and "Male" in str(shown)
 
 

@@ -302,7 +302,7 @@ def run_remove(params: LibraryRemoveParams) -> None:
         human_output(f"Removed {len(removed)} file(s) from {shown}; none deleted.")
         return
     target = entry(params.entry, params.library)
-    deleted = remove_entry(target, delete_outputs=params.delete_outputs)
+    deleted = remove_entry(target, remove_outputs=params.remove_outputs)
     current_result().set_details({"id": target.id, "deleted": deleted})
     human_output(
         f"Removed {target.id} from the library"

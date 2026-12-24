@@ -282,8 +282,8 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 		t.Fatalf("expected buildPreflightContext Network=off, got %q", pctx.Network)
 	}
 	sub, pyErr := pyPF.PrepareSubmission(context.Background(), jobs.PrepareRequest{
-		Op:      "library/examples",
-		Params:  map[string]any{"download": true, "example_ids": []string{"phase3-chrmt-vcf"}, "network": "full"},
+		Op:      "library/examples/get",
+		Params:  map[string]any{"example_ids": []string{"phase3-chrmt-vcf"}, "network": "full"},
 		Context: pctx,
 	})
 	if pyErr == nil && sub != nil {

@@ -97,7 +97,7 @@
     ["HLA / CYP2D6 / SMN typing", "health/hla", "relate", "Annotate", "directions/c/advanced.html"],
     ["Install a reference genome", "ref/get", "reference", "References", "directions/c/references.html"],
     ["Index / verify a reference", "ref/index", "reference", "References", "directions/c/references.html"],
-    ["Download example genomes", "library/examples", "download", "References", "directions/c/setup.html"],
+    ["Download example genomes", "library/examples/get", "download", "References", "directions/c/setup.html"],
     ["Repair FTDNA BAM", "reads/repair", "pencil", "Utilities", "directions/c/advanced.html"],
     ["Check installed tools", "tools/check", "terminal", "Utilities", "directions/c/settings.html"],
   ];

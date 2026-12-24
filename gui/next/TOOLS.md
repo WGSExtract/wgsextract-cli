@@ -94,10 +94,10 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-repair-ftdna.html`         | `reads/repair`, `vcf/repair`                                                                                                            | On server |
 | `tool-report.html`               | `report/make`                                                                                                                           | On server |
 | `tool-research-acmg.html`        | `health/acmg`                                                                                                                           | On server |
-| `tool-sample-facts.html`         | `library/facts`, `library/facts/set`, `library/facts/unset`, `library/facts/detect-sex`                                                 | On server |
+| `tool-sample-facts.html`         | `library/facts/show`, `library/facts/set`, `library/facts/unset`, `library/facts/detect-sex`                                            | On server |
 | `tool-scores.html`               | `annotate/gnomad`, `annotate/revel`, `annotate/alphamissense`, `annotate/cadd`, `annotate/spliceai`, `annotate/gerp`, `annotate/phylop` | On server |
 | `tool-sign-verify.html`          | `sign/create`, `sign/verify`                                                                                                            | On server |
-| `tool-sort-index.html`           | `reads/sort`, `reads/unsort`, `reads/index`, `reads/unindex`                                                                            | On server |
+| `tool-sort-index.html`           | `reads/sort`, `reads/unsort`, `reads/index`, `reads/unindex`, `ref/list`, `ref/remove`                                                  | On server |
 | `tool-structural-variants.html`  | `call/sv`                                                                                                                               | On server |
 | `tool-sv-frequency.html`         | `annotate/gnomad-sv`                                                                                                                    | On server |
 | `tool-trio.html`                 | `vcf/trio`                                                                                                                              | On server |

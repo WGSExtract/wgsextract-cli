@@ -198,7 +198,7 @@ def for_alignment(
             f"wgse-bwa {native.version} cannot disable automatic dense suffix-array "
             f"loading, but {present[0]} is present. Upgrade wgse-bwa to {minimum} "
             "or later, or remove the side files with "
-            f"`wgsextract ref index --dense-sa --ref {quote(ref)} --delete`; otherwise their "
+            f"`wgsextract ref remove --dense-sa --ref {quote(ref)}`; otherwise their "
             "memory use cannot follow this run's dense-suffix-array setting."
         )
     if not enabled:
@@ -261,13 +261,10 @@ def _native_inputs(ref: str, *, probe: bool) -> Iterator[Path]:
 def dense_sa_read_paths(
     fasta: Path,
     *,
-    delete: bool = False,
     list_files: bool = False,
     interval: int = DEFAULT_INTERVAL,
 ) -> Iterator[Path]:
     """References dense-SA may open, excluding the FASTA used as a prefix."""
-    if delete:
-        return
     ref = str(fasta)
     files = side_files(ref)
     if list_files and files:

@@ -238,7 +238,6 @@ moved in these slices.
 | [`core_commands.py`](../src/wgsextract_cli/commands/ref/core_commands.py), [`dense_sa.py`](../src/wgsextract_cli/commands/ref/dense_sa.py) | Own reference FASTA index/check/list operations and optional dense suffix-array indexing. Listing also reports related annotation availability. | Retain reference task runners and their reference-processing helpers; no duplicate indexing or download implementation. |
 | [`library_commands.py`](../src/wgsextract_cli/commands/ref/library_commands.py) | Contains only former-definition imports for genome and dataset functions, CLI handlers and the dataset parameter union. Part 25 moved all 29 dataset definitions to [`data_resources/datasets.py`](../src/wgsextract_cli/commands/data_resources/datasets.py). | Retain pickle lookups, not active dispatch targets. The data-owned implementation handles AADR, ancestry, Somalier, lineage trees, imputation, yBrowse, gene maps, annotation resources, bootstrap and microarray targets. The shared `_library` resolver retains one definition in `ref/genomes.py`, reused by dataset runners. |
 | [`managed_resources.py`](../src/wgsextract_cli/commands/ref/managed_resources.py), [`library_status.py`](../src/wgsextract_cli/commands/ref/library_status.py) | Inventory, byte accounting, bootstrap/annotation verification and status building report the shared reference library. Part 26 separated reference entrypoints into `ref/status_runner.py` and the data adapter into `data_resources/status.py`. | Retain shared library support once. The former `ref/status.py` holds only import-only compatibility exports, not active dispatch targets. |
-| `mini_genome.py` | Contains only the former-definition import from `commands/library/mini_genome.py` (part 22). | Retain the pickle lookup; shared dataset mechanics remain in `core/mini_genome.py`. |
 | `needs.py`, `recheck.py` | Contain only former-definition imports from `commands/tools/` and `commands/data_resources/`, respectively, completed in part 24. | Retain pickle compatibility lookups, not task implementations. |
 | `acmg_data.py`, `cytobands.py`, `gtex.py`, `regulatory.py` | Contain only former-definition imports from `commands/data_resources/`, completed in part 16. | Retain pickle compatibility lookups, not dataset implementations. |
 | [`__init__.py`](../src/wgsextract_cli/commands/ref/__init__.py) | Empty initializer, with no runtime imports or registration. | Retain the lightweight task package; this slice adds no package initializer. |
@@ -299,14 +298,13 @@ No algorithms, runtime annotations, CLI registration or public parameters change
 ## Library test-genome examples (part 22)
 
 `commands/library/mini_genome.py` owns the test-genome report, install and delete
-runner for `library examples --test-genome`, beside the existing example catalog
-runner. The former `commands/ref/mini_genome.py` retains only its import-only
-function pickle lookup. The dispatcher keeps its function-local import and uses
+runners for `library examples list|get|remove --test-genome`, beside the existing
+example catalog runner. The former `commands/ref/mini_genome.py` is gone. The dispatcher keeps its function-local import and uses
 the library implementation; runtime parameter annotations and the core dataset,
 reference-library removal and result bindings are unchanged. Shared dataset
 mechanics remain in `core/mini_genome.py`. No CLI, API, download, output or
 saved-name migration behavior changes. Dense suffix-array indexing remains in
-`commands/ref/dense_sa.py`, which already matches its `ref index` task.
+`commands/ref/dense_sa.py`, with its list and removal runners for `ref list` and `ref remove`.
 
 ## bigWig annotation scores (part 23)
 

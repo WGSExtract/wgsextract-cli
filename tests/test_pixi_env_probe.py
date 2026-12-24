@@ -1031,7 +1031,7 @@ def test_2968_pixi_distinguishes_incompatible_host_from_unknown_virtual_packages
         from wgsextract_cli.core.tool_catalog import INSTALL_HINTS, host_label
 
         with pytest.raises(api.CommandFailed) as error:
-            api.tools.install(api.ToolsInstallParams(tool="wgse-deepvariant"))
+            api.tools.get(api.ToolsGetParams(tool="wgse-deepvariant"))
         assert str(error.value) == (
             f"No Pixi package for wgse-deepvariant is available for {host_label()}. "
             f"{INSTALL_HINTS['wgse-deepvariant']}"

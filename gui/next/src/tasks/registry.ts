@@ -601,7 +601,7 @@ export const tasks: readonly TaskDefinition[] = [
       group: "advanced",
       kinds: [],
       page: "tools",
-      parts: [{ tool: "sort-index", ops: ["ref/index"] }, { tool: "reference-n-counts" }],
+      parts: [{ tool: "sort-index", ops: ["ref/index", "ref/list", "ref/remove"] }, { tool: "reference-n-counts" }],
       aliases: "Reference Genomes fasta index count ns",
     },
     "next.tasks.referenceFiles.name",

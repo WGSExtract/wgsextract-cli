@@ -84,10 +84,10 @@ def _tool_param() -> Any:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ToolsInstallParams(Params):
+class ToolsGetParams(Params):
     """Download and install an optional tool."""
 
-    COMMAND = "tools install"
+    COMMAND = "tools get"
     LOCAL_ONLY = True
 
     tool: str = _tool_param()

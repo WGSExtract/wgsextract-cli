@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -24,7 +25,7 @@ import (
 const (
 	// ExpectedMigrationVersion MUST equal wgsextract_cli.core.command_migration.MIGRATION_VERSION.
 	// Kept in sync by the Python/Go parity test in tests/test_command_migration_cli.py.
-	ExpectedMigrationVersion = 15
+	ExpectedMigrationVersion = 16
 
 	// MigrationMarkerSchema matches command_migration.MARKER_SCHEMA.
 	MigrationMarkerSchema = "wgsextract.command-migration/1"
@@ -45,7 +46,8 @@ const (
 	// inside Tauri's 15-second desktop backend startup deadline.
 	DefaultMigrationTimeout = 8 * time.Second
 
-	maxMigrationMarkerBytes  = 10 << 20 // 10 MiB
+	// Matches command_migration._MAX_MARKER_READ_BYTES; that writes at most 8 MiB.
+	maxMigrationMarkerBytes  = 64 << 20
 	maxMigrationConfigBytes  = 10 << 20 // 10 MiB
 	maxMigrationOutputBytes  = 64 << 10 // 64 KiB
 	migrationPipeDrainGrace  = 2 * time.Second
@@ -147,6 +149,85 @@ func ResolveMigrationStateDir(jobsDir, workspaceDir, appSupportDir string) strin
 	return ""
 }
 
+// ErrNewerData reports saved data that a later release migrated, or began
+// migrating. This release can't tell what changed, so it must not write there.
+var ErrNewerData = errors.New("this data was written by a newer WGS Extract")
+
+// ErrUnreadableMarker reports a marker that exists but doesn't say which release
+// migrated the data. It is never treated as absent.
+var ErrUnreadableMarker = errors.New("cannot tell which WGS Extract version last updated this data, so nothing was changed")
+
+// RefuseNewerData returns ErrNewerData or ErrUnreadableMarker when this release
+// must not write to the data that any of stateDirs tracks. It only reads. Call it
+// before a process's first write; empty names are ignored.
+func RefuseNewerData(ctx context.Context, stateDirs ...string) error {
+	seen := make(map[string]struct{}, len(stateDirs))
+	for _, raw := range stateDirs {
+		dir := cleanNonEmptyPath(raw)
+		if _, done := seen[dir]; dir == "" || done {
+			continue
+		}
+		seen[dir] = struct{}{}
+		for _, name := range []string{MigrationMarkerFilename, MigrationInProgressFilename} {
+			if err := checkMarkerVersion(ctx, filepath.Join(dir, name)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func checkMarkerVersion(ctx context.Context, path string) error {
+	unreadable := func(reason string) error {
+		return fmt.Errorf("%w: %s can't be read (%s). Restore the file from a backup. If you have never used a newer WGS Extract with this folder, you can delete the file instead",
+			ErrUnreadableMarker, path, reason)
+	}
+	raw, err := readMarker(ctx, path)
+	if isAbsent(err) {
+		return nil
+	}
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return unreadable("not a readable file, or too large")
+	}
+	var doc struct {
+		Schema  string `json:"schema"`
+		Version *int   `json:"version"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Schema != MigrationMarkerSchema || doc.Version == nil {
+		return unreadable("damaged")
+	}
+	if *doc.Version > ExpectedMigrationVersion {
+		return fmt.Errorf("%w (data version %d; this version supports up to %d). Update WGS Extract to use it: %s",
+			ErrNewerData, *doc.Version, ExpectedMigrationVersion, filepath.Dir(path))
+	}
+	return nil
+}
+
+func isAbsent(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// readMarker retries, because another process replacing the file looks like a failed read.
+func readMarker(ctx context.Context, path string) (raw []byte, err error) {
+	for attempt := range 5 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		raw, err = readRegularFileBounded(ctx, path, false, maxMigrationMarkerBytes)
+		if err == nil || isAbsent(err) || ctx.Err() != nil {
+			return raw, err
+		}
+	}
+	return nil, err
+}
+
 // EnsureStartupMigration runs one-time on-disk command/op name migration before
 // jobs.NewManager loads JobsDir. It uses a < 0.1ms Go fast-path to skip spawning
 // Python whenever the migration marker is already at ExpectedMigrationVersion and
@@ -185,6 +266,9 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	if stateDir == "" || isNetworkRootPath(stateDir) {
 		out.Skipped = "no_state_dir"
 		return out, nil
+	}
+	if err := RefuseNewerData(runCtx, stateDir); err != nil {
+		return out, err
 	}
 
 	workspaceDir := cleanNonEmptyPath(opts.WorkspaceDir)
@@ -601,7 +685,7 @@ func isMigrationMarkerCurrent(ctx context.Context, markerPath string, requiredRo
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return false, nil
 	}
-	if doc.Schema != MigrationMarkerSchema || doc.Version < ExpectedMigrationVersion {
+	if doc.Schema != MigrationMarkerSchema || doc.Version != ExpectedMigrationVersion {
 		return false, nil
 	}
 
