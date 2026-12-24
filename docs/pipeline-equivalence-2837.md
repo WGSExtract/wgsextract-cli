@@ -130,6 +130,15 @@ The full comparison, including validation, took 623.29 s before the
 strict assertion failed. Peak stage RSS was 713.9 MiB and sampled
 allocated work-disk use peaked at 3.40 GiB.
 
+The pre-streaming normalizer also added the tag on a tiny composed MNV
+without changing its position or alleles. The fix (`e5f3b83e7`) preserves
+component provenance without adding an original-call tag to a composed
+record. After a new passing slice, the full comparison matched all
+9,316,299 ordered records, the non-provenance VCF headers, and 158,665
+indexed records. None of the 17 previously differing MNVs acquired an
+original-call tag. The second pass took 134.33 s with fresh normalization
+and 110.75 s with reuse.
+
 ## Native Windows 1.24 check
 
 The same revision ran with the existing native Windows ARM64 Pixi
@@ -153,6 +162,5 @@ order. This is a chromosome comparison, not a whole-genome read sort.
 ## Remaining work
 
 The whole-genome BAM/CRAM pipelines and the complete gnomAD population
-table still need comparisons. The ClinVar chain needs an explicit
-decision and test for the 17 original-record tags. Comparing the complete
-unfiltered HG002 input needs the reference with its additional scaffolds.
+table still need comparisons. Comparing the complete unfiltered HG002
+input needs the reference with its additional scaffolds.
