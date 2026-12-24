@@ -62,8 +62,8 @@ left out of its key. You can therefore resume with a different `--threads`.
 
 BWA-MEM2 builds before `wgse-bwa-mem2` 0.5.5 and `wgse-bwa-mem3` 0.4.2 can
 misplace reads near the start of the first reference sequence. An alignment
-made by one of them reruns once a fixed build is installed. Alignments with
-bwa's records, or made by a fixed build, are kept.
+made by one of them reruns once a fixed build is installed and fits in memory.
+Alignments with bwa's records, or made by a fixed build, are kept.
 
 Switching `call small --caller deepvariant` between staged CRAM 3.0 and `--direct-cram31`
 invalidates `make_examples` and all later steps. A compatibility copy left

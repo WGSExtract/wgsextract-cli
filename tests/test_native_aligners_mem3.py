@@ -833,8 +833,7 @@ def test_3067_windows_bwa_mem2_packages_are_told_apart_by_build(
     tmp_path, monkeypatch, build, fixed
 ):
     # Both report version 2.3, so the version alone reused affected alignments.
-    from wgsextract_cli.commands.reads.align import AlignJob
-    from wgsextract_cli.commands.realignment import mapping
+    from wgsextract_cli.core import dependencies
 
     exe = tmp_path / "Library/bin/bwa-mem2.exe"
     exe.parent.mkdir(parents=True)
@@ -846,20 +845,49 @@ def test_3067_windows_bwa_mem2_packages_are_told_apart_by_build(
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(mapping, "get_tool_path", lambda tool: str(exe))
-    monkeypatch.setattr(
-        native_aligners,
-        "platform",
-        Namespace(system=lambda: "Windows", machine=lambda: "x86_64"),
-    )
-    monkeypatch.setattr(native_aligners, "on_windows_x64", lambda: True)
+    monkeypatch.setattr(dependencies, "get_tool_path", lambda tool: str(exe))
 
-    def key(aligner):
-        return mapping._align_step(
-            AlignJob(aligner=aligner, input="x.bam"), aligner, None, "x.bam", {}
-        ).params
+    command = native_aligners.AlignerCommand("bwa-mem2")
+    assert command.fixes_mem2_start is fixed
+    assert not native_aligners.AlignerCommand("bwa").fixes_mem2_start
 
-    assert key("bwa-mem2").get("bwa_mem2_reference_start_fix") == (
-        "yes" if fixed else None
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("command", ["align", "realign"])
+@pytest.mark.parametrize("fixed_first", [False, True])
+def test_3067_resume_goes_by_the_build_that_ran(
+    tmp_path, mem3_bin, ram, command, fixed_first
+):
+    # With only bwa-mem3 fixed, low memory makes bwa-mem2 align. The journal
+    # recorded what was installed, so that alignment was reused once bwa-mem3 fit.
+    if command == "align":
+        reads = _mem3_reads(tmp_path)
+        run = lambda: _align(reads, tmp_path / "out", "--aligner", "bwa-mem2")[1]  # noqa: E731
+    else:
+        source, ref = _mem3_realign_source(tmp_path)
+        reads = Namespace(ref=ref)
+        run = lambda: _run_realign(source, ref, tmp_path / "out", aligner="bwa-mem2")  # noqa: E731
+    _bloat_0123(reads.ref)
+    _install_bwa_mem3(mem3_bin, mem2="bwa")
+    _install_wgse_bwa_mem2(mem3_bin, "0.5.4")
+    low = _mem3_needed(reads, "bwa-mem3", memory="256M", gpu_bytes=GIB // 4) + GIB
+
+    ram(64 * GIB if fixed_first else low)
+    first = run()
+    assert first.metrics["native_aligner"] == (
+        "wgse-bwa-mem3" if fixed_first else "wgse-bwa-mem2"
     )
-    assert "bwa_mem2_reference_start_fix" not in key("minimap2")
+    assert first.metrics["bwa_mem2_reference_start_fixed"] is fixed_first
+
+    # While bwa-mem3 doesn't fit, a rerun could do no better.
+    ram(low)
+    resumed = run()
+    assert "align" not in _steps_run(resumed)
+    assert resumed.metrics["bwa_mem2_reference_start_fixed"] is fixed_first
+
+    ram(64 * GIB)
+    again = run()
+    assert ("align" in _steps_run(again)) is not fixed_first
+    assert again.metrics["native_aligner"] == "wgse-bwa-mem3"
+    assert again.metrics["bwa_mem2_reference_start_fixed"] is True
+    assert "align" not in _steps_run(run())
