@@ -31,6 +31,7 @@ def estimate_alignment(
     aligner: str,
     preset: str | None,
     saved_index: bool,
+    small_ont_batch: bool,
     reads: int | None,
     platform: str | None,
     read_length: float | None,
@@ -74,6 +75,7 @@ def estimate_alignment(
         read_length=read_length,
         preset=preset,
         saved_index=saved_index,
+        small_ont_batch=small_ont_batch,
         input_bytes=size if aligner == "minimap2" else None,
         gpu_bytes=gpu_bytes,
         dense_sa_bytes=dense_sa_bytes,
@@ -93,6 +95,8 @@ def estimate_alignment(
         notes.append(
             f"minimap2 loads a verified {preset} index. Sorting and mapping buffers still need memory."
         )
+        if small_ont_batch:
+            notes.append("minimap2 maps ONT reads in batches of 10 million bases.")
     elif aligner == "minimap2":
         notes.append(
             f"minimap2 builds its {preset or 'largest (sr)'} index in memory each "

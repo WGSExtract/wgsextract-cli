@@ -186,9 +186,11 @@ def sam(path):
     ],
 )
 def test_reads_align_saved_index_preserves_sam_and_resume(
-    reference, tmp_path, platform, preset, canonical
+    reference, tmp_path, platform, preset, canonical, monkeypatch
 ):
     from dataclasses import replace
+
+    from wgsextract_cli.core.alignment import memory
 
     seq = reference.read_text(encoding="ascii").splitlines()[1]
     reads = tmp_path / "sample.fastq"
@@ -225,6 +227,7 @@ def test_reads_align_saved_index_preserves_sam_and_resume(
     assert "minimap2_index" not in resumed.provenance.params
     assert sam(output) == (fresh, old)
     forced = replace(params, force_steps=("align",))
+    monkeypatch.setattr(memory, "available_memory", lambda: 9 * 1024**3)
     plan = api.reads.align(replace(forced, dry_run=True))
     assert plan.details["minimap2_index"]["path"] == str(index)
     result = api.reads.align(forced)
@@ -232,6 +235,7 @@ def test_reads_align_saved_index_preserves_sam_and_resume(
     assert saved == fresh
     assert str(index) not in "\n".join(old)
     assert f" {index} -" in "\n".join(programs)
+    assert ("-K 10M" in "\n".join(programs)) == (platform == "ont")
     assert result.provenance.params["minimap2_index"] == plan.details["minimap2_index"]
     index.write_bytes(b"")
     resumed = api.reads.align(params)
@@ -242,6 +246,7 @@ def test_reads_align_saved_index_preserves_sam_and_resume(
     fallback, programs = sam(output)
     assert fallback == fresh
     assert f" {reference} -" in "\n".join(programs)
+    assert "-K 10M" not in "\n".join(programs)
 
 
 def test_index_engine_compatibility_includes_native_cuda(reference, caplog):

@@ -500,6 +500,16 @@ verification takes extra time. HiFi still exceeded a 9 GiB limit with the
 saved index, so its estimates stay unchanged. A saved index can help on a
 16 GB computer, but it does not reduce sorting, decoding or mapping buffers.
 
+For single-end ONT reads with a verified `map-ont` index, upstream
+minimap2 uses `-K 10M` instead of its default 500 million bases per batch
+when available RAM or Windows commit headroom is below 10 GiB. The
+[hs38 measurement](memory-profile-16gb.md#saved-ont-index-on-windows-x64)
+put the default job peak at 9.37 GiB. The smaller batches reduced mapper
+working set by 1.08 GiB at four threads. Preflight reduces the full-batch
+allowance from 2.5 to 1.5 GiB, still capped by input size. The admission
+floor, per-thread buffers, decoder and sort allowances stay unchanged.
+This setting does not apply to `wgse-minimap2`, PacBio or paired reads.
+
 Preflight counts the index for the selected preset, plus the larger of
 indexing scratch and mapping's
 batches and per-thread buffers, plus the sort and a fixed overhead (and

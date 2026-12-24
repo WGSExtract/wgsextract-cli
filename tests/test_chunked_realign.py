@@ -2087,6 +2087,48 @@ def test_chunked_late_index_loss_checks_disk_again(tmp_path, ont, monkeypatch):
 
 
 @needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("chunked", [False, True])
+def test_saved_ont_realign_bounds_batches_only_when_memory_is_short(
+    tmp_path, ont, monkeypatch, chunked
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core.alignment import memory
+
+    ref = tmp_path / "ref.fa"
+    shutil.copyfile(ont["ref"], ref)
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    monkeypatch.setattr(
+        memory, "windows_commit_limits", lambda: memory.WindowsCommitLimits(None)
+    )
+
+    def mapped(gib):
+        monkeypatch.setattr(memory, "available_memory", lambda: gib * GIB)
+        folder = tmp_path / str(gib)
+        api.reads.realign(
+            api.ReadsRealignParams(
+                input=Path(ont["bam"]),
+                ref=ref,
+                platform="ont",
+                aligner="minimap2",
+                outdir=folder,
+                chunk_size=_two_chunks(ont["bam"]) if chunked else "0",
+                threads=1,
+                memory="64M",
+                format="BAM",
+                native_aligners="off",
+            )
+        )
+        output = folder / "x_aligned.bam"
+        return _view("view", output), _view("view", "-H", "--no-PG", output)
+
+    expected, normal = mapped(10)
+    observed, bounded = mapped(9)
+    assert observed == expected
+    assert "-K 10M" not in normal
+    assert "-K 10M" in bounded
+
+
+@needs_tools("samtools", "minimap2")
 def test_fastq_realign_loads_saved_index_with_too_little_ram_to_build(
     tmp_path: Path, ont: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

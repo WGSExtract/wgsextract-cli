@@ -295,6 +295,7 @@ def _minimap2_needs(
             threads=threads,
             alignment_threads=str(stage_thread_plan(job.threads).alignment),
             memory=sorting,
+            small_ont_batch=job.small_ont_batch,
             **options,
         ).total
         least = (
