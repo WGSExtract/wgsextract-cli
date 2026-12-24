@@ -91,7 +91,9 @@ INSTALL_HINTS = {
     "wgse-deepvariant": "wgse-deepvariant (DeepVariant without Docker): on "
     "Linux `pixi install -e deepvariant` (NVIDIA driver) or the CPU-only "
     "linux-deepvariant package on PATH, on a Mac a macos-deepvariant release on "
-    "PATH; set deepvariant_weights in config.toml (native/deepvariant/README.md).",
+    "PATH; set deepvariant_weights in config.toml. The Windows x64 package has "
+    "not been released yet: build it from its recipe "
+    "(native/deepvariant/README.md).",
     "java17": "Install Java 17 with 'wgsextract tools install java17' (or "
     "install OpenJDK 17 yourself and put it on PATH or set java17_executable "
     "in config.toml). Required by DISCVRSeq VariantQC.",
@@ -203,7 +205,7 @@ UNAVAILABLE_WHY = {
     "run_deepvariant": "Google's DeepVariant image is x86-64 only; Apple "
     "silicon Macs use WGS Extract's native wgse-deepvariant instead",
     "wgse-deepvariant": "DeepVariant builds only on Linux, so WGS Extract's "
-    "native build is for Linux x64 and Apple silicon Macs",
+    "native build is for Linux x64, Windows x64 and Apple silicon Macs",
     "GLIMPSE2_phase": _GLIMPSE2,
     "GLIMPSE2_ligate": _GLIMPSE2,
     "GLIMPSE2_chunk": _GLIMPSE2,
@@ -279,15 +281,14 @@ def _x86_deepvariant_host() -> bool:
 
 
 def _native_deepvariant_host() -> bool:
-    """Whether wgse-deepvariant (Apple Silicon, Linux x86-64) can be used."""
+    """Whether wgse-deepvariant (Apple Silicon, Linux and Windows x64) can be used."""
     from wgsextract_cli.core.native_host import is_arm64_docker_host
 
     if sys.platform == "darwin":
         return is_arm64_docker_host()
-    return sys.platform.startswith("linux") and platform.machine().lower() in {
-        "x86_64",
-        "amd64",
-    }
+    return (
+        sys.platform.startswith("linux") or sys.platform == "win32"
+    ) and platform.machine().lower() in {"x86_64", "amd64"}
 
 
 # Optional tools that need a particular OS and CPU.

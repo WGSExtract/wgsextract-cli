@@ -6,7 +6,11 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.process_registry import launch_program
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.tool_commands import _tool_command_parts
-from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.utils import (
+    ToolLaunchError,
+    UsageError,
+    WGSExtractError,
+)
 
 _CRAM_PROFILES = {
     "archive": (("archive", "version=3.1"), (3, 1)),
@@ -54,6 +58,8 @@ def validate_output_profile(profile: str) -> None:
         return
     try:
         version = probe_cram_output_version(options)
+    except ToolLaunchError:
+        raise  # it says why this samtools can't run here
     except (OSError, subprocess.SubprocessError) as error:
         raise WGSExtractError(
             f"Installed samtools cannot write the {profile} output profile. "

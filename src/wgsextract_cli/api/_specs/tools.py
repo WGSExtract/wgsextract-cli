@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .._params import Params, param
@@ -106,3 +107,22 @@ class ToolsRemoveParams(Params):
     DELETES = True
 
     tool: str = _tool_param()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ToolsModelDeepvariantParams(Params):
+    """Convert Google's DeepVariant 1.10.0 WGS model for wgse-deepvariant."""
+
+    COMMAND = "tools model deepvariant"
+    LOCAL_ONLY = True
+
+    source: Path = param(
+        help="Folder with Google's variables.index, "
+        "variables.data-00000-of-00001 and model.keras.",
+        path="directory",
+    )
+    output: Path = param(
+        help="New or empty folder for the converted weights.",
+        path="directory",
+        writes=True,
+    )

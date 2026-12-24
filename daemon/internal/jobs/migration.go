@@ -17,6 +17,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
 )
 
@@ -507,20 +508,24 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 }
 
 func readRegularFileSync(path string, allowSymlink bool, maxBytes int64) ([]byte, error) {
-	var (
-		info os.FileInfo
-		err  error
-	)
+	var id confined.ObjectID
 	if allowSymlink {
-		info, err = os.Stat(path)
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxBytes {
+			return nil, errNotRegularMigrationFile
+		}
 	} else {
-		info, err = os.Lstat(path)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxBytes {
-		return nil, errNotRegularMigrationFile
+		meta, err := confined.StatPath(path, false)
+		if err != nil {
+			return nil, err
+		}
+		id = meta.ObjectID()
+		if !meta.IsRegular || !id.Valid() || meta.Size > maxBytes {
+			return nil, errNotRegularMigrationFile
+		}
 	}
 	f, err := openRegularFileReadOnly(path, allowSymlink)
 	if err != nil {
@@ -531,8 +536,14 @@ func readRegularFileSync(path string, allowSymlink bool, maxBytes int64) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() || fi.Size() > maxBytes || (!allowSymlink && !os.SameFile(info, fi)) {
+	if !fi.Mode().IsRegular() || fi.Size() > maxBytes {
 		return nil, errNotRegularMigrationFile
+	}
+	if !allowSymlink {
+		meta, err := confined.FileHandleMeta(f)
+		if err != nil || meta.ObjectID() != id {
+			return nil, errNotRegularMigrationFile
+		}
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {

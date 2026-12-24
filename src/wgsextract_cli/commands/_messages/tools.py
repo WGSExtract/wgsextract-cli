@@ -10,4 +10,5 @@ CLI_HELP = {
     "cmd_tools-remove": "Remove the Pixi environment that provides an optional tool, and the other tools in it.",
     "cmd_tools-model": "Export or prepare external model weights.",
     "cmd_tools-model-clair3-onnx": "Export a pinned local Clair3 checkpoint to ONNX on Linux x64.",
+    "cmd_tools-model-deepvariant": "Convert Google's downloaded DeepVariant 1.10.0 WGS model to the weights wgse-deepvariant uses, on this computer.",
 }

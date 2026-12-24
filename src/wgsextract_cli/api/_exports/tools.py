@@ -14,6 +14,9 @@ from ..tools import (
     ToolsModelClair3OnnxParams as ToolsModelClair3OnnxParams,
 )
 from ..tools import (
+    ToolsModelDeepvariantParams as ToolsModelDeepvariantParams,
+)
+from ..tools import (
     ToolsNeedsParams as ToolsNeedsParams,
 )
 from ..tools import (

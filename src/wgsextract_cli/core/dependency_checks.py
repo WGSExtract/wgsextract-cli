@@ -144,7 +144,7 @@ class _SlowToStart(Exception):
 
 
 def _run_probe(
-    tool: str, cmd: list[str], cwd: str | None = None
+    tool: str, cmd: list[str], cwd: str | None, executable: str | None
 ) -> subprocess.CompletedProcess[str]:
     """Run a probe command, retrying once with a longer limit on a timeout."""
     from wgsextract_cli.core.operation_signals import checkpoint
@@ -154,6 +154,7 @@ def _run_probe(
         try:
             return run_captured_pipes(
                 cmd,
+                executable=executable,
                 timeout=timeout,
                 cwd=cwd,
                 checkpoint=checkpoint,
@@ -313,6 +314,13 @@ def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
     return _tool_version_at(tool, cmd_base, full_banner=full_banner)
 
 
+def bcftools_at_least(major: int, minor: int) -> bool:
+    """Compare the leading major and minor numbers from the bcftools banner."""
+    version = get_tool_version("bcftools") or ""
+    match = re.match(r"bcftools (\d+)\.(\d+)", version)
+    return bool(match and (int(match[1]), int(match[2])) >= (major, minor))
+
+
 _VERSION_CACHE_SCHEMA = 5
 _VERSION_CACHE_LOCK = threading.Lock()
 _SAFE_LOCK_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -422,7 +430,7 @@ def _store_persistent_version(
 def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> str:
     full_cmd = _tool_command_parts(cmd_base)
     try:
-        assert_native_windows_command(full_cmd)
+        checked = assert_native_windows_command(full_cmd)
     except (OSError, ValueError) as error:
         return f"Error: {error}"
     pixi_env = _pixi_run_env(full_cmd)
@@ -448,7 +456,7 @@ def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> 
         install_stamp = pixi_run_install_stamp(full_cmd, pixi_env)
 
     key = (tool, *full_cmd)
-    executable = Path(shutil.which(full_cmd[0]) or full_cmd[0])
+    executable = Path(checked or shutil.which(full_cmd[0]) or full_cmd[0])
     exe_stamp = file_stamp(executable)
     abs_arg_stamps = tuple(
         (arg, file_stamp(Path(arg))) for arg in full_cmd[1:] if Path(arg).is_absolute()
@@ -484,7 +492,7 @@ def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> 
         tool_versions[key] = fingerprint, persisted
         version = persisted
     else:
-        version = _probe_version(tool, full_cmd)
+        version = _probe_version(tool, full_cmd, checked)
         if version.startswith("Error:"):
             return version
         tool_versions[key] = fingerprint, version
@@ -493,23 +501,25 @@ def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> 
     return version if full_banner else version.partition("\n")[0]
 
 
-def _probe_version(tool: str, full_cmd: list[str]) -> str:
+def _probe_version(tool: str, full_cmd: list[str], executable: str | None) -> str:
     if tool != "haplogrep3":
-        return _probe_version_in(tool, full_cmd, None)
+        return _probe_version_in(tool, full_cmd, None, executable)
     from wgsextract_cli.core.haplogrep_config import write_config
 
     # Without a configuration in its working directory, Haplogrep 3 loads the
     # one beside its jar and downloads that file's trees into the install.
     with tempfile.TemporaryDirectory(prefix="wgse_haplogrep3_") as home:
         write_config(None, Path(home))
-        return _probe_version_in(tool, full_cmd, home)
+        return _probe_version_in(tool, full_cmd, home, executable)
 
 
-def _probe_version_in(tool: str, full_cmd: list[str], cwd: str | None) -> str:
+def _probe_version_in(
+    tool: str, full_cmd: list[str], cwd: str | None, executable: str | None
+) -> str:
     try:
         # 1. Try --version first (standard)
         version_arg = VERSION_ARGS.get(tool, "--version")
-        res = _run_probe(tool, full_cmd + [version_arg], cwd)
+        res = _run_probe(tool, full_cmd + [version_arg], cwd, executable)
         if res.returncode and (block := blocked_child(res.stderr)):
             return f"Error: {block}"
         if crashed := crash_description(res.returncode):
@@ -522,7 +532,7 @@ def _probe_version_in(tool: str, full_cmd: list[str], cwd: str | None) -> str:
             return _version_banner(tool, output)
 
         # 2. Fallback for tools that use bare command or --help
-        res = _run_probe(tool, full_cmd, cwd)
+        res = _run_probe(tool, full_cmd, cwd, executable)
         if res.returncode and (block := blocked_child(res.stderr)):
             return f"Error: {block}"
         if crashed := crash_description(res.returncode):
@@ -666,8 +676,7 @@ def bcftools_sort_threads(args: list[str]) -> list[str]:
     """``args`` (``--threads N``) if the installed ``bcftools sort`` takes them,
     otherwise none. Versions before 1.25 reject the option; it only affects
     speed, so an unreadable version goes without it too."""
-    match = re.match(r"bcftools (\d+)\.(\d+)", get_tool_version("bcftools") or "")
-    if match and (int(match[1]), int(match[2])) >= (1, 25):
+    if bcftools_at_least(1, 25):
         return args
     return []
 

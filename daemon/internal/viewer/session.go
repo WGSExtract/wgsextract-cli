@@ -51,6 +51,7 @@ type OpenLibraryOptions struct {
 	ExpandPath         func(string) string
 	CheckOnlineOnly    OnlineOnlyFunc
 	ResolveReference   ReferenceResolverFunc
+	VerifyTrack        TrackVerifier
 }
 
 type libraryTrack struct {
@@ -554,6 +555,7 @@ func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult
 		TrackPath:          scope,
 		ApprovedOnlineOnly: eligibleApproved,
 		CheckOnlineOnly:    opts.CheckOnlineOnly,
+		VerifyTrack:        opts.VerifyTrack,
 	})
 	if err != nil {
 		return OpenResult{}, err

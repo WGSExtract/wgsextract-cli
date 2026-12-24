@@ -3,32 +3,61 @@
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 
-@pytest.fixture
-def exfat_volume(tmp_path: Path) -> Iterator[Path]:
-    """The root of a small exFAT disk image attached for this test (macOS)."""
+def _disk_image(hdiutil: str, *command: str) -> None:
+    done = subprocess.run(
+        [hdiutil, *command, "-quiet"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+    if done.returncode:
+        pytest.skip(f"hdiutil {command[0]} failed: {done.stderr.strip()}")
+
+
+@pytest.fixture(scope="session")
+def exfat_mount(
+    tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest
+) -> Iterator[Path]:
+    """Mount a private writable copy of the run's blank exFAT image per worker."""
     hdiutil = shutil.which("hdiutil")
     if sys.platform != "darwin" or hdiutil is None:
         pytest.skip("mounting an exFAT image without root needs macOS hdiutil")
-    image, mount = tmp_path / "exfat.dmg", tmp_path / "exfat"
-    for command in (
-        ["create", "-size", "8m", "-fs", "ExFAT", "-volname", "WGSE", str(image)],
-        ["attach", "-nobrowse", "-mountpoint", str(mount), str(image)],
-    ):
-        done = subprocess.run(
-            [hdiutil, *command, "-quiet"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=120,
-        )
-        if done.returncode:
-            pytest.skip(f"hdiutil {command[0]} failed: {done.stderr.strip()}")
+
+    import fcntl
+
+    work = tmp_path_factory.mktemp("exfat")
+    image, mount = work / "exfat.dmg", work / "mount"
+    basetemp = tmp_path_factory.getbasetemp()
+    run_root = basetemp.parent if hasattr(request.config, "workerinput") else basetemp
+    template = run_root / ".exfat-template.dmg"
+    # Formatting uses Disk Arbitration too. Run it once, without competing
+    # format requests from xdist workers or sharing a writable mounted image.
+    with template.with_suffix(".lock").open("wb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not template.exists():
+            _disk_image(
+                hdiutil,
+                "create",
+                "-size",
+                "8m",
+                "-fs",
+                "ExFAT",
+                "-volname",
+                "WGSE",
+                "-nospotlight",
+                str(image),
+            )
+            image.replace(template)
+    shutil.copyfile(template, image)
+    _disk_image(hdiutil, "attach", "-nobrowse", "-mountpoint", str(mount), str(image))
     try:
         yield mount
     finally:
@@ -37,3 +66,10 @@ def exfat_volume(tmp_path: Path) -> Iterator[Path]:
             capture_output=True,
             timeout=120,
         )
+
+
+@pytest.fixture
+def exfat_volume(exfat_mount: Path) -> Iterator[Path]:
+    """Give each test an empty directory on the worker's mounted volume."""
+    with tempfile.TemporaryDirectory(dir=exfat_mount) as folder:
+        yield Path(folder)

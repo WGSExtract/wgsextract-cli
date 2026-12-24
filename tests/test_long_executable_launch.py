@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import process_registry, windows_arm64
 from wgsextract_cli.core.alignment import bam_digest
 from wgsextract_cli.core.process_registry import (
     ProcessRegistry,
@@ -27,6 +27,12 @@ from wgsextract_cli.core.utils import (
 _TOO_LONG = 206
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="CreateProcess")
+
+
+@pytest.fixture
+def _x64_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stand-in tools here aren't ARM64 programs, so skip that check."""
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
 
 
 def _launch_error(code: int) -> OSError:
@@ -68,6 +74,7 @@ def _spawn(factory: _CreateProcess, command: list[str]) -> int:
         registry.unregister_process("tool", process)
 
 
+@pytest.mark.usefixtures("_x64_host")
 def test_long_program_is_named_separately_from_its_arguments(tmp_path: Path) -> None:
     program = str(tmp_path / ("d" * 200) / ("e" * 200) / "tool.exe")
     windows = _CreateProcess()
@@ -79,6 +86,7 @@ def test_long_program_is_named_separately_from_its_arguments(tmp_path: Path) -> 
     assert windows.applications == [None, program]
 
 
+@pytest.mark.usefixtures("_x64_host")
 def test_long_program_found_on_path_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -96,6 +104,7 @@ def test_long_program_found_on_path_starts(
     assert windows.applications == [None, str(program)]
 
 
+@pytest.mark.usefixtures("_x64_host")
 @pytest.mark.parametrize(
     ("name", "folder", "code"),
     [
@@ -116,6 +125,7 @@ def test_other_launch_failures_are_reported_unchanged(
     assert windows.applications == [None]
 
 
+@pytest.mark.usefixtures("_x64_host")
 def test_samtools_probe_starts_from_a_long_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

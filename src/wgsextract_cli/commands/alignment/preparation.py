@@ -40,7 +40,6 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
 from wgsextract_cli.core.genome_library import pair_stem
-from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.native_aligners import (
     AlignerCommand,
 )
@@ -108,6 +107,7 @@ from .short_reads import (
     bwa_mem2_index_ready,
     bwa_mem3_command,
     disk_fallback,
+    fit_mem3,
     require_bwa_mem3_index,
     short_read_command,
     stand_in_label,
@@ -209,7 +209,11 @@ def _prepare_alignment(
         job.ref, md5_sig, input_path if job.input else None
     )
     if not resolved_ref or not Path(resolved_ref).is_file():
-        raise UsageError(LOG_MESSAGES["ref_required_for"].format(task=task))
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            task, input_path=input_path, signature=md5_sig, ref=job.ref
+        )
     # Admission discloses an explicit --ref, not a FASTA chosen from a library.
     refuse_unapproved_online_only_reference(resolved_ref)
     guard_alignment_output(output, resolved_ref)
@@ -298,7 +302,20 @@ def _plan_bwa(
     reads, read_length = job.input_reads
     original = setup
     if mem3 is not None:
-        aligner = mem3
+        aligner = (
+            fit_mem3(
+                job,
+                mem3,
+                setup.ref,
+                threads=setup.threads,
+                memory=setup.sort_budget,
+                samblaster=samblaster,
+                reads=reads,
+                read_length=read_length,
+                additional_ram_bytes=additional_ram_bytes,
+            )
+            or mem3
+        )
         dense_suffix_array.other_aligner(
             aligner.binary, enabled=bool(job.dense_suffix_array)
         )

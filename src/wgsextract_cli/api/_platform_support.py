@@ -67,6 +67,28 @@ def require_clair3_platform() -> None:
         )
 
 
+def _require_windows_deepvariant() -> None:
+    """DeepVariant on Windows x64 is the optional wgse-deepvariant package:
+    refuse without it, or with deepvariant_native = "off"."""
+    from wgsextract_cli.core import native_deepvariant
+    from wgsextract_cli.core.config import settings
+
+    if native_deepvariant.installed():
+        return
+    setting = native_deepvariant.ENGINE_SETTING
+    off = str(settings.get(setting) or "").lower() == "off"
+    raise WGSExtractError(
+        "DeepVariant is not supported on Windows "
+        + (f'with {setting} = "off" in config.toml' if off else "without its package")
+        + "; use this feature on Linux or macOS"
+        + (
+            f', or set {setting} = "auto" to run the wgse-deepvariant package.'
+            if off
+            else f". {native_deepvariant.WINDOWS_INSTALL_HINT}"
+        )
+    )
+
+
 def require_phasing_platform() -> None:
     if sys.platform == "win32":
         raise WGSExtractError(PHASING_WINDOWS_UNSUPPORTED)
@@ -84,7 +106,6 @@ def require_modkit_platform() -> None:
 
 _WINDOWS_SMALL_CALLERS = {
     "freebayes": "FreeBayes",
-    "deepvariant": "DeepVariant",
 }
 _WINDOWS_HEALTH_TOOLS = {
     "cyp2d6": "Cyrius",
@@ -278,6 +299,8 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
                 f"{engine.label} is not supported on Windows; use --engine vep-rs "
                 '(or set vep_engine = "vep-rs" in config.toml).'
             )
+    elif small_caller == "deepvariant":
+        _require_windows_deepvariant()
     elif small_caller:
         tool = _WINDOWS_SMALL_CALLERS.get(small_caller)
     elif command == "annotate":

@@ -158,13 +158,22 @@ def _bam_stages(
         reset += ["--reject-PG", pg_ids[0]]
     ref_opt: list[str] = []
     if input_path.lower().endswith(".cram"):
+        signature = calculate_bam_md5(input_path, header=header)
         ref = resolve_reference(
             fspath(params.ref) if params.ref else None,
-            calculate_bam_md5(input_path, header=header),
+            signature,
             input_path,
         )
         if not (ref and Path(ref).is_file()):
-            raise UsageError("--ref is required to read a CRAM file.")
+            from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+            raise missing_reference_error(
+                "reading CRAM",
+                input_path=input_path,
+                header=header,
+                signature=signature,
+                ref=params.ref,
+            )
         ref_opt = ["--reference", ref]
     if ultima.is_ultima_header(header):
         # reset turns reverse-strand reads around but not their flow tags.

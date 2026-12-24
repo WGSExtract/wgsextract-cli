@@ -421,11 +421,7 @@ def test_microarray_compare_strand_quirk_conditional_normalization(
         revisions, "load_catalogue", lambda _path=cat_path: custom_catalogue
     )
     monkeypatch.setattr(quirks, "STRAND_TABLE", strand_path)
-    quirks.load_strand_quirks.cache_clear()
-    try:
-        summary = compare_raw_files(f1, f2)
-    finally:
-        quirks.load_strand_quirks.cache_clear()
+    summary = compare_raw_files(f1, f2)
 
     assert summary.strand_normalized == 1
     assert summary.exact_matches == 3

@@ -22,7 +22,6 @@ from tests import htslib_helpers
 from tests.disk_volumes import GIB, Volumes
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fast_htslib_queries import install_fast_htslib_queries
-from tests.fat_volume import exfat_volume as exfat_volume
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions

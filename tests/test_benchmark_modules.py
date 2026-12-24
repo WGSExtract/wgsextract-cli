@@ -615,7 +615,7 @@ def test_download_file_writes_atomically_and_retains_partial_for_resume(
     assert not (tmp_path / "b.zip.partial").exists()
 
 
-def test_cached_remote_file_downloads_verifies_and_then_trusts_marker(tmp_path, served):
+def test_cached_remote_file_rechecks_md5_after_same_size_rewrite(tmp_path, served):
     files, fetched = served
     url = "https://example.test/sample.cram"
     files[url] = b"cram bytes"
@@ -625,18 +625,15 @@ def test_cached_remote_file_downloads_verifies_and_then_trusts_marker(tmp_path, 
 
     path = datasets._cached_remote_dataset_file(remote, tmp_path)
     assert path.read_bytes() == b"cram bytes"
-    marker = datasets._verified_checksum_path(path, remote.md5)
-    assert marker.name == f".sample.cram.{remote.md5.lower()}.verified"
-    assert marker.read_text(encoding="utf-8").splitlines()[0] == remote.md5.lower()
+    assert datasets._cached_remote_dataset_file(remote, tmp_path) == path
+    assert fetched == [url]
 
-    # The marker vouches for an unchanged file without rehashing it: same-size
-    # bytes swapped in under the old mtime are kept, not refetched.
     stat = path.stat()
     path.write_bytes(b"CRAM BYTES")
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     assert datasets._cached_remote_dataset_file(remote, tmp_path) == path
-    assert path.read_bytes() == b"CRAM BYTES"
-    assert fetched == [url]
+    assert path.read_bytes() == b"cram bytes"
+    assert fetched == [url, url]
 
 
 def test_cached_remote_file_without_md5_reuses_any_existing_file(tmp_path, served):
@@ -683,7 +680,7 @@ def test_cached_remote_file_refetches_after_a_corrupt_download(tmp_path, served)
 
     # An older marker that records only the MD5 can't vouch for the file.
     (tmp_path / "sample.cram").write_bytes(b"CRAM BYTES")
-    datasets._verified_checksum_path(tmp_path / "sample.cram", remote.md5).write_text(
+    (tmp_path / f".sample.cram.{remote.md5}.verified").write_text(
         remote.md5 + "\n", encoding="utf-8"
     )
     assert datasets._cached_remote_dataset_file(remote, tmp_path).read_bytes() == good
@@ -750,10 +747,7 @@ def test_cached_remote_file_drops_corrupt_dev_cache_copy_and_downloads(
     assert fetched == [url]
     assert cached.read_bytes() == b"good"
     published = sorted(p.name for p in cache_root.iterdir() if p.suffix != ".guard")
-    assert published == [
-        f".sample.cram.{remote.md5}.verified",
-        "sample.cram",
-    ]
+    assert published == ["sample.cram"]
 
 
 def test_real_dataset_cache_dir_precedence(tmp_path, monkeypatch):

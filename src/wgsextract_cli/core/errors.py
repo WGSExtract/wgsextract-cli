@@ -88,6 +88,10 @@ class MissingDependencyError(WGSExtractError):
     """A required tool, reference genome, public data asset or environment is missing (exit code 3)."""
 
 
+class ToolLaunchError(MissingDependencyError, OSError):
+    """A clean dependency error that remains catchable as an OS failure."""
+
+
 class DownloadRequired(MissingDependencyError, CodedError):
     """Public data is missing and this operation has no download consent (exit code 3)."""
 

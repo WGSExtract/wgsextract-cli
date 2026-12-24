@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
@@ -80,6 +81,10 @@ type FileStamp struct {
 	MtimeNs           int64  `json:"mtime_ns"`
 	CtimeNs           int64  `json:"ctime_ns"`
 	BirthTimeNs       int64  `json:"birthtime_ns"`
+}
+
+func (s FileStamp) metaIdentity() confined.FileMeta {
+	return confined.FileMeta{Dev: s.Dev, Ino: s.Ino, Ino128: s.Ino128, Ino128Unavailable: s.Ino128Unavailable}
 }
 
 // Tuple returns the 5-element integer stamp matching Python's file_stamp().

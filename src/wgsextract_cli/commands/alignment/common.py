@@ -95,6 +95,7 @@ class AlignJob:
     resume_chunks: bool = False
     restart: bool = False
     saved_index: SavedIndex | None = None
+    small_ont_batch: bool = False
     index_planned: bool = False
     index_rejected: bool = False
     # What the chunks read: r1, or a remote r1 with its local index.

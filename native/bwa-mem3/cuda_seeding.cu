@@ -42,8 +42,7 @@ struct SaTable {
 
 // FMI_search::get_sa_entry_compressed (call_one_step's walk, as get_sa_entries_prefetch runs
 // it), one row per thread: LF steps from the row to a sampled one, whose value plus the steps
-// is the row's. The sentinel row, where no base is set, ends the walk at the steps taken (0
-// under --compat=bwa-mem2).
+// is the row's. The sentinel row, where no base is set, ends the walk at the steps taken.
 __global__ void resolve_rows(const sk::Checkpoint *__restrict__ index, SaTable t,
     const int64_t *__restrict__ rows, int64_t *__restrict__ values, uint32_t count) {
     const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
