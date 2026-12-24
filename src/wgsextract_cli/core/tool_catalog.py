@@ -173,7 +173,8 @@ _GLIMPSE2 = "GLIMPSE2 is built for x64 computers and for Linux and macOS on ARM6
 # available on <computer>" in `tools list` and the GUI's Tools page.
 UNAVAILABLE_WHY = {
     "bwa-mem3": f"{_BIOCONDA_ONLY}; bwa-mem2 aligns instead",
-    "sambamba": "WGS Extract packages it for Linux x64 only; samtools sorts instead",
+    "sambamba": "WGS Extract packages it for Linux x64 only; "
+    "samtools handles BAM indexing and conversion elsewhere",
     "bonefish": "it has no native Windows release; run it under WSL, or align "
     "with minimap2",
     "cyrius": "the Cyrius Pixi environment does not provide it for this platform",
