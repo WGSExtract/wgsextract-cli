@@ -52,7 +52,8 @@ Run the qualification on Windows 10 version 1903 or later (required for
 an administrator. The manifest alone cannot enable long paths.
 
 Each runnable tool is compared with its original ASCII-path control on generated
-small inputs under ASCII, accented, non-Latin and over-1100-character directories.
+small inputs under ASCII, accented, non-Latin, over-300-character and
+over-1100-character directories.
 Index sidecars must appear beside their reference, not in the working directory;
 BWA-family index bytes and SAM records must match the control exactly. The
 dispatcher is also exercised from a long Unicode installation directory. The
@@ -71,6 +72,12 @@ is not built on Windows; the native Windows dispatcher grows its own path buffer
 BWA's shared-memory command is disabled by the Windows recipe. Other inspected
 `strcpy`/`sprintf` sites in BWA and minimap2 use length-sized allocations; sequence
 annotation/name buffers are not filesystem paths and were not changed.
+
+For BWA and BWA-MEM2 the gate also builds an index under an explicit `-p` prefix,
+requires every index file beside its reference and none in the working directory,
+and checks that `mem` reads the `.alt` file. For the two BWA packages it runs
+`aln`, `samse` and `sampe` (with and without `-P`), which build their own index
+paths.
 
 The Windows HTSlib 1.24 and 1.25 recipes also replace fixed-size CRAM reference
 path buffers. The samtools gate checks default and explicit FASTA indexes,
