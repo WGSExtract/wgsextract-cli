@@ -342,7 +342,7 @@ def test_samtools_sort_preserves_equal_position_order_across_spills(tmp_path):
 
     def sorted_records(memory):
         bam = tmp_path / f"ties-{memory}.bam"
-        cmd = get_sam_sort_cmd(bam, "2", memory, sam_input=True)
+        cmd = get_sam_sort_cmd(bam, "2", memory)
         run_command([*cmd, str(source)])
         return run_command(["samtools", "view", str(bam)], capture_output=True).stdout
 

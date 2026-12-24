@@ -383,7 +383,8 @@ The resource coordinator exports `PYTEST_XDIST_AUTO_NUM_WORKERS` from `--cores`
 and the leased memory as `COMPUTE_LEASE_MEM`. Pytest, local and remote
 certification (still at most four workers) and the desktop unit tests
 apply the memory rule to that lease, on every platform: four cores and 4 GiB
-start two or three pytest workers (Linux deducts what the lease already uses),
+start two or three pytest workers (Linux and Windows can deduct what the job
+already uses),
 four cores and 2 GiB start one. An environment count
 that differs from the leased cores was set by hand and is kept.
 
@@ -392,7 +393,9 @@ that differs from the leased cores was set by hand and is kept.
 Leave about 8–10 GB available and run the commands below one at a time; no worker
 tuning is needed. Automatic pytest counts reserve 1 GiB per worker plus 1 GiB
 for shared imports, the controller and transient children. The Python probe
-includes Linux cgroup v2 limits; it does not inspect cgroup v1 limits. Desktop unit tests use one Node helper for both UIs, with 0.75 GiB
+includes Linux cgroup v2 limits and Windows shared system and Job Object
+commit headroom; it does not inspect cgroup v1 limits. Desktop unit tests use
+one Node helper for both UIs, with 0.75 GiB
 per worker plus 1 GiB reserved; explicit `--test-concurrency` still wins. On
 macOS a bounded `vm_stat` probe counts free, inactive and speculative pages;
 if unavailable, Node keeps its previous core-based default. Linux retains the

@@ -84,7 +84,7 @@ up to the system's path limit (4,095 bytes on Linux, 1,023 on macOS) must give t
 control's indexes and records, and longer paths must be refused with an error, not
 a crash. The Windows ARM64 BWA recipes run it as the x64 ones do.
 
-The Windows HTSlib 1.24 and 1.25 recipes also replace fixed-size CRAM reference
+The Windows HTSlib 1.25 recipes also replace fixed-size CRAM reference
 path buffers. The samtools gate checks default and explicit FASTA indexes,
 verifies the complete reference path in the CRAM header, and decodes without an
 explicit reference argument.
@@ -355,10 +355,9 @@ pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
 
 Shared upstream archive URLs, SHA-256 checksums and versions live in
 [`upstream.yaml`](upstream.yaml). The pinned rattler-build uses `--experimental`
-to load that file relative to each recipe. The `hts_124` group serves Samtools,
-the ARM64 HTS recipes and GLIMPSE2; `hts_125` serves x64 HTSlib and BCFtools.
-Keep the matching patch series until every package in the older group has been
-requalified against the newer release.
+to load that file relative to each recipe. The `hts_125` group serves the
+Windows HTS recipes and GLIMPSE2.
+The unused 1.24 patches stay until the 1.25 packages are published and pinned.
 
 An MSYS2 recipe is `recipe.yaml` (source, patches, tests)
 plus `build.sh`, which sources [recipes/env.sh](recipes/env.sh) for the shared

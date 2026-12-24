@@ -69,13 +69,14 @@ func (s *stubWorkflowPreflight) JobCoverage(ctx context.Context, req jobs.JobCov
 	if fn != nil {
 		return fn(ctx, req)
 	}
+	id, _ := req.Job["id"].(string)
+	depth, breadth := 31.4, 99.1
 	return &jobs.CoverageOutcome{
-		Summary: map[string]any{
-			"job_id":      req.Job["id"],
-			"scope":       "whole_file",
-			"sampled":     false,
-			"mean_depth":  31.4,
-			"chromosomes": []any{map[string]any{"name": "chr1", "depth": 31.4, "breadth_pct": 99.1}},
+		Summary: &jobs.CoverageOutcomeSummary{
+			JobID:       id,
+			Scope:       "whole_file",
+			MeanDepth:   &depth,
+			Chromosomes: []jobs.CoverageOutcomeChromosome{{Name: "chr1", Depth: &depth, BreadthPct: &breadth}},
 		},
 	}, nil
 }
@@ -534,10 +535,11 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 	var onlineFlag atomic.Int32 // 0=none, 1=bam online-only, 2=bins online-only
 	wf := &stubWorkflowPreflight{
 		coverageFn: func(_ context.Context, req jobs.JobCoverageRequest) (*jobs.CoverageOutcome, error) {
+			id, _ := req.Job["id"].(string)
+			depth := 31.4
 			out := &jobs.CoverageOutcome{
-				Summary: map[string]any{
-					"job_id": req.Job["id"], "scope": "whole_file", "sampled": false,
-					"mean_depth": 31.4, "chromosomes": []any{},
+				Summary: &jobs.CoverageOutcomeSummary{
+					JobID: id, Scope: "whole_file", MeanDepth: &depth, Chromosomes: []jobs.CoverageOutcomeChromosome{},
 				},
 			}
 			if req.BinsIdentity != nil {

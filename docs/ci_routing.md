@@ -356,8 +356,9 @@ it.
     Desktop app and New UI unit replay use the head's Node runtime flags on
     both sides, from the normal runners' `gui/app/scripts/node-test-runtime.json`.
   After running the selected tests on head, the job overlays head's `tests/`,
-  `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree
-  and reruns the same targets, with a shared 120 s test budget per side (across
+  `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree,
+  commits them there so that a test comparing its checkout with `HEAD` sees a
+  clean tree on both sides, and reruns the same targets, with a shared 120 s test budget per side (across
   Python, New UI unit, desktop app and New UI browser invocations; dependency
   setup has a separate 180 s timeout per command) and a 15-minute job timeout.
   Policy code comes from the merge commit's base when it supports the required
@@ -714,14 +715,22 @@ exception. Keep ready admission and the passing current-head hosted `required`
 verdict; jobs without matching evidence still run hosted.
 
 On a clean checkout, use `just certify --generic-only` for generic and
-`just certify --platform-only` on each selected native host.
+`just certify --platform-only` on each selected native host except Apple
+silicon. On Apple silicon, plain `just certify` runs the generic checks only.
+For the native lane use `just certify --remote macos-arm64 --platform-only`
+from the controller.
 On shared Linux hosts use
 `agent-coord run --cores 4 --mem 8G --label "PR certification" -- just certify --generic-only`
 for generic (substitute `--platform-only` for the native layer).
 The host platform is detected, never overridden; Linux x64 cannot certify ARM64,
 macOS or Windows. All selected tests run locally in full, without CI's
-passed-test cache. Lint, strict typing, changed-file lint, routed docs/site checks
+passed-test cache. Local and remote certification ignore inherited pytest
+options and plugin settings. Use `--workers` or
+`PYTEST_XDIST_AUTO_NUM_WORKERS` to control parallelism without changing test
+selection. Lint, strict typing, changed-file lint, routed docs/site checks
 and the selector's complete affected CI-policy union form the generic layer.
+Windows requires the Python executable's PE machine to match the OS's native
+machine. Native ARM64 qualification runs do not issue Windows x64 attestations.
 Logs/JUnit live in `out/certify/<sha>/<layer>/`; successful exact-head statuses
 include machine, test count, duration and the full log SHA-256.
 
@@ -836,13 +845,39 @@ jobs need replacement. Use their filenames without `.yml`:
 just certify --remote macos-arm64 --workers 2 --builds glimpse2 mimalloc gui-rust
 ```
 
-`--builds` runs only those jobs. Other choices are `fastvep`, `vep_rs`,
-`gui-ci`, `gui-dev-setup` and `dev_setup`. Use a registered alias instead of
-the platform to select one Mac. Set its `mem` lease to fit the machine.
+`--builds` alone runs only those jobs. Other choices are `fastvep`, `vep_rs`,
+`gui-ci`, `gui-dev-setup` and `dev_setup`. If PR area checks also select
+`macos / test-macos / all` or a smaller native selection, prepare that head's
+native inputs first and add `--platform-only`. For example:
+
+```sh
+just certify --remote macos-arm64 --workers 2 --platform-only --builds gui-rust gui-ci gui-dev-setup
+```
+
+Keep writer credentials on the controller only. To run the controller from
+a clean checkout of the trusted PR base while the current directory is the
+pushed branch checkout, replace `just certify` above with
+`python -I "$TRUSTED_BASE/scripts/ci_certify.py"`. Keep the host registry
+outside the branch checkout and pass `--remote-config` with its path.
+
+The controller holds one host lock, posts a separate status for each build,
+then runs the selected native tests with `--prepared-only`. The native
+`local-ci/macos-arm64` status links to the exact base and head comparison
+that selected those tests. A changed base, a missing link or a report with
+no executed tests leaves the native lane hosted. A build status cannot
+replace the native tests. Pure-move guards still run hosted.
+
+Use a registered alias instead of the platform to select one Mac. Set its
+`mem` lease to fit the machine and the largest selected job.
 The worker needs `agent-coord`, Pixi, Python 3.11+ and Xcode command line
-tools. Supply rustup for Tauri, Go matching `daemon/go.mod` for GUI setup
-and tests, and Node 24 for GUI tests. The locked dev environment provides
-Python 3.13. Setup jobs can download tools into a disposable home.
+tools. Supply rustup and its `cargo` and `rustc` proxies together in
+`$CARGO_HOME/bin` (default `~/.cargo/bin`) or one directory on the worker's
+SSH `PATH`. Put Node 24 and npm together in a directory on
+that `PATH`; the runner looks past newer Node versions in Pixi. Supply Go
+matching `daemon/go.mod` and gofmt. GUI setup exposes only those two tools
+from their installation to the fresh shell, even when Go shares a directory
+with Node or Cargo. The locked dev environment provides Python 3.13.
+Setup jobs can download tools into a disposable home.
 
 Certify before marking ready. If a hosted run has already queued, an
 attestation cannot change its matrix. Cancel the stalled run and **rerun the
@@ -865,10 +900,14 @@ PR, unchanged verifier, latest successful status from a current writer and
 matching job evidence. Missing, unreadable, stale or unsuccessful evidence
 retains the hosted job. Because local setup substitutes for hosted actions,
 the controller and verifier compare Git object IDs at base and head. Changes
-to `.github/actions/`, `scripts/ci_macos_pr_build.py`, the verifier or
-`verify-macos-build.yml` require hosted builds. Changes to an individual
-workflow, including action pins, require its hosted job. Only the certified
-macOS row disappears; other
+to `pixi.toml`, `pixi.lock`, `.github/actions/`, the certification scripts
+or any `scripts/` module they import, directly or indirectly, require all
+hosted Mac checks. This
+includes the selector and reference store. Changes to `verify-macos-build.yml`
+require hosted builds.
+Changes to an individual workflow, including action pins, require its hosted
+job. Changes to the PR area or native test workflows require hosted native
+tests. Only the certified macOS row disappears; other
 platforms, dispatches, releases and merge groups keep their checks. The
 ordinary `local-ci/macos-arm64` test status cannot replace a build.
 
@@ -898,7 +937,9 @@ On hosts without it, coordinate explicitly with anyone else using the machine.
 
 The bootstrap fetches the exact pushed head and base SHAs over public HTTPS
 and creates `~/src/wgsextract-cli/scratch/certify-<head-sha>` as a detached
-worktree if absent. Branch names never enter the remote command. Remote
+worktree if absent. It starts the worker with isolated Python and puts the
+checkout after the standard library on the import path. Branch names never
+enter the remote command. Remote
 certification uses the same native platform or generic commands as local
 certification. Prepare locked environments and retained inputs separately
 from ready admission; if required inputs are absent, fall back to hosted
@@ -1082,9 +1123,11 @@ The selector scans Python source in string and byte literals, including
 and `runpy.run_module` targets, including multiline imports in templates.
 It can combine literal fragments joined with `+` or `join`. It does not
 execute code to discover generated scripts.
-When it detects an import with an unresolved target, including an
-interpolated module name or a computed `sys.executable -m` target, it
-includes the tests that reach the import.
+When it detects an import with an unresolved target, including a module
+name built with string formatting or a placeholder it cannot parse, it
+includes the tests that reach the import. The same applies to computed
+`sys.executable -m` targets after interpreter options, including in joined
+argument lists and direct `asyncio.create_subprocess_exec` calls.
 If a CLI entry-point test reaches one, selection fails open to `all`.
 Literal module names used by subprocesses and patch targets also participate.
 Applicable conftest modules are implicit imports of every test. Shared helper
@@ -1884,7 +1927,7 @@ verifier, latest successful exact-head status from a writer). It does not
 credit missing, invalid or pending certificates or assume a pure move's
 hosted guard is covered. A certificate posted after routing started does not
 clear an active run's reservation before its Mac branch is listed. Separate
-GUI, setup and native jobs still count.
+GUI, setup and native builds count unless each has its own valid status.
 Prefer existing exact-head evidence or an immediately available native slot;
 do not wait for a busy Mac or change the hosted fallback.
 
@@ -1928,8 +1971,9 @@ unassigned work; revert the change if gate or receipt coverage falls.
   only move your existing queue entry after you enable auto-merge or enqueue
   the PR yourself. Agents never push to, ready, or review-fix your PR.
 
-To skip the hosted macOS lane, usually the slowest, run `just certify-setup`
-and then `just certify` on your own Mac on the exact pushed PR head. See
+To skip the hosted macOS lane, prepare the exact pushed head on a registered
+Mac, then run `just certify --remote macos-arm64 --platform-only` from the
+controller. Plain `just certify` on Apple silicon covers generic checks only. See
 [Writer self-certification](#writer-self-certification) for setup and reference
 requirements. Batch review fixes into one push to avoid rerunning the full
 selected matrix after each fix.

@@ -1,6 +1,7 @@
 """Only a verified per-job status removes the matching Apple silicon job."""
 
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -12,8 +13,13 @@ import pytest
 import yaml
 
 from scripts import ci_certify_remote as remote
-from scripts.ci_certifications import MACOS_PR_JOBS, certifications
-from scripts.ci_macos_pr_build import run_steps
+from scripts.ci_certifications import (
+    MACOS_CERTIFIER_INPUTS,
+    MACOS_PR_JOBS,
+    certifications,
+)
+from scripts.ci_macos_pr_build import prepare_gui_tools, run_steps
+from scripts.ci_select_tests import ImportGraph
 from tests import test_ci_certify
 from tests.ci_certify_helpers import build_tree
 from tests.test_github_actions_policy import (
@@ -25,8 +31,40 @@ from tests.test_intel_macos_release_only import render_matrix_array
 CI_POLICY = True
 
 
+def test_mac_verifier_covers_the_worker_script_import_closure() -> None:
+    # The hosted verifier checks out just one file. Recompute its manifest here
+    # from the worker and the Python processes it starts, including lazy imports.
+    root = Path(".")
+    scripts = {
+        name: path
+        for name, path in ImportGraph.checkout_files(root).items()
+        if name == "scripts" or name.startswith("scripts.")
+    }
+    graph = ImportGraph(root, files=scripts)
+    closure = {
+        module
+        for entry in (
+            "scripts.ci_certify_remote_worker",
+            "scripts.ci_macos_pr_build",
+            "scripts.ci_certify_setup",
+            "scripts.ci_run_tests",
+        )
+        for module in graph.reaches(entry, imports_only=True)
+    }
+    assert not closure.intersection(graph.unsafe)
+    missing = {
+        scripts[module].as_posix() for module in closure
+    } - MACOS_CERTIFIER_INPUTS.keys()
+    assert not missing, sorted(missing)
+
+
 def build_attestations(
-    *, context: str, description: str, changed_input: str = "", **options: Any
+    *,
+    context: str,
+    description: str,
+    changed_input: str = "",
+    target_url: str = "",
+    **options: Any,
 ) -> set[str]:
     """Certify a macOS build status through the shared attestation fixture."""
 
@@ -42,7 +80,11 @@ def build_attestations(
                 return build_tree(changed_input if "/abc?" in endpoint else "")
             response = api(endpoint)
             if "/statuses?" in endpoint:
-                build = {"context": context, "description": description}
+                build = {
+                    "context": context,
+                    "description": description,
+                    "target_url": target_url,
+                }
                 return [{**status, **build} for status in response]
             return response
 
@@ -89,9 +131,15 @@ def test_skipped_mac_verifier_cannot_suppress_dispatch_descendants(
         {"changed_verifier": True},
         {"missing_verifier": True},
         {"changed_input": ".github/actions"},
+        {"changed_input": "pixi.toml"},
+        {"changed_input": "pixi.lock"},
         {"changed_input": ".github/workflows/verify-macos-build.yml"},
         {"changed_input": ".github/workflows/glimpse2.yml"},
         {"changed_input": "scripts/ci_macos_pr_build.py"},
+        {"changed_input": "scripts/ci_certify_remote_worker.py"},
+        {"changed_input": "scripts/ci_certify.py"},
+        {"changed_input": "scripts/_ci_select_constants.py"},
+        {"changed_input": "scripts/ci_reference_store.py"},
         {"changed_input": "unavailable"},
         {"changed_input": "truncated"},
     ],
@@ -118,6 +166,141 @@ def test_unrelated_workflow_pin_does_not_block_build(tmp_path: Path) -> None:
         description=remote.build_summary("mini", 42, log, "ab" * 32),
         changed_input=".github/workflows/mimalloc.yml",
     ) == {"macos/glimpse2/build-arm64"}
+
+
+@pytest.mark.parametrize(
+    ("invalid", "hosted"),
+    [
+        ({}, False),
+        ({"changed_input": ".github/workflows/macos_ci.yml"}, True),
+        ({"changed_input": ".github/workflows/pr_ci.yml"}, True),
+        ({"changed_input": ".github/workflows/os_tests.yml"}, True),
+        ({"changed_input": "scripts/ci_certify_remote_worker.py"}, True),
+        ({"changed_input": "scripts/ci_select_tests.py"}, True),
+        ({"changed_input": "scripts/_ci_select_constants.py"}, True),
+        ({"changed_input": "scripts/ci_reference_store.py"}, True),
+        ({"changed_input": "pixi.toml"}, True),
+        ({"changed_input": "pixi.lock"}, True),
+        ({"changed_input": "truncated"}, True),
+        ({"permission": "read"}, True),
+        ({"stale": True}, True),
+        ({"failed_latest": True}, True),
+        (
+            {
+                "target_url": "https://github.com/WGSExtract/wgsextract-cli/compare/old...abc"
+            },
+            True,
+        ),
+        ({"description": f"mini 0 pytest 2s sha256:{'a' * 64}"}, True),
+    ],
+)
+def test_native_mac_all_needs_writer_evidence_for_this_selection(
+    invalid: dict[str, Any], hosted: bool
+) -> None:
+    evidence = {
+        "context": "local-ci/macos-arm64",
+        "description": f"mini 19233 pytest 872s sha256:{'a' * 64}",
+        "target_url": "https://github.com/WGSExtract/wgsextract-cli/compare/base...abc",
+    }
+    valid = build_attestations(**(evidence | invalid))
+    jobs = yaml.safe_load(
+        Path(".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
+    )["jobs"]
+    assert (
+        matches_workflow_condition(
+            jobs["macos"]["if"],
+            {
+                "github.event.pull_request.draft": False,
+                "needs.changes.outputs.macos_arm64": str(
+                    "macos-arm64" in valid
+                ).lower(),
+                "needs.changes.result": "success",
+                "needs.changes.outputs.macos_tests": "all",
+                "github.event_name": "pull_request",
+                "true": True,
+            },
+        )
+        is hosted
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX setup steps")
+def test_gui_tools_prefer_worker_node_24_and_rustup_over_pixi_defaults(
+    tmp_path: Path,
+) -> None:
+    pixi = tmp_path / "pixi"
+    worker = tmp_path / "worker"
+    cargo = tmp_path / "cargo/bin"
+    for directory, version in ((pixi, "v26.1.0"), (worker, "v24.15.0")):
+        directory.mkdir()
+        for name in ("node", "npm"):
+            tool = directory / name
+            tool.write_text(f"#!/bin/sh\necho {version}\n", encoding="utf-8")
+            tool.chmod(0o755)
+    env = {"PATH": str(pixi), "CARGO_HOME": str(cargo.parent)}
+    with pytest.raises(ValueError, match="Node 24"):
+        prepare_gui_tools("gui-ci", tmp_path, env)
+    env["PATH"] += os.pathsep + str(worker)
+    prepare_gui_tools("gui-ci", tmp_path, env)
+    assert (
+        subprocess.check_output(["node", "--version"], env=env, text=True).strip()
+        == "v24.15.0"
+    )
+    with pytest.raises(ValueError, match="rustup"):
+        prepare_gui_tools("gui-rust", tmp_path, env)
+    cargo.mkdir(parents=True)
+    (cargo / "rustup").touch(mode=0o755)
+    for name in ("cargo", "rustc"):
+        (worker / name).touch(mode=0o755)
+    for proxy in (cargo / "cargo", cargo / "rustc"):
+        with pytest.raises(ValueError, match="proxies"):
+            prepare_gui_tools("gui-rust", tmp_path, env)
+        proxy.touch(mode=0o755)
+        with pytest.raises(ValueError, match="proxies"):
+            prepare_gui_tools("gui-rust", tmp_path, env)
+        proxy.unlink()
+        proxy.symlink_to("rustup")
+    prepare_gui_tools("gui-rust", tmp_path, env)
+    assert shutil.which("rustup", path=env["PATH"]) == str(cargo / "rustup")
+    assert shutil.which("cargo", path=env["PATH"]) == str(cargo / "cargo")
+    assert shutil.which("rustc", path=env["PATH"]) == str(cargo / "rustc")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX setup steps")
+def test_gui_setup_exposes_only_go_and_gofmt_to_the_fresh_shell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for tool in ("go", "gofmt", "node", "uv", "cargo"):
+        executable = tools / tool
+        executable.write_text("#!/bin/sh\necho go1.27.0\n", encoding="utf-8")
+        executable.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tools) + os.pathsep + os.environ["PATH"])
+    root = tmp_path / "repo"
+    (root / "daemon").mkdir(parents=True)
+    (root / "daemon/go.mod").write_text("go 1.27.0\n", encoding="utf-8")
+    workflow = root / ".github/workflows/gui-dev-setup.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(
+        """jobs:
+  setup:
+    timeout-minutes: 1
+    steps:
+      - uses: ./.github/actions/setup-gui
+        with: {npm-install: none, go: "true"}
+      - run: |
+          export PATH=$(dirname "$(command -v go)")
+          gofmt > smoke.log
+          ! command -v node || exit 1
+          ! command -v uv || exit 1
+          ! command -v cargo || exit 1
+      - uses: actions/upload-artifact@sha
+        with: {path: smoke.log}
+""",
+        encoding="utf-8",
+    )
+    assert run_steps(root, "gui-dev-setup") == hashlib.sha256(b"go1.27.0\n").hexdigest()
 
 
 @pytest.mark.parametrize("workflow", MACOS_PR_JOBS)

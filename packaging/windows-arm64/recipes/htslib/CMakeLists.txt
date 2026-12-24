@@ -60,7 +60,7 @@ target_link_libraries(hts PUBLIC
 target_link_options(hts INTERFACE /STACK:8388608)
 set_source_files_properties(
     "${WGSE_HTSLIB_SOURCE}/htscodecs/htscodecs/rANS_static32x16pr_neon.c"
-    PROPERTIES COMPILE_OPTIONS "/showIncludes")
+    PROPERTIES COMPILE_OPTIONS "/clang:-H")
 if(WGSE_HTSLIB_TOOLS)
     foreach(name IN ITEMS bgzip tabix htsfile)
         add_executable(${name} "${WGSE_HTSLIB_SOURCE}/${name}.c"

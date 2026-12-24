@@ -1,0 +1,49 @@
+context:
+  version: "2.1.1"
+
+package:
+  name: longphase
+  version: ${{ version }}
+
+source:
+  url: https://github.com/twolinin/longphase/archive/refs/tags/v${{ version }}.tar.gz
+  sha256: 9590355281762a951e0a0cc11efdfa772bce9bb7494d77631d98ecb071ce586b
+
+build:
+  number: 1
+  string: ${{ target_platform | replace('-', '') }}_wgse_${{ build_number }}
+  skip:
+    - not (linux and (aarch64 or x86_64))
+  script:
+    - bash "$RECIPE_DIR/build.sh"
+
+requirements:
+  build:
+    - ${{ compiler('c') }}
+    - ${{ compiler('cxx') }}
+    - ${{ stdlib('c') }}
+    - autoconf
+    - make
+    - patch
+    - pkg-config
+  host:
+    - bzip2
+    - libcurl
+    - xz
+    - zlib
+
+tests:
+  - requirements:
+      run:
+        - coreutils
+    files:
+      recipe:
+        - test_options.sh
+    script:
+      - bash test_options.sh
+
+about:
+  homepage: https://github.com/twolinin/longphase
+  license: GPL-3.0-only
+  license_file: LICENSE
+  summary: Long-read phasing and haplotype tagging.

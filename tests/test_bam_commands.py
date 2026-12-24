@@ -33,8 +33,7 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5, get_file_version
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
-# sambamba sorts and indexes BAMs where installed (Linux); samtools elsewhere.
-with_sambamba = pytest.mark.skipif(not _use_sambamba(), reason="samtools sorts here")
+with_sambamba = pytest.mark.skipif(not _use_sambamba(), reason="sambamba unavailable")
 
 _pysam: Any
 try:
@@ -432,15 +431,7 @@ def _bam(*argv: str) -> None:
 # --- sort -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "sambamba",
-    [False, pytest.param(True, marks=with_sambamba)],
-    ids=["samtools", "sambamba"],
-)
-def test_sort_coordinate_sorts_a_name_sorted_bam(
-    genome, tmp_path, monkeypatch, sambamba
-):
-    monkeypatch.setattr(samtools_commands, "_use_sambamba", lambda: sambamba)
+def test_sort_coordinate_sorts_a_name_sorted_bam(genome, tmp_path):
     unsorted = tmp_path / "n.bam"
     shutil.copy2(genome["root"] / "n.bam", unsorted)
     before = unsorted.read_bytes()
@@ -467,15 +458,7 @@ def test_sort_region_keeps_only_that_contig(genome, tmp_path):
     assert [r[0] for r in records] == ["p0", "p2", "p2", "p0", "p3", "p3"]
 
 
-@pytest.mark.parametrize(
-    "sambamba",
-    [False, pytest.param(True, marks=with_sambamba)],
-    ids=["samtools", "sambamba"],
-)
-def test_sort_rerun_replaces_the_index_of_the_previous_output(
-    genome, tmp_path, monkeypatch, sambamba
-):
-    monkeypatch.setattr(samtools_commands, "_use_sambamba", lambda: sambamba)
+def test_sort_rerun_replaces_the_index_of_the_previous_output(genome, tmp_path):
     _bam("sort", "--input", genome["bam"], "--outdir", str(tmp_path))
     result = results.CommandResult("reads sort")
     with results.collecting(result):
@@ -501,13 +484,7 @@ def test_sort_cram_writes_cram_against_the_reference(genome, tmp_path):
     assert _records(out, genome["ref"]) == _records(genome["bam"])
 
 
-@pytest.mark.parametrize(
-    "sambamba",
-    [False, pytest.param(True, marks=with_sambamba)],
-    ids=["samtools", "sambamba"],
-)
-def test_failed_sort_leaves_no_partial_output(genome, tmp_path, monkeypatch, sambamba):
-    monkeypatch.setattr(samtools_commands, "_use_sambamba", lambda: sambamba)
+def test_failed_sort_leaves_no_partial_output(genome, tmp_path):
     broken = tmp_path / "broken.bam"
     shutil.copy2(genome["root"] / "broken.bam", broken)
     out_dir = tmp_path / "out"
@@ -517,17 +494,18 @@ def test_failed_sort_leaves_no_partial_output(genome, tmp_path, monkeypatch, sam
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux may have sambamba on PATH")
-def test_sort_uses_samtools_write_index_even_when_sambamba_crashes(
-    genome, tmp_path, monkeypatch
-):
-    _sh_fake_sambamba(tmp_path, monkeypatch, "kill -SEGV $$")
+def test_sort_writes_index_without_invoking_sambamba(genome, tmp_path, monkeypatch):
+    invoked = tmp_path / "sambamba-invoked"
+    _sh_fake_sambamba(
+        tmp_path, monkeypatch, f"touch {shlex.quote(str(invoked))}; exit 1"
+    )
     out_dir = tmp_path / "out"
-    result = api.reads.sort(
+    api.reads.sort(
         api.ReadsSortParams(
             input=genome["bam"], outdir=out_dir, region="chr2", threads=1, memory="100M"
         )
     )
-    assert not any(w.code == "sort_fallback" for w in result.warnings)
+    assert not invoked.exists()
     out = out_dir / "s_sorted.bam"
     expected = _chr2_sam(genome)
     assert _samtools("view", str(out)) == expected

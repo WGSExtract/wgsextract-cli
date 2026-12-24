@@ -39,10 +39,24 @@ func (s FileStamp) PythonIdentityTuple() ([5]json.Number, bool) {
 	if !ok {
 		return [5]json.Number{}, false
 	}
+
 	identityNs := s.BirthTimeNs
 	if identityNs == 0 {
 		identityNs = s.CtimeNs
 	}
 	return [5]json.Number{json.Number(strconv.FormatUint(s.Dev, 10)), inode,
 		json.Number(strconv.FormatInt(s.Size, 10)), json.Number(strconv.FormatInt(s.MtimeNs, 10)), json.Number(strconv.FormatInt(identityNs, 10))}, true
+}
+
+// versionIdentityTuple preserves the signed token bytes used before ReFS
+// support when the file ID fits in 64 bits.
+func (s FileStamp) versionIdentityTuple() ([5]json.Number, bool) {
+	if s.Ino128 != "" || s.Ino128Unavailable {
+		return s.PythonIdentityTuple()
+	}
+	var result [5]json.Number
+	for i, value := range s.PythonTuple() {
+		result[i] = json.Number(strconv.FormatInt(value, 10))
+	}
+	return result, true
 }
