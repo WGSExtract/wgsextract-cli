@@ -7,6 +7,7 @@ The shim fails real write(2) or close(2), never TFRecordWriter itself.
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import struct
@@ -17,7 +18,7 @@ from pathlib import Path
 
 def record_count(path: Path) -> int:
     count = 0
-    with path.open("rb") as stream:
+    with gzip.open(path, "rb") if path.suffix == ".gz" else path.open("rb") as stream:
         while header := stream.read(12):
             if len(header) != 12:
                 raise AssertionError(f"partial header: {path}")
@@ -68,6 +69,7 @@ def main() -> None:
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 check=False,
+                timeout=120,
             )
         text = (destination / "stage.log").read_text()
         injections = text.count("INJECTED_ONE_")

@@ -4,11 +4,13 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 static int failed;
+static int prefix_written;
 static int matches(int fd) {
   const char* target = getenv("WGSE_TEST_FAIL_OUTPUT");
   if (!target) return 0;
@@ -34,8 +36,19 @@ static int inject(int fd) {
 }
 
 ssize_t write(int fd, const void* buffer, size_t size) {
-  if (inject(fd)) return -1;
   ssize_t (*real_write)(int, const void*, size_t) = dlsym(RTLD_NEXT, "write");
+  // Complete one raw TFRecord, then let the retry receive ENOSPC. This
+  // produces a syntactically valid, nonempty but incomplete intermediate.
+  if (getenv("WGSE_TEST_RECORD_PREFIX") && matches(fd) &&
+      __sync_bool_compare_and_swap(&prefix_written, 0, 1)) {
+    uint64_t length = 0;
+    if (size >= 16) memcpy(&length, buffer, 8);
+    if (size >= 16 && length < size - 16) {
+      report("WROTE_COMPLETE_RECORD_PREFIX\n");
+      return real_write(fd, buffer, length + 16);
+    }
+  }
+  if (inject(fd)) return -1;
   return real_write(fd, buffer, size);
 }
 

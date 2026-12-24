@@ -722,6 +722,26 @@ and retain the matching red result. Compare successful control calls and
 gVCF bytes after postprocessing; raw protobuf TFRecords can serialize map
 entries in different orders without changing their contents.
 
+Patch **0019** checks the big-model ExampleWriter in every make_examples
+mode and the final call_variants CVO flush/close. Its release regression
+uses all 18 smoke SNPs as big-model examples, gzip final-flush faults,
+raw examples larger than 1 MiB, a valid one-record prefix followed by ENOSPC,
+two threads, and trio example generation. Each child has a 120-second bound.
+
+```sh
+python native/deepvariant/tests/pipeline_write_errors.py "$new" \
+  out/smoke/reference.fa out/smoke/reads.bam "$weights" \
+  out/fail_output_write.so out/pipeline-write-errors
+```
+
+Retain the matching pre-0019 red run. Build `wgse_tfrecord_equivalence`
+explicitly to compare protobuf contents (`example`, `cvo` or `variant` mode,
+then two input paths). It canonicalizes map serialization, including the
+Variant encoded inside an Example, without ignoring fields. Run one binary
+twice as well as comparing old/new: the tested raw differences disappear
+under deterministic serialization. Final control VCF/gVCF must still match
+byte for byte.
+
 ## Licences
 
 The weights archive includes Google's BSD-3-Clause DeepVariant source notice.
