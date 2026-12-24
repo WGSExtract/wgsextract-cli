@@ -11,12 +11,16 @@ import (
 )
 
 func TestReopenWindowsRootRequiresCompleteIdentity(t *testing.T) {
-	path := t.TempDir()
-	pin, err := StatPath(path, false)
+	dir, err := os.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := reopenWindowsRoot(path, pin)
+	defer dir.Close()
+	pin, err := FileHandleMeta(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := reopenWindowsRoot(dir, pin)
 	if err != nil {
 		t.Fatalf("reopening the pinned directory: %v", err)
 	}
@@ -27,13 +31,34 @@ func TestReopenWindowsRootRequiresCompleteIdentity(t *testing.T) {
 	unknown := pin
 	unknown.Ino128Unavailable = true
 	for _, invalid := range []FileMeta{distinct, unknown} {
-		root, err := reopenWindowsRoot(path, invalid)
+		root, err := reopenWindowsRoot(dir, invalid)
 		if root != nil {
 			_ = root.Close()
 		}
 		if !errors.Is(err, ErrSymlink) {
 			t.Errorf("reopen accepted an unverified directory: %v", err)
 		}
+	}
+}
+
+// FAT32 and exFAT give a drive's top folder no file ID, so it is recognised by volume.
+func TestSameVolumeRootAcceptsOnlyTheDriveTopFolder(t *testing.T) {
+	open := func(path string) *os.File {
+		t.Helper()
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
+	}
+	folder := t.TempDir()
+	top := filepath.VolumeName(folder) + `\`
+	if !sameVolumeRoot(open(top), open(top)) {
+		t.Error("the same drive's top folder was not recognised")
+	}
+	if sameVolumeRoot(open(top), open(folder)) || sameVolumeRoot(open(folder), open(folder)) {
+		t.Error("a folder below the drive's top was accepted without a file ID")
 	}
 }
 
