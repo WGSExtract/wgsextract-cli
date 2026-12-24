@@ -3,8 +3,9 @@
 ## Positioned I/O
 
 The Windows CI `positioned-io` dispatch compiles `positioned_io.c` against the
-shim rather than testing previously published packages. The same test exercises
-the system calls on POSIX:
+shim rather than testing previously published packages. It maps a sparse file
+at 4 GiB and reads the view after closing the file descriptor. The same test
+exercises the system calls on POSIX:
 
 ```sh
 mkdir -p out/positioned-io

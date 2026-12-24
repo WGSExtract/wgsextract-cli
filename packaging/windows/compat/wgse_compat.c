@@ -74,35 +74,6 @@ clock_t times(struct tms *buffer)
 	return clock();
 }
 
-void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
-{
-	void *p;
-	(void)addr;
-	(void)fd;
-	(void)offset;
-	if (!(flags & MAP_ANONYMOUS)) {
-		errno = ENOSYS;
-		return MAP_FAILED;
-	}
-	p = VirtualAlloc(NULL, length, MEM_RESERVE | MEM_COMMIT,
-			 prot & PROT_WRITE ? PAGE_READWRITE : PAGE_READONLY);
-	if (!p) {
-		errno = ENOMEM;
-		return MAP_FAILED;
-	}
-	return p;
-}
-
-int munmap(void *addr, size_t length)
-{
-	(void)length;
-	if (!VirtualFree(addr, 0, MEM_RELEASE)) {
-		errno = EINVAL;
-		return -1;
-	}
-	return 0;
-}
-
 int getrusage(int who, struct rusage *usage)
 {
 	FILETIME created, exited, kernel, user;
@@ -153,6 +124,72 @@ static void __cdecl ignore_invalid_fd(const wchar_t *expression, const wchar_t *
 	(void)reserved;
 }
 
+static HANDLE file_handle(int fd)
+{
+	_invalid_parameter_handler previous = _set_thread_local_invalid_parameter_handler(ignore_invalid_fd);
+	HANDLE h = (HANDLE)_get_osfhandle(fd);
+	_set_thread_local_invalid_parameter_handler(previous);
+	if (h == INVALID_HANDLE_VALUE || h == (HANDLE)(intptr_t)-2) {
+		errno = EBADF;
+		return INVALID_HANDLE_VALUE;
+	}
+	return h;
+}
+
+void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
+{
+	(void)addr;
+	if (!length || offset < 0) {
+		errno = EINVAL;
+		return MAP_FAILED;
+	}
+	if (flags & MAP_ANONYMOUS) {
+		void *p = VirtualAlloc(NULL, length, MEM_RESERVE | MEM_COMMIT,
+				       prot & PROT_WRITE ? PAGE_READWRITE : PAGE_READONLY);
+		if (p) return p;
+		errno = ENOMEM;
+		return MAP_FAILED;
+	}
+	if (prot != PROT_READ || (flags != MAP_PRIVATE && flags != MAP_SHARED)) {
+		errno = ENOSYS;
+		return MAP_FAILED;
+	}
+	HANDLE file = file_handle(fd);
+	if (file == INVALID_HANDLE_VALUE) return MAP_FAILED;
+	LARGE_INTEGER size;
+	if (!GetFileSizeEx(file, &size)) {
+		errno = positioned_errno(GetLastError());
+		return MAP_FAILED;
+	}
+	if (offset > size.QuadPart || length > (uint64_t)(size.QuadPart - offset)) {
+		errno = EINVAL;
+		return MAP_FAILED;
+	}
+	HANDLE mapping = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
+	if (!mapping) {
+		errno = positioned_errno(GetLastError());
+		return MAP_FAILED;
+	}
+	void *view = MapViewOfFile(mapping, FILE_MAP_READ, (DWORD)((uint64_t)offset >> 32),
+				   (DWORD)offset, length);
+	DWORD error = GetLastError();
+	CloseHandle(mapping);
+	if (view) return view;
+	errno = error == ERROR_MAPPED_ALIGNMENT ? EINVAL : positioned_errno(error);
+	return MAP_FAILED;
+}
+
+int munmap(void *addr, size_t length)
+{
+	MEMORY_BASIC_INFORMATION info;
+	if (!length || !VirtualQuery(addr, &info, sizeof(info)) || info.AllocationBase != addr ||
+	    !(info.Type == MEM_MAPPED ? UnmapViewOfFile(addr) : VirtualFree(addr, 0, MEM_RELEASE))) {
+		errno = EINVAL;
+		return -1;
+	}
+	return 0;
+}
+
 static ssize_t positioned_io(int fd, void *read_buf, const void *write_buf,
 			     size_t count, off_t offset, int writing)
 {
@@ -169,13 +206,8 @@ static ssize_t positioned_io(int fd, void *read_buf, const void *write_buf,
 	IO_STATUS_BLOCK status;
 	const DWORD access = writing ? FILE_WRITE_DATA : FILE_READ_DATA;
 	int saved_errno = errno;
-	_invalid_parameter_handler previous = _set_thread_local_invalid_parameter_handler(ignore_invalid_fd);
-	HANDLE h = (HANDLE)_get_osfhandle(fd);
-	_set_thread_local_invalid_parameter_handler(previous);
-	if (h == INVALID_HANDLE_VALUE || h == (HANDLE)(intptr_t)-2) {
-		errno = EBADF;
-		return -1;
-	}
+	HANDLE h = file_handle(fd);
+	if (h == INVALID_HANDLE_VALUE) return -1;
 	if (offset < 0) {
 		errno = EINVAL;
 		return -1;

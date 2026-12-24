@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -108,6 +109,34 @@ static void large_offset(int fd)
 	REQUIRE(read(fd, &ch, 1) == 1 && ch == 'H');
 }
 
+static void file_mapping(const char *path)
+{
+	const off_t offset = (off_t)UINT64_C(1) << 32;
+	int fd = open(path, O_RDONLY);
+	REQUIRE(fd >= 0);
+	const char *view = mmap(NULL, 38, PROT_READ, MAP_PRIVATE, fd, offset);
+	REQUIRE(view != MAP_FAILED);
+	REQUIRE(seek(fd, 0, SEEK_CUR) == 0);
+	REQUIRE(close(fd) == 0);
+	REQUIRE(view[37] == 'H');
+	REQUIRE(munmap((void *)view, 38) == 0);
+	REQUIRE(mmap(NULL, 38, PROT_READ, MAP_PRIVATE, fd, offset) == MAP_FAILED);
+	REQUIRE(errno == EBADF);
+#ifdef _WIN32
+	fd = open(path, O_RDONLY);
+	REQUIRE(fd >= 0);
+	REQUIRE(mmap(NULL, 39, PROT_READ, MAP_PRIVATE, fd, offset) == MAP_FAILED);
+	REQUIRE(errno == EINVAL);
+	REQUIRE(mmap(NULL, 0, PROT_READ, MAP_PRIVATE, fd, 0) == MAP_FAILED);
+	REQUIRE(errno == EINVAL);
+	REQUIRE(close(fd) == 0);
+	char *anon = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+	REQUIRE(anon != MAP_FAILED);
+	anon[0] = 'x';
+	REQUIRE(munmap(anon, 4096) == 0);
+#endif
+}
+
 static void access_errors(const char *path)
 {
 	int pipes[2];
@@ -188,6 +217,7 @@ int main(int argc, char **argv)
 	shared_cursor(fd);
 	large_offset(fd);
 	REQUIRE(close(fd) == 0);
+	file_mapping(argv[1]);
 	access_errors(argv[1]);
 #ifdef _WIN32
 	sharing_and_append(argv[1]);
