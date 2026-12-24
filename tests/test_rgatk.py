@@ -31,7 +31,7 @@ def test_2689_rgatk_managed_binary_covers_all_six_platforms() -> None:
     }
     assert set(specs) == expected
     for plat, spec in specs.items():
-        assert spec.version == "0.1.0"
+        assert spec.version == "0.2.0"
         assert len(spec.sha256) == 64
         assert spec.large is False
         assert spec.license is None
