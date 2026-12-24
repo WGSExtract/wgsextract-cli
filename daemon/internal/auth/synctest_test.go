@@ -22,7 +22,7 @@ func TestSynctestStreamExpiryCancelsDeterministically(t *testing.T) {
 		defer store.Close()
 
 		const fp = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-		summary, _, err := store.CreateSession(fp, "synctest-agent")
+		summary, _, err := store.CreateSession(fp, "synctest-agent", false)
 		if err != nil {
 			t.Fatalf("CreateSession: %v", err)
 		}
@@ -65,7 +65,7 @@ func TestSynctestRevokeRacesWithStreamExpiryTimer(t *testing.T) {
 		defer store.Close()
 
 		const fp = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-		summary, _, err := store.CreateSession(fp, "synctest-race")
+		summary, _, err := store.CreateSession(fp, "synctest-race", false)
 		if err != nil {
 			t.Fatalf("CreateSession: %v", err)
 		}

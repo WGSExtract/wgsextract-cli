@@ -180,6 +180,17 @@ also reloads the files. An invalid pair stops the remote listener from starting
 and leaves any running listener unchanged. Remove both settings and restart to
 use unencrypted HTTP (the default). Use Tailscale or a VPN for HTTP connections.
 
+When moving from HTTP to HTTPS, change the remote access password to end
+all previous sessions. Devices must sign in again over HTTPS. The app checks
+certificate dates when it loads the files. If a certificate expires while the
+app is running, it keeps serving that certificate until you reload it. Remote
+access will not start with an expired certificate.
+
+If you start `wgsextractd` manually, keep the default `--host 127.0.0.1`.
+With `--host 0.0.0.0` or `--host ::`, the separate desktop port can also
+accept remote sign-in over unencrypted HTTP, even when the remote port uses
+HTTPS.
+
 ## Users Workspace Settings (`config.toml`)
 
 Available in both Basic and Advanced mode, collapsed by default. The

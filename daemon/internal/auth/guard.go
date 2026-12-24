@@ -313,12 +313,21 @@ func ExtractNamedCookies(cookieHeader, name string) []string {
 	return values
 }
 
-// HasSessionCookie reports whether r carries at least one wgse_session cookie across all Cookie header fields.
-func HasSessionCookie(r *http.Request) bool {
-	return len(ExtractNamedCookies(CookieHeaderValue(r), RemoteSessionCookie)) > 0
+// Keep HTTP's existing name. Browsers won't let HTTP replace a Secure
+// cookie with the same name, even when the listener switches back to HTTP.
+func sessionCookieName(https bool) string {
+	if https {
+		return "__Host-" + RemoteSessionCookie
+	}
+	return RemoteSessionCookie
 }
 
-// HasRemoteSessionCookie is true when a request carries a wgse_session cookie on non-desktop traffic
+// HasSessionCookie checks all Cookie header fields for this transport.
+func HasSessionCookie(r *http.Request) bool {
+	return len(ExtractNamedCookies(CookieHeaderValue(r), sessionCookieName(IsHTTPSRequest(r)))) > 0
+}
+
+// HasRemoteSessionCookie is true when a request carries a session cookie on non-desktop traffic
 // (remote listener, forwarded proxy traffic, or non-loopback host/socket) (#2647).
 func HasRemoteSessionCookie(r *http.Request, listenPort int) bool {
 	return !IsLocalDesktopRequest(r, listenPort) && HasSessionCookie(r)
@@ -438,11 +447,11 @@ func mediaType(headerVal string) string {
 	return strings.ToLower(strings.TrimSpace(first))
 }
 
-// BuildSessionCookie builds an HttpOnly SameSite=Strict wgse_session cookie.
+// BuildSessionCookie builds an HttpOnly SameSite=Strict session cookie.
 func BuildSessionCookie(value string, https, clear bool) *http.Cookie {
 	if clear {
 		return &http.Cookie{
-			Name:     RemoteSessionCookie,
+			Name:     sessionCookieName(https),
 			Value:    "",
 			Path:     "/",
 			MaxAge:   -1,
@@ -452,7 +461,7 @@ func BuildSessionCookie(value string, https, clear bool) *http.Cookie {
 		}
 	}
 	return &http.Cookie{
-		Name:     RemoteSessionCookie,
+		Name:     sessionCookieName(https),
 		Value:    value,
 		Path:     "/",
 		MaxAge:   int(sessionLifetime.Seconds()),

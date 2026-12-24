@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"slices"
@@ -18,6 +20,20 @@ const (
 	autoPortSearchLimit = 32
 	addressRefreshTTL   = 10 * time.Second
 )
+
+// net/http logs every rejected TLS handshake, including plaintext requests.
+// Keep other server diagnostics on the default logger, as with a nil ErrorLog.
+type remoteServerLog struct{}
+
+func (remoteServerLog) Write(line []byte) (int, error) {
+	if bytes.HasPrefix(line, []byte("http: TLS handshake error from ")) {
+		return len(line), nil
+	}
+	if err := log.Output(2, string(line)); err != nil {
+		return 0, err
+	}
+	return len(line), nil
+}
 
 // RemoteListenerStatus reports the active remote listener state and URLs.
 type RemoteListenerStatus struct {
@@ -312,6 +328,7 @@ func (rl *RemoteListener) syncBeforeSwitch(opts RemoteListenerSyncOptions, commi
 	// long-lived SSE event streams and large viewer byte-range downloads.
 	srv := &http.Server{
 		Handler:           rl.taggedHandler(),
+		ErrorLog:          log.New(remoteServerLog{}, "", 0),
 		ReadHeaderTimeout: rl.readHeaderTimeout,
 		IdleTimeout:       rl.idleTimeout,
 		MaxHeaderBytes:    rl.maxHeaderBytes,

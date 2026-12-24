@@ -112,6 +112,17 @@ its password. It does not monitor the files or renew certificates. If either
 file is missing or invalid, remote access cannot start. A failed change leaves
 the previous listener running with its previous settings.
 
+When moving from HTTP to HTTPS, change the remote access password to end
+all previous sessions. Devices must sign in again over HTTPS. The app checks
+certificate dates when it loads the files. If a certificate expires while the
+app is running, it keeps serving that certificate until you reload it. Remote
+access will not start with an expired certificate.
+
+If you start `wgsextractd` manually, keep the default `--host 127.0.0.1`.
+With `--host 0.0.0.0` or `--host ::`, the separate desktop port can also
+accept remote sign-in over unencrypted HTTP, even when the remote port uses
+HTTPS.
+
 ## HTTP job history
 
 The HTTP job server keeps the latest 100 finished jobs with their logs.

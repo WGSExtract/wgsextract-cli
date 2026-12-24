@@ -1413,12 +1413,12 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.sessions.DestroyActiveStreams()
 	}
 
-	// Exact #2647 boundary: ONLY authenticate wgse_session on non-desktop traffic
+	// Exact #2647 boundary: ONLY authenticate session cookies on non-desktop traffic
 	// (remote listener, forwarded headers, or non-loopback). Direct loopback desktop
-	// requests never use a port-shared wgse_session cookie for authorization except in /logout.
+	// requests never use a port-shared session cookie for authorization except in /logout.
 	var remoteSession *auth.SessionSummary
 	if !desktopAuthenticated && !suppressedBeforeAuth && remoteConfig.Enabled && remoteConfig.PasswordHash != "" && auth.HasRemoteSessionCookie(r, listenPort) {
-		if sess, ok := s.sessions.AuthenticateCookieHeader(auth.CookieHeaderValue(r), auth.PasswordFingerprint(remoteConfig.PasswordHash)); ok {
+		if sess, ok := s.sessions.AuthenticateCookieHeader(auth.CookieHeaderValue(r), auth.PasswordFingerprint(remoteConfig.PasswordHash), auth.IsHTTPSRequest(r)); ok {
 			remoteSession = &sess
 		}
 	}

@@ -91,6 +91,12 @@ func TestRemoteTLSLiveApplyAndRollback(t *testing.T) {
 	log.SetOutput(&logs)
 	defer func() {
 		log.SetOutput(previousOutput)
+		if !strings.Contains(logs.String(), "server diagnostic") {
+			t.Error("missing non-handshake server diagnostic")
+		}
+		if strings.Contains(logs.String(), "http: TLS handshake error from ") {
+			t.Error("plaintext probe generated a TLS handshake log entry")
+		}
 		if strings.Contains(logs.String(), secret) || strings.Contains(logs.String(), "PRIVATE KEY") {
 			t.Error("private key logged")
 		}
@@ -168,6 +174,7 @@ func TestRemoteTLSLiveApplyAndRollback(t *testing.T) {
 	if data["remoteTLS"] != true || !strings.Contains(fmt.Sprint(data["remoteUrls"]), fmt.Sprintf("https://[::1]:%d/", port)) {
 		t.Fatalf("bad TLS status: %+v", data)
 	}
+	log.New(remoteServerLog{}, "", 0).Println("server diagnostic")
 	// A TLS listener must not dispatch plaintext requests to the application.
 	response, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/remote-access/status", port))
 	if err == nil {

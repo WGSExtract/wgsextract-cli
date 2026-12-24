@@ -306,7 +306,8 @@ func (s *Server) handleRemoteLogin(w http.ResponseWriter, r *http.Request, info 
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusUnauthorized, Message: "Incorrect password.", Code: "invalid_password"}, false)
 		return
 	}
-	sess, cookieVal, err := s.sessions.CreateSession(currentFingerprint, r.Header.Get("User-Agent"))
+	https := auth.IsHTTPSRequest(r)
+	sess, cookieVal, err := s.sessions.CreateSession(currentFingerprint, r.Header.Get("User-Agent"), https)
 	s.remoteTransitionMu.Unlock()
 	if err != nil {
 		writeHTTPError(w, err, false)
@@ -318,7 +319,7 @@ func (s *Server) handleRemoteLogin(w http.ResponseWriter, r *http.Request, info 
 		writeHTTPError(w, auth.RemoteAccessSuppressedError(), false)
 		return
 	}
-	http.SetCookie(w, auth.BuildSessionCookie(cookieVal, auth.IsHTTPSRequest(r), false))
+	http.SetCookie(w, auth.BuildSessionCookie(cookieVal, https, false))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,
 		"session":       sess,
@@ -347,7 +348,7 @@ func (s *Server) handleRemoteLogout(w http.ResponseWriter, r *http.Request, info
 		if info.config.PasswordHash != "" {
 			fp = auth.PasswordFingerprint(info.config.PasswordHash)
 		}
-		if err := s.sessions.RevokeFromCookieHeader(auth.CookieHeaderValue(r), fp); err != nil {
+		if err := s.sessions.RevokeFromCookieHeader(auth.CookieHeaderValue(r), fp, auth.IsHTTPSRequest(r)); err != nil {
 			writeHTTPError(w, err, false)
 			return
 		}
