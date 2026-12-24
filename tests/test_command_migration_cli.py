@@ -2977,6 +2977,26 @@ def test_3074_marker_that_cannot_be_opened_or_is_too_large_is_refused(
         command_migration.refuse_newer_data(tmp_path)
 
 
+def test_3074_marker_hidden_by_an_access_error_is_refused_without_dir_fd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import folder_scope
+
+    marker = tmp_path / MARKER_FILENAME
+    marker.write_bytes(_marker_json(_CURRENT + 1))
+    monkeypatch.setattr(folder_scope, "supports_safe_dir_fd_links", lambda: False)
+    real_lstat = os.lstat
+
+    def denied(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if Path(path).name == MARKER_FILENAME:
+            raise PermissionError(13, "Access is denied", str(path))
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", denied)
+    with pytest.raises(command_migration.SavedDataError):
+        command_migration.refuse_newer_data(tmp_path)
+
+
 def test_3074_marker_replaced_while_it_is_read_is_read_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

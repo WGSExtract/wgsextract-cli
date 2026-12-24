@@ -820,8 +820,12 @@ def _read_anchored_marker(path: Path) -> bytes | None:
     if sys.platform == "win32" or not supports_safe_dir_fd_links():
         # Windows can't open network folders component by component.
         anchored = root / path.name
-        if not os.path.lexists(anchored):
+        try:
+            os.lstat(anchored)
+        except (FileNotFoundError, NotADirectoryError):
             return None
+        # Any other error (access denied, network failure) must refuse writes,
+        # never read as "no marker".
         raw = _read_regular_file_bytes(anchored, max_bytes=_MAX_MARKER_READ_BYTES)
         if raw is None:
             raise OSError(f"Not a readable file: {path}")
