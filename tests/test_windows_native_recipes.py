@@ -21,9 +21,11 @@ _EXPRESSION = re.compile(
         "windows/recipes/samtools",
         "windows/recipes/bcftools",
         "windows/recipes/htslib",
+        "windows/recipes/bwa-mem3",
         "windows-arm64/recipes/samtools",
         "windows-arm64/recipes/bcftools",
         "windows-arm64/recipes/htslib",
+        "windows-arm64/recipes/bwa-mem3",
         "glimpse2",
     ],
 )

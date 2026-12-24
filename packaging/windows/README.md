@@ -224,6 +224,25 @@ for the matched-machine benchmarks and record hashes.
 
 ## Building
 
+### Experimental wgse-bwa-mem3
+
+Use `rattler-build build --experimental --recipe-dir packaging/windows/recipes/bwa-mem3 --target-platform win-64 --output-dir out/conda`
+with the MSYS2 UCRT64 packages above. For native ARM64, use
+`packaging/windows-arm64/recipes/bwa-mem3` and `--target-platform win-arm64`
+with the [ARM64 toolchain](../windows-arm64/README.md). Both recipes need
+Git for the compact source patches. The ARM64 build uses clang-cl, either
+with Visual Studio or with Ninja and lld-link.
+
+The package installs `wgse-bwa-mem3` and `wgse-bwa-mem3-compact`. The x64
+launcher checks for AVX2 before calling the aligner. The stock mapper
+dispatches AVX2 or AVX-512BW kernels on x64 and NEON kernels on ARM64.
+The Windows builds accept files and standard input, not POSIX pipes,
+network URLs or the `shm` command. The recipe runs both mappers under a
+900 MiB process limit with Unicode paths longer than 4,200 characters,
+checks reference-start coordinates and index replacement, and compares
+ordered paired records, including rescued mates, against the macOS CPU
+build. Compact supports only `--compat=bwa-mem`.
+
 ### wgse-bwa (Windows x86-64)
 
 `wgse-bwa` is built from a separate recipe. The default win-64 Pixi environment

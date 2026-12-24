@@ -1,0 +1,76 @@
+"""Install the two CPU binaries only after they pass the Windows recipe gates."""
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[4]
+sys.path[:0] = [
+    str(REPO / folder)
+    for folder in (
+        "src",
+        "packaging/windows",
+        "packaging/windows/tests",
+        "packaging/windows-arm64/tests",
+        "native/tests",
+    )
+]
+
+from bwa_smoke import limit_child_memory  # noqa: E402
+from mem3_records import check  # noqa: E402
+from test_mem2_contig_start import _check, _inputs  # noqa: E402
+from windows_manifest import embed, verify_binary_unchanged  # noqa: E402
+
+from wgsextract_cli.core.windows_arm64 import pe_machine  # noqa: E402
+
+
+def qualify(build: Path, destination: Path, root: Path, arch: str) -> None:
+    destination.mkdir(exist_ok=True, parents=True)
+    stock = destination / "wgse-bwa-mem3.exe"
+    compact = destination / "wgse-bwa-mem3-compact.exe"
+    for binary, version in (
+        (stock, b"wgse-bwa-mem3 0.4.2; bwa-mem3 0.16.0"),
+        (compact, b"0.16.0-compact"),
+    ):
+        original = build / binary.name
+        shutil.copyfile(original, binary)
+        embed(binary)
+        verify_binary_unchanged(original.read_bytes(), binary.read_bytes())
+        if pe_machine(binary) != {"arm64": 0xAA64, "x64": 0x8664}[arch]:
+            raise AssertionError(f"Wrong architecture: {binary}")
+        if subprocess.check_output([binary, "version"], timeout=30).strip() != version:
+            raise AssertionError(f"Wrong version: {binary}")
+        caps = json.loads(
+            subprocess.check_output([binary, "capabilities", "--json"], timeout=30)
+        )
+        if caps["cpu_available"] is not True or caps["qualified"] is not False:
+            raise AssertionError(f"Unexpected CPU qualification: {caps}")
+    limit_child_memory(900)
+    check(stock, root / "pairs", compact)
+    long = root / "référence-日本"
+    while len(str(long.absolute())) <= 4200:
+        long /= "long-path-" + "x" * 70
+    check(stock, long, compact)
+    ref, reads, offsets = _inputs(root / "contig-start")
+    subprocess.run([stock, "index", ref], check=True, timeout=90)
+    for binary, mode in ((stock, "--compat=bwa-mem2"), (compact, "--compat=bwa-mem")):
+        result = subprocess.check_output([binary, "mem", mode, ref, reads], timeout=90)
+        _check(
+            [r for r in result.decode("ascii").splitlines() if not r.startswith("@")],
+            offsets,
+        )
+    subprocess.run([stock, "re-sa", "-u", "4", ref], check=True, timeout=90)
+    resampled = subprocess.check_output(
+        [stock, "mem", "--compat=bwa-mem2", ref, reads], timeout=90
+    )
+    _check(
+        [r for r in resampled.decode("ascii").splitlines() if not r.startswith("@")],
+        offsets,
+    )
+    print(f"{arch}: stock and compact passed under a 900 MiB process cap")
+
+
+if __name__ == "__main__":
+    qualify(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])

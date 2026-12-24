@@ -1,0 +1,57 @@
+context:
+  upstream: ${{ load_from_file("../../upstream.yaml").bwa_mem3 }}
+  hts: ${{ load_from_file("../../upstream.yaml").hts_124.htslib }}
+
+package:
+  name: wgse-bwa-mem3
+  version: "0.4.2"
+
+source:
+  - path: ../../../../LICENSE
+  - url: ${{ upstream.url }}
+    sha256: ${{ upstream.sha256 }}
+    target_directory: bwa-mem3-0.16.0
+  - url: ${{ upstream.libsais.url }}
+    sha256: ${{ upstream.libsais.sha256 }}
+    target_directory: sais
+  - url: ${{ upstream.zlib_ng.url }}
+    sha256: ${{ upstream.zlib_ng.sha256 }}
+    target_directory: zng
+  - url: ${{ hts.url }}
+    sha256: ${{ hts.sha256 }}
+    target_directory: hts
+    patches:
+      - ../htslib/patches/0001-bounded-cram-stop-copy.patch
+      - ../htslib/patches/0002-vector-bam-sequence-packing.patch
+      - ../htslib/patches/0003-reuse-cram-buffers.patch
+      - ../htslib/patches/0004-cram-reference-paths.patch
+
+build:
+  number: 0
+  string: win64_wgse_${{ build_number }}
+  script:
+    env:
+      MSYS2_ROOT: ${{ env.get("MSYS2_ROOT", default="C:\\msys64") }}
+    content:
+      - '"%MSYS2_ROOT%\usr\bin\bash.exe" "%RECIPE_DIR%\build.sh"'
+
+requirements:
+  build:
+    - python 3.13.*
+
+tests:
+  - script:
+      - wgse-bwa-mem3 --version
+      - wgse-bwa-mem3 capabilities --json
+      - wgse-bwa-mem3-compact version
+
+about:
+  homepage: https://github.com/WGSExtract/wgsextract-cli/tree/main/native
+  license: GPL-3.0-or-later
+  license_file:
+    - LICENSE
+    - bwa-mem3-0.16.0/LICENSE
+    - hts/LICENSE
+    - sais/LICENSE
+    - zng/LICENSE.md
+  summary: Experimental Windows x64 bwa-mem3 0.16.0 CPU mappers (AVX2 and AVX-512BW).

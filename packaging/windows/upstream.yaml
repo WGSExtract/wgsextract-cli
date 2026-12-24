@@ -11,6 +11,12 @@ bwa_mem2:
 bwa_mem3:
   url: https://github.com/fg-labs/bwa-mem3/archive/refs/tags/v0.16.0.tar.gz
   sha256: 28f7e4be7cf359e97b59f2925bb67b27905058c13e6c8af08507b13f2c10662c
+  libsais:
+    url: https://github.com/IlyaGrebnov/libsais/archive/1a696e600ec62ef7900d77c00af6d76983f7a658.tar.gz
+    sha256: b04859f4f312bfe91a18c7973be1c2c7487f6871ae49fcce5d7572cf541c9816
+  zlib_ng:
+    url: https://github.com/zlib-ng/zlib-ng/archive/860e4cff7917d93f54f5d7f0bc1d0e8b1a3cb988.tar.gz
+    sha256: 97f98a25fc3e27cda4f6972dbdac9db15175969e766e17c3db67d0dab897dcec
 minimap2:
   version: "2.31"
   url: https://github.com/lh3/minimap2/archive/refs/tags/v2.31.tar.gz

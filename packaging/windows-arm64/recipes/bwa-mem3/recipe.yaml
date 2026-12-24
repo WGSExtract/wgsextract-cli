@@ -1,0 +1,55 @@
+context:
+  upstream: ${{ load_from_file("../../../windows/upstream.yaml").bwa_mem3 }}
+  hts: ${{ load_from_file("../../../windows/upstream.yaml").hts_124.htslib }}
+
+package:
+  name: wgse-bwa-mem3
+  version: "0.4.2"
+
+source:
+  - path: ../../../../LICENSE
+  - url: ${{ upstream.url }}
+    sha256: ${{ upstream.sha256 }}
+    target_directory: bwa-mem3-0.16.0
+  - url: ${{ upstream.libsais.url }}
+    sha256: ${{ upstream.libsais.sha256 }}
+    target_directory: sais
+  - url: ${{ upstream.zlib_ng.url }}
+    sha256: ${{ upstream.zlib_ng.sha256 }}
+    target_directory: zng
+  - url: https://github.com/DLTcollab/sse2neon/archive/92f6de174717aef09033ad21568d5bb9e5470404.tar.gz
+    sha256: c6b1abea2debdd534a3845e9079a99cac1c585ded4f8822676e6734ff3d55acb
+    target_directory: neon
+  - url: ${{ hts.url }}
+    sha256: ${{ hts.sha256 }}
+    target_directory: hts
+    patches:
+      - ../../../windows/recipes/htslib/patches/0001-bounded-cram-stop-copy.patch
+      - ../../../windows/recipes/htslib/patches/0002-vector-bam-sequence-packing.patch
+      - ../../../windows/recipes/htslib/patches/0003-reuse-cram-buffers.patch
+      - ../htslib/patches/0001-character-device-flush.patch
+      - ../../../windows/recipes/htslib/patches/0004-cram-reference-paths.patch
+
+build:
+  number: 0
+  string: wgse_arm64_${{ build_number }}
+  script:
+    - 'pwsh.exe -NoProfile -File "%RECIPE_DIR%\build.ps1"'
+
+tests:
+  - script:
+      - wgse-bwa-mem3 --version
+      - wgse-bwa-mem3 capabilities --json
+      - wgse-bwa-mem3-compact version
+
+about:
+  homepage: https://github.com/WGSExtract/wgsextract-cli/tree/main/native
+  license: GPL-3.0-or-later
+  license_file:
+    - LICENSE
+    - bwa-mem3-0.16.0/LICENSE
+    - hts/LICENSE
+    - sais/LICENSE
+    - zng/LICENSE.md
+    - neon/LICENSE
+  summary: Experimental Windows ARM64 bwa-mem3 0.16.0 CPU mappers (NEON).
