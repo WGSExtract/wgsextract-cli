@@ -804,17 +804,19 @@ def _is_windows_ntstatus_crash(exit_code: int) -> bool:
     )
 
 
-def _pytest_env(tree: Path, pycache_prefix: Path) -> dict[str, str]:
+def _pytest_env(
+    tree: Path, pycache_prefix: Path, *, root_on_path: bool = True
+) -> dict[str, str]:
     env = dict(os.environ)
     for key in list(env):
         if (
             key.upper() if sys.platform == "win32" else key
         ) in _BLOCKED_PYTEST_ENV_VARS:
             del env[key]
-    # Only `src` must beat the environment's editable install in every child process.
-    # The tree itself is on sys.path through `python -m pytest`; exporting it would
-    # shadow `scripts` or `tests` in a checkout that a test stages elsewhere.
-    env["PYTHONPATH"] = str(tree / "src")
+    paths = [tree / "src"]
+    if root_on_path:
+        paths += [tree, tree / "tests"]
+    env["PYTHONPATH"] = os.pathsep.join(map(str, paths))
     # A private empty pycache prefix makes Python ignore any pre-existing stale
     # in-tree `.pyc` files without mutating `<tree>/__pycache__`.
     env["PYTHONPYCACHEPREFIX"] = str(pycache_prefix)
@@ -832,6 +834,7 @@ def run_pytest(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     extra_args: Sequence[str] = (),
     call_only: bool = False,
+    root_on_path: bool = True,
 ) -> ReplayRunResult:
     # Pytest builds node IDs relative to rootdir, but cwd follows symlinks.
     tree = tree.resolve()
@@ -867,7 +870,7 @@ def run_pytest(
         dir=basetemp_resolved.parent,
         ignore_cleanup_errors=True,
     ) as pycache_dir:
-        env = _pytest_env(tree, Path(pycache_dir))
+        env = _pytest_env(tree, Path(pycache_dir), root_on_path=root_on_path)
         original_collection_errors: tuple[tuple[str, str, str], ...] = ()
         excluded_modules: set[str] = set()
         for replay in range(2):
@@ -1240,7 +1243,6 @@ def _parallel_pytest_args(
 # Reports, for each [module, name] pair, whether this tree can import it.
 _IMPORT_PROBE = """
 import importlib, json, sys
-sys.path[1:1] = ["tests"]
 results = []
 for module, name in json.loads(sys.argv[1]):
     try:
@@ -1399,6 +1401,61 @@ def _rerun_without_missing_imports(
         f"({', '.join(dropped[:5])})."
     )
     return replace(parent_run, failed=parent_run.failed | rerun.clean_failed)
+
+
+def _without_path_failures(
+    head_tree: Path,
+    head_run: ReplayRunResult,
+    targets: Sequence[str],
+    plan: _OverlayPlan,
+    *,
+    tmp: Path,
+    python_executable: str,
+    deadline: float,
+) -> ReplayRunResult:
+    """Set aside HEAD failures that only this check's PYTHONPATH causes.
+
+    With the repository root on PYTHONPATH, a test that runs a staged copy of
+    `scripts` imports the real one instead and fails. If every failure passes
+    without that entry, the cases are dropped from the HEAD run. They then count
+    neither as a failure nor, because no HEAD pass is recorded, as red.
+    """
+    remaining = deadline - time.monotonic()
+    if (
+        not head_run.failed
+        or head_run.timed_out
+        or head_run.collection_errors
+        or head_run.runner_errors
+        or head_run.exit_code != 1
+        or remaining <= 0
+    ):
+        return head_run
+    modules = {case[0] for case in head_run.failed}
+    retried = [
+        target
+        for target in targets
+        if any(
+            module == name or module.startswith(name + ".")
+            for name in [
+                target.partition("::")[0].removesuffix(".py").replace("/", ".")
+            ]
+            for module in modules
+        )
+    ]
+    rerun = run_pytest(
+        head_tree,
+        retried,
+        junit_path=tmp / "head-path.xml",
+        basetemp=tmp / "head-path-tmp",
+        python_executable=python_executable,
+        timeout=remaining,
+        root_on_path=False,
+    )
+    if not rerun.passed_cleanly or not head_run.failed <= rerun.clean_passed:
+        return head_run
+    names = ", ".join("::".join(case) for case in sorted(head_run.failed)[:5])
+    plan.notes.append(f"Set aside, failed only with this check's PYTHONPATH: {names}.")
+    return replace(head_run, failed=frozenset(), exit_code=0)
 
 
 def _is_clean_head(repo: Path, head_sha: str) -> bool:
@@ -1609,6 +1666,7 @@ def _run_verification_with_head(
     python_head: ReplayRunResult | None = None
     python_parent: ReplayRunResult | None = None
     if python_targets:
+        deadline = time.monotonic() + timeout
         python_head = run_pytest(
             head_tree,
             python_targets,
@@ -1616,6 +1674,15 @@ def _run_verification_with_head(
             basetemp=tmp / "head-tmp",
             python_executable=python_executable,
             timeout=timeout,
+        )
+        python_head = _without_path_failures(
+            head_tree,
+            python_head,
+            python_targets,
+            plan,
+            tmp=tmp,
+            python_executable=python_executable,
+            deadline=deadline,
         )
         if _head_run_failed(python_head):
             return evaluate_red_green(

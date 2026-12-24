@@ -2803,8 +2803,36 @@ def test_3047_fixture_repo_missing_import_never_supplies_red(
     assert (verdict.outcome, verdict.classification) == ("fail", "red-green-collection")
 
 
-def test_3047_fixture_repo_keeps_its_root_out_of_child_import_paths(
-    tmp_path: Path,
+_STAGED_TEST = (
+    "import subprocess\nimport sys\n\n"
+    "from demo.calc import add\n\n"
+    "def test_staged_scripts(tmp_path):\n"
+    "    staged = tmp_path / 'scripts'\n"
+    "    staged.mkdir()\n"
+    "    (staged / '__init__.py').touch()\n"
+    "    (staged / 'origin.py').write_text('NAME = 2')\n"
+    "    (staged / 'run.py').write_text(\n"
+    "        'import sys; sys.path.append(sys.argv[1])\\n'\n"
+    "        'from scripts.origin import NAME; print(NAME)'\n"
+    "    )\n"
+    "    output = subprocess.check_output(\n"
+    "        [sys.executable, str(staged / 'run.py'), str(tmp_path)], text=True\n"
+    "    )\n"
+    "    assert (output.strip(), add(2, 3)) == ('2', 5)\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("other_test", "classification"),
+    [
+        ("def test_sum():\n    assert add(2, 3) == 5\n", "red-green"),
+        ("def test_zero():\n    assert add(5, 0) == 5\n", "green-green"),
+        ("def test_sum():\n    assert add(2, 3) == 6\n", "head-failed"),
+    ],
+    ids=["another-test-is-red", "no-other-red", "another-test-fails-on-head"],
+)
+def test_3047_fixture_repo_sets_aside_failures_caused_by_its_own_import_path(
+    tmp_path: Path, other_test: str, classification: str
 ) -> None:
     repo, _ = _make_fixture_repo(tmp_path)
     _write_files(repo, {"scripts/__init__.py": "", "scripts/origin.py": "NAME = 1\n"})
@@ -2813,27 +2841,7 @@ def test_3047_fixture_repo_keeps_its_root_out_of_child_import_paths(
         repo,
         {
             "src/demo/calc.py": _FIXED_ADD,
-            "tests/test_staged.py": (
-                "import subprocess\nimport sys\n\n"
-                "from demo.calc import add\n"
-                "from scripts import origin\n\n"
-                "def test_staged_scripts(tmp_path):\n"
-                "    staged = tmp_path / 'scripts'\n"
-                "    staged.mkdir()\n"
-                "    (staged / '__init__.py').touch()\n"
-                "    (staged / 'origin.py').write_text('NAME = 2')\n"
-                "    (staged / 'run.py').write_text(\n"
-                "        'import sys; sys.path.append(sys.argv[1])\\n'\n"
-                "        'from demo.calc import add\\n'\n"
-                "        'from scripts.origin import NAME; print(NAME, add(2, 3))'\n"
-                "    )\n"
-                "    output = subprocess.check_output(\n"
-                "        [sys.executable, str(staged / 'run.py'), str(tmp_path)], text=True\n"
-                "    )\n"
-                "    assert origin.NAME == 1\n"
-                "    assert output.split() == ['2', str(add(2, 3))]\n"
-                "    assert add(2, 3) == 5\n"
-            ),
+            "tests/test_staged.py": f"{_STAGED_TEST}\n{other_test}",
         },
     )
     head = _commit(repo, "fix add and test a staged checkout")
@@ -2842,7 +2850,8 @@ def test_3047_fixture_repo_keeps_its_root_out_of_child_import_paths(
         repo=repo, base=base, head=head, python_executable=sys.executable
     )
 
-    assert verdict.classification == "red-green", verdict.summary
+    assert verdict.classification == classification, verdict.summary
+    assert not any("test_staged_scripts" in case for case in verdict.red_tests)
 
 
 def test_3047_fixture_repo_uncommitted_overlay_never_supplies_red(

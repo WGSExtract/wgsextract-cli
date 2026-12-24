@@ -372,7 +372,9 @@ it.
   PR adds, the job removes those imports from the parent's copy and runs the
   selected tests that neither use nor mention the names, inside the same 120 s
   budget. Only a failure in such a test's body counts; a test that needs the new
-  name never runs there, so the missing name can't supply red. No selected
+  name never runs there, so the missing name can't supply red. A head
+  failure that disappears once the repository root is off `PYTHONPATH` comes
+  from the check itself: that case is set aside and counts neither way. No selected
   tests, all eligible tests passing on both sides, skipped tests without a
   matching red, moved or cosmetically edited GUI cases, and unresolved GUI
   declarations (such as dynamically named top-level tests, `describe`/`it`
