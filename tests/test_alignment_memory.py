@@ -1003,6 +1003,43 @@ def test_minimap2_saved_index_changes_only_build_peak(
     )
 
 
+@pytest.mark.parametrize(
+    ("remaining", "bounded"), [(13 * GIB - 1, True), (13 * GIB, False)]
+)
+def test_saved_ont_batch_respects_windows_job_headroom(monkeypatch, remaining, bounded):
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 32 * GIB)
+    _windows_commit(
+        monkeypatch, 32 * GIB, _windows_job.JobMemory(remaining + 2 * GIB, 2 * GIB)
+    )
+    assert alignment_memory.needs_small_ont_batch() is bounded
+
+
+def test_small_ont_batch_credits_only_measured_mapping_savings(tmp_path):
+    ref = _hs38(tmp_path)
+
+    def estimate(preset, bounded, size=ONT_CRAM_BYTES):
+        return alignment_memory.estimate_mapping_memory(
+            ref,
+            "minimap2",
+            threads="4",
+            memory="64M",
+            samblaster=False,
+            preset=preset,
+            saved_index=True,
+            input_bytes=size,
+            small_ont_batch=bounded,
+        )
+
+    default = estimate("map-ont", False)
+    bounded = estimate("map-ont", True)
+    assert default.working - bounded.working == GIB
+    assert bounded.index_resident == default.index_resident
+    assert bounded.total > 8.5 * GIB
+    assert estimate("map-ont", True, 100) == estimate("map-ont", False, 100)
+    for preset in ("sr", "map-hifi", "map-pb"):
+        assert estimate(preset, True) == estimate(preset, False)
+
+
 def test_minimap2_no_saved_hifi_discount_and_low_memory_advice(tmp_path, monkeypatch):
     ref = _hs38(tmp_path)
     options = {"samblaster": False, "threads": "2", "memory": "64M", "input_bytes": 100}
