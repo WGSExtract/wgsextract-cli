@@ -84,6 +84,12 @@ def main() -> None:
             failures.append(case)
         if case == "readback-cut" and rows != 2:
             raise AssertionError("readback fault must remove exactly one complete line")
+        if (
+            case == "large-write"
+            and child.returncode
+            and "Cannot write phase switches" not in text
+        ):
+            raise AssertionError("large case must reach the row-write check")
         print(results[-1], flush=True)
     (root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     if failures:

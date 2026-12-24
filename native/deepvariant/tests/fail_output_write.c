@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -103,4 +104,11 @@ int fclose(FILE* stream) {
     report("INJECTED_ONE_CLOSE_EBADF\n");
   }
   return real_fclose(stream);
+}
+
+// ofstream uses writev for full buffers and write for the final flush.
+ssize_t writev(int fd, const struct iovec* vectors, int count) {
+  if (inject(fd)) return -1;
+  ssize_t (*real_writev)(int, const struct iovec*, int) = dlsym(RTLD_NEXT, "writev");
+  return real_writev(fd, vectors, count);
 }
