@@ -37,14 +37,13 @@ else()
     mem3_replace(fastmap.cpp "#ifdef _WIN32\n    __cpuid(" "#ifdef _MSC_VER\n    __cpuid(")
 endif()
 
-# The UCRT's st_ino is always zero. The Windows pread shim already reopens
-# the original handle per read; never risk splicing in a replaced index.
+mem3_replace(FMI_search.cpp "#include <sys/mman.h>" "#include \"index_handles.h\"\n#include <sys/mman.h>")
 mem3_replace(FMI_search.cpp "int fd = open(path, O_RDONLY | O_CLOEXEC);"
-    "(void)path; return shared_fd;\n#if !defined(_WIN32)\n    int fd = open(path, O_RDONLY | O_CLOEXEC);")
+    "#ifdef _WIN32\n    (void)path; return wgse_worker_fd(shared_fd);\n#else\n    int fd = open(path, O_RDONLY | O_CLOEXEC);")
 mem3_replace(FMI_search.cpp "return fd;\n}\n\nvoid *pread_chunk_worker"
     "return fd;\n#endif\n}\n\nvoid *pread_chunk_worker")
 # Preserve the destination ACL at publication rather than using POSIX mode bits.
-mem3_replace(bwtindex.cpp "#include <sys/mman.h>" "#include <sys/mman.h>\n#include \"resample.h\"")
+mem3_replace(bwtindex.cpp "#include <sys/mman.h>" "#include <sys/mman.h>\n#include \"index_handles.h\"")
 mem3_replace(bwtindex.cpp "int fd = open(cp_path, O_RDONLY);" "int fd = wgse_open_resample(cp_path);")
 mem3_replace(fm_index_writer.cpp "mode_t publish_mode = 0644;" "#if !defined(_WIN32)\n    mode_t publish_mode = 0644;")
 mem3_replace(fm_index_writer.cpp "if (ftruncate(fd, total_bytes) != 0) {"
