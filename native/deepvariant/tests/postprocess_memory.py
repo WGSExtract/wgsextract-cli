@@ -61,6 +61,8 @@ def main() -> None:
             raise AssertionError(f"{name}: expected 720000 records, got {count}")
     (root / "memory.json").write_text(json.dumps(peaks, indent=2) + "\n")
     print(peaks, flush=True)
+    if peaks["candidate"] > 256 * 1024:
+        raise AssertionError("gVCF postprocess exceeded the 256 MiB fixture ceiling")
     if peaks["candidate"] * 2 >= peaks["baseline"]:
         raise AssertionError("gVCF postprocess retained whole-genome variant memory")
 

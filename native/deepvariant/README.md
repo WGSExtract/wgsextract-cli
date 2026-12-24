@@ -108,9 +108,16 @@ google/deepvariant#1085) with the patches in [`patches/`](patches):
   plus the largest parsed contig. Calling and merge order are unchanged.
   HG002 chr20 postprocess peak RSS fell from **877,500 to 824,544 KiB** with
   byte-identical VCF and gVCF. The 24-contig synthetic memory regression is
-  not a whole-genome estimate; whole-genome proof is pending. CLI preflight
-  retains the old conservative gVCF surcharge until genome measurements
-  establish an allowance for builds starting at 0.4.2.
+  not a whole-genome estimate. A subsequent whole-genome postprocess run
+  completed in 605.3 s with peak RSS 3,990,448 KiB under a 4 GiB hard cap;
+  memory.high reclaim may have affected both time and peak, so this is not
+  an uncapped measurement. Whole-genome GIAB v4.2.1 scoring on confident
+  autosomes gave SNP precision/recall/F1 0.9989/0.9940/0.9964 and indel
+  0.9979/0.9936/0.9958 (PASS calls, no extra QUAL threshold). Make_examples
+  and inference used the original ARM package; postprocessing used b0c33fed9.
+  This is not an old/new whole-genome byte comparison. CLI preflight
+  is unchanged for now; a version-aware allowance for builds starting at
+  0.4.2 still needs measurement margin and regression tests.
 
 Standalone postprocessing uses `<output_vcf>.variants.tmp.tfrecord` beside
 its output. A failed check, signal or OOM can leave that spool and partial
@@ -637,3 +644,48 @@ libssw and sse2neon (MIT). The Linux packages link their dependencies from
 conda-forge, whose packages carry their own licences: ONNX Runtime (MIT), and
 in the CUDA build NVIDIA's CUDA runtime, cuBLAS and cuDNN (NVIDIA's
 redistributable licences), which conda-forge distributes.
+
+### Postprocess release gates (0.4.2)
+
+Before publishing a changed postprocess package, run these **manual release
+gates** on Linux under the host's resource coordinator. Retain the baseline
+binary, commands, hashes, logs and RSS JSON with the release evidence. These
+are not run by `linux_deepvariant.yml`: its installed-package smoke does not
+build the explicit fixture targets or retain a pre-0015 binary. Building a
+second native port just for that comparison adds a full native build to CI.
+Do not substitute smoke success for these gates.
+
+Build `wgse_postprocess_fixture`, `wgse_postprocess_merge_fixture` and
+`wgse_tfrecord_close_test` explicitly in the patched port. Let `old` be the
+pre-0015 binary, `new` the candidate, and `bin` the port build's `bin` directory:
+
+```sh
+python native/deepvariant/tests/postprocess_memory.py "$old" "$new" \
+  "$bin/wgse_postprocess_fixture" out/postprocess-memory
+python native/deepvariant/tests/postprocess_merge.py "$old" "$new" \
+  "$bin/wgse_postprocess_merge_fixture" out/postprocess-merge
+cc -shared -fPIC native/deepvariant/tests/fail_vcf_write.c -ldl \
+  -o out/fail_vcf_write.so
+python native/deepvariant/tests/postprocess_write_errors.py "$new" \
+  out/postprocess-memory out/fail_vcf_write.so out/postprocess-write-errors
+"$bin/wgse_tfrecord_close_test" out/close-test.tfrecord
+```
+
+The memory gate expects 720,000 records in each output, exact old/new VCF
+and gVCF bytes, candidate peak RSS at most **256 MiB**, and less than half the
+baseline. Run it with `old` in both binary arguments too: it must fail the
+memory assertion. Do not raise the ceiling to pass a regression.
+The merge gate combines reference blocks on several contigs (one with no
+calls), overlapping deletion/SNP calls, a multiallelic site, haploid chrX,
+and a second out-of-order shard. It requires byte identity and checks the
+output's contig order, reference-only block, multiallelic and haploid calls;
+it records both output hashes. These fixtures do not replace realistic
+chromosome and whole-genome qualification.
+
+Patch **0016** (0.4.2) makes a direct VCF record write failure fatal, as the
+existing gVCF merge already does. The error regression tests both modes,
+including `/dev/full` and one injected ENOSPC write followed by successful IO:
+a successful close must not hide a lost record. Patch **0017** (0.4.2)
+propagates TFRecord file-close errors. Its Linux test injects a close error
+and separately checks a buffered write failing at flush. Neither patch
+changes successful output records.

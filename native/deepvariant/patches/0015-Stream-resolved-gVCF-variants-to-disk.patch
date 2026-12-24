@@ -5,12 +5,14 @@ variants for the entire genome before serializing them. Check spool IO errors.
 
 --- a/deepvariant/native/CMakeLists.txt	2026-12-24 09:33:38.100369565 -0800
 +++ b/deepvariant/native/CMakeLists.txt	2026-12-24 09:33:50.064517161 -0800
-@@ -603,6 +603,10 @@
+@@ -603,6 +603,12 @@
  # ---------------------------------------------------------------------------
  # deepvariant — main binary (CLI dispatcher)
  # ---------------------------------------------------------------------------
 +# Explicit integration fixture target; native/tests/postprocess_memory.py runs
 +# old and new binaries on it under the host's resource coordinator.
++add_executable(wgse_postprocess_merge_fixture EXCLUDE_FROM_ALL postprocess_merge_fixture.cc)
++target_link_libraries(wgse_postprocess_merge_fixture PRIVATE dv_make_examples_lib)
 +add_executable(wgse_postprocess_fixture EXCLUDE_FROM_ALL postprocess_fixture.cc)
 +target_link_libraries(wgse_postprocess_fixture PRIVATE dv_make_examples_lib)
  add_executable(wgse_ploidy_test "${CMAKE_CURRENT_SOURCE_DIR}/ploidy_test.cc")
@@ -135,3 +137,79 @@ variants for the entire genome before serializing them. Check spool IO errors.
      std::remove(tmp_var_tfrecord.c_str());
      LOG(INFO) << "gVCF written to " << gvcf_outfile;
    }
+--- /dev/null
++++ b/deepvariant/native/postprocess_merge_fixture.cc
+@@ -0,0 +1,73 @@
++// Multi-contig merge fixture with a no-call contig, overlapping calls and chrX.
++#include <fstream>
++#include <string>
++#include <vector>
++
++#include "absl/log/check.h"
++#include "deepvariant/native/tfrecord.h"
++#include "deepvariant/protos/deepvariant.pb.h"
++
++int main(int argc, char** argv) {
++  CHECK_EQ(argc, 2);
++  const std::string dir = argv[1];
++  std::ofstream ref(dir + "/ref.fa"), fai(dir + "/ref.fa.fai");
++  auto first = deepvariant::TFRecordWriter::New(dir + "/cvo-0.tfrecord");
++  auto second = deepvariant::TFRecordWriter::New(dir + "/cvo-1.tfrecord");
++  auto nv = deepvariant::TFRecordWriter::New(dir + "/nv.tfrecord");
++  CHECK(first && second && nv && ref && fai);
++  const std::vector<std::string> names = {"chr1", "chr2", "chr3", "chrX"};
++  for (const auto& name : names) {
++    ref << ">" << name << '\n';
++    const auto offset = ref.tellp();
++    ref << std::string(100, 'A') << '\n';
++    fai << name << "\t100\t" << offset << "\t100\t101\n";
++    nucleus::genomics::v1::Variant block;
++    block.set_reference_name(name);
++    block.set_start(0);
++    block.set_end(100);
++    block.set_reference_bases("A");
++    block.add_alternate_bases("<*>");
++    auto* call = block.add_calls();
++    call->set_call_set_name("edge-test");
++    call->add_genotype(0);
++    call->add_genotype(0);
++    call->add_genotype_likelihood(0);
++    call->add_genotype_likelihood(-3);
++    call->add_genotype_likelihood(-6);
++    (*call->mutable_info())["GQ"].add_values()->set_int_value(30);
++    CHECK(nv->WriteRecord(block.SerializeAsString()));
++  }
++  auto emit = [](deepvariant::TFRecordWriter* writer, const std::string& chrom,
++                 int start, const std::string& reference,
++                 const std::vector<std::string>& alts,
++                 const std::vector<int>& indices, bool homalt = false) {
++    learning::genomics::deepvariant::CallVariantsOutput cvo;
++    auto* v = cvo.mutable_variant();
++    v->set_reference_name(chrom);
++    v->set_start(start);
++    v->set_end(start + reference.size());
++    v->set_reference_bases(reference);
++    for (const auto& alt : alts) v->add_alternate_bases(alt);
++    v->add_calls()->set_call_set_name("edge-test");
++    for (const int index : indices)
++      cvo.mutable_alt_allele_indices()->add_indices(index);
++    cvo.add_genotype_probabilities(0.001);
++    cvo.add_genotype_probabilities(homalt ? 0.001 : 0.998);
++    cvo.add_genotype_probabilities(homalt ? 0.998 : 0.001);
++    CHECK(writer->WriteRecord(cvo.SerializeAsString()));
++  };
++  // Deliberately reverse contig/site order, and split a multiallelic group
++  // across shards. chr2 has reference blocks but no CVO calls.
++  emit(first.get(), "chrX", 20, "A", {"T"}, {0}, true);
++  emit(first.get(), "chr3", 30, "A", {"C", "G"}, {0});
++  emit(first.get(), "chr1", 10, "AAA", {"A"}, {0});
++  emit(second.get(), "chr3", 30, "A", {"C", "G"}, {1});
++  emit(second.get(), "chr3", 30, "A", {"C", "G"}, {0, 1}, true);
++  emit(second.get(), "chr1", 11, "A", {"C"}, {0});
++  CHECK(first->Close());
++  CHECK(second->Close());
++  CHECK(nv->Close());
++  ref.close();
++  fai.close();
++  CHECK(ref && fai);
++}
