@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from argparse import Namespace
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -30,7 +31,7 @@ from tests.htslib_helpers import (
 from tests.prepared_data import copy_prepared, sparse_truncate
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from tests.vcf_pipeline_helpers import fast_bgzip, fast_run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.commands._extract_helpers import alignments_to_fastq
 from wgsextract_cli.commands.reads import align
@@ -1321,6 +1322,39 @@ def test_align_requires_a_fasta_when_library_has_more_than_one(tmp_path, dry_run
     assert str(second) in str(exc.value)
     assert not list(outdir.glob("*.bam"))
     assert not list(outdir.glob("*.steps.json"))
+
+
+@needs_tools("minimap2", "samtools")
+def test_align_dry_run_reuses_alignment_after_library_grows(tmp_path):
+    library = tmp_path / "references"
+    library.mkdir()
+    rng = random.Random(2787)
+    seq = "".join(rng.choices("ACGT", k=1200))
+    reference = fast_bgzip(library / "hs38.fa.gz", f">chr1\n{seq}\n")
+    run_command(["samtools", "faidx", reference])
+    r1 = tmp_path / "sample_R1.fastq"
+    r2 = tmp_path / "sample_R2.fastq"
+    write_read_pairs(seq, r1, r2, range(0, 700, 100))
+    outdir = tmp_path / "out"
+    params = api.ReadsAlignParams(
+        r1=r1,
+        r2=r2,
+        ref=library,
+        outdir=outdir,
+        aligner="minimap2",
+        platform="illumina",
+    )
+    api.reads.align(params)
+    (alignment,) = outdir.glob("*.bam")
+    original_mtime = alignment.stat().st_mtime_ns
+    write_fasta(library / "second.fa", {"chr1": "TGAC"})
+
+    api.reads.align(params)
+    assert alignment.stat().st_mtime_ns == original_mtime
+    dry = api.reads.align(replace(params, dry_run=True))
+    stages = dry.details["stage_plan"]["stages"]
+    assert stages[0]["action"] == "reuse"
+    assert alignment.stat().st_mtime_ns == original_mtime
 
 
 @needs_tools("minimap2", "samtools")
