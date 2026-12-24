@@ -56,6 +56,9 @@ _INDEX_PARTS = {
     "wgse-bwa-mem2": ((".bwt.2bit.64", ".pac"), 3.5),
     # bwa-mem3 maps with bwa-mem2's index but without its .0123 file.
     "bwa-mem3": ((".bwt.2bit.64", ".pac"), 3.5),
+    # Checkpoints halve, and stride-16 packed suffix samples take less
+    # than half the space. Keep the full packed reference (0.25 bytes/base).
+    "bwa-mem3-compact": ((".bwt.2bit.64", ".pac"), 1.875),
 }
 _ALIGNER_WORKING_BYTES = 2 * _GIB
 _H2_INPUT_READS = 679_639_896
@@ -290,7 +293,7 @@ def _working_memory(
         raise ValueError("read_length must be finite and positive")
     if threads < 1:
         raise ValueError("threads must be positive")
-    if aligner == "bwa-mem3":
+    if aligner in {"bwa-mem3", "bwa-mem3-compact"}:
         return _BWA_MEM3_WORKING_BYTES
     if aligner != "bwa":
         return _ALIGNER_WORKING_BYTES
@@ -521,9 +524,10 @@ def estimate_mapping_memory(
     index = int(bases * bytes_per_base)
     if ref:
         try:
-            index = sum(
-                append_suffix(ref, suffix).stat().st_size for suffix in suffixes
-            )
+            parts = [append_suffix(ref, suffix).stat().st_size for suffix in suffixes]
+            if aligner == "bwa-mem3-compact":
+                parts[0] = (parts[0] + 1) // 2
+            index = sum(parts)
         except OSError:
             pass
     result = MappingMemory(
@@ -631,7 +635,7 @@ def check_mapping_memory(
             " No reliable input read count was available; using a 680-million-read "
             "fallback. Larger inputs may need more."
         )
-    if aligner in {"bwa-mem2", "wgse-bwa-mem2"} or required:
+    if aligner in {"bwa-mem2", "wgse-bwa-mem2", "bwa-mem3-compact"} or required:
         raise WGSExtractError(message + " Use --aligner bwa for its smaller index.")
     if aligner == "minimap2" and not saved_index:
         message += (

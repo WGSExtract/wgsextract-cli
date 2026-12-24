@@ -604,6 +604,7 @@ def run_pipeline(
                 "wgse-bwa",
                 "wgse-bwa-mem2",
                 "wgse-bwa-mem3",
+                "wgse-bwa-mem3-compact",
                 "wgse-minimap2",
             }:
                 return name

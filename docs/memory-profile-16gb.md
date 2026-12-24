@@ -97,7 +97,7 @@ based on total capacity, including cgroup or VM limits where applicable.
 | --- | --- | --- | --- | --- |
 | Paired `reads align`, bwa | Auto usually picks bwa. With samtools ≥1.17, automatic CPU sort can drop to 64M. | [5M pairs, 16 threads](hardware.md): 6.6 GiB, 287–295 s on ARM | 17.32; 16.38 at 64M → 16.07 at one thread | The aligner alone may fit. The 30× pipeline exceeds budget even with 1M sort. |
 | bwa-mem2 | Auto needs an installed tool, compatible index and room for the pipeline. Sort caps at 256M. | Same test: 18.7 GiB, 243–245 s | 28.14 → 26.89; native build without `.0123` 22.37 → 21.12 | No. The upstream index alone takes about 17 GB; building it needs 28 bytes/base. Choosing bwa can change records. |
-| bwa-mem3 | Automatic replacement for bwa only when it fits; explicit `--fast` is separate. | Same test: 14.7 GiB, 51–52 s | 23.60 → 22.35 | No. Compact experiment below. |
+| bwa-mem3 | Automatic replacement for bwa only when it fits; explicit `--fast` is separate. | Same test: 14.7 GiB, 51–52 s | 23.60 → 22.35 | No for stock. See compact below. |
 | Paired `reads realign`, CPU bwa | Stream only if collation fits too; otherwise extract FASTQs first. | [35× M1, four threads, 256M](apple-silicon-16gb.md#whole-genome-validation-of-the-ram-adaptive-fallback): 7.60 GiB largest process, 817.65 min after extraction, 47.87 GiB swap-out | 19.22 for that run | Completion required swapping. Extraction does not shrink the mapping peak. |
 | Paired `wgse-bwa` on Metal | Reduce concurrent sort to 256M, then try separate mapping and postprocessing if memory and disk allow. | [Staged M1, 35×](apple-silicon-16gb.md#defaults-for-16-gb): 6.44 h including verification, 0.073 GiB swap-out; no stage RSS in that table | About 11.9 at 30× with 256M sort | Best tested Mac option, still above target. Allow about 230 GiB scratch and output. |
 | `ref index --aligner minimap2` | Build once, or copy a [matching verified pair](reference-genomes.md#save-a-minimap2-index-for-long-reads). | [Upstream hs38](resource_estimates.md#minimap2-long-reads): 11.17 GiB build; separate native build 15.74 GiB, 51.1 s | 12.48 to save an index; 11.90 ONT in-memory build floor including overhead | No. Fewer reads do not reduce this peak. |
@@ -129,12 +129,28 @@ checks 4.3 bytes/base plus 64 MiB of available RAM for a saved build and
 5 bytes/base plus 64 MiB of Windows commit. A saved index does not change
 the full-batch mapping estimates above.
 
-The opt-in compact bwa-mem3 prototype on `topic/climb-align` (evidence
-`1415944d8`) ran on Linux x86-64 under WSL. For 5M HG002 pairs on hs38
-with `--compat=bwa-mem -K 100000000`, four threads used 12.54 → 7.56 GiB
-and 159.89 → 206.39 s; twelve used 13.19 → 8.16 GiB and 113.13 → 159.40 s.
-All 10,062,598 ordered SAM records matched, excluding `@PG`. These are
-aligner-only peaks. The released app has no compact mode or estimate.
+## Compact bwa-mem3
+
+The [optional CPU build](hardware.md#compact-bwa-mem3) reads the same
+index. The CLI budgets half the `.bwt.2bit.64` size plus the whole `.pac`
+and keeps the stock allowances for mapping, sorting and duplicate marking.
+The duplicate table grows with the number of read pairs. A 5M-pair test
+doesn't establish that a 30× genome fits.
+
+These are **aligner-only** measurements from the prototype on hs38,
+5M public HG002 pairs, `mem --compat=bwa-mem -K 100000000`. All completed
+runs matched all 10,062,598 ordered SAM records, excluding only `@PG`.
+
+| Platform and threads | Stock peak RSS, wall | Compact peak RSS, wall |
+| --- | --- | --- |
+| Linux x86-64 under WSL, 4 | 12.54 GiB, 159.89 s | 7.63 GiB, 221.54 s |
+| Linux x86-64 under WSL, 12 | 13.19 GiB, 113.13 s | 8.14 GiB, 166.87 s |
+| Linux ARM64, 4 | Stalled loading the index on the 1% slice | 7.51 GiB, 125.38 s |
+| Linux ARM64, 8 | Not run | 7.52 GiB, 79.80 s |
+
+The ARM runs had an 8.5 GiB memory cap and no swap. Stock was stopped
+after about an hour. The x86 runs shared a busy host in different sessions;
+they don't establish a speed penalty on an idle machine.
 
 ## Other callers and annotation
 
