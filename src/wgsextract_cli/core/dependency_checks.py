@@ -314,6 +314,13 @@ def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
     return _tool_version_at(tool, cmd_base, full_banner=full_banner)
 
 
+def bcftools_at_least(major: int, minor: int) -> bool:
+    """Compare the leading major and minor numbers from the bcftools banner."""
+    version = get_tool_version("bcftools") or ""
+    match = re.match(r"bcftools (\d+)\.(\d+)", version)
+    return bool(match and (int(match[1]), int(match[2])) >= (major, minor))
+
+
 _VERSION_CACHE_SCHEMA = 5
 _VERSION_CACHE_LOCK = threading.Lock()
 _SAFE_LOCK_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -669,8 +676,7 @@ def bcftools_sort_threads(args: list[str]) -> list[str]:
     """``args`` (``--threads N``) if the installed ``bcftools sort`` takes them,
     otherwise none. Versions before 1.25 reject the option; it only affects
     speed, so an unreadable version goes without it too."""
-    match = re.match(r"bcftools (\d+)\.(\d+)", get_tool_version("bcftools") or "")
-    if match and (int(match[1]), int(match[2])) >= (1, 25):
+    if bcftools_at_least(1, 25):
         return args
     return []
 
