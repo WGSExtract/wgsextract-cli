@@ -14,11 +14,9 @@ export interface DesktopFetchInit extends RequestInit {
   timeoutMs?: number | null;
 }
 
-export interface DesktopRequestInit extends DesktopFetchInit {
+export interface DesktopRequestInit extends DesktopFetchInit, DesktopResponseOptions {
   /** JSON body to serialize with `content-type: application/json`. */
   json?: unknown;
-  /** Optional per-request unauthorized callback in addition to the registered global hook. */
-  onUnauthorized?: () => void;
 }
 
 export interface DesktopProblem {
@@ -30,6 +28,12 @@ export interface DesktopProblem {
   consent?: DownloadConsent;
   onlineOnly?: OnlineOnlyDisclosure;
   folderDiagnostic?: LibraryRootDiagnostic;
+}
+
+interface DesktopResponseOptions {
+  /** Override the registered global unauthorized hook for this request. */
+  onUnauthorized?: () => void;
+  errorFromProblem?: (status: number, problem: DesktopProblem) => DesktopApiError;
 }
 
 export class DesktopApiError extends Error {
@@ -167,21 +171,36 @@ export async function desktopProblem(response: Response): Promise<DesktopProblem
   };
 }
 
-/** Canonical checked request helper with default timeout, structured problem parsing, and 401 handling. */
+/** Check a response after the caller has handled any special statuses (such as 304 or 416). */
+export async function checkDesktopResponse(
+  response: Response,
+  { onUnauthorized, errorFromProblem }: DesktopResponseOptions = {}
+): Promise<Response> {
+  if (!response.ok) {
+    if (response.status === 401) notifyUnauthorized(onUnauthorized);
+    const problem = await desktopProblem(response);
+    throw errorFromProblem?.(response.status, problem) ?? new DesktopApiError(response.status, problem);
+  }
+  return response;
+}
+
+/** Canonical checked request helper with the default timeout. */
 export async function desktopRequest(path: ApiPath, init: DesktopRequestInit = {}): Promise<Response> {
-  const { json, onUnauthorized, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, headers: rawHeaders, ...rest } = init;
+  const {
+    json,
+    onUnauthorized,
+    errorFromProblem,
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    headers: rawHeaders,
+    ...rest
+  } = init;
   const headers = new Headers(rawHeaders);
   const body = json !== undefined ? JSON.stringify(json) : rest.body;
   if (json !== undefined && !headers.has("content-type")) {
     headers.set("content-type", "application/json");
   }
   const response = await desktopFetch(path, { ...rest, headers, body, timeoutMs });
-  if (!response.ok) {
-    if (response.status === 401) notifyUnauthorized(onUnauthorized);
-    const problem = await desktopProblem(response);
-    throw new DesktopApiError(response.status, problem);
-  }
-  return response;
+  return checkDesktopResponse(response, { onUnauthorized, errorFromProblem });
 }
 
 let cachedManifest: { promise: Promise<unknown>; expiresAt: number } | undefined;

@@ -53,9 +53,12 @@ another runtime or state library.
   origins or relax loopback CORS. All API access follows
   [the server contract](../../docs/server.md); server path guards remain
   authoritative and the host does not enable destructive operations by default.
-  Next uses [`desktopFetch`](src/desktop-api.ts) and
+  Next uses [`desktopRequest`](src/desktop-api.ts) and
   [`watchServerEvents`](src/server-events.ts) to carry the shell credential
-  in a header in desktop builds. The Vite preview has no desktop credential.
+  in a header in desktop builds. Requests that handle special HTTP statuses
+  use `desktopFetch` and pass failures to `checkDesktopResponse` for the
+  same structured errors and sign-in handling. The Vite preview has no
+  desktop credential.
 - **Transport:** separate catalog/schema queries, library snapshots, job
   state, and lazy result/manifest queries. Key state by operation, person/file
   or job ID. Use `GET /v1/ops[/{op}]` to discover a command,
