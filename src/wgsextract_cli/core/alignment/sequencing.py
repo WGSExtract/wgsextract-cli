@@ -141,14 +141,26 @@ def warn_mixed_platforms(
     return platforms
 
 
+def description_read_types(description: str) -> set[str]:
+    """The PacBio READTYPEs a read group's DS names. It can hold several
+    descriptions, joined when reads from several groups were realigned."""
+    return set(re.findall(r"(?:^|[;\s])READTYPE=([^;\s]+)", description.upper()))
+
+
+def pacbio_read_types(header: str) -> set[str]:
+    """Every read group's PacBio READTYPE, or "UNKNOWN" for one without it
+    (as pbmm2 writes)."""
+    return {
+        read_type
+        for group in read_groups(header)
+        for read_type in description_read_types(group.get("DS", "")) or {"UNKNOWN"}
+    }
+
+
 def pacbio_platform(header: str) -> str:
     """ "clr" when every read group is of subreads (READTYPE=SUBREAD), else
-    "pacbio" (HiFi/CCS)."""
-    groups = read_groups(header)
-    subreads = bool(groups) and all(
-        "READTYPE=SUBREAD" in group.get("DS", "").upper().split(";") for group in groups
-    )
-    return "clr" if subreads else "pacbio"
+    "pacbio", which may be HiFi (pacbio_read_types tells)."""
+    return "clr" if pacbio_read_types(header) == {"SUBREAD"} else "pacbio"
 
 
 def input_platform(

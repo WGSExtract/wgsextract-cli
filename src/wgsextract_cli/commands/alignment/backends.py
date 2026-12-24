@@ -79,7 +79,13 @@ from .output import (
     record_alignment,
     run_streamed_alignment,
 )
-from .read_groups import _ultima_read_group, read_group, ultima_read_groups
+from .read_groups import (
+    _ultima_read_group,
+    read_group,
+    read_group_platform,
+    read_type_description,
+    ultima_read_groups,
+)
 from .reads import (
     LONG_READ_TAGS,
     _is_alignment_file,
@@ -662,7 +668,7 @@ def align_minimap2(
             reads = "-"
     align_cmd += [
         "-R",
-        read_group(setup.stem, job.sample, job.platform, description),
+        read_group(setup.stem, job.sample, read_group_platform(job), description),
     ]
     if job.chunks and upstream and _is_alignment_file(setup.r1):
         try:
@@ -816,7 +822,14 @@ def align_pbmm2(job: AlignJob) -> None:
     if job.is_fastq_input:
         cmd.append("--unmapped")
     if setup.r1.lower().endswith((".fastq", ".fastq.gz", ".fq", ".fq.gz")):
-        cmd.extend(["--rg", f"@RG\\tID:{setup.stem}\\tSM:{sample}"])
+        read_type = read_type_description(read_group_platform(job))
+        cmd.extend(
+            [
+                "--rg",
+                f"@RG\\tID:{setup.stem}\\tSM:{sample}"
+                + (f"\\tDS:{read_type}" if read_type else ""),
+            ]
+        )
     try:
         if not atomic_outputs_enabled():
             for index in retired_alignment_indexes(Path(out_bam)):
