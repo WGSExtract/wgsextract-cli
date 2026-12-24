@@ -176,18 +176,28 @@ def _model_type(
         detected = input_platform(input_file, ref)
         if detected is None and not model:
             refuse_mixed_platforms(input_file, ref, "--model-type (or --ont/--pacbio)")
+    # Mixed platforms (None) can include CLR reads too.
     if (
-        detected == "pacbio"
+        detected in ("pacbio", None)
         and ref
         and (header := optional_probe(get_bam_header, input_file, ref))
     ):
-        detected = pacbio_platform(header)
         read_types = pacbio_read_types(header)
+        if detected == "pacbio":
+            detected = pacbio_platform(header)
     if not model:
         refuse_pacbio(detected, custom_checkpoint=bool(params.checkpoint))
     if detected == "clr":
         raise WGSExtractError(
             "DeepVariant has no model for CLR reads (PacBio subreads)."
+        )
+    if "SUBREAD" in read_types:
+        # Not even for an explicit model.
+        raise UsageError(
+            f"Some read groups in {input_file} are PacBio subreads "
+            "(READTYPE=SUBREAD), and DeepVariant has no model for CLR reads. "
+            "Split the reads by read group (`samtools split`) and call the "
+            "others separately."
         )
     if model:
         return model
