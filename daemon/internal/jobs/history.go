@@ -88,9 +88,10 @@ func normalizeHistoryPolicy(p HistoryPolicy) HistoryPolicy {
 }
 
 type historyEntry struct {
-	id           string
-	status       Status
-	summary      JobSummary
+	id      string
+	status  Status
+	summary JobSummary
+	// Published details are immutable. Re-indexing replaces the history entry.
 	detailFull   JobDetail
 	detailPlain  JobDetail
 	detailRemote JobDetail
@@ -487,39 +488,45 @@ func (h *HistoryStore) Summaries(status string) []JobSummary {
 
 // Details returns indexed job details filtered by optional status.
 func (h *HistoryStore) Details(status string, includeInputs bool) []JobDetail {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	out := make([]JobDetail, 0, len(h.entries))
-	for _, entry := range h.entries {
-		if status != "" && string(entry.status) != status {
-			continue
-		}
-		if includeInputs {
-			out = append(out, cloneJobDetail(entry.detailFull))
-		} else {
-			out = append(out, cloneJobDetail(entry.detailPlain))
-		}
+	view := localDetails
+	if includeInputs {
+		view = fullDetails
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return compareDetailCreatedAsc(out[i], out[j])
-	})
+	out, _ := mergeDetailPage(nil, h.detailSnapshots(status, view), status, 0, 0)
 	return out
 }
 
 // RemoteDetails returns indexed strictly allowlisted remote job details filtered by optional status.
 func (h *HistoryStore) RemoteDetails(status string) []JobDetail {
+	out, _ := mergeDetailPage(nil, h.detailSnapshots(status, remoteDetails), status, 0, 0)
+	return out
+}
+
+type detailView uint8
+
+const (
+	localDetails detailView = iota
+	fullDetails
+	remoteDetails
+)
+
+func (h *HistoryStore) detailSnapshots(status string, view detailView) []*JobDetail {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	out := make([]JobDetail, 0, len(h.entries))
+	out := make([]*JobDetail, 0, len(h.entries))
 	for _, entry := range h.entries {
 		if status != "" && string(entry.status) != status {
 			continue
 		}
-		out = append(out, cloneJobDetail(entry.detailRemote))
+		switch view {
+		case fullDetails:
+			out = append(out, &entry.detailFull)
+		case remoteDetails:
+			out = append(out, &entry.detailRemote)
+		default:
+			out = append(out, &entry.detailPlain)
+		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return compareDetailCreatedAsc(out[i], out[j])
-	})
 	return out
 }
 
@@ -1099,26 +1106,34 @@ func MergeSummaries(live, saved []JobSummary, status string) []JobSummary {
 	return out
 }
 
-// MergeDetails merges live and saved JobDetail lists sorted by created ascending.
-func MergeDetails(live, saved []JobDetail, status string) []JobDetail {
-	indexed := make(map[string]JobDetail, len(saved)+len(live))
-	for _, d := range saved {
-		indexed[d.ID] = d
-	}
-	for _, d := range live {
-		if _, exists := indexed[d.ID]; !exists {
-			indexed[d.ID] = d
+func mergeDetailPage(live []JobDetail, saved []*JobDetail, status string, offset, limit int) ([]JobDetail, bool) {
+	ordered := saved
+	if len(live) != 0 {
+		indexed := make(map[string]struct{}, len(saved))
+		for _, d := range saved {
+			indexed[d.ID] = struct{}{}
+		}
+		for i := range live {
+			d := &live[i]
+			if _, exists := indexed[d.ID]; exists || status != "" && string(d.Status) != status {
+				continue
+			}
+			ordered = append(ordered, d)
 		}
 	}
-	out := make([]JobDetail, 0, len(indexed))
-	for _, d := range indexed {
-		if status != "" && string(d.Status) != status {
-			continue
-		}
-		out = append(out, d)
+	if offset >= len(ordered) {
+		return []JobDetail{}, false
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return compareDetailCreatedAsc(out[i], out[j])
+	sort.Slice(ordered, func(i, j int) bool {
+		return compareDetailCreatedAsc(*ordered[i], *ordered[j])
 	})
-	return out
+	end := len(ordered)
+	if limit > 0 && limit < end-offset {
+		end = offset + limit
+	}
+	page := make([]JobDetail, 0, end-offset)
+	for _, d := range ordered[offset:end] {
+		page = append(page, cloneJobDetail(*d))
+	}
+	return page, end < len(ordered)
 }

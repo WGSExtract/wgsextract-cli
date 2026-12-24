@@ -1259,36 +1259,50 @@ func (m *Manager) Summaries(status string) []JobSummary {
 
 // Details merges live and persisted job details filtered by optional status.
 func (m *Manager) Details(status string, includeInputs bool) []JobDetail {
-	m.mu.Lock()
-	queueInfo := m.describeQueueLocked()
-	live := make([]JobDetail, 0, len(m.jobs))
-	for _, mj := range m.jobs {
-		live = append(live, mj.rec.Detail(queueInfo[mj.rec.ID], includeInputs))
-	}
-	m.mu.Unlock()
-
-	var saved []JobDetail
-	if status == "" || Status(status).IsFinished() {
-		saved = m.history.Details(status, includeInputs)
-	}
-	return MergeDetails(live, saved, status)
+	page, _ := m.DetailsPage(status, includeInputs, 0, 0)
+	return page
 }
 
 // RemoteDetails merges live and persisted strictly allowlisted remote job details filtered by optional status.
 func (m *Manager) RemoteDetails(status string) []JobDetail {
+	page, _ := m.RemoteDetailsPage(status, 0, 0)
+	return page
+}
+
+// DetailsPage returns ordered local details, without cloning saved details outside the page.
+// The offset and limit must be nonnegative; a zero limit returns all remaining jobs.
+func (m *Manager) DetailsPage(status string, includeInputs bool, offset, limit int) ([]JobDetail, bool) {
+	view := localDetails
+	if includeInputs {
+		view = fullDetails
+	}
+	return m.detailsPage(status, view, offset, limit)
+}
+
+// RemoteDetailsPage is the strictly allowlisted remote equivalent of DetailsPage.
+func (m *Manager) RemoteDetailsPage(status string, offset, limit int) ([]JobDetail, bool) {
+	return m.detailsPage(status, remoteDetails, offset, limit)
+}
+
+func (m *Manager) detailsPage(status string, view detailView, offset, limit int) ([]JobDetail, bool) {
 	m.mu.Lock()
 	queueInfo := m.describeQueueLocked()
 	live := make([]JobDetail, 0, len(m.jobs))
 	for _, mj := range m.jobs {
-		live = append(live, mj.rec.RemoteDetail(queueInfo[mj.rec.ID]))
+		queue := queueInfo[mj.rec.ID]
+		if view == remoteDetails {
+			live = append(live, mj.rec.RemoteDetail(queue))
+		} else {
+			live = append(live, mj.rec.Detail(queue, view == fullDetails))
+		}
 	}
 	m.mu.Unlock()
 
-	var saved []JobDetail
+	var saved []*JobDetail
 	if status == "" || Status(status).IsFinished() {
-		saved = m.history.RemoteDetails(status)
+		saved = m.history.detailSnapshots(status, view)
 	}
-	return MergeDetails(live, saved, status)
+	return mergeDetailPage(live, saved, status, offset, limit)
 }
 
 // SubscribeJob subscribes to SSE events for jobID after afterSeq (Last-Event-ID).
