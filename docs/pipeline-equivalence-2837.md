@@ -54,9 +54,9 @@ and command paths; these were record comparisons, not file identity tests.
 The BAM outputs were 30,317,957 vs 30,317,960 bytes and the CRAM outputs
 19,810,885 vs 19,810,861 bytes.
 
-After #2831, `commands/reads/files.py:run_sort` passes
-`prefer_sambamba=False`. It still calls `run_sam_index` if a BAM index
-is missing. The table tests the generated pipelines, not that fallback,
+Since #2831, `reads sort` uses samtools to sort and index in one pass.
+It still calls `run_sam_index` if a BAM index is missing.
+The table tests the generated pipelines, not that fallback,
 the publication wrapper or a sambamba sort. The earlier small-run
 [issue evidence](https://github.com/WGSExtract/wgsextract-cli/issues/2837)
 covers fallback and wrapper tests at a different revision.

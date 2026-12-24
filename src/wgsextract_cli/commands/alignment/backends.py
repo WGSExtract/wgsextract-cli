@@ -275,7 +275,6 @@ def _sort_and_mark_ultima(
         sorted_bam,
         setup.threads,
         setup.sort_budget,
-        sam_input=True,
         temp_dir=tmp,
         input_bytes=input_bytes,
     )
