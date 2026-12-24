@@ -450,8 +450,8 @@ def fixes_mem2_start(binary: object, version: object) -> bool:
 
 def _mem2_package_fixed() -> bool:
     """Whether the bwa-mem2 on PATH is our Windows package with the fix."""
+    from wgsextract_cli.core.conda_packages import package_build
     from wgsextract_cli.core.dependencies import get_tool_path
-    from wgsextract_cli.core.readiness.components import package_build
 
     path = get_tool_path("bwa-mem2")
     build = package_build(path, "bwa-mem2") if path else None

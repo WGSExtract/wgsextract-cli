@@ -27,7 +27,7 @@ from wgsextract_cli.core import (
     windows_arm64,
 )
 from wgsextract_cli.core.alignment import bam_digest, profiles
-from wgsextract_cli.core.readiness.components import package_build
+from wgsextract_cli.core.conda_packages import package_build
 from wgsextract_cli.core.runtime_discovery import require_runtime
 from wgsextract_cli.core.utils import ToolLaunchError, WGSExtractError
 from wgsextract_cli.server import preflight, preflight_readiness
