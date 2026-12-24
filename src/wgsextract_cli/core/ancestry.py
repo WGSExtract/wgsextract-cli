@@ -31,6 +31,8 @@ it should.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy"]
+
 from dataclasses import dataclass
 
 import numpy as np

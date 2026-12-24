@@ -1,7 +1,7 @@
-"""PEP 810 declarations must follow backend imports after the alignment split.
+"""PEP 810 declarations for heavy imports used only when a command runs.
 
 The locked Python predates PEP 810. Check its forward-compatible declaration
-contract here; alignment command tests cover the unchanged eager behavior.
+contract here; command tests cover the unchanged eager behavior.
 """
 
 from __future__ import annotations
@@ -53,11 +53,13 @@ ROOT = Path(__file__).resolve().parents[1]
             "wgsextract_cli.core.dense_suffix_array",
         ),
         ("src/wgsextract_cli/commands/reads/align.py", "wgsextract_cli.core.ultima"),
+        ("src/wgsextract_cli/commands/ancestry/admixture.py", "numpy"),
+        ("src/wgsextract_cli/core/ancestry.py", "numpy"),
+        ("src/wgsextract_cli/core/painting.py", "numpy"),
+        ("src/wgsextract_cli/core/deepvariant_weights.py", "numpy"),
     ],
 )
-def test_alignment_backend_import_has_pep810_declaration(
-    helper: str, backend: str
-) -> None:
+def test_heavy_import_has_pep810_declaration(helper: str, backend: str) -> None:
     tree = ast.parse((ROOT / helper).read_text(encoding="utf-8"))
     lazy_modules: set[str] = set()
     imports: set[str] = set()
