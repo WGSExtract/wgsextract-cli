@@ -709,7 +709,8 @@ verdict; jobs without matching evidence still run hosted.
 
 On a clean checkout, use `just certify --generic-only` for generic and
 `just certify --platform-only` on each selected native host except Apple
-silicon. For that lane use `just certify --remote macos-arm64 --platform-only`
+silicon. On Apple silicon, plain `just certify` runs the generic checks only.
+For the native lane use `just certify --remote macos-arm64 --platform-only`
 from the controller.
 On shared Linux hosts use
 `agent-coord run --cores 4 --mem 8G --label "PR certification" -- just certify --generic-only`
@@ -1898,8 +1899,9 @@ unassigned work; revert the change if gate or receipt coverage falls.
   only move your existing queue entry after you enable auto-merge or enqueue
   the PR yourself. Agents never push to, ready, or review-fix your PR.
 
-To skip the hosted macOS lane, usually the slowest, run `just certify-setup`
-and then `just certify` on your own Mac on the exact pushed PR head. See
+To skip the hosted macOS lane, prepare the exact pushed head on a registered
+Mac, then run `just certify --remote macos-arm64 --platform-only` from the
+controller. Plain `just certify` on Apple silicon covers generic checks only. See
 [Writer self-certification](#writer-self-certification) for setup and reference
 requirements. Batch review fixes into one push to avoid rerunning the full
 selected matrix after each fix.

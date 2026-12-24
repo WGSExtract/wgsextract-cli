@@ -944,9 +944,11 @@ def main() -> None:
         return
     host = host_platform()
     if host == RELEASE_MACOS and not args.generic_only:
-        parser.error(
-            "Use --remote macos-arm64 for PR certification on a registered Mac"
-        )
+        hint = "Use --remote macos-arm64 --platform-only for native Mac checks."
+        if args.platform_only:
+            parser.error(hint)
+        print(f"Running generic checks only. {hint}", file=sys.stderr)
+        args.generic_only = True
     subprocess.run(["git", "fetch", "origin", pr["base"]["sha"]], check=True)
     head = head_selection(pr["base"]["sha"], sha, host)
     layers = {}

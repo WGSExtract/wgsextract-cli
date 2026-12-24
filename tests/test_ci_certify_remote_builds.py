@@ -37,6 +37,32 @@ def certify_builds(pr: dict[str, Any], builds: list[str]) -> None:
     )
 
 
+def test_plain_certify_on_apple_silicon_runs_only_generic_checks(
+    remote_pr: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sha = remote_pr["head"]["sha"]
+    remote_pr["base"]["sha"] = sha
+    monkeypatch.setattr(sys, "argv", ["ci_certify.py"])
+    monkeypatch.setattr(ci_certify, "host_platform", lambda: "macos-arm64")
+    monkeypatch.setattr(ci_certify, "pr_head", lambda: (REPOSITORY, remote_pr, sha))
+    monkeypatch.setattr(ci_certify, "validate_environments", lambda _: None)
+    monkeypatch.setattr(
+        ci_certify,
+        "generic_commands",
+        lambda _: [[sys.executable, "-c", "print('generic checks executed')"]],
+    )
+    statuses, locks = transport(monkeypatch, remote_pr)
+    ci_certify.main()
+    assert not locks
+    assert [(s["context"], s["state"]) for s in statuses] == [
+        ("local-ci/generic", "pending"),
+        ("local-ci/generic", "success"),
+    ]
+    log = Path("out/certify", sha, "generic/run.log")
+    assert "generic checks executed" in log.read_text(encoding="utf-8").splitlines()
+
+
 @pytest.mark.parametrize(
     ("options", "success"),
     [
