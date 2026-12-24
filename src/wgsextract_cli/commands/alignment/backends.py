@@ -21,9 +21,11 @@ from wgsextract_cli.core.alignment.fastq import (
     check_primary_reads,
 )
 from wgsextract_cli.core.alignment.memory import (
+    ONT_BATCH_ARGS,
     available_memory,
     check_mapping_memory,
     estimate_mapping_memory,
+    needs_small_ont_batch,
     windows_available_commit,
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header
@@ -353,6 +355,14 @@ def plan_minimap2_index(job: AlignJob, ref: str | None) -> None:
     native = find_native_aligner("minimap2", job.native_aligners, probe=True)
     job.saved_index = select_index(ref, preset, native)
     job.index_rejected = job.saved_index is None
+    job.small_ont_batch = (
+        job.saved_index is not None
+        and native is None
+        and preset == "map-ont"
+        and job.platform in {"ont", "nanopore"}
+        and not job.r2
+        and needs_small_ont_batch()
+    )
     if job.saved_index:
         current_result().provenance.params["minimap2_index"] = (
             job.saved_index.parameters()
@@ -571,6 +581,9 @@ def align_minimap2(
                 start()
 
         before_write = start_fallback
+    small_ont_batch = (
+        job.small_ont_batch and saved is not None and aligner.native is None
+    )
     # realign checked a chunked alignment's disk space, chunk by chunk.
     if not job.chunks and not upstream:
         preflight_resources(
@@ -586,6 +599,7 @@ def align_minimap2(
                 aligner="minimap2",
                 preset=preset,
                 saved_index=saved is not None,
+                small_ont_batch=small_ont_batch,
                 samblaster=duplicates == "samblaster",
                 reads=read_count,
                 platform=job.platform,
@@ -606,6 +620,7 @@ def align_minimap2(
         read_length=read_length,
         preset=preset,
         saved_index=saved is not None,
+        small_ont_batch=small_ont_batch,
         additional_ram_bytes=additional_ram_bytes,
     ):
         raise StreamingMemoryUnavailable("Collation exceeds available alignment RAM")
@@ -621,6 +636,7 @@ def align_minimap2(
         read_length=read_length,
         preset=preset,
         saved_index=saved is not None,
+        small_ont_batch=small_ont_batch,
         input_bytes=input_bytes,
         additional_ram_bytes=additional_ram_bytes,
         gpu_bytes=gpu_bytes,
@@ -660,6 +676,7 @@ def align_minimap2(
                 threads=setup.threads,
                 memory=setup.sort_budget,
                 mapper=align_cmd,
+                small_ont_batch=small_ont_batch,
                 saved_index=saved,
                 prepare_private_index=use_fasta,
                 compression_threads=setup.compression_threads,
@@ -692,6 +709,7 @@ def align_minimap2(
                     )
                     plan_minimap2_index(upstream_job, setup.ref)
                     chunked.saved_index = upstream_job.saved_index
+                    chunked.small_ont_batch = upstream_job.small_ont_batch
                     if not chunked.saved_index:
                         use_fasta()
             aligner.announce()
@@ -709,6 +727,7 @@ def align_minimap2(
     def map_reads(start_mapping: Callable[[], None] | None) -> None:
         run_streamed_alignment(
             align_cmd
+            + (list(ONT_BATCH_ARGS) if small_ont_batch and saved else [])
             + [str(saved.path) if saved else setup.ref, reads]
             + ([job.r2] if job.r2 and not upstream else []),
             out_bam,
