@@ -703,6 +703,7 @@ def bwa_mem3_build(job: AlignJob, tool: str, ref: str) -> NativeAligner | None:
     """The bwa-mem3 (wgse-bwa-mem3 on Apple Silicon and Linux x86-64, else
     Bioconda's on Linux: find_bwa_mem3) that can write ``tool``'s exact
     records (--compat) for this run, memory aside, or None. It needs the reference's bwa-mem2 index.
+    For bwa-mem2's records it must also have the reference-start fix (#3067).
     Ultima reads keep BWA, which is qualified for their flow tags."""
     if (
         job.staging_disk_short
@@ -713,6 +714,13 @@ def bwa_mem3_build(job: AlignJob, tool: str, ref: str) -> NativeAligner | None:
     if not bwa_mem2.has_bwa_mem3_index(ref):
         return None
     native = find_bwa_mem3(job.native_aligners, instead=tool)
+    if tool == "bwa-mem2" and native is not None and not native.fixes_mem2_start:
+        logging.info(
+            f"Not using {native.binary} {native.version} in place of bwa-mem2: it "
+            "can misplace reads near the start of the first reference sequence. "
+            "wgse-bwa-mem3 0.4.2 fixes this."
+        )
+        return None
     if native is None and tool == "bwa":
         return find_compact_mem3(job.native_aligners)
     return native

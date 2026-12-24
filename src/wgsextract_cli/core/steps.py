@@ -234,6 +234,10 @@ class StepJournal:
         """The settings the last run of ``step``, finished or not, used."""
         return dict(self._steps.get(step, {}).get("params") or {})
 
+    def recorded_metrics(self, step: str) -> dict[str, Any]:
+        """The metrics the last finished run of ``step`` recorded."""
+        return dict(self._steps.get(step, {}).get("metrics") or {})
+
     def migrate_params(
         self,
         step: str,

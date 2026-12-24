@@ -70,6 +70,12 @@ BIOCONDA_BWA_MEM3_MINIMUM = (0, 16, 0)
 # From this release wgse-bwa-mem2 maps (CPU and --metal) without bwa-mem2's
 # 6.2 GB .0123 file (native/README.md, Memory).
 BWA_MEM2_WITHOUT_0123 = (0, 5, 0)
+# From these releases our builds place reads at the start of the first reference
+# sequence correctly in bwa-mem2's records (#3067). Upstream's builds don't.
+MEM2_START_FIX_VERSIONS = {
+    "wgse-bwa-mem2": (0, 5, 5),
+    "wgse-bwa-mem3": (0, 4, 2),
+}
 # From this release wgse-minimap2 takes --backend auto (its gap fills on CUDA,
 # native/README.md). Its Mac --metal stays unused here.
 MINIMAP2_GPU_VERSION = (0, 4, 0)
@@ -127,6 +133,11 @@ class NativeAligner:
             and version is not None
             and version >= MINIMAP2_GPU_VERSION
         )
+
+    @property
+    def fixes_mem2_start(self) -> bool:
+        """Whether its bwa-mem2 records have the reference-start fix (#3067)."""
+        return fixes_mem2_start(self.binary, self.version)
 
     @property
     def reads_0123(self) -> bool:
@@ -419,6 +430,13 @@ def _version_tuple(version: object) -> tuple[int, int, int] | None:
     return major, minor, patch
 
 
+def fixes_mem2_start(binary: object, version: object) -> bool:
+    """Whether this build writes bwa-mem2's records with the reference-start fix."""
+    minimum = MEM2_START_FIX_VERSIONS.get(str(binary))
+    parsed = _version_tuple(version)
+    return minimum is not None and parsed is not None and parsed >= minimum
+
+
 @lru_cache(maxsize=16)
 def _probe(path: str, mtime_ns: int, size: int) -> dict[str, object] | str:
     """``capabilities --json`` of the executable at ``path``, or why it can't
@@ -529,8 +547,8 @@ def find_compact_mem3(setting: str | None) -> NativeAligner | None:
 
 
 def find_bwa_mem3(setting: str | None, *, instead: str) -> NativeAligner | None:
-    """The bwa-mem3 that can stand in for upstream ``instead`` (bwa or
-    bwa-mem2) with ``--compat``, or None: wgse-bwa-mem3 on Apple Silicon and
+    """The bwa-mem3 that can stand in for upstream ``instead`` (bwa, or
+    bwa-mem2 if it fixes_mem2_start) with ``--compat``, or None: wgse-bwa-mem3 on Apple Silicon and
     Linux x86-64 (find_native_aligner), else on Linux Bioconda's bwa-mem3
     (its own Pixi environment, #591), which has the same output modes (#672).
     Off with native_aligners off, like the builds."""

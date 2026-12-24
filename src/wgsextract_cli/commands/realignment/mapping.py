@@ -1,6 +1,7 @@
 """Resumable alignment and index publication."""
 
 import logging
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -17,8 +18,10 @@ from wgsextract_cli.core.chunked_alignment import (
     preserve_finished_chunks,
     read_chunk_checkpoint,
 )
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.native_aligners import (
     find_native_aligner,
+    fixes_mem2_start,
     native_gpu_preference,
     on_windows_x64,
 )
@@ -56,6 +59,75 @@ def _align_tools(aligner: str, platform: str | None, gpu: bool) -> list[str]:
     return ["samtools", *tools, gatk_tool]
 
 
+# The align step's setting for the reference-start fix (#3067) of the installed
+# builds that can write bwa-mem2's records.
+_MEM2_START_FIX = "bwa_mem2_reference_start_fix"
+# The first Windows bwa-mem2 package builds with it. Their version stays 2.3.
+_MEM2_START_FIX_BUILDS = {"wgse_": 4, "wgse_arm64_": 2}
+
+
+def _mem2_package_fixed() -> bool:
+    """Whether the bwa-mem2 on PATH is our Windows package with the fix."""
+    path = get_tool_path("bwa-mem2")
+    if path is None:
+        return False
+    from wgsextract_cli.core.readiness.components import package_build
+
+    match = re.fullmatch(
+        r"(wgse_(?:arm64_)?)(\d+)", package_build(path, "bwa-mem2") or ""
+    )
+    return bool(match and int(match[2]) >= _MEM2_START_FIX_BUILDS[match[1]])
+
+
+def mem2_start_fix_params(job: Any, aligner: str) -> dict[str, str]:
+    """Key an alignment that can have bwa-mem2's records by which installed
+    builds have the reference-start fix. Empty when none does, so journals
+    written before the fix match until a fixed build is installed.
+
+    Whether bwa-mem3 stands in depends on the memory free when mapping starts,
+    so "bwa-mem3" (only that build is fixed) differs from "yes"."""
+    automatic = aligner == "bwa" and align_cmd.requested_aligner(job) == "auto"
+    if job.gpu or not (aligner == "bwa-mem2" or automatic):
+        return {}
+    native = find_native_aligner("bwa-mem2", job.native_aligners, probe=True)
+    if native.fixes_mem2_start if native else _mem2_package_fixed():
+        return {_MEM2_START_FIX: "yes"}
+    # Ultima reads never use bwa-mem3 (bwa_mem3_build).
+    stand_in = (
+        None
+        if job.platform == "ultima"
+        else find_native_aligner("bwa-mem3", job.native_aligners, probe=True)
+    )
+    if stand_in and stand_in.fixes_mem2_start:
+        return {_MEM2_START_FIX: "bwa-mem3"}
+    return {}
+
+
+def keep_unaffected_alignment(journal: StepJournal, step: Step) -> None:
+    """Don't rerun a finished alignment only because the installed builds'
+    reference-start fix changed when it has bwa's records or a fixed build
+    made it."""
+    metrics = journal.recorded_metrics("align")
+    aligner = metrics.get("aligner")
+    if aligner not in align_cmd.BWA_ALIGNERS or (
+        aligner == "bwa-mem2"
+        and not fixes_mem2_start(
+            metrics.get("native_aligner"), metrics.get("native_aligner_version")
+        )
+    ):
+        return
+    current = {k: v for k, v in step.params.items() if k == _MEM2_START_FIX}
+    journal.migrate_params(
+        "align",
+        lambda params: {
+            **{k: v for k, v in params.items() if k != _MEM2_START_FIX},
+            **current,
+        },
+        version=step.version,
+        tools=step.tools,
+    )
+
+
 def _align_step(
     job: RealignJob,
     aligner: str,
@@ -91,6 +163,7 @@ def _align_step(
             "ref": None if reference else job.ref,
             # Only when set, so earlier runs' journals still match.
             **({"fast": True} if job.fast else {}),
+            **mem2_start_fix_params(job, aligner),
             **(
                 {"prefer_native_gpu": True}
                 if aligner in align_cmd.BWA_ALIGNERS

@@ -219,10 +219,12 @@ bwa-mem2's index without its `.0123` file, several times faster. Bioconda's
 build needs a newer htslib than the default environment's samtools, so it has
 its own environment; install it with `pixi install --locked -e bwa-mem3` (Linux
 and macOS). On Linux, when it is installed and the reference has bwa-mem2's
-index, `reads align` and `reads realign` run it in place of bwa or bwa-mem2 (whichever
-`--aligner` or `auto` chose), under the same memory rules as `wgse-bwa-mem3` on
-a Mac ([Apple Silicon](#apple-silicon-metal)): in bwa's place its pipeline must
-fit the RAM available, so on 16 GB computers bwa usually runs. Ultima reads keep
+index, `reads align` and `reads realign` run it in place of bwa, under the same
+memory rules as `wgse-bwa-mem3` on
+a Mac ([Apple Silicon](#apple-silicon-metal)): its pipeline must
+fit the RAM available, so on 16 GB computers bwa usually runs. It doesn't run in
+bwa-mem2's place because it can misplace reads near the start of the first
+reference sequence; `wgse-bwa-mem3` 0.4.2 or later does. Ultima reads keep
 BWA. `--native-aligners off` (or `native_aligners = "off"`) turns this off. A
 bwa-mem3 older than 0.16.0, or one whose `bwa-mem3 version` fails, raises the
 `native_aligner_unusable` warning and bwa or bwa-mem2 runs. The result manifest
@@ -231,7 +233,8 @@ records `native_aligner` `bwa-mem3` and `bwa_mem3_mode`, as on a Mac.
 **Measured** with `wgsextract reads align` on the first 5M HG002 read pairs (30x
 NovaSeq) on hs38, 16 threads, BAM output, two rounds in reversed order, on
 Azure 16-vCPU, 64 GiB VMs with Ubuntu 24.04. The records were the same with and
-without bwa-mem3 (SHA-256 of `samtools view`, 10,062,598 records):
+without bwa-mem3 (SHA-256 of `samtools view`, 10,062,598 records). The
+`--aligner bwa-mem2` columns predate the restriction above:
 
 | Computer | `--aligner bwa` | with bwa-mem3 | `--aligner bwa-mem2` | with bwa-mem3 |
 | :--- | ---: | ---: | ---: | ---: |
@@ -252,7 +255,8 @@ with an error that says so.
 On Linux x86-64, WGS Extract's `wgse-bwa-mem3` 0.4.0 or later (bwa-mem3 0.16.0
 without that allocator, from the `linux-aligners-*` prereleases; see
 [native/README.md](../native/README.md#wgse-bwa-mem3-on-linux-x86-64)) stands
-in the same way, ahead of Bioconda's, when it's on `PATH`. It runs
+in the same way, ahead of Bioconda's, when it's on `PATH`, and from 0.4.2 for
+bwa-mem2 too. It runs
 `--backend auto`: on an NVIDIA GPU when its capabilities report
 `cuda_available` (**experimental**: seeding, seed extension and mate rescue),
 otherwise on the CPU, with the same records either way. The manifest records
@@ -897,7 +901,8 @@ the check, or is older than the oldest supported release, raises the
   11 GiB of memory against 6 and 11.5 GiB. So when the reference has that
   index, `wgse-bwa-mem3` runs in place of bwa or bwa-mem2 (whichever
   `--aligner` or `auto` chose) in the matching `--compat` mode, if its
-  pipeline fits:
+  pipeline fits. Only 0.4.2 or later runs in bwa-mem2's place: older builds can
+  misplace reads near the start of the first reference sequence.
   - In bwa's place it needs more memory than bwa, so the alignment's memory
     estimate with it must fit the RAM available when the run starts (and the
     Mac's RAM less 2 GiB). On 8 to 16 GB Macs `wgse-bwa` usually runs instead.

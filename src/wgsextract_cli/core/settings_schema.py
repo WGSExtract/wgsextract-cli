@@ -442,7 +442,7 @@ class Settings:
         None,
         "Apple Silicon: `align`/`realign` use wgse-bwa, wgse-bwa-mem2, "
         "wgse-bwa-mem3 and wgse-minimap2 when installed (auto, the default) or "
-        "never (off); Linux: Bioconda's bwa-mem3 in place of bwa/bwa-mem2; "
+        "never (off); Linux: Bioconda's bwa-mem3 in place of bwa; "
         "Windows x86-64: use wgse-bwa and wgse-minimap2 when installed",
         choices=AUTO_OFF,
         fold_case=True,
