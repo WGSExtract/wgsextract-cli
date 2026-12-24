@@ -50,6 +50,11 @@ jobs:
           }
           exit 0
 
+      - name: Validate removal of legacy per-user residue
+        shell: pwsh
+        timeout-minutes: 10
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -InstallScope CurrentUser -LegacyUninstallResidue -LogDirectory tmp\tauri-lifecycle\legacy-uninstall-residue
+
       # The runner's account is an administrator, so the installer's default, run here with no scope flag,
       # is an install for every user.
       - name: Validate the lifecycle installed for every user
