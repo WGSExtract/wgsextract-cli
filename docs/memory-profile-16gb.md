@@ -252,8 +252,12 @@ the full-batch mapping estimates above.
 The [optional CPU build](hardware.md#compact-bwa-mem3) reads the same
 index. The CLI budgets half the `.bwt.2bit.64` size plus the whole `.pac`
 and keeps the stock allowances for mapping, sorting and duplicate marking.
-The duplicate table grows with the number of read pairs. A 5M-pair test
-doesn't establish that a 30× genome fits.
+The duplicate table grows with the number of read pairs. For example,
+given 300 million 151 bp pairs, hs38, two mapper and sort threads, and
+256 MiB per sort thread, the CLI estimates 17.29 GiB for compact versus
+21.98 GiB for stock. Both include 5.31 GiB for samblaster. These are
+planning estimates, not measured peaks. The aligner-only tests below
+do not establish that the 30× BAM pipeline fits on a 16 GB computer.
 
 These are **aligner-only** measurements from the prototype on hs38,
 5M public HG002 pairs, `mem --compat=bwa-mem -K 100000000`. All completed
@@ -269,6 +273,21 @@ runs matched all 10,062,598 ordered SAM records, excluding only `@PG`.
 The ARM runs had an 8.5 GiB memory cap and no swap. Stock was stopped
 after about an hour. The x86 runs shared a busy host in different sessions;
 they don't establish a speed penalty on an idle machine.
+
+A later Linux x86-64 comparison used two interleaved pairs under a
+single exclusive 14 GiB lease, with four threads and the same hs38
+index, 5M read pairs and mapper options. All four runs matched the
+same ordered SAM records. Median peak RSS fell from 12.18 to 7.20 GiB.
+Median wall time rose from 200.7 to 230.9 s. Compact took 3% and 26%
+longer in the two pairs. The lease excluded other scheduled jobs,
+but the host still had background load and some swap activity.
+
+On a 16 GiB Apple M6, we also ran three interleaved pairs with four
+threads on chr20 (114,120 HG002 pairs). Median wall time was 1.613 s
+for stock and 1.696 s for compact; median peak RSS was 946 and 846 MiB,
+respectively. All six runs matched all 228,844 ordered SAM records,
+excluding `@PG`. The host was shared and this test used a small index,
+so those timings do not predict the cost on whole hs38.
 
 ## Other callers and annotation
 
