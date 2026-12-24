@@ -877,17 +877,16 @@ def test_3067_resume_goes_by_the_build_that_ran(
     assert first.metrics["native_aligner"] == (
         "wgse-bwa-mem3" if fixed_first else "wgse-bwa-mem2"
     )
-    assert first.metrics["bwa_mem2_reference_start_fixed"] is fixed_first
 
     # While bwa-mem3 doesn't fit, a rerun could do no better.
     ram(low)
     resumed = run()
     assert "align" not in _steps_run(resumed)
-    assert resumed.metrics["bwa_mem2_reference_start_fixed"] is fixed_first
 
     ram(64 * GIB)
     again = run()
     assert ("align" in _steps_run(again)) is not fixed_first
     assert again.metrics["native_aligner"] == "wgse-bwa-mem3"
-    assert again.metrics["bwa_mem2_reference_start_fixed"] is True
     assert "align" not in _steps_run(run())
+    ran = [r.metrics["bwa_mem2_reference_start_fixed"] for r in (first, resumed, again)]
+    assert ran == [fixed_first, fixed_first, True]
