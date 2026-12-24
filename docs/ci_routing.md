@@ -886,12 +886,13 @@ PR, unchanged verifier, latest successful status from a current writer and
 matching job evidence. Missing, unreadable, stale or unsuccessful evidence
 retains the hosted job. Because local setup substitutes for hosted actions,
 the controller and verifier compare Git object IDs at base and head. Changes
-to `.github/actions/`, the certification scripts or the remote worker require
-hosted Mac checks. Changes to `verify-macos-build.yml` require hosted builds.
+to `.github/actions/`, the certification scripts or any `scripts/` module
+they import, directly or indirectly, require all hosted Mac checks. This
+includes the selector and reference store. Changes to `verify-macos-build.yml`
+require hosted builds.
 Changes to an individual workflow, including action pins, require its hosted
-job. Changes to PR area routing, the native test workflows, selector or test
-runner require hosted native tests. Only the certified
-macOS row disappears; other
+job. Changes to the PR area or native test workflows require hosted native
+tests. Only the certified macOS row disappears; other
 platforms, dispatches, releases and merge groups keep their checks. The
 ordinary `local-ci/macos-arm64` test status cannot replace a build.
 

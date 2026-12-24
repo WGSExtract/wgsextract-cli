@@ -28,9 +28,17 @@ MACOS_PR_LAYERS = {
 }
 ARTIFACT_BUILDS = {"glimpse2", "mimalloc", "fastvep", "vep_rs", "gui-dev-setup"}
 BUILD_CONTEXTS = {f"local-ci/{layer}" for layer in MACOS_PR_LAYERS.values()}
+# The sparse base checkout contains only this verifier. The import-closure
+# test in test_ci_macos_pr_build.py checks the manifest against the worker.
 MACOS_CERTIFIER_INPUTS = {
     ".github/actions": "tree",
     "scripts/__init__.py": "blob",
+    "scripts/_ci_select_ast.py": "blob",
+    "scripts/_ci_select_cli_groups.py": "blob",
+    "scripts/_ci_select_constants.py": "blob",
+    "scripts/_ci_select_graph.py": "blob",
+    "scripts/_ci_select_scan.py": "blob",
+    "scripts/_ci_select_verifiers.py": "blob",
     "scripts/ci_certifications.py": "blob",
     "scripts/ci_certify.py": "blob",
     "scripts/ci_certify_hosts.py": "blob",
@@ -40,8 +48,24 @@ MACOS_CERTIFIER_INPUTS = {
     "scripts/ci_certify_remote_worker.py": "blob",
     "scripts/ci_certify_setup.py": "blob",
     "scripts/ci_certify_ssh.py": "blob",
+    "scripts/ci_changes.py": "blob",
+    "scripts/ci_impact_results.py": "blob",
     "scripts/ci_macos_pr_build.py": "blob",
+    "scripts/ci_moves.py": "blob",
+    "scripts/ci_optional_tools.py": "blob",
+    "scripts/ci_reference_store.py": "blob",
+    "scripts/ci_release_gate.py": "blob",
+    "scripts/ci_repository_paths.py": "blob",
+    "scripts/ci_run_tests.py": "blob",
+    "scripts/ci_scan_cache.py": "blob",
+    "scripts/ci_select_tests.py": "blob",
+    "scripts/ci_test_cache.py": "blob",
+    "scripts/ci_test_dependencies.py": "blob",
+    "scripts/ci_test_markers.py": "blob",
+    "scripts/ci_test_tiers.py": "blob",
     "scripts/ci_worker_lease.py": "blob",
+    "scripts/maintainer_git.py": "blob",
+    "scripts/reference_store_paths.py": "blob",
 }
 BUILD_VERIFIER = ".github/workflows/verify-macos-build.yml"
 MACOS_TEST_INPUTS = {
@@ -49,9 +73,6 @@ MACOS_TEST_INPUTS = {
     ".github/workflows/macos_ci.yml",
     ".github/workflows/os_tests.yml",
     ".github/workflows/nightly_guard.yml",
-    "scripts/ci_changes.py",
-    "scripts/ci_select_tests.py",
-    "scripts/ci_run_tests.py",
 }
 WRITERS = {"write", "maintain", "admin"}
 RELEASE_MACOS = "macos-arm64"

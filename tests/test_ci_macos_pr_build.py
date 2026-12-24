@@ -13,8 +13,13 @@ import pytest
 import yaml
 
 from scripts import ci_certify_remote as remote
-from scripts.ci_certifications import MACOS_PR_JOBS, certifications
+from scripts.ci_certifications import (
+    MACOS_CERTIFIER_INPUTS,
+    MACOS_PR_JOBS,
+    certifications,
+)
 from scripts.ci_macos_pr_build import prepare_gui_tools, run_steps
+from scripts.ci_select_tests import ImportGraph
 from tests import test_ci_certify
 from tests.ci_certify_helpers import build_tree
 from tests.test_github_actions_policy import (
@@ -24,6 +29,33 @@ from tests.test_github_actions_policy import (
 from tests.test_intel_macos_release_only import render_matrix_array
 
 CI_POLICY = True
+
+
+def test_mac_verifier_covers_the_worker_script_import_closure() -> None:
+    # The hosted verifier checks out just one file. Recompute its manifest here
+    # from the worker and the Python processes it starts, including lazy imports.
+    root = Path(".")
+    scripts = {
+        name: path
+        for name, path in ImportGraph.checkout_files(root).items()
+        if name == "scripts" or name.startswith("scripts.")
+    }
+    graph = ImportGraph(root, files=scripts)
+    closure = {
+        module
+        for entry in (
+            "scripts.ci_certify_remote_worker",
+            "scripts.ci_macos_pr_build",
+            "scripts.ci_certify_setup",
+            "scripts.ci_run_tests",
+        )
+        for module in graph.reaches(entry, imports_only=True)
+    }
+    assert not closure.intersection(graph.unsafe)
+    missing = {
+        scripts[module].as_posix() for module in closure
+    } - MACOS_CERTIFIER_INPUTS.keys()
+    assert not missing, sorted(missing)
 
 
 def build_attestations(
@@ -104,6 +136,8 @@ def test_skipped_mac_verifier_cannot_suppress_dispatch_descendants(
         {"changed_input": "scripts/ci_macos_pr_build.py"},
         {"changed_input": "scripts/ci_certify_remote_worker.py"},
         {"changed_input": "scripts/ci_certify.py"},
+        {"changed_input": "scripts/_ci_select_constants.py"},
+        {"changed_input": "scripts/ci_reference_store.py"},
         {"changed_input": "unavailable"},
         {"changed_input": "truncated"},
     ],
@@ -141,6 +175,8 @@ def test_unrelated_workflow_pin_does_not_block_build(tmp_path: Path) -> None:
         ({"changed_input": ".github/workflows/os_tests.yml"}, True),
         ({"changed_input": "scripts/ci_certify_remote_worker.py"}, True),
         ({"changed_input": "scripts/ci_select_tests.py"}, True),
+        ({"changed_input": "scripts/_ci_select_constants.py"}, True),
+        ({"changed_input": "scripts/ci_reference_store.py"}, True),
         ({"changed_input": "truncated"}, True),
         ({"permission": "read"}, True),
         ({"stale": True}, True),
