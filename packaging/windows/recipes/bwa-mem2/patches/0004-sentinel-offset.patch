@@ -1,0 +1,10 @@
+--- a/src/FMI_search.cpp
++++ b/src/FMI_search.cpp
+@@ -1228,6 +1228,6 @@ int64_t FMI_search::call_one_step(int64_t pos, int64_t &sa_entry, int64_t &offset)
+         else
+             b = 4;
+         if (b == 4) {
+-            sa_entry = 0;
++            sa_entry = offset;
+             return 1;
+         }

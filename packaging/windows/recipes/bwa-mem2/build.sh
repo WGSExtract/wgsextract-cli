@@ -20,6 +20,9 @@ for isa in sse41 sse42 avx avx2 avx512; do
     if [ "$isa" = sse41 ]; then
         TEST_DIR=out/wgse-mem2-regression
         mkdir -p "$TEST_DIR"
+        "$(cygpath -u "$BUILD_PREFIX")/python.exe" \
+            "$(cygpath -u "$RECIPE_DIR")/../../../../native/tests/test_mem2_contig_start.py" \
+            "./$exe.exe" "$TEST_DIR/contig-start"
         read -r -a compat_cppflags <<< "$COMPAT_CPPFLAGS"
         read -r -a compat_libs <<< "$COMPAT_LIBS"
         read -r -a static_ldflags <<< "$STATIC_LDFLAGS"

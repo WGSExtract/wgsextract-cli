@@ -76,6 +76,8 @@ shows the installed versions; each alignment logs the executable it runs.
 `wgse-bwa-mem2` remains a separate download because installing it can change
 which alignments `--aligner auto` writes.
 
+The source build of `wgse-bwa-mem2` 0.5.5 fixes misplaced reads near the start
+of the first reference sequence. Existing indexes still work.
 The source build of `wgse-bwa` 0.14.2 uses NEON to locate matches on Apple
 silicon. `macos-aligners-18` has 0.14.1, before that change, along with
 `wgse-bwa-mem2` 0.5.4, `wgse-bwa-mem3` 0.4.1 and `wgse-minimap2` 0.4.1.

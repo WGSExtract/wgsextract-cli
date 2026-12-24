@@ -28,6 +28,8 @@ if (-not (Get-Item "$evidence\neon-selection.txt").Length) {
 & cmake --install $build --config Release
 if ($LASTEXITCODE) { throw "MEM2 ARM64 install failed" }
 $bwa = "$env:PREFIX\Library\bin\bwa-mem2.exe"
+& python "$repo\native\tests\test_mem2_contig_start.py" $bwa "$evidence\contig-start"
+if ($LASTEXITCODE) { throw "MEM2 reference-start regression failed" }
 & "$repo\scripts\audit_windows_arm64.ps1" -Prefix $env:PREFIX -Report "$evidence\pe.json"
 & "$build\Release\mem2_io_test.exe" "$build\seek.bin" "$build\mini.fa"
 if ($LASTEXITCODE) { throw "Native >4-GiB seek/partial/chunk regression failed" }
