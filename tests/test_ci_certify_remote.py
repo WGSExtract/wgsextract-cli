@@ -22,6 +22,7 @@ import psutil
 import pytest
 
 from scripts import ci_certify, ci_certify_remote_worker
+from scripts.ci_certifications import MACOS_CERTIFIER_INPUTS
 from scripts.ci_certify import HeadSelection, host_platform
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
@@ -1211,8 +1212,6 @@ def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
     lease_cores: str | None,
     expected: str,
 ) -> None:
-    from types import SimpleNamespace
-
     home = tmp_path / "home"
     checkout = home / "src/wgsextract-cli/scratch/certify-head"
     (checkout / "scripts").mkdir(parents=True)
@@ -1229,9 +1228,6 @@ def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
         + "print(p.parse_args().workers)\n",
         encoding="utf-8",
     )
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(Path, "home", lambda: home)
-    monkeypatch.setattr(os, "environ", dict(os.environ))
     # What the resource coordinator exports with a 2 GiB lease.
     leased = {
         "PYTEST_XDIST_AUTO_NUM_WORKERS": "6",
@@ -1242,10 +1238,50 @@ def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
         monkeypatch.delenv(name, raising=False)
         if lease_cores and value:
             monkeypatch.setenv(name, value)
+    run_worker_bootstrap(home, monkeypatch, "generic", workers)
+    assert capsys.readouterr().out.strip().endswith(expected)
+
+
+@pytest.mark.parametrize("layer", ["macos/mimalloc/build", "macos-arm64"])
+def test_mac_worker_ignores_checkout_stdlib_shadows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    layer: str,
+) -> None:
+    home = tmp_path / "home"
+    checkout = home / "src/wgsextract-cli/scratch/certify-head"
+    (checkout / "scripts").mkdir(parents=True)
+    for path in MACOS_CERTIFIER_INPUTS:
+        if path.endswith(".py"):
+            shutil.copyfile(path, checkout / path)
+    for directory in (checkout, checkout / "scripts"):
+        (directory / "argparse.py").write_text(
+            "raise RuntimeError('checkout argparse loaded')\n", encoding="utf-8"
+        )
+    monkeypatch.setenv("PYTHONPATH", str(checkout))
+    run_worker_bootstrap(home, monkeypatch, layer, 2, "--help")
+    assert "usage:" in capsys.readouterr().out
+
+
+def run_worker_bootstrap(
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    layer: str,
+    workers: int | None,
+    *extra: str,
+) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(home)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(os, "environ", dict(os.environ))
     monkeypatch.setattr(
         shutil, "disk_usage", lambda _path: SimpleNamespace(free=40 * 1024**3)
     )
-    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(
+        shutil, "which", lambda name: name if layer.startswith("macos") else None
+    )
     monkeypatch.setattr(
         subprocess,
         "check_output",
@@ -1263,11 +1299,12 @@ def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
         if args[0] == "git":
             return subprocess.CompletedProcess(args, 1 if "--get-regexp" in args else 0)
         result = real_run(
-            [sys.executable, *args[4:]],
+            [sys.executable, *args[args.index("python") + 1 :], *extra],
             capture_output=True,
             text=True,
             encoding="utf-8",
         )
+        assert result.returncode == 0, result.stderr
         print(result.stdout)
         return result
 
@@ -1275,14 +1312,13 @@ def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
     request = {
         "sha": "head",
         "base": "head",
-        "layer": "generic",
-        "platform": "linux-x64",
+        "layer": layer,
+        "platform": "macos-arm64" if layer.startswith("macos") else "linux-x64",
         "workers": workers,
     }
     with pytest.raises(SystemExit) as stopped:
         exec(BOOTSTRAP, {"request": request})
     assert stopped.value.code == 0
-    assert capsys.readouterr().out.strip().endswith(expected)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process identity")

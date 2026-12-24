@@ -136,9 +136,8 @@ if workers is None:
         print("Older certification worker: retaining its four-worker default.", flush=True)
 worker_args = ["scripts/ci_certify_remote_worker.py", request["sha"],
                request["base"], request["layer"], request["platform"], str(workers)]
-command = ["pixi", "run", "--no-install", "python", "-X", "utf8", *worker_args]
-if build:
-    command = ["pixi", "run", "--locked", "-e", "dev", "python", "-X", "utf8", *worker_args]
+pixi_args = ["--locked", "-e", "dev"] if build else ["--no-install"]
+command = ["pixi", "run", *pixi_args, "python", "-I", "-X", "utf8", *worker_args]
 if release:
     command = [sys.executable, "-I", "-X", "utf8", "-u", *worker_args, "--release"]
     if request["weights_url"]:

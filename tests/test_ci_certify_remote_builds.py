@@ -99,6 +99,8 @@ def test_mac_build_publishes_only_bound_evidence(
     "changed",
     [
         ".github/actions",
+        "pixi.toml",
+        "pixi.lock",
         ".github/workflows/verify-macos-build.yml",
         ".github/workflows/mimalloc.yml",
         "scripts/ci_macos_pr_build.py",

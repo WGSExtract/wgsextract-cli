@@ -888,8 +888,9 @@ PR, unchanged verifier, latest successful status from a current writer and
 matching job evidence. Missing, unreadable, stale or unsuccessful evidence
 retains the hosted job. Because local setup substitutes for hosted actions,
 the controller and verifier compare Git object IDs at base and head. Changes
-to `.github/actions/`, the certification scripts or any `scripts/` module
-they import, directly or indirectly, require all hosted Mac checks. This
+to `pixi.toml`, `pixi.lock`, `.github/actions/`, the certification scripts
+or any `scripts/` module they import, directly or indirectly, require all
+hosted Mac checks. This
 includes the selector and reference store. Changes to `verify-macos-build.yml`
 require hosted builds.
 Changes to an individual workflow, including action pins, require its hosted
@@ -924,7 +925,9 @@ On hosts without it, coordinate explicitly with anyone else using the machine.
 
 The bootstrap fetches the exact pushed head and base SHAs over public HTTPS
 and creates `~/src/wgsextract-cli/scratch/certify-<head-sha>` as a detached
-worktree if absent. Branch names never enter the remote command. Remote
+worktree if absent. It starts the worker with isolated Python and puts the
+checkout after the standard library on the import path. Branch names never
+enter the remote command. Remote
 certification uses the same native platform or generic commands as local
 certification. Prepare locked environments and retained inputs separately
 from ready admission; if required inputs are absent, fall back to hosted

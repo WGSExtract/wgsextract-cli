@@ -32,6 +32,8 @@ BUILD_CONTEXTS = {f"local-ci/{layer}" for layer in MACOS_PR_LAYERS.values()}
 # test in test_ci_macos_pr_build.py checks the manifest against the worker.
 MACOS_CERTIFIER_INPUTS = {
     ".github/actions": "tree",
+    "pixi.toml": "blob",
+    "pixi.lock": "blob",
     "scripts/__init__.py": "blob",
     "scripts/_ci_select_ast.py": "blob",
     "scripts/_ci_select_cli_groups.py": "blob",
