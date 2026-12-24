@@ -1,0 +1,128 @@
+--- a/deepvariant/native/make_examples_main.cc
++++ b/deepvariant/native/make_examples_main.cc
+@@ -1301,13 +1301,16 @@
+     range.set_end(v.end());
+
+     auto it_or = pon_reader.Query(range);
+-    if (!it_or.ok()) continue;
++    CHECK(it_or.ok()) << "Cannot query " << absl::GetFlag(FLAGS_population_vcfs)
++                      << " region " << range.ShortDebugString() << ": " << it_or.status();
+     auto it = it_or.ValueOrDie();
+
+     Variant pon_v;
+     while (true) {
+       auto next_or = it->Next(&pon_v);
+-      if (!next_or.ok() || !next_or.ValueOrDie()) break;
++      CHECK(next_or.ok()) << "Cannot read " << absl::GetFlag(FLAGS_population_vcfs)
++                          << " region " << range.ShortDebugString() << ": " << next_or.status();
++      if (!next_or.ValueOrDie()) break;
+       if (pon_v.reference_bases() != v.reference_bases()) continue;
+
+       // Find AF INFO field (per-allele, one value per ALT in PON entry).
+@@ -1718,18 +1721,16 @@
+       for (int s = 0; s < n_samples; ++s) {
+         if (!ctx[s].sam_reader) continue;
+         auto reads_or = ctx[s].sam_reader->Query(region);
+-        if (!reads_or.ok()) {
+-          LOG(WARNING) << "Query failed for " << ctx[s].role << " "
+-                       << region.reference_name() << ":" << region.start()
+-                       << "-" << region.end() << " — " << reads_or.status();
+-          continue;
+-        }
++        CHECK(reads_or.ok()) << "Cannot query " << opts.sample_options(s).reads_filenames(0)
++                             << " region " << region.ShortDebugString() << ": " << reads_or.status();
+         auto& reads_iter = reads_or.ValueOrDie();
+         std::vector<nucleus::genomics::v1::Read> raw_reads;
+         nucleus::genomics::v1::Read tmp_read;
+         while (true) {
+           auto next = reads_iter->Next(&tmp_read);
+-          if (!next.ok() || !next.ValueOrDie()) break;
++          CHECK(next.ok()) << "Cannot read " << opts.sample_options(s).reads_filenames(0)
++                           << " region " << region.ShortDebugString() << ": " << next.status();
++          if (!next.ValueOrDie()) break;
+           raw_reads.push_back(tmp_read);
+         }
+         reads_iter->Release().IgnoreError();
+@@ -2132,12 +2133,8 @@
+     // Query reads.
+     DV_SIGNPOST_INTERVAL_BEGIN(BamQuery, region_str.c_str());
+     auto reads_or = sam_reader->Query(region);
+-    if (!reads_or.ok()) {
+-      LOG(WARNING) << "Query failed for " << region.reference_name() << ":"
+-                   << region.start() << "-" << region.end()
+-                   << " — " << reads_or.status();
+-      continue;
+-    }
++    CHECK(reads_or.ok()) << "Cannot query " << reads_path
++                         << " region " << region.ShortDebugString() << ": " << reads_or.status();
+     auto& reads_iter = reads_or.ValueOrDie();
+
+     // Collect reads into a vector (AlleleCounter needs random access).
+@@ -2145,7 +2142,9 @@
+     nucleus::genomics::v1::Read tmp_read;
+     while (true) {
+       auto next = reads_iter->Next(&tmp_read);
+-      if (!next.ok() || !next.ValueOrDie()) break;
++      CHECK(next.ok()) << "Cannot read " << reads_path
++                       << " region " << region.ShortDebugString() << ": " << next.status();
++      if (!next.ValueOrDie()) break;
+       reads.push_back(tmp_read);
+     }
+     reads_iter->Release().IgnoreError();
+--- a/third_party/nucleus/io/reference.cc
++++ b/third_party/nucleus/io/reference.cc
+@@ -185,11 +185,11 @@
+ StatusOr<string> IndexedFastaReader::GetBases(const Range& range) const {
+   if (faidx_ == nullptr) {
+     return ::nucleus::FailedPrecondition(
+-        "can't read from closed IndexedFastaReader object.");
++        absl::StrCat("Cannot read ", fasta_path_, " region ", range.ShortDebugString(), ": reader closed"));
+   }
+   if (!IsValidInterval(range))
+     return ::nucleus::InvalidArgument(
+-        absl::StrCat("Invalid interval: ", range.ShortDebugString()));
++        absl::StrCat("Cannot read ", fasta_path_, " region ", range.ShortDebugString(), ": invalid interval"));
+
+   if (range.start() == range.end()) {
+     // We are requesting an empty string. faidx_fetch_seq does not allow this,
+@@ -231,9 +231,12 @@
+   char* bases =
+       faidx_fetch_seq(faidx_, range_to_fetch.reference_name().c_str(),
+                       range_to_fetch.start(), range_to_fetch.end() - 1, &len);
+-  if (len <= 0)
+-    return ::nucleus::InvalidArgument(
+-        absl::StrCat("Couldn't fetch bases for ", range.ShortDebugString()));
++  if (bases == nullptr || len != range_to_fetch.end() - range_to_fetch.start()) {
++    free(bases);
++    return ::nucleus::DataLoss(absl::StrCat(
++        "Cannot read ", fasta_path_, " region ", range.ShortDebugString(),
++        ": incomplete FASTA fetch for ", range_to_fetch.ShortDebugString()));
++  }
+   string result(bases);
+   if (!options_.keep_true_case()) {
+     absl::AsciiStrToUpper(&result);
+--- a/deepvariant/native/realigner_native.cc
++++ b/deepvariant/native/realigner_native.cc
+@@ -207,7 +207,7 @@
+
+   for (const auto& window : windows) {
+     auto ref_or = ref_reader.GetBases(window);
+-    if (!ref_or.ok()) continue;
++    CHECK(ref_or.ok()) << ref_or.status();
+     const std::string ref_bases = ref_or.ValueOrDie();
+
+     // Filter reads overlapping the window (DeBruijnGraph filters internally
+@@ -367,10 +367,9 @@
+     auto ref_pre_or = ref_reader.GetBases(pre_range);
+     auto ref_win_or = ref_reader.GetBases(win_range);
+     auto ref_suf_or = ref_reader.GetBases(suf_range);
+-    if (!ref_pre_or.ok() || !ref_win_or.ok() || !ref_suf_or.ok()) {
+-      for (int idx : ar.read_indices) out.push_back(reads[idx]);
+-      continue;
+-    }
++    CHECK(ref_pre_or.ok()) << ref_pre_or.status();
++    CHECK(ref_win_or.ok()) << ref_win_or.status();
++    CHECK(ref_suf_or.ok()) << ref_suf_or.status();
+     const std::string ref_pre = ref_pre_or.ValueOrDie();
+     const std::string ref_win = ref_win_or.ValueOrDie();
+     const std::string ref_suf = ref_suf_or.ValueOrDie();

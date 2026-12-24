@@ -834,3 +834,32 @@ libssw and sse2neon (MIT). The Linux packages link their dependencies from
 conda-forge, whose packages carry their own licences: ONNX Runtime (MIT), and
 in the CUDA build NVIDIA's CUDA runtime, cuBLAS and cuDNN (NVIDIA's
 redistributable licences), which conda-forge distributes.
+
+Patch **0022** (#3088) checks make_examples BAM/CRAM and PON queries and
+iteration before consuming partial results, in both single-sample and trio
+workers. Successful iteration ending with no reads remains valid. Haplotype
+pileups and phasing consume these checked read vectors; their in-memory
+queries do not perform file I/O. Realigner reference fetches now propagate
+errors rather than falling back to original reads. Indexed FASTA errors carry
+the path and region, and short fetches are rejected before entering the cache.
+Other make_examples reference fetches already use fatal `ValueOrDie` checks.
+
+Run this Linux release regression alongside the write-error regressions above:
+
+```sh
+cc -shared -fPIC native/deepvariant/tests/fail_input_read.c -ldl \
+  -o out/fail_input_read.so
+python native/deepvariant/tests/make_examples_read_errors.py "$new" \
+  out/smoke/reference.fa out/smoke/reads.bam "$weights" \
+  out/fail_input_read.so "$(command -v samtools)" out/read-errors
+```
+
+Run with a pre-0022 binary and `--baseline` to record old behavior. The fixture
+corrupts a middle BAM compression block, truncates BAM and CRAM while retaining
+their indexes, injects real `read(2)` EIO, and also retains the CRAM EOF marker
+after removing interior data. The latter passes `samtools quickcheck` but lost
+all 18 planted calls with exit 0 in the old binary. BAM cases already aborted
+at reader close; they did not falsely report success. WGS Extract validates
+alignment headers and EOF before calling, so ordinary truncation is rejected
+earlier; interior corruption and later read errors remain exposed. The tests
+include empty regions, CRAM controls, two worker counts, trio and FASTA errors.
