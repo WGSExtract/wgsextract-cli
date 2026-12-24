@@ -192,6 +192,137 @@ def test_3038_embedded_script_forms_select_the_reader(
 
 
 @pytest.mark.parametrize(
+    ("files", "module"),
+    [
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'code = "import wgsextract_cli.plugin%02d" % int(name)\n'
+                    'subprocess.run([sys.executable, "-c", code], check=True)'
+                ),
+            },
+            "plugin01",
+            id="numeric-percent-placeholder",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'code = "import wgsextract_cli.{name:{width}}".format(name=name, width=len(name))\n'
+                    'subprocess.run([sys.executable, "-c", code], check=True)'
+                ),
+            },
+            "vcf",
+            id="nested-format-placeholder",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'subprocess.run([sys.executable, "-I", "-m", f"wgsextract_cli.{name}"], check=True)'
+                ),
+            },
+            "vcf",
+            id="module-after-interpreter-flag",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'subprocess.run([sys.executable, "-X", "dev", "-m", f"wgsextract_cli.{name}"], check=True)'
+                ),
+            },
+            "vcf",
+            id="module-after-interpreter-option-value",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'subprocess.run([sys.executable, "-Im", f"wgsextract_cli.{name}"], check=True)'
+                ),
+            },
+            "vcf",
+            id="combined-module-flag",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'subprocess.run([sys.executable, "-IX", "dev", "-m", f"wgsextract_cli.{name}"], check=True)'
+                ),
+            },
+            "vcf",
+            id="combined-option-value",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'subprocess.run([sys.executable, name, "dev", "-m", f"wgsextract_cli.{name}"], check=True)'
+                ),
+            },
+            "vcf",
+            id="unknown-option-value",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'subprocess.run([sys.executable, f"-mwgsextract_cli.{name}"], check=True)'
+                ),
+            },
+            "vcf",
+            id="attached-module",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'subprocess.run([sys.executable, "-m"] + [f"wgsextract_cli.{name}"], check=True)'
+                ),
+            },
+            "vcf",
+            id="module-in-joined-list",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'code = "import wgsextract_cli.{:*^5}".format(name)\n'
+                    'subprocess.run([sys.executable, "-c", code], check=True)'
+                ),
+            },
+            "vcf",
+            id="unparsed-format-placeholder",
+        ),
+    ],
+)
+def test_3038_additional_embedded_script_forms_select_the_reader(
+    tmp_path: Path, files: dict[str, str], module: str
+) -> None:
+    test = "tests/test_child.py"
+    changed = f"src/wgsextract_cli/{module}.py"
+    root = repository(
+        tmp_path,
+        {
+            changed: "",
+            test: f"import subprocess, sys\nname = sys.argv[1]\n{files[test]}\n",
+            "tests/test_other.py": "",
+        },
+    )
+    assert select_tests([changed], repository=root) == [test]
+
+
+def test_3038_module_flag_after_python_script_is_not_interpreter_option(
+    tmp_path: Path,
+) -> None:
+    test = "tests/test_child.py"
+    root = repository(
+        tmp_path,
+        {
+            "src/wgsextract_cli/vcf.py": "",
+            test: (
+                "import subprocess, sys\n"
+                'subprocess.run([sys.executable, "-I", "script.py", "-m", sys.argv[1]], check=True)\n'
+            ),
+        },
+    )
+    assert select_tests(["src/wgsextract_cli/vcf.py"], repository=root) == []
+
+
+@pytest.mark.parametrize(
     ("changed", "test"),
     [
         ("src/wgsextract_cli/server/worker.py", "tests/test_network_mode.py"),
