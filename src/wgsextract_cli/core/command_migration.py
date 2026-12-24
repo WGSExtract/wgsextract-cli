@@ -788,7 +788,10 @@ def _read_anchored_marker(path: Path) -> bytes | None:
     """Resolve the marker's folder once, then open that path from the drive root
     without following links, so a link swapped in for a parent can't redirect the
     read. The marker itself is never followed. None if there is no such file."""
-    from wgsextract_cli.core.folder_scope import open_anchored_root_fd
+    from wgsextract_cli.core.folder_scope import (
+        open_anchored_root_fd,
+        supports_safe_dir_fd_links,
+    )
 
     try:
         root = path.parent.resolve(strict=True)
@@ -802,26 +805,27 @@ def _read_anchored_marker(path: Path) -> bytes | None:
             open_windows_viewer,
         )
 
-        if not on_local_drive(root):
-            # Network folders can't be opened component by component.
-            anchored = root / path.name
-            if not os.path.lexists(anchored):
+        if on_local_drive(root):
+            try:
+                with open_windows_viewer(
+                    root,
+                    (path.name,),
+                    share_write=True,
+                    share_delete=True,
+                    check_offline=True,
+                ) as stream:
+                    return _bounded_marker(stream, path)
+            except FileNotFoundError:
                 return None
-            raw = _read_regular_file_bytes(anchored, max_bytes=_MAX_MARKER_READ_BYTES)
-            if raw is None:
-                raise OSError(f"Not a readable file: {path}")
-            return raw
-        try:
-            with open_windows_viewer(
-                root,
-                (path.name,),
-                share_write=True,
-                share_delete=True,
-                check_offline=True,
-            ) as stream:
-                return _bounded_marker(stream, path)
-        except FileNotFoundError:
+    if sys.platform == "win32" or not supports_safe_dir_fd_links():
+        # Windows can't open network folders component by component.
+        anchored = root / path.name
+        if not os.path.lexists(anchored):
             return None
+        raw = _read_regular_file_bytes(anchored, max_bytes=_MAX_MARKER_READ_BYTES)
+        if raw is None:
+            raise OSError(f"Not a readable file: {path}")
+        return raw
     folder = open_anchored_root_fd(root)
     assert folder is not None
     try:
