@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -63,6 +65,52 @@ func TestSameVolumeRootAcceptsOnlyTheDriveTopFolder(t *testing.T) {
 	}
 	if sameVolumeRoot(open(top), open(folder)) || sameVolumeRoot(open(folder), open(folder)) {
 		t.Error("a folder below the drive's top was accepted without a file ID")
+	}
+}
+
+func TestOpenDirNoFollowDriveAnchorFallbackWindows(t *testing.T) {
+	folder := t.TempDir()
+	anchor := `\??\` + filepath.VolumeName(folder) + `\`
+	realOpen := ntOpenHandleRaw
+	t.Cleanup(func() { ntOpenHandleRaw = realOpen })
+	var anchorOpens []string
+	// This test must stay serial: only drive-root opens are intercepted; the
+	// device-root fallback and relative traversal still use real Windows handles.
+	ntOpenHandleRaw = func(parent syscall.Handle, name string, access, sharing, options uint32, dontReparse bool) (syscall.Handle, int32, error) {
+		if parent == 0 {
+			anchorOpens = append(anchorOpens, name)
+			if !dontReparse || access != winNtDirReadAccess ||
+				sharing != ntFileShareRead|ntFileShareWrite|ntFileShareDelete ||
+				options != ntFileDirectoryFile|ntFileSynchronousIO {
+				t.Errorf("anchor open %q changed no-follow flags or directory access", name)
+			}
+			if name == anchor {
+				// Server 2019 / Windows 10 1809 stop at the DOS drive link.
+				status := uint32(0xC000050B)
+				return 0, int32(status), ErrSymlink
+			}
+		}
+		return realOpen(parent, name, access, sharing, options, dontReparse)
+	}
+
+	dir, err := openDirNoFollow(folder)
+	if err != nil {
+		t.Fatalf("openDirNoFollow must retry the device root after the DOS drive link is refused: %v", err)
+	}
+	defer dir.Close()
+	if len(anchorOpens) != 2 || anchorOpens[0] != anchor || !strings.HasPrefix(anchorOpens[1], `\Device\`) {
+		t.Fatalf("anchor opens = %q, want DOS drive then device root", anchorOpens)
+	}
+	got, err := dir.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(got, want) {
+		t.Error("fallback traversal opened a different directory")
 	}
 }
 

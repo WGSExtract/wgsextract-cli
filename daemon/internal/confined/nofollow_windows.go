@@ -56,6 +56,7 @@ var (
 	procRtlNtStatusToDosError       = ntdll.NewProc("RtlNtStatusToDosError")
 	kernel32                        = syscall.NewLazyDLL("kernel32.dll")
 	procGetDriveTypeW               = kernel32.NewProc("GetDriveTypeW")
+	procQueryDosDeviceW             = kernel32.NewProc("QueryDosDeviceW")
 	procGetFileType                 = kernel32.NewProc("GetFileType")
 	procGetFileInformationByHandleE = kernel32.NewProc("GetFileInformationByHandleEx")
 	procSetFileInformationByHandle  = kernel32.NewProc("SetFileInformationByHandle")
@@ -157,7 +158,10 @@ func ntStatusToError(status int32) error {
 	}
 }
 
-func ntOpenHandleRaw(parent syscall.Handle, name string, access, sharing, options uint32, dontReparse bool) (syscall.Handle, int32, error) {
+// Keep the raw open injectable so tests can reproduce older Windows NTSTATUS results.
+var ntOpenHandleRaw = ntOpenHandleRawImpl
+
+func ntOpenHandleRawImpl(parent syscall.Handle, name string, access, sharing, options uint32, dontReparse bool) (syscall.Handle, int32, error) {
 	utf16, err := syscall.UTF16FromString(name)
 	if err != nil {
 		return 0, 0, err
@@ -257,6 +261,37 @@ func ntOpenRelativeNoFollow(parent syscall.Handle, name string, access, sharing,
 	return h, nil
 }
 
+func openAnchorDontReparse(ntPath string) (syscall.Handle, uint32, error) {
+	h, status, err := ntOpenHandleRaw(
+		0,
+		ntPath,
+		winNtDirReadAccess,
+		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
+		ntFileDirectoryFile|ntFileSynchronousIO,
+		true,
+	)
+	return h, uint32(status), err
+}
+
+// queryDosDevice returns the current Object Manager target of a drive (`C:`).
+func queryDosDevice(drive string) (string, error) {
+	ptr, err := syscall.UTF16PtrFromString(drive)
+	if err != nil {
+		return "", err
+	}
+	var buf [1024]uint16
+	r1, _, callErr := procQueryDosDeviceW.Call(
+		uintptr(unsafe.Pointer(ptr)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	if r1 == 0 {
+		return "", callErr
+	}
+	// The first string is the current mapping; earlier ones follow it.
+	return syscall.UTF16ToString(buf[:]), nil
+}
+
 func openDirNoFollow(absDir string) (*os.File, error) {
 	anchor, segments, err := parseWindowsLocalDirPath(filepath.Clean(absDir))
 	if err != nil {
@@ -265,14 +300,7 @@ func openDirNoFollow(absDir string) (*os.File, error) {
 	if !isLocalDriveAnchor(anchor) {
 		return nil, ErrOutsideRoot
 	}
-	h, err := ntOpenHandle(
-		0,
-		`\??\`+anchor,
-		winNtDirReadAccess,
-		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
-		ntFileDirectoryFile|ntFileSynchronousIO,
-		true,
-	)
+	h, err := openWindowsDriveAnchor(anchor, openAnchorDontReparse, queryDosDevice)
 	if err != nil {
 		return nil, err
 	}
