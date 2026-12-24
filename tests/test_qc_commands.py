@@ -173,9 +173,10 @@ def test_fastqc_failure_is_reported(tmp_path):
         run_wgsextract("qc", "fastqc", "--input", str(bad), "--threads", "1")
 
 
-def test_fastqc_requires_input():
+@pytest.mark.parametrize("command", ["fastqc", "vcf"])
+def test_qc_requires_input(command):
     with pytest.raises(WGSExtractError, match="--input is required"):
-        run_wgsextract("qc", "fastqc")
+        run_wgsextract("qc", command)
 
 
 def _visible(folder: Path) -> list[str]:
@@ -606,11 +607,6 @@ def test_vcf_qc_writes_bcftools_stats(tmp_path):
     stats = (outdir / "sample.vcf.gz.vcfstats.txt").read_text(encoding="utf-8")
     assert "number of SNPs:\t2" in stats
     assert "number of indels:\t1" in stats
-
-
-def test_vcf_qc_requires_input():
-    with pytest.raises(WGSExtractError, match="--input is required"):
-        run_wgsextract("qc", "vcf")
 
 
 @needs_tools("bcftools")
