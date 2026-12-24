@@ -155,6 +155,16 @@ def test_2990_refused_junction_leaves_nothing_and_hides_no_error(
     assert not list(scratch.iterdir())
 
 
+def test_2990_missing_junction_support_falls_back_to_full_paths(
+    tmp_path, scratch, monkeypatch
+):
+    monkeypatch.setattr(runtime, "is_windows_host", lambda: True)
+    monkeypatch.setitem(sys.modules, "_winapi", None)
+    with tool_directory(tmp_path / ("a" * 90) / ("b" * 90) / ("c" * 90)) as cwd:
+        assert cwd is None
+    assert not list(scratch.iterdir())
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Rebuilt tools need no alias")
 def test_2990_short_name_failure_keeps_the_native_error(
     tmp_path, legacy_tools, scratch, monkeypatch, capsys

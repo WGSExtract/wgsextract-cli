@@ -54,7 +54,8 @@ def _short_alias(folder: Path) -> Iterator[Path | None]:
         try:
             import_module("_winapi").CreateJunction(str(folder), str(alias))
             usable = not _longer_than(alias, _LONGEST_FOLDER) and alias.samefile(folder)
-        except OSError:
+        except (OSError, ImportError):
+            # ImportError: no junctions outside Windows, as in simulated hosts.
             usable = False
         try:
             yield alias if usable else None
