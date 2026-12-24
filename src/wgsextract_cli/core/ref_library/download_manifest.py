@@ -45,7 +45,7 @@ _METHOD = "trust-on-first-use"
 # (resolved_path, dev, ino, size, mtime_ns, identity_time_ns, change_time)
 DigestCacheKey = tuple[str, int, int, int, int, int, int]
 _DIGEST_CACHE_MAX = 256
-# A vnode watch needs two descriptors; leave room for the rest of the command.
+# Leave descriptor room for the rest of the command.
 _WATCH_MAX = 32
 _MAX_UNSTABLE_HASH_RETRIES = 2
 
@@ -62,7 +62,7 @@ class _Digest:
             return False
         if self.dirty is None:
             return reliable
-        if reuse and not can_reuse_watched(key[0]):
+        if reuse and not can_reuse_watched(key[0], key[1], key[2]):
             return False
         try:
             return not self.dirty()
@@ -244,7 +244,13 @@ def _verify_snapshot(dest: Path, cancel: CancelEvent | None) -> str:
                                 _DIGEST_CACHE[key[0]] = cached
                                 return cached.sha256
                             cached.resources.close()
-                    dirty = None if reliable else watch_writes(Path(key[0]), resources)
+                    dirty = (
+                        None
+                        if reliable
+                        else watch_writes(
+                            Path(key[0]), resources, device=key[1], inode=key[2]
+                        )
+                    )
             actual, _ = file_digest(dest, cancel)
             with reference_read(dest):
                 if key is None:

@@ -11,7 +11,7 @@ import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from unittest.mock import Mock
 
@@ -454,6 +454,70 @@ def test_coarse_time_digest_is_shared_until_a_write(
     assert digest.call_count == 1
 
     fasta.write_bytes(b">chr1\nTTTT\n")
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == 2
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux file leases")
+@pytest.mark.parametrize("during_setup", [True, False], ids=["setup", "reuse"])
+def test_coarse_time_digest_rehashes_when_watch_target_differs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, during_setup: bool
+) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    other = tmp_path / "other.fa"
+    other.write_bytes(fasta.read_bytes())
+    real_open = os.open
+
+    def open_wrong_inode(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        target = other if path in (fasta, str(fasta)) else path
+        return real_open(target, flags, *args, **kwargs)
+
+    monkeypatch.setattr(download_manifest, "reliable_change_times", lambda _: False)
+    monkeypatch.setattr(storage_placement, "local_write_notifications", lambda _: True)
+    digest = Mock(wraps=download_manifest.file_digest)
+    monkeypatch.setattr(download_manifest, "file_digest", digest)
+
+    if during_setup:
+        monkeypatch.setattr(os, "open", open_wrong_inode)
+    assert download_manifest.verify_if_recorded(fasta)
+    if not during_setup:
+        monkeypatch.setattr(os, "open", open_wrong_inode)
+    assert download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == 2
+    before = fasta.stat()
+    fasta.write_bytes(b">chr1\nTTTT\n")
+    os.utime(fasta, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(fasta)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux native exFAT")
+def test_native_exfat_download_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mounts = storage_placement.linux_mounts()
+    folder = PurePosixPath(tmp_path)
+    filesystem, _ = next(
+        (mounts[p] for p in (folder, *folder.parents) if p in mounts), ("", "")
+    )
+    if filesystem != "exfat":
+        pytest.skip("run with --basetemp on a native Linux exFAT mount")
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    monkeypatch.setattr(
+        download_manifest,
+        "reliable_change_times",
+        storage_placement.reliable_change_times,
+    )
+    digest = Mock(wraps=download_manifest.file_digest)
+    monkeypatch.setattr(download_manifest, "file_digest", digest)
+
+    assert download_manifest.verify_if_recorded(fasta)
+    assert download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == 1
+    before = fasta.stat()
+    fasta.write_bytes(b">chr1\nTTTT\n")
+    os.utime(fasta, ns=(before.st_atime_ns, before.st_mtime_ns))
     with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
         download_manifest.verify_if_recorded(fasta)
     assert digest.call_count == 2
