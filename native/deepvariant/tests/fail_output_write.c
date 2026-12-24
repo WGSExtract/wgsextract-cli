@@ -78,3 +78,20 @@ int close(int fd) {
   }
   return result;
 }
+
+// libstdc++ closes ofstream through libc's hidden close, not the interposable
+// close symbol. Force a real EBADF at that close: flush first, release only
+// this output fd, then let real fclose attempt its normal kernel close.
+int fclose(FILE* stream) {
+  int fd = fileno(stream);
+  int fail = getenv("WGSE_TEST_FAIL_CLOSE") && matches(fd) &&
+             __sync_bool_compare_and_swap(&failed, 0, 1);
+  int (*real_fclose)(FILE*) = dlsym(RTLD_NEXT, "fclose");
+  if (fail) {
+    int (*real_close)(int) = dlsym(RTLD_NEXT, "close");
+    fflush(stream);
+    real_close(fd);
+    report("INJECTED_ONE_CLOSE_EBADF\n");
+  }
+  return real_fclose(stream);
+}

@@ -742,6 +742,22 @@ twice as well as comparing old/new: the tested raw differences disappear
 under deterministic serialization. Final control VCF/gVCF must still match
 byte for byte.
 
+Patch **0020** checks standalone trio CVO concatenation, including missing
+inputs, read/write failures and close errors. All requested small-model
+shards are created even when empty; no absent-shard skip is intended.
+WGS Extract's single-sample commands do not run this merger. Build the
+explicit `wgse_trio_merge_test` target and test it without trio inference:
+
+```sh
+python native/deepvariant/tests/trio_merge_errors.py \
+  "$bin/wgse_trio_merge_test" out/pipeline-write-errors/cvo-control.tfrecord \
+  out/fail_output_write.so out/trio-merge-errors
+```
+
+The control concatenates two nonempty shards and an empty shard in the
+original order. Missing and unreadable inputs and write/close failures must
+fail within ten seconds, including partial loss at a record boundary.
+
 ## Licences
 
 The weights archive includes Google's BSD-3-Clause DeepVariant source notice.

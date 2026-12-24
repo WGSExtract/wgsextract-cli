@@ -11,3 +11,7 @@
   Affected tagged builds: macOS Apple Silicon 0.1.0, 0.1.1, 0.3.1, 0.4.0
   and 0.4.1; Linux x86-64 0.2.0, 0.3.0, 0.3.1 and 0.4.0. This list is
   verified from tagged source, not tests of each published binary.
+
+- Standalone native trio runs now reject missing or unreadable CVO inputs,
+  failed merge writes and close errors. WGS Extract's single-sample commands
+  do not use this merger.
