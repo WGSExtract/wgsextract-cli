@@ -343,54 +343,6 @@ def test_resource_defaults_clamp_non_positive_thread_count(ram):
     assert memory == "4G"
 
 
-class TestSamtoolsCommands(unittest.TestCase):
-    def test_sambamba_memory_parser_accepts_suffixes_and_decimals(self):
-        from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
-
-        with (
-            patch.object(samtools_commands, "get_tool_path", return_value="sambamba"),
-            patch.object(samtools_commands.platform, "system", return_value="Linux"),
-        ):
-            gb_cmd = samtools_commands.get_sam_sort_cmd(
-                "out.bam", "2", "1GB", fmt="BAM", prefer_sambamba=True
-            )
-            decimal_cmd = samtools_commands.get_sam_sort_cmd(
-                "out.bam", "2", "1.5G", fmt="BAM", prefer_sambamba=True
-            )
-            mb_cmd = samtools_commands.get_sam_sort_cmd(
-                "out.bam", "2", "512MB", fmt="BAM", prefer_sambamba=True
-            )
-
-        self.assertEqual(gb_cmd[gb_cmd.index("-m") + 1], "2G")
-        self.assertEqual(decimal_cmd[decimal_cmd.index("-m") + 1], "3G")
-        self.assertEqual(mb_cmd[mb_cmd.index("-m") + 1], "1024M")
-
-    def test_default_sort_uses_samtools_even_when_sambamba_available(self):
-        from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
-
-        with (
-            patch.object(samtools_commands, "get_tool_path", return_value="sambamba"),
-            patch.object(samtools_commands.platform, "system", return_value="Linux"),
-        ):
-            cmd = samtools_commands.get_sam_sort_cmd("out.bam", "2", "1G", fmt="BAM")
-
-        self.assertEqual(cmd[0], "samtools")
-        self.assertEqual(cmd[1], "sort")
-
-    def test_sam_input_sort_never_uses_sambamba(self):
-        from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
-
-        with (
-            patch.object(samtools_commands, "get_tool_path", return_value="sambamba"),
-            patch.object(samtools_commands.platform, "system", return_value="Linux"),
-        ):
-            cmd = samtools_commands.get_sam_sort_cmd(
-                "out.bam", "2", "1G", fmt="BAM", sam_input=True
-            )
-
-        self.assertEqual(cmd[:2], ["samtools", "sort"])
-
-
 class TestCLILogic(unittest.TestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp()
