@@ -84,6 +84,13 @@ one chromosome's VCF needs about 1 GB. A 16 GB computer runs a whole genome;
 8 GB is not enough. `data get vep` refuses a cache folder without room for the
 build, and `data get vep` and `annotate vep` report a memory preflight.
 
+When less than 12 GiB is available, `data get vep` builds the default human
+GRCh38 cache in stages. It builds transcripts for groups of chromosomes,
+then adds known variants in a separate process. This takes longer because
+the builder reads the core tables for each group. The 11 GB measurement
+above is for the single-pass build. The preflight still reports that build's
+memory budget.
+
 ## The vep-rs cache
 
 `data get vep` (engine vep-rs) downloads Ensembl's GFF3 gene set, protein and
