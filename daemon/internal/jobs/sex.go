@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 )
 
 const (
@@ -46,7 +48,7 @@ type ReceiptFileIdentity struct {
 	MtimeNs     int64
 	CtimeNs     int64
 	Device      uint64
-	Inode       uint64
+	Inode       json.Number // exact st_ino, up to 128 bits on ReFS
 	Fingerprint string
 }
 
@@ -348,12 +350,12 @@ type sexMetricsPayload struct {
 }
 
 type rawInputSignaturePayload struct {
-	Size        *int64  `json:"size"`
-	MtimeNs     *int64  `json:"mtime_ns"`
-	CtimeNs     *int64  `json:"ctime_ns"`
-	Device      *uint64 `json:"device"`
-	Inode       *uint64 `json:"inode"`
-	Fingerprint string  `json:"fingerprint"`
+	Size        *int64          `json:"size"`
+	MtimeNs     *int64          `json:"mtime_ns"`
+	CtimeNs     *int64          `json:"ctime_ns"`
+	Device      *uint64         `json:"device"`
+	Inode       json.RawMessage `json:"inode"`
+	Fingerprint string          `json:"fingerprint"`
 }
 
 type sexDetailsPayload struct {
@@ -379,7 +381,11 @@ func parseRequiredInputSignature(raw json.RawMessage, expectedSize int64, expect
 		return nil
 	}
 	if payload.Size == nil || payload.MtimeNs == nil || payload.CtimeNs == nil ||
-		payload.Device == nil || payload.Inode == nil {
+		payload.Device == nil {
+		return nil
+	}
+	inode, ok := library.ParsePythonInode(string(payload.Inode))
+	if !ok {
 		return nil
 	}
 	if *payload.Size != expectedSize || payload.Fingerprint == "" || payload.Fingerprint != expectedFP {
@@ -390,7 +396,7 @@ func parseRequiredInputSignature(raw json.RawMessage, expectedSize int64, expect
 		MtimeNs:     *payload.MtimeNs,
 		CtimeNs:     *payload.CtimeNs,
 		Device:      *payload.Device,
-		Inode:       *payload.Inode,
+		Inode:       inode,
 		Fingerprint: payload.Fingerprint,
 	}
 }

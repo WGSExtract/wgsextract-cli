@@ -1823,12 +1823,7 @@ func sameInterpreterFile(a, b string) bool {
 			return true
 		}
 	}
-	if fiA, errA := os.Stat(a); errA == nil {
-		if fiB, errB := os.Stat(b); errB == nil && os.SameFile(fiA, fiB) {
-			return true
-		}
-	}
-	return false
+	return confined.SamePathObject(a, b)
 }
 
 // cliRootForActivePython resolves the owning CLI root for pyPath, matching it

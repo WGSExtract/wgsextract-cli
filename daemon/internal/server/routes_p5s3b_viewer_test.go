@@ -520,6 +520,11 @@ func TestViewerOpenContext_LibraryResultJobInput_And_OnlineOnlyApprovals(t *test
 		if err != nil {
 			t.Fatal(err)
 		}
+		recorded, err := os.ReadFile(bamPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recordedFingerprint := testWGSEFP1(t, recorded)
 		upstreamServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			switch r.URL.RequestURI() {
@@ -545,10 +550,11 @@ func TestViewerOpenContext_LibraryResultJobInput_And_OnlineOnlyApprovals(t *test
 					Status: "succeeded",
 					Result: &jobResultSnapshot{
 						Outputs: []jobFileRecord{{
-							Path:      bamPath,
-							Exists:    &ex,
-							SizeBytes: &sz,
-							Metrics:   &jobFileMetrics{Locus: "chr1:2-3"},
+							Path:        bamPath,
+							Exists:      &ex,
+							SizeBytes:   &sz,
+							Metrics:     &jobFileMetrics{Locus: "chr1:2-3"},
+							Fingerprint: recordedFingerprint,
 						}},
 					},
 				})
@@ -683,6 +689,20 @@ func TestViewerOpenContext_LibraryResultJobInput_And_OnlineOnlyApprovals(t *test
 		_ = r.Body.Close()
 		if r.StatusCode != http.StatusOK || sess.Locus != "chr1:2-3" {
 			t.Fatalf("result open-context: status=%d sess=%+v", r.StatusCode, sess)
+		}
+
+		// Same-length content -> trackChanged; the job recorded a fingerprint.
+		if err := os.WriteFile(f.inputBAM, []byte("other"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		changed := f.postJSON(t, "/api/viewer/open-context", map[string]any{
+			"source": "result", "jobId": "job-res", "outputIndex": idx, "approvedOnlineOnly": []string{f.inputBAM},
+		}, f.apiToken)
+		var replaced viewer.ProblemResult
+		_ = json.NewDecoder(changed.Body).Decode(&replaced)
+		_ = changed.Body.Close()
+		if replaced.Problem != "trackChanged" {
+			t.Fatalf("same-length replacement: status=%d prob=%+v, want trackChanged", changed.StatusCode, replaced)
 		}
 
 		// Modify BAM size -> trackChanged.

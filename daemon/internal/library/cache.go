@@ -509,5 +509,5 @@ func sameOptionalStamp(a, b *FileStamp) bool {
 }
 
 func sameDirStamp(a, b FileStamp) bool {
-	return a.Dev == b.Dev && a.Ino == b.Ino && a.MtimeNs == b.MtimeNs && a.CtimeNs == b.CtimeNs
+	return a.metaIdentity().SameObject(b.metaIdentity()) && a.MtimeNs == b.MtimeNs && a.CtimeNs == b.CtimeNs
 }

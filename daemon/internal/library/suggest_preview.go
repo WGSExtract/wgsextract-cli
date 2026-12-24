@@ -233,7 +233,7 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 	}
 
 	seenDirs := make(map[string]struct{})
-	seenRealDirs := make(map[[2]uint64]struct{})
+	seenRealDirs := make(map[confined.ObjectID]struct{})
 	catalogByFolder := make(map[string]*MyGenomesEntry)
 	catalogFileOwner := make(map[string]string)
 	catalogFileHidden := make(map[string]bool)
@@ -319,13 +319,15 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 				catalogVisibilityIncomplete = true
 				break
 			}
-			realKey := [2]uint64{dirMeta.Dev, dirMeta.Ino}
-			if _, dup := seenRealDirs[realKey]; dup {
+			realKey := dirMeta.ObjectID()
+			if _, dup := seenRealDirs[realKey]; realKey.Valid() && dup {
 				_ = dirFD.Close()
 				continue
 			}
 			seenDirs[folderID] = struct{}{}
-			seenRealDirs[realKey] = struct{}{}
+			if realKey.Valid() {
+				seenRealDirs[realKey] = struct{}{}
+			}
 
 			isRef, refBlocked, rerr := isReferenceFolderChecked(
 				dirFD,
