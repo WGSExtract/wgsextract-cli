@@ -896,11 +896,11 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--platform-only", action="store_true")
     mode.add_argument("--generic-only", action="store_true")
-    mode.add_argument(
+    parser.add_argument(
         "--builds",
         choices=MACOS_PR_JOBS,
         nargs="+",
-        help="Certify just these macOS PR workflow jobs on a registered Mac.",
+        help="Certify these macOS PR jobs; add --platform-only for the native test lane.",
     )
     mode.add_argument(
         "--release-tag",
@@ -922,7 +922,9 @@ def main() -> None:
         help="Force this worker count; default: memory-aware, up to four on the execution host.",
     )
     args = parser.parse_args()
-    if args.builds and (not args.remote or args.prepared_only):
+    if args.builds and (
+        not args.remote or args.prepared_only or args.generic_only or args.release_tag
+    ):
         parser.error("--builds requires --remote and a fresh build")
     if args.release_tag:
         if args.prepared_only:
@@ -941,6 +943,12 @@ def main() -> None:
         certify_remote(repository, pr, sha, args)
         return
     host = host_platform()
+    if host == RELEASE_MACOS and not args.generic_only:
+        hint = "Use --remote macos-arm64 --platform-only for native Mac checks."
+        if args.platform_only:
+            parser.error(hint)
+        print(f"Running generic checks only. {hint}", file=sys.stderr)
+        args.generic_only = True
     subprocess.run(["git", "fetch", "origin", pr["base"]["sha"]], check=True)
     head = head_selection(pr["base"]["sha"], sha, host)
     layers = {}
