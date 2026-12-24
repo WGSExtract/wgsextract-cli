@@ -1,7 +1,7 @@
 context:
   upstream: ${{ load_from_file("../../upstream.yaml").hts_125 }}
   # native/deepvariant/CMakeLists.txt's WGSE_DEEPVARIANT_VERSION.
-  version: "0.4.1"
+  version: "0.4.2"
   onnxruntime: "1.31.1"
 
 package:

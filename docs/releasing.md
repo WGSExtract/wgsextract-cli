@@ -397,7 +397,10 @@ never become the latest release:
   with a `SHA256SUMS` (see
   [native/deepvariant/README.md](../native/deepvariant/README.md)). Bump
   `WGSE_DEEPVARIANT_VERSION` in `native/deepvariant/CMakeLists.txt` when the
-  package changes. Run the [manual postprocess release gates](../native/deepvariant/README.md#postprocess-release-gates-042)
+  package changes, and keep `packaging/wgse-deepvariant/recipe.yaml` and
+  `packaging/windows/recipes/wgse-deepvariant/recipe.yaml` at the same version.
+  Build and qualify the common patches together with the Windows patches before
+  any Windows release. Run the [manual postprocess release gates](../native/deepvariant/README.md#postprocess-release-gates-042)
   before publication; installed-package smoke alone is not sufficient.
 - **Linux DeepVariant** (`linux-deepvariant-N`): Actions > Linux DeepVariant >
   Run workflow. It publishes the Linux x86-64 `wgse-deepvariant` conda

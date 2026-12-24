@@ -85,6 +85,7 @@ def main() -> None:
                 f"--small_model_cvo_outfile={dest / 'small.tfrecord'}",
                 f"--gvcf={dest / 'gvcf.tfrecord'}",
                 f"--threads={threads}",
+                "--realigner_enabled=true",
                 "--small_model_snp_gq_threshold=0",
                 "--small_model_indel_gq_threshold=0",
             ]
@@ -167,6 +168,7 @@ def main() -> None:
             f"--reads={source}",
             f"--examples={dest / 'examples.tfrecord'}",
             "--small_model=",
+            "--realigner_enabled=true",
             "--threads=1",
         ]
         if trio:

@@ -821,19 +821,6 @@ pre-0018 red run and compare successful protobuf contents and final VCF/gVCF
 bytes as above. Failed runs may leave partial companion shards; do not use
 them as successful outputs.
 
-## Licences
-
-The weights archive includes Google's BSD-3-Clause DeepVariant source notice.
-The exact grant for the original 1.10.0 image checkpoints and redistributed
-conversions is unspecified: the source notice is not a checkpoint-specific
-grant. See [the resource rights inventory](../../docs/resource-mirrors.md#resource-rights-outside-the-mirror-catalog).
-The binary's archive has the licences of everything built into it in
-`share/licenses/wgse-deepvariant`: abseil (Apache-2.0), protobuf, re2 (BSD-3),
-htslib and htscodecs (MIT/BSD), libdeflate (MIT), liblzma (0BSD), Boost (BSL-1.0),
-libssw and sse2neon (MIT). The Linux packages link their dependencies from
-conda-forge, whose packages carry their own licences: ONNX Runtime (MIT), and
-in the CUDA build NVIDIA's CUDA runtime, cuBLAS and cuDNN (NVIDIA's
-redistributable licences), which conda-forge distributes.
 
 Patch **0022** (#3088) checks make_examples BAM/CRAM and PON queries and
 iteration before consuming partial results, in both single-sample and trio
@@ -843,6 +830,8 @@ queries do not perform file I/O. Realigner reference fetches now propagate
 errors rather than falling back to original reads. Indexed FASTA errors carry
 the path and region, and short fetches are rejected before entering the cache.
 Other make_examples reference fetches already use fatal `ValueOrDie` checks.
+Missing alignment/PON contigs and out-of-range realigner windows retain their
+previous skip or unchanged-read result; they are not I/O errors.
 
 Run this Linux release regression alongside the write-error regressions above:
 
@@ -862,4 +851,38 @@ all 18 planted calls with exit 0 in the old binary. BAM cases already aborted
 at reader close; they did not falsely report success. WGS Extract validates
 alignment headers and EOF before calling, so ordinary truncation is rejected
 earlier; interior corruption and later read errors remain exposed. The tests
-include empty regions, CRAM controls, two worker counts, trio and FASTA errors.
+include empty regions, CRAM controls, two worker counts, trio and FASTA errors,
+with the realigner enabled. PON helper/decoder faults were tested directly;
+that is not a complete somatic model run.
+
+Also require the valid-input regression against the pre-0022 binary:
+
+```sh
+python native/deepvariant/tests/make_examples_read_boundaries.py "$old" "$new" \
+  "$weights" "$(command -v samtools)" out/read-boundaries \
+  "$bin/wgse_tfrecord_equivalence"
+```
+
+It compares complete VCF/gVCF bytes at both contig ends, including indels,
+circular soft clips, short and N-only contigs, missing alignment contigs,
+unmapped-only input and region/BED boundaries. It executes all three planned
+stages with explicit one/two-worker settings: native `run --num_shards=1`
+auto-detects workers rather than requesting one. Trio make_examples is checked
+without unqualified model weights. Its complete Examples are compared after
+deterministic protobuf serialization across shards, retaining duplicates;
+atomic region scheduling can change which worker writes a region. No fields
+are dropped. Full DeepTrio model qualification remains separate.
+
+## Licences
+
+The weights archive includes Google's BSD-3-Clause DeepVariant source notice.
+The exact grant for the original 1.10.0 image checkpoints and redistributed
+conversions is unspecified: the source notice is not a checkpoint-specific
+grant. See [the resource rights inventory](../../docs/resource-mirrors.md#resource-rights-outside-the-mirror-catalog).
+The binary's archive has the licences of everything built into it in
+`share/licenses/wgse-deepvariant`: abseil (Apache-2.0), protobuf, re2 (BSD-3),
+htslib and htscodecs (MIT/BSD), libdeflate (MIT), liblzma (0BSD), Boost (BSL-1.0),
+libssw and sse2neon (MIT). The Linux packages link their dependencies from
+conda-forge, whose packages carry their own licences: ONNX Runtime (MIT), and
+in the CUDA build NVIDIA's CUDA runtime, cuBLAS and cuDNN (NVIDIA's
+redistributable licences), which conda-forge distributes.
