@@ -290,16 +290,16 @@ def test_check_rejects_outdir_without_count_ns(tmp_path):
 
 def test_index_validates_dense_sa_compatibility(tmp_path):
     fasta = tmp_path / "ref.fa"
-    with pytest.raises(UsageError, match="--list requires --dense-sa"):
-        RefIndexParams(ref=fasta, list_files=True)
-    with pytest.raises(UsageError, match="--delete requires --dense-sa"):
-        RefIndexParams(ref=fasta, delete=True)
     with pytest.raises(UsageError, match="--interval requires --dense-sa"):
         RefIndexParams(ref=fasta, interval=8)
     with pytest.raises(UsageError, match="--dense-sa only applies with --aligner bwa"):
         RefIndexParams(ref=fasta, dense_sa=True, aligner="bwa-mem2")
-    with pytest.raises(UsageError, match="--list and --delete can't be used together"):
-        RefIndexParams(ref=fasta, dense_sa=True, list_files=True, delete=True)
+    with pytest.raises(UsageError, match="can't be used with --catalog-only"):
+        RefListParams(ref=fasta, dense_sa=True, catalog_only=True)
+    with pytest.raises(UsageError, match="can't be used with GENOME"):
+        RefRemoveParams(ref=fasta, dense_sa=True, genome="hs38")
+    with pytest.raises(UsageError, match="Set genome"):
+        RefRemoveParams(ref=fasta)
 
 
 # --- ref check ---------------------------------------------------------------

@@ -2668,7 +2668,7 @@ test(
       },
       { id: "probe-ref-status", op: "ref/status", kind: "query", status: "succeeded", created },
       { id: "probe-ref-lib", op: "ref/list", kind: "query", status: "succeeded", created },
-      { id: "probe-examples", op: "library/examples", kind: "query", status: "succeeded", created },
+      { id: "probe-examples", op: "library/examples/list", kind: "query", status: "succeeded", created },
       { id: "probe-deps-list", op: "tools/list", kind: "query", status: "succeeded", created },
       { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
       {

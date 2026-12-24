@@ -674,13 +674,12 @@
   "ref/index": {
     "op": "ref/index",
     "kind": "job",
-    "summary": "Index a FASTA (`.fai`, `.gzi`, `.dict` and aligner index), or with `--dense-sa` build, list or delete wgse-bwa's optional dense suffix-array files beside its BWA index.",
+    "summary": "Index a FASTA (`.fai`, `.gzi`, `.dict` and aligner index), or with `--dense-sa` build wgse-bwa's optional dense suffix-array file beside its BWA index.",
     "certification": "Validated",
-    "destructive": true,
     "command": "ref index",
     "params": {
       "title": "RefIndexParams",
-      "description": "Index a FASTA (``.fai``, ``.gzi``, ``.dict`` and aligner index), or with\n``--dense-sa`` build, list or delete wgse-bwa's optional dense suffix-array\nfiles beside its BWA index.",
+      "description": "Index a FASTA (``.fai``, ``.gzi``, ``.dict`` and aligner index), or with\n``--dense-sa`` build wgse-bwa's optional dense suffix-array file beside its\nBWA index.",
       "type": "object",
       "properties": {
         "network": {
@@ -762,12 +761,12 @@
         },
         "dense_sa": {
           "type": "boolean",
-          "description": "Build, --list or --delete wgse-bwa's dense suffix-array file.",
+          "description": "Build wgse-bwa's optional dense suffix-array file.",
           "default": false,
           "x-ui-group": "options",
           "x-ui-label": "Dense sa",
           "x-ui-label-key": "tool.ref.index.dense_sa.label",
-          "x-ui-help": "Build, --list or --delete wgse-bwa's dense suffix-array file.",
+          "x-ui-help": "Build wgse-bwa's optional dense suffix-array file.",
           "x-ui-help-key": "tool.ref.index.dense_sa.help",
           "x-ui-order": 0,
           "x-ui-advanced": false
@@ -782,30 +781,6 @@
           "x-ui-label-key": "tool.ref.index.interval.label",
           "x-ui-help": "Dense-SA row stride (with --dense-sa; default 16).",
           "x-ui-help-key": "tool.ref.index.interval.help",
-          "x-ui-order": 0,
-          "x-ui-advanced": false
-        },
-        "list_files": {
-          "type": "boolean",
-          "description": "With --dense-sa, list dense suffix-array files.",
-          "default": false,
-          "x-ui-group": "options",
-          "x-ui-label": "List files",
-          "x-ui-label-key": "tool.ref.index.list_files.label",
-          "x-ui-help": "With --dense-sa, list dense suffix-array files.",
-          "x-ui-help-key": "tool.ref.index.list_files.help",
-          "x-ui-order": 0,
-          "x-ui-advanced": false
-        },
-        "delete": {
-          "type": "boolean",
-          "description": "With --dense-sa, delete dense suffix-array files.",
-          "default": false,
-          "x-ui-group": "options",
-          "x-ui-label": "Delete",
-          "x-ui-label-key": "tool.ref.index.delete.label",
-          "x-ui-help": "With --dense-sa, delete dense suffix-array files.",
-          "x-ui-help-key": "tool.ref.index.delete.help",
           "x-ui-order": 0,
           "x-ui-advanced": false
         },
@@ -850,8 +825,7 @@
           "label": "Options",
           "label-key": "tool.group.options"
         }
-      ],
-      "x-ui-input-alternatives": [[["list_files"], ["delete"]]]
+      ]
     }
   }
 }

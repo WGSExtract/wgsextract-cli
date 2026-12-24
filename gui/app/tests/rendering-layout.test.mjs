@@ -225,7 +225,7 @@ test("#1974: the primary Example Datasets button follows the requested download"
   const section = manifest.pages.find(({ id }) => id === "datasets").sections.find(({ id }) => id === "example-datasets");
   const actions = visibleActions(section.actions, "advanced");
   for (const [tag, all, expected] of [
-    ["", false, "example-download"],
+    ["", false, "example-download-starter"],
     ["cram", false, "example-download-large-tag"],
     ["cram", true, "example-download-all"],
   ]) {

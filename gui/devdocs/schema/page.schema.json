@@ -183,7 +183,7 @@
           "description": "checkboxMatrix: the ids of the section's checkboxGroup controls shown as its rows, in order. Each row's options are its cells, by column id; the matrix shows them in place of the groups."
         },
         "rowHeader": { "type": "string", "description": "checkboxMatrix: the heading of the row-name column." },
-        "installTooltip": { "type": "string", "description": "checkboxMatrix: why a row is greyed out when its tool isn't installed and tools install can install it; %{tool} is the row label, %{note} the CLI's note." },
+        "installTooltip": { "type": "string", "description": "checkboxMatrix: why a row is greyed out when its tool isn't installed and tools get can install it; %{tool} is the row label, %{note} the CLI's note." },
         "missingTooltip": { "type": "string", "description": "checkboxMatrix: why a row is greyed out when its tool isn't installed and must be installed by hand; %{tool} and %{note} as for installTooltip." },
         "unavailableTooltip": { "type": "string", "description": "checkboxMatrix: why a row is greyed out when its tool can't run on this computer; %{tool} and %{note} as for installTooltip." },
         "tools": {

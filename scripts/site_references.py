@@ -38,11 +38,20 @@ def command_cards(body: str) -> str:
     )
 
 
+# Published bookmarks stay on the renamed command's row (#2884, #3074).
+_RENAMED_CERTIFICATION_ANCHORS = {
+    "consensus cfasta": "consensus-dfasta",
+    "library examples list": "library-examples",
+    "library facts show": "library-facts",
+    "tools get": "tools-install",
+}
+
+
 def _certification_row(match: re.Match[str]) -> str:
     command = match[1]
     slug = command.replace(" ", "-")
-    # Keep pre-cFASTA bookmarks on the renamed command's row (#2884).
-    alias = ' id="command-consensus-dfasta"' if command == "consensus cfasta" else ""
+    old = _RENAMED_CERTIFICATION_ANCHORS.get(command)
+    alias = f' id="command-{old}"' if old else ""
     return f'<tr id="command-{slug}">\n<td{alias}><code>{command}</code>'
 
 

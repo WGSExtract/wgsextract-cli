@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._network import DownloadParams
-from wgsextract_cli.api._params import Params, param
+from wgsextract_cli.api._params import Params, param, with_config_defaults
 from wgsextract_cli.api._shared import optional_input_param, ref_param, threads_param
 from wgsextract_cli.api._specs._ref_library import (
     _ConfiguredLibrary,
@@ -47,8 +47,8 @@ def _fasta_param() -> Any:
 @dataclass(frozen=True, kw_only=True)
 class RefIndexParams(DownloadParams):
     """Index a FASTA (``.fai``, ``.gzi``, ``.dict`` and aligner index), or with
-    ``--dense-sa`` build, list or delete wgse-bwa's optional dense suffix-array
-    files beside its BWA index."""
+    ``--dense-sa`` build wgse-bwa's optional dense suffix-array file beside its
+    BWA index."""
 
     COMMAND = "ref index"
     WRITES_BESIDE = "ref"
@@ -66,7 +66,7 @@ class RefIndexParams(DownloadParams):
     )
     dense_sa: bool = param(
         False,
-        help="Build, --list or --delete wgse-bwa's dense suffix-array file.",
+        help="Build wgse-bwa's optional dense suffix-array file.",
         flags=("--dense-sa",),
         action="store_true",
     )
@@ -75,21 +75,6 @@ class RefIndexParams(DownloadParams):
         help="Dense-SA row stride (with --dense-sa; default 16).",
         choices=(2, 4, 8, 16),
         metavar="N",
-    )
-    list_files: bool = param(
-        False,
-        help="With --dense-sa, list dense suffix-array files.",
-        flags=("--list",),
-        dest="list",
-        action="store_true",
-        exclusive="dense-sa-mode",
-    )
-    delete: bool = param(
-        False,
-        help="With --dense-sa, delete dense suffix-array files.",
-        action="store_true",
-        deletes=True,
-        exclusive="dense-sa-mode",
     )
     threads: int | None = threads_param()
 
@@ -100,21 +85,11 @@ class RefIndexParams(DownloadParams):
         if self.preset and self.aligner != "minimap2":
             raise UsageError("--preset only applies with --aligner minimap2.")
         if not self.dense_sa:
-            if self.list_files:
-                raise UsageError("--list requires --dense-sa.")
-            if self.delete:
-                raise UsageError("--delete requires --dense-sa.")
             if self.interval is not None:
                 raise UsageError("--interval requires --dense-sa.")
             return
         if self.aligner != "bwa":
             raise UsageError("--dense-sa only applies with --aligner bwa.")
-        if self.list_files and self.delete:
-            raise UsageError("--list and --delete can't be used together.")
-        if self.interval is not None and (self.list_files or self.delete):
-            raise UsageError(
-                "--interval only applies when building a dense suffix-array file."
-            )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -225,11 +200,20 @@ def _library_ref_param() -> Any:
     )
 
 
+def _configured_fasta(
+    params: RefListParams | RefRemoveParams,
+) -> Iterator[tuple[str, Path]]:
+    """The configured FASTA ``--dense-sa`` uses when the request names none."""
+    if params.ref is None and (ref := with_config_defaults(params).ref) is not None:
+        yield "ref", ref.expanduser()
+
+
 @dataclass(frozen=True, kw_only=True)
 class RefListParams(_ConfiguredLibrary):
     """List the catalog's genomes with their status in the library (installed,
     unindexed, incomplete or missing), size, N counts and VEP cache, then the
-    gene maps and annotation data it holds."""
+    gene maps and annotation data it holds; or with ``--dense-sa`` a FASTA's
+    dense suffix-array files."""
 
     COMMAND = "ref list"
 
@@ -247,14 +231,26 @@ class RefListParams(_ConfiguredLibrary):
         action="store_true",
         help="List the shipped catalog, not local inventory.",
     )
+    dense_sa: bool = param(
+        False,
+        help="List the dense suffix-array files of the FASTA --ref names.",
+        flags=("--dense-sa",),
+        action="store_true",
+    )
 
     def __post_init__(self) -> None:
         super().__post_init__()
         if self.catalog_only and self.remote_sizes:
             raise UsageError("Catalog-only listing does not look up remote sizes.")
+        if self.dense_sa and (self.catalog_only or self.remote_sizes):
+            raise UsageError(
+                "--dense-sa can't be used with --catalog-only or --remote-sizes."
+            )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
-        if not self.catalog_only:
+        if self.dense_sa:
+            yield from _configured_fasta(self)
+        elif not self.catalog_only:
             yield from super().implied_paths()
 
     def write_folders(self) -> Iterator[Path]:
@@ -266,15 +262,17 @@ class RefListParams(_ConfiguredLibrary):
 class RefRemoveParams(_ConfiguredLibrary):
     """Delete a catalog genome from the library's genomes folder: its FASTA,
     a partial download, its indexes and sequence dictionary. Its N counts,
-    which never change, stay."""
+    which never change, stay. With ``--dense-sa``, delete only the dense
+    suffix-array files beside the FASTA ``--ref`` names."""
 
     COMMAND = "ref remove"
     DELETES = True
 
-    genome: str = param(
+    genome: str | None = param(
+        None,
         help="Catalog genome code (e.g. hs38) or file name (e.g. hs38.fa.gz).",
         doc="The genome's catalog code (e.g. hs38) or file name (e.g. "
-        "hs38.fa.gz) (required).",
+        "hs38.fa.gz) (required unless --dense-sa is given).",
         positional=True,
         dest="ref_genome",
         metavar="GENOME",
@@ -285,14 +283,38 @@ class RefRemoveParams(_ConfiguredLibrary):
         help="Require a matching catalog removal token.",
         doc="Removal token from ref/list (required with server.allow_reference_removal).",
     )
+    dense_sa: bool = param(
+        False,
+        help="Remove only the dense suffix-array files of the FASTA --ref names.",
+        flags=("--dense-sa",),
+        action="store_true",
+    )
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if self.dense_sa:
+            if self.genome or self.expected:
+                raise UsageError(
+                    "--dense-sa can't be used with GENOME or --expected; "
+                    "--ref names the FASTA."
+                )
+            return
         if not self.genome:
             raise UsageError(
                 "Set genome to a catalog genome's code or file name; "
                 "`wgsextract ref list` lists them."
             )
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        if self.dense_sa:
+            return _configured_fasta(self)
+        return super().implied_paths()
+
+    def write_folders(self) -> Iterator[Path]:
+        if self.dense_sa:
+            ref = with_config_defaults(self).ref
+            return iter([ref.expanduser().parent] if ref else [])
+        return super().write_folders()
 
 
 def _status_ref_param(doc: str | None = None) -> Any:

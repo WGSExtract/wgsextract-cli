@@ -140,6 +140,7 @@ const backgroundProbeOps = new Set([
   "data/recheck",
   "tools/list",
   "tools/check",
+  "library/examples/list",
   "library/list",
   "library/show",
   "library/scan",
@@ -149,20 +150,7 @@ const userSurfaces = new Set(["tools", "person", "library", "guided", "reference
 export function isBackgroundProbe(job: Job) {
   if (job.origin?.surface === "automatic") return true;
   if (job.origin && userSurfaces.has(job.origin.surface)) return false;
-  if (job.op === "library/examples") {
-    if (
-      job.lane === "download" ||
-      job.destructive === true ||
-      job.kind === "job" ||
-      job.recipe_selector === "download" ||
-      job.recipe_selector === "test-genome-install" ||
-      job.recipe_selector === "test-genome-delete"
-    ) {
-      return false;
-    }
-    return true;
-  }
-  if (backgroundProbeOps.has(job.op)) return true;
+  if (backgroundProbeOps.has(job.op)) return job.recipe_selector !== "dense-sa";
   return job.kind === "query" && !job.inputs?.paths?.length;
 }
 

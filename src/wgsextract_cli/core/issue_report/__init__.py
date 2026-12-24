@@ -146,7 +146,7 @@ class IssueReport:
 
 STEPS_PLACEHOLDER = (
     "1. Run `wgsextract ...`\n2. ...\n\nIf you can, reproduce it on public or "
-    "fake data (`wgsextract library examples`, `wgsextract dev fake-data`) "
+    "fake data (`wgsextract library examples get`, `wgsextract dev fake-data`) "
     "so the steps can be shared."
 )
 

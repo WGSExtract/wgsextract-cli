@@ -7,6 +7,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "Prints catalog genomes with their local status; writes no files unless "
         "--remote-sizes refreshes the cached size table.",
         "wgsextract ref list",
+        "wgsextract ref list --dense-sa --ref hs38.fa",
     ),
     "ref status": _h(
         "Prints reference library status; writes no files.",
@@ -28,15 +29,17 @@ ENTRIES: dict[str, CommandHelp] = {
     "ref index": _h(
         "Beside the FASTA: .fai, .dict and the aligner's index files; with "
         "minimap2, a .<preset>.mmi and .mmi.json pair for reads align and reads realign. With "
-        "--dense-sa, builds, lists (--list) or deletes (--delete) wgse-bwa's "
-        "optional <FASTA>.wgse-sa<N> dense suffix-array file.",
+        "--dense-sa, builds wgse-bwa's optional <FASTA>.wgse-sa<N> dense "
+        "suffix-array file.",
         "wgsextract ref index --ref hs38.fa",
         "wgsextract ref index --ref hs38.fa --aligner bwa-mem2",
         "wgsextract ref index --ref hs38.fa --aligner minimap2 --preset map-ont",
         "wgsextract ref index --ref hs38.fa --dense-sa",
     ),
     "ref remove": _h(
-        f"Deletes the catalog reference genome and its indexes from {_LIBRARY}.",
+        f"Deletes the catalog reference genome and its indexes from {_LIBRARY}, "
+        "or with --dense-sa only a FASTA's <FASTA>.wgse-sa<N> files.",
         "wgsextract ref remove hs38",
+        "wgsextract ref remove --dense-sa --ref hs38.fa",
     ),
 }

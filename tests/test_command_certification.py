@@ -25,7 +25,7 @@ def test_1596_compact_help_matches_the_approved_certification_inventory(
     # https://github.com/WGSExtract/wgsextract-cli/issues/1596#issuecomment-7183272426
     rows = APPROVED_INVENTORY.read_text(encoding="utf-8").splitlines()
     expected = {path: level for path, _, level in (row.partition("\t") for row in rows)}
-    assert len(rows) == len(expected) == 113
+    assert len(rows) == len(expected) == 115
     main(["help", "--all", "--json"])
     commands = json.loads(capsys.readouterr().out)["commands"]
     actual = {command["path"]: command["certification"] for command in commands}
@@ -118,7 +118,7 @@ def test_2181_ref_index_dense_sa_keeps_tested_certification_and_mode_tools() -> 
         ("ref get", Namespace(url=None, ref_genome="hs38"), False),
         ("ref check", Namespace(count_ns=True), True),
         ("ref check", Namespace(count_ns=False), False),
-        ("ref index", Namespace(dense_sa=True, list=True, delete=False), True),
+        ("ref index", Namespace(dense_sa=True), True),
         ("ref index", Namespace(dense_sa=False, aligner="bwa"), False),
     ):
         need = COMMAND_NEEDS[cmd]

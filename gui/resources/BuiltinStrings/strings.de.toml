@@ -970,6 +970,7 @@
 "next.data.catalog.index-reference-fasta" = "Indexreferenz FASTA"  # i18n-source-hash:957ff90f
 "next.data.catalog.index-vcf-or-bcf" = "Index VCF oder BCF"  # i18n-source-hash:8e1fdd30
 "next.data.catalog.inspect-file-facts" = "Dateifakten"  # i18n-source-hash:aae7d635
+"next.data.catalog.list-dense-sa" = "Dichte Suffix-Array-Dateien auflisten"  # i18n-source-hash:aa452c7a
 "next.data.catalog.make-an-unsorted-copy" = "Machen Sie eine unsortierte Kopie"  # i18n-source-hash:16ae33eb
 "next.data.catalog.merge-read-files" = "Merge Read Files"  # i18n-source-hash:4b861f04
 "next.data.catalog.merge-variant-calls" = "Zusammenführung von Variantenaufrufen"  # i18n-source-hash:39b08ef8
@@ -988,6 +989,7 @@
 "next.data.catalog.region-or-gene" = "Region oder Gen"  # i18n-source-hash:af01bf17
 "next.data.catalog.relatedness" = "Verbundenheit"  # i18n-source-hash:7e898b93
 "next.data.catalog.remove-alignment-index" = "Entfernt den Ausrichtungsindex"  # i18n-source-hash:5b60f43b
+"next.data.catalog.remove-dense-sa" = "Dichte Suffix-Array-Dateien entfernen"  # i18n-source-hash:b0f4f064
 "next.data.catalog.repair-familytreedna-files" = "Reparatur von FamilyTreeDNA Dateien"  # i18n-source-hash:98daa67d
 "next.data.catalog.research-acmg-classes" = "Forschung ACMG Klassen"  # i18n-source-hash:327615c0
 "next.data.catalog.research-panel-audit" = "Prüfung durch das Forschungsgremium"  # i18n-source-hash:a63d3a9b
@@ -1240,9 +1242,8 @@
 "next.data.field.cursor-help" = "Fügen Sie den Seitencursor einer früheren Abfrage ein, um die nächste Seite abzurufen."  # i18n-source-hash:ea7323fa
 "next.data.field.dataset" = "Datensatz"  # i18n-source-hash:10526894
 "next.data.field.deepvariant-ont-help" = "Verwendet das Nanopore-Modell, das nur R10.4.1-Reads unterstützt und einen x86-64-Computer erfordert."  # i18n-source-hash:fafd7755
-"next.data.field.delete" = "Dateien löschen"  # i18n-source-hash:223d8539
-"next.data.field.delete-outputs" = "Erzeugte Ausgaben ebenfalls löschen"  # i18n-source-hash:20d31ade
 "next.data.field.dense-sa" = "Dichtes Suffix-Array"  # i18n-source-hash:dfb8da48
+"next.data.field.dense-sa-ref-help" = "Wählen Sie die FASTA-Datei, deren dichte Suffix-Array-Dateien Sie sehen oder entfernen möchten."  # i18n-source-hash:a111a98c
 "next.data.field.dense-suffix-array" = "Dichter Suffix-Array-Index"  # i18n-source-hash:83da1a67
 "next.data.field.dense-suffix-array-help" = "Liefert dieselben Alignments schneller, indem die dichte Suffix-Array-Datei von wgse-bwa im Arbeitsspeicher gehalten wird. Nur verwendet, wenn wgse-bwa aligniert."  # i18n-source-hash:091f2a8a
 "next.data.field.direct-cram31" = "Direkte CRAM-3.1-Eingabe"  # i18n-source-hash:517ea581
@@ -1320,8 +1321,6 @@
 "next.data.field.input-r2" = "Read-2-Eingabe-FASTQ"  # i18n-source-hash:1b5fb006
 "next.data.field.input-ref" = "Quellreferenz"  # i18n-source-hash:3c71be9b
 "next.data.field.input-ref-help" = "Die FASTA, mit der eine Eingabe-CRAM kodiert wurde; sie kann von der Referenz abweichen, an der Sie ausrichten. Leer lassen, um automatisch eine passende zu wählen."  # i18n-source-hash:2f38ff75
-"next.data.field.install-test-genome" = "Testgenom installieren"  # i18n-source-hash:565aa679
-"next.data.field.install-test-genome-help" = "Das 84 MB große Testgenom herunterladen, seine SHA-256-Prüfsumme prüfen und entpacken."  # i18n-source-hash:087d01e9
 "next.data.field.interval" = "Suffix-Array-Intervall"  # i18n-source-hash:f06817d8
 "next.data.field.inventory-only" = "Nur installierte Einträge"  # i18n-source-hash:6eac5da6
 "next.data.field.keep-fastq" = "Extrahierte FASTQ-Dateien behalten"  # i18n-source-hash:7b70f665
@@ -1333,7 +1332,6 @@
 "next.data.field.liftover-chain-help" = "Bei GRCh37 die Ziele mit dieser Chain-Datei übertragen."  # i18n-source-hash:9ffe9e49
 "next.data.field.limit" = "Ergebnisse pro Seite"  # i18n-source-hash:e08b0f0c
 "next.data.field.limit-help" = "Maximale Anzahl Varianten pro Seite für ein Gen oder eine Region (1 bis 1000)."  # i18n-source-hash:5f7f899d
-"next.data.field.list-files" = "Indexdateien auflisten"  # i18n-source-hash:10a741bc
 "next.data.field.list-presets" = "Genpanel-Vorlagen auflisten"  # i18n-source-hash:9f41d30f
 "next.data.field.literal-region" = "Wörtliche Region"  # i18n-source-hash:dcac495c
 "next.data.field.literal-region-help" = "Gib eine Region oder den Namen einer BED-Datei ein, keine Vorlage. Lass das Feld „Region“ leer."  # i18n-source-hash:b6e13529
@@ -1469,6 +1467,7 @@
 "next.data.field.regulatory-bed-help" = "Ein sortiertes, sechsspaltiges GRCh38-SCREEN-v4-BED, optional gzip-komprimiert."  # i18n-source-hash:96a14e10
 "next.data.field.release" = "Datensatz-Version"  # i18n-source-hash:ed27cc23
 "next.data.field.remote-sizes" = "Downloadgrößen abfragen"  # i18n-source-hash:ae89df29
+"next.data.field.remove-outputs" = "Erzeugte Ausgaben ebenfalls löschen"  # i18n-source-hash:20d31ade
 "next.data.field.repeat-sex-help" = "Legt die Anzahl der chrX-Allele fest. Leer lassen, um sie aus der chrX- und chrY-Abdeckung abzuleiten."  # i18n-source-hash:50eb2791
 "next.data.field.report" = "Persönlicher Bericht"  # i18n-source-hash:8749ab4e
 "next.data.field.report-help" = "Wählen Sie eine persönliche Berichts-JSON oder deren Ordner, um gespeicherte Befunde einzubinden. Standard ist der Bericht im Eingabeordner."  # i18n-source-hash:e51bef70
@@ -1507,6 +1506,7 @@
 "next.data.field.site-data" = "Quelle der Positionsfrequenzen"  # i18n-source-hash:a14045f7
 "next.data.field.snapshot" = "YBrowse-VCF"  # i18n-source-hash:68e2fab6
 "next.data.field.source" = "Datenquelle"  # i18n-source-hash:ffb77dd8
+"next.data.field.starter" = "Startauswahl"  # i18n-source-hash:284d98bf
 "next.data.field.status" = "Vorhandene Berichte prüfen"  # i18n-source-hash:4a24507b
 "next.data.field.status-help" = "Prüft, ob gespeicherte Tiefenstufen-Berichte neuer als die Eingabe sind."  # i18n-source-hash:0e10d5be
 "next.data.field.subset-wes-help" = "Nur Reads in den Exom-Regionen (WES) der Referenzbibliothek behalten. Die Eingabe muss auf GRCh37 oder GRCh38 basieren."  # i18n-source-hash:830ad926
@@ -2245,6 +2245,10 @@
 "next.data.run.basecall.action" = "Basecall liest sich"  # i18n-source-hash:1d76e872
 "next.data.run.basecall.lesson" = "Basecalling-Decodes speicherten das Nanopore-Signal und passten das installierte Modell an die Sequenzierung des Samples an."  # i18n-source-hash:623dd9a6
 "next.data.run.basecall.output" = "Basenannte Lesewerte"  # i18n-source-hash:5c873569
+"next.data.run.dense-sa-list.lesson" = "Zeigt, welche optionalen Dateien zur Beschleunigung des Alignments neben der Referenz liegen und welche davon verwendet wird."  # i18n-source-hash:087cc406
+"next.data.run.dense-sa-list.output" = "Liste der Dateien mit ihrer Größe"  # i18n-source-hash:d83385bc
+"next.data.run.dense-sa-remove.lesson" = "Entfernt nur die optionalen Dateien zur Beschleunigung des Alignments. Die Referenz und ihre anderen Indizes bleiben erhalten."  # i18n-source-hash:6d98bbed
+"next.data.run.dense-sa-remove.output" = "Freigegebener Speicherplatz"  # i18n-source-hash:c07c37db
 "next.data.run.extract-bam-subset.action" = "Machen Sie Lese-Subset"  # i18n-source-hash:711076ed
 "next.data.run.extract-bam-subset.lesson" = "Eine zufällige Teilmenge ist für schnelle Versuche nützlich. Reduzierte Beweise können die Abdeckung und die Variantenaufrufe verändern."  # i18n-source-hash:3bd0ea3a
 "next.data.run.extract-bam-subset.output" = "Kleinere Ausrichtung"  # i18n-source-hash:34951d99

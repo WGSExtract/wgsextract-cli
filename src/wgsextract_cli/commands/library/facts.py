@@ -1,4 +1,4 @@
-"""`library facts [set|unset|detect-sex]`: a sample's workspace, wgsextract.sample.toml."""
+"""`library facts [show|set|unset|detect-sex]`: a sample's workspace, wgsextract.sample.toml."""
 
 import os
 import re
@@ -8,8 +8,8 @@ from urllib.parse import unquote
 
 from wgsextract_cli.api._specs.library import (
     LibraryFactsDetectSexParams,
-    LibraryFactsParams,
     LibraryFactsSetParams,
+    LibraryFactsShowParams,
     LibraryFactsUnsetParams,
 )
 from wgsextract_cli.core import online_only, read_scope
@@ -62,7 +62,7 @@ def _value(value: object) -> str:
 
 
 def _report(
-    params: LibraryFactsParams | LibraryFactsSetParams | LibraryFactsUnsetParams,
+    params: LibraryFactsShowParams | LibraryFactsSetParams | LibraryFactsUnsetParams,
 ) -> None:
     workspace = SampleWorkspace(params.folder)
     data = workspace.describe(params.input)
@@ -136,7 +136,7 @@ def _report(
             )
 
 
-def run_show(params: LibraryFactsParams) -> None:
+def run_show(params: LibraryFactsShowParams) -> None:
     _report(params)
 
 

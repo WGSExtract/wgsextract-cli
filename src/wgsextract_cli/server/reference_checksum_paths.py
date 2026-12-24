@@ -69,7 +69,10 @@ if TYPE_CHECKING:
         HealthPgxParams,
         HealthTargetCnvParams,
     )
-    from wgsextract_cli.api._specs.library import LibraryExamplesParams
+    from wgsextract_cli.api._specs.library import (
+        LibraryExamplesGetParams,
+        LibraryExamplesListParams,
+    )
     from wgsextract_cli.api._specs.lineage import YPrivateParams
     from wgsextract_cli.api._specs.lookup import LookupGeneParams
     from wgsextract_cli.api._specs.reads import ExtractRegionParams
@@ -140,7 +143,8 @@ CHECKSUM_OPERATIONS = frozenset(
         "data status",
         "ref get",
         "ref status",
-        "library examples",
+        "library examples get",
+        "library examples list",
         "workflow run",
         "ancestry relate",
         "call y",
@@ -1390,14 +1394,14 @@ def _library_examples_checksum_paths(
     _report_unconfirmed: Callable[[Path], None],
     _report_unconfirmed_annotation: Callable[[Path], None],
 ) -> Iterator[tuple[str, Path]]:
-    if not getattr(params, "test_genome", False) or getattr(params, "delete", False):
+    if not getattr(params, "test_genome", False):
         return
     from wgsextract_cli.core import mini_genome
 
-    tg_params = cast("LibraryExamplesParams", params)
+    tg_params = cast("LibraryExamplesGetParams | LibraryExamplesListParams", params)
     datasets = _mygenomes_library_for(tg_params.mygenomes_library)
     yield "mygenomes_library", mini_genome.folder(datasets) / "manifest.json"
-    if tg_params.install:
+    if tg_params.COMMAND == "library examples get":
         yield from (
             ("mygenomes_library", path)
             for path in _download_paths(mini_genome.archive(datasets), mini_genome.URL)
@@ -1603,7 +1607,8 @@ def _build_command_checksum_handlers() -> dict[str, _ChecksumPathHandler]:
         ),
         "call y": _call_ybrowse_handler,
         "reads region": _call_ybrowse_handler,
-        "library examples": _library_examples_checksum_paths,
+        "library examples get": _library_examples_checksum_paths,
+        "library examples list": _library_examples_checksum_paths,
         "health pgs": _health_pgs_checksum_paths,
         "health acmg": lambda p, _r, _ra: _health_acmg_paths(
             cast("HealthAcmgParams", p)
