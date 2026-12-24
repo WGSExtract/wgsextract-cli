@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import re
+import shlex
 import sys
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
@@ -52,3 +55,23 @@ def config_path_from_argv(argv: Sequence[str]) -> str | None:
         elif token.startswith("--config="):
             found = token.split("=", 1)[1]
     return found
+
+
+_POSIX_SAFE = re.compile(r"[\w@%+=:,./-]+", re.ASCII)
+_WINDOWS_SAFE = re.compile(r"[\w+=:./\\-]+", re.ASCII)
+
+
+def shell_command(argv: Sequence[str], *, windows: bool = os.name == "nt") -> str:
+    """``argv`` as a line to paste into a shell: a POSIX one, or cmd and
+    PowerShell on Windows, where programs split it by CommandLineToArgvW's rules."""
+    return " ".join(_shell_word(arg, windows) for arg in argv)
+
+
+def _shell_word(arg: str, windows: bool) -> str:
+    if (_WINDOWS_SAFE if windows else _POSIX_SAFE).fullmatch(arg):
+        return arg
+    if not windows:
+        return shlex.quote(arg)
+    escaped = re.sub(r'(\\*)"', r'\1\1\\"', arg)
+    trailing = len(escaped) - len(escaped.rstrip("\\"))
+    return f'"{escaped}{chr(92) * trailing}"'

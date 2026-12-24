@@ -25,6 +25,7 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
 from scripts.maintainer_git import git_bytes
 from tests.powershell_array import extract_ps_array_tokens
 from wgsextract_cli import api
+from wgsextract_cli.cli import argv as cli_argv
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core import (
@@ -33,6 +34,7 @@ from wgsextract_cli.core import (
     personal_report,
     release_recheck,
     run_delta,
+    tool_commands,
 )
 from wgsextract_cli.core.command_migration import (
     MARKER_FILENAME,
@@ -3357,6 +3359,37 @@ def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
     assert migrate_paths([tmp_path]).rewritten == 0
 
 
+_KEPT_FIELDS: dict[str, object] = {"network": None, "allow_large_download": False}
+_KEPT_EXAMPLE_FIELDS: dict[str, object] = {"mygenomes_library": None, "ref": None}
+_OLD_INDEX_FIELDS: dict[str, object] = {
+    "ref": "/r/hs38.fa",
+    "aligner": None,
+    "preset": None,
+    "interval": None,
+    "list_files": False,
+    "delete": False,
+    "threads": None,
+    "download": False,
+    "network": None,
+    "allow_large_download": False,
+}
+_OLD_EXAMPLE_FIELDS: dict[str, object] = {
+    "all": False,
+    "aspera_key": None,
+    "delete": False,
+    "download": False,
+    "dry_run": False,
+    "example_ids": None,
+    "force": False,
+    "install": False,
+    "method": None,
+    "mygenomes_library": None,
+    "network": None,
+    "ref": None,
+    "tag": None,
+    "test_genome": False,
+    "allow_large_download": False,
+}
 _V16_REQUESTS = [
     # (old op, old params, new op, new params)
     ("library/facts", {"input": "a.bam"}, "library/facts/show", {"input": "a.bam"}),
@@ -3420,6 +3453,32 @@ _V16_REQUESTS = [
         {"entry": "Joe", "delete_outputs": True},
         "library/remove",
         {"entry": "Joe", "remove_outputs": True},
+    ),
+    # Every field the old forms accepted, as the desktop saves them: unset ones
+    # as null or false.
+    (
+        "ref/index",
+        _OLD_INDEX_FIELDS | {"dense_sa": True, "list_files": True},
+        "ref/list",
+        {"ref": "/r/hs38.fa", "dense_sa": True} | _KEPT_FIELDS,
+    ),
+    (
+        "ref/index",
+        _OLD_INDEX_FIELDS | {"dense_sa": True, "delete": True, "threads": 8},
+        "ref/remove",
+        {"ref": "/r/hs38.fa", "dense_sa": True} | _KEPT_FIELDS,
+    ),
+    (
+        "library/examples",
+        _OLD_EXAMPLE_FIELDS,
+        "library/examples/list",
+        {"tag": None, "test_genome": False} | _KEPT_FIELDS | _KEPT_EXAMPLE_FIELDS,
+    ),
+    (
+        "library/examples",
+        _OLD_EXAMPLE_FIELDS | {"test_genome": True, "delete": True},
+        "library/examples/remove",
+        {"test_genome": True} | _KEPT_FIELDS | _KEPT_EXAMPLE_FIELDS,
     ),
 ]
 
@@ -3493,7 +3552,17 @@ def test_3074_results_with_only_an_argv_and_example_files_migrate(
     ("old", "new"),
     [
         ("tools install gatk", "tools get gatk"),
-        ("--threads 4 tools install gatk", "tools get gatk"),
+        ("--threads 4 tools install gatk", "--threads 4 tools get gatk"),
+        (
+            "--ref other.fa ref index --dense-sa --delete",
+            "--ref other.fa ref remove --dense-sa",
+        ),
+        (
+            "--config=c.toml --ref other.fa ref --threads 2 index --dense-sa --delete",
+            "--config=c.toml --ref other.fa --threads 2 ref remove --dense-sa",
+        ),
+        ("ref --ref other.fa clinvar --delete", "--ref other.fa data remove clinvar"),
+        ("--debug --threads 4 deps install gatk", "--debug --threads 4 tools get gatk"),
         ("library facts --genome joe", "library facts show --genome joe"),
         (
             "library facts --workspace w set --sex Male",
@@ -3540,6 +3609,108 @@ def test_3074_retired_spellings_name_the_new_command(
     assert f"Use 'wgsextract {new}' instead." in capsys.readouterr().err
     # The suggestion is itself a command line the parser accepts.
     cli_parser.parse_args(root, base, new.split())
+
+
+def test_3074_suggestion_quotes_the_options_it_keeps(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    root, base = _cli_parser_pair
+    argv = ["--ref", "my refs/a&b's.fa", "ref", "index", "--dense-sa", "--delete"]
+    for windows, quoted in (
+        (False, """'my refs/a&b'"'"'s.fa'"""),
+        (True, '"my refs/a&b\'s.fa"'),
+    ):
+        monkeypatch.setattr(
+            cli_parser,
+            "shell_command",
+            functools.partial(cli_argv.shell_command, windows=windows),
+        )
+        with pytest.raises(SystemExit):
+            cli_parser.parse_args(root, base, argv)
+        assert (
+            f"Use 'wgsextract --ref {quoted} ref remove --dense-sa' instead."
+            in capsys.readouterr().err
+        )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["x", "C:\\my refs\\", "a&b", "", 'say "hi"', "tail\\"],
+        ["C:\\refs\\hs38.fa", "--ref=C:\\a b\\r.fa", "50%"],
+    ],
+)
+def test_3074_windows_quoting_round_trips(argv: list[str]) -> None:
+    line = cli_argv.shell_command(argv, windows=True)
+    assert tool_commands._split_windows_argv(line) == argv
+    # cmd.exe must not see a bare separator.
+    assert "a&b" not in line.split()
+
+
+_IDEMPOTENCE_TAILS = (
+    (),
+    ("--input", "s.bam"),
+    ("--dense-sa", "--list", "--ref", "r.fa"),
+    ("--dense-sa", "--delete", "--ref", "r.fa"),
+    ("--test-genome", "--delete"),
+    ("--test-genome",),
+    ("--download",),
+    ("--list",),
+    ("--delete",),
+)
+
+
+def test_3074_migrating_journals_and_reports_twice_changes_nothing(
+    tmp_path: Path,
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    root, _ = _cli_parser_pair
+    current = {" ".join(entry.path) for entry in cli_help.walk_commands(root)}
+    names = sorted(current | set(RENAMED_COMMANDS))
+    lines = [[*name.split(), *tail] for name in names for tail in _IDEMPOTENCE_TAILS]
+    journal = tmp_path / "analyze.steps.json"
+    report = tmp_path / "sample_personal_report.json"
+
+    from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
+
+    with StepJournal(journal, "workflow run", ResumePolicy()) as steps:
+        for number, argv in enumerate(lines):
+            step = Step(f"s:{number}", params={"command": argv})
+            with steps.running(steps.decide(step)):
+                pass
+    report.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "all": {
+                        "missing": [
+                            {"what": "x", "command": f"wgsextract {shlex.join(argv)}"}
+                            for argv in lines
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    once = journal.read_bytes(), report.read_bytes()
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert (journal.read_bytes(), report.read_bytes()) == once
+
+    recommended = [
+        item["command"].removeprefix("wgsextract ")
+        for item in json.loads(once[1])["sections"]["all"]["missing"]
+    ]
+    for argv, line in zip(lines, recommended, strict=True):
+        name = " ".join(argv)
+        # Commands that are current, and never were a retired spelling, stay.
+        if name in current and name not in RENAMED_COMMANDS:
+            assert line == name
 
 
 def test_3074_help_names_the_new_command(capsys: pytest.CaptureFixture[str]) -> None:

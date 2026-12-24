@@ -6,7 +6,6 @@ __lazy_modules__ = [
 ]
 
 import argparse
-import shlex
 import sys
 import textwrap
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -33,7 +32,7 @@ from wgsextract_cli.core.storage_options import WORKING_COPY_MODES
 from wgsextract_cli.core.thread_count import parse_thread_count
 
 from .argv import config_path_from_argv as config_path_from_argv
-from .argv import register_version
+from .argv import register_version, shell_command
 from .config_view import configuration_rows, configured_thread_count
 from .help import (
     COMMAND_METAVAR,
@@ -76,6 +75,8 @@ class WgsArgumentParser(argparse.ArgumentParser):
     advanced_actions: list[argparse.Action] = []
     show_advanced = False
     _parsing_args: list[str] = []
+    # What was typed before this parser's own arguments, command names excluded.
+    _typed_before: list[str] = []
 
     def format_help(self) -> str:
         with self._advanced_hidden():
@@ -132,13 +133,42 @@ class WgsArgumentParser(argparse.ArgumentParser):
         )
 
         path = self.prog.split()[1:]
-        args = self._parsing_args
+        count = self._leading_options(self._parsing_args)
+        leading, args = self._parsing_args[:count], self._parsing_args[count:]
         # A name such as `library facts` is now a group: a mistyped subcommand
         # of it isn't the retired command.
         if " ".join(path) in RENAMED_COMMANDS and args and args[0][:1] != "-":
             return None
-        current = current_command([*path, *args])
-        return shlex.join(["wgsextract", *current]) if current else None
+        # Usually the options can stay where they are; ones between a group and a
+        # retired subcommand (`ref --ref X clinvar`) move before the command.
+        if current := current_command([*path, *self._parsing_args]):
+            leading = []
+        else:
+            current = current_command([*path, *args])
+        if current is None:
+            return None
+        # Keep every option typed before the command: dropping --ref or --config
+        # would point the suggestion at other files.
+        return shell_command(["wgsextract", *self._typed_before, *leading, *current])
+
+    def _leading_options(self, args: Sequence[str]) -> int:
+        """How many arguments at the start of ``args`` are options this parser
+        knows, with their values."""
+        index = 0
+        while index < len(args) and args[index][:1] == "-" and args[index] != "--":
+            name, has_value, _ = args[index].partition("=")
+            action = self._option_string_actions.get(name)
+            if action is None:
+                matches = self._get_option_tuples(args[index])
+                if len(matches) != 1:
+                    break
+                action = matches[0][0]
+                # `-t4` carries its value.
+                has_value = has_value or (
+                    "=" if name[:2] != "--" and len(name) > 2 else ""
+                )
+            index += 1 if has_value or action.nargs == 0 else 2
+        return min(index, len(args))
 
     def _subcommands(self) -> list[str]:
         return [
@@ -247,15 +277,28 @@ class WgsArgumentParser(argparse.ArgumentParser):
 
     def parse_known_args(self, args=None, namespace=None):  # type: ignore[no-untyped-def]
         self._parsing_args = list(sys.argv[1:] if args is None else args)
-        if _global_values.get() is not None:  # a subcommand of this parse
-            return super().parse_known_args(args, namespace)
-        token = _global_values.set({})
+        self._typed_before = []
+        parent = _active_parser.get()
+        if parent is not None:
+            # The parent passes on everything after the command name.
+            count = len(parent._parsing_args) - len(self._parsing_args) - 1
+            self._typed_before = [
+                *parent._typed_before,
+                *parent._parsing_args[: max(count, 0)],
+            ]
+        active = _active_parser.set(self)
         try:
-            result = super().parse_known_args(args, namespace)
-            _finish_globals(result[0], _global_values.get() or {})
-            return result
+            if _global_values.get() is not None:  # a subcommand of this parse
+                return super().parse_known_args(args, namespace)
+            token = _global_values.set({})
+            try:
+                result = super().parse_known_args(args, namespace)
+                _finish_globals(result[0], _global_values.get() or {})
+                return result
+            finally:
+                _global_values.reset(token)
         finally:
-            _global_values.reset(token)
+            _active_parser.reset(active)
 
 
 def _is_unknown_option(parsed: Any) -> bool:
@@ -349,6 +392,11 @@ _GlobalValues = dict[
 ]
 _global_values: ContextVar[_GlobalValues | None] = ContextVar(
     "wgsextract_global_values", default=None
+)
+
+
+_active_parser: ContextVar[WgsArgumentParser | None] = ContextVar(
+    "wgsextract_active_parser", default=None
 )
 
 

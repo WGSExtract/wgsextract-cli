@@ -191,7 +191,19 @@ def _strip_interval_argv(args: list[str]) -> list[str]:
 
 _RETAINED_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
-        "microarray": frozenset({"make", "compare", "merge", "liftover", "identify"}),
+        "microarray": frozenset(
+            {"make", "compare", "merge", "liftover", "identify", "to-vcf"}
+        ),
+    }
+)
+# Retired names that are now groups. Only the word right after one is a
+# subcommand: `library facts --workspace DIR set` is still a retired form.
+_CURRENT_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "library examples": frozenset({"list", "get", "remove"}),
+        "library facts": frozenset({"show", "set", "unset", "detect-sex"}),
+        "lookup": frozenset({"variant", "gene"}),
+        "report": frozenset({"make", "diff", "hirisplex-s"}),
     }
 )
 
@@ -277,6 +289,8 @@ def _find_subcommand_index(
 
 
 def _has_retained_subcommand(old: str, args: Sequence[str]) -> bool:
+    if args and args[0] in _CURRENT_SUBCOMMANDS.get(old, ()):
+        return True
     retained = _RETAINED_SUBCOMMANDS.get(old)
     if not retained:
         return False
@@ -356,7 +370,16 @@ _EXAMPLE_VALUE_FLAGS = frozenset(
 )
 _EXAMPLE_GET_FLAGS = frozenset({"--all", "--force", "--dry-run", "--starter"})
 _DENSE_SA_BUILD_FIELDS = frozenset(
-    {"aligner", "delete", "download", "interval", "list", "list_files", "preset"}
+    {
+        "aligner",
+        "delete",
+        "download",
+        "interval",
+        "list",
+        "list_files",
+        "preset",
+        "threads",
+    }
 )
 
 
@@ -1043,7 +1066,7 @@ def _rewrite_retired_prefix(
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
             args = body[len(old) :]
-            if old in _RETAINED_SUBCOMMANDS or any(
+            if old in {*_RETAINED_SUBCOMMANDS, *_CURRENT_SUBCOMMANDS} or any(
                 parent == old for parent, _ in _REWRITTEN_SUBCOMMANDS
             ):
                 try:
