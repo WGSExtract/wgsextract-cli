@@ -53,6 +53,60 @@ GIB = 1024**3
 H2_READS = 679_639_896
 
 
+@pytest.mark.parametrize(
+    ("available", "budget", "status"),
+    [(7, 8, "LOW"), (8, 8, "OK"), (10, 8, "OK"), (12, 12, "OK")],
+)
+def test_3041_vep_preflight_matches_the_selected_build(
+    tmp_path, monkeypatch, available, budget, status
+):
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: available * GIB)
+    monkeypatch.setattr(
+        alignment_memory,
+        "windows_commit_limits",
+        lambda: alignment_memory.WindowsCommitLimits(None),
+    )
+    estimate = resources.estimate_vep_download(str(tmp_path), variations=True)
+    disk, memory = estimate.resources
+    assert (memory.estimated_bytes, memory.status) == (budget * GIB, status)
+    assert estimate.build_in_batches == (available < 12)
+    assert disk.components["cache"] == resources.VEP_RS_CACHE_BYTES[True]
+
+
+@pytest.mark.parametrize(
+    ("limits", "available", "status"),
+    [
+        (alignment_memory.WindowsCommitLimits(10 * GIB), 10, "OK"),
+        (alignment_memory.WindowsCommitLimits(None, job=8 * GIB), 8, "OK"),
+        (alignment_memory.WindowsCommitLimits(18 * GIB, process=7 * GIB), 7, "LOW"),
+    ],
+)
+def test_3041_vep_batches_when_windows_commit_is_tighter_than_ram(
+    tmp_path, monkeypatch, limits, available, status
+):
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 16 * GIB)
+    monkeypatch.setattr(alignment_memory, "windows_commit_limits", lambda: limits)
+    estimate = resources.estimate_vep_download(str(tmp_path), variations=True)
+    assert estimate.build_in_batches
+    memory = estimate.resources[1]
+    assert (memory.available_bytes, memory.status) == (available * GIB, status)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"variations": False}, {"assembly": "GRCh37"}, {"species": "mus_musculus"}],
+)
+def test_3041_other_vep_builds_keep_the_single_pass_budget(
+    tmp_path, monkeypatch, options
+):
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 8 * GIB)
+    estimate = resources.estimate_vep_download(
+        str(tmp_path), **{"variations": True, **options}
+    )
+    assert not estimate.build_in_batches
+    assert estimate.resources[1].status == "LOW"
+
+
 def test_arm_deepvariant_inference_floor_survives_fewer_shards_and_small_regions(
     source, tmp_path, monkeypatch, caplog
 ):
