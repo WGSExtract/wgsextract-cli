@@ -87,7 +87,9 @@ _IMPORT_STATEMENT = re.compile(
     r"|(?:from|import)[ \t]+[^;\n]*)"
 )
 _IMPORT_FORMAT = re.compile(
-    r"%(?:\(\w+\))?[rs]|\{[\w.:!\[\]]*\}|\$(?:[a-zA-Z_]\w*|\{\w+\})"
+    r"%(?:\(\w+\))?[#0 +\-]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlL]?[diouxXeEfFgGcrsa]"
+    r"|\{(?:[\w.:!\[\]<>^=+\-, #%]|\{[\w.:!\[\]]*\})*\}"
+    r"|\$(?:[a-zA-Z_]\w*|\{\w+\})"
 )
 
 
@@ -359,6 +361,32 @@ def _scan_script_text(node: ast.AST, text: str) -> FileScan | None:
     return scan
 
 
+def _computed_python_module(argv: list[ast.expr]) -> bool:
+    executable = argv[0]
+    if not (
+        isinstance(executable, ast.Attribute)
+        and executable.attr == "executable"
+        and isinstance(executable.value, ast.Name)
+        and executable.value.id == "sys"
+    ):
+        return False
+    arguments = iter(argv[1:])
+    for argument in arguments:
+        if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str)):
+            continue
+        flag = argument.value
+        if flag == "-m":
+            target = next(arguments, None)
+            return target is not None and not (
+                isinstance(target, ast.Constant) and isinstance(target.value, str)
+            )
+        if flag in {"-", "--"} or flag.startswith("-c") or not flag.startswith("-"):
+            return False
+        if flag in {"-W", "-X", "--check-hash-based-pycs"}:
+            next(arguments, None)
+    return False
+
+
 def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     package = name if is_package else name.rpartition(".")[0]
     ops: dict[tuple[str, Any], None] = {}
@@ -512,19 +540,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             ):
                 add("reference", CLI_MAIN)
         elif isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) >= 3:
-            executable, flag, module_target = node.elts[:3]
-            if (
-                isinstance(executable, ast.Attribute)
-                and executable.attr == "executable"
-                and isinstance(executable.value, ast.Name)
-                and executable.value.id == "sys"
-                and isinstance(flag, ast.Constant)
-                and flag.value == "-m"
-                and not (
-                    isinstance(module_target, ast.Constant)
-                    and isinstance(module_target.value, str)
-                )
-            ):
+            if _computed_python_module(node.elts):
                 add("unsafe")
         elif isinstance(node, ast.Call):
             if node is authorized_lazy_call:
