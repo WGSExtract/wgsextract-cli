@@ -19,6 +19,7 @@ from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli import api
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
@@ -321,11 +322,15 @@ def test_repair_bam_cram_with_missing_reference_fails(tmp_path):
     ref = write_fasta(tmp_path / "ref.fa", {"chrY": _GENOME})
     cram = _ftdna_bam(tmp_path / "bigy.cram", "-C", ref)
     Path(ref).unlink()
-    with pytest.raises(WGSExtractError, match="No reference FASTA"):
-        run_wgsextract(
-            "reads", "repair", "--input", str(cram), "--ref",
-            str(tmp_path / "nope.fa"),
-        )  # fmt: skip
+    library = tmp_path / "reference library"
+    library.mkdir()
+    result = api.reads.repair(
+        api.ReadsRepairParams(input=Path(cram), ref=library), check=False
+    )
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert "wgsextract ref get <CODE> --ref " in result.error.message
+    assert str(library) in result.error.message
 
 
 def test_repair_bam_unreadable_input_fails_without_output(tmp_path):

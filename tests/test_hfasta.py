@@ -89,6 +89,23 @@ def _write_bam(
 
 
 @needs_htslib
+def test_consensus_hfasta_missing_reference_explains_how_to_install(tmp_path: Path):
+    bam = _write_bam(tmp_path / "sample.bam", "chrM", "ACTG", "ACTG", "4M")
+    library = tmp_path / "reference library"
+    library.mkdir()
+
+    result = api.consensus.hfasta(
+        ConsensusHfastaParams(input=bam, target="mt", ref=library),
+        check=False,
+    )
+
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert "wgsextract ref get <CODE> --ref " in result.error.message
+    assert str(library) in result.error.message
+
+
+@needs_htslib
 def test_consensus_hfasta_chrm_from_gvcf_with_indels_and_inspect(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

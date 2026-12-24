@@ -3,6 +3,7 @@
 import csv
 import gzip
 import json
+import shutil
 import struct
 from collections import defaultdict
 from dataclasses import replace
@@ -231,6 +232,28 @@ def cnv_fixture(tmp_path_factory):
 def _calls(path: Path) -> dict[str, dict[str, str]]:
     with path.open(newline="", encoding="utf-8") as handle:
         return {row["name"]: row for row in csv.DictReader(handle, delimiter="\t")}
+
+
+def test_target_cnv_missing_reference_explains_how_to_install(
+    cnv_fixture: "DepthFixture", tmp_path: Path
+) -> None:
+    source, _, _, bed = cnv_fixture
+    bam = tmp_path / source.name
+    shutil.copyfile(source, bam)
+    shutil.copyfile(Path(f"{source}.bai"), Path(f"{bam}.bai"))
+    library = tmp_path / "reference library"
+    library.mkdir()
+
+    result = api.health.target_cnv(
+        api.HealthTargetCnvParams(input=bam, bed=bed, ref=library), check=False
+    )
+
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert "health target-cnv" in result.error.message
+    assert "wgsextract ref get " in result.error.message
+    assert " --ref " in result.error.message
+    assert str(library) in result.error.message
 
 
 def test_1884_depth_screen_keeps_masked_gc_baseline_without_calling(
