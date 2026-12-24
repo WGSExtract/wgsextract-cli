@@ -185,3 +185,34 @@ Follow-ups to [#2976 (16 GB qualification)](https://github.com/WGSExtract/wgsext
 Repeat at 8 and 10 GiB with automatic thread selection, recording
 whole-job memory, memory pressure and swap traffic. Compare decoded output
 with the current defaults on a slice before a full 30× run.
+
+## Saved ONT index on Windows x64
+
+On 2026-12-23 we used minimap2 2.31-r1302 and a verified, single-part
+`map-ont` hs38 index (7,264,754,105 bytes). We decoded 13,714 primary
+reads from the [HG002 chr20:10–15 Mb slice](data/ont_hg002_manifest.json)
+of Oxford Nanopore Technologies Open Data, GIAB HG002 PAO83395.
+We measured decoding, mapping and sorting **separately**. Windows Job
+Objects limited total committed memory on a larger computer. The table
+shows the process tree's working set sampled every 20 ms. This can miss
+short peaks and does not measure swap.
+
+| Step | Job limit (GiB) | Peak working set (GiB) | Wall (s) |
+| --- | ---: | ---: | ---: |
+| Decode CRAM to tagged FASTQ | 8.5 | 0.10 | 1.84 |
+| Load the index without reads | 8.5 | 7.69 | 8.43 |
+| Default batch, four threads | 8.5 | 8.26 | 10.79, allocation failed |
+| Default batch, four threads | 24 | 9.16 | 94.89 |
+| `-K 10M`, four threads | 8.5 | 8.07 | 67.55 |
+| `-K 10M`, one thread | 8.5 | 7.90 | 197.00 |
+| Sort the one-thread SAM with `-m 1M` | 8.5 | 0.11 | 25.23 |
+
+The default job peaked at 9.37 GiB committed with the higher limit.
+Below 10 GiB available RAM or Windows commit headroom, `reads align`
+and `reads realign` now use `-K 10M` for single-end ONT reads with a
+verified saved index and upstream minimap2. Both smaller-batch runs
+matched the default byte for byte apart from `@PG`: 197 header lines
+and 16,776 ordered records, all with MM and ML. No record was paired.
+These single runs used different limits on a shared host. They do not
+establish a speedup, a whole-genome fit or a fit with concurrent sorting.
+The realignment admission floor stays unchanged.
