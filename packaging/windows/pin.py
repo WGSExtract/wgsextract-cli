@@ -28,7 +28,7 @@ PHARMCAT_BLOCK = re.compile(
     r"(# pharmcat-windows-tools-begin[^\n]*\n).*?(# pharmcat-windows-tools-end)", re.S
 )
 PHARMCAT_TOOLS = ("bcftools-", "htslib-")
-DEFAULT_PIN_EXCLUDES = ("gkl-",)
+DEFAULT_PIN_EXCLUDES = ("gkl-", "wgse-bwa-mem3-")
 # <name>-<version>-<build>.conda; names may contain dashes (bwa-mem2).
 ASSET = re.compile(r"^(?P<name>.+)-(?P<version>[^-]+)-(?P<build>[^-]+)\.conda$")
 
