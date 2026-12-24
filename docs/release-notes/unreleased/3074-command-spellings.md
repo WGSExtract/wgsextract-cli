@@ -30,3 +30,6 @@
   `examples_list`, `examples_get` and `examples_remove`. `ref/list` and
   `ref/remove` take `dense_sa`, and `library/remove` takes `remove_outputs`.
   Saved jobs and results are updated on disk on first use after the upgrade.
+- If a later WGS Extract release has already updated your saved jobs and
+  results, this one now stops with "This data was written by a newer WGS
+  Extract" before it writes anything, instead of continuing.

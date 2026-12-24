@@ -147,6 +147,51 @@ func ResolveMigrationStateDir(jobsDir, workspaceDir, appSupportDir string) strin
 	return ""
 }
 
+// ErrNewerData reports saved data that a later release migrated, or began
+// migrating. This release can't tell what changed, so it must not write there.
+var ErrNewerData = errors.New("this data was written by a newer WGS Extract")
+
+// RefuseNewerData returns ErrNewerData when the state folder that
+// EnsureStartupMigration would use belongs to a later release. It only reads.
+func RefuseNewerData(ctx context.Context, opts StartupMigrationOptions) error {
+	jobsDir := cleanNonEmptyPath(opts.JobsDir)
+	if jobsDir == "" || isNetworkRootPath(jobsDir) {
+		return nil
+	}
+	stateDir := cleanNonEmptyPath(opts.StateDir)
+	if stateDir == "" {
+		stateDir = ResolveMigrationStateDir(jobsDir, opts.WorkspaceDir, opts.AppSupportDir)
+	}
+	if stateDir == "" || isNetworkRootPath(stateDir) {
+		return nil
+	}
+	return refuseNewerData(ctx, stateDir)
+}
+
+func refuseNewerData(ctx context.Context, stateDir string) error {
+	for _, name := range []string{MigrationMarkerFilename, MigrationInProgressFilename} {
+		raw, err := readRegularFileBounded(ctx, filepath.Join(stateDir, name), false, maxMigrationMarkerBytes)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			continue // Missing or unreadable: migration decides what to do.
+		}
+		var doc struct {
+			Schema  string `json:"schema"`
+			Version int    `json:"version"`
+		}
+		if json.Unmarshal(raw, &doc) != nil || doc.Schema != MigrationMarkerSchema {
+			continue
+		}
+		if doc.Version > ExpectedMigrationVersion {
+			return fmt.Errorf("%w (data version %d; this version supports up to %d). Update WGS Extract to use it: %s",
+				ErrNewerData, doc.Version, ExpectedMigrationVersion, stateDir)
+		}
+	}
+	return nil
+}
+
 // EnsureStartupMigration runs one-time on-disk command/op name migration before
 // jobs.NewManager loads JobsDir. It uses a < 0.1ms Go fast-path to skip spawning
 // Python whenever the migration marker is already at ExpectedMigrationVersion and
@@ -185,6 +230,9 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	if stateDir == "" || isNetworkRootPath(stateDir) {
 		out.Skipped = "no_state_dir"
 		return out, nil
+	}
+	if err := refuseNewerData(runCtx, stateDir); err != nil {
+		return out, err
 	}
 
 	workspaceDir := cleanNonEmptyPath(opts.WorkspaceDir)
@@ -601,7 +649,7 @@ func isMigrationMarkerCurrent(ctx context.Context, markerPath string, requiredRo
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return false, nil
 	}
-	if doc.Schema != MigrationMarkerSchema || doc.Version < ExpectedMigrationVersion {
+	if doc.Schema != MigrationMarkerSchema || doc.Version != ExpectedMigrationVersion {
 		return false, nil
 	}
 

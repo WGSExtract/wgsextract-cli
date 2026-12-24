@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -868,6 +869,46 @@ func TestRunServeNativeJobsMigratesLegacyRecordsOnStartup(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for runServe exit")
+	}
+}
+
+func TestRunServeRefusesNewerDataBeforeWriting(t *testing.T) {
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := fmt.Sprintf(`{"schema":%q,"version":%d,"migrated_roots":[]}`,
+		jobs.MigrationMarkerSchema, jobs.ExpectedMigrationVersion+1)
+	for name, content := range map[string]string{
+		"config.toml":                "# test workspace\n",
+		jobs.MigrationMarkerFilename: marker,
+	} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := func() (out []string) {
+		_ = filepath.WalkDir(ws, func(path string, _ os.DirEntry, err error) error {
+			out = append(out, path)
+			return err
+		})
+		return out
+	}
+	before := files()
+	t.Setenv("GFC_PORT_FILE", filepath.Join(t.TempDir(), "newer.port"))
+	t.Setenv("GFC_API_TOKEN", strings.Repeat("S", 36))
+
+	err := runServe([]string{
+		"--host", "127.0.0.1", "--port", "0", "--native-jobs",
+		"--workspace-dir", ws, "--config-file", filepath.Join(ws, "config.toml"),
+		"--python", filepath.Join(ws, "unused-python"),
+	})
+	if !errors.Is(err, jobs.ErrNewerData) {
+		t.Fatalf("runServe = %v, want ErrNewerData", err)
+	}
+	if after := files(); strings.Join(after, "|") != strings.Join(before, "|") {
+		t.Fatalf("server wrote beside newer data: %v", after)
 	}
 }
 
