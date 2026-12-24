@@ -134,14 +134,14 @@ def _checked_program(name: str) -> str:
         exists = given.is_file()
         if exists and not _is_script(given):
             assert_arm64_pe(given)
-        if (not exists or not has_extension) and program.is_file():
+        if not has_extension and program.is_file():
             assert_arm64_pe(program)
             return str((given if exists else program).absolute())
         if not exists and PureWindowsPath(name).root:
             return name  # no search happens: let the launch report it missing
         return str(given.absolute())
     folders = _search_folders(name)
-    for candidate in [name] * has_extension + [f"{name}.exe"]:
+    for candidate in [name if has_extension else f"{name}.exe"]:
         for folder in folders:
             path = folder / candidate
             if path.is_file():

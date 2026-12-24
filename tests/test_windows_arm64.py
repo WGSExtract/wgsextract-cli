@@ -335,6 +335,17 @@ def test_3004_arm64_does_not_search_again_for_a_missing_relative_program(
     assert Path(started) == Path.cwd() / "missing" / "tool"
 
 
+def test_3004_arm64_does_not_add_exe_to_a_name_with_an_extension(
+    _script_before_program: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_pe(_script_before_program.with_name("tool.exe.exe"), 0xAA64)
+    with pytest.raises(ToolLaunchError, match=r"Could not find tool\.exe "):
+        utils._normalize_subprocess_cmd(["tool.exe"])
+    monkeypatch.chdir(_script_before_program.parents[1])
+    started = utils._normalize_subprocess_cmd(["second/tool.exe"])[0]
+    assert Path(started) == Path.cwd() / "second" / "tool.exe"
+
+
 def test_3004_arm64_refuses_a_name_that_only_a_script_has(
     _script_before_program: Path,
 ) -> None:
