@@ -334,6 +334,9 @@ def _deepvariant_parabricks(
     # fits itself to the GPU's memory again just before it runs.
     plan_gpu_memory("deepvariant", "deepvariant", check=not params.no_gpu_memory_check)
     setup = caller or setup_caller(params)
+    if caller is None:
+        # A model option skipped detection when --gpu chose its backend.
+        model_type = _model_type(params, setup.ref, setup.platform)
     _require_ont_x86(model_type)
     if model_type == "ONT_R104":
         _warn_ont_chemistry(str(params.input), setup.ref)

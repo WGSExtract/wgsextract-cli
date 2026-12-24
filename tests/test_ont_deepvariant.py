@@ -19,7 +19,7 @@ def _params(**values) -> VcfDeepvariantParams:
     [
         ({}, "ONT_R104"),
         ({"platform": "illumina"}, "WGS"),
-        ({"platform": "pacbio"}, "WGS"),
+        ({"platform": "pacbio"}, "PACBIO"),
         ({"platform": None}, "WGS"),
         ({"model_type": "WGS"}, "WGS"),
         ({"model_type": "WES"}, "WES"),

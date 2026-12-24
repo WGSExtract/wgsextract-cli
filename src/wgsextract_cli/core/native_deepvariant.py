@@ -129,11 +129,13 @@ def native_only() -> bool:
     return sys.platform in ("darwin", "win32")
 
 
-def refuse_pacbio(platform: str | None) -> None:
+def refuse_pacbio(platform: str | None, *, custom_checkpoint: bool = False) -> None:
     """Refuse reads detected as PacBio (HiFi or CLR) when the installed build
-    would call them: it has no PacBio model, and its WGS model is for short
-    reads. Only reads that no option chose a model for come here."""
-    if platform not in ("pacbio", "clr") or not installed():
+    would use WGS for them. A custom checkpoint bypasses the native build."""
+    if platform not in ("pacbio", "clr") or custom_checkpoint:
+        return
+    path = installed()
+    if not path or not qualified(path, "WGS"):
         return
     kind = "PacBio CLR" if platform == "clr" else "PacBio"
     advice = (
