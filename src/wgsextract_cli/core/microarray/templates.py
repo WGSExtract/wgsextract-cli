@@ -14,6 +14,7 @@ GPL-3.0-or-later; see NOTICE and docs/migrating-from-v4.md.
 import contextlib
 import functools
 import gzip
+import io
 import itertools
 import logging
 import os
@@ -372,13 +373,12 @@ def _delta_rows(
             raise WGSExtractError(f"Template delta {path}: bad line {line!r}")
 
 
-@functools.lru_cache(maxsize=4)
+@functools.lru_cache(maxsize=1)
 def _cached_template_corrections(
-    path: str, mtime_ns: int, size: int
-) -> dict[tuple[str, str, str], str]:
-    del mtime_ns, size
+    contents: bytes,
+) -> Mapping[tuple[str, str, str], str]:
     corrections: dict[tuple[str, str, str], str] = {}
-    with open(path, encoding="utf-8") as f:
+    with io.TextIOWrapper(io.BytesIO(contents), encoding="utf-8") as f:
         for line in f:
             if line.startswith("#") or not line.strip():
                 continue
@@ -387,11 +387,13 @@ def _cached_template_corrections(
     return corrections
 
 
-def _template_corrections() -> dict[tuple[str, str, str], str]:
+def _template_corrections() -> Mapping[tuple[str, str, str], str]:
     """{(template, ID, position): corrected position} from corrections.tsv."""
-    path = _PACKAGED_TEMPLATES / "corrections.tsv"
-    stat = path.stat()
-    return dict(_cached_template_corrections(str(path), stat.st_mtime_ns, stat.st_size))
+    # File metadata can stay unchanged on rewrite. Reuse parsing only for
+    # identical bytes, and on a miss parse the same bytes we keyed on.
+    return _cached_template_corrections(
+        (_PACKAGED_TEMPLATES / "corrections.tsv").read_bytes()
+    )
 
 
 def template_rows(
@@ -399,14 +401,9 @@ def template_rows(
 ) -> Iterator[tuple[str, str, str]]:
     """(ID, chromosome, position) of each marker in a template body, as the
     vendor names them, with corrections.tsv's fixes applied."""
-    corr_path = _PACKAGED_TEMPLATES / "corrections.tsv"
-    stat = corr_path.stat()
-    all_corrections = _cached_template_corrections(
-        str(corr_path), stat.st_mtime_ns, stat.st_size
-    )
     corrections = {
         (snp_id, pos): corrected
-        for (template, snp_id, pos), corrected in all_corrections.items()
+        for (template, snp_id, pos), corrected in _template_corrections().items()
         if template == format_name
     }
     use_stream = _STREAM_TEMPLATE_BODIES.get() if stream is None else stream
