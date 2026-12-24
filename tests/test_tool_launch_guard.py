@@ -8,7 +8,7 @@ each one needs a reason in ``ALLOWED``.
 
 import ast
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -18,6 +18,8 @@ REPOSITORY_GUARD = True
 ROOT = Path(__file__).resolve().parents[1]
 SCAN_ROOTS = ("src/wgsextract_cli", "gui/examples/WGSExtract/scripts")
 LAUNCHER = "launch_program"
+# These pass ``executable=`` on to the launcher.
+TAKES_EXECUTABLE = {LAUNCHER, "spawn", "managed_process", "run_captured_pipes"}
 
 _SUBPROCESS = "run call check_call check_output getoutput getstatusoutput Popen"
 _OS = (
@@ -36,12 +38,14 @@ STARTERS = frozenset(
         "psutil.Popen",
         "pty.spawn",
         # Our Popen subclass: a factory for the launcher, never called directly.
-        "wgsextract_cli.core._managed_popen.ManagedPopen",
+        "_managed_popen.ManagedPopen",
     }
 )
+_STARTER_ENDINGS = tuple(f".{name}" for name in STARTERS)
 _MODULES = frozenset(name.rpartition(".")[0] for name in STARTERS)
 
 _OWN_PYTHON = "our own interpreter, checked at startup"
+_CHECKED = "the image the ARM64 check returned"
 _MACOS = "a macOS system tool, never started on Windows"
 # (file, function): (uses, why they may skip the launcher)
 ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
@@ -66,9 +70,23 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
     ): (1, "Windows' taskkill; stopping a tool can't depend on a check"),
     ("src/wgsextract_cli/core/runtime.py", "_sysctl_output"): (1, _MACOS),
     ("src/wgsextract_cli/core/storage_placement.py", "_mount_types"): (1, _MACOS),
-    ("src/wgsextract_cli/core/utils.py", "popen"): (
+    ("src/wgsextract_cli/core/process_registry.py", "launch_program"): (
         1,
-        "the factory it hands to the launcher",
+        "the launcher itself",
+    ),
+    ("src/wgsextract_cli/core/process_registry.py", "run_captured_pipes"): (
+        1,
+        _CHECKED,
+    ),
+    ("src/wgsextract_cli/core/dependency_checks.py", "_run_probe"): (1, _CHECKED),
+    ("src/wgsextract_cli/core/utils.py", "run_command"): (1, _CHECKED),
+    ("src/wgsextract_cli/core/utils.py", "popen"): (
+        2,
+        f"the factory it hands to the launcher, and {_CHECKED}",
+    ),
+    ("gui/examples/WGSExtract/scripts/viewer_region.py", "launch_program"): (
+        1,
+        "for an older CLI; refuses to start anything on Windows ARM64",
     ),
     ("gui/examples/WGSExtract/scripts/installed_cli.py", "launch"): (
         2,
@@ -77,78 +95,232 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
 }
 
 
-def _imported_names(tree: ast.AST) -> dict[str, str]:
-    """What each imported name stands for, wherever the file imports it."""
-    names: dict[str, str] = {}
-    for node in ast.walk(tree):
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+_SCOPES = (*_FUNCTIONS, ast.ClassDef)
+_LOCAL_LAUNCHER = f"<local>.{LAUNCHER}"
+
+
+class _Scope:
+    """What each name can stand for in one function, class or module.
+
+    A name keeps every value it is given, in any order: a possible launch counts.
+    """
+
+    def __init__(self, node: ast.AST, parent: "_Scope | None" = None) -> None:
+        self.is_class = isinstance(node, ast.ClassDef)
+        self.parent = parent
+        self.values: dict[str, list[str | tuple[ast.expr, _Scope]]] = {}
+        self.outer: dict[str, _Scope] = {}
+        if isinstance(node, _FUNCTIONS):
+            for arg in ast.walk(node.args):
+                if isinstance(arg, ast.arg):
+                    self._bind(arg.arg, "")
+        body = node.body if isinstance(node, (ast.Module, *_SCOPES)) else []
+        own = list(_own_nodes(body if isinstance(body, list) else [body]))
+        for child in own:
+            if isinstance(child, (ast.Global, ast.Nonlocal)):
+                self._bind_outside(child)
+        for child in own:
+            self._read(child)
+
+    def _bind_outside(self, node: ast.Global | ast.Nonlocal) -> None:
+        for name in node.names:
+            owner = self.parent
+            while owner and owner.parent:
+                if isinstance(node, ast.Nonlocal) and name in owner.values:
+                    break
+                owner = owner.parent
+            if owner:
+                self.outer[name] = owner
+
+    def _bind(self, name: str, value: "str | tuple[ast.expr, _Scope]") -> None:
+        self.outer.get(name, self).values.setdefault(name, []).append(value)
+
+    def _read(self, node: ast.AST) -> None:
+        for name, value in _aliases(node):
+            self._bind(name, (value, self))
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.asname:
-                    names[alias.asname] = alias.name
-                else:
-                    top = alias.name.split(".")[0]
-                    names[top] = top
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                top = alias.name.split(".")[0]
+                self._bind(alias.asname or top, alias.name if alias.asname else top)
+        elif isinstance(node, ast.ImportFrom):
             for alias in node.names:
-                names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-    return names
+                module = "." * node.level + (node.module or "")
+                self._bind(alias.asname or alias.name, f"{module}.{alias.name}")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            self._bind(node.name, f"<local>.{node.name}")
+        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            self._bind(node.id, "")
+
+    def lookup(self, name: str) -> "list[str | tuple[ast.expr, _Scope]] | None":
+        """What ``name`` can be here; None when nothing binds it (a builtin)."""
+        scope: _Scope | None = self.outer.get(name, self)
+        while scope:
+            if name in scope.values:
+                return scope.values[name]
+            scope = scope.parent
+            while scope and scope.is_class:
+                scope = scope.parent
+        return None
 
 
-def _dotted(node: ast.expr, names: dict[str, str]) -> str:
+def _own_nodes(body: Sequence[ast.AST]) -> Iterator[ast.AST]:
+    """The nodes of a scope, without the insides of the scopes within it."""
+    for node in body:
+        yield node
+        if not isinstance(node, _SCOPES):
+            yield from _own_nodes(list(ast.iter_child_nodes(node)))
+
+
+def _aliases(node: ast.AST) -> Iterator[tuple[str, ast.expr]]:
+    """(name, value) for each plain assignment: ``sp = subprocess``."""
+    if isinstance(node, ast.Assign):
+        targets, value = node.targets, node.value
+    elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value:
+        targets, value = [node.target], node.value
+    else:
+        return
+    for target in targets:
+        if isinstance(target, ast.Name):
+            yield target.id, value
+
+
+def _meanings(
+    node: ast.expr, scope: _Scope, seen: frozenset[int] = frozenset()
+) -> set[str]:
+    """Every dotted name an expression can stand for, "" for anything else."""
+    if isinstance(node, ast.NamedExpr):
+        return _meanings(node.value, scope, seen)
     if isinstance(node, ast.Name):
-        return names.get(node.id, "")
-    if isinstance(node, ast.Attribute) and (owner := _dotted(node.value, names)):
-        return f"{owner}.{node.attr}"
-    return ""
+        values = scope.lookup(node.id)
+        if values is None:
+            return {node.id}
+        if id(values) in seen:
+            return set()
+        found: set[str] = set()
+        for value in values:
+            if isinstance(value, str):
+                found.add(value)
+            else:
+                found |= _meanings(*value, seen | {id(values)})
+        return found
+    if isinstance(node, ast.Attribute):
+        return {f"{name}.{node.attr}" for name in _meanings(node.value, scope, seen)}
+    if isinstance(node, ast.Subscript):  # Popen[bytes]
+        return _meanings(node.value, scope, seen) & STARTERS
+    if isinstance(node, ast.Call):
+        called = _meanings(node.func, scope, seen)
+        texts = [
+            arg.value
+            for arg in node.args[:2]
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+        ]
+        if called == {"getattr"} and texts:
+            owners = _meanings(node.args[0], scope, seen)
+            return {f"{name}.{texts[0]}" for name in owners}
+        if called & {"__import__", "importlib.import_module"} and texts:
+            return {texts[0]}
+    return {""}
 
 
-def _is_named(function: ast.expr, name: str) -> bool:
-    return (isinstance(function, ast.Name) and function.id == name) or (
-        isinstance(function, ast.Attribute) and function.attr == name
+def _starts_a_process(names: set[str]) -> bool:
+    return any(f".{name}".endswith(_STARTER_ENDINGS) for name in names)
+
+
+def _is_subprocess_module(names: set[str]) -> bool:
+    return any(f".{name}".endswith(".subprocess") for name in names)
+
+
+def _is_launcher(function: ast.expr, scope: _Scope) -> bool:
+    """Whether a call can only reach the shared launcher (or a listed stand-in)."""
+    names = _meanings(function, scope)
+    return bool(names) and all(
+        name == _LOCAL_LAUNCHER or name.endswith(f".process_registry.{LAUNCHER}")
+        for name in names
     )
 
 
-def direct_launches(source: str) -> Iterator[tuple[str, int]]:
-    """Yield (function, line) for each process starter used outside the launcher.
+def _parts_outside(node: ast.AST) -> list[ast.expr]:
+    """What a function or class evaluates in the scope around it, except types."""
+    parts: list[ast.expr | None] = []
+    if isinstance(node, _FUNCTIONS):
+        parts += [*node.args.defaults, *node.args.kw_defaults]
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        parts += node.decorator_list
+    return [part for part in parts if part]
 
-    Any use counts, not only a call, as an alias or a callback can start a tool
-    too. Types don't count: annotations, base classes, isinstance(), Popen[bytes].
+
+def direct_launches(source: str) -> Iterator[tuple[str, int]]:
+    """Yield (function, line) for each launch the shared launcher may not check:
+
+    - a process starter used in any way outside the launcher, as an alias or a
+      callback can start a tool too;
+    - the ``subprocess`` module handed to other code;
+    - another function named like the launcher;
+    - ``executable=`` for a launcher, which names another program than argv does.
+
+    Types don't count: annotations, base classes, isinstance(), Popen[bytes].
     """
     tree = ast.parse(source)
-    names = _imported_names(tree)
 
-    def visit(node: ast.AST, scope: tuple[str, ...]) -> Iterator[tuple[str, int]]:
-        if isinstance(node, (ast.Name, ast.Attribute)) and (
-            _dotted(node, names) in STARTERS
-        ):
-            yield ".".join(scope) or "<module>", node.lineno
+    def visit(
+        node: ast.AST, scope: _Scope, path: tuple[str, ...]
+    ) -> Iterator[tuple[str, int]]:
+        where = ".".join(path) or "<module>"
+        if isinstance(node, _SCOPES):
+            name = () if isinstance(node, ast.Lambda) else (node.name,)
+            if name == (LAUNCHER,):
+                yield ".".join((*path, LAUNCHER)), node.lineno
+            for part in _parts_outside(node):
+                yield from visit(part, scope, path)
+            inner = _Scope(node, scope)
+            for child in node.body if isinstance(node.body, list) else [node.body]:
+                yield from visit(child, inner, (*path, *name))
             return
-        skipped: list[ast.AST | None] = []
-        inner = scope
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            inner = (*scope, node.name)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            skipped.append(node.returns)
-        elif isinstance(node, (ast.arg, ast.AnnAssign)):
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            if isinstance(node.ctx, ast.Load):
+                names = _meanings(node, scope)
+                if _starts_a_process(names) or _is_subprocess_module(names):
+                    yield where, node.lineno
+                    return
+            # subprocess.PIPE uses the module, but starts nothing.
+            base: ast.expr = node
+            while isinstance(base, ast.Attribute):
+                base = base.value
+            if not isinstance(base, ast.Name):
+                yield from visit(base, scope, path)
+            return
+        skipped: list[ast.AST] = []
+        if isinstance(node, ast.AnnAssign):
             skipped.append(node.annotation)
-        elif isinstance(node, ast.ClassDef):
-            skipped.extend(node.bases)
         elif isinstance(node, ast.Subscript):
-            if _dotted(node.value, names) in STARTERS:
+            if _starts_a_process(_meanings(node.value, scope)):
                 skipped.append(node.value)
         elif isinstance(node, ast.Call):
-            if _is_named(node.func, LAUNCHER):
-                skipped.extend(node.args[:1])
-            elif _is_named(node.func, "isinstance"):
-                skipped.extend(node.args[1:])
-            elif isinstance(node.func, ast.Subscript):
-                # subprocess.Popen[bytes](...) starts a process
-                yield from visit(node.func.value, scope)
+            called = _meanings(node.func, scope)
+            if _is_launcher(node.func, scope):
+                skipped += node.args[:1]
+            elif called == {"isinstance"}:
+                skipped += node.args[1:]
+            elif called == {"getattr"}:
+                skipped += node.args[:1]
+            if _starts_a_process(_meanings(node, scope)) or (
+                isinstance(node.func, ast.Subscript) and _starts_a_process(called)
+            ):
+                yield where, node.lineno
+            if any(key.arg == "executable" for key in node.keywords) and any(
+                name.rpartition(".")[2] in TAKES_EXECUTABLE for name in called
+            ):
+                yield where, node.lineno
+        if not scope.is_class:  # other code can read a class's names
+            for _name, value in _aliases(node):
+                if _is_subprocess_module(_meanings(value, scope)):
+                    skipped.append(value)
         for child in ast.iter_child_nodes(node):
             if child not in skipped:
-                yield from visit(child, inner)
+                yield from visit(child, scope, path)
 
-    yield from visit(tree, ())
+    yield from visit(tree, _Scope(tree), ())
 
 
 def test_3066_external_tools_start_through_the_shared_launcher() -> None:
@@ -174,35 +346,92 @@ def test_3066_external_tools_start_through_the_shared_launcher() -> None:
 
 
 @pytest.mark.parametrize(
-    "source",
+    "body",
     [
-        "import subprocess\ndef f(): subprocess.run(['samtools'])",
-        "import subprocess as sp\ndef f(): sp.check_output(['samtools'])",
-        "from subprocess import Popen as P\ndef f(): P(['samtools'])",
-        "def f():\n import subprocess\n subprocess.Popen[bytes](['samtools'])",
-        "import subprocess\ndef f(): start = subprocess.call; start(['samtools'])",
-        "import subprocess\ndef f(): subprocess.run(['samtools']).args[0]",
-        "import subprocess\ndef f(): retry(subprocess.run, ['samtools'])",
-        "import subprocess\ndef f(): launch_program(g, subprocess.run(['samtools']))",
-        "import os\ndef f(): os.system('samtools')",
-        "import asyncio\nasync def f(): asyncio.create_subprocess_exec('samtools')",
-        "from wgsextract_cli.core._managed_popen import ManagedPopen\n"
-        "def f(): ManagedPopen(['samtools'])",
+        "subprocess.run(cmd)",
+        "subprocess.Popen[bytes](cmd)",
+        "subprocess.run(cmd).args[0]",
+        "retry(subprocess.run, cmd)",
+        "start = subprocess.call; start(cmd)",
+        "sp = subprocess; sp.run(cmd)",
+        "sp = again = subprocess; again.run(cmd)",
+        "sp, count = subprocess, 1; sp.run(cmd)",
+        "(sp := subprocess).run(cmd)",
+        "first = subprocess; second = first; second.run(cmd)",
+        "Child = subprocess.Popen[bytes]; Child(cmd)",
+        "getattr(subprocess, 'run')(cmd)",
+        "tools.subprocess.run(cmd)",
+        "helper(subprocess)",
+        "self.sp = subprocess",
+        "import subprocess as sp; sp.check_output(cmd)",
+        "from subprocess import Popen as P; P(cmd)",
+        "from wgsextract_cli.core._managed_popen import ManagedPopen as M; M(cmd)",
+        "from ._managed_popen import ManagedPopen; ManagedPopen(cmd)",
+        "import os as system; system.system(cmd)",
+        "import asyncio; asyncio.create_subprocess_exec(cmd)",
+        "import importlib; importlib.import_module('subprocess').run(cmd)",
+        "launch_program(callback, subprocess.run(cmd))",
+        "other.launch_program(subprocess.run, cmd)",
+        "launch_program = other; launch_program(subprocess.run, cmd)",
+        "launch_program(callback, cmd, executable=image)",
+        "registry.spawn('tool', cmd, executable=image)",
     ],
 )
-def test_3066_guard_finds_direct_launches(source: str) -> None:
-    assert [function for function, _line in direct_launches(source)] == ["f"]
+def test_3066_guard_finds_direct_launches(body: str) -> None:
+    source = f"""
+import subprocess
+from wgsextract_cli.core.process_registry import launch_program
+def f(self, cmd, image, tools, other, registry): {body}
+"""
+    assert {function for function, _line in direct_launches(source)} == {"f"}
+
+
+def test_3066_guard_keeps_each_scope_apart() -> None:
+    source = """
+from wgsextract_cli.core.process_registry import launch_program
+import subprocess as tool
+def shadowed(tool): tool.run(["samtools"])
+def local():
+    import json as tool
+    tool.run(["samtools"])
+def module_name(): tool.run(["samtools"])
+class Job:
+    tool = None
+    def method(self): tool.run(["samtools"])
+def outer():
+    import os as sp
+    def inner(): sp.system("samtools")
+    return lambda sp: sp.system("samtools")
+def changed():
+    global runner
+    runner = tool
+def later(): runner.run(["samtools"])
+def replaced():
+    def launch_program(launch, command): return launch(command)
+    launch_program(tool.PIPE, ["samtools"])
+"""
+    assert [function for function, _line in direct_launches(source)] == [
+        "module_name",
+        "Job.method",
+        "outer.inner",
+        "later",
+        "replaced.launch_program",
+    ]
 
 
 def test_3066_guard_accepts_the_launcher_and_types() -> None:
     source = """
 import subprocess
 from wgsextract_cli.core import process_registry
+from .process_registry import launch_program as start
+Process = subprocess.Popen[bytes]
 class Child(subprocess.Popen[bytes]): ...
-def f(process: subprocess.Popen, other: subprocess.Popen[bytes]) -> subprocess.Popen:
+def f(process: subprocess.Popen, other: Process) -> subprocess.Popen:
+    sp = subprocess
     kept: list[subprocess.Popen[bytes]] = []
     assert isinstance(process, subprocess.Popen)
-    process_registry.launch_program(subprocess.run, ["samtools"], stdin=subprocess.PIPE)
-    return launch_program(subprocess.Popen, ["samtools"])
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    process_registry.launch_program(sp.run, ["samtools"], stdin=sp.PIPE)
+    return start(subprocess.Popen, ["samtools"], creationflags=flags)
 """
     assert list(direct_launches(source)) == []
