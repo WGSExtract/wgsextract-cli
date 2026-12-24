@@ -14,6 +14,7 @@ import string
 import subprocess
 from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -3621,36 +3622,93 @@ def test_3074_suggestion_quotes_the_options_it_keeps(
     _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
 ) -> None:
     root, base = _cli_parser_pair
-    argv = ["--ref", "my refs/a&b's.fa", "ref", "index", "--dense-sa", "--delete"]
-    for windows, quoted in (
-        (False, """'my refs/a&b'"'"'s.fa'"""),
-        (True, '"my refs/a&b\'s.fa"'),
+    argv = ["--ref", "my refs/$a's.fa", "ref", "index", "--dense-sa", "--delete"]
+    for shell, label, quoted in (
+        ("posix", "for sh, bash or zsh", """'my refs/$a'"'"'s.fa'"""),
+        ("powershell", "for PowerShell", "'my refs/$a''s.fa'"),
+        ("cmd", "for Command Prompt", '"my refs/$a\'s.fa"'),
     ):
-        monkeypatch.setattr(
-            cli_parser,
-            "shell_command",
-            functools.partial(cli_argv.shell_command, windows=windows),
-        )
+        monkeypatch.setattr(cli_argv, "current_shell", lambda shell=shell: shell)
         with pytest.raises(SystemExit):
             cli_parser.parse_args(root, base, argv)
         assert (
-            f"Use 'wgsextract --ref {quoted} ref remove --dense-sa' instead."
-            in capsys.readouterr().err
-        )
+            f"Use this instead ({label}):\n"
+            f"  wgsextract --ref {quoted} ref remove --dense-sa\n"
+        ) in capsys.readouterr().err
+
+
+_HOSTILE_ARGS = (
+    "C:\\refs\\$sample.fa",
+    "C:\\refs\\$(1+1)`n.fa",
+    "C:\\100%\\%PATH%.fa",
+    "C:\\my refs\\a&b^c.fa",
+    "C:\\my refs\\",
+    "it's \u2019here\u2018",
+    'say "hi"',
+    "--ref=C:\\a b\\$x.fa",
+    "--ref=C:\\r.fa",
+    "",
+)
+
+
+def _suggested(shell: cli_argv.Shell, arg: str) -> str:
+    """The suggested command line for one argument of a program named ``x``."""
+    lines = cli_argv.use_instead(["x", arg, "$y"], shell).splitlines()
+    return lines[1].strip()
+
+
+@pytest.mark.parametrize("arg", _HOSTILE_ARGS)
+def test_3074_suggestion_is_literal_in_posix_shells(arg: str) -> None:
+    assert shlex.split(_suggested("posix", arg)) == ["x", arg, "$y"]
+
+
+@pytest.mark.parametrize("arg", _HOSTILE_ARGS)
+def test_3074_suggestion_is_literal_or_left_out_in_windows_shells(arg: str) -> None:
+    powershell = _suggested("powershell", arg).split(" ", 1)[1]
+    cmd = _suggested("cmd", arg).split(" ", 1)[1]
+
+    if '"' in arg or not arg or arg.endswith(" refs\\"):
+        assert powershell == "... '$y'"
+    else:
+        # Single quotes: PowerShell expands nothing between them.
+        doubled = re.sub("(['\u2018\u2019])", r"\1\1", arg)
+        assert powershell == f"'{doubled}' '$y'"
+    if "%" in arg or '"' in arg:
+        assert cmd == '... "$y"'
+    else:
+        assert tool_commands._split_windows_argv(cmd) == [arg, "$y"]
+        assert "&" not in re.sub('"[^"]*"', "", cmd)
+
+
+def test_3074_suggestion_says_when_a_value_was_left_out() -> None:
+    message = cli_argv.use_instead(["x", "--ref=%A%.fa", "$y"], "cmd")
+    assert message.splitlines()[1:] == [
+        '  x --ref=... "$y"',
+        "Replace ... with the value you gave; it has characters that can't be "
+        "quoted safely there.",
+    ]
 
 
 @pytest.mark.parametrize(
-    "argv",
+    ("parents", "shell"),
     [
-        ["x", "C:\\my refs\\", "a&b", "", 'say "hi"', "tail\\"],
-        ["C:\\refs\\hs38.fa", "--ref=C:\\a b\\r.fa", "50%"],
+        (["python.exe", "pwsh.exe", "cmd.exe"], "powershell"),
+        (["wgsextract.exe", "cmd.exe", "explorer.exe"], "cmd"),
+        (["bash.exe", "powershell.exe"], "posix"),
+        (["explorer.exe"], "powershell"),
     ],
 )
-def test_3074_windows_quoting_round_trips(argv: list[str]) -> None:
-    line = cli_argv.shell_command(argv, windows=True)
-    assert tool_commands._split_windows_argv(line) == argv
-    # cmd.exe must not see a bare separator.
-    assert "a&b" not in line.split()
+def test_3074_suggestion_is_for_the_nearest_shell_on_windows(
+    monkeypatch: pytest.MonkeyPatch, parents: list[str], shell: str
+) -> None:
+    import psutil
+
+    processes = [SimpleNamespace(name=lambda name=name: name) for name in parents]
+    monkeypatch.setattr(
+        psutil, "Process", lambda: SimpleNamespace(parents=lambda: processes)
+    )
+    monkeypatch.setattr(cli_argv, "os", SimpleNamespace(name="nt"))
+    assert cli_argv.current_shell() == shell
 
 
 _IDEMPOTENCE_TAILS = (

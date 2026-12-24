@@ -32,7 +32,7 @@ from wgsextract_cli.core.storage_options import WORKING_COPY_MODES
 from wgsextract_cli.core.thread_count import parse_thread_count
 
 from .argv import config_path_from_argv as config_path_from_argv
-from .argv import register_version, shell_command
+from .argv import register_version, use_instead
 from .config_view import configuration_rows, configured_thread_count
 from .help import (
     COMMAND_METAVAR,
@@ -116,7 +116,7 @@ class WgsArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         if replacement := self._replacement():
             problem = message.partition(". ")[0].rstrip(".")
-            message = f"{problem}. Use '{replacement}' instead."
+            message = f"{problem}. {use_instead(replacement)}"
         elif message.endswith(f": {COMMAND_METAVAR}"):
             group = self.prog.partition(" ")[2]
             message = (
@@ -125,7 +125,7 @@ class WgsArgumentParser(argparse.ArgumentParser):
             )
         super().error(message)
 
-    def _replacement(self) -> str | None:
+    def _replacement(self) -> list[str] | None:
         """What replaced the retired command line being parsed, if it is one."""
         from wgsextract_cli.core.command_migration import (
             RENAMED_COMMANDS,
@@ -149,7 +149,7 @@ class WgsArgumentParser(argparse.ArgumentParser):
             return None
         # Keep every option typed before the command: dropping --ref or --config
         # would point the suggestion at other files.
-        return shell_command(["wgsextract", *self._typed_before, *leading, *current])
+        return ["wgsextract", *self._typed_before, *leading, *current]
 
     def _leading_options(self, args: Sequence[str]) -> int:
         """How many arguments at the start of ``args`` are options this parser
