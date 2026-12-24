@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +17,82 @@ from wgsextract_cli.core import (
     windows_arm64,
 )
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import UsageError
+
+
+@pytest.mark.parametrize("path", [None, "/opt/rgatk"])
+def test_rgatk_tools_note_before_and_after_install(
+    monkeypatch: pytest.MonkeyPatch, path: str | None
+) -> None:
+    monkeypatch.setattr(optional_tools, "installable", lambda tool: True)
+    row = optional_tools.tool_row({"name": "rgatk", "path": path}, "optional")
+    assert "Experimental" in row["note"]
+    if not path:
+        assert row["can_install"] and row["download_size"] in row["note"]
+
+
+@pytest.mark.parametrize("rust", [True, False])
+def test_gatk_caller_certifies_the_actual_engine_once_per_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rust: bool
+) -> None:
+    from wgsextract_cli.api._specs.call_variants import VcfGatkParams
+    from wgsextract_cli.commands.call.setup import CallerSetup
+    from wgsextract_cli.core import ultima
+
+    monkeypatch.setattr(gatk, "verify_dependencies", lambda tools: None)
+    monkeypatch.setattr(gatk, "require_native_tool", lambda tool: None)
+    monkeypatch.setattr(gatk, "preflight_resources", lambda estimate: None)
+    monkeypatch.setattr(
+        ultima, "alignment_flow_data", lambda *_: SimpleNamespace(flow_aware=False)
+    )
+    monkeypatch.setattr(gatk, "configured_temp_directory", lambda: str(tmp_path))
+    monkeypatch.setattr(gatk, "read_fai_lengths", lambda ref: {"chr1": 10})
+    monkeypatch.setattr(gatk, "run_command", lambda cmd: None)
+    monkeypatch.setattr(gatk, "called_vcf_output", nullcontext)
+    params = VcfGatkParams(input=tmp_path / "sample.bam", outdir=tmp_path)
+    setup = CallerSetup(
+        threads="2",
+        outdir=str(tmp_path),
+        ref=str(tmp_path / "ref.fa"),
+        lib=SimpleNamespace(dict_file="ref.dict"),  # type: ignore[arg-type]
+        platform="illumina",
+    )
+    result = CommandResult(command="call small", certification="Validated")
+    with collecting(result):
+        for ploidy in (1, 2):
+            # A binary named gatk can be the Rust compatibility launcher.
+            gatk._run_gatk(
+                params, ploidy, setup, record=False, gatk_tool="gatk", is_rgatk=rust
+            )
+    assert result.certification == ("Experimental" if rust else "Validated")
+    assert [w.code for w in result.warnings] == (["rgatk_experimental"] if rust else [])
+
+
+def test_ultima_rgatk_notice_for_an_already_experimental_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.alignment import backends
+    from wgsextract_cli.commands.alignment.common import _AlignSetup
+
+    monkeypatch.setitem(settings, "gatk_engine", "rgatk")
+    monkeypatch.setattr(backends, "get_tool_path", lambda name: name)
+    monkeypatch.setattr(backends, "require_native_tool", lambda tool: None)
+    monkeypatch.setattr(backends, "get_sam_sort_cmd", lambda *a, **kw: ["sort"])
+    monkeypatch.setattr(backends, "run_pipeline", lambda *a, **kw: None)
+    monkeypatch.setattr(backends, "safe_output", nullcontext)
+
+    def stop_at_command(argv: list[str]) -> None:
+        raise RuntimeError(argv[1])
+
+    monkeypatch.setattr(backends, "run_command", stop_at_command)
+    setup = _AlignSetup("2", "1G", str(tmp_path), "ref.fa", "sample", "reads.bam")
+    result = CommandResult(command="reads align", certification="Experimental")
+    with collecting(result), pytest.raises(RuntimeError, match="MarkDuplicates"):
+        backends._sort_and_mark_ultima(
+            [["bwa", "mem"]], str(tmp_path / "out.bam"), setup, "BAM", str(tmp_path)
+        )
+    assert "rgatk_experimental" in [w.code for w in result.warnings]
 
 
 def test_2689_rgatk_managed_binary_covers_all_six_platforms() -> None:
