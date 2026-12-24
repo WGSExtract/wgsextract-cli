@@ -44,16 +44,19 @@ from wgsextract_cli.core.native_aligners import (
     INSTALL_HINT,
     AlignerCommand,
     NativeAligner,
+    NativeAlignerUnusable,
     NativeMemoryDecision,
     build_path,
     bwa_mem3_failure,
     find_bwa_mem3,
     find_compact_mem3,
     find_native_aligner,
+    installed_build,
     native_gpu_preference,
     native_setting,
     on_windows_x64,
     platform_binaries,
+    windows_mem3,
 )
 from wgsextract_cli.core.pixi_tools import pixi_install_command
 from wgsextract_cli.core.resource_estimates import PreflightEstimate
@@ -700,7 +703,7 @@ def _gpu_budget(additional_ram_bytes: int) -> int:
 
 
 def bwa_mem3_build(job: AlignJob, tool: str, ref: str) -> NativeAligner | None:
-    """The bwa-mem3 (wgse-bwa-mem3 on Apple Silicon and Linux x86-64, else
+    """The bwa-mem3 (wgse-bwa-mem3 on Windows, Apple Silicon and Linux x86-64, else
     Bioconda's on Linux: find_bwa_mem3) that can write ``tool``'s exact
     records (--compat) for this run, memory aside, or None. It needs the reference's bwa-mem2 index.
     For bwa-mem2's records it must also have the reference-start fix (#3067).
@@ -906,11 +909,19 @@ def aligner_gpu_bytes(aligner: AlignerCommand, ref: str, reads: int | None) -> i
 
 
 def bwa_mem3_command(job: AlignJob) -> AlignerCommand:
-    """How to run --aligner bwa-mem3: wgse-bwa-mem3 (on Apple Silicon and
+    """How to run --aligner bwa-mem3: wgse-bwa-mem3 (on Windows, Apple Silicon and
     Linux x86-64), else bwa-mem3 from PATH or its Pixi environment, writing
     bwa's records (--compat=bwa-mem) or, with --fast, its faster preset's."""
     options = (BWA_MEM3_FAST,) if job.fast else ("--compat=bwa-mem",)
-    native = find_native_aligner("bwa-mem3", job.native_aligners)
+    windows_failure = None
+    if windows_mem3() and native_setting(job.native_aligners) != "off":
+        try:
+            native = installed_build("bwa-mem3")
+        except NativeAlignerUnusable as error:
+            windows_failure = str(error)
+            native = None
+    else:
+        native = find_native_aligner("bwa-mem3", job.native_aligners)
     if native is not None:
         return AlignerCommand(
             "bwa-mem3", native, gpu=native.gpu is not None, options=options
@@ -941,6 +952,11 @@ def bwa_mem3_command(job: AlignJob) -> AlignerCommand:
                 f"{option} needs bwa-mem3: wgse-bwa-mem3 is installed, but "
                 "native_aligners is off (use --native-aligners auto), and "
                 f"bwa-mem3 isn't installed. Or {otherwise}."
+            )
+        if windows_failure:
+            raise WGSExtractError(
+                f"{option} needs the Experimental wgse-bwa-mem3 package: "
+                f"{windows_failure}. Use --aligner bwa-mem2 or bwa without --fast."
             )
         install = pixi_install_command("bwa-mem3") or (
             "pixi install --locked -e bwa-mem3"

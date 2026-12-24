@@ -1,5 +1,5 @@
-/* Anonymous mmap/munmap for MinGW-w64, backed by VirtualAlloc. File mappings
- * aren't supported: they fail with ENOSYS. */
+/* Anonymous allocations and read-only file views. File offsets must be
+ * allocation-granularity aligned; munmap releases the entire view. */
 #ifndef WGSE_SYS_MMAN_H
 #define WGSE_SYS_MMAN_H
 
