@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from scripts import ci_certify_remote as remote
-from scripts.ci_certifications import MACOS_PR_JOBS
+from scripts.ci_certifications import MACOS_PR_JOBS, certifications
 from scripts.ci_macos_pr_build import run_steps
 from tests import test_ci_certify
 from tests.ci_certify_helpers import build_tree
@@ -29,7 +29,6 @@ def build_attestations(
     *, context: str, description: str, changed_input: str = "", **options: Any
 ) -> set[str]:
     """Certify a macOS build status through the shared attestation fixture."""
-    certifications = test_ci_certify.certifications
 
     def with_build_status(
         repository: str, event: dict[str, Any], api: Callable[[str], Any]
