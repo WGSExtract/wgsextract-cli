@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -17,6 +18,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 if __package__ in {None, ""}:
@@ -49,14 +51,42 @@ from scripts.ci_select_tests import ci_test_targets, os_selection, select_tests 
 from scripts.ci_worker_lease import leased_test_memory  # noqa: E402
 
 
+def windows_architecture() -> ModuleType:
+    """Load the check beside this certifier, not from the installed package.
+
+    A trusted certifier can run from another checkout, where the package is the
+    PR head's: it may be older, and must not supply its own host check.
+    """
+    path = (
+        Path(__file__)
+        .resolve()
+        .parents[1]
+        .joinpath("src", "wgsextract_cli", "core", "windows_arm64.py")
+    )
+    spec = importlib.util.spec_from_file_location("_certifier_windows_arm64", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def host_platform() -> str:
     system = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(
         platform.system()
     )
+    if system == "windows":
+        try:
+            machine = windows_architecture().native_windows_python_machine()
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Cannot certify on this Windows host: {error}") from error
+        if machine != 0x8664:
+            raise ValueError("Unsupported certification host")
+        return "windows-x64"
+
     arch = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
         platform.machine().lower()
     )
-    if not system or not arch or (system == "windows" and arch != "x64"):
+    if not system or not arch:
         raise ValueError("Unsupported certification host")
     return f"{system}-{arch}"
 
