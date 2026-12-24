@@ -102,12 +102,21 @@ google/deepvariant#1085) with the patches in [`patches/`](patches):
   denormals, large magnitudes, mixed signs, rounding-sensitive cancellation
   and varied finite FP32 inputs. Both use the same Objective-C++ build flags
   and contraction settings; no tolerance or fast-math override is used.
-- **0015** bounds gVCF postprocessing memory: resolved contigs are written to
-  the existing temporary TFRecord immediately, instead of retaining the whole
-  genome's parsed variants until the final streaming merge. The calling and
-  merge order are unchanged. `tests/postprocess_memory.py` compares both output
-  formats byte for byte and peak RSS against a pre-patch binary on a generated
-  24-contig input; build the port's `wgse_postprocess_fixture` target explicitly.
+- **0015** (0.4.2) removes the genome-wide parsed-variant buffer from gVCF
+  postprocessing: resolved contigs are written to the existing temporary
+  TFRecord immediately. Memory still grows with the total serialized CVOs
+  plus the largest parsed contig. Calling and merge order are unchanged.
+  HG002 chr20 postprocess peak RSS fell from **877,500 to 824,544 KiB** with
+  byte-identical VCF and gVCF. The 24-contig synthetic memory regression is
+  not a whole-genome estimate; whole-genome proof is pending. CLI preflight
+  retains the old conservative gVCF surcharge until genome measurements
+  establish an allowance for builds starting at 0.4.2.
+
+Standalone postprocessing uses `<output_vcf>.variants.tmp.tfrecord` beside
+its output. A failed check, signal or OOM can leave that spool and partial
+VCF/gVCF files behind; discard those incomplete outputs and remove the spool
+before rerunning. The CLI uses a work directory and publishes only successful
+outputs.
 
 The haploid contract follows Google DeepVariant **v1.10.0**:
 [`postprocess_variants.py`, lines 1070–1092](https://github.com/google/deepvariant/blob/v1.10.0/deepvariant/postprocess_variants.py#L1070-L1092)
@@ -512,7 +521,7 @@ To test WGS calls with the existing DeepVariant 1.10.0 weights in `out/weights`:
 
 ```bash
 pixi exec -c "file://$PWD/out/conda" -c conda-forge -c bioconda \
-  --spec 'wgse-deepvariant==0.4.1=linuxaarch64_cpu_wgse_0' --spec samtools \
+  --spec 'wgse-deepvariant==0.4.2=linuxaarch64_cpu_wgse_0' --spec samtools \
   -- bash -c 'bash native/deepvariant/tests/smoke.sh "$(command -v wgse-deepvariant)" out/weights out/smoke-arm64'
 ```
 
