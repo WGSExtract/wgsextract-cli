@@ -330,7 +330,8 @@ def test_3038_additional_embedded_script_forms_select_the_reader(
     tmp_path: Path, files: dict[str, str], module: str
 ) -> None:
     test = "tests/test_child.py"
-    changed = f"src/wgsextract_cli/{module}.py"
+    # This is a path in the synthetic checkout, not a repository input glob.
+    changed = "/".join(("src", "wgsextract_cli", f"{module}.py"))
     root = repository(
         tmp_path,
         {
