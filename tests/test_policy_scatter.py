@@ -47,6 +47,41 @@ def test_central_policy_group_is_exempt_from_scatter_rules() -> None:
         assert scan_text(rel, sample) == []
 
 
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "maxOwnershipDepth = 3",
+        "maxOwnershipFolders = 2_000",
+        "MaxOwnershipBytes int64 = 16 << 20",
+        "ownershipTimeout := 2 * time.Second",
+        "ownershipTimeout = time.Second * 2",
+        "maxOwnershipBytes = int64(16 << 20)",
+        "max_ownership_depth: int = 3",
+        "const maxOwnershipDepth: number = 3",
+        "MaxOwnershipDepth: 3",
+        "OwnershipTimeoutSeconds: (time.Second) * (2)",
+    ],
+)
+def test_scatter_rejects_duplicate_library_ownership_limits(assignment: str) -> None:
+    rel = "daemon/internal/library/ownership.go"
+    assert [violation.rule_id for violation in scan_text(rel, assignment)] == [
+        "hardcoded_library_ownership_limit"
+    ]
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "maxOwnershipDepth = libraryLimits.MaxOwnershipDepth",
+        "max_ownership_depth: int = limits.max_ownership_depth",
+        "const maxOwnershipDepth: number = policy.library.max_ownership_depth",
+        "OwnershipTimeout: time.Duration(limits.OwnershipTimeoutSeconds) * time.Second",
+    ],
+)
+def test_scatter_allows_policy_backed_library_ownership_limits(assignment: str) -> None:
+    assert scan_text("daemon/internal/library/ownership.go", assignment) == []
+
+
 def test_scatter_rules_catch_newly_added_scattered_patterns(tmp_path: Path) -> None:
     src_file = tmp_path / "src" / "wgsextract_cli" / "commands" / "new_feature.py"
     src_file.parent.mkdir(parents=True)

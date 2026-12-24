@@ -438,10 +438,14 @@ export interface LibraryLimitsPolicy {
     readonly max_depth: number;
     readonly max_entries: number;
     readonly max_files: number;
+    readonly max_ownership_bytes: number;
+    readonly max_ownership_depth: number;
+    readonly max_ownership_folders: number;
     readonly max_registry_bytes: number;
     readonly max_registry_records: number;
     readonly max_remembered_paths: number;
     readonly max_workspace_bytes: number;
+    readonly ownership_timeout_seconds: number;
 }
 
 export interface McpLimitsPolicy {

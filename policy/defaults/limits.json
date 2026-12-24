@@ -105,10 +105,14 @@
     "max_depth": 8,
     "max_entries": 20000,
     "max_files": 2000,
+    "max_ownership_bytes": 16777216,
+    "max_ownership_depth": 3,
+    "max_ownership_folders": 2000,
     "max_registry_bytes": 4194304,
     "max_registry_records": 2000,
     "max_remembered_paths": 1000,
-    "max_workspace_bytes": 1048576
+    "max_workspace_bytes": 1048576,
+    "ownership_timeout_seconds": 2
   },
   "mcp": {
     "input_timeout_seconds": 10,

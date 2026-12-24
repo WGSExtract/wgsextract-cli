@@ -465,19 +465,23 @@ type JobsLimitsPolicy struct {
 	SSEKeepaliveSeconds          int   `json:"sse_keepalive_seconds"`
 }
 
-// LibraryLimitsPolicy holds library scanning, browsing, and registry caps.
+// LibraryLimitsPolicy holds library scanning, browsing, ownership, and registry caps.
 type LibraryLimitsPolicy struct {
-	MaxBrowseEntries    int   `json:"max_browse_entries"`
-	MaxBrowsePathDepth  int   `json:"max_browse_path_depth"`
-	MaxBrowsePathLength int   `json:"max_browse_path_length"`
-	MaxCatalogBytes     int64 `json:"max_catalog_bytes"`
-	MaxDepth            int   `json:"max_depth"`
-	MaxEntries          int   `json:"max_entries"`
-	MaxFiles            int   `json:"max_files"`
-	MaxRegistryBytes    int64 `json:"max_registry_bytes"`
-	MaxRegistryRecords  int   `json:"max_registry_records"`
-	MaxRememberedPaths  int   `json:"max_remembered_paths"`
-	MaxWorkspaceBytes   int64 `json:"max_workspace_bytes"`
+	MaxBrowseEntries        int   `json:"max_browse_entries"`
+	MaxBrowsePathDepth      int   `json:"max_browse_path_depth"`
+	MaxBrowsePathLength     int   `json:"max_browse_path_length"`
+	MaxCatalogBytes         int64 `json:"max_catalog_bytes"`
+	MaxDepth                int   `json:"max_depth"`
+	MaxEntries              int   `json:"max_entries"`
+	MaxFiles                int   `json:"max_files"`
+	MaxOwnershipBytes       int64 `json:"max_ownership_bytes"`
+	MaxOwnershipDepth       int   `json:"max_ownership_depth"`
+	MaxOwnershipFolders     int   `json:"max_ownership_folders"`
+	MaxRegistryBytes        int64 `json:"max_registry_bytes"`
+	MaxRegistryRecords      int   `json:"max_registry_records"`
+	MaxRememberedPaths      int   `json:"max_remembered_paths"`
+	MaxWorkspaceBytes       int64 `json:"max_workspace_bytes"`
+	OwnershipTimeoutSeconds int   `json:"ownership_timeout_seconds"`
 }
 
 // McpLimitsPolicy holds MCP HTTP and session limits.
