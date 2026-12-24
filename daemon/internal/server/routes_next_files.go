@@ -684,6 +684,12 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		return
 	}
 
+	// Revealing a file only shows its folder; everything else shows its contents.
+	if action != "reveal" && !savedFileMatchesReceipt(r.Context(), *fileRec, checked, roots) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The file changed. Refresh and try again.", Code: "file_changed"}, false)
+		return
+	}
+
 	if isSave {
 		dest, handled, cerr := chooseSaveDestination(baseFileName(fileRec.Path))
 		if cerr != nil {

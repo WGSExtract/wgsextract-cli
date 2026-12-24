@@ -9,8 +9,7 @@ import (
 const maxSettingsCacheEntries = 64
 
 type settingsFileStamp struct {
-	dev     uint64
-	ino     uint64
+	id      confined.ObjectID
 	size    int64
 	mtimeNs int64
 	ctimeNs int64
@@ -18,8 +17,7 @@ type settingsFileStamp struct {
 
 func stampFromMeta(m confined.FileMeta) settingsFileStamp {
 	return settingsFileStamp{
-		dev:     m.Dev,
-		ino:     m.Ino,
+		id:      m.ObjectID(),
 		size:    m.Size,
 		mtimeNs: m.MtimeNs,
 		ctimeNs: m.CtimeNs,
@@ -91,7 +89,7 @@ func (c *settingsFileCache) getViewerTOML(canonicalPath string, stamp settingsFi
 	c.mu.RLock()
 	entry, ok := c.viewerTOML[canonicalPath]
 	c.mu.RUnlock()
-	if !ok || entry.stamp != stamp {
+	if !ok || !stamp.id.Valid() || entry.stamp != stamp {
 		return viewerSettingsTOML{}, false
 	}
 	return cloneViewerSettingsTOML(entry.value), true
@@ -117,7 +115,7 @@ func (c *settingsFileCache) getBundleState(key string, stamp settingsFileStamp) 
 	c.mu.RLock()
 	entry, ok := c.bundleState[key]
 	c.mu.RUnlock()
-	if !ok || entry.stamp != stamp {
+	if !ok || !stamp.id.Valid() || entry.stamp != stamp {
 		return "", false
 	}
 	return entry.savedConfigPath, true
@@ -142,7 +140,7 @@ func (c *settingsFileCache) getConfigDoc(canonicalPath string, stamp settingsFil
 	c.mu.RLock()
 	entry, ok := c.configDocs[canonicalPath]
 	c.mu.RUnlock()
-	if !ok || entry.stamp != stamp {
+	if !ok || !stamp.id.Valid() || entry.stamp != stamp {
 		return nil, false
 	}
 	return deepCloneSettingsMap(entry.doc), true

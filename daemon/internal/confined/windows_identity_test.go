@@ -20,6 +20,35 @@ func TestWindowsFileIDUnsupportedUsesCompleteLegacyIndex(t *testing.T) {
 	}
 }
 
+func TestZeroWindowsFileIDDoesNotPermitLegacyMatching(t *testing.T) {
+	id := fileIdInfo{VolumeSerialNumber: 14007595053694415887}
+	_, _, _, unavailable := id.identity(17, 42, true, nil)
+	if !unavailable {
+		t.Fatal("an all-zero FileIdInfo must not be used to identify a file")
+	}
+}
+
+func TestWindowsFileIdentityRefusesAnIncompleteFallback(t *testing.T) {
+	var id fileIdInfo
+	binary.LittleEndian.PutUint64(id.FileId[:8], 7)
+	for _, tc := range []struct {
+		name     string
+		dev, ino uint64
+		success  bool
+		err      error
+	}{
+		{"missing FileIdInfo serial", 17, 42, true, nil},
+		{"unsupported query, missing legacy serial", 0, 42, false, syscall.Errno(87)},
+		{"unsupported query, missing legacy index", 17, 0, false, syscall.Errno(87)},
+		{"access denied despite a legacy index", 17, 42, false, syscall.Errno(5)},
+	} {
+		_, _, _, unavailable := id.identity(tc.dev, tc.ino, tc.success, tc.err)
+		if !unavailable {
+			t.Errorf("%s: allowed a match using an incomplete identity", tc.name)
+		}
+	}
+}
+
 func TestWindowsFileIDKeepsNTFSIndexAndFullReFSIdentity(t *testing.T) {
 	const highBit = 9223372036854775809
 	id := fileIdInfo{VolumeSerialNumber: 14007595053694415887}
