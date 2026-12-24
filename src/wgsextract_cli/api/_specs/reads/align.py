@@ -80,7 +80,7 @@ _FORMAT_DOC = "Default: BAM. CRAM is written with the target reference."
 def _output_profile_param() -> Any:
     return param(
         None,
-        help="CRAM profile (archive: ~3.7x decode CPU, ~10%% less disk; docs/ont.md).",
+        help="CRAM profile (archive: 3.1x write time, 9.4%% smaller on HG002; docs/ont.md).",
         choices=OUTPUT_PROFILES,
         config_key="output_profile",
     )

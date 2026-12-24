@@ -12,6 +12,8 @@ TensorFlow, for the release builds.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy"]
+
 import io
 import math
 import struct
