@@ -14,6 +14,8 @@ CONTRACT_GENERATOR_COMMANDS = (
     ("scripts/gen_server_contracts.py",),
     ("scripts/gen_go_responses.py",),
 )
+OPENAPI_COMMAND = ("scripts/gen_server_openapi.py", "--gui")
+GENERATOR_COMMANDS = (*CONTRACT_GENERATOR_COMMANDS, OPENAPI_COMMAND)
 GENERATED = (
     "src/wgsextract_cli/assets/schemas/wgsextract.sample.1.schema.json",
     "src/wgsextract_cli/assets/schemas/wgsextract.steps.1.schema.json",
@@ -73,8 +75,7 @@ def main() -> None:
             if result.returncode:
                 raise SystemExit(result.returncode)
         return
-    openapi_command = ("scripts/gen_server_openapi.py", "--gui")
-    for command in (*CONTRACT_GENERATOR_COMMANDS, openapi_command):
+    for command in GENERATOR_COMMANDS:
         subprocess.run([sys.executable, *command], cwd=ROOT, check=True)
     subprocess.run(
         [sys.executable, "-m", "wgsextract_cli.cli.help_index"], cwd=ROOT, check=True
