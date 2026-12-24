@@ -6,12 +6,11 @@ import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   DesktopApiError,
   desktopBrowsePicker,
-  desktopFetch,
-  desktopProblem,
+  desktopRequest,
   desktopToken,
   invalidateDesktopManifest,
-  notifyUnauthorized,
   readDesktopManifest,
+  type DesktopProblem,
 } from "../desktop-api.ts";
 import { holdLocalWork } from "./local-work.ts";
 import type { WorkingCopyPolicy } from "../working-copies.ts";
@@ -87,15 +86,21 @@ function revisionHeaders(revision?: string): Record<string, string> {
 }
 
 export class HttpStatusError extends DesktopApiError {
-  constructor(status: number, message = `HTTP ${status}`, code?: string) {
-    super(status, { message, code });
+  constructor(status: number, message = `HTTP ${status}`, code?: string, problem?: DesktopProblem) {
+    super(status, { ...problem, message, code });
   }
 }
 
 export class DesktopResponseError extends DesktopApiError {
-  constructor(message: string, status?: number, code?: string) {
-    super(status ?? 0, { message, code });
+  constructor(message: string, status?: number, code?: string, problem?: DesktopProblem) {
+    super(status ?? 0, { ...problem, message, code });
   }
+}
+
+function settingsError(status: number, problem: DesktopProblem) {
+  return problem.message
+    ? new DesktopResponseError(problem.message, status, problem.code, problem)
+    : new HttpStatusError(status, undefined, problem.code, problem);
 }
 
 export function isAuthStatusError(error: unknown): boolean {
@@ -133,20 +138,14 @@ async function post(
   options: { timeoutMs: number | null; signal?: AbortSignal; revision?: string }
 ) {
   const { signal, revision, timeoutMs } = options;
-  const response = await desktopFetch(`/api/${path}`, {
+  return desktopRequest(`/api/${path}`, {
     method: "POST",
     headers: revisionHeaders(revision),
-    body: JSON.stringify(body),
+    json: body,
     signal,
     timeoutMs,
+    errorFromProblem: settingsError,
   });
-  if (!response.ok) {
-    if (response.status === 401) notifyUnauthorized();
-    const problem = await desktopProblem(response);
-    if (problem.message) throw new DesktopResponseError(problem.message, response.status, problem.code);
-    throw new HttpStatusError(response.status, `HTTP ${response.status}`, problem.code);
-  }
-  return response;
 }
 
 export async function desktop<T>(
@@ -330,22 +329,17 @@ export async function checkToolInventory(
   onProgress?: (progress: ToolCheckProgress) => void,
   force = false
 ): Promise<Inventory> {
-  const response = await desktopFetch("/api/next/tools", {
+  const response = await desktopRequest("/api/next/tools", {
     method: "POST",
     headers: {
       ...revisionHeaders(revision),
       accept: "application/x-ndjson, application/json",
     },
-    body: JSON.stringify(force ? { diagnostics, force: true } : { diagnostics }),
+    json: force ? { diagnostics, force: true } : { diagnostics },
     signal,
     timeoutMs: null,
+    errorFromProblem: settingsError,
   });
-  if (!response.ok) {
-    if (response.status === 401) notifyUnauthorized();
-    const problem = await desktopProblem(response);
-    if (problem.message) throw new DesktopResponseError(problem.message, response.status, problem.code);
-    throw new HttpStatusError(response.status, `HTTP ${response.status}`, problem.code);
-  }
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   if (!contentType.includes("application/x-ndjson") || !response.body) {
     return (await response.json()) as Inventory;
