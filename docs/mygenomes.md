@@ -131,7 +131,7 @@ alignment.
 - With `"Microarray Singlets"` as the ID, `--file`, `--lab` and
   `--generated` change each file in its own tester's entry.
 - `library remove ID` removes an entry's catalog. If its folder holds
-  outputs, add `--delete-outputs` to delete them too. An entry folder that
+  outputs, add `--remove-outputs` to delete them too. An entry folder that
   holds lab files (an older `--genome` folder) is never deleted.
 
 Lab files are never deleted by any `mygenomes` command.

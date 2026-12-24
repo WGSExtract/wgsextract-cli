@@ -93,7 +93,7 @@ executables, 0.11.0 and 0.12.0, advertise dense suffix-array support but reject
 when no dense side file is present. With a side file it refuses: those builds
 read it automatically and cannot honor the run's opt-in setting. Upgrade to
 0.12.1, or remove the side files with
-`wgsextract ref index --dense-sa --ref <fasta> --delete`.
+`wgsextract ref remove --dense-sa --ref <fasta>`.
 On Linux, `linux-aligners-4` has the 0.13.0 and 0.14.0 optimizations
 described below.
 

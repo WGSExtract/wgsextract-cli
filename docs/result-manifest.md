@@ -394,7 +394,7 @@ How refusals are classified:
   `--r1`, `methylation --combine-strands` with a non-CpG context, `sign verify
   --allowed-signers` without `--identity`, a non-positive `benchmark
   --coverage` or `--target-count`, `dev fake-data --legacy-bam --full-size`,
-  `library examples --download --method aspera` without a key, a resource file
+  `library examples get --method aspera` without a key, a resource file
   option of a `vcf` annotator (`--clinvar-file`, `--gnomad-file`,
   `--cadd-indel-file`, `--gnomad-sv-file` and the rest, or its config.toml setting)
   that names no file, and options
@@ -410,7 +410,7 @@ How refusals are classified:
   mandatory tool is missing, `tools check --tool NAME` when `NAME` is not
   found, and a missing container setup (Docker or its daemon, an image, or for
   `--gpu` the NVIDIA driver or container runtime, or `curl`/`ascp` for
-  `library examples --download`). Missing optional tools are reported but keep exit 0.
+  `library examples get`). Missing optional tools are reported but keep exit 0.
 
 ## Versioning
 
