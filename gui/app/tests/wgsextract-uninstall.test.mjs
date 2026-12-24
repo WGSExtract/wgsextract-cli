@@ -12,7 +12,7 @@ const script = fileURLToPath(new URL("../../examples/WGSExtract/scripts/windows/
 const shell = findExecutableOnPath(process.platform === "win32" ? "powershell.exe" : "pwsh", { directExec: true });
 
 function fixture(t) {
-  const root = mkdtempSync(path.join(realpathSync(tmpdir()), "uninstall-"));
+  const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), "uninstall-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const runtime = path.join(root, "runtime", "wgsextract-cli");
   mkdirSync(runtime, { recursive: true });
@@ -277,6 +277,21 @@ test("a large cache with a long path produces a complete inventory or a nonfatal
   } else {
     assert.match(output, /Could not record installed files/);
   }
+});
+
+test("an inventory made through an 8.3 folder name lists complete relative paths", { skip: process.platform !== "win32" || !shell }, (t) => {
+  const { root, setup } = fixture(t);
+  const folder = path.join(root, "Inventory With Spaces");
+  mkdirSync(folder);
+  writeFileSync(path.join(folder, "tool.exe"), "installed");
+  const short = setup(`
+    $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:INVENTORY_FOLDER).ShortPath
+    Write-SetupFileInventory $short $id
+    $short
+  `, { INVENTORY_FOLDER: folder });
+  if (short.toLowerCase() === folder.toLowerCase()) return t.skip("the volume has no 8.3 names");
+  const files = readFileSync(path.join(folder, ".wgsextract-installed-files"), "utf8").trimEnd().split(/\r?\n/);
+  assert.deepEqual(files.slice(1), [".wgsextract-installed-files", "tool.exe"]);
 });
 
 test("legacy app folder recognition does not authorize personal files", { skip: !shell }, (t) => {

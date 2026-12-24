@@ -453,9 +453,9 @@ try {
         $pixiBinDir = Split-Path -Parent $pixi
         $pixiInstallRoot = Split-Path -Parent $pixiBinDir
         if ($pixiInstallRoot -and (Test-SetupDirectoryOwner $pixiInstallRoot $installId)) {
-            $binaryHash = (Get-FileHash -LiteralPath $pixi).Hash
+            $binaryHash = Get-SetupFileHash $pixi
             $configHash = if (-not $hadPixiConfig -and (Test-Path -LiteralPath $pixiConfig -PathType Leaf)) {
-                (Get-FileHash -LiteralPath $pixiConfig).Hash
+                Get-SetupFileHash $pixiConfig
             }
             $manifestItems.Add(@{ type = "directory"; path = $pixiInstallRoot; ownedBy = "install_windows.bat"; binaryHash = $binaryHash; configHash = $configHash })
             $manifestItems.Add(@{ type = "userPathEntry"; path = $pixiBinDir; ownedBy = "install_windows.bat"; binaryHash = $binaryHash; configHash = $configHash })

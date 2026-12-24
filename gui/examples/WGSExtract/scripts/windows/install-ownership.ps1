@@ -22,6 +22,17 @@ function Read-SetupInstallId([string]$InstallDir) {
     }
 }
 
+# Not Get-FileHash: Windows PowerShell 5.1 started from PowerShell 7 inherits a
+# PSModulePath that hides it.
+function Get-SetupFileHash([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $sha256 = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace("-", "") }
+        finally { $sha256.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
 function Test-LocalSetupPath([string]$Path) {
     if ([IO.Path]::DirectorySeparatorChar -eq "/") { return $Path -match '^/[^/\\]' }
     # Reject UNC, device and drive-relative names before probing the filesystem.
@@ -83,6 +94,8 @@ function Write-SetupInventoryEntries([string]$Root, [IO.StreamWriter]$Writer, [s
 function Write-SetupFileInventory([string]$Root, [string]$InstallId) {
     $temporary = $null
     try {
+        # Enumeration returns long names even when $Root has 8.3 ones.
+        $Root = [IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar)
         if ([IO.File]::GetAttributes($Root) -band [IO.FileAttributes]::ReparsePoint) { return }
         $index = [IO.Path]::Combine($Root, ".wgsextract-installed-files")
         $candidate = [IO.Path]::Combine($Root, [IO.Path]::GetRandomFileName())

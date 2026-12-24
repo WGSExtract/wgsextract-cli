@@ -47,11 +47,11 @@ function Test-PrivatePixiHome([string]$Path, [string]$InstallId, $Item) {
             foreach ($file in $child.EnumerateFileSystemInfos()) {
                 if ($child.Name -ne "bin" -or $file.Name -ne "pixi.exe" -or $file -is [IO.DirectoryInfo] -or
                     ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
-                if (-not $Item.binaryHash -or (Get-FileHash -LiteralPath $file.FullName).Hash -cne $Item.binaryHash) { return $false }
+                if (-not $Item.binaryHash -or (Get-SetupFileHash $file.FullName) -cne $Item.binaryHash) { return $false }
             }
         } elseif ($child.Name -eq "config.toml") {
             # A config the user created or edited after Setup is not disposable.
-            if (-not $Item.configHash -or (Get-FileHash -LiteralPath $child.FullName).Hash -cne $Item.configHash) { return $false }
+            if (-not $Item.configHash -or (Get-SetupFileHash $child.FullName) -cne $Item.configHash) { return $false }
         } elseif ($child.Name -ne ".wgsextract-owner") { return $false }
     }
     return $true
