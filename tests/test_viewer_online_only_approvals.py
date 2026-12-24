@@ -656,3 +656,17 @@ def test_2404_invalid_approval_file_fails_closed(
             )
         assert exc.value.code != 0
     assert not called
+
+
+def test_3066_script_reports_that_the_cli_needs_an_update(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_3066")
+    import viewer_region
+
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise viewer_region.CliUpdateRequired("Update the CLI.")
+
+    monkeypatch.setattr(module, "resolve_reference", refuse)
+    module.main(["sample.bam", "config.toml"])
+    assert json.loads(capsys.readouterr().out) == {"problem": "cliUpdateRequired"}

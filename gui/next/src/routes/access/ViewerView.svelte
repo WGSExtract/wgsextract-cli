@@ -401,7 +401,7 @@
             <a class="ui-button" data-size="small" href="/next/add">{t.add}</a>
           {:else if problem === "trackDenied"}
             <a class="ui-button" data-size="small" href="/next/settings">{text.settings}</a>
-          {:else if problem === "setupRequired"}
+          {:else if problem === "setupRequired" || problem === "cliUpdateRequired"}
             <a class="ui-button" data-size="small" href="/next/setup">{t.openSetup}</a>
           {:else if problem === "headerToolMissing"}
             <a class="ui-button" data-size="small" href="/next/programs">{t.setupTools}</a>

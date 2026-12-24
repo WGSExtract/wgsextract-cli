@@ -36,6 +36,7 @@ from wgsextract_cli.core.download_progress import CancelEvent, redact_urls
 from wgsextract_cli.core.errors import (
     MissingDependencyError as MissingDependencyError,
 )
+from wgsextract_cli.core.errors import ToolLaunchError as ToolLaunchError
 from wgsextract_cli.core.errors import UsageError as UsageError
 from wgsextract_cli.core.errors import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.paths import PathInput, command_is_path, expand_path
@@ -105,10 +106,6 @@ class ToolExecutionError(WGSExtractError, subprocess.CalledProcessError):
         tail = "\n".join(redact_urls(str(output)).strip().splitlines()[-8:])[-2000:]
         tool = Path(str(self.cmd[0])).name if self.cmd else "Tool"
         return f"{tool} failed (exit {self.returncode}): {tail or 'no error output'}"
-
-
-class ToolLaunchError(MissingDependencyError, OSError):
-    """A clean dependency error that remains catchable as an OS failure."""
 
 
 def get_resource_defaults(
@@ -209,19 +206,10 @@ def _prepare_subprocess_cmd(
         except ValueError as e:
             raise WGSExtractError(str(e)) from e
     if cmd_list:
-        from wgsextract_cli.core.windows_arm64 import (
-            assert_native_windows_command,
-            unsupported_windows_arm64_tool,
-            windows_tool_name,
-        )
+        from wgsextract_cli.core.windows_arm64 import check_windows_arm64_launch
 
-        tool = windows_tool_name(cmd_list[0])
-        if "org.broadinstitute.hellbender.Main" in cmd_list:
-            tool = "gatk"
-        if reason := unsupported_windows_arm64_tool(tool):
-            raise WGSExtractError(reason)
         try:
-            return cmd_list, assert_native_windows_command(cmd_list)
+            return cmd_list, check_windows_arm64_launch(cmd_list)
         except FileNotFoundError as error:
             raise ToolLaunchError(str(error)) from error
         except (OSError, ValueError) as error:
