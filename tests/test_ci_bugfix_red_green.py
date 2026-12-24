@@ -2774,6 +2774,35 @@ def test_3047_fixture_repo_runs_tests_that_do_not_use_a_missing_import(
             id="module-code-uses-the-missing-name",
         ),
         pytest.param(
+            "from demo.calc import mul as prod\n\n"
+            "def test_product():\n    assert prod(3, 4) == 12\n\n"
+            "def test_suite():\n    test_product()\n",
+            id="test-calls-a-test-that-uses-the-missing-name",
+        ),
+        pytest.param(
+            "from demo.calc import mul as prod\n\n"
+            "class TestProduct:\n"
+            "    def test_product(self):\n        assert prod(3, 4) == 12\n\n"
+            "    def test_suite(self):\n        self.test_product()\n\n"
+            "class TestInherited(TestProduct):\n"
+            "    def test_again(self):\n        self.test_product()\n\n"
+            "def test_instance():\n    TestProduct().test_product()\n",
+            id="method-calls-a-method-that-uses-the-missing-name",
+        ),
+        pytest.param(
+            "import sys\nfrom demo.calc import mul as prod\n\n"
+            "def test_product():\n    assert prod(3, 4) == 12\n\n"
+            "def test_lookup():\n"
+            "    getattr(sys.modules[__name__], 'test_' + 'product')()\n",
+            id="test-looks-up-a-user-of-the-missing-name",
+        ),
+        pytest.param(
+            "from demo.calc import add, mul\n\nRESULTS = []\n\n"
+            "def test_mul():\n    RESULTS.append(mul(3, 4))\n\n"
+            "def test_results():\n    assert RESULTS and add(5, 0) == 5\n",
+            id="test-needs-state-from-a-test-that-cannot-run",
+        ),
+        pytest.param(
             "import pytest\nfrom demo.calc import add, mul\n\n"
             "@pytest.fixture\ndef total():\n"
             "    value = add(2, 3)\n    assert value == 5\n    return value\n\n"
@@ -2822,36 +2851,39 @@ _STAGED_TEST = (
 )
 
 
-@pytest.mark.parametrize(
-    ("other_test", "classification"),
-    [
-        ("def test_sum():\n    assert add(2, 3) == 5\n", "red-green"),
-        ("def test_zero():\n    assert add(5, 0) == 5\n", "green-green"),
-        ("def test_sum():\n    assert add(2, 3) == 6\n", "head-failed"),
-    ],
-    ids=["another-test-is-red", "no-other-red", "another-test-fails-on-head"],
-)
-def test_3047_fixture_repo_sets_aside_failures_caused_by_its_own_import_path(
-    tmp_path: Path, other_test: str, classification: str
+def test_3047_fixture_repo_head_failure_blocks_even_if_another_run_passes(
+    tmp_path: Path,
 ) -> None:
     repo, _ = _make_fixture_repo(tmp_path)
+    red = "\ndef test_sum():\n    assert add(2, 3) == 5\n"
     _write_files(repo, {"scripts/__init__.py": "", "scripts/origin.py": "NAME = 1\n"})
     base = _commit(repo, "repository scripts")
+    fixed = {"src/demo/calc.py": _FIXED_ADD}
+    # Fails only while the repository root is on PYTHONPATH.
+    _write_files(repo, {**fixed, "tests/test_staged.py": _STAGED_TEST + red})
+    staged = _commit(repo, "fix add and test a staged checkout")
+    subprocess.run(["git", "checkout", "-q", base], cwd=repo, check=True)
+    # Fails only after another selected module.
     _write_files(
         repo,
         {
-            "src/demo/calc.py": _FIXED_ADD,
-            "tests/test_staged.py": f"{_STAGED_TEST}\n{other_test}",
+            **fixed,
+            "tests/test_a_leak.py": (
+                "import demo.calc\n\ndef test_leak():\n    demo.calc.LEAKED = True\n"
+            ),
+            "tests/test_b_victim.py": (
+                "import demo.calc\nfrom demo.calc import add\n\n"
+                "def test_clean():\n    assert not hasattr(demo.calc, 'LEAKED')\n" + red
+            ),
         },
     )
-    head = _commit(repo, "fix add and test a staged checkout")
+    contaminated = _commit(repo, "fix add but leak state between modules")
 
-    verdict = verify_red_green(
-        repo=repo, base=base, head=head, python_executable=sys.executable
-    )
-
-    assert verdict.classification == classification, verdict.summary
-    assert not any("test_staged_scripts" in case for case in verdict.red_tests)
+    for head in (staged, contaminated):
+        verdict = verify_red_green(
+            repo=repo, base=base, head=head, python_executable=sys.executable
+        )
+        assert verdict.classification == "head-failed", verdict.summary
 
 
 def test_3047_fixture_repo_uncommitted_overlay_never_supplies_red(
@@ -2880,6 +2912,45 @@ def test_3047_fixture_repo_uncommitted_overlay_never_supplies_red(
     )
 
     assert (verdict.outcome, verdict.classification) == ("fail", "green-green")
+
+
+def test_3047_plan_keeps_the_module_when_a_shared_fixture_reads_it(
+    tmp_path: Path,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    path = "tests/test_shared.py"
+    module = (
+        "from demo.calc import add\n\nVALUE = 0\n\n"
+        "def test_visible():\n    assert VALUE >= 0\n\n"
+        "def test_hidden(expected):\n    assert add(5, expected) == 5 + expected\n\n"
+        "def test_other():\n    assert True\n"
+    )
+    _write_files(
+        repo,
+        {
+            "tests/conftest.py": (
+                "import pytest\n\n@pytest.fixture\n"
+                "def expected(request):\n    return request.module.VALUE\n"
+            ),
+            path: module,
+        },
+    )
+    base = _commit(repo, "a shared fixture reads the test module")
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": _FIXED_ADD,
+            path: module.replace("VALUE = 0", "VALUE = 3"),
+        },
+    )
+    head = _commit(repo, "fix add and strengthen the shared value")
+
+    verdict = verify_red_green(
+        repo=repo, base=base, head=head, python_executable=sys.executable
+    )
+
+    assert verdict.targets == (path,)
+    assert verdict.red_tests == ("tests.test_shared::test_hidden",)
 
 
 def test_3047_plan_runs_only_tests_that_use_a_changed_helper(tmp_path: Path) -> None:

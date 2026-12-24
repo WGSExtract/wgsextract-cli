@@ -55,6 +55,7 @@ from scripts.ci_bugfix_policy import (  # noqa: E402
 from scripts.ci_bugfix_test_graph import (  # noqa: E402
     ModuleImport,
     narrowed_targets,
+    shared_fixtures,
     tests_without,
     top_level_imports,
     without_imports,
@@ -65,6 +66,7 @@ from scripts.ci_bugfix_verdict import (  # noqa: E402
     ReplayRunResult,
     combine_test_runs,
     evaluate_red_green,
+    failures_naming,
     no_supported_tests_verdict,
     parse_junit,
     parse_junit_runner_errors,
@@ -631,11 +633,17 @@ def select_changed_test_targets(
         selected[position : position + 1] = [
             f"{path}::{name}" for name in overlay.tests
         ]
+    # A deleted helper or fixture file counts too.
+    changed_support = {
+        path for _, path in entries if not is_test_filename(PurePosixPath(path).name)
+    }
     for path, before in candidates.items():
         # A module chosen as a helper's consumer runs whole, whatever changed in it.
         if path not in selected or path in inferred_modules:
             continue
-        narrowed = _narrow_module(path, before, sources[path], changed_lines[path])
+        narrowed = _narrow_module(
+            head_tree, path, before, sources[path], changed_lines[path], changed_support
+        )
         if narrowed is not None:
             position = selected.index(path)
             selected[position : position + 1] = narrowed
@@ -643,7 +651,12 @@ def select_changed_test_targets(
 
 
 def _narrow_module(
-    path: str, before: str, after: str, changed: tuple[set[int], set[int]]
+    head_tree: Path,
+    path: str,
+    before: str,
+    after: str,
+    changed: tuple[set[int], set[int]],
+    changed_support: set[str],
 ) -> list[str] | None:
     """Return the tests in `path` that its changes can affect, or None for all."""
     try:
@@ -651,7 +664,12 @@ def _narrow_module(
         added = changed[1] & _code_lines(after, ast.parse(after))
     except (SyntaxError, tokenize.TokenError):
         return None
-    return narrowed_targets(path, before, after, removed, added)
+    shared = shared_fixtures(head_tree, path, after)
+    if changed_support & shared.paths or any(
+        PurePosixPath(name).name == "conftest.py" for name in changed_support
+    ):
+        return None
+    return narrowed_targets(path, before, after, removed, added, shared)
 
 
 def overlay_test_changes(
@@ -804,19 +822,16 @@ def _is_windows_ntstatus_crash(exit_code: int) -> bool:
     )
 
 
-def _pytest_env(
-    tree: Path, pycache_prefix: Path, *, root_on_path: bool = True
-) -> dict[str, str]:
+def _pytest_env(tree: Path, pycache_prefix: Path) -> dict[str, str]:
     env = dict(os.environ)
     for key in list(env):
         if (
             key.upper() if sys.platform == "win32" else key
         ) in _BLOCKED_PYTEST_ENV_VARS:
             del env[key]
-    paths = [tree / "src"]
-    if root_on_path:
-        paths += [tree, tree / "tests"]
-    env["PYTHONPATH"] = os.pathsep.join(map(str, paths))
+    env["PYTHONPATH"] = os.pathsep.join(
+        (str(tree / "src"), str(tree), str(tree / "tests"))
+    )
     # A private empty pycache prefix makes Python ignore any pre-existing stale
     # in-tree `.pyc` files without mutating `<tree>/__pycache__`.
     env["PYTHONPYCACHEPREFIX"] = str(pycache_prefix)
@@ -834,7 +849,6 @@ def run_pytest(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     extra_args: Sequence[str] = (),
     call_only: bool = False,
-    root_on_path: bool = True,
 ) -> ReplayRunResult:
     # Pytest builds node IDs relative to rootdir, but cwd follows symlinks.
     tree = tree.resolve()
@@ -870,7 +884,7 @@ def run_pytest(
         dir=basetemp_resolved.parent,
         ignore_cleanup_errors=True,
     ) as pycache_dir:
-        env = _pytest_env(tree, Path(pycache_dir), root_on_path=root_on_path)
+        env = _pytest_env(tree, Path(pycache_dir))
         original_collection_errors: tuple[tuple[str, str, str], ...] = ()
         excluded_modules: set[str] = set()
         for replay in range(2):
@@ -1319,6 +1333,8 @@ def _missing_imports(
 
 
 def _rerun_without_missing_imports(
+    repo: Path,
+    head_sha: str,
     parent_tree: Path,
     parent_run: ReplayRunResult,
     targets: Sequence[str],
@@ -1332,8 +1348,13 @@ def _rerun_without_missing_imports(
 
     A test module that imports a name the PR adds can't load on the parent, which
     hides tests in it that never use the name. Those tests run here with only that
-    import removed. A test that uses or mentions the name never runs, so its
-    absence can't supply red, and only a test-body failure counts.
+    import removed. A test that uses or mentions the name never runs, and only a
+    test-body failure counts.
+
+    Dropping the import and the module's other tests changes the run, so each
+    failure must also pass on HEAD with the same source and selection. Then only
+    the product differs, and neither the missing name nor a skipped test's side
+    effects can supply red.
     """
     unloadable = {
         name
@@ -1342,7 +1363,8 @@ def _rerun_without_missing_imports(
     }
     eligible: list[str] = []
     dropped: list[str] = []
-    rewritten: list[str] = []
+    rewritten: dict[str, str] = {}
+    absent_names: set[str] = set()
     for path in dict.fromkeys(target.partition("::")[0] for target in targets):
         module_file = parent_tree / path
         if (
@@ -1367,7 +1389,13 @@ def _rerun_without_missing_imports(
             wanted = [target for target in targets if target.partition("::")[0] == path]
             independent = [
                 test
-                for test in tests_without(path, source, missing, absent)
+                for test in tests_without(
+                    path,
+                    source,
+                    missing,
+                    absent,
+                    shared_fixtures(parent_tree, path, source),
+                )
                 if any(test == w or test.startswith(f"{w}::") for w in wanted)
             ]
             if not independent:
@@ -1378,84 +1406,56 @@ def _rerun_without_missing_imports(
             continue
         module_file.write_text(replacement, encoding="utf-8")
         eligible += independent
-        rewritten.append(path)
+        rewritten[path] = replacement
+        absent_names |= {item.bound for item in missing}
+        absent_names |= {item.name for item in missing if item.name}
+        absent_names |= {module.rpartition(".")[2] for module in absent}
         dropped += [f"{path}: {item.bound}" for item in missing]
     remaining = deadline - time.monotonic()
     if not eligible or remaining <= 0:
         return parent_run
-    commit_replay_changes(parent_tree, rewritten)
+    commit_replay_changes(parent_tree, list(rewritten))
+    parent_junit = tmp / "parent-imports.xml"
     rerun = run_pytest(
         parent_tree,
         eligible,
-        junit_path=tmp / "parent-imports.xml",
+        junit_path=parent_junit,
         basetemp=tmp / "parent-imports-tmp",
         python_executable=python_executable,
         timeout=remaining,
         extra_args=PARENT_PYTEST_ARGS,
         call_only=True,
     )
-    if rerun.runner_errors or not rerun.clean_failed:
+    if rerun.runner_errors or rerun.timed_out or not rerun.clean_failed:
+        return parent_run
+    failed = rerun.clean_failed - failures_naming(parent_junit, absent_names)
+    remaining = deadline - time.monotonic()
+    if not failed or remaining <= 0:
+        return parent_run
+    with detached_worktree(repo, head_sha, tmp / "head-imports") as head_tree:
+        for path, replacement in rewritten.items():
+            (head_tree / path).write_text(replacement, encoding="utf-8")
+        commit_replay_changes(head_tree, list(rewritten))
+        control = run_pytest(
+            head_tree,
+            eligible,
+            junit_path=tmp / "head-imports.xml",
+            basetemp=tmp / "head-imports-tmp",
+            python_executable=python_executable,
+            timeout=remaining,
+            extra_args=PARENT_PYTEST_ARGS,
+            call_only=True,
+        )
+    if control.runner_errors or control.timed_out:
+        return parent_run
+    failed &= control.clean_passed
+    if not failed:
         return parent_run
     plan.notes.append(
         "Red came from tests that don't use names missing on the parent "
         f"({', '.join(dropped[:5])})."
     )
-    return replace(parent_run, failed=parent_run.failed | rerun.clean_failed)
-
-
-def _without_path_failures(
-    head_tree: Path,
-    head_run: ReplayRunResult,
-    targets: Sequence[str],
-    plan: _OverlayPlan,
-    *,
-    tmp: Path,
-    python_executable: str,
-    deadline: float,
-) -> ReplayRunResult:
-    """Set aside HEAD failures that only this check's PYTHONPATH causes.
-
-    With the repository root on PYTHONPATH, a test that runs a staged copy of
-    `scripts` imports the real one instead and fails. If every failure passes
-    without that entry, the cases are dropped from the HEAD run. They then count
-    neither as a failure nor, because no HEAD pass is recorded, as red.
-    """
-    remaining = deadline - time.monotonic()
-    if (
-        not head_run.failed
-        or head_run.timed_out
-        or head_run.collection_errors
-        or head_run.runner_errors
-        or head_run.exit_code != 1
-        or remaining <= 0
-    ):
-        return head_run
-    modules = {case[0] for case in head_run.failed}
-    retried = [
-        target
-        for target in targets
-        if any(
-            module == name or module.startswith(name + ".")
-            for name in [
-                target.partition("::")[0].removesuffix(".py").replace("/", ".")
-            ]
-            for module in modules
-        )
-    ]
-    rerun = run_pytest(
-        head_tree,
-        retried,
-        junit_path=tmp / "head-path.xml",
-        basetemp=tmp / "head-path-tmp",
-        python_executable=python_executable,
-        timeout=remaining,
-        root_on_path=False,
-    )
-    if not rerun.passed_cleanly or not head_run.failed <= rerun.clean_passed:
-        return head_run
-    names = ", ".join("::".join(case) for case in sorted(head_run.failed)[:5])
-    plan.notes.append(f"Set aside, failed only with this check's PYTHONPATH: {names}.")
-    return replace(head_run, failed=frozenset(), exit_code=0)
+    return replace(parent_run, failed=parent_run.failed | failed)
 
 
 def _is_clean_head(repo: Path, head_sha: str) -> bool:
@@ -1666,7 +1666,6 @@ def _run_verification_with_head(
     python_head: ReplayRunResult | None = None
     python_parent: ReplayRunResult | None = None
     if python_targets:
-        deadline = time.monotonic() + timeout
         python_head = run_pytest(
             head_tree,
             python_targets,
@@ -1674,15 +1673,6 @@ def _run_verification_with_head(
             basetemp=tmp / "head-tmp",
             python_executable=python_executable,
             timeout=timeout,
-        )
-        python_head = _without_path_failures(
-            head_tree,
-            python_head,
-            python_targets,
-            plan,
-            tmp=tmp,
-            python_executable=python_executable,
-            deadline=deadline,
         )
         if _head_run_failed(python_head):
             return evaluate_red_green(
@@ -1724,6 +1714,8 @@ def _run_verification_with_head(
                     and not python_head.clean_passed & python_parent.clean_failed
                 ):
                     python_parent = _rerun_without_missing_imports(
+                        repo,
+                        head_sha,
                         parent_tree,
                         python_parent,
                         python_targets,

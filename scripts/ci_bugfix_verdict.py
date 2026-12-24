@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -241,6 +241,22 @@ def parse_junit(
         frozenset(failed),
         frozenset(skipped),
         tuple(collection_errors),
+    )
+
+
+def failures_naming(junit_path: Path, names: Collection[str]) -> frozenset[CaseKey]:
+    """Return failed cases that report one of `names` as missing."""
+    if not names or not junit_path.is_file():
+        return frozenset()
+    missing = re.compile(
+        r"(?:NameError|UnboundLocalError|ImportError|ModuleNotFoundError|AttributeError)"
+        rf"\b.*\b(?:{'|'.join(map(re.escape, sorted(names)))})\b"
+    )
+    return frozenset(
+        (case.attrib.get("classname", ""), case.attrib.get("name", ""))
+        for case in ET.parse(junit_path).getroot().iter("testcase")
+        for problem in (*case.iter("failure"), *case.iter("error"))
+        if missing.search(f"{problem.attrib.get('message', '')}\n{problem.text or ''}")
     )
 
 

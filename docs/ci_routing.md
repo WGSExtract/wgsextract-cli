@@ -321,8 +321,9 @@ it.
     A changed module-level helper, fixture or constant selects the tests that
     use it, directly or through other helpers and fixtures. The whole module
     runs when the change could affect any test (an autouse fixture, a hook,
-    `pytestmark`, a module-level statement) or no test visibly uses the changed
-    name. Imports, comments and docstrings alone don't select anything. A
+    `pytestmark`, a module-level statement), no test visibly uses the changed
+    name, or anything in the module is looked up dynamically (`getattr` with a
+    computed name, `request.module`, `globals()`, a fixture that can't be found). Imports, comments and docstrings alone don't select anything. A
     changed helper under `tests/` can select its test consumers (up to five
     modules, each run whole).
   - **New UI (`gui/next/tests/`):** the runner resolves static top-level
@@ -372,9 +373,9 @@ it.
   PR adds, the job removes those imports from the parent's copy and runs the
   selected tests that neither use nor mention the names, inside the same 120 s
   budget. Only a failure in such a test's body counts; a test that needs the new
-  name never runs there, so the missing name can't supply red. A head
-  failure that disappears once the repository root is off `PYTHONPATH` comes
-  from the check itself: that case is set aside and counts neither way. No selected
+  name never runs there, so the missing name can't supply red. The same
+  edited module and selection must also pass on head, so that only the product
+  differs between the two runs. No selected
   tests, all eligible tests passing on both sides, skipped tests without a
   matching red, moved or cosmetically edited GUI cases, and unresolved GUI
   declarations (such as dynamically named top-level tests, `describe`/`it`
