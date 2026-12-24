@@ -688,6 +688,35 @@ def overlay_test_changes(
             dest.write_bytes(blob)
             if mode == "100755":
                 dest.chmod(0o755)
+    commit_replay_changes(parent_tree, [path for _, path in entries])
+
+
+def commit_replay_changes(tree: Path, paths: Sequence[str]) -> None:
+    """Commit `paths` in a disposable worktree, so its HEAD matches its files.
+
+    Head's checkout is clean. A test that compares its own checkout with
+    `git show HEAD` would otherwise fail on the parent because of the overlay.
+    """
+    git = ("git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false")
+    identity = ("-c", "user.name=Bugfix replay", "-c", "user.email=ci@example.invalid")
+    for command in (
+        [*git, "add", "-A", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"],
+        [*git, *identity, "commit", "-q", "--allow-empty", "-m", "Replay test changes"],
+    ):
+        completed = subprocess.run(
+            command,
+            cwd=tree,
+            input="\0".join(f":(literal){path}" for path in paths),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if completed.returncode:
+            raise RuntimeError(
+                f"Could not commit the replayed tests: {completed.stderr.strip()}"
+            )
 
 
 @contextmanager
@@ -1311,6 +1340,7 @@ def _rerun_without_missing_imports(
     }
     eligible: list[str] = []
     dropped: list[str] = []
+    rewritten: list[str] = []
     for path in dict.fromkeys(target.partition("::")[0] for target in targets):
         module_file = parent_tree / path
         if (
@@ -1346,10 +1376,12 @@ def _rerun_without_missing_imports(
             continue
         module_file.write_text(replacement, encoding="utf-8")
         eligible += independent
+        rewritten.append(path)
         dropped += [f"{path}: {item.bound}" for item in missing]
     remaining = deadline - time.monotonic()
     if not eligible or remaining <= 0:
         return parent_run
+    commit_replay_changes(parent_tree, rewritten)
     rerun = run_pytest(
         parent_tree,
         eligible,

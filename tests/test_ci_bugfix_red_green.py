@@ -2845,6 +2845,34 @@ def test_3047_fixture_repo_keeps_its_root_out_of_child_import_paths(
     assert verdict.classification == "red-green", verdict.summary
 
 
+def test_3047_fixture_repo_uncommitted_overlay_never_supplies_red(
+    tmp_path: Path,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": _FIXED_ADD,
+            "tests/test_calc.py": None,
+            "tests/test_checkout.py": (
+                "import subprocess\n\n"
+                "def test_checkout_matches_its_commit():\n"
+                "    status = subprocess.check_output(\n"
+                "        ['git', 'status', '--porcelain', '--', 'tests'], text=True\n"
+                "    )\n"
+                "    assert status == ''\n"
+            ),
+        },
+    )
+    head = _commit(repo, "fix add but only test the checkout")
+
+    verdict = verify_red_green(
+        repo=repo, base=base, head=head, python_executable=sys.executable
+    )
+
+    assert (verdict.outcome, verdict.classification) == ("fail", "green-green")
+
+
 def test_3047_plan_runs_only_tests_that_use_a_changed_helper(tmp_path: Path) -> None:
     repo, _ = _make_fixture_repo(tmp_path)
     module = (

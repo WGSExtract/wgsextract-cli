@@ -358,8 +358,9 @@ it.
     and parent worktrees, filters edited/added cases with
     `--test-name-pattern`, and isolates `LOCALAPPDATA`/`XDG_DATA_HOME`.
   After running the selected tests on head, the job overlays head's `tests/`,
-  `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree
-  and reruns the same targets, with a shared 120 s test budget per side (across
+  `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree,
+  commits them there so that a test comparing its checkout with `HEAD` sees a
+  clean tree on both sides, and reruns the same targets, with a shared 120 s test budget per side (across
   Python, New UI unit, desktop app and New UI browser invocations; dependency
   setup has a separate 180 s timeout per command) and a 15-minute job timeout.
   Policy code comes from the merge commit's base when it supports the required
