@@ -10,12 +10,15 @@ on the CPU, and call_variants:
   image can't run under Docker Desktop's emulation on Apple Silicon (#665).
 - on **Linux x86-64**, with ONNX Runtime: on an NVIDIA GPU through CUDA, or on
   the CPU (see [Linux x86-64 and NVIDIA GPUs](#linux-x86-64-and-nvidia-gpus-cuda)).
+- on **Linux ARM64**, as a [local CPU package](#linux-arm64-cpu-package)
+  with a private ONNX Runtime build. This package is not published.
 - on **Windows x64**, with ONNX Runtime on the CPU (see [Windows x64](#windows-x64-cpu)).
 
-The WGS model is qualified on the first two, and on Linux the ONT_R104 model
-too (#739); the others are not. The unreleased Windows package matches the
-Linux ARM64 build's WGS calls on chr20 except for six rounded QUAL values
-([results](#windows-x64-cpu)); a whole genome hasn't been run on it (#1120).
+The WGS model is qualified on Apple Silicon and Linux x86-64, and on Linux
+x86-64 the ONT_R104 model too (#739). The ARM64 package is experimental.
+The unreleased Windows package matches the Linux ARM64 build's WGS calls
+on chr20 except for six rounded QUAL values ([results](#windows-x64-cpu));
+a whole genome hasn't been run on it (#1120).
 
 It is the native port of DeepVariant by IPNP-BIPN
 ([IPNP-BIPN/deepvariant](https://github.com/IPNP-BIPN/deepvariant),
@@ -99,6 +102,50 @@ google/deepvariant#1085) with the patches in [`patches/`](patches):
   denormals, large magnitudes, mixed signs, rounding-sensitive cancellation
   and varied finite FP32 inputs. Both use the same Objective-C++ build flags
   and contraction settings; no tolerance or fast-math override is used.
+- **0015** (0.4.2) removes the genome-wide parsed-variant buffer from gVCF
+  postprocessing: resolved contigs are written to the existing temporary
+  TFRecord immediately. Memory still grows with the total serialized CVOs
+  plus the largest parsed contig. Calling and merge order are unchanged.
+  HG002 chr20 postprocess peak RSS fell from **877,500 to 824,544 KiB** with
+  byte-identical VCF and gVCF. The 24-contig synthetic memory regression is
+  not a whole-genome estimate. A subsequent whole-genome postprocess run
+  completed in 605.3 s with peak RSS 3,990,448 KiB under a 4 GiB hard cap;
+  memory.high reclaim may have affected both time and peak, so this is not
+  an uncapped measurement. Whole-genome GIAB v4.2.1 scoring on confident
+  autosomes gave SNP precision/recall/F1 0.9989/0.9940/0.9964 and indel
+  0.9979/0.9936/0.9958 (PASS calls, no extra QUAL threshold). RTG excluded
+  five overly complex chr6 regions and skipped 19 problematic truth variants.
+  Make_examples
+  and inference used the original ARM package; postprocessing used b0c33fed9.
+  No complete 0.4.2 package has run a genome; this is not an old/new
+  whole-genome byte comparison. CLI preflight
+  keeps an extra 0.5 B/called-base for WGS on 0.4.2+ (about 6.5 GiB postprocess on
+  GRCh38, plus driver headroom), retaining 5 B/base for older/unknown builds
+  and for ONT_R104 until measured.
+
+The ARM genome emitted 7,709,239 VCF and **91,402,054 gVCF records**, versus
+72,210,019 gVCF records in the earlier Mac run below. The entire difference
+of 19,192,035 records is in reference blocks (83,692,815 versus 64,500,780).
+ARM counts are 71,147,497 gVCF records on chr1–22, 18,015,121 on chrX
+(17,732,291 reference blocks), 2,239,348 on chrY (2,180,461 blocks), and 88
+on chrM. Chr20 has 1,743,980, matching the earlier chromosome test. The ARM
+run explicitly used empty `--haploid_contigs` and PAR flags, with default
+GQ bin size 5 and 1,000-base partitions, and 12 workers versus the Mac's 10.
+This called the male sample's sex chromosomes as diploid. That is a possible
+source of extra blocks, but **the count difference is not explained: the
+earlier gVCF and its per-contig counts were unavailable for comparison**.
+The ARM VCF hash does not match the earlier hash under either non-header
+convention (dropping `#` or only `##` lines), so identical genotype calls
+cannot be inferred from equal record counts. No patch in this change alters
+those defaults, and different reference blocks are not claimed equivalent.
+The reported F1 evaluates chr1–22 only: chrX/Y haploid settings do not affect
+that autosomal score, but it does not establish gVCF block equivalence.
+
+Standalone postprocessing uses `<output_vcf>.variants.tmp.tfrecord` beside
+its output. A failed check, signal or OOM can leave that spool and partial
+VCF/gVCF files behind; discard those incomplete outputs and remove the spool
+before rerunning. The CLI uses a work directory and publishes only successful
+outputs.
 
 The haploid contract follows Google DeepVariant **v1.10.0**:
 [`postprocess_variants.py`, lines 1070–1092](https://github.com/google/deepvariant/blob/v1.10.0/deepvariant/postprocess_variants.py#L1070-L1092)
@@ -485,6 +532,33 @@ itself also gives the same records in a folder with a non-Latin name. The
 install was tested on the computer that built it, with only Windows' own folders
 on `PATH`; it has not been tried on a second computer.
 
+## Linux ARM64 CPU package
+
+On a Linux aarch64 host with Pixi, run this from the repository root. Rattler
+builds the CPU package and tests the installed executable and its library
+linkage. The build downloads sources and build dependencies, but no weights.
+
+```bash
+CPU_COUNT=2 pixi exec --spec rattler-build==0.77.0 rattler-build build \
+  --no-build-id -c conda-forge -c bioconda \
+  --recipe-dir packaging/wgse-deepvariant \
+  -m packaging/wgse-deepvariant/variants.yaml \
+  --target-platform linux-aarch64 --output-dir "$PWD/out/conda"
+```
+
+To test WGS calls with the existing DeepVariant 1.10.0 weights in `out/weights`:
+
+```bash
+pixi exec -c "file://$PWD/out/conda" -c conda-forge -c bioconda \
+  --spec 'wgse-deepvariant==0.4.2=linuxaarch64_cpu_wgse_0' --spec samtools \
+  -- bash -c 'bash native/deepvariant/tests/smoke.sh "$(command -v wgse-deepvariant)" out/weights out/smoke-arm64'
+```
+
+The [ARM64 recipe](../../packaging/arm64/onnxruntime/README.md) builds a
+private ONNX Runtime library with KleidiAI. The CLI and Docker defaults are
+unchanged. A direct CMake build still uses the ORT supplied by the caller.
+
+
 ## Installing
 
 Download a `macos-deepvariant-N` prerelease into an empty directory with `gh`
@@ -578,6 +652,229 @@ directory, use `cmake --build <port-build> --target wgse_dense_check` or
 `ctest --test-dir <port-build> -R wgse_dense_scalar_reference --output-on-failure`.
 The scalar-reference check is Apple-only; Linux's qualified math and conda
 recipe remain unchanged.
+
+## Postprocess release gates (0.4.2)
+
+Before publishing a changed postprocess package, run these **manual release
+gates** on Linux under the host's resource coordinator. Retain the baseline
+binary, commands, hashes, logs and RSS JSON with the release evidence. These
+are not run by `linux_deepvariant.yml`: its installed-package smoke does not
+build the explicit fixture targets or retain a pre-0015 binary. Building a
+second native port just for that comparison adds a full native build to CI.
+Do not substitute smoke success for these gates.
+
+On the fresh 0.4.2 Linux package, `tests/smoke.sh` must also run and pass
+its ONT_R104 section with ONT weights present. The script otherwise exits
+successfully without running ONT. Let `new` be the fresh installed executable
+and `weights` the converted weights directory; require its ONT success line:
+
+```sh
+(
+  set -e
+  test -s "$weights/ont_r104.dvw"
+  test -d "$weights/ont_r104_small_weights"
+  mkdir -p out
+  sh native/deepvariant/tests/smoke.sh "$new" "$weights" out/release-smoke \
+    > out/release-smoke.log 2>&1
+  grep -F 'smoke: ONT_R104 called ' out/release-smoke.log
+)
+```
+
+Retain this log and `out/release-smoke/ont.log`, including the passing read
+phasing assertions, before publishing. A skipped ONT section does not pass.
+
+The affected-version lists in the release notes are attributed from tagged
+source, not tests of every published archive. Before these checks, ignored
+intermediate write errors could remove calls from both VCF and gVCF. The
+reference-block TFRecord reader can treat even a partial record as EOF,
+so gVCF reference blocks could also disappear silently.
+
+Build `wgse_postprocess_fixture`, `wgse_postprocess_merge_fixture` and
+`wgse_tfrecord_close_test` explicitly in the patched port. Let `old` be the
+pre-0015 binary, `new` the candidate, and `bin` the port build's `bin` directory:
+
+```sh
+python native/deepvariant/tests/postprocess_memory.py "$old" "$new" \
+  "$bin/wgse_postprocess_fixture" out/postprocess-memory
+python native/deepvariant/tests/postprocess_merge.py "$old" "$new" \
+  "$bin/wgse_postprocess_merge_fixture" out/postprocess-merge
+cc -shared -fPIC native/deepvariant/tests/fail_vcf_write.c -ldl \
+  -o out/fail_vcf_write.so
+python native/deepvariant/tests/postprocess_write_errors.py "$new" \
+  out/postprocess-memory out/fail_vcf_write.so out/postprocess-write-errors
+"$bin/wgse_tfrecord_close_test" out/close-test.tfrecord
+```
+
+The memory gate expects 720,000 records in each output, exact old/new VCF
+and gVCF bytes, candidate peak RSS at most **256 MiB**, and less than half the
+baseline. Run it with `old` in both binary arguments too: it must fail the
+memory assertion. Do not raise the ceiling to pass a regression.
+The merge gate combines reference blocks on several contigs (one with no
+calls), overlapping deletion/SNP calls, a multiallelic site, haploid chrX,
+and a second out-of-order shard. It requires byte identity and checks the
+output's contig order, reference-only block, multiallelic and haploid calls;
+it records both output hashes. These fixtures do not replace realistic
+chromosome and whole-genome qualification.
+
+Patch **0016** (0.4.2) makes a direct VCF record write failure fatal, as the
+existing gVCF merge already does. The error regression tests both modes,
+including `/dev/full` and an injected pre-I/O record-formatting failure:
+a successful close must not hide a skipped record. One real `write(2)`
+ENOSPC on the old binary caused an abort on close for both plain VCF and
+BGZF, even though later writes succeeded; the disk-full false-success claim
+was incorrect. Patch **0017** (0.4.2)
+propagates TFRecord file-close errors. Its Linux test injects a close error
+and separately checks a buffered write failing at flush. Neither patch
+changes successful output records.
+
+Patch **0018** (0.4.2, #3084) also checks small-model CVO and gVCF shard
+serialization, writes and closes in make_examples. Those writers previously
+ignored the result, including a failed buffered flush at close. A full disk
+could therefore silently remove small-model calls or reference blocks.
+Using the reference/BAM retained by `tests/smoke.sh`, run this additional
+Linux release gate (no inference required):
+
+```sh
+cc -shared -fPIC native/deepvariant/tests/fail_output_write.c -ldl \
+  -o out/fail_output_write.so
+python native/deepvariant/tests/make_examples_write_errors.py "$new" \
+  out/smoke/reference.fa out/smoke/reads.bam "$weights/wgs_small_weights" \
+  out/fail_output_write.so out/make-examples-write-errors
+```
+
+It injects one failure at the actual output file's `write(2)` or `close(2)`
+for each shard type. Run the same regression against the pre-0018 binary
+and retain the matching red result. Compare successful control calls and
+gVCF bytes after postprocessing; raw protobuf TFRecords can serialize map
+entries in different orders without changing their contents.
+
+Patch **0019** checks the big-model ExampleWriter in every make_examples
+mode and the final call_variants CVO flush/close. Its release regression
+uses all 18 smoke SNPs as big-model examples, gzip final-flush faults,
+raw examples larger than 1 MiB, a valid one-record prefix followed by ENOSPC,
+two threads, and trio example generation. Each child has a 120-second bound.
+
+```sh
+python native/deepvariant/tests/pipeline_write_errors.py "$new" \
+  out/smoke/reference.fa out/smoke/reads.bam "$weights" \
+  out/fail_output_write.so out/pipeline-write-errors
+```
+
+Retain the matching pre-0019 red run. Build `wgse_tfrecord_equivalence`
+explicitly to compare protobuf contents (`example`, `cvo` or `variant` mode,
+then two input paths). It canonicalizes map serialization, including the
+Variant encoded inside an Example, without ignoring fields. Run one binary
+twice as well as comparing old/new: the tested raw differences disappear
+under deterministic serialization. Final control VCF/gVCF must still match
+byte for byte.
+
+Patch **0020** checks standalone trio CVO concatenation, including missing
+inputs, read/write failures and close errors. All requested small-model
+shards are created even when empty; no absent-shard skip is intended.
+WGS Extract's single-sample commands do not run this merger. Build the
+explicit `wgse_trio_merge_test` target and test it without trio inference:
+
+```sh
+python native/deepvariant/tests/trio_merge_errors.py \
+  "$bin/wgse_trio_merge_test" out/pipeline-write-errors/cvo-control.tfrecord \
+  out/fail_output_write.so out/trio-merge-errors
+```
+
+The control concatenates two nonempty shards and an empty shard in the
+original order. Missing and unreadable inputs and write/close failures must
+fail within ten seconds, including partial loss at a record boundary.
+
+Patch **0021** checks the phase-switch TSV writer and its readback row count.
+This path is used by native `run` with ONT/ONT_R104 or PACBIO and by direct
+postprocess with `--phased_reads_input_path`; WGS Extract uses it for Linux
+`call small --caller deepvariant --model-type ONT_R104`. Missing switch rows
+could previously change genotype phasing/orientation or phase-set boundaries,
+not variant presence. An incomplete switches file now fails, including a
+cut at a complete line boundary. WGS runs without read phasing do not use it.
+Build `wgse_phase_switches_test` and run:
+
+```sh
+python native/deepvariant/tests/phase_switches_errors.py \
+  "$bin/wgse_phase_switches_test" "$new" \
+  out/pipeline-write-errors/cvo-control.tfrecord out/smoke/reference.fa \
+  out/fail_output_write.so out/phase-switches-errors
+```
+
+This bounded, inference-free fixture covers open, write, buffered final-flush,
+close and line-boundary readback failures. Successful switch TSV and control
+VCF bytes must match the pre-fix run.
+
+Also exercise small-CVO and gVCF `WriteRecord`, not only their final flush:
+
+```sh
+python native/deepvariant/tests/make_examples_dense_fixture.py out/dense-input
+python native/deepvariant/tests/make_examples_write_errors.py "$new" \
+  out/dense-input/reference.fa out/dense-input/reads.bam \
+  "$weights/wgs_small_weights" out/fail_output_write.so out/dense-errors --large
+```
+
+`--large` requires both successful control shards to exceed 1 MiB. The
+fixture produces 18,666 small calls and 37,466 reference records on the
+qualified Linux build. Write faults reach the production `WriteRecord`
+checks; partial faults retain exactly one complete TFRecord. Keep the
+pre-0018 red run and compare successful protobuf contents and final VCF/gVCF
+bytes as above. Failed runs may leave partial companion shards; do not use
+them as successful outputs.
+
+
+Patch **0022** (#3088) checks make_examples BAM/CRAM and PON queries and
+iteration before consuming partial results, in both single-sample and trio
+workers. Successful iteration ending with no reads remains valid. Haplotype
+pileups and phasing consume these checked read vectors; their in-memory
+queries do not perform file I/O. Realigner reference fetches now propagate
+errors rather than falling back to original reads. Indexed FASTA errors carry
+the path and region, and short fetches are rejected before entering the cache.
+Other make_examples reference fetches already use fatal `ValueOrDie` checks.
+Missing alignment/PON contigs and out-of-range realigner windows retain their
+previous skip or unchanged-read result; they are not I/O errors. Alignment
+presence checks use htslib's lookup, including `@SQ AN:` aliases, just like
+Query. This preserves standalone behavior; the CLI still checks primary
+alignment contig names against the reference dictionary.
+
+Run this Linux release regression alongside the write-error regressions above:
+
+```sh
+cc -shared -fPIC native/deepvariant/tests/fail_input_read.c -ldl \
+  -o out/fail_input_read.so
+python native/deepvariant/tests/make_examples_read_errors.py "$new" \
+  out/smoke/reference.fa out/smoke/reads.bam "$weights" \
+  out/fail_input_read.so "$(command -v samtools)" out/read-errors
+```
+
+Run with a pre-0022 binary and `--baseline` to record old behavior. The fixture
+corrupts a middle BAM compression block, truncates BAM and CRAM while retaining
+their indexes, injects real `read(2)` EIO, and also retains the CRAM EOF marker
+after removing interior data. The latter passes `samtools quickcheck` but lost
+all 18 planted calls with exit 0 in the old binary. BAM cases already aborted
+at reader close; they did not falsely report success. WGS Extract validates
+alignment headers and EOF before calling, so ordinary truncation is rejected
+earlier; interior corruption and later read errors remain exposed. The tests
+include empty regions, CRAM controls, two worker counts, trio and FASTA errors,
+with the realigner enabled. PON helper/decoder faults were tested directly;
+that is not a complete somatic model run.
+
+Also require the valid-input regression against the pre-0022 binary:
+
+```sh
+python native/deepvariant/tests/make_examples_read_boundaries.py "$old" "$new" \
+  "$weights" "$(command -v samtools)" out/read-boundaries \
+  "$bin/wgse_tfrecord_equivalence"
+```
+
+It compares complete VCF/gVCF bytes at both contig ends, including indels,
+circular soft clips, short and N-only contigs, missing alignment contigs,
+unmapped-only input and region/BED boundaries. It executes all three planned
+stages with explicit one/two-worker settings: native `run --num_shards=1`
+auto-detects workers rather than requesting one. Trio make_examples is checked
+without unqualified model weights. Its complete Examples are compared after
+deterministic protobuf serialization across shards, retaining duplicates;
+atomic region scheduling can change which worker writes a region. No fields
+are dropped. Full DeepTrio model qualification remains separate.
 
 ## Licences
 
