@@ -19,7 +19,6 @@ def _params(**values) -> VcfDeepvariantParams:
     [
         ({}, "ONT_R104"),
         ({"platform": "illumina"}, "WGS"),
-        ({"platform": "pacbio"}, "PACBIO"),
         ({"platform": None}, "WGS"),
         ({"model_type": "WGS"}, "WGS"),
         ({"model_type": "WES"}, "WES"),
@@ -34,6 +33,11 @@ def test_ont_model_default_and_explicit_overrides(selection, expected):
     platform = selection.pop("platform")
     params = _params(**selection)
     assert deepvariant._model_type(params, platform=platform) == expected
+
+
+def test_3060_pacbio_platform_alone_does_not_choose_the_hifi_model():
+    with pytest.raises(WGSExtractError, match="name no READTYPE.*--pacbio"):
+        deepvariant._model_type(_params(), platform="pacbio")
 
 
 def test_model_uses_shared_resolver_with_decoding_reference(monkeypatch, caplog):

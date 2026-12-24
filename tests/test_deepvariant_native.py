@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from tests._vcf_cli_helpers import fast_run_wgsextract
 from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB
 from tests.fakes.gpu import set_gpus
@@ -539,19 +540,54 @@ def test_3060_pacbio_model_needs_every_read_group_to_say_hifi(
         ["PACBIO\tDS:READTYPE=SUBREAD;X=1 READTYPE=CCS"],
         ["PACBIO", "PACBIO\tDS:READTYPE=SUBREAD"],
         ["ILLUMINA", "PACBIO\tDS:READTYPE=SUBREAD"],
+        # Detected as Illumina: the subread group names no platform.
+        ["ILLUMINA", "\tDS:READTYPE=SUBREAD"],
     ],
 )
-@pytest.mark.parametrize("option", ["--pacbio", "--model-type=PACBIO"])
-def test_3060_an_explicit_model_does_not_override_clr_read_groups(
-    dv, monkeypatch, groups, option
+@pytest.mark.parametrize("option", [None, "--pacbio", "--model-type=PACBIO", "--wes"])
+@pytest.mark.parametrize("override", [None, "Illumina", "PacBio"])
+def test_3060_nothing_overrides_clr_read_groups(
+    dv, monkeypatch, groups, option, override
 ):
     monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
     header = "\n".join(
-        f"@RG\tID:rg{i or ''}\tSM:S\tPL:{group}" for i, group in enumerate(groups)
+        f"@RG\tID:rg{i or ''}\tSM:S\tPL:{group}".replace("\tPL:\t", "\t")
+        for i, group in enumerate(groups)
     )
     dv.sample = other_sample(dv, header)
-    with pytest.raises(WGSExtractError, match="READTYPE=SUBREAD.*no model for CLR"):
-        call(dv, option)
+    if override:
+        fast_run_wgsextract(
+            "library", "facts", "set", "--input", dv.sample.bam, "--platform", override
+        )  # fmt: skip
+    refusal = "READTYPE=SUBREAD.*no model for CLR"
+    with pytest.raises(WGSExtractError, match=refusal):
+        call(dv, *([option] if option else []))
+    assert dv.docker.runs() == []
+
+    name, _, value = (option or "").removeprefix("--").partition("=")
+    params = VcfDeepvariantParams(
+        input=Path(dv.sample.bam),
+        **({name.replace("-", "_"): value or True} if option else {}),
+    )
+    # contract: `tools ready` and the reference-free early checks refuse too.
+    for ref in (dv.sample.ref, None):
+        (item,) = [
+            i for i in deepvariant_items(params, ref) if i.status == INCOMPATIBLE
+        ]
+        assert "no model for CLR" in item.detail
+    with pytest.raises(WGSExtractError, match=refusal):
+        deepvariant._gpu_model(params)
+
+
+@pytest.mark.parametrize("option", [None, "--pacbio"])
+def test_3060_an_illumina_override_does_not_hide_clr_reads(dv, monkeypatch, option):
+    monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
+    dv.sample = other_sample(dv, CLR)
+    fast_run_wgsextract(
+        "library", "facts", "set", "--input", dv.sample.bam, "--platform", "Illumina"
+    )
+    with pytest.raises(WGSExtractError, match="no model for CLR"):
+        call(dv, *([option] if option else []))
     assert dv.docker.runs() == []
 
 

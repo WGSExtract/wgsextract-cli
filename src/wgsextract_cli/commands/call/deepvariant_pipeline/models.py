@@ -5,13 +5,13 @@ import os
 import platform
 import re
 import sys
+from pathlib import Path
 
 from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_fields
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
-    pacbio_platform,
     pacbio_read_types,
     refuse_mixed_platforms,
 )
@@ -167,37 +167,33 @@ def _model_type(
     ref: str | None = None,
     platform: str | None = None,
 ) -> str:
-    """Use the selected model, else detect it from the alignment."""
+    """Use the selected model, else detect it from the alignment. CLR read
+    groups are refused whatever the options, platform override or PL say."""
     model = explicit_model_type(params)
     input_file = str(params.input)
-    detected = platform
-    read_types: set[str] = set()
-    if detected is None and ref:
-        detected = input_platform(input_file, ref)
-        if detected is None and not model:
-            refuse_mixed_platforms(input_file, ref, "--model-type (or --ont/--pacbio)")
-    # Mixed platforms (None) can include CLR reads too.
-    if (
-        detected in ("pacbio", None)
-        and ref
-        and (header := optional_probe(get_bam_header, input_file, ref))
-    ):
-        read_types = pacbio_read_types(header)
-        if detected == "pacbio":
-            detected = pacbio_platform(header)
-    if not model:
-        refuse_pacbio(detected, custom_checkpoint=bool(params.checkpoint))
-    if detected == "clr":
-        raise WGSExtractError(
-            "DeepVariant has no model for CLR reads (PacBio subreads)."
-        )
-    if "SUBREAD" in read_types:
-        # Not even for an explicit model.
+    header = (
+        optional_probe(get_bam_header, input_file, ref)
+        if ref or Path(input_file).is_file()
+        else None
+    )
+    read_types = pacbio_read_types(header or "")
+    if "SUBREAD" in read_types and len(read_types) > 1:
         raise UsageError(
             f"Some read groups in {input_file} are PacBio subreads "
             "(READTYPE=SUBREAD), and DeepVariant has no model for CLR reads. "
             "Split the reads by read group (`samtools split`) and call the "
             "others separately."
+        )
+    detected = "clr" if read_types == {"SUBREAD"} else platform
+    if detected is None and ref:
+        detected = input_platform(input_file, ref)
+        if detected is None and not model:
+            refuse_mixed_platforms(input_file, ref, "--model-type (or --ont/--pacbio)")
+    if not model:
+        refuse_pacbio(detected, custom_checkpoint=bool(params.checkpoint))
+    if detected == "clr":
+        raise WGSExtractError(
+            "DeepVariant has no model for CLR reads (PacBio subreads)."
         )
     if model:
         return model
