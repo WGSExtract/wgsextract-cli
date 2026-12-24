@@ -1,4 +1,4 @@
-"""Compare ordered paired SAM records with the pinned macOS CPU build."""
+"""Check ordered paired SAM records including seedless mates."""
 
 import hashlib
 import random
@@ -6,7 +6,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-RECORDS = {
+# SHA-256 of all 256 ordered SAM records, without headers, from the macOS
+# arm64 CPU build of 0.16.0 with the wgse-bwa-mem3 0.4.2 sentinel correction.
+MACOS_RECORDS: dict[tuple[str, ...], str] = {
     (): "de8f0499b8356e82651a1422d9cdf4489b0996fd475abf073d78beeb1c6847c4",
     (
         "--compat=bwa-mem2",
@@ -59,7 +61,7 @@ def check(stock: Path, root: Path, *others: Path) -> None:
     control = records(stock, files, "-S")
     if not int(control.splitlines()[1].split(b"\t")[1]) & 4:
         raise AssertionError("Seedless mate mapped even with rescue disabled")
-    for mode, reference in RECORDS.items():
+    for mode, reference in MACOS_RECORDS.items():
         expected = records(stock, files, *mode)
         digest = hashlib.sha256(expected).hexdigest()
         print(mode, digest, flush=True)

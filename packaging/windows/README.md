@@ -233,15 +233,20 @@ with the [ARM64 toolchain](../windows-arm64/README.md). Both recipes need
 Git for the compact source patches. The ARM64 build uses clang-cl, either
 with Visual Studio or with Ninja and lld-link.
 
-The package installs `wgse-bwa-mem3` and `wgse-bwa-mem3-compact`. The x64
-launcher checks for AVX2 before calling the aligner. The stock mapper
-dispatches AVX2 or AVX-512BW kernels on x64 and NEON kernels on ARM64.
+The package installs `wgse-bwa-mem3` and `wgse-bwa-mem3-compact`. Each x64
+launcher checks for AVX2 before loading its adjacent `.engine.dll`. The
+recipe disassembles both launchers to check that their startup code runs
+without AVX. The stock mapper dispatches AVX2 or AVX-512BW kernels on x64
+and NEON kernels on ARM64.
 The Windows builds accept files and standard input, not POSIX pipes,
 network URLs or the `shm` command. The recipe runs both mappers under a
 900 MiB process limit with Unicode paths longer than 4,200 characters,
-checks reference-start coordinates and index replacement, and compares
-ordered paired records, including rescued mates, against the macOS CPU
-build. Compact supports only `--compat=bwa-mem`.
+checks reference-start coordinates, parallel loading and index replacement,
+and compares 256 ordered SAM records, including rescued mates, against
+digests verified on macOS ARM64. To repeat the comparison, run
+`python packaging/windows/tests/mem3_records.py /path/to/wgse-bwa-mem3 out/mem3-records`
+with the macOS CPU build of `wgse-bwa-mem3` 0.4.2. Compact supports only
+`--compat=bwa-mem`.
 
 ### wgse-bwa (Windows x86-64)
 
@@ -316,9 +321,11 @@ optional build package, explicitly listed in the build toolchain.
 
 ### Tool release
 
-The [Windows Tools](../../.github/workflows/windows_tools.yml) workflow builds
-every recipe on pull requests that change them. To release a complete set, run
-it with a new `release_tag` (`windows-tools-<n>`), then pin it:
+The [Windows Tools](../../.github/workflows/windows_tools.yml) workflow
+qualifies `bwa-mem3` separately on pull requests and manual runs without
+a release tag. Its candidate artifact stays out of releases and `pin.py`
+skips it. To release the default set, run the workflow with a new
+`release_tag` (`windows-tools-<n>`), then pin it:
 
 ```sh
 python packaging/windows/pin.py windows-tools-<n>
@@ -340,7 +347,7 @@ repository root:
 $env:MSYS2_ROOT = "C:\msys64"   # where MSYS2 is
 $env:PATH = "$env:MSYS2_ROOT\ucrt64\bin;$env:MSYS2_ROOT\usr\bin;$env:PATH"
 $recipes = Get-ChildItem packaging/windows/recipes -Directory |
-    Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2' } |
+    Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2', 'wgse-deepvariant', 'bwa-mem3' } |
     ForEach-Object { '--recipe'; $_.FullName }
 pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
     @recipes --output-dir out/conda --target-platform win-64
