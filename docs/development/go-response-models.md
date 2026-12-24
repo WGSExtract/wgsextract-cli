@@ -32,7 +32,13 @@ names match unless shown):
 - `CoverageBandRow`, `CoverageBands`, `CoverageOutcome` (summary map retained for byte compatibility)
 
 `daemon/internal/server/responses_generated.go` owns `Health`, used directly by
-`/v1/health`. It also owns the `Operations` listing envelope, which references
+`/v1/health`, and `Index`, used by the CLI-only `/v1` and `/v1/` routes. `Index`
+keeps the previous map's alphabetical key order and emits `[]` for unconfigured
+allowed paths. `Error` and `ErrorDetail` are used by the standard `/v1` bridge
+error writer and the library folder diagnostic writer. Their key order and
+omitted optional fields match the former map writers. HTTP contract tests
+compare these response bodies byte for byte with the former map encoding.
+The same file also owns the `Operations` listing envelope, which references
 existing generated `jobs.OperationSummary` values. The envelope preserves the
 previous map's JSON bytes, including null versus empty operation lists. Existing
 job handlers use the generated job types without adapters.
@@ -94,6 +100,9 @@ of every response family:
 - Library scan/import models and remaining response envelopes await migration.
 - Other definitions (Estimate, diagnostics, download targets, rerun and variant pages) remain in their existing
   writers.
+- Desktop string errors, MCP errors, and native errors with extra payload
+  fields (such as library `reason` and `path`) do not use the standard `Error`
+  model. They keep their existing writers.
 - Request definitions included in the shared schema are not response models:
   `LibraryPersonCreate`, `LibraryPersonUpdate`, `LibraryConfirmation`,
   `LibraryPersonRemove`, `LibraryVisibility`, `LibraryBatchVisibility`,
