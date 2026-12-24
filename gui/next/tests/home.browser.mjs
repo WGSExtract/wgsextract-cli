@@ -4248,6 +4248,11 @@ test(
     const bannerLink = page.getByRole("main").getByRole("link", { name: /Realign genome.*47%/ });
     await bannerLink.waitFor();
     assert.equal(await bannerLink.getAttribute("href"), "/next/jobs/known-job");
+    await page.getByText("Why make a new alignment?", { exact: true }).press("Enter");
+    await page.getByRole("link", { name: "Realignment versus liftover" }).waitFor();
+    assert.equal(await page.getByRole("main").locator('a[href="/next/jobs/known-job"]:visible').count(), 1);
+    await bannerLink.focus();
+    assert.equal(await bannerLink.evaluate((link) => document.activeElement === link), true);
     assert.equal(await nav.getByRole("link", { name: /Realign Example person/ }).count(), 0);
     await nav.getByRole("link", { name: /Align reads/ }).waitFor();
     await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();

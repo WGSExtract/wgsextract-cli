@@ -793,21 +793,17 @@
               {message("next.ui.routes.personPage.learn-about-reference-builds")}
             </a>
           </p>
-          <div class="realign-links">
-            {#if realign}<a class="ui-button" data-size="small" href={jobHref(realign.id)}>
-                {message("next.ui.routes.personPage.view-realign-job")}
-              </a>
-            {:else if alignment?.job}<a class="ui-button" data-size="small" href={jobHref(alignment.job)}>
-                {text.viewResult}
-              </a>
-            {:else if realignHelp}<a
-                class="ui-button"
-                data-size="small"
-                href={toolFileHref("realign", person, olderAlignments)}
-              >
-                {message("next.intake.planRealign")}
-              </a>{/if}
-          </div>
+          {#if !realign && (alignment?.job || realignHelp)}
+            <div class="realign-links">
+              {#if alignment?.job}
+                <a class="ui-button" data-size="small" href={jobHref(alignment.job)}>{text.viewResult}</a>
+              {:else}
+                <a class="ui-button" data-size="small" href={toolFileHref("realign", person, olderAlignments)}>
+                  {message("next.intake.planRealign")}
+                </a>
+              {/if}
+            </div>
+          {/if}
         </details>
       {/if}
     </section>
