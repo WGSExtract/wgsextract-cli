@@ -365,7 +365,27 @@ def _scan_script_text(node: ast.AST, text: str) -> FileScan | None:
     return scan
 
 
+def _joined_argv(node: ast.BinOp) -> list[ast.expr]:
+    argv: list[ast.expr] = []
+    pending: list[ast.expr] = [node]
+    sequence_type: type[ast.List] | type[ast.Tuple] | None = None
+    while pending:
+        part = pending.pop()
+        if isinstance(part, ast.BinOp) and isinstance(part.op, ast.Add):
+            pending.extend((part.right, part.left))
+        elif isinstance(part, (ast.List, ast.Tuple)):
+            if sequence_type is not None and type(part) is not sequence_type:
+                return []
+            sequence_type = type(part)
+            argv.extend(part.elts)
+        else:
+            return []
+    return argv
+
+
 def _computed_python_module(argv: list[ast.expr]) -> bool:
+    if len(argv) < 2:
+        return False
     executable = argv[0]
     if not (
         isinstance(executable, ast.Attribute)
@@ -566,13 +586,23 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 and isinstance(parents.get(node), (ast.List, ast.Tuple))
             ):
                 add("reference", CLI_MAIN)
-        elif isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) >= 2:
+        elif isinstance(node, (ast.List, ast.Tuple)):
             if _computed_python_module(node.elts):
+                add("unsafe")
+        elif isinstance(node, ast.BinOp):
+            if _computed_python_module(_joined_argv(node)):
                 add("unsafe")
         elif isinstance(node, ast.Call):
             if node is authorized_lazy_call:
                 continue
             func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr == "create_subprocess_exec"
+                or isinstance(func, ast.Name)
+                and func.id == "create_subprocess_exec"
+            ) and _computed_python_module(node.args):
+                add("unsafe")
             if name == _SCRIPT and (
                 isinstance(func, ast.Name)
                 and func.id in run_names

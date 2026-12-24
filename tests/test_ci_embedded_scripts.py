@@ -280,6 +280,25 @@ def test_3038_embedded_script_forms_select_the_reader(
         pytest.param(
             {
                 "tests/test_child.py": (
+                    'subprocess.run([sys.executable, "-I"] + ["-m", name], check=True)'
+                ),
+            },
+            "vcf",
+            id="module-flag-in-joined-list",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    "import asyncio\n"
+                    'async def run():\n    await asyncio.create_subprocess_exec(sys.executable, "-m", name)'
+                ),
+            },
+            "vcf",
+            id="module-in-async-exec",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
                     'code = "import wgsextract_cli.{:*^5}".format(name)\n'
                     'subprocess.run([sys.executable, "-c", code], check=True)'
                 ),
@@ -305,18 +324,38 @@ def test_3038_additional_embedded_script_forms_select_the_reader(
     assert select_tests([changed], repository=root) == [test]
 
 
+@pytest.mark.parametrize(
+    "files",
+    [
+        {
+            "tests/test_child.py": (
+                'subprocess.run([sys.executable, "-I", "script.py", "-m", sys.argv[1]], check=True)'
+            ),
+        },
+        {
+            "tests/test_child.py": (
+                'subprocess.run([sys.executable, "-I"] + ["script.py", "-m", sys.argv[1]], check=True)'
+            ),
+        },
+        {
+            "tests/test_child.py": (
+                "import asyncio\n"
+                "async def run():\n"
+                '    await asyncio.create_subprocess_exec(sys.executable, "script.py", "-m", sys.argv[1])'
+            ),
+        },
+    ],
+    ids=["list", "joined-list", "async-exec"],
+)
 def test_3038_module_flag_after_python_script_is_not_interpreter_option(
-    tmp_path: Path,
+    tmp_path: Path, files: dict[str, str]
 ) -> None:
     test = "tests/test_child.py"
     root = repository(
         tmp_path,
         {
             "src/wgsextract_cli/vcf.py": "",
-            test: (
-                "import subprocess, sys\n"
-                'subprocess.run([sys.executable, "-I", "script.py", "-m", sys.argv[1]], check=True)\n'
-            ),
+            test: "import subprocess, sys\n" + files[test],
         },
     )
     assert select_tests(["src/wgsextract_cli/vcf.py"], repository=root) == []
