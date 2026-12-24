@@ -41,4 +41,9 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract tools model clair3-onnx --stage pileup "
         "--checkpoint r1041_e82_400bps_sup_v400/pileup.pt --output pileup.onnx",
     ),
+    "tools model deepvariant": _h(
+        "wgs.dvw and wgs_small_weights in --output. Does not download the model.",
+        "wgsextract tools model deepvariant --source google-model "
+        "--output deepvariant-weights",
+    ),
 }

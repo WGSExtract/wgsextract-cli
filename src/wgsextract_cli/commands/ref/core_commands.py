@@ -28,6 +28,7 @@ from wgsextract_cli.core.download_progress import format_bytes, redact_urls
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
 from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.pixi_tools import _join_command
 from wgsextract_cli.core.ref_library.assets import (
     fasta_prefix,
     n_count_paths,
@@ -453,9 +454,7 @@ def run_list(params: RefListParams) -> None:
     if reflib_dir:
         human_output(f"\nREFERENCE LIBRARY: {reflib_dir}")
         if not library.is_dir():
-            human_output(
-                "  (this folder does not exist yet; set reference_library or pass --ref)"
-            )
+            human_output("  (this folder does not exist yet; ref get can create it)")
     else:
         human_output("\nREFERENCE CATALOG (local status not checked)")
     human_output(rule)
@@ -485,7 +484,7 @@ def run_list(params: RefListParams) -> None:
         "missing": "not installed",
         "incomplete": "incomplete",
         "unindexed": "unindexed",
-        "unknown": "unknown",
+        "unknown": "not checked",
     }
     for catalog_index, row, vep, mirror_count in grouped:
         details = ["N-counts"] if row["n_counts"] else []
@@ -512,24 +511,28 @@ def run_list(params: RefListParams) -> None:
             f"{', '.join(details)}"
         )
 
-    if not reflib_dir:
+    human_output(rule)
+    if reflib_dir:
+
+        def installed(flag: bool) -> str:
+            return "installed" if flag else "not installed"
+
+        human_output(
+            f"{'Gene Maps (GRCh37 / GRCh38)':<54} {'':<10} {installed(gene_maps)}"
+        )
+        names = {"clinvar": "ClinVar", "revel": "REVEL", "phylop": "PhyloP"}
+        for build, found in builds.items():
+            build_name = display_build(build) or build
+            for key, flag in found.items():
+                name = f"{names.get(key, 'gnomAD')} ({build_name})"
+                human_output(f"{name:<54} {'':<10} {installed(flag)}")
         human_output(rule)
-        human_output("Install a genome with: wgsextract ref get <CODE> (or <#>)")
-        return
-    human_output(rule)
 
-    def installed(flag: bool) -> str:
-        return "installed" if flag else "not installed"
-
-    human_output(f"{'Gene Maps (GRCh37 / GRCh38)':<54} {'':<10} {installed(gene_maps)}")
-    names = {"clinvar": "ClinVar", "revel": "REVEL", "phylop": "PhyloP"}
-    for build, found in builds.items():
-        build_name = display_build(build) or build
-        for key, flag in found.items():
-            name = f"{names.get(key, 'gnomAD')} ({build_name})"
-            human_output(f"{name:<54} {'':<10} {installed(flag)}")
-    human_output(rule)
-    human_output("Install a genome with: wgsextract ref get <CODE> (or <#>)")
+    install = "wgsextract ref get <CODE>"
+    if reflib_dir and params.ref is not None:
+        install += f" {_join_command(['--ref', reflib_dir])}"
+    human_output(f"Install a genome with: {install}")
+    human_output("Use the CODE or # column to select a genome.")
 
 
 cmd_index = cli_handler(RefIndexParams, run_index)

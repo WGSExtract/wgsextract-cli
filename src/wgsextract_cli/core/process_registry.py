@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING, Any
 from wgsextract_cli.core import stop
 from wgsextract_cli.core._windows_job import WindowsJob
 from wgsextract_cli.core.download_progress import CancelEvent
+from wgsextract_cli.core.errors import ToolLaunchError
+from wgsextract_cli.core.windows_arm64 import check_windows_arm64_launch
 
 if TYPE_CHECKING:
     import psutil
@@ -138,15 +140,47 @@ def _long_windows_program(command: Sequence[Any], error: OSError) -> str | None:
     return None
 
 
-def launch_program[T](
-    launch: Callable[..., T], command: Sequence[Any], **kwargs: Any
-) -> T:
-    """Call ``launch``, also when the program's own path is 260 characters or more.
+# The app's scripts import this to tell this launcher from the ones before it,
+# which start a tool on Windows ARM64 without checking it.
+LAUNCH_CHECKS_WINDOWS_ARM64 = True
 
+
+def launch_program[T](
+    launch: Callable[..., T],
+    command: Sequence[Any],
+    *,
+    executable: str | None = None,
+    **kwargs: Any,
+) -> T:
+    """Start an external tool: every launch in the CLI ends here.
+
+    On Windows ARM64 the program is checked first, also when a caller that ran
+    the check itself passes the result as ``executable``. A native program keeps
+    its argv, as tools write argv[0] into their output's headers.
+
+    Also starts a program whose own path is 260 characters or more.
     CreateProcess can't take such a path from the command line (WinError 206),
     but accepts it as a separate application name. Only that failure is retried,
     so every launch that works by itself is unchanged.
     """
+    words = [str(part) for part in command]
+    if executable is not None:
+        words[:1] = [executable]  # Windows starts this, whatever argv[0] says
+    try:
+        checked = check_windows_arm64_launch(words)
+    except ValueError as error:
+        raise ToolLaunchError(str(error)) from error
+    if executable is not None:
+        # The absolute path that was checked: Windows would search again for a
+        # relative one, and could find another program.
+        executable = checked or words[0]
+    else:
+        executable = checked
+        if words and words[0] != str(command[0]):
+            command = words  # a script, which Windows finds by argv[0]
+    if executable is not None:
+        # Never retry a checked program by searching for argv[0] again.
+        return launch(command, executable=executable, **kwargs)
     try:
         return launch(command, **kwargs)
     except OSError as error:
@@ -265,8 +299,9 @@ class ProcessRegistry:
         """Start and register a tool before a Windows launcher can spawn children."""
         from wgsextract_cli.core.windows_native_paths import validate_native_paths
 
+        executable = kwargs.get("executable")
         validate_native_paths(
-            command,
+            [executable, *command[1:]] if executable else command,
             env=kwargs.get("env"),
             private_arguments=private_arguments,
             cwd=kwargs.get("cwd"),
@@ -868,12 +903,14 @@ def run_captured_pipes(
     timeout: float,
     checkpoint: Callable[[], None],
     cwd: str | None = None,
+    executable: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Capture a bounded probe whose wrapper may exit before closing its pipes."""
     checkpoint()
     try:
         with managed_process(
             command,
+            executable=executable,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

@@ -202,7 +202,7 @@ func variantVerdictKeyWithTime(path string, stamp FileStamp, timeNs int64) strin
 	} else if abs, err := filepath.Abs(path); err == nil && abs != "" {
 		resolved = filepath.Clean(abs)
 	}
-	inode, ok := stamp.pythonInode()
+	inode, ok := stamp.PythonInode()
 	if !ok {
 		return ""
 	}
@@ -226,7 +226,7 @@ func variantVerdictKey(path string, stamp FileStamp) string {
 }
 
 func (s VariantVerdictsSnapshot) lookupForStamp(path string, stamp FileStamp) (VariantVerdict, bool) {
-	if _, known := stamp.pythonInode(); !known {
+	if _, known := stamp.PythonInode(); !known {
 		return VariantVerdict{}, false
 	}
 	if v, ok := s.Verdicts[variantVerdictKey(path, stamp)]; ok {

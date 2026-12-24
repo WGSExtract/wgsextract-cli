@@ -14,6 +14,7 @@ import shutil
 import tempfile
 import threading
 import time
+from contextlib import ExitStack
 from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -324,6 +325,82 @@ def staged_verification_paths(params: DataGetParams, mirror: str) -> list[Path]:
     )
 
 
+def _split_gff3(source: Path, work: Path) -> list[Path]:
+    """Keep whole chromosomes together, in the builder's contig order.
+
+    A transcript can span several output regions. X and Y also share
+    pseudoautosomal identifiers, so keep them and the other contigs together.
+    """
+    autosomes = (range(1, 5), range(5, 10), range(10, 16), range(16, 21))
+    groups = {
+        str(chrom).encode(): group
+        for group, chromosomes in enumerate(autosomes)
+        for chrom in chromosomes
+    }
+    paths = [work / f"genes-{i}.gff3.gz" for i in range(len(autosomes) + 1)]
+    used: set[int] = set()
+    with reference_read(source), gzip.open(source, "rb") as src, ExitStack() as stack:
+        streams = [
+            stack.enter_context(gzip.open(path, "wb", compresslevel=1))
+            for path in paths
+        ]
+        for i, line in enumerate(src):
+            if i % 8192 == 0:
+                checkpoint()
+            if line.startswith(b"#") or not line.strip():
+                continue
+            chrom = line.partition(b"\t")[0].removeprefix(b"chr")
+            group = groups.get(chrom, len(autosomes))
+            streams[group].write(line)
+            used.add(group)
+    if not used:
+        raise WGSExtractError(f"No features in {source}.")
+    return [paths[i] for i in sorted(used)]
+
+
+def _build_in_batches(
+    common: list[str],
+    gff3: Path,
+    genes: list[str],
+    variations: list[str],
+    cache: Path,
+) -> None:
+    """Release the GFF3, core tables and proteins before loading ClinVar.
+
+    vep-cache-builder 0.5 keeps the parsed inputs until exit. Each invocation
+    writes its own shards and reindexes the entire output in CHECKSUMS.sha256,
+    but info.json describes only that invocation.
+    """
+    info_path = cache / "info.json"
+    contigs: list[str] = []
+    for part in _split_gff3(gff3, cache.parent):
+        checkpoint()
+        run_command([*common, "--gff3", str(part), *genes])
+        info = json.loads(info_path.read_text(encoding="utf-8"))
+        contigs.extend(info["contig_order"])
+        part.unlink()
+
+    # The builder requires local gene and protein inputs even when only
+    # writing variations. Empty files leave the transcript shards untouched.
+    empty = cache.parent / "empty"
+    empty.touch()
+    run_command([*common, "--gff3", str(empty), "--fasta", str(empty), *variations])
+    combined = json.loads(info_path.read_text(encoding="utf-8"))
+    combined["contig_order"] = contigs
+    combined["source_versions"] = info["source_versions"]
+    data = json.dumps(combined, ensure_ascii=False, indent=2).encode()
+    info_path.write_bytes(data)
+    manifest = cache / "CHECKSUMS.sha256"
+    entries = checksum_entries(manifest)
+    digest = hashlib.sha256(data).hexdigest()
+    manifest.write_bytes(
+        "".join(
+            f"{digest if name == 'info.json' else expected}  {name}\n"
+            for expected, name in entries
+        ).encode()
+    )
+
+
 def build_vep_rs_cache(params: DataGetParams, mirror_root: str) -> None:
     """Build the vep-rs cache of ``params``'s species, release and assembly.
 
@@ -343,7 +420,10 @@ def build_vep_rs_cache(params: DataGetParams, mirror_root: str) -> None:
 
     inputs, sources = _sources(mirror_root, params, work)
     estimate = estimate_vep_download(
-        str(engine_root), params.variations and "vcfs" in inputs, params.assembly
+        str(engine_root),
+        params.variations and "vcfs" in inputs,
+        params.assembly,
+        species=params.species,
     )
     preflight_resources(lambda: estimate)
     disk = estimate.resources[0]
@@ -366,30 +446,39 @@ def build_vep_rs_cache(params: DataGetParams, mirror_root: str) -> None:
 
     built = Path(tempfile.mkdtemp(prefix=".vep-rs-build-", dir=engine_root))
     try:
-        cmd = [
+        cache = built / "cache"
+        common = [
             get_tool_path("vep-cache-builder") or "vep-cache-builder",
             "--species", params.species,
             "--release", params.vep_version,
             "--assembly", params.assembly,
-            "--gff3", str(inputs["gff3"]),
+            "--output-dir", str(cache),
+        ]  # fmt: skip
+        genes = [
             "--fasta", str(inputs["pep"]),
             "--genome-fasta", str(genome),
-            "--output-dir", str(built / "cache"),
         ]  # fmt: skip
         if "core" in inputs:
-            cmd += ["--core-dumps", str(inputs["core"])]
+            genes += ["--core-dumps", str(inputs["core"])]
         if "gtf" in inputs:
-            cmd += ["--gtf", str(inputs["gtf"])]
+            genes += ["--gtf", str(inputs["gtf"])]
+        variations = []
         if "vcfs" in inputs:
-            cmd += [
+            variations = [
                 "--include-variations",
                 "--variation-vcf-dir", str(inputs["vcfs"]),
                 "--variation-dumps", str(inputs["variation"]),
             ]  # fmt: skip
         logging.info("Building the vep-rs cache (vep-cache-builder)")
-        run_command(cmd)
+        if estimate.build_in_batches:
+            logging.info(
+                "Building transcripts in chromosome groups before known variants"
+            )
+            _build_in_batches(common, inputs["gff3"], genes, variations, cache)
+        else:
+            run_command([*common, "--gff3", str(inputs["gff3"]), *genes, *variations])
         checkpoint()
-        _replace_dir(built / "cache", version_dir)
+        _replace_dir(cache, version_dir)
     finally:
         shutil.rmtree(built, ignore_errors=True)
     shutil.rmtree(work, ignore_errors=True)

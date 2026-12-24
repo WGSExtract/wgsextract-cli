@@ -36,6 +36,7 @@ from wgsextract_cli.core.download_progress import CancelEvent, redact_urls
 from wgsextract_cli.core.errors import (
     MissingDependencyError as MissingDependencyError,
 )
+from wgsextract_cli.core.errors import ToolLaunchError as ToolLaunchError
 from wgsextract_cli.core.errors import UsageError as UsageError
 from wgsextract_cli.core.errors import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.paths import PathInput, command_is_path, expand_path
@@ -107,10 +108,6 @@ class ToolExecutionError(WGSExtractError, subprocess.CalledProcessError):
         return f"{tool} failed (exit {self.returncode}): {tail or 'no error output'}"
 
 
-class ToolLaunchError(MissingDependencyError, OSError):
-    """A clean dependency error that remains catchable as an OS failure."""
-
-
 def get_resource_defaults(
     threads_arg: int | str | None = None,
     memory_arg: str | None = None,
@@ -124,6 +121,13 @@ def get_resource_defaults(
 
 
 def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
+    """Return the argument list for display, without the OS application name."""
+    return _prepare_subprocess_cmd(cmd)[0]
+
+
+def _prepare_subprocess_cmd(
+    cmd: PathInput | Sequence[object],
+) -> tuple[list[str], str | None]:
     """Expand shell-style command strings and configured Pixi tool wrappers."""
     # Wrapper commands are built with each platform's quoting (list2cmdline on
     # Windows), so split them the same way; POSIX shlex drops Windows backslashes.
@@ -202,22 +206,15 @@ def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
         except ValueError as e:
             raise WGSExtractError(str(e)) from e
     if cmd_list:
-        from wgsextract_cli.core.windows_arm64 import (
-            assert_native_windows_command,
-            unsupported_windows_arm64_tool,
-        )
+        from wgsextract_cli.core.windows_arm64 import check_windows_arm64_launch
 
-        executable_name = cmd_list[0].replace("\\", "/").rsplit("/", 1)[-1]
-        tool = executable_name.lower().removesuffix(".exe")
-        if "org.broadinstitute.hellbender.Main" in cmd_list:
-            tool = "gatk"
-        if reason := unsupported_windows_arm64_tool(tool):
-            raise WGSExtractError(reason)
         try:
-            assert_native_windows_command(cmd_list)
+            return cmd_list, check_windows_arm64_launch(cmd_list)
+        except FileNotFoundError as error:
+            raise ToolLaunchError(str(error)) from error
         except (OSError, ValueError) as error:
             raise WGSExtractError(str(error)) from error
-    return cmd_list
+    return cmd_list, None
 
 
 _P = ParamSpec("_P")
@@ -352,7 +349,7 @@ def run_command(
     """Run a registered subprocess; private arguments also hide raw errors."""
     stop.checkpoint()
     capture_output = capture_output or private_arguments
-    cmd_list = _normalize_subprocess_cmd(cmd)
+    cmd_list, executable = _prepare_subprocess_cmd(cmd)
     display_cmd = (
         [*cmd_list[:2], "<private arguments>"]
         if private_arguments
@@ -384,6 +381,7 @@ def run_command(
         process = proc_registry.spawn(
             cmd_str,
             cmd_list,
+            executable=executable,
             private_arguments=private_arguments,
             stdout=proc_stdout,
             stderr=proc_stderr,
@@ -496,7 +494,7 @@ def popen(
     Default text=False to allow binary pipes (BAM/BCF).
     """
     stop.checkpoint()
-    cmd_list = _normalize_subprocess_cmd(cmd)
+    cmd_list, executable = _prepare_subprocess_cmd(cmd)
     display_cmd = [redact_urls(part) for part in cmd_list]
     record_command(display_cmd)
 
@@ -511,6 +509,7 @@ def popen(
         process = proc_registry.spawn(
             cmd_str,
             cmd_list,
+            executable=executable,
             factory=ManagedPopen if relays or interruptible else None,
             stdout=child_stdout,
             stderr=child_stderr,
@@ -605,6 +604,7 @@ def run_pipeline(
                 "wgse-bwa",
                 "wgse-bwa-mem2",
                 "wgse-bwa-mem3",
+                "wgse-bwa-mem3-compact",
                 "wgse-minimap2",
             }:
                 return name

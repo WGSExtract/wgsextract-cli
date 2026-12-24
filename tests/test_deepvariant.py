@@ -362,6 +362,8 @@ def test_missing_docker_setup_is_named(dv, monkeypatch, setup, message):
 def test_windows_is_refused(monkeypatch):
     get_tool_path("run_deepvariant")  # No local runner in the isolated PATH.
     monkeypatch.setattr(sys, "platform", "win32")
+    # The real one can't search a simulated Windows PATH.
+    monkeypatch.setattr("shutil.which", lambda name: None)
     with pytest.raises(WGSExtractError, match="Windows"):
         fast_run_wgsextract(
             "call", "small", "--caller", "deepvariant", "--input", "missing.bam"

@@ -720,6 +720,7 @@
 "next.access.viewer.onDesktop" = "Ouvrez le visualiseur de génomes sur l’ordinateur qui exécute l’application ou téléchargez les fichiers depuis la bibliothèque ou un résultat."  # i18n-source-hash:0568c1f9
 "next.access.viewer.person" = "Personne"  # i18n-source-hash:8c41ae88
 "next.access.viewer.presets" = "Aller à"  # i18n-source-hash:cfd6869b
+"next.access.viewer.problems.cliUpdateRequired" = "Le visualiseur n’a pas lancé ses outils : les programmes WGS Extract installés sont trop anciens pour les vérifier sous Windows ARM64. Lancez la configuration pour mettre à jour les programmes, puis réessayez."  # i18n-source-hash:9802d191
 "next.access.viewer.problems.headerToolMissing" = "Impossible de lire l’en-tête de ce fichier. Vérifiez le fichier et vos programmes installés."  # i18n-source-hash:4c0c6789
 "next.access.viewer.problems.indexMissing" = "Ce fichier n'a pas d'index. Faites un index à côté du fichier afin que le spectateur puisse sauter vers une région."  # i18n-source-hash:134e9143
 "next.access.viewer.problems.libraryUnavailable" = "Le spectateur ne pouvait pas ouvrir cette piste. Essayez encore, ou vérifiez-la dans la bibliothèque."  # i18n-source-hash:e493ec8a

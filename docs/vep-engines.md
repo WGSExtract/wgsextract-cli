@@ -84,6 +84,34 @@ one chromosome's VCF needs about 1 GB. A 16 GB computer runs a whole genome;
 8 GB is not enough. `data get vep` refuses a cache folder without room for the
 build, and `data get vep` and `annotate vep` report a memory preflight.
 
+### Building the full GRCh38 cache with 8 GiB free
+
+When less than 12 GiB is available, `data get vep` budgets 8 GiB for the
+human GRCh38 vep-rs cache with known variants. It builds transcripts for
+groups of chromosomes, then adds known variants in a separate process.
+On Windows, the budget uses the lowest available reading for free RAM
+and the remaining commit limits for the system, job and process.
+With less than 8 GiB, preflight warns that memory is low. With 12 GiB or
+more, or if available memory is unknown, it keeps the single pass and
+12 GiB budget. `--no-variations` still omits known variants.
+
+Full Ensembl 116 builds on Linux x64, two CPUs per build, no swap.
+The builds shared a host. Times include cache verification but exclude
+downloads. Peak disk includes staged inputs and the output cache.
+
+| Build | Memory cap and cgroup peak | Peak anonymous memory | Peak disk | Wall time |
+| --- | ---: | ---: | ---: | ---: |
+| Single pass | 8 GiB | 7.41 GiB | 23.41 GiB | Stopped at 2 min 59 s while loading ClinVar |
+| Single pass | 10 GiB | 9.12 GiB | 34.00 GiB | 71 min 33 s |
+| Staged | 8 GiB | 4.92 GiB | 34.00 GiB | 74 min 49 s |
+| Staged | 10 GiB | 4.92 GiB | 34.00 GiB | 73 min 41 s |
+
+The cgroup peak includes the filesystem cache. We sampled anonymous
+memory once per second. All three completed caches had identical checksums
+for all 3,016 files. Offline annotation with the single-pass and staged
+caches gave identical decoded VCF records for 519 HG002 calls and for all
+4,048,342 records in the HG002 GIAB v4.2.1 GRCh38 benchmark.
+
 ## The vep-rs cache
 
 `data get vep` (engine vep-rs) downloads Ensembl's GFF3 gene set, protein and

@@ -143,31 +143,52 @@ def test_windows_arm64_pins_notice_version_or_build_string_drift(
     assert {name for name in pins if pins[name] != builds[name]} == changed
 
 
+MEM2_PATH_SOURCES = {
+    "src/FMI_search.h",
+    "src/FMI_search.cpp",
+    "src/bntseq.cpp",
+    "src/fastmap.cpp",
+}
+
+
 @pytest.mark.parametrize(
     ("package", "sources"),
     [
-        (
-            "bwa-mem2",
-            {
-                "src/FMI_search.h",
-                "src/FMI_search.cpp",
-                "src/bntseq.cpp",
-                "src/fastmap.cpp",
-            },
-        ),
-        ("bwa", {"bntseq.c", "bwase.c", "bwape.c"}),
+        ("windows/recipes/bwa-mem2", MEM2_PATH_SOURCES),
+        ("windows-arm64/recipes/bwa-mem2", MEM2_PATH_SOURCES),
+        ("windows/recipes/bwa", {"bntseq.c", "bwase.c", "bwape.c"}),
+        ("windows/recipes/wgse-bwa", {"bntseq.c", "bwase.c", "bwape.c"}),
+        ("windows-arm64/recipes/bwa", {"bntseq.c", "bwase.c", "bwape.c"}),
         ("wgse-bwa", {"bntseq.c", "bwase.c", "bwape.c"}),
     ],
 )
-def test_2993_3000_aligner_index_paths_have_no_fixed_buffers(package, sources):
-    recipe = PACKAGING / "windows/recipes" / package / "recipe.yaml"
+def test_2993_3000_3058_aligner_index_paths_have_no_fixed_buffers(package, sources):
+    recipe = PACKAGING / package / "recipe.yaml"
     source = yaml.safe_load(recipe.read_text(encoding="utf-8"))["source"]
     patches = [
         (recipe.parent / patch).resolve()
         for item in (source if isinstance(source, list) else [source])
-        for patch in item.get("patches", [])
+        for patch in [*item.get("patches", []), item.get("path", "")]
         if patch.endswith("-length-sized-index-paths.patch")
     ]
     assert len(patches) == 1, f"{package} must size index paths from their length"
     text = patches[0].read_text(encoding="utf-8")
     assert sources <= set(re.findall(r"^\+\+\+ b/(\S+)", text, re.M))
+
+
+@pytest.mark.parametrize("package", ["bwa", "bwa-mem2"])
+def test_3058_arm64_aligner_packages_pass_the_path_gate(package):
+    build = PACKAGING / "windows-arm64/recipes" / package / "build.ps1"
+    script = build.read_text(encoding="utf-8")
+    assert "native_paths.py" in script
+    if package == "bwa-mem2":
+        # This recipe applies its index patches itself, in this order.
+        assert re.search(r"0002-index64\S+ \"0003-length-sized-index-paths\"", script)
+
+
+def test_3058_wgse_bwa_source_builds_apply_the_path_patch_and_gate():
+    root = PACKAGING.parent
+    cmake = (root / "native/bwa/CMakeLists.txt").read_text(encoding="utf-8")
+    assert "0003-length-sized-index-paths.patch" in cmake
+    for script in ("packaging/wgse-bwa/build.sh", "scripts/macos-build/aligners.sh"):
+        assert "native_paths.py" in (root / script).read_text(encoding="utf-8")

@@ -720,6 +720,7 @@
 "next.access.viewer.onDesktop" = "Abra o visualizador de genomas no computador que executa o aplicativo ou baixe os arquivos da biblioteca ou dos resultados."  # i18n-source-hash:0568c1f9
 "next.access.viewer.person" = "Pessoa"  # i18n-source-hash:8c41ae88
 "next.access.viewer.presets" = "Saltar para"  # i18n-source-hash:cfd6869b
+"next.access.viewer.problems.cliUpdateRequired" = "O visualizador não iniciou suas ferramentas: os programas do WGS Extract instalados são antigos demais para verificá-las no Windows ARM64. Execute a Configuração para atualizar os programas e tente novamente."  # i18n-source-hash:9802d191
 "next.access.viewer.problems.headerToolMissing" = "Não foi possível ler o cabeçalho deste arquivo. Verifique o arquivo e os programas instalados."  # i18n-source-hash:4c0c6789
 "next.access.viewer.problems.indexMissing" = "Este arquivo não tem índice. Faça um índice ao lado do arquivo para que o visualizador possa saltar para uma região."  # i18n-source-hash:134e9143
 "next.access.viewer.problems.libraryUnavailable" = "O visualizador não pôde abrir esta faixa. Tente novamente, ou verifique-a na Biblioteca."  # i18n-source-hash:e493ec8a

@@ -44,7 +44,12 @@ from wgsextract_cli import api
 from wgsextract_cli.api.data import DataGetParams
 from wgsextract_cli.api.health import HealthAcmgParams
 from wgsextract_cli.api.ref import RefStatusParams
-from wgsextract_cli.core import _acmg_data_plan, _acmg_data_tools, acmg_data
+from wgsextract_cli.core import (
+    _acmg_data_build,
+    _acmg_data_plan,
+    _acmg_data_tools,
+    acmg_data,
+)
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import UsageError
 
@@ -844,6 +849,27 @@ def test_revel_is_cut_one_chromosome_at_a_time(tmp_path):
         part.unlink()
 
     assert present == [0, 0]  # nothing left waiting when the next is started
+
+
+def test_spliceai_manifest_rehashes_after_same_size_rewrite(tmp_path: Path) -> None:
+    data = (FIXTURES / "spliceai.vcf").read_text(encoding="utf-8")
+    data = data.replace("##INFO=", "##reference=GRCh38\n##INFO=", 1)
+    path = tmp_path / "spliceai.vcf.gz"
+    fast_bgzip_index_text(path, data)
+    plan = _acmg_data_plan.Plan(tmp_path, tmp_path, "116", ["chr1"], path)
+    _acmg_data_build._Build(plan, None, lambda _: None).prepare_spliceai()
+    before = path.stat()
+
+    # BGZF's MTIME field isn't used by the index and is always four bytes.
+    with path.open("r+b") as stream:
+        stream.seek(4)
+        stream.write(b"\x01\x00\x00\x00")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    run = _acmg_data_build._Build(plan, None, lambda _: None)
+    run.prepare_spliceai()
+
+    entry = run.manifest["sources"]["spliceai"]["files"][path.name]
+    assert entry["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 @needs_fastvep

@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 
+from wgsextract_cli.core.process_registry import launch_program
 from wgsextract_cli.core.utils import WGSExtractError
 
 WINDOWS_VERIFIER_HINT = (
@@ -57,7 +58,8 @@ def _can_verify(keygen: Path, _file: tuple[int, int, int], _period: int) -> bool
         signature.write_bytes(_PROBE_SIGNATURE.encode("ascii"))
         with message.open("rb") as stdin:
             try:
-                result = subprocess.run(
+                result = launch_program(
+                    subprocess.run,
                     [
                         keygen,
                         "-Y",
@@ -82,7 +84,8 @@ def keygen_description(keygen: Path) -> str:
     version = "version unavailable"
     try:
         if ssh.is_file():
-            result = subprocess.run(
+            result = launch_program(
+                subprocess.run,
                 [ssh, "-V"],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,

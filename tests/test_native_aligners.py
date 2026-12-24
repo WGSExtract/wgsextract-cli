@@ -78,7 +78,7 @@ def _capabilities(tool, **overrides):
         "version": {
             "bwa": "0.7.1",
             "bwa-mem2": "0.5.0",
-            "bwa-mem3": "0.2.0",
+            "bwa-mem3": "0.4.2",
             "minimap2": "0.1.0",
         }[tool],
         "engine": tool,
@@ -729,7 +729,7 @@ os.kill(os.getpid(), signal.SIGSEGV)
 def _linux_wgse_bwa_mem3_capabilities(**overrides):
     """The Linux x86-64 wgse-bwa-mem3 package's capabilities (#674)."""
     document = {
-        "version": "0.4.0",
+        "version": "0.4.2",
         "metal_available": False,
         "metal_hardware_supported": False,
         "cuda_available": True,

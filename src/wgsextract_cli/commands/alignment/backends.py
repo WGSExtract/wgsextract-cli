@@ -21,9 +21,11 @@ from wgsextract_cli.core.alignment.fastq import (
     check_primary_reads,
 )
 from wgsextract_cli.core.alignment.memory import (
+    ONT_BATCH_ARGS,
     available_memory,
     check_mapping_memory,
     estimate_mapping_memory,
+    needs_small_ont_batch,
     windows_available_commit,
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header
@@ -77,7 +79,13 @@ from .output import (
     record_alignment,
     run_streamed_alignment,
 )
-from .read_groups import _ultima_read_group, read_group, ultima_read_groups
+from .read_groups import (
+    _ultima_read_group,
+    read_group,
+    read_group_platform,
+    read_type_description,
+    ultima_read_groups,
+)
 from .reads import (
     LONG_READ_TAGS,
     _is_alignment_file,
@@ -353,6 +361,14 @@ def plan_minimap2_index(job: AlignJob, ref: str | None) -> None:
     native = find_native_aligner("minimap2", job.native_aligners, probe=True)
     job.saved_index = select_index(ref, preset, native)
     job.index_rejected = job.saved_index is None
+    job.small_ont_batch = (
+        job.saved_index is not None
+        and native is None
+        and preset == "map-ont"
+        and job.platform in {"ont", "nanopore"}
+        and not job.r2
+        and needs_small_ont_batch()
+    )
     if job.saved_index:
         current_result().provenance.params["minimap2_index"] = (
             job.saved_index.parameters()
@@ -571,6 +587,9 @@ def align_minimap2(
                 start()
 
         before_write = start_fallback
+    small_ont_batch = (
+        job.small_ont_batch and saved is not None and aligner.native is None
+    )
     # realign checked a chunked alignment's disk space, chunk by chunk.
     if not job.chunks and not upstream:
         preflight_resources(
@@ -586,6 +605,7 @@ def align_minimap2(
                 aligner="minimap2",
                 preset=preset,
                 saved_index=saved is not None,
+                small_ont_batch=small_ont_batch,
                 samblaster=duplicates == "samblaster",
                 reads=read_count,
                 platform=job.platform,
@@ -606,6 +626,7 @@ def align_minimap2(
         read_length=read_length,
         preset=preset,
         saved_index=saved is not None,
+        small_ont_batch=small_ont_batch,
         additional_ram_bytes=additional_ram_bytes,
     ):
         raise StreamingMemoryUnavailable("Collation exceeds available alignment RAM")
@@ -621,6 +642,7 @@ def align_minimap2(
         read_length=read_length,
         preset=preset,
         saved_index=saved is not None,
+        small_ont_batch=small_ont_batch,
         input_bytes=input_bytes,
         additional_ram_bytes=additional_ram_bytes,
         gpu_bytes=gpu_bytes,
@@ -646,7 +668,7 @@ def align_minimap2(
             reads = "-"
     align_cmd += [
         "-R",
-        read_group(setup.stem, job.sample, job.platform, description),
+        read_group(setup.stem, job.sample, read_group_platform(job), description),
     ]
     if job.chunks and upstream and _is_alignment_file(setup.r1):
         try:
@@ -660,6 +682,7 @@ def align_minimap2(
                 threads=setup.threads,
                 memory=setup.sort_budget,
                 mapper=align_cmd,
+                small_ont_batch=small_ont_batch,
                 saved_index=saved,
                 prepare_private_index=use_fasta,
                 compression_threads=setup.compression_threads,
@@ -692,6 +715,7 @@ def align_minimap2(
                     )
                     plan_minimap2_index(upstream_job, setup.ref)
                     chunked.saved_index = upstream_job.saved_index
+                    chunked.small_ont_batch = upstream_job.small_ont_batch
                     if not chunked.saved_index:
                         use_fasta()
             aligner.announce()
@@ -709,6 +733,7 @@ def align_minimap2(
     def map_reads(start_mapping: Callable[[], None] | None) -> None:
         run_streamed_alignment(
             align_cmd
+            + (list(ONT_BATCH_ARGS) if small_ont_batch and saved else [])
             + [str(saved.path) if saved else setup.ref, reads]
             + ([job.r2] if job.r2 and not upstream else []),
             out_bam,
@@ -797,7 +822,14 @@ def align_pbmm2(job: AlignJob) -> None:
     if job.is_fastq_input:
         cmd.append("--unmapped")
     if setup.r1.lower().endswith((".fastq", ".fastq.gz", ".fq", ".fq.gz")):
-        cmd.extend(["--rg", f"@RG\\tID:{setup.stem}\\tSM:{sample}"])
+        read_type = read_type_description(read_group_platform(job))
+        cmd.extend(
+            [
+                "--rg",
+                f"@RG\\tID:{setup.stem}\\tSM:{sample}"
+                + (f"\\tDS:{read_type}" if read_type else ""),
+            ]
+        )
     try:
         if not atomic_outputs_enabled():
             for index in retired_alignment_indexes(Path(out_bam)):

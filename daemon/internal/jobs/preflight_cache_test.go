@@ -455,7 +455,7 @@ print(json.dumps({"ok": True, "data": data}))
 		pctx1 := PreflightContext{
 			Allowed:              []string{allowedDir},
 			WorkingCopyOverrides: map[string]any{"nested": nested},
-			ExpectedIdentity:     &ArtifactIdentity{Dev: 1, Ino: 2, Size: 10, MtimeNs: 20},
+			ExpectedIdentity:     &ArtifactIdentity{Dev: 1, Ino: "2", Size: 10, MtimeNs: 20},
 		}
 		pctx2 := PreflightContext{Allowed: []string{allowedDir}}
 

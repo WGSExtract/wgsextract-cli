@@ -56,6 +56,9 @@ _INDEX_PARTS = {
     "wgse-bwa-mem2": ((".bwt.2bit.64", ".pac"), 3.5),
     # bwa-mem3 maps with bwa-mem2's index but without its .0123 file.
     "bwa-mem3": ((".bwt.2bit.64", ".pac"), 3.5),
+    # Checkpoints halve, and stride-16 packed suffix samples take less
+    # than half the space. Keep the full packed reference (0.25 bytes/base).
+    "bwa-mem3-compact": ((".bwt.2bit.64", ".pac"), 1.875),
 }
 _ALIGNER_WORKING_BYTES = 2 * _GIB
 _H2_INPUT_READS = 679_639_896
@@ -112,6 +115,12 @@ _MINIMAP2_BATCH_BYTES = 5 * _GIB // 2
 # That is about 5.4 bytes per batched base, so read files smaller than about
 # 30 MB (DECODED_BYTES_PER_INPUT_BYTE) fill one smaller batch. The same bound
 # caps the threads' work, which only grows as reads arrive.
+
+# Saved hs38, upstream map-ont: two full 500M batches peaked at 10.91 GiB
+# committed. Add 15% and round up, covering the earlier 12.6 GiB genome peak.
+# Credit only the 1 GiB saving seen even on the smaller slice.
+ONT_BATCH_ARGS = ("-K", "10M")
+_ONT_DEFAULT_BUDGET = 13 * _GIB
 # gzip/BGZF stores a FASTA's bases in at least 0.2 bytes each.
 _FASTA_GZ_BASES_PER_BYTE = 5
 _MINIMAP2_THREAD_BYTES = _GIB // 2
@@ -279,6 +288,15 @@ def windows_available_commit() -> int | None:
     return int(status.available_commit) if query(ctypes.byref(status)) else None
 
 
+def needs_small_ont_batch() -> bool:
+    """Compare available RAM and Windows commit headroom with the mapper peak."""
+    limits = windows_commit_limits()
+    return any(
+        budget is not None and budget < _ONT_DEFAULT_BUDGET
+        for budget in (available_memory(), limits.system, limits.job, limits.process)
+    )
+
+
 def _working_memory(
     aligner: str,
     threads: int,
@@ -290,7 +308,7 @@ def _working_memory(
         raise ValueError("read_length must be finite and positive")
     if threads < 1:
         raise ValueError("threads must be positive")
-    if aligner == "bwa-mem3":
+    if aligner in {"bwa-mem3", "bwa-mem3-compact"}:
         return _BWA_MEM3_WORKING_BYTES
     if aligner != "bwa":
         return _ALIGNER_WORKING_BYTES
@@ -336,6 +354,7 @@ def _minimap2_memory(
     input_bytes: int | None,
     read_length: float | None = None,
     saved_index: bool = False,
+    small_ont_batch: bool = False,
 ) -> tuple[int, int, int]:
     """(resident index, the build's scratch beyond it, mapping's working
     memory beyond it) for minimap2. An unknown preset gets the largest index.
@@ -358,6 +377,8 @@ def _minimap2_memory(
     if saved_index and preset in _MINIMAP2_LOAD_BYTES_PER_BASE:
         build = math.ceil(bases * _MINIMAP2_LOAD_BYTES_PER_BASE[preset])
     batch = _MINIMAP2_BATCH_BYTES
+    if small_ont_batch and saved_index and preset == "map-ont":
+        batch -= _GIB
     per_thread: float = _MINIMAP2_THREAD_BYTES
     if _long_read_preset(preset):
         length = read_length or _LONG_READ_CALIBRATION_LENGTH
@@ -460,6 +481,7 @@ def estimate_mapping_memory(
     read_length: float | None = None,
     preset: str | None = None,
     saved_index: bool = False,
+    small_ont_batch: bool = False,
     input_bytes: int | None = None,
     gpu_bytes: int = 0,
     dense_sa_bytes: int = 0,
@@ -480,7 +502,13 @@ def estimate_mapping_memory(
     if aligner == "minimap2":
         long_read = _long_read_preset(preset)
         index, build, mapping = _minimap2_memory(
-            bases, preset, mapper_threads, input_bytes, read_length, saved_index
+            bases,
+            preset,
+            mapper_threads,
+            input_bytes,
+            read_length,
+            saved_index,
+            small_ont_batch,
         )
         # A GPU backend's buffers are set up before the index builds or loads.
         build += gpu_bytes
@@ -521,9 +549,10 @@ def estimate_mapping_memory(
     index = int(bases * bytes_per_base)
     if ref:
         try:
-            index = sum(
-                append_suffix(ref, suffix).stat().st_size for suffix in suffixes
-            )
+            parts = [append_suffix(ref, suffix).stat().st_size for suffix in suffixes]
+            if aligner == "bwa-mem3-compact":
+                parts[0] = (parts[0] + 1) // 2
+            index = sum(parts)
         except OSError:
             pass
     result = MappingMemory(
@@ -559,6 +588,7 @@ def check_mapping_memory(
     additional_ram_bytes: int = 0,
     preset: str | None = None,
     saved_index: bool = False,
+    small_ont_batch: bool = False,
     input_bytes: int | None = None,
     gpu_bytes: int = 0,
     dense_sa_bytes: int = 0,
@@ -577,6 +607,7 @@ def check_mapping_memory(
             threads=threads,
             alignment_threads=alignment_threads,
             saved_index=saved_index,
+            small_ont_batch=small_ont_batch,
             memory=memory,
             samblaster=samblaster,
             reads=reads,
@@ -631,7 +662,7 @@ def check_mapping_memory(
             " No reliable input read count was available; using a 680-million-read "
             "fallback. Larger inputs may need more."
         )
-    if aligner in {"bwa-mem2", "wgse-bwa-mem2"} or required:
+    if aligner in {"bwa-mem2", "wgse-bwa-mem2", "bwa-mem3-compact"} or required:
         raise WGSExtractError(message + " Use --aligner bwa for its smaller index.")
     if aligner == "minimap2" and not saved_index:
         message += (
