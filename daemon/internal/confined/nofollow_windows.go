@@ -37,6 +37,8 @@ const (
 	winDriveFixed                   = 3
 	winDriveCDROM                   = 5
 	winDriveRAMDisk                 = 6
+	winVolumeNameNT                 = 0x2
+	winVolumeNameNone               = 0x4
 	winErrSharingViolation          = syscall.Errno(32)
 	winErrReparsePoint              = syscall.Errno(4390)
 	winErrCantAccessFile            = syscall.Errno(1920)
@@ -58,6 +60,7 @@ var (
 	procGetFileType                 = kernel32.NewProc("GetFileType")
 	procGetFileInformationByHandleE = kernel32.NewProc("GetFileInformationByHandleEx")
 	procSetFileInformationByHandle  = kernel32.NewProc("SetFileInformationByHandle")
+	procGetFinalPathNameByHandleW   = kernel32.NewProc("GetFinalPathNameByHandleW")
 )
 
 type unicodeString struct {
@@ -436,6 +439,35 @@ func openVerifiedWindowsRoot(parent *os.File) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
+	return reopenWindowsRoot(parent, parentMeta)
+}
+
+func finalPathFromHandle(f *os.File, volumeName uintptr) (string, bool) {
+	buf := make([]uint16, syscall.MAX_LONG_PATH)
+	n, _, _ := procGetFinalPathNameByHandleW.Call(
+		f.Fd(), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), volumeName,
+	)
+	runtime.KeepAlive(f)
+	if n == 0 || n >= uintptr(len(buf)) {
+		return "", false
+	}
+	return syscall.UTF16ToString(buf[:n]), true
+}
+
+// sameVolumeRoot recognises a drive's top folder, which has no file ID on FAT32
+// and exFAT. The volume's device name identifies it because a volume has one root.
+func sameVolumeRoot(a, b *os.File) bool {
+	for _, f := range []*os.File{a, b} {
+		if path, ok := finalPathFromHandle(f, winVolumeNameNone); !ok || path != `\` {
+			return false
+		}
+	}
+	left, leftOK := finalPathFromHandle(a, winVolumeNameNT)
+	right, rightOK := finalPathFromHandle(b, winVolumeNameNT)
+	return leftOK && rightOK && left == right
+}
+
+func reopenWindowsRoot(parent *os.File, parentMeta FileMeta) (*os.Root, error) {
 	root, err := os.OpenRoot(parent.Name())
 	if err != nil {
 		return nil, err
@@ -447,10 +479,25 @@ func openVerifiedWindowsRoot(parent *os.File) (*os.Root, error) {
 		return nil, err
 	}
 	dotMeta, merr := fileHandleMeta(dot)
+	parentID, parentOK := parentMeta.CompleteID()
+	dotID, dotOK := dotMeta.CompleteID()
+	var verifyErr error
+	switch {
+	case merr != nil:
+		verifyErr = merr
+	case parentOK && dotOK:
+		if parentID != dotID {
+			verifyErr = ErrSymlink
+		}
+	case !parentOK && !dotOK && sameVolumeRoot(parent, dot):
+		// A volume can have only one top folder.
+	default:
+		verifyErr = ErrUnknownIdentity
+	}
 	_ = dot.Close()
-	if merr != nil || dotMeta.Dev != parentMeta.Dev || dotMeta.Ino != parentMeta.Ino {
+	if verifyErr != nil {
 		_ = root.Close()
-		return nil, ErrSymlink
+		return nil, verifyErr
 	}
 	return root, nil
 }

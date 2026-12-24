@@ -87,8 +87,7 @@ type DetectedPhoto struct {
 	MtimeMs     int64
 	ETag        string
 	Removable   bool
-	Dev         uint64
-	Ino         uint64
+	id          confined.ObjectID
 	CtimeNs     int64
 	BirthTimeNs int64
 }
@@ -186,11 +185,14 @@ func SniffImageType(head []byte) string {
 
 // PhotoETag computes the stable 32-hex content-version token matching photo_etag() in Python.
 func PhotoETag(meta confined.FileMeta) string {
+	if !meta.ObjectID().Valid() {
+		return ""
+	}
 	identityNs := meta.BirthTimeNs
 	if identityNs == 0 {
 		identityNs = meta.CtimeNs
 	}
-	version := fmt.Sprintf("(%d, %d, %d, %d, %d)", meta.Dev, meta.Ino, meta.Size, meta.MtimeNs, identityNs)
+	version := fmt.Sprintf("(%d, %s, %d, %d, %d)", meta.Dev, meta.FileIDText(), meta.Size, meta.MtimeNs, identityNs)
 	sum := sha256.Sum256([]byte(version))
 	return hex.EncodeToString(sum[:])[:32]
 }
@@ -326,8 +328,19 @@ func DetectPersonPhotoWithLimit(
 	maxEntries int,
 	isOnlineOnly func(context.Context, string) (bool, error),
 ) *DetectedPhoto {
+	photo, _ := detectPersonPhotoWithLimit(ctx, folder, personName, maxEntries, isOnlineOnly)
+	return photo
+}
+
+func detectPersonPhotoWithLimit(
+	ctx context.Context,
+	folder string,
+	personName string,
+	maxEntries int,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) (*DetectedPhoto, error) {
 	if folder == "" {
-		return nil
+		return nil, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -339,13 +352,13 @@ func DetectPersonPhotoWithLimit(
 	cleaned := filepath.Clean(folder)
 	dirFD, err := confined.OpenDirNoFollow(cleaned)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer dirFD.Close()
 
 	names, truncated, err := readDirNamesBounded(ctx, dirFD, maxEntries)
 	if err != nil || truncated || len(names) == 0 {
-		return nil
+		return nil, nil
 	}
 	return detectPersonPhotoInDirFD(ctx, dirFD, cleaned, personName, names, isOnlineOnly)
 }
@@ -374,7 +387,8 @@ func detectPersonPhotoFromCandidates(
 	}
 	defer dirFD.Close()
 
-	return detectPersonPhotoInDirFD(ctx, dirFD, cleaned, personName, names, isOnlineOnly)
+	photo, _ := detectPersonPhotoInDirFD(ctx, dirFD, cleaned, personName, names, isOnlineOnly)
+	return photo
 }
 
 func detectPersonPhotoInDirFD(
@@ -384,7 +398,7 @@ func detectPersonPhotoInDirFD(
 	personName string,
 	names []string,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) *DetectedPhoto {
+) (*DetectedPhoto, error) {
 	personKeys := personPhotoNameKeys(folder, personName)
 	type candidate struct {
 		name     string
@@ -395,7 +409,7 @@ func detectPersonPhotoInDirFD(
 	var cands []candidate
 	for _, name := range names {
 		if ctx.Err() != nil {
-			return nil
+			return nil, nil
 		}
 		rank, ok := eligiblePhotoRank(name, personKeys)
 		if !ok {
@@ -412,7 +426,7 @@ func detectPersonPhotoInDirFD(
 		cands = append(cands, candidate{name: name, rank: rank, mtimeKey: mtimeKey, meta: meta})
 	}
 	if len(cands) == 0 {
-		return nil
+		return nil, nil
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if cands[i].rank[0] != cands[j].rank[0] {
@@ -431,9 +445,10 @@ func detectPersonPhotoInDirFD(
 		return cands[i].name < cands[j].name
 	})
 
+	var identityErr error
 	for _, cand := range cands {
 		if ctx.Err() != nil {
-			return nil
+			return nil, nil
 		}
 		meta := cand.meta
 		fullPath := filepath.Join(folder, cand.name)
@@ -454,7 +469,10 @@ func detectPersonPhotoInDirFD(
 			if merr != nil || !om.IsRegular || om.IsOnlineOnly || om.Size <= 0 || om.Size > MaxPhotoBytes {
 				return confined.ErrNotRegular
 			}
-			if om.Dev != meta.Dev || om.Ino != meta.Ino || om.Size != meta.Size || om.MtimeNs != meta.MtimeNs {
+			if !om.ObjectID().Valid() || !meta.ObjectID().Valid() {
+				return confined.ErrUnknownIdentity
+			}
+			if !om.SameObject(meta) || om.Size != meta.Size || om.MtimeNs != meta.MtimeNs {
 				return confined.ErrNotRegular
 			}
 			buf := make([]byte, PhotoSniffBytes)
@@ -471,6 +489,9 @@ func detectPersonPhotoInDirFD(
 			return nil
 		})
 		if readErr != nil || sniffed == "" {
+			if errors.Is(readErr, confined.ErrUnknownIdentity) {
+				identityErr = readErr
+			}
 			continue
 		}
 		return &DetectedPhoto{
@@ -482,13 +503,12 @@ func detectPersonPhotoInDirFD(
 			MtimeMs:     openMeta.MtimeNs / 1_000_000,
 			ETag:        PhotoETag(openMeta),
 			Removable:   isUploadPhotoName(cand.name),
-			Dev:         openMeta.Dev,
-			Ino:         openMeta.Ino,
+			id:          openMeta.ObjectID(),
 			CtimeNs:     openMeta.CtimeNs,
 			BirthTimeNs: openMeta.BirthTimeNs,
-		}
+		}, nil
 	}
-	return nil
+	return nil, identityErr
 }
 
 // folderPhotoLocks serializes photo writes and removals per canonical folder path.
@@ -651,7 +671,10 @@ func (s *Service) OpenPersonPhoto(ctx context.Context, personID string, snapOpts
 	if err != nil {
 		return nil, err
 	}
-	detected := DetectPersonPhotoWithLimit(ctx, target.owner, target.personName, target.maxEntries, target.isOnlineOnly)
+	detected, detectErr := detectPersonPhotoWithLimit(ctx, target.owner, target.personName, target.maxEntries, target.isOnlineOnly)
+	if detectErr != nil {
+		return nil, mapPhotoOpenError(detectErr)
+	}
 	if detected == nil {
 		return nil, &APIError{
 			Status:  http.StatusNotFound,
@@ -701,7 +724,12 @@ func (s *Service) OpenPersonPhoto(ctx context.Context, personID string, snapOpts
 			_ = f.Close()
 			return confined.ErrNotRegular
 		}
-		if meta.Dev != detected.Dev || meta.Ino != detected.Ino || meta.Size != detected.SizeBytes ||
+		id, ok := meta.CompleteID()
+		if !ok {
+			_ = f.Close()
+			return confined.ErrUnknownIdentity
+		}
+		if id != detected.id || meta.Size != detected.SizeBytes ||
 			meta.MtimeNs != detected.MtimeNs || PhotoETag(meta) != detected.ETag {
 			_ = f.Close()
 			return errPhotoChanged
@@ -721,7 +749,11 @@ func (s *Service) OpenPersonPhoto(ctx context.Context, personID string, snapOpts
 			return serr
 		}
 		afterMeta, aerr := confined.FileHandleMeta(f)
-		if aerr != nil || afterMeta.Dev != meta.Dev || afterMeta.Ino != meta.Ino ||
+		if aerr == nil && !afterMeta.ObjectID().Valid() {
+			_ = f.Close()
+			return confined.ErrUnknownIdentity
+		}
+		if aerr != nil || !afterMeta.SameObject(meta) ||
 			afterMeta.Size != meta.Size || afterMeta.MtimeNs != meta.MtimeNs || afterMeta.CtimeNs != meta.CtimeNs {
 			_ = f.Close()
 			return errPhotoChanged
@@ -789,8 +821,12 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 		return nil, mapPhotoWriteError(werr, "Could not save person photo.")
 	}
 	savedMeta, serr := confined.StatChildNoFollow(dirFD, targetName)
+	savedID, hasSavedID := savedMeta.CompleteID()
 	if serr != nil || savedMeta.IsSymlink || !savedMeta.IsRegular {
 		return nil, &APIError{Status: http.StatusInternalServerError, Code: "io_error", Message: "Could not verify saved person photo."}
+	}
+	if !hasSavedID {
+		return nil, mapPhotoWriteError(confined.ErrUnknownIdentity, "")
 	}
 
 	savedDetected := DetectedPhoto{
@@ -802,8 +838,7 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 		MtimeMs:     savedMeta.MtimeNs / 1_000_000,
 		ETag:        PhotoETag(savedMeta),
 		Removable:   true,
-		Dev:         savedMeta.Dev,
-		Ino:         savedMeta.Ino,
+		id:          savedID,
 		CtimeNs:     savedMeta.CtimeNs,
 		BirthTimeNs: savedMeta.BirthTimeNs,
 	}
@@ -946,8 +981,8 @@ func isSameDetectedPhoto(detected *DetectedPhoto, saved DetectedPhoto) bool {
 	return detected != nil &&
 		strings.EqualFold(detected.RelPath, saved.RelPath) &&
 		detected.MediaType == saved.MediaType &&
-		detected.Dev == saved.Dev &&
-		detected.Ino == saved.Ino &&
+		saved.id.Valid() &&
+		detected.id == saved.id &&
 		detected.SizeBytes == saved.SizeBytes &&
 		detected.MtimeNs == saved.MtimeNs &&
 		detected.ETag == saved.ETag
@@ -962,6 +997,8 @@ func mapPhotoCleanupError(err error) error {
 
 func mapPhotoOpenError(err error) error {
 	switch {
+	case errors.Is(err, confined.ErrUnknownIdentity):
+		return &APIError{Status: http.StatusConflict, Code: "file_identity_unavailable", Message: "The drive did not provide a file ID to verify the person photo."}
 	case errors.Is(err, os.ErrNotExist):
 		return &APIError{Status: http.StatusNotFound, Code: "not_found", Message: "No photo found for this person."}
 	case errors.Is(err, errPhotoChanged), errors.Is(err, confined.ErrFileBusy):
@@ -977,6 +1014,8 @@ func mapPhotoOpenError(err error) error {
 
 func mapPhotoWriteError(err error, fallbackMsg string) error {
 	switch {
+	case errors.Is(err, confined.ErrUnknownIdentity):
+		return &APIError{Status: http.StatusConflict, Code: "file_identity_unavailable", Message: "The drive did not provide a file ID to verify the person photo or its folder."}
 	case errors.Is(err, confined.ErrSymlink), errors.Is(err, confined.ErrOutsideRoot), errors.Is(err, os.ErrPermission):
 		return &APIError{Status: http.StatusForbidden, Code: "path_not_allowed", Message: "Person folder is not accessible for photo edits."}
 	case errors.Is(err, confined.ErrOnlineOnly):
