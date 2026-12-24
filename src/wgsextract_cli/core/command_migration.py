@@ -1222,7 +1222,7 @@ def _write_marker(
         payload["migrated_digests"] = dict(migrated_digests)
     if pending_cohort_repairs:
         normalized_pending = {
-            root: dict(digests)
+            root: digests
             for root, digests in sorted(pending_cohort_repairs.items())
             if digests
         }

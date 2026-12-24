@@ -3017,11 +3017,22 @@ def _digest(number: int) -> str:
 
 @pytest.mark.parametrize("long_paths", [False, True])
 def test_3074_marker_history_stays_below_the_size_every_release_reads(
-    tmp_path: Path, long_paths: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, long_paths: bool
 ) -> None:
-    digests = {_digest(n): _digest(n + 1_000_000) for n in range(25_000, 0, -1)}
+    """Every limit is a hundredth of the real one, so the oversized history that
+    must be cut down stays small. An older writer, without limits, exceeds it."""
+    limit, digest_limit = (8 << 20) // 100, 20_000 // 100
+    for name, value in (
+        ("_MAX_MARKER_WRITE_BYTES", limit),
+        ("_MAX_MARKER_DIGESTS", digest_limit),
+        ("_MAX_MARKER_SKIPPED_FILES", 1_000 // 100),
+    ):
+        real = getattr(command_migration, name, None)
+        assert real is None or real // 100 == value
+        monkeypatch.setattr(command_migration, name, value, raising=False)
+    digests = {_digest(n): _digest(n + 1_000) for n in range(250, 0, -1)}
     folder = "/" + "/".join(["d" * 200] * 15) if long_paths else ""
-    roots = [f"{folder}/genomes/{n}" for n in range(3_000 if long_paths else 10)]
+    roots = [f"{folder}/genomes/{n}" for n in range(30 if long_paths else 10)]
     marker = tmp_path / MARKER_FILENAME
     assert command_migration._write_marker(
         marker,
@@ -3029,13 +3040,13 @@ def test_3074_marker_history_stays_below_the_size_every_release_reads(
             version=_CURRENT, scanned=0, rewritten=0, unchanged=0, skipped=0, roots=()
         ),
         migrated_roots=roots,
-        skipped_files=[f"{folder}/skipped/{n}" for n in range(2_000)],
+        skipped_files=[f"{folder}/skipped/{n}" for n in range(20)],
         missing_roots=[],
         migrated_digests=digests,
         pending_cohort_repairs=dict.fromkeys(roots, digests),
     )
 
-    assert marker.stat().st_size <= 8 << 20
+    assert marker.stat().st_size <= limit
     command_migration.refuse_newer_data(tmp_path)
     saved = command_migration._read_marker(marker)
     assert saved is not None
@@ -3043,7 +3054,7 @@ def test_3074_marker_history_stays_below_the_size_every_release_reads(
         # The newest history survives, and every folder is still owed its repair.
         kept = saved["migrated_digests"]
         assert list(kept.items()) == list(digests.items())[-len(kept) :]
-        assert len(kept) == 20_000
+        assert len(kept) == digest_limit
         assert list(saved["pending_cohort_repairs"]) == sorted(roots)
         assert all(saved["pending_cohort_repairs"].values())
         assert saved["migrated_roots"] == sorted(roots)
