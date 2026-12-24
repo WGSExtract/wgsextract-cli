@@ -132,7 +132,7 @@ Unix tools assume what Windows doesn't give them. The recipes deal with:
   before `main()`, so output matches Linux byte for byte.
 - **Missing POSIX functions.** `compat/` supplies the drand48 family (POSIX's
   exact generator, so BWA's random choices match Linux), `getrusage`, `times`,
-  anonymous `mmap`, `pread`/`pwrite` and `getline`. The header is
+  anonymous and read-only file-backed `mmap`, `pread`/`pwrite` and `getline`. The header is
   force-included (`-include wgse_compat.h`) and the object linked into each tool.
   `pread`/`pwrite` reopen the disk file with the requested access and use an
   independent handle, so sequential I/O on the descriptor keeps its position.
