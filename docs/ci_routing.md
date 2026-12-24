@@ -724,7 +724,10 @@ On shared Linux hosts use
 for generic (substitute `--platform-only` for the native layer).
 The host platform is detected, never overridden; Linux x64 cannot certify ARM64,
 macOS or Windows. All selected tests run locally in full, without CI's
-passed-test cache. Lint, strict typing, changed-file lint, routed docs/site checks
+passed-test cache. Local and remote certification ignore inherited pytest
+options and plugin settings. Use `--workers` or
+`PYTEST_XDIST_AUTO_NUM_WORKERS` to control parallelism without changing test
+selection. Lint, strict typing, changed-file lint, routed docs/site checks
 and the selector's complete affected CI-policy union form the generic layer.
 Windows requires the Python executable's PE machine to match the OS's native
 machine. Native ARM64 qualification runs do not issue Windows x64 attestations.
