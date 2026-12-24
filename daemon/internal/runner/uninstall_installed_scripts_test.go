@@ -38,6 +38,8 @@ func TestRunBundleUninstallRunsTheInstalledScriptsNotTheWorkspaces(t *testing.T)
 		{"old script", installed, "uninstall.sh", 0},
 		{"old manifest names another script", installed, "older.sh", 0},
 		{"installed script missing", "", "uninstall.sh", 1},
+		{"installed script does not parse", "if then {\n", "uninstall.sh", 1},
+		{"installed script exits 2 without the partial code", "exit 2\n", "uninstall.sh", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -71,6 +73,10 @@ func TestRunBundleUninstallRunsTheInstalledScriptsNotTheWorkspaces(t *testing.T)
 			}
 			if _, err := os.Stat(filepath.Join(shared, "ours")); (err == nil) != (tc.wantCode != 0) {
 				t.Fatalf("Setup's file: %v\n%s", err, output.String())
+			}
+			// The ownership records are what a retry works from.
+			if _, err := os.Stat(filepath.Join(workspace, "records")); tc.wantCode != 0 && err != nil {
+				t.Fatalf("cleanup continued after a failed script: %v\n%s", err, output.String())
 			}
 		})
 	}

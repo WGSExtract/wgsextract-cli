@@ -505,5 +505,6 @@ foreach ($runtime in $runtimes) {
 }
 if ($script:incomplete) {
     [Console]::Error.WriteLine("Some of what setup installed could not be removed (see the warnings above).")
-    exit 2
+    # The app reads 10 as "finished, but kept files" (uninstallPartialExitCode).
+    exit 10
 }

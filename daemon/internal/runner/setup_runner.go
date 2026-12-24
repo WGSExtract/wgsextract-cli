@@ -360,6 +360,12 @@ func RunUninstall(
 	return run()
 }
 
+// uninstallPartialExitCode is how an uninstall script says it finished but kept
+// files on purpose. Shells exit 2 for a script that is missing or doesn't parse,
+// before any cleanup, so 2 is a failure like any other code. No release used 2:
+// their scripts exit 1 when something is left, which also stops later removals.
+const uninstallPartialExitCode = 10
+
 func runStepSet(
 	ctx context.Context,
 	steps []SetupStep,
@@ -408,17 +414,6 @@ func runStepSet(
 			}
 		}
 
-		// Some shells exit 2, the code for a partial uninstall, when the script is missing.
-		scriptMissing := false
-		if step.Kind == "bundledScript" || step.Kind == "setupScript" {
-			script, err := ResolvePlatformScriptPath(step.Value, scriptRoot)
-			if err != nil {
-				return SetupSummary{}, err
-			}
-			_, err = os.Stat(script)
-			scriptMissing = os.IsNotExist(err)
-		}
-
 		started := time.Now()
 		stepEnv := MergeEnvironment(nil, cmd.Environment, BundleEnvironment(bundleRoot, opts.UsersWorkspace, opts.AppDataDir))
 		runOpts := RunOptions{
@@ -447,7 +442,7 @@ func runStepSet(
 		status := "failed"
 		if res.ExitCode != nil && *res.ExitCode == 0 {
 			status = "ok"
-		} else if opts.uninstall && !scriptMissing && res.ExitCode != nil && *res.ExitCode == 2 {
+		} else if opts.uninstall && res.ExitCode != nil && *res.ExitCode == uninstallPartialExitCode {
 			status = "partial"
 		} else if step.Optional {
 			status = "warning"

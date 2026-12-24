@@ -23,8 +23,8 @@ func TestRunBundleUninstallPartialStep(t *testing.T) {
 	for name, contents := range map[string]string{
 		"manifest.json":               `{"id":"partial","displayName":"Partial","pages":[{"id":"main","title":"Main","sections":[{"id":"main"}]}],"uninstall":{"steps":[{"id":"cleanup","kind":"setupScript","value":"scripts/cleanup.sh"}]}}`,
 		workspaceSentinelFileName:     workspaceSentinelContents,
-		"scripts/cleanup.sh":          "#!/bin/sh\necho 'Kept shared folder'\nexit 2\n",
-		"scripts/windows/cleanup.ps1": "Write-Output 'Kept shared folder'\nexit 2\n",
+		"scripts/cleanup.sh":          "#!/bin/sh\necho 'Kept shared folder'\nexit 10\n",
+		"scripts/windows/cleanup.ps1": "Write-Output 'Kept shared folder'\nexit 10\n",
 	} {
 		if err := os.WriteFile(filepath.Join(bundle, name), []byte(contents), 0700); err != nil {
 			t.Fatal(err)
@@ -64,8 +64,8 @@ func TestRunBundleUninstallPartialCleanup(t *testing.T) {
 		filepath.Join(bundle, "manifest.json"):                     `{"id":"partial","displayName":"Partial","defaultUsersWorkspace":"~/genomes","pages":["main.json"],"uninstall":{"steps":[{"id":"cleanup","kind":"setupScript","value":"scripts/cleanup.sh"}]}}`,
 		filepath.Join(bundle, "pages", "main.json"):                `{"id":"main","title":"Main","sections":[{"id":"main"}]}`,
 		filepath.Join(bundle, workspaceSentinelFileName):           workspaceSentinelContents,
-		filepath.Join(bundle, "scripts", "cleanup.sh"):             "#!/bin/sh\necho 'Kept shared Pixi home'\nexit 2\n",
-		filepath.Join(bundle, "scripts", "windows", "cleanup.ps1"): "Write-Output 'Kept shared Pixi home'\nexit 2\n",
+		filepath.Join(bundle, "scripts", "cleanup.sh"):             "#!/bin/sh\necho 'Kept shared Pixi home'\nexit 10\n",
+		filepath.Join(bundle, "scripts", "windows", "cleanup.ps1"): "Write-Output 'Kept shared Pixi home'\nexit 10\n",
 		filepath.Join(users, workspaceSentinelFileName):            legacyWorkspaceSentinelContents,
 		filepath.Join(users, "manifest.json"):                      `{"id":"partial","displayName":"Legacy","uninstall":{"steps":[{"id":"legacy","kind":"setupScript","value":"scripts/legacy.sh"}]}}`,
 		filepath.Join(users, "scripts", "legacy.sh"):               "#!/bin/sh\nexit 0\n",
