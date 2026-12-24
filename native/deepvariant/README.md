@@ -778,6 +778,23 @@ This bounded, inference-free fixture covers open, write, buffered final-flush,
 close and line-boundary readback failures. Successful switch TSV and control
 VCF bytes must match the pre-fix run.
 
+Also exercise small-CVO and gVCF `WriteRecord`, not only their final flush:
+
+```sh
+python native/deepvariant/tests/make_examples_dense_fixture.py out/dense-input
+python native/deepvariant/tests/make_examples_write_errors.py "$new" \
+  out/dense-input/reference.fa out/dense-input/reads.bam \
+  "$weights/wgs_small_weights" out/fail_output_write.so out/dense-errors --large
+```
+
+`--large` requires both successful control shards to exceed 1 MiB. The
+fixture produces 18,666 small calls and 37,466 reference records on the
+qualified Linux build. Write faults reach the production `WriteRecord`
+checks; partial faults retain exactly one complete TFRecord. Keep the
+pre-0018 red run and compare successful protobuf contents and final VCF/gVCF
+bytes as above. Failed runs may leave partial companion shards; do not use
+them as successful outputs.
+
 ## Licences
 
 The weights archive includes Google's BSD-3-Clause DeepVariant source notice.
