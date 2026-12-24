@@ -17,6 +17,12 @@ from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from scripts.build_yfull_tree import (
+    MAX_MARKER_DROP_PERCENT,
+    marker_counts,
+    previous_counts,
+    release_tag,
+)
 from scripts.check_lineage_trees import (
     MT_PINS,
     MT_RELEASES,
@@ -28,6 +34,7 @@ from scripts.check_lineage_trees import (
 )
 from scripts.maintainer_files import sha256_file
 
+RIGHTS = ROOT / "src/wgsextract_cli/assets/resource_terms/rights.json"
 Y_INPUTS = (
     "ytree",
     "ybrowse",
@@ -158,6 +165,7 @@ def inventory(folder: Path) -> dict[str, Any]:
 
 def stage_y(args: argparse.Namespace, out: Path, pin: dict[str, Any]) -> dict[str, Any]:
     verify(args.previous, pin["modules"]["tree"]["sha256"])
+    positions_sha = pin["modules"]["positions"]["sha256"]
     build = [
         sys.executable,
         "-m",
@@ -168,6 +176,12 @@ def stage_y(args: argparse.Namespace, out: Path, pin: dict[str, Any]) -> dict[st
         date.fromisoformat(args.ybrowse_date).isoformat(),
         "--release",
         str(args.release),
+        "--previous-positions",
+        str(args.previous_positions.resolve()),
+        "--previous-positions-sha256",
+        positions_sha,
+        "--max-marker-drop-percent",
+        str(args.max_marker_drop_percent),
     ]
     for name in Y_INPUTS:
         build.extend(
@@ -191,7 +205,59 @@ def stage_y(args: argparse.Namespace, out: Path, pin: dict[str, Any]) -> dict[st
     changes = describe_changes(
         y_groups(args.previous), y_groups(primary / f"yfull-tree-{args.version}.tar.gz")
     )
-    return {"entry": entry, "changes": changes, "files": written}
+    old_counts = previous_counts(args.previous_positions, positions_sha)
+    info = read_pins(
+        primary / f"yfull-ybrowse-positions-{args.version}.build_info.json"
+    )
+    new_counts = marker_counts(info)
+    deltas = {
+        kind: {
+            "before": before,
+            "after": new_counts[kind],
+            "delta": new_counts[kind] - before,
+        }
+        for kind, before in old_counts.items()
+    }
+    return {
+        "entry": entry,
+        "changes": changes,
+        "marker_counts": deltas,
+        "max_marker_drop_percent": args.max_marker_drop_percent,
+        "files": written,
+    }
+
+
+def stage_rights(path: Path, entry: dict[str, Any]) -> dict[str, Any]:
+    rights = read_pins(path)
+    records = rights["records"]
+    tree = next(
+        row
+        for row in records
+        if row["catalog"] == "yleaf-tree" and row["entries"] == ["yfull/tree"]
+    )
+    source = entry["modules"]["tree"]["source"]
+    tree.update(
+        source_url=source,
+        license_url=f"{source.rsplit('/ytree/', 1)[0]}/LICENSE.md",
+        attribution=(
+            f"YFull YTree {entry['version']}; converted to WGSE's tree format. "
+            "Retain the supplied LICENSE-YTree.md and identify changes."
+        ),
+    )
+    index = next(
+        i
+        for i, row in enumerate(records)
+        if row["catalog"] == "yleaf-tree" and "yfull/positions" in row["entries"]
+    )
+    positions = records[index]
+    attribution = f"{entry['modules']['positions']['source']} WGSE adapted the snapshot into build-specific marker positions."
+    # Older polarity packs still use their original snapshot.
+    remaining = [name for name in positions["entries"] if name != "yfull/positions"]
+    records[index : index + 1] = [
+        {**positions, "entries": ["yfull/positions"], "attribution": attribution},
+        *([{**positions, "entries": remaining}] if remaining else []),
+    ]
+    return rights
 
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
@@ -202,9 +268,15 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
     )
 
 
-def stage(args: argparse.Namespace) -> None:
+def stage(
+    args: argparse.Namespace,
+    *,
+    y_pins: Path = Y_PINS,
+    mt_pins: Path = MT_PINS,
+    rights: Path = RIGHTS,
+) -> None:
     y = args.tree == "yfull"
-    pins = Y_PINS if y else MT_PINS
+    pins = y_pins if y else mt_pins
     manifest = read_pins(pins)
     pin = manifest["trees"][args.tree]
     current = version_key(pin["version"])
@@ -217,13 +289,19 @@ def stage(args: argparse.Namespace) -> None:
         raise ValueError(
             "Use a new --release number when rebuilding a pinned YTree version"
         )
-    args.output.mkdir(parents=True)
-    result = stage_y(args, args.output, pin) if y else stage_mt(args, args.output, pin)
-    if y and result["entry"]["modules"]["tree"]["url"] == pin["modules"]["tree"]["url"]:
+    if y and any(
+        module["url"].split("/")[-2] == release_tag(args.version, args.release)
+        for module in pin["modules"].values()
+    ):
         raise ValueError(
             "Use a new release number; do not overwrite the shipped release"
         )
-    manifest["trees"][args.tree] = result.pop("entry")
+    args.output.mkdir(parents=True)
+    result = stage_y(args, args.output, pin) if y else stage_mt(args, args.output, pin)
+    entry = result.pop("entry")
+    if y:
+        write_json(args.output / rights.name, stage_rights(rights, entry))
+    manifest["trees"][args.tree] = entry
     write_json(args.output / pins.name, manifest)
     write_json(
         args.output / "review.json",
@@ -253,6 +331,10 @@ def main() -> None:
                 command.add_argument(f"--{name}", required=True, type=Path)
             command.add_argument("--ybrowse-date", required=True)
             command.add_argument("--release", type=int, default=1)
+            command.add_argument("--previous-positions", required=True, type=Path)
+            command.add_argument(
+                "--max-marker-drop-percent", type=float, default=MAX_MARKER_DROP_PERCENT
+            )
         else:
             command.add_argument(
                 "--archive", required=True, type=Path, help="Unmodified upstream ZIP"
@@ -266,6 +348,7 @@ def main() -> None:
         OSError,
         ValueError,
         KeyError,
+        StopIteration,
         ET.ParseError,
         tarfile.TarError,
         zipfile.BadZipFile,

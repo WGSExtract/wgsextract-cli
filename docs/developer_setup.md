@@ -243,7 +243,7 @@ for an explicit encoding.
 
 Check the shipped haplogroup tree pins quarterly and before each minor release.
 The read-only check lists pins offline by default. `--online` requests public
-metadata from GitHub; it sends no sample data and downloads no tree archives.
+metadata from GitHub and Zenodo; it sends no sample data and downloads no tree archives.
 Review each `update available` line. A failed upstream check exits nonzero and
 does not mean the pin is current.
 
@@ -260,10 +260,15 @@ pixi run --locked -e dev python -m scripts.check_lineage_trees --online
    tree and YBrowse modules separate, with their notices and snapshot.
    The export currently lacks the alleles and coordinates needed to add
    T2T-only markers directly; the builder still lifts positions from GRCh38.
-   TheYtree stays out until [#584](https://github.com/WGSExtract/wgsextract-cli/issues/584)
-   establishes permission, a licence and a bulk export. Do not fetch
+   The shipped TheYtree Y-DNA v0.0.26 snapshot is CC BY 4.0
+   ([#584](https://github.com/WGSExtract/wgsextract-cli/issues/584),
+   [#2772](https://github.com/WGSExtract/wgsextract-cli/issues/2772)).
+   The checker looks at its Zenodo record metadata, without assuming an
+   attachment name is a version or that the licence covers live site data.
+   TheYtree is check-only here: review the exact version, its bulk export
+   and its terms before staging any newer snapshot. Do not fetch
    login-gated or unlicensed data.
-2. **Stage Y-DNA.** Download the currently pinned tree archive, check out the
+2. **Stage Y-DNA.** Download the currently pinned tree and positions archives, check out the
    reported revision in a YFullTeam/YTree clone, and point the builder at the
    reference bootstrap chains, indexed reference FASTAs and Yleaf major
    tables. Keep the inputs until review. For a rebuild of a shipped tree
@@ -272,18 +277,23 @@ pixi run --locked -e dev python -m scripts.check_lineage_trees --online
    ```sh
    pixi run --locked -e dev python -m scripts.refresh_lineage_trees yfull \
        --version "$version" --previous "$pinned_tree_archive" \
+       --previous-positions "$pinned_positions_archive" \
        --ytree "$ytree_checkout" --ybrowse "$snapshot_csv" --ybrowse-date "$retrieved" \
        --chains "$reference_library" --major-tables "$major_tables" \
        --ref-hg38 "$grch38_fasta" --ref-hg19 "$hg19_fasta" --ref-t2t "$chm13_fasta" \
        --output out/lineage-refresh/yfull
    ```
 
-   The script checks the previous archive against its shipped pin, runs
-   `build_yfull_tree.py` twice, and compares SHA-256 and size for every output.
-   The new folder contains `release/`, a candidate `trees.json`, and
-   `review.json` with counts and examples of added, removed and reparented
-   haplogroups. Review position coverage and reference polarity in the
-   positions build report. Verify `release/SHA256SUMS` from inside `release/`.
+   The script checks both previous archives against their shipped pins and
+   rejects a drop greater than 10% in resolved positions (one per matched SNP
+   group before reference filters) or final markers on any build. Investigate
+   the snapshot, chains and references before using `--max-marker-drop-percent`
+   for an explained drop. The script runs `build_yfull_tree.py` twice and
+   compares SHA-256 and size for every output. The new folder contains
+   `release/`, candidate `trees.json` and `rights.json`, and `review.json`
+   with marker-count deltas and examples of haplogroup changes. Review
+   reference polarity in the positions build report and verify
+   `release/SHA256SUMS` from inside `release/`.
 3. **Stage mtDNA.** PhyloTree 17, its Forensic Update, FamilyTreeDNA Mitotree
    and YFull MTree use upstream Haplogrep ZIPs directly. Review the upstream
    terms for the release, including PhyloTree's bundled annotations, then
@@ -315,10 +325,12 @@ pixi run --locked -e dev python -m scripts.check_lineage_trees --online
    inventories under `out/`; include a release-note fragment for changed
    shipped data.
 5. **Get owner approval.** Submit the input revisions and licences, both
-   verification reports, sample comparisons, the candidate pin diff, and
+   verification reports, sample comparisons, the candidate pin and rights diffs, and
    the Y-DNA tag and asset names with their hashes. Only the owner may
    publish the Y-DNA release assets. Verify the published bytes against the
-   candidate pins before copying the manifests into the checkout. mtDNA
+   candidate pins before copying the manifests into the checkout. Update
+   `src/wgsextract_cli/assets/resource_terms/rights.json` with the staged YFull source, licence
+   URL and attribution, and check the YBrowse attribution. mtDNA
    updates change pins only. If staging fails, use a new output directory
    after fixing the input; neither script writes shipped files.
 

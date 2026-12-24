@@ -34,14 +34,42 @@ def read_pins(path: Path) -> dict[str, Any]:
     return manifest
 
 
-def github(path: str, *, raw: bool = False) -> bytes:
-    accept = "application/vnd.github.raw+json" if raw else "application/vnd.github+json"
-    request = urllib.request.Request(
-        f"https://api.github.com/repos/{path}", headers={"Accept": accept}
-    )
+def request_metadata(url: str, accept: str = "application/json") -> bytes:
+    request = urllib.request.Request(url, headers={"Accept": accept})
     with urllib.request.urlopen(request, timeout=30) as response:
         body: bytes = response.read()
     return body
+
+
+def github(path: str, *, raw: bool = False) -> bytes:
+    accept = "application/vnd.github.raw+json" if raw else "application/vnd.github+json"
+    return request_metadata(f"https://api.github.com/repos/{path}", accept)
+
+
+def theytree_status(pin: dict[str, Any]) -> str:
+    source = re.fullmatch(r"https://zenodo.org/records/([0-9]+)", pin["source"])
+    if source is None:
+        raise ValueError("TheYtree pin does not identify a Zenodo record")
+    record = json.loads(
+        request_metadata(f"https://zenodo.org/api/records/{source[1]}/versions/latest")
+    )
+    meta = record["metadata"]
+    licence = (meta.get("license") or {}).get("id")
+    url = f"https://zenodo.org/records/{int(record['id'])}"
+    if licence != "cc-by-4.0":
+        return f"upstream licence needs review: {licence!r}; check-only, {url}"
+    version = meta.get("version")
+    if not version:
+        names = ", ".join(item["key"] for item in record.get("files", []))
+        return (
+            f"no declared version; check-only, {url}; listed files: {names or 'none'}"
+        )
+    latest = version_key(version.removeprefix("v"))
+    current = version_key(pin["version"].removeprefix("v"))
+    comparison = (
+        "newer" if latest > current else "older" if latest < current else "current"
+    )
+    return f"{version} ({comparison}; check-only) {url}"
 
 
 def mt_asset_url(tree: str, version: str) -> str:
@@ -85,13 +113,17 @@ def check(*, online: bool, y_pins: Path = Y_PINS, mt_pins: Path = MT_PINS) -> in
     if not online:
         print("Offline: shipped pins only. Use --online to check upstream.")
     failed = False
-    for tree in ("yfull", *MT_RELEASES):
-        pin = (y if tree == "yfull" else mt)[tree]
+    for tree in ("yfull", "theytree", *MT_RELEASES):
+        pin = (y if tree in ("yfull", "theytree") else mt)[tree]
         pinned = pin["version"]
         if not online:
-            print(f"{tree}: {pinned}")
+            suffix = " (CC BY 4.0; check-only)" if tree == "theytree" else ""
+            print(f"{tree}: {pinned}{suffix}")
             continue
         try:
+            if tree == "theytree":
+                print(f"{tree}: {pinned} -> {theytree_status(pin)}")
+                continue
             version, source, digest = upstream(tree)
             current, latest = version_key(pinned), version_key(version)
             status = (
@@ -115,7 +147,9 @@ def check(*, online: bool, y_pins: Path = Y_PINS, mt_pins: Path = MT_PINS) -> in
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--online", action="store_true", help="Request upstream metadata from GitHub."
+        "--online",
+        action="store_true",
+        help="Request upstream metadata from GitHub and Zenodo.",
     )
     return check(online=parser.parse_args().online)
 
