@@ -175,7 +175,12 @@ function Invoke-SilentUninstaller {
         return `$false
     }
 
-    `$process = Start-Process -FilePath `$uninstaller -ArgumentList @("/S") -Wait -PassThru -WindowStyle Hidden
+    # Run in place: otherwise NSIS returns the self-copy launcher's status.
+    `$process = Start-Process -FilePath `$uninstaller -ArgumentList @("/S", "_?=`$InstallDirectory") -Wait -PassThru -WindowStyle Hidden
+    if (`$process.ExitCode -eq 2) {
+        Write-Warning "The application was removed. Some files were kept."
+        exit 2
+    }
     if (`$process.ExitCode -ne 0) {
         throw "Silent uninstaller failed with exit code `$(`$process.ExitCode): `$uninstaller"
     }

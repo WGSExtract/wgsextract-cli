@@ -9,12 +9,15 @@ globalThis.document = { querySelector() { return null; }, querySelectorAll() { r
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { clearDataSourceCache, clearFileStateCache, clearStorageSummaryCache, requestStorageSummary } = await import("../dist/web/src/client/operations-data.js");
 const { renderActions } = await import("../dist/web/src/client/view/actions.js");
+const { renderControl } = await import("../dist/web/src/client/view/controls.js");
 const { renderLibraryList } = await import("../dist/web/src/client/view/library-list.js");
+const { invalidateAfterAction, invalidateAfterFieldChange } = await import("../dist/web/src/client/list-cache.js");
 const { renderSettingsStorageSection } = await import("../dist/web/src/client/view/settings.js");
 const { renderPage, renderSection } = await import("../dist/web/src/client/view/page.js");
 const { bindNavigationEvents } = await import("../dist/web/src/client/navigation-events.js");
 
 const toolsPage = JSON.parse(readFileSync(new URL("../../examples/WGSExtract/pages/tools.json", import.meta.url), "utf8"));
+const datasetsPage = JSON.parse(readFileSync(new URL("../../examples/WGSExtract/pages/datasets.json", import.meta.url), "utf8"));
 
 function resetState() {
   Object.assign(state, createInitialState(), { manifest: { pages: [toolsPage] }, labels: {}, bundleRootPath: "/bundle", uiMode: "advanced" });
@@ -35,6 +38,41 @@ function recordRequests(t) {
 async function settle() {
   for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 }
+
+test("#2914: My Genomes previews only last successful rows and never carries them to a different folder", async (t) => {
+  resetState();
+  state.manifest.pages.push(datasetsPage);
+  const section = datasetsPage.sections.find(({ id }) => id === "mygenomes-library");
+  const control = section.controls.find(({ id }) => id === "mygenomes_entries");
+  const replies = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, "/api/datasource");
+    const reply = Promise.withResolvers();
+    replies.push(reply);
+    return reply.promise;
+  });
+  const render = () => renderControl(control, {}, { pageID: datasetsPage.id, sectionID: section.id });
+  render();
+  replies[0].resolve(Response.json({ rows: [{ id: "original", title: "Original sample", values: { name: "Original sample", kind: "genome" } }] }));
+  await settle();
+  assert.match(render(), /data-action-id="mygenomes-select"/);
+
+  invalidateAfterAction({ command: { arguments: ["library", "remove"] } }, datasetsPage.id);
+  const preview = render();
+  assert.match(preview, /Original sample/);
+  assert.doesNotMatch(preview, /data-action-id=/);
+  render();
+  assert.equal(replies.length, 2, "repeated renders must not start another refresh");
+
+  state.fieldValues.mygenomes_library = "/different";
+  invalidateAfterFieldChange(["mygenomes_library"]);
+  assert.doesNotMatch(render(), /Original sample/);
+  replies[1].resolve(Response.json({ rows: [{ id: "late", values: { name: "Late response" } }] }));
+  replies[2].resolve(Response.json({ rows: [{ id: "new", title: "New sample", values: { name: "New sample", kind: "genome" } }] }));
+  await settle();
+  assert.match(render(), /New sample/);
+  assert.doesNotMatch(render(), /Late response|Original sample/);
+});
 
 test("#2914: Tools table rows whose actions read no file state request none", async (t) => {
   resetState();

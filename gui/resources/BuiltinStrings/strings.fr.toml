@@ -107,6 +107,10 @@
 "app.desktop.removePath" = "Retirer %{name}"  # i18n-source-hash:9009b203
 "app.desktop.resizeSidebar" = "Redimensionner la barre latérale"  # i18n-source-hash:1b96244f
 "app.desktop.resizeTerminal" = "Redimensionner le panneau de sortie des commandes"  # i18n-source-hash:324ac5a4
+"app.desktop.savedData.newer" = "Vos données ont été utilisées en dernier avec une version plus récente de %{name}. Pour les protéger, cette version n’a rien ouvert ni modifié. Mettez à jour %{name} pour continuer."  # i18n-source-hash:d103644a
+"app.desktop.savedData.title" = "%{name} ne peut pas ouvrir vos données"  # i18n-source-hash:9f75dc8d
+"app.desktop.savedData.uninstall" = "Pour supprimer plutôt l’application, choisissez « Désinstaller %{name} » dans le menu Fichier."  # i18n-source-hash:dbafe2d7
+"app.desktop.savedData.unreadable" = "%{name} ne peut pas déterminer quelle version a utilisé vos données en dernier. Pour les protéger, rien n’a été ouvert ni modifié."  # i18n-source-hash:75d3d304
 "app.desktop.savedStateReset" = "L’état enregistré a été réinitialisé"  # i18n-source-hash:f9145c12
 "app.desktop.setupReport.confirmButton" = "Ouvrir dans le navigateur"  # i18n-source-hash:56c8f9db
 "app.desktop.setupReport.confirmMessage" = "Votre navigateur ouvre un nouveau ticket GitHub, rempli avec les versions de l’app et du système et la sortie de l’installation. Votre dossier personnel et votre nom d’utilisateur en sont d’abord retirés. Aucun ticket n’est créé tant que vous ne l’avez pas relu et envoyé vous-même."  # i18n-source-hash:2a397b71
@@ -121,6 +125,7 @@
 "app.desktop.uninstall.linuxBefore" = "Ensuite, supprimez le paquet %{name} avec votre gestionnaire de paquets (ou supprimez son AppImage)."  # i18n-source-hash:380d535d
 "app.desktop.uninstall.macAfter" = "%{name} a été placé dans la Corbeille."  # i18n-source-hash:1264b53a
 "app.desktop.uninstall.macBefore" = "%{name} sera placé dans la Corbeille avant la suppression de ses données."  # i18n-source-hash:161a5990
+"app.desktop.uninstall.partial" = "Certains dossiers n’ont pas pu être supprimés. Ouvrez %{name} et choisissez à nouveau Désinstaller pour terminer.\n\n%{details}"  # i18n-source-hash:fc7ca14d
 "app.desktop.uninstall.prompt" = "Cette opération exécute les étapes de désinstallation de %{name}, puis supprime ses données et les éléments installés lors de sa configuration. Vous pourrez ensuite choisir de conserver ou non son espace de travail. Les fichiers enregistrés ailleurs sont conservés.\n\n%{note}"  # i18n-source-hash:4e2aff96
 "app.desktop.uninstall.removed" = "Les données de %{name} et les éléments installés lors de sa configuration ont été supprimés. %{note}"  # i18n-source-hash:897c6acc
 "app.desktop.uninstall.title" = "Désinstaller %{name}"  # i18n-source-hash:0c9581be
@@ -969,6 +974,7 @@
 "next.data.catalog.index-reference-fasta" = "Index de référence FASTA"  # i18n-source-hash:957ff90f
 "next.data.catalog.index-vcf-or-bcf" = "Indice VCF ou BCF"  # i18n-source-hash:8e1fdd30
 "next.data.catalog.inspect-file-facts" = "Informations du fichier"  # i18n-source-hash:aae7d635
+"next.data.catalog.list-dense-sa" = "Lister les fichiers de tableau de suffixes dense"  # i18n-source-hash:aa452c7a
 "next.data.catalog.make-an-unsorted-copy" = "Faites une copie non triée"  # i18n-source-hash:16ae33eb
 "next.data.catalog.merge-read-files" = "Fusionner les fichiers lus"  # i18n-source-hash:4b861f04
 "next.data.catalog.merge-variant-calls" = "Fusionner les appels de variante"  # i18n-source-hash:39b08ef8
@@ -987,6 +993,7 @@
 "next.data.catalog.region-or-gene" = "Région ou gène"  # i18n-source-hash:af01bf17
 "next.data.catalog.relatedness" = "Corrélation"  # i18n-source-hash:7e898b93
 "next.data.catalog.remove-alignment-index" = "Supprimer l'index d'alignement"  # i18n-source-hash:5b60f43b
+"next.data.catalog.remove-dense-sa" = "Supprimer les fichiers de tableau de suffixes dense"  # i18n-source-hash:b0f4f064
 "next.data.catalog.repair-familytreedna-files" = "Réparation des fichiers FamilyTreeDNA"  # i18n-source-hash:98daa67d
 "next.data.catalog.research-acmg-classes" = "Recherche Classes ACMG"  # i18n-source-hash:327615c0
 "next.data.catalog.research-panel-audit" = "Audit du groupe de recherche"  # i18n-source-hash:a63d3a9b
@@ -1239,9 +1246,8 @@
 "next.data.field.cursor-help" = "Collez le curseur de page d’une recherche précédente pour afficher la page suivante."  # i18n-source-hash:ea7323fa
 "next.data.field.dataset" = "Jeu de données"  # i18n-source-hash:10526894
 "next.data.field.deepvariant-ont-help" = "Utilise le modèle Nanopore, qui ne prend en charge que les lectures R10.4.1 et nécessite un ordinateur x86-64."  # i18n-source-hash:fafd7755
-"next.data.field.delete" = "Supprimer les fichiers"  # i18n-source-hash:223d8539
-"next.data.field.delete-outputs" = "Supprimer aussi les sorties générées"  # i18n-source-hash:20d31ade
 "next.data.field.dense-sa" = "Table des suffixes dense"  # i18n-source-hash:dfb8da48
+"next.data.field.dense-sa-ref-help" = "Choisissez le fichier FASTA dont vous voulez voir ou supprimer les fichiers de tableau de suffixes dense."  # i18n-source-hash:a111a98c
 "next.data.field.dense-suffix-array" = "Index de table de suffixes dense"  # i18n-source-hash:83da1a67
 "next.data.field.dense-suffix-array-help" = "Produit les mêmes alignements plus vite en gardant en mémoire le fichier de tableau de suffixes dense de wgse-bwa. Utilisé uniquement quand wgse-bwa aligne."  # i18n-source-hash:091f2a8a
 "next.data.field.direct-cram31" = "Entrée CRAM 3.1 directe"  # i18n-source-hash:517ea581
@@ -1319,8 +1325,6 @@
 "next.data.field.input-r2" = "FASTQ d’entrée lecture 2"  # i18n-source-hash:1b5fb006
 "next.data.field.input-ref" = "Référence source"  # i18n-source-hash:3c71be9b
 "next.data.field.input-ref-help" = "La FASTA avec laquelle un CRAM d’entrée a été encodé, qui peut différer de la référence d’alignement. Laisser vide pour en choisir automatiquement une correspondante."  # i18n-source-hash:2f38ff75
-"next.data.field.install-test-genome" = "Installer le génome de test"  # i18n-source-hash:565aa679
-"next.data.field.install-test-genome-help" = "Télécharger le génome de test de 84 Mo, vérifier sa somme SHA-256 et le décompresser."  # i18n-source-hash:087d01e9
 "next.data.field.interval" = "Intervalle de table de suffixes"  # i18n-source-hash:f06817d8
 "next.data.field.inventory-only" = "Éléments installés uniquement"  # i18n-source-hash:6eac5da6
 "next.data.field.keep-fastq" = "Conserver les fichiers FASTQ extraits"  # i18n-source-hash:7b70f665
@@ -1332,7 +1336,6 @@
 "next.data.field.liftover-chain-help" = "Avec GRCh37, convertir les cibles avec ce fichier de chaîne."  # i18n-source-hash:9ffe9e49
 "next.data.field.limit" = "Résultats par page"  # i18n-source-hash:e08b0f0c
 "next.data.field.limit-help" = "Nombre maximal d’appels de variants renvoyés par page pour un gène ou une région (1 à 1000)."  # i18n-source-hash:5f7f899d
-"next.data.field.list-files" = "Lister les fichiers d’index"  # i18n-source-hash:10a741bc
 "next.data.field.list-presets" = "Lister les préréglages de panneaux de gènes"  # i18n-source-hash:9f41d30f
 "next.data.field.literal-region" = "Région littérale"  # i18n-source-hash:dcac495c
 "next.data.field.literal-region-help" = "Saisissez une région ou un nom de fichier BED, pas un préréglage. Laissez le champ Région vide."  # i18n-source-hash:b6e13529
@@ -1468,6 +1471,7 @@
 "next.data.field.regulatory-bed-help" = "Un BED SCREEN v4 GRCh38 trié à six colonnes, éventuellement compressé avec gzip."  # i18n-source-hash:96a14e10
 "next.data.field.release" = "Version du jeu de données"  # i18n-source-hash:ed27cc23
 "next.data.field.remote-sizes" = "Consulter les tailles de téléchargement"  # i18n-source-hash:ae89df29
+"next.data.field.remove-outputs" = "Supprimer aussi les sorties générées"  # i18n-source-hash:20d31ade
 "next.data.field.repeat-sex-help" = "Définit le nombre d’allèles de chrX. Laisser vide pour le déduire de la couverture de chrX et chrY."  # i18n-source-hash:50eb2791
 "next.data.field.report" = "Fichier du rapport personnel"  # i18n-source-hash:8749ab4e
 "next.data.field.report-help" = "Choisissez un fichier JSON de rapport personnel ou son dossier pour associer les résultats enregistrés. Par défaut, le rapport du dossier d’entrée est utilisé."  # i18n-source-hash:e51bef70
@@ -1506,6 +1510,7 @@
 "next.data.field.site-data" = "Source des fréquences de sites"  # i18n-source-hash:a14045f7
 "next.data.field.snapshot" = "VCF YBrowse"  # i18n-source-hash:68e2fab6
 "next.data.field.source" = "Source de données"  # i18n-source-hash:ffb77dd8
+"next.data.field.starter" = "Sélection de départ"  # i18n-source-hash:284d98bf
 "next.data.field.status" = "Vérifier les rapports existants"  # i18n-source-hash:4a24507b
 "next.data.field.status-help" = "Vérifie si les rapports enregistrés par tranches de profondeur sont plus récents que l’entrée."  # i18n-source-hash:0e10d5be
 "next.data.field.subset-wes-help" = "Ne garder que les lectures des régions d’exome (WES) de la bibliothèque de référence. L’entrée doit être en GRCh37 ou GRCh38."  # i18n-source-hash:830ad926
@@ -2244,6 +2249,10 @@
 "next.data.run.basecall.action" = "Lecture de l'appel"  # i18n-source-hash:1d76e872
 "next.data.run.basecall.lesson" = "Les décodeurs de base ont stocké le signal Nanopore. Correspondez au modèle installé à la séquence de l'échantillon."  # i18n-source-hash:623dd9a6
 "next.data.run.basecall.output" = "Baseappelé lectures"  # i18n-source-hash:5c873569
+"next.data.run.dense-sa-list.lesson" = "Indique quels fichiers facultatifs d’accélération de l’alignement se trouvent à côté de la référence et lequel est utilisé."  # i18n-source-hash:087cc406
+"next.data.run.dense-sa-list.output" = "Liste des fichiers avec leur taille"  # i18n-source-hash:d83385bc
+"next.data.run.dense-sa-remove.lesson" = "Supprime uniquement les fichiers facultatifs d’accélération de l’alignement. La référence et ses autres index sont conservés."  # i18n-source-hash:6d98bbed
+"next.data.run.dense-sa-remove.output" = "Espace disque libéré"  # i18n-source-hash:c07c37db
 "next.data.run.extract-bam-subset.action" = "Faire le sous-ensemble de lecture"  # i18n-source-hash:711076ed
 "next.data.run.extract-bam-subset.lesson" = "Un sous-ensemble aléatoire est utile pour les essais rapides."  # i18n-source-hash:3bd0ea3a
 "next.data.run.extract-bam-subset.output" = "Alignement plus petit"  # i18n-source-hash:34951d99
@@ -4178,8 +4187,6 @@
 "next.personTasks.doWithMicroarray" = "Utiliser ce fichier de puce"  # i18n-source-hash:8cde16b6
 "next.personTasks.doWithMicroarrayPlural" = "Utiliser ces fichiers de puce"  # i18n-source-hash:c9bd5169
 "next.personTasks.doWithVcf" = "Faire avec ce VCF"  # i18n-source-hash:e7a84397
-"next.personTasks.followRealign" = "Suivre le réalignement"  # i18n-source-hash:b87dc0e3
-"next.personTasks.followRealignNote" = "Utiliser le nouvel alignement une fois vérifié"  # i18n-source-hash:9b917161
 "next.personTasks.makeAnotherExport" = "Créer un autre export"  # i18n-source-hash:92327691
 "next.personTasks.makeDnaNote" = "Créer des formats de puce pour les services de génotypage"  # i18n-source-hash:6964d606
 "next.personTasks.microarrayCompare" = "Comparer des fichiers de puce"  # i18n-source-hash:65cd79b7
@@ -5602,8 +5609,11 @@
 "next.ui.batch.batchOutcomes.batch-results" = "Résultats par lots ·"  # i18n-source-hash:2ce4aa16
 "next.ui.batch.batchOutcomes.finished" = "fini"  # i18n-source-hash:f957097d
 "next.ui.batch.batchOutcomes.of" = "des"  # i18n-source-hash:de04fa0e
-"next.ui.batch.batchSheet.a-decision" = "une décision"  # i18n-source-hash:9d129fb9
-"next.ui.batch.batchSheet.start" = "Démarrer"  # i18n-source-hash:952f3754
+"next.ui.batch.batchSheet.decision.one" = "%{count} demande une décision"  # i18n-source-hash:d033a798
+"next.ui.batch.batchSheet.decision.other" = "%{count} demandent une décision"  # i18n-source-hash:18be3535
+"next.ui.batch.batchSheet.nothingToFix" = "Rien à corriger · %{count} avec des fichiers sources prêts"  # i18n-source-hash:ede5defa
+"next.ui.batch.batchSheet.start.one" = "Démarrer %{count} tâche"  # i18n-source-hash:4924ccce
+"next.ui.batch.batchSheet.start.other" = "Démarrer %{count} tâches"  # i18n-source-hash:cad331e2
 "next.ui.components.librarySourcePicker.add-to-library" = "Ajouter un fichier génomique"  # i18n-source-hash:16ab00a7
 "next.ui.components.librarySourcePicker.browse-computer" = "Parcourir l’ordinateur…"  # i18n-source-hash:dfd8bce0
 "next.ui.components.librarySourcePicker.clear-search" = "Effacer la recherche"  # i18n-source-hash:67300d0f
@@ -6417,7 +6427,6 @@
 "next.ui.routes.personPage.learn-about-reference-builds" = "Réalignement ou conversion de coordonnées (liftover)"  # i18n-source-hash:d8383096
 "next.ui.routes.personPage.the-dna-test-kit-can-still" = "· Le résultat de génotypage sur microarray peut toujours servir à estimer le mélange."  # i18n-source-hash:f0830ccb
 "next.ui.routes.personPage.the-new-alignment-will-be-available" = "Le nouvel alignement sera disponible après la fin de l'emploi et sa sortie sera vérifiée."  # i18n-source-hash:5ba5bd9e
-"next.ui.routes.personPage.view-realign-job" = "Afficher le travail de réalignement"  # i18n-source-hash:985014ac
 "next.ui.routes.personPage.what-you-can-do" = "Ce que vous pouvez faire"  # i18n-source-hash:fb2dbad1
 "next.ui.routes.personPage.why-make-a-new-alignment" = "Pourquoi faire un nouvel alignement?"  # i18n-source-hash:6d9263e4
 "next.ui.routes.personResults.open-folder" = "Ouvrir le dossier"  # i18n-source-hash:f9630141
@@ -6437,7 +6446,6 @@
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Les analyses utilisent %{file} ; gardez ces lectures au cas où vous voudriez les réaligner."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "La plupart des analyses nécessitent d’abord d’aligner ces lectures en BAM ou CRAM."  # i18n-source-hash:91683394
 "next.ui.routes.personTasks.after-the-fix" = "Après la correction"  # i18n-source-hash:2d21c560
-"next.ui.routes.personTasks.after-the-realign" = "Après le réalignement"  # i18n-source-hash:db53bbc1
 "next.ui.routes.privacy.a-single-gene-region-extract-or" = "Un extrait de région monogène ou une table de variante filtrée expose beaucoup moins d'un 90 GB BAM, même si toute tranche de ADN personnel reste sensible."  # i18n-source-hash:99536a18
 "next.ui.routes.privacy.analysis-runs-on-the-computer-holding" = "L'analyse tourne sur l'ordinateur qui tient vos fichiers"  # i18n-source-hash:f9487b1a
 "next.ui.routes.privacy.and-databases" = "et bases de données"  # i18n-source-hash:f38cee6b

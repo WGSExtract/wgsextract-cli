@@ -13,5 +13,6 @@
   "python": ["3.13.18", "wgse_arm64_0"],
   "samblaster": ["0.1.26", "wgse_arm64_0"],
   "samtools": ["1.25", "wgse_arm64_1"],
-  "setuptools": ["84.2.1", "wgse_arm64_0"]
+  "setuptools": ["84.2.1", "wgse_arm64_0"],
+  "wgse-bwa-mem3": ["0.4.2", "wgse_arm64_0"]
 }

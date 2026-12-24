@@ -1284,23 +1284,24 @@ func TestRecipeSelectorLibraryExamplesModes(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name   string
+		op     string
 		params map[string]any
 		want   string
 	}{
-		{"list", map[string]any{}, ""},
-		{"download", map[string]any{"download": true}, "download"},
-		{"test-genome-status", map[string]any{"test_genome": true}, "test-genome-status"},
-		{"test-genome-install", map[string]any{"test_genome": true, "install": true}, "test-genome-install"},
-		{"test-genome-delete", map[string]any{"test_genome": true, "delete": true}, "test-genome-delete"},
+		{"list", "library/examples/list", map[string]any{}, ""},
+		{"get", "library/examples/get", map[string]any{"starter": true}, ""},
+		{"test-genome-status", "library/examples/list", map[string]any{"test_genome": true}, "test-genome"},
+		{"test-genome-get", "library/examples/get", map[string]any{"test_genome": true}, "test-genome"},
+		{"test-genome-remove", "library/examples/remove", map[string]any{"test_genome": true}, "test-genome"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := recipeSelector("library/examples", tc.params); got != tc.want {
-				t.Fatalf("recipeSelector(library/examples, %v) = %q, want %q", tc.params, got, tc.want)
+			if got := recipeSelector(tc.op, tc.params); got != tc.want {
+				t.Fatalf("recipeSelector(%s, %v) = %q, want %q", tc.op, tc.params, got, tc.want)
 			}
 			rec := &JobRecord{
 				ID:      "job-" + tc.name,
-				Op:      "library/examples",
+				Op:      tc.op,
 				Kind:    KindJob,
 				Status:  StatusSucceeded,
 				Created: "2026-12-16T00:00:00+00:00",

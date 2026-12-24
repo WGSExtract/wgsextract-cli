@@ -17,6 +17,9 @@ on:
       - native/bwa/**
       - native/bwa-mem2/rescue_prune.cpp
       - native/bwa-mem2/wgse_rescue_prune.h
+      - native/bwa-mem3/compact/**
+      - packaging/windows-arm64/tests/bwa_smoke.py
+      - src/wgsextract_cli/core/windows_arm64.py
       - native/gpu-common/**
       - native/minimap2/**
       - native/tests/**
@@ -82,11 +85,29 @@ jobs:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
           $recipes = Get-ChildItem packaging/windows/recipes -Directory |
-            Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2', 'wgse-deepvariant' } |
+            Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2', 'wgse-deepvariant', 'bwa-mem3' } |
             ForEach-Object { '--recipe'; $_.FullName }
           pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental --no-build-id @recipes `
             --output-dir out/conda --target-platform win-64
           Move-Item out/msys2-packages-used.txt out/conda/win-64/
+
+      - name: Qualify the unpublished bwa-mem3 candidate
+        if: github.event_name == 'pull_request' || inputs.release_tag == ''
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
+            --recipe-dir packaging/windows/recipes/bwa-mem3 --target-platform win-64 `
+            --output-dir out/mem3-candidate
+
+      # This artifact must not match the windows-tools* publication selector.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request' || inputs.release_tag == ''
+        with:
+          name: candidate-windows-bwa-mem3
+          path: out/mem3-candidate/win-64/wgse-bwa-mem3-*.conda
+          if-no-files-found: error
 
       - uses: ./.github/actions/compiler-cache
         with:
@@ -101,6 +122,7 @@ jobs:
           name: windows-tools
           path: |
             out/conda/win-64/*.conda
+            !out/conda/win-64/wgse-bwa-mem3-*.conda
             out/conda/win-64/msys2-packages-used.txt
           if-no-files-found: error
 

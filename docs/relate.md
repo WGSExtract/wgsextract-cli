@@ -11,8 +11,11 @@
   siblings, 0.25 for second-degree relatives, ~0.125 for third-degree
   relatives (such as first cousins), and about 0 for unrelated people.
   somalier's ~17,800-SNP kinship estimate is reliable out to about
-  **third-degree** relatives; detecting fourth-degree and more distant
-  relationships requires an IBD-segment method beside somalier.
+  **third-degree** relatives. For fourth-degree and more distant relatives,
+  low scores can overlap those of unrelated pairs. A low score or an
+  `unrelated` label does not rule out a distant relationship. Use a method
+  that compares shared segments inherited from a common ancestor (IBD) for
+  that question; `ancestry relate` does not report those segments.
 - **Which continental group?** It predicts one of the five 1000 Genomes
   superpopulations (AFR, AMR, EAS, EUR, SAS). This is a coarse continental
   estimate, not an ancestry breakdown.

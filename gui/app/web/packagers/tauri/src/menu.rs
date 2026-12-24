@@ -245,6 +245,9 @@ pub(crate) fn request_check_for_updates<R: tauri::Runtime>(app: &tauri::AppHandl
         {
             eprintln!("Failed to dispatch update check event: {error}");
         }
+    } else if let Err(error) = crate::gfc_update_check_from_menu(app.clone()) {
+        // The backend refused the saved data, so there is no page to ask.
+        eprintln!("Could not check for updates: {error}");
     }
 }
 

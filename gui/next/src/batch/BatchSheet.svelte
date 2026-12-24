@@ -1,6 +1,6 @@
 <script lang="ts">
   import { libraryRepairContext } from "../tools/context.ts";
-  import { message } from "../locale.ts";
+  import { message, plural } from "../locale.ts";
   import { onMount } from "svelte";
   import Avatar from "../components/Avatar.svelte";
   import FailureNotice from "../jobs/FailureNotice.svelte";
@@ -105,16 +105,19 @@
     {#if decisions.length}
       <details open={!!plan.skippedLabel}>
         <summary>
-          {decisions.length}
-          {decisions.length === 1 ? "needs" : "need"}
-          {message("next.ui.batch.batchSheet.a-decision")}
+          {plural(
+            { one: "next.ui.batch.batchSheet.decision.one", other: "next.ui.batch.batchSheet.decision.other" },
+            decisions.length
+          )}
         </summary>
         {@render groups(decisions)}
       </details>
     {/if}
     {#if redundant.length}
       <details open={!!plan.skippedLabel}>
-        <summary>{plan.skippedLabel ?? `Nothing to fix · ${redundant.length} with ready source files`}</summary>
+        <summary>
+          {plan.skippedLabel ?? message("next.ui.batch.batchSheet.nothingToFix", { count: redundant.length })}
+        </summary>
         {@render groups(redundant)}
       </details>
     {/if}
@@ -145,9 +148,10 @@
         close();
       }}
     >
-      {message("next.ui.batch.batchSheet.start")}
-      {quick.length}
-      {quick.length === 1 ? "job" : "jobs"}
+      {plural(
+        { one: "next.ui.batch.batchSheet.start.one", other: "next.ui.batch.batchSheet.start.other" },
+        quick.length
+      )}
     </button>
   </footer>
 </dialog>

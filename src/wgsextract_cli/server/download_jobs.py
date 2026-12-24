@@ -9,10 +9,13 @@ from wgsextract_cli.api._specs.data import (
     DataGetParams,
     DataRemoveParams,
 )
-from wgsextract_cli.api._specs.library import LibraryExamplesParams
+from wgsextract_cli.api._specs.library import (
+    LibraryExamplesGetParams,
+    LibraryExamplesRemoveParams,
+)
 from wgsextract_cli.api._specs.ref import mygenomes_library_for
 
-_INSTALLERS = frozenset({"ref/get"})
+_INSTALLERS = frozenset({"library/examples/get", "ref/get"})
 
 
 def is_download(op: str, params: Mapping[str, object]) -> bool:
@@ -29,10 +32,6 @@ def is_download(op: str, params: Mapping[str, object]) -> bool:
         if dataset == "microarray-targets":
             return False
         return True
-    if op == "library/examples":
-        if params.get("test_genome") is True:
-            return params.get("install") is True
-        return params.get("download") is True
     return False
 
 
@@ -48,9 +47,7 @@ def bind_destination(params: Params) -> dict[str, str]:
         and params.dataset == "vep"
     ):
         return {"vep_cache": str(params.cache_root())}
-    if isinstance(params, LibraryExamplesParams) and (
-        params.download or params.install or params.delete
-    ):
+    if isinstance(params, (LibraryExamplesGetParams, LibraryExamplesRemoveParams)):
         return {
             "mygenomes_library": str(mygenomes_library_for(params.mygenomes_library))
         }

@@ -15,7 +15,14 @@ on:
     paths:
       - packaging/windows-arm64/**
       - packaging/windows/compat/**
+      - packaging/windows/recipes/bwa-mem3/**
+      - packaging/windows/recipes/htslib/patches/**
+      - packaging/windows/tests/mem3_records.py
+      - packaging/windows/windows_manifest.py
       - packaging/windows/upstream.yaml
+      - native/bwa-mem3/compact/**
+      - native/tests/test_mem2_contig_start.py
+      - src/wgsextract_cli/core/windows_native_paths.py
       - scripts/audit_windows_arm64.ps1
       - scripts/qualify_windows_arm64_process.ps1
       - scripts/restore_pixi_hashes.py
@@ -118,7 +125,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        recipe: [python-source, bwa, minimap2, bwa-mem2, htslib, samblaster, samtools, bcftools, openjdk, fastp, curl, fastqc, haplogrep3, haplocheck, setuptools]
+        recipe: [python-source, bwa, minimap2, bwa-mem2, bwa-mem3, htslib, samblaster, samtools, bcftools, openjdk, fastp, curl, fastqc, haplogrep3, haplocheck, setuptools]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

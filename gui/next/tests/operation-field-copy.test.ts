@@ -69,7 +69,7 @@ test("#2282: lineage force names the female-sample safeguard instead of the Mult
     assert.match(fieldHelp("force", op) ?? "", /declared or detected female/i);
   }
   assert.match(fieldLabel("force", "qc/multiqc"), /replace an existing report/i);
-  assert.match(fieldLabel("force", "library/examples"), /download again/i);
+  assert.match(fieldLabel("force", "library/examples/get"), /download again/i);
   withLocales(t, (locale) => {
     assert.notEqual(fieldLabel("force", "lineage/y"), fieldLabel("force", "qc/multiqc"), locale);
   });

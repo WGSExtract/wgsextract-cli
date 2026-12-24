@@ -136,6 +136,12 @@ fn ask_to_remove_workspace<R: Runtime>(
         .blocking_show()
 }
 
+#[derive(Debug, PartialEq)]
+enum UninstallOutcome {
+    Removed,
+    Partial(String),
+}
+
 fn run_uninstall<R: Runtime>(
     app: &AppHandle<R>,
     strings: Option<&NativeStrings>,
@@ -147,7 +153,7 @@ fn run_uninstall<R: Runtime>(
     if let Some(strings) = strings {
         let name = app_name(app);
         let (kind, message) = match &outcome {
-            Ok(()) => (
+            Ok(UninstallOutcome::Removed) => (
                 MessageDialogKind::Info,
                 strings.format(
                     "app.desktop.uninstall.removed",
@@ -158,6 +164,13 @@ fn run_uninstall<R: Runtime>(
                             &strings.format(platform_removal_key(true), &[("name", &name)]),
                         ),
                     ],
+                ),
+            ),
+            Ok(UninstallOutcome::Partial(details)) => (
+                MessageDialogKind::Warning,
+                strings.format(
+                    "app.desktop.uninstall.partial",
+                    &[("name", &name), ("details", details)],
                 ),
             ),
             Err(error) => (
@@ -177,23 +190,34 @@ fn run_uninstall<R: Runtime>(
             ))
             .blocking_show();
     }
-    if let Err(error) = &outcome {
-        eprintln!("Uninstall failed: {error}");
-    }
-    app.exit(if outcome.is_ok() { 0 } else { 1 });
+    app.exit(match outcome {
+        Ok(UninstallOutcome::Removed) => 0,
+        Ok(UninstallOutcome::Partial(details)) => {
+            eprintln!("Partial uninstall: {details}");
+            2
+        }
+        Err(error) => {
+            eprintln!("Uninstall failed: {error}");
+            1
+        }
+    });
 }
 
 fn remove_setup_and_data<R: Runtime>(
     app: &AppHandle<R>,
     remove_workspace: bool,
-) -> Result<(), String> {
+) -> Result<UninstallOutcome, String> {
     let paths = app.state::<AppPaths>();
     let daemon = paths.daemon_path.clone();
     let bundle = paths.bundle_root.clone();
     #[cfg(target_os = "macos")]
-    let (daemon, bundle) = {
+    let (daemon, bundle, trashed) = {
         let trashed = crate::app_trash::move_running_app_to_trash()?;
-        (trashed.relocate(&daemon), trashed.relocate(&bundle))
+        (
+            trashed.relocate(&daemon),
+            trashed.relocate(&bundle),
+            trashed,
+        )
     };
     let mut command = Command::new(child_process_path(&daemon));
     command.args([
@@ -205,13 +229,46 @@ fn remove_setup_and_data<R: Runtime>(
     if remove_workspace {
         command.arg("--remove-workspace");
     }
-    let status = command
+    let output = command
         .arg(child_process_path(&bundle))
-        .status()
+        .output()
         .map_err(|error| format!("could not run the uninstall steps: {error}"))?;
-    if !status.success() {
-        return Err(format!("the uninstall steps failed ({status})"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    print!("{stdout}");
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    let outcome = finish_uninstall(output.status.code(), &stdout, || remove_app_data(app))?;
+    #[cfg(target_os = "macos")]
+    if let UninstallOutcome::Partial(details) = &outcome {
+        if let Err(error) = trashed.restore_for_retry() {
+            return Ok(UninstallOutcome::Partial(format!("{details}\n{error}")));
+        }
     }
+    Ok(outcome)
+}
+
+fn finish_uninstall(
+    code: Option<i32>,
+    stdout: &str,
+    cleanup: impl FnOnce() -> Result<(), String>,
+) -> Result<UninstallOutcome, String> {
+    match code {
+        Some(0) => Ok(match cleanup() {
+            Ok(()) => UninstallOutcome::Removed,
+            Err(reason) => UninstallOutcome::Partial(reason),
+        }),
+        Some(2) => Ok(UninstallOutcome::Partial(
+            stdout
+                .lines()
+                .filter(|line| line.starts_with("Kept "))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )),
+        Some(code) => Err(format!("the uninstall steps failed (exit code {code})")),
+        None => Err("the uninstall steps were interrupted".into()),
+    }
+}
+
+fn remove_app_data<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     // The webview's data and caches and the backend log, outside the data folder the steps removed.
     for dir in [
         app.path().app_data_dir(),
@@ -257,7 +314,27 @@ fn platform_removal_key(removed: bool) -> &'static str {
 mod tests {
     use tauri::Manager;
 
-    use super::{auto_run_uninstall, request_uninstall, UninstallInFlight};
+    use super::{
+        auto_run_uninstall, finish_uninstall, request_uninstall, UninstallInFlight,
+        UninstallOutcome,
+    };
+
+    #[test]
+    fn partial_uninstall_reports_kept_paths_without_running_final_cleanup() {
+        let outcome = finish_uninstall(Some(2), "Removed files\nKept shared data\n", || {
+            panic!("deleted data needed for retry")
+        })
+        .unwrap();
+        assert_eq!(
+            outcome,
+            UninstallOutcome::Partial("Kept shared data".into())
+        );
+        assert_eq!(
+            finish_uninstall(Some(0), "", || Err("locked".into())).unwrap(),
+            UninstallOutcome::Partial("locked".into())
+        );
+        assert!(finish_uninstall(Some(1), "", || panic!("removed retry data")).is_err());
+    }
 
     #[test]
     fn issue_2648_uninstall_in_flight_guard_blocks_concurrent_requests_and_resets_on_drop_and_panic(

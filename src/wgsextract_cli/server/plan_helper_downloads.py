@@ -23,9 +23,9 @@ if TYPE_CHECKING:
 
 _PUBLIC_DOWNLOAD_SELECTORS = {
     "reference": ("ref/get", "genome"),
-    "example": ("library/examples", "example_ids"),
-    "example-tag": ("library/examples", "tag"),
-    "example-all": ("library/examples", "all"),
+    "example": ("library/examples/get", "example_ids"),
+    "example-tag": ("library/examples/get", "tag"),
+    "example-all": ("library/examples/get", "all"),
 }
 _PUBLIC_DOWNLOAD_EXAMPLE_OPTIONS = {"method", "aspera_key", "force"}
 _PUBLIC_DOWNLOAD_ANALYSIS_NETWORK_KEYS = {
@@ -102,14 +102,12 @@ def _public_download_selection(
         raise _public_download_usage()
     if "aspera_key" in opts and opts.get("method") != "aspera":
         raise _public_download_usage()
-    extra = {"download": True} if kind != "reference" else {}
     if kind == "example-all":
         if identifier != "all":
             raise _public_download_usage()
-        return op_name, {**opts, **extra, field: True}
+        return op_name, {**opts, field: True}
     return op_name, {
         **opts,
-        **extra,
         field: identifier if kind == "reference" else [identifier],
     }
 

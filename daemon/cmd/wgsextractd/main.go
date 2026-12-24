@@ -95,13 +95,30 @@ func main() {
 		case "uninstall-bundle":
 			os.Exit(runUninstallBundle(os.Args[2:]))
 		case "test-bundle":
-			os.Exit(runner.RunBundleTestCLI(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+			os.Exit(runTestBundle(os.Args[2:]))
 		}
 	}
 	if err := runServe(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "wgsextractd: %v\n", err)
-		os.Exit(1)
+		os.Exit(serveExitCode(err))
 	}
+}
+
+// Exit codes the desktop shell recognizes (gui/app/web/packagers/tauri/src/saved_data.rs):
+// it explains the problem and still offers Uninstall.
+const (
+	exitNewerData        = 3
+	exitUnreadableMarker = 4
+)
+
+func serveExitCode(err error) int {
+	switch {
+	case errors.Is(err, jobs.ErrNewerData):
+		return exitNewerData
+	case errors.Is(err, jobs.ErrUnreadableMarker):
+		return exitUnreadableMarker
+	}
+	return 1
 }
 
 func runValidateBundle(args []string) int {
@@ -155,6 +172,14 @@ func runUninstallBundle(args []string) int {
 		return 1
 	}
 	return code
+}
+
+func runTestBundle(args []string) int {
+	ctx := context.Background()
+	// Without --workspace this runs in the bundle's real workspace.
+	return runner.RunBundleTestCLI(ctx, args, os.Stdout, os.Stderr, func(folders ...string) error {
+		return jobs.RefuseNewerData(ctx, folders...)
+	})
 }
 
 func runProbeDataless() int {
@@ -317,16 +342,77 @@ func runServe(args []string) error {
 		}()
 	}
 
+	explicitCfgPath := strings.TrimSpace(*configFile)
+	explicitConfig := explicitCfgPath != ""
+	var resolvedPyExec string
+	if *pythonBin != "" {
+		pyExec := *pythonBin
+		if !filepath.IsAbs(pyExec) && strings.ContainsAny(pyExec, `/\`) {
+			absPy, aerr := filepath.Abs(pyExec)
+			if aerr != nil {
+				return fmt.Errorf("resolve --python path: %w", aerr)
+			}
+			pyExec = absPy
+		}
+		resolvedPyExec = pyExec
+	}
+	// Everything this server writes belongs to one of these folders: the job
+	// store and library registry's state folder, the workspace, or the app's own.
+	refuseNewerData := func(workspaces ...string) error {
+		dirs := append(workspaces, *appSupportDir)
+		if *jobsDirFlag != "" {
+			dirs = append(dirs, jobs.ResolveMigrationStateDir(*jobsDirFlag, "", ""))
+		}
+		if *libraryRegistryFlag != "" {
+			beside := filepath.Join(filepath.Dir(*libraryRegistryFlag), "jobs")
+			dirs = append(dirs, jobs.ResolveMigrationStateDir(beside, "", ""))
+		}
+		return jobs.RefuseNewerData(serveCtx, dirs...)
+	}
+	loadConfig := func(workspace string) (map[string]any, string, error) {
+		doc, path, err := server.LoadEffectiveStartupConfig(server.StartupConfigOptions{
+			ExplicitConfigFile: explicitCfgPath,
+			WorkspaceDir:       workspace,
+			PythonExecutable:   resolvedPyExec,
+			AppSupportDir:      *appSupportDir,
+			RepoResourcesDir:   *resourcesDir,
+		})
+		if err != nil {
+			return nil, path, fmt.Errorf("load configuration: %w", err)
+		}
+		return doc, path, nil
+	}
+	// Preparing the desktop workspace replaces files, so this checks the folders it
+	// chooses, and the state folder configured there, first.
+	checkDesktopFolders := func(folders ...string) error {
+		if err := refuseNewerData(folders...); err != nil {
+			return err
+		}
+		doc, _, err := loadConfig(resolveStartupWorkspaceDir(explicitConfig, folders[0], *appSupportDir))
+		if err != nil {
+			return err
+		}
+		return refuseNewerData(stringFromConfigDoc(doc, "state_directory"))
+	}
+
 	if !*cliOnly && *bundleRoot != "" {
 		if *appSupportDir == "" {
 			*appSupportDir = runner.AppSupportDirectory()
 		}
-		managedRoot, usersRoot, err := runner.PrepareDesktopWorkspace(serveCtx, *bundleRoot, *appSupportDir, *workspaceDir)
+		managedRoot, usersRoot, err := runner.PrepareDesktopWorkspaceChecked(serveCtx, *bundleRoot, *appSupportDir, *workspaceDir, checkDesktopFolders)
 		if err != nil {
 			return fmt.Errorf("prepare desktop workspace: %w", err)
 		}
 		*bundleRoot = managedRoot
 		*workspaceDir = usersRoot
+	}
+	// Before any service starts: opening the library, for one, can rewrite entries.
+	startupWorkspaceDir := resolveStartupWorkspaceDir(explicitConfig, *workspaceDir, *appSupportDir)
+	if err := refuseNewerData(*workspaceDir, startupWorkspaceDir); err != nil {
+		if sigCtx.Err() != nil {
+			return nil
+		}
+		return err
 	}
 
 	pm := runner.NewProcessManager(runner.ProcessManagerOptions{})
@@ -366,30 +452,16 @@ func runServe(args []string) error {
 		}
 	}
 
-	explicitCfgPath := strings.TrimSpace(*configFile)
-	explicitConfig := explicitCfgPath != ""
-	startupWorkspaceDir := resolveStartupWorkspaceDir(explicitConfig, *workspaceDir, *appSupportDir)
-	var resolvedPyExec string
-	if *pythonBin != "" {
-		pyExec := *pythonBin
-		if !filepath.IsAbs(pyExec) && strings.ContainsAny(pyExec, `/\`) {
-			absPy, aerr := filepath.Abs(pyExec)
-			if aerr != nil {
-				return fmt.Errorf("resolve --python path: %w", aerr)
-			}
-			pyExec = absPy
-		}
-		resolvedPyExec = pyExec
-	}
-	effectiveDoc, effectiveCfgPath, cfgErr := server.LoadEffectiveStartupConfig(server.StartupConfigOptions{
-		ExplicitConfigFile: explicitCfgPath,
-		WorkspaceDir:       startupWorkspaceDir,
-		PythonExecutable:   resolvedPyExec,
-		AppSupportDir:      *appSupportDir,
-		RepoResourcesDir:   *resourcesDir,
-	})
+	effectiveDoc, effectiveCfgPath, cfgErr := loadConfig(startupWorkspaceDir)
 	if cfgErr != nil {
-		return fmt.Errorf("load configuration: %w", cfgErr)
+		return cfgErr
+	}
+	// The CLI records its migrations here, and they cover the same genomes and results.
+	if err := refuseNewerData(stringFromConfigDoc(effectiveDoc, "state_directory")); err != nil {
+		if sigCtx.Err() != nil {
+			return nil
+		}
+		return err
 	}
 
 	if *nativeJobs && resolvedJobsDir == "" {
@@ -544,9 +616,9 @@ func runServe(args []string) error {
 			// Run one-time on-disk command/op migration before NewManager loads resolvedJobsDir.
 			// Skip in --cli-only mode because `wgsextract serve` already runs ensure_migrated()
 			// under the CLI state directory's lock before spawning wgsextractd.
-			// Use nativeAllowed (not jobAllowed) so reference libraries from
-			// ConfiguredDataRootsFromConfig are not passed as migration targets.
 			if !*cliOnly {
+				// Use nativeAllowed (not jobAllowed) so reference libraries from
+				// ConfiguredDataRootsFromConfig are not passed as migration targets.
 				migOpts := buildStartupMigrationOptions(
 					resolvedJobsDir,
 					*workspaceDir,
@@ -564,6 +636,9 @@ func runServe(args []string) error {
 				migOut, migErr := jobs.EnsureStartupMigration(serveCtx, migOpts)
 				if serveCtx.Err() != nil {
 					return nil
+				}
+				if errors.Is(migErr, jobs.ErrNewerData) || errors.Is(migErr, jobs.ErrUnreadableMarker) {
+					return migErr
 				}
 				if migErr != nil {
 					fmt.Fprintf(os.Stderr, "wgsextractd: command-name migration failed; continuing startup (run 'wgsextract library migrate' to retry): %v\n", migErr)

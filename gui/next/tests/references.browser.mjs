@@ -166,7 +166,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
               ? [
                   {
                     id: "bulk-fixture",
-                    op: "library/examples",
+                    op: "library/examples/get",
                     params: { download: true },
                     status: "running",
                     lane: "download",

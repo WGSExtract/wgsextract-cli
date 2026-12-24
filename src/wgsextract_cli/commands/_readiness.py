@@ -128,12 +128,7 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
     for tool in command_tools(args):
         if tool not in family:
             report.add(tool_item(tool, override=executable_override(tool, args)))
-    if (
-        command == "ref index"
-        and getattr(args, "dense_sa", False)
-        and not getattr(args, "list", False)
-        and not getattr(args, "delete", False)
-    ):
+    if command == "ref index" and getattr(args, "dense_sa", False):
         report.add(_dense_sa_build_item())
     data = data_items(command, args, _file_options(command, args))
     report.add(*data)

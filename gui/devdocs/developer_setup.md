@@ -262,6 +262,10 @@ repository root before committing. This also formats the Learn lesson templates.
 | Svelte and TypeScript test types | `npm --prefix next run typecheck` |
 | Copy/paste detection, including `.svelte` | `npx --prefix app jscpd --config .jscpd.json --reporters console .` |
 
+The New UI uses TypeScript 6 because `svelte-check` and type-aware ESLint
+need the JavaScript compiler API. Classic uses TypeScript 7 for its `tsc`
+build. Both extend `gui/tsconfig.base.json`.
+
 The duplication check looks for matching blocks of at least 25 lines and
 70 tokens, with a 0.5% GUI-wide duplication budget.
 

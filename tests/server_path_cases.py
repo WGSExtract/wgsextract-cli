@@ -25,7 +25,9 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "qc/fastp": {"r1": _FILE},
     "workflow/batch": {"output": _DATA + r"\batch.csv"},
     # The library defaults to one outside the allowed folders.
-    "library/examples": {"mygenomes_library": _DATA, "download": True},
+    "library/examples/list": {"mygenomes_library": _DATA},
+    "library/examples/get": {"mygenomes_library": _DATA, "starter": True},
+    "library/examples/remove": {"mygenomes_library": _DATA, "test_genome": True},
     "reads/convert": {"to": "cram", "input": _FILE},
     # Each needs one thing to do.
     "reads/merge": {"inputs": [_DATA + r"\a.bam", _DATA + r"\b.bam"]},
@@ -65,7 +67,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "data/status": {"ref": _DATA},
     "data/list": {"ref": _DATA},
     "report/make": {"input": _FILE},
-    "library/facts": {"input": _FILE},
+    "library/facts/show": {"input": _FILE},
     "library/facts/set": {"input": _FILE, "sex": "female"},
     "library/facts/unset": {"input": _FILE, "sex": True},
     "library/facts/detect-sex": {"input": _FILE},
@@ -231,7 +233,11 @@ _SIGN_REQUESTS = {
 
 _EXAMPLE_PATHS = [
     (op, item)
-    for op in ("library/examples",)
+    for op in (
+        "library/examples/list",
+        "library/examples/get",
+        "library/examples/remove",
+    )
     for item in find(op).fields()
     if item.spec.path or item.spec.may_name_file
 ]

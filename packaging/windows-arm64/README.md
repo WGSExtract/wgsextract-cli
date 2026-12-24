@@ -122,6 +122,11 @@ gates. The production Windows installer still refuses ARM64.
 ## Explicit fresh candidate installation
 
 This is an opt-in qualification path, **not** an enabled release environment.
+The [ARM64 aligner prerelease](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-arm64-tools-1)
+contains only BWA `0.7.19-wgse_arm64_1` and BWA-MEM2 `2.3-wgse_arm64_2`.
+Verify those downloads against [`candidate-release-pins.sha256`](candidate-release-pins.sha256).
+The two downloads alone do not form the complete prefix required below.
+
 Use artifacts from one successful `windows_arm64.yml` run, including its
 post-processed setuptools package. Check the run's source revision and package
 qualification evidence before running an installer; keep its logs and SHA-256

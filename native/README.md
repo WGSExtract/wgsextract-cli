@@ -14,6 +14,8 @@ Windows RAM and commit limits. Use `--no-prefer-native-gpu` or set
 The Windows x86-64 `wgse-minimap2` recipe provides the same choice for
 [long reads](../docs/windows.md#wgse-minimap2-for-long-reads), and the default
 Windows x86-64 Pixi environment includes it too.
+The [Experimental Windows bwa-mem3 package](../docs/windows.md#experimental-bwa-mem3)
+contains stock and compact CPU builds for x64 with AVX2 and for ARM64.
 
 The macOS arm64 (macOS 13+) builds are published as `macos-aligners-*` prereleases. `wgsextract reads align` and `reads realign`
 use them from `PATH` or the active Pixi environment, and
@@ -93,7 +95,7 @@ executables, 0.11.0 and 0.12.0, advertise dense suffix-array support but reject
 when no dense side file is present. With a side file it refuses: those builds
 read it automatically and cannot honor the run's opt-in setting. Upgrade to
 0.12.1, or remove the side files with
-`wgsextract ref index --dense-sa --ref <fasta> --delete`.
+`wgsextract ref remove --dense-sa --ref <fasta>`.
 On Linux, `linux-aligners-4` has the 0.13.0 and 0.14.0 optimizations
 described below.
 

@@ -7,6 +7,8 @@ The card frame allows inline styles but no scripts, so the bars are plain
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy"]
+
 from collections.abc import Sequence
 from html import escape
 

@@ -12,11 +12,11 @@ READ_ONLY_COMMANDS = frozenset(
         "inspect",
         "microarray identify",
         "lookup variant",
-        "library facts",
+        "library facts show",
         "library list",
         "library show",
         "library scan",
-        "library examples",
+        "library examples list",
         "ref status",
         "ref list",
         "data status",
@@ -30,8 +30,8 @@ READ_ONLY_COMMANDS = frozenset(
 
 # Commands that only report: they mustn't create the configured output folder
 # (it may be on a drive that isn't mounted), check inputs or need a temp dir.
-# `library facts` only reads and edits the small workspace file; the other
-# `library` subcommands (except `library examples`) only touch library catalogs.
+# `library facts ...` only reads and edits the small workspace file; the other
+# `library` subcommands (except `library examples ...`) only touch library catalogs.
 CLI_READ_ONLY_COMMANDS = frozenset({"help", "config", "report-issue", "serve"})
 
 CLI_READ_ONLY_SUBCOMMANDS = frozenset(
@@ -44,7 +44,7 @@ CLI_READ_ONLY_SUBCOMMANDS = frozenset(
         "library remove",
         "library set",
         "library migrate",
-        "library facts",
+        "library facts show",
         "library facts set",
         "library facts unset",
         "library facts detect-sex",
@@ -52,7 +52,7 @@ CLI_READ_ONLY_SUBCOMMANDS = frozenset(
         "tools list",
         "tools ready",
         "tools needs",
-        "tools install",
+        "tools get",
         "tools remove",
     }
 )

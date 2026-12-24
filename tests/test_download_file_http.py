@@ -374,9 +374,8 @@ def test_forced_example_download_bypasses_cache_read_and_publication(
     monkeypatch.setattr(examples.shutil, "which", lambda _name: "/path/to/curl")
     from wgsextract_cli import api
 
-    api.library.examples(
-        api.LibraryExamplesParams(
-            download=True,
+    api.library.examples_get(
+        api.LibraryExamplesGetParams(
             example_ids=("phase3-chrmt-vcf",),
             method="https",
             mygenomes_library=tmp_path,
@@ -409,9 +408,8 @@ def test_1087_example_download_marks_a_symlinked_default_workspace(
     monkeypatch.setattr(examples, "HTTPS_ROOT", server.base)
     workspace = linked_home / "wgs-extract"
 
-    result = api.library.examples(
-        api.LibraryExamplesParams(
-            download=True,
+    result = api.library.examples_get(
+        api.LibraryExamplesGetParams(
             example_ids=("phase3-chrmt-vcf",),
             mygenomes_library=workspace / "mygenomes",
         )

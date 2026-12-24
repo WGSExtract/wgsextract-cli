@@ -1164,6 +1164,12 @@ test(
     const url = await startPreview(t);
     const browser = await openBrowser(t);
     const page = await browser.newPage();
+    const reviewChunks = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      const match = /\/assets\/(BatchSheet|FixReview)-[^/]+\.js$/.exec(path);
+      if (match) reviewChunks.push(match[1]);
+    });
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
@@ -1219,9 +1225,13 @@ test(
       return route.fulfill({ status: 202, json: { id } });
     });
     await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
-    await page.locator(".library-notice").getByRole("button", { name: "Fix 2 quick ones" }).click();
+    const fixQuick = page.locator(".library-notice").getByRole("button", { name: "Fix 2 quick ones" });
+    await fixQuick.waitFor();
+    assert.deepEqual(reviewChunks, [], "Library startup must not load either review dialog");
+    await fixQuick.click();
     const sheet = page.getByRole("dialog", { name: "Fix Library files" });
     await sheet.getByText("calls.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
+    assert.deepEqual(reviewChunks, ["BatchSheet"]);
     await sheet.getByText("other.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
     await sheet.getByRole("button", { name: "Start 2 jobs" }).click(); // locator-guard: dynamic — fixture batch count
     const library = page.getByRole("table", { name: "Library", exact: true });
@@ -1238,6 +1248,7 @@ test(
     await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
     const review = page.getByRole("dialog", { name: "Review fix" });
     await review.getByText("This file is empty (0 bytes).").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
+    assert.deepEqual(reviewChunks, ["BatchSheet", "FixReview"]);
     await review.getByRole("button", { name: "Hide from Library" }).waitFor();
     await review.getByRole("button", { name: "Close" }).click();
     await review.waitFor({ state: "detached" });
@@ -1246,6 +1257,7 @@ test(
     await grouped.getByRole("button", { name: "Review fix" }).click();
     await review.getByText("already.vcf.gz", { exact: true }).filter({ visible: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await review.getByRole("button", { name: "Review missing index…" }).waitFor();
+    assert.deepEqual(reviewChunks, ["BatchSheet", "FixReview"]);
   }
 );
 
@@ -4236,6 +4248,11 @@ test(
     const bannerLink = page.getByRole("main").getByRole("link", { name: /Realign genome.*47%/ });
     await bannerLink.waitFor();
     assert.equal(await bannerLink.getAttribute("href"), "/next/jobs/known-job");
+    await page.getByText("Why make a new alignment?", { exact: true }).press("Enter");
+    await page.getByRole("link", { name: "Realignment versus liftover" }).waitFor();
+    assert.equal(await page.getByRole("main").locator('a[href="/next/jobs/known-job"]:visible').count(), 1);
+    await bannerLink.focus();
+    assert.equal(await bannerLink.evaluate((link) => document.activeElement === link), true);
     assert.equal(await nav.getByRole("link", { name: /Realign Example person/ }).count(), 0);
     await nav.getByRole("link", { name: /Align reads/ }).waitFor();
     await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();

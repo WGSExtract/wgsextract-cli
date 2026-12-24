@@ -31,7 +31,7 @@ const JOB_DETAIL_PATH = /^\/(?:v1|api\/next)\/jobs\/(?!events$)([^/]+)$/;
 
 /** Maps a `/api/next/references/download` body to the operation the daemon starts for it. */
 function referenceDownloadOp(body) {
-  if (body?.id === "test-genome") return "library/examples";
+  if (body?.id === "test-genome") return "library/examples/get";
   if (body?.kind === "resource" || body?.kind === "ancestry") return "data/get";
   return "ref/get";
 }
@@ -569,7 +569,7 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
       });
     }
     const op = referenceDownloadOp(payload);
-    if (op === "library/examples") {
+    if (op === "library/examples/get") {
       state.testGenomeInstalled = true;
     } else if (op === "data/get" && targetId === "aadr") {
       state.aadrInstalled = true;
@@ -675,6 +675,10 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
         recordOp(opName, "ok");
         const upstream = await route.fetch({ headers });
         if (upstream.ok()) {
+          if (opName === "reads/unindex") {
+            const schema = await upstream.json();
+            return route.fulfill({ response: upstream, json: { ...schema, destructive: true } });
+          }
           return route.fulfill({ response: upstream });
         }
         return route.fulfill({
@@ -1145,6 +1149,7 @@ async function applyMicroarrayGuidedParams(page, step, { resolvedInputs, workspa
 async function applyStepToolParams(page, step, { resolvedInputs, workspace, outDir, timeoutMs, log }) {
   const resolvedParams = substituteTemplates(step.params ?? {}, resolvedInputs, workspace, outDir);
   for (const [key, value] of Object.entries(resolvedParams)) {
+    if (step.presetParams?.includes(key)) continue;
     let field = page.locator(`#tool-field-${key}, [id$="-tool-field-${key}"]`).first();
     if (key === "region" && (await field.count()) === 0) {
       const regionGroup = page.getByRole("group", { name: "Region" }).first();
@@ -1155,12 +1160,11 @@ async function applyStepToolParams(page, step, { resolvedInputs, workspace, outD
     }
     if ((await field.count()) === 0) {
       // Open any closed advanced disclosure in case the field is lazily mounted.
-      const disclosures = page.locator(
-        "details.tool-disclosure:not([open]) > summary, details.task-options:not([open]) > summary"
-      );
-      const count = await disclosures.count();
-      for (let i = 0; i < count; i++) {
-        await disclosures.nth(i).click({ timeout: timeoutMs });
+      const disclosures = await page.locator("details.tool-disclosure, details.task-options").all();
+      for (const disclosure of disclosures) {
+        if ((await disclosure.getAttribute("open")) === null) {
+          await disclosure.locator(":scope > summary").click({ timeout: timeoutMs });
+        }
       }
       field = page.locator(`#tool-field-${key}, [id$="-tool-field-${key}"]`).first();
     }
@@ -1398,6 +1402,10 @@ async function runAction(page, action, context) {
       await button.and(page.locator(":enabled")).waitFor({ timeout: timeoutMs });
       const boundary = observer.getRequestBoundary();
       await button.click({ timeout: timeoutMs });
+      if (action.dialogName && action.confirmName) {
+        const dialog = page.getByRole("dialog", { name: action.dialogName, exact: true });
+        await dialog.getByRole("button", { name: action.confirmName, exact: true }).click({ timeout: timeoutMs });
+      }
 
       if (step.op && Object.keys(step.params ?? {}).length > 0) {
         // Every submission this click sent is checked, not just one per operation.

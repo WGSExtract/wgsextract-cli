@@ -129,7 +129,7 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
   if (mixedInputs.has(op)) return alignmentOrVariants;
   if (["consensus/to-gvcf", "consensus/phase"].includes(op)) return cfasta;
   if (op === "consensus/compare") return [...cfasta, ...kit];
-  if (["library/facts/set", "library/facts", "library/facts/unset", "library/facts/detect-sex"].includes(op))
+  if (["library/facts/set", "library/facts/show", "library/facts/unset", "library/facts/detect-sex"].includes(op))
     return [...alignmentOrVariants, ...kit, ...cfasta];
   if (op === "ancestry/admixture" || op === hirisplexOp) return [...alignmentOrVariants, ...kit, ...cfasta];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
