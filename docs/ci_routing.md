@@ -1371,6 +1371,12 @@ never run the Rust check matrix. Keeping `gui-ci.yml` separate preserves its
 broader PR paths, nightly schedule, lost-runner reporting, and independent
 PR cancellation group. No GUI job is part of the `required` area verdict.
 
+The existing routed Linux New UI browser shards replay the four Classic-derived
+plans against the offline mock. Scheduled and manual runs retain the aggregate
+report, per-plan reports and step logs as `new-ui-offline-scenarios-shard-*`.
+This uses the existing browser run; it adds no runner or PR run. These artifacts
+do not qualify the real desktop server or the CLI.
+
 Intel macOS (`macos-15-intel`) builds run only for releases. GUI distribution
 includes the Intel installer when given a release `tag`, both for Release
 preflight and for repairing a published release. Untagged installer builds
