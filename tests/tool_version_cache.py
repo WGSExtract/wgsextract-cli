@@ -69,7 +69,7 @@ def cached_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
         return _REAL_GET_TOOL_VERSION(tool, full_banner=full_banner)
     full_cmd = _tool_command_parts(cmd_base)
     try:
-        dependency_checks.assert_native_windows_command(full_cmd)
+        checked = dependency_checks.assert_native_windows_command(full_cmd)
     except (OSError, ValueError) as error:
         return f"Error: {error}"
     optional_env = dependency_checks._optional_pixi_env(full_cmd)
@@ -84,7 +84,7 @@ def cached_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
             full_cmd.insert(full_cmd.index("--no-install") + 1, "--frozen")
 
     cmd_key = (tool, *full_cmd)
-    executable = Path(shutil.which(full_cmd[0]) or full_cmd[0])
+    executable = Path(checked or shutil.which(full_cmd[0]) or full_cmd[0])
     fingerprint: tuple[object, ...] = (
         executable,
         file_stamp(executable),

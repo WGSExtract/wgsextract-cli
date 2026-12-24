@@ -124,6 +124,13 @@ def get_resource_defaults(
 
 
 def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
+    """Return the argument list for display, without the OS application name."""
+    return _prepare_subprocess_cmd(cmd)[0]
+
+
+def _prepare_subprocess_cmd(
+    cmd: PathInput | Sequence[object],
+) -> tuple[list[str], str | None]:
     """Expand shell-style command strings and configured Pixi tool wrappers."""
     # Wrapper commands are built with each platform's quoting (list2cmdline on
     # Windows), so split them the same way; POSIX shlex drops Windows backslashes.
@@ -205,19 +212,21 @@ def _normalize_subprocess_cmd(cmd: PathInput | Sequence[object]) -> list[str]:
         from wgsextract_cli.core.windows_arm64 import (
             assert_native_windows_command,
             unsupported_windows_arm64_tool,
+            windows_tool_name,
         )
 
-        executable_name = cmd_list[0].replace("\\", "/").rsplit("/", 1)[-1]
-        tool = executable_name.lower().removesuffix(".exe")
+        tool = windows_tool_name(cmd_list[0])
         if "org.broadinstitute.hellbender.Main" in cmd_list:
             tool = "gatk"
         if reason := unsupported_windows_arm64_tool(tool):
             raise WGSExtractError(reason)
         try:
-            assert_native_windows_command(cmd_list)
+            return cmd_list, assert_native_windows_command(cmd_list)
+        except FileNotFoundError as error:
+            raise ToolLaunchError(str(error)) from error
         except (OSError, ValueError) as error:
             raise WGSExtractError(str(error)) from error
-    return cmd_list
+    return cmd_list, None
 
 
 _P = ParamSpec("_P")
@@ -352,7 +361,7 @@ def run_command(
     """Run a registered subprocess; private arguments also hide raw errors."""
     stop.checkpoint()
     capture_output = capture_output or private_arguments
-    cmd_list = _normalize_subprocess_cmd(cmd)
+    cmd_list, executable = _prepare_subprocess_cmd(cmd)
     display_cmd = (
         [*cmd_list[:2], "<private arguments>"]
         if private_arguments
@@ -384,6 +393,7 @@ def run_command(
         process = proc_registry.spawn(
             cmd_str,
             cmd_list,
+            executable=executable,
             private_arguments=private_arguments,
             stdout=proc_stdout,
             stderr=proc_stderr,
@@ -496,7 +506,7 @@ def popen(
     Default text=False to allow binary pipes (BAM/BCF).
     """
     stop.checkpoint()
-    cmd_list = _normalize_subprocess_cmd(cmd)
+    cmd_list, executable = _prepare_subprocess_cmd(cmd)
     display_cmd = [redact_urls(part) for part in cmd_list]
     record_command(display_cmd)
 
@@ -511,6 +521,7 @@ def popen(
         process = proc_registry.spawn(
             cmd_str,
             cmd_list,
+            executable=executable,
             factory=ManagedPopen if relays or interruptible else None,
             stdout=child_stdout,
             stderr=child_stderr,
