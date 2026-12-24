@@ -190,6 +190,9 @@ def test_gui_setup_propagates_path_and_environment_between_steps(
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="Requires Bash")
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Apple silicon steps run on macOS hosts only"
+)
 def test_recipe_failure_cannot_reuse_a_package(tmp_path: Path) -> None:
     workflow = tmp_path / ".github/workflows/mimalloc.yml"
     workflow.parent.mkdir(parents=True)
