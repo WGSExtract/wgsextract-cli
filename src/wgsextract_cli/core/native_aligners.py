@@ -76,6 +76,8 @@ MEM2_START_FIX_VERSIONS = {
     "wgse-bwa-mem2": (0, 5, 5),
     "wgse-bwa-mem3": (0, 4, 2),
 }
+# The first of our Windows bwa-mem2 package builds with it (still version 2.3).
+MEM2_START_FIX_BUILDS = {"wgse_": 4, "wgse_arm64_": 2}
 # From this release wgse-minimap2 takes --backend auto (its gap fills on CUDA,
 # native/README.md). Its Mac --metal stays unused here.
 MINIMAP2_GPU_VERSION = (0, 4, 0)
@@ -222,6 +224,13 @@ class AlignerCommand:
         return self.engine
 
     @property
+    def fixes_mem2_start(self) -> bool:
+        """Whether its bwa-mem2 records have the reference-start fix (#3067)."""
+        if self.native is None:
+            return self.tool == "bwa-mem2" and _mem2_package_fixed()
+        return self.native.fixes_mem2_start
+
+    @property
     def bwa_mem3_mode(self) -> str | None:
         """``fast`` or ``compat=<target>`` when bwa-mem3 runs."""
         if self.engine != "bwa-mem3":
@@ -258,6 +267,8 @@ class AlignerCommand:
             return
         if self.bwa_mem3_mode:
             result.add_metrics(bwa_mem3_mode=self.bwa_mem3_mode)
+        if self.tool == "bwa-mem2":
+            result.add_metrics(bwa_mem2_reference_start_fixed=self.fixes_mem2_start)
         if self.native is None:
             return
         result.record_tool_version(self.native.binary, self.native.version)
@@ -435,6 +446,17 @@ def fixes_mem2_start(binary: object, version: object) -> bool:
     minimum = MEM2_START_FIX_VERSIONS.get(str(binary))
     parsed = _version_tuple(version)
     return minimum is not None and parsed is not None and parsed >= minimum
+
+
+def _mem2_package_fixed() -> bool:
+    """Whether the bwa-mem2 on PATH is our Windows package with the fix."""
+    from wgsextract_cli.core.dependencies import get_tool_path
+    from wgsextract_cli.core.readiness.components import package_build
+
+    path = get_tool_path("bwa-mem2")
+    build = package_build(path, "bwa-mem2") if path else None
+    match = re.fullmatch(r"(wgse_(?:arm64_)?)(\d+)", build or "")
+    return bool(match and int(match[2]) >= MEM2_START_FIX_BUILDS[match[1]])
 
 
 @lru_cache(maxsize=16)
