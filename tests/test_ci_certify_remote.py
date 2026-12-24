@@ -14,9 +14,11 @@ import sys
 import threading
 import zipfile
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 
 from scripts import ci_certify, ci_certify_remote_worker
@@ -830,7 +832,7 @@ def test_972_disconnect_reaps_remote_test_children(
         assert process.stdin is not None and process.stdout is not None
         process.stdin.write(request(run_id, child_script))
         process.stdin.flush()
-        pid = int(process.stdout.readline())
+        test_child = psutil.Process(int(process.stdout.readline()))
         with subprocess.Popen(
             supervisor,
             env=env,
@@ -876,22 +878,12 @@ def test_972_disconnect_reaps_remote_test_children(
         assert retry_process.stdout.readline().strip() == "retry bootstrapped"
         with supervisor_diagnostics(retry_process, tmp_path):
             assert retry_process.wait(timeout=15) == 0
-    if sys.platform == "win32":
-        rows = subprocess.check_output(
-            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-            text=True,
-            encoding="utf-8",
+    # Windows can give the dead child's PID to the next process, even to a tool
+    # started to look it up (#3055), so compare the process and not just its PID.
+    with suppress(psutil.NoSuchProcess):
+        assert (
+            not test_child.is_running() or test_child.status() == psutil.STATUS_ZOMBIE
         )
-        assert f'"{pid}"' not in rows
-    else:
-        status = subprocess.run(
-            ["ps", "-o", "stat=", "-p", str(pid)],
-            text=True,
-            encoding="utf-8",
-            stdout=subprocess.PIPE,
-            check=False,
-        )
-        assert not status.stdout.strip() or status.stdout.strip().startswith("Z")
 
 
 @pytest.mark.parametrize("workers", ["1", "auto"])

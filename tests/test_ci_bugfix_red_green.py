@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 import yaml
 
@@ -1906,26 +1907,6 @@ def test_2607_dynamic_import_syntax_error_is_load_error_while_json_parse_stays_f
     assert _worktree_count(repo) == 1
 
 
-def _pid_is_alive(pid: int) -> bool:
-    if sys.platform == "win32":
-        result = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
-        return f'"{pid}"' in result.stdout
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
 def test_2607_node_replay_timeout_terminates_spawned_child_processes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1979,11 +1960,13 @@ def test_2607_node_replay_timeout_terminates_spawned_child_processes(
                     raise AssertionError("spawned children did not record their pids")
                 time.sleep(0.02)
             assert pid_file.is_file()
-            pids = [
-                int(pid) for pid in json.loads(pid_file.read_text(encoding="utf-8"))
+            # Keep the processes, since a PID can be reused once they exit (#3055).
+            children = [
+                psutil.Process(int(pid))
+                for pid in json.loads(pid_file.read_text(encoding="utf-8"))
             ]
-            observed["pids"] = pids
-            observed["alive_before"] = [_pid_is_alive(pid) for pid in pids]
+            observed["children"] = children
+            observed["alive_before"] = [child.is_running() for child in children]
             return super().communicate(input=input, timeout=0.05)
 
     monkeypatch.setattr(subprocess, "Popen", TriggerTimeoutOnceChildrenStart)
@@ -2001,16 +1984,19 @@ def test_2607_node_replay_timeout_terminates_spawned_child_processes(
         assert len(runs) == 1
         assert runs[0].timed_out is True
         assert runs[0].exit_code == -1
-        pids = observed["pids"]
-        assert len(pids) == 2
+        children = observed["children"]
+        assert len(children) == 2
         assert observed["alive_before"] == [True, True]
-        assert [_pid_is_alive(pid) for pid in pids] == [False, False]
+        if sys.platform == "win32":
+            # taskkill returns before the children finish exiting.
+            psutil.wait_procs(children, timeout=5)
+        assert [child.is_running() for child in children] == [False, False]
     finally:
-        for pid in observed.get("pids", ()):
-            if isinstance(pid, int) and _pid_is_alive(pid):
+        for child in observed.get("children", ()):
+            if child.is_running():
                 if sys.platform == "win32":
                     subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(pid)],
+                        ["taskkill", "/F", "/T", "/PID", str(child.pid)],
                         stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
@@ -2020,7 +2006,7 @@ def test_2607_node_replay_timeout_terminates_spawned_child_processes(
                     try:
                         from scripts.safe_kill import safe_kill_pid
 
-                        safe_kill_pid(pid, signal.SIGKILL)
+                        safe_kill_pid(child.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
 
