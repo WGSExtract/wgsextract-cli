@@ -68,6 +68,11 @@ Sorting retains these tags. Long reads from a BAM/CRAM keep its read groups'
 descriptions (`DS`, where Dorado names its `basecall_model` and
 `modbase_models`, and PacBio its `READTYPE`) in the new read group, so
 `call small --caller clair3` can still choose its model from them.
+For PacBio FASTQs, `--platform clr` records `READTYPE=SUBREAD` and
+`--platform hifi` records `READTYPE=CCS`. Detected PacBio FASTQs get no `READTYPE`.
+`call small --caller deepvariant` chooses its PACBIO model only when every read
+group says `READTYPE=CCS`. It refuses CLR reads. If read groups mix types or name
+none, pass `--pacbio` for reads you know are HiFi.
 FASTQ input first passes through `samtools import -T MM,ML,MN,pi`, so ordinary
 ONT `runid`/channel comments do not become invalid SAM fields with `-y`.
 Realignment streams single-end tagged FASTQ instead

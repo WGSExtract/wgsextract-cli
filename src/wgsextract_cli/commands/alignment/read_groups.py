@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import wgsextract_cli.core.ultima as ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
+from wgsextract_cli.core.alignment.sequencing import description_read_types
 from wgsextract_cli.core.genome_library import pair_stem
 
 if TYPE_CHECKING:
@@ -28,6 +29,29 @@ _RG_PLATFORMS = {
     "nanopore": "ONT",
     "ultima": ultima.PLATFORM,
 }
+# PacBio's DS READTYPE for a --platform that says which kind of reads these are.
+_PACBIO_READ_TYPES = {"hifi": "CCS", "clr": "SUBREAD"}
+
+
+def read_group_platform(job: AlignJob) -> str | None:
+    """The run's platform for its read group: PacBio reads aligned with a
+    subread preset are CLR."""
+    if job.platform == "pacbio" and job.preset in {"map-pb", "subread"}:
+        return "clr"
+    platform: str | None = job.platform
+    return platform
+
+
+def read_type_description(platform: str | None, description: str = "") -> str:
+    """``description`` with the READTYPE ``platform`` declares, unless the
+    reads' own read groups already name it."""
+    read_type = _PACBIO_READ_TYPES.get(platform or "")
+    if read_type is None:
+        return description
+    declared = f"READTYPE={read_type}"
+    if not description_read_types(description):
+        return f"{declared};{description}" if description else declared
+    return description.replace("READTYPE=UNKNOWN", declared)
 
 
 def read_group(
@@ -44,6 +68,7 @@ def read_group(
     validate_read_group_value("--sample", sample)
     validate_read_group_value("Read group description", description)
     sample = sample or pair_stem(stem)
+    description = read_type_description(platform, description)
     platform = _RG_PLATFORMS.get(platform or "", "ILLUMINA")
     line = f"@RG\\tID:{stem}\\tSM:{sample}\\tLB:{sample}\\tPL:{platform}"
     return line + (f"\\tDS:{description}" if description else "")
@@ -52,12 +77,15 @@ def read_group(
 def read_group_descriptions(reads: str, input_ref: str | None) -> str:
     """The DS of a BAM/CRAM's read groups, which name the basecaller models
     (Dorado's basecall_model=..., that Clair3's model choice reads) or PacBio's
-    READTYPE; several distinct ones are all kept."""
-    descriptions = dict.fromkeys(
-        group["DS"]
-        for group in read_groups(get_bam_header(reads, input_ref))
-        if group.get("DS")
-    )
+    READTYPE; several distinct ones are all kept. If only some groups name a
+    READTYPE, READTYPE=UNKNOWN stands for the others."""
+    described = [
+        group.get("DS", "") for group in read_groups(get_bam_header(reads, input_ref))
+    ]
+    descriptions = dict.fromkeys(filter(None, described))
+    named = [bool(description_read_types(description)) for description in described]
+    if any(named) and not all(named):
+        descriptions["READTYPE=UNKNOWN"] = None
     return " ".join(descriptions)
 
 

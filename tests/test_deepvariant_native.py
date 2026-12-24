@@ -503,6 +503,37 @@ def test_3060_container_pacbio_model(dv, monkeypatch, ram, gpu, read_type):
         assert not any(item.kind == "backend" for item in items)
 
 
+@pytest.mark.parametrize(
+    ("groups", "found"),
+    [
+        (["READTYPE=CCS", "READTYPE=SUBREAD"], "READTYPE CCS, SUBREAD"),
+        (["READTYPE=CCS;BINDINGKIT=1 READTYPE=SUBREAD;X=1"], "READTYPE CCS, SUBREAD"),
+        (["READTYPE=SUBREAD;X=1 READTYPE=CCS"], "READTYPE CCS, SUBREAD"),
+        (["READTYPE=CCS", ""], "READTYPE CCS, and some name none"),
+        ([""], "name no READTYPE"),
+        (["READTYPE=UNKNOWN"], "name no READTYPE"),
+    ],
+)
+def test_3060_pacbio_model_needs_every_read_group_to_say_hifi(
+    dv, monkeypatch, groups, found
+):
+    monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
+    header = "\n".join(
+        f"@RG\tID:rg{i or ''}\tSM:S\tPL:PACBIO" + (f"\tDS:{ds}" if ds else "")
+        for i, ds in enumerate(groups)
+    )
+    dv.sample = other_sample(dv, header)
+
+    with pytest.raises(WGSExtractError, match=found) as error:
+        call(dv)
+    assert "--pacbio" in str(error.value)
+    assert dv.docker.runs() == []
+
+    call(dv, "--pacbio")  # the user's choice
+    (plan,) = dv.deepvariant.runs("run_deepvariant")
+    assert plan["opts"]["model_type"] == "PACBIO"
+
+
 def test_3060_pacbio_checkpoint_skips_installed_native_build(linux_native):
     dv = linux_native
     dv.sample = other_sample(dv, HIFI)

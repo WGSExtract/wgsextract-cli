@@ -12,6 +12,7 @@ from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_fi
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     pacbio_platform,
+    pacbio_read_types,
     refuse_mixed_platforms,
 )
 from wgsextract_cli.core.config import settings
@@ -170,6 +171,7 @@ def _model_type(
     model = explicit_model_type(params)
     input_file = str(params.input)
     detected = platform
+    read_types: set[str] = set()
     if detected is None and ref:
         detected = input_platform(input_file, ref)
         if detected is None and not model:
@@ -180,6 +182,7 @@ def _model_type(
         and (header := optional_probe(get_bam_header, input_file, ref))
     ):
         detected = pacbio_platform(header)
+        read_types = pacbio_read_types(header)
     if not model:
         refuse_pacbio(detected, custom_checkpoint=bool(params.checkpoint))
     if detected == "clr":
@@ -189,6 +192,7 @@ def _model_type(
     if model:
         return model
     if detected == "pacbio":
+        _require_hifi(input_file, read_types)
         logging.info("PacBio HiFi reads: calling with DeepVariant's PACBIO model.")
         return "PACBIO"
     if detected == "ont":
@@ -200,6 +204,30 @@ def _model_type(
         logging.info("Ultima reads: calling with DeepVariant's ULTIMA model.")
         return "ULTIMA"
     return "WGS"
+
+
+def _require_hifi(input_file: str, read_types: set[str]) -> None:
+    """Choose the PACBIO model only when every read group says HiFi (CCS)."""
+    if read_types == {"CCS"}:
+        return
+    known = sorted(read_types - {"UNKNOWN"})
+    found = (
+        f"they name READTYPE {', '.join(known)}"
+        + (", and some name none" if "UNKNOWN" in read_types else "")
+        if known
+        else "they name no READTYPE"
+    )
+    split = (
+        " Split the reads by read group (`samtools split`) to call only the HiFi reads."
+        if len(read_types) > 1
+        else ""
+    )
+    raise UsageError(
+        f"{input_file} has PacBio reads, but its read groups don't show that all of "
+        f"them are HiFi (CCS): {found}. DeepVariant's PACBIO model is for HiFi reads, "
+        "and it has no model for CLR reads (subreads). If these are HiFi reads, pass "
+        f"--pacbio (or --model-type PACBIO).{split}"
+    )
 
 
 def _require_ont_x86(model_type: str) -> None:
