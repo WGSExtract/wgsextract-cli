@@ -480,10 +480,14 @@ def mac_route(
         },
         f"{verifier}?ref={PR_BASE}": {"sha": "trusted"},
         f"{verifier}?ref={PR_HEAD}": {"sha": "trusted"},
+        f"{repo}/git/trees/{PR_BASE}?recursive=1": build_tree(),
+        f"{repo}/git/trees/{PR_HEAD}?recursive=1": build_tree(),
         f"{repo}/commits/{PR_HEAD}/status?per_page=100": {"sha": PR_HEAD},
         f"{repo}/commits/{PR_HEAD}/statuses?per_page=100&page=1": [
             {
                 "context": "local-ci/macos-arm64",
+                "description": f"mini 19233 pytest 872s sha256:{'a' * 64}",
+                "target_url": f"https://github.com/{REPO}/compare/{PR_BASE}...{PR_HEAD}",
                 "state": certificate,
                 "creator": {"login": "certifier"},
                 "url": f"https://api.github.com/{repo}/statuses/{PR_HEAD}",
