@@ -362,3 +362,38 @@ Adding 15% to the default committed peak and rounding up gives
 `reads realign` use `-K 10M` for single-end ONT reads with a verified
 saved index and upstream minimap2. The realignment admission floor
 stays unchanged.
+
+## Saved ONT index on Apple silicon: chr20 sizing slice
+
+On 2026-12-24 the Mac mini ran minimap2 2.31-r1302 and samtools 1.25
+on 1,348 primary reads (26.0 million bases) sampled from the pinned
+HG002 `hg002_ont_r1041_chr20_part1.cram`. Both batch sizes used the same
+saved, single-part `map-ont` index of **chr20 only**. We checked the
+chr20 sequence length and MD5 against the CRAM header. The mapper ran
+with two threads, soft clipping and tags copied from FASTQ comments.
+Decoding and sorting ran separately. The coordinator reserved 2 GiB;
+macOS did not enforce a memory cap.
+
+| Step | Peak RSS (MiB) | Wall (s) |
+|---|---:|---:|
+| Decode the selected reads | 5 | 0.17 |
+| Load the index without reads | 369 | 0.31–0.34 |
+| Map, default 500M batch | 1,145–1,253 | 11.59–11.62 |
+| Map, `-K 10M` | 1,802–1,804 | 11.74–11.80 |
+| Sort each SAM with `-m 1M` | 85–94 | 1.98–2.02 |
+
+The default mapped the reads in one batch; `-K 10M` used three and
+peaked higher in both run orders. Mapper output and coordinate-sorted
+BAMs decoded to the same ordered SAM records apart from `@PG`. All
+2,300 records retained MM and ML. Global swap counters did not move
+during any comparison.
+
+With one mapper thread on the same input, default peaked at 925 MiB
+in 21.57 s and `-K 10M` peaked at 1,010 MiB in 20.00 s. Both
+unsorted and sorted records still matched the two-thread runs.
+
+The slice did not fill a 500M batch or load the whole hs38 index.
+Neither the Mac mini nor the Windows ARM64 host could admit the 8 or
+10 GiB leases for the whole-reference trial. These results do not
+establish that smaller batches save memory on ARM with whole hs38.
+The batch cutoff and realignment admission floor remain unchanged.
