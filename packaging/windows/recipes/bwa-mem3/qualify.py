@@ -1,6 +1,7 @@
 """Install the two CPU binaries only after they pass the Windows recipe gates."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,32 @@ from windows_manifest import embed, verify_binary_unchanged  # noqa: E402
 from wgsextract_cli.core.windows_arm64 import pe_machine  # noqa: E402
 
 
+def check_parallel_load(stock: Path, root: Path) -> None:
+    ref, reads, offsets = _inputs(root)
+    # A doubled 8 MiB contig takes the checkpoints past the two-worker floor.
+    with ref.open("ab") as stream:
+        stream.write(b">pad\n" + (b"ACGT" * 1024 + b"\n") * 2048)
+    subprocess.run([stock, "index", ref], check=True, timeout=90)
+    result = subprocess.run(
+        [stock, "mem", "-t", "2", ref, reads],
+        env={**os.environ, "BWA3_LOAD_THREADS": "2"},
+        capture_output=True,
+        check=True,
+        timeout=90,
+    )
+    if b"could not reopen" in result.stderr:
+        raise AssertionError("Local index workers failed to reopen the index")
+    _check(
+        [
+            r
+            for r in result.stdout.decode("ascii").splitlines()
+            if not r.startswith("@")
+        ],
+        offsets,
+    )
+    print("Parallel index load passed without shared descriptor fallback")
+
+
 def qualify(build: Path, destination: Path, root: Path, arch: str) -> None:
     destination.mkdir(exist_ok=True, parents=True)
     stock = destination / "wgse-bwa-mem3.exe"
@@ -49,6 +76,7 @@ def qualify(build: Path, destination: Path, root: Path, arch: str) -> None:
             raise AssertionError(f"Unexpected CPU qualification: {caps}")
     limit_child_memory(900)
     check(stock, root / "pairs", compact)
+    check_parallel_load(stock, root / "parallel")
     long = root / "référence-日本"
     while len(str(long.absolute())) <= 4200:
         long /= "long-path-" + "x" * 70
