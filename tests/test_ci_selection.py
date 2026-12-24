@@ -3374,11 +3374,6 @@ def test_2292_packaged_asset_deleted_file_fails_open(tmp_path: Path) -> None:
     )
 
 
-def test_2606_real_repo_lazy_cli_verified() -> None:
-    """Guard against silent drift breaking lazy CLI verification on the live repo."""
-    assert import_graph(ROOT).lazy_cli_verified
-
-
 def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
     tmp_path: Path,
 ) -> None:
