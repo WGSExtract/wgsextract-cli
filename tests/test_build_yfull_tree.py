@@ -359,6 +359,8 @@ def _untracked_tree(tmp_path: Path) -> None:
         (lambda t: (t / "major_tables/Intermediates.txt").unlink(), "missing or empty"),
         # PR #451 review: an uncommitted tree has no provenance to record.
         (_untracked_tree, "is not committed"),
+        # Upstream returned HTTP 200 with an empty CSV during the 14.08.0 refresh.
+        (lambda t: (t / "snps_hg38.csv").write_bytes(b""), "No YTree markers resolved"),
     ],
 )
 def test_unverifiable_inputs_are_rejected(
@@ -410,7 +412,8 @@ def test_tree_is_read_as_committed_not_from_the_working_copy(
 ) -> None:
     # PR #451 review: an edited working-copy ZIP must not ship under the commit's URL.
     args = _inputs(tmp_path, tmp_path_factory)
-    committed = _build(args, tmp_path / "a")["tree"]["tree.json"]
+    committed = _build(args, tmp_path / "a")["tree"]
     with zipfile.ZipFile(tmp_path / "YTree/ytree/tree_1.0.0.zip", "w") as archive:
         archive.writestr("tree_1.0.0.json", json.dumps({"id": "", "children": []}))
-    assert _build(args, tmp_path / "b")["tree"]["tree.json"] == committed
+    (tmp_path / "YTree/LICENSE.md").write_text("Edited copy\n", encoding="utf-8")
+    assert _build(args, tmp_path / "b")["tree"] == committed

@@ -424,6 +424,10 @@ def main() -> None:
     aliases = {a for groups in snps.values() for g in groups for a in g.split("/")}
     sites = read_ybrowse(args.ybrowse, aliases)
     hg38, stats = resolve(snps, sites)
+    if not hg38:
+        raise SystemExit(
+            f"No YTree markers resolved from {args.ybrowse}; check the YBrowse snapshot"
+        )
     by_build: dict[str, list[Marker]] = {"hg38": hg38}
     build_stats: dict[str, dict[str, Any]] = {}
     chains = {build: bootstrap_chain(args.chains, s) for build, s in CHAINS.items()}
@@ -447,7 +451,9 @@ def main() -> None:
 
     tree_files: dict[str, bytes] = {
         "tree.json": json.dumps(children, separators=(",", ":")).encode(),
-        "LICENSE-YTree.md": (args.ytree / "LICENSE.md").read_bytes(),
+        "LICENSE-YTree.md": git_bytes(
+            "-C", str(args.ytree), "show", f"{source['commit']}:LICENSE.md"
+        ),
     }
     position_files: dict[str, bytes] = {}
     for build, markers in by_build.items():
