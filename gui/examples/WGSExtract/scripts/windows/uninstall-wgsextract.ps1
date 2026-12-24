@@ -5,6 +5,7 @@ $scriptDir = Split-Path -Parent $PSCommandPath
 . (Join-Path $scriptDir "install-ownership.ps1")
 . (Join-Path $scriptDir "setup-transaction.ps1")
 . (Join-Path $scriptDir "uninstall-content.ps1")
+. (Join-Path $scriptDir "uninstall-inventory.ps1")
 $scriptsRoot = Split-Path -Parent $scriptDir
 $bundleRoot = if ($env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE) {
     $env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE
@@ -179,14 +180,25 @@ function Resolve-InstallPath {
 # replacing a directory between the attribute check and enumeration.
 function Remove-InstallTree {
     param([IO.DirectoryInfo]$Directory, [string]$Kind, [string]$InstallRoot,
-        [string]$InstallId, $MsysFiles, [switch]$KeepManifest, [switch]$KeepDirectory)
+        [string]$InstallId, $InstalledFiles, $Snapshot, [switch]$KeepManifest, [switch]$KeepDirectory)
 
     $empty = $true
     $marker = $null
+    $inventoryFile = $null
     if ([IO.File]::Exists([IO.Path]::Combine($Directory.FullName, ".wgsextract-owner")) -and
         -not (Test-SetupDirectoryOwner $Directory.FullName $InstallId)) {
         Write-Incomplete "Kept $($Directory.FullName): the ownership marker does not match."
         return $false
+    }
+    switch ($Kind) {
+        { $_ -in "cache", "envs" } {
+            if ($InstallId -and (Test-SetupDirectoryOwner $Directory.FullName $InstallId)) {
+                $Snapshot = Get-SetupFileInventory $Directory.FullName $InstallId
+            }
+        }
+        "appSource" { $InstalledFiles = Get-AppSourceFiles $Directory.FullName; $Kind = "indexed" }
+        "condaPackage" { $InstalledFiles = Get-CondaPackageFiles $Directory.FullName; $Kind = "indexed" }
+        "condaEnv" { $InstalledFiles = Get-CondaEnvironmentFiles $Directory.FullName; $Kind = "indexed" }
     }
     foreach ($child in $Directory.EnumerateFileSystemInfos()) {
         if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -200,12 +212,22 @@ function Remove-InstallTree {
             $marker = $child
             continue
         }
-        $childKind = if ($Kind -eq "payload") { "payload" } else { Get-SetupChildKind $child $Kind $InstallRoot $MsysFiles }
+        $childKind = if ($Kind -eq "indexed") {
+            if ($InstalledFiles.Contains($child.FullName)) { "indexed" }
+        } else { Get-SetupChildKind $child $Kind $InstallRoot }
+        # Setup's initial inventory supplements the live package records.
+        # It must not replace recognition of new caches or foreign environments.
+        if (-not $childKind -and $null -ne $Snapshot -and $Snapshot.Contains($child.FullName) -and
+            -not ($Kind -in "envs", "projectEnvs" -and $child -is [IO.DirectoryInfo])) {
+            $childKind = "snapshot"
+        }
         if (-not $childKind) {
             Write-Incomplete "Kept $($child.FullName): not identified as Setup content."
             $empty = $false
         } elseif ($child -is [IO.DirectoryInfo]) {
-            if (-not (Remove-InstallTree $child $childKind $InstallRoot $InstallId $MsysFiles)) { $empty = $false }
+            if (-not (Remove-InstallTree $child $childKind $InstallRoot $InstallId $InstalledFiles $Snapshot)) { $empty = $false }
+        } elseif ($child.Name -eq ".wgsextract-installed-files") {
+            $inventoryFile = $child
         } else {
             if ($child.IsReadOnly) { $child.IsReadOnly = $false }
             $child.Delete()
@@ -213,6 +235,7 @@ function Remove-InstallTree {
     }
     if ($empty -and -not $KeepManifest -and -not $KeepDirectory) {
         $Directory.Attributes = "Normal"
+        if ($inventoryFile) { $inventoryFile.Delete() }
         if ($marker) { $marker.Delete() }
         $Directory.Delete()
     }
@@ -222,7 +245,7 @@ function Remove-InstallTree {
 function Remove-TreeWithRetry {
     param([Parameter(Mandatory = $true)][string]$LiteralPath,
         [Parameter(Mandatory = $true)][string]$Kind, [string]$InstallRoot,
-        [switch]$KeepManifest, [string]$InstallId, [switch]$KeepDirectory, $MsysFiles)
+        [switch]$KeepManifest, [string]$InstallId, [switch]$KeepDirectory, $InstalledFiles)
 
     for ($attempt = 1; $attempt -le 8; $attempt += 1) {
         $resolved = Resolve-InstallPath -Path $LiteralPath
@@ -232,7 +255,7 @@ function Remove-TreeWithRetry {
             return $false
         }
         try {
-            return Remove-InstallTree ([IO.DirectoryInfo]::new($resolved)) $Kind $InstallRoot $InstallId $MsysFiles `
+            return Remove-InstallTree ([IO.DirectoryInfo]::new($resolved)) $Kind $InstallRoot $InstallId $InstalledFiles `
                 -KeepManifest:$KeepManifest -KeepDirectory:$KeepDirectory
         } catch {
             if ($Kind -eq "runtime") { Stop-RuntimeProcesses -RuntimePath $LiteralPath }
@@ -319,7 +342,7 @@ function Invoke-Msys2Uninstall {
 
     try {
         $files = Get-MsysInstallFiles $Root
-        if (Remove-TreeWithRetry -LiteralPath $Root -Kind msys -InstallId $InstallId -MsysFiles $files) {
+        if (Remove-TreeWithRetry -LiteralPath $Root -Kind indexed -InstallId $InstallId -InstalledFiles $files) {
             Write-Output "Removed MSYS2 directory: $Root"
         }
     } catch {

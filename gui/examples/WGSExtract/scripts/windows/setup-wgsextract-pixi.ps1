@@ -90,6 +90,7 @@ function Restore-AppSource {
     param(
         [Parameter(Mandatory = $true)][string]$Archive,
         [Parameter(Mandatory = $true)][string]$AppDir,
+        [Parameter(Mandatory = $true)][string]$InstallId,
         [Parameter(Mandatory = $true)][string]$ReleaseTag,
         [Parameter(Mandatory = $true)][string]$Journal,
         [Parameter(Mandatory = $true)][hashtable]$Transaction
@@ -122,6 +123,7 @@ function Restore-AppSource {
                 throw "Downloaded archive did not contain $required."
             }
         }
+        Write-SetupFileInventory $top[0].FullName $InstallId
         Save-AppSetupTransaction $Journal $Transaction
         if ($Transaction.HadApp) { Move-AppDirectory $AppDir $previousAppDir }
         Move-AppDirectory $top[0].FullName $AppDir
@@ -309,7 +311,7 @@ try {
     if (-not $downloaded) {
         throw "Failed to download WGS Extract CLI from any of: $($archiveUrls -join ', ')"
     }
-    $sourceReplaced = Restore-AppSource -Archive $archive -AppDir $appDir -ReleaseTag $ref -Journal $journal -Transaction $transaction
+    $sourceReplaced = Restore-AppSource -Archive $archive -AppDir $appDir -InstallId $installId -ReleaseTag $ref -Journal $journal -Transaction $transaction
     $installedRef = if ($ref -ceq "custom") {
         $sourceTag = Get-SourceReleaseTag -AppDir $appDir
         if ($sourceTag) { $sourceTag } else { $ref }
@@ -327,7 +329,8 @@ try {
     $pixiBaseDir = if ($env:WGSEXTRACT_PIXI_BASE_DIR) { $env:WGSEXTRACT_PIXI_BASE_DIR } else { Join-Path $env:LOCALAPPDATA "WGSExtractPixi" }
     $pixiCacheDirNew = Join-Path $pixiBaseDir "cache"
     $pixiEnvsDirNew = Join-Path $pixiBaseDir "envs"
-    $ownedPixiDirs = @(Initialize-SetupPixiDirectories $pixiBaseDir $installId)
+    $createdPixiDirs = [Collections.Generic.List[string]]::new()
+    $ownedPixiDirs = @(Initialize-SetupPixiDirectories $pixiBaseDir $installId $createdPixiDirs)
     $ownPixiHome = -not $pixiPreInstalled -and (New-SetupDirectory $pixiHomeBefore $installId)
     $pixiConfig = Join-Path $pixiHomeBefore "config.toml"
     $hadPixiConfig = Test-Path -LiteralPath $pixiConfig
@@ -442,6 +445,9 @@ try {
         Pop-Location
     }
 
+    foreach ($dir in $createdPixiDirs) {
+        if (Test-SetupDirectoryOwner $dir $installId) { Write-SetupFileInventory $dir $installId }
+    }
     $manifestItems = New-Object System.Collections.Generic.List[object]
     if ($ownPixiHome) {
         $pixiBinDir = Split-Path -Parent $pixi

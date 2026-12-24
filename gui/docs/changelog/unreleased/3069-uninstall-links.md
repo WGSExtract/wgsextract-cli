@@ -4,4 +4,5 @@
   Windows junctions. The uninstaller reports folders it could not remove.
   On Windows, the uninstaller removes recognized Setup files and lists
   what it kept. Shared Pixi installations, personal files and MSYS2 home
-  folders no longer prevent removal of the application.
+  folders no longer prevent removal of the application or deletion of
+  workspace data you chose to remove.

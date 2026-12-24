@@ -136,6 +136,108 @@ test("mixed WGSExtractPixi keeps personal files beside and inside the cache", { 
   assert.ok(!existsSync(repodata));
 });
 
+test("legacy cache removes indexed package files but keeps unrecorded files under pkgs", { skip: !shell }, (t) => {
+  const { identity, local, uninstall } = fixture(t);
+  rmSync(identity);
+  const base = path.join(local, "WGSExtractPixi");
+  const pkgs = path.join(base, "cache", "pkgs");
+  const pkg = path.join(pkgs, "demo-1.0-win_0");
+  mkdirSync(path.join(pkg, "info"), { recursive: true });
+  writeFileSync(path.join(pkg, "info", "index.json"), JSON.stringify({ name: "demo", version: "1.0", build: "win_0" }));
+  writeFileSync(path.join(pkg, "info", "paths.json"), JSON.stringify({ paths: [{ _path: "tool.exe" }] }));
+  writeFileSync(path.join(pkg, "tool.exe"), "package");
+  for (const dir of [pkgs, pkg]) writeFileSync(path.join(dir, "notes.txt"), "personal");
+  const result = uninstall([{ type: "directory", path: base }]);
+  for (const dir of [pkgs, pkg]) {
+    assert.ok(existsSync(path.join(dir, "notes.txt")), `deleted personal data under ${dir}`);
+  }
+  assert.ok(!existsSync(path.join(pkg, "tool.exe")));
+  assert.equal(result.status, 2, result.stdout);
+});
+
+test("legacy environment removal keeps files missing from Conda records", { skip: !shell }, (t) => {
+  const { runtime, identity, local, uninstall } = fixture(t);
+  rmSync(identity);
+  const base = path.join(local, "WGSExtractPixi");
+  const env = path.join(base, "envs", "project", "envs", "default");
+  const metadata = path.join(env, "conda-meta");
+  mkdirSync(metadata, { recursive: true });
+  mkdirSync(path.join(env, "bin"));
+  writeFileSync(path.join(metadata, "pixi"), JSON.stringify({ manifest_path: path.join(runtime, "app", "pixi.toml") }));
+  writeFileSync(path.join(metadata, "tool-1.0-win_0.json"), JSON.stringify({ name: "tool", version: "1.0", build: "win_0", files: ["bin/tool.exe"] }));
+  writeFileSync(path.join(env, "bin", "tool.exe"), "package");
+  writeFileSync(path.join(env, "bin", "personal.txt"), "personal");
+  const result = uninstall([{ type: "directory", path: base }]);
+  assert.ok(existsSync(path.join(env, "bin", "personal.txt")), "deleted an unrecorded file in a recognized environment");
+  assert.ok(!existsSync(path.join(env, "bin", "tool.exe")));
+  assert.equal(result.status, 2, result.stdout);
+});
+
+test("legacy app folder recognition does not authorize personal files", { skip: !shell }, (t) => {
+  const { runtime, identity, uninstall } = fixture(t);
+  rmSync(identity);
+  const app = path.join(runtime, "app");
+  mkdirSync(app);
+  for (const file of ["install_windows.bat", "pixi.toml", "personal.txt"]) writeFileSync(path.join(app, file), file);
+  const result = uninstall([]);
+  assert.ok(existsSync(path.join(app, "personal.txt")), "deleted personal data in app");
+  assert.ok(!existsSync(path.join(app, "install_windows.bat")));
+  assert.equal(result.status, 2, result.stdout);
+});
+
+test("new app and Pixi inventories preserve files added after Setup, even after a rerun", { skip: !shell }, (t) => {
+  const { runtime, local, setup, uninstall } = fixture(t);
+  const base = path.join(local, "WGSExtractPixi");
+  const app = path.join(runtime, "app");
+  mkdirSync(app);
+  for (const file of ["install_windows.bat", "pixi.toml", "program.py"]) writeFileSync(path.join(app, file), file);
+  const created = setup(`
+    $base = Join-Path $env:LOCALAPPDATA "WGSExtractPixi"
+    $dirs = [Collections.Generic.List[string]]::new()
+    $null = Initialize-SetupPixiDirectories $base $id $dirs
+    Write-SetupFileInventory (Join-Path (Split-Path $env:TEST_MANIFEST) "app") $id
+    foreach ($dir in $dirs) {
+      Set-Content -LiteralPath (Join-Path $dir "generated.data") -Value "installed"
+      Write-SetupFileInventory $dir $id
+    }
+    $dirs.Count
+  `);
+  assert.equal(created, "2");
+  const roots = [app, path.join(base, "cache"), path.join(base, "envs")];
+  for (const dir of roots) writeFileSync(path.join(dir, "personal.txt"), "keep");
+  assert.equal(setup(`
+    $dirs = [Collections.Generic.List[string]]::new()
+    $null = Initialize-SetupPixiDirectories (Join-Path $env:LOCALAPPDATA "WGSExtractPixi") $id $dirs
+    $dirs.Count
+  `), "0", "must not claim new user files on a later Setup");
+  const result = uninstall([{ type: "directory", path: base }]);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  for (const dir of roots) {
+    assert.equal(readFileSync(path.join(dir, "personal.txt"), "utf8"), "keep");
+    assert.ok(!existsSync(path.join(dir, dir === app ? "program.py" : "generated.data")), result.stdout);
+  }
+});
+
+test("current Pixi caches and notices do not cause partial removal on new installs", { skip: !shell }, (t) => {
+  const { local, setup, uninstall } = fixture(t);
+  const base = path.join(local, "WGSExtractPixi");
+  setup(`
+    $dirs = [Collections.Generic.List[string]]::new()
+    $null = Initialize-SetupPixiDirectories (Join-Path $env:LOCALAPPDATA "WGSExtractPixi") $id $dirs
+    foreach ($dir in $dirs) { Write-SetupFileInventory $dir $id }
+  `);
+  const cache = path.join(base, "cache");
+  for (const name of ["notices", "virtual-package-detectors-v0", "cached-build-tool-envs-v0", "cached-build-envs-v0",
+    "git-v0", "url-v0", "backends-v0", "artifacts-v0", "meta", "envs", "uv-cache", "pkgs"]) {
+    mkdirSync(path.join(cache, name));
+  }
+  writeFileSync(path.join(cache, "notices", "viewed-notices-v2"), "cache");
+  writeFileSync(path.join(cache, "pkgs", ".cache.lock"), "");
+  const result = uninstall([{ type: "directory", path: base }]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(base));
+});
+
 test("foreign environments survive in a marked Pixi base", { skip: !shell }, (t) => {
   const { runtime, local, setup, uninstall } = fixture(t);
   const base = path.join(local, "WGSExtractPixi");

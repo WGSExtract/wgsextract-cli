@@ -48,6 +48,62 @@ func TestRunBundleUninstallPartialStep(t *testing.T) {
 	}
 }
 
+func TestRunBundleUninstallPartialCleanup(t *testing.T) {
+	app := retainedUninstallTestAppData(t)
+	bundle := filepath.Join(app, "BundleWorkspaces", "partial")
+	users := filepath.Join(userHomeDirForUninstall(), "genomes")
+	runtimeDir := filepath.Join(app, "runtime", "wgsextract-cli")
+	result := filepath.Join(t.TempDir(), "result.json")
+	t.Setenv("WGSEXTRACT_GUI_UNINSTALL_RESULT_FILE", result)
+	for _, dir := range []string{filepath.Join(users, "scripts", "windows"), runtimeDir, filepath.Join(bundle, "pages"), filepath.Join(bundle, "scripts", "windows")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, data := range map[string]string{
+		filepath.Join(bundle, "manifest.json"):                     `{"id":"partial","displayName":"Partial","defaultUsersWorkspace":"~/genomes","pages":["main.json"],"uninstall":{"steps":[{"id":"cleanup","kind":"setupScript","value":"scripts/cleanup.sh"}]}}`,
+		filepath.Join(bundle, "pages", "main.json"):                `{"id":"main","title":"Main","sections":[{"id":"main"}]}`,
+		filepath.Join(bundle, workspaceSentinelFileName):           workspaceSentinelContents,
+		filepath.Join(bundle, "scripts", "cleanup.sh"):             "#!/bin/sh\necho 'Kept shared Pixi home'\nexit 2\n",
+		filepath.Join(bundle, "scripts", "windows", "cleanup.ps1"): "Write-Output 'Kept shared Pixi home'\nexit 2\n",
+		filepath.Join(users, workspaceSentinelFileName):            legacyWorkspaceSentinelContents,
+		filepath.Join(users, "manifest.json"):                      `{"id":"partial","displayName":"Legacy","uninstall":{"steps":[{"id":"legacy","kind":"setupScript","value":"scripts/legacy.sh"}]}}`,
+		filepath.Join(users, "scripts", "legacy.sh"):               "#!/bin/sh\nexit 0\n",
+		filepath.Join(users, "scripts", "windows", "legacy.ps1"):   "exit 0\n",
+		filepath.Join(users, "genome.txt"):                         "requested removal",
+		filepath.Join(app, "settings.json"):                        "{}",
+		filepath.Join(runtimeDir, "personal.txt"):                  "not setup content",
+	} {
+		if err := os.WriteFile(path, []byte(data), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var output bytes.Buffer
+	code, err := RunBundleUninstall(context.Background(), BundleUninstallOptions{
+		AppDataName: "retained-logs-test", BundlePath: bundle, RemoveAppData: true, RemoveWorkspace: true, Stdout: &output,
+	})
+	if err != nil || code != 2 || !strings.Contains(output.String(), "Kept shared Pixi home") {
+		t.Fatalf("code=%d err=%v log=%s", code, err, output.String())
+	}
+	for _, path := range []string{users, filepath.Join(app, "settings.json")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("partial step blocked requested deletion of %s: %v", path, err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(runtimeDir, "personal.txt")); err != nil || string(data) != "not setup content" {
+		t.Fatalf("Go cleanup removed a file the script preserved: %q, %v", data, err)
+	}
+	if _, err := LoadManifestFromRoot(bundle); err != nil {
+		t.Fatalf("cannot reload the bundle to retry: %v", err)
+	}
+	var summary BundleUninstallResult
+	raw, err := os.ReadFile(result)
+	if err != nil || json.Unmarshal(raw, &summary) != nil || summary.Status != "partial" ||
+		len(summary.Results) != 2 || summary.Results[1].ID != "legacy" || summary.Results[1].Status != "ok" {
+		t.Fatalf("unexpected final status: %s, %v", raw, err)
+	}
+}
+
 func TestRunBundleUninstallLinkedWorkspaceParent(t *testing.T) {
 	app := retainedUninstallTestAppData(t)
 	outside := t.TempDir()

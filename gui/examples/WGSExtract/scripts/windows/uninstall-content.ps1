@@ -1,5 +1,5 @@
 # Locations and ownership markers authorize inspection, not recursive deletion.
-# Only package payloads and identified environments can be removed as trees.
+# Each directory kind names a narrower set of allowed children.
 function Get-RecordedFolderKind([string]$Path) {
     $pixiHome = if ($env:PIXI_HOME) { $env:PIXI_HOME } else { Join-Path $HOME ".pixi" }
     $base = if ($env:WGSEXTRACT_PIXI_BASE_DIR) { $env:WGSEXTRACT_PIXI_BASE_DIR }
@@ -90,31 +90,61 @@ function Get-MsysInstallFiles([string]$Root) {
     return ,$files
 }
 
-function Get-SetupChildKind($Child, [string]$Kind, [string]$InstallRoot, $MsysFiles) {
+function Get-SetupChildKind($Child, [string]$Kind, [string]$InstallRoot) {
     $name = $Child.Name
     $dir = $Child -is [IO.DirectoryInfo]
     switch ($Kind) {
         "runtime" {
             if ($dir -and $name -eq "app" -and
                 (Resolve-InstallPath -Path (Join-Path $Child.FullName "install_windows.bat")) -and
-                (Resolve-InstallPath -Path (Join-Path $Child.FullName "pixi.toml"))) { return "payload" }
+                (Resolve-InstallPath -Path (Join-Path $Child.FullName "pixi.toml"))) { return "appSource" }
             if ($dir -and $name -eq "bin") { return "launcher" }
             if ($dir -and $name -eq "tmp") { return "staging" }
             if (-not $dir -and $name -in "install-manifest.json", ".wgsextract-install-id", ".setup.lock", ".setup-transaction.json") { return "file" }
         }
         "launcher" { if (-not $dir -and $name -eq "wgsextract.cmd") { return "file" } }
-        "staging" { if ($dir -and $name -match '^install\.[0-9a-f]{32}$') { return "payload" } }
+        "staging" { if ($dir -and $name -match '^install\.[0-9a-f]{32}$') { return "setupWork" } }
+        "setupWork" { if (-not $dir -and $name -in "wgsextract-cli.zip", "install-manifest.json", "previous-manifest.json") { return "file" } }
         "pixiBase" { if ($dir -and $name -in "cache", "envs") { return $name } }
         "cache" {
-            if ($dir -and $name -in "cached-envs-v0", "conda-pypi-mapping", "pkgs", "rattler", "repodata", "uv-cache") { return "payload" }
+            # Pixi 0.84.1: pixi_consts/src/consts.rs and pixi_cli/src/clean.rs.
+            if ($dir -and $name -in "pkgs", "repodata", "notices", "envs", "uv-cache") { return $name }
+            if ($dir -and $name -in "cached-envs-v0", "cached-build-envs-v0", "cached-build-tool-envs-v0") { return "cachedEnvs" }
+            if ($dir -and $name -in "virtual-package-detectors-v0", "conda-pypi-mapping", "git-v0", "url-v0",
+                "backends-v0", "artifacts-v0", "meta", "meta-v0", "rattler", "bld") { return "cacheMetadata" }
+        }
+        "pkgs" {
+            if ($dir -and $name -match '^[\w.-]+-[\w.]+-[\w.]+$' -and
+                (Resolve-InstallPath -Path (Join-Path $Child.FullName "info\index.json"))) { return "condaPackage" }
+            if (-not $dir -and ($name -eq ".cache.lock" -or $name -match '^[\w.-]+-[\w.]+-[\w.]+\.(lock|conda|tar\.bz2)$')) { return "file" }
+        }
+        "repodata" {
+            if ($dir -and $name -eq "pkgs") { return "pkgs" }
+            if ($dir -and $name -eq "shards-v1") { return "cacheMetadata" }
+            if (-not $dir -and ($name -eq "index.json" -or $name -match '^[0-9a-f]{8,64}\.(shards-cache-v1|json|solv|state\.json|jlap|lock)$')) { return "file" }
+        }
+        "notices" {
+            if (-not $dir -and $name -match '^viewed-notices-v[12](\.[\w-]+\.tmp)?$') { return "file" }
+        }
+        "cachedEnvs" {
+            if ($dir -and $name -match '-[0-9a-f]{16}$' -and
+                (Resolve-InstallPath -Path (Join-Path $Child.FullName "conda-meta"))) { return "condaEnv" }
+        }
+        "uv-cache" {
+            if ($dir -and $name -match '^(archive|builds|interpreter|sdists|simple|wheels|flat-index|git)-v\d+$') { return "cacheMetadata" }
+            if (-not $dir -and $name -in ".gitignore", "CACHEDIR.TAG", ".lock") { return "file" }
+        }
+        "cacheMetadata" {
+            if ($dir -and $name -match '^(pypi|[0-9a-f]{16,64})$') { return "cacheMetadata" }
+            if (-not $dir -and $name -match '^([0-9a-f]{8,64}\.(json|msgpack|lock)|[\w.-]+\.rkyv)$') { return "file" }
         }
         "envs" {
-            if ($dir -and (Test-AppEnvironment $Child.FullName $InstallRoot)) { return "payload" }
+            if ($dir -and (Test-AppEnvironment $Child.FullName $InstallRoot)) { return "condaEnv" }
             if ($dir -and (Test-AppProject $Child.FullName $InstallRoot)) { return "project" }
         }
         "project" { if ($dir -and $name -eq "envs") { return "projectEnvs" } }
         "projectEnvs" {
-            if ($dir -and (Test-AppEnvironment $Child.FullName $InstallRoot)) { return "payload" }
+            if ($dir -and (Test-AppEnvironment $Child.FullName $InstallRoot)) { return "condaEnv" }
         }
         "pixiHome" {
             if ($dir -and $name -eq "bin") { return "pixiBin" }
@@ -122,7 +152,6 @@ function Get-SetupChildKind($Child, [string]$Kind, [string]$InstallRoot, $MsysFi
             if (-not $dir -and $name -eq "config.toml") { return "file" }
         }
         "pixiBin" { if (-not $dir -and $name -eq "pixi.exe") { return "file" } }
-        "msys" { if ($MsysFiles.Contains($Child.FullName)) { return "msys" } }
         "startMenu" {
             if (-not $dir -and $name -match '^MSYS2 (MSYS|MINGW32|MINGW64|UCRT64|CLANG64|CLANGARM64)\.lnk$') { return "file" }
         }

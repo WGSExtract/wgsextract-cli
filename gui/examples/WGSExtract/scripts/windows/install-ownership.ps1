@@ -40,7 +40,7 @@ function Test-SetupDirectoryOwner([string]$Path, [string]$InstallId) {
         [IO.File]::ReadAllText($marker.FullName).Equals($expected, [StringComparison]::Ordinal)
 }
 
-function New-SetupDirectory([string]$Path, [string]$InstallId) {
+function New-SetupDirectory([string]$Path, [string]$InstallId, $Created) {
     # Existing overrides may point to shared storage. Setup can still use it,
     # but must not claim it for automatic removal.
     if (-not (Test-LocalSetupPath $Path)) {
@@ -62,14 +62,38 @@ function New-SetupDirectory([string]$Path, [string]$InstallId) {
         [IO.Directory]::Delete($stage)
         throw
     }
+    if ($null -ne $Created) { $Created.Add($full) }
     return $true
 }
 
-function Initialize-SetupPixiDirectories([string]$Base, [string]$InstallId) {
+# Only for the freshly unpacked archive or cache/env folders created by this
+# Setup. Re-scanning pre-existing directories could adopt users' files.
+function Write-SetupFileInventory([string]$Root, [string]$InstallId) {
+    if ([IO.File]::GetAttributes($Root) -band [IO.FileAttributes]::ReparsePoint) { return }
+    $index = [IO.Path]::Combine($Root, ".wgsextract-installed-files")
+    $stream = [IO.File]::Open($index, "CreateNew", "Write", "None")
+    try {
+        $writer = [IO.StreamWriter]::new($stream)
+        try {
+            $writer.WriteLine($InstallId)
+            $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+            $pending.Push([IO.DirectoryInfo]::new($Root))
+            while ($pending.Count) {
+                foreach ($child in $pending.Pop().EnumerateFileSystemInfos()) {
+                    if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+                    if ($child -is [IO.DirectoryInfo]) { $pending.Push($child) }
+                    $writer.WriteLine($child.FullName.Substring($Root.Length + 1))
+                }
+            }
+        } finally { $writer.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
+function Initialize-SetupPixiDirectories([string]$Base, [string]$InstallId, $Created) {
     $ownBase = New-SetupDirectory $Base $InstallId
     foreach ($name in "cache", "envs") {
         $child = Join-Path $Base $name
-        if ((New-SetupDirectory $child $InstallId) -and -not $ownBase) { $child }
+        if ((New-SetupDirectory $child $InstallId $Created) -and -not $ownBase) { $child }
     }
     if ($ownBase) { $Base }
 }
