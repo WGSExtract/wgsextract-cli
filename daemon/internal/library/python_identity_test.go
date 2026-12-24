@@ -32,6 +32,28 @@ func TestFileGenerationUsesCompleteIdentityWithoutChangingOldTokens(t *testing.T
 	}
 }
 
+func TestBrowseFileVersionUsesCompleteIdentityWithoutChangingOldTokens(t *testing.T) {
+	stamp := mainNTFSStamp()
+	const path, fingerprint = "calls.vcf", "browse-fingerprint"
+	check := func(wantTuple string) {
+		t.Helper()
+		if got, want := ComputeFileVersion(path, stamp, fingerprint), fmt.Sprintf("%x",
+			sha256.Sum256([]byte(path+":"+wantTuple+":"+fingerprint))); got != want {
+			t.Errorf("browse token for %s = %s, want %s", wantTuple, got, want)
+		}
+	}
+	check("(-4439149020015135729, -9223372036854775807, 7, 100, 300)")
+	stamp.Ino128 = "20614310289346718769086466"
+	check("(14007595053694415887, 20614310289346718769086466, 7, 100, 300)")
+	stamp.Ino128 = "20614310289346718769086467"
+	check("(14007595053694415887, 20614310289346718769086467, 7, 100, 300)")
+	stamp.Ino128 = ""
+	stamp.Ino128Unavailable = true
+	if token := ComputeFileVersion(path, stamp, fingerprint); token != "" {
+		t.Errorf("unavailable identity published a browse token: %q", token)
+	}
+}
+
 func TestPythonIdentityTupleExactUnsignedFileIDs(t *testing.T) {
 	for _, inode := range []string{"20614310289346718769086466", "9223372036854775809"} {
 		stamp := FileStamp{Dev: 14007595053694415887, Ino: 6917529027675753792, Ino128: inode, Size: 7, MtimeNs: 100, CtimeNs: 200, BirthTimeNs: 300}

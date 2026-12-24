@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,6 +78,20 @@ func TestPhotoETagDistinguishesCompleteFileIDs(t *testing.T) {
 	unavailable.Ino128Unavailable = true
 	if got := PhotoETag(unavailable); got != "" {
 		t.Errorf("unavailable full ID must not publish a legacy ETag, got %q", got)
+	}
+}
+
+func TestPersonPhotoReportsMissingFileIdentity(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{
+		mapPhotoOpenError(confined.ErrUnknownIdentity),
+		mapPhotoWriteError(confined.ErrUnknownIdentity, "Could not save person photo."),
+	} {
+		result, ok := err.(*APIError)
+		if !ok || result.Status != http.StatusConflict || result.Code != "file_identity_unavailable" ||
+			!strings.Contains(result.Message, "file ID") {
+			t.Errorf("missing file ID reported as %#v", err)
+		}
 	}
 }
 

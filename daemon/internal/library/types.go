@@ -578,17 +578,9 @@ func PathID(path string) string {
 // FileGeneration computes the canonical per-file generation hash:
 // sha256(encoded_json([file.ID, stamp])).hexdigest().
 func FileGeneration(fileID string, stamp FileStamp) string {
-	if stamp.Ino128Unavailable {
+	identity, ok := stamp.versionIdentityTuple()
+	if !ok {
 		return ""
-	}
-	// Preserve existing POSIX and NTFS tokens; only wider IDs use the exact tuple.
-	var identity any = stamp.PythonTuple()
-	if stamp.Ino128 != "" {
-		exact, ok := stamp.PythonIdentityTuple()
-		if !ok {
-			return ""
-		}
-		identity = exact
 	}
 	raw := encodePythonCanonicalJSON([]any{fileID, identity})
 	sum := sha256.Sum256(raw)

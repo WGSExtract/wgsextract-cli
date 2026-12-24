@@ -30,13 +30,16 @@ func TestReopenWindowsRootRequiresCompleteIdentity(t *testing.T) {
 	distinct.Ino128 = "340282366920938463463374607431768211455"
 	unknown := pin
 	unknown.Ino128Unavailable = true
-	for _, invalid := range []FileMeta{distinct, unknown} {
-		root, err := reopenWindowsRoot(dir, invalid)
+	for _, invalid := range []struct {
+		meta FileMeta
+		err  error
+	}{{distinct, ErrSymlink}, {unknown, ErrUnknownIdentity}} {
+		root, err := reopenWindowsRoot(dir, invalid.meta)
 		if root != nil {
 			_ = root.Close()
 		}
-		if !errors.Is(err, ErrSymlink) {
-			t.Errorf("reopen accepted an unverified directory: %v", err)
+		if !errors.Is(err, invalid.err) {
+			t.Errorf("reopening an unverified directory: %v, want %v", err, invalid.err)
 		}
 	}
 }

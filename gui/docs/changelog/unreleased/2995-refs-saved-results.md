@@ -11,6 +11,10 @@
 - On ReFS drives, Library folder scans and disk usage checks
   distinguish files that share the same older Windows file index
   ([#2995, ReFS file identities](https://github.com/WGSExtract/wgsextract-cli/issues/2995)).
-- On ReFS drives, person photos and Library file versions use the complete
-  Windows file ID, so different files with the same older index no longer share
-  a cache version ([#2995](https://github.com/WGSExtract/wgsextract-cli/issues/2995)).
+- On ReFS drives, person-photo cache tags, per-file Library cache versions and
+  tokens for adding browsed files use the complete Windows file ID. This does
+  not change the whole-Library version or deletion confirmations.
+- When a drive does not provide a file ID needed to verify a photo or folder,
+  the daemon reports the missing ID. Writes at the top of FAT32 and exFAT drives
+  still work when Windows can verify the volume instead
+  ([#2995, Windows file identities](https://github.com/WGSExtract/wgsextract-cli/issues/2995)).
