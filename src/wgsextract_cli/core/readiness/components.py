@@ -10,6 +10,7 @@ are inspected (``docker image inspect``), never pulled.
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import shutil
 from functools import lru_cache
@@ -165,7 +166,8 @@ def _package_record(path: str, tool: str) -> dict[str, Any] | None:
         )
         if prefix is None:
             continue
-        relative = candidate.relative_to(prefix).as_posix()
+        # On Windows, shutil.which can say tool.EXE for a packaged tool.exe.
+        relative = os.path.normcase(candidate.relative_to(prefix))
         record = _owners(str(prefix)).get(relative)
         if record:
             return record
@@ -189,7 +191,7 @@ def _owners(prefix: str) -> dict[str, dict[str, Any]]:
             for key in ("name", "version", "build", "channel", "sha256", "license")
         }
         for name in record.get("files") or ():
-            owners.setdefault(str(name).replace("\\", "/"), summary)
+            owners.setdefault(os.path.normcase(str(name).replace("\\", "/")), summary)
     return owners
 
 
