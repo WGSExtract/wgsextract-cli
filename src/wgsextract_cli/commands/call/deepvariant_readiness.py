@@ -65,7 +65,10 @@ def deepvariant_items(params: VcfDeepvariantParams, ref: str | None) -> list[Ite
     except WGSExtractError as error:
         return [Item("platform", "DeepVariant host", UNSUPPORTED, detail=str(error))]
     items = [Item("platform", "DeepVariant host", RUNNABLE)]
-    model, chosen = _model(params, ref, items)
+    decision = _model(params, ref, items)
+    if decision is None:
+        return items
+    model, chosen = decision
     checkpoint = str(params.checkpoint) if params.checkpoint else None
     try:
         backend = (_gpu_backend if params.gpu else _cpu_backend)(
@@ -81,15 +84,14 @@ def deepvariant_items(params: VcfDeepvariantParams, ref: str | None) -> list[Ite
 
 def _model(
     params: VcfDeepvariantParams, ref: str | None, items: list[Item]
-) -> tuple[str, str]:
-    """The DeepVariant model the run calls with, and what chose it."""
-    if _model_chosen(params) or not ref:
-        return _model_type(params), "options" if _model_chosen(params) else "default"
+) -> tuple[str, str] | None:
+    """The model and what chose it, or a blocking input problem."""
+    chosen = "options" if _model_chosen(params) else "reads" if ref else "default"
     try:
-        return _model_type(params, ref), "reads"
+        return _model_type(params, ref), chosen
     except WGSExtractError as error:
         items.append(Item("input", "reads' platform", INCOMPATIBLE, detail=str(error)))
-        return _model_type(params), "default"
+        return None
 
 
 def _backend(

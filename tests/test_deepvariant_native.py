@@ -71,7 +71,7 @@ from wgsextract_cli.core import (
 )
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.dependencies import clear_tool_caches
-from wgsextract_cli.core.readiness.model import INCOMPATIBLE
+from wgsextract_cli.core.readiness.model import INCOMPATIBLE, RUNNABLE
 from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
@@ -458,6 +458,75 @@ def test_gpu_with_deepvariant_native_off_runs_parabricks_719(
     call(linux_native, "--gpu")
     assert [tool for tool, _ in host.runs()] == ["deepvariant"]
     assert linux_native.deepvariant.runs("wgse-deepvariant run") == []
+
+
+@pytest.mark.parametrize("gpu", [False, True], ids=["google", "parabricks"])
+@pytest.mark.parametrize("read_type", ["CCS", "SUBREAD", "explicit-CLR"])
+def test_3060_container_pacbio_model(dv, monkeypatch, ram, gpu, read_type):
+    monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
+    host = None
+    if gpu:
+        ram(128 * 10**9)
+        host = FakeParabricks(dv.tmp / "gpu", parabricks.DEFAULT_IMAGE)
+        monkeypatch.setenv("PATH", f"{host.bin}{os.pathsep}{os.environ['PATH']}")
+        clear_tool_caches()
+    hifi = read_type == "CCS"
+    dv.sample = other_sample(dv, HIFI if hifi else CLR)
+    options = ["--gpu"] if gpu else []
+    pacbio = read_type == "explicit-CLR"
+    if pacbio:
+        options.append("--pacbio")
+    params = VcfDeepvariantParams(input=Path(dv.sample.bam), gpu=gpu, pacbio=pacbio)
+
+    if hifi:
+        call(dv, *options)
+        if host:
+            ((tool, args),) = host.runs()
+            assert tool == "deepvariant"
+            assert "--mode" in args and args[args.index("--mode") + 1] == "pacbio"
+        else:
+            (plan,) = dv.deepvariant.runs("run_deepvariant")
+            assert plan["opts"]["model_type"] == "PACBIO"
+        (backend,) = [
+            item
+            for item in deepvariant_items(params, dv.sample.ref)
+            if item.kind == "backend"
+        ]
+        assert (backend.status, backend.evidence["model_type"]) == (RUNNABLE, "PACBIO")
+    else:
+        with pytest.raises(WGSExtractError, match="no model for CLR"):
+            call(dv, *options)
+        assert (host.runs() if host else dv.docker.runs()) == []
+        items = deepvariant_items(params, dv.sample.ref)
+        (failure,) = [item for item in items if item.status == INCOMPATIBLE]
+        assert "no model for CLR" in failure.detail
+        assert not any(item.kind == "backend" for item in items)
+
+
+def test_3060_pacbio_checkpoint_skips_installed_native_build(linux_native):
+    dv = linux_native
+    dv.sample = other_sample(dv, HIFI)
+    model = dv.tmp / "pb.ckpt"
+    model.with_suffix(".ckpt.index").write_text("weights", encoding="utf-8")
+    # A custom checkpoint selects Google's runner, even with native installed.
+    params = VcfDeepvariantParams(input=Path(dv.sample.bam), checkpoint=model)
+    (backend,) = [
+        item
+        for item in deepvariant_items(params, dv.sample.ref)
+        if item.kind == "backend"
+    ]
+    assert (backend.name, backend.status, backend.evidence["model_type"]) == (
+        "Google's DeepVariant image",
+        RUNNABLE,
+        "PACBIO",
+    )
+    call(dv, "--checkpoint", str(model))
+    (plan,) = dv.deepvariant.runs("run_deepvariant")
+    assert (plan["opts"]["model_type"], plan["opts"]["customized_model"]) == (
+        "PACBIO",
+        str(model),
+    )
+    assert dv.deepvariant.runs("wgse-deepvariant run") == []
 
 
 def test_a_busy_gpu_stops_wgse_deepvariant_before_call_variants_719(linux_native):

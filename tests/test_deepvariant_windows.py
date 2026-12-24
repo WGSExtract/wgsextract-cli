@@ -55,9 +55,10 @@ def test_1120_windows_hint_says_the_package_is_unreleased() -> None:
 
 @pytest.mark.parametrize("detected", ["pacbio", "clr"])
 def test_1120_windows_refuses_detected_pacbio_reads(
-    windows: list[str], detected: str
+    windows: list[str], detected: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     windows.append(r"C:\dv\wgse-deepvariant.exe")
+    monkeypatch.setattr(native_deepvariant, "_probe", lambda path: ((0, 4, 1), []))
     with pytest.raises(WGSExtractError, match="PacBio.*short-read"):
         deepvariant._model_type(PARAMS, platform=detected)
     assert deepvariant._model_type(PARAMS, platform="illumina") == "WGS"
