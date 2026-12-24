@@ -14,6 +14,8 @@ Windows RAM and commit limits. Use `--no-prefer-native-gpu` or set
 The Windows x86-64 `wgse-minimap2` recipe provides the same choice for
 [long reads](../docs/windows.md#wgse-minimap2-for-long-reads), and the default
 Windows x86-64 Pixi environment includes it too.
+The [Experimental Windows bwa-mem3 package](../docs/windows.md#experimental-bwa-mem3)
+contains stock and compact CPU builds for x64 with AVX2 and for ARM64.
 
 The macOS arm64 (macOS 13+) builds are published as `macos-aligners-*` prereleases. `wgsextract reads align` and `reads realign`
 use them from `PATH` or the active Pixi environment, and

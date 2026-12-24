@@ -519,6 +519,19 @@ needed for reads, sorting and Windows. The CLI checks the reference's memory
 estimate before choosing it. `--aligner bwa` selects the lower-memory option;
 `--aligner bwa-mem2` selects bwa-mem2 explicitly.
 
+### Experimental bwa-mem3
+
+The `wgse-bwa-mem3` Windows package is an unpublished candidate. It runs
+on the CPU: ARM64 uses NEON, and x64 needs AVX2 and uses AVX-512BW when
+available. On older x64 computers, leave `--aligner auto` selected to
+keep using bwa-mem2 or bwa.
+
+With the candidate on `PATH`, `reads align` and `reads realign` can use
+`wgse-bwa-mem3.exe` with an existing BWA-MEM2 index. The compact mapper
+supports only BWA-compatible records when the standard mapper needs too
+much memory. Use `--native-aligners off` to disable these builds.
+Whole-genome qualification is still in progress.
+
 ### wgse-bwa and optional NVIDIA CUDA
 
 The default Pixi environment on Windows x86-64 includes `wgse-bwa` from
