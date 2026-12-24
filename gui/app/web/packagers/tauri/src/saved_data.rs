@@ -183,7 +183,7 @@ mod tests {
     mod launched {
         use super::*;
         use crate::{
-            app_uninstall::{UninstallInFlight, UNINSTALL_MENU_ID},
+            app_uninstall::UninstallInFlight,
             backend::{BackendLaunch, BackendProcess},
             native_strings::NativeLocale,
         };
@@ -240,12 +240,13 @@ mod tests {
         }
 
         #[test]
-        fn refused_backend_still_leaves_a_window_with_the_uninstall_menu() {
+        fn refused_backend_still_leaves_a_window_with_the_reason() {
             let directory = tempfile::tempdir().unwrap();
             let paths = paths_with_daemon(directory.path(), 3);
             let refused = *launch(&paths).downcast::<SavedDataRefused>().unwrap();
+            // No menu here: macOS builds native menu items only on the main thread. The
+            // app's own builder gives every window the menu with Uninstall.
             let app = mock_builder()
-                .menu(|app| crate::app_menu(app, &NativeStrings::default(), false))
                 .manage(BackendProcess::new())
                 .manage(NativeLocale::default())
                 .manage(UninstallInFlight::default())
@@ -256,10 +257,6 @@ mod tests {
             show_refusal(&app, refused).unwrap();
 
             assert!(app.get_webview_window(WINDOW).is_some());
-            let file_menu = app.menu().unwrap().items().unwrap();
-            assert!(file_menu.iter().any(|menu| menu
-                .as_submenu()
-                .is_some_and(|menu| menu.get(UNINSTALL_MENU_ID).is_some())));
             let body = String::from_utf8(page(app.handle()).into_body()).unwrap();
             assert!(body.contains("newer version of") && body.contains("refused"));
         }
