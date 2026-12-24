@@ -1286,18 +1286,36 @@ def test_library_list_finds_the_build_of_a_genome_from_its_signature(
 def test_library_list_collapses_mirrors_and_flags_missing_folder(
     tmp_path, monkeypatch, capsys
 ):
+    from wgsextract_cli.core.pixi_tools import _join_command
+
     catalog_entries = [
         {"code": "hg38", "final": "hg38.fa.gz", "label": "hg38 (Primary)"},
         {"code": "hg38", "final": "hg38.fa.gz", "label": "hg38 (Mirror)"},
         {"code": "T2Tv20", "final": "chm13v2.0.fa.gz", "label": "T2T_v2.0"},
     ]
     monkeypatch.setattr(core_commands, "get_available_genomes", lambda: catalog_entries)
-    missing_lib = tmp_path / "does-not-exist"
+    missing_lib = tmp_path / "reference library"
     core_commands.cmd_list(Namespace(ref=str(missing_lib)))
     out = capsys.readouterr().out
     assert "this folder does not exist yet" in out
-    assert "Install a genome with: wgsextract ref get <CODE> (or <#>)" in out
+    install = f"wgsextract ref get <CODE> {_join_command(['--ref', str(missing_lib)])}"
+    assert f"Install a genome with: {install}" in out
+    assert "Use the CODE or # column to select a genome." in out
     rows = _rows(out)
     assert "hg38 (Mirror)" not in rows
     assert rows["hg38 (Primary)"] == ["hg38", "hg38h", "not installed", "", "2 mirrors"]
     assert rows["T2T_v2.0"] == ["T2Tv20", "T2T CHM13", "not installed"]
+
+
+def test_ref_list_catalog_does_not_report_unchecked_genomes_as_missing(
+    monkeypatch, capsys
+):
+    genome = {"code": "hs38", "final": "hs38.fa.gz", "label": "hs38"}
+    monkeypatch.setattr(core_commands, "get_available_genomes", lambda: [genome])
+
+    core_commands.cmd_list(Namespace(catalog_only=True))
+
+    out = capsys.readouterr().out
+    assert "REFERENCE CATALOG (local status not checked)" in out
+    assert _rows(out)["hs38"][2] == "not checked"
+    assert "Install a genome with: wgsextract ref get <CODE>\n" in out

@@ -438,14 +438,6 @@ def run_align(params: ReadsAlignParams) -> None:
         if job.r2:
             paths_to_check["--r2"] = job.r2
         verify_paths_exist(paths_to_check)
-        if not target:
-            from wgsextract_cli.core.ref_library.needs import missing_reference_error
-
-            raise missing_reference_error(
-                "alignment",
-                input_path=input_path,
-                ref=job.ref,
-            )
 
     if not params.dry_run:
         Path(outdir).mkdir(parents=True, exist_ok=True)
@@ -456,6 +448,23 @@ def run_align(params: ReadsAlignParams) -> None:
         if not align_decision.run:
             _resume_alignment(journal, align_decision, out_path, target, threads)
             return
+        if journal.dry_run:
+            if not job.input:
+                from wgsextract_cli.commands.alignment.preparation import (
+                    _require_unambiguous_library,
+                )
+
+                _require_unambiguous_library(job.ref, "Alignment")
+            if not target:
+                from wgsextract_cli.core.ref_library.needs import (
+                    missing_reference_error,
+                )
+
+                raise missing_reference_error(
+                    "alignment",
+                    input_path=input_path,
+                    ref=job.ref,
+                )
         if selected_aligner == "minimap2":
             plan_minimap2_index(job, target)
         if journal.dry_run:
