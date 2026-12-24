@@ -2923,7 +2923,8 @@ def test_3074_newer_or_unreadable_data_is_refused_before_any_write(
     def _started(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("the server started")
 
-    monkeypatch.setattr(serve_cmd, "_serve_go", _started)
+    monkeypatch.setattr(serve_cmd, "find_wgsextractd", lambda: tmp_path / "daemon")
+    monkeypatch.setattr(serve_cmd, "build_go_daemon_command", _started)
     before = _tree(tmp_path)
 
     with pytest.raises(command_migration.SavedDataError, match=message):
@@ -2961,7 +2962,7 @@ def test_3074_commands_that_run_beside_newer_data_write_nothing(
 
 
 def test_3074_marker_that_cannot_be_opened_or_is_too_large_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     marker = tmp_path / MARKER_FILENAME
     command_migration.refuse_newer_data(tmp_path)  # absent
@@ -2971,9 +2972,11 @@ def test_3074_marker_that_cannot_be_opened_or_is_too_large_is_refused(
         command_migration.refuse_newer_data(tmp_path)
     marker.rmdir()
 
-    marker.write_bytes(_marker_json(_CURRENT))
-    monkeypatch.setattr(command_migration, "_MAX_MARKER_READ_BYTES", 10)
-    with pytest.raises(command_migration.UnreadableMarkerError):
+    with marker.open("wb") as stream:
+        stream.write(_marker_json(_CURRENT))
+        stream.truncate((64 << 20) + 1)
+    # Only the size check says this; reading the padded file would say "damaged".
+    with pytest.raises(command_migration.UnreadableMarkerError, match="too large"):
         command_migration.refuse_newer_data(tmp_path)
 
 
@@ -3000,15 +3003,17 @@ def test_3074_marker_hidden_by_an_access_error_is_refused_without_dir_fd(
 def test_3074_marker_replaced_while_it_is_read_is_read_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / MARKER_FILENAME).write_bytes(_marker_json(_CURRENT))
-    read = command_migration._read_regular_file_bytes
-    results = iter([None])
-    monkeypatch.setattr(
-        command_migration,
-        "_read_regular_file_bytes",
-        lambda path, **kw: next(results, b"") and None or read(path, **kw),
-    )
+    marker = tmp_path / MARKER_FILENAME
+    marker.mkdir()
+
+    def finish_replacing(_seconds: float) -> None:
+        marker.rmdir()
+        marker.write_bytes(_marker_json(_CURRENT))
+
+    # The pause between reads is when another process finishes the replacement.
+    monkeypatch.setattr(time, "sleep", finish_replacing)
     command_migration.refuse_newer_data(tmp_path)
+    assert marker.is_file()
 
 
 def _digest(number: int) -> str:
