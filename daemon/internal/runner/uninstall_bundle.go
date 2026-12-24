@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -329,38 +330,119 @@ func collectUsersFoldersForUninstall(manifest *BundleManifest, bundleWorkspace, 
 	return folders
 }
 
-func removeExcept(directory string, kept []string) error {
-	var inside []string
-	for _, root := range kept {
-		if isPathInsideDir(directory, root) {
-			inside = append(inside, root)
-		}
+type retainedUninstallPath struct {
+	path   string
+	reason string
+}
+
+type uninstallCleanup struct {
+	target   string
+	retained []retainedUninstallPath
+	lstat    func(*os.Root, string) (os.FileInfo, error)
+}
+
+func removeExcept(directory string, kept []string) ([]retainedUninstallPath, error) {
+	// Start above the app data folder so even a replaced BundleWorkspaces
+	// ancestor cannot redirect cleanup of an individual workspace.
+	directory = filepath.Clean(directory)
+	base := filepath.Dir(directory)
+	if app := AppSupportDirectory(); isPathInsideDir(app, directory) {
+		base = filepath.Dir(app)
 	}
-	if len(inside) == 0 {
-		return os.RemoveAll(directory)
+	rel, err := filepath.Rel(base, directory)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return nil, fmt.Errorf("invalid uninstall path %q", directory)
 	}
-	for _, root := range inside {
-		if rel, err := filepath.Rel(directory, root); err == nil && rel == "." {
-			return nil
-		}
+	parent, err := os.OpenRoot(base)
+	if os.IsNotExist(err) {
+		return nil, nil
 	}
-	entries, err := os.ReadDir(directory)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
+		return nil, err
 	}
+	defer parent.Close()
+	cleanup := uninstallCleanup{target: directory, lstat: (*os.Root).Lstat}
+	_, err = cleanup.removeEntry(parent, rel, kept)
+	return cleanup.retained, err
+}
+
+// removeEntry reports whether the entry must stay. Inspect and remove
+// only immediate children of pinned directories, never a multi-component path.
+func (c *uninstallCleanup) removeEntry(parent *os.Root, rel string, kept []string) (bool, error) {
+	name, rest, ancestor := strings.Cut(rel, string(filepath.Separator))
+	childPath := filepath.Join(parent.Name(), name)
+	var inside []string
+	for _, folder := range kept {
+		if isPathInsideDir(childPath, folder) {
+			if isPathInsideDir(folder, childPath) {
+				return true, nil
+			}
+			inside = append(inside, folder)
+		}
+	}
+	info, err := c.lstat(parent, name)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		// A link to a requested workspace, or to a folder below which data
+		// was kept, is the user's route back to that data.
+		if ancestor || len(inside) != 0 || (childPath == c.target && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0) {
+			c.retained = append(c.retained, retainedUninstallPath{childPath, "link or non-directory in the workspace path"})
+			return true, nil
+		}
+		// Go reports Windows junctions as non-directory irregular files.
+		return false, parent.Remove(name)
+	}
+	// OneDrive placeholders are irregular directories, not links. Leave
+	// these and their parents in place without opening or hydrating them.
+	if info.Mode()&os.ModeIrregular != 0 {
+		c.retained = append(c.retained, retainedUninstallPath{childPath, "cloud placeholder or other reparse point"})
+		return true, nil
+	}
+	retained, err := c.cleanDirectory(parent, name, info, rest, inside)
+	if err != nil || retained || ancestor {
+		return true, err
+	}
+	return false, parent.Remove(name)
+}
+
+func (c *uninstallCleanup) cleanDirectory(parent *os.Root, name string, info os.FileInfo, rest string, kept []string) (bool, error) {
+	child, err := parent.OpenRoot(name)
+	if err != nil {
+		return false, err
+	}
+	defer child.Close()
+	opened, err := child.Stat(".")
+	if err != nil {
+		return false, err
+	}
+	if !os.SameFile(info, opened) {
+		return false, fmt.Errorf("uninstall directory changed: %s", child.Name())
+	}
+	if rest != "" {
+		return c.removeEntry(child, rest, kept)
+	}
+	entries, err := fs.ReadDir(child.FS(), ".")
+	if err != nil {
+		return false, err
+	}
+	keep := len(kept) != 0
 	for _, entry := range entries {
-		if err := removeExcept(filepath.Join(directory, entry.Name()), inside); err != nil {
-			return err
+		retained, err := c.removeEntry(child, entry.Name(), kept)
+		if err != nil {
+			return false, err
 		}
+		keep = keep || retained
 	}
-	return nil
+	return keep, nil
 }
 
 // RunBundleUninstall executes a bundle's uninstall steps and cleans up workspaces/app data.
-// Returns exit code (0 or 1).
+// Returns 0 on success, 1 on failure or 2 for a partial removal.
 func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, error) {
 	stdout := opts.Stdout
 	if stdout == nil {
@@ -498,11 +580,53 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 
 	if result.Status != "ok" {
 		allKept := append([]string{bundleWorkspace}, userFolders...)
-		note(fmt.Sprintf("Uninstall steps failed; kept %s", strings.Join(allKept, ", ")))
+		code := 1
+		if result.Status == "partial" {
+			code = 2
+			result.Error = fmt.Sprintf("Kept %s so you can retry uninstalling.", strings.Join(allKept, ", "))
+			note(result.Error)
+		} else {
+			note(fmt.Sprintf("Uninstall steps failed; kept %s", strings.Join(allKept, ", ")))
+		}
 		if err := writeResult(); err != nil {
 			return 1, err
 		}
-		return 1, nil
+		return code, nil
+	}
+
+	// Stop before cleaning a parent of skipped data: a later pass could
+	// otherwise remove its link or the settings needed to retry.
+	remove := func(folder string, preserve []string) (int, error) {
+		retained, err := removeExcept(folder, preserve)
+		var reasons []string
+		for _, item := range retained {
+			message := fmt.Sprintf("Kept %s: %s", item.path, item.reason)
+			note(message)
+			reasons = append(reasons, message)
+		}
+		if err != nil {
+			return 1, err
+		}
+		if len(retained) != 0 {
+			result.Status = "partial"
+			result.Error = strings.Join(reasons, "\n")
+			if err := writeResult(); err != nil {
+				return 1, err
+			}
+			return 2, nil
+		}
+		for _, path := range preserve {
+			if isPathInsideDir(folder, path) {
+				if isPathInsideDir(path, folder) {
+					note(fmt.Sprintf("Kept %s: your workspace", folder))
+				} else {
+					note(fmt.Sprintf("Removed %s, except your folders in it", folder))
+				}
+				return 0, nil
+			}
+		}
+		note(fmt.Sprintf("Removed %s", folder))
+		return 0, nil
 	}
 
 	var kept []string
@@ -514,10 +638,9 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 		}
 	} else {
 		for _, folder := range userFolders {
-			if err := os.RemoveAll(folder); err != nil {
-				return 1, err
+			if code, err := remove(folder, nil); code != 0 {
+				return code, err
 			}
-			note(fmt.Sprintf("Removed %s", folder))
 		}
 	}
 
@@ -540,40 +663,18 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 	}
 
 	if _, serr := os.Stat(bundleWorkspace); serr == nil {
-		if err := removeExcept(bundleWorkspace, cleanupKept); err != nil {
-			return 1, err
+		if code, err := remove(bundleWorkspace, cleanupKept); code != 0 {
+			return code, err
 		}
-		keptInside := false
-		for _, f := range kept {
-			if isPathInsideDir(bundleWorkspace, f) {
-				keptInside = true
-				break
-			}
+		if info, err := os.Lstat(workspacesDir); err == nil && info.IsDir() && info.Mode()&os.ModeIrregular == 0 {
+			_ = os.Remove(workspacesDir)
 		}
-		if keptInside {
-			note(fmt.Sprintf("Removed %s, except your folders in it", bundleWorkspace))
-		} else {
-			note(fmt.Sprintf("Removed %s", bundleWorkspace))
-		}
-		_ = os.Remove(workspacesDir)
 	}
 
 	if opts.RemoveAppData {
 		if _, serr := os.Stat(appData); serr == nil {
-			if err := removeExcept(appData, cleanupKept); err != nil {
-				return 1, err
-			}
-			keptInside := false
-			for _, f := range kept {
-				if isPathInsideDir(appData, f) {
-					keptInside = true
-					break
-				}
-			}
-			if keptInside {
-				note(fmt.Sprintf("Removed %s, except your folders in it", appData))
-			} else {
-				note(fmt.Sprintf("Removed %s", appData))
+			if code, err := remove(appData, cleanupKept); code != 0 {
+				return code, err
 			}
 		}
 	}
