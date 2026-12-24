@@ -31,7 +31,7 @@ source:
     target_directory: index64
 
 build:
-  number: 1
+  number: 2
   string: wgse_arm64_${{ build_number }}
   script:
     - 'pwsh.exe -NoProfile -File "%RECIPE_DIR%\build.ps1"'
