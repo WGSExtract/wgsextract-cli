@@ -198,7 +198,7 @@ logs when it does. To compare runs, pin the aligner with `--aligner bwa` (or
 ### Compact bwa-mem3
 
 On Linux x86-64 with AVX2, Linux ARM64 and Apple silicon, you can
-[build the optional CPU mapper](../native/bwa-mem3/compact/README.md)
+[build or package the optional CPU mapper](../native/bwa-mem3/compact/README.md)
 and put `wgse-bwa-mem3-compact` on `PATH`. It isn't in the default install.
 Keep the standard stride-8 bwa-mem3 or bwa-mem2 index.
 
