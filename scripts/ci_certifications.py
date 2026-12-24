@@ -28,11 +28,30 @@ MACOS_PR_LAYERS = {
 }
 ARTIFACT_BUILDS = {"glimpse2", "mimalloc", "fastvep", "vep_rs", "gui-dev-setup"}
 BUILD_CONTEXTS = {f"local-ci/{layer}" for layer in MACOS_PR_LAYERS.values()}
-BUILD_INPUTS = {
+MACOS_CERTIFIER_INPUTS = {
     ".github/actions": "tree",
-    ".github/workflows/verify-macos-build.yml": "blob",
+    "scripts/__init__.py": "blob",
     "scripts/ci_certifications.py": "blob",
+    "scripts/ci_certify.py": "blob",
+    "scripts/ci_certify_hosts.py": "blob",
+    "scripts/ci_certify_inputs.py": "blob",
+    "scripts/ci_certify_macos.py": "blob",
+    "scripts/ci_certify_remote.py": "blob",
+    "scripts/ci_certify_remote_worker.py": "blob",
+    "scripts/ci_certify_setup.py": "blob",
+    "scripts/ci_certify_ssh.py": "blob",
     "scripts/ci_macos_pr_build.py": "blob",
+    "scripts/ci_worker_lease.py": "blob",
+}
+BUILD_VERIFIER = ".github/workflows/verify-macos-build.yml"
+MACOS_TEST_INPUTS = {
+    ".github/workflows/pr_ci.yml",
+    ".github/workflows/macos_ci.yml",
+    ".github/workflows/os_tests.yml",
+    ".github/workflows/nightly_guard.yml",
+    "scripts/ci_changes.py",
+    "scripts/ci_select_tests.py",
+    "scripts/ci_run_tests.py",
 }
 WRITERS = {"write", "maintain", "admin"}
 RELEASE_MACOS = "macos-arm64"
@@ -61,7 +80,13 @@ class CertificationTestFailure(subprocess.CalledProcessError):
 
 
 def post_status(
-    repository: str, sha: str, name: str, state: str, description: str
+    repository: str,
+    sha: str,
+    name: str,
+    state: str,
+    description: str,
+    *,
+    target_url: str = "",
 ) -> None:
     subprocess.run(
         [
@@ -74,6 +99,7 @@ def post_status(
             f"context=local-ci/{name}",
             "-f",
             f"description={description}",
+            *(["-f", f"target_url={target_url}"] if target_url else []),
         ],
         check=True,
         stdout=subprocess.DEVNULL,
@@ -198,7 +224,12 @@ def macos_release_certified(
     )
 
 
-def eligible_builds(
+def macos_selection_url(repository: str, base: str, sha: str) -> str:
+    # Unlike build recipes, the native test selection depends on the PR diff.
+    return f"https://github.com/{repository}/compare/{base}...{sha}"
+
+
+def eligible_macos_jobs(
     repository: str, base: str, sha: str, api: Callable[[str], Any] = gh_api
 ) -> set[str]:
     """Local setup substitutes for Actions only while its trusted inputs match."""
@@ -208,7 +239,9 @@ def eligible_builds(
         if tree.get("truncated") is not False:
             return {}
         expected = {
-            **BUILD_INPUTS,
+            **MACOS_CERTIFIER_INPUTS,
+            BUILD_VERIFIER: "blob",
+            **dict.fromkeys(MACOS_TEST_INPUTS, "blob"),
             **{f".github/workflows/{name}.yml": "blob" for name in MACOS_PR_JOBS},
         }
         return {
@@ -235,12 +268,16 @@ def eligible_builds(
     def unchanged(path: str) -> bool:
         return path in trusted and trusted[path] == candidate.get(path)
 
-    if not all(unchanged(path) for path in BUILD_INPUTS):
+    if not all(map(unchanged, MACOS_CERTIFIER_INPUTS)):
         return set()
-    # Compare the entire workflow blob, including uses: pins and setup options.
-    return {
-        name for name in MACOS_PR_JOBS if unchanged(f".github/workflows/{name}.yml")
-    }
+    eligible = set()
+    if all(map(unchanged, MACOS_TEST_INPUTS)):
+        eligible.add(RELEASE_MACOS)
+    if unchanged(BUILD_VERIFIER):
+        eligible.update(
+            name for name in MACOS_PR_JOBS if unchanged(f".github/workflows/{name}.yml")
+        )
+    return eligible
 
 
 def certifications(
@@ -285,8 +322,21 @@ def certifications(
                 description,
             ):
                 valid.discard(layer)
-        if valid.intersection(MACOS_PR_LAYERS.values()):
-            eligible = eligible_builds(repository, base, sha, api)
+        native = statuses.get(RELEASE_MACOS, {})
+        summary = native.get("description")
+        if (
+            native.get("target_url") != macos_selection_url(repository, base, sha)
+            or not isinstance(summary, str)
+            or not re.fullmatch(
+                r"[a-z0-9][a-z0-9.-]{0,24} [1-9]\d* pytest \d+s sha256:[0-9a-f]{64}",
+                summary,
+            )
+        ):
+            valid.discard(RELEASE_MACOS)
+        if RELEASE_MACOS in valid or valid.intersection(MACOS_PR_LAYERS.values()):
+            eligible = eligible_macos_jobs(repository, base, sha, api)
+            if RELEASE_MACOS not in eligible:
+                valid.discard(RELEASE_MACOS)
             valid.difference_update(
                 layer for name, layer in MACOS_PR_LAYERS.items() if name not in eligible
             )

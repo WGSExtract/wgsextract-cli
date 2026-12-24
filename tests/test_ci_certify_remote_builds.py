@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import argparse
-import json
-import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from scripts import ci_certify
 from scripts.ci_certify_remote import REPOSITORY, certify_remote
-from tests.ci_certify_helpers import build_tree
 from tests.test_ci_certify_remote import (  # noqa: F401 (fixtures)
-    _FakePopen,
     _remote_pr_template,
     remote_pr,
     transport,
@@ -22,36 +20,13 @@ from tests.test_ci_certify_remote import (  # noqa: F401 (fixtures)
 CI_POLICY = True
 
 
-def build_transport(
-    monkeypatch: pytest.MonkeyPatch,
-    pr: dict[str, Any],
-    *,
-    changed_input: str = "",
-    **options: Any,
-) -> tuple[list[dict[str, str]], list[str]]:
-    """Add the Git tree replies that only build certification requests."""
-    recorded = transport(monkeypatch, pr, **options)
-    boundary: Any = subprocess.Popen
-
-    def with_trees(command: list[str], *args: Any, **kwargs: Any) -> Any:
-        if command[0] == "gh" and "/git/trees/" in command[2]:
-            changed = changed_input if pr["head"]["sha"] in command[2] else ""
-            return _FakePopen(
-                command, stdout_text=json.dumps(build_tree(changed)), **kwargs
-            )
-        return boundary(command, *args, **kwargs)
-
-    monkeypatch.setattr(subprocess, "Popen", with_trees)
-    return recorded
-
-
 def certify_builds(pr: dict[str, Any], builds: list[str]) -> None:
     certify_remote(
         REPOSITORY,
         pr,
         pr["head"]["sha"],
         argparse.Namespace(
-            platform_only=True,
+            platform_only=False,
             generic_only=False,
             remote="mac-fixture",
             remote_config=Path("config.toml"),
@@ -77,7 +52,7 @@ def test_mac_build_publishes_only_bound_evidence(
     options: dict[str, Any],
     success: bool,
 ) -> None:
-    statuses, locks = build_transport(
+    statuses, locks = transport(
         monkeypatch, remote_pr, layer="macos/mimalloc/build", **options
     )
     if success:
@@ -102,6 +77,7 @@ def test_mac_build_publishes_only_bound_evidence(
         ".github/workflows/mimalloc.yml",
         "scripts/ci_macos_pr_build.py",
         "scripts/ci_certifications.py",
+        "scripts/ci_certify_remote_worker.py",
     ],
 )
 def test_changed_build_setup_refused_before_lease_or_publication(
@@ -109,7 +85,54 @@ def test_changed_build_setup_refused_before_lease_or_publication(
     monkeypatch: pytest.MonkeyPatch,
     changed: str,
 ) -> None:
-    statuses, locks = build_transport(monkeypatch, remote_pr, changed_input=changed)
+    statuses, locks = transport(monkeypatch, remote_pr, changed_input=changed)
     with pytest.raises(ValueError, match="use hosted CI for mimalloc"):
         certify_builds(remote_pr, ["mimalloc"])
     assert not locks and not statuses
+
+
+@pytest.mark.parametrize("changed", ["", ".github/workflows/os_tests.yml"])
+def test_combined_mac_certification_publishes_separate_build_and_test_statuses(
+    remote_pr: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    changed: str,
+) -> None:
+    sha = remote_pr["head"]["sha"]
+    monkeypatch.setattr(ci_certify, "pr_head", lambda: (REPOSITORY, remote_pr, sha))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ci_certify.py",
+            "--remote",
+            "mac-fixture",
+            "--platform-only",
+            "--builds",
+            "mimalloc",
+        ],
+    )
+    statuses, locks = transport(
+        monkeypatch,
+        remote_pr,
+        changed_input=changed,
+        layer="macos/mimalloc/build",
+        then_native=True,
+        result_extra={"artifact": "ac" * 32, "pytest_count": 19233, "duration_s": 872},
+    )
+    if changed:
+        with pytest.raises(ValueError, match="use hosted CI for macos-arm64"):
+            ci_certify.main()
+        assert not statuses and not locks
+        return
+    ci_certify.main()
+    assert locks == ["lock", "unlock"]
+    assert [(s["context"], s["state"]) for s in statuses] == [
+        ("local-ci/macos/mimalloc/build", "pending"),
+        ("local-ci/macos/mimalloc/build", "success"),
+        ("local-ci/macos-arm64", "pending"),
+        ("local-ci/macos-arm64", "success"),
+    ]
+    assert "19233 pytest" in statuses[-1]["description"]
+    assert statuses[-1]["target_url"].endswith(
+        f"/compare/{remote_pr['base']['sha']}...{sha}"
+    )

@@ -25,6 +25,7 @@ from scripts import ci_certify, ci_certify_remote_worker
 from scripts.ci_certify import HeadSelection, host_platform
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
+from tests.ci_certify_helpers import build_tree
 from tests.ci_supervisor_trace import (
     _snapshot,
     supervisor_diagnostics,
@@ -229,12 +230,15 @@ def transport(
     remote_environment: dict[str, str] | None = None,
     result_extra: dict[str, Any] | None = None,
     comments: list[str] | None = None,
+    changed_input: str = "",
+    then_native: bool = False,
 ) -> tuple[list[dict[str, str]], list[str]]:
     popen = subprocess.Popen
     statuses: list[dict[str, str]] = []
     locks: list[str] = []
 
     def boundary(command: list[str], *args: Any, **kwargs: Any) -> Any:
+        nonlocal layer
         output = ""
         exit_code = 0
         if command[0] == "ssh":
@@ -278,8 +282,12 @@ def transport(
                 "layer": layer,
                 "state": state,
             }
+            if layer == "macos-arm64" and result_extra is None:
+                result.update(pytest_count=123, duration_s=45)
             if result_extra:
                 result.update(result_extra)
+            if streaming and then_native:
+                layer = "macos-arm64"
             output = "live remote test output\n"
             if not disconnect:
                 output += RESULT + json.dumps(result) + "\n"
@@ -306,7 +314,10 @@ def transport(
                 **kwargs,
             )
         elif command[0] == "gh":
-            if "comment" in command:
+            if "/git/trees/" in command[2]:
+                changed = changed_input if pr["head"]["sha"] in command[2] else ""
+                output = json.dumps(build_tree(changed))
+            elif "comment" in command:
                 if comments is not None and "--body" in command:
                     comments.append(command[command.index("--body") + 1])
             else:
@@ -370,6 +381,10 @@ def test_972_remote_success_streams_and_posts_local_log_digest(
     assert "live remote test output" in log.read_text(encoding="utf-8")
     assert [status["state"] for status in statuses] == ["pending", "success"]
     assert "mac-fixture" in statuses[-1]["description"]
+    assert (
+        statuses[-1]["target_url"]
+        == f"https://github.com/{REPOSITORY}/compare/{remote_pr['base']['sha']}...{sha}"
+    )
     assert digest in statuses[-1]["description"]
     assert locks == ["lock", "unlock"]
 
@@ -386,6 +401,8 @@ def test_972_remote_success_streams_and_posts_local_log_digest(
         ({"moved_pr": True}, "error"),
         ({"state": "success", "code": 1}, "error"),
         ({"result_platform": "windows-x64"}, "error"),
+        ({"result_extra": {"pytest_count": 0, "duration_s": 0}}, "error"),
+        ({"result_extra": {}}, "error"),
         ({"lock_refused": True}, "error"),
         ({"cleanup_refused": True}, "error"),
         ({"cancel_interrupted": True}, "error"),
@@ -905,7 +922,7 @@ def test_remote_worker_emits_pytest_count_and_duration(
     ("alias", "platform", "pytest_count", "duration_s"),
     [
         ("mac-fixture", "macos-arm64", 123, 45),
-        ("mac-fixture", "macos-arm64", 0, 0),
+        ("windows-fixture", "windows-x64", 0, 0),
         ("long-remote-certification-host-alias-001", "windows-x64", 999999, 123456),
     ],
 )
@@ -971,12 +988,13 @@ def test_remote_layer_falls_back_when_timing_fields_absent_or_invalid(
     statuses, locks = transport(
         monkeypatch,
         remote_pr,
+        layer="generic",
         result_extra=result_extra,
         comments=comments,
     )
-    certify(remote_pr)
+    certify(remote_pr, generic=True)
     sha = remote_pr["head"]["sha"]
-    log = Path("out/certify") / sha / "remote-mac-fixture/macos-arm64/run.log"
+    log = Path("out/certify") / sha / "remote-mac-fixture/generic/run.log"
     digest = hashlib.sha256(log.read_bytes()).hexdigest()
     expected = f"mac-fixture sha256:{digest}"
 
@@ -984,7 +1002,7 @@ def test_remote_layer_falls_back_when_timing_fields_absent_or_invalid(
     assert statuses[-1]["description"] == expected
     assert len(statuses[-1]["description"]) <= 140
     assert len(comments) == 1
-    assert f"macos-arm64: {expected} (log `{log}`)" in comments[0]
+    assert f"generic: {expected} (log `{log}`)" in comments[0]
     assert locks == ["lock", "unlock"]
 
 

@@ -23,8 +23,10 @@ from scripts.ci_certifications import (
     MACOS_PR_LAYERS,
     RELEASE_MACOS,
     CertificationTestFailure,
-    eligible_builds,
+    eligible_macos_jobs,
     gh_api,
+    macos_selection_url,
+    post_status,
     publish_certification,
 )
 from scripts.ci_certify import format_layer_summary, validate_head
@@ -78,13 +80,14 @@ worktree = root / "scratch" / ("certify-" + request["sha"])
 prepared_only = request.get("prepared_only", False)
 release = request.get("release", False)
 build = request["layer"].startswith("macos/")
-if release or build:
+mac = release or build or request["layer"] == "macos-arm64"
+if mac:
     if sys.version_info < (3, 11):
-        raise ValueError("Remote macOS build certification requires Python 3.11+ as python3")
+        raise ValueError("Remote macOS certification requires Python 3.11+ as python3")
     os.environ["PATH"] = str(pathlib.Path.home() / ".local/bin") + os.pathsep + os.environ["PATH"]
 coordinator = shutil.which("agent-coord")
-if (release or build) and not coordinator:
-    raise ValueError("Remote macOS build certification requires agent-coord")
+if mac and not coordinator:
+    raise ValueError("Remote macOS certification requires agent-coord")
 workers = request["workers"]
 default_workers = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS", "")
 # As scripts/ci_worker_lease.py: a lease's own core count is a default, not a choice.
@@ -178,10 +181,12 @@ def remote_layer(
     digest = hashlib.sha256(log.read_bytes()).hexdigest()
     count = _non_negative_int(result.get("pytest_count"))
     duration = _non_negative_int(result.get("duration_s"))
-    if count is not None and duration is not None:
+    if count is not None and duration is not None and (count or name != RELEASE_MACOS):
         summary = format_layer_summary(host.alias, count, duration, digest)
         if len(summary) <= 140:
             return summary, str(log)
+    if name == RELEASE_MACOS:
+        raise ValueError(f"Missing or malformed native macOS test evidence; see {log}")
     return f"{host.alias} sha256:{digest}", str(log)
 
 
@@ -376,17 +381,24 @@ def certify_remote(
 ) -> None:
     if repository != REPOSITORY:
         raise ValueError("Unsupported remote certification repository")
+    hosts = hosts_for(args.remote, args.remote_config)
     builds = getattr(args, "builds", None)
-    if builds:
-        refused = set(builds) - eligible_builds(
+    requested = set(builds or ())
+    if (
+        hosts[0].platform == RELEASE_MACOS
+        and not args.generic_only
+        and (not builds or args.platform_only)
+    ):
+        requested.add(RELEASE_MACOS)
+    if requested:
+        refused = requested - eligible_macos_jobs(
             repository, pr["base"]["sha"], sha, gh_api
         )
         if refused:
             raise ValueError(
-                "Build setup or workflow changed or unverifiable; use hosted CI for "
+                "Mac setup or workflow changed or unverifiable; use hosted CI for "
                 + ", ".join(sorted(refused))
             )
-    hosts = hosts_for(args.remote, args.remote_config)
     summaries = []
 
     with remote_certification_host(hosts) as host:
@@ -404,7 +416,8 @@ def certify_remote(
                     ),
                 )
                 print(f"{layer}: {summary} (log {log})", flush=True)
-            return
+            if not args.platform_only:
+                return
         layers = ([] if args.generic_only else [host.platform]) + (
             [] if args.platform_only else ["generic"]
         )
@@ -418,10 +431,16 @@ def certify_remote(
                     name,
                     args.workers,
                     host,
-                    prepared_only=args.prepared_only,
+                    prepared_only=args.prepared_only or bool(builds),
                 )
 
-            summary, log = publish_certification(repository, sha, name, operation)
+            post = post_status
+            if name == RELEASE_MACOS:
+                post = partial(
+                    post_status,
+                    target_url=macos_selection_url(repository, pr["base"]["sha"], sha),
+                )
+            summary, log = publish_certification(repository, sha, name, operation, post)
             summaries.append(f"{name}: {summary} (log `{log}`)")
     subprocess.run(
         [
