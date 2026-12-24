@@ -4163,6 +4163,7 @@
 "next.personPhoto.resetCrop" = "Réinitialiser"  # i18n-source-hash:44c57abd
 "next.personPhoto.save" = "Enregistrer la photo"  # i18n-source-hash:9badd716
 "next.personPhoto.saveFailed" = "Impossible d'enregistrer cette photo. Essayez une autre image."  # i18n-source-hash:dd12a428
+"next.personPhoto.savedNotSelected" = "La photo a été enregistrée, mais n’a pas pu être sélectionnée car le lecteur n’a pas fourni d’identifiant de fichier. Vérifiez si le dossier de la personne contient d’anciens fichiers person_photo avant de réessayer."  # i18n-source-hash:ac74e93d
 "next.personPhoto.tooLarge" = "Cette photo dépasse la limite de 20 Mo. Choisissez une image plus petite."  # i18n-source-hash:a2348c9b
 "next.personPhoto.unsupportedFormat" = "Format d'image non pris en charge. Choisissez une image JPEG, PNG, WebP, GIF, AVIF ou HEIC (SVG n'est pas pris en charge)."  # i18n-source-hash:57f9c2b5
 "next.personPhoto.uploading" = "Enregistrement de la photo…"  # i18n-source-hash:48870194
