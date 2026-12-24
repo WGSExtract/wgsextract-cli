@@ -260,15 +260,47 @@ func TestUploadPersonPhotoMissingSavedIDInvalidatesCaches(t *testing.T) {
 
 func TestPhotoCleanupErrorsReportSavedUpload(t *testing.T) {
 	t.Parallel()
-	for _, cause := range []error{os.ErrPermission, confined.ErrSymlink, confined.ErrOutsideRoot, errPhotoDirTruncated, errors.New("older photo stat failed")} {
-		t.Run(cause.Error(), func(t *testing.T) {
-			err := mapPhotoCleanupError(cause)
+	for _, tc := range []struct {
+		cause   error
+		message string
+	}{
+		{os.ErrPermission, "Permission was denied while cleaning up older photos."},
+		{confined.ErrSymlink, "A symbolic link or reparse point prevented photo cleanup."},
+		{confined.ErrOutsideRoot, "Photo cleanup was refused outside the allowed folder."},
+		{errPhotoDirTruncated, "The person's folder has too many entries to confirm the selected photo."},
+		{errors.New("older photo stat failed"), "An I/O error prevented photo cleanup."},
+	} {
+		t.Run(tc.cause.Error(), func(t *testing.T) {
+			err := mapPhotoCleanupError(tc.cause)
 			apiErr, ok := AsAPIError(err)
 			if !ok || apiErr.Status != http.StatusConflict || apiErr.Code != "photo_saved_not_selected" {
 				t.Fatalf("cleanup after save must report 409 photo_saved_not_selected, got %#v", err)
 			}
-			if !strings.Contains(apiErr.Message, "uploaded photo was saved") || !strings.Contains(apiErr.Message, cause.Error()) {
-				t.Fatalf("cleanup message must preserve saved outcome and cause %q, got %q", cause, apiErr.Message)
+			if want := "The uploaded photo was saved, but could not be selected. " + tc.message; apiErr.Message != want {
+				t.Fatalf("cleanup message = %q, want %q", apiErr.Message, want)
+			}
+		})
+	}
+}
+
+func TestPhotoCleanupPathErrorDoesNotExposePath(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "private-person", "person_photo.jpg")
+	if !filepath.IsAbs(path) {
+		t.Fatalf("expected an absolute test path, got %q", path)
+	}
+	for _, cause := range []error{os.ErrPermission, confined.ErrSymlink, confined.ErrOutsideRoot, errPhotoDirTruncated, confined.ErrUnknownIdentity, errors.New("device unavailable")} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			pathErr := &os.PathError{Op: "remove", Path: path, Err: cause}
+			apiErr, ok := AsAPIError(mapPhotoCleanupError(pathErr))
+			if !ok || apiErr.Status != http.StatusConflict || apiErr.Code != "photo_saved_not_selected" {
+				t.Fatalf("expected saved upload error, got %#v", apiErr)
+			}
+			if strings.Contains(apiErr.Message, "private-person") || apiErr.Path != "" {
+				t.Fatalf("cleanup API error exposes the absolute photo path: %#v", apiErr)
+			}
+			if want := mapPhotoCleanupError(cause).Error(); apiErr.Message != want {
+				t.Fatalf("wrapped cleanup message = %q, want cause-only message %q", apiErr.Message, want)
 			}
 		})
 	}

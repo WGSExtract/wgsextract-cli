@@ -1027,13 +1027,27 @@ func shouldRemoveSupersededPhoto(entry, saved confined.FileMeta) (bool, error) {
 }
 
 func mapPhotoCleanupError(err error) error {
-	if errors.Is(err, confined.ErrUnknownIdentity) {
-		return &APIError{Status: http.StatusConflict, Code: "photo_saved_not_selected", Message: "The uploaded photo was saved, but could not be selected. The drive did not provide a file ID to verify an older photo; remove the older person_photo file and try again."}
+	log.Printf("wgsextractd: uploaded person photo saved but not selected; cleanup failed: %v", err)
+	// Cleanup errors can contain absolute paths; keep their details in the daemon log.
+	var cause string
+	switch {
+	case errors.Is(err, confined.ErrUnknownIdentity):
+		cause = "The drive did not provide a file ID to verify an older photo; remove the older person_photo file and try again."
+	case errors.Is(err, os.ErrPermission):
+		cause = "Permission was denied while cleaning up older photos."
+	case errors.Is(err, errPhotoDirTruncated):
+		cause = "The person's folder has too many entries to confirm the selected photo."
+	case errors.Is(err, confined.ErrSymlink):
+		cause = "A symbolic link or reparse point prevented photo cleanup."
+	case errors.Is(err, confined.ErrOutsideRoot):
+		cause = "Photo cleanup was refused outside the allowed folder."
+	default:
+		cause = "An I/O error prevented photo cleanup."
 	}
 	return &APIError{
 		Status:  http.StatusConflict,
 		Code:    "photo_saved_not_selected",
-		Message: fmt.Sprintf("The uploaded photo was saved, but could not be selected. Photo cleanup failed: %v", err),
+		Message: "The uploaded photo was saved, but could not be selected. " + cause,
 	}
 }
 
