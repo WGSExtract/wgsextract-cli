@@ -24,12 +24,16 @@ except ImportError:  # a CLI whose launcher doesn't check tools, or has none
 
     def launch_program(launch, command, **kwargs):
         if _on_windows_arm64():
-            raise SystemExit(
+            raise CliUpdateRequired(
                 f"The genome viewer can't start {Path(command[0]).name}: this "
                 "version of the WGS Extract CLI can't check that tools are ARM64 "
                 "programs. Update the CLI, then open the file again."
             )
         return launch(command, **kwargs)
+
+
+class CliUpdateRequired(RuntimeError):
+    """This CLI can't check the tools the viewer needs."""
 
 
 def _on_windows_arm64() -> bool:

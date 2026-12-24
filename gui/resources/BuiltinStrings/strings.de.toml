@@ -719,6 +719,7 @@
 "next.access.viewer.onDesktop" = "Öffne den Genom-Viewer auf dem Computer, auf dem die App läuft, oder lade Dateien aus der Bibliothek oder einem Auftragsergebnis herunter."  # i18n-source-hash:0568c1f9
 "next.access.viewer.person" = "Person"  # i18n-ignore
 "next.access.viewer.presets" = "Springen Sie auf"  # i18n-source-hash:cfd6869b
+"next.access.viewer.problems.cliUpdateRequired" = "Der Viewer hat seine Werkzeuge nicht gestartet: Die installierten WGS-Extract-Programme sind zu alt, um sie für Windows ARM64 zu prüfen. Führen Sie die Einrichtung aus, um die Programme zu aktualisieren, und versuchen Sie es dann erneut."  # i18n-source-hash:9802d191
 "next.access.viewer.problems.headerToolMissing" = "Der Header dieser Datei konnte nicht gelesen werden. Prüfen Sie die Datei und Ihre installierten Programme."  # i18n-source-hash:4c0c6789
 "next.access.viewer.problems.indexMissing" = "Diese Datei hat keinen Index. Machen Sie einen Index neben der Datei, damit der Betrachter zu einer Region springen kann."  # i18n-source-hash:134e9143
 "next.access.viewer.problems.libraryUnavailable" = "Der Betrachter konnte diese Spur nicht öffnen. Versuchen Sie es noch einmal, oder überprüfen Sie es in der Bibliothek."  # i18n-source-hash:e493ec8a

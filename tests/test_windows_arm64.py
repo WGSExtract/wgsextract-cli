@@ -446,15 +446,24 @@ def test_3066_direct_launch_refuses_gatk_and_reports_a_missing_tool(
     ("command", "starts"),
     [
         ("ssh-keygen.exe -Y sign -f key -n wgsextract -- SHA256SUMS", True),
-        ("ssh-keygen.exe -Y verify -f signers -I me", True),
-        ("ssh-keygen.exe -Y check-novalidate -n wgsextract", True),
+        ("ssh-keygen.exe -Y verify -f signers -I me -n wgsextract -s sig", True),
+        ("ssh-keygen.exe -Y check-novalidate -n wgsextract -s sig", True),
         ("ssh.exe -V", True),
         ("ssh-keygen.exe", False),
         ("ssh-keygen.exe -Y find-principals", False),
         ("ssh-keygen.exe -t ed25519 -f key", False),
         ("ssh-keygen.exe -f key -Y sign", False),
+        ("ssh-keygen.exe -Y sign -f key -n wgsextract -- a b", False),
+        ("ssh-keygen.exe -Y sign -f key -n wgsextract SHA256SUMS", False),
+        ("ssh-keygen.exe -Y verify -Y find-principals", False),
+        ("ssh-keygen.exe -Y verify -f signers -I me -n x -s sig -Y sign", False),
+        ("ssh-keygen.exe -Y verify -f signers -I me -n x -s sig -s sig", False),
+        ("ssh-keygen.exe -Y verify -f signers -I me -n x -Y sign", False),
+        ("ssh-keygen.exe -Y check-novalidate -n wgsextract", False),
+        ("ssh-keygen.exe -Y check-novalidate -n x -s sig -O verify-time=1", False),
         ("ssh.exe host samtools", False),
         ("ssh.exe -V host", False),
+        ("ssh.exe -V -V", False),
         ("samtools.exe -Y sign", False),
     ],
 )
@@ -515,6 +524,21 @@ def test_3066_arm64_checks_the_executable_a_caller_supplies(
         assert started == []
 
 
+@pytest.mark.parametrize("supplied", ["tool", "tool.exe", "./tool.exe"])
+def test_3066_arm64_starts_the_file_it_checked_for_a_relative_executable(
+    supplied: str, _script_before_program: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program = _script_before_program
+    _write_pe(program, 0xAA64)
+    monkeypatch.chdir(program.parent)
+    launch = Mock()
+    process_registry.launch_program(launch, ["samtools"], executable=supplied)
+    assert launch.call_args.args == (["samtools"],)
+    started = Path(launch.call_args.kwargs["executable"])
+    assert started.is_absolute()
+    assert started.samefile(program)
+
+
 @pytest.mark.parametrize("missing", ["check", "launcher"])
 @pytest.mark.parametrize("host", [0xAA64, 0x8664])
 def test_3066_viewer_with_an_older_cli_starts_no_unchecked_tool_on_arm64(
@@ -547,7 +571,7 @@ def test_3066_viewer_with_an_older_cli_starts_no_unchecked_tool_on_arm64(
     _write_pe(program, 0x8664)
     try:
         viewer._vcf_present_contigs(str(tmp_path / "s.vcf.gz"), str(program))
-    except (OSError, SystemExit) as error:
+    except (OSError, viewer.CliUpdateRequired) as error:
         assert ("Update the CLI" in str(error)) is (host == 0xAA64)
     assert launched.called is (host != 0xAA64)
 

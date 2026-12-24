@@ -170,7 +170,11 @@ def launch_program[T](
         checked = check_windows_arm64_launch(words)
     except ValueError as error:
         raise ToolLaunchError(str(error)) from error
-    if executable is None:
+    if executable is not None:
+        # The absolute path that was checked: Windows would search again for a
+        # relative one, and could find another program.
+        executable = checked or words[0]
+    else:
         executable = checked
         if words and words[0] != str(command[0]):
             command = words  # a script, which Windows finds by argv[0]

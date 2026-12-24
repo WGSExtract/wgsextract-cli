@@ -1047,3 +1047,42 @@ func TestViewerStaleActivationExplainsSetupAtEveryEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestViewerOpenReportsCliUpdateRequired(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in Python is a POSIX shell script")
+	}
+	for _, tc := range []struct{ name, script, want string }{
+		{"script names the problem", `echo '{"problem": "cliUpdateRequired"}'`, "cliUpdateRequired"},
+		{"script fails", "exit 1", "headerToolMissing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			python := filepath.Join(t.TempDir(), "python")
+			if err := os.WriteFile(python, []byte("#!/bin/sh\n"+tc.script+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f := newViewerTestFixture(t, func(cfg *Config, _ *viewerTestFixture) {
+				scripts := filepath.Join(cfg.BundleRoot, "scripts")
+				if err := os.MkdirAll(scripts, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(scripts, "viewer_reference.py"), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				cfg.PythonExecutable = python
+				cfg.ViewerReferenceResolver = nil
+			})
+			resp := f.postJSON(t, "/api/viewer/open", viewerOpenRequest{Path: "{{usersWorkspace}}/mygenomes/sample.bam"}, f.apiToken)
+			defer func() { _ = resp.Body.Close() }()
+			var problem viewer.ProblemResult
+			if err := json.NewDecoder(resp.Body).Decode(&problem); err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != http.StatusOK || problem.Problem != tc.want {
+				t.Fatalf("status=%d problem=%q, want %q", resp.StatusCode, problem.Problem, tc.want)
+			}
+		})
+	}
+}
