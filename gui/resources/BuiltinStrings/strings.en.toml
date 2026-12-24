@@ -4163,6 +4163,7 @@
 "next.personPhoto.resetCrop" = "Reset"
 "next.personPhoto.save" = "Save photo"
 "next.personPhoto.saveFailed" = "Could not save that photo. Try another image."
+"next.personPhoto.savedNotSelected" = "The photo was saved, but could not be selected because the drive did not provide a file ID. Check the person’s folder for older person_photo files before trying again."
 "next.personPhoto.tooLarge" = "That photo is larger than the 20 MB limit. Choose a smaller image."
 "next.personPhoto.unsupportedFormat" = "Unsupported image format. Choose a JPEG, PNG, WebP, GIF, AVIF, or HEIC image (SVG is not supported)."
 "next.personPhoto.uploading" = "Saving photo…"
