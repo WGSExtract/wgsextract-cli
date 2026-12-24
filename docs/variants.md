@@ -99,6 +99,8 @@ A 30x genome trio took about 70 minutes with 8 threads.
   (WGS only, GPU call_variants, published weight hashes checked), or Linux
   x86-64 (`pixi install -e deepvariant`, native 0.4.0, WGS/ONT_R104);
   set `deepvariant_weights` to `wgse-deepvariant-weights-1.10.0`.
+  Windows x64 has an optional CPU-only build for WGS
+  ([setup](windows.md#deepvariant-on-windows-x64)).
   Linux uses CPU or `--gpu` CUDA; `deepvariant_native = "off"` keeps
   Docker/Parabricks;
 - [Parabricks](hardware.md#nvidia-gpus-parabricks) with `--gpu`;

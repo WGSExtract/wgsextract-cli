@@ -9,7 +9,7 @@ from tests.fake_tool_launchers import python_tool
 # What DeepVariant's tools share: the fake's state and log, its options, and
 # the failures a test asks for.
 _DV_COMMON = r"""
-import json, os, re, select, signal, subprocess, sys, time
+import json, os, re, select, shlex, signal, subprocess, sys, time
 
 
 def state():
@@ -348,14 +348,16 @@ if command == "run":
     for flag in ("inference_backend", "cpu_threads"):
         if flag in opts:
             batch += f" --{flag}={opts[flag]}"
+    # As the real program, which quotes each argument that needs it.
+    q = shlex.quote
     commands = [
-        f"{self} make_examples --reads={opts['reads']} --ref={opts['ref']} --examples={examples} "
-        f"--threads={shards} --small_model={opts['small_model_path']} --small_model_cvo_outfile={small}{regions}{ploidy}",
-        f"{self} call_variants --examples={examples} --outfile={work}/cvo.tfrecord "
-        f"--checkpoint={opts['checkpoint']}{batch}",
-        f"{self} postprocess_variants --infile={small},{work}/cvo.tfrecord --ref={opts['ref']} "
-        f"--output_vcf_outfile={opts['output_vcf']}{ploidy}"
-        + (f" --gvcf_outfile={opts['output_gvcf']}" if "output_gvcf" in opts else ""),
+        f"{q(self)} make_examples {q('--reads=' + opts['reads'])} {q('--ref=' + opts['ref'])} {q('--examples=' + examples)} "
+        f"--threads={shards} {q('--small_model=' + opts['small_model_path'])} {q('--small_model_cvo_outfile=' + small)}{regions}{ploidy}",
+        f"{q(self)} call_variants {q('--examples=' + examples)} {q('--outfile=' + work + '/cvo.tfrecord')} "
+        f"{q('--checkpoint=' + opts['checkpoint'])}{batch}",
+        f"{q(self)} postprocess_variants {q('--infile=' + small + ',' + work + '/cvo.tfrecord')} {q('--ref=' + opts['ref'])} "
+        f"{q('--output_vcf_outfile=' + opts['output_vcf'])}{ploidy}"
+        + (f" {q('--gvcf_outfile=' + opts['output_gvcf'])}" if "output_gvcf" in opts else ""),
     ]
     print("".join(f"\n***** Running the command:*****\n{c}\n\n" for c in commands))
 elif command == "make_examples":

@@ -235,7 +235,7 @@ def _weights_item(model: str) -> Item:
         evidence=evidence,
         detail="match the published SHA-256",
     )
-    hint = native_deepvariant.INSTALL_HINT
+    hint = native_deepvariant.install_hint()
     if evidence["verified"] is None:
         item.status, item.detail = MISSING, f"{evidence['setting']} isn't set"
         item.fix_text = hint

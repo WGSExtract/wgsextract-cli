@@ -555,15 +555,16 @@ class Settings:
     )
     deepvariant_native: str | None = setting(
         None,
-        "`call small --caller deepvariant` runs wgse-deepvariant (Apple Silicon, Linux x86-64) "
-        "when it is on PATH (auto, the default) or never (off)",
+        "`call small --caller deepvariant` runs wgse-deepvariant (Apple Silicon, Linux x86-64, "
+        "Windows x64) when it is on PATH (auto, the default) or never (off)",
         choices=AUTO_OFF,
         fold_case=True,
     )
     deepvariant_weights: str | None = setting(
         None,
         "Folder of the weights wgse-deepvariant calls with (from its "
-        "macos-deepvariant or linux-deepvariant release)",
+        "macos-deepvariant or linux-deepvariant release; on Windows, written by "
+        "`tools model deepvariant`)",
         path=True,
     )
     deepvariant_ultima_image: str | None = setting(

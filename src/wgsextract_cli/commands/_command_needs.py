@@ -92,6 +92,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "tools install": _n(DOWNLOAD, optional="java java17"),
         "tools remove": _n(SECONDS, scale=""),
         "tools model clair3-onnx": _n(MINUTES, scale=""),
+        "tools model deepvariant": _n(SECONDS, scale=""),
         # dev
         "dev fake-data": _n(
             SECONDS,

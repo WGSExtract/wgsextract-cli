@@ -10,9 +10,12 @@ on the CPU, and call_variants:
   image can't run under Docker Desktop's emulation on Apple Silicon (#665).
 - on **Linux x86-64**, with ONNX Runtime: on an NVIDIA GPU through CUDA, or on
   the CPU (see [Linux x86-64 and NVIDIA GPUs](#linux-x86-64-and-nvidia-gpus-cuda)).
+- on **Windows x64**, with ONNX Runtime on the CPU (see [Windows x64](#windows-x64-cpu)).
 
-The WGS model is qualified on both, and on Linux the ONT_R104 model too
-(#739); the others are not.
+The WGS model is qualified on the first two, and on Linux the ONT_R104 model
+too (#739); the others are not. The unreleased Windows package matches the
+Linux ARM64 build's WGS calls on chr20 except for six rounded QUAL values
+([results](#windows-x64-cpu)); a whole genome hasn't been run on it (#1120).
 
 It is the native port of DeepVariant by IPNP-BIPN
 ([IPNP-BIPN/deepvariant](https://github.com/IPNP-BIPN/deepvariant),
@@ -417,6 +420,70 @@ To build it, `cmake -S native/deepvariant` in an environment with conda-forge's
 `onnxruntime-cpp`, with `-DCMAKE_PREFIX_PATH` naming it, or build the package
 with `rattler-build build -c conda-forge -c bioconda --recipe-dir packaging/wgse-deepvariant -m
 packaging/wgse-deepvariant/variants.yaml`.
+
+## Windows x64 (CPU)
+
+The Windows package is optional, CPU-only and has the WGS model's code only.
+It has not been released yet. [docs/windows.md](../../docs/windows.md#deepvariant-on-windows-x64)
+has the setup for users: they download Google's model and
+`wgsextract tools model deepvariant` converts it on their computer. That
+command needs neither TensorFlow nor this repository's `convert_weights.py`;
+its output has to match the same hashes in `weights-sha256.txt`.
+
+[`packaging/windows/recipes/wgse-deepvariant`](../../packaging/windows/recipes/wgse-deepvariant/recipe.yaml)
+builds it with MSYS2's UCRT64 GCC. htslib has the same Windows patches as the
+other native Windows tools plus one that removes its socket code, and abseil, protobuf, re2 and Boost are the pinned
+sources of the macOS build, all linked statically. On top of the common
+patches it applies those in [`windows/patches`](windows/patches):
+
+- **0001** builds the CPU caller with MinGW (file mapping, binary files, globs).
+- **0002** sums the small model's dense layers in input order with one FP32
+  `std::fma` per term, then adds the bias. This gives Linux ARM64's
+  small-model results exactly; the [comparison](windows/README.md#cpu-comparison-on-hg002)
+  has the measurements.
+- **0003** gives `run --dry_run` the program's own path, and turns off the
+  usage events that Microsoft's ONNX Runtime builds for Windows record.
+
+The package has Microsoft's ONNX Runtime 1.31.1 CPU library under a name of its
+own and depends on conda-forge's `vc14_runtime`. The build runs the ploidy check
+and the bitwise dense-layer check. It stops if the program or ONNX Runtime
+imports any DLL outside a short list, which has no Winsock or other network DLL.
+Reads and references must be local files.
+
+With `MSYS2_ROOT` naming an MSYS2 installation that has the packages in
+[`msys2-packages.txt`](../../packaging/windows/msys2-packages.txt):
+
+```powershell
+pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
+  --recipe packaging/windows/recipes/wgse-deepvariant `
+  --channel conda-forge --output-dir out/conda --target-platform win-64
+```
+
+A package built this way on 2026-12-23 and installed into an empty Pixi
+environment was checked on HG002 chr20 (the case-study BAM, GRCh38, three
+threads, batch 256) against the Linux ARM64 CPU build:
+
+| | Linux ARM64 | Windows x64 package |
+| --- | ---: | ---: |
+| VCF records | 210,390 | 210,390 |
+| gVCF records | 1,743,980 | 1,743,980 |
+| Sites, alleles, genotypes, FILTER, GQ, PL | | identical |
+| QUAL | | 6 records differ, by 0.1 |
+| GIAB v4.2.1 (RTG vcfeval, confident regions) | | TP 82,196, FP 66, FN 393 |
+| Precision / sensitivity / F1 | | 0.9992 / 0.9952 / 0.9972 |
+
+The six records are those listed for the
+[comparison build](windows/README.md#whole-chr20). SNP and indel F1 are 0.9974
+and 0.9960. The run took 21.5 minutes on a shared 12-thread computer
+(make_examples 8.5, call_variants 12.7).
+
+`call small --caller deepvariant` was run with the package on Windows for
+chr20:10,000,000-10,200,000, from BAM and CRAM, in a folder with a space and an
+apostrophe in its name. All 632 VCF and 5,125 gVCF records matched Linux ARM64,
+as they did when a run stopped during call_variants was resumed. The program
+itself also gives the same records in a folder with a non-Latin name. The
+install was tested on the computer that built it, with only Windows' own folders
+on `PATH`; it has not been tried on a second computer.
 
 ## Installing
 
