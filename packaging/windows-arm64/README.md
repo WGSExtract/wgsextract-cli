@@ -113,8 +113,11 @@ The complete Windows ARM assignment settles at **$15.00865 including
 conservative disk/network reserves**, below the $20 cap. All three owned VMs
 and associated assets are deleted and independently verified absent.
 
-Package publication, an enabled default lock and root release approval remain
-separate gates; this evidence does not enable the platform.
+[Windows ARM64 tools release 1](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-arm64-tools-1)
+publishes the pinned BWA and BWA-MEM2 packages and their `SHA256SUMS`.
+It does not publish an installable CLI environment. The remaining packages,
+locked `default` and `dev` environments, and release approval are separate
+gates. The production Windows installer still refuses ARM64.
 
 ## Explicit fresh candidate installation
 

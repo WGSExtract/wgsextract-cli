@@ -720,6 +720,8 @@ The host platform is detected, never overridden; Linux x64 cannot certify ARM64,
 macOS or Windows. All selected tests run locally in full, without CI's
 passed-test cache. Lint, strict typing, changed-file lint, routed docs/site checks
 and the selector's complete affected CI-policy union form the generic layer.
+Windows requires the Python executable's PE machine to match the OS's native
+machine. Native ARM64 qualification runs do not issue Windows x64 attestations.
 Logs/JUnit live in `out/certify/<sha>/<layer>/`; successful exact-head statuses
 include machine, test count, duration and the full log SHA-256.
 
