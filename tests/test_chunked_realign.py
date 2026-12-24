@@ -2129,6 +2129,65 @@ def test_saved_ont_realign_bounds_batches_only_when_memory_is_short(
 
 
 @needs_tools("samtools", "minimap2")
+def test_upstream_ont_resume_keeps_small_batches_after_native_install(
+    tmp_path, ont, monkeypatch
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.commands.alignment import backends
+    from wgsextract_cli.core import chunked_alignment
+    from wgsextract_cli.core.alignment import memory
+    from wgsextract_cli.core.native_aligners import NativeAligner
+
+    ref = tmp_path / "ref.fa"
+    shutil.copyfile(ont["ref"], ref)
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        ref=ref,
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path / "out",
+        chunk_size=_two_chunks(ont["bam"]),
+        threads=1,
+        memory="64M",
+        format="BAM",
+    )
+    installed = None
+    run = chunked_alignment.run_pipeline
+    mapped = []
+
+    def interrupt(stages, **kwargs):
+        if kwargs["description"].startswith("Alignment of chunk"):
+            if mapped and not installed:
+                raise WGSExtractError("interrupted before the second chunk")
+            mapped.append(stages[2])
+        run(stages, **kwargs)
+
+    monkeypatch.setattr(memory, "available_memory", lambda: 9 * GIB)
+    monkeypatch.setattr(chunked_alignment, "run_pipeline", interrupt)
+    monkeypatch.setattr(
+        backends,
+        "find_native_aligner",
+        lambda tool, mode, **kwargs: None if mode == "off" else installed,
+    )
+    with pytest.raises(api.CommandFailed, match="interrupted before the second chunk"):
+        api.reads.realign(params)
+    installed = NativeAligner(
+        "minimap2",
+        "wgse-minimap2",
+        "wgse-minimap2",
+        "wgse-minimap2",
+        "0.4.1",
+        "2.31-r1302",
+        False,
+    )
+    api.reads.realign(params)
+    assert len(mapped) >= 2
+    assert all(cmd[0] == "minimap2" and "-K" in cmd for cmd in mapped)
+    assert all(cmd[cmd.index("-K") + 1] == "10M" for cmd in mapped)
+
+
+@needs_tools("samtools", "minimap2")
 def test_fastq_realign_loads_saved_index_with_too_little_ram_to_build(
     tmp_path: Path, ont: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

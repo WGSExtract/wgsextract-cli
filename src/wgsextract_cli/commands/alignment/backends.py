@@ -709,6 +709,7 @@ def align_minimap2(
                     )
                     plan_minimap2_index(upstream_job, setup.ref)
                     chunked.saved_index = upstream_job.saved_index
+                    chunked.small_ont_batch = upstream_job.small_ont_batch
                     if not chunked.saved_index:
                         use_fasta()
             aligner.announce()
