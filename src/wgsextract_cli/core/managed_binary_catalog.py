@@ -85,18 +85,18 @@ def _dorado(
     )
 
 
-_RGATK_RELEASES = "https://github.com/teepean/rgatk/releases/download/v0.2.0/"
+_RGATK_RELEASES = "https://github.com/teepean/rgatk/releases/download/v0.2.1/"
 
 
 def _rgatk(
     pixi_platform: str, target: str, archive: str, sha256: str, size: str
 ) -> ManagedBinary:
     return ManagedBinary(
-        version="0.2.0",
-        url=f"{_RGATK_RELEASES}rgatk-v0.2.0-{target}.{archive}",
+        version="0.2.1",
+        url=f"{_RGATK_RELEASES}rgatk-v0.2.1-{target}.{archive}",
         sha256=sha256,
         size_label=size,
-        unpack=f"rgatk-v0.2.0-{target}/",
+        unpack=f"rgatk-v0.2.1-{target}/",
         executable=MANAGED_BINARY_EXECUTABLES["rgatk"][pixi_platform],
         large=False,
     )
@@ -156,42 +156,42 @@ MANAGED_BINARIES: dict[str, dict[str, ManagedBinary]] = {
             "linux-64",
             "x86_64-unknown-linux-gnu",
             "tar.gz",
-            "a6215b0ab8af4298031f11d33b0bbadd841eb28748cd7372fe00e06bfb786888",
+            "fd9048c8595622b60b3c1a162721a1cbdb2cef3107a2c51c9634ad8bc24dc834",
             "~3.2 MB",
         ),
         "linux-aarch64": _rgatk(
             "linux-aarch64",
             "aarch64-unknown-linux-gnu",
             "tar.gz",
-            "c1e62da97569d661dbf4cf7ded4f72a44f299679de41f01e9775e25fe161c5b0",
+            "801e6899d171990a8f0c9973afef788201ecc98e72d7cf8ef44ccf302870081b",
             "~3.2 MB",
         ),
         "osx-arm64": _rgatk(
             "osx-arm64",
             "aarch64-apple-darwin",
             "tar.gz",
-            "921da8a8c41c6417ac13143bf94bb27346d15616abef774e1288271209150bd7",
+            "711f467189c0305c54f265248960885737370d1b656f84d8bba8b9ff029cc674",
             "~3.0 MB",
         ),
         "osx-64": _rgatk(
             "osx-64",
             "x86_64-apple-darwin",
             "tar.gz",
-            "2674a64cd3a890f0bc3e326d5480b6cb99f21000f304e4e4834dd89c3cdf630d",
+            "3e0a2f8e658fe82bd5860b065fd111b0c9ef84edef1375811be94ff8f161952c",
             "~3.1 MB",
         ),
         "win-64": _rgatk(
             "win-64",
             "x86_64-pc-windows-msvc",
             "zip",
-            "53e4991de064c4934038357d1661bba401b9a2b952c1633b0a0ac679bec2cae6",
+            "961c12041faef32a6ecf3245b820d5324bab3986fdcbcfd29f7dab755844019b",
             "~8.9 MB",
         ),
         "win-arm64": _rgatk(
             "win-arm64",
             "aarch64-pc-windows-msvc",
             "zip",
-            "633c7389e8d077a65bf7b07dae14bce6db257d722ac2d0ec183340e66f6c24d5",
+            "025e567b5711c726b611d51090e803d656dcafa41d2e72366846cf91f7f32eb8",
             "~8.6 MB",
         ),
     },
