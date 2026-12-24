@@ -38,6 +38,7 @@ from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
+    bcftools_sort_threads,
     log_dependency_info,
     verify_dependencies,
 )
@@ -289,7 +290,7 @@ def run_whatshap(
             [
                 "bcftools",
                 "sort",
-                *bcftools_thread_args(sort_t),
+                *bcftools_sort_threads(bcftools_thread_args(sort_t)),
                 "-T",
                 work,
                 "-Oz",

@@ -24,6 +24,7 @@ from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.bgzf import bgzip_command
+from wgsextract_cli.core.dependency_checks import bcftools_sort_threads
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.file_probes import checking
@@ -727,7 +728,7 @@ def _expand_gvcf_targets(
                 [
                     "bcftools",
                     "sort",
-                    *bcftools_thread_args(sort_t),
+                    *bcftools_sort_threads(bcftools_thread_args(sort_t)),
                     "-T",
                     work,
                     "-Ou",

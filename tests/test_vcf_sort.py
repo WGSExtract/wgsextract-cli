@@ -18,6 +18,7 @@ import pytest
 from tests.disk_volumes import GIB, Volumes
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools
+from tests.old_bcftools import use_bcftools_124
 from tests.server_helpers import Client, _serve
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
@@ -293,6 +294,33 @@ def test_vcf_sort_handles_large_unsorted_vcf_with_bounded_memory_and_temp_dir(
     assert records[count // 2 - 1] == ("chr1", count)
     assert records[count // 2] == ("chr2", 1)
     assert records[-1] == ("chr2", count - 1)
+
+
+@needs_tools("bcftools", "tabix")
+@pytest.mark.parametrize(
+    "header", [_HEADER, _HEADER_PARTIAL_CONTIGS], ids=["complete", "repaired"]
+)
+def test_3049_vcf_sort_works_without_sort_threads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header: str
+) -> None:
+    source = _write_vcf(tmp_path / "calls.vcf", header + _UNSORTED_RECORDS, "plain")
+
+    def sort(name: str) -> list[bytes]:
+        output = tmp_path / name / "sorted.vcf.gz"
+        status: object = 0
+        try:
+            main(
+                ["vcf", "sort", "--input", str(source), "--output", str(output)]
+                + ["--threads", "2", "--memory", "16M"]
+            )
+        except SystemExit as error:
+            status = error.code
+        assert not status, f"vcf sort stopped with exit code {status}"
+        return [output.read_bytes(), Path(f"{output}.tbi").read_bytes()]
+
+    current = sort("current")
+    use_bcftools_124(monkeypatch, tmp_path / "bcftools-1.24")
+    assert sort("old") == current
 
 
 @needs_tools("bcftools", "tabix")

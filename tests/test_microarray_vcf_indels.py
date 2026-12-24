@@ -11,6 +11,7 @@ import pytest
 from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
+from tests.old_bcftools import use_bcftools_124
 from tests.test_microarray_simulation import (
     FEMALE_VCF,
     _genotypes,
@@ -304,3 +305,31 @@ def test_issue_1249_sample_exports_keep_indel_sites_distinct_from_reference(
     assert report["rsHet"][-2:] == ["--", "strand_ambiguous"]
     if gvcf:
         assert report["rsAlt"][-2:] == ["AA", "called"]
+
+
+def test_3049_gvcf_kits_are_the_same_without_bcftools_sort_threads(
+    tmp_path, library, monkeypatch
+):
+    fasta, _ = library
+    vcf = _vcf(
+        tmp_path / "block.g.vcf", ("1",),
+        ["1 900 . A <NON_REF> . PASS END=3500 GT:DP 0/0:30"],
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
+        '##ALT=<ID=NON_REF,Description="Any other allele">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n',
+        evidence=False,
+    )  # fmt: skip
+
+    def kit(name: str) -> dict[str, list[str]]:
+        status: object = 0
+        try:
+            # Eight threads leave some for the sort beside the target filter.
+            _microarray(vcf, fasta, tmp_path / name, "--call-reasons", "--threads", "8")
+        except (SystemExit, utils.WGSExtractError) as error:
+            status = str(error)
+        assert not status, f"microarray stopped: {status}"
+        return _rows(tmp_path / name / "block.g_CombinedKit_reasons.tsv")
+
+    current = kit("current")
+    use_bcftools_124(monkeypatch, tmp_path / "bcftools-1.24")
+    assert kit("old") == current
