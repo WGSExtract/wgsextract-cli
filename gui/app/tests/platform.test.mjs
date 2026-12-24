@@ -383,7 +383,9 @@ test("Windows installer lifecycle runs installed for every user, for the current
   assert.match(lifecycle, /-ArgumentString "\/S \/\$Scope _\?=\$Directory"/);
   assert.match(lifecycle, /\$AllUsersInstallDirectory = Join-Path \$env:ProgramFiles \$ProductName/);
   assert.match(lifecycle, /\$CurrentUserInstallDirectory = Join-Path \$env:LOCALAPPDATA "Programs\\\$ProductName"/);
-  const runs = [...workflow.matchAll(/validate-windows-tauri-lifecycle\.ps1 (.*)/g)].map((match) => match[1]);
+  const runs = [...workflow.matchAll(/validate-windows-tauri-lifecycle\.ps1 (.*)/g)]
+    .map((match) => match[1])
+    .filter((args) => !args.includes("-LegacyUninstallResidue"));
   // An administrator's default first, as the release preflight's runner is one.
   assert.match(runs[0], /-InstallScope AllUsers(?! -ReplaceCurrentUserInstall)/);
   assert.ok(runs.some((args) => /-InstallScope CurrentUser/.test(args)));
@@ -413,8 +415,17 @@ test("Tauri NSIS uninstall always removes the install dir and per-user productNa
   const uninstallExeIndex = postUninstall.indexOf("Delete /REBOOTOK \"$INSTDIR\\uninstall.exe\"");
   assert.ok(updateGuardIndex >= 0 && uninstallExeIndex > updateGuardIndex,
     "install-dir cleanup must be guarded by $UpdateMode but not by $DeleteAppDataCheckboxState");
-  assert.ok(!postUninstall.includes("$DeleteAppDataCheckboxState"),
+  assert.match(postUninstall,
+    /\$\{EndIf\}\s+SetShellVarContext current\s+Delete \/REBOOTOK "\$INSTDIR\\uninstall\.exe"/,
     "install-dir cleanup must not depend on the $DeleteAppDataCheckboxState branch");
+});
+
+test("Tauri NSIS uninstall removes only the install-location record for the copy being removed", async () => {
+  const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
+  const postUninstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_POSTUNINSTALL")).replace(/^\s*;.*$/gm, "");
+
+  assert.match(postUninstall,
+    /\$\{If\} \$UpdateMode <> 1\s+\$\{If\} \$DeleteAppDataCheckboxState <> 1\s+ReadRegStr \$R0 SHCTX "\$\{MANUPRODUCTKEY\}" ""\s+\$\{If\} \$R0 == \$INSTDIR\s+DeleteRegValue SHCTX "\$\{MANUPRODUCTKEY\}" ""\s+DeleteRegKey \/ifempty SHCTX "\$\{MANUPRODUCTKEY\}"\s+\$\{EndIf\}/);
 });
 
 function joinedPath(...parts) {
