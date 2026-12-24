@@ -90,7 +90,7 @@ test("all 4 shipped scenario plans validate against the declarative schema and u
   assert.ok(hg19Plan);
   assert.equal(hg19Plan.requiresNetwork, true);
   const hg19Ops = new Set(hg19Plan.steps.map((step) => step.op).filter(Boolean));
-  for (const op of ["library/examples", "ref/get", "ref/check", "inspect", "qc/coverage", "microarray/make"]) {
+  for (const op of ["library/examples/get", "ref/get", "ref/check", "inspect", "qc/coverage", "microarray/make"]) {
     assert.ok(hg19Ops.has(op), `fresh-install-default-hg19-test-genome must cover ${op}`);
   }
 

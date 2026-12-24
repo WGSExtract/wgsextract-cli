@@ -7,7 +7,7 @@ import type { ActionSpec, CommandContext, ConfigSetting } from "../../../shared/
  * Library lists (Tools, Reference Data, Reference Genomes), and checkbox matrices that read the same tool list, run a
  * slow command, so their results stay cached across
  * page visits for the life of the app. Only what can change a list drops it: an action run from its page, an action
- * of the same command family run from elsewhere (an "Install and Continue" `tools install` changes Tools), or a change
+ * of the same command family run from elsewhere (an "Install and Continue" `tools get` changes Tools), or a change
  * to a field its command uses. Other data sources are dropped as before.
  */
 interface CachedList {

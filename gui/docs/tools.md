@@ -38,8 +38,8 @@ The action button on each row reflects what WGS Extract can do on your computer:
 
 | Action | Meaning |
 | --- | --- |
-| **Install** | Runs `wgsextract tools install <tool>` to install an optional tool: its Pixi environment, or its pinned official release (PLINK 2 on Windows). Streams progress to the terminal pane. |
-| **Install** (licence) | For a tool with a restrictive licence (Dorado: the Oxford Nanopore Technologies PLC. Public License Version 2.0, research use only), first shows the licence and its terms. **Accept and install** runs `wgsextract tools install <tool> --accept-license`. |
+| **Install** | Runs `wgsextract tools get <tool>` to install an optional tool: its Pixi environment, or its pinned official release (PLINK 2 on Windows). Streams progress to the terminal pane. |
+| **Install** (licence) | For a tool with a restrictive licence (Dorado: the Oxford Nanopore Technologies PLC. Public License Version 2.0, research use only), first shows the licence and its terms. **Accept and install** runs `wgsextract tools get <tool> --accept-license`. |
 | **Uninstall** | Asks for confirmation and runs `wgsextract tools remove <tool>` to remove an optional environment and free disk space. |
 | **Install it yourself** (disabled) | This tool is managed outside Pixi (for example, Docker-based DeepVariant or a separately installed runtime). Hover over the button to read the CLI's install instructions. |
 | **Not available** (disabled) | This tool is not supported on your current operating system or CPU architecture (for example, certain Linux-only callers on Windows or x86-64-only models on Apple Silicon). Hover over the button for details. |
@@ -55,7 +55,7 @@ rerun **Setup** from [Settings](settings.md).
 
 If you run a command that requires an optional tool you have not installed yet,
 the command reports the missing tool rather than silently downloading it during
-an analysis run. Install it here (or via `wgsextract tools install <tool>`) and
+an analysis run. Install it here (or via `wgsextract tools get <tool>`) and
 rerun the action.
 
 In the New UI, **Setup** and **Tools on this computer** offer the same

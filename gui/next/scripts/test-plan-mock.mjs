@@ -31,7 +31,7 @@ const JOB_DETAIL_PATH = /^\/(?:v1|api\/next)\/jobs\/(?!events$)([^/]+)$/;
 
 /** Maps a `/api/next/references/download` body to the operation the daemon starts for it. */
 function referenceDownloadOp(body) {
-  if (body?.id === "test-genome") return "library/examples";
+  if (body?.id === "test-genome") return "library/examples/get";
   if (body?.kind === "resource" || body?.kind === "ancestry") return "data/get";
   return "ref/get";
 }
@@ -569,7 +569,7 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
       });
     }
     const op = referenceDownloadOp(payload);
-    if (op === "library/examples") {
+    if (op === "library/examples/get") {
       state.testGenomeInstalled = true;
     } else if (op === "data/get" && targetId === "aadr") {
       state.aadrInstalled = true;

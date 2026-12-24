@@ -58,16 +58,14 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?:
     const countNs = slug === "reference-n-counts" || drafts.count_ns === true;
     return countNs ? [] : ["outdir"];
   }
+  if ((op === "ref/list" || op === "ref/remove") && drafts.dense_sa === true) {
+    return ["genome", "expected", "remote_sizes", "catalog_only"];
+  }
   if (op === "ref/index") {
     if (drafts.dense_sa === true) {
-      return [
-        "aligner",
-        "preset",
-        "download",
-        ...(drafts.list_files === true || drafts.delete === true ? ["interval"] : []),
-      ];
+      return ["aligner", "preset", "download"];
     }
-    return ["interval", "list_files", "delete", "threads", ...(drafts.aligner === "minimap2" ? [] : ["preset"])];
+    return ["interval", "threads", ...(drafts.aligner === "minimap2" ? [] : ["preset"])];
   }
   if (op === "inspect") {
     const raw = typeof drafts.input === "string" ? drafts.input.trim().toLowerCase() : "";

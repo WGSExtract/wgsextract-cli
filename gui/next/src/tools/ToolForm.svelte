@@ -279,7 +279,7 @@
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
   const checkContext = $derived(operation && toolCheckContext(operation));
   const validation = $derived(checkContext && prepareToolCheck(checkContext));
-  const isDestructive = $derived(needsDestructiveConfirmation(operation, false, validation?.params));
+  const isDestructive = $derived(needsDestructiveConfirmation(operation));
   const plan = $derived(toolSubmission.activeToolPlan(submission));
   const retainsCombinedKit = $derived(
     op === "microarray/make" && retentionRequestKey === JSON.stringify(pending ? pendingParams : validation?.params)
@@ -811,7 +811,7 @@
       onlineNotices?.confirmOrRun(() => void run(dryRun, confirmed));
       return;
     }
-    if (!confirmed && needsDestructiveConfirmation(operation, dryRun, checked)) {
+    if (!confirmed && needsDestructiveConfirmation(operation, dryRun)) {
       confirmPending = { params: { ...checked }, removalTargets: submission.plan?.removal_targets };
       return;
     }
