@@ -8,9 +8,17 @@ else()
     set(wgse_strict_warnings -Wall -Wextra -Werror)
 endif()
 
+# Upstream's fixed 1024-byte index path buffers overflow on longer paths. Windows
+# builds need another patch first, so they bring a patched copy (checked below).
+set(bwa_path_patch "${PROJECT_SOURCE_DIR}/../packaging/windows/recipes/bwa/patches/0003-length-sized-index-paths.patch")
+set(bwa_patch_command)
+if(NOT WIN32)
+    set(bwa_patch_command PATCH_COMMAND patch -p1 -i "${bwa_path_patch}")
+endif()
 FetchContent_Declare(bwa
     URL https://github.com/lh3/bwa/archive/refs/tags/v0.7.19.tar.gz
     URL_HASH SHA256=cdff5db67652c5b805a3df08c4e813a822c65791913eccfb3cf7d528588f37bc
+    ${bwa_patch_command}
     SOURCE_SUBDIR unused)
 # bwa-mem3 0.16.0 (as in ../bwa-mem2 and ../bwa-mem3; the first declaration
 # wins), for its exact mate-rescue pruning headers.
@@ -19,10 +27,14 @@ FetchContent_Declare(mem3
     URL_HASH SHA256=28f7e4be7cf359e97b59f2925bb67b27905058c13e6c8af08507b13f2c10662c
     SOURCE_SUBDIR unused)
 FetchContent_MakeAvailable(bwa mem3)
+file(READ "${bwa_SOURCE_DIR}/utils.h" bwa_utils_header)
+if(NOT bwa_utils_header MATCHES "bwa_index_path_buffer")
+    message(FATAL_ERROR "${bwa_SOURCE_DIR} lacks ${bwa_path_patch}: "
+        "point FETCHCONTENT_SOURCE_DIR_BWA at a patched copy")
+endif()
 if(WIN32)
     # The Windows bwa package's patch (64-bit file offsets, no POSIX pipes or
     # shared memory): without it the human index fails to load ([ftell]).
-    file(READ "${bwa_SOURCE_DIR}/utils.h" bwa_utils_header)
     if(NOT bwa_utils_header MATCHES "int64_t err_ftell")
         message(FATAL_ERROR "${bwa_SOURCE_DIR} lacks packaging/windows/recipes/bwa/patches/"
             "0001-windows-native-build.patch: point FETCHCONTENT_SOURCE_DIR_BWA at a patched copy")

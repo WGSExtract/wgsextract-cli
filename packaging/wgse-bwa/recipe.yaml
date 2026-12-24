@@ -16,13 +16,15 @@ source:
   - url: https://github.com/lh3/bwa/archive/refs/tags/v${{ bwa_version }}.tar.gz
     sha256: cdff5db67652c5b805a3df08c4e813a822c65791913eccfb3cf7d528588f37bc
     target_directory: bwa
+    patches:
+      - ../windows/recipes/bwa/patches/0003-length-sized-index-paths.patch
   # The exact rescue-pruning headers linked through native/bwa-mem2's adapter.
   - url: https://github.com/fg-labs/bwa-mem3/archive/refs/tags/v${{ mem3_version }}.tar.gz
     sha256: 28f7e4be7cf359e97b59f2925bb67b27905058c13e6c8af08507b13f2c10662c
     target_directory: mem3
 
 build:
-  number: 0
+  number: 1
   string: ${{ target_platform | replace('-', '') }}_wgse_${{ build_number }}
   # linux-64 with the CUDA backend; linux-aarch64 with the CPU backend (#672).
   skip:
@@ -46,6 +48,7 @@ requirements:
     - ${{ stdlib('c') }}
     - cmake >=3.24
     - ninja
+    - python 3.13.*
   host:
     - if: x86_64
       then:

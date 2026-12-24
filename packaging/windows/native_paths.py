@@ -3,20 +3,25 @@
 The original ASCII-path records must match the candidate's ASCII, accented,
 non-Latin and long-path records exactly. Unsupported CPU variants retain the
 mandatory resource/header/code/data comparison and are reported explicitly.
+On Linux and macOS, BWA is checked in place, up to the system's path limit.
 """
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import errno
 import hashlib
 import json
+import os
+import platform
 import random
 import shutil
 import struct
 import subprocess
 import tempfile
 import zlib
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -114,6 +119,27 @@ def glimpse_chunk(executable: Path, root: Path, *, cwd: Path) -> bytes:
     records = chunks.read_bytes()
     if not records.strip() or not log.stat().st_size:
         raise AssertionError("GLIMPSE2_chunk did not write chunk records and a log")
+    return records
+
+
+def legacy_bwa(
+    command: Callable[..., bytes], reference: Path, fastq: Path, mate: Path
+) -> bytes:
+    """aln, samse and sampe build index paths apart from mem's loader."""
+    alignments = []
+    for reads in (fastq, mate):
+        alignment = reads.with_suffix(".sai")
+        command("aln", "-f", alignment, reference, reads)
+        alignments.append(alignment)
+    outputs = [command("samse", reference, alignments[0], fastq)]
+    for options in ((), ("-P",)):
+        outputs.append(command("sampe", *options, reference, *alignments, fastq, mate))
+    records = b""
+    for output in outputs:
+        lines = record_lines(output)
+        if b"\tref\t101\t" not in lines:
+            raise AssertionError("Legacy BWA did not align the read to its origin")
+        records += lines
     return records
 
 
@@ -255,6 +281,27 @@ def exercise(executable: Path, root: Path, *, cwd: Path) -> bytes:
                 f"{name} did not publish its reference indexes beside the input"
             )
         records = record_lines(command("mem", "-t", "1", reference, fastq))
+        if not name.startswith("bwa-mem2"):
+            mate = root / "mates.fq"
+            mate_read = sequence[350:500].translate(str.maketrans("ACGT", "TGCA"))[::-1]
+            mate.write_bytes(
+                f"@read\n{mate_read}\n+\n{'I' * len(mate_read)}\n".encode("ascii")
+            )
+            records += legacy_bwa(command, reference, fastq, mate)
+        prefix = root / "custom-prefix"
+        command("index", "-p", prefix, reference)
+        for suffix in suffixes:
+            if (
+                Path(str(prefix) + suffix).read_bytes()
+                != Path(str(reference) + suffix).read_bytes()
+            ):
+                raise AssertionError(f"{name} -p wrote a different {suffix} index")
+        # Without the .alt file the aligner carries on, so check its effect.
+        Path(str(reference) + ".alt").write_bytes(b"ref\n")
+        alternate = record_lines(command("mem", "-t", "1", reference, fastq))
+        if b"\tAH:*\n" not in alternate:
+            raise AssertionError(f"{name} ignored the reference's .alt file")
+        records += alternate
         indexes = [Path(str(reference) + suffix).read_bytes() for suffix in suffixes]
         return (
             b"".join(struct.pack("<Q", len(data)) + data for data in indexes) + records
@@ -298,10 +345,16 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
     if list(cwd.iterdir()):
         raise AssertionError("Baseline left index files in its working directory")
     cases = [root / "plain", root / "accent-é", root / "日本_данные"]
-    long = root / "long"
-    while len(str(long)) <= 1100:
-        long /= "component-" + "x" * 70
-    cases.append(long)
+    # Just past MAX_PATH, then past the 1024-byte buffers some tools use, then
+    # past the 4096-byte PATH_MAX of BWA-MEM2 (Windows itself allows 32,767).
+    minimums = [300, 1100]
+    if candidate.stem.startswith(("bwa", "wgse-bwa")):
+        minimums.append(4200)
+    for minimum in minimums:
+        long = root / f"long-{minimum}"
+        while len(str(long)) <= minimum:
+            long /= "component-" + "x" * 70
+        cases.append(long)
     for path in cases:
         actual = exercise(candidate, path, cwd=cwd)
         if list(cwd.iterdir()):
@@ -313,7 +366,8 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
                 f"{candidate.name}: records or indexes changed for {path.name}"
             )
     if candidate.stem == "bwa-mem2":
-        installed = long / "installed-日本"
+        # The over-1100-character folder.
+        installed = cases[4] / "installed-日本"
         installed.mkdir()
         for binary in candidate.parent.glob("bwa-mem2*.exe"):
             shutil.copyfile(binary, installed / binary.name)
@@ -322,17 +376,113 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
             raise AssertionError(
                 "Long-path dispatcher installation changed records or left stray files"
             )
-    result["runtime"] = "passed: ASCII, accented, non-Latin, >1100-character paths"
+    result["runtime"] = (
+        "passed: ASCII, accented, non-Latin and long paths, over "
+        + ", ".join(map(str, minimums))
+        + " characters"
+    )
     return result
+
+
+def folder_of_length(root: Path, length: int) -> Path:
+    """A path under ``root`` that is exactly ``length`` bytes long."""
+    folder = os.fsencode(root)
+    while (missing := length - len(folder)) > 0:
+        # Leave room for a separator and a name after every component.
+        size = missing - 1 if missing <= 101 else min(80, missing - 3)
+        folder += b"/" + b"x" * size
+    if len(folder) != length:
+        raise ValueError(f"{root} is too long for a {length}-byte folder")
+    return Path(os.fsdecode(folder))
+
+
+def refuses(executable: Path, *args: object, cwd: Path, reason: bytes) -> None:
+    """The tool must report a path the system rejects, not crash or misplace files."""
+    result = subprocess.run(
+        [str(executable), *map(str, args)],
+        cwd=cwd,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    if result.returncode != 1 or reason not in result.stderr:
+        raise AssertionError(
+            f"{executable.name} {args[0]} exited {result.returncode} for a path over the "
+            f"system limit: {result.stderr[-300:].decode('utf-8', errors='replace')}"
+        )
+    if list(cwd.iterdir()):
+        raise AssertionError(f"{executable.name}: stray files in its working directory")
+
+
+def qualify_posix(executable: Path, root: Path) -> dict[str, object]:
+    if executable.stem not in {"bwa", "wgse-bwa"}:
+        raise ValueError(f"No path qualification for {executable.stem} on this system")
+    cwd = root / "cwd"
+    cwd.mkdir()
+    expected = exercise(executable, root / "baseline", cwd=cwd)
+    # The system's limit counts the terminating NUL.
+    longest = os.pathconf(root, "PC_PATH_MAX") - 1
+    at_limit = longest - len("/custom-prefix.bwt")
+    lengths = [length for length in (301, 1101) if length < at_limit] + [at_limit]
+    cases = [root / "accent-é", root / "日本_данные"]
+    cases += [folder_of_length(root / "long", length) for length in lengths]
+    for path in cases:
+        if exercise(executable, path, cwd=cwd) != expected:
+            raise AssertionError(
+                f"{executable.name}: records or indexes changed for a "
+                f"{len(os.fsencode(path))}-byte folder"
+            )
+        if list(cwd.iterdir()):
+            raise AssertionError(
+                f"{executable.name}: stray files in its working directory"
+            )
+    # The reference opens, but its index files' paths are over the limit.
+    folder = folder_of_length(root / "edge", longest - len("/reference.fa"))
+    folder.mkdir(parents=True)
+    reference = root / "baseline/reference.fa"
+    edge = folder / reference.name
+    shutil.copyfile(reference, edge)
+    too_long = os.strerror(errno.ENAMETOOLONG).encode()
+    refuses(executable, "index", edge, cwd=cwd, reason=too_long)
+    prefix = folder_of_length(root, longest + 30)
+    refuses(executable, "index", "-p", prefix, reference, cwd=cwd, reason=too_long)
+    reads = root / "baseline/reads.fq"
+    missing = b"fail to locate the index files"
+    refuses(executable, "mem", prefix, reads, cwd=cwd, reason=missing)
+    return {
+        "tool": executable.name,
+        "path_limit": longest,
+        "folder_lengths": lengths,
+        "runtime": "passed: accented, non-Latin and long paths; paths over the limit refused",
+    }
+
+
+def write_result(result: dict[str, object], executable: Path, path: Path) -> None:
+    result["sha256"] = hashlib.sha256(executable.read_bytes()).hexdigest()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(result))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("original", type=Path)
-    parser.add_argument("destination", type=Path)
+    parser.add_argument(
+        "destination",
+        type=Path,
+        nargs="?",
+        help="Where to write the copy with the path manifest (Windows only)",
+    )
     parser.add_argument("--result", type=Path, required=True)
     args = parser.parse_args()
     original = args.original.resolve(strict=True)
+    if (args.destination is None) != (os.name == "posix"):
+        parser.error("Give a destination on Windows only")
+    if os.name == "posix":
+        with tempfile.TemporaryDirectory(prefix="wgse-paths-") as temporary:
+            result = qualify_posix(original, Path(temporary).resolve())
+        write_result(result, original, args.result)
+        return
     destination = args.destination.absolute()
     if original == destination.resolve():
         parser.error("The destination must be a separate executable")
@@ -343,7 +493,8 @@ def main() -> None:
     verify_binary_unchanged(before, destination.read_bytes())
     with tempfile.TemporaryDirectory(prefix="wgse-paths-") as temporary:
         result = qualify(original, destination, Path(temporary))
-    if destination.stem == "bwa-mem2":
+    # The ARM64 build is one executable, qualified above, without CPU variants.
+    if destination.stem == "bwa-mem2" and platform.machine().upper() != "ARM64":
         variants = [
             json.loads(path.read_text(encoding="utf-8"))
             for path in args.result.parent.glob("bwa-mem2.*.json")
@@ -361,10 +512,7 @@ def main() -> None:
                 "bwa-mem2 needs a real path qualification of at least one CPU variant"
             )
     result["binary_comparison"] = "passed"
-    result["sha256"] = hashlib.sha256(destination.read_bytes()).hexdigest()
-    args.result.parent.mkdir(parents=True, exist_ok=True)
-    args.result.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(result))
+    write_result(result, destination, args.result)
 
 
 if __name__ == "__main__":

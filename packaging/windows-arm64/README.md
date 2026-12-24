@@ -180,6 +180,14 @@ threads and requires the complete ordered SAM body to match Linux BWA
 The reference and reads are generated with Python's seeded `random.Random(236)`;
 no genome download is needed and genuine `@PG` command headers are preserved.
 
+The BWA and BWA-MEM2 recipes also apply the x64 recipes'
+`0003-length-sized-index-paths.patch`, embed the UTF-8 and long-path settings and
+run the x64 path gate ([native_paths.py](../windows/README.md)). Index bytes and
+records must match the short-path control in accented and non-Latin folders and in
+ones over 300, 1,100 and 4,200 characters: ARM64 BWA-MEM2's limit was 4,096, not
+1,024. The build machine needs
+Windows long paths enabled. The other ARM64 tools do not carry these settings yet.
+
 The minimap2 recipe translates the upstream `arm_neon=1` Makefile selection
 into clang-cl/CMake: the three extension kernels use the bundled sse2neon
 header, not x86 dispatch. `_M_ARM64` excludes hybrid code generation and
@@ -216,6 +224,13 @@ but inspecting `37668c53763709613267b96eb151a245aa9d1443:pixi.lock` and the
 embedded Linux package recipe proves it uses the same 2.3 source archive.
 The Windows recipe at that commit also pins the identical source SHA.
 Do not reject or identify this oracle from the reported version alone.
+
+Upstream BWA-MEM2 reserves its read buffers for the largest `-K` batch: 1.4 GB
+for the CLI's 100,000,000 bases. Windows commits all of it, so the ARM64 build
+aborted on a small input under a memory limit. `0002-batch-sized-read-buffers.patch`
+starts small and lets upstream's own regrowth follow each batch; if memory runs out
+there, it exits with an error. The smoke gate runs under a memory cap that upstream's
+reservation exceeds.
 
 The staged HTS 1.24 recipe reuses all three unchanged x64 CRAM/BAM optimization
 patches, static pinned compression/TRE dependencies and the existing regressions.

@@ -323,3 +323,17 @@ def test_native_arm64_installer_refuses_before_bootstrap() -> None:
         in result.stdout.splitlines()
     )
     assert "Ensuring Pixi" not in result.stdout
+
+
+def test_3063_arm64_bwa_mem2_aligns_few_reads_without_a_huge_buffer(tmp_path):
+    root = Path(__file__).resolve().parents[1] / "packaging/windows-arm64"
+    recipe = (root / "recipes/bwa-mem2/recipe.yaml").read_text(encoding="utf-8")
+    assert "0002-batch-sized-read-buffers.patch" in recipe
+    bwa = shutil.which("bwa-mem2")
+    if platform.system() != "Windows" or platform.machine() != "ARM64" or not bwa:
+        pytest.skip("needs native Windows ARM64 bwa-mem2")
+    # Checks every record's position, and that one and four threads agree.
+    smoke = root / "tests/bwa_smoke.py"
+    command = [sys.executable, str(smoke), "--bwa", bwa, "--output", str(tmp_path)]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
