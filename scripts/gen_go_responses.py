@@ -98,6 +98,14 @@ SERVER = {
     )
 }
 
+# The interactive coverage bridge and per-file receipts share schema definitions
+# but have different established field order and optional-value semantics.
+COVERAGE_OUTCOME_MODELS = {
+    "CoverageSummary": "CoverageOutcomeSummary",
+    "CoverageChromosome": "CoverageOutcomeChromosome",
+    "LibrarySex": "CoverageOutcomeSexEvidence",
+}
+
 # Map-backed response writers used encoding/json's alphabetical key order.
 ALPHABETICAL_MODELS = {
     ("jobs", "CoverageBandRow"),
@@ -163,6 +171,7 @@ INT64_FIELDS = {
 # Pointer representation preserves explicit null or optional zero/false values.
 POINTER_FIELDS = {
     ("CoverageOutcome", "bands_unavailable"),
+    ("CoverageOutcome", "summary"),
     ("OperationDescription", "destructive"),
     ("OperationDescription", "destructive_allowed"),
     ("BrowseEntry", "size_bytes"),
@@ -356,9 +365,15 @@ def go_type(schema: dict[str, Any], names: dict[str, str]) -> str:
 
 
 def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
-    selected = {name: defs[name] for name in sorted(names)}
+    outcome_models = (
+        COVERAGE_OUTCOME_MODELS
+        if package == "jobs" and "CoverageOutcome" in names
+        else {}
+    )
+    selected = {name: defs[name] for name in names.keys() | outcome_models.keys()}
     external = EXTERNAL_REFERENCES.get(package, {})
     references = external | names
+    outcome_references = references | outcome_models
     external_packages = {reference.split(".", 1)[0] for reference in external.values()}
     digest = hashlib.sha256(json.dumps(selected, sort_keys=True).encode()).hexdigest()
     lines = [
@@ -371,7 +386,7 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
     ]
     import_at = len(lines)
     imports: set[str] = set()
-    for name, go_name in names.items():
+    for name, go_name in (*names.items(), *outcome_models.items()):
         definition = defs[name]
         if definition.get("type") != "object" or "properties" not in definition:
             raise ValueError(f"Expected response object: {name}")
@@ -385,7 +400,8 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                 preferred.index(key) if key in preferred else len(preferred)
             ),
         )
-        if (package, name) in ALPHABETICAL_MODELS:
+        outcome_nested = go_name in outcome_models.values()
+        if (package, name) in ALPHABETICAL_MODELS or outcome_nested:
             ordered_keys = sorted(properties)
         for key in ordered_keys:
             prop = properties[key]
@@ -404,11 +420,9 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                     raise ValueError("Expected DiskEstimate integer components")
                 typ = "map[string]float64"
             elif package == "jobs" and name == "CoverageOutcome" and key == "summary":
-                # Native core structs use receipt field order and omit empty region.
-                # Keep the outcome's alphabetical order and explicit empty values.
                 if prop != {"$ref": "#/$defs/CoverageSummary"}:
                     raise ValueError("Expected CoverageOutcome summary reference")
-                typ = "map[string]any"
+                typ = go_type(prop, outcome_references)
             elif (
                 package == "server"
                 and name == "LibraryDeepScan"
@@ -439,7 +453,9 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                     raise ValueError("Expected LibraryImportResult item reference")
                 typ = "any"
             else:
-                typ = go_type(prop, references)
+                typ = go_type(
+                    prop, outcome_references if outcome_nested else references
+                )
             if key in INT64_FIELDS and typ in {"int", "*int"}:
                 typ = typ.replace("int", "int64")
             if key == "kind" and name in {
@@ -472,6 +488,7 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                 if (
                     "$ref" in prop
                     or typ == "float64"
+                    or outcome_nested
                     or key in {"bytes_done", "bytes_total"}
                     or (name, key) in POINTER_FIELDS
                 ):

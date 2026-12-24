@@ -29,7 +29,11 @@ names match unless shown):
 - `ReferenceDownload`, `JobEvent`, `JobSummary`, `JobDetail`, `JobHistoryUsage`
 - `Job` → `JobView`, `OperationSummary`, `OperationDescription`, `Capabilities`
 - `CoverageChromosome`, `CoverageSummary`, `LibrarySex` → `SexEvidence`
-- `CoverageBandRow`, `CoverageBands`, `CoverageOutcome` (summary map retained for byte compatibility)
+- `CoverageBandRow`, `CoverageBands`, `CoverageOutcome`, with separate
+  `CoverageOutcomeSummary`, `CoverageOutcomeChromosome` and
+  `CoverageOutcomeSexEvidence` types for the interactive bridge. These use the
+  same schema definitions as the receipt types but keep the bridge's former
+  alphabetical key order and include explicitly empty optional strings.
 
 `daemon/internal/server/responses_generated.go` owns `Health`, used directly by
 `/v1/health`, and `Index`, used by the CLI-only `/v1` and `/v1/` routes. `Index`
@@ -451,15 +455,14 @@ and the interactive bridge. Requiredness, enums, numeric constraints and native
 producer bytes are unchanged. Duplicate nested keys are rejected by the bridge;
 its established top-level last-summary-wins behavior is retained.
 
-CoverageOutcome.Summary deliberately remains map[string]any, as approved after
-reviewing byte compatibility: native receipt structs have non-alphabetical field
-order and omit an empty region, while the outcome map alphabetically orders
-nested keys and preserves region:"". Reusing the native struct would change
-bytes; introducing duplicate core types would create drift risk. The map is not
-an open-shape fallback: all its keys and values are validated against the closed
-core definitions at the bridge and in contract tests. Its generator override
-still guards the CoverageSummary reference. Literal outcome snapshots retain
-optional zero/false/empty values, negative zero, wide numbers and escaping.
+`CoverageOutcome.Summary` uses a generated view of the closed core definitions.
+It preserves the former map bytes: nested keys are alphabetical and an
+explicitly empty `region` is not omitted. Native receipt structs keep their
+original field order and omission rules. Both views come from the same
+definitions. The existing bridge validation and its last-wins behavior for
+duplicate outer fields are unchanged. Outcome snapshots compare with the
+former map encoder, including explicit zero/false/empty values, negative zero,
+wide numbers and escaping.
 Complete native jobs/library full/minimal fixtures and real enriched library GET
 responses validate the closed core definitions. Real Python receipt, chromosome,
 sex, enrichment and aggregation producers validate too. No native hot-path gate

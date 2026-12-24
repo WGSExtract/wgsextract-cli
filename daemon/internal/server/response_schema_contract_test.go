@@ -520,6 +520,19 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		SexEvidence:   &jobsSex,
 		Chromosomes:   []jobs.CoverageChromosome{jobsCovChrom},
 	}
+	jobsCovOutcomeSex := jobs.CoverageOutcomeSexEvidence{
+		Value: jobsSex.Value, Method: jobsSex.Method, Confidence: jobsSex.Confidence, Declared: jobsSex.Declared,
+	}
+	jobsCovOutcomeChrom := jobs.CoverageOutcomeChromosome{
+		Name: jobsCovChrom.Name, Depth: jobsCovChrom.Depth, BreadthPct: jobsCovChrom.BreadthPct,
+	}
+	jobsCovOutcomeSum := jobs.CoverageOutcomeSummary{
+		JobID: jobsCovSum.JobID, Scope: jobsCovSum.Scope, Region: &jobsCovSum.Region,
+		Sampled: jobsCovSum.Sampled, DepthMethod: &jobsCovSum.DepthMethod, BreadthMethod: &jobsCovSum.BreadthMethod,
+		NGapsExcluded: jobsCovSum.NGapsExcluded, MeanDepth: jobsCovSum.MeanDepth, MappedPct: jobsCovSum.MappedPct,
+		ReadLength: jobsCovSum.ReadLength, Paired: jobsCovSum.Paired, SexEvidence: &jobsCovOutcomeSex,
+		Chromosomes: []jobs.CoverageOutcomeChromosome{jobsCovOutcomeChrom},
+	}
 	jobsWC := jobs.WorkingCopyUsage{Bytes: 4096, IdleHours: 1.5}
 	jobsProg := jobs.JobProgress{
 		Stage:          "indexing",
@@ -709,7 +722,10 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{name: "jobs.CoverageSummary", defName: "CoverageSummary", full: jobsCovSum, minimal: jobs.CoverageSummary{JobID: "j1", Scope: "whole_file", Chromosomes: []jobs.CoverageChromosome{}}},
 		{name: "jobs.CoverageBandRow", defName: "CoverageBandRow", full: jobs.CoverageBandRow{Name: "chr1", Fractions: []float64{0.1, 0.2, 0.3, 0.4}}, minimal: jobs.CoverageBandRow{Name: "", Fractions: []float64{}}},
 		{name: "jobs.CoverageBands", defName: "CoverageBands", full: jobs.CoverageBands{NGapsExcluded: true, Rows: []jobs.CoverageBandRow{{Name: "chr1", Fractions: []float64{1}}}}, minimal: jobs.CoverageBands{Rows: []jobs.CoverageBandRow{}}},
-		{name: "jobs.CoverageOutcome", defName: "CoverageOutcome", full: jobs.CoverageOutcome{Summary: decodeJSONUseNumber(t, jobsCovSum).(map[string]any), Bands: &jobs.CoverageBands{Rows: []jobs.CoverageBandRow{{Name: "chr1", Fractions: []float64{1}}}}, BandsUnavailable: boolPtr(false)}, minimal: jobs.CoverageOutcome{Summary: map[string]any{"job_id": "", "scope": "targets", "sampled": false, "chromosomes": []any{}}}},
+		{name: "jobs.CoverageOutcomeSummary", defName: "CoverageSummary", full: jobsCovOutcomeSum, minimal: jobs.CoverageOutcomeSummary{Scope: "targets", Chromosomes: []jobs.CoverageOutcomeChromosome{}}},
+		{name: "jobs.CoverageOutcomeChromosome", defName: "CoverageChromosome", full: jobsCovOutcomeChrom, minimal: jobs.CoverageOutcomeChromosome{Name: "chr1"}},
+		{name: "jobs.CoverageOutcomeSexEvidence", defName: "LibrarySex", full: jobsCovOutcomeSex, minimal: jobs.CoverageOutcomeSexEvidence{Confidence: "low"}},
+		{name: "jobs.CoverageOutcome", defName: "CoverageOutcome", full: jobs.CoverageOutcome{Summary: &jobsCovOutcomeSum, Bands: &jobs.CoverageBands{Rows: []jobs.CoverageBandRow{{Name: "chr1", Fractions: []float64{1}}}}, BandsUnavailable: boolPtr(false)}, minimal: jobs.CoverageOutcome{Summary: &jobs.CoverageOutcomeSummary{Scope: "targets", Chromosomes: []jobs.CoverageOutcomeChromosome{}}}},
 		{name: "jobs.FailureAdvice", defName: "FailureAdvice", full: jobsFail, minimal: jobs.FailureAdvice{Reason: "missing_tool"}},
 		{
 			name:    "jobs.JobView",
@@ -1022,7 +1038,7 @@ func TestCoverageOutcomeValidatesClosedSummaryProperties(t *testing.T) {
 		"sex_evidence": map[string]any{"value": "", "method": "", "confidence": "low", "declared": false},
 		"region":       "",
 	}
-	outcome := jobs.CoverageOutcome{Summary: summary}
+	outcome := map[string]any{"summary": summary}
 	for _, name := range []string{"CoverageSummary", "CoverageOutcome"} {
 		var value any = summary
 		if name == "CoverageOutcome" {
