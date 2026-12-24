@@ -31,17 +31,6 @@ simde:
   version: "0.8.2"
   url: https://github.com/simd-everywhere/simde/archive/refs/tags/v0.8.2.tar.gz
   sha256: ed2a3268658f2f2a9b5367628a85ccd4cf9516460ed8604eed369653d49b25fb
-hts_124:
-  version: "1.24"
-  htslib:
-    url: https://github.com/samtools/htslib/releases/download/1.24/htslib-1.24.tar.bz2
-    sha256: 28a8de191381c7a97a35675ceac76fa1ea95e7b678d6a2e9d600a7874e4077de
-  samtools:
-    url: https://github.com/samtools/samtools/releases/download/1.24/samtools-1.24.tar.bz2
-    sha256: 89b2a440123eeaa400392ce1736e7d60ce9041843027d76819753c5a8246bfdd
-  bcftools:
-    url: https://github.com/samtools/bcftools/releases/download/1.24/bcftools-1.24.tar.bz2
-    sha256: 8caddc22610ee2851666047c859bb91da0c1e32d0c2ec553db6f153ad130e46f
 hts_125:
   version: "1.25"
   htslib:

@@ -106,23 +106,11 @@ recipes = ["packaging/windows/recipes/samtools/recipe.yaml", "packaging/windows-
 [[source]]
 build = "Patched Windows HTSlib"
 repository = "samtools/htslib"
-ref = "1.24"
-recipes = ["packaging/windows-arm64/recipes/htslib/recipe.yaml"]
-
-[[source]]
-build = "Patched Windows HTSlib"
-repository = "samtools/htslib"
 ref = "1.25"
-recipes = ["packaging/glimpse2/recipe.yaml", "packaging/windows/recipes/htslib/recipe.yaml"]
-
-[[source]]
-build = "Patched Windows bcftools"
-repository = "samtools/bcftools"
-ref = "1.24"
-recipes = ["packaging/windows-arm64/recipes/bcftools/recipe.yaml"]
+recipes = ["packaging/glimpse2/recipe.yaml", "packaging/windows/recipes/htslib/recipe.yaml", "packaging/windows-arm64/recipes/htslib/recipe.yaml"]
 
 [[source]]
 build = "Patched Windows bcftools"
 repository = "samtools/bcftools"
 ref = "1.25"
-recipes = ["packaging/windows/recipes/bcftools/recipe.yaml"]
+recipes = ["packaging/windows/recipes/bcftools/recipe.yaml", "packaging/windows-arm64/recipes/bcftools/recipe.yaml"]
