@@ -90,8 +90,8 @@ def test_default_output_is_unchanged_by_the_table(tmp_path, table):
 
 def test_vendor_flips_recheck_same_size_corrections_edit(tmp_path, table, monkeypatch):
     table(FIXED_LATER)
-    monkeypatch.setattr(templates, "_PACKAGED_TEMPLATES", tmp_path)
     corrections = tmp_path / "corrections.tsv"
+    monkeypatch.setattr(templates, "CORRECTIONS_TABLE", corrections)
     corrections.write_bytes(b"23andMe_V3\trsP\t1\t1000\t1001\n")
     assert quirks.vendor_strand_flips("23andMe_V3") == {("rsQ", "1", "1000")}
 

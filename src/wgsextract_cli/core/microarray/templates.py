@@ -90,6 +90,8 @@ _RCRS_LENGTH = 16569
 _PACKAGED_TEMPLATES = (
     Path(__file__).resolve().parents[2] / "assets" / "microarray" / "raw_file_templates"
 )
+# Corrected positions of markers that vendors' templates misplace.
+CORRECTIONS_TABLE = _PACKAGED_TEMPLATES / "corrections.tsv"
 
 
 def _chrom_for_liftover(chrom: str) -> str:
@@ -391,9 +393,7 @@ def _template_corrections() -> Mapping[tuple[str, str, str], str]:
     """{(template, ID, position): corrected position} from corrections.tsv."""
     # File metadata can stay unchanged on rewrite. Reuse parsing only for
     # identical bytes, and on a miss parse the same bytes we keyed on.
-    return _cached_template_corrections(
-        (_PACKAGED_TEMPLATES / "corrections.tsv").read_bytes()
-    )
+    return _cached_template_corrections(CORRECTIONS_TABLE.read_bytes())
 
 
 def template_rows(
@@ -529,7 +529,7 @@ def template_resource_paths(
         Path(root, "head", format_name + fmt["suffix"]),
         *(Path(body) for body in bodies),
         *(base for body in bodies for base in delta_bases(body)),
-        _PACKAGED_TEMPLATES / "corrections.tsv",
+        CORRECTIONS_TABLE,
     ]
 
 

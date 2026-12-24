@@ -86,7 +86,9 @@ def correction_assets(tmp_path, monkeypatch) -> Path:
     assets = tmp_path / "assets"
     assets.mkdir()
     # Filesystem boundary: use an isolated package-resource directory.
-    monkeypatch.setattr(microarray_utils, "_PACKAGED_TEMPLATES", assets)
+    monkeypatch.setattr(
+        microarray_utils, "CORRECTIONS_TABLE", assets / "corrections.tsv"
+    )
     return assets
 
 

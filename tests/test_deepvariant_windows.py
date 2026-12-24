@@ -1,6 +1,7 @@
 """DeepVariant on native Windows: the optional wgse-deepvariant package (#1120)."""
 
 import platform
+import subprocess
 import sys
 from pathlib import Path
 
@@ -10,7 +11,12 @@ from wgsextract_cli.api._platform_support import verify_platform_support
 from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.commands.call import deepvariant
 from wgsextract_cli.commands.call.deepvariant_pipeline import stages
-from wgsextract_cli.core import native_deepvariant, tool_catalog, windows_arm64
+from wgsextract_cli.core import (
+    native_deepvariant,
+    process_registry,
+    tool_catalog,
+    windows_arm64,
+)
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -32,6 +38,19 @@ def windows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
     for setting in ("deepvariant_native", "deepvariant_weights"):
         monkeypatch.setitem(settings, setting, None)
     return on_path
+
+
+def _report_version(
+    monkeypatch: pytest.MonkeyPatch, version: str, banner: str = ""
+) -> None:
+    """Answer the build's --version, which this host can't run."""
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        assert command[1:] == ["--version"]
+        text = f"wgse-deepvariant {version} (DeepVariant 1.10.0)\n{banner}\n"
+        return subprocess.CompletedProcess(command, 0, text, "")
+
+    monkeypatch.setattr(process_registry, "run_captured_pipes", run)
 
 
 def test_1120_windows_refuses_deepvariant_without_the_package(
@@ -60,7 +79,7 @@ def test_1120_windows_refuses_detected_pacbio_reads(
     windows: list[str], detected: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     windows.append(r"C:\dv\wgse-deepvariant.exe")
-    monkeypatch.setattr(native_deepvariant, "_probe", lambda path: ((0, 4, 1), []))
+    _report_version(monkeypatch, "0.4.1")
     with pytest.raises(WGSExtractError, match="PacBio.*short-read"):
         deepvariant._model_type(PARAMS, platform=detected)
     assert deepvariant._model_type(PARAMS, platform="illumina") == "WGS"
@@ -111,9 +130,7 @@ def test_1120_windows_package_without_weights_says_how_to_convert_them(
     banner = (
         "native port — x86_64, Windows (call_variants: ONNX Runtime 1.31.1, CPU only)"
     )
-    monkeypatch.setattr(
-        native_deepvariant, "_probe", lambda path: ((0, 4, 1), ["", banner])
-    )
+    _report_version(monkeypatch, "0.4.1", banner)
     with pytest.raises(WGSExtractError, match="isn't set.*tools model deepvariant"):
         native_deepvariant.require("wgse-deepvariant.exe")
     native = native_deepvariant.require("wgse-deepvariant.exe", weights=False)
@@ -123,7 +140,7 @@ def test_1120_windows_package_without_weights_says_how_to_convert_them(
 def test_1120_windows_refuses_builds_older_than_its_first(
     windows: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(native_deepvariant, "_probe", lambda path: ((0, 4, 0), [""]))
+    _report_version(monkeypatch, "0.4.0")
     with pytest.raises(WGSExtractError, match="0.4.0 is too old; 0.4.1 or later"):
         native_deepvariant.require("wgse-deepvariant.exe", weights=False)
 

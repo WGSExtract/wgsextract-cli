@@ -14,6 +14,10 @@ from wgsextract_cli.core import deepvariant_weights as weights
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 KERNEL = np.arange(6, dtype="<f4").reshape(2, 3)
+# The published small model's layout: its first kernel, and where its last array ends.
+SMALL_KERNEL = np.arange(70 * 750, dtype="<f4").reshape(70, 750)
+SMALL_KERNEL_AT = 9_160
+SMALL_SIZE = 2_490_180
 SCALAR = np.array(0.5, dtype="<f4")
 MAGIC = bytes.fromhex("57fb808b247547db")
 
@@ -92,8 +96,8 @@ def model(
     ]
     (source / weights.INDEX).write_bytes(_index(rows, compressed=request.param))
     with zipfile.ZipFile(source / weights.SMALL, "w") as archive:
-        archive.writestr("model.weights.h5", b"HDF5" + KERNEL.tobytes())
-    monkeypatch.setattr(weights, "_SMALL_ARRAYS", {"layer_0_kernel": (4, (2, 3))})
+        arrays = b"\0" * SMALL_KERNEL_AT + SMALL_KERNEL.tobytes()
+        archive.writestr("model.weights.h5", arrays.ljust(SMALL_SIZE, b"\0"))
     for name in weights.SOURCES:
         content = (source / name).read_bytes()
         monkeypatch.setitem(
@@ -141,7 +145,7 @@ def test_1120_conversion_keeps_only_the_float_tensors_in_dvw_layout(
     )
     small = np.load(tmp_path / "wgs_small_weights" / "layer_0_kernel.npy")
     assert small.dtype == "<f4"
-    assert np.array_equal(small, KERNEL)
+    assert np.array_equal(small, SMALL_KERNEL)
 
 
 def test_1120_command_publishes_verified_weights(
