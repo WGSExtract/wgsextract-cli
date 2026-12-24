@@ -49,13 +49,13 @@ set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(COPY "${mem3_SOURCE_DIR}/ext/pdqsort" DESTINATION "${generated}/ext")
 
 file(GLOB libdeflate_sources "${mem3_libdeflate_SOURCE_DIR}/lib/*.c")
-if(APPLE)
-    set(libdeflate_cpu arm)
-else()
-    set(libdeflate_cpu x86)
+# libdeflate detects CPU features at run time only on ARM and x86.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+    list(APPEND libdeflate_sources "${mem3_libdeflate_SOURCE_DIR}/lib/arm/cpu_features.c")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    list(APPEND libdeflate_sources "${mem3_libdeflate_SOURCE_DIR}/lib/x86/cpu_features.c")
 endif()
-add_library(mem3_libdeflate STATIC ${libdeflate_sources}
-    "${mem3_libdeflate_SOURCE_DIR}/lib/${libdeflate_cpu}/cpu_features.c")
+add_library(mem3_libdeflate STATIC ${libdeflate_sources})
 target_include_directories(mem3_libdeflate SYSTEM PUBLIC "${mem3_libdeflate_SOURCE_DIR}")
 set_target_properties(mem3_libdeflate PROPERTIES OUTPUT_NAME deflate
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/libdeflate")
