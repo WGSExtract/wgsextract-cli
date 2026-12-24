@@ -100,7 +100,7 @@ recipes = ["packaging/windows/recipes/samblaster/recipe.yaml", "packaging/window
 [[source]]
 build = "Patched Windows samtools"
 repository = "samtools/samtools"
-ref = "1.24"
+ref = "1.25"
 recipes = ["packaging/windows/recipes/samtools/recipe.yaml", "packaging/windows-arm64/recipes/samtools/recipe.yaml"]
 
 [[source]]

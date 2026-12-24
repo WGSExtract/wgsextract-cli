@@ -47,6 +47,9 @@ hts_125:
   htslib:
     url: https://github.com/samtools/htslib/releases/download/1.25/htslib-1.25.tar.bz2
     sha256: 158c271e4e2986bb2dd11283b640edc10c56695b293df77a109ce99480303730
+  samtools:
+    url: https://github.com/samtools/samtools/releases/download/1.25/samtools-1.25.tar.bz2
+    sha256: 8bbd2b3cb447953149a74ab0b00e3ec4e88a789a27b8373a31fa6b5b2dee02b1
   bcftools:
     url: https://github.com/samtools/bcftools/releases/download/1.25/bcftools-1.25.tar.bz2
     sha256: f96e583d2315998645bb56756f1c8f230c489512db2655b0f623198ebc8a2d99

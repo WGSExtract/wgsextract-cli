@@ -329,8 +329,8 @@ pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
 
 Shared upstream archive URLs, SHA-256 checksums and versions live in
 [`upstream.yaml`](upstream.yaml). The pinned rattler-build uses `--experimental`
-to load that file relative to each recipe. The `hts_124` group serves Samtools,
-the ARM64 HTS recipes and GLIMPSE2; `hts_125` serves x64 HTSlib and BCFtools.
+to load that file relative to each recipe. The `hts_124` group serves ARM64
+HTS recipes; `hts_125` serves x64 HTS recipes and GLIMPSE2.
 Keep the matching patch series until every package in the older group has been
 requalified against the newer release.
 
