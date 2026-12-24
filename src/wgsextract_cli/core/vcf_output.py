@@ -1,6 +1,5 @@
 """Write BGZF VCFs with uppercase sequence alleles, without re-normalizing."""
 
-import re
 import subprocess
 import sys
 import tempfile
@@ -9,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from wgsextract_cli.core.bgzf import bgzip_command
-from wgsextract_cli.core.dependency_checks import get_tool_version
+from wgsextract_cli.core.dependency_checks import bcftools_at_least
 from wgsextract_cli.core.utils import run_pipeline
 from wgsextract_cli.core.variant_files import publish_indexed_vcf
 
@@ -65,10 +64,8 @@ def uppercase_vcf(
     Pass the command's options without its input and output. If ``check_ref``
     is given, the command must be a ref-backed ``norm`` without ``-c``.
     """
-    version = get_tool_version("bcftools") or ""
-    match = re.match(r"bcftools (\d+)\.(\d+)", version)
     inputs = [source] if source is not None else []
-    if match and (int(match[1]), int(match[2])) >= (1, 25):
+    if bcftools_at_least(1, 25):
         options = ["--threads", threads, "-Oz", "-o", output]
         if check_ref is not None:
             return [[*command, "-c", check_ref + "C", *options, *inputs]]
