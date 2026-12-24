@@ -7,6 +7,8 @@
   completed at 3,990,448 KiB peak RSS under a 4 GiB hard cap; reclaim may
   have shaped that measurement. Whole-genome GIAB v4.2.1 scoring gave
   SNP/indel F1 of 0.9964/0.9958 on confident autosomes.
-  The CLI preflight estimate is unchanged for now;
-  this does not yet establish support for whole genomes on 16 GB machines
+  CLI preflight uses the installed native version: 0.4.2+ retains a smaller
+  gVCF allowance with margin (about 6.5 GiB postprocess plus driver headroom
+  for GRCh38), while older or unknown versions keep the prior estimate.
+  Other stages can still require more memory
   ([#3021, Linux ARM64 qualification](https://github.com/WGSExtract/wgsextract-cli/issues/3021)).

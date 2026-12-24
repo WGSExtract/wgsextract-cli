@@ -116,8 +116,8 @@ google/deepvariant#1085) with the patches in [`patches/`](patches):
   0.9979/0.9936/0.9958 (PASS calls, no extra QUAL threshold). Make_examples
   and inference used the original ARM package; postprocessing used b0c33fed9.
   This is not an old/new whole-genome byte comparison. CLI preflight
-  is unchanged for now; a version-aware allowance for builds starting at
-  0.4.2 still needs measurement margin and regression tests.
+  keeps an extra 0.5 B/called-base for 0.4.2+ (about 6.5 GiB postprocess on
+  GRCh38, plus driver headroom), retaining 5 B/base for older/unknown builds.
 
 Standalone postprocessing uses `<output_vcf>.variants.tmp.tfrecord` beside
 its output. A failed check, signal or OOM can leave that spool and partial

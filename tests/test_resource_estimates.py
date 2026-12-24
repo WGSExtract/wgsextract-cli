@@ -1413,3 +1413,46 @@ def test_native_deepvariant_gvcf_budgets_the_whole_call_set_863(
     # 0.81 -> 0.94 GiB from chr20 to chr20+chr22: ~20 GiB for hs38DH.
     assert stage(gvcf=True) > 15 * GIB
     assert 0.74 * GIB < stage("chr20", gvcf=True) < 8 * GIB
+
+
+@pytest.mark.parametrize("version", [None, "0.4.1", "0.3.0", "unknown", "0.4.2-dev"])
+def test_native_deepvariant_gvcf_unknown_or_old_version_keeps_surcharge_3021(
+    source, tmp_path, version
+):
+    _regions, ref = _whole_genome(tmp_path)
+    estimate = resources.estimate_resources(
+        "deepvariant", input_paths=[str(source)], output_dir=str(tmp_path),
+        reference=str(ref), threads="4", inference_batch_size=256,
+        deepvariant_native=True, deepvariant_native_version=version,
+        reference_evidence=True,
+    )  # fmt: skip
+    assert estimate.resources[0].components["largest_sequential_stage"] > 15 * GIB
+
+
+@pytest.mark.parametrize("version", ["0.4.2", "0.4.3", "0.5.0", "1.0.0"])
+def test_native_deepvariant_streamed_gvcf_has_measurement_margin_3021(
+    source, tmp_path, version
+):
+    _regions, ref = _whole_genome(tmp_path)
+
+    def estimate(gvcf=True, region=None, installed=version):
+        return resources.estimate_resources(
+            "deepvariant", input_paths=[str(source)], output_dir=str(tmp_path),
+            reference=str(ref), threads="4", inference_batch_size=256,
+            deepvariant_native=True, deepvariant_native_version=installed,
+            reference_evidence=gvcf, region=region,
+        )  # fmt: skip
+
+    stage = estimate().resources[0].components["largest_sequential_stage"]
+    # The observed peak was capped, not an uncapped requirement. Leave >50%.
+    assert stage > 3990448 * 1024 * 1.5
+    assert stage + GIB < 8 * GIB
+    assert estimate(False).resources[0].components == (
+        estimate(False, installed="0.4.1").resources[0].components
+    )
+    regional = estimate(region="chr20").resources[0]
+    assert regional.components["largest_sequential_stage"] < stage
+    # Spooling changes RAM, not the existing disk allowances.
+    assert [item.components for item in estimate().resources[1:]] == [
+        item.components for item in estimate(installed="0.4.1").resources[1:]
+    ]

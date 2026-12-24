@@ -1,6 +1,7 @@
 """Resource planning for variant callers."""
 
 import math
+import re
 import zlib
 
 from ._resource_inputs import (
@@ -21,6 +22,7 @@ from ._resource_inputs import (
     NATIVE_DV_INFERENCE_BYTES_PER_EXAMPLE,
     NATIVE_DV_PHASE_MERGE_BYTES_PER_INPUT_BYTE,
     NATIVE_DV_RECORD_BYTES_PER_BASE,
+    NATIVE_DV_STREAMED_GVCF_BYTES_PER_BASE,
     NATIVE_DV_THREAD_BYTES,
     Operation,
     PostprocessPlan,
@@ -47,9 +49,20 @@ def estimate_deepvariant(
     reference_evidence: bool,
     output_dir: str,
     deepvariant_native: bool,
+    deepvariant_native_version: str | None,
     notes: list[str],
 ) -> OperationEstimate:
     if deepvariant_native:
+        streamed_gvcf = bool(
+            deepvariant_native_version
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", deepvariant_native_version)
+            and tuple(map(int, deepvariant_native_version.split("."))) >= (0, 4, 2)
+        )
+        gvcf_bytes_per_base = (
+            NATIVE_DV_STREAMED_GVCF_BYTES_PER_BASE
+            if streamed_gvcf
+            else NATIVE_DV_GVCF_BYTES_PER_BASE
+        )
         calling = dv_calling_regions(
             read_fai_lengths(reference) if reference else {}, region
         )
@@ -66,7 +79,7 @@ def estimate_deepvariant(
                     sum(contig_bases.values())
                     * (
                         NATIVE_DV_RECORD_BYTES_PER_BASE
-                        + (NATIVE_DV_GVCF_BYTES_PER_BASE if reference_evidence else 0)
+                        + (gvcf_bytes_per_base if reference_evidence else 0)
                     )
                     + max(contig_bases.values(), default=0)
                     * NATIVE_DV_CONTIG_BYTES_PER_BASE
@@ -86,11 +99,19 @@ def estimate_deepvariant(
             "time) one after another: allow for the largest."
         )
         if reference_evidence:
-            notes.append(
-                "With the gVCF, wgse-deepvariant's postprocess_variants keeps "
-                "every contig's calls until it writes it: ~5 more bytes per "
-                "called base (~15 GiB for a genome)."
-            )
+            if streamed_gvcf:
+                notes.append(
+                    "wgse-deepvariant 0.4.2+ spools resolved gVCF calls; memory "
+                    "still grows with all serialized CVOs and the largest "
+                    "contig. Allow 0.5 extra bytes per called base, with margin "
+                    "above the cap-limited whole-genome measurement."
+                )
+            else:
+                notes.append(
+                    "For wgse-deepvariant before 0.4.2 or an unknown version, "
+                    "allow for every contig's gVCF calls in memory: ~5 more "
+                    "bytes per called base (~15 GiB for a genome)."
+                )
         output = None if size is None else math.ceil(size / 10)
         temporary = (
             None
