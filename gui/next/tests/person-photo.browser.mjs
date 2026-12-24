@@ -71,7 +71,7 @@ async function runConcurrent(promises) {
 
 async function withPhotoPage(
   browser,
-  { initialAvatar, initialPhotoBytes, failInitialGet = false, failDeleteOnce = false },
+  { initialAvatar, initialPhotoBytes, failInitialGet = false, failDeleteOnce = false, savedNotSelected = false },
   fn
 ) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -196,6 +196,13 @@ async function withPhotoPage(
           etag: `uploaded-${uploadCalls}`,
           removable: true,
         };
+        if (savedNotSelected) {
+          await route.fulfill({
+            status: 409,
+            json: { error: { code: "photo_saved_not_selected", message: "Saved but not selected" } },
+          });
+          return;
+        }
         await route.fulfill({ status: 200, json: { avatar: currentAvatar } });
         return;
       }
@@ -644,3 +651,38 @@ test(
     ]);
   }
 );
+
+test("#2995: saved but unselected uploads explain the result and refresh the Library", async (t) => {
+  const [url, browser] = await runConcurrent([startPreview(t), openBrowser(t)]);
+  for (const crop of [false, true]) {
+    await withPhotoPage(browser, { savedNotSelected: true }, async ({ page, getUploadCalls }) => {
+      await page.goto(`${url}/next/people/ada-lovelace-${slugFor(adaId)}`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
+      const chooser = await openPhotoChooser(page);
+      const refreshed = page.waitForRequest("**/v1/library?include_unlisted=1");
+      await chooser.setFiles(
+        crop
+          ? {
+              name: "portrait.png",
+              mimeType: "image/png",
+              buffer: solidPng(48, [34, 118, 165]),
+            }
+          : {
+              name: "portrait.heic",
+              mimeType: "image/heic",
+              buffer: Buffer.from("0000ftypheic0000"),
+            }
+      );
+      if (crop) await page.getByRole("button", { name: "Save photo", exact: true }).click();
+      await page
+        .getByText("The photo was saved, but could not be selected because the drive did not provide a file ID.", {
+          exact: false,
+        })
+        .waitFor();
+      await refreshed;
+      assert.equal(getUploadCalls(), 1);
+      assert.equal(await page.getByRole("dialog").count(), 0);
+      assert.equal(await page.getByText("Could not save that photo. Try another image.").count(), 0);
+    });
+  }
+});

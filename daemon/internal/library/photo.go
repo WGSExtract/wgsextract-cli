@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -826,7 +827,14 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 		return nil, &APIError{Status: http.StatusInternalServerError, Code: "io_error", Message: "Could not verify saved person photo."}
 	}
 	if !hasSavedID {
-		return nil, mapPhotoWriteError(confined.ErrUnknownIdentity, "")
+		// The write succeeded even though its identity cannot be verified.
+		if ierr := s.invalidateCacheDurable(); ierr != nil {
+			return nil, ierr
+		}
+		if regPath := strings.TrimSpace(s.RegistryPath()); regPath != "" {
+			InvalidatePersonPhotoThumbnails(filepath.Dir(regPath), personID)
+		}
+		return nil, &APIError{Status: http.StatusConflict, Code: "photo_saved_not_selected", Message: "The uploaded photo was saved, but could not be selected. The drive did not provide a file ID to verify it."}
 	}
 
 	savedDetected := DetectedPhoto{
@@ -844,7 +852,7 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 	}
 
 	// Remove older superseded person_photo.* regular files while leaving all other files intact.
-	// Skip ONLY the exact saved filename or entries with the exact same (Dev, Ino) identity so
+	// Skip the exact saved filename or entries with the same complete file identity so
 	// case variants like PERSON_PHOTO.JPG on case-sensitive filesystems are properly removed.
 	var cleanupErr error
 	names, truncated, rerr := readDirNamesBounded(ctx, dirFD, target.maxEntries)
@@ -853,32 +861,9 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 	} else if truncated {
 		cleanupErr = errPhotoDirTruncated
 	} else {
-		for _, name := range names {
-			if name == targetName || !isUploadPhotoName(name) {
-				continue
-			}
-			em, merr := confined.StatChildNoFollow(dirFD, name)
-			if merr != nil {
-				if errors.Is(merr, os.ErrNotExist) {
-					continue
-				}
-				if cleanupErr == nil {
-					cleanupErr = merr
-				}
-				continue
-			}
-			if em.IsSymlink || !em.IsRegular {
-				continue
-			}
-			if em.Dev == savedMeta.Dev && em.Ino == savedMeta.Ino && (em.Dev != 0 || em.Ino != 0) {
-				continue
-			}
-			if uerr := confined.UnlinkChildNoFollow(dirFD, name); uerr != nil && !errors.Is(uerr, os.ErrNotExist) {
-				if cleanupErr == nil {
-					cleanupErr = uerr
-				}
-			}
-		}
+		cleanupErr = cleanupSupersededPhotos(names, targetName, savedMeta,
+			func(name string) (confined.FileMeta, error) { return confined.StatChildNoFollow(dirFD, name) },
+			func(name string) error { return confined.UnlinkChildNoFollow(dirFD, name) })
 	}
 
 	if ierr := s.invalidateCacheDurable(); ierr != nil {
@@ -988,7 +973,59 @@ func isSameDetectedPhoto(detected *DetectedPhoto, saved DetectedPhoto) bool {
 		detected.ETag == saved.ETag
 }
 
+// cleanupSupersededPhotos is the upload cleanup loop; injected operations keep
+// complete-ID collisions and unavailable identities testable on every filesystem.
+func cleanupSupersededPhotos(names []string, targetName string, savedMeta confined.FileMeta,
+	stat func(string) (confined.FileMeta, error), unlink func(string) error) error {
+	var cleanupErr error
+	for _, name := range names {
+		if name == targetName || !isUploadPhotoName(name) {
+			continue
+		}
+		em, merr := stat(name)
+		if merr != nil {
+			if errors.Is(merr, os.ErrNotExist) {
+				continue
+			}
+			if cleanupErr == nil || errors.Is(cleanupErr, confined.ErrUnknownIdentity) {
+				cleanupErr = merr
+			}
+			continue
+		}
+		if em.IsSymlink || !em.IsRegular {
+			continue
+		}
+		remove, identityErr := shouldRemoveSupersededPhoto(em, savedMeta)
+		if identityErr != nil {
+			log.Printf("wgsextractd: uploaded person photo saved; older photo %q left in place: %v", name, identityErr)
+			if cleanupErr == nil {
+				cleanupErr = identityErr
+			}
+		}
+		if !remove {
+			continue
+		}
+		if uerr := unlink(name); uerr != nil && !errors.Is(uerr, os.ErrNotExist) {
+			if cleanupErr == nil || errors.Is(cleanupErr, confined.ErrUnknownIdentity) {
+				cleanupErr = uerr
+			}
+		}
+	}
+	return cleanupErr
+}
+
+// An unknown ID cannot prove that an entry is distinct from the saved photo.
+func shouldRemoveSupersededPhoto(entry, saved confined.FileMeta) (bool, error) {
+	if !entry.ObjectID().Valid() || !saved.ObjectID().Valid() {
+		return false, confined.ErrUnknownIdentity
+	}
+	return !entry.SameObject(saved), nil
+}
+
 func mapPhotoCleanupError(err error) error {
+	if errors.Is(err, confined.ErrUnknownIdentity) {
+		return &APIError{Status: http.StatusConflict, Code: "photo_saved_not_selected", Message: "The uploaded photo was saved, but could not be selected. The drive did not provide a file ID to verify an older photo; remove the older person_photo file and try again."}
+	}
 	if errors.Is(err, confined.ErrSymlink) || errors.Is(err, confined.ErrOutsideRoot) || errors.Is(err, os.ErrPermission) {
 		return &APIError{Status: http.StatusForbidden, Code: "path_not_allowed", Message: photoCleanupShadowMessage}
 	}

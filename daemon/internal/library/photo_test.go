@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -78,6 +79,128 @@ func TestPhotoETagDistinguishesCompleteFileIDs(t *testing.T) {
 	unavailable.Ino128Unavailable = true
 	if got := PhotoETag(unavailable); got != "" {
 		t.Errorf("unavailable full ID must not publish a legacy ETag, got %q", got)
+	}
+}
+
+func TestShouldRemoveSupersededPhoto(t *testing.T) {
+	t.Parallel()
+	full := confined.FileMeta{Dev: 17, Ino: 42, Ino128: "18446744073709551658"}
+	colliding := full
+	colliding.Ino128 = "36893488147419103274"
+	alias := full
+	alias.Ino = 99 // The complete ID, not the independent legacy index, identifies the file.
+	unknown := full
+	unknown.Ino128Unavailable = true
+	legacy := confined.FileMeta{Dev: 17, Ino: 42}
+	for _, tc := range []struct {
+		name         string
+		entry, saved confined.FileMeta
+		remove       bool
+		wantErr      error
+	}{
+		{"colliding legacy index", colliding, full, true, nil},
+		{"same complete ID", alias, full, false, nil},
+		{"same legacy ID", legacy, legacy, false, nil},
+		{"distinct legacy ID", confined.FileMeta{Dev: 17, Ino: 43}, legacy, true, nil},
+		{"different volume", confined.FileMeta{Dev: 18, Ino: 42, Ino128: full.Ino128}, full, true, nil},
+		{"unavailable entry ID", unknown, full, false, confined.ErrUnknownIdentity},
+		{"empty entry ID", confined.FileMeta{}, full, false, confined.ErrUnknownIdentity},
+		{"unavailable saved ID", full, unknown, false, confined.ErrUnknownIdentity},
+		{"empty saved ID", full, confined.FileMeta{}, false, confined.ErrUnknownIdentity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remove, err := shouldRemoveSupersededPhoto(tc.entry, tc.saved)
+			if remove != tc.remove || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("shouldRemoveSupersededPhoto = (%v, %v), want (%v, %v)", remove, err, tc.remove, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestUploadPersonPhotoCleanup(t *testing.T) {
+	t.Parallel()
+	saved := confined.FileMeta{Dev: 17, Ino: 42, Ino128: "18446744073709551658", IsRegular: true}
+	collision := saved
+	collision.Ino128 = "36893488147419103274"
+	alias := saved
+	alias.Ino = 99
+	unknown := collision
+	unknown.Ino = 100
+	unknown.Ino128Unavailable = true
+	for _, tc := range []struct {
+		name       string
+		meta       confined.FileMeta
+		wantUnlink bool
+		wantErr    error
+	}{
+		{"colliding legacy index", collision, true, nil},
+		{"alias", alias, false, nil},
+		{"unknown ID", unknown, false, confined.ErrUnknownIdentity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var unlinked []string
+			err := cleanupSupersededPhotos([]string{"person_photo.png", "avatar.jpg", "person_photo.jpg"}, "person_photo.png", saved,
+				func(name string) (confined.FileMeta, error) {
+					if name != "person_photo.jpg" {
+						t.Fatalf("unexpected stat: %s", name)
+					}
+					return tc.meta, nil
+				},
+				func(name string) error { unlinked = append(unlinked, name); return nil })
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("cleanup error = %v, want %v", err, tc.wantErr)
+			}
+			wantCount := 0
+			if tc.wantUnlink {
+				wantCount = 1
+			}
+			if len(unlinked) != wantCount || (len(unlinked) == 1 && unlinked[0] != "person_photo.jpg") {
+				t.Fatalf("unlinked = %v, want person_photo.jpg unlinked = %v", unlinked, tc.wantUnlink)
+			}
+		})
+	}
+}
+
+func TestUploadPersonPhotoCleanupPrefersIOError(t *testing.T) {
+	t.Parallel()
+	for _, operation := range []string{"stat", "unlink"} {
+		for _, unknownFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/unknownFirst=%v", operation, unknownFirst), func(t *testing.T) {
+				names := []string{"person_photo.jpg", "person_photo.gif"}
+				if !unknownFirst {
+					names[0], names[1] = names[1], names[0]
+				}
+				err := cleanupSupersededPhotos(names, "person_photo.png", confined.FileMeta{Dev: 17, Ino: 42},
+					func(name string) (confined.FileMeta, error) {
+						if name == "person_photo.jpg" {
+							return confined.FileMeta{IsRegular: true}, nil
+						}
+						if operation == "stat" {
+							return confined.FileMeta{}, os.ErrPermission
+						}
+						return confined.FileMeta{Dev: 17, Ino: 43, IsRegular: true}, nil
+					},
+					func(name string) error {
+						if name != "person_photo.gif" {
+							t.Fatalf("unlinked unknown identity: %s", name)
+						}
+						return os.ErrPermission
+					})
+				if !errors.Is(err, os.ErrPermission) {
+					t.Fatalf("cleanup error = %v, want permission error", err)
+				}
+			})
+		}
+	}
+}
+
+func TestPhotoCleanupUnknownIdentityReportsSavedUpload(t *testing.T) {
+	t.Parallel()
+	err := mapPhotoCleanupError(confined.ErrUnknownIdentity)
+	apiErr, ok := err.(*APIError)
+	if !ok || apiErr.Code != "photo_saved_not_selected" || apiErr.Status != http.StatusConflict ||
+		!strings.Contains(apiErr.Message, "uploaded photo was saved") || !strings.Contains(apiErr.Message, "remove the older person_photo file") {
+		t.Fatalf("cleanup error must explain the saved upload and leftover file: %#v", err)
 	}
 }
 

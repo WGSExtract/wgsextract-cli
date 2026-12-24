@@ -20,9 +20,13 @@ powershell -ExecutionPolicy Bypass -File .\make.ps1 setup
 
 ## What setup does
 
-- Installs missing **user-level** uv, Node.js (22+; bootstraps 24.15.0), and
+- Installs missing **user-level** uv, Node.js (22+; bootstraps 24.24.0), and
   Rust/Cargo (minimal stable toolchain). uv supplies Python 3.13+ when needed.
-  Node archives are verified against the publisher's SHA-256 checksums.
+  Node archives are verified against the publisher's
+  [SHA-256 checksums](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt).
+  Setup keeps existing Node 22+ installations. If you use Node 24 older than
+  24.22.3, upgrade it to 24.24.0: those older releases can crash development
+  HTTP probes with an uncaught `setTypeOfService` error. Node 22 is unaffected.
 - Runs `uv sync --locked` and installs the locked npm dependencies in `app/`
   and `next/`; does not rewrite lockfiles.
 - Checks tool versions (including the Go version declared in `daemon/go.mod`,

@@ -4163,6 +4163,7 @@
 "next.personPhoto.resetCrop" = "Zurücksetzen"  # i18n-source-hash:44c57abd
 "next.personPhoto.save" = "Foto speichern"  # i18n-source-hash:9badd716
 "next.personPhoto.saveFailed" = "Das Foto konnte nicht gespeichert werden. Versuchen Sie ein anderes Bild."  # i18n-source-hash:dd12a428
+"next.personPhoto.savedNotSelected" = "Das Foto wurde gespeichert, konnte aber nicht ausgewählt werden, weil das Laufwerk keine Datei-ID bereitgestellt hat. Prüfen Sie den Ordner der Person auf ältere person_photo-Dateien, bevor Sie es erneut versuchen."  # i18n-source-hash:ac74e93d
 "next.personPhoto.tooLarge" = "Dieses Foto ist größer als das Limit von 20 MB. Wählen Sie ein kleineres Bild."  # i18n-source-hash:a2348c9b
 "next.personPhoto.unsupportedFormat" = "Nicht unterstütztes Bildformat. Wählen Sie ein JPEG-, PNG-, WebP-, GIF-, AVIF- oder HEIC-Bild (SVG wird nicht unterstützt)."  # i18n-source-hash:57f9c2b5
 "next.personPhoto.uploading" = "Foto wird gespeichert…"  # i18n-source-hash:48870194
