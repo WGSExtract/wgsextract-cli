@@ -1,0 +1,13 @@
+--- a/src/fastmap.cpp
++++ b/src/fastmap.cpp
+@@ -456,7 +456,9 @@
+     }
+ #endif
+
+-    int32_t nreads = aux->actual_chunk_size/ READ_LEN + 10;
++    /* Windows commits these buffers in full: 1.4 GB for -K 100000000, however few
++       the reads. Start small; kt_pipeline grows them to each batch's read count. */
++    int32_t nreads = std::min<int64_t>(aux->actual_chunk_size/ READ_LEN + 10, (int64_t)nthreads * BATCH_SIZE);
+
+     /* All memory allocation */
+     memoryAlloc(aux, w, nreads, nthreads);

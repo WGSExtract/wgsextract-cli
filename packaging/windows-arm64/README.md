@@ -225,6 +225,11 @@ embedded Linux package recipe proves it uses the same 2.3 source archive.
 The Windows recipe at that commit also pins the identical source SHA.
 Do not reject or identify this oracle from the reported version alone.
 
+Upstream BWA-MEM2 reserves its read buffers for the largest `-K` batch: 1.4 GB
+for the CLI's 100,000,000 bases. Windows commits all of it, so the ARM64 build
+aborted on a small input under a memory limit. `0002-batch-sized-read-buffers.patch`
+starts small and lets upstream's own regrowth follow each batch.
+
 The staged HTS 1.24 recipe reuses all three unchanged x64 CRAM/BAM optimization
 patches, static pinned compression/TRE dependencies and the existing regressions.
 It includes the native CRAM rANS NEON translation unit; compiler evidence is

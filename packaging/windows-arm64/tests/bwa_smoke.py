@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import random
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -64,6 +65,13 @@ def run(bwa: Path, output: Path, expected_sha256: str | None = None) -> None:
                 stderr=alignment_log,
                 check=True,
             )
+        log = (output / f"threads-{threads}.log").read_text(encoding="utf-8")
+        # BWA-MEM2's read buffers must follow the reads, not -K's largest batch.
+        if reserved := re.search(r"for Chaining: ([\d.]+) MB", log):
+            if float(reserved[1]) > 100:
+                raise RuntimeError(
+                    f"BWA-MEM2 reserved {reserved[1]} MB for {len(truth) * 2} reads"
+                )
         body = b"".join(
             line
             for line in sam.read_bytes().splitlines(keepends=True)
