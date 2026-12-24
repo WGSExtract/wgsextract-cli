@@ -406,14 +406,20 @@ def publish_first_use(
         warn_unpinned(key, sha256)
 
 
-def verify_if_recorded(dest: Path, *, url: str | None = None) -> bool:
+def verify_if_recorded(
+    dest: Path, *, url: str | None = None, actual_sha256: str | None = None
+) -> bool:
     """Verify a managed download offline; leave user-supplied files alone."""
     expected = recorded_sha256(dest, url=url)
     if expected is None:
         return False
     if not read_scope.may_follow(dest):
         raise WGSExtractError(f"{dest} is outside the allowed folders.")
-    actual = _cached_file_sha256(dest, current().cancel)
+    actual = (
+        _cached_file_sha256(dest, current().cancel)
+        if actual_sha256 is None
+        else actual_sha256
+    )
     if actual != expected:
         raise WGSExtractError(
             f"{dest} does not match the SHA-256 in {manifest_path(dest)}. "
@@ -434,9 +440,10 @@ def indexed_download_files(
             yield index
 
 
-def verify_indexed_download(dest: Path) -> None:
+def verify_indexed_download(dest: Path, *, actual_sha256: str | None = None) -> None:
+    """Verify the payload and indexes; reuse a freshly computed payload digest."""
     for path in indexed_download_files(dest):
-        verify_if_recorded(path)
+        verify_if_recorded(path, actual_sha256=actual_sha256 if path == dest else None)
 
 
 def stage_installed_manifest(

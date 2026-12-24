@@ -473,11 +473,7 @@ def test_microarray_merge_strand_quirk_conditional_normalization(tmp_path, monke
     custom_cat = revisions.load_catalogue(cat_path)
     monkeypatch.setattr(revisions, "load_catalogue", lambda _path=cat_path: custom_cat)
     monkeypatch.setattr(quirks, "STRAND_TABLE", strand_path)
-    quirks.load_strand_quirks.cache_clear()
-    try:
-        summary, rows = merge_raw_files([f1, f2])
-    finally:
-        quirks.load_strand_quirks.cache_clear()
+    summary, rows = merge_raw_files([f1, f2])
 
     by_id = {r.rsid: r.genotype for r in rows}
     assert summary.strand_normalized == 1
