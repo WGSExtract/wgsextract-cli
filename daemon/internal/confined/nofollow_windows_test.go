@@ -3,8 +3,10 @@
 package confined
 
 import (
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -77,5 +79,31 @@ func TestOpenDirNoFollowReadDirAndMetaWindows(t *testing.T) {
 	}
 	if string(got) != wantContent {
 		t.Fatalf("content = %q, want %q", string(got), wantContent)
+	}
+}
+
+func TestOpenDirNoFollowRefusesJunctionWindows(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	if err := os.MkdirAll(filepath.Join(target, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	junction := filepath.Join(root, "junction")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v: %s", err, out)
+	}
+	dir, err := OpenDirNoFollow(filepath.Join(target, "child"))
+	if err != nil {
+		t.Fatalf("ordinary folder: %v", err)
+	}
+	_ = dir.Close()
+	for _, path := range []string{junction, filepath.Join(junction, "child")} {
+		dir, err := OpenDirNoFollow(path)
+		if err == nil {
+			_ = dir.Close()
+		}
+		if !errors.Is(err, ErrSymlink) {
+			t.Errorf("OpenDirNoFollow(%q) error = %v, want ErrSymlink", path, err)
+		}
 	}
 }
