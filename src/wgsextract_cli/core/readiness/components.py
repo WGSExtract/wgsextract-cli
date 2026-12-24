@@ -148,6 +148,13 @@ def _tool_file(path: str, tool: str) -> Path | None:
     return prefix / "bin" / Path(argv[-1] or tool).name
 
 
+def package_build(path: str, tool: str) -> str | None:
+    """The Conda build string of the package that installed ``tool``, if any."""
+    record = _package_record(path, tool)
+    build = record.get("build") if record else None
+    return str(build) if build else None
+
+
 def _package_record(path: str, tool: str) -> dict[str, Any] | None:
     file = _tool_file(path, tool)
     if file is None:

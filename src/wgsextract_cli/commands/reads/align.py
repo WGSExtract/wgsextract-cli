@@ -327,7 +327,10 @@ def _align_step_for_job(
     target: str | None,
     out_path: str,
 ) -> Any:
-    from wgsextract_cli.commands.realignment.mapping import _align_tools
+    from wgsextract_cli.commands.realignment.mapping import (
+        _align_tools,
+        mem2_start_fix_params,
+    )
     from wgsextract_cli.core.steps import Step
 
     reference = target if target and Path(target).is_file() else None
@@ -356,6 +359,7 @@ def _align_step_for_job(
             "gpu": bool(job.gpu),
             "ref": None if reference else job.ref,
             **({"fast": True} if job.fast else {}),
+            **mem2_start_fix_params(job, aligner),
         },
         tools=_align_tools(aligner, job.platform, bool(job.gpu)),
     )
@@ -411,6 +415,7 @@ def run_align(params: ReadsAlignParams) -> None:
         _index_path,
         _index_step,
         _resume_alignment,
+        keep_unaffected_alignment,
     )
     from wgsextract_cli.core.results import human_output
     from wgsextract_cli.core.steps import StepJournal, StepRun, resume_policy
@@ -444,6 +449,7 @@ def run_align(params: ReadsAlignParams) -> None:
 
     with StepJournal.for_output(out_path, "align", policy) as journal:
         align_step = _align_step_for_job(job, selected_aligner, target, out_path)
+        keep_unaffected_alignment(journal, align_step)
         align_decision = journal.decide(align_step)
         if not align_decision.run:
             _resume_alignment(journal, align_decision, out_path, target, threads)

@@ -53,6 +53,7 @@ from .mapping import (
     _align_step,
     _index_step,
     _resume_alignment,
+    keep_unaffected_alignment,
 )
 from .preparation import (
     RealignJob,
@@ -229,6 +230,7 @@ def _run_steps(
         step = _align_step(
             job, selected_aligner, target, out_path, {"alignment": job.input}
         )
+        keep_unaffected_alignment(journal, step)
         decision = journal.decide(step)
         if not decision.run:
             _resume_alignment(journal, decision, out_path, target, threads)
@@ -308,6 +310,7 @@ def _run_steps(
         selected_aligner,
     )
     align_step = _align_step(job, selected_aligner, target, out_path, reads_inputs)
+    keep_unaffected_alignment(journal, align_step)
     if (
         not job.r1
         and not job.force_extract
@@ -363,6 +366,7 @@ def _run_steps(
             out_path,
             {"alignment": job.input, "fastq_r1": r1_path, "fastq_r2": r2_path},
         )
+        keep_unaffected_alignment(journal, align_step)
     else:
         r1_path, r2_path = staged
         need_extract = True
