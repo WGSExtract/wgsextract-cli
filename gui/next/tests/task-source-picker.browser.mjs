@@ -130,7 +130,12 @@ test(
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await page.route(`${url}/v1/library*`, (route) => route.fulfill({ json: fixtureLibrary }));
     await page.goto(`${url}/next/task/haplogroups/${slugFor("byron-1")}/${slugFor("byron-cram")}`);
-    await page.getByRole("button", { name: "Change person or file…" }).click();
+    const changeSource = page.getByRole("button", { name: "Change person or file…" });
+    await changeSource.waitFor();
+    const main = page.getByRole("main");
+    assert.equal(await main.locator(".avatar:visible").count(), 1);
+    assert.equal(await main.locator(".guided-source-avatar:visible").count(), 1);
+    await changeSource.click();
     const dialog = page.getByRole("dialog", { name: "Choose a person and file" });
     const search = dialog.getByRole("searchbox", {
       name: "Filter by person, file name, format or reference build",
@@ -351,6 +356,9 @@ test(
     await page.getByText("Curated trait", { exact: true }).click();
 
     // Header picker strictly uses active op primary formats (VCF/cFASTA) and NEVER offers FASTQ.
+    const main = page.getByRole("main");
+    assert.equal(await main.locator(".avatar:visible").count(), 1);
+    assert.equal(await main.locator(".task-person-avatar:visible").count(), 1);
     await page.getByRole("button", { name: "Change person or file…" }).click();
     const headerDialog = page.getByRole("dialog", { name: "Choose a person and file" });
     await headerDialog.waitFor();
