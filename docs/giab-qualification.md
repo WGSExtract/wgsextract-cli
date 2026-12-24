@@ -88,6 +88,8 @@ and haploid non-PAR chrY. The Y PAR is not counted a second time. Each
 ploidy row also has difficult and not-difficult subsets where covered by
 the matching GIAB v3.6 tracks. The rows overlap: do not sum them to obtain
 an overall result. Blank metrics are undefined rather than zero.
+The v5.0q CHM13 benchmark has no confident bases in the X PAR, so
+`q100-chm13` reports no diploid chrX row; use the GRCh38 cases to check the PAR.
 
 `query-ploidy.json` separately counts PASS non-reference GTs by expected
 ploidy in the assessed regions. Homozygous diploid encodings such as `1/1`

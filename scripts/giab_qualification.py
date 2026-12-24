@@ -284,6 +284,13 @@ def summarize(prefix: Path, coverage: dict[str, int]) -> None:
         writer = csv.DictWriter(out, fields, delimiter="\t", extrasaction="ignore")
         writer.writeheader()
         for row in rows:
+            # hap.py can report 0 when nothing was assessed; leave those blank.
+            truth_total = float(row["TRUTH.TOTAL"])
+            assessed_calls = float(row["QUERY.TOTAL"]) - float(row["QUERY.UNK"])
+            if not truth_total:
+                row["METRIC.Recall"] = row["METRIC.F1_Score"] = ""
+            if not assessed_calls:
+                row["METRIC.Precision"] = row["METRIC.F1_Score"] = ""
             writer.writerow({**row, "assessed_bp": coverage[row["Subset"]]})
 
 

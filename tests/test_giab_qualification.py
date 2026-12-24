@@ -41,23 +41,34 @@ def test_report_uses_pass_totals_and_keeps_undefined_metrics(tmp_path: Path) -> 
 
     prefix = tmp_path / "happy"
     prefix.with_suffix(".extended.csv").write_text(
-        "Type,Subtype,Subset,Filter,Genotype,QQ.Field,QQ,TRUTH.TOTAL,METRIC.Precision,METRIC.Recall\n"
-        "SNP,*,*,ALL,*,QUAL,*,80,0.2,0.3\n"
-        "SNP,*,*,PASS,*,QUAL,*,80,0.9,0.8\n"
-        "SNP,*,chrX_PAR,PASS,*,QUAL,*,20,0.8,0.7\n"
-        "SNP,*,chrX_PAR,PASS,*,QUAL,30,20,1,0.2\n"
-        "INDEL,*,chrX_PAR,PASS,*,QUAL,*,0,,\n",
+        "Type,Subtype,Subset,Filter,Genotype,QQ.Field,QQ,TRUTH.TOTAL,QUERY.TOTAL,"
+        "QUERY.UNK,METRIC.Precision,METRIC.Recall,METRIC.F1_Score\n"
+        "SNP,*,*,ALL,*,QUAL,*,80,90,5,0.2,0.3,0.24\n"
+        "SNP,*,*,PASS,*,QUAL,*,80,90,5,0.9,0.8,0.85\n"
+        "SNP,*,chrX_PAR,PASS,*,QUAL,*,20,20,0,0.8,0.7,0.75\n"
+        "SNP,*,chrX_PAR,PASS,*,QUAL,30,20,20,0,1,0.2,0.33\n"
+        "INDEL,*,chrX_PAR,PASS,*,QUAL,*,0,3,3,0.0,0.0,\n"
+        "SNP,*,chrY_nonPAR,PASS,*,QUAL,*,0,2,0,0.0,0.0,\n"
+        "INDEL,*,chrY_nonPAR,PASS,*,QUAL,*,4,0,0,0.0,0.0,\n",
         encoding="utf-8",
     )
 
-    summarize(prefix, {"*": 200, "chrX_PAR": 50})
+    summarize(prefix, {"*": 200, "chrX_PAR": 50, "chrY_nonPAR": 40})
 
     with prefix.with_suffix(".metrics.tsv").open(encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))
     assert [
-        (row["Subset"], row["assessed_bp"], row["METRIC.Precision"]) for row in rows
+        (
+            row["Subset"],
+            row["assessed_bp"],
+            row["METRIC.Precision"],
+            row["METRIC.Recall"],
+        )
+        for row in rows
     ] == [
-        ("*", "200", "0.9"),
-        ("chrX_PAR", "50", "0.8"),
-        ("chrX_PAR", "50", ""),
+        ("*", "200", "0.9", "0.8"),
+        ("chrX_PAR", "50", "0.8", "0.7"),
+        ("chrX_PAR", "50", "", ""),
+        ("chrY_nonPAR", "40", "0.0", ""),
+        ("chrY_nonPAR", "40", "", "0.0"),
     ]
