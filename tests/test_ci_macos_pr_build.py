@@ -3,6 +3,7 @@
 import hashlib
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +129,9 @@ def test_only_certified_mac_row_is_omitted(workflow: str) -> None:
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="Requires Bash")
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Apple silicon steps run on macOS hosts only"
+)
 def test_gui_setup_propagates_path_and_environment_between_steps(
     tmp_path: Path,
 ) -> None:

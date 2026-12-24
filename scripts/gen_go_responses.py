@@ -509,7 +509,7 @@ def main() -> None:
         if args.check:
             actual = path.read_text(encoding="utf-8") if path.exists() else ""
             if actual != expected:
-                stale.append(str(path.relative_to(ROOT)))
+                stale.append(path.relative_to(ROOT).as_posix())
                 print(
                     "".join(
                         difflib.unified_diff(
