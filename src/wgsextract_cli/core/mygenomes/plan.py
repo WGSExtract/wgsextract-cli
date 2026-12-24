@@ -546,16 +546,16 @@ def _refuse_unlisted_contents(target: Entry) -> None:
         )
 
 
-def remove_entry(target: Entry, *, delete_outputs: bool) -> list[str]:
+def remove_entry(target: Entry, *, remove_outputs: bool) -> list[str]:
     """Remove an entry from the library. Its catalog goes; what WGS Extract
-    made in its folder is deleted only with ``delete_outputs``, and an entry
+    made in its folder is deleted only with ``remove_outputs``, and an entry
     whose folder still holds outputs is kept otherwise. An entry whose folder
     holds lab files, unlisted lab records, files removed from the entry or
     another entry is never deleted."""
     from wgsextract_cli.core.mygenomes.library import entry_files
 
     target.require_readable_catalog(
-        "deleting outputs" if delete_outputs else "removing this entry"
+        "deleting outputs" if remove_outputs else "removing this entry"
     )
     _refuse_unlisted_contents(target)
     inside = [v.file for v in entry_files(target, include_hidden=True) if v.in_folder]
@@ -566,10 +566,10 @@ def remove_entry(target: Entry, *, delete_outputs: bool) -> list[str]:
             "out of the library before removing this entry."
         )
     outputs = [f.path for f in inside]
-    if outputs and not delete_outputs:
+    if outputs and not remove_outputs:
         raise UsageError(
             f"{target.folder} holds {len(outputs)} file(s) made for this entry. "
-            "Give --delete-outputs to delete them with the entry, or move them first."
+            "Give --remove-outputs to delete them with the entry, or move them first."
         )
     shutil.rmtree(target.folder)
     return [str(p) for p in outputs]

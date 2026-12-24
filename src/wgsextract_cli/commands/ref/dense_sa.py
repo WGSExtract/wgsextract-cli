@@ -1,13 +1,12 @@
-"""``ref index --dense-sa``: build, list or delete wgse-bwa's optional dense
-suffix-array files beside a FASTA's BWA index (core/dense_suffix_array.py)."""
+"""``ref index|list|remove --dense-sa``: build, list or delete wgse-bwa's optional
+dense suffix-array files beside a FASTA's BWA index (core/dense_suffix_array.py)."""
 
 import logging
 import shutil
-from collections.abc import Iterator
 from os import fspath
 from pathlib import Path
 
-from wgsextract_cli.api._specs.ref import RefIndexParams
+from wgsextract_cli.api._specs.ref import RefIndexParams, RefListParams, RefRemoveParams
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
 from wgsextract_cli.core.alignment.bwa_index import INDEX_SUFFIXES, has_index
 from wgsextract_cli.core.dense_suffix_array import _native_inputs
@@ -34,9 +33,9 @@ def _size(size: int) -> str:
 _DISK_MARGIN_BYTES = 1 << 30
 
 
-def _fasta(params: RefIndexParams) -> str:
+def _fasta(params: RefIndexParams | RefListParams | RefRemoveParams) -> str:
     if not params.ref:
-        raise UsageError("--ref is required.")
+        raise UsageError("--ref is required, and must name a FASTA.")
     ref = fspath(params.ref)
     if not Path(ref).is_file():
         raise UsageError(f"Reference FASTA not found: {ref}")
@@ -50,20 +49,6 @@ def _build_or_none() -> NativeAligner | None:
         return None
 
 
-def reference_read_paths(params: RefIndexParams, fasta: Path) -> Iterator[Path]:
-    """References dense-SA may open, excluding the FASTA used as a prefix."""
-    return dense_suffix_array.dense_sa_read_paths(
-        fasta,
-        delete=params.delete,
-        list_files=params.list_files,
-        interval=(
-            params.interval
-            if params.interval is not None
-            else dense_suffix_array.DEFAULT_INTERVAL
-        ),
-    )
-
-
 def _readable_interval(native: NativeAligner, ref: str) -> int | None:
     if execution_context.current().cli_run:
         online_only.refuse_cli_reference_reads(_native_inputs(ref, probe=True))
@@ -72,20 +57,16 @@ def _readable_interval(native: NativeAligner, ref: str) -> int | None:
 
 def run_dense_sa(params: RefIndexParams) -> None:
     ref = _fasta(params)
-    if params.delete:
-        _delete(ref)
-    elif params.list_files:
-        _list(ref)
-    else:
-        interval = (
-            params.interval
-            if params.interval is not None
-            else dense_suffix_array.DEFAULT_INTERVAL
-        )
-        _build(ref, interval, params.threads)
+    interval = (
+        params.interval
+        if params.interval is not None
+        else dense_suffix_array.DEFAULT_INTERVAL
+    )
+    _build(ref, interval, params.threads)
 
 
-def _delete(ref: str) -> None:
+def remove_dense_sa(params: RefRemoveParams) -> None:
+    ref = _fasta(params)
     files = dense_suffix_array.side_files(ref)
     # Their result manifests, and what an interrupted densify-sa left.
     leftovers = [
@@ -102,7 +83,8 @@ def _delete(ref: str) -> None:
     )
 
 
-def _list(ref: str) -> None:
+def list_dense_sa(params: RefListParams) -> None:
+    ref = _fasta(params)
     files = dense_suffix_array.side_files(ref)
     native = _build_or_none() if files else None
     readable = _readable_interval(native, ref) if native else None

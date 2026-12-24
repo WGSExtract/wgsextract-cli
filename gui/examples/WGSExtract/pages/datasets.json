@@ -204,7 +204,7 @@
                   "library",
                   "remove",
                   "{{row.id}}",
-                  "--delete-outputs"
+                  "--remove-outputs"
                 ],
                 "optionalArguments": [
                   [
@@ -947,8 +947,8 @@
             "arguments": [
               "library",
               "examples",
-              "--test-genome",
-              "--install"
+              "get",
+              "--test-genome"
             ],
             "optionalArguments": [
               [
@@ -984,8 +984,8 @@
             "arguments": [
               "library",
               "examples",
-              "--test-genome",
-              "--delete"
+              "remove",
+              "--test-genome"
             ],
             "optionalArguments": [
               [
@@ -1024,6 +1024,7 @@
             "arguments": [
               "library",
               "examples",
+              "list",
               "--test-genome"
             ],
             "optionalArguments": [
@@ -1126,7 +1127,8 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "library",
-              "examples"
+              "examples",
+              "list"
             ],
             "optionalArguments": [
               [
@@ -1141,6 +1143,49 @@
           }
         },
         {
+          "id": "example-download-starter",
+          "role": "primary",
+          "title": "actions.cli.example-download.title",
+          "tooltip": "actions.cli.example-download.tooltip",
+          "advancedOnly": true,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "library",
+              "examples",
+              "get",
+              "--starter"
+            ],
+            "optionalArguments": [
+              [
+                "--mygenomes-library",
+                "{{mygenomes_library}}"
+              ],
+              [
+                "--method",
+                "{{example_method}}"
+              ],
+              [
+                "--aspera-key",
+                "{{example_aspera_key}}"
+              ],
+              [
+                "{{example_force}}"
+              ]
+            ]
+          },
+          "visibleWhen": [
+            {
+              "placeholder": "example_all",
+              "notEquals": "--all"
+            },
+            {
+              "placeholder": "example_tag",
+              "equals": ""
+            }
+          ]
+        },
+        {
           "id": "example-download",
           "role": "primary",
           "title": "actions.cli.example-download.title",
@@ -1151,7 +1196,7 @@
             "arguments": [
               "library",
               "examples",
-              "--download"
+              "get"
             ],
             "optionalArguments": [
               [
@@ -1161,9 +1206,6 @@
               [
                 "--tag",
                 "{{example_tag}}"
-              ],
-              [
-                "{{example_all}}"
               ],
               [
                 "--method",
@@ -1186,6 +1228,7 @@
             {
               "placeholder": "example_tag",
               "notIn": [
+                "",
                 "1000g",
                 "bam",
                 "cram",
@@ -1209,7 +1252,7 @@
             "arguments": [
               "library",
               "examples",
-              "--download"
+              "get"
             ],
             "optionalArguments": [
               [
@@ -1260,7 +1303,7 @@
             "arguments": [
               "library",
               "examples",
-              "--download"
+              "get"
             ],
             "optionalArguments": [
               [

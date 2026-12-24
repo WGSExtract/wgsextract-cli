@@ -1146,7 +1146,8 @@ describe("file-detail-page", { concurrency: 2 }, () => {
             assert.equal(await card.getByRole("button", { name: action, exact: true }).isDisabled(), true); // locator-guard: dynamic — calculation action matrix
             release();
             await card.getByRole("alert").waitFor();
-            assert.equal(await card.getByRole("button", { name: action, exact: true }).isEnabled(), true); // locator-guard: dynamic — calculation action matrix
+            // The button stays disabled until a jobs refresh shows the unconfirmed start made no job.
+            await card.getByRole("button", { name: action, exact: true, disabled: false }).waitFor(); // locator-guard: dynamic — calculation action matrix
           }
         );
       } finally {

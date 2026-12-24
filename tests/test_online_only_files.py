@@ -531,8 +531,6 @@ def test_2223_catalog_dictionary_checksums_skips_online_only_and_recovers(
     }
     _patch_cloud_stats(monkeypatch, offline)
     attempts = _forbid_reads(monkeypatch, {dict_path})
-    library_catalog._read_checksums.cache_clear()
-
     with read_scope.limited_to(lambda p: True):
         assert library_catalog._dictionary_checksums(dict_path) is None
     assert attempts == []
@@ -542,6 +540,31 @@ def test_2223_catalog_dictionary_checksums_skips_online_only_and_recovers(
     monkeypatch.undo()
     with read_scope.limited_to(lambda p: True):
         assert library_catalog._dictionary_checksums(dict_path) is not None
+
+
+def test_catalog_dictionary_checksums_follow_content_when_stamp_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dict_path = tmp_path / "ref.dict"
+    first = "@SQ\tSN:chr1\tLN:100\tM5:0123456789abcdef0123456789abcdef\n"
+    second = first.replace("0123456789abcdef", "fedcba9876543210")
+    dict_path.write_text(first, encoding="utf-8")
+    original_stamp = dict_path.lstat()
+    lstat = Path.lstat
+
+    def coarse_lstat(path: Path, **kwargs: Any) -> os.stat_result:
+        if path == dict_path:
+            return original_stamp
+        return lstat(path, **kwargs)
+
+    monkeypatch.setattr(Path, "lstat", coarse_lstat)
+    with read_scope.limited_to(lambda _: True):
+        before = library_catalog._dictionary_checksums(dict_path)
+        dict_path.write_text(second, encoding="utf-8")
+        after = library_catalog._dictionary_checksums(dict_path)
+
+    assert before is not None
+    assert after is not None and after != before
 
 
 def test_2223_alignment_verification_cache_skips_online_only(

@@ -111,7 +111,7 @@ function toolStates(payload: DataSourcePayload | undefined): Map<string, ToolSta
 
 /**
  * Why a row can't run here, or undefined when one of its tools is installed (or it names none). Of its missing
- * tools, one tools install can install wins, then the CLI's reason one can't run on this computer. A row with
+ * tools, one tools get can install wins, then the CLI's reason one can't run on this computer. A row with
  * containerFallback (a caller the CLI can also run in Docker or Parabricks, which tools list doesn't report) is
  * greyed out only when every tool can't run on this computer.
  */

@@ -5,7 +5,7 @@ from ..tools import (
     ToolsCheckParams as ToolsCheckParams,
 )
 from ..tools import (
-    ToolsInstallParams as ToolsInstallParams,
+    ToolsGetParams as ToolsGetParams,
 )
 from ..tools import (
     ToolsListParams as ToolsListParams,

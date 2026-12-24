@@ -211,7 +211,7 @@ def test_override_wins_and_changes_the_ploidy_bcftools_gets(seqs, folder):
         assert args[0] == "--samples-file"
         assert Path(args[1]).read_text(encoding="utf-8").endswith("\tM\n")
 
-    code, out = _cli("--json", "library", "facts", "--input", bam)
+    code, out = _cli("--json", "library", "facts", "show", "--input", bam)
     shown = json.loads(out)["details"]
     assert shown["effective"]["sex"] == {
         "name": "sex",
@@ -387,7 +387,7 @@ def test_sample_commands_need_neither_the_reads_nor_the_output_folder(folder):
         "female",
     )
     assert code == 0, out
-    shown = api.library.facts(api.LibraryFactsParams(input=reads))
+    shown = api.library.facts_show(api.LibraryFactsShowParams(input=reads))
     assert shown.details["overrides"] == {"sex": "Female"}
 
 
@@ -406,7 +406,7 @@ def test_api_set_show_unset(folder):
         "platform": "pacbio",
     }
     api.library.facts_unset(api.LibraryFactsUnsetParams(workspace=folder, sex=True))
-    shown = api.library.facts(api.LibraryFactsParams(input=reads)).details
+    shown = api.library.facts_show(api.LibraryFactsShowParams(input=reads)).details
     assert shown["overrides"] == {}
     assert {k: v["value"] for k, v in shown["effective"].items()} == {
         "platform": "pacbio"
@@ -419,7 +419,7 @@ def test_api_set_show_unset(folder):
     with pytest.raises(api.UsageError):
         api.LibraryFactsSetParams(workspace=folder, sex="unknown")
     with pytest.raises(api.UsageError):
-        api.LibraryFactsParams()
+        api.LibraryFactsShowParams()
 
 
 @pytest.mark.parametrize(
@@ -479,7 +479,9 @@ def test_a_fact_from_an_older_detector_is_shown_but_not_used(seqs, folder):
         'at = "2020-01-01T00:00:00+00:00"\n',
         encoding="utf-8",
     )
-    details = api.library.facts(api.LibraryFactsParams(input=Path(bam))).details
+    details = api.library.facts_show(
+        api.LibraryFactsShowParams(input=Path(bam))
+    ).details
     assert "sex" not in details["effective"]
     assert details["files"]["s.bam"]["facts"]["sex"]["value"] == "Male"
     assert metrics.sample_sex(bam) == "Female"
@@ -615,7 +617,7 @@ print(json.dumps([sex, platform, [w.code for w in result.warnings]]))
         "sex_override_differs",
         "platform_override_differs",
     }
-    res = api.library.facts(api.LibraryFactsParams(input=Path(bam)))
+    res = api.library.facts_show(api.LibraryFactsShowParams(input=Path(bam)))
     assert res.details["files"]["s.bam"]["facts"]["sex"]["value"] == "Female"
 
 
@@ -643,9 +645,16 @@ def test_library_facts_genome_vcf_only_and_external_bam(tmp_path: Path):
     cfg = tmp_path / "config.toml"
     cfg.write_text(f'mygenomes_library = "{library.as_posix()}"\n', encoding="utf-8")
 
-    # VCF-only entry: `library facts --genome VCFOnly` succeeds without needing an alignment.
+    # VCF-only entry: `library facts show --genome VCFOnly` succeeds without needing an alignment.
     code, out = _cli(
-        "--config", str(cfg), "--json", "library", "facts", "--genome", "VCFOnly"
+        "--config",
+        str(cfg),
+        "--json",
+        "library",
+        "facts",
+        "show",
+        "--genome",
+        "VCFOnly",
     )
     assert code == 0, out
     details = json.loads(out)["details"]
@@ -675,44 +684,3 @@ def test_library_facts_genome_vcf_only_and_external_bam(tmp_path: Path):
     assert details["overrides"]["sex"] == "Female"
     assert (ext_entry / WORKSPACE_FILE).is_file()
     assert not (ext_dir / WORKSPACE_FILE).exists()
-
-
-def test_library_facts_parent_workspace_preserved_for_subcommands(tmp_path: Path):
-    """#2181: `--workspace` placed before `set`/`unset` is not clobbered by the
-    subcommand parser's default."""
-    ws_a = tmp_path / "ws_a"
-    ws_b = tmp_path / "ws_b"
-    ws_a.mkdir()
-    ws_b.mkdir()
-    bam = ws_b / "file.bam"
-    bam.write_bytes(b"not a real bam")
-
-    code, out = _cli(
-        "--json",
-        "library",
-        "facts",
-        "--workspace",
-        str(ws_a),
-        "set",
-        "--input",
-        str(bam),
-        "--sex",
-        "Female",
-    )
-    assert code == 0, out
-    assert (ws_a / WORKSPACE_FILE).is_file()
-    assert not (ws_b / WORKSPACE_FILE).exists()
-
-    code, out = _cli(
-        "--json",
-        "library",
-        "facts",
-        "--workspace",
-        str(ws_a),
-        "unset",
-        "--input",
-        str(bam),
-        "--sex",
-    )
-    assert code == 0, out
-    assert json.loads(out)["details"]["overrides"] == {}

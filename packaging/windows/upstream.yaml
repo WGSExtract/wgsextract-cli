@@ -1,4 +1,5 @@
-# Source archives shared by Windows recipes.
+# Source archives shared by Windows recipes. bwa-mem3 still builds its bundled
+# HTSlib from the 1.24 patch family until it is requalified on 1.25.
 bwa:
   version: "0.7.19"
   url: https://github.com/lh3/bwa/archive/refs/tags/v0.7.19.tar.gz
@@ -10,6 +11,12 @@ bwa_mem2:
 bwa_mem3:
   url: https://github.com/fg-labs/bwa-mem3/archive/refs/tags/v0.16.0.tar.gz
   sha256: 28f7e4be7cf359e97b59f2925bb67b27905058c13e6c8af08507b13f2c10662c
+  libsais:
+    url: https://github.com/IlyaGrebnov/libsais/archive/1a696e600ec62ef7900d77c00af6d76983f7a658.tar.gz
+    sha256: b04859f4f312bfe91a18c7973be1c2c7487f6871ae49fcce5d7572cf541c9816
+  zlib_ng:
+    url: https://github.com/zlib-ng/zlib-ng/archive/860e4cff7917d93f54f5d7f0bc1d0e8b1a3cb988.tar.gz
+    sha256: 97f98a25fc3e27cda4f6972dbdac9db15175969e766e17c3db67d0dab897dcec
 minimap2:
   version: "2.31"
   url: https://github.com/lh3/minimap2/archive/refs/tags/v2.31.tar.gz
@@ -30,6 +37,11 @@ simde:
   version: "0.8.2"
   url: https://github.com/simd-everywhere/simde/archive/refs/tags/v0.8.2.tar.gz
   sha256: ed2a3268658f2f2a9b5367628a85ccd4cf9516460ed8604eed369653d49b25fb
+hts_124:
+  version: "1.24"
+  htslib:
+    url: https://github.com/samtools/htslib/releases/download/1.24/htslib-1.24.tar.bz2
+    sha256: 28a8de191381c7a97a35675ceac76fa1ea95e7b678d6a2e9d600a7874e4077de
 hts_125:
   version: "1.25"
   htslib:

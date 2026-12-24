@@ -22,16 +22,6 @@ test("#2195: destructive confirmation is driven by the op-level schema flag, not
   assert.equal(needsDestructiveConfirmation(op("reads/index", {}, false)), false);
   assert.equal(needsDestructiveConfirmation(undefined), false);
   assert.equal(needsDestructiveConfirmation(op("reads/unindex", {}, true), true), false);
-  const refIndexOp = op("ref/index", { ref: { type: "string" }, delete: { type: "boolean" } }, true);
-  assert.equal(needsDestructiveConfirmation(refIndexOp, false, { ref: "/ref/hs38.fa" }), false);
-  assert.equal(
-    needsDestructiveConfirmation(refIndexOp, false, { ref: "/ref/hs38.fa", dense_sa: true, list_files: true }),
-    false
-  );
-  assert.equal(
-    needsDestructiveConfirmation(refIndexOp, false, { ref: "/ref/hs38.fa", dense_sa: true, delete: true }),
-    true
-  );
 });
 
 test("#2195: canRerun blocks destructive operations and server-flagged destructive jobs", () => {
@@ -131,14 +121,14 @@ test("#2195: buildDestructivePlan uses server-derived removal_targets instead of
     op("data/remove", {
       vep_cache: { type: "string", format: "path", "x-ui-path-kind": "directory" },
       assembly: { type: "string", "x-ui-label": "Assembly" },
-      delete: { type: "boolean", "x-ui-label": "Delete files" },
+      remove_outputs: { type: "boolean", "x-ui-label": "Delete files" },
       network: { type: "string" },
     }),
-    { vep_cache: "/cache/vep", assembly: "GRCh38", delete: true, network: "off" }
+    { vep_cache: "/cache/vep", assembly: "GRCh38", remove_outputs: true, network: "off" }
   );
   assert.equal(genericPlan.confirmLabel, "Confirm removal");
   assert.deepEqual(genericPlan.targets, [{ label: "Selected folder", value: "/cache/vep" }]);
-  assert.deepEqual(genericPlan.items, ["Assembly: GRCh38", "Delete files"]);
+  assert.deepEqual(genericPlan.items, ["Assembly: GRCh38", "Also delete generated outputs"]);
 });
 
 test("#2195: destructive confirmation copy is localized in all four locales", () => {

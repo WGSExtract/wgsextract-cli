@@ -73,7 +73,7 @@ def check_command(argv: list[str]) -> list[MissingReference]:
 
 
 def _missing_tool(tool: str, args: argparse.Namespace) -> MissingReference:
-    """A missing optional tool, installed by ``tools install`` when it can be;
+    """A missing optional tool, installed by ``tools get`` when it can be;
     otherwise the user installs it. A tool whose licence must be accepted is
     never installed for the user here (the Tools page asks first)."""
     automatic = installable(tool) and not license_required(tool)
@@ -82,7 +82,7 @@ def _missing_tool(tool: str, args: argparse.Namespace) -> MissingReference:
         kind="tool",
         name=tool,
         reason=str(getattr(args, "_command", "")),
-        install_arguments=["tools", "install", tool] if automatic else None,
+        install_arguments=["tools", "get", tool] if automatic else None,
     )
 
 

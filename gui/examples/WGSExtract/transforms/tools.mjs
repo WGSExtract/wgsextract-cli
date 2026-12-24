@@ -1,5 +1,5 @@
 // Maps `wgsextract --json tools list` (every mandatory and optional tool, with
-// its status and what `tools install` / `tools remove` can do about it) to the
+// its status and what `tools get` / `tools remove` can do about it) to the
 // Tools page's table. The CLI decides what is installed, installable or
 // unavailable on this computer; only how the app shows it is here.
 //

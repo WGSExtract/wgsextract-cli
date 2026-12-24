@@ -13,6 +13,74 @@ import (
 	"time"
 )
 
+func BenchmarkJobDetailsPage(b *testing.B) {
+	history := &HistoryStore{entries: make(map[string]*historyEntry)}
+	for i := range 5_000 {
+		id := fmt.Sprintf("job-%05d", i)
+		history.entries[id] = &historyEntry{
+			status: StatusSucceeded,
+			detailFull: JobDetail{
+				ID:         id,
+				Status:     StatusSucceeded,
+				Created:    "2026-01-01T00:00:00Z",
+				createdSeq: uint64(i + 1),
+				Inputs:     &JobInputs{Paths: []string{"/inputs/sample.bam"}},
+				Origin:     &JobOrigin{Surface: "library", People: []string{"person-1"}},
+			},
+		}
+	}
+	mgr := &Manager{history: history}
+	b.Run("full", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = mgr.Details("", true)
+		}
+	})
+	b.Run("page-50", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_, _ = mgr.DetailsPage("", true, 100, 50)
+		}
+	})
+}
+
+func TestJobDetailsPage(t *testing.T) {
+	first := JobDetail{
+		ID: "first", Status: StatusSucceeded, Created: "2026-01-01T00:00:00Z",
+		Inputs: &JobInputs{Paths: []string{"/inputs/sample.bam"}},
+	}
+	last := JobDetail{ID: "last", Status: StatusSucceeded, Created: "2026-01-01T00:00:02Z"}
+	manager := &Manager{
+		history: &HistoryStore{entries: map[string]*historyEntry{
+			"first": {status: first.Status, detailFull: first, detailRemote: JobDetail{
+				ID: first.ID, Status: first.Status, Created: first.Created,
+			}},
+			"last": {status: last.Status, detailFull: last, detailRemote: last},
+		}},
+		jobs: map[string]*managedJob{
+			"first":  {rec: &JobRecord{ID: first.ID, Status: StatusRunning, Created: first.Created}},
+			"middle": {rec: &JobRecord{ID: "middle", Status: StatusRunning, Created: "2026-01-01T00:00:01Z"}},
+		},
+	}
+	page, more := manager.DetailsPage("", true, 0, 2)
+	if !more || len(page) != 2 || page[0].ID != "first" || page[0].Status != StatusSucceeded || page[1].ID != "middle" {
+		t.Fatalf("first page = %+v, more = %v", page, more)
+	}
+	page[0].Inputs.Paths[0] = "/mutated"
+	page, more = manager.DetailsPage("succeeded", true, 0, 1)
+	if !more || len(page) != 1 || page[0].Inputs.Paths[0] != "/inputs/sample.bam" {
+		t.Fatalf("filtered page = %+v, more = %v", page, more)
+	}
+	remote, more := manager.RemoteDetailsPage("", 0, 1)
+	if !more || len(remote) != 1 || remote[0].ID != "first" || remote[0].Inputs != nil {
+		t.Fatalf("remote page = %+v, more = %v", remote, more)
+	}
+	page, more = manager.DetailsPage("", true, 2, 0)
+	if more || len(page) != 1 || page[0].ID != "last" {
+		t.Fatalf("last page = %+v, more = %v", page, more)
+	}
+}
+
 func newClockedResultSpawner(build func(spec WorkerLaunchSpec) map[string]any) WorkerSpawner {
 	return &fakeSpawner{
 		handler: func(spec WorkerLaunchSpec) *fakeWorker {

@@ -781,8 +781,8 @@ def test_ref_index_dense_sa_list_skips_safe_index_destination_check(
     )
 
     dense_list = job_paths.prepare_submission(
-        find("ref/index"),
-        {"ref": str(fasta), "dense_sa": True, "list_files": True},
+        find("ref/list"),
+        {"ref": str(fasta), "dense_sa": True},
         guard,
         allowed=[str(tmp_path)],
         network="off",

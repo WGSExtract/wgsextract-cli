@@ -244,7 +244,7 @@
   }
 </script>
 
-{#snippet header(heading: string, description?: string, actions?: Snippet)}
+{#snippet header(heading: string, description?: string, actions?: Snippet, showAvatar = true)}
   <header class="heading">
     <div>
       {#if person}
@@ -253,13 +253,17 @@
         </a>
       {/if}
       <div class="task-heading-title">
-        {#if person}<Avatar {person} size={64} class="task-avatar" />{/if}
+        {#if person && showAvatar}<Avatar {person} size={64} class="task-avatar" />{/if}
         <h1 id={headingId} tabindex="-1">{heading}</h1>
       </div>
       {#if description}<p>{description}</p>{/if}
       {@render actions?.()}
     </div>
   </header>
+{/snippet}
+
+{#snippet guidedHeader(heading: string, description: string, actions?: Snippet)}
+  {@render header(heading, description, actions, false)}
 {/snippet}
 
 {#snippet toolArea()}
@@ -344,16 +348,16 @@
 {:else if guidedKind}
   <!-- A link to one of the task's tools opens the full form on its own; the guided page is one click away. -->
   {#if linkedTool}
-    {@render header(task.name, task.about, toolPersonSwitcher)}
+    {@render header(task.name, task.about, toolPersonSwitcher, !canShowHeaderPicker)}
     <a class="back" href={taskHref(task.id, { personSegment: personSlug, fileSegment: fileSlug })}>{t.fewerOptions}</a>
     <div class="linked-options">
       {#key route}<AllOptions open scrollOnMount>{@render toolArea()}</AllOptions>{/key}
     </div>
   {:else}
-    {@render guided(guidedKind, header)}
+    {@render guided(guidedKind, guidedHeader)}
   {/if}
 {:else}
-  {@render header(task.name, task.about, toolPersonSwitcher)}
+  {@render header(task.name, task.about, toolPersonSwitcher, !canShowHeaderPicker)}
   {@render toolArea()}
 {/if}
 

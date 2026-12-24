@@ -95,11 +95,13 @@ for how the report reads them.
 
 #### Heteroplasmy limits: NUMT floor and the circular junction
 
-- **NUMT floor (10%):** mutserve records evidence down to 1% (`--level 0.01`),
-  but calls below **10%** are treated as weak evidence rather than confirmed
-  heteroplasmies. In gnomAD's mtDNA analysis (Laricchia et al., *Genome Res*
-  2022;32:569–582), nuclear copies of mitochondrial DNA (NUMTs) accounted for
-  at least 43% of 1–5% calls and about 1% of 5–10% calls.
+- **NUMT floor (10%):** mutserve records evidence down to 1% (`--level 0.01`).
+  The personal report treats calls below **10%** as weak evidence; the floor
+  does not remove them from the saved VCF and is not a guarantee that a
+  higher-level call is free of NUMT interference. In gnomAD's mtDNA analysis
+  (Laricchia et al., *Genome Res* 2022;32:569–582), nuclear copies of
+  mitochondrial DNA (NUMTs) accounted for at least 43% of 1–5% calls and
+  about 1% of 5–10% calls.
 - **Positions near 1 and 16,569:** mitochondrial DNA is circular, while
   standard alignments map reads onto a linear `chrM` reference without a
   shifted-reference pass. Reads spanning the 16,569→1 junction can fail to
@@ -107,7 +109,11 @@ for how the report reads them.
   sensitivity within ~300 bp of positions 1 and 16,569. When median depth in
   those flanks falls below half the interior median depth (with interior
   depth ≥100×), `lineage mt` emits an `mt_circular_junction_low_depth`
-  warning.
+  warning. This median pools both flanks, so a dip on one side or at just a
+  few positions can go unflagged. Use the per-position depth in the raw table
+  to check a site near either end. The personal report uses local depth:
+  no call at a site with fewer than 100 reads is not evidence that the
+  variant is absent.
 
 ### Closest published mitogenomes
 

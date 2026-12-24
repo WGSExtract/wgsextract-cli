@@ -132,7 +132,7 @@ need the depth of B. C gets A’s first-run simplicity (task pages with
 defaults, fix-it cards) and B’s depth (Advanced on the same page, palette for
 all operations, batch from the library table) while keeping one mental model:
 *my genomes, and what I can do with each*. It also maps cleanly onto the CLI’s
-sample workspace (`library/facts` already indexes a sample’s facts and outputs).
+sample workspace (`library/facts/show` already indexes a sample’s facts and outputs).
 
 Pieces worth borrowing whatever is chosen: A’s wizard for first-run setup
 (already in C), B’s bulk actions on the library table, B’s per-operation form
@@ -141,16 +141,16 @@ generated from the JSON Schema for the Advanced tools page.
 ## 6. Screens and the server API
 
 Operation names are the server’s (`POST /v1/ops/{op}`; list with
-`GET /v1/ops`). Queries (`inspect`, `microarray/identify`, `library/facts`, `ref/status`,
-`ref/list`, `library/examples`, `tools/check`) answer at once;
+`GET /v1/ops`). Queries (`inspect`, `microarray/identify`, `library/facts/show`, `ref/status`,
+`ref/list`, `library/examples/list`, `tools/check`) answer at once;
 everything else is a job followed with `GET /v1/jobs/{id}/events` (SSE).
 
 | Screen | Reads | Starts | Notes |
 | --- | --- | --- | --- |
-| First-run setup | `tools/check`, `ref/list`, `library/examples` | `ref/get`, `library/examples` | Workspace choice writes config; `data get bootstrap` is CLI-only by design |
-| My genomes (home) | `library/facts` per genome, `GET /v1/jobs?status=` | — | **Gap:** no “list the library” op; see below |
+| First-run setup | `tools/check`, `ref/list`, `library/examples/list` | `ref/get`, `library/examples/get` | Workspace choice writes config; `data get bootstrap` is CLI-only by design |
+| My genomes (home) | `library/facts/show` per genome, `GET /v1/jobs?status=` | — | **Gap:** no “list the library” op; see below |
 | Add files | `inspect` (query, cached `.wgse_info.json`), `inspect/build` | `qc/coverage`, `reads/index` | **Gap:** browsing allowed folders from a phone |
-| File detail | `inspect`, `library/facts`, `GET /v1/manifest`, `GET /v1/report` | `qc/coverage`, `report` | Coverage chart from `inspect` (detailed) |
+| File detail | `inspect`, `library/facts/show`, `GET /v1/manifest`, `GET /v1/report` | `qc/coverage`, `report` | Coverage chart from `inspect` (detailed) |
 | DNA-test files | `ref/status` | `microarray` (`formats` from the destination picker), `data/check` if missing | Destination → format keys: GEDmatch `all`, MyHeritage `myheritage_v2`, FTDNA `ftdna_v3`, … |
 | Ancestry & lineage | manifests of earlier runs | `lineage/y`, `lineage/mt`, `lineage/y-str`, `ancestry/admixture` (PR #683), `ancestry/relate` | K=7/K=12 with 95% intervals from `<stem>.ancestry.tsv` |
 | Convert | `ref/status` | `reads/convert`, `call/all` | |

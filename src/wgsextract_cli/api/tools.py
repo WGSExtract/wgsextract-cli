@@ -1,7 +1,7 @@
 """``tools check`` and ``tools list``: which bioinformatics tools this
 installation finds, where, and in what version; ``tools ready`` and
 ``tools needs``: offline readiness and missing prerequisites for a command
-line; ``tools install`` and ``tools remove``: add or remove an optional tool;
+line; ``tools get`` and ``tools remove``: add or remove an optional tool;
 ``tools model clair3-onnx``: export a verified Clair3 checkpoint to ONNX;
 ``tools model deepvariant``: convert Google's DeepVariant WGS model.
 
@@ -24,7 +24,7 @@ own), a ``note`` (how to install it yourself, or why it can't be had), and
 ``used_by``, the commands whose runs need or may use it. A tool installed
 from its official release carries its ``license`` (``name``, ``terms``,
 ``url``) when it has a restrictive one, and ``license_acceptance_required``
-while install needs ``accept_license``. ``details["host"]`` describes this
+while ``get`` needs ``accept_license``. ``details["host"]`` describes this
 computer: ``os``, ``architecture``, ``cpu_threads``, ``cpu_cores``,
 ``memory_total`` and ``memory_available`` (bytes), and ``disks``, each with
 the WGS Extract folders it holds (``used_for``) and its ``free`` and
@@ -47,12 +47,12 @@ names host paths its folder checks can't vet.
 ``needs`` reports the reference genome, annotation data or optional tools a
 command line needs that aren't installed, and the command that installs each.
 
-``install`` downloads and installs the Pixi environment that provides an
+``get`` downloads and installs the Pixi environment that provides an
 optional tool (``pixi install --locked -e <env>``); ``remove`` removes it
 (``pixi clean -e <env>``), and with it the other tools in that environment.
 DISCVRSeq installs as one verified JAR, and PLINK 2 on Windows and Dorado from
 their pinned, verified official releases, into the managed tools folder.
-Dorado's licence allows research use only: install refuses (usage error) until
+Dorado's licence allows research use only: ``get`` refuses (usage error) until
 ``accept_license`` is given. Tools that come with the CLI itself, or that you
 install yourself, are refused with how to get them.
 
@@ -75,7 +75,7 @@ from ._params import Params as Params
 from ._params import param as param
 from ._runtime import CancelToken, ProgressCallback, execute
 from ._specs.tools import ToolsCheckParams as ToolsCheckParams
-from ._specs.tools import ToolsInstallParams as ToolsInstallParams
+from ._specs.tools import ToolsGetParams as ToolsGetParams
 from ._specs.tools import ToolsListParams as ToolsListParams
 from ._specs.tools import ToolsModelDeepvariantParams as ToolsModelDeepvariantParams
 from ._specs.tools import ToolsNeedsParams as ToolsNeedsParams
@@ -136,17 +136,17 @@ def needs(
     return execute(params, run_needs, progress=progress, cancel=cancel, check=check)
 
 
-def install(
-    params: ToolsInstallParams,
+def get(
+    params: ToolsGetParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Install an optional tool's Pixi environment (see ``ToolsInstallParams``)."""
-    from wgsextract_cli.commands.tools._status import run_install
+    """Install an optional tool's Pixi environment (see ``ToolsGetParams``)."""
+    from wgsextract_cli.commands.tools._status import run_get
 
-    return execute(params, run_install, progress=progress, cancel=cancel, check=check)
+    return execute(params, run_get, progress=progress, cancel=cancel, check=check)
 
 
 def remove(
@@ -190,7 +190,7 @@ def model_deepvariant(
 
 __all__ = [
     "ToolsCheckParams",
-    "ToolsInstallParams",
+    "ToolsGetParams",
     "ToolsListParams",
     "ToolsModelClair3OnnxParams",
     "ToolsModelDeepvariantParams",
@@ -198,7 +198,7 @@ __all__ = [
     "ToolsReadyParams",
     "ToolsRemoveParams",
     "check",
-    "install",
+    "get",
     "list",
     "model_clair3_onnx",
     "model_deepvariant",

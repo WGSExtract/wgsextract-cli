@@ -21,26 +21,20 @@ import (
 )
 
 var automaticOriginOps = map[string]struct{}{
-	"data/status": {},
-	"data/list":   {},
-	"ref/status":  {},
-	"ref/list":    {},
-	"tools/list":  {},
+	"data/status":           {},
+	"data/list":             {},
+	"library/examples/list": {},
+	"ref/status":            {},
+	"ref/list":              {},
+	"tools/list":            {},
 }
 
 func isAutomaticOriginOp(op string, params map[string]any) bool {
-	if _, auto := automaticOriginOps[op]; auto {
-		return true
+	if denseSA, _ := params["dense_sa"].(bool); denseSA {
+		return false // Someone asked for a FASTA's dense suffix-array files.
 	}
-	if op != "library/examples" {
-		return false
-	}
-	for _, key := range []string{"download", "install", "delete"} {
-		if v, ok := params[key].(bool); ok && v {
-			return false
-		}
-	}
-	return true
+	_, auto := automaticOriginOps[op]
+	return auto
 }
 
 var allowedOriginSurfaces = map[string]struct{}{

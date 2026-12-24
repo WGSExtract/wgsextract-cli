@@ -410,7 +410,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.sample-facts");
     },
-    ops: ["library/facts", "library/facts/set", "library/facts/unset", "library/facts/detect-sex"],
+    ops: ["library/facts/show", "library/facts/set", "library/facts/unset", "library/facts/detect-sex"],
     keywords: "overrides sex platform workspace",
   },
   {
@@ -450,6 +450,8 @@ const entries = [
       "vcf/index",
       "vcf/compress",
       "ref/index",
+      "ref/list",
+      "ref/remove",
     ],
   },
   {
@@ -598,5 +600,11 @@ export const operationLabels: Record<string, string> = {
   },
   get "ref/index"() {
     return message("next.data.catalog.index-reference-fasta");
+  },
+  get "ref/list"() {
+    return message("next.data.catalog.list-dense-sa");
+  },
+  get "ref/remove"() {
+    return message("next.data.catalog.remove-dense-sa");
   },
 };

@@ -339,7 +339,7 @@ Nanopore devices.
 
 WGS Extract installs Dorado 2.2.0 once you accept that licence: the Tools
 page's Install button asks first, or run
-`wgsextract tools install dorado --accept-license`. Without
+`wgsextract tools get dorado --accept-license`. Without
 `--accept-license` the command shows the licence and downloads nothing. It
 downloads ONT's official release for Linux x64 (about 3.5 GB) or ARM64
 (1.8 GB; ONT's default CUDA 12 build), Apple silicon Macs (52 MB) or

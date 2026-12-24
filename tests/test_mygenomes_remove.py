@@ -29,9 +29,9 @@ def library(tmp_path: Path) -> Path:
 
 
 def _refused_removal(library: Path, entry_id: str) -> str:
-    """Run ``library remove --delete-outputs``; return its refusal."""
+    """Run ``library remove --remove-outputs``; return its refusal."""
     code, result = _cli(
-        "--json", "library", "remove", entry_id, "--delete-outputs",
+        "--json", "library", "remove", entry_id, "--remove-outputs",
         "--mygenomes-library", str(library),
     )  # fmt: skip
     assert code != 0, result
@@ -96,6 +96,6 @@ def test_a_malformed_files_record_makes_the_catalog_unreadable_for_removal(
     with pytest.raises(WGSExtractError, match="unreadable"):
         entry_generated_outputs(loaded)
     with pytest.raises(WGSExtractError, match="unreadable"):
-        remove_entry(loaded, delete_outputs=True)
+        remove_entry(loaded, remove_outputs=True)
     assert "unreadable" in _refused_removal(library, "Jane")
     assert lab_bam.exists()

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -110,6 +110,17 @@ async function eventually(check, ms = 5000, pollMs = 50) {
   for (const end = Date.now() + ms; Date.now() < end && !check();) await pause(pollMs);
 }
 
+/** Replace a file's text without truncating it first, as writeFile does: a watcher flush
+ * still pending from earlier events could count the empty file as an edit of its own. */
+async function overwrite(file, text) {
+  const handle = await open(file, "r+");
+  try {
+    await handle.write(text, 0);
+  } finally {
+    await handle.close();
+  }
+}
+
 function bundleWatchTimings() {
   const isDarwin = process.platform === "darwin";
   const isWin32 = process.platform === "win32";
@@ -189,13 +200,13 @@ test("#2722: watchBundle ignores delayed duplicate and metadata-only notificatio
     // Delayed metadata/duplicate fs.watch notifications and nested dotfiles must not trigger a second reload.
     const later = new Date(Date.now() + 2000);
     await utimes(pageFile, later, later);
-    await writeFile(pageFile, "{}");
+    await overwrite(pageFile, "{}");
     await writeFile(path.join(dir, "pages", ".workspace-sync.json"), "{}");
     await pause(quietMs);
     assert.equal(changes, 1);
 
     // A subsequent real content edit still triggers the next reload.
-    await writeFile(pageFile, '{"title":"Updated"}');
+    await overwrite(pageFile, '{"title":"Updated"}');
     await eventually(() => changes > 1, 5000, pollMs);
     await pause(quietMs);
     assert.equal(changes, 2);

@@ -83,7 +83,7 @@ INSTALL_HINTS = {
     "dorado": "Dorado is ONT's basecaller, licensed under the Oxford Nanopore "
     "Technologies PLC. Public License Version 2.0 for research use only. "
     "On Linux x64 or ARM64, Apple silicon Macs and Windows x64, install it "
-    "from the Tools page or with 'wgsextract tools install dorado "
+    "from the Tools page or with 'wgsextract tools get dorado "
     "--accept-license'. Elsewhere, download the release for your system from "
     "https://github.com/nanoporetech/dorado#installation, unpack it and put its "
     "bin folder on PATH, or set dorado_executable in config.toml (or pass "
@@ -94,21 +94,21 @@ INSTALL_HINTS = {
     "PATH; set deepvariant_weights in config.toml. The Windows x64 package has "
     "not been released yet: build it from its recipe "
     "(native/deepvariant/README.md).",
-    "java17": "Install Java 17 with 'wgsextract tools install java17' (or "
+    "java17": "Install Java 17 with 'wgsextract tools get java17' (or "
     "install OpenJDK 17 yourself and put it on PATH or set java17_executable "
     "in config.toml). Required by DISCVRSeq VariantQC.",
-    "discvrseq": "Install with 'wgsextract tools install discvrseq' (or download "
+    "discvrseq": "Install with 'wgsextract tools get discvrseq' (or download "
     "DISCVRSeq.jar from https://github.com/BimberLab/DISCVRSeq/releases into "
     "jartools, set discvrseq_jar in config.toml, or pass qc vcf --engine variantqc "
     "--discvrseq-jar). Requires Java 17 (java17); optional, used by qc vcf --engine variantqc.",
-    "granite": "Install with 'wgsextract tools install granite' (or install "
+    "granite": "Install with 'wgsextract tools get granite' (or install "
     "granite-suite from https://github.com/dbmi-bgm/granite with "
     "'pip install granite-suite' and put granite on PATH, or set "
     "granite_executable in config.toml / pass qc vcf --engine granite --granite-path). "
     "Optional, used by qc vcf --engine granite.",
     "rgatk": "rgatk is a fast, Java-free Rust replacement for the GATK/Picard "
     "tools WGS Extract uses (MarkDuplicates, HaplotypeCaller, GenotypeGVCFs), "
-    "licensed under GPL-3.0-or-later. Install with 'wgsextract tools install "
+    "licensed under GPL-3.0-or-later. Install with 'wgsextract tools get "
     "rgatk', or download a release from https://github.com/teepean/rgatk/releases "
     "and put it on PATH or set rgatk_executable in config.toml.",
 }

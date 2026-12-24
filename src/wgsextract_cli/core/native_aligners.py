@@ -5,7 +5,8 @@ wgse-bwa-mem3 (bwa-mem3) writes bwa's or bwa-mem2's exact records with
 all of them are built, and all but wgse-minimap2 can also run on the Metal GPU;
 on Linux, wgse-bwa is, and on x86-64 wgse-bwa-mem3 and wgse-minimap2 too, all of
 which can also run on an NVIDIA GPU (CUDA) there. On Windows x86-64, wgse-bwa
-and wgse-minimap2 support CPU and CUDA. Builds are used when installed;
+and wgse-minimap2 support CPU and CUDA. Windows x64 (AVX2) and ARM64
+also have experimental CPU builds of bwa-mem3. Builds are used when installed;
 they are never installed here.
 
 Tools are asked what they can do (``capabilities --json``), and anything
@@ -339,8 +340,13 @@ class AlignerCommand:
             if self.dense_sa
             else ""
         )
+        status = (
+            " (Experimental)"
+            if self.native.tool == "bwa-mem3" and platform.system() == "Windows"
+            else ""
+        )
         logging.info(
-            f"Aligning with {self.native.binary} {self.native.version}{options} on "
+            f"Aligning with {self.native.binary} {self.native.version}{status}{options} on "
             f"{backend} ({self.native.path}); its alignments are {output}.{dense}"
         )
 
@@ -393,6 +399,12 @@ def on_windows_x64() -> bool:
         return False
 
 
+def windows_mem3() -> bool:
+    return platform.system() == "Windows" and (
+        platform.machine().lower() in {"arm64", "aarch64"} or on_windows_x64()
+    )
+
+
 def _is_packaged(binary: str, path: str) -> bool:
     return (
         binary in MAC_PACKAGES
@@ -422,7 +434,9 @@ def platform_binaries() -> dict[str, str]:
     if apple_silicon():
         return BINARIES
     if on_windows_x64():
-        return {tool: BINARIES[tool] for tool in ("bwa", "minimap2")}
+        return {tool: BINARIES[tool] for tool in ("bwa", "bwa-mem3", "minimap2")}
+    if windows_mem3():
+        return {"bwa-mem3": BINARIES["bwa-mem3"]}
     if platform.system() != "Linux":
         return {}
     machine = platform.machine().lower()
@@ -515,6 +529,8 @@ def _check(tool: str, binary: str, path: str) -> NativeAligner:
             f"it reports engine {document.get('engine')!r}, not {tool}"
         )
     if document.get("cpu_available") is not True:
+        if windows and tool == "bwa-mem3":
+            raise NativeAlignerUnusable("bwa-mem3 needs AVX2 on Windows x64")
         raise NativeAlignerUnusable("it reports no CPU backend")
     version = document.get("version")
     parsed = _version_tuple(version)
@@ -527,7 +543,9 @@ def _check(tool: str, binary: str, path: str) -> NativeAligner:
     return NativeAligner(
         tool=tool,
         binary=binary,
-        command=path if windows or _is_packaged(binary, path) else binary,
+        command=path
+        if platform.system() == "Windows" or _is_packaged(binary, path)
+        else binary,
         path=path,
         version=str(version),
         engine_version=str(document.get("engine_version") or ""),
@@ -539,8 +557,10 @@ def _check(tool: str, binary: str, path: str) -> NativeAligner:
 
 def find_compact_mem3(setting: str | None) -> NativeAligner | None:
     """The optional CPU-only mapper uses the upstream version command."""
+    windows = windows_mem3()
     if native_setting(setting) == "off" or not (
         apple_silicon()
+        or windows
         or platform.system() == "Linux"
         and platform.machine().lower() in {"x86_64", "amd64", "aarch64", "arm64"}
     ):
@@ -549,7 +569,12 @@ def find_compact_mem3(setting: str | None) -> NativeAligner | None:
     if not path:
         return None
     try:
+        if windows:
+            _check("bwa-mem3", BINARIES["bwa-mem3"], path)
         result = run_captured([path, "version"], timeout=_PROBE_TIMEOUT_SECONDS)
+    except NativeAlignerUnusable as error:
+        logging.warning("Skipping %s: %s.", path, error)
+        return None
     except (OSError, subprocess.TimeoutExpired) as error:
         logging.warning("Cannot run %s version: %s", path, error)
         return None
@@ -570,7 +595,7 @@ def find_compact_mem3(setting: str | None) -> NativeAligner | None:
 
 def find_bwa_mem3(setting: str | None, *, instead: str) -> NativeAligner | None:
     """The bwa-mem3 that can stand in for upstream ``instead`` (bwa, or
-    bwa-mem2 if it fixes_mem2_start) with ``--compat``, or None: wgse-bwa-mem3 on Apple Silicon and
+    bwa-mem2 if it fixes_mem2_start) with ``--compat``, or None: wgse-bwa-mem3 on Windows, Apple Silicon and
     Linux x86-64 (find_native_aligner), else on Linux Bioconda's bwa-mem3
     (its own Pixi environment, #591), which has the same output modes (#672).
     Off with native_aligners off, like the builds."""

@@ -29,6 +29,8 @@ See docs/ancestry.md.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy"]
+
 import io
 import logging
 import re

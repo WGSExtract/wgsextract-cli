@@ -24,6 +24,7 @@ src/wgsextract_cli/assets/resource_terms/** -text
 packaging/windows/recipes/**/*.patch -text -whitespace
 native/clair3/patches/*.patch -text -whitespace
 native/deepvariant/**/*.patch -text -whitespace
+native/bwa-mem3/compact/*.patch -text -whitespace
 
 # Bundled catalogs are pinned by SHA-256 (provenance.json).
 src/wgsextract_cli/commands/health/str_catalog/* text eol=lf

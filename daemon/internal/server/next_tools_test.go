@@ -52,7 +52,7 @@ func TestHandleNextToolsStreamsNDJSONProgress(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs/deps-job-1/events":
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("event: progress\ndata: {\"type\":\"progress\",\"stage\":\"probe\",\"step\":\"mandatory\",\"message\":\"Checking mandatory tools (3/6)\",\"fraction\":0.5}\n\n"))
+			_, _ = w.Write([]byte("event: progress\ndata: {\"type\":\"progress\",\"stage\":\"probe\",\ndata: \"step\":\"mandatory\",\"message\":\"Checking mandatory tools (3/6)\",\"fraction\":0.5}\n\n"))
 			_, _ = w.Write([]byte("event: progress\ndata: {\"type\":\"progress\",\"stage\":\"probe\",\"step\":\"optional\",\"message\":\"Checking optional tools (6/6)\",\"fraction\":1.0}\n\n"))
 			_, _ = w.Write([]byte("event: status\ndata: {\"type\":\"status\",\"status\":\"succeeded\"}\n\n"))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs":

@@ -101,7 +101,7 @@ update them by running the installer again as an administrator. Add
 `--enable-long-paths` to also turn on Windows long paths (`LongPathsEnabled`)
 for programs that support them; the install itself keeps its paths short.
 
-The tools from `windows-tools-16` open files and folders with accented and
+The tools from `windows-tools-17` open files and folders with accented and
 non-Latin names on Windows 10 version 1903 or later, without changing any
 setting. Paths of 260 characters or more also need an administrator to enable
 Windows long paths (`LongPathsEnabled`). Keep installation and CRAM reference
@@ -500,7 +500,7 @@ the bwa-mem2 index for your reference, run:
 pixi run wgsextract ref index --aligner bwa-mem2 --ref C:\path\to\reference.fa
 ```
 
-The pinned bwa-mem2 `2.3-wgse_3` package from `windows-tools-16` supports
+The pinned bwa-mem2 `2.3-wgse_4` package from `windows-tools-17` supports
 native full-human index construction. It includes the fixes for large-transfer
 and 64-bit-offset corruption tracked in [#264](https://github.com/WGSExtract/wgsextract-cli/issues/264),
 first verified with `windows-tools-8`.
@@ -519,10 +519,23 @@ needed for reads, sorting and Windows. The CLI checks the reference's memory
 estimate before choosing it. `--aligner bwa` selects the lower-memory option;
 `--aligner bwa-mem2` selects bwa-mem2 explicitly.
 
+### Experimental bwa-mem3
+
+The `wgse-bwa-mem3` Windows package is an unpublished candidate. It runs
+on the CPU: ARM64 uses NEON, and x64 needs AVX2 and uses AVX-512BW when
+available. On older x64 computers, leave `--aligner auto` selected to
+keep using bwa-mem2 or bwa.
+
+With the candidate on `PATH`, `reads align` and `reads realign` can use
+`wgse-bwa-mem3.exe` with an existing BWA-MEM2 index. The compact mapper
+supports only BWA-compatible records when the standard mapper needs too
+much memory. Use `--native-aligners off` to disable these builds.
+Whole-genome qualification is still in progress.
+
 ### wgse-bwa and optional NVIDIA CUDA
 
 The default Pixi environment on Windows x86-64 includes `wgse-bwa` from
-[`windows-tools-16`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-16).
+[`windows-tools-17`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-17).
 When BWA is selected, `reads align` and `reads realign` use the validated `wgse-bwa.exe`
 from the environment. No manual PATH or configuration changes are needed.
 Run `pixi run wgsextract tools check --tool wgse-bwa` to see the installed path.
@@ -570,7 +583,7 @@ identical decoded BAM records: 99.81% mapped and 99.12% properly paired.
 ### wgse-minimap2 for long reads
 
 The default Pixi environment on Windows x86-64 includes `wgse-minimap2` from
-[`windows-tools-16`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-16).
+[`windows-tools-17`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-17).
 With `native_aligners = "auto"`, `reads align` and `reads realign` use it instead of
 stock minimap2 for long reads. No manual PATH or configuration changes are
 needed. Run `pixi run wgsextract tools check --tool wgse-minimap2` to see the

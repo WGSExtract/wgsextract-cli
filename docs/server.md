@@ -76,8 +76,8 @@ you start yourself:
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
   `--allow-destructive`: `reads unindex`, `library facts unset`,
-  `bam remove-source`, `ref remove`, and `data get gene-map`,
-  `ref index --dense-sa` and `library examples --test-genome` with `delete`. Over MCP, `reads_unindex`, `library_facts_unset`,
+  `bam remove-source`, `ref remove`, `data remove`,
+  `library examples remove`, and `library remove` with `remove_outputs`. Over MCP, `reads_unindex`, `library_facts_unset`,
   `bam_remove_source` and `ref_remove` are offered only then, and their tools carry
   `destructiveHint`.
   Regenerating a command's own outputs (`restart`, `force_*`) isn't
@@ -213,7 +213,7 @@ external locations or replace config values.
 | `GET` / `HEAD` `/v1/viewer-file?path=` | Read a guarded file or byte range, only with `server.viewer_files = true` |
 
 Review a download with `{"kind":"reference","id":"hs38"}` or with
-`kind: "example"` and an ID from `library/examples`. The review reports
+`kind: "example"` and an ID from `library/examples/list`. The review reports
 possible source origins, files, destination folders, and a cached byte estimate
 or `null`. It sends no requests to those sources. To start, send the same
 selection with the returned `plan`, `network: "low"` or `"full"`,
@@ -238,7 +238,7 @@ with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
-`microarray/identify`, `call/small`, `lineage/mt`, `library/facts`. Parameters
+`microarray/identify`, `call/small`, `lineage/mt`, `library/facts/show`. Parameters
 are the API's Params fields, for example:
 
 ```sh
@@ -1081,12 +1081,12 @@ curl -H "Authorization: ******" \
   the resend is refused, changing folders still uses the same ID, so a late
   original attempt cannot create two jobs.
 
-- **Queries and jobs.** Quick queries (`inspect`, `microarray/identify`, `library/facts`,
+- **Queries and jobs.** Quick queries (`inspect`, `microarray/identify`, `library/facts/show`,
   `ref/status`, `ref/list`) start at once. Analysis jobs and dedicated
   downloads have independent limits (`--max-jobs`, default 1, and
   `--max-downloads`, default 3). The job response and both job listings mark
   dedicated downloads with `"lane": "download"`. These include explicit catalog
-  installs (`ref/get`, `data/get`, `library/examples`) and
+  installs (`ref/get`, `data/get`, `library/examples/get`) and
   dedicated resource fetches (for example `data/get` with `download: true`).
   Local indexing, imports, deletion and analysis that may fetch prerequisites
   stay in the analysis lane. An install can still verify and prepare its own
@@ -1407,7 +1407,7 @@ example:
 ```
 
 Tools are named after the operations, with `_` between words: `info`,
-`microarray_identify`, `lookup_variant`, `library_facts`, and with `--allow-jobs` also `call_small`,
+`microarray_identify`, `lookup_variant`, `library_facts_show`, and with `--allow-jobs` also `call_small`,
 `lineage_mt` and the others. Each tool's input schema is its
 Params' JSON Schema. These tools are always offered:
 

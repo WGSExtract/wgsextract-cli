@@ -928,7 +928,8 @@ func SupportsStepResume(params map[string]any) bool {
 
 var (
 	downloadInstallers = map[string]struct{}{
-		"ref/get": {},
+		"library/examples/get": {},
+		"ref/get":              {},
 	}
 	readsExtractPresets = map[string]struct{}{
 		"mt":       {},
@@ -970,19 +971,13 @@ func IsDownload(op string, params map[string]any) bool {
 		}
 		return true
 	}
-	if op == "library/examples" {
-		if boolParam(params, "test_genome") {
-			return boolParam(params, "install")
-		}
-		return boolParam(params, "download")
-	}
 	return false
 }
 
 // JobDeletesData reports whether op/params delete user or reference data, matching operations.py.
 func JobDeletesData(op string, params map[string]any) bool {
 	switch op {
-	case RemoveSourceOp, ReferenceRemovalOp, "data/remove":
+	case RemoveSourceOp, ReferenceRemovalOp, "data/remove", "library/examples/remove":
 		return true
 	}
 	if boolParam(params, "delete") {
@@ -1147,20 +1142,11 @@ func recipeSelector(op string, params map[string]any) string {
 		if boolParam(params, "quick") {
 			return "quick"
 		}
-	case "library/examples":
+	case "library/examples/list", "library/examples/get", "library/examples/remove":
 		if boolParam(params, "test_genome") {
-			if boolParam(params, "delete") {
-				return "test-genome-delete"
-			}
-			if boolParam(params, "install") {
-				return "test-genome-install"
-			}
-			return "test-genome-status"
+			return "test-genome"
 		}
-		if boolParam(params, "download") {
-			return "download"
-		}
-	case "ref/index":
+	case "ref/index", "ref/list", "ref/remove":
 		if boolParam(params, "dense_sa") {
 			return "dense-sa"
 		}

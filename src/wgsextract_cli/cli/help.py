@@ -68,6 +68,7 @@ TIER_TITLES = {
     ADVANCED: "Advanced",
 }
 _NAME_WIDTH = 16
+COMMAND_METAVAR = "<command>"
 INDEX_WIDTH = 100
 _TOP_ORDER = {command.name: index for index, command in enumerate(COMMAND_TIERS)}
 _TOP_SUMMARY = {command.name: command.summary for command in COMMAND_TIERS}
@@ -178,7 +179,7 @@ def apply_help_metadata(parser: argparse.ArgumentParser, prefix: str = "") -> No
     for action in parser._actions:
         if not isinstance(action, argparse._SubParsersAction):
             continue
-        action.metavar = "<command>"
+        action.metavar = COMMAND_METAVAR
         group_tier = command_tier(prefix) if prefix else None
         tiers: dict[str, str] = {}
         for choice in action._choices_actions:
@@ -642,8 +643,14 @@ def run_help(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     try:
         target = resolve_command(parser, topic)
     except ValueError as error:
+        from wgsextract_cli.core.command_migration import RENAMED_COMMANDS
+
         message = str(error)
-        if len(topic) == 1:
+        if current := RENAMED_COMMANDS.get(" ".join(topic)):
+            message = (
+                f"'{' '.join(topic)}' was renamed. Use 'wgsextract help {current}'."
+            )
+        elif len(topic) == 1:
             from wgsextract_cli.commands._help_topics import HELP_TOPICS
 
             hint = did_you_mean(topic[0], ["topics", *HELP_TOPICS, *_top_names(parser)])

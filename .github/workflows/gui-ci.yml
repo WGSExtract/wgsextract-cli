@@ -218,9 +218,19 @@ jobs:
         working-directory: gui/next
         env:
           BROWSER_SHARD: ${{ matrix.shard }}/2
+          WGSE_KEEP_PLAN_REPORTS: ${{ github.event_name != 'pull_request' && '1' || '0' }}
         # Keep in step with test:browser in package.json; npm would append
         # --test-shard after the file pattern, where Node ignores it.
         run: node --test --test-timeout=120000 --test-concurrency=1 --test-shard="$BROWSER_SHARD" "tests/*.browser.mjs"
+
+      - name: Upload offline New UI scenario reports
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: new-ui-offline-scenarios-shard-${{ matrix.shard }}
+          path: out/next-test-plans/browser-all-*/
+          if-no-files-found: ignore
+          retention-days: 7
 
   next-browser-daemon:
     needs: changes

@@ -31,7 +31,7 @@ pixi run wgsextract dev benchmark --profile smoke --suite core --outdir out/benc
 The default is synthetic; `--dataset real` is the release-backed mini-genome,
 while `real-1x`/`real-30x` use public WGS data. HTTP downloads resume
 `.partial` files and publish only after completion and available checksum
-verification. `library examples --download` shares this downloader; FTP/Aspera
+verification. `library examples get` shares this downloader; FTP/Aspera
 keep their specialized transports. See [download safety](reference-genomes.md#download-safety).
 Keep larger runs last and budget CPU, RAM and disk first.
 

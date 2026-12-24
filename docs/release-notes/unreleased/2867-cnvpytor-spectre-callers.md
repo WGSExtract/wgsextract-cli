@@ -6,4 +6,4 @@
   with optional `--vcf-input` SNVs for LOH), mirroring `call sv` with
   automatic long-read detection (`--ont`, `--pacbio`, `--long-read`) and
   `call all --cnv-caller`. Install the opt-in environments with
-  `wgsextract tools install cnvpytor` or `wgsextract tools install spectre`.
+  `wgsextract tools get cnvpytor` or `wgsextract tools get spectre`.

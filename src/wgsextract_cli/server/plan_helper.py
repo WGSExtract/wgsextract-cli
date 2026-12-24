@@ -507,19 +507,9 @@ def _serialize_submission(
                 op, sub.values, ctx.default_outdir, read_only=read_only
             )
         )
-    kind = (
-        "job"
-        if op.name == "library/examples"
-        and (
-            sub.values.get("download")
-            or sub.values.get("install")
-            or sub.values.get("delete")
-        )
-        else op.kind
-    )
     payload: dict[str, Any] = {
         "op": op.name,
-        "kind": kind,
+        "kind": op.kind,
         "params": sub.values,
         "outdir": sub.outdir,
         "write_folders": write_folders,

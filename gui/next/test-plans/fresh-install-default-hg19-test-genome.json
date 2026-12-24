@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "fresh-install-default-hg19-test-genome",
   "title": "Fresh install — default tools with hg19 and downloaded benchmark genome",
-  "description": "Partial Classic execution parity: setup, downloads, inventory and selected QC, extraction, microarray and variant jobs; conversion, alignment, trio, mtDNA haplogroup and unindex steps are navigation/schema checks only, not executed workflows.",
+  "description": "Partial Classic execution parity: setup, downloads, inventory, QC, conversion, alignment, extraction, microarray, variant and index jobs.",
   "classicSource": "gui/examples/WGSExtract/test-plans/fresh-install-default-hg19-test-genome.json",
   "requiresNetwork": true,
   "inputs": {
@@ -28,6 +28,8 @@
       "bam_path",
       "cram_path",
       "vcf_path",
+      "trio_mother",
+      "trio_father",
       "fastq_r1",
       "fastq_r2",
       "ref_fasta",
@@ -37,7 +39,11 @@
       "extract_region",
       "vcf_filter_expr"
     ],
-    "required": []
+    "required": ["trio_mother", "trio_father"],
+    "defaults": {
+      "trio_mother": "{{workspace}}/fixtures/mother.vcf.gz",
+      "trio_father": "{{workspace}}/fixtures/father.vcf.gz"
+    }
   },
   "steps": [
     {
@@ -53,7 +59,7 @@
       "title": "Review consent and install small test genome",
       "kind": "reference-action",
       "route": "/next/references/examples",
-      "op": "library/examples",
+      "op": "library/examples/get",
       "dependsOn": ["fresh-install-setup"],
       "requiresNetwork": true,
       "consent": {
@@ -71,7 +77,7 @@
       ],
       "assertions": [
         { "type": "heading", "name": "Datasets" },
-        { "type": "api-op", "op": "library/examples", "status": "succeeded" }
+        { "type": "api-op", "op": "library/examples/get", "status": "succeeded" }
       ],
       "timeoutMs": 60000
     },
@@ -171,8 +177,21 @@
       "timeoutMs": 60000
     },
     {
-      "id": "coverage-sample-and-full",
-      "title": "Run quick coverage estimate and detailed coverage",
+      "id": "coverage-sample",
+      "title": "Run quick coverage estimate",
+      "kind": "task",
+      "route": "/next/task/check?tool=coverage-sample&op=qc%2Fcoverage",
+      "op": "qc/coverage",
+      "dependsOn": ["inspect-bam"],
+      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}", "quick": true },
+      "presetParams": ["quick"],
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [{ "type": "api-op", "op": "qc/coverage", "status": "succeeded" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "coverage-full",
+      "title": "Run detailed coverage",
       "kind": "task",
       "route": "/next/task/check?tool=coverage&op=qc%2Fcoverage",
       "op": "qc/coverage",
@@ -187,12 +206,28 @@
     },
     {
       "id": "convert-bam-cram",
-      "title": "Open the alignment conversion page (reads/convert)",
+      "title": "Convert BAM to CRAM",
       "kind": "task",
-      "route": "/next/task/convert",
+      "route": "/next/task/convert?tool=convert-format&op=reads%2Fconvert&selector=cram",
       "op": "reads/convert",
       "dependsOn": ["inspect-bam"],
-      "assertions": [{ "type": "heading", "name": "Convert" }, { "type": "no-horizontal-overflow" }],
+      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}", "to": "cram" },
+      "presetParams": ["to"],
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [{ "type": "api-op", "op": "reads/convert", "status": "succeeded" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "convert-cram-bam",
+      "title": "Convert CRAM to BAM",
+      "kind": "task",
+      "route": "/next/task/convert?tool=convert-format&op=reads%2Fconvert&selector=bam",
+      "op": "reads/convert",
+      "dependsOn": ["inspect-bam"],
+      "params": { "input": "{{input.cram_path}}", "ref": "{{input.ref_fasta}}", "to": "bam" },
+      "presetParams": ["to"],
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [{ "type": "api-op", "op": "reads/convert", "status": "succeeded" }],
       "timeoutMs": 60000
     },
     {
@@ -209,29 +244,35 @@
     },
     {
       "id": "realign-and-align-reads",
-      "title": "Check realignment and FASTQ alignment routes",
+      "title": "Realign CRAM reads",
       "kind": "task",
       "route": "/next/task/align?tool=realign",
       "op": "reads/realign",
       "dependsOn": ["verify-hg19"],
       "params": { "input": "{{input.cram_path}}", "ref": "{{input.ref_fasta}}" },
-      "actions": [{ "type": "check-inputs" }],
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
         { "type": "heading", "name": "Align to a reference" },
-        { "type": "api-op", "op": "reads/realign", "status": "ok" }
+        { "type": "api-op", "op": "reads/realign", "status": "succeeded" }
       ],
       "timeoutMs": 60000
     },
     {
       "id": "align-fastq",
-      "title": "Open FASTQ alignment form",
+      "title": "Align paired FASTQ reads",
       "kind": "task",
       "route": "/next/task/align?tool=align",
       "op": "reads/align",
       "dependsOn": ["verify-hg19"],
+      "params": { "r1": "{{input.fastq_r1}}", "r2": "{{input.fastq_r2}}", "ref": "{{input.ref_fasta}}" },
+      "actions": [
+        { "type": "click", "text": "Paired-end", "exact": true },
+        { "type": "check-inputs" },
+        { "type": "submit-task" }
+      ],
       "assertions": [
         { "type": "heading", "name": "Align to a reference" },
-        { "type": "api-op", "op": "reads/align", "status": "ok" }
+        { "type": "api-op", "op": "reads/align", "status": "succeeded" }
       ],
       "timeoutMs": 60000
     },
@@ -261,16 +302,16 @@
     },
     {
       "id": "extract-regions-and-subset",
-      "title": "Extract custom/mt/Y regions and random read subset",
+      "title": "Extract reads in a custom region",
       "kind": "task",
       "route": "/next/task/extract?tool=region",
       "op": "reads/extract",
       "dependsOn": ["inspect-bam"],
       "params": { "input": "{{input.bam_path}}", "region": "{{input.extract_region}}" },
-      "actions": [{ "type": "check-inputs" }],
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
         { "type": "heading", "name": "Extract part of a genome" },
-        { "type": "api-op", "op": "reads/extract", "status": "ok" }
+        { "type": "api-op", "op": "reads/extract", "status": "succeeded" }
       ],
       "timeoutMs": 60000
     },
@@ -321,26 +362,40 @@
     },
     {
       "id": "call-structural-variants",
-      "title": "Check structural variant calling (call/sv)",
+      "title": "Call structural variants with DELLY",
       "kind": "task",
       "route": "/next/task/variants?tool=structural-variants",
       "op": "call/sv",
       "dependsOn": ["inspect-bam"],
-      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}" },
-      "actions": [{ "type": "check-inputs" }],
-      "assertions": [{ "type": "api-op", "op": "call/sv", "status": "ok" }],
+      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}", "caller": "delly" },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [{ "type": "api-op", "op": "call/sv", "status": "succeeded" }],
       "timeoutMs": 60000
     },
     {
       "id": "call-small-freebayes",
-      "title": "Check small-variant caller form (call/small)",
+      "title": "Call small variants with FreeBayes",
       "kind": "task",
       "route": "/next/task/variants?tool=freebayes",
       "op": "call/small",
       "dependsOn": ["inspect-bam"],
-      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}" },
-      "actions": [{ "type": "check-inputs" }],
-      "assertions": [{ "type": "api-op", "op": "call/small", "status": "ok" }],
+      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}", "caller": "freebayes" },
+      "presetParams": ["caller"],
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [{ "type": "api-op", "op": "call/small", "status": "succeeded" }],
+      "timeoutMs": 60000
+    },
+    {
+      "id": "call-small-gatk",
+      "title": "Call small variants with GATK",
+      "kind": "task",
+      "route": "/next/task/variants?tool=gatk",
+      "op": "call/small",
+      "dependsOn": ["inspect-bam"],
+      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}", "caller": "gatk" },
+      "presetParams": ["caller"],
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
+      "assertions": [{ "type": "api-op", "op": "call/small", "status": "succeeded" }],
       "timeoutMs": 60000
     },
     {
@@ -372,38 +427,55 @@
     },
     {
       "id": "trio-analysis",
-      "title": "Open Family trio analysis (vcf/trio)",
+      "title": "Run family trio analysis",
       "kind": "task",
       "route": "/next/task/trio",
       "op": "vcf/trio",
       "dependsOn": ["call-variants"],
+      "params": {
+        "proband": "{{input.vcf_path}}",
+        "mother": "{{input.trio_mother}}",
+        "father": "{{input.trio_father}}"
+      },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
         { "type": "heading", "name": "Family trio" },
-        { "type": "api-op", "op": "vcf/trio", "status": "ok" }
+        { "type": "api-op", "op": "vcf/trio", "status": "succeeded" }
       ],
       "timeoutMs": 60000
     },
     {
       "id": "mt-haplogroup",
-      "title": "Open mtDNA haplogroup analysis (lineage/mt)",
+      "title": "Run mtDNA haplogroup analysis from VCF",
       "kind": "task",
       "route": "/next/task/haplogroups?tool=mt-haplogroup",
       "op": "lineage/mt",
       "dependsOn": ["download-test-genome"],
+      "params": { "input": "{{input.vcf_path}}" },
+      "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
         { "type": "heading", "name": "Haplogroups and Ancestral Roots" },
-        { "type": "no-horizontal-overflow" }
+        { "type": "api-op", "op": "lineage/mt", "status": "succeeded" }
       ],
       "timeoutMs": 60000
     },
     {
       "id": "unindex-alignment",
-      "title": "Open alignment unsort/unindex tools (reads/unsort)",
+      "title": "Remove the BAM index",
       "kind": "task",
-      "route": "/next/task/indexes?tool=sort-index&op=reads%2Funsort",
-      "op": "reads/unsort",
+      "route": "/next/task/indexes?tool=sort-index&op=reads%2Funindex",
+      "op": "reads/unindex",
       "dependsOn": ["sort-and-index-bam"],
-      "assertions": [{ "type": "api-op", "op": "reads/unsort", "status": "ok" }],
+      "params": { "input": "{{input.bam_path}}" },
+      "actions": [
+        { "type": "check-inputs" },
+        {
+          "type": "submit-task",
+          "dialogName": "Confirm: Remove alignment index",
+          "confirmName": "Remove alignment index"
+        }
+      ],
+      "assertions": [{ "type": "api-op", "op": "reads/unindex", "status": "succeeded" }],
       "timeoutMs": 60000
     },
     {
@@ -412,6 +484,7 @@
       "kind": "navigate",
       "route": "/next/jobs",
       "dependsOn": ["microarray-from-vcf", "vcf-quality-check"],
+      "actions": [{ "type": "click", "role": "button", "name": "older jobs" }],
       "assertions": [
         { "type": "heading", "name": "Jobs" },
         { "type": "no-horizontal-overflow" },
