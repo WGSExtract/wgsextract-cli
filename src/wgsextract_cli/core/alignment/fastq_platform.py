@@ -1,9 +1,7 @@
 """Conservative platform evidence from a bounded FASTQ prefix."""
 
 import hashlib
-import os
 import re
-from functools import lru_cache
 from statistics import median, quantiles
 from typing import NamedTuple
 
@@ -32,12 +30,8 @@ class FastqSampleLimit(ValueError):
 
 
 def fastq_evidence_fingerprint(path: str) -> str:
-    info = os.stat(path)
-    return _evidence_fingerprint(path, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-
-
-@lru_cache(maxsize=128)
-def _evidence_fingerprint(path: str, size: int, mtime: int, ctime: int) -> str:
+    # Hash only the bounded prefix. Stat timestamps can miss an in-place
+    # rewrite, particularly on Windows where ctime is the creation time.
     with open(path, "rb") as stream:
         compressed = stream.read(2) == b"\x1f\x8b"
         stream.seek(0)
@@ -47,8 +41,7 @@ def _evidence_fingerprint(path: str, size: int, mtime: int, ctime: int) -> str:
     return "sha256:" + hashlib.sha256(prefix).hexdigest()
 
 
-@lru_cache(maxsize=128)
-def fastq_sequencer(path: str, size: int, mtime: int, ctime: int) -> str | None:
+def fastq_sequencer(path: str) -> str | None:
     """Recognize the first name without parsing any sequence/quality records."""
     data, _consumed, _exact, _size = _decoded_prefix(path, decoded_limit=1024)
     lines = data.splitlines()
@@ -68,11 +61,9 @@ def fastq_sequencer(path: str, size: int, mtime: int, ctime: int) -> str | None:
     return None
 
 
-@lru_cache(maxsize=128)
-def fastq_platform(path: str, size: int, mtime: int, ctime: int) -> FastqPlatform:
+def fastq_platform(path: str) -> FastqPlatform:
     """Sample at most 4096 records, 4 MiB compressed / 16 MiB decoded.
 
-    The revision arguments invalidate the cache when a file is replaced.
     No read identifiers, sequences or tag values are retained as provenance.
     """
     data, consumed, exact, _size = _decoded_prefix(path)

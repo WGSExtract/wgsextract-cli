@@ -18,7 +18,7 @@ from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands.alignment.reads import resolve_platform
 from wgsextract_cli.core import sample_workspace
-from wgsextract_cli.core.alignment import sequencing as sequencing
+from wgsextract_cli.core.alignment import fastq_platform, sequencing
 from wgsextract_cli.core.alignment.fastq import validate_fastq
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
@@ -410,6 +410,28 @@ def test_1070_platform_sample_cache_invalidates_for_replaced_fastq(tmp_path):
     assert resolve_platform(None, str(path)) == "pacbio"
     _fastq(path, [f"renamed{i} runid=abc" for i in range(3)])
     assert resolve_platform(None, str(path)) == "ont"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ctime is creation time")
+def test_fastq_evidence_refreshes_after_same_size_rewrite_on_windows(tmp_path):
+    path = _fastq(tmp_path / "reads.fq", ["renamed runid=abc"], lengths=(1000,))
+    fingerprint = fastq_platform.fastq_evidence_fingerprint(str(path))
+    before = path.stat()
+    _fastq(path, ["renamed np=000012"], lengths=(1000,))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    assert fastq_platform.fastq_evidence_fingerprint(str(path)) != fingerprint
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ctime is creation time")
+def test_fastq_platform_refreshes_after_same_size_rewrite_on_windows(tmp_path):
+    path = _fastq(tmp_path / "reads.fq", ["renamed runid=abc"], lengths=(1000,))
+    assert resolve_platform(None, str(path)) == "ont"
+    before = path.stat()
+    _fastq(path, ["renamed np=000012"], lengths=(1000,))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    assert resolve_platform(None, str(path)) == "pacbio"
 
 
 def test_1070_sampling_is_bounded_even_when_later_reads_differ(tmp_path):

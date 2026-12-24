@@ -176,8 +176,7 @@ def input_platform(
     override or the recorded value
     in its sample workspace, else detected (and recorded) from the read groups
     or a bounded FASTQ sample. An override is still checked against that cheap
-    detection, since it picks the aligner presets and calling models. Detection is cached per file revision, not just
-    path (outputs can be replaced in place).
+    detection, since it picks the aligner presets and calling models.
 
     With ``strict``, an undecodable CRAM read-name probe is an error rather than
     "unknown", so alignment never silently falls back to short-read defaults,
@@ -232,14 +231,7 @@ def input_platform(
     if strict and selected is None:
         if statistics is None and not _is_alignment(str(reads)):
             try:
-                path = Path(reads)
-                stat = path.stat()
-                statistics = fastq_platform(
-                    str(path.resolve()),
-                    stat.st_size,
-                    stat.st_mtime_ns,
-                    stat.st_ctime_ns,
-                ).statistics
+                statistics = fastq_platform(str(Path(reads).resolve())).statistics
             except (OSError, EOFError, ValueError, zlib.error):
                 pass  # Full FASTQ validation reports damaged input.
         if statistics and statistics["median_length"] >= LONG_READ_MIN_MEDIAN:
@@ -293,7 +285,7 @@ def _detect_platform(
         stat = path.stat()
     except OSError:
         return None, None
-    platform, method = _input_platform(
+    platform, method, statistics = _input_platform(
         str(path.resolve()),
         str(reference) if reference else None,
         stat.st_size,
@@ -301,15 +293,6 @@ def _detect_platform(
         stat.st_ctime_ns,
         strict,
     )
-    statistics = None
-    if method != _READ_NAME and not _is_alignment(str(path)):
-        try:
-            sample = fastq_platform(
-                str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
-            )
-            statistics = sample.statistics
-        except (OSError, EOFError, ValueError, zlib.error):
-            pass  # A recognized read name needs no sequence/quality inference.
     confidence: sample_workspace.Confidence = (
         "low" if platform is None else "high" if method == _READ_GROUPS else "medium"
     )
@@ -355,8 +338,8 @@ def _input_platform(
     mtime: int,
     ctime: int,
     strict: bool = False,
-) -> tuple[str | None, str | None]:
-    """(platform, how it was found)."""
+) -> tuple[str | None, str | None, dict[str, float] | None]:
+    """(platform, how it was found, statistics from a FASTQ sample)."""
     if path.lower().endswith((".bam", ".cram", ".sam")):
         try:
             platforms = _header_platforms(path, reference, size, mtime, ctime)
@@ -367,7 +350,7 @@ def _input_platform(
             platforms = ()
         if platforms:
             known = len(platforms) == 1 and platforms[0] in _PLATFORMS.values()
-            return platforms[0] if known else None, _READ_GROUPS
+            return platforms[0] if known else None, _READ_GROUPS, None
         try:
             qname = _first_read_name(path, reference, size, mtime, ctime)
         except ProbeError as error:
@@ -379,17 +362,17 @@ def _input_platform(
                     f"paired short-read defaults. {error}"
                 ) from error
             error.warn()
-            return None, None
-        return platform_from_metadata(qname=qname), _READ_NAME
+            return None, None, None
+        return platform_from_metadata(qname=qname), _READ_NAME, None
     if Path(path).is_file():
         try:
-            sequencer = fastq_sequencer(path, size, mtime, ctime)
+            sequencer = fastq_sequencer(path)
         except (OSError, EOFError, ValueError, zlib.error):
             sequencer = None
         if platform := platform_from_metadata(sequencer=sequencer):
-            return platform, _READ_NAME
+            return platform, _READ_NAME, None
         try:
-            sample = fastq_platform(path, size, mtime, ctime)
+            sample = fastq_platform(path)
         except FastqSampleLimit:
             if strict:
                 raise UsageError(
@@ -397,8 +380,8 @@ def _input_platform(
                     "Pass --platform ont, --platform hifi or --platform clr "
                     "(--platform illumina for known short reads)."
                 ) from None
-            return None, None
+            return None, None, None
         except (OSError, EOFError, ValueError, zlib.error):
-            return None, None
-        return sample.platform, sample.method
-    return None, None
+            return None, None, None
+        return sample.platform, sample.method, sample.statistics
+    return None, None, None
