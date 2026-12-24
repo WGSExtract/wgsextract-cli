@@ -180,11 +180,17 @@ function Resolve-InstallPath {
 # replacing a directory between the attribute check and enumeration.
 function Remove-InstallTree {
     param([IO.DirectoryInfo]$Directory, [string]$Kind, [string]$InstallRoot,
-        [string]$InstallId, $InstalledFiles, $Snapshot, [switch]$KeepManifest, [switch]$KeepDirectory)
+        [string]$InstallId, $InstalledFiles, $Snapshot, [switch]$KeepManifest, [switch]$KeepDirectory,
+        [switch]$PythonPackage)
 
     $empty = $true
     $marker = $null
     $inventoryFile = $null
+    $condaMeta = $null
+    $pixiRecord = $null
+    $environment = $Kind -eq "condaEnv"
+    $metadata = $Kind -eq "condaMeta"
+    if ($Kind -in "condaEnv", "condaPackage", "appSource") { $PythonPackage = $true }
     if ([IO.File]::Exists([IO.Path]::Combine($Directory.FullName, ".wgsextract-owner")) -and
         -not (Test-SetupDirectoryOwner $Directory.FullName $InstallId)) {
         Write-Incomplete "Kept $($Directory.FullName): the ownership marker does not match."
@@ -199,6 +205,7 @@ function Remove-InstallTree {
         "appSource" { $InstalledFiles = Get-AppSourceFiles $Directory.FullName; $Kind = "indexed" }
         "condaPackage" { $InstalledFiles = Get-CondaPackageFiles $Directory.FullName; $Kind = "indexed" }
         "condaEnv" { $InstalledFiles = Get-CondaEnvironmentFiles $Directory.FullName; $Kind = "indexed" }
+        "condaMeta" { $Kind = "indexed" }
     }
     foreach ($child in $Directory.EnumerateFileSystemInfos()) {
         if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -207,12 +214,24 @@ function Remove-InstallTree {
             continue
         } elseif ($KeepManifest -and $child.Name -in "install-manifest.json", ".wgsextract-install-id") {
             continue
+        } elseif ($environment -and $child -is [IO.DirectoryInfo] -and $child.Name -eq "conda-meta") {
+            # Retrying a locked package needs both its file lists and the Pixi
+            # record that ties this environment to the app's manifest.
+            $condaMeta = $child
+            continue
+        } elseif ($metadata -and $child -is [IO.FileInfo] -and $child.Name -eq "pixi") {
+            $pixiRecord = $child
+            continue
         } elseif ($child -is [IO.FileInfo] -and $child.Name -ieq ".wgsextract-owner") {
             # Keep the proof of ownership if any sibling has to stay.
             $marker = $child
             continue
         }
-        $childKind = if ($Kind -eq "indexed") {
+        $childKind = if ($PythonPackage -and $child -is [IO.DirectoryInfo] -and $child.Name -eq "__pycache__") {
+            "bytecode"
+        } elseif ($PythonPackage -and $child -is [IO.FileInfo] -and $child.Extension -eq ".pyc") {
+            "file"
+        } elseif ($Kind -eq "indexed") {
             if ($InstalledFiles.Contains($child.FullName)) { "indexed" }
         } else { Get-SetupChildKind $child $Kind $InstallRoot }
         # Setup's initial inventory supplements the live package records.
@@ -225,7 +244,7 @@ function Remove-InstallTree {
             Write-Incomplete "Kept $($child.FullName): not identified as Setup content."
             $empty = $false
         } elseif ($child -is [IO.DirectoryInfo]) {
-            if (-not (Remove-InstallTree $child $childKind $InstallRoot $InstallId $InstalledFiles $Snapshot)) { $empty = $false }
+            if (-not (Remove-InstallTree $child $childKind $InstallRoot $InstallId $InstalledFiles $Snapshot -PythonPackage:$PythonPackage)) { $empty = $false }
         } elseif ($child.Name -eq ".wgsextract-installed-files") {
             $inventoryFile = $child
         } else {
@@ -233,8 +252,15 @@ function Remove-InstallTree {
             $child.Delete()
         }
     }
+    if ($empty -and $condaMeta) {
+        $empty = Remove-InstallTree $condaMeta "condaMeta" $InstallRoot $InstallId $InstalledFiles $Snapshot
+    }
     if ($empty -and -not $KeepManifest -and -not $KeepDirectory) {
         $Directory.Attributes = "Normal"
+        if ($pixiRecord) {
+            if ($pixiRecord.IsReadOnly) { $pixiRecord.IsReadOnly = $false }
+            $pixiRecord.Delete()
+        }
         if ($inventoryFile) { $inventoryFile.Delete() }
         if ($marker) { $marker.Delete() }
         $Directory.Delete()

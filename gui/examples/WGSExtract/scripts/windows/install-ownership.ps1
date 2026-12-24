@@ -66,27 +66,45 @@ function New-SetupDirectory([string]$Path, [string]$InstallId, $Created) {
     return $true
 }
 
+function Write-SetupInventoryEntries([string]$Root, [IO.StreamWriter]$Writer, [string]$Temporary) {
+    $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $pending.Push([IO.DirectoryInfo]::new($Root))
+    while ($pending.Count) {
+        foreach ($child in $pending.Pop().EnumerateFileSystemInfos()) {
+            if ($child.FullName -eq $Temporary -or ($child.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            if ($child -is [IO.DirectoryInfo]) { $pending.Push($child) }
+            $Writer.WriteLine($child.FullName.Substring($Root.Length + 1))
+        }
+    }
+}
+
 # Only for the freshly unpacked archive or cache/env folders created by this
 # Setup. Re-scanning pre-existing directories could adopt users' files.
 function Write-SetupFileInventory([string]$Root, [string]$InstallId) {
-    if ([IO.File]::GetAttributes($Root) -band [IO.FileAttributes]::ReparsePoint) { return }
-    $index = [IO.Path]::Combine($Root, ".wgsextract-installed-files")
-    $stream = [IO.File]::Open($index, "CreateNew", "Write", "None")
+    $temporary = $null
     try {
-        $writer = [IO.StreamWriter]::new($stream)
+        if ([IO.File]::GetAttributes($Root) -band [IO.FileAttributes]::ReparsePoint) { return }
+        $index = [IO.Path]::Combine($Root, ".wgsextract-installed-files")
+        $candidate = [IO.Path]::Combine($Root, [IO.Path]::GetRandomFileName())
+        $stream = [IO.File]::Open($candidate, "CreateNew", "Write", "None")
+        $temporary = $candidate
         try {
-            $writer.WriteLine($InstallId)
-            $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
-            $pending.Push([IO.DirectoryInfo]::new($Root))
-            while ($pending.Count) {
-                foreach ($child in $pending.Pop().EnumerateFileSystemInfos()) {
-                    if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-                    if ($child -is [IO.DirectoryInfo]) { $pending.Push($child) }
-                    $writer.WriteLine($child.FullName.Substring($Root.Length + 1))
-                }
-            }
-        } finally { $writer.Dispose() }
-    } finally { $stream.Dispose() }
+            $writer = [IO.StreamWriter]::new($stream)
+            try {
+                $writer.WriteLine($InstallId)
+                $writer.WriteLine(".wgsextract-installed-files")
+                Write-SetupInventoryEntries $Root $writer $temporary
+            } finally { $writer.Dispose() }
+        } finally { $stream.Dispose() }
+        # Publish only a complete scan. File.Move never replaces an existing record.
+        [IO.File]::Move($temporary, $index)
+    } catch {
+        Write-Warning "Could not record installed files in ${Root}. Setup will continue. Uninstall may keep more files. $_"
+        if ($temporary) {
+            try { [IO.File]::Delete($temporary) }
+            catch { Write-Warning "Could not remove unfinished inventory ${temporary}: $_" }
+        }
+    }
 }
 
 function Initialize-SetupPixiDirectories([string]$Base, [string]$InstallId, $Created) {

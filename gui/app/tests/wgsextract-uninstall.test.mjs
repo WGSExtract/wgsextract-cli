@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -171,6 +171,112 @@ test("legacy environment removal keeps files missing from Conda records", { skip
   assert.ok(existsSync(path.join(env, "bin", "personal.txt")), "deleted an unrecorded file in a recognized environment");
   assert.ok(!existsSync(path.join(env, "bin", "tool.exe")));
   assert.equal(result.status, 2, result.stdout);
+});
+
+function installedPython(t) {
+  const { local, runtime, identity, uninstall } = fixture(t);
+  rmSync(identity);
+  const base = path.join(local, "WGSExtractPixi");
+  const env = path.join(base, "envs", "project", "envs", "default");
+  const meta = path.join(env, "conda-meta");
+  const pkg = path.join(env, "Lib", "site-packages", "demo");
+  mkdirSync(meta, { recursive: true });
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(path.join(meta, "pixi"), JSON.stringify({ manifest_path: path.join(runtime, "app", "pixi.toml") }));
+  writeFileSync(path.join(meta, "demo-1-win_0.json"), JSON.stringify({
+    name: "demo", version: "1", build: "win_0", files: ["Lib/site-packages/demo/lib.py", "zz-locked.dll"],
+  }));
+  writeFileSync(path.join(pkg, "lib.py"), "pass");
+  const locked = path.join(env, "zz-locked.dll");
+  writeFileSync(locked, "installed");
+  const items = [{ type: "directory", path: base }];
+  return { base, meta, pkg, locked, items, uninstall };
+}
+
+test("locked package files leave the environment recognizable on retry", { skip: process.platform !== "win32" || !shell }, (t) => {
+  const { base, meta, locked, items, uninstall } = installedPython(t);
+  const first = uninstall(items, { LOCKED_PACKAGE_FILE: locked }, `
+    $ErrorActionPreference = "Stop"
+    function Start-Sleep {}
+    $handle = [IO.File]::Open($env:LOCKED_PACKAGE_FILE, "Open", "Read", "None")
+    try { & $env:UNINSTALL_SCRIPT } finally { $handle.Dispose() }
+    exit $LASTEXITCODE
+  `);
+  assert.equal(first.status, 2, first.stderr);
+  assert.ok(existsSync(locked));
+  assert.ok(existsSync(path.join(meta, "pixi")), "lost the Pixi recognition record before removing a locked DLL");
+  assert.ok(existsSync(path.join(meta, "demo-1-win_0.json")), "lost the DLL's package record");
+  const retry = uninstall(items);
+  assert.equal(retry.status, 0, retry.stdout + retry.stderr);
+  assert.ok(!existsSync(base));
+});
+
+test("bytecode created after Setup in a recognized Python package is disposable", { skip: !shell }, (t) => {
+  const { base, pkg, items, uninstall } = installedPython(t);
+  mkdirSync(path.join(pkg, "__pycache__"));
+  writeFileSync(path.join(pkg, "__pycache__", "lib.cpython-313.pyc"), "cached");
+  writeFileSync(path.join(pkg, "lib.pyc"), "cached");
+  const result = uninstall(items);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(base));
+});
+
+test("bytecode cleanup leaves personal files and unrelated Python trees intact", { skip: !shell }, (t) => {
+  const { base, pkg, items, uninstall } = installedPython(t);
+  const cache = path.join(pkg, "__pycache__");
+  mkdirSync(cache);
+  writeFileSync(path.join(cache, "lib.cpython-313.pyc"), "cached");
+  writeFileSync(path.join(cache, "notes.txt"), "personal");
+  writeFileSync(path.join(base, "mine.pyc"), "personal");
+  const result = uninstall(items);
+  assert.equal(result.status, 2, result.stdout);
+  assert.ok(!existsSync(path.join(cache, "lib.cpython-313.pyc")));
+  assert.ok(existsSync(path.join(cache, "notes.txt")));
+  assert.ok(existsSync(path.join(base, "mine.pyc")));
+});
+
+test("inventory failure warns and continues Setup without replacing an existing record", { skip: !shell }, (t) => {
+  const { runtime, setup } = fixture(t);
+  const index = path.join(runtime, ".wgsextract-installed-files");
+  writeFileSync(index, "existing record");
+  const output = setup('Write-SetupFileInventory (Split-Path $env:TEST_MANIFEST) $id; "Setup continued"');
+  assert.match(output, /Could not record installed files/);
+  assert.match(output, /Setup continued/);
+  assert.equal(readFileSync(index, "utf8"), "existing record");
+});
+
+test("mid-scan inventory failure leaves no partial record or temporary file", { skip: !shell }, (t) => {
+  const { runtime, setup } = fixture(t);
+  const before = readdirSync(runtime);
+  const output = setup(`
+    function Write-SetupInventoryEntries($Root, $Writer, $Temporary) {
+      $Writer.WriteLine("one file")
+      throw [IO.PathTooLongException]::new("test path too long")
+    }
+    Write-SetupFileInventory (Split-Path $env:TEST_MANIFEST) $id
+    "Setup continued"
+  `);
+  assert.match(output, /Could not record installed files/);
+  assert.match(output, /Setup continued/);
+  assert.deepEqual(readdirSync(runtime), before);
+});
+
+test("a large cache with a long path produces a complete inventory or a nonfatal warning", { skip: !shell }, (t) => {
+  const { runtime, setup } = fixture(t);
+  const deep = path.join(runtime, ...Array.from({ length: 6 }, () => "x".repeat(55)));
+  mkdirSync(deep, { recursive: true });
+  for (let i = 0; i < 512; ++i) writeFileSync(path.join(runtime, `record-${i}`), "");
+  writeFileSync(path.join(deep, "deepest.txt"), "");
+  const output = setup('Write-SetupFileInventory (Split-Path $env:TEST_MANIFEST) $id; "Setup continued"');
+  assert.match(output, /Setup continued/);
+  const index = path.join(runtime, ".wgsextract-installed-files");
+  if (existsSync(index)) {
+    const files = readFileSync(index, "utf8").split(/\r?\n/);
+    assert.equal(files.filter((name) => name.startsWith("record-")).length, 512);
+    assert.ok(files.includes(path.relative(runtime, path.join(deep, "deepest.txt"))));
+  } else {
+    assert.match(output, /Could not record installed files/);
+  }
 });
 
 test("legacy app folder recognition does not authorize personal files", { skip: !shell }, (t) => {
