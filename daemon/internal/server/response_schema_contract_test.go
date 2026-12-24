@@ -145,6 +145,39 @@ func TestNativeDeepScanPreservesEmptyPlan(t *testing.T) {
 	}
 }
 
+func TestNativeQuickScanCancelResponseContract(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+	for _, tc := range []struct {
+		name     string
+		progress map[string]any
+	}{
+		{name: "with progress", progress: map[string]any{"entries": 2, "files": 4, "folders": 1}},
+		{name: "nil progress"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newLibraryScanStore()
+			quick, err := store.RetainQuick(1, nil, tc.progress, "version")
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := quick["scan_id"].(string)
+			cancelled, err := store.Cancel(1, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			writeJSON(rec, http.StatusOK, cancelled)
+			legacy := map[string]any{"scan_id": id, "state": "cancelled", "progress": tc.progress}
+			if tc.progress == nil {
+				// The legacy writer allows null even though the schema requires an object.
+				checkLegacyResponseBytes(t, rec, http.StatusOK, legacy)
+				return
+			}
+			checkNativeResponseBytes(t, defs, "LibraryDeepScan", rec, http.StatusOK, legacy)
+		})
+	}
+}
+
 func TestNativeLibraryImportResponseContract(t *testing.T) {
 	defs := loadServerResponsesSchemaDefs(t)
 	version := strings.Repeat("a", 64)
@@ -165,9 +198,15 @@ func TestNativeLibraryImportResponseContract(t *testing.T) {
 				map[string]any{"version": version, "imported": tc.imported})
 		})
 	}
+	t.Run("null imported", func(t *testing.T) {
+		// A missing or null "imported" helper field reaches the writer as nil.
+		rec := httptest.NewRecorder()
+		writeJSON(rec, http.StatusOK, LibraryImportResult{Version: version})
+		checkLegacyResponseBytes(t, rec, http.StatusOK, map[string]any{"version": version, "imported": nil})
+	})
 }
 
-func checkNativeResponseBytes(t *testing.T, defs map[string]map[string]any, name string, rec *httptest.ResponseRecorder, status int, legacy any) {
+func checkLegacyResponseBytes(t *testing.T, rec *httptest.ResponseRecorder, status int, legacy any) {
 	t.Helper()
 	var want bytes.Buffer
 	if err := json.NewEncoder(&want).Encode(legacy); err != nil {
@@ -176,6 +215,11 @@ func checkNativeResponseBytes(t *testing.T, defs map[string]map[string]any, name
 	if rec.Code != status || !bytes.Equal(rec.Body.Bytes(), want.Bytes()) {
 		t.Fatalf("got %d %q, want %d %q", rec.Code, rec.Body.String(), status, want.String())
 	}
+}
+
+func checkNativeResponseBytes(t *testing.T, defs map[string]map[string]any, name string, rec *httptest.ResponseRecorder, status int, legacy any) {
+	t.Helper()
+	checkLegacyResponseBytes(t, rec, status, legacy)
 	dec := json.NewDecoder(rec.Body)
 	dec.UseNumber()
 	var payload any
