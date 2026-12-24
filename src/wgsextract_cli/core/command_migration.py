@@ -27,6 +27,7 @@ from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import Any
 
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.paths import is_reparse_link
 from wgsextract_cli.core.sample_workspace_format import tomllib
 
@@ -741,7 +742,15 @@ def marker_path(state_dir: Path | None = None) -> Path:
     return (state_dir or state_directory()) / MARKER_FILENAME
 
 
-def _read_marker(path: Path) -> dict[str, Any] | None:
+class NewerDataError(WGSExtractError):
+    """The saved data was migrated by a later release than this one."""
+
+
+def _stored_marker(path: Path) -> dict[str, Any] | None:
+    """The marker or in-progress record at ``path``, whichever version wrote it.
+
+    Raises ``NewerDataError`` for a later version: this release can't tell what
+    it changed, so nothing may be read or written on its word."""
     raw = _read_regular_file_bytes(path)
     if raw is None:
         return None
@@ -753,10 +762,29 @@ def _read_marker(path: Path) -> dict[str, Any] | None:
         isinstance(data, dict)
         and data.get("schema") == MARKER_SCHEMA
         and isinstance(data.get("version"), int)
-        and data["version"] >= MIGRATION_VERSION
     ):
+        if data["version"] > MIGRATION_VERSION:
+            raise NewerDataError(
+                f"This data was written by a newer WGS Extract (data version "
+                f"{data['version']}; this version supports up to "
+                f"{MIGRATION_VERSION}). Update WGS Extract to use it: {path.parent}"
+            )
         return data
     return None
+
+
+def _read_marker(path: Path) -> dict[str, Any] | None:
+    """The marker, if this version's migration wrote it."""
+    marker = _stored_marker(path)
+    return marker if marker and marker["version"] == MIGRATION_VERSION else None
+
+
+def refuse_newer_data(state_dir: Path | None = None) -> None:
+    """Raise ``NewerDataError`` if a later release migrated, or began migrating,
+    the data this state folder tracks. Reads only."""
+    marker = marker_path(state_dir)
+    for path in (marker, _in_progress_path(marker)):
+        _stored_marker(path)
 
 
 def _marker_strings(marker: Mapping[str, Any] | None, key: str) -> set[str]:
@@ -1371,7 +1399,11 @@ def _run_migration_locked(
     include_ambient_roots: bool,
     incremental: bool,
 ) -> MigrationSummary | None:
+    refuse_newer_data(marker.parent)
     existing = _read_marker(marker)
+    # An older version's marker doesn't mean its folders are done, but its digest
+    # changes and unfinished cohort repairs still apply.
+    recorded = _stored_marker(marker)
     in_progress = _in_progress_path(marker)
     had_in_progress = in_progress.exists()
     interrupted_roots = (
@@ -1385,8 +1417,9 @@ def _run_migration_locked(
     )
     prior_checked_targets = _marker_root_targets(existing) if incremental else {}
     prior_skipped = _marker_strings(existing, "skipped_files") if incremental else set()
-    prior_pending_repairs = _marker_pending_cohort_repairs(existing)
-    prior_digests = {**_marker_digests(existing), **journal_digests}
+    known_roots = _marker_strings(recorded, "migrated_roots")
+    prior_pending_repairs = _marker_pending_cohort_repairs(recorded)
+    prior_digests = {**_marker_digests(recorded), **journal_digests}
 
     from wgsextract_cli.core.last_run import state_directory
 
@@ -1563,11 +1596,11 @@ def _run_migration_locked(
     }
 
     rescan_set: set[str] = set()
-    if new_digests and already_migrated:
+    if new_digests and known_roots:
         candidate_cohort_roots = (
-            already_migrated & requested_scope
+            known_roots & requested_scope
             if requested_scope is not None
-            else already_migrated
+            else known_roots
         )
         rescan_set.update(candidate_cohort_roots)
     if pending_in_scope:
@@ -1614,8 +1647,8 @@ def _run_migration_locked(
             next_pending_repairs.setdefault(root_str, {}).update(retained)
 
     rescanned_roots = set(cohort_rescan_root_strs) - failed_cohort_roots
-    if new_digests and already_migrated:
-        for root_str in sorted(already_migrated):
+    if new_digests and known_roots:
+        for root_str in sorted(known_roots):
             if root_str in just_scanned or root_str in rescanned_roots:
                 continue
             root_path = Path(root_str)
@@ -1689,6 +1722,7 @@ def _run_migration(
         state_dir = derived
 
     marker = marker_path(state_dir)
+    refuse_newer_data(marker.parent)
     if (
         incremental
         and library is None

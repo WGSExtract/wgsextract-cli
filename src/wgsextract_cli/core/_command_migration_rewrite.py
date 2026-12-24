@@ -1551,6 +1551,18 @@ def _cohort_result_bindings(document: dict[str, Any]) -> Iterator[dict[str, Any]
         yield result_binding
 
 
+def _leads_to(digests: Mapping[str, str], start: str, goal: str) -> bool:
+    """Whether recorded rewrites, possibly from several migrations, turn the
+    file whose digest was ``start`` into the one whose digest is ``goal``."""
+    seen: set[str] = set()
+    while start in digests and start not in seen:
+        seen.add(start)
+        start = digests[start]
+        if start == goal:
+            return True
+    return False
+
+
 def _rewrite_cohort_bindings(
     cohort_path: Path,
     document: dict[str, Any],
@@ -1590,16 +1602,17 @@ def _rewrite_cohort_bindings(
         target_key = _path_parts(target)
         if target_key in rewritten_by_path:
             old_sha, new_sha = rewritten_by_path[target_key]
-            if recorded_sha == old_sha:
+            if recorded_sha == old_sha or _leads_to(
+                prior_digests, recorded_sha, old_sha
+            ):
                 binding["sha256"] = new_sha
                 changed = True
         elif recorded_sha in prior_digests:
-            expected_new = prior_digests[recorded_sha]
             actual_sha, unreadable = _file_sha256_checked(target)
             if unreadable:
                 had_unreadable_target = True
-            elif actual_sha == expected_new:
-                binding["sha256"] = expected_new
+            elif actual_sha and _leads_to(prior_digests, recorded_sha, actual_sha):
+                binding["sha256"] = actual_sha
                 changed = True
     return changed, had_unreadable_target
 

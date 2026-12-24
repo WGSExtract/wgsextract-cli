@@ -537,6 +537,29 @@ func runServe(args []string) error {
 		}
 
 		if *nativeJobs {
+			// Use nativeAllowed (not jobAllowed) so reference libraries from
+			// ConfiguredDataRootsFromConfig are not passed as migration targets.
+			migOpts := buildStartupMigrationOptions(
+				resolvedJobsDir,
+				*workspaceDir,
+				*appSupportDir,
+				explicitConfig,
+				effectiveCfgPath,
+				effectiveDoc,
+				nativeAllowed,
+				*myGenomesDirFlag,
+				defaultOutdir,
+				*mcpEnabled && !*mcpAllowJobs,
+				pyExec,
+				resolvePy,
+			)
+			// Checked first, before this server writes anything beside the data.
+			if err := jobs.RefuseNewerData(serveCtx, migOpts); err != nil {
+				if serveCtx.Err() != nil {
+					return nil
+				}
+				return err
+			}
 			if !*cliOnly && *bundleRoot != "" {
 				cleanupActivity := prepareDesktopJobActivity()
 				defer cleanupActivity()
@@ -544,26 +567,13 @@ func runServe(args []string) error {
 			// Run one-time on-disk command/op migration before NewManager loads resolvedJobsDir.
 			// Skip in --cli-only mode because `wgsextract serve` already runs ensure_migrated()
 			// under the CLI state directory's lock before spawning wgsextractd.
-			// Use nativeAllowed (not jobAllowed) so reference libraries from
-			// ConfiguredDataRootsFromConfig are not passed as migration targets.
 			if !*cliOnly {
-				migOpts := buildStartupMigrationOptions(
-					resolvedJobsDir,
-					*workspaceDir,
-					*appSupportDir,
-					explicitConfig,
-					effectiveCfgPath,
-					effectiveDoc,
-					nativeAllowed,
-					*myGenomesDirFlag,
-					defaultOutdir,
-					*mcpEnabled && !*mcpAllowJobs,
-					pyExec,
-					resolvePy,
-				)
 				migOut, migErr := jobs.EnsureStartupMigration(serveCtx, migOpts)
 				if serveCtx.Err() != nil {
 					return nil
+				}
+				if errors.Is(migErr, jobs.ErrNewerData) {
+					return migErr
 				}
 				if migErr != nil {
 					fmt.Fprintf(os.Stderr, "wgsextractd: command-name migration failed; continuing startup (run 'wgsextract library migrate' to retry): %v\n", migErr)

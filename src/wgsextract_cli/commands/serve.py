@@ -454,12 +454,17 @@ def _run(args: argparse.Namespace) -> None:
         host = listener.address
         listen_port = listener.port
 
-    from wgsextract_cli.core.command_migration import ensure_migrated
+    from wgsextract_cli.core.command_migration import (
+        NewerDataError,
+        ensure_migrated,
+    )
 
     # Read-only MCP sessions must not write to disk (see docs/server.md).
     if not (transport and not args.allow_jobs):
         try:
             ensure_migrated(extra_roots=explicit_roots)
+        except NewerDataError:
+            raise
         except Exception as exc:
             logging.warning(
                 "Command-name migration failed; continuing startup "

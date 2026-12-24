@@ -2757,3 +2757,159 @@ def test_2181_acmg_delete_migration_preserves_chromosomes_for_rejection(
         )
         == "wgsextract data remove acmg-data --chromosomes chr22"
     )
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_cohort(root: Path, result: Path, sha256: str) -> Path:
+    path = root / "study.cohort.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ancestry = {"path": str(result), "sha256": sha256}
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.cohort/1",
+                "cohort": "upgrade",
+                "participants": [{"id": "S1", "ancestry": ancestry}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _cohort_sha(path: Path) -> str:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    return str(document["participants"][0]["ancestry"]["sha256"])
+
+
+@pytest.mark.parametrize("together", [True, False])
+def test_3074_upgrade_keeps_older_digests_and_pending_cohort_repairs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, together: bool
+) -> None:
+    """The last version rewrote a result (A to B) and still owed two cohorts the
+    repair; this one rewrites the result again (B to C)."""
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    results = tmp_path / "results"
+    results.mkdir()
+    rewritten = results / "again.manifest.json"
+    rewritten.write_text(
+        json.dumps(_manifest(_legacy_cmd("tools:install"))), encoding="utf-8"
+    )
+    settled = results / "settled.manifest.json"
+    settled.write_text(json.dumps(_manifest("qc coverage")), encoding="utf-8")
+    first, second = "a" * 64, "b" * 64
+    middle, settled_sha = _sha256(rewritten), _sha256(settled)
+    near = _write_cohort(tmp_path / "near", rewritten, first)
+    far = _write_cohort(tmp_path / "far", settled, second)
+    owed = {str(near.parent.resolve()): {first: middle}}
+    owed[str(far.parent.resolve())] = {second: settled_sha}
+    marker = state_dir / MARKER_FILENAME
+    marker.write_text(
+        json.dumps(
+            {
+                "schema": command_migration.MARKER_SCHEMA,
+                "version": command_migration.MIGRATION_VERSION - 1,
+                "migrated_roots": [*owed, str(results.resolve())],
+                "migrated_digests": {first: middle, second: settled_sha},
+                "pending_cohort_repairs": owed,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def migrate(*roots: Path) -> dict[str, Any]:
+        ensure_migrated(
+            state_dir=state_dir,
+            jobs_dir=jobs_dir,
+            extra_roots=roots,
+            include_ambient_roots=False,
+        )
+        return dict(json.loads(marker.read_text(encoding="utf-8")))
+
+    if together:
+        saved = migrate(results, near.parent)
+    else:
+        saved = migrate(results)
+        assert saved["pending_cohort_repairs"][str(near.parent.resolve())] == {
+            first: middle,
+            middle: _sha256(rewritten),
+        }
+        # A folder this version hasn't walked isn't recorded as done.
+        assert str(near.parent.resolve()) not in saved["migrated_roots"]
+        saved = migrate(near.parent)
+    assert saved["version"] == command_migration.MIGRATION_VERSION
+    assert _cohort_sha(near) == _sha256(rewritten) != middle
+    # Out of scope so far: untouched, and still owed.
+    assert _cohort_sha(far) == second
+    assert list(saved["pending_cohort_repairs"]) == [str(far.parent.resolve())]
+    assert saved["migrated_digests"][second] == settled_sha
+
+    saved = migrate(far.parent)
+    assert _cohort_sha(far) == settled_sha
+    assert "pending_cohort_repairs" not in saved
+
+
+def _tree(root: Path) -> dict[str, bytes | None]:
+    return {
+        str(path.relative_to(root)): path.read_bytes() if path.is_file() else None
+        for path in sorted(root.rglob("*"))
+    }
+
+
+@pytest.mark.parametrize(
+    "filename", [MARKER_FILENAME, command_migration.IN_PROGRESS_FILENAME]
+)
+def test_3074_newer_data_is_refused_before_any_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    filename: str,
+) -> None:
+    from wgsextract_cli.main import main
+
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    (jobs_dir / "job.json").write_text(
+        json.dumps(
+            _job_doc("job", _legacy_op("tools:install"), _legacy_cmd("tools:install"))
+        ),
+        encoding="utf-8",
+    )
+    (state_dir / filename).write_text(
+        json.dumps(
+            {
+                "schema": command_migration.MARKER_SCHEMA,
+                "version": command_migration.MIGRATION_VERSION + 1,
+                "migrated_roots": [],
+                "roots": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.last_run.state_directory", lambda: state_dir
+    )
+    before = _tree(tmp_path)
+
+    with pytest.raises(
+        command_migration.NewerDataError, match="written by a newer WGS Extract"
+    ):
+        ensure_migrated(state_dir=state_dir, jobs_dir=jobs_dir)
+    for argv in (
+        ["tools", "list"],
+        ["library", "migrate", str(jobs_dir)],
+        ["serve", "--port", "0"],
+    ):
+        capsys.readouterr()
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == 1
+        assert "written by a newer WGS Extract" in capsys.readouterr().err
+    assert _tree(tmp_path) == before

@@ -446,6 +446,40 @@ func TestEnsureStartupMigrationExplicitConfigIsolation(t *testing.T) {
 	}
 }
 
+func TestEnsureStartupMigrationRefusesNewerData(t *testing.T) {
+	for _, name := range []string{MigrationMarkerFilename, MigrationInProgressFilename} {
+		for _, readOnly := range []bool{false, true} {
+			ws := t.TempDir()
+			jobsDir := filepath.Join(ws, "server", "jobs")
+			if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeJSONFixture(t, filepath.Join(ws, name), map[string]any{
+				"schema":  MigrationMarkerSchema,
+				"version": ExpectedMigrationVersion + 1,
+			})
+			opts := StartupMigrationOptions{
+				JobsDir:      jobsDir,
+				WorkspaceDir: ws,
+				ReadOnly:     readOnly,
+				RunPython: func(context.Context, []string) error {
+					t.Error("migration ran on newer data")
+					return nil
+				},
+			}
+			// A read-only server doesn't migrate, but still writes beside the data.
+			err := RefuseNewerData(context.Background(), opts)
+			if !errors.Is(err, ErrNewerData) || !strings.Contains(err.Error(), "written by a newer WGS Extract") {
+				t.Fatalf("%s: RefuseNewerData = %v", name, err)
+			}
+			_, err = EnsureStartupMigration(context.Background(), opts)
+			if !readOnly && !errors.Is(err, ErrNewerData) {
+				t.Fatalf("%s: EnsureStartupMigration = %v", name, err)
+			}
+		}
+	}
+}
+
 func TestEnsureStartupMigrationReRunsOnOlderMarkerOrInProgress(t *testing.T) {
 	ws := t.TempDir()
 	jobsDir := filepath.Join(ws, "server", "jobs")
