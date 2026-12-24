@@ -1,0 +1,68 @@
+sample = "HG002"
+stratification_version = "3.6"
+stratification_base = "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/genome-stratifications/v3.6/"
+
+[references.xy-grch38]
+version = "GCA_000001405.15 GRCh38 no-alt analysis set"
+url = "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/references/GRCh38/GCA_000001405.15_GRCh38_no_alt_analysis_set.fasta.gz"
+md5 = "3a3347eae0893f96ecf495d1c39e2284"
+strata = "GRCh38"
+
+[references.q100-grch38]
+version = "GRCh38 GIABv3 masked no-alt analysis set with decoys"
+url = "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/references/GRCh38/GRCh38_GIABv3_no_alt_analysis_set_maskedGRC_decoys_MAP2K3_KMT2C_KCNJ18.fasta.gz"
+md5 = "939ce19062d1462c09b88c55faca4d76"
+strata = "GRCh38"
+
+[references.q100-chm13]
+version = "T2T-CHM13v2.0, Y PAR masked, uppercase"
+url = "https://giab-test-data.s3.amazonaws.com/CHM13v2.0/reference/chm13v2.0_maskedY_toupper.fa.gz"
+sha256 = "1a83f700bf5b4f6902e452efa48d95b942495578e625daac63ee7696143a0f0c"
+strata = "CHM13"
+
+# URLs are the base followed by the exact published filename. MD5 values come
+# from the XY release README and the v5.0q release checksum.md5.
+[benchmarks.xy-grch38]
+version = "GIAB HG002 chrXY v1.0"
+base = "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/AshkenazimTrio/HG002_NA24385_son/chrXY_v1.0/GRCh38/SmallVariant/"
+bed = "HG002_GRCh38_chrXY_smallvar_v1.0.bed"
+bed_md5 = "96e20f3a7c74ff71c2d96c1fe9c91d5f"
+vcf = "HG002_GRCh38_chrXY_smallvar_v1.0.vcf.gz"
+vcf_md5 = "881bcfc624506871f0537575cf1badbc"
+index_md5 = "efacd65872b081095b5ae2bb8b53b78a"
+autosomes = false
+
+[benchmarks.q100-grch38]
+version = "GIAB HG002 v5.0q (T2T-HG002 Q100 v1.1)"
+base = "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/AshkenazimTrio/HG002_NA24385_son/v5.0q/"
+bed = "HG002_GRCh38_v5.0q_smvar.benchmark.bed"
+bed_md5 = "3366858af85875cbb3c579412ffa4c56"
+vcf = "HG002_GRCh38_v5.0q_smvar.vcf.gz"
+vcf_md5 = "c71acc71069bf7cd7f51eb8fb0c1a1ab"
+index_md5 = "58cab2a06e29b74a5bdc190ead079083"
+autosomes = true
+
+[benchmarks.q100-chm13]
+version = "GIAB HG002 v5.0q (T2T-HG002 Q100 v1.1)"
+base = "https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/AshkenazimTrio/HG002_NA24385_son/v5.0q/"
+bed = "HG002_CHM13v2.0_v5.0q_smvar.benchmark.bed"
+bed_md5 = "bd87a42f92e01b2042eee9909534746f"
+vcf = "HG002_CHM13v2.0_v5.0q_smvar.vcf.gz"
+vcf_md5 = "0c8011ca31092b2bba0c6d583f0275d3"
+index_md5 = "8246c06a2439d74b57f0e9cf52ebc22e"
+autosomes = true
+
+# BEDs are assembly-specific; hashes come from the v3.6 assembly MD5 lists.
+[strata.GRCh38]
+chrX_PAR = { file = "XY/GRCh38_chrX_PAR.bed.gz", md5 = "aad483415e3e545eaee56f966ea02fbb" }
+chrX_nonPAR = { file = "XY/GRCh38_chrX_nonPAR.bed.gz", md5 = "4c88f79351e6bc0563f73436d72b3d4e" }
+chrY_nonPAR = { file = "XY/GRCh38_chrY_nonPAR.bed.gz", md5 = "8e5cf7e32338b4524fe61829bdd0929c" }
+difficult = { file = "Union/GRCh38_alldifficultregions.bed.gz", md5 = "55a6b84934fcea76eebf38fd94503f9b" }
+not_difficult = { file = "Union/GRCh38_notinalldifficultregions.bed.gz", md5 = "562ebfd3b3994ae50c3d162d96c66e94" }
+
+[strata.CHM13]
+chrX_PAR = { file = "XY/CHM13_chrX_PAR.bed.gz", md5 = "0fdeaebaa87ce594cdb2ec708efe2a8d" }
+chrX_nonPAR = { file = "XY/CHM13_chrX_nonPAR.bed.gz", md5 = "263e49be2e5acc7f0e542b553b45393d" }
+chrY_nonPAR = { file = "XY/CHM13_chrY_nonPAR.bed.gz", md5 = "27f04a9e3ca376301ae3d72224af3e69" }
+difficult = { file = "Union/CHM13_alldifficultregions.bed.gz", md5 = "61a798ac5149a9372a143be848938b23" }
+not_difficult = { file = "Union/CHM13_notinalldifficultregions.bed.gz", md5 = "7682899cff147e35b77b3446e64f0993" }
