@@ -72,7 +72,7 @@ For PacBio FASTQs, `--platform clr` records `READTYPE=SUBREAD` and
 `--platform hifi` records `READTYPE=CCS`. Detected PacBio FASTQs get no `READTYPE`.
 `call small --caller deepvariant` chooses its PACBIO model only when every read
 group says `READTYPE=CCS`. It refuses any `READTYPE=SUBREAD` (CLR) read group,
-even with `--pacbio`; split those reads out with `samtools split`. If read groups
+even with `--pacbio`, a platform override or another platform's reads; split those reads out with `samtools split`. If read groups
 name no type, pass `--pacbio` for reads you know are HiFi.
 FASTQ input first passes through `samtools import -T MM,ML,MN,pi`, so ordinary
 ONT `runid`/channel comments do not become invalid SAM fields with `-y`.
