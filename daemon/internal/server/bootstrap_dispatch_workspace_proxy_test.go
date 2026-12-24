@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -340,6 +341,8 @@ func TestServerOperationDispatchForceExistingOutputAndRunHistory(t *testing.T) {
 		submittedParams map[string]any
 		upstreamToken   = "test-upstream-secret-token"
 	)
+	logRemainder := make(chan struct{})
+	releaseLog := sync.OnceFunc(func() { close(logRemainder) })
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+upstreamToken {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -375,7 +378,14 @@ func TestServerOperationDispatchForceExistingOutputAndRunHistory(t *testing.T) {
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs/job-123/log":
 			w.Header().Set("Content-Type", "text/plain")
-			_, _ = w.Write([]byte("coverage done\n"))
+			// Pause in the middle of a character, after a whole line can be shown.
+			_, _ = io.WriteString(w, "coverage done\ncaf\xc3")
+			w.(http.Flusher).Flush()
+			select {
+			case <-logRemainder:
+				_, _ = io.WriteString(w, "\xa9")
+			case <-r.Context().Done():
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -398,6 +408,7 @@ func TestServerOperationDispatchForceExistingOutputAndRunHistory(t *testing.T) {
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
+	defer releaseLog()
 	srv.SetListenPort(portOf(t, ts.URL))
 
 	post := func(path string, body any) *http.Response {
@@ -430,9 +441,55 @@ func TestServerOperationDispatchForceExistingOutputAndRunHistory(t *testing.T) {
 		"context": map[string]any{"fieldValues": map[string]any{"bam_path": inputBam, "out_dir": outDir}},
 		"force":   true,
 	})
-	streamBytes, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	streamText := string(streamBytes)
+	defer resp.Body.Close()
+	type streamEvent struct {
+		Text string `json:"text"`
+	}
+	reader := bufio.NewReader(resp.Body)
+	logStarted := make(chan string, 1)
+	var prefix strings.Builder
+	go func() {
+		var emitted strings.Builder
+		for {
+			line, err := reader.ReadString('\n')
+			prefix.WriteString(line)
+			var ev streamEvent
+			if json.Unmarshal([]byte(line), &ev) == nil {
+				emitted.WriteString(ev.Text)
+				if strings.Contains(emitted.String(), "coverage done\n") {
+					logStarted <- emitted.String()
+					return
+				}
+			}
+			if err != nil {
+				logStarted <- ""
+				return
+			}
+		}
+	}()
+	select {
+	case first := <-logStarted:
+		if !strings.Contains(first, "coverage done\n") {
+			t.Fatalf("unexpected first log output: %q", first)
+		}
+	case <-time.After(2 * time.Second):
+		releaseLog()
+		<-logStarted
+		t.Fatal("Classic waited for the rest of the log before showing the first chunk")
+	}
+	releaseLog()
+	streamBytes, _ := io.ReadAll(reader)
+	streamText := prefix.String() + string(streamBytes)
+	var output strings.Builder
+	for _, line := range strings.Split(streamText, "\n") {
+		var ev streamEvent
+		if json.Unmarshal([]byte(line), &ev) == nil {
+			output.WriteString(ev.Text)
+		}
+	}
+	if got, want := output.String(), "[job] running\n[progress] cov (100%)\ncoverage done\ncafé\n"; got != want {
+		t.Fatalf("Classic output = %q; want %q", got, want)
+	}
 	if resp.StatusCode != http.StatusOK ||
 		!strings.Contains(streamText, `"type":"submission-pending"`) ||
 		!strings.Contains(streamText, `"jobID":"job-123"`) ||
