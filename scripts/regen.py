@@ -8,12 +8,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-GENERATOR_COMMANDS = (
+CONTRACT_GENERATOR_COMMANDS = (
     ("scripts/gen_output_schemas.py",),
     ("scripts/gen_report_schema.py",),
     ("scripts/gen_server_contracts.py",),
     ("scripts/gen_go_responses.py",),
-    ("scripts/gen_server_openapi.py", "--gui"),
 )
 GENERATED = (
     "src/wgsextract_cli/assets/schemas/wgsextract.sample.1.schema.json",
@@ -43,7 +42,11 @@ RETIRED_GENERATED = (
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--resolve", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--resolve", action="store_true")
+    mode.add_argument(
+        "--check", action="store_true", help="Check tracked contracts without writing"
+    )
     args = parser.parse_args()
     retired: list[str] = []
     if args.resolve:
@@ -62,7 +65,16 @@ def main() -> None:
                 "resolve and stage source conflicts first: "
                 + ", ".join(sorted(sources))
             )
-    for command in GENERATOR_COMMANDS:
+    if args.check:
+        for check_command in CONTRACT_GENERATOR_COMMANDS:
+            result = subprocess.run(
+                [sys.executable, *check_command, "--check"], cwd=ROOT, check=False
+            )
+            if result.returncode:
+                raise SystemExit(result.returncode)
+        return
+    openapi_command = ("scripts/gen_server_openapi.py", "--gui")
+    for command in (*CONTRACT_GENERATOR_COMMANDS, openapi_command):
         subprocess.run([sys.executable, *command], cwd=ROOT, check=True)
     subprocess.run(
         [sys.executable, "-m", "wgsextract_cli.cli.help_index"], cwd=ROOT, check=True

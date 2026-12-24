@@ -509,13 +509,14 @@ def main() -> None:
         if args.check:
             actual = path.read_text(encoding="utf-8") if path.exists() else ""
             if actual != expected:
-                stale.append(path.relative_to(ROOT).as_posix())
+                relative = path.relative_to(ROOT).as_posix()
+                stale.append(relative)
                 print(
                     "".join(
                         difflib.unified_diff(
                             actual.splitlines(True),
                             expected.splitlines(True),
-                            fromfile=str(path),
+                            fromfile=relative,
                             tofile="generated",
                         )
                     )

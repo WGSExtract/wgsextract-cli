@@ -4,8 +4,8 @@
 `src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json`.
 The schema is produced from Python's transport records by
 `scripts/gen_server_contracts.py`. Run `pixi run python scripts/regen.py` to
-regenerate in dependency order, or add `--check` to either individual generator
-to check its outputs without writing. Generation uses only Python's standard
+regenerate in dependency order, or add `--check` to check the tracked contracts
+without writing. Generation uses only Python's standard
 library, not a Go schema tool or runtime validator.
 
 `tests/test_go_response_models.py` checks freshness, repeat generation, stale

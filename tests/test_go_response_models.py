@@ -97,6 +97,7 @@ def test_native_index_schema_edit_fails_generated_check(
     assert exc.value.code == 1
     output = capsys.readouterr()
     assert "daemon/internal/server/responses_generated.go" in output.err
+    assert "--- daemon/internal/server/responses_generated.go\n" in output.out
     assert 'json:"new_path,omitempty"' in output.out
 
 
