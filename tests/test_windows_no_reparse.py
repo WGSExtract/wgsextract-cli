@@ -47,6 +47,7 @@ def windows(monkeypatch):
     kernel = SimpleNamespace(
         CloseHandle=Mock(),
         GetDriveTypeW=Mock(return_value=3),
+        QueryDosDeviceW=Mock(return_value=0),
         GetFileInformationByHandleEx=Mock(),
         GetFinalPathNameByHandleW=Mock(),
     )
@@ -203,6 +204,93 @@ def test_open_folders_does_not_retry_the_absolute_volume_open(windows):
 
     assert refused.value.errno == errno.ELOOP
     assert len(opens) == 1
+
+
+def _server_2019(windows, mapping, *, refused=("\\??\\C:\\",), junction=None):
+    """Refuse the drive letter's own link under OBJ_DONT_REPARSE, as build 17763 does."""
+    opens = []
+
+    def create(handle, access, attrs, *rest):
+        obj = attrs._obj
+        name = obj.object_name.contents.buffer
+        opens.append((name, obj.root_directory))
+        assert obj.attributes & _OBJ_DONT_REPARSE
+        if name in (*refused, junction):
+            return _REPARSE_ENCOUNTERED
+        handle._obj.value = len(opens) * 10
+        return 0
+
+    def query(drive, buffer, size):
+        assert drive == "C:"
+        buffer.value = mapping
+        return len(mapping)
+
+    windows.ntdll.NtCreateFile.side_effect = create
+    windows.kernel.QueryDosDeviceW.side_effect = query
+    return opens
+
+
+def _walk(windows, walker):
+    """Walk ``C:\\Root``, returning the OSError if it is refused."""
+    path = PureWindowsPath(r"C:\Root")
+    try:
+        if walker == "open_folders":
+            windows.native.close_handles(windows.native.open_folders(path))
+        elif walker == "windows_directory":
+            with windows.native.windows_directory(path, ()):
+                pass
+        else:
+            windows.native.verify_windows_anchored_dir(path)
+    except OSError as error:
+        return error
+    return None
+
+
+_WALKERS = ["open_folders", "windows_directory", "verify_windows_anchored_dir"]
+
+
+@pytest.mark.parametrize("walker", _WALKERS)
+def test_3070_opens_the_volume_device_when_the_drive_letter_is_refused(windows, walker):
+    opens = _server_2019(windows, "\\Device\\HarddiskVolume2")
+
+    assert _walk(windows, walker) is None
+    assert opens == [
+        ("\\??\\C:\\", None),
+        ("\\Device\\HarddiskVolume2\\", None),
+        ("Root", 20),
+    ]
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [30, 20]
+
+
+@pytest.mark.parametrize("walker", _WALKERS[1:])
+def test_3070_still_refuses_a_junction_below_the_volume_device(windows, walker):
+    opens = _server_2019(windows, "\\Device\\HarddiskVolume2", junction="Root")
+
+    error = _walk(windows, walker)
+
+    assert error is not None and error.errno == errno.ELOOP
+    assert opens[-1] == ("Root", 20)
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [20]
+
+
+@pytest.mark.parametrize(
+    ("mapping", "refused", "expected_opens"),
+    [
+        ("\\??\\D:\\folder", ("\\??\\C:\\",), 1),
+        ("\\Device\\LanmanRedirector\\;C:0\\server\\share", ("\\??\\C:\\",), 1),
+        ("\\Device\\Volume2", ("\\??\\C:\\", "\\Device\\Volume2\\"), 2),
+    ],
+    ids=["SUBST", "network", "device also refused"],
+)
+def test_3070_refuses_drives_without_a_direct_volume_device(
+    windows, mapping, refused, expected_opens
+):
+    opens = _server_2019(windows, mapping, refused=refused)
+
+    error = _walk(windows, "open_folders")
+
+    assert error is not None and error.errno == errno.ELOOP
+    assert len(opens) == expected_opens
 
 
 def test_open_file_checks_tag_and_reopens_without_reparse_flag_before_truncating(
