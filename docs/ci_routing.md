@@ -1113,8 +1113,10 @@ and `runpy.run_module` targets, including multiline imports in templates.
 It can combine literal fragments joined with `+` or `join`. It does not
 execute code to discover generated scripts.
 When it detects an import with an unresolved target, including a module
-name built with string formatting or a computed `sys.executable -m` target
-after interpreter options, or a placeholder it cannot parse, it includes the tests that reach the import.
+name built with string formatting or a placeholder it cannot parse, it
+includes the tests that reach the import. The same applies to computed
+`sys.executable -m` targets after interpreter options, including in joined
+argument lists and direct `asyncio.create_subprocess_exec` calls.
 If a CLI entry-point test reaches one, selection fails open to `all`.
 Literal module names used by subprocesses and patch targets also participate.
 Applicable conftest modules are implicit imports of every test. Shared helper
