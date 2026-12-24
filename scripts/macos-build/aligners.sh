@@ -26,6 +26,10 @@ for tool in wgse-bwa wgse-bwa-mem2 wgse-bwa-mem3 wgse-minimap2; do
     wgse-minimap2) native/minimap2/tests/smoke.sh "$binary" "$out/smoke-$tool" ;;
     *) native/tests/smoke.sh "$binary" "$out/smoke-$tool" metal ;;
   esac
+  if [[ "$tool" == wgse-bwa ]]; then
+    pixi exec --spec "python 3.13.*" -- python packaging/windows/native_paths.py "$binary" \
+      --result "$out/native-paths/$tool.json"
+  fi
   package="$tool-$version-macos-arm64"
   stage="$out/stage/$package"
   mkdir -p "$stage/bin" "$stage/share/licenses"

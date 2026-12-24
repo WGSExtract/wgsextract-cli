@@ -16,3 +16,5 @@ cmake -S native -B build -G Ninja ${CMAKE_ARGS} \
     -DFETCHCONTENT_FULLY_DISCONNECTED=ON
 cmake --build build --parallel "${CPU_COUNT:-2}"
 cmake --install build --prefix "$PREFIX"
+"$BUILD_PREFIX/bin/python" "$RECIPE_DIR/../windows/native_paths.py" "$PREFIX/bin/wgse-bwa" \
+    --result out/native-paths/wgse-bwa.json

@@ -43,11 +43,10 @@ change `--gpu` (Parabricks).
 | `wgse-bwa-mem3` | bwa-mem3 0.16.0 | Self-contained arm64 build of bwa-mem3, a faster BWA-MEM2 descendant that reads the BWA-MEM2 index and can write BWA's or BWA-MEM2's exact records (`--compat`). CPU by default; `--metal` is **experimental**. |
 | `wgse-minimap2` | minimap2 2.31 | arm64 build with a NEON base-level alignment kernel and faster index loading and building, seeding and anchor sorting on the CPU. `--metal` (long-read presets) is **experimental**. |
 
-All write the same alignments as their upstream release (in each of
-bwa-mem3's output modes), with or without `--metal`; only the `@PG` version
-gains a `-wgse-<version>` suffix (and its command line records any backend
-option). Each package has its own version,
-printed by `--version`.
+The builds match upstream alignments with or without `--metal`, except for
+the reference-start correction below. The `@PG` version gains a
+`-wgse-<version>` suffix and its command line records any backend option.
+Each package has its own version, printed by `--version`.
 
 ## Upstream source pins
 
@@ -76,6 +75,9 @@ shows the installed versions; each alignment logs the executable it runs.
 `wgse-bwa-mem2` remains a separate download because installing it can change
 which alignments `--aligner auto` writes.
 
+`wgse-bwa-mem2` 0.5.5 and `wgse-bwa-mem3` 0.4.2 with `--compat=bwa-mem2`
+fix misplaced reads near the start of the first reference sequence. Existing
+indexes still work. Older builds and Bioconda's upstream tools lack this fix.
 The source build of `wgse-bwa` 0.14.2 uses NEON to locate matches on Apple
 silicon. `macos-aligners-18` has 0.14.1, before that change, along with
 `wgse-bwa-mem2` 0.5.4, `wgse-bwa-mem3` 0.4.1 and `wgse-minimap2` 0.4.1.
@@ -222,7 +224,7 @@ alignments on the CPU, but exits 1 as for other GPU batch failures.
 
 `wgse-bwa-mem3`'s `mem` is upstream bwa-mem3's: by default it writes bwa-mem3's records
 (BWA-MEM2's, with different MAPQs and `MQ`/`HN` tags), `--compat=bwa-mem` and
-`--compat=bwa-mem2` write exactly BWA's and BWA-MEM2's records, and `--fast`
+`--compat=bwa-mem2` target BWA's and the corrected BWA-MEM2's records, and `--fast`
 trades alignments for speed. It is built with upstream's own dependencies
 (htslib, libsais, mimalloc, zlib-ng, libdeflate) linked in, so it needs no
 other libraries. Its `index` builds the suffix array on one thread (upstream
@@ -1431,6 +1433,14 @@ ctest --test-dir out/native --output-on-failure
 cmake --install out/native --prefix out/native-prefix
 ```
 
+On Apple silicon, check that `reads align --aligner bwa-mem2` uses the built
+`wgse-bwa-mem3` and places exact reads correctly at the reference start:
+
+```bash
+PATH="$PWD/out/native-prefix/bin:$PATH" pixi run --locked -e dev python -m pytest \
+    native/tests/test_mem2_contig_start.py --basetemp=out/mem2-contig-test
+```
+
 On Linux the same commands build `wgse-bwa` with a C/C++ compiler, CMake and
 zlib, and on x86-64 `wgse-bwa-mem3` (it also needs `make` for htslib;
 `-DWGSE_BWA_MEM3=OFF` leaves it out) and `wgse-minimap2` (`-DWGSE_MINIMAP2=OFF`
@@ -1450,7 +1460,9 @@ On Windows x86-64, `wgse-bwa` and `wgse-minimap2` build with
 compiler). [windows/](windows/) supplies the POSIX functions MSVC lacks, with
 [packaging/windows/compat](../packaging/windows/compat/); BWA's source must
 carry the Windows bwa package's
-[0001 patch](../packaging/windows/recipes/bwa/patches/0001-windows-native-build.patch):
+[0001](../packaging/windows/recipes/bwa/patches/0001-windows-native-build.patch) and
+[0003](../packaging/windows/recipes/bwa/patches/0003-length-sized-index-paths.patch)
+patches. On Linux and macOS, CMake applies 0003 itself:
 
 ```powershell
 cmake -S native -B out/native-win -G Ninja -DCMAKE_BUILD_TYPE=Release `
