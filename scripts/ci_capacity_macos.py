@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.ci_certifications import certifications
-from scripts.ci_changes import routes
+from scripts.ci_changes import glimpse2_routes, routes
 from scripts.ci_select_tests import os_selection, ready_test_selection, select_tests
 from scripts.ci_test_shards import LANES
 
@@ -251,6 +251,8 @@ def forecast(
                 for path in paths
             )
         }
+        if "glimpse2.yml" in result and not glimpse2_routes(paths)["arm64"]:
+            del result["glimpse2.yml"]
         cli = routes(paths)["cli"]
         tests = ready_test_selection(paths, select_tests(paths))
         lanes = os_selection(paths, tests, cli=cli)
