@@ -3546,6 +3546,10 @@ def test_3074_results_with_only_an_argv_and_example_files_migrate(
     )
     (source,) = json.loads(used.read_text(encoding="utf-8"))["inputs"]
     assert source["artifact"]["producer"]["command"] == "library examples get"
+    # The recorded argv keeps --download; it doesn't make the file change again.
+    once = ran.read_bytes(), used.read_bytes()
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert (ran.read_bytes(), used.read_bytes()) == once
 
 
 @pytest.mark.parametrize(

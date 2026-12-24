@@ -1305,8 +1305,9 @@ def _resolve_result_mode(document: dict[str, Any], old: str) -> bool:
     if resolved is None:
         return False
     size = 3 if resolved[:2] == ["library", "examples"] else 2
+    # The argv keeps the old spelling as history, so it resolves again every time.
     document["command"] = " ".join(resolved[:size])
-    return True
+    return bool(document["command"] != command)
 
 
 def _rewrite_result_dict(
