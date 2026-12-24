@@ -264,6 +264,7 @@ type SetupRunOptions struct {
 	AppDataDir     string
 	Labels         map[string]string
 	Locker         *SetupLocker
+	uninstall      bool
 	// TransformArgs optionally adjusts step arguments before execution (for example appending --allow-large-download).
 	TransformArgs func(executable string, args []string) ([]string, error)
 }
@@ -330,6 +331,7 @@ func RunUninstall(
 	emit SetupEmit,
 	opts SetupRunOptions,
 ) (SetupSummary, error) {
+	opts.uninstall = true
 	run := func() (SetupSummary, error) {
 		var steps []SetupStep
 		if manifest != nil && manifest.Uninstall != nil {
@@ -423,6 +425,8 @@ func runStepSet(
 		status := "failed"
 		if res.ExitCode != nil && *res.ExitCode == 0 {
 			status = "ok"
+		} else if opts.uninstall && res.ExitCode != nil && *res.ExitCode == 2 {
+			status = "partial"
 		} else if step.Optional {
 			status = "warning"
 		}
@@ -449,7 +453,9 @@ func runStepSet(
 			overall = "failed"
 			break
 		}
-		if r.Status == "warning" {
+		if r.Status == "partial" {
+			overall = "partial"
+		} else if r.Status == "warning" && overall == "ok" {
 			overall = "warning"
 		}
 	}
