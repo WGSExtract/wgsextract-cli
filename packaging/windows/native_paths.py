@@ -17,6 +17,7 @@ import struct
 import subprocess
 import tempfile
 import zlib
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -114,6 +115,27 @@ def glimpse_chunk(executable: Path, root: Path, *, cwd: Path) -> bytes:
     records = chunks.read_bytes()
     if not records.strip() or not log.stat().st_size:
         raise AssertionError("GLIMPSE2_chunk did not write chunk records and a log")
+    return records
+
+
+def legacy_bwa(
+    command: Callable[..., bytes], reference: Path, fastq: Path, mate: Path
+) -> bytes:
+    """aln, samse and sampe build index paths apart from mem's loader."""
+    alignments = []
+    for reads in (fastq, mate):
+        alignment = reads.with_suffix(".sai")
+        command("aln", "-f", alignment, reference, reads)
+        alignments.append(alignment)
+    outputs = [command("samse", reference, alignments[0], fastq)]
+    for options in ((), ("-P",)):
+        outputs.append(command("sampe", *options, reference, *alignments, fastq, mate))
+    records = b""
+    for output in outputs:
+        lines = record_lines(output)
+        if b"\tref\t101\t" not in lines:
+            raise AssertionError("Legacy BWA did not align the read to its origin")
+        records += lines
     return records
 
 
@@ -255,6 +277,27 @@ def exercise(executable: Path, root: Path, *, cwd: Path) -> bytes:
                 f"{name} did not publish its reference indexes beside the input"
             )
         records = record_lines(command("mem", "-t", "1", reference, fastq))
+        if not name.startswith("bwa-mem2"):
+            mate = root / "mates.fq"
+            mate_read = sequence[350:500].translate(str.maketrans("ACGT", "TGCA"))[::-1]
+            mate.write_bytes(
+                f"@read\n{mate_read}\n+\n{'I' * len(mate_read)}\n".encode("ascii")
+            )
+            records += legacy_bwa(command, reference, fastq, mate)
+        prefix = root / "custom-prefix"
+        command("index", "-p", prefix, reference)
+        for suffix in suffixes:
+            if (
+                Path(str(prefix) + suffix).read_bytes()
+                != Path(str(reference) + suffix).read_bytes()
+            ):
+                raise AssertionError(f"{name} -p wrote a different {suffix} index")
+        # Without the .alt file the aligner carries on, so check its effect.
+        Path(str(reference) + ".alt").write_bytes(b"ref\n")
+        alternate = record_lines(command("mem", "-t", "1", reference, fastq))
+        if b"\tAH:*\n" not in alternate:
+            raise AssertionError(f"{name} ignored the reference's .alt file")
+        records += alternate
         indexes = [Path(str(reference) + suffix).read_bytes() for suffix in suffixes]
         return (
             b"".join(struct.pack("<Q", len(data)) + data for data in indexes) + records
@@ -298,10 +341,12 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
     if list(cwd.iterdir()):
         raise AssertionError("Baseline left index files in its working directory")
     cases = [root / "plain", root / "accent-é", root / "日本_данные"]
-    long = root / "long"
-    while len(str(long)) <= 1100:
-        long /= "component-" + "x" * 70
-    cases.append(long)
+    # Just past MAX_PATH, then past the 1024-byte buffers some tools use.
+    for minimum in (300, 1100):
+        long = root / f"long-{minimum}"
+        while len(str(long)) <= minimum:
+            long /= "component-" + "x" * 70
+        cases.append(long)
     for path in cases:
         actual = exercise(candidate, path, cwd=cwd)
         if list(cwd.iterdir()):
@@ -322,7 +367,9 @@ def qualify(original: Path, candidate: Path, root: Path) -> dict[str, object]:
             raise AssertionError(
                 "Long-path dispatcher installation changed records or left stray files"
             )
-    result["runtime"] = "passed: ASCII, accented, non-Latin, >1100-character paths"
+    result["runtime"] = (
+        "passed: ASCII, accented, non-Latin, >300- and >1100-character paths"
+    )
     return result
 
 

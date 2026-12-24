@@ -314,7 +314,7 @@ def test_1237_gui_upload_requires_the_build_matrix_signed_updater_targets() -> N
 @pytest.mark.parametrize(
     ("event", "draft", "called", "selected"),
     [
-        ("pull_request", False, False, {"rust"}),
+        ("pull_request", False, False, {"mac-cert", "rust"}),
         ("pull_request", True, False, set()),
         ("workflow_dispatch", False, False, {"rust"}),
         ("workflow_dispatch", False, True, {"tauri"}),
@@ -332,6 +332,8 @@ def test_1929_gui_rust_and_installer_entry_points_remain_disjoint(
     )
     context = {
         "inputs.build-installers": installers,
+        "cancelled()": False,
+        "true": True,
         "github.event_name": event,
         "github.event.pull_request.draft": draft,
     }

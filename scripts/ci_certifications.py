@@ -13,6 +13,27 @@ from typing import Any
 
 PLATFORMS = ("linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64")
 CONTEXTS = {f"local-ci/{name}" for name in (*PLATFORMS, "generic")}
+MACOS_PR_JOBS = {
+    "glimpse2": "build-arm64",
+    "mimalloc": "build",
+    "fastvep": "build",
+    "vep_rs": "build",
+    "gui-rust": "rust",
+    "gui-ci": "test",
+    "gui-dev-setup": "setup",
+    "dev_setup": "setup",
+}
+MACOS_PR_LAYERS = {
+    workflow: f"macos/{workflow}/{job}" for workflow, job in MACOS_PR_JOBS.items()
+}
+ARTIFACT_BUILDS = {"glimpse2", "mimalloc", "fastvep", "vep_rs", "gui-dev-setup"}
+BUILD_CONTEXTS = {f"local-ci/{layer}" for layer in MACOS_PR_LAYERS.values()}
+BUILD_INPUTS = {
+    ".github/actions": "tree",
+    ".github/workflows/verify-macos-build.yml": "blob",
+    "scripts/ci_certifications.py": "blob",
+    "scripts/ci_macos_pr_build.py": "blob",
+}
 WRITERS = {"write", "maintain", "admin"}
 RELEASE_MACOS = "macos-arm64"
 RELEASE_TAG_PATTERN = r"v\d+\.\d+\.\d+"
@@ -177,8 +198,55 @@ def macos_release_certified(
     )
 
 
+def eligible_builds(
+    repository: str, base: str, sha: str, api: Callable[[str], Any] = gh_api
+) -> set[str]:
+    """Local setup substitutes for Actions only while its trusted inputs match."""
+
+    def inputs(revision: str) -> dict[str, str]:
+        tree = api(f"repos/{repository}/git/trees/{revision}?recursive=1")
+        if tree.get("truncated") is not False:
+            return {}
+        expected = {
+            **BUILD_INPUTS,
+            **{f".github/workflows/{name}.yml": "blob" for name in MACOS_PR_JOBS},
+        }
+        return {
+            item["path"]: item["sha"]
+            for item in tree["tree"]
+            if item["path"] in expected
+            and item["type"] == expected[item["path"]]
+            and isinstance(item["sha"], str)
+            and re.fullmatch(r"[a-f0-9]{40}", item["sha"])
+        }
+
+    try:
+        trusted, candidate = inputs(base), inputs(sha)
+    except (
+        subprocess.SubprocessError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
+        return set()
+
+    def unchanged(path: str) -> bool:
+        return path in trusted and trusted[path] == candidate.get(path)
+
+    if not all(unchanged(path) for path in BUILD_INPUTS):
+        return set()
+    # Compare the entire workflow blob, including uses: pins and setup options.
+    return {
+        name for name in MACOS_PR_JOBS if unchanged(f".github/workflows/{name}.yml")
+    }
+
+
 def certifications(
-    repository: str, event: dict[str, Any], api: Callable[[str], Any] = gh_api
+    repository: str,
+    event: dict[str, Any],
+    api: Callable[[str], Any] = gh_api,
 ) -> set[str]:
     """Only the latest status per context, on a same-repository PR head, counts."""
     pr = event.get("pull_request", {})
@@ -203,7 +271,26 @@ def certifications(
             or trusted["sha"] != candidate.get("sha")
         ):
             return set()
-        return set(commit_certifications(repository, sha, api))
+        statuses = commit_certifications(
+            repository, sha, api, contexts=CONTEXTS | BUILD_CONTEXTS
+        )
+        valid = set(statuses)
+        # Two full unpadded base64url digests fit GitHub's 140-character limit.
+        digest = r"[A-Za-z0-9_-]{43}"
+        for build, layer in MACOS_PR_LAYERS.items():
+            description = statuses.get(layer, {}).get("description")
+            artifact = digest if build in ARTIFACT_BUILDS else "-"
+            if not isinstance(description, str) or not re.fullmatch(
+                rf"[a-z0-9][a-z0-9.-]{{0,23}} \d{{1,6}}s sha256:log={digest} art={artifact}",
+                description,
+            ):
+                valid.discard(layer)
+        if valid.intersection(MACOS_PR_LAYERS.values()):
+            eligible = eligible_builds(repository, base, sha, api)
+            valid.difference_update(
+                layer for name, layer in MACOS_PR_LAYERS.items() if name not in eligible
+            )
+        return valid
     except (
         subprocess.SubprocessError,
         OSError,
@@ -220,11 +307,16 @@ def main() -> None:
     parser.add_argument("--event", type=Path, required=True)
     parser.add_argument("--repository", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--build", choices=MACOS_PR_JOBS)
     args = parser.parse_args()
     valid = certifications(
         args.repository, json.loads(args.event.read_text(encoding="utf-8"))
     )
     with args.output.open("a", encoding="utf-8") as stream:
+        if args.build:
+            certified = MACOS_PR_LAYERS[args.build] in valid
+            stream.write(f"certified={str(certified).lower()}\n")
+            return
         for name in (*PLATFORMS, "generic"):
             stream.write(f"{name.replace('-', '_')}={str(name in valid).lower()}\n")
     print("Writer-certified layers:", ", ".join(sorted(valid)) or "none")

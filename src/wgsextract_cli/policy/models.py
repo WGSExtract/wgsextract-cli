@@ -412,10 +412,14 @@ class LibraryLimitsPolicy:
     max_depth: int
     max_entries: int
     max_files: int
+    max_ownership_bytes: int
+    max_ownership_depth: int
+    max_ownership_folders: int
     max_registry_bytes: int
     max_registry_records: int
     max_remembered_paths: int
     max_workspace_bytes: int
+    ownership_timeout_seconds: int
 
 
 @dataclass(frozen=True)

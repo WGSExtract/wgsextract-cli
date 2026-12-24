@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -10,14 +11,19 @@ import re
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from scripts.ci_certifications import (
+    ARTIFACT_BUILDS,
+    MACOS_PR_LAYERS,
     RELEASE_MACOS,
     CertificationTestFailure,
+    eligible_builds,
     gh_api,
     publish_certification,
 )
@@ -71,13 +77,14 @@ if effective_url != url or http_config.returncode != 1:
 worktree = root / "scratch" / ("certify-" + request["sha"])
 prepared_only = request.get("prepared_only", False)
 release = request.get("release", False)
-if release:
+build = request["layer"].startswith("macos/")
+if release or build:
     if sys.version_info < (3, 11):
-        raise ValueError("Remote macOS release certification requires Python 3.11+ as python3")
+        raise ValueError("Remote macOS build certification requires Python 3.11+ as python3")
     os.environ["PATH"] = str(pathlib.Path.home() / ".local/bin") + os.pathsep + os.environ["PATH"]
 coordinator = shutil.which("agent-coord")
-if release and not coordinator:
-    raise ValueError("Remote macOS release certification requires agent-coord")
+if (release or build) and not coordinator:
+    raise ValueError("Remote macOS build certification requires agent-coord")
 workers = request["workers"]
 default_workers = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS", "")
 # As scripts/ci_worker_lease.py: a lease's own core count is a default, not a choice.
@@ -127,6 +134,8 @@ if workers is None:
 worker_args = ["scripts/ci_certify_remote_worker.py", request["sha"],
                request["base"], request["layer"], request["platform"], str(workers)]
 command = ["pixi", "run", "--no-install", "python", "-X", "utf8", *worker_args]
+if build:
+    command = ["pixi", "run", "--locked", "-e", "dev", "python", "-X", "utf8", *worker_args]
 if release:
     command = [sys.executable, "-I", "-X", "utf8", "-u", *worker_args, "--release"]
     if request["weights_url"]:
@@ -249,6 +258,44 @@ def remote_release_layer(
     return summary, str(log)
 
 
+def build_summary(alias: str, duration: int, log: Path, artifact: str) -> str:
+    def encode(value: bytes) -> str:
+        return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+    with log.open("rb") as stream:
+        log_hash = encode(hashlib.file_digest(stream, "sha256").digest())
+    art = "-" if artifact == "-" else encode(bytes.fromhex(artifact))
+    return f"{alias[:24]} {duration}s sha256:log={log_hash} art={art}"
+
+
+def remote_build(
+    repository: str,
+    pr: dict[str, Any],
+    sha: str,
+    workflow: str,
+    workers: int | None,
+    host: RemoteHost,
+) -> tuple[str, str]:
+    if host.platform != RELEASE_MACOS or repository != REPOSITORY:
+        raise ValueError("PR builds require a registered native macOS ARM64 host")
+    base = pr["base"]["sha"]
+    start = time.monotonic()
+    code, result, log = remote_result(
+        host, sha, base, MACOS_PR_LAYERS[workflow], workers
+    )
+    verify_remote_result(code, result, log, host)
+    artifact = result.get("artifact")
+    pattern = r"[a-f0-9]{64}" if workflow in ARTIFACT_BUILDS else "-"
+    if not isinstance(artifact, str) or not re.fullmatch(pattern, artifact):
+        raise ValueError(f"Missing or malformed macOS build evidence; see {log}")
+    current = gh_api(f"repos/{repository}/pulls/{pr['number']}")
+    validate_head(current, sha, repository)
+    if current["base"]["sha"] != base:
+        raise ValueError("PR base changed during macOS build")
+    duration = int(time.monotonic() - start)
+    return build_summary(host.alias, duration, log, artifact), str(log)
+
+
 def acquire_host_lock(alias: str) -> None:
     subprocess.run(
         [
@@ -329,10 +376,35 @@ def certify_remote(
 ) -> None:
     if repository != REPOSITORY:
         raise ValueError("Unsupported remote certification repository")
+    builds = getattr(args, "builds", None)
+    if builds:
+        refused = set(builds) - eligible_builds(
+            repository, pr["base"]["sha"], sha, gh_api
+        )
+        if refused:
+            raise ValueError(
+                "Build setup or workflow changed or unverifiable; use hosted CI for "
+                + ", ".join(sorted(refused))
+            )
     hosts = hosts_for(args.remote, args.remote_config)
     summaries = []
 
     with remote_certification_host(hosts) as host:
+        if builds:
+            if host.platform != RELEASE_MACOS:
+                raise ValueError("PR builds require native macOS ARM64")
+            for workflow in dict.fromkeys(builds):
+                layer = MACOS_PR_LAYERS[workflow]
+                summary, log = publish_certification(
+                    repository,
+                    sha,
+                    layer,
+                    partial(
+                        remote_build, repository, pr, sha, workflow, args.workers, host
+                    ),
+                )
+                print(f"{layer}: {summary} (log {log})", flush=True)
+            return
         layers = ([] if args.generic_only else [host.platform]) + (
             [] if args.platform_only else ["generic"]
         )

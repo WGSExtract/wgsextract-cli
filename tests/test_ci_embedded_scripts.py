@@ -55,6 +55,10 @@ def test_3030_python_c_import_in_helper_selects_its_readers(
                 '"import sys; __import__(sys.argv[1])", module], check=True)\n'
             ),
             "tests/test_probe.py": "from tests.helper import probe\n",
+            "tests/test_assigned.py": (
+                'code = "import importlib; load = importlib.import_module; '
+                "load('wgsextract_cli.used')\"\n"
+            ),
             "tests/test_literal.py": (
                 "import subprocess, sys\n"
                 'subprocess.run([sys.executable, "-c", '
@@ -67,6 +71,7 @@ def test_3030_python_c_import_in_helper_selects_its_readers(
         "tests/test_probe.py"
     ]
     assert select_tests(["src/wgsextract_cli/used.py"], repository=root) == [
+        "tests/test_assigned.py",
         "tests/test_literal.py",
         "tests/test_probe.py",
     ]

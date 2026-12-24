@@ -337,6 +337,7 @@ def test_2607_run_gui_tests_enforces_shared_per_side_deadline(
             f"{gui_tests}/c.browser.mjs": [{"name": "c1", "line": 1, "column": 1}],
         },
         timeout=120.0,
+        runtime=ci_bugfix_gui.NodeTestRuntime(),
     )
     assert invoked == [
         ([f"{gui_tests}/a.test.ts"], 120.0),

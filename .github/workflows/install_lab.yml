@@ -200,6 +200,10 @@ jobs:
   app-build:
     needs: app-source
     if: needs.app-source.outputs.build == 'true'
+    # The reusable workflow declares a PR-only status reader.
+    permissions:
+      contents: read
+      statuses: read
     uses: ./.github/workflows/gui-rust.yml
     with:
       ref: ${{ github.sha }}

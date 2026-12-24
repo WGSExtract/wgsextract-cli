@@ -371,7 +371,7 @@ def test_923_attestations_do_not_break_landing_when_ready_run_proves_coverage(
     assert not checks_ready(checks, run_id=10, runs=runs)
 
 
-@pytest.mark.parametrize("layer", ["linux-x64", "generic"])
+@pytest.mark.parametrize("layer", ["linux-x64", "generic", "macos/mimalloc/build"])
 def test_951_setup_error_does_not_block_passing_hosted_ready_run(layer: str) -> None:
     url = "https://github.com/owner/repo/actions/runs/10/job/"
     checks = [

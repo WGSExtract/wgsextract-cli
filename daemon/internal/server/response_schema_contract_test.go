@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,6 +19,87 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 )
+
+func TestNativeIndexResponseContract(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+	for _, tc := range []struct {
+		name  string
+		path  string
+		roots []string
+	}{
+		{name: "empty", path: "/v1", roots: nil},
+		{name: "configured", path: "/v1/", roots: []string{"/b&c", "/a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Server{cfg: Config{NativeLibrary: &library.Service{}, CLIVersion: "test", APIToken: "token", PreflightAllowed: tc.roots}}
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080"+tc.path, nil)
+			req.RemoteAddr = "127.0.0.1:12345"
+			req.Header.Set("Authorization", "Bearer token")
+			rec := httptest.NewRecorder()
+			s.serveCLIOnlyHTTP(rec, req, 8080, false)
+
+			legacy := map[string]any{
+				"allowed_paths": append([]string{}, tc.roots...),
+				"jobs":          "/v1/jobs",
+				"lookups":       []string{"/v1/manifest", "/v1/variants", "/v1/report"},
+				"name":          "wgsextract",
+				"openapi":       "/v1/openapi.json",
+				"ops":           "/v1/ops",
+				"version":       "test",
+			}
+			checkNativeResponseBytes(t, defs, "Index", rec, http.StatusOK, legacy)
+		})
+	}
+}
+
+func TestNativeErrorResponseContract(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+	t.Run("plain", func(t *testing.T) {
+		s := Server{cfg: Config{NativeLibrary: &library.Service{}}}
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/v1", nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		rec := httptest.NewRecorder()
+		s.serveCLIOnlyHTTP(rec, req, 8080, false)
+		legacy := map[string]any{"error": map[string]string{
+			"code": "unauthorized", "message": "Send 'Authorization: Bearer <token>'.",
+		}}
+		checkNativeResponseBytes(t, defs, "Error", rec, http.StatusUnauthorized, legacy)
+	})
+	t.Run("folder diagnostic", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		if !writeFolderScanDiagnostic(rec, &jobs.RequestError{
+			Status: http.StatusForbidden, Code: "path_not_allowed",
+			AdmittedFolder: &jobs.AdmittedFolderFailure{Path: "/sample&folder", Reason: "missing"},
+		}) {
+			t.Fatal("folder diagnostic was not written")
+		}
+		legacy := map[string]any{
+			"error":             map[string]string{"code": "path_not_allowed", "message": "This folder is missing. Check its location or reconnect the drive."},
+			"folder_diagnostic": library.LibraryRootDiagnostic{Root: "/sample&folder", Reason: "missing"},
+		}
+		checkNativeResponseBytes(t, defs, "Error", rec, http.StatusForbidden, legacy)
+	})
+}
+
+func checkNativeResponseBytes(t *testing.T, defs map[string]map[string]any, name string, rec *httptest.ResponseRecorder, status int, legacy any) {
+	t.Helper()
+	var want bytes.Buffer
+	if err := json.NewEncoder(&want).Encode(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != status || !bytes.Equal(rec.Body.Bytes(), want.Bytes()) {
+		t.Fatalf("got %d %q, want %d %q", rec.Code, rec.Body.String(), status, want.String())
+	}
+	dec := json.NewDecoder(rec.Body)
+	dec.UseNumber()
+	var payload any
+	if err := dec.Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateAgainstSchemaDef(defs, name, payload); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+}
 
 func loadServerResponsesSchemaDefs(t *testing.T) map[string]map[string]any {
 	t.Helper()
@@ -482,6 +565,28 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		// server package response DTOs, including generated envelopes
 		{name: "server.Health", defName: "Health", full: Health{OK: true, Version: "1.0.0"}, minimal: Health{}},
 		{
+			name:    "server.Index",
+			defName: "Index",
+			full:    Index{Name: "wgsextract", Version: "1.0.0", Ops: "/v1/ops", Jobs: "/v1/jobs", OpenAPI: "/v1/openapi.json", Lookups: []string{"/v1/manifest"}, AllowedPaths: []string{"/allowed"}},
+			minimal: Index{Lookups: []string{}, AllowedPaths: []string{}},
+		},
+		{
+			name:    "server.ErrorDetail",
+			defName: "ErrorDetail",
+			full:    ErrorDetail{Code: "not_found", Message: "Not found."},
+			minimal: ErrorDetail{},
+		},
+		{
+			name:    "server.Error",
+			defName: "Error",
+			full: Error{
+				Error:            ErrorDetail{Code: "online_only", Message: "Offline"},
+				OnlineOnly:       &jobs.OnlineOnlyDisclosure{Files: []string{"a.bam"}, References: []string{}, Digest: hex64},
+				FolderDiagnostic: &library.LibraryRootDiagnostic{Root: "/folder", Reason: "missing"},
+			},
+			minimal: Error{Error: ErrorDetail{Code: "not_found", Message: "Not found."}},
+		},
+		{
 			name:    "server.Jobs",
 			defName: "Jobs",
 			full:    Jobs{Jobs: []jobs.JobSummary{{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}},
@@ -742,8 +847,6 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		payload any
 	}{
 		{defName: "Health", payload: Health{OK: true, Version: "1.0.0"}},
-		{defName: "ErrorDetail", payload: map[string]any{"code": "not_found", "message": "Not found."}},
-		{defName: "Error", payload: map[string]any{"error": map[string]any{"code": "online_only", "message": "Offline"}, "online_only": jobs.OnlineOnlyDisclosure{Files: []string{"a.bam"}, References: []string{}, Digest: hex64}}},
 		{defName: "Jobs", payload: Jobs{Jobs: []jobs.JobSummary{{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
 		{defName: "DetailedJobs", payload: DetailedJobs{Jobs: []jobs.JobDetail{{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
 		{defName: "Operations", payload: map[string]any{"ops": []jobs.OperationSummary{{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect", Certification: "Certified"}}}},
