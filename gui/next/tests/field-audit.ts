@@ -152,4 +152,7 @@ export const caveatHelpDrops: Readonly<Record<string, string>> = {
   "vcf/merge.output": "The generic output help already asks for a separate file, so the input is never replaced.",
   "call/phase.region": "The generic region help says blank means the whole input, which keeps “only these regions”.",
   "consensus/apply.region": "The generic region help says blank means the whole input, which keeps “only this region”.",
+  "ref/list.catalog_only": "Hidden: this tool only handles dense suffix-array files.",
+  "ref/remove.dense_sa": "The action and its lesson say that only these files are removed.",
+  "ref/remove.genome": "Hidden: this tool only handles dense suffix-array files.",
 };

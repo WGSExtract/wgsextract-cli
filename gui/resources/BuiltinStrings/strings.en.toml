@@ -1242,6 +1242,7 @@
 "next.data.field.dataset" = "Dataset"
 "next.data.field.deepvariant-ont-help" = "Uses the Nanopore model, which supports R10.4.1 reads only and needs an x86-64 computer."
 "next.data.field.dense-sa" = "Dense suffix array"
+"next.data.field.dense-sa-ref-help" = "Choose the FASTA file whose dense suffix-array files you want to see or remove."
 "next.data.field.dense-suffix-array" = "Dense suffix-array index"
 "next.data.field.dense-suffix-array-help" = "Gives the same alignments faster by holding wgse-bwa’s dense suffix-array file in memory. Used only when wgse-bwa aligns."
 "next.data.field.direct-cram31" = "Direct CRAM 3.1 input"
