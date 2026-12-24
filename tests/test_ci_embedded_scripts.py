@@ -271,6 +271,24 @@ def test_3038_embedded_script_forms_select_the_reader(
         pytest.param(
             {
                 "tests/test_child.py": (
+                    'subprocess.run([sys.executable, f"-Imwgsextract_cli.{name}"], check=True)'
+                ),
+            },
+            "vcf",
+            id="combined-attached-formatted-module",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
+                    'subprocess.run([sys.executable, f"-I{name}"], check=True)'
+                ),
+            },
+            "vcf",
+            id="opaque-formatted-short-option",
+        ),
+        pytest.param(
+            {
+                "tests/test_child.py": (
                     'subprocess.run([sys.executable, "-m"] + [f"wgsextract_cli.{name}"], check=True)'
                 ),
             },
