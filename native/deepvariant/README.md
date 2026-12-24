@@ -123,6 +123,24 @@ google/deepvariant#1085) with the patches in [`patches/`](patches):
   GRCh38, plus driver headroom), retaining 5 B/base for older/unknown builds
   and for ONT_R104 until measured.
 
+The ARM genome emitted 7,709,239 VCF and **91,402,054 gVCF records**, versus
+72,210,019 gVCF records in the earlier Mac run below. The entire difference
+of 19,192,035 records is in reference blocks (83,692,815 versus 64,500,780).
+ARM counts are 71,147,497 gVCF records on chr1–22, 18,015,121 on chrX
+(17,732,291 reference blocks), 2,239,348 on chrY (2,180,461 blocks), and 88
+on chrM. Chr20 has 1,743,980, matching the earlier chromosome test. The ARM
+run explicitly used empty `--haploid_contigs` and PAR flags, with default
+GQ bin size 5 and 1,000-base partitions, and 12 workers versus the Mac's 10.
+This called the male sample's sex chromosomes as diploid. That is a possible
+source of extra blocks, but **the count difference is not explained: the
+earlier gVCF and its per-contig counts were unavailable for comparison**.
+The ARM VCF hash does not match the earlier hash under either non-header
+convention (dropping `#` or only `##` lines), so identical genotype calls
+cannot be inferred from equal record counts. No patch in this change alters
+those defaults, and different reference blocks are not claimed equivalent.
+The reported F1 evaluates chr1–22 only: chrX/Y haploid settings do not affect
+that autosomal score, but it does not establish gVCF block equivalence.
+
 Standalone postprocessing uses `<output_vcf>.variants.tmp.tfrecord` beside
 its output. A failed check, signal or OOM can leave that spool and partial
 VCF/gVCF files behind; discard those incomplete outputs and remove the spool
