@@ -7,6 +7,8 @@ param(
     # AllUsers only: first install the last 0.14 release, the last to install for the current user only, and run
     # its setup, then check that an install for every user replaces that copy and keeps the user's setup and data.
     [switch]$ReplaceCurrentUserInstall,
+    # Installer-only test on a fresh, disposable Windows machine. No desktop session or CLI setup needed.
+    [switch]$LegacyUninstallResidue,
     [string]$WorkspaceDirectory = "$HOME\wgs-extract",
     [string]$LogDirectory = "tmp\tauri-lifecycle",
     [int]$InstallTimeoutSeconds = 180,
@@ -58,7 +60,7 @@ $CurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\$ProductNam
 $LegacyCurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA $ProductName
 $LegacyReleaseLine = "0.14"
 $ReleaseRepository = "WGSExtract/wgsextract-cli"
-$CurrentUserStartMenuShortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "$ProductName.lnk"
+$CurrentUserStartMenuShortcut = Join-Path ([Environment]::GetFolderPath("Programs", "DoNotVerify")) "$ProductName.lnk"
 $InstallDirectory = if ($InstallScope -eq "AllUsers") { $AllUsersInstallDirectory } else { $CurrentUserInstallDirectory }
 # An elevated administrator's default is an install for every user (#2154), as in a silent admin install or an
 # update, so the AllUsers runs pass no scope flag; over a 0.14 copy too, which recorded no scope.
@@ -70,8 +72,8 @@ $UserDataMarkers = @(
 )
 $script:LegacyReleaseTag = ""
 $UninstallKeyPath = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$ProductName"
-# Where the installer records the folder (MANUPRODUCTKEY) and installs the next time; a silent uninstall keeps
-# it. Its manufacturer is the second part of the identifier, dev.wgsextract-gui.
+# Where the installer records the folder (MANUPRODUCTKEY). Its manufacturer is the second part of the
+# identifier, dev.wgsextract-gui.
 $InstallLocationKeyPath = "Software\wgsextract-gui\$ProductName"
 
 function Resolve-InstallerPath {
@@ -208,6 +210,7 @@ function Write-Summary {
         stages = $script:StageResults
         installScope = $InstallScope
         replaceCurrentUserInstall = [bool]$ReplaceCurrentUserInstall
+        legacyUninstallResidue = [bool]$LegacyUninstallResidue
         legacyReleaseTag = $script:LegacyReleaseTag
         installWithDefaultScope = $InstallWithDefaultScope
         installDirectory = $InstallDirectory
@@ -436,8 +439,6 @@ function Assert-UninstallEntry {
     }
 }
 
-# The next install reads the folder back from this key; checking it keeps $InstallLocationKeyPath right for
-# the uninstall-existing stage, which removes it.
 function Assert-InstallLocation {
     param([Parameter(Mandatory = $true)][string]$Scope, [Parameter(Mandatory = $true)][string]$Directory)
 
@@ -569,7 +570,7 @@ function Invoke-Uninstaller {
     if (Test-Path -LiteralPath $uninstaller) {
         # An NSIS uninstaller copies itself out of the folder, starts the copy and exits at once. Make that
         # copy here and run it with _?=, so this waits for the uninstall and it can still remove the folder.
-        $copyDirectory = New-Item -ItemType Directory -Force -Path (Join-Path ([System.IO.Path]::GetTempPath()) "wgsextract-uninstall-$PID")
+        $copyDirectory = New-Item -ItemType Directory -Path (Join-Path $LogDirectory "wgsextract-uninstall-$PID")
         $copy = Join-Path $copyDirectory.FullName "uninstall.exe"
         Copy-Item -LiteralPath $uninstaller -Destination $copy -Force
         try {
@@ -579,12 +580,16 @@ function Invoke-Uninstaller {
             Remove-Tree -LiteralPath $copyDirectory.FullName
         }
     }
-    Remove-Tree -LiteralPath $Directory
 }
 
 function Uninstall-App {
+    Assert-Exists -Paths @((Join-Path $InstallDirectory "uninstall.exe"))
     Invoke-Uninstaller -Scope $InstallScope -Directory $InstallDirectory
-    Assert-NotExists -Paths @($InstallDirectory, (Get-UninstallKey -Scope $InstallScope))
+    Assert-NotExists -Paths @(
+        $InstallDirectory,
+        (Get-UninstallKey -Scope $InstallScope),
+        (Get-ScopeKey -Scope $InstallScope -KeyPath $InstallLocationKeyPath)
+    )
     return "$InstallScope $InstallDirectory"
 }
 
@@ -606,6 +611,7 @@ function Uninstall-ExistingApps {
     $installs = @(Get-ExistingInstalls)
     foreach ($install in $installs) {
         Invoke-Uninstaller -Scope $install.scope -Directory $install.directory
+        Remove-Tree -LiteralPath $install.directory
         # Left by an uninstall, or by deleting a folder without one; either would send the next install elsewhere.
         foreach ($keyPath in @($UninstallKeyPath, $InstallLocationKeyPath)) {
             Remove-Item -LiteralPath (Get-ScopeKey -Scope $install.scope -KeyPath $keyPath) -Recurse -Force -ErrorAction SilentlyContinue
@@ -958,6 +964,16 @@ if ($InstallScope -eq "AllUsers" -and -not (Test-RunningElevated)) {
 }
 if ($ReplaceCurrentUserInstall -and $InstallScope -ne "AllUsers") {
     throw "-ReplaceCurrentUserInstall needs -InstallScope AllUsers."
+}
+if ($LegacyUninstallResidue) {
+    if ($InstallScope -ne "CurrentUser" -or $ReplaceCurrentUserInstall -or $KeepInstalled -or $DriveUI) {
+        throw "-LegacyUninstallResidue needs -InstallScope CurrentUser and runs only the installer and uninstaller."
+    }
+    $WorkspaceDirectory = Join-Path $LogDirectory "legacy-users-workspace"
+    . (Join-Path $PSScriptRoot "windows-legacy-uninstall-residue.ps1")
+    Invoke-LegacyUninstallResidue
+    Write-Summary
+    return
 }
 
 $appState = $null
