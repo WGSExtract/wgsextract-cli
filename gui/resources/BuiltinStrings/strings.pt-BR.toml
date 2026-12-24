@@ -1242,6 +1242,7 @@
 "next.data.field.dataset" = "Conjunto de dados"  # i18n-source-hash:10526894
 "next.data.field.deepvariant-ont-help" = "Usa o modelo Nanopore, que só oferece suporte a leituras R10.4.1 e requer um computador x86-64."  # i18n-source-hash:fafd7755
 "next.data.field.dense-sa" = "Matriz de sufixos densa"  # i18n-source-hash:dfb8da48
+"next.data.field.dense-sa-ref-help" = "Escolha o arquivo FASTA cujos arquivos de array de sufixos denso você quer ver ou remover."  # i18n-source-hash:a111a98c
 "next.data.field.dense-suffix-array" = "Índice de vetor de sufixos denso"  # i18n-source-hash:83da1a67
 "next.data.field.dense-suffix-array-help" = "Gera os mesmos alinhamentos mais rápido mantendo na memória o arquivo de suffix array denso do wgse-bwa. Usado somente quando o wgse-bwa alinha."  # i18n-source-hash:091f2a8a
 "next.data.field.direct-cram31" = "Entrada CRAM 3.1 direta"  # i18n-source-hash:517ea581

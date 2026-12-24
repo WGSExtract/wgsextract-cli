@@ -58,7 +58,8 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?:
     const countNs = slug === "reference-n-counts" || drafts.count_ns === true;
     return countNs ? [] : ["outdir"];
   }
-  if ((op === "ref/list" || op === "ref/remove") && drafts.dense_sa === true) {
+  // These tools only handle dense suffix-array files; genomes have their own page.
+  if (op === "ref/list" || op === "ref/remove") {
     return ["genome", "expected", "remote_sizes", "catalog_only"];
   }
   if (op === "ref/index") {

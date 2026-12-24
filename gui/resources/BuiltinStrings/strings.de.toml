@@ -1242,6 +1242,7 @@
 "next.data.field.dataset" = "Datensatz"  # i18n-source-hash:10526894
 "next.data.field.deepvariant-ont-help" = "Verwendet das Nanopore-Modell, das nur R10.4.1-Reads unterstützt und einen x86-64-Computer erfordert."  # i18n-source-hash:fafd7755
 "next.data.field.dense-sa" = "Dichtes Suffix-Array"  # i18n-source-hash:dfb8da48
+"next.data.field.dense-sa-ref-help" = "Wählen Sie die FASTA-Datei, deren dichte Suffix-Array-Dateien Sie sehen oder entfernen möchten."  # i18n-source-hash:a111a98c
 "next.data.field.dense-suffix-array" = "Dichter Suffix-Array-Index"  # i18n-source-hash:83da1a67
 "next.data.field.dense-suffix-array-help" = "Liefert dieselben Alignments schneller, indem die dichte Suffix-Array-Datei von wgse-bwa im Arbeitsspeicher gehalten wird. Nur verwendet, wenn wgse-bwa aligniert."  # i18n-source-hash:091f2a8a
 "next.data.field.direct-cram31" = "Direkte CRAM-3.1-Eingabe"  # i18n-source-hash:517ea581

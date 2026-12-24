@@ -1242,6 +1242,7 @@
 "next.data.field.dataset" = "Jeu de données"  # i18n-source-hash:10526894
 "next.data.field.deepvariant-ont-help" = "Utilise le modèle Nanopore, qui ne prend en charge que les lectures R10.4.1 et nécessite un ordinateur x86-64."  # i18n-source-hash:fafd7755
 "next.data.field.dense-sa" = "Table des suffixes dense"  # i18n-source-hash:dfb8da48
+"next.data.field.dense-sa-ref-help" = "Choisissez le fichier FASTA dont vous voulez voir ou supprimer les fichiers de tableau de suffixes dense."  # i18n-source-hash:a111a98c
 "next.data.field.dense-suffix-array" = "Index de table de suffixes dense"  # i18n-source-hash:83da1a67
 "next.data.field.dense-suffix-array-help" = "Produit les mêmes alignements plus vite en gardant en mémoire le fichier de tableau de suffixes dense de wgse-bwa. Utilisé uniquement quand wgse-bwa aligne."  # i18n-source-hash:091f2a8a
 "next.data.field.direct-cram31" = "Entrée CRAM 3.1 directe"  # i18n-source-hash:517ea581
