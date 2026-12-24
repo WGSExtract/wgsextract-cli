@@ -10,7 +10,13 @@ import subprocess
 import sys
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.ci_certifications import BUILD_CONTEXTS, CONTEXTS  # noqa: E402
 
 # #962: GitHub apps whose check runs (linked as /runs/ID, not /actions/runs/ID)
 # may count as passing; CodeQL code scanning reports as GitHub Advanced Security.
@@ -63,15 +69,7 @@ def checks_ready(
         if not (
             not check.get("workflow")
             and not check.get("link")
-            and check.get("name")
-            in {
-                "local-ci/linux-x64",
-                "local-ci/linux-arm64",
-                "local-ci/macos-arm64",
-                "local-ci/macos-x64",
-                "local-ci/windows-x64",
-                "local-ci/generic",
-            }
+            and check.get("name") in CONTEXTS | BUILD_CONTEXTS
         )
     ]
     if runs is not None:

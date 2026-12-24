@@ -227,6 +227,13 @@ The experimental Clair3 ONNX smoke runs separately on `windows-latest` for
 changes to its runtime, fixture, workflow or Pixi dependencies, or by manual
 dispatch. It uses synthetic tensors and does not fetch model weights.
 
+For GLIMPSE2 pull requests, the `changes` job routes Windows packaging inputs
+to `build` and ARM64 recipe inputs to `build-arm64`. Both jobs use the upstream
+pins in `packaging/windows/upstream.yaml`. Changes to those pins, the workflow,
+the shared setup-pixi, compiler-cache or apt-install actions, or the HG002
+imputation fixture select both jobs. The macOS capacity forecast uses the
+ARM64 route. Manual runs still build the chosen target.
+
 These are estimates from the pre-routing workflow medians, not billing claims.
 Native build/package time depends on architecture and CUDA compilation; routing
 does not promise to make those builds faster. The overall 40% weekly reduction
@@ -346,6 +353,8 @@ it.
     locked `gui/app` dependencies and runs `npm run build` in disposable head
     and parent worktrees, filters edited/added cases with
     `--test-name-pattern`, and isolates `LOCALAPPDATA`/`XDG_DATA_HOME`.
+    Desktop app and New UI unit replay use the head's Node runtime flags on
+    both sides, from the normal runners' `gui/app/scripts/node-test-runtime.json`.
   After running the selected tests on head, the job overlays head's `tests/`,
   `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree
   and reruns the same targets, with a shared 120 s test budget per side (across
@@ -811,6 +820,53 @@ failed or interrupted test on another host. Only hosts listed in the
 remote-hosts configuration file are eligible; there is no built-in fallback.
 If `--remote-config` is omitted, the controller reads `config.toml` in its
 working directory.
+
+##### macOS PR builds when hosted runners are unavailable
+
+From the reviewed, pushed PR branch, name the workflows whose Apple silicon
+jobs need replacement. Use their filenames without `.yml`:
+
+```sh
+just certify --remote macos-arm64 --workers 2 --builds glimpse2 mimalloc gui-rust
+```
+
+`--builds` runs only those jobs. Other choices are `fastvep`, `vep_rs`,
+`gui-ci`, `gui-dev-setup` and `dev_setup`. Use a registered alias instead of
+the platform to select one Mac. Set its `mem` lease to fit the machine.
+The worker needs `agent-coord`, Pixi, Python 3.11+ and Xcode command line
+tools. Supply rustup for Tauri, Go matching `daemon/go.mod` for GUI setup
+and tests, and Node 24 for GUI tests. The locked dev environment provides
+Python 3.13. Setup jobs can download tools into a disposable home.
+
+Certify before marking ready. If a hosted run has already queued, an
+attestation cannot change its matrix. Cancel the stalled run and **rerun the
+whole affected workflow** on the same SHA (`gh run rerun RUN_ID`), including
+the verifier. Rerunning only failed jobs can reuse the old routing decision.
+Wait for the replacement run and the ordinary `required` and ready checks.
+
+The worker runs the workflow's shell steps in a fresh clone, substitutes
+the macOS matrix values and hashes the files the job would upload. Nothing
+is released. The controller posts `local-ci/macos/<workflow>/<job>` on the
+exact head. Its description gives the first 24 characters of the SSH alias,
+elapsed seconds and full SHA-256 digests in unpadded base64url. `log` covers
+the streamed log. `art` covers one artifact, or the sorted `sha256sum`-style
+manifest in that log for multiple files; `-` means no artifact. To exercise
+a job on a leased Mac without posting anything, run
+`pixi run --locked -e dev python -m scripts.ci_macos_pr_build --dry-run glimpse2`.
+
+The Ubuntu verifier runs only base-SHA code. It requires a same-repository
+PR, unchanged verifier, latest successful status from a current writer and
+matching job evidence. Missing, unreadable, stale or unsuccessful evidence
+retains the hosted job. Because local setup substitutes for hosted actions,
+the controller and verifier compare Git object IDs at base and head. Changes
+to `.github/actions/`, `scripts/ci_macos_pr_build.py`, the verifier or
+`verify-macos-build.yml` require hosted builds. Changes to an individual
+workflow, including action pins, require its hosted job. Only the certified
+macOS row disappears; other
+platforms, dispatches, releases and merge groups keep their checks. The
+ordinary `local-ci/macos-arm64` test status cannot replace a build.
+
+##### Remote worker safeguards
 
 The controller enforces the same clean, pushed, same-repository open-PR and
 writer checks as local certification. It holds a local `agent-coord` lock named

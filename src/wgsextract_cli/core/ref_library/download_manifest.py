@@ -11,6 +11,8 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
@@ -30,6 +32,10 @@ from wgsextract_cli.core.paths import (
     stat_file_identity,
     stat_identity_time_ns,
 )
+from wgsextract_cli.core.ref_library.download_watch import (
+    can_reuse_watched,
+    watch_writes,
+)
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.storage_placement import reliable_change_times
 from wgsextract_cli.core.utils import WGSExtractError
@@ -39,9 +45,34 @@ _METHOD = "trust-on-first-use"
 # (resolved_path, dev, ino, size, mtime_ns, identity_time_ns, change_time)
 DigestCacheKey = tuple[str, int, int, int, int, int, int]
 _DIGEST_CACHE_MAX = 256
+# A vnode watch needs two descriptors; leave room for the rest of the command.
+_WATCH_MAX = 32
 _MAX_UNSTABLE_HASH_RETRIES = 2
-_DIGEST_CACHE: OrderedDict[DigestCacheKey, str] = OrderedDict()
+
+
+@dataclass
+class _Digest:
+    key: DigestCacheKey
+    sha256: str
+    dirty: Callable[[], bool] | None
+    resources: ExitStack
+
+    def unchanged(self, key: DigestCacheKey, reliable: bool, *, reuse: bool) -> bool:
+        if self.key != key:
+            return False
+        if self.dirty is None:
+            return reliable
+        if reuse and not can_reuse_watched(key[0]):
+            return False
+        try:
+            return not self.dirty()
+        except OSError:
+            return False
+
+
+_DIGEST_CACHE: OrderedDict[str, _Digest] = OrderedDict()
 _DIGEST_CACHE_LOCK = threading.Lock()
+_HASH_LOCKS = [threading.Lock() for _ in range(64)]
 # File times advance in steps: 15.6 ms on Windows, up to 10 ms on Linux.
 _FILE_TIME_STEP_NS = 20_000_000
 _WINDOWS_EPOCH_NS = 11_644_473_600 * 10**9
@@ -115,10 +146,7 @@ def _outlast_file_time_step(change_time: int) -> None:
 
 
 def digest_cache_key(path: Path) -> DigestCacheKey | None:
-    """Stat-validated cache key for a local regular file, or None when uncacheable.
-
-    Bytes read after this returns belong to the key for as long as it matches.
-    """
+    """Snapshot identity, not a guarantee that timestamps reveal every write."""
     try:
         resolved = str(path.resolve())
         info = os.stat(resolved)
@@ -155,44 +183,87 @@ def _digest_reusable(key: DigestCacheKey) -> bool:
 def clear_digest_cache() -> None:
     """Drop all memoized trust-on-first-use file digests."""
     with _DIGEST_CACHE_LOCK:
-        _DIGEST_CACHE.clear()
+        while _DIGEST_CACHE:
+            _DIGEST_CACHE.popitem()[1].resources.close()
+
+
+def _reset_after_fork() -> None:
+    global _DIGEST_CACHE_LOCK, _HASH_LOCKS
+    _DIGEST_CACHE_LOCK = threading.Lock()
+    _HASH_LOCKS = [threading.Lock() for _ in _HASH_LOCKS]
+    clear_digest_cache()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_after_fork)
 
 
 def _cached_file_sha256(dest: Path, cancel: CancelEvent | None) -> str:
     """Return ``dest``'s SHA-256, reusing a stat-validated in-memory entry."""
+    with reference_read(dest):
+        lock = _HASH_LOCKS[hash(dest.resolve()) % len(_HASH_LOCKS)]
+    while not lock.acquire(timeout=0.1):
+        if cancel is not None and cancel.is_set():
+            raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
+    try:
+        return _verify_snapshot(dest, cancel)
+    finally:
+        lock.release()
+
+
+def _remember(entry: _Digest) -> None:
+    with _DIGEST_CACHE_LOCK:
+        previous = _DIGEST_CACHE.pop(entry.key[0], None)
+        if previous is not None:
+            previous.resources.close()
+        entry.resources = entry.resources.pop_all()
+        _DIGEST_CACHE[entry.key[0]] = entry
+        if entry.dirty is not None:
+            watched = [p for p, item in _DIGEST_CACHE.items() if item.dirty is not None]
+            if len(watched) > _WATCH_MAX:
+                _DIGEST_CACHE.pop(watched[0]).resources.close()
+        while len(_DIGEST_CACHE) > _DIGEST_CACHE_MAX:
+            _DIGEST_CACHE.popitem(last=False)[1].resources.close()
+
+
+def _verify_snapshot(dest: Path, cancel: CancelEvent | None) -> str:
     for _ in range(_MAX_UNSTABLE_HASH_RETRIES + 1):
         if cancel is not None and cancel.is_set():
             raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
-        with reference_read(dest):
-            key = digest_cache_key(dest)
-            reusable = key is not None and _digest_reusable(key)
-            if key is not None and reusable:
-                with _DIGEST_CACHE_LOCK:
-                    cached = _DIGEST_CACHE.get(key)
-                    if cached is not None:
-                        _DIGEST_CACHE.move_to_end(key)
-                        return cached
-            before_stat = _try_stat(dest) if key is None else None
-        actual, _ = file_digest(dest, cancel)
-        with reference_read(dest):
-            if key is not None:
-                after_key = digest_cache_key(dest)
-                if after_key == key:
-                    if not reusable:
-                        return actual
+        with ExitStack() as resources:
+            with reference_read(dest):
+                key = digest_cache_key(dest)
+                if key is None:
+                    before_stat = _try_stat(dest)
+                else:
+                    reliable = _digest_reusable(key)
                     with _DIGEST_CACHE_LOCK:
-                        _DIGEST_CACHE[key] = actual
-                        _DIGEST_CACHE.move_to_end(key)
-                        while len(_DIGEST_CACHE) > _DIGEST_CACHE_MAX:
-                            _DIGEST_CACHE.popitem(last=False)
+                        cached = _DIGEST_CACHE.pop(key[0], None)
+                        if cached is not None:
+                            if cached.unchanged(key, reliable, reuse=True):
+                                _DIGEST_CACHE[key[0]] = cached
+                                return cached.sha256
+                            cached.resources.close()
+                    dirty = None if reliable else watch_writes(Path(key[0]), resources)
+            actual, _ = file_digest(dest, cancel)
+            with reference_read(dest):
+                if key is None:
+                    after_stat = _try_stat(dest)
+                    if before_stat is None or (
+                        after_stat is not None
+                        and _same_file_snapshot(before_stat, after_stat)
+                        and after_stat.st_ctime_ns == before_stat.st_ctime_ns
+                    ):
+                        return actual
+                    continue
+                if digest_cache_key(dest) != key:
+                    continue
+                if dirty is None and not reliable:
                     return actual
-                continue
-            after_stat = _try_stat(dest)
-            if before_stat is None or (
-                after_stat is not None
-                and _same_file_snapshot(before_stat, after_stat)
-                and after_stat.st_ctime_ns == before_stat.st_ctime_ns
-            ):
+                entry = _Digest(key, actual, dirty, resources)
+                if not entry.unchanged(key, reliable, reuse=False):
+                    continue
+                _remember(entry)
                 return actual
     raise OSError(f"File changed while verifying SHA-256: {dest}")
 

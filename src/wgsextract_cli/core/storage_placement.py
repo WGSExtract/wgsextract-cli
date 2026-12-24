@@ -133,6 +133,15 @@ def _filesystem(path: PurePosixPath, mounts: dict[PurePosixPath, str]) -> str | 
     )
 
 
+_LOCAL_CHANGE_TIMES = {"apfs", "btrfs", "ext2", "ext3", "ext4", "tmpfs", "xfs", "zfs"}
+_LOCAL_NOTIFICATIONS = _LOCAL_CHANGE_TIMES | {"exfat", "hfs", "msdos", "vfat"}
+
+
+def local_write_notifications(path: Path) -> bool:
+    """Local watches cannot observe a write made on a remote server."""
+    return _filesystem(PurePosixPath(path), _mount_types()) in _LOCAL_NOTIFICATIONS
+
+
 def reliable_change_times(paths: Iterable[Path]) -> bool:
     """Only trust change times on known local filesystems, not FUSE or FAT.
 
@@ -173,9 +182,9 @@ def reliable_change_times(paths: Iterable[Path]) -> bool:
             return False
         return True
     mounts = _mount_types()
-    reliable = {"apfs", "btrfs", "ext2", "ext3", "ext4", "tmpfs", "xfs", "zfs"}
     return all(
-        _filesystem(PurePosixPath(path.resolve()), mounts) in reliable for path in paths
+        _filesystem(PurePosixPath(path.resolve()), mounts) in _LOCAL_CHANGE_TIMES
+        for path in paths
     )
 
 

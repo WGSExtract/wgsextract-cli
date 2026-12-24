@@ -1946,7 +1946,7 @@ func WriteRegistryFileConfined(
 			restoreReserve++
 		}
 	}
-	if len(payload)+restoreReserve > MaxRegistryBytes {
+	if int64(len(payload)+restoreReserve) > MaxRegistryBytes {
 		return nil, errEditLimit()
 	}
 

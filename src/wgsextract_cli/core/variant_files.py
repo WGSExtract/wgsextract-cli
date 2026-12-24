@@ -41,6 +41,7 @@ from .sidecar_permissions import apply_source_read_mode
 from .utils import MissingDependencyError, UsageError, WGSExtractError, run_command
 from .variant_index_paths import short_index_sibling, variant_index_candidates
 from .variant_integrity import variant_end_problem
+from .windows_tool_directory import tool_directory
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz", ".gvcf", ".gvcf.gz", ".gvcf.bgz")
 
@@ -158,22 +159,28 @@ def ensure_vcf_indexed(vcf_path: PathInput, *, display_name: str | None = None) 
             generation = _stage_vcf_for_indexing(vcf.resolve(strict=True), staged_vcf)
             tbi = append_suffix(staged_vcf, ".tbi")
             csi = append_suffix(staged_vcf, ".csi")
-            if any(index.suffix == ".tbi" for index in destinations):
-                try:
-                    run_command(
-                        [tabix, "-f", "-p", "vcf", staged_vcf], capture_output=True
-                    )
-                except subprocess.CalledProcessError as exc:
-                    if "cannot be stored in a tbi index" not in (exc.stderr or ""):
-                        raise
-                    tbi.unlink(missing_ok=True)
-            need_csi = not tbi.exists() or any(
-                index.suffix == ".csi" for index in destinations
-            )
-            if need_csi:
-                run_command(
-                    [tabix, "-f", "-C", "-p", "vcf", staged_vcf], capture_output=True
+            with tool_directory(Path(stage)) as cwd:
+                name = staged_vcf.name if cwd else staged_vcf
+                if any(index.suffix == ".tbi" for index in destinations):
+                    try:
+                        run_command(
+                            [tabix, "-f", "-p", "vcf", name],
+                            capture_output=True,
+                            cwd=cwd,
+                        )
+                    except subprocess.CalledProcessError as exc:
+                        if "cannot be stored in a tbi index" not in (exc.stderr or ""):
+                            raise
+                        tbi.unlink(missing_ok=True)
+                need_csi = not tbi.exists() or any(
+                    index.suffix == ".csi" for index in destinations
                 )
+                if need_csi:
+                    run_command(
+                        [tabix, "-f", "-C", "-p", "vcf", name],
+                        capture_output=True,
+                        cwd=cwd,
+                    )
             if file_generation(vcf) != generation:
                 raise WGSExtractError(f"VCF changed while indexing {vcf}; retry.")
             published: dict[Path, tuple[os.stat_result, contextlib.ExitStack]] = {}

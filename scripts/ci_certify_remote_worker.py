@@ -10,7 +10,11 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.ci_certifications import RELEASE_MACOS, CertificationTestFailure  # noqa: E402
+from scripts.ci_certifications import (  # noqa: E402
+    MACOS_PR_LAYERS,
+    RELEASE_MACOS,
+    CertificationTestFailure,
+)
 from scripts.ci_certify import (  # noqa: E402
     generic_commands,
     git,
@@ -151,6 +155,10 @@ def main() -> int:
                     stream_output=True,
                 )
             result["summary"] = summary
+        elif name in MACOS_PR_LAYERS.values():
+            from scripts.ci_macos_pr_build import run_build
+
+            result["artifact"] = run_build(sha, name.split("/")[1])
         else:
             if name not in {platform, "generic"}:
                 raise ValueError(f"Unsupported remote layer {name}")

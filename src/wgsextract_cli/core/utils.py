@@ -558,6 +558,7 @@ def run_pipeline(
     estimate: Callable[[], tuple[float, float]] | None = None,
     keep_stderr: Mapping[int, PathInput] | None = None,
     fail_fast: bool = False,
+    cwd: PathInput | None = None,
 ) -> None:
     """
     Run commands connected stdout-to-stdin, wait for every stage, and raise
@@ -675,6 +676,7 @@ def run_pipeline(
                 stdout=stdout if is_last else subprocess.PIPE,
                 stderr=err_file,
                 env=env,
+                cwd=cwd,
             )
             # Close our copy of the previous stage's stdout so it sees SIGPIPE
             # if this stage exits early.

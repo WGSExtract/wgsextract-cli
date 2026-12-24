@@ -81,15 +81,25 @@ concurrency:
   cancel-in-progress: ${{ !inputs.build-installers && github.event_name == 'pull_request' }}
 
 jobs:
+  mac-cert:
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    permissions:
+      contents: read
+      statuses: read
+    uses: ./.github/workflows/verify-macos-build.yml
+    with:
+      workflow: gui-rust
+
   rust:
-    if: ${{ !github.event.pull_request.draft && !inputs.build-installers }}
+    needs: mac-cert
+    if: ${{ !cancelled() && !github.event.pull_request.draft && !inputs.build-installers }}
     name: Tauri Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26, windows-latest]
+        os: ${{ fromJSON(needs.mac-cert.outputs.certified == 'true' && '["ubuntu-24.04","windows-latest"]' || '["ubuntu-24.04","macos-26","windows-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

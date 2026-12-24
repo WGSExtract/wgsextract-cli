@@ -17,18 +17,20 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-// Scanner bounds come from the central policy library limits.
+// Library bounds come from the central policy library limits.
 var (
-	MaxDepth   = policy.Default().Limits.Library.MaxDepth
-	MaxEntries = policy.Default().Limits.Library.MaxEntries
-	MaxFiles   = policy.Default().Limits.Library.MaxFiles
-)
+	libraryLimits = policy.Default().Limits.Library
+	MaxDepth      = libraryLimits.MaxDepth
+	MaxEntries    = libraryLimits.MaxEntries
+	MaxFiles      = libraryLimits.MaxFiles
 
-// Metadata size bounds.
-const (
-	MaxWorkspaceBytes = 1 << 20 // 1 MiB
-	MaxCatalogBytes   = 1 << 20 // 1 MiB
-	MaxRegistryBytes  = 4 << 20 // 4 MiB
+	MaxBrowseEntries    = libraryLimits.MaxBrowseEntries
+	maxBrowsePathDepth  = libraryLimits.MaxBrowsePathDepth
+	maxBrowsePathLength = libraryLimits.MaxBrowsePathLength
+	MaxWorkspaceBytes   = libraryLimits.MaxWorkspaceBytes
+	MaxCatalogBytes     = libraryLimits.MaxCatalogBytes
+	MaxRegistryBytes    = libraryLimits.MaxRegistryBytes
+	MaxRegistryRecords  = libraryLimits.MaxRegistryRecords
 )
 
 // ErrVisibilityPolicyUnavailable indicates registry visibility metadata exists or failed

@@ -18,15 +18,6 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
-// Match core/mygenomes/library.py's three-level person layout, including
-// Microarray Singlets and entries nested under another person's catalog.
-const (
-	maxOwnershipDepth   = 3
-	maxOwnershipFolders = 2_000
-	maxOwnershipBytes   = 16 << 20
-	ownershipTimeout    = 2 * time.Second
-)
-
 func ownershipReadError(path string, cause error) error {
 	if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
 		return cause
@@ -258,7 +249,7 @@ func (s *Service) completeOwnership(ctx context.Context, inv *mutationInventory,
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	budget, cancel := context.WithTimeout(ctx, ownershipTimeout)
+	budget, cancel := context.WithTimeout(ctx, time.Duration(libraryLimits.OwnershipTimeoutSeconds)*time.Second)
 	defer cancel()
 	// A blocked filesystem call may outlive the deadline. Allow just one
 	// read-only probe per service; on timeout discard its private inventory
@@ -297,7 +288,7 @@ func (inv *mutationInventory) supplementOwnership(budget context.Context, file, 
 			roots = append([]string{inv.normMG}, roots...)
 		}
 		for _, root := range roots {
-			if walk.remainingDepth[PathKey(root)] == maxOwnershipDepth {
+			if walk.remainingDepth[PathKey(root)] == libraryLimits.MaxOwnershipDepth {
 				continue
 			}
 			if err := budget.Err(); err != nil {
@@ -313,7 +304,7 @@ func (inv *mutationInventory) supplementOwnership(budget context.Context, file, 
 				}
 				continue
 			}
-			err = walk.dir(budget, fd, root, maxOwnershipDepth)
+			err = walk.dir(budget, fd, root, libraryLimits.MaxOwnershipDepth)
 			_ = fd.Close()
 			if err != nil {
 				return err
@@ -389,7 +380,7 @@ func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, remai
 		return nil
 	}
 	w.remainingDepth[key] = remaining
-	if len(w.remainingDepth) > maxOwnershipFolders {
+	if len(w.remainingDepth) > libraryLimits.MaxOwnershipFolders {
 		return ownershipReadError(path, confined.ErrTooLarge)
 	}
 	if online, err := w.inv.isOnlineOnly(ctx, path); err != nil || online {
@@ -407,6 +398,7 @@ func (w *ownershipWalk) dir(ctx context.Context, fd *os.File, path string, remai
 	if err := w.catalog(ctx, fd, path); err != nil {
 		return err
 	}
+	// Match the Python My Genomes layout, including nested person catalogs.
 	if remaining == 0 {
 		return nil
 	}
@@ -473,7 +465,7 @@ func (w *ownershipWalk) catalog(ctx context.Context, fd *os.File, path string) e
 		}
 	} else if entry := result.Entry; entry != nil {
 		w.bytes += stamp.Size
-		if w.bytes > maxOwnershipBytes {
+		if w.bytes > libraryLimits.MaxOwnershipBytes {
 			return ownershipReadError(catalog, confined.ErrTooLarge)
 		}
 		w.inv.allOverlays = append(w.inv.allOverlays, entry)
