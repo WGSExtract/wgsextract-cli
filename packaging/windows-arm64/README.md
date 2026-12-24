@@ -113,8 +113,11 @@ The complete Windows ARM assignment settles at **$15.00865 including
 conservative disk/network reserves**, below the $20 cap. All three owned VMs
 and associated assets are deleted and independently verified absent.
 
-Package publication, an enabled default lock and root release approval remain
-separate gates; this evidence does not enable the platform.
+[Windows ARM64 tools release 1](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-arm64-tools-1)
+publishes the pinned BWA and BWA-MEM2 packages and their `SHA256SUMS`.
+It does not publish an installable CLI environment. The remaining packages,
+locked `default` and `dev` environments, and release approval are separate
+gates. The production Windows installer still refuses ARM64.
 
 ## Explicit fresh candidate installation
 
@@ -237,7 +240,7 @@ starts small and lets upstream's own regrowth follow each batch; if memory runs 
 there, it exits with an error. The smoke gate runs under a memory cap that upstream's
 reservation exceeds.
 
-The staged HTS 1.24 recipe reuses all three unchanged x64 CRAM/BAM optimization
+The staged HTS 1.25 recipe reuses all three x64 CRAM/BAM optimization
 patches, static pinned compression/TRE dependencies and the existing regressions.
 It includes the native CRAM rANS NEON translation unit; compiler evidence is
 required. Native compilation, packaging, PE audit and CRAM/BAM optimization
@@ -249,13 +252,14 @@ Samblaster's staged native recipe reuses the existing POSIX/binary-I/O shim,
 adds MSVC's missing `mempcpy`, and supplies a real SAM header before holding
 stdin open for its live process/module audit. Native compilation, allocated-format
 regression, four-record duplicate-pair fixture and live AA64 audit pass.
-Samtools/bcftools 1.24 are staged against the same native HTS library build,
+Samtools/bcftools 1.25 are staged against the same native HTS library build,
 with all existing Windows optimization patches. Their packages install only
 their own executables, avoiding duplicate HTS files in the installed prefix.
 Source checksums and complete upstream C source lists have been checked.
 BCFtools' native package, existing regressions and region-index regression pass;
 samtools' native package and regressions now also pass. The generated whole-pipeline
-fixture passes; full-genome candidate qualification is reported above.
+fixture passes; full-genome candidate qualification is reported above. These
+pipeline and full-genome results are from the 1.24 builds.
 The ARM64 HTS library propagates an 8 MiB linker stack reserve to its consumers.
 The default MSVC 1 MiB
 reserve caused `0xC00000FD` while indexing a public-genome realigned CRAM:

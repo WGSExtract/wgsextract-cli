@@ -439,7 +439,7 @@ refuses missing/unpatched packages or unavailable PyTorch MPS, even with
 `--no-preflight`, rather than falling back or installing anything. On Apple
 Silicon, run `pixi install -e clair3-mps` to install the pinned 2.0.5 MPS package
 ([release and pin](../native/clair3/README.md#packaging-and-release)).
-Its patch needs porting to 2.0.6, so MPS does not include that release's fixes.
+The released MPS package does not include Clair3 2.0.6's fixes.
 Models are resolved and checked the same way as on the CPU; the MPS package
 redistributes **no weights** (ONT Rerio's licence is research-only).
 This is the WGSE-patched build; [upstream MPS support](https://github.com/WGSExtract/wgsextract-cli/issues/985)
@@ -480,6 +480,38 @@ The paired whole-genome outputs were not identical: two VCF variant keys
 Some records with matching keys had different QUAL or annotations.
 MPS emitted one extra gVCF reference record; the other reference records
 matched in every column.
+
+#### Clair3 2.0.6 MPS candidate
+
+On Apple Silicon, paired CPU and MPS runs on public HG002 chr20:10–11 Mb
+used the same Clair3 2.0.6 native library and `r1041_e82_400bps_sup_v410`
+weights. All 1,819 VCF and 34,206 gVCF record keys matched. GT, FILTER,
+AF, AD, DP, PL and INFO matched, including the five previously recorded
+AF corrections. Ten sites differed in QUAL (maximum 0.97) and two in GQ
+(maximum 1). The same sites differed in both VCF and gVCF.
+
+| chr20 position (1-based) | REF>ALT | CPU / MPS QUAL | CPU / MPS GQ |
+|---:|:---:|---:|---:|
+| 10,005,695 | A>G | 30.45 / 30.44 | 30 / 30 |
+| 10,096,627 | A>G | 72.25 / 73.22 | 72 / 73 |
+| 10,117,874 | A>G | 31.23 / 31.22 | 31 / 31 |
+| 10,121,600 | T>C | 30.56 / 30.57 | 30 / 30 |
+| 10,391,809 | T>C | 26.98 / 26.99 | 26 / 26 |
+| 10,449,208 | T>G | 30.19 / 30.18 | 30 / 30 |
+| 10,476,141 | A>G | 70.79 / 71.45 | 70 / 71 |
+| 10,498,221 | A>G | 32.58 / 32.59 | 32 / 32 |
+| 10,520,625 | T>G | 29.34 / 29.33 | 29 / 29 |
+| 10,633,647 | A>G | 26.85 / 26.86 | 26 / 26 |
+
+At the two sites with GQ changes, the full-alignment model's selected
+float32 probability was two representable steps higher on MPS. At
+10,096,627 the probabilities were 0.9999994039535522 and
+0.9999995231628418; at 10,476,141 they were 0.9999991655349731 and
+0.9999992847442627. Substituting those probabilities into Clair3's
+`10 - 10 log10((1 - p + 1e-10) / (p + 1e-10))` score reproduced both
+QUAL differences. The score amplifies small probability differences near
+one. This check does not identify which inference operation contributed
+the difference or establish a bound for other samples.
 
 On **x86-64 Linux**, `call small --caller clair3 --gpu` runs its neural networks on an NVIDIA
 GPU from HKU's CUDA image of Clair3

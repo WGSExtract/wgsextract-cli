@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -17,6 +18,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 if __package__ in {None, ""}:
@@ -49,14 +51,42 @@ from scripts.ci_select_tests import ci_test_targets, os_selection, select_tests 
 from scripts.ci_worker_lease import leased_test_memory  # noqa: E402
 
 
+def windows_architecture() -> ModuleType:
+    """Load the check beside this certifier, not from the installed package.
+
+    A trusted certifier can run from another checkout, where the package is the
+    PR head's: it may be older, and must not supply its own host check.
+    """
+    path = (
+        Path(__file__)
+        .resolve()
+        .parents[1]
+        .joinpath("src", "wgsextract_cli", "core", "windows_arm64.py")
+    )
+    spec = importlib.util.spec_from_file_location("_certifier_windows_arm64", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def host_platform() -> str:
     system = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(
         platform.system()
     )
+    if system == "windows":
+        try:
+            machine = windows_architecture().native_windows_python_machine()
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Cannot certify on this Windows host: {error}") from error
+        if machine != 0x8664:
+            raise ValueError("Unsupported certification host")
+        return "windows-x64"
+
     arch = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
         platform.machine().lower()
     )
-    if not system or not arch or (system == "windows" and arch != "x64"):
+    if not system or not arch:
         raise ValueError("Unsupported certification host")
     return f"{system}-{arch}"
 
@@ -169,12 +199,13 @@ def layer_command_env(
     every subprocess they spawn see only the checkout under test.
     """
     env = dict(os.environ if base_env is None else base_env)
-    blocked = {
-        *ISOLATED_PYTHON_ENV_VARS,
-        *(("PYTEST_ADDOPTS",) if clean_pytest_env else ()),
-    }
     for key in list(env):
-        if (key.upper() if sys.platform == "win32" else key) in blocked:
+        normalized = key.upper() if sys.platform == "win32" else key
+        if normalized in ISOLATED_PYTHON_ENV_VARS or (
+            clean_pytest_env
+            and normalized.startswith("PYTEST_")
+            and normalized != "PYTEST_XDIST_AUTO_NUM_WORKERS"
+        ):
             del env[key]
     if name in {"macos-arm64", "linux-arm64"} and "tests/test_imputation.py" in command:
         # Imputation must use the verified package, not a GLIMPSE2
@@ -896,11 +927,11 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--platform-only", action="store_true")
     mode.add_argument("--generic-only", action="store_true")
-    mode.add_argument(
+    parser.add_argument(
         "--builds",
         choices=MACOS_PR_JOBS,
         nargs="+",
-        help="Certify just these macOS PR workflow jobs on a registered Mac.",
+        help="Certify these macOS PR jobs; add --platform-only for the native test lane.",
     )
     mode.add_argument(
         "--release-tag",
@@ -922,7 +953,9 @@ def main() -> None:
         help="Force this worker count; default: memory-aware, up to four on the execution host.",
     )
     args = parser.parse_args()
-    if args.builds and (not args.remote or args.prepared_only):
+    if args.builds and (
+        not args.remote or args.prepared_only or args.generic_only or args.release_tag
+    ):
         parser.error("--builds requires --remote and a fresh build")
     if args.release_tag:
         if args.prepared_only:
@@ -941,6 +974,12 @@ def main() -> None:
         certify_remote(repository, pr, sha, args)
         return
     host = host_platform()
+    if host == RELEASE_MACOS and not args.generic_only:
+        hint = "Use --remote macos-arm64 --platform-only for native Mac checks."
+        if args.platform_only:
+            parser.error(hint)
+        print(f"Running generic checks only. {hint}", file=sys.stderr)
+        args.generic_only = True
     subprocess.run(["git", "fetch", "origin", pr["base"]["sha"]], check=True)
     head = head_selection(pr["base"]["sha"], sha, host)
     layers = {}
@@ -978,7 +1017,9 @@ def main() -> None:
                     optional_tests=head.optional_tests,
                 )
             )
-            summary, log = run_layer(name, commands, sha, args.workers)
+            summary, log = run_layer(
+                name, commands, sha, args.workers, clean_pytest_env=True
+            )
             validate_head(
                 gh_api(f"repos/{repository}/pulls/{pr['number']}"), sha, repository
             )

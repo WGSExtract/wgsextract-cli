@@ -31,6 +31,7 @@ recipes = [
   "native/bwa/CMakeLists.txt",
   "native/bwa-mem2/CMakeLists.txt",
   "packaging/wgse-bwa-mem3/recipe.yaml",
+  "packaging/wgse-bwa-mem3-compact/recipe.yaml",
   "packaging/windows/recipes/bwa-mem3/recipe.yaml",
   "packaging/windows-arm64/recipes/bwa-mem3/recipe.yaml",
   "packaging/wgse-bwa/recipe.yaml",
@@ -52,7 +53,7 @@ recipes = [
 [[source]]
 build = "wgse-clair3 (MPS)"
 repository = "HKU-BAL/Clair3"
-ref = "v2.0.5"
+ref = "v2.0.6"
 recipes = ["packaging/wgse-clair3/recipe.yaml"]
 
 [[source]]
@@ -102,7 +103,7 @@ recipes = ["packaging/windows/recipes/samblaster/recipe.yaml", "packaging/window
 [[source]]
 build = "Patched Windows samtools"
 repository = "samtools/samtools"
-ref = "1.24"
+ref = "1.25"
 recipes = ["packaging/windows/recipes/samtools/recipe.yaml", "packaging/windows-arm64/recipes/samtools/recipe.yaml"]
 
 [[source]]
@@ -110,7 +111,6 @@ build = "Patched Windows HTSlib"
 repository = "samtools/htslib"
 ref = "1.24"
 recipes = [
-  "packaging/windows-arm64/recipes/htslib/recipe.yaml",
   "packaging/windows/recipes/bwa-mem3/recipe.yaml",
   "packaging/windows-arm64/recipes/bwa-mem3/recipe.yaml",
 ]
@@ -119,16 +119,10 @@ recipes = [
 build = "Patched Windows HTSlib"
 repository = "samtools/htslib"
 ref = "1.25"
-recipes = ["packaging/glimpse2/recipe.yaml", "packaging/windows/recipes/htslib/recipe.yaml"]
-
-[[source]]
-build = "Patched Windows bcftools"
-repository = "samtools/bcftools"
-ref = "1.24"
-recipes = ["packaging/windows-arm64/recipes/bcftools/recipe.yaml"]
+recipes = ["packaging/glimpse2/recipe.yaml", "packaging/windows/recipes/htslib/recipe.yaml", "packaging/windows-arm64/recipes/htslib/recipe.yaml"]
 
 [[source]]
 build = "Patched Windows bcftools"
 repository = "samtools/bcftools"
 ref = "1.25"
-recipes = ["packaging/windows/recipes/bcftools/recipe.yaml"]
+recipes = ["packaging/windows/recipes/bcftools/recipe.yaml", "packaging/windows-arm64/recipes/bcftools/recipe.yaml"]

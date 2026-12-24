@@ -10,16 +10,16 @@ from typing import Any
 import pytest
 
 from scripts import ci_certify, ci_certify_macos
+from scripts.ci_certifications import MACOS_CERTIFIER_INPUTS, MACOS_TEST_INPUTS
 
 
 def build_tree(changed: str = "") -> dict[str, Any]:
     paths = (
-        ".github/actions",
+        *MACOS_CERTIFIER_INPUTS,
+        *MACOS_TEST_INPUTS,
         ".github/workflows/verify-macos-build.yml",
         ".github/workflows/glimpse2.yml",
         ".github/workflows/mimalloc.yml",
-        "scripts/ci_certifications.py",
-        "scripts/ci_macos_pr_build.py",
     )
     return {
         "truncated": False,

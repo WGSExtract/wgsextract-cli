@@ -54,9 +54,9 @@ and command paths; these were record comparisons, not file identity tests.
 The BAM outputs were 30,317,957 vs 30,317,960 bytes and the CRAM outputs
 19,810,885 vs 19,810,861 bytes.
 
-After #2831, `commands/reads/files.py:run_sort` passes
-`prefer_sambamba=False`. It still calls `run_sam_index` if a BAM index
-is missing. The table tests the generated pipelines, not that fallback,
+Since #2831, `reads sort` uses samtools to sort and index in one pass.
+It still calls `run_sam_index` if a BAM index is missing.
+The table tests the generated pipelines, not that fallback,
 the publication wrapper or a sambamba sort. The earlier small-run
 [issue evidence](https://github.com/WGSExtract/wgsextract-cli/issues/2837)
 covers fallback and wrapper tests at a different revision.
@@ -93,7 +93,74 @@ No download occurred and the BGZF digest stayed unchanged.
 The full stage included preparation and validation. The lease reserved
 11 GiB of disk; final space is not a peak measurement.
 
+## HG002 primary-genome normalization and ClinVar annotation
+
+Revision `b4b5a003a8c46a3d9cf023424dde579deab8f0b4` ran on macOS ARM64
+with bcftools and HTSlib 1.25. An exit-66 smoke and a passing 1.2% slice
+preceded the full run through `scripts/longrun.py`. The slice covered
+37,059,396 bases over all primary chromosomes.
+
+The original phased HG002 VCF had 9,236,416 records. Both normalization
+paths reject scaffolds missing from hs38; the first failure was
+`MAP2K3_chr17_22578583_22605165:151`. The comparison retained all
+9,165,435 records on the 25 hs38 primary chromosomes. It excluded 70,981
+records on 23 reference-incompatible scaffolds and did not change the
+product's handling of those scaffolds.
+
+| Comparison | Before | After | Matching records |
+| --- | ---: | ---: | ---: |
+| Materialized vs streamed query normalization | 112.14 s | 47.50 s | 9,316,282 |
+
+Full ordered `bcftools view -H` records matched, including INFO and
+sample fields. Indexed retrieval of 158,665 records over the slice
+windows also matched. Compressed bytes and command metadata were not
+compared.
+
+The second ClinVar pass used the complete 2026-10-19 GRCh38 resource
+(4,599,326 input records). Forced fresh normalization and reuse each
+produced 9,316,299 records. The strict comparison failed: the only
+differences were 17 `WGSE_ORIGINAL` tags that fresh normalization added
+to already-composed MNVs. The reused path left those tags absent, as
+they were after the first pass. All calls, sample fields and other
+annotations matched, as did the non-provenance VCF headers and indexed
+slice retrieval. Because original-record metadata is displayed in
+reports and variant tables, this is not complete output equivalence.
+
+The full comparison, including validation, took 623.29 s before the
+strict assertion failed. Peak stage RSS was 713.9 MiB and sampled
+allocated work-disk use peaked at 3.40 GiB.
+
+The pre-streaming normalizer also added the tag on a tiny composed MNV
+without changing its position or alleles. The fix (`e5f3b83e7`) preserves
+component provenance without adding an original-call tag to a composed
+record. After a new passing slice, the full comparison matched all
+9,316,299 ordered records, the non-provenance VCF headers, and 158,665
+indexed records. None of the 17 previously differing MNVs acquired an
+original-call tag. The second pass took 134.33 s with fresh normalization
+and 110.75 s with reuse.
+
+## Native Windows 1.24 check
+
+The same revision ran with the existing native Windows ARM64 Pixi
+environment (samtools, bcftools and HTSlib 1.24). The three native
+executables were resolved directly. Each was probed once across cold,
+in-memory and persisted version lookups.
+
+On a 1.2% genomic-span HG002 slice, bcftools 1.24 used the uppercase
+stage after normalization and indexed during sort without `--threads`.
+All 158,665 decoded VCF records and indexed retrieval matched the
+macOS ARM64 bcftools 1.25 result.
+
+On the public HG002 35× case-study chr20 BAM, a 773,330-base slice
+passed before sorting the complete chromosome file. The separate sort
+and index took 75.95 s; `run_sort` with threaded decode and inline
+indexing took 45.67 s. The two paths matched all 19,467,155 ordered SAM
+records, 197 non-program header lines, and 213,482 records read through
+the new indexes. The comparator ignored only per-record auxiliary tag
+order. This is a chromosome comparison, not a whole-genome read sort.
+
 ## Remaining work
 
-No whole-genome reads or complete population resource were tested here.
-The mini results do not establish equivalence for those datasets.
+The whole-genome BAM/CRAM pipelines and the complete gnomAD population
+table still need comparisons. Comparing the complete unfiltered HG002
+input needs the reference with its additional scaffolds.

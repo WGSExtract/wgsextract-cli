@@ -187,7 +187,10 @@ def _write_vcf(
                     str(e["review_tier"]).replace(" ", "_").replace(",", "")
                     for e in evidence_rows
                 )
-            elif allowed is None and ce.ORIGIN not in info:
+            elif (
+                allowed is None and ce.ORIGIN not in info and ce.COMPONENTS not in info
+            ):
+                # Composed calls already carry provenance for their observed components.
                 info.setdefault(
                     ce.ORIGIN,
                     quote(

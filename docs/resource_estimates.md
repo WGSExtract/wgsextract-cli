@@ -476,6 +476,14 @@ to size its buckets and does not have samtools sort's per-thread minimum.
 Alignment memory checks count the sort's reservation (threads × `-m`) at
 least, as well as what its reads fill.
 
+`reads sort` budgets for samtools on every platform: the sort buffers plus
+256 MiB of overhead, and 120 bytes per estimated input record for temporary
+BAM spills. The output is budgeted separately because it can coexist with
+spill files during the merge. Sambamba is not part of this sort estimate.
+In [#3078](https://github.com/WGSExtract/wgsextract-cli/issues/3078), samtools
+1.25 used 3.21 GiB of spill space for 44.8 million HG002 records (77 bytes per
+record). The estimate keeps the larger allowance for other inputs.
+
 For paired reads mapped by BWA on the CPU with samblaster, the automatic
 sort budget also accounts for RAM available now. If the pipeline estimate
 is too high, WGS Extract tries smaller sort buffers down to 64M per thread

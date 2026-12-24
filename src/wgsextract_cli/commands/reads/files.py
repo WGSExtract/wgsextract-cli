@@ -286,7 +286,6 @@ def run_sort(params: ReadsSortParams) -> None:
                     reference=resolved_ref,
                     temp_dir=tempdir,
                     write_index=True,
-                    prefer_sambamba=False,
                     input_bytes=input_bytes,
                     decoded_bytes=decoded_bytes,
                 )
