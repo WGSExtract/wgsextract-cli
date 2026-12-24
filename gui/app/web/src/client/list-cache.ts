@@ -15,6 +15,7 @@ interface CachedList {
     family: string;
     source: string;
     readsLibraryInventory: boolean;
+    previewsLibraryInventory: boolean;
 }
 
 function cachedLists(): Map<string, CachedList> {
@@ -24,12 +25,17 @@ function cachedLists(): Map<string, CachedList> {
             for (const control of section.controls ?? []) {
                 if ((control.kind === "libraryList" || control.kind === "checkboxMatrix") && control.dataSource) {
                     const args = control.dataSource.arguments;
+                    const command = control.dataSource.path === "scripts/run-wgsextract.sh" && Array.isArray(args) ? args.join(" ") : "";
+                    const transform = control.dataSource.transform;
                     lists.set(`control:${control.id}`, {
                         pageID: page.id,
                         family: commandFamily(Array.isArray(args) ? args.map(String) : []),
                         source: JSON.stringify(control.dataSource),
-                        readsLibraryInventory: control.dataSource.path === "scripts/run-wgsextract.sh" &&
-                            ["--json tools list", "--json ref list", "--json ref status", "--json library list"].includes(Array.isArray(args) ? args.join(" ") : ""),
+                        readsLibraryInventory: ["--json tools list", "--json ref list", "--json ref status", "--json library list"].includes(command),
+                        previewsLibraryInventory: control.kind === "libraryList" && command === "--json library list" &&
+                            typeof transform === "object" && transform !== null &&
+                            "module" in transform && transform.module === "transforms/mygenomes.mjs" &&
+                            "export" in transform && transform.export === "entries",
                     });
                 }
             }
@@ -60,7 +66,7 @@ export function invalidateAfterAction(action: ActionSpec, pageID: string | undef
     invalidateDataSources((key) => {
         const list = lists.get(key);
         return !list || downloads || list.pageID === pageID || (family !== "" && list.family === family);
-    });
+    }, (key) => lists.get(key)?.previewsLibraryInventory === true);
 }
 
 /** After fields `ids` changed: drops every data source but the library lists whose commands don't use them. */
