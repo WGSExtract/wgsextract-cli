@@ -10,7 +10,7 @@ from wgsextract_cli.api._platform_support import verify_platform_support
 from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.commands.call import deepvariant
 from wgsextract_cli.commands.call.deepvariant_pipeline import stages
-from wgsextract_cli.core import native_deepvariant, tool_catalog
+from wgsextract_cli.core import native_deepvariant, tool_catalog, windows_arm64
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -23,6 +23,8 @@ def windows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
     on_path: list[str] = []
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(platform, "machine", lambda: "AMD64")
+    # The product asks Windows itself too, which on an ARM64 host says so.
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
     monkeypatch.setattr("shutil.which", lambda name: next(iter(on_path), None))
     monkeypatch.setattr(
         "wgsextract_cli.core.pixi_tools.pixi_env_prefix", lambda name: tmp_path / name
@@ -98,6 +100,7 @@ def test_1120_windows_arm64_stays_refused(
 ) -> None:
     windows.append(r"C:\dv\wgse-deepvariant.exe")
     monkeypatch.setattr(platform, "machine", lambda: "ARM64")
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
     assert native_deepvariant.installed() is None
     assert not tool_catalog.HOST_ONLY_TOOLS["wgse-deepvariant"]()
 
