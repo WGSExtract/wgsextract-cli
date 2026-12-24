@@ -529,8 +529,9 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 		MaxOutputBytes: 1 << 20,
 		MaxErrorBytes:  64 << 10,
 	})
+	var stepKept []string
 	for _, root := range stepRoots {
-		if result.Status != "ok" {
+		if result.Status != "ok" && result.Status != "partial" {
 			break
 		}
 		wsManifest, lerr := LoadManifestFromRootWithOptions(ctx, root, nil)
@@ -573,25 +574,37 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 			result.Error = rerr.Error()
 			break
 		}
-		result.Status = summary.Status
-		result.Results = summary.Results
-		result.Error = summary.Error
+		result.Results = append(result.Results, summary.Results...)
+		if summary.Status == "partial" {
+			// A shared tool or personal file was kept. Don't sweep what the
+			// script left in its runtime, or lose the bundle needed to retry it.
+			result.Status = "partial"
+			for _, dir := range []string{root, appData} {
+				runtimeDir := filepath.Join(dir, "runtime", "wgsextract-cli")
+				if _, err := os.Lstat(runtimeDir); !os.IsNotExist(err) {
+					stepKept = append(stepKept, runtimeDir)
+				}
+			}
+			if root == bundleWorkspace {
+				for _, name := range []string{"manifest.json", workspaceSentinelFileName, "pages", "scripts"} {
+					stepKept = append(stepKept, filepath.Join(root, name))
+				}
+				note(fmt.Sprintf("Kept %s for an uninstall retry.", filepath.Join(root, "manifest.json")))
+			}
+			result.Error = "Some files were kept by the uninstall steps."
+		} else if summary.Status != "ok" {
+			result.Status = summary.Status
+			result.Error = summary.Error
+		}
 	}
 
-	if result.Status != "ok" {
+	if result.Status != "ok" && result.Status != "partial" {
 		allKept := append([]string{bundleWorkspace}, userFolders...)
-		code := 1
-		if result.Status == "partial" {
-			code = 2
-			result.Error = fmt.Sprintf("Kept %s so you can retry uninstalling.", strings.Join(allKept, ", "))
-			note(result.Error)
-		} else {
-			note(fmt.Sprintf("Uninstall steps failed; kept %s", strings.Join(allKept, ", ")))
-		}
+		note(fmt.Sprintf("Uninstall steps failed; kept %s", strings.Join(allKept, ", ")))
 		if err := writeResult(); err != nil {
 			return 1, err
 		}
-		return code, nil
+		return 1, nil
 	}
 
 	// Stop before cleaning a parent of skipped data: a later pass could
@@ -620,7 +633,7 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 				if isPathInsideDir(path, folder) {
 					note(fmt.Sprintf("Kept %s: your workspace", folder))
 				} else {
-					note(fmt.Sprintf("Removed %s, except your folders in it", folder))
+					note(fmt.Sprintf("Removed %s, except retained files and folders", folder))
 				}
 				return 0, nil
 			}
@@ -638,14 +651,14 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 		}
 	} else {
 		for _, folder := range userFolders {
-			if code, err := remove(folder, nil); code != 0 {
+			if code, err := remove(folder, stepKept); code != 0 {
 				return code, err
 			}
 		}
 	}
 
-	cleanupKept := append([]string(nil), kept...)
-	if isManagedWorkspaceDir(bundleWorkspace) || isRetainedWorkspaceDir(bundleWorkspace) {
+	cleanupKept := append(stepKept, kept...)
+	if result.Status != "partial" && (isManagedWorkspaceDir(bundleWorkspace) || isRetainedWorkspaceDir(bundleWorkspace)) {
 		for _, folder := range kept {
 			if isPathInsideDir(bundleWorkspace, folder) {
 				marker := filepath.Join(bundleWorkspace, workspaceSentinelFileName)
@@ -681,6 +694,9 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 
 	if err := writeResult(); err != nil {
 		return 1, err
+	}
+	if result.Status == "partial" {
+		return 2, nil
 	}
 	return 0, nil
 }

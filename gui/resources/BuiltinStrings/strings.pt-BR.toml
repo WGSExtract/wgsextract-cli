@@ -121,6 +121,7 @@
 "app.desktop.uninstall.linuxBefore" = "Depois, remova o pacote %{name} com o gerenciador de pacotes (ou exclua o AppImage)."  # i18n-source-hash:380d535d
 "app.desktop.uninstall.macAfter" = "%{name} foi movido para o Lixo."  # i18n-source-hash:1264b53a
 "app.desktop.uninstall.macBefore" = "%{name} será movido para o Lixo antes da remoção dos dados."  # i18n-source-hash:161a5990
+"app.desktop.uninstall.partial" = "Não foi possível remover algumas pastas. Abra o %{name} e escolha Desinstalar novamente para concluir.\n\n%{details}"  # i18n-source-hash:fc7ca14d
 "app.desktop.uninstall.prompt" = "Isto executa as etapas de desinstalação de %{name} e exclui seus dados e os itens instalados durante a configuração. Em seguida, você decide se deseja manter o espaço de trabalho do usuário. Arquivos salvos em outros locais serão mantidos.\n\n%{note}"  # i18n-source-hash:4e2aff96
 "app.desktop.uninstall.removed" = "Os dados de %{name} e os itens instalados durante a configuração foram removidos. %{note}"  # i18n-source-hash:897c6acc
 "app.desktop.uninstall.title" = "Desinstalar %{name}"  # i18n-source-hash:0c9581be
