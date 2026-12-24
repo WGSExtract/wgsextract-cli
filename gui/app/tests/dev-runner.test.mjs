@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -195,7 +195,14 @@ test("#2722: watchBundle ignores delayed duplicate and metadata-only notificatio
     assert.equal(changes, 1);
 
     // A subsequent real content edit still triggers the next reload.
-    await writeFile(pageFile, '{"title":"Updated"}');
+    // Overwrite in place: writeFile truncates first, and a flush still pending from the
+    // late notifications above could count the empty file as an edit of its own.
+    const page = await open(pageFile, "r+");
+    try {
+      await page.writeFile('{"title":"Updated"}');
+    } finally {
+      await page.close();
+    }
     await eventually(() => changes > 1, 5000, pollMs);
     await pause(quietMs);
     assert.equal(changes, 2);
