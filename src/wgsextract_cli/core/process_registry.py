@@ -139,7 +139,11 @@ def _long_windows_program(command: Sequence[Any], error: OSError) -> str | None:
 
 
 def launch_program[T](
-    launch: Callable[..., T], command: Sequence[Any], **kwargs: Any
+    launch: Callable[..., T],
+    command: Sequence[Any],
+    *,
+    executable: str | None = None,
+    **kwargs: Any,
 ) -> T:
     """Call ``launch``, also when the program's own path is 260 characters or more.
 
@@ -147,6 +151,9 @@ def launch_program[T](
     but accepts it as a separate application name. Only that failure is retried,
     so every launch that works by itself is unchanged.
     """
+    if executable is not None:
+        # Never retry a checked program by searching for argv[0] again.
+        return launch(command, executable=executable, **kwargs)
     try:
         return launch(command, **kwargs)
     except OSError as error:
@@ -265,8 +272,9 @@ class ProcessRegistry:
         """Start and register a tool before a Windows launcher can spawn children."""
         from wgsextract_cli.core.windows_native_paths import validate_native_paths
 
+        executable = kwargs.get("executable")
         validate_native_paths(
-            command,
+            [executable, *command[1:]] if executable else command,
             env=kwargs.get("env"),
             private_arguments=private_arguments,
             cwd=kwargs.get("cwd"),
@@ -868,12 +876,14 @@ def run_captured_pipes(
     timeout: float,
     checkpoint: Callable[[], None],
     cwd: str | None = None,
+    executable: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Capture a bounded probe whose wrapper may exit before closing its pipes."""
     checkpoint()
     try:
         with managed_process(
             command,
+            executable=executable,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
