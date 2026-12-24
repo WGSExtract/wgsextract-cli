@@ -858,8 +858,9 @@ replace the native tests. Pure-move guards still run hosted.
 Use a registered alias instead of the platform to select one Mac. Set its
 `mem` lease to fit the machine and the largest selected job.
 The worker needs `agent-coord`, Pixi, Python 3.11+ and Xcode command line
-tools. Supply rustup in `$CARGO_HOME/bin` (default `~/.cargo/bin`) or on
-the worker's SSH `PATH`. Put Node 24 and npm together in a directory on
+tools. Supply rustup and its `cargo` and `rustc` proxies together in
+`$CARGO_HOME/bin` (default `~/.cargo/bin`) or one directory on the worker's
+SSH `PATH`. Put Node 24 and npm together in a directory on
 that `PATH`; the runner looks past newer Node versions in Pixi. Supply Go
 matching `daemon/go.mod` and gofmt. GUI setup exposes only those two tools
 from their installation to the fresh shell, even when Go shares a directory

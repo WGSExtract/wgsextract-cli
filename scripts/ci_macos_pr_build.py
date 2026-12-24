@@ -108,8 +108,14 @@ def prepare_gui_tools(workflow: str, root: Path, env: dict[str, str]) -> None:
         rustup = shutil.which("rustup", path=f"{cargo}{os.pathsep}{path}")
         if not rustup:
             raise ValueError("Tauri requires rustup with the cargo and rustc proxies")
+        rustup_dir = Path(rustup).parent
+        # Rustup installs its proxies as hard links or symlinks to itself.
+        for name in ("cargo", "rustc"):
+            proxy = rustup_dir / name
+            if not proxy.is_file() or not proxy.samefile(rustup):
+                raise ValueError(f"Tauri requires rustup proxies; expected {proxy}")
         env.update(
-            PATH=f"{Path(rustup).parent}{os.pathsep}{path}",
+            PATH=f"{rustup_dir}{os.pathsep}{path}",
             RUSTUP_TOOLCHAIN="stable",
             CARGO_BUILD_JOBS=env.get("COMPUTE_LEASE_CORES", "2"),
         )

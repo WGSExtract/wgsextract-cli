@@ -246,8 +246,20 @@ def test_gui_tools_prefer_worker_node_24_and_rustup_over_pixi_defaults(
         prepare_gui_tools("gui-rust", tmp_path, env)
     cargo.mkdir(parents=True)
     (cargo / "rustup").touch(mode=0o755)
+    for name in ("cargo", "rustc"):
+        (worker / name).touch(mode=0o755)
+    for proxy in (cargo / "cargo", cargo / "rustc"):
+        with pytest.raises(ValueError, match="proxies"):
+            prepare_gui_tools("gui-rust", tmp_path, env)
+        proxy.touch(mode=0o755)
+        with pytest.raises(ValueError, match="proxies"):
+            prepare_gui_tools("gui-rust", tmp_path, env)
+        proxy.unlink()
+        proxy.symlink_to("rustup")
     prepare_gui_tools("gui-rust", tmp_path, env)
     assert shutil.which("rustup", path=env["PATH"]) == str(cargo / "rustup")
+    assert shutil.which("cargo", path=env["PATH"]) == str(cargo / "cargo")
+    assert shutil.which("rustc", path=env["PATH"]) == str(cargo / "rustc")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX setup steps")
