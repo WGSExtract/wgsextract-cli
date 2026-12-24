@@ -102,6 +102,12 @@ google/deepvariant#1085) with the patches in [`patches/`](patches):
   denormals, large magnitudes, mixed signs, rounding-sensitive cancellation
   and varied finite FP32 inputs. Both use the same Objective-C++ build flags
   and contraction settings; no tolerance or fast-math override is used.
+- **0015** bounds gVCF postprocessing memory: resolved contigs are written to
+  the existing temporary TFRecord immediately, instead of retaining the whole
+  genome's parsed variants until the final streaming merge. The calling and
+  merge order are unchanged. `tests/postprocess_memory.py` compares both output
+  formats byte for byte and peak RSS against a pre-patch binary on a generated
+  24-contig input; build the port's `wgse_postprocess_fixture` target explicitly.
 
 The haploid contract follows Google DeepVariant **v1.10.0**:
 [`postprocess_variants.py`, lines 1070–1092](https://github.com/google/deepvariant/blob/v1.10.0/deepvariant/postprocess_variants.py#L1070-L1092)

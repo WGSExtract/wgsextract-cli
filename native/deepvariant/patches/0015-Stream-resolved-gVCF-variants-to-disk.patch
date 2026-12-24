@@ -1,0 +1,137 @@
+Subject: [PATCH] Stream resolved gVCF variants to the existing spool (#3021)
+
+Keep per-contig calling and the existing merge order, but do not retain parsed
+variants for the entire genome before serializing them. Check spool IO errors.
+
+--- a/deepvariant/native/CMakeLists.txt	2026-12-24 09:33:38.100369565 -0800
++++ b/deepvariant/native/CMakeLists.txt	2026-12-24 09:33:50.064517161 -0800
+@@ -603,6 +603,10 @@
+ # ---------------------------------------------------------------------------
+ # deepvariant — main binary (CLI dispatcher)
+ # ---------------------------------------------------------------------------
++# Explicit integration fixture target; native/tests/postprocess_memory.py runs
++# old and new binaries on it under the host's resource coordinator.
++add_executable(wgse_postprocess_fixture EXCLUDE_FROM_ALL postprocess_fixture.cc)
++target_link_libraries(wgse_postprocess_fixture PRIVATE dv_make_examples_lib)
+ add_executable(wgse_ploidy_test "${CMAKE_CURRENT_SOURCE_DIR}/ploidy_test.cc")
+ target_link_libraries(wgse_ploidy_test PRIVATE dv_make_examples_lib)
+ add_custom_target(wgse_ploidy_check
+--- a/deepvariant/native/postprocess_fixture.cc	1969-12-31 16:00:00.000000000 -0800
++++ b/deepvariant/native/postprocess_fixture.cc	2026-12-24 09:33:46.778476619 -0800
+@@ -0,0 +1,47 @@
++// Multi-contig input for the postprocess gVCF memory regression. No model needed.
++#include <fstream>
++#include <string>
++
++#include "absl/log/check.h"
++#include "deepvariant/native/tfrecord.h"
++#include "deepvariant/protos/deepvariant.pb.h"
++
++int main(int argc, char** argv) {
++  CHECK_EQ(argc, 2) << "Usage: wgse_postprocess_fixture OUTPUT_DIRECTORY";
++  const std::string dir = argv[1];
++  std::ofstream ref(dir + "/ref.fa");
++  std::ofstream fai(dir + "/ref.fa.fai");
++  auto writer = deepvariant::TFRecordWriter::New(dir + "/cvo.tfrecord");
++  auto nonvariants = deepvariant::TFRecordWriter::New(dir + "/nv.tfrecord");
++  CHECK(writer && nonvariants && ref && fai);
++  constexpr int sites = 30000;
++  constexpr int length = sites * 2;
++  for (int chrom = 1; chrom <= 24; ++chrom) {
++    const std::string name = "chr" + std::to_string(chrom);
++    ref << ">" << name << '\n';
++    const auto offset = ref.tellp();
++    ref << std::string(length, 'A') << '\n';
++    fai << name << '\t' << length << '\t' << offset << '\t'
++        << length << '\t' << length + 1 << '\n';
++    for (int site = 0; site < sites; ++site) {
++      learning::genomics::deepvariant::CallVariantsOutput cvo;
++      auto* v = cvo.mutable_variant();
++      v->set_reference_name(name);
++      v->set_start(site * 2);
++      v->set_end(site * 2 + 1);
++      v->set_reference_bases("A");
++      v->add_alternate_bases("C");
++      v->add_calls()->set_call_set_name("memory-test");
++      cvo.mutable_alt_allele_indices()->add_indices(0);
++      cvo.add_genotype_probabilities(0.001);
++      cvo.add_genotype_probabilities(0.998);
++      cvo.add_genotype_probabilities(0.001);
++      CHECK(writer->WriteRecord(cvo.SerializeAsString()));
++    }
++  }
++  CHECK(writer->Close());
++  CHECK(nonvariants->Close());
++  ref.close();
++  fai.close();
++  CHECK(ref && fai);
++}
+--- a/deepvariant/native/postprocess_main.cc	2026-12-24 09:32:32.785564481 -0800
++++ b/deepvariant/native/postprocess_main.cc	2026-12-24 09:33:11.066036193 -0800
+@@ -751,8 +751,16 @@
+   int written = 0;
+   int refcall = 0;
+   int nocall = 0;
+-  // Phase 5.5d/4 — buffer variants for haplotype resolution.
+-  std::vector<Variant> variants_buffer;  // the whole call set (gVCF only)
++  // Spool resolved contigs in order, rather than retaining the genome's
++  // parsed Variants until the gVCF merge. Haplotype resolution stays per-contig.
++  const std::string tmp_var_tfrecord =
++      absl::StrCat(outfile, ".variants.tmp.tfrecord");
++  std::unique_ptr<TFRecordWriter> variant_spool;
++  if (!gvcf_outfile.empty()) {
++    variant_spool = TFRecordWriter::New(tmp_var_tfrecord);
++    CHECK(variant_spool) << "Cannot open temp variant TFRecord: "
++                        << tmp_var_tfrecord;
++  }
+   int pass = 0;
+   const bool process_somatic = absl::GetFlag(FLAGS_process_somatic);
+
+@@ -1243,27 +1251,23 @@
+         }
+       }
+     } else {
+-      for (auto& v : contig_variants) variants_buffer.push_back(std::move(v));
++      for (const auto& v : contig_variants) {
++        std::string serialized;
++        CHECK(v.SerializeToString(&serialized));
++        CHECK(variant_spool->WriteRecord(serialized))
++            << "Cannot write temp variant TFRecord: " << tmp_var_tfrecord;
++        ++written;
++      }
+     }
+   }
+
+   if (!gvcf_outfile.empty()) {
+     // ── gVCF merge path (Phase 9 / Step 3). ────────────────────────────
+-    // Round-trip variants_buffer through a temp TFRecord so we can hand
+-    // it to nucleus::MergeAndWriteVariantsAndNonVariants alongside the
+-    // sharded non-variant TFRecord written by make_examples.
+-    const std::string tmp_var_tfrecord =
+-        absl::StrCat(outfile, ".variants.tmp.tfrecord");
+-    {
+-      auto w = TFRecordWriter::New(tmp_var_tfrecord);
+-      CHECK(w) << "Cannot open temp variant TFRecord: " << tmp_var_tfrecord;
+-      for (const auto& v : variants_buffer) {
+-        std::string serialized;
+-        v.SerializeToString(&serialized);
+-        w->WriteRecord(serialized);
+-      }
+-      w->Close();
+-    }
++    // The spool has the same records and order as the former whole-genome
++    // buffer. Close it before the existing streaming variant/non-variant merge.
++    CHECK(variant_spool->Close())
++        << "Cannot close temp variant TFRecord: " << tmp_var_tfrecord;
++    variant_spool.reset();
+
+     // Open the variant + non-variant readers and a second VcfWriter
+     // for the gVCF stream (same options + header as the main VCF).
+@@ -1296,7 +1300,6 @@
+         vcf_writer.get(), gvcf_writer.get(), *ref_reader, ranges,
+         /*process_somatic=*/process_somatic);
+
+-    written = static_cast<int>(variants_buffer.size());
+     std::remove(tmp_var_tfrecord.c_str());
+     LOG(INFO) << "gVCF written to " << gvcf_outfile;
+   }
