@@ -159,6 +159,16 @@ target_compile_options(wgse-bwa PRIVATE ${wgse_strict_warnings})
 target_link_libraries(wgse-bwa PRIVATE wgse_bwa_core)
 
 if(BUILD_TESTING)
+    if(NOT WIN32)
+        find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+        # Reuse the package gate: index, -p, .alt and legacy alignment at the
+        # system path limit, including Linux paths beyond upstream's 1024 bytes.
+        add_test(NAME bwa_index_paths
+            COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/../packaging/windows/native_paths.py"
+                $<TARGET_FILE:wgse-bwa>
+                --result "${CMAKE_CURRENT_BINARY_DIR}/out/native-paths/wgse-bwa.json")
+    endif()
     # Exercise the shipped parser too: benchmark flags must not hide public options.
     add_executable(wgse-bwa-release-cli ${cli_sources})
     target_compile_definitions(wgse-bwa-release-cli PRIVATE WGSE_VERSION="${WGSE_BWA_VERSION}")
