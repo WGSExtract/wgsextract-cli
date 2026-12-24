@@ -1069,7 +1069,46 @@ pixi run python scripts/dev_annotate_proxy.py serve \
   --sink-command "python3 -c 'import json, subprocess, sys; d = json.load(sys.stdin); subprocess.Popen([\"codex\", \"exec\", d[\"prompt\"]], cwd=d[\"repo\"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)'"
 ```
 
+### Agent resource limits
+
+On Linux, skill-dump's agent launchers use `agents.slice` with automatic RAM
+ceilings: 80% of RAM for all agents and 20% per tool command. Check
+`/proc/self/cgroup` for `agents.slice`. Inside it, lease only heavy, timed,
+GPU, VM or disk-reserving work. Outside it, also run ordinary tests, lint,
+builds, browser runs and dev servers through:
+
+```sh
+agent-coord run --cores N --mem SIZE --label "what" -- COMMAND
+```
+
+Linux and Windows enforce the cap; macOS only reserves the resources. On
+macOS, keep chains short, run one at a time and stop runs whose memory or
+logs keep growing. The enforced cap stops a runaway inside its command
+instead of letting it take down the host ([recursing browser test (#2011)](https://github.com/WGSExtract/wgsextract-cli/issues/2011)).
+
+### Agent handoffs
+
+Implementers hand off topic commits and evidence to the supervisor, who owns
+PR watches. Record state, commits, checks and log paths, blockers and next
+action in `out/<issue>/handoff.md`, along with the PR/head or job, result
+path, watcher owner and resume trigger. Before retiring a waiting agent, get
+the supervisor's acknowledgement of watcher or lease ownership and the trigger.
+
+Use an attached, bounded background wait with completion or failure
+notification: `gh run watch RUN --exit-status`, a resource lease, or a
+result-file watcher. Do not loop over status reads or capped wait tools in
+model turns. Detach only jobs that must outlive the session; give each a
+living owner, a result file and a failure alert.
+
 ## Retire stale agent worktrees
+
+Retire a worktree after its topic merges into the batch, its batch PR merges,
+or work stops (the stop point is reached, research is done, or work is
+abandoned). First copy its `out/` logs and small text evidence into
+`out/archive/<worktree>/` in the primary checkout. Then run `git worktree remove`.
+Keep the branch even if work never merged. Do this before
+`gh pr merge --delete-branch`, which can remove the worktree and its untracked
+`out/` without saving the evidence.
 
 The Linux `cleanup-worktrees` command, optional activity inspector and
 schedule live in [skill-dump's workstation tooling](https://github.com/theontho/skill-dump/tree/main/tools/worktree-cleanup).
