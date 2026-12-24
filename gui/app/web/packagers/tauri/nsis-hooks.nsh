@@ -93,10 +93,15 @@
     DetailPrint "Removing what the app's setup installed..."
     nsExec::ExecToLog '"$INSTDIR\wgsextractd.exe" uninstall-bundle $2 $3 "$INSTDIR\examples\EmbeddedBundle"'
     Pop $0
-    ${If} $0 != 0
+    ${If} $0 == 2
+      ; Shared or unknown files are not a reason to leave the app registered.
+      DetailPrint "Some files were kept. Continuing with application removal."
+      MessageBox MB_ICONINFORMATION|MB_OK "Some files were kept. Click Show details to see their paths. The application will still be removed." /SD IDOK
+      SetErrorLevel 2
+    ${ElseIf} $0 != 0
       DetailPrint "Removing what the app's setup installed failed ($0)."
       MessageBox MB_ICONEXCLAMATION|MB_OK "Some of what ${PRODUCTNAME}'s setup installed could not be removed. Click Show details for what failed." /SD IDOK
-      SetErrorLevel 2
+      SetErrorLevel 1
     ${EndIf}
   ${EndIf}
 !macroend

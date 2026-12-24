@@ -121,6 +121,7 @@
 "app.desktop.uninstall.linuxBefore" = "Afterwards, remove the %{name} package with your package manager (or delete its AppImage)."
 "app.desktop.uninstall.macAfter" = "%{name} was moved to the Trash."
 "app.desktop.uninstall.macBefore" = "%{name} is moved to the Trash before its data is removed."
+"app.desktop.uninstall.partial" = "Some folders could not be removed. Open %{name} and choose Uninstall again to finish.\n\n%{details}"
 "app.desktop.uninstall.prompt" = "This runs %{name}'s uninstall steps and deletes its data and what its setup installed. You choose next whether to keep its users workspace. Files you saved elsewhere are kept.\n\n%{note}"
 "app.desktop.uninstall.removed" = "%{name}'s data and what its setup installed were removed. %{note}"
 "app.desktop.uninstall.title" = "Uninstall %{name}"

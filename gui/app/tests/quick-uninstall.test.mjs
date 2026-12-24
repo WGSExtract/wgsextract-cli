@@ -35,6 +35,9 @@ function Get-ItemProperty {
 function Start-Process {
     [CmdletBinding()] param([string]$FilePath, [string[]]$ArgumentList, [switch]$Wait, [switch]$PassThru, [string]$WindowStyle)
     if ($env:TEST_UNINSTALL_LOG) { Add-Content -LiteralPath $env:TEST_UNINSTALL_LOG -Value $FilePath }
+    if ($env:TEST_PARTIAL_UNINSTALL -and $ArgumentList[-1] -eq "_?=$env:TEST_REGISTERED_INSTALL") {
+        return [pscustomobject]@{ ExitCode = 2 }
+    }
     [pscustomobject]@{ ExitCode = 0 }
 }
 $quick = New-QuickUninstallScript -InstallerName "WGSExtract_1.0.0_x64-setup.exe" -AppName "WGSExtract" -AppVersion "1.0.0" -AppIdentifier "test.quick.uninstall"
@@ -159,6 +162,19 @@ test("the quick uninstall runs the uninstaller of an app installed outside AppDa
   assert.deepEqual(ran, [path.join(installed, "uninstall.exe")]);
   // Only the app's own uninstaller removes a chosen folder, as it may hold other files.
   assert.equal(await readFile(path.join(installed, "notes.txt"), "utf8"), "the user's own file");
+});
+
+test("quick uninstall propagates partial removal and preserves retry files", { skip: !pwsh && "needs PowerShell" }, async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "wgsextract-gui-quick-uninstall-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const installed = path.join(root, "My Apps", "WGSExtract");
+  const data = path.join(root, "LocalAppData", "WGSExtract-gui");
+  for (const dir of [installed, data]) await mkdir(dir, { recursive: true });
+  await writeFile(path.join(installed, "uninstall.exe"), "");
+  await writeFile(path.join(data, "settings.json"), "{}");
+  const result = await runQuickUninstall(root, { TEST_REGISTERED_INSTALL: installed, TEST_PARTIAL_UNINSTALL: "1" });
+  assert.equal(result.code, 2, formatPwshFailure(result));
+  assert.ok(existsSync(path.join(data, "settings.json")));
 });
 
 test("PR #531 review: the quick uninstall deletes the app's data but keeps a workspace in it", { skip: !pwsh && "needs PowerShell" }, async (t) => {
