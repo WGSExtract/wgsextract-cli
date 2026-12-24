@@ -615,9 +615,10 @@ def run_pileup(params: MethylationPileupParams) -> None:
     )
     ref = lib.fasta
     if not ref or not Path(ref).is_file():
-        raise WGSExtractError(
-            "--ref is required: the reference FASTA the reads were aligned to "
-            "(modkit reads CpG context from it)."
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            "methylation pileup", input_path=input_path, ref=params.ref
         )
 
     platform = input_platform(input_path, ref)
