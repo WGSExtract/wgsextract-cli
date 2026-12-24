@@ -12,8 +12,14 @@ import time
 
 import pytest
 
-from wgsextract_cli.core import execution_context, job_pool
+from wgsextract_cli.core import execution_context, job_pool, windows_arm64
 from wgsextract_cli.core.job_pool import Job, run_jobs
+
+
+@pytest.fixture
+def _x64_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stand-in tools here aren't ARM64 programs, so skip that check."""
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
 
 
 def _blocking_stdin_command() -> list[str]:
@@ -410,6 +416,7 @@ def _install_fake_pool_seams(
     return terminated
 
 
+@pytest.mark.usefixtures("_x64_host")
 def test_2294_process_registry_cancel_racing_spawn_and_unregister() -> None:
     """Exhaustively interleave ProcessRegistry.spawn(), cancel(scope_a), and
     an unrelated scope_b spawn: cancelled scope's tool is always terminated
@@ -528,6 +535,7 @@ def test_2294_process_registry_cancel_racing_spawn_and_unregister() -> None:
     assert saw_cleanup_kill
 
 
+@pytest.mark.usefixtures("_x64_host")
 def test_2294_process_registry_refused_survivor_kept_for_cleanup_and_never_resumed_on_windows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -597,6 +605,7 @@ def test_2294_process_registry_refused_survivor_kept_for_cleanup_and_never_resum
     assert registry.processes == {}
 
 
+@pytest.mark.usefixtures("_x64_host")
 @pytest.mark.parametrize(
     "cleaner_kills",
     [False, True],
@@ -702,6 +711,7 @@ def test_2294_process_registry_overlapping_refusal_and_cleanup_keeps_survivor_un
         assert saw_cleaner_killed_after_reinsert
 
 
+@pytest.mark.usefixtures("_x64_host")
 def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_followup() -> (
     None
 ):
@@ -847,6 +857,7 @@ def test_2294_run_jobs_cancel_racing_submission_worker_execution_and_group_follo
     assert saw_tool_terminated
 
 
+@pytest.mark.usefixtures("_x64_host")
 def test_2294_run_jobs_failure_racing_sibling_spawn_and_cancel_preserves_failure() -> (
     None
 ):

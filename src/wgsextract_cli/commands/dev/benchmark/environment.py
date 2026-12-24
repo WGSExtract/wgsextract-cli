@@ -45,6 +45,7 @@ from wgsextract_cli.core.dev_download_cache import (
     store_download_in_dev_cache,
 )
 from wgsextract_cli.core.mini_genome import extract_zip_safely
+from wgsextract_cli.core.process_registry import launch_program
 from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
 from wgsextract_cli.core.runtime_discovery import find_runtime
 from wgsextract_cli.core.utils import WGSExtractError
@@ -272,7 +273,8 @@ def _command_output(
     command: list[str], match: str | None = None, first_value: bool = False
 ) -> str | None:
     try:
-        completed = subprocess.run(
+        completed = launch_program(
+            subprocess.run,
             command,
             capture_output=True,
             text=True,

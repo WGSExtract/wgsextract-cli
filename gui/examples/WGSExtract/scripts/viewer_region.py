@@ -12,6 +12,14 @@ import shlex
 import subprocess
 from pathlib import Path
 
+try:
+    from wgsextract_cli.core.process_registry import launch_program
+except ImportError:  # a CLI from before the shared launcher
+
+    def launch_program(launch, command, **kwargs):
+        return launch(command, **kwargs)
+
+
 WINDOW_BP = 100
 VCF_WINDOW_BP = 4_000
 PROBE_BP = 2000
@@ -286,7 +294,8 @@ def _tool_argv(tool: str) -> list[str]:
 def _fetch_reference_slice(
     samtools: str, fasta: str, contig: str, start: int, end: int
 ) -> str:
-    result = subprocess.run(
+    result = launch_program(
+        subprocess.run,
         [*_tool_argv(samtools), "faidx", fasta, f"{contig}:{start}-{end}"],
         capture_output=True,
         text=True,
@@ -370,8 +379,12 @@ def _score_probe(
         cmd.extend(["-T", fasta])
     cmd.extend([input_path, f"{contig}:{p_start}-{p_end}"])
 
-    proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+    proc = launch_program(
+        subprocess.Popen,
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
     )
     lines: list[str] = []
     try:
@@ -486,8 +499,12 @@ def _first_mapped_position(
     if is_cram:
         cmd.extend(["-T", fasta])
     cmd.extend([input_path, f"{contig}:{start}-{end}"])
-    proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+    proc = launch_program(
+        subprocess.Popen,
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
     )
     first_any: int | None = None
     first_hq: int | None = None
@@ -525,7 +542,8 @@ def _first_mapped_position(
 def _first_variant_position(
     input_path: str, contig: str, start: int, end: int, bcftools: str
 ) -> int | None:
-    proc = subprocess.Popen(
+    proc = launch_program(
+        subprocess.Popen,
         [*_tool_argv(bcftools), "view", "-H", input_path, f"{contig}:{start}-{end}"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -555,7 +573,8 @@ def _first_variant_position(
 
 def _first_variant_record(input_path: str, bcftools: str) -> tuple[str, int] | None:
     """Stream the very first variant record (chrom, pos) from a VCF."""
-    proc = subprocess.Popen(
+    proc = launch_program(
+        subprocess.Popen,
         [*_tool_argv(bcftools), "view", "-H", input_path],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -587,7 +606,8 @@ def _vcf_present_contigs(input_path: str, bcftools: str) -> list[str]:
     """Return contigs that actually have records in an indexed VCF (instant)."""
     indexed = any(Path(input_path + ext).is_file() for ext in (".tbi", ".csi"))
     if indexed:
-        res = subprocess.run(
+        res = launch_program(
+            subprocess.run,
             [*_tool_argv(bcftools), "index", "-s", input_path],
             capture_output=True,
             text=True,
@@ -609,7 +629,8 @@ def _vcf_present_contigs(input_path: str, bcftools: str) -> list[str]:
         except ImportError:
             tabix = "tabix"
         if tabix:
-            lres = subprocess.run(
+            lres = launch_program(
+                subprocess.run,
                 [*_tool_argv(tabix), "-l", input_path],
                 capture_output=True,
                 text=True,

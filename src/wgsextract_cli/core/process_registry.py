@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING, Any
 from wgsextract_cli.core import stop
 from wgsextract_cli.core._windows_job import WindowsJob
 from wgsextract_cli.core.download_progress import CancelEvent
+from wgsextract_cli.core.errors import ToolLaunchError
+from wgsextract_cli.core.windows_arm64 import check_windows_arm64_launch
 
 if TYPE_CHECKING:
     import psutil
@@ -145,12 +147,25 @@ def launch_program[T](
     executable: str | None = None,
     **kwargs: Any,
 ) -> T:
-    """Call ``launch``, also when the program's own path is 260 characters or more.
+    """Start an external tool: every launch in the CLI ends here.
 
+    On Windows ARM64 the program is checked first, unless the caller already did
+    and passes the result as ``executable``. A native program keeps its argv, as
+    tools write argv[0] into their output's headers.
+
+    Also starts a program whose own path is 260 characters or more.
     CreateProcess can't take such a path from the command line (WinError 206),
     but accepts it as a separate application name. Only that failure is retried,
     so every launch that works by itself is unchanged.
     """
+    if executable is None:
+        words = [str(part) for part in command]
+        try:
+            executable = check_windows_arm64_launch(words)
+        except ValueError as error:
+            raise ToolLaunchError(str(error)) from error
+        if words and words[0] != str(command[0]):
+            command = words  # a script, which Windows finds by argv[0]
     if executable is not None:
         # Never retry a checked program by searching for argv[0] again.
         return launch(command, executable=executable, **kwargs)

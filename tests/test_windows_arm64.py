@@ -5,6 +5,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -14,9 +15,20 @@ from tests.fake_tool_launchers import python_tool
 from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli.cli.platform_support import verify_platform_support
-from wgsextract_cli.core import dependency_checks, pixi_tools, utils, windows_arm64
+from wgsextract_cli.commands.dev.benchmark import environment
+from wgsextract_cli.commands.qc import commands as qc_commands
+from wgsextract_cli.core import (
+    dependency_checks,
+    drive_speed,
+    pixi_tools,
+    process_registry,
+    utils,
+    windows_arm64,
+)
+from wgsextract_cli.core.alignment import bam_digest, profiles
 from wgsextract_cli.core.runtime_discovery import require_runtime
 from wgsextract_cli.core.utils import ToolLaunchError, WGSExtractError
+from wgsextract_cli.server import preflight, preflight_readiness
 
 posix_only = pytest.mark.skipif(
     sys.platform == "win32", reason="the stand-in environment needs POSIX shebangs"
@@ -329,6 +341,126 @@ def test_3004_arm64_child_sees_bare_argv_zero() -> None:
     name, executable = result.stdout.splitlines()
     assert name == "python"
     assert Path(executable).samefile(sys.executable)
+
+
+VIEWER_SCRIPTS = Path(__file__).resolve().parents[1] / "gui/examples/WGSExtract/scripts"
+
+
+def _managed(program: str) -> None:
+    with process_registry.managed_process([program, "view"]):
+        pytest.fail("the stand-in program started")
+
+
+def _viewer(program: str) -> None:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(VIEWER_SCRIPTS))
+        import viewer_region
+
+    viewer_region._first_variant_record("s.vcf.gz", program)
+
+
+DIRECT_LAUNCHES: dict[str, Callable[[str], object]] = {
+    "managed": _managed,
+    "checksum": bam_digest.samtools_checksum_supported,
+    "cram-profile": lambda _: profiles.probe_cram_output_version(["version=3.0"]),
+    "multiqc": qc_commands._supported_multiqc_flags,
+    "quickcheck": lambda _: preflight_readiness._quickcheck(Path("s.bam")),
+    "gpu": lambda _: preflight._gpu(),
+    "drive": drive_speed.command_bytes,
+    "benchmark": lambda program: environment._command_output([program]),
+    "viewer": _viewer,
+}
+
+
+@pytest.mark.parametrize("site", DIRECT_LAUNCHES)
+@pytest.mark.parametrize(
+    ("host", "image", "starts"),
+    [(0xAA64, 0x8664, False), (0xAA64, 0xAA64, True), (0x8664, 0x8664, True)],
+    ids=["arm64-x64-tool", "arm64-native-tool", "x64-host"],
+)
+def test_3066_direct_launches_are_checked_only_on_arm64(
+    site: str,
+    host: int,
+    image: int,
+    starts: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _native_arm64_python: None,
+) -> None:
+    program = tmp_path / "samtools.exe"
+    _write_pe(program, image)
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: host)
+    monkeypatch.setattr(shutil, "which", lambda *_a, **_k: str(program))
+    for module in (profiles, preflight_readiness):
+        monkeypatch.setattr(module, "get_tool_path", lambda _: str(program))
+    started: list[tuple[str, object]] = []
+
+    def capture(command: list[str], **kwargs: object) -> None:
+        started.append((str(command[0]), kwargs.get("executable")))
+        raise OSError("stopped before launch")
+
+    monkeypatch.setattr(subprocess, "Popen", capture)
+    try:
+        DIRECT_LAUNCHES[site](str(program))
+    except OSError as error:
+        refused = "native ARM64 requires" in str(error)
+        assert refused is not starts
+    checked = str(program) if host == 0xAA64 else None
+    assert started == ([(str(program), checked)] if starts else [])
+
+
+@pytest.mark.parametrize("host", [0xAA64, 0x8664])
+def test_3066_direct_launch_keeps_a_bare_argv_zero(
+    _script_before_program: Path, monkeypatch: pytest.MonkeyPatch, host: int
+) -> None:
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: host)
+    _write_pe(_script_before_program, 0xAA64)
+    launch = Mock()
+    command = ("tool", "view", Path("s.bam"))
+    process_registry.launch_program(launch, command, timeout=5)
+    checked = {"executable": str(_script_before_program)} if host == 0xAA64 else {}
+    launch.assert_called_once_with(command, timeout=5, **checked)
+
+
+def test_3066_direct_launch_dispatches_a_script_by_its_path(
+    _script_before_program: Path, tmp_path: Path
+) -> None:
+    launch = Mock()
+    process_registry.launch_program(launch, ["tool.cmd", "view"])
+    launch.assert_called_once_with([str(tmp_path / "first" / "tool.cmd"), "view"])
+
+
+def test_3066_direct_launch_refuses_gatk_and_reports_a_missing_tool(
+    _script_before_program: Path, tmp_path: Path
+) -> None:
+    launch = Mock()
+    with pytest.raises(ToolLaunchError, match="Java GATK is not supported"):
+        process_registry.launch_program(launch, [str(tmp_path / "gatk.cmd")])
+    with pytest.raises(FileNotFoundError, match="absent.exe"):
+        process_registry.launch_program(launch, ["absent"])
+    launch.assert_not_called()
+
+
+def test_3066_arm64_signature_checks_can_use_the_x64_openssh_in_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _native_arm64_python: None
+) -> None:
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
+    keygen = tmp_path / "ssh-keygen.exe"
+    _write_pe(keygen, 0x8664)
+    launch = Mock()
+    process_registry.launch_program(launch, [keygen, "-Y", "check-novalidate"])
+    launch.assert_called_once_with([keygen, "-Y", "check-novalidate"])
+
+
+def test_3066_cram_profile_reports_why_samtools_was_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _native_arm64_python: None
+) -> None:
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
+    samtools = tmp_path / "samtools.exe"
+    _write_pe(samtools, 0x8664)
+    monkeypatch.setattr(profiles, "get_tool_path", lambda _: str(samtools))
+    with pytest.raises(WGSExtractError, match="native ARM64 requires"):
+        profiles.validate_output_profile("archive")
 
 
 @pytest.mark.parametrize("entry", [".", "second"])
