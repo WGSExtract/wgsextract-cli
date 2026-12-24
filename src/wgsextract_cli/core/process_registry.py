@@ -140,6 +140,11 @@ def _long_windows_program(command: Sequence[Any], error: OSError) -> str | None:
     return None
 
 
+# The app's scripts import this to tell this launcher from the ones before it,
+# which start a tool on Windows ARM64 without checking it.
+LAUNCH_CHECKS_WINDOWS_ARM64 = True
+
+
 def launch_program[T](
     launch: Callable[..., T],
     command: Sequence[Any],
@@ -149,21 +154,24 @@ def launch_program[T](
 ) -> T:
     """Start an external tool: every launch in the CLI ends here.
 
-    On Windows ARM64 the program is checked first, unless the caller already did
-    and passes the result as ``executable``. A native program keeps its argv, as
-    tools write argv[0] into their output's headers.
+    On Windows ARM64 the program is checked first, also when a caller that ran
+    the check itself passes the result as ``executable``. A native program keeps
+    its argv, as tools write argv[0] into their output's headers.
 
     Also starts a program whose own path is 260 characters or more.
     CreateProcess can't take such a path from the command line (WinError 206),
     but accepts it as a separate application name. Only that failure is retried,
     so every launch that works by itself is unchanged.
     """
+    words = [str(part) for part in command]
+    if executable is not None:
+        words[:1] = [executable]  # Windows starts this, whatever argv[0] says
+    try:
+        checked = check_windows_arm64_launch(words)
+    except ValueError as error:
+        raise ToolLaunchError(str(error)) from error
     if executable is None:
-        words = [str(part) for part in command]
-        try:
-            executable = check_windows_arm64_launch(words)
-        except ValueError as error:
-            raise ToolLaunchError(str(error)) from error
+        executable = checked
         if words and words[0] != str(command[0]):
             command = words  # a script, which Windows finds by argv[0]
     if executable is not None:

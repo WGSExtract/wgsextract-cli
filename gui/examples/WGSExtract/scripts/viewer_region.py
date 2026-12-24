@@ -7,17 +7,44 @@ staying fast on multi-gigabyte indexed BAM/CRAM/VCF files.
 from __future__ import annotations
 
 import gzip
+import os
+import platform
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 try:
+    from wgsextract_cli.core.process_registry import (
+        LAUNCH_CHECKS_WINDOWS_ARM64 as LAUNCH_CHECKS_WINDOWS_ARM64,
+    )
     from wgsextract_cli.core.process_registry import launch_program
-except ImportError:  # a CLI from before the shared launcher
+except ImportError:  # a CLI whose launcher doesn't check tools, or has none
 
     def launch_program(launch, command, **kwargs):
+        if _on_windows_arm64():
+            raise SystemExit(
+                f"The genome viewer can't start {Path(command[0]).name}: this "
+                "version of the WGS Extract CLI can't check that tools are ARM64 "
+                "programs. Update the CLI, then open the file again."
+            )
         return launch(command, **kwargs)
+
+
+def _on_windows_arm64() -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        from wgsextract_cli.core.windows_arm64 import (
+            IMAGE_FILE_MACHINE_ARM64,
+            windows_native_machine,
+        )
+    except ImportError:
+        # Emulated x64 Python reports an x64 machine, but not an x64 processor.
+        names = platform.machine(), os.environ.get("PROCESSOR_IDENTIFIER", "")
+        return any("ARM" in name.upper() for name in names)
+    return windows_native_machine() == IMAGE_FILE_MACHINE_ARM64
 
 
 WINDOW_BP = 100

@@ -7,10 +7,6 @@ import sys
 from pathlib import Path, PureWindowsPath
 
 IMAGE_FILE_MACHINE_ARM64 = 0xAA64
-# Git for Windows ships x64 OpenSSH on ARM64 too, and the ARM64 builds that come
-# with Windows can hang when they verify a signature (#1358). It signs and checks
-# manifests, never reads genome data, so emulation can't change a result.
-EMULATION_ALLOWED = ("ssh", "ssh-keygen")
 # Haplogrep 3 and haplocheck align FASTA input with JBWA's foreign JNI kernels.
 FASTA_SUFFIXES = (".fasta", ".fa", ".fas", ".fasta.gz", ".fa.gz")
 
@@ -194,13 +190,29 @@ def assert_native_windows_command(command: list[str]) -> str | None:
     return str(program)
 
 
+def _signs_or_verifies(tool: str, command: list[str]) -> bool:
+    """Whether this is an OpenSSH call that ``sign`` makes, which may be emulated.
+
+    Git for Windows ships x64 OpenSSH on ARM64 too, and the ARM64 builds that
+    come with Windows can hang when they verify a signature (#1358). These calls
+    read a manifest, never genome data, so emulation can't change a result.
+    """
+    if tool == "ssh":
+        return command[1:] == ["-V"]
+    return (
+        tool == "ssh-keygen"
+        and command[1:2] == ["-Y"]
+        and command[2:3] in (["sign"], ["verify"], ["check-novalidate"])
+    )
+
+
 def check_windows_arm64_launch(command: list[str]) -> str | None:
     """Every check a tool needs before it starts, as in
     ``assert_native_windows_command``, which describes the result."""
     if not command:
         return None
     tool = windows_tool_name(command[0])
-    if tool in EMULATION_ALLOWED:
+    if _signs_or_verifies(tool, command):
         return None
     if "org.broadinstitute.hellbender.Main" in command:
         tool = "gatk"

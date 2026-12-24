@@ -1,4 +1,5 @@
 import argparse
+import importlib.util
 import os
 import platform
 import shutil
@@ -441,15 +442,114 @@ def test_3066_direct_launch_refuses_gatk_and_reports_a_missing_tool(
     launch.assert_not_called()
 
 
-def test_3066_arm64_signature_checks_can_use_the_x64_openssh_in_git(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _native_arm64_python: None
+@pytest.mark.parametrize(
+    ("command", "starts"),
+    [
+        ("ssh-keygen.exe -Y sign -f key -n wgsextract -- SHA256SUMS", True),
+        ("ssh-keygen.exe -Y verify -f signers -I me", True),
+        ("ssh-keygen.exe -Y check-novalidate -n wgsextract", True),
+        ("ssh.exe -V", True),
+        ("ssh-keygen.exe", False),
+        ("ssh-keygen.exe -Y find-principals", False),
+        ("ssh-keygen.exe -t ed25519 -f key", False),
+        ("ssh-keygen.exe -f key -Y sign", False),
+        ("ssh.exe host samtools", False),
+        ("ssh.exe -V host", False),
+        ("samtools.exe -Y sign", False),
+    ],
+)
+def test_3066_arm64_emulates_openssh_only_for_signatures(
+    command: str,
+    starts: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _native_arm64_python: None,
 ) -> None:
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
-    keygen = tmp_path / "ssh-keygen.exe"
-    _write_pe(keygen, 0x8664)
+    name, *arguments = command.split()
+    program = tmp_path / name
+    _write_pe(program, 0x8664)
     launch = Mock()
-    process_registry.launch_program(launch, [keygen, "-Y", "check-novalidate"])
-    launch.assert_called_once_with([keygen, "-Y", "check-novalidate"])
+    try:
+        process_registry.launch_program(launch, [program, *arguments])
+    except ToolLaunchError as error:
+        assert "native ARM64 requires" in str(error)
+    assert launch.called is starts
+    if starts:
+        launch.assert_called_once_with([program, *arguments])
+
+
+@pytest.mark.parametrize("image", [0x8664, 0xAA64])
+@pytest.mark.parametrize("launcher", ["launch_program", "managed_process"])
+def test_3066_arm64_checks_the_executable_a_caller_supplies(
+    launcher: str,
+    image: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _native_arm64_python: None,
+) -> None:
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
+    native, supplied = tmp_path / "samtools.exe", tmp_path / "other.exe"
+    _write_pe(native, 0xAA64)
+    _write_pe(supplied, image)
+    started: list[tuple[str, object]] = []
+
+    def capture(command: list[str], **kwargs: object) -> None:
+        started.append((command[0], kwargs.get("executable")))
+        raise OSError("stopped before launch")
+
+    monkeypatch.setattr(subprocess, "Popen", capture)
+    command = [str(native), "view"]
+    with pytest.raises(OSError) as raised:
+        if launcher == "launch_program":
+            process_registry.launch_program(
+                subprocess.Popen, command, executable=str(supplied)
+            )
+        else:
+            with process_registry.managed_process(command, executable=str(supplied)):
+                pytest.fail("the stand-in program started")
+    if image == 0xAA64:
+        assert started == [(str(native), str(supplied))]
+    else:
+        assert "native ARM64 requires" in str(raised.value)
+        assert started == []
+
+
+@pytest.mark.parametrize("missing", ["check", "launcher"])
+@pytest.mark.parametrize("host", [0xAA64, 0x8664])
+def test_3066_viewer_with_an_older_cli_starts_no_unchecked_tool_on_arm64(
+    host: int,
+    missing: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _native_arm64_python: None,
+) -> None:
+    monkeypatch.delattr(process_registry, "LAUNCH_CHECKS_WINDOWS_ARM64", raising=False)
+    # The unchecked launcher of the CLI between #3004 and #3066.
+    monkeypatch.setattr(
+        process_registry,
+        "launch_program",
+        lambda launch, command, **kwargs: launch(command, **kwargs),
+    )
+    if missing == "launcher":
+        monkeypatch.delattr(process_registry, "launch_program")
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: host)
+    spec = importlib.util.spec_from_file_location(
+        "viewer_with_older_cli", VIEWER_SCRIPTS / "viewer_region.py"
+    )
+    assert spec and spec.loader
+    viewer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(viewer)
+    launched = Mock(side_effect=OSError("stopped before launch"))
+    monkeypatch.setattr(subprocess, "Popen", launched)
+    (tmp_path / "s.vcf.gz.tbi").touch()
+    program = tmp_path / "bcftools.exe"
+    _write_pe(program, 0x8664)
+    try:
+        viewer._vcf_present_contigs(str(tmp_path / "s.vcf.gz"), str(program))
+    except (OSError, SystemExit) as error:
+        assert ("Update the CLI" in str(error)) is (host == 0xAA64)
+    assert launched.called is (host != 0xAA64)
 
 
 def test_3066_cram_profile_reports_why_samtools_was_refused(
