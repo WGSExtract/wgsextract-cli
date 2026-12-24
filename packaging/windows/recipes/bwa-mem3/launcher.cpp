@@ -1,8 +1,31 @@
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <windows.h>
 
+#ifdef WGSE_ENGINE_DLL
+static int wgse_bwamem3_main(int argc, char **argv)
+{
+    wchar_t path[32768];
+    DWORD length = GetModuleFileNameW(nullptr, path, 32768);
+    wchar_t *slash = length && length < 32768 ? wcsrchr(path, L'\\') : nullptr;
+    if (!slash || slash + 1 - path + wcslen(WGSE_ENGINE_DLL) >= 32768) {
+        fputs("Cannot resolve the bwa-mem3 engine path.\n", stderr);
+        return 1;
+    }
+    wcscpy(slash + 1, WGSE_ENGINE_DLL);
+    HMODULE engine = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    using Run = int (*)(int, char **);
+    auto run = engine ? reinterpret_cast<Run>(GetProcAddress(engine, "wgse_mem3_run")) : nullptr;
+    if (!run) {
+        fprintf(stderr, "Cannot load %ls (Windows error %lu).\n", WGSE_ENGINE_DLL, GetLastError());
+        return 1;
+    }
+    return run(argc, argv);
+}
+#else
 int wgse_bwamem3_main(int argc, char *argv[]);
+#endif
 
 int main(int argc, char **argv)
 {
