@@ -2121,8 +2121,8 @@ def test_saved_ont_realign_bounds_batches_only_when_memory_is_short(
         output = folder / "x_aligned.bam"
         return _view("view", output), _view("view", "-H", "--no-PG", output)
 
-    expected, normal = mapped(10)
-    observed, bounded = mapped(9)
+    expected, normal = mapped(13)
+    observed, bounded = mapped(12)
     assert observed == expected
     assert "-K 10M" not in normal
     assert "-K 10M" in bounded

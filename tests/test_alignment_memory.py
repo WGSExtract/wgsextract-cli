@@ -1003,10 +1003,15 @@ def test_minimap2_saved_index_changes_only_build_peak(
     )
 
 
-def test_saved_ont_batch_respects_windows_job_headroom(monkeypatch):
+@pytest.mark.parametrize(
+    ("remaining", "bounded"), [(13 * GIB - 1, True), (13 * GIB, False)]
+)
+def test_saved_ont_batch_respects_windows_job_headroom(monkeypatch, remaining, bounded):
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 32 * GIB)
-    _windows_commit(monkeypatch, 32 * GIB, _windows_job.JobMemory(11 * GIB, 2 * GIB))
-    assert alignment_memory.needs_small_ont_batch()
+    _windows_commit(
+        monkeypatch, 32 * GIB, _windows_job.JobMemory(remaining + 2 * GIB, 2 * GIB)
+    )
+    assert alignment_memory.needs_small_ont_batch() is bounded
 
 
 def test_small_ont_batch_credits_only_measured_mapping_savings(tmp_path):

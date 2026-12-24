@@ -207,12 +207,24 @@ short peaks and does not measure swap.
 | `-K 10M`, one thread | 8.5 | 7.90 | 197.00 |
 | Sort the one-thread SAM with `-m 1M` | 8.5 | 0.11 | 25.23 |
 
-The default job peaked at 9.37 GiB committed with the higher limit.
-Below 10 GiB available RAM or Windows commit headroom, `reads align`
-and `reads realign` now use `-K 10M` for single-end ONT reads with a
-verified saved index and upstream minimap2. Both smaller-batch runs
+This slice did not fill a default batch. The default job peaked at
+9.37 GiB committed with the higher limit. Both smaller-batch runs
 matched the default byte for byte apart from `@PG`: 197 header lines
 and 16,776 ordered records, all with MM and ML. No record was paired.
 These single runs used different limits on a shared host. They do not
 establish a speedup, a whole-genome fit or a fit with concurrent sorting.
-The realignment admission floor stays unchanged.
+
+For the cutoff we used the first 53,164 primary reads (1,050,008,901
+bases) from the same release's `hg002_ont_r1041_chr20_part1.cram`.
+At four threads under a 24 GiB job limit, upstream minimap2 mapped
+25,270, 25,053 and 2,841 reads in successive batches. The default
+reached 10.68 GiB working set and 10.91 GiB job commit in 257.37 s.
+With `-K 10M` the working set peaked at 7.99 GiB in 231.90 s.
+All 64,187 ordered records, including MM and ML, matched the default.
+The SAM checksums excluded only `@PG`.
+
+Adding 15% to the default committed peak and rounding up gives
+**13 GiB**. Below that much available RAM or Windows commit headroom, `reads align` and
+`reads realign` use `-K 10M` for single-end ONT reads with a verified
+saved index and upstream minimap2. The realignment admission floor
+stays unchanged.
