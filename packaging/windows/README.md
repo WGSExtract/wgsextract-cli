@@ -230,7 +230,8 @@ with the MSYS2 UCRT64 packages above. For native ARM64, use
 `packaging/windows-arm64/recipes/bwa-mem3` and `--target-platform win-arm64`
 with the [ARM64 toolchain](../windows-arm64/README.md). Both recipes need
 Git for the compact source patches. The ARM64 build uses clang-cl, either
-with Visual Studio or with Ninja and lld-link.
+with Visual Studio or with Ninja and lld-link; both need the ARM64 C++ tools
+from Visual Studio.
 
 The package installs `wgse-bwa-mem3` and `wgse-bwa-mem3-compact`. Each x64
 launcher checks for AVX2 before loading its adjacent `.engine.dll`. The
