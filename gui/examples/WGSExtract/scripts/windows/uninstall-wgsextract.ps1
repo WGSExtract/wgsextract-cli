@@ -26,6 +26,25 @@ function Write-Incomplete([string]$Message) {
     $script:incomplete = $true
 }
 
+# Some cleanup could not run, rather than keeping something on purpose. The app
+# stops when it sees the failure, so what is left can still be retried.
+$script:failed = $false
+function Write-Failed([string]$Message) {
+    Write-Incomplete $Message
+    $script:failed = $true
+}
+
+# A file that is locked or denied after the retries is kept, with its records.
+# Any other error means the cleanup itself broke.
+function Write-RemovalError([string]$Message, $ErrorRecord) {
+    $cause = $ErrorRecord.Exception.GetBaseException()
+    if ($cause -is [IO.IOException] -or $cause -is [UnauthorizedAccessException]) {
+        Write-Incomplete "${Message}: $ErrorRecord"
+    } else {
+        Write-Failed "${Message}: $ErrorRecord"
+    }
+}
+
 function Stop-RuntimeProcesses {
     param([Parameter(Mandatory = $true)][string]$RuntimePath)
 
@@ -158,7 +177,12 @@ function Resolve-InstallPath {
         # PATH is processed before the Pixi home. A retry can find both gone.
         if ($ItemType -ne "userPathEntry" -or -not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($full))) { return $null }
     } catch {
-        Write-Incomplete "Skipping removal. Kept ${Path}: $_"
+        # The checks above throw text. Anything else means the path could not be inspected.
+        if ($_.Exception.GetType() -eq [Management.Automation.RuntimeException]) {
+            Write-Incomplete "Skipping removal. Kept ${Path}: $_"
+        } else {
+            Write-Failed "Could not inspect ${Path}: $_"
+        }
         return $null
     }
     if ($InstallRoot -and -not $inside) {
@@ -372,7 +396,7 @@ function Invoke-Msys2Uninstall {
             Write-Output "Removed MSYS2 directory: $Root"
         }
     } catch {
-        Write-Incomplete "Could not fully remove MSYS2 root ${Root}: $_"
+        Write-RemovalError "Could not fully remove MSYS2 root $Root" $_
     }
     $startMenu = Resolve-InstallPath -Path (Get-WGSExtractMsys2StartMenu)
     if ($startMenu -and (Test-Path -LiteralPath $startMenu -PathType Container)) {
@@ -386,32 +410,50 @@ function Invoke-Msys2Uninstall {
                 Write-Output "Removed MSYS2 Start Menu folder"
             }
         } catch {
-            Write-Incomplete "Could not remove $startMenu : $_"
+            Write-RemovalError "Could not remove $startMenu" $_
         }
     }
+}
+
+# Without the manifest nothing says what to remove, so leave everything in place.
+function Stop-UnreadableManifest([string]$Path, [string]$Reason) {
+    [Console]::Error.WriteLine("Uninstall stopped: could not read the install manifest at ${Path}: $Reason")
+    exit 1
 }
 
 function Invoke-ManifestItems {
     param([Parameter(Mandatory = $true)][string]$ManifestPath)
 
-    $ManifestPath = Resolve-InstallPath -Path $ManifestPath
-    if (-not $ManifestPath) { return }
+    $requested = $ManifestPath
+    $earlier = $script:incomplete
+    $script:incomplete = $false
+    $ManifestPath = Resolve-InstallPath -Path $requested
+    if (-not $ManifestPath) {
+        # A missing manifest means Setup never ran. A refused one still needs cleanup.
+        if ($script:incomplete) { Stop-UnreadableManifest $requested "its path was refused" }
+        $script:incomplete = $earlier
+        return
+    }
+    $script:incomplete = $earlier
     # Setup writes install-manifest.json directly inside its install directory.
     $installRoot = [IO.Path]::GetDirectoryName($ManifestPath)
     try {
         $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+        if ($null -eq $manifest -or -not $manifest.PSObject.Properties["items"] -or $null -eq $manifest.items) {
+            throw "It has no list of installed items."
+        }
     } catch {
-        Write-Incomplete "Could not parse install manifest at ${ManifestPath}: $_"
-        return
-    }
-    if (-not $manifest.items) {
-        return
+        Stop-UnreadableManifest $ManifestPath $_
     }
     $installId = Read-SetupInstallId $installRoot
     $legacy = -not $manifest.PSObject.Properties["installId"] -and
         -not (Test-Path -LiteralPath (Join-Path $installRoot ".wgsextract-install-id"))
     if ($installId -cne $manifest.installId) { $installId = $null }
     foreach ($item in $manifest.items) {
+        if ($item.type -notin "directory", "directoryIfEmpty", "userPathEntry", "msys2Install", "msys2Package") {
+            Write-Failed "Unknown install-manifest item type '$($item.type)'; skipping."
+            continue
+        }
         $rawPath = switch ($item.type) {
             "msys2Package" { $item.msys2Root }
             "msys2Install" { $item.root }
@@ -437,7 +479,7 @@ function Invoke-ManifestItems {
                         Write-Output "Removed directory: $path"
                     }
                 } catch {
-                    Write-Incomplete "Could not remove ${path}: $_"
+                    Write-RemovalError "Could not remove $path" $_
                 }
             }
             "directoryIfEmpty" {
@@ -446,7 +488,7 @@ function Invoke-ManifestItems {
                         Write-Output "Removed empty directory: $path"
                     }
                 } catch {
-                    Write-Incomplete "Could not remove ${path}: $_"
+                    Write-RemovalError "Could not remove $path" $_
                 }
             }
             "userPathEntry" {
@@ -457,7 +499,7 @@ function Invoke-ManifestItems {
                         Write-Output "Removed user PATH entry: $path"
                     }
                 } catch {
-                    Write-Incomplete "Kept PATH entry ${path}: $_"
+                    Write-RemovalError "Kept PATH entry $path" $_
                 }
             }
             "msys2Package" {
@@ -465,9 +507,6 @@ function Invoke-ManifestItems {
             }
             "msys2Install" {
                 Invoke-Msys2Uninstall -Root $path -InstallId $installId -Legacy:$legacy
-            }
-            default {
-                Write-Incomplete "Unknown install-manifest item type '$($item.type)'; skipping."
             }
         }
     }
@@ -484,7 +523,7 @@ foreach ($runtime in $runtimes) {
             Stop-RuntimeProcesses -RuntimePath $runtime
             $null = Remove-TreeWithRetry -LiteralPath $runtime -Kind runtime -KeepManifest
         } catch {
-            Write-Incomplete "Kept ${runtime}: $_"
+            Write-RemovalError "Kept $runtime" $_
         }
     }
 }
@@ -495,7 +534,7 @@ foreach ($runtime in $runtimes) {
             Write-Output "Removed WGS Extract runtime: $runtime"
         }
     } catch {
-        Write-Incomplete "Kept ${runtime}: $_"
+        Write-RemovalError "Kept $runtime" $_
         break
     }
     $parent = Split-Path -Parent $runtime
@@ -505,6 +544,7 @@ foreach ($runtime in $runtimes) {
 }
 if ($script:incomplete) {
     [Console]::Error.WriteLine("Some of what setup installed could not be removed (see the warnings above).")
+    if ($script:failed) { exit 1 }
     # The app reads 10 as "finished, but kept files" (uninstallPartialExitCode).
     exit 10
 }

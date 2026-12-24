@@ -81,3 +81,43 @@ func TestRunBundleUninstallRunsTheInstalledScriptsNotTheWorkspaces(t *testing.T)
 		})
 	}
 }
+
+func TestRunBundleUninstallStopsAtAnUnreadableInstallManifest(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only the Windows script reads the install manifest")
+	}
+	bundle, err := filepath.Abs(filepath.Join("..", "..", "..", "gui", "examples", "WGSExtract"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	appData := retainedUninstallTestAppData(t)
+	workspace := filepath.Join(appData, "BundleWorkspaces", "wgs-extract")
+	runtimeDir := filepath.Join(appData, "runtime", "wgsextract-cli")
+	files := map[string]string{
+		filepath.Join(workspace, "manifest.json"):           `{"id":"wgs-extract","displayName":"WGS Extract","pages":[]}`,
+		filepath.Join(workspace, workspaceSentinelFileName): workspaceSentinelContents,
+		filepath.Join(runtimeDir, "install-manifest.json"):  "{ not json",
+		filepath.Join(runtimeDir, "bin", "wgsextract.cmd"):  "app",
+		filepath.Join(appData, "settings.json"):             "{}",
+	}
+	for path, text := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var output bytes.Buffer
+	code, err := RunBundleUninstall(context.Background(), BundleUninstallOptions{
+		AppDataName: "retained-logs-test", BundlePath: bundle, RemoveAppData: true, Stdout: &output,
+	})
+	if err != nil || code != 1 || !bytes.Contains(output.Bytes(), []byte("could not read the install manifest")) {
+		t.Fatalf("uninstall: code=%d err=%v output=%s", code, err, output.String())
+	}
+	for path := range files {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("removal continued: %v\n%s", err, output.String())
+		}
+	}
+}

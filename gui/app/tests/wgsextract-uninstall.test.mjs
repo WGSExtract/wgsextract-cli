@@ -601,6 +601,69 @@ test("a skipped link leaves the ownership marker and install ID for a retry", { 
   assert.ok(existsSync(outside));
 });
 
+for (const [name, text] of [["malformed", "{ not json"], ["empty", ""], ["null", "null"], ["without items", "{}"]]) {
+  test(`a manifest that is ${name} fails before any cleanup`, { skip: !shell }, (t) => {
+    const { runtime, manifest, uninstall } = fixture(t);
+    const launcher = path.join(runtime, "bin", "wgsextract.cmd");
+    mkdirSync(path.dirname(launcher));
+    writeFileSync(launcher, "app");
+    const result = uninstall([], { BROKEN_MANIFEST: text }, `
+      [IO.File]::WriteAllText($env:TEST_MANIFEST, [string]$env:BROKEN_MANIFEST)
+      & $env:UNINSTALL_SCRIPT; exit $LASTEXITCODE
+    `);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /could not read the install manifest/);
+    assert.ok(existsSync(launcher), "removed files without a readable manifest");
+    assert.equal(readFileSync(manifest, "utf8"), text);
+  });
+}
+
+test("a runtime reached through a link fails instead of reporting partial cleanup", { skip: !shell }, (t) => {
+  const { root, runtime, uninstall } = fixture(t);
+  const linked = path.join(root, "linked");
+  mkdirSync(linked);
+  symlinkSync(path.dirname(runtime), path.join(linked, "runtime"), process.platform === "win32" ? "junction" : "dir");
+  const result = uninstall([], { WGSEXTRACT_GUI_BUNDLE_WORKSPACE: linked });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stderr, /could not read the install manifest/);
+  assert.ok(existsSync(runtime));
+});
+
+test("files kept in the app's runtime stay partial when no older runtime exists", { skip: !shell }, (t) => {
+  const { root, runtime, uninstall } = fixture(t);
+  writeFileSync(path.join(runtime, "personal.txt"), "keep");
+  const workspace = path.join(root, "workspace");
+  mkdirSync(workspace);
+  const custom = path.join(root, "Documents");
+  mkdirSync(custom);
+  const result = uninstall([{ type: "directory", path: custom }], {
+    WGSEXTRACT_GUI_APP_DATA: root, WGSEXTRACT_GUI_BUNDLE_WORKSPACE: workspace,
+  });
+  assert.equal(result.status, 10, result.stdout + result.stderr);
+  assert.ok(existsSync(custom) && existsSync(path.join(runtime, "personal.txt")));
+});
+
+test("an unknown manifest item fails but other items are still removed", { skip: !shell }, (t) => {
+  const { pixi, manifest, setup, uninstall } = fixture(t);
+  setup("New-SetupDirectory $env:PIXI_HOME $id");
+  const result = uninstall([{ type: "future", path: pixi }, { type: "directory", path: pixi }]);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /Unknown install-manifest item type 'future'/);
+  assert.ok(!existsSync(pixi));
+  assert.ok(existsSync(manifest));
+});
+
+test("a cleanup step that breaks is a failure, not a partial removal", { skip: !shell }, (t) => {
+  const { runtime, uninstall } = fixture(t);
+  const result = uninstall([], {}, `
+    function Get-CimInstance { throw "cleanup broke" }
+    & $env:UNINSTALL_SCRIPT; exit $LASTEXITCODE
+  `);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /cleanup broke/);
+  assert.ok(existsSync(runtime));
+});
+
 test("UNC manifest removal reports partial and keeps the retry record", { skip: !shell }, (t) => {
   const { identity, manifest, uninstall } = fixture(t);
   rmSync(identity);
