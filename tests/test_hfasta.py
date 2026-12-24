@@ -106,6 +106,23 @@ def test_consensus_hfasta_missing_reference_explains_how_to_install(tmp_path: Pa
 
 
 @needs_htslib
+def test_hfasta_from_cfasta_names_missing_reference_path(tmp_path: Path) -> None:
+    cfa = tmp_path / "sample.cfa"
+    cfa.write_text(
+        ">chrM [LN=4] [format=wgse-diploid-fasta/1]\nACTG\n", encoding="ascii"
+    )
+    missing = tmp_path / "no such reference.fa"
+
+    result = api.consensus.hfasta(
+        ConsensusHfastaParams(input=cfa, target="mt", ref=missing), check=False
+    )
+
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert f"Reference FASTA not found: {missing}" in result.error.message
+
+
+@needs_htslib
 def test_consensus_hfasta_chrm_from_gvcf_with_indels_and_inspect(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -970,7 +970,22 @@ def missing_reference_error(
         install_cmd += f" {_join_command(library_opt)}"
     list_cmd = _join_command(["wgsextract", "ref", "list", *library_opt])
 
-    if genome:
+    if (
+        ref_text
+        and is_fasta_path(ref_text)
+        and not Path(expand_path(ref_text)).exists()
+    ):
+        if genome:
+            advice = f"Install the matching genome with `{install_cmd}`."
+        else:
+            advice = (
+                f"List available genomes with `{list_cmd}` and install one "
+                f"with `{install_cmd}`."
+            )
+        text = (
+            f"Reference FASTA not found: {ref_text}. Correct the --ref path. {advice}"
+        )
+    elif genome:
         code = str(genome["code"])
         text = (
             f"--ref is required for {task}: matching reference genome {code} is not "

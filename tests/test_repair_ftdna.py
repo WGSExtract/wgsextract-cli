@@ -332,6 +332,14 @@ def test_repair_bam_cram_with_missing_reference_fails(tmp_path):
     assert "wgsextract ref get <CODE> --ref " in result.error.message
     assert str(library) in result.error.message
 
+    missing = tmp_path / "no such reference.fa"
+    result = api.reads.repair(
+        api.ReadsRepairParams(input=Path(cram), ref=missing), check=False
+    )
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert f"Reference FASTA not found: {missing}" in result.error.message
+
 
 def test_repair_bam_unreadable_input_fails_without_output(tmp_path):
     bad = tmp_path / "bad.bam"
