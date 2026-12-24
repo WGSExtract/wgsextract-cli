@@ -1102,6 +1102,11 @@ func TestHistoryPruningAndRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close history store: %v", err)
+		}
+	})
 
 	for i := 0; i < 5; i++ {
 		id := fmt.Sprintf("20260101-00000%d-aaaaaa", i)

@@ -235,6 +235,11 @@ func TestHistoryStoreAndManagerSexLookup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewHistoryStore: %v", err)
 	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close history store: %v", err)
+		}
+	})
 
 	inputPath := filepath.Join(t.TempDir(), "toni.txt")
 	mtimeNs, _ := parseCoverageTimestampNs("2026-04-11T12:00:00+00:00")
