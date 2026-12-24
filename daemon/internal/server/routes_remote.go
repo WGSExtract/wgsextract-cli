@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -41,7 +42,16 @@ func (s *Server) loadRemoteAccessState() (auth.RemoteAccessConfig, error) {
 	if err != nil {
 		return auth.RemoteAccessConfig{}, err
 	}
-	return auth.RemoteAccessConfigFromDoc(doc), nil
+	cfg := auth.RemoteAccessConfigFromDoc(doc)
+	for _, path := range []*string{&cfg.RemoteTLS.Cert, &cfg.RemoteTLS.Key} {
+		if *path != "" {
+			*path = expandHomePath(*path)
+			if !filepath.IsAbs(*path) {
+				*path = filepath.Join(filepath.Dir(target), *path)
+			}
+		}
+	}
+	return cfg, nil
 }
 
 func (s *Server) writeRemoteAccessState(enabled bool, passwordHash string) error {
@@ -74,6 +84,15 @@ func (s *Server) writeRemoteAccessState(enabled bool, passwordHash string) error
 	return nil
 }
 
+func remoteListenerOptions(cfg auth.RemoteAccessConfig, enabled bool) RemoteListenerSyncOptions {
+	return RemoteListenerSyncOptions{
+		Enabled:           enabled,
+		ConfiguredPort:    cfg.RemotePort,
+		TLS:               cfg.RemoteTLS,
+		ExtraAllowedHosts: cfg.AllowedHosts,
+	}
+}
+
 // SyncRemoteListenerFromConfig starts or stops the remote listener to match config.toml.
 func (s *Server) SyncRemoteListenerFromConfig() (RemoteListenerStatus, error) {
 	if s.cfg.CLIOnly || s.remoteListener == nil {
@@ -86,11 +105,7 @@ func (s *Server) SyncRemoteListenerFromConfig() (RemoteListenerStatus, error) {
 		return RemoteListenerStatus{Listening: false, URLs: []RemoteAccessURL{}}, err
 	}
 	listen := cfg.Enabled && cfg.PasswordHash != "" && !s.isRemoteAccessSuppressed()
-	return s.remoteListener.Sync(RemoteListenerSyncOptions{
-		Enabled:           listen,
-		ConfiguredPort:    cfg.RemotePort,
-		ExtraAllowedHosts: cfg.AllowedHosts,
-	})
+	return s.remoteListener.Sync(remoteListenerOptions(cfg, listen))
 }
 
 // RemoteListenerStatus returns the active remote listener's status snapshot.
@@ -121,6 +136,12 @@ func listenerResponseFields(status RemoteListenerStatus) map[string]any {
 	out := map[string]any{
 		"remoteListening": status.Listening,
 		"remoteUrls":      status.URLs,
+	}
+	if status.TLS {
+		out["remoteTLS"] = true
+	}
+	if status.ErrorCode != "" {
+		out["remoteErrorCode"] = status.ErrorCode
 	}
 	if status.Port > 0 {
 		out["remotePort"] = status.Port
@@ -360,8 +381,7 @@ func (s *Server) handleRemoteConfig(w http.ResponseWriter, r *http.Request, info
 	case "disable":
 		s.remoteTransitionMu.Lock()
 		defer s.remoteTransitionMu.Unlock()
-		current, err := s.loadRemoteAccessState()
-		if err != nil {
+		if _, err := s.loadRemoteAccessState(); err != nil {
 			writeHTTPError(w, err, false)
 			return
 		}
@@ -371,11 +391,7 @@ func (s *Server) handleRemoteConfig(w http.ResponseWriter, r *http.Request, info
 		}
 		s.sessions.SetSuppressed(false)
 		s.sessions.DestroyActiveStreams()
-		listenerStatus, _ := s.remoteListener.Sync(RemoteListenerSyncOptions{
-			Enabled:           false,
-			ConfiguredPort:    current.RemotePort,
-			ExtraAllowedHosts: current.AllowedHosts,
-		})
+		listenerStatus, _ := s.remoteListener.Sync(RemoteListenerSyncOptions{})
 		if err := s.sessions.RevokeAll(); err != nil {
 			writeHTTPError(w, err, false)
 			return
@@ -409,35 +425,25 @@ func (s *Server) handleRemoteConfig(w http.ResponseWriter, r *http.Request, info
 			writeHTTPError(w, err, false)
 			return
 		}
-		if err := s.writeRemoteAccessState(true, passwordHash); err != nil {
-			writeHTTPError(w, err, false)
-			return
-		}
-
-		listenerStatus, syncErr := s.remoteListener.Sync(RemoteListenerSyncOptions{
-			Enabled:           true,
-			ConfiguredPort:    previous.RemotePort,
-			ExtraAllowedHosts: previous.AllowedHosts,
+		wroteConfig := false
+		listenerStatus, opErr := s.remoteListener.syncBeforeSwitch(remoteListenerOptions(previous, true), func() error {
+			if err := s.writeRemoteAccessState(true, passwordHash); err != nil {
+				return err
+			}
+			wroteConfig = true
+			return s.sessions.RevokeAll()
 		})
-		var opErr error
-		if syncErr != nil {
-			opErr = syncErr
-		} else if revokeErr := s.sessions.RevokeAll(); revokeErr != nil {
-			opErr = revokeErr
-		}
-
 		if opErr != nil {
-			// Roll back config and listener state so a failed bind or revocation never leaves
-			// remote access partially enabled or listening.
+			if !wroteConfig {
+				writeHTTPError(w, opErr, false)
+				return
+			}
+			// The old listener is still serving; only the config needs restoring.
 			prevEnabled := previous.Enabled && previous.PasswordHash != ""
 			rollbackErr := s.writeRemoteAccessState(prevEnabled, previous.PasswordHash)
 			if rollbackErr != nil {
 				s.sessions.SetSuppressed(true)
-				_, _ = s.remoteListener.Sync(RemoteListenerSyncOptions{
-					Enabled:           false,
-					ConfiguredPort:    previous.RemotePort,
-					ExtraAllowedHosts: previous.AllowedHosts,
-				})
+				_, _ = s.remoteListener.Sync(RemoteListenerSyncOptions{})
 				if offErr := s.writeRemoteAccessState(false, ""); offErr != nil {
 					writeHTTPError(w, &auth.HTTPError{
 						Status:  http.StatusInternalServerError,
@@ -454,12 +460,6 @@ func (s *Server) handleRemoteConfig(w http.ResponseWriter, r *http.Request, info
 				}, false)
 				return
 			}
-			listen := prevEnabled && !s.isRemoteAccessSuppressed()
-			_, _ = s.remoteListener.Sync(RemoteListenerSyncOptions{
-				Enabled:           listen,
-				ConfiguredPort:    previous.RemotePort,
-				ExtraAllowedHosts: previous.AllowedHosts,
-			})
 			writeHTTPError(w, opErr, false)
 			return
 		}

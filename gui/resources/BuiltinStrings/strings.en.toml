@@ -4888,6 +4888,8 @@
 "next.settings.remoteAccess.signedOutAllNotice" = "All signed-in devices have been signed out."
 "next.settings.remoteAccess.signedOutNotice" = "Device signed out."
 "next.settings.remoteAccess.title" = "Remote access"
+"next.settings.remoteAccess.tlsActive" = "Remote connections use HTTPS (TLS)."
+"next.settings.remoteAccess.tlsError" = "Could not load the TLS certificate and key. Check server.remote_tls_cert and server.remote_tls_key in config.toml. The files must be readable, match and contain a valid certificate and an unencrypted key."
 "next.settings.remoteAccess.urlKindHostname" = "Local name"
 "next.settings.remoteAccess.urlKindLan" = "Local network"
 "next.settings.remoteAccess.urlKindTailscale" = "Tailscale"

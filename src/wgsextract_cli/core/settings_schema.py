@@ -189,6 +189,16 @@ class ServerSettings:
         minimum=0,
         maximum=65535,
     )
+    remote_tls_cert: str | None = setting(
+        None,
+        "PEM certificate chain for HTTPS on the desktop remote listener. Set together with remote_tls_key",
+        path=True,
+    )
+    remote_tls_key: str | None = setting(
+        None,
+        "Unencrypted PEM private key file matching remote_tls_cert. Omit both settings for HTTP",
+        path=True,
+    )
 
 
 MAX_JOB_HISTORY_VALUE = 2**53 - 1

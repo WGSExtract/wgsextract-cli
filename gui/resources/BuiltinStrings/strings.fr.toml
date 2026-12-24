@@ -4888,6 +4888,8 @@
 "next.settings.remoteAccess.signedOutAllNotice" = "Tous les appareils connectés ont été déconnectés."  # i18n-source-hash:49ff9836
 "next.settings.remoteAccess.signedOutNotice" = "Appareil déconnecté."  # i18n-source-hash:7b73be24
 "next.settings.remoteAccess.title" = "Accès à distance"  # i18n-source-hash:d78a6045
+"next.settings.remoteAccess.tlsActive" = "Les connexions à distance utilisent HTTPS (TLS)."  # i18n-source-hash:6dcb29c4
+"next.settings.remoteAccess.tlsError" = "Impossible de charger le certificat et la clé TLS. Vérifiez server.remote_tls_cert et server.remote_tls_key dans config.toml. Les fichiers doivent être lisibles, correspondre et contenir un certificat valide et une clé non chiffrée."  # i18n-source-hash:4013ca91
 "next.settings.remoteAccess.urlKindHostname" = "Nom local"  # i18n-source-hash:4d900651
 "next.settings.remoteAccess.urlKindLan" = "Réseau local"  # i18n-source-hash:0a1fc0d3
 "next.settings.remoteAccess.urlKindTailscale" = "Tailscale"  # i18n-ignore

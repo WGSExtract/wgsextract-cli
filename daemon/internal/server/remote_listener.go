@@ -21,6 +21,8 @@ const (
 
 // RemoteListenerStatus reports the active remote listener state and URLs.
 type RemoteListenerStatus struct {
+	TLS       bool              `json:"tls,omitempty"`
+	ErrorCode string            `json:"errorCode,omitempty"`
 	Listening bool              `json:"listening"`
 	Port      int               `json:"port,omitempty"`
 	URLs      []RemoteAccessURL `json:"urls"`
@@ -31,6 +33,7 @@ type RemoteListenerStatus struct {
 type RemoteListenerSyncOptions struct {
 	Enabled           bool
 	ConfiguredPort    int
+	TLS               auth.RemoteTLSPaths
 	ExtraAllowedHosts []string
 }
 
@@ -47,7 +50,7 @@ type RemoteListenerOptions struct {
 	MaxConnections    int
 }
 
-// RemoteListener manages the lifecycle of the optional dedicated remote-access HTTP listener.
+// RemoteListener manages the lifecycle of the optional dedicated remote-access HTTP or HTTPS listener.
 type RemoteListener struct {
 	getDesktopPort    func() int
 	handler           http.Handler
@@ -61,12 +64,13 @@ type RemoteListener struct {
 
 	mu               sync.Mutex
 	activeServer     *http.Server
-	activeListener   net.Listener
+	activeListener   *remoteTransport
 	boundPort        int
 	discovered       DiscoveredRemoteAddresses
 	discoveredAt     time.Time
 	lastExtraAllowed []string
 	lastError        string
+	lastErrorCode    string
 	serveDone        chan struct{}
 }
 
@@ -162,16 +166,19 @@ func (rl *RemoteListener) stopActiveLocked() {
 
 func (rl *RemoteListener) currentStatusLocked() RemoteListenerStatus {
 	if rl.activeServer != nil && rl.boundPort > 0 {
+		secure := rl.activeListener.config != nil
 		return RemoteListenerStatus{
 			Listening: true,
+			TLS:       secure,
 			Port:      rl.boundPort,
-			URLs:      FormatRemoteAccessURLs(rl.discovered.Targets, rl.boundPort),
+			URLs:      FormatRemoteAccessURLs(rl.discovered.Targets, rl.boundPort, secure),
 		}
 	}
 	return RemoteListenerStatus{
 		Listening: false,
 		URLs:      []RemoteAccessURL{},
 		Error:     rl.lastError,
+		ErrorCode: rl.lastErrorCode,
 	}
 }
 
@@ -226,9 +233,15 @@ func (rl *RemoteListener) bindFirstAvailable(desktopPort int) (net.Listener, int
 
 // Sync starts, rebinds, or stops the remote listener to match opts.
 func (rl *RemoteListener) Sync(opts RemoteListenerSyncOptions) (RemoteListenerStatus, error) {
+	return rl.syncBeforeSwitch(opts, nil)
+}
+
+// Reserve the new socket and validate TLS before committing settings or
+// revocations. A failed commit leaves the old port and credentials in service.
+func (rl *RemoteListener) syncBeforeSwitch(opts RemoteListenerSyncOptions, commit func() error) (RemoteListenerStatus, error) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
-
+	rl.lastErrorCode = ""
 	if !opts.Enabled {
 		rl.lastError = ""
 		rl.stopActiveLocked()
@@ -249,46 +262,52 @@ func (rl *RemoteListener) Sync(opts RemoteListenerSyncOptions) (RemoteListenerSt
 		}
 	}
 
-	rl.refreshAddressesLocked(opts.ExtraAllowedHosts, true)
-
-	alreadyMatching := rl.activeServer != nil && rl.boundPort > 0 &&
-		rl.boundPort != desktopPort &&
-		(opts.ConfiguredPort <= 0 || rl.boundPort == opts.ConfiguredPort)
-	if alreadyMatching {
-		rl.lastError = ""
-		return rl.currentStatusLocked(), nil
+	config, tlsErr := loadRemoteTLS(opts.TLS, rl.now())
+	if tlsErr != nil {
+		rl.lastError, rl.lastErrorCode = tlsErr.Message, tlsErr.Code
+		return rl.currentStatusLocked(), tlsErr
 	}
-
-	// Preserve discovered addresses when rebinding.
-	savedDiscovered := rl.discovered
-	savedDiscoveredAt := rl.discoveredAt
-	savedExtra := rl.lastExtraAllowed
-	rl.stopActiveLocked()
-	rl.discovered = savedDiscovered
-	rl.discoveredAt = savedDiscoveredAt
-	rl.lastExtraAllowed = savedExtra
-
-	var (
-		ln        net.Listener
-		boundPort int
-		err       error
-	)
-	if opts.ConfiguredPort > 0 {
-		ln, boundPort, err = rl.bindOnPort(opts.ConfiguredPort)
-	} else {
-		ln, boundPort, err = rl.bindFirstAvailable(desktopPort)
-	}
-	if err != nil {
-		rl.lastError = err.Error()
-		return rl.currentStatusLocked(), &auth.HTTPError{
-			Status:  http.StatusConflict,
-			Message: fmt.Sprintf("Could not start remote access listener: %v", err),
-			Code:    "remote_listener_failed",
-			Cause:   err,
+	samePort := rl.activeServer != nil && rl.boundPort != desktopPort && (opts.ConfiguredPort <= 0 || rl.boundPort == opts.ConfiguredPort)
+	var ln net.Listener
+	var boundPort int
+	if !samePort {
+		var err error
+		if opts.ConfiguredPort > 0 {
+			ln, boundPort, err = rl.bindOnPort(opts.ConfiguredPort)
+		} else {
+			ln, boundPort, err = rl.bindFirstAvailable(desktopPort)
+		}
+		if err != nil {
+			rl.lastError = err.Error()
+			return rl.currentStatusLocked(), &auth.HTTPError{
+				Status:  http.StatusConflict,
+				Message: fmt.Sprintf("Could not start remote access listener: %v", err),
+				Code:    "remote_listener_failed",
+				Cause:   err,
+			}
 		}
 	}
-
-	limitedLn := LimitListener(ln, rl.maxConnections)
+	if commit != nil {
+		if err := commit(); err != nil {
+			if ln != nil {
+				_ = ln.Close()
+			}
+			return rl.currentStatusLocked(), err
+		}
+	}
+	rl.lastError = ""
+	if samePort {
+		rl.activeListener.apply(config)
+		rl.refreshAddressesLocked(opts.ExtraAllowedHosts, true)
+		return rl.currentStatusLocked(), nil
+	}
+	rl.stopActiveLocked()
+	rl.refreshAddressesLocked(opts.ExtraAllowedHosts, true)
+	transport := &remoteTransport{
+		Listener:    LimitListener(ln, rl.maxConnections),
+		config:      config,
+		connections: make(map[*remoteConn]struct{}),
+	}
 	// Do not set WriteTimeout or ReadTimeout here: they would terminate
 	// long-lived SSE event streams and large viewer byte-range downloads.
 	srv := &http.Server{
@@ -299,14 +318,13 @@ func (rl *RemoteListener) Sync(opts RemoteListenerSyncOptions) (RemoteListenerSt
 	}
 	done := make(chan struct{})
 	rl.activeServer = srv
-	rl.activeListener = limitedLn
+	rl.activeListener = transport
 	rl.boundPort = boundPort
-	rl.lastError = ""
 	rl.serveDone = done
 
 	go func() {
 		defer close(done)
-		_ = srv.Serve(limitedLn)
+		_ = srv.Serve(transport)
 	}()
 
 	return rl.currentStatusLocked(), nil
@@ -338,5 +356,6 @@ func (rl *RemoteListener) Stop() {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 	rl.lastError = ""
+	rl.lastErrorCode = ""
 	rl.stopActiveLocked()
 }
