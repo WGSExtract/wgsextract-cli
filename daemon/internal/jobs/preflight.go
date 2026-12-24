@@ -43,10 +43,10 @@ const (
 // ArtifactIdentity pins a saved-artifact lookup to the exact file identity verified
 // against a job receipt before delegating format reading to Python.
 type ArtifactIdentity struct {
-	Dev     uint64 `json:"dev"`
-	Ino     uint64 `json:"ino"`
-	Size    int64  `json:"size"`
-	MtimeNs int64  `json:"mtime_ns"`
+	Dev     uint64      `json:"dev"`
+	Ino     json.Number `json:"ino"` // exact st_ino, up to 128 bits on ReFS
+	Size    int64       `json:"size"`
+	MtimeNs int64       `json:"mtime_ns"`
 }
 
 // PreflightContext carries authorization and path-scope settings for preflight and catalog queries.

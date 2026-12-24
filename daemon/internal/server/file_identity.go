@@ -21,6 +21,8 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
@@ -65,19 +67,21 @@ var (
 
 // FileIdentity captures kernel stat metadata to detect concurrent file replacement or edits.
 type FileIdentity struct {
-	Dev       uint64
-	Ino       uint64
-	Size      int64
-	MtimeNs   int64
-	CtimeNs   int64
-	IsRegular bool
+	Dev uint64
+	Ino uint64
+	// See confined.FileMeta: the complete Windows file ID when Ino can't hold it.
+	Ino128            string
+	Ino128Unavailable bool
+	Size              int64
+	MtimeNs           int64
+	CtimeNs           int64
+	IsRegular         bool
 }
 
 // pinnedRoot records the canonical path and directory identity captured when a static root was granted.
 type pinnedRoot struct {
 	path    string
-	dev     uint64
-	ino     uint64
+	id      confined.ObjectID
 	hasStat bool
 }
 
@@ -92,7 +96,7 @@ func pinAllowedRoots(roots []string) []pinnedRoot {
 		}
 		cleaned := filepath.Clean(raw)
 		canon := cleaned
-		var dev, ino uint64
+		var id confined.ObjectID
 		var hasStat bool
 		_ = dataless.WithoutRecall(func() error {
 			if c, err := filepath.EvalSymlinks(cleaned); err == nil && isLocalAbsolutePath(c) {
@@ -101,18 +105,16 @@ func pinAllowedRoots(roots []string) []pinnedRoot {
 			dir, err := confined.OpenDirNoFollow(canon)
 			if err == nil {
 				defer dir.Close()
+				hasStat = true
 				if meta, merr := confined.FileHandleMeta(dir); merr == nil && meta.IsDir {
-					dev = meta.Dev
-					ino = meta.Ino
-					hasStat = true
+					id = meta.ObjectID()
 				}
 			}
 			return nil
 		})
 		out = append(out, pinnedRoot{
 			path:    canon,
-			dev:     dev,
-			ino:     ino,
+			id:      id,
 			hasStat: hasStat,
 		})
 	}
@@ -121,13 +123,35 @@ func pinAllowedRoots(roots []string) []pinnedRoot {
 
 func metaToIdentity(m confined.FileMeta) FileIdentity {
 	return FileIdentity{
-		Dev:       m.Dev,
-		Ino:       m.Ino,
-		Size:      m.Size,
-		MtimeNs:   m.MtimeNs,
-		CtimeNs:   m.CtimeNs,
-		IsRegular: m.IsRegular,
+		Dev:               m.Dev,
+		Ino:               m.Ino,
+		Ino128:            m.Ino128,
+		Ino128Unavailable: m.Ino128Unavailable,
+		Size:              m.Size,
+		MtimeNs:           m.MtimeNs,
+		CtimeNs:           m.CtimeNs,
+		IsRegular:         m.IsRegular,
 	}
+}
+
+// meta gives the identity's file ID back in the form that compares and prints it.
+func (id FileIdentity) meta() confined.FileMeta {
+	return confined.FileMeta{Dev: id.Dev, Ino: id.Ino, Ino128: id.Ino128, Ino128Unavailable: id.Ino128Unavailable}
+}
+
+// pythonArtifactIdentity pins a saved file for Python, which compares the whole
+// file ID. It returns nil when Windows could not supply a complete one.
+func (id FileIdentity) pythonArtifactIdentity() *jobs.ArtifactIdentity {
+	if !id.meta().ObjectID().Valid() {
+		return nil
+	}
+	inode, ok := library.FileStamp{
+		Ino: id.Ino, Ino128: id.Ino128, Ino128Unavailable: id.Ino128Unavailable,
+	}.PythonInode()
+	if !ok {
+		return nil
+	}
+	return &jobs.ArtifactIdentity{Dev: id.Dev, Ino: inode, Size: id.Size, MtimeNs: id.MtimeNs}
 }
 
 func fileHandleIdentity(f *os.File) (FileIdentity, error) {
@@ -140,21 +164,20 @@ func fileHandleIdentity(f *os.File) (FileIdentity, error) {
 
 func fileIdentityEqual(a, b FileIdentity) bool {
 	return a.IsRegular == b.IsRegular &&
-		a.Dev == b.Dev &&
-		a.Ino == b.Ino &&
+		a.meta().SameObject(b.meta()) &&
 		a.Size == b.Size &&
 		a.MtimeNs == b.MtimeNs &&
 		a.CtimeNs == b.CtimeNs
 }
 
 func fileIdentityHexETag(id FileIdentity) string {
-	raw := fmt.Sprintf("(%d, %d, %d, %d, %d)", id.Dev, id.Ino, id.Size, id.MtimeNs, id.CtimeNs)
+	raw := fmt.Sprintf("(%d, %s, %d, %d, %d)", id.Dev, id.meta().FileIDText(), id.Size, id.MtimeNs, id.CtimeNs)
 	sum := sha256.Sum256([]byte(raw))
 	return `"` + hex.EncodeToString(sum[:]) + `"`
 }
 
 func fileIdentityBase64ETag(id FileIdentity) string {
-	raw := fmt.Sprintf("%d:%d:%d:%d:%d", id.Dev, id.Ino, id.Size, id.MtimeNs, id.CtimeNs)
+	raw := fmt.Sprintf("%d:%s:%d:%d:%d", id.Dev, id.meta().FileIDText(), id.Size, id.MtimeNs, id.CtimeNs)
 	sum := sha256.Sum256([]byte(raw))
 	return `"` + base64.RawURLEncoding.EncodeToString(sum[:]) + `"`
 }
@@ -316,7 +339,7 @@ func verifyPinnedRootDir(dir *os.File, pin *pinnedRoot) error {
 		return nil
 	}
 	meta, err := confined.FileHandleMeta(dir)
-	if err != nil || !meta.IsDir || meta.Dev != pin.dev || meta.Ino != pin.ino {
+	if err != nil || !meta.IsDir || !pin.id.Valid() || meta.ObjectID() != pin.id {
 		return confined.ErrOutsideRoot
 	}
 	return nil

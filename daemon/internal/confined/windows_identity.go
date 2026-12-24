@@ -22,7 +22,7 @@ func (idInfo fileIdInfo) identity(dev, ino uint64, success bool, queryErr error)
 		)
 		switch queryErr {
 		case invalidFunction, notSupported, invalidParameter:
-			return dev, ino, "", false
+			return dev, ino, "", dev == 0 || ino == 0
 		default:
 			return dev, ino, "", true
 		}
@@ -35,13 +35,11 @@ func (idInfo fileIdInfo) identity(dev, ino uint64, success bool, queryErr error)
 	dev = idInfo.VolumeSerialNumber
 	lo := binary.LittleEndian.Uint64(idInfo.FileId[:8])
 	hi := binary.LittleEndian.Uint64(idInfo.FileId[8:])
+	if lo == 0 && hi == 0 {
+		return dev, ino, "", true
+	}
 	if hi == 0 {
-		if lo != 0 {
-			ino = lo
-		}
-		if ino == lo {
-			return dev, ino, "", false
-		}
+		return dev, lo, "", false
 	}
 	fullID := new(big.Int).SetUint64(hi)
 	fullID.Lsh(fullID, 64)

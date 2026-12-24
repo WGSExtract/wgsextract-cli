@@ -21,11 +21,6 @@ const (
 	maxSymlinkHops   = 40
 )
 
-type dirDevIno struct {
-	dev uint64
-	ino uint64
-}
-
 var (
 	invalidBrowsePartRe = regexp.MustCompile(`[:\\\x00-\x1f]`)
 	windowsSpecialRe    = regexp.MustCompile(`[<>"/|?*]`)
@@ -277,10 +272,10 @@ func walkHopsInRootFD(
 }
 
 // openBrowseDirResolved opens parts under anchored root, following intra-root directory symlinks
-// on POSIX with hop-by-hop lexical authorization and (Dev, Ino) cycle detection.
+// on POSIX with hop-by-hop lexical authorization and object identity cycle detection.
 // Returns (rootFD, dirFD, resolvedParts, visited, err); caller must close both rootFD and dirFD
 // (when dirFD != rootFD).
-func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []string, map[dirDevIno]struct{}, error) {
+func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []string, map[confined.ObjectID]struct{}, error) {
 	rootFD, err := confined.OpenDirNoFollow(root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -293,7 +288,7 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 		_ = rootFD.Close()
 		return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
 	}
-	visited := map[dirDevIno]struct{}{{dev: rootMeta.Dev, ino: rootMeta.Ino}: {}}
+	visited := map[confined.ObjectID]struct{}{rootMeta.ObjectID(): {}}
 	curFD := rootFD
 	var curParts []string
 
@@ -363,7 +358,7 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 				closeAll()
 				return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
 			}
-			id := dirDevIno{dev: nmeta.Dev, ino: nmeta.Ino}
+			id := nmeta.ObjectID()
 			if _, cyc := visited[id]; cyc {
 				_ = nextFD.Close()
 				closeAll()
@@ -395,7 +390,7 @@ func openBrowseDirResolved(root string, parts []string) (*os.File, *os.File, []s
 			closeAll()
 			return nil, nil, nil, nil, errPathNotAllowed("This location is not available.")
 		}
-		visited[dirDevIno{dev: nmeta.Dev, ino: nmeta.Ino}] = struct{}{}
+		visited[nmeta.ObjectID()] = struct{}{}
 		if curFD != rootFD {
 			_ = curFD.Close()
 		}
@@ -412,7 +407,7 @@ func resolveBrowseChild(
 	rootFD, dirFD *os.File,
 	dirParts []string,
 	name string,
-	visited map[dirDevIno]struct{},
+	visited map[confined.ObjectID]struct{},
 ) (targetParentFD *os.File, closeFDs []*os.File, targetBase string, targetFullPath string, meta confined.FileMeta, err error) {
 	meta, err = confined.StatChildNoFollow(dirFD, name)
 	if err != nil {
@@ -447,7 +442,7 @@ func resolveBrowseChild(
 			}
 			return nil, nil, "", "", confined.FileMeta{}, confined.ErrSymlink
 		}
-		if _, cyc := visited[dirDevIno{dev: tmeta.Dev, ino: tmeta.Ino}]; cyc {
+		if _, cyc := visited[tmeta.ObjectID()]; cyc {
 			for i := len(owned) - 1; i >= 0; i-- {
 				_ = owned[i].Close()
 			}
