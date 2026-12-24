@@ -3027,3 +3027,44 @@ def test_3074_marker_history_stays_below_the_size_every_release_reads(
         assert list(saved["pending_cohort_repairs"]) == sorted(roots)
         assert all(saved["pending_cohort_repairs"].values())
         assert saved["migrated_roots"] == sorted(roots)
+
+
+def _link_folder(target: Path, link: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_3074_marker_read_does_not_follow_a_parent_link_swapped_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent, elsewhere = tmp_path / "parent", tmp_path / "elsewhere"
+    for folder in (parent, elsewhere):
+        (folder / "state").mkdir(parents=True)
+        (folder / "state" / MARKER_FILENAME).write_bytes(_marker_json(_CURRENT))
+    # A folder reached through a link that was there all along still works.
+    _link_folder(parent, tmp_path / "linked")
+    command_migration.refuse_newer_data(tmp_path / "linked" / "state")
+
+    if sys.platform == "win32":
+        from wgsextract_cli.core import windows_no_reparse as module
+
+        name = "open_windows_viewer"
+    else:
+        from wgsextract_cli.core import folder_scope as module
+
+        name = "open_anchored_root_fd"
+    opener = getattr(module, name)
+
+    def _swap_then_open(*args: Any, **kwargs: Any) -> Any:
+        if not (tmp_path / "moved").exists():
+            parent.rename(tmp_path / "moved")
+            _link_folder(elsewhere, parent)
+        return opener(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, _swap_then_open)
+    with pytest.raises(OSError):
+        command_migration._read_anchored_marker(parent / "state" / MARKER_FILENAME)

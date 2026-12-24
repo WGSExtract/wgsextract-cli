@@ -107,6 +107,10 @@
 "app.desktop.removePath" = "%{name} entfernen"  # i18n-source-hash:9009b203
 "app.desktop.resizeSidebar" = "Größe der Seitenleiste ändern"  # i18n-source-hash:1b96244f
 "app.desktop.resizeTerminal" = "Größe der Befehlsausgabe ändern"  # i18n-source-hash:324ac5a4
+"app.desktop.savedData.newer" = "Ihre Daten wurden zuletzt mit einer neueren Version von %{name} verwendet. Zu ihrem Schutz hat diese Version nichts geöffnet oder geändert. Aktualisieren Sie %{name}, um fortzufahren."  # i18n-source-hash:d103644a
+"app.desktop.savedData.title" = "%{name} kann Ihre Daten nicht öffnen"  # i18n-source-hash:9f75dc8d
+"app.desktop.savedData.uninstall" = "Um die App stattdessen zu entfernen, wählen Sie im Menü „Datei“ den Eintrag „%{name} deinstallieren“."  # i18n-source-hash:dbafe2d7
+"app.desktop.savedData.unreadable" = "%{name} kann nicht feststellen, welche Version Ihre Daten zuletzt verwendet hat. Zu ihrem Schutz wurde nichts geöffnet oder geändert."  # i18n-source-hash:75d3d304
 "app.desktop.savedStateReset" = "Der gespeicherte Zustand wurde zurückgesetzt"  # i18n-source-hash:f9145c12
 "app.desktop.setupReport.confirmButton" = "Im Browser öffnen"  # i18n-source-hash:56c8f9db
 "app.desktop.setupReport.confirmMessage" = "Ihr Browser öffnet ein neues GitHub-Issue, ausgefüllt mit den Versionen von App und System und der Ausgabe der Einrichtung. Ihr Home-Ordner und Ihr Benutzername werden vorher entfernt. Es wird kein Issue erstellt, bevor Sie es dort geprüft und selbst abgeschickt haben."  # i18n-source-hash:2a397b71

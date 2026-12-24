@@ -6,3 +6,6 @@
   ([#3074](https://github.com/WGSExtract/wgsextract-cli/issues/3074)).
 - In Classic, **Download Example Datasets** without a tag still downloads the
   small starter set. Saved jobs keep working with the renamed commands.
+- If a newer version of the app has already updated your data, this one opens a
+  window that says so instead of closing. **Check for Updates** and
+  **Uninstall** still work from its menu.
