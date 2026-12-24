@@ -590,13 +590,12 @@ def estimate_vep_download(
 
     _, free = _disk_space(cache_dir)
     available = _available_memory()
-    batched = (
-        species == "homo_sapiens"
-        and assembly == "GRCh38"
-        and variations
-        and available is not None
-        and available < VEP_RS_BUILD_MEMORY
-    )
+    batched = False
+    if species == "homo_sapiens" and assembly == "GRCh38" and variations:
+        limits = alignment_memory.windows_commit_limits()
+        budgets = (available, limits.system, limits.job, limits.process)
+        available = min((n for n in budgets if n is not None), default=None)
+        batched = available is not None and available < VEP_RS_BUILD_MEMORY
     if assembly == CHM13:
         components, memory = dict(VEP_RS_CHM13_BYTES), VEP_RS_CHM13_BUILD_MEMORY
     else:

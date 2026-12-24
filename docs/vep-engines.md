@@ -89,6 +89,8 @@ build, and `data get vep` and `annotate vep` report a memory preflight.
 When less than 12 GiB is available, `data get vep` budgets 8 GiB for the
 human GRCh38 vep-rs cache with known variants. It builds transcripts for
 groups of chromosomes, then adds known variants in a separate process.
+On Windows, the budget uses the lowest available reading for free RAM
+and the remaining commit limits for the system, job and process.
 With less than 8 GiB, preflight warns that memory is low. With 12 GiB or
 more, or if available memory is unknown, it keeps the single pass and
 12 GiB budget. `--no-variations` still omits known variants.

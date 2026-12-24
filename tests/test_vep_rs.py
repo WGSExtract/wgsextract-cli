@@ -721,6 +721,11 @@ def test_3041_low_memory_build_matches_stock_cache(tmp_path, monkeypatch):
     Volumes(monkeypatch).free[tmp_path] = 100
     inputs = _multicontig_inputs(tmp_path)
     monkeypatch.setattr(
+        resource_estimates.alignment_memory,
+        "windows_commit_limits",
+        lambda: resource_estimates.alignment_memory.WindowsCommitLimits(None),
+    )
+    monkeypatch.setattr(
         _vep_rs_cache, "vep_rs_sources", lambda root, **kwargs: (inputs, [])
     )
     run = _vep_rs_cache.run_command
