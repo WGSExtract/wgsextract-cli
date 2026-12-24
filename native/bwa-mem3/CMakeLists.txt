@@ -42,7 +42,7 @@ set(SKIP_INSTALL_ALL ON)
 FetchContent_MakeAvailable(mem3 mem3_libsais mem3_mimalloc mem3_zlibng mem3_libdeflate)
 
 # Bump when the wgse-bwa-mem3 package changes; it is versioned separately from bwa-mem3.
-set(WGSE_BWA_MEM3_VERSION 0.4.1)
+set(WGSE_BWA_MEM3_VERSION 0.4.2)
 set(MEM3_VERSION 0.16.0)
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # src/ includes the vendored "../ext/pdqsort/pdqsort.h".
@@ -167,6 +167,15 @@ if(APPLE)
         __SSE4_1__=1 __SSE4_2__=1 CACHE_LINE_BYTES=128)
 endif()
 function(mem3_core target source_dir)
+    # Both native builds use the corrected MEM2 coordinate. Leave the upstream
+    # test executable untouched so it still exposes the old compatibility bug.
+    if(NOT source_dir STREQUAL "${generated}/upstream-src")
+        file(READ "${mem3_SOURCE_DIR}/src/compat_target.cpp" compat)
+        mem3_seam(compat
+            "/* .sa_sentinel_drop_offset */ 1,     /* bwa-mem2 call_one_step sets sa_entry = 0 */"
+            "/* .sa_sentinel_drop_offset */ 0,")
+        file(WRITE "${source_dir}/compat_target.cpp" "${compat}")
+    endif()
     list(TRANSFORM mem3_names PREPEND "${source_dir}/" OUTPUT_VARIABLE sources)
     list(TRANSFORM sources APPEND ".cpp")
     list(TRANSFORM mem3_c_names PREPEND "${source_dir}/" OUTPUT_VARIABLE c_sources)
@@ -352,7 +361,11 @@ if(BUILD_TESTING)
         PASS_REGULAR_EXPRESSION "^wgse-bwa-mem3 [0-9.]+; bwa-mem3 [0-9.]+\n$")
     add_test(NAME bwa_mem3_smoke COMMAND "${PROJECT_SOURCE_DIR}/tests/smoke.sh"
         $<TARGET_FILE:wgse-bwa-mem3> "${CMAKE_CURRENT_BINARY_DIR}/smoke" metal)
-    # Unmodified upstream sources, to check that wgse-bwa-mem3 changes no alignment.
+    add_test(NAME bwa_mem3_mem2_contig_start COMMAND python3
+        "${PROJECT_SOURCE_DIR}/tests/test_mem2_contig_start.py"
+        $<TARGET_FILE:wgse-bwa-mem3> "${CMAKE_CURRENT_BINARY_DIR}/contig-start"
+        --compat=bwa-mem2)
+    # Unmodified upstream sources for parity checks.
     set(upstream_src "${generated}/upstream-src")
     file(COPY "${mem3_SOURCE_DIR}/src/" DESTINATION "${upstream_src}")
     file(WRITE "${upstream_src}/version.h" "#define PACKAGE_VERSION \"${MEM3_VERSION}\"\n")
