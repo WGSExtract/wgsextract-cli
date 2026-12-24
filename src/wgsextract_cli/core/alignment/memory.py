@@ -113,10 +113,11 @@ _MINIMAP2_BATCH_BYTES = 5 * _GIB // 2
 # 30 MB (DECODED_BYTES_PER_INPUT_BYTE) fill one smaller batch. The same bound
 # caps the threads' work, which only grows as reads arrive.
 
-# Saved hs38, upstream map-ont: 9.37 GiB job commit at the default,
-# 1.08 GiB less mapper RSS at -K 10M. Credit only 1 GiB, not a 50x cut.
+# Saved hs38, upstream map-ont: two full 500M batches peaked at 10.91 GiB
+# committed. Add 15% and round up, covering the earlier 12.6 GiB genome peak.
+# Credit only the 1 GiB saving seen even on the smaller slice.
 ONT_BATCH_ARGS = ("-K", "10M")
-_ONT_DEFAULT_BUDGET = 10 * _GIB
+_ONT_DEFAULT_BUDGET = 13 * _GIB
 # gzip/BGZF stores a FASTA's bases in at least 0.2 bytes each.
 _FASTA_GZ_BASES_PER_BYTE = 5
 _MINIMAP2_THREAD_BYTES = _GIB // 2
