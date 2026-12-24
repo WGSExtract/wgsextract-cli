@@ -102,7 +102,9 @@ def execute(
             setup_selected=setup_checks(head.paths),
         )
     )
-    outcome = run_layer_result(name, commands, sha, workers, stream_output=True)
+    outcome = run_layer_result(
+        name, commands, sha, workers, stream_output=True, clean_pytest_env=True
+    )
     verify_checkout(sha, platform)
     return outcome.pytest_count, outcome.duration_s
 
