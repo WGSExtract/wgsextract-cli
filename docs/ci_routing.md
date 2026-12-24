@@ -1078,7 +1078,7 @@ It can combine literal fragments joined with `+` or `join`. It does not
 execute code to discover generated scripts.
 When it detects an import with an unresolved target, including a module
 name built with string formatting or a computed `sys.executable -m` target
-after interpreter options, it includes the tests that reach the import.
+after interpreter options, or a placeholder it cannot parse, it includes the tests that reach the import.
 If a CLI entry-point test reaches one, selection fails open to `all`.
 Literal module names used by subprocesses and patch targets also participate.
 Applicable conftest modules are implicit imports of every test. Shared helper

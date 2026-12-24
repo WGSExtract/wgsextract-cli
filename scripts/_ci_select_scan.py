@@ -351,7 +351,11 @@ def _scan_script_text(node: ast.AST, text: str) -> FileScan | None:
             try:
                 tree.body.extend(ast.parse(_IMPORT_FORMAT.sub(_HOLE, statement)).body)
             except (SyntaxError, ValueError):
-                if re.fullmatch(r"import\s+", statement):
+                # The module name is missing or uses a placeholder we cannot parse.
+                # JavaScript's `import { name }` has a space inside the brace.
+                if re.fullmatch(r"import\s+", statement) or re.match(
+                    r"(?:from|import)\s+(?!\d)[\w.]*(?:[%$]|\{(?!\s))", statement
+                ):
                     unsafe = True
     if not tree.body and not unsafe:
         return None
@@ -371,19 +375,42 @@ def _computed_python_module(argv: list[ast.expr]) -> bool:
     ):
         return False
     arguments = iter(argv[1:])
+    opaque = False
     for argument in arguments:
+        if isinstance(argument, ast.JoinedStr) and argument.values:
+            prefix = argument.values[0]
+            if isinstance(prefix, ast.Constant) and str(prefix.value).startswith("-m"):
+                return True
         if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str)):
+            opaque = True
             continue
         flag = argument.value
-        if flag == "-m":
-            target = next(arguments, None)
-            return target is not None and not (
+        if flag.startswith("--"):
+            if flag == "--check-hash-based-pycs":
+                next(arguments, None)
+            continue
+        if not flag.startswith("-") or flag == "-":
+            # This may be the value of an option held in a variable.
+            if opaque:
+                continue
+            return False
+        # Short options can be combined, as in -Im. These four take the rest
+        # of the argument, or the next one, as their value.
+        option = re.search(r"[cmWX]", flag)
+        if option is None:
+            continue
+        if option[0] == "c":
+            return False
+        if option.end() < len(flag):
+            if option[0] == "m":
+                return False
+            continue
+        target = next(arguments, None)
+        if option[0] == "m":
+            # A list ending in -m gets its target from code outside the list.
+            return not (
                 isinstance(target, ast.Constant) and isinstance(target.value, str)
             )
-        if flag in {"-", "--"} or flag.startswith("-c") or not flag.startswith("-"):
-            return False
-        if flag in {"-W", "-X", "--check-hash-based-pycs"}:
-            next(arguments, None)
     return False
 
 
@@ -539,7 +566,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 and isinstance(parents.get(node), (ast.List, ast.Tuple))
             ):
                 add("reference", CLI_MAIN)
-        elif isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) >= 3:
+        elif isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) >= 2:
             if _computed_python_module(node.elts):
                 add("unsafe")
         elif isinstance(node, ast.Call):
