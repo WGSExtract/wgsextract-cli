@@ -7,6 +7,7 @@ are split into numbered bodies.
 """
 
 import gzip
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -78,17 +79,22 @@ def test_23andme_writes_the_header_then_the_template_markers_in_order(tmp_path):
     )
 
 
-def test_issue_1043_correction_edits_take_effect_in_the_same_api_process(
-    tmp_path, monkeypatch
-):
+@pytest.fixture
+def correction_assets(tmp_path, monkeypatch) -> Path:
     from wgsextract_cli.core.microarray import templates as microarray_utils
 
     assets = tmp_path / "assets"
     assets.mkdir()
-    corrections = assets / "corrections.tsv"
-    corrections.write_text("23andMe_V3\trs1\t1\t1000\t1000\n", encoding="utf-8")
     # Filesystem boundary: use an isolated package-resource directory.
     monkeypatch.setattr(microarray_utils, "_PACKAGED_TEMPLATES", assets)
+    return assets
+
+
+def test_issue_1043_correction_edits_take_effect_in_the_same_api_process(
+    tmp_path, correction_assets
+):
+    corrections = correction_assets / "corrections.tsv"
+    corrections.write_text("23andMe_V3\trs1\t1\t1000\t1000\n", encoding="utf-8")
     root = _templates(tmp_path / "lib", "23andMe_V3.txt", "# kit\n", "rs1\t1\t1000\n")
     source = _kit(
         tmp_path / "kit.txt", [("rs1", "1", "1000", "AA"), ("rs2", "1", "2000", "CC")]
@@ -99,6 +105,31 @@ def test_issue_1043_correction_edits_take_effect_in_the_same_api_process(
     corrections.write_text("23andMe_V3\trs1\t1\t1000\t2000\n", encoding="utf-8")
     convert_to_vendor_format("23andMe_V3", source, str(out), str(root))
     assert out.read_text(encoding="utf-8").splitlines()[-1] == "rs1\t1\t2000\tCC"
+
+
+def test_same_size_correction_edits_take_effect_with_unchanged_mtime(
+    tmp_path, correction_assets
+):
+    from wgsextract_cli.core.microarray import templates as microarray_utils
+
+    body = tmp_path / "23andMe_V3.txt"
+    body.write_bytes(b"rs1\t1\t1000\n")
+    corrections = correction_assets / "corrections.tsv"
+    corrections.write_bytes(b"23andMe_V3\trs1\t1\t1000\t2000\r\n")
+    pinned_time_ns = 1_700_000_000_000_000_000
+    os.utime(corrections, ns=(pinned_time_ns, pinned_time_ns))
+    before = corrections.stat()
+    assert list(microarray_utils.template_rows("23andMe_V3", str(body))) == [
+        ("rs1", "1", "2000")
+    ]
+
+    corrections.write_bytes(b"23andMe_V3\trs1\t1\t1000\t3000\r\n")
+    os.utime(corrections, ns=(pinned_time_ns, pinned_time_ns))
+    after = corrections.stat()
+    assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    assert list(microarray_utils.template_rows("23andMe_V3", str(body))) == [
+        ("rs1", "1", "3000")
+    ]
 
 
 def test_ancestry_splits_alleles_into_columns_and_writes_no_calls_as_zero(tmp_path):
