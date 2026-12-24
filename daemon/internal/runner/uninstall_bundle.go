@@ -534,8 +534,8 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 		if result.Status != "ok" && result.Status != "partial" {
 			break
 		}
-		wsManifest, lerr := LoadManifestFromRootWithOptions(ctx, root, nil)
-		if lerr != nil {
+		// An unreadable manifest means this may not be a workspace the app made.
+		if _, lerr := LoadManifestFromRootWithOptions(ctx, root, nil); lerr != nil {
 			result.Status = "failed"
 			result.Error = lerr.Error()
 			break
@@ -544,7 +544,10 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 		if effectiveUsers == "" {
 			effectiveUsers = root
 		}
-		summary, rerr := RunUninstall(ctx, wsManifest, root, pm, func(ev SetupEvent) {
+		// The workspace can hold an earlier release's steps and scripts, which may
+		// remove more than Setup created. Only the installed bundle's run, against
+		// the workspace's files and records.
+		summary, rerr := RunUninstall(ctx, manifest, root, pm, func(ev SetupEvent) {
 			switch ev.Type {
 			case "step-start":
 				if ev.Step != nil {
@@ -568,6 +571,7 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 		}, SetupRunOptions{
 			UsersWorkspace: effectiveUsers,
 			AppDataDir:     appData,
+			scriptRoot:     bundleAbs,
 		})
 		if rerr != nil {
 			result.Status = "failed"

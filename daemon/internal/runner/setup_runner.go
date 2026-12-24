@@ -194,6 +194,10 @@ func stepAppliesToPlatform(platforms []string, cur string) bool {
 
 // SetupCommandForStep resolves a SetupStep into an executable SetupCommand.
 func SetupCommandForStep(step SetupStep, bundleRoot, usersWorkspace, appDataDir string) (SetupCommand, error) {
+	return setupCommandForStep(step, bundleRoot, bundleRoot, usersWorkspace, appDataDir)
+}
+
+func setupCommandForStep(step SetupStep, scriptRoot, bundleRoot, usersWorkspace, appDataDir string) (SetupCommand, error) {
 	workingDir := bundleRoot
 	if step.WorkingDirectory != "" {
 		var err error
@@ -225,7 +229,7 @@ func SetupCommandForStep(step SetupStep, bundleRoot, usersWorkspace, appDataDir 
 		execArgs = []string{"brew", "list", val}
 	case "bundledScript", "setupScript":
 		var err error
-		execPath, err = ResolvePlatformScriptPath(step.Value, bundleRoot)
+		execPath, err = ResolvePlatformScriptPath(step.Value, scriptRoot)
 		if err != nil {
 			return SetupCommand{}, err
 		}
@@ -265,6 +269,9 @@ type SetupRunOptions struct {
 	Labels         map[string]string
 	Locker         *SetupLocker
 	uninstall      bool
+	// scriptRoot, if set, is the bundle whose scripts run; paths and data still
+	// belong to the workspace passed as bundleRoot.
+	scriptRoot string
 	// TransformArgs optionally adjusts step arguments before execution (for example appending --allow-large-download).
 	TransformArgs func(executable string, args []string) ([]string, error)
 }
@@ -382,7 +389,11 @@ func runStepSet(
 		if err := ctx.Err(); err != nil {
 			return SetupSummary{}, errors.New("Setup cancelled.")
 		}
-		cmd, err := SetupCommandForStep(step, bundleRoot, opts.UsersWorkspace, opts.AppDataDir)
+		scriptRoot := opts.scriptRoot
+		if scriptRoot == "" {
+			scriptRoot = bundleRoot
+		}
+		cmd, err := setupCommandForStep(step, scriptRoot, bundleRoot, opts.UsersWorkspace, opts.AppDataDir)
 		if err != nil {
 			return SetupSummary{}, err
 		}

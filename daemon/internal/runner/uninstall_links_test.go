@@ -99,7 +99,8 @@ func TestRunBundleUninstallPartialCleanup(t *testing.T) {
 	var summary BundleUninstallResult
 	raw, err := os.ReadFile(result)
 	if err != nil || json.Unmarshal(raw, &summary) != nil || summary.Status != "partial" ||
-		len(summary.Results) != 2 || summary.Results[1].ID != "legacy" || summary.Results[1].Status != "ok" {
+		// The earlier workspace's own step never runs; the installed one does there too.
+		len(summary.Results) != 2 || summary.Results[1].ID != "cleanup" || summary.Results[1].Status != "partial" {
 		t.Fatalf("unexpected final status: %s, %v", raw, err)
 	}
 }
