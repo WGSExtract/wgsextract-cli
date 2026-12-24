@@ -17,6 +17,8 @@ calls doesn't take this route (admixture.py).
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy"]
+
 import logging
 import subprocess
 import tempfile
