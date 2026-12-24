@@ -658,6 +658,35 @@ def overlay_test_changes(
             dest.write_bytes(blob)
             if mode == "100755":
                 dest.chmod(0o755)
+    _commit_overlay(parent_tree, [path for _, path in entries])
+
+
+def _commit_overlay(tree: Path, paths: Sequence[str]) -> None:
+    """Commit the overlay in its disposable worktree, so HEAD matches the files.
+
+    Head's checkout is clean. A test that compares its own checkout with
+    `git show HEAD` would otherwise fail on the parent because of the overlay.
+    """
+    git = ("git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false")
+    identity = ("-c", "user.name=Bugfix replay", "-c", "user.email=ci@example.invalid")
+    for command in (
+        [*git, "add", "-A", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"],
+        [*git, *identity, "commit", "-q", "--allow-empty", "-m", "Replay test changes"],
+    ):
+        completed = subprocess.run(
+            command,
+            cwd=tree,
+            input="\0".join(f":(literal){path}" for path in paths),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if completed.returncode:
+            raise RuntimeError(
+                f"Could not commit the replayed tests: {completed.stderr.strip()}"
+            )
 
 
 @contextmanager
