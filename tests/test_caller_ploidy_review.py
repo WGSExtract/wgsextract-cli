@@ -11,8 +11,6 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
-from tests.fat_volume import exfat_mount as exfat_mount
-from tests.fat_volume import exfat_volume as exfat_volume
 from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls, write_fasta
 from tests.test_caller_ploidy import sex_par as sex_par
 from tests.test_clair3 import fake_clair3 as fake_clair3

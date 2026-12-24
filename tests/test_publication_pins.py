@@ -7,8 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.fat_volume import exfat_mount as exfat_mount
-from tests.fat_volume import exfat_volume as exfat_volume
 from wgsextract_cli.core.atomic_output import publish_new_output_set
 
 
