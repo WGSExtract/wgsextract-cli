@@ -46,6 +46,7 @@ from scripts.pr_checks_ready import checks_ready
 from tests.ci_certify_helpers import ReleaseCheckout
 from tests.ci_routing_helpers import run_router
 from tests.timeout_guard import DEFAULT_TEST_TIMEOUT_SECONDS
+from wgsextract_cli.core import windows_arm64
 
 CI_POLICY = True
 
@@ -330,7 +331,6 @@ def test_1398_arm64_certification_uses_pinned_glimpse2_before_host_tools(
         ("Linux", "aarch64", "linux-arm64"),
         ("Darwin", "arm64", "macos-arm64"),
         ("Darwin", "x86_64", "macos-x64"),
-        ("Windows", "AMD64", "windows-x64"),
     ],
 )
 def test_923_status_platform_is_detected_not_claimed(
@@ -342,6 +342,29 @@ def test_923_status_platform_is_detected_not_claimed(
     monkeypatch.setattr("platform.system", lambda: system)
     monkeypatch.setattr("platform.machine", lambda: machine)
     assert host_platform() == expected
+
+
+@pytest.mark.parametrize(
+    ("host", "image", "refusal"),
+    [
+        (0x8664, 0x8664, None),
+        (0xAA64, 0x8664, "does not match Windows host"),
+        (0xAA64, 0xAA64, "Unsupported certification host"),
+    ],
+    ids=["native-x64", "emulated-x64", "arm64-not-enabled"],
+)
+def test_2952_windows_certification_uses_native_host_and_python_image(
+    monkeypatch: pytest.MonkeyPatch, host: int, image: int, refusal: str | None
+) -> None:
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    monkeypatch.setattr("platform.machine", lambda: "AMD64")
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: host)
+    monkeypatch.setattr(windows_arm64, "pe_machine", lambda _path: image)
+    if refusal is None:
+        assert host_platform() == "windows-x64"
+    else:
+        with pytest.raises(ValueError, match=refusal):
+            host_platform()
 
 
 @pytest.mark.parametrize("bucket", ["pass", "fail", "pending"])

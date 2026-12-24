@@ -53,10 +53,21 @@ def host_platform() -> str:
     system = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(
         platform.system()
     )
+    if system == "windows":
+        from wgsextract_cli.core.windows_arm64 import native_windows_python_machine
+
+        try:
+            machine = native_windows_python_machine()
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Cannot certify on this Windows host: {error}") from error
+        if machine != 0x8664:
+            raise ValueError("Unsupported certification host")
+        return "windows-x64"
+
     arch = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
         platform.machine().lower()
     )
-    if not system or not arch or (system == "windows" and arch != "x64"):
+    if not system or not arch:
         raise ValueError("Unsupported certification host")
     return f"{system}-{arch}"
 
