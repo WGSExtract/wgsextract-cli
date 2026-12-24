@@ -47,7 +47,7 @@ $node = Get-Command node -ErrorAction SilentlyContinue
 $nodeMajor = 0
 if ($node) { $nodeMajor = [int]((& node --version).TrimStart("v").Split(".")[0]) }
 if ($nodeMajor -lt 22) {
-    $version = "24.15.0"
+    $version = "24.24.0"
     $arch = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq "Arm64") { "arm64" } else { "x64" }
     $archive = "node-v$version-win-$arch.zip"
     Invoke-WebRequest -UseBasicParsing "https://nodejs.org/dist/v$version/$archive" -OutFile "tmp\dev-setup\$archive"
