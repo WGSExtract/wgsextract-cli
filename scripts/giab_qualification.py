@@ -29,6 +29,17 @@ DIFFICULTY = ("difficult", "not_difficult")
 type Bed = dict[str, list[tuple[int, int]]]
 
 
+def verify_digest(path: Path, digest: str) -> Path:
+    algorithm = "md5" if len(digest) == 32 else "sha256"
+    with path.open("rb") as stream:
+        actual = hashlib.file_digest(
+            stream, lambda: hashlib.new(algorithm, usedforsecurity=False)
+        ).hexdigest()
+    if actual != digest:
+        raise ValueError(f"{algorithm} mismatch for {path}: {actual}")
+    return path
+
+
 @dataclass(frozen=True)
 class Asset:
     url: str
@@ -38,14 +49,7 @@ class Asset:
         return cache / self.url.rsplit("/", 1)[-1]
 
     def verify(self, path: Path) -> Path:
-        algorithm = "md5" if len(self.digest) == 32 else "sha256"
-        with path.open("rb") as stream:
-            actual = hashlib.file_digest(
-                stream, lambda: hashlib.new(algorithm, usedforsecurity=False)
-            ).hexdigest()
-        if actual != self.digest:
-            raise ValueError(f"{algorithm} mismatch for {path}: {actual}")
-        return path
+        return verify_digest(path, self.digest)
 
     def fetch(self, cache: Path) -> Path:
         path = self.path(cache)
@@ -67,6 +71,8 @@ class Benchmark:
     version: str
     reference_version: str
     reference: Asset
+    fasta_sha256: str
+    fai_sha256: str
     vcf: Asset
     index: Asset
     bed: Asset
@@ -86,6 +92,8 @@ def load_benchmark(config: dict[str, Any], name: str) -> Benchmark:
         spec["version"],
         ref["version"],
         Asset(ref["url"], ref.get("sha256") or ref["md5"]),
+        ref["fasta_sha256"],
+        ref["fai_sha256"],
         Asset(base + spec["vcf"], spec["vcf_md5"]),
         Asset(base + spec["vcf"] + ".tbi", spec["index_md5"]),
         Asset(base + spec["bed"], spec["bed_md5"]),
@@ -108,15 +116,25 @@ def fetch(benchmark: Benchmark, cache: Path) -> None:
         asset.fetch(cache)
     compressed = benchmark.reference.fetch(cache)
     fasta = benchmark.fasta(cache)
-    if not fasta.is_file():
+    if fasta.is_file():
+        verify_digest(fasta, benchmark.fasta_sha256)
+    else:
         partial = fasta.with_suffix(f".{uuid.uuid4().hex}.partial")
         try:
             with gzip.open(compressed, "rb") as stream, partial.open("xb") as out:
                 shutil.copyfileobj(stream, out)
-            partial.replace(fasta)
+            verify_digest(partial, benchmark.fasta_sha256).replace(fasta)
         finally:
             partial.unlink(missing_ok=True)
-    subprocess.run(["samtools", "faidx", fasta], check=True)
+    fai = Path(f"{fasta}.fai")
+    partial_fai = fai.with_suffix(f".{uuid.uuid4().hex}.partial")
+    try:
+        subprocess.run(
+            ["samtools", "faidx", "--fai-idx", partial_fai, fasta], check=True
+        )
+        verify_digest(partial_fai, benchmark.fai_sha256).replace(fai)
+    finally:
+        partial_fai.unlink(missing_ok=True)
 
 
 def merge_bed(bed: Bed) -> Bed:
@@ -296,10 +314,11 @@ def summarize(prefix: Path, coverage: dict[str, int]) -> None:
 
 def score(benchmark: Benchmark, plan: dict[str, Any], out: Path) -> None:
     cache, query = Path(plan["cache"]), Path(plan["query"])
-    fasta = benchmark.fasta(cache)
+    fasta = verify_digest(benchmark.fasta(cache), benchmark.fasta_sha256)
+    fai = verify_digest(Path(f"{fasta}.fai"), benchmark.fai_sha256)
     lengths = {
         fields[0]: int(fields[1])
-        for line in Path(f"{fasta}.fai").read_text(encoding="utf-8").splitlines()
+        for line in fai.read_text(encoding="utf-8").splitlines()
         if (fields := line.split("\t"))
     }
     scope = select_scope(lengths, plan["regions"], autosomes=benchmark.autosomes)
