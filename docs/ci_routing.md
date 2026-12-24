@@ -672,12 +672,12 @@ st_ctime_ns]` for its verified inputs and hs38 FASTA indexes in
 
 Keep owner PRs in draft while reviewing. Run the scoped local preflight, batch
 fixes, and finish the review of the current pushed SHA before requesting
-certification. Use the single automatic Copilot round or record a local review
-of that head. Read the diff and map every finding to a fix or a recorded decline.
+certification. Complete the single automatic Copilot round or record a local
+review of that head. Read the diff and map every finding to a fix or a recorded decline.
 If no substantive review completed on an earlier head, including when Copilot
 never finished, the local review must be substantive. Fix verification covers
 only already-reviewed scope; review new scope substantively and keep independent
-review for risky content. Handle all actionable threads and obtain any required
+review by a model different from the author's for risky content. Handle all actionable threads and obtain any required
 approvals. Trivial site/docs batches need only the Copilot round. Push one
 batch of fixes per review round. Do not re-request Copilot after a fix or
 merge push. If findings keep coming after two fix rounds, keep the PR in draft
@@ -1741,7 +1741,7 @@ Follow the [supervisor and issue queue rules](../AGENTS.md#supervisor-model-and-
 for timing, slots and exceptions.
 
 1. Keep one accumulator branch, `batch/<yyyymmdd-hhmm>`. After a topic
-   passes focused checks, merge it into the accumulator with `git merge --no-ff`
+   passes focused tests, merge it into the accumulator with `git merge --no-ff`
    and resolve conflicts at that point. Before merging a bug topic, record the
    regression selector, the base and topic SHAs and the matching red and green
    logs. The hosted gate accepts matching assertion failures, not collection

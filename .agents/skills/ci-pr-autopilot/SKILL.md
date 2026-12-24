@@ -12,7 +12,8 @@ for exact-head gates, local checks and hosted fallback.
 
 1. Verify the target, owner, worktree status and remote head. Work only in
    the PR's dedicated worktree and preserve unrelated edits. Use `.dev_id` if
-   present; otherwise match the authenticated `gh` account to the PR owner.
+   present; otherwise match the authenticated `gh` account (`gh api user --jq .login`)
+   to the PR owner, subject to the root PR ownership rule and its exceptions.
    Set identity per commit with `git -c user.name=… -c user.email=… commit`.
    Never amend pushed commits, delete branches, change repository settings or
    global Git configuration, force-push, skip hooks, use admin override, or
@@ -24,9 +25,9 @@ for exact-head gates, local checks and hosted fallback.
    Stop for out-of-scope design decisions, unavailable credentials or
    persistent infrastructure failures. Follow the
    [owner-only regression exemption rule](../../../AGENTS.md#supervisor-model-and-issue-queue).
-3. Use GitHub GraphQL for thread IDs and resolution. Before resolving a thread,
-   verify that its fix is on the remote head or reply directly with
-   `(AI): Reason: <concise factual explanation>` for declining the change.
+3. Use GitHub GraphQL for thread IDs and resolution. Resolve each handled thread
+   only after its fix is on the remote head or you have posted a direct
+   `(AI): Reason: <concise factual explanation>` reply declining the change.
 4. Never push to an enqueued PR; dequeue it first with
    `gh pr merge PR --disable-auto` to avoid invalidating the rest of the queue.
    Return to draft before pushing a SHA-changing fix or refresh. For a suspected
@@ -41,12 +42,13 @@ for exact-head gates, local checks and hosted fallback.
    [ready admission](../../../docs/ci_routing.md#ready-admission), then confirm
    the new ready run is visible. Hand off CI waits using
    [agent handoffs](../../../docs/developer_setup.md#agent-handoffs).
-6. Before enqueueing, recheck head, checks, latest reviews, required approvals,
-   unresolved material threads and mergeability. Never proceed with a dirty
-   worktree, failing local checks or a stale success. Every check must pass or
+6. Before enqueueing, recheck head, checks, latest reviews, required approvals
+   and mergeability. Do not enqueue while any material review thread is
+   unresolved. Never proceed with a dirty worktree, failing local checks or a
+   stale success. Every check must pass or
    be validly skipped by routing, selection or certification, including the
    selected macOS, Windows and ARM64 jobs feeding `required`. On the current
-   head after its latest ready transition, run:
+   head after its latest ready transition, this check must pass:
 
    ```sh
    gh pr checks "$PR" --json bucket,name,workflow,link | python scripts/pr_checks_ready.py --pr "$PR"
