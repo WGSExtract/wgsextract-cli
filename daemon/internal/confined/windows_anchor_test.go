@@ -8,6 +8,8 @@ import (
 
 func TestOpenWindowsDriveAnchor(t *testing.T) {
 	const drive, device = `\??\C:\`, `\Device\HarddiskVolume2\`
+	// Raw NTSTATUS values, written out so a wrong constant or comparison fails.
+	const reparseEncountered, accessDenied uint32 = 0xC000050B, 0xC0000022
 	denied := errors.New("access denied")
 
 	tests := []struct {
@@ -31,15 +33,15 @@ func TestOpenWindowsDriveAnchor(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var opens []string
 			got, err := openWindowsDriveAnchor(`C:\`,
-				func(ntPath string) (string, bool, error) {
+				func(ntPath string) (string, uint32, error) {
 					opens = append(opens, ntPath)
 					switch {
 					case tc.denied:
-						return "", false, denied
+						return "", accessDenied, denied
 					case slices.Contains(tc.refused, ntPath):
-						return "", true, ErrSymlink
+						return "", reparseEncountered, ErrSymlink
 					}
-					return ntPath, false, nil
+					return ntPath, 0, nil
 				},
 				func(name string) (string, error) {
 					if name != "C:" {

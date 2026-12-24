@@ -20,6 +20,9 @@ const (
 	winNtFileReadAttributes uint32 = 0x00000080
 	winNtDirReadAccess      uint32 = winNtSynchronize | winNtFileListDirectory | winNtFileTraverse | winNtFileReadAttributes
 
+	// STATUS_REPARSE_POINT_ENCOUNTERED: OBJ_DONT_REPARSE stopped at a link.
+	ntStatusReparsePointEncountered uint32 = 0xC000050B
+
 	// Win32 reparse tag constants (<winnt.h>).
 	winReparseTagNameSurrogateBit uint32 = 0x20000000
 	winReparseTagMountPoint       uint32 = 0xA0000003
@@ -123,15 +126,14 @@ func windowsDriveDeviceRoot(target string) (string, bool) {
 // under OBJ_DONT_REPARSE and refuse every drive-letter path. Only then, look up
 // the device and open its root with the same flag, so links stay refused.
 //
-// open must always apply OBJ_DONT_REPARSE, and reports whether it was refused
-// with STATUS_REPARSE_POINT_ENCOUNTERED.
+// open must always apply OBJ_DONT_REPARSE, and returns the raw NTSTATUS.
 func openWindowsDriveAnchor[H any](
 	anchor string,
-	open func(ntPath string) (h H, reparseRefused bool, err error),
+	open func(ntPath string) (h H, status uint32, err error),
 	queryDevice func(drive string) (string, error),
 ) (H, error) {
-	h, reparseRefused, err := open(`\??\` + anchor)
-	if err == nil || !reparseRefused {
+	h, status, err := open(`\??\` + anchor)
+	if err == nil || status != ntStatusReparsePointEncountered {
 		return h, err
 	}
 	target, queryErr := queryDevice(strings.TrimSuffix(anchor, `\`))
