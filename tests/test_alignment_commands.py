@@ -1265,6 +1265,65 @@ def test_2642_streamed_realignment_allocates_unified_thread_budget(tmp_path):
 
 
 @needs_tools("minimap2", "samtools")
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_align_missing_reference_names_install_destination(tmp_path, dry_run):
+    from wgsextract_cli.core.pixi_tools import _join_command
+
+    r1 = tmp_path / "reads.fq"
+    r1.write_text("@r1\nACTG\n+\nIIII\n", encoding="ascii")
+    library = tmp_path / "empty reference library"
+    library.mkdir()
+
+    with pytest.raises(api.CommandFailed) as exc:
+        api.reads.align(
+            api.ReadsAlignParams(
+                r1=r1,
+                ref=library,
+                aligner="minimap2",
+                platform="illumina",
+                dry_run=dry_run,
+            )
+        )
+
+    assert exc.value.result.exit_code == 3
+    advice = str(exc.value)
+    assert f"wgsextract ref list {_join_command(['--ref', str(library)])}" in advice
+    assert (
+        f"wgsextract ref get <CODE> {_join_command(['--ref', str(library)])}" in advice
+    )
+    assert "matching FASTA with --ref" in advice
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@needs_tools("minimap2", "samtools")
+def test_align_requires_a_fasta_when_library_has_more_than_one(tmp_path, dry_run):
+    r1 = tmp_path / "reads.fq"
+    r1.write_text("@r1\nACTG\n+\nIIII\n", encoding="ascii")
+    library = tmp_path / "reference library"
+    library.mkdir()
+    first = write_fasta(library / "first.fa", {"chr1": "ACTG"})
+    second = write_fasta(library / "second.fa", {"chr1": "TGAC"})
+    outdir = tmp_path / "out"
+
+    with pytest.raises(api.CommandFailed, match="pass --ref <FASTA>") as exc:
+        api.reads.align(
+            api.ReadsAlignParams(
+                r1=r1,
+                ref=library,
+                outdir=outdir,
+                aligner="minimap2",
+                platform="illumina",
+                dry_run=dry_run,
+            )
+        )
+
+    assert str(first) in str(exc.value)
+    assert str(second) in str(exc.value)
+    assert not list(outdir.glob("*.bam"))
+    assert not list(outdir.glob("*.steps.json"))
+
+
+@needs_tools("minimap2", "samtools")
 def test_2787_reads_align_dry_run_and_step_resume(tmp_path):
     from wgsextract_cli import api
 

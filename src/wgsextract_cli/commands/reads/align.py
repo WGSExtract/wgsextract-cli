@@ -438,6 +438,12 @@ def run_align(params: ReadsAlignParams) -> None:
         if job.r2:
             paths_to_check["--r2"] = job.r2
         verify_paths_exist(paths_to_check)
+        if not job.input:
+            from wgsextract_cli.commands.alignment.preparation import (
+                _require_unambiguous_library,
+            )
+
+            _require_unambiguous_library(job.ref, "Alignment")
         if not target:
             from wgsextract_cli.core.ref_library.needs import missing_reference_error
 
