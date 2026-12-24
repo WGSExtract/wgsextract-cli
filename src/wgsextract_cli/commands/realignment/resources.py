@@ -44,7 +44,7 @@ from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.warnings import get_free_space_needed
 
-from ..alignment.short_reads import DiskFallback, disk_fallback
+from ..alignment.short_reads import DiskFallback, disk_fallback, fit_mem3
 from .preparation import (
     RealignJob,
 )
@@ -295,6 +295,7 @@ def _minimap2_needs(
             threads=threads,
             alignment_threads=str(stage_thread_plan(job.threads).alignment),
             memory=sorting,
+            small_ont_batch=job.small_ont_batch,
             **options,
         ).total
         least = (
@@ -324,7 +325,19 @@ def _short_read_plan(
     """How the alignment step will run BWA-MEM on ``ref`` (as _bwa_setup
     chooses), and its sort memory per thread, for checks before extraction."""
     if align_cmd.short_read_tool(job) == "bwa-mem3":
-        return align_cmd.bwa_mem3_command(job), memory
+        mem3 = align_cmd.bwa_mem3_command(job)
+        command = fit_mem3(
+            job,
+            mem3,
+            ref,
+            threads=threads,
+            memory=memory,
+            samblaster=samblaster,
+            reads=reads,
+            read_length=read_length,
+            additional_ram_bytes=additional_ram_bytes,
+        )
+        return command or mem3, memory
     return align_cmd.short_read_command(
         job,
         ref,

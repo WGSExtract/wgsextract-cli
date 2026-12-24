@@ -53,7 +53,9 @@ def test_different_people_keep_different_sample_names():
 
 def test_read_group_platform_follows_platform():
     assert _rg("r", sample=None, platform="ont").endswith("PL:ONT")
-    assert _rg("r", sample=None, platform="hifi").endswith("PL:PACBIO")
+    assert _rg("r", sample=None, platform="pacbio").endswith("PL:PACBIO")
+    assert _rg("r", platform="hifi").endswith(r"PL:PACBIO\tDS:READTYPE=CCS")
+    assert _rg("r", platform="clr").endswith(r"PL:PACBIO\tDS:READTYPE=SUBREAD")
 
 
 @pytest.mark.parametrize("sample", ["sample\tname", "sample\nname", "sample\\name"])

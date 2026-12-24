@@ -2157,6 +2157,10 @@ func computeLogGeneration(f *os.File, deliveredEnd int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !meta.ObjectID().Valid() {
+		return "", errors.New("log file identity is unavailable")
+	}
+	inode := meta.FileIDText()
 	if deliveredEnd < 0 {
 		deliveredEnd = 0
 	}
@@ -2169,11 +2173,11 @@ func computeLogGeneration(f *os.File, deliveredEnd int64) (string, error) {
 	}
 
 	fh := sha256.New()
-	_, _ = fmt.Fprintf(fh, "wgse-log-gen-v2-file\x00%d:%d", meta.Dev, meta.Ino)
+	_, _ = fmt.Fprintf(fh, "wgse-log-gen-v2-file\x00%d:%s", meta.Dev, inode)
 	fileID := hex.EncodeToString(fh.Sum(nil)[:16])
 
 	ph := sha256.New()
-	_, _ = fmt.Fprintf(ph, "wgse-log-gen-v2-prefix\x00%d:%d:%d\x00", meta.Dev, meta.Ino, prefixLen)
+	_, _ = fmt.Fprintf(ph, "wgse-log-gen-v2-prefix\x00%d:%s:%d\x00", meta.Dev, inode, prefixLen)
 	if prefixLen > 0 {
 		prefix := make([]byte, prefixLen)
 		n, rerr := f.ReadAt(prefix, 0)
@@ -2193,7 +2197,7 @@ func computeLogGeneration(f *os.File, deliveredEnd int64) (string, error) {
 	}
 	tailLen := deliveredEnd - tailStart
 	th := sha256.New()
-	_, _ = fmt.Fprintf(th, "wgse-log-gen-v2-tail\x00%d:%d:%d:%d\x00", meta.Dev, meta.Ino, tailStart, tailLen)
+	_, _ = fmt.Fprintf(th, "wgse-log-gen-v2-tail\x00%d:%s:%d:%d\x00", meta.Dev, inode, tailStart, tailLen)
 	if tailLen > 0 {
 		tail := make([]byte, tailLen)
 		n, rerr := f.ReadAt(tail, tailStart)

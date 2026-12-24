@@ -59,6 +59,12 @@ Use `config.toml`, flags and portable path placeholders instead. Machine-path
 exceptions cover synthetic fixtures, docs examples and fixed test/container
 accounts.
 
+Start external tools with `run_command`, `popen` or `run_pipeline` from
+`core/utils.py`, or with `launch_program`, `managed_process` or `run_captured`
+from `core/process_registry.py`. They check a tool's architecture on Windows
+ARM64; a direct `subprocess` call doesn't. `tests/test_tool_launch_guard.py`
+fails for a direct call that isn't in its `ALLOWED` list with a reason.
+
 ### Full checks on Windows
 
 The setup smoke tests need only the native tools above. The full developer
@@ -238,6 +244,101 @@ Use `encoding="utf-8"` for project text files and text subprocess pipes. If an
 external format specifies a different encoding, use that encoding and document
 why. Keep binary streams in binary mode. Ruff's `PLW1514` checks text file opens
 for an explicit encoding.
+
+### Refreshing lineage trees
+
+Check the shipped haplogroup tree pins quarterly and before each minor release.
+The read-only check lists pins offline by default. `--online` requests public
+metadata from GitHub and Zenodo; it sends no sample data and downloads no tree archives.
+Review each `update available` line. A failed upstream check exits nonzero and
+does not mean the pin is current.
+
+```sh
+pixi run --locked -e dev python -m scripts.check_lineage_trees --online
+```
+
+1. **Review the sources and terms.** Use only the committed, versioned YFull
+   YTree bulk export (CC BY 4.0) and a fresh public YBrowse `snps_hg38.csv`
+   snapshot (CC BY-SA, version not stated, Thomas Krahn YSEQ). Verify the
+   snapshot is nonempty and record its retrieval date and SHA-256. If the
+   source is empty or unavailable, an older verified snapshot can exercise the
+   process locally, but does not qualify the refresh for publication. Keep the
+   tree and YBrowse modules separate, with their notices and snapshot.
+   The export currently lacks the alleles and coordinates needed to add
+   T2T-only markers directly; the builder still lifts positions from GRCh38.
+   The shipped TheYtree Y-DNA v0.0.26 snapshot is CC BY 4.0
+   ([#584](https://github.com/WGSExtract/wgsextract-cli/issues/584),
+   [#2772](https://github.com/WGSExtract/wgsextract-cli/issues/2772)).
+   The checker looks at its Zenodo record metadata, without assuming an
+   attachment name is a version or that the licence covers live site data.
+   TheYtree is check-only here: review the exact version, its bulk export
+   and its terms before staging any newer snapshot. Do not fetch
+   login-gated or unlicensed data.
+2. **Stage Y-DNA.** Download the currently pinned tree and positions archives, check out the
+   reported revision in a YFullTeam/YTree clone, and point the builder at the
+   reference bootstrap chains, indexed reference FASTAs and Yleaf major
+   tables. Keep the inputs until review. For a rebuild of a shipped tree
+   version, choose the next unused `--release` number.
+
+   ```sh
+   pixi run --locked -e dev python -m scripts.refresh_lineage_trees yfull \
+       --version "$version" --previous "$pinned_tree_archive" \
+       --previous-positions "$pinned_positions_archive" \
+       --ytree "$ytree_checkout" --ybrowse "$snapshot_csv" --ybrowse-date "$retrieved" \
+       --chains "$reference_library" --major-tables "$major_tables" \
+       --ref-hg38 "$grch38_fasta" --ref-hg19 "$hg19_fasta" --ref-t2t "$chm13_fasta" \
+       --output out/lineage-refresh/yfull
+   ```
+
+   The script checks both previous archives against their shipped pins and
+   rejects a drop greater than 10% in resolved positions (one per matched SNP
+   group before reference filters) or final markers on any build. Investigate
+   the snapshot, chains and references before using `--max-marker-drop-percent`
+   for an explained drop. The script runs `build_yfull_tree.py` twice and
+   compares SHA-256 and size for every output. The new folder contains
+   `release/`, candidate `trees.json` and `rights.json`, and `review.json`
+   with marker-count deltas and examples of haplogroup changes. Review
+   reference polarity in the positions build report and verify
+   `release/SHA256SUMS` from inside `release/`.
+3. **Stage mtDNA.** PhyloTree 17, its Forensic Update, FamilyTreeDNA Mitotree
+   and YFull MTree use upstream Haplogrep ZIPs directly. Review the upstream
+   terms for the release, including PhyloTree's bundled annotations, then
+   download the old pinned ZIP and the new ZIP shown by the online check.
+   Use the published candidate SHA-256:
+
+   ```sh
+   pixi run --locked -e dev python -m scripts.refresh_lineage_trees mitotree-rcrs \
+       --version "$version" --previous "$pinned_zip" --archive "$upstream_zip" \
+       --sha256 "$upstream_sha256" --output out/lineage-refresh/mitotree
+   ```
+
+   The script checks both ZIPs, records member checksums, and writes a candidate
+   `haplogrep_trees.json` that points directly to upstream. `review.json`
+   counts added and removed haplogroups and changes to their parents or
+   defining variants. The local ZIP is a byte-for-byte copy for testing; do
+   not rebuild or rehost it. Mitotree is CC BY-NC-ND 4.0: non-commercial use
+   only, attribution required, no sharing of adapted material. Retain the
+   existing notice. Do not add mitoLEAF or any other tree without established
+   permission and a licensed bulk release. If several trees changed, combine
+   only their reviewed entries into one manifest; each staged manifest starts
+   from the shipped pins.
+4. **Compare calls before changing pins.** Use the same small public or
+   synthetic male-reference and mtDNA specimens with the old and staged
+   modules in separate reference libraries. Compare haplogroup, supporting
+   markers or variants, confidence scores and call time. Explain changed
+   calls against the tree and marker diffs, then repeat with realistic
+   reference samples before shipping. Keep the evidence and SHA-256
+   inventories under `out/`; include a release-note fragment for changed
+   shipped data.
+5. **Get owner approval.** Submit the input revisions and licences, both
+   verification reports, sample comparisons, the candidate pin and rights diffs, and
+   the Y-DNA tag and asset names with their hashes. Only the owner may
+   publish the Y-DNA release assets. Verify the published bytes against the
+   candidate pins before copying the manifests into the checkout. Update
+   `src/wgsextract_cli/assets/resource_terms/rights.json` with the staged YFull source, licence
+   URL and attribution, and check the YBrowse attribution. mtDNA
+   updates change pins only. If staging fails, use a new output directory
+   after fixing the input; neither script writes shipped files.
 
 ### Checks and test data
 

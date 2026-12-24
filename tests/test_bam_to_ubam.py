@@ -15,6 +15,7 @@ from tests._vcf_cli_helpers import (
 )
 from tests.htslib_helpers import needs_tools
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli import api
 from wgsextract_cli.commands.reads import _ubam as _bam_ubam
 from wgsextract_cli.commands.reads._ubam import read_group_from_name
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -222,11 +223,19 @@ def test_cram_input_needs_and_uses_its_reference(tmp_path):
     header = _header(out)
     assert "@RG\tID:HABCDEFXX.2\tSM:S9\tLB:L7\tPU:HABCDEFXX.2\tPL:ILLUMINA" in header
     assert _sorted_tags(_reads(out)) == _sorted_tags(_expected_reads("HABCDEFXX.2"))
-    with pytest.raises(WGSExtractError, match="--ref is required"):
-        run_wgsextract(
-            "reads", "convert", "--to", "ubam", "--input", cram,
-            "--ref", str(tmp_path / "none.fa"), "--outdir", str(tmp_path / "o2"),
-        )  # fmt: skip
+    result = api.reads.convert(
+        api.ReadsConvertParams(
+            to="ubam",
+            input=Path(cram),
+            ref=tmp_path / "none.fa",
+            outdir=tmp_path / "o2",
+        ),
+        check=False,
+    )
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert "wgsextract ref list" in result.error.message
+    assert "wgsextract ref get <CODE>" in result.error.message
 
 
 def test_single_end_gzipped_fastq_with_platform_override(tmp_path):

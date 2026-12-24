@@ -69,9 +69,13 @@ def repair_bam_file(params: ReadsRepairParams) -> None:
         ref_arg = expand_path(params.ref) if params.ref else None
         ref = ReferenceLibrary(ref_arg, md5, input_path=input_path).fasta or ref_arg
         if not ref or not Path(ref).is_file():
-            raise WGSExtractError(
-                f"No reference FASTA for {input_path}"
-                + (f" at {ref_arg}" if ref_arg else "; pass --ref.")
+            from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+            raise missing_reference_error(
+                "reads repair on CRAM",
+                input_path=input_path,
+                signature=md5,
+                ref=ref_arg,
             )
         guard_alignment_output(output_path, ref, fmt="bam")
         cram_opt = ["-T", ref]

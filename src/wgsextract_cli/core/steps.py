@@ -135,6 +135,8 @@ class Step:
     the step has run. ``params`` and ``tools`` (whose versions are probed)
     shape the result. Leave out settings that don't, such as threads and
     memory. Bump ``version`` when the step's own logic changes its output.
+    ``reject`` gets a finished run's metrics and says why its output can't be
+    reused, if so; it is asked only when nothing else has changed.
     """
 
     name: str
@@ -143,6 +145,7 @@ class Step:
     params: Mapping[str, object] = field(default_factory=dict)
     tools: Sequence[str] = ()
     version: int = 1
+    reject: Callable[[Mapping[str, Any]], str | None] | None = None
 
 
 @dataclass
@@ -521,6 +524,8 @@ class StepJournal:
             return run(changed)
         if stale := self._stale_output(step, record, checked):
             return run(stale)
+        if step.reject and (rejected := step.reject(record.get("metrics") or {})):
+            return run(rejected)
         finished = record.get("finished", "an earlier run")
         summary = strengths(checked)
         reason = f"complete ({finished}" + (f"; checked {summary})" if summary else ")")

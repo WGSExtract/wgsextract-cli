@@ -212,6 +212,9 @@ export const accessText = {
       get setupRequired() {
         return message("app.nextSetup.failed");
       },
+      get cliUpdateRequired() {
+        return message("next.access.viewer.problems.cliUpdateRequired");
+      },
       get headerToolMissing() {
         return message("next.access.viewer.problems.headerToolMissing");
       },

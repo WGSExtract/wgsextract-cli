@@ -821,7 +821,7 @@ func (s *Server) serveNativeRawLog(w http.ResponseWriter, r *http.Request, mgr *
 			writeJobsError(w, merr, jobServerErrorShape)
 			return
 		}
-		version = fmt.Sprintf("(%d, %d, %d, %d)", meta.Dev, meta.Ino, meta.Size, meta.MtimeNs)
+		version = fmt.Sprintf("(%d, %s, %d, %d)", meta.Dev, meta.FileIDText(), meta.Size, meta.MtimeNs)
 		content = f
 	}
 	sum := sha256.Sum256([]byte(version))

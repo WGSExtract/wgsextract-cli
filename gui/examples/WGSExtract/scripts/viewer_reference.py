@@ -544,16 +544,18 @@ def main(argv: list[str] | None = None) -> None:
             )
         except (OSError, ValueError) as exc:
             parser.error(f"invalid --approved-online-only-file: {exc}")
-    print(
-        _response_text(
-            resolve_reference(
-                args.input,
-                args.config,
-                mito=args.mito_origin,
-                approved_online_only=approved,
-            )
+    from viewer_region import CliUpdateRequired
+
+    try:
+        response = resolve_reference(
+            args.input,
+            args.config,
+            mito=args.mito_origin,
+            approved_online_only=approved,
         )
-    )
+    except CliUpdateRequired:
+        response = {"problem": "cliUpdateRequired"}
+    print(_response_text(response))
 
 
 if __name__ == "__main__":

@@ -25,6 +25,11 @@ if (-not (Get-Item "$evidence\ksw-neon-selection.txt").Length) {
 }
 & cmake --install $build --config Release
 if ($LASTEXITCODE) { throw "BWA ARM64 install failed" }
+# Embed the UTF-8 and long-path settings, then require control-identical records.
+$paths = Join-Path $env:RECIPE_DIR "..\..\..\windows\native_paths.py"
+& python $paths "$build\Release\bwa.exe" "$env:PREFIX\Library\bin\bwa.exe" `
+    --result "$evidence\native-paths.json"
+if ($LASTEXITCODE) { throw "BWA ARM64 long-path qualification failed" }
 $audit = Join-Path $env:RECIPE_DIR "..\..\..\..\scripts\audit_windows_arm64.ps1"
 & $audit -Prefix $env:PREFIX -Report "$evidence\pe.json"
 

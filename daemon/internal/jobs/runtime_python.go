@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"encoding/json"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -238,7 +239,5 @@ func staleManagedActivation(appDir, prefix string) bool {
 }
 
 func sameRuntimePath(a, b string) bool {
-	ai, ae := os.Stat(a)
-	bi, be := os.Stat(b)
-	return ae == nil && be == nil && os.SameFile(ai, bi)
+	return confined.SamePathObject(a, b)
 }

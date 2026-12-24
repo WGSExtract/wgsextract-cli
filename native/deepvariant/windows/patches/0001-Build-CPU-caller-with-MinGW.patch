@@ -1,0 +1,285 @@
+Subject: [PATCH] Build the CPU caller with 64-bit MinGW and the Windows ORT SDK (#2997)
+
+Only for the standalone Windows research build. Apply after the common patches.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 3ed846e3c..c90551868 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -13,6 +13,11 @@ if(APPLE)
+     message(FATAL_ERROR "macOS 14 (Sonoma) or newer required.")
+   endif()
+   enable_language(OBJCXX)
++elseif(WIN32)
++  if(NOT MINGW OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
++    message(FATAL_ERROR "The Windows research build requires 64-bit MinGW")
++  endif()
++  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _FILE_OFFSET_BITS=64)
+ elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+   message(FATAL_ERROR "This build targets macOS arm64 or Linux.")
+ endif()
+diff --git a/cmake/deps.cmake b/cmake/deps.cmake
+index 32ef92cd4..349c25535 100644
+--- a/cmake/deps.cmake
++++ b/cmake/deps.cmake
+@@ -30,10 +30,13 @@ if(NOT APPLE)
+   # The shared libhts brings its own codecs and libcurl.
+   find_library(HTSLIB_LIBRARY hts REQUIRED)
+   find_path(HTSLIB_INCLUDE_DIR htslib/sam.h REQUIRED)
+-  add_library(htslib::htslib SHARED IMPORTED)
++  add_library(htslib::htslib UNKNOWN IMPORTED)
+   set_target_properties(htslib::htslib PROPERTIES
+     IMPORTED_LOCATION "${HTSLIB_LIBRARY}"
+     INTERFACE_INCLUDE_DIRECTORIES "${HTSLIB_INCLUDE_DIR}")
++  if(WIN32 AND WGSE_HTS_STATIC_DEPS)
++    target_link_libraries(htslib::htslib INTERFACE ${WGSE_HTS_STATIC_DEPS})
++  endif()
+   find_program(PROTOC protoc REQUIRED)
+   find_path(BOOST_INCLUDE_DIR boost/graph/adjacency_list.hpp REQUIRED)
+   get_target_property(ABSL_INCLUDE absl::base INTERFACE_INCLUDE_DIRECTORIES)
+diff --git a/deepvariant/CMakeLists.txt b/deepvariant/CMakeLists.txt
+index 618cf3f02..313c359eb 100644
+--- a/deepvariant/CMakeLists.txt
++++ b/deepvariant/CMakeLists.txt
+@@ -89,7 +89,7 @@ dv_library(dv_allelecounter
+ # returns false), so these methods are never called at runtime.
+ # ---------------------------------------------------------------------------
+ add_library(dv_stream_examples STATIC stream_examples.cc)
+-if(NOT APPLE)
++if(NOT APPLE AND NOT WIN32)
+   # shm_open is in librt before glibc 2.34.
+   target_link_libraries(dv_stream_examples PUBLIC rt)
+ endif()
+diff --git a/deepvariant/native/CMakeLists.txt b/deepvariant/native/CMakeLists.txt
+index 03e6fe8f4..12aa333e1 100644
+--- a/deepvariant/native/CMakeLists.txt
++++ b/deepvariant/native/CMakeLists.txt
+@@ -10,6 +10,7 @@ target_include_directories(dv_tfrecord PUBLIC
+   "${ABSL_PREFIX}/include"
+ )
+ target_link_libraries(dv_tfrecord PUBLIC
++  ZLIB::ZLIB
+   absl::crc32c
+   proto_dv
+   proto_nucleus
+@@ -186,7 +187,16 @@ else()
+ # built from the .dvw weights with ONNX Runtime's model editor API, run on
+ # an NVIDIA GPU (CUDA execution provider) or the CPU.
+ # ---------------------------------------------------------------------------
+-find_package(onnxruntime REQUIRED CONFIG)
++if(WIN32)
++  set(WGSE_ORT_ROOT "" CACHE PATH "Extracted ONNX Runtime Windows SDK")
++  add_library(onnxruntime::onnxruntime SHARED IMPORTED)
++  set_target_properties(onnxruntime::onnxruntime PROPERTIES
++    IMPORTED_IMPLIB "${WGSE_ORT_ROOT}/lib/onnxruntime.lib"
++    IMPORTED_LOCATION "${WGSE_ORT_ROOT}/lib/onnxruntime.dll"
++    INTERFACE_INCLUDE_DIRECTORIES "${WGSE_ORT_ROOT}/include")
++else()
++  find_package(onnxruntime REQUIRED CONFIG)
++endif()
+ add_library(dv_onnx_inference STATIC onnx_inference.cc)
+ target_include_directories(dv_onnx_inference PUBLIC
+   "${CMAKE_SOURCE_DIR}"
+@@ -627,6 +637,13 @@ add_executable(deepvariant
+ )
+ target_include_directories(deepvariant PRIVATE ${ME_INCLUDE_DIRS})
+ add_dependencies(deepvariant wgse_ploidy_check)
++if(WIN32 AND WGSE_WINDOWS_DENSE_TEST)
++  add_executable(wgse_windows_dense_test "${WGSE_WINDOWS_DENSE_TEST}")
++  target_link_libraries(wgse_windows_dense_test PRIVATE dv_small_model)
++  add_custom_target(wgse_windows_dense_check
++    COMMAND wgse_windows_dense_test DEPENDS wgse_windows_dense_test)
++  add_dependencies(deepvariant wgse_windows_dense_check)
++endif()
+ if(APPLE)
+   add_dependencies(deepvariant wgse_dense_check)
+ endif()
+@@ -678,6 +695,10 @@ target_link_libraries(deepvariant PRIVATE
+   absl::log_initialize
+ )
+
++if(WIN32)
++  # Only the WGS executable is exercised. Do not require symlink privileges.
++  return()
++endif()
+ # Multi-call binary symlinks — busybox-style. Same binary, dispatched by
+ # basename(argv[0]) inside cli.cc::DetectMultiCall. Mirrors upstream's
+ # three-binary convention (run_deepvariant / run_deeptrio / run_deepsomatic /
+diff --git a/deepvariant/native/cli.cc b/deepvariant/native/cli.cc
+index 02e2ecb1c..d4e49a53a 100644
+--- a/deepvariant/native/cli.cc
++++ b/deepvariant/native/cli.cc
+@@ -2128,6 +2128,8 @@ static void PrintVersion() {
+       "%s %s (DeepVariant %s, build %s %s)\n"
+ #if defined(__APPLE__)
+       "Apple Silicon native port — %s, macOS\n",
++#elif defined(_WIN32)
++      "native port — %s, Windows (call_variants: %s)\n",
+ #else
+       "native port — %s, Linux (call_variants: %s)\n",
+ #endif
+diff --git a/deepvariant/native/dv_weights.cc b/deepvariant/native/dv_weights.cc
+index 74d4ec297..1b95098e8 100644
+--- a/deepvariant/native/dv_weights.cc
++++ b/deepvariant/native/dv_weights.cc
+@@ -1,7 +1,8 @@
+ #include "deepvariant/native/dv_weights.h"
+
+ #include <fcntl.h>
+-#include <sys/mman.h>
++#include <windows.h>
++#include <io.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+
+@@ -31,12 +32,12 @@ DvwWeights::DvwWeights() = default;
+
+ DvwWeights::~DvwWeights() {
+   if (map_addr_ != nullptr && map_size_ > 0) {
+-    munmap(map_addr_, map_size_);
++    UnmapViewOfFile(map_addr_);
+   }
+ }
+
+ std::unique_ptr<DvwWeights> DvwWeights::Open(const std::string& path) {
+-  int fd = ::open(path.c_str(), O_RDONLY);
++  int fd = ::open(path.c_str(), O_RDONLY | O_BINARY);
+   if (fd < 0) {
+     LOG(ERROR) << "DvwWeights: open(" << path << ") failed";
+     return nullptr;
+@@ -47,10 +48,13 @@ std::unique_ptr<DvwWeights> DvwWeights::Open(const std::string& path) {
+     ::close(fd);
+     return nullptr;
+   }
+-  void* addr = ::mmap(nullptr, st.st_size, PROT_READ, MAP_SHARED, fd, 0);
++  HANDLE view = CreateFileMappingW(reinterpret_cast<HANDLE>(_get_osfhandle(fd)),
++                                   nullptr, PAGE_READONLY, 0, 0, nullptr);
++  void* addr = view ? MapViewOfFile(view, FILE_MAP_READ, 0, 0, 0) : nullptr;
++  if (view) CloseHandle(view);
+   ::close(fd);
+-  if (addr == MAP_FAILED) {
+-    LOG(ERROR) << "DvwWeights: mmap(" << path << ") failed";
++  if (addr == nullptr) {
++    LOG(ERROR) << "DvwWeights: mapping " << path << " failed";
+     return nullptr;
+   }
+
+@@ -58,14 +62,14 @@ std::unique_ptr<DvwWeights> DvwWeights::Open(const std::string& path) {
+   // Header.
+   if (std::memcmp(base, kMagic, 4) != 0) {
+     LOG(ERROR) << "DvwWeights: bad magic in " << path;
+-    munmap(addr, st.st_size);
++    UnmapViewOfFile(addr);
+     return nullptr;
+   }
+   const uint32_t version = ReadLE<uint32_t>(base + 4);
+   const uint32_t n_tensors = ReadLE<uint32_t>(base + 8);
+   if (version != 1u) {
+     LOG(ERROR) << "DvwWeights: unsupported version " << version;
+-    munmap(addr, st.st_size);
++    UnmapViewOfFile(addr);
+     return nullptr;
+   }
+
+@@ -120,14 +124,12 @@ std::unique_ptr<DvwWeights> DvwWeights::Open(const std::string& path) {
+       if (dtype != 1u) {
+         LOG(ERROR) << "DvwWeights: tensor " << name
+                    << " has unsupported dtype " << static_cast<int>(dtype);
+-        munmap(addr, st.st_size);
+         return nullptr;
+       }
+       const size_t abs_offset = payload_base + offset;
+       if (abs_offset + n_bytes > out->map_size_) {
+         LOG(ERROR) << "DvwWeights: tensor " << name
+                    << " spills past end of file";
+-        munmap(addr, st.st_size);
+         return nullptr;
+       }
+       DvwTensor tensor;
+@@ -143,7 +145,6 @@ std::unique_ptr<DvwWeights> DvwWeights::Open(const std::string& path) {
+
+ truncated:
+   LOG(ERROR) << "DvwWeights: truncated file " << path;
+-  munmap(addr, st.st_size);
+   return nullptr;
+ }
+
+diff --git a/deepvariant/native/onnx_inference.cc b/deepvariant/native/onnx_inference.cc
+index 83340422e..8e1217b89 100644
+--- a/deepvariant/native/onnx_inference.cc
++++ b/deepvariant/native/onnx_inference.cc
+@@ -11,7 +11,7 @@
+
+ #include "absl/log/log.h"
+ #include "absl/strings/str_cat.h"
+-#include "core/session/onnxruntime_cxx_api.h"
++#include "onnxruntime_cxx_api.h"
+ #include "deepvariant/native/dv_weights.h"
+
+ namespace deepvariant {
+@@ -347,7 +347,7 @@ std::unique_ptr<OnnxInception> OnnxInception::Create(
+   const bool cuda_built = CudaBuilt();
+   // CUDA devices numbered as nvidia-smi numbers them (by PCI bus), not
+   // fastest first, unless the environment already says otherwise.
+-  setenv("CUDA_DEVICE_ORDER", "PCI_BUS_ID", /*overwrite=*/0);
++  if (!std::getenv("CUDA_DEVICE_ORDER")) _putenv_s("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
+   if (device == Device::kCuda && !cuda_built) {
+     LOG(ERROR) << "call_variants can't use CUDA: this ONNX Runtime is a "
+                   "CPU-only build.";
+diff --git a/deepvariant/native/tfrecord.cc b/deepvariant/native/tfrecord.cc
+index d8b994ceb..38e1b3dce 100644
+--- a/deepvariant/native/tfrecord.cc
++++ b/deepvariant/native/tfrecord.cc
+@@ -192,7 +192,7 @@ struct TFRecordWriter::Impl {
+
+   explicit Impl(const std::string& path) : buf(kBufBytes) {
+     fd = ::open(path.c_str(),
+-                O_WRONLY | O_CREAT | O_TRUNC, 0644);
++                O_WRONLY | O_BINARY | O_CREAT | O_TRUNC, 0644);
+     if (fd < 0) return;
+     // F_NOCACHE: bypass the unified buffer cache. Writes go straight
+     // to disk; pages are NOT marked dirty in the kernel's accounting,
+diff --git a/patches/gfile_macos.cc b/patches/gfile_macos.cc
+index 06e152367..debaf27c4 100644
+--- a/patches/gfile_macos.cc
++++ b/patches/gfile_macos.cc
+@@ -8,9 +8,11 @@
+
+ #include "third_party/nucleus/io/gfile.h"
+
++#include <windows.h>
++
++#include <algorithm>
+ #include <filesystem>
+ #include <fstream>
+-#include <glob.h>
+ #include <memory>
+ #include <mutex>
+ #include <string>
+@@ -28,14 +30,21 @@ bool Exists(const std::string& filename) {
+ }
+
+ std::vector<std::string> Glob(const std::string& pattern) {
+   std::vector<std::string> results;
+-  glob_t g{};
+-  if (::glob(pattern.c_str(), GLOB_TILDE, nullptr, &g) == 0) {
+-    for (size_t i = 0; i < g.gl_pathc; ++i)
+-      results.emplace_back(g.gl_pathv[i]);
++  const auto path = std::filesystem::u8path(pattern);
++  WIN32_FIND_DATAW file;
++  HANDLE h = FindFirstFileW(path.c_str(), &file);
++  if (h != INVALID_HANDLE_VALUE) {
++    do {
++      std::wstring name(file.cFileName);
++      if (name != L"." && name != L"..") {
++        results.push_back((path.parent_path() / name).generic_u8string());
++      }
++    } while (FindNextFileW(h, &file));
++    FindClose(h);
++    std::sort(results.begin(), results.end());
+   }
+-  globfree(&g);
+   return results;
+ }
+
+ // ---------------------------------------------------------------------------

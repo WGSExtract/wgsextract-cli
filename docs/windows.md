@@ -306,7 +306,7 @@ haplocheck 1.3.3 can't load its HTML report template on Windows, so
 `lineage mt --contamination` writes only its text reports there
 and warns `haplocheck_no_html`.
 `tools check` lists what isn't available on Windows (for example Ensembl VEP,
-DeepVariant, Delly and FreeBayes).
+Delly and FreeBayes).
 
 Variant effect prediction runs on Windows with vep-rs, the default VEP
 engine everywhere: install its environment
@@ -322,20 +322,85 @@ launching Java so GATK does not mistake `R:` for a URI provider. Explicit URIs
 are preserved.
 
 Commands needing pyBigWig (bigWig-backed `annotate phylop`, `annotate gerp` and their
-reference downloads), Ensembl VEP (`--engine ensembl`; the default vep-rs works), DeepVariant, Delly,
+reference downloads), Ensembl VEP (`--engine ensembl`; the default vep-rs works), Delly,
 FreeBayes, Cyrius, SMNCopyNumberCaller, T1K, ExpansionHunter, VerifyBamID2
 (`qc contamination`), somalier (`ancestry relate`) or PacBio tools are not supported
 on Windows. They fail
 before processing inputs or creating output folders, naming the unavailable
 tool. PhyloP TSV/VCF resources remain supported. Parabricks `--gpu` modes
-require Linux with an NVIDIA GPU.
+require Linux with an NVIDIA GPU. DeepVariant needs the optional package
+described next.
+
+### DeepVariant on Windows x64
+
+`call small --caller deepvariant` can run DeepVariant 1.10.0 natively on the
+CPU of a Windows x64 computer, without Docker, WSL or TensorFlow. It uses the
+optional `wgse-deepvariant` package, which WGS Extract never installs by
+itself. **The Windows package has not been released yet.** Until it is, build
+it from the [recipe](../packaging/windows/recipes/wgse-deepvariant/recipe.yaml)
+([instructions](../native/deepvariant/README.md#windows-x64-cpu)).
+
+It calls Illumina-style short-read whole genomes (the WGS model) on the CPU
+only. ONT, PacBio, exome and Ultima reads, your own checkpoints and `--gpu`
+are refused; use DeepVariant on Linux, for example under WSL2, for those.
+Reads detected as ONT or PacBio are refused even without an option.
+Windows ARM64 isn't supported.
+
+1. Install the package in a folder of its own. Save this as `pixi.toml` there,
+   beside the package, and run `pixi install`:
+
+   ```toml
+   [workspace]
+   name = "wgse-deepvariant"
+   channels = ["conda-forge"]
+   platforms = ["win-64"]
+
+   [dependencies]
+   wgse-deepvariant = { path = "./wgse-deepvariant-0.4.1-win64_cpu_wgse_0.conda" }
+   ```
+
+   Then add that folder's `.pixi\envs\default\Library\bin` to your `PATH`.
+2. Download Google's WGS model (90 MB) from Google. In PowerShell:
+
+   ```powershell
+   mkdir google-model; cd google-model
+   $google = "https://storage.googleapis.com/deepvariant/models/DeepVariant/1.10.0"
+   curl.exe -fO "$google/savedmodels/deepvariant.wgs.savedmodel/variables/variables.index"
+   curl.exe -fO "$google/savedmodels/deepvariant.wgs.savedmodel/variables/variables.data-00000-of-00001"
+   curl.exe -fO "$google/smallmodels/deepvariant.wgs.smallmodel/model.keras"
+   cd ..
+   ```
+
+3. Convert it on your computer. This takes seconds and works offline:
+
+   ```powershell
+   wgsextract tools model deepvariant --source google-model --output deepvariant-weights
+   ```
+
+   The command checks the SHA-256 of all three downloads before converting
+   them and of every converted file afterwards. WGS Extract doesn't pass on
+   converted weights for Windows.
+4. Set `deepvariant_weights` in `config.toml` to the new folder, in single
+   quotes so that backslashes are kept:
+
+   ```toml
+   deepvariant_weights = 'D:\genomes\deepvariant-weights'
+   ```
+
+Keep the reads, the reference and the output folder in paths with plain Latin
+letters for now. Spaces work, but the currently released Windows samtools
+can't open paths with other characters.
+
+`wgsextract tools ready -- call small --caller deepvariant --input sample.bam`
+checks the package and the weights. Without the package, or with
+`deepvariant_native = "off"`, DeepVariant is refused before any work starts.
 
 ### Experimental Clair3 inference on Windows x64
 
 `call clair3-onnx` runs the Clair3 neural network on precomputed tensors with
 ONNX Runtime CPU. It does not take a BAM or produce a VCF. Clair3's CFFI
 pileup and full-alignment tensor generation, phasing, and the complete caller
-still need Linux or WSL. DeepVariant is unchanged.
+still need Linux or WSL.
 
 Install the optional runtime yourself with `pixi install --locked -e onnx`.
 Then use graphs exported locally on Linux x64 from the pinned Clair3

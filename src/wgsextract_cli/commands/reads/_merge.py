@@ -38,7 +38,6 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
-from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.output_checks import record_alignment_output
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.results import current_result, human_output, warn
@@ -496,14 +495,20 @@ def run_merge(params: ReadsMergeParams) -> None:
 
     ref = None
     if params.cram or any(_is_cram(p) for p in paths):
+        header = inputs[0].header
+        signature = calculate_bam_md5(paths[0], header=header)
         ref = resolve_reference(
-            fspath(params.ref) if params.ref else None,
-            calculate_bam_md5(paths[0], header=inputs[0].header),
-            paths[0],
+            fspath(params.ref) if params.ref else None, signature, paths[0]
         )
         if not (ref and Path(ref).is_file()):
-            raise WGSExtractError(
-                LOG_MESSAGES["ref_required_for"].format(task="merging CRAM files")
+            from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+            raise missing_reference_error(
+                "merging reads with CRAM input or output",
+                input_path=paths[0],
+                header=header,
+                signature=signature,
+                ref=params.ref,
             )
         guard_alignment_output(out_file, ref)
 

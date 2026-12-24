@@ -6,14 +6,15 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.htslib_helpers import needs_tools
 from tests.session_probe_cache import install_session_probe_cache
-from wgsextract_cli.core import dependency_checks, process_registry
-from wgsextract_cli.core.dependencies import tool_versions
+from wgsextract_cli.core import dependency_checks, dev_download_cache, process_registry
+from wgsextract_cli.core.dependencies import clear_tool_caches
 
 
 def _spawn_fake_banner(
@@ -33,6 +34,7 @@ def _spawn_fake_banner(
 def test_warm_version_cache_bypasses_when_runtime_seam_is_patched(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path_factory: pytest.TempPathFactory,
+    tmp_path: Path,
     seam: str,
 ) -> None:
     install_session_probe_cache(monkeypatch, tmp_path_factory)
@@ -40,8 +42,10 @@ def test_warm_version_cache_bypasses_when_runtime_seam_is_patched(
     real_version = dependency_checks.get_tool_version("samtools")
     assert real_version and not real_version.startswith("Error:")
 
-    # Clear production's in-process dict so only the session probe cache is warm.
-    tool_versions.clear()
+    # Exercise discovery itself: ARM64 probes no longer search for a checked
+    # executable twice. Only the session cache should be warm, not the disk cache.
+    clear_tool_caches()
+    monkeypatch.setattr(dev_download_cache, "wgsextract_cache_root", lambda: tmp_path)
     seen: list[list[str]] = []
     orig_popen = subprocess.Popen
 
@@ -83,6 +87,6 @@ def test_warm_version_cache_bypasses_when_runtime_seam_is_patched(
 
     # Fake banner must never have been published to the shared session cache.
     monkeypatch.undo()
-    tool_versions.clear()
+    clear_tool_caches()
     install_session_probe_cache(monkeypatch, tmp_path_factory)
     assert dependency_checks.get_tool_version("samtools") == real_version

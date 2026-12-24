@@ -52,6 +52,7 @@ from wgsextract_cli.core.alignment._chunk_index import (
     idxstats_segments,
 )
 from wgsextract_cli.core.alignment.idxstats import run_idxstats
+from wgsextract_cli.core.alignment.memory import ONT_BATCH_ARGS
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
     publish_alignment,
@@ -531,6 +532,8 @@ class ChunkedAlignment:
     output_profile: str = "default"
     compression_threads: str | None = None
     working_copy_disk: Sequence[tuple[str, int | None]] = ()
+    # Like the thread count, this memory choice does not invalidate checkpoints.
+    small_ont_batch: bool = False
 
     @property
     def workdir(self) -> Path:
@@ -1014,6 +1017,7 @@ class ChunkedAlignment:
         sort_prefix = self._temp(f"chunk-{number:05d}.sort")
         view = ["-u", "-F", "0x900", *chunk_filter(chunk), *self.decode]
         unplaced = self._unplaced_cram(chunk, number, state)
+        batch = ONT_BATCH_ARGS if self.small_ont_batch and self.saved_index else ()
         with (
             self.saved_index.mapping(self.reference)
             if self.saved_index
@@ -1025,7 +1029,7 @@ class ChunkedAlignment:
                     if unplaced is None
                     else ["samtools", "view", *view, "-e", _UNPLACED, str(unplaced)],
                     self.reads,
-                    [*self.mapper, index, "-"],
+                    [*self.mapper, *batch, index, "-"],
                     split.sort(sorted_chunk, sort_prefix, self.threads, self.memory),
                     *split.stages(number),
                 ],

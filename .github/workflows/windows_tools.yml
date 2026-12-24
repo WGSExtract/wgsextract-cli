@@ -82,7 +82,7 @@ jobs:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
           $recipes = Get-ChildItem packaging/windows/recipes -Directory |
-            Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2' } |
+            Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2', 'wgse-deepvariant' } |
             ForEach-Object { '--recipe'; $_.FullName }
           pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental --no-build-id @recipes `
             --output-dir out/conda --target-platform win-64

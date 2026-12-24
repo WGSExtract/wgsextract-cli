@@ -21,6 +21,34 @@ WORKSPACE_OUTPUT = re.compile(
     r"[^;\n]*(?:workspace|mygenomes)",
     re.IGNORECASE,
 )
+BOOTSTRAP_STARTED = b"WGSE test: Windows bootstrap started"
+BOOTSTRAP_RETURNED = b"WGSE test: Windows bootstrap returned"
+
+
+def _windows_bootstrap_stage(stderr: bytes | None) -> str:
+    lines = (stderr or b"").splitlines()
+    if BOOTSTRAP_RETURNED in lines:
+        return "after the bootstrap returned (process exit or output capture)"
+    if BOOTSTRAP_STARTED in lines:
+        return "inside the bootstrap script"
+    return "before the bootstrap was entered (PowerShell startup)"
+
+
+@pytest.mark.parametrize(
+    ("stderr", "stage"),
+    [
+        (None, "PowerShell startup"),
+        (BOOTSTRAP_STARTED + b"\r\n", "inside the bootstrap script"),
+        (
+            BOOTSTRAP_STARTED + b"\r\n" + BOOTSTRAP_RETURNED + b"\r\n",
+            "process exit or output capture",
+        ),
+    ],
+)
+def test_2801_bootstrap_timeout_reports_last_completed_stage(
+    stderr: bytes | None, stage: str
+) -> None:
+    assert stage in _windows_bootstrap_stage(stderr)
 
 
 def test_desktop_does_not_inject_workspace_output_defaults():
@@ -63,8 +91,8 @@ def test_classic_settings_author_never_prefills_output_directory():
 
 @pytest.mark.parametrize("platform", ["posix", "windows"])
 def test_first_run_output_settings_keep_the_unset_sentinel(
-    platform, tmp_path, monkeypatch
-):
+    platform: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scripts = ROOT / "gui/examples/WGSExtract/scripts"
     shell = (
         shutil.which("sh")
@@ -73,29 +101,49 @@ def test_first_run_output_settings_keep_the_unset_sentinel(
     )
     if shell is None:
         pytest.skip(f"{platform} bootstrap interpreter unavailable")
-    command = (
-        [shell, str(scripts / "posix/bootstrap-wgsextract-config.sh")]
-        if platform == "posix"
-        else [
+    if platform == "posix":
+        command = [shell, str(scripts / "posix/bootstrap-wgsextract-config.sh")]
+    else:
+        driver = tmp_path / "trace-bootstrap.ps1"
+        driver.write_text(
+            "$ErrorActionPreference = 'Stop'\n"
+            f"[Console]::Error.WriteLine('{BOOTSTRAP_STARTED.decode('ascii')}')\n"
+            "& $args[0]\n"
+            f"[Console]::Error.WriteLine('{BOOTSTRAP_RETURNED.decode('ascii')}')\n",
+            encoding="ascii",
+        )
+        command = [
             shell,
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
             "-File",
+            str(driver),
             str(scripts / "windows/bootstrap-wgsextract-config.ps1"),
         ]
-    )
     config = tmp_path / "config.toml"
     monkeypatch.setenv("WGSEXTRACT_GUI_CONFIG_PATH", str(config))
     monkeypatch.setenv("WGSEXTRACT_GUI_USERS_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("WGSEXTRACT_GUI_BUNDLE_WORKSPACE", str(tmp_path / "app"))
-    bootstrap = subprocess.run(
-        command,
-        check=True,
-        capture_output=True,
-        encoding="utf-8",
-        timeout=90 if platform == "windows" else 30,
-    )
+    try:
+        bootstrap = subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=90 if platform == "windows" else 30,
+        )
+    except subprocess.TimeoutExpired as exc:
+        if platform == "windows":
+            exc.add_note(f"Windows bootstrap: {_windows_bootstrap_stage(exc.stderr)}.")
+            exc.add_note(f"stdout: {exc.stdout!r}\nstderr: {exc.stderr!r}")
+        raise
+    if platform == "windows":
+        started = BOOTSTRAP_STARTED.decode("ascii")
+        returned = BOOTSTRAP_RETURNED.decode("ascii")
+        lines = bootstrap.stderr.splitlines()
+        assert started in lines
+        assert returned in lines
     generated = json.loads(bootstrap.stdout)
     assert Path(generated["path"]) == config
     config.write_text(generated["contents"], encoding="utf-8")

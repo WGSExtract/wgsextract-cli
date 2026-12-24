@@ -52,6 +52,13 @@ jobs:
           cmake -S native -B out/build-test -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_BASE_DIR="$PWD/out/deps"
           cmake --build out/build-test -j "$(nproc)"
           ctest --test-dir out/build-test --output-on-failure
+      # The optional compact mapper is the only bwa-mem3 built on ARM64.
+      - name: Build and test compact bwa-mem3
+        run: |
+          cmake -S native -B out/build-compact -DWGSE_MEM3_COMPACT_ONLY=ON -DCMAKE_BUILD_TYPE=Release \
+            -DFETCHCONTENT_BASE_DIR="$PWD/out/deps-compact"
+          cmake --build out/build-compact -j "$(nproc)"
+          ctest --test-dir out/build-compact --output-on-failure
       - uses: ./.github/actions/compiler-cache
         with:
           phase: save

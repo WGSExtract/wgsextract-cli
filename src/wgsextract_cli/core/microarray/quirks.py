@@ -9,7 +9,6 @@ sources are described in ``assets/microarray/revisions/README.md``.
 
 from __future__ import annotations
 
-import functools
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -72,7 +71,6 @@ def _valid_alleles(reported: str, forward: str) -> bool:
     )
 
 
-@functools.cache
 def load_strand_quirks(path: Path | None = None) -> tuple[StrandQuirk, ...]:
     path = path or STRAND_TABLE
     from wgsextract_cli.core.microarray.revisions import load_catalogue
@@ -82,6 +80,8 @@ def load_strand_quirks(path: Path | None = None) -> tuple[StrandQuirk, ...]:
     )
 
     revisions = {r.id: r for r in load_catalogue()}
+    # Validate against current corrections, even if the strand table itself
+    # has not changed.
     corrected = {(template, marker) for template, marker, _ in _template_corrections()}
     quirks: list[StrandQuirk] = []
     seen: set[tuple[str, str, str, str]] = set()
@@ -141,7 +141,6 @@ def load_strand_quirks(path: Path | None = None) -> tuple[StrandQuirk, ...]:
     return tuple(quirks)
 
 
-@functools.cache
 def vendor_strand_flips(format_name: str) -> frozenset[tuple[str, str, str]]:
     """(ID, chromosome, position) of the template's markers its vendor reported
     on the reverse strand."""

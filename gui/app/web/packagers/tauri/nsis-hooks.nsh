@@ -108,6 +108,14 @@
 
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
+    ; Tauri already clears this record when deleting app data, then switches SHCTX to the current user.
+    ${If} $DeleteAppDataCheckboxState <> 1
+      ReadRegStr $R0 SHCTX "${MANUPRODUCTKEY}" ""
+      ${If} $R0 == $INSTDIR
+        DeleteRegValue SHCTX "${MANUPRODUCTKEY}" ""
+        DeleteRegKey /ifempty SHCTX "${MANUPRODUCTKEY}"
+      ${EndIf}
+    ${EndIf}
     SetShellVarContext current
 
     Delete /REBOOTOK "$INSTDIR\uninstall.exe"

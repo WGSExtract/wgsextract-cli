@@ -247,18 +247,18 @@ def test_reference_rejects_same_length_wrong_mitochondrial_sequence(
         encoding="utf-8",
     )
 
+    resolved = str(tmp_path / "resolved-samtools")
+
     def command(_key: str, args: list[str], **_kwargs: object) -> _FakeFaidxProcess:
-        assert args[0] == "resolved-samtools"
+        assert args[0] == resolved
         chrom = args[-1]
         return _FakeFaidxProcess(
             f">{chrom}\n{'A' * catalogue.contigs[chrom].length}\n".encode()
         )
 
     with (
-        patch(
-            "wgsextract_cli.core.utils._normalize_subprocess_cmd",
-            side_effect=lambda command: ["resolved-samtools", *command[1:]],
-        ),
+        patch("shutil.which", return_value=None),
+        patch("wgsextract_cli.core.dependencies.get_tool_path", return_value=resolved),
         patch.object(proc_registry, "spawn", command),
         pytest.raises(WGSExtractError, match="chrM"),
     ):

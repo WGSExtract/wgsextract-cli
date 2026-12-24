@@ -12,6 +12,8 @@ from typing import Any
 
 import pytest
 
+from tests.fat_volume import exfat_mount as exfat_mount
+from tests.fat_volume import exfat_volume as exfat_volume
 from tests.home_isolation import (
     StateSnapshot,
     external_state_owner_dirs,

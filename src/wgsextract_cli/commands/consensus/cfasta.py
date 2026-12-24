@@ -30,7 +30,6 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
-from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.raw._io import (
@@ -602,8 +601,14 @@ def run_to_fasta(params: ConsensusCfastaParams) -> None:
         params.ref, input_md5, input_path=input_vcf, header=input_header
     ).fasta
     if not ref or not Path(ref).is_file():
-        raise WGSExtractError(
-            LOG_MESSAGES["ref_required_for"].format(task="consensus FASTA generation")
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            "consensus FASTA generation",
+            input_path=input_vcf,
+            header=input_header,
+            signature=input_md5,
+            ref=params.ref,
         )
     verify_paths_exist({"--ref": ref})
 
@@ -834,10 +839,10 @@ def run_from_fasta(params: ConsensusToGvcfParams) -> None:
 
     ref = resolve_ref_for_cfa(params.ref, input_fasta)
     if not ref or not Path(ref).is_file():
-        raise WGSExtractError(
-            LOG_MESSAGES["ref_required_for"].format(
-                task="converting consensus FASTA to gVCF"
-            )
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            "converting consensus FASTA to gVCF", input_path=input_fasta, ref=params.ref
         )
     verify_paths_exist({"--ref": ref})
 

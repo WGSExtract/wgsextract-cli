@@ -276,13 +276,13 @@ def install_session_probe_cache(
             return prev_get_version(tool, full_banner=full_banner)
         full_cmd = _tool_command_parts(cmd_base)
         try:
-            dependency_checks.assert_native_windows_command(full_cmd)
+            checked = dependency_checks.assert_native_windows_command(full_cmd)
         except (OSError, ValueError) as error:
             return f"Error: {error}"
         # Only cache direct single-binary invocations of the real pinned host tool.
         if len(full_cmd) != 1 or dependency_checks._optional_pixi_env(full_cmd):
             return prev_get_version(tool, full_banner=full_banner)
-        resolved = _match_pinned_binary(tool, full_cmd[0])
+        resolved = _match_pinned_binary(tool, checked or full_cmd[0])
         if resolved is None:
             return prev_get_version(tool, full_banner=full_banner)
         stamp = file_stamp(resolved)
