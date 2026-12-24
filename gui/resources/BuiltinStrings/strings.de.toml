@@ -5601,8 +5601,11 @@
 "next.ui.batch.batchOutcomes.batch-results" = "Chargenergebnisse ·"  # i18n-source-hash:2ce4aa16
 "next.ui.batch.batchOutcomes.finished" = "fertig"  # i18n-source-hash:f957097d
 "next.ui.batch.batchOutcomes.of" = "von"  # i18n-source-hash:de04fa0e
-"next.ui.batch.batchSheet.a-decision" = "eine Entscheidung"  # i18n-source-hash:9d129fb9
-"next.ui.batch.batchSheet.start" = "Beginn"  # i18n-source-hash:952f3754
+"next.ui.batch.batchSheet.decision.one" = "%{count} Eintrag braucht eine Entscheidung"  # i18n-source-hash:d033a798
+"next.ui.batch.batchSheet.decision.other" = "%{count} Einträge brauchen eine Entscheidung"  # i18n-source-hash:18be3535
+"next.ui.batch.batchSheet.nothingToFix" = "Nichts zu beheben · %{count} mit einsatzbereiten Quelldateien"  # i18n-source-hash:ede5defa
+"next.ui.batch.batchSheet.start.one" = "%{count} Job starten"  # i18n-source-hash:4924ccce
+"next.ui.batch.batchSheet.start.other" = "%{count} Jobs starten"  # i18n-source-hash:cad331e2
 "next.ui.components.librarySourcePicker.add-to-library" = "Genomdatei hinzufügen"  # i18n-source-hash:16ab00a7
 "next.ui.components.librarySourcePicker.browse-computer" = "Computer durchsuchen…"  # i18n-source-hash:dfd8bce0
 "next.ui.components.librarySourcePicker.clear-search" = "Suche löschen"  # i18n-source-hash:67300d0f
