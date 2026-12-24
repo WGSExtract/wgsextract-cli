@@ -184,7 +184,7 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 		}
 		if queryFlag(r, "detail") {
 			includeInputs := r.Header.Get("X-WGSE-Job-Inputs") == "1"
-			items, _ := slicePage(mgr.Details(status, includeInputs), offset, limit, paged)
+			items, _ := mgr.DetailsPage(status, includeInputs, offset, limit)
 			writeJSONWithETag(w, r, http.StatusOK, DetailedJobs{Jobs: items})
 			return true
 		}
@@ -429,19 +429,19 @@ func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, in
 			return false
 		}
 		status := r.URL.Query().Get("status")
-		offset, limit, paged, perr := parseListPagination(r)
+		offset, limit, _, perr := parseListPagination(r)
 		if perr != nil {
 			writeHTTPError(w, perr, false)
 			return true
 		}
 		if local {
-			items, hasMore := slicePage(mgr.Details(status, true), offset, limit, paged)
+			items, hasMore := mgr.DetailsPage(status, true, offset, limit)
 			writeJSONWithETag(w, r, http.StatusOK, map[string]any{
 				"jobs":     items,
 				"complete": status == "" && !hasMore && offset == 0,
 			})
 		} else {
-			items, _ := slicePage(mgr.RemoteDetails(status), offset, limit, paged)
+			items, _ := mgr.RemoteDetailsPage(status, offset, limit)
 			writeJSONWithETag(w, r, http.StatusOK, map[string]any{
 				"jobs": items,
 			})

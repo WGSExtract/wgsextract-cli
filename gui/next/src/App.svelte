@@ -8,7 +8,6 @@
   import { settingsText } from "./settings/strings.ts";
   import { pollWhileVisible } from "./poll-visible.ts";
   import { onMount, tick, untrack, type Snippet } from "svelte";
-  import BatchSheet from "./batch/BatchSheet.svelte";
   import { analyses, currentAnalysisSource } from "./batch/analyses.ts";
   import { eligibleItems } from "./batch/plan.ts";
   import { createBatchReview } from "./batch/review.svelte.ts";
@@ -22,7 +21,6 @@
   import { active, createJobsApi, type Job } from "./jobs/api.ts";
   import { createJobsStore, provideJobsStore } from "./jobs/store.svelte.ts";
   import { provideProgressClaims } from "./jobs/progress-claims.svelte.ts";
-  import FixReview from "./routes/library/FixReview.svelte";
   import FileDetailPage from "./routes/library/FileDetailPage.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import LibraryLimitNotice from "./components/LibraryLimitNotice.svelte";
@@ -97,6 +95,8 @@
   import {
     AboutDialogView,
     AddGenomeRoute,
+    BatchSheetView,
+    FixReviewView,
     LibraryDialogView,
     DesktopAccessRoute,
     JobResultRoute,
@@ -1296,25 +1296,41 @@
           {/if}
         {/if}
       </div>
-      {#if liveFixes}<FixReview
-          files={liveFixes}
-          canEdit={installed && canEdit}
-          api={installed ? jobsApi : undefined}
-          close={() => (fixes = undefined)}
-          submitted={watchLibraryJob}
-          unlist={canEdit ? unlist : undefined}
-          owner={(id) => people.find((person) => person.files.some((file) => file.id === id))}
-          failure={repairFailure}
-          reserved={batch.isReserved}
-          checked={() => void load(false)}
-        />{/if}
-      {#if batchReview.plan}<BatchSheet
-          plan={batchReview.plan}
-          {unassigned}
-          {people}
-          close={batchReview.close}
-          submit={batchReview.submit}
-        />{/if}
+      {#if liveFixes}
+        <LazyView loader={FixReviewView} loadingLabel={text.loading} dismiss={() => (fixes = undefined)}>
+          {#snippet children(FixReview)}
+            {#if liveFixes}
+              <FixReview
+                files={liveFixes}
+                canEdit={installed && canEdit}
+                api={installed ? jobsApi : undefined}
+                close={() => (fixes = undefined)}
+                submitted={watchLibraryJob}
+                unlist={canEdit ? unlist : undefined}
+                owner={(id) => people.find((person) => person.files.some((file) => file.id === id))}
+                failure={repairFailure}
+                reserved={batch.isReserved}
+                checked={() => void load(false)}
+              />
+            {/if}
+          {/snippet}
+        </LazyView>
+      {/if}
+      {#if batchReview.plan}
+        <LazyView loader={BatchSheetView} loadingLabel={text.loading} dismiss={() => void batchReview.close()}>
+          {#snippet children(BatchSheet)}
+            {#if batchReview.plan}
+              <BatchSheet
+                plan={batchReview.plan}
+                {unassigned}
+                {people}
+                close={batchReview.close}
+                submit={batchReview.submit}
+              />
+            {/if}
+          {/snippet}
+        </LazyView>
+      {/if}
     </main>
   {/snippet}
 </Shell>

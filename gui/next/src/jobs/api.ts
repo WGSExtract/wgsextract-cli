@@ -11,11 +11,13 @@ import type {
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   DesktopApiError,
+  checkDesktopResponse,
   desktopFetch,
   desktopJson,
-  desktopProblem,
+  desktopRequest,
   notifyUnauthorized,
   readOnlineOnlyDisclosure,
+  type DesktopProblem,
 } from "../desktop-api.ts";
 import type { CoverageOutcome } from "../coverage/model.ts";
 import type { Estimate } from "../tools/api.ts";
@@ -236,9 +238,11 @@ export class JobRequestError extends DesktopApiError {
     code?: string,
     consent?: DownloadConsent,
     message?: string,
-    onlineOnly?: OnlineOnlyDisclosure
+    onlineOnly?: OnlineOnlyDisclosure,
+    problem?: DesktopProblem
   ) {
     super(status, {
+      ...problem,
       code,
       consent,
       message: message ?? `Job request failed: ${status}`,
@@ -280,39 +284,28 @@ export function createJobsApi(
   const path = (id: string) => `/${encodeURIComponent(id)}`;
   const headerTimeoutMs = streamTimeouts?.headerMs ?? STREAM_HEADER_TIMEOUT_MS;
   const heartbeatTimeoutMs = streamTimeouts?.heartbeatMs ?? STREAM_HEARTBEAT_TIMEOUT_MS;
+  const responseOptions = { onUnauthorized, errorFromProblem: jobError };
 
-  async function alternate(id: string, outdir: string, signal?: AbortSignal, jobId?: string) {
-    const response = await desktopFetch(`/v1/jobs${path(id)}/alternate-output${jobId ? "" : "?check=1"}`, {
+  function alternate(id: string, outdir: string, signal?: AbortSignal, jobId?: string) {
+    return desktopRequest(`/v1/jobs${path(id)}/alternate-output${jobId ? "" : "?check=1"}`, {
+      ...responseOptions,
       method: "POST",
-      headers: { "content-type": "application/json", ...(jobId ? { "x-wgse-job-id": jobId } : {}) },
+      headers: jobId ? { "x-wgse-job-id": jobId } : undefined,
       signal,
-      body: JSON.stringify({ outdir }),
+      json: { outdir },
       // Check and submit both use jobs.DefaultPreflightTimeout; keep receipt recovery bounded.
       timeoutMs: 30_000,
     });
-    return checked(response, onUnauthorized);
   }
 
-  async function send(
-    suffix: string,
-    method: string,
-    signal?: AbortSignal,
-    lastEventId?: number,
-    extraHeaders?: Record<string, string>
-  ) {
-    const isStream = suffix.endsWith("/events");
-    const response = await desktopFetch(`${root}${suffix}`, {
+  function send(suffix: string, method: string, signal?: AbortSignal) {
+    return desktopRequest(`${root}${suffix}`, {
+      ...responseOptions,
       method,
       signal,
       token: demo ? false : getToken(),
-      timeoutMs: isStream ? null : DEFAULT_REQUEST_TIMEOUT_MS,
-      headers: {
-        ...(method === "POST" ? { "content-type": "application/json" } : {}),
-        ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}),
-        ...extraHeaders,
-      },
+      headers: method === "POST" ? { "content-type": "application/json" } : undefined,
     });
-    return checked(response, onUnauthorized);
   }
 
   let lastComplete = false;
@@ -344,7 +337,7 @@ export function createJobsApi(
         lastUnchanged = true;
         return cached.jobs;
       }
-      await checked(response, onUnauthorized);
+      await checkDesktopResponse(response, responseOptions);
       const data = await desktopJson<{ jobs: Job[]; complete?: boolean }>(response);
       lastComplete = data.complete === true;
       lastUnchanged = false;
@@ -462,7 +455,7 @@ export function createJobsApi(
             fullUrl: resolveFullLogUrl(id, rangeResp, previous.fullUrl),
           };
         } else {
-          await checked(rangeResp, onUnauthorized);
+          await checkDesktopResponse(rangeResp, responseOptions);
         }
       }
       const response = await send(`${path(id)}/log${demo ? "?tail=200&max_bytes=262144" : ""}`, "GET", signal);
@@ -478,20 +471,19 @@ export function createJobsApi(
       return send(path(id), "DELETE");
     },
     async removeHistoryEntry(id: string): Promise<{ removed: string[] }> {
-      const response = await desktopFetch(`/v1/job-history${path(id)}`, {
+      const response = await desktopRequest(`/v1/job-history${path(id)}`, {
+        ...responseOptions,
         method: "DELETE",
-        timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
       });
-      return desktopJson<{ removed: string[] }>(await checked(response, onUnauthorized));
+      return desktopJson<{ removed: string[] }>(response);
     },
     async removeHistoryEntries(ids: readonly string[]): Promise<{ removed: string[] }> {
-      const response = await desktopFetch("/v1/job-history/remove", {
+      const response = await desktopRequest("/v1/job-history/remove", {
+        ...responseOptions,
         method: "POST",
-        headers: { "content-type": "application/json" },
-        timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
-        body: JSON.stringify({ ids }),
+        json: { ids },
       });
-      return desktopJson<{ removed: string[] }>(await checked(response, onUnauthorized));
+      return desktopJson<{ removed: string[] }>(response);
     },
     async rerun(
       id: string,
@@ -500,19 +492,18 @@ export function createJobsApi(
       review = false,
       onlineOnly?: OnlineOnlyApproval
     ): Promise<Job> {
-      const response = await desktopFetch(`/v1/jobs${path(id)}/rerun`, {
+      const response = await desktopRequest(`/v1/jobs${path(id)}/rerun`, {
+        ...responseOptions,
         method: "POST",
-        headers: { "content-type": "application/json" },
-        timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
-        body: JSON.stringify({
+        json: {
           resume,
           approval,
           ...(review ? { review } : {}),
           ...(onlineOnly ? { allowOnlineOnly: true } : {}),
           ...(onlineOnly?.digest ? { onlineOnlyDigest: onlineOnly.digest } : {}),
-        }),
+        },
       });
-      return desktopJson<Job>(await checked(response, onUnauthorized));
+      return desktopJson<Job>(response);
     },
     async followGlobal(
       signal: AbortSignal,
@@ -572,13 +563,8 @@ export function createJobsApi(
   };
 }
 
-async function checked(response: Response, onUnauthorized?: () => void) {
-  if (!response.ok) {
-    if (response.status === 401) notifyUnauthorized(onUnauthorized);
-    const problem = await desktopProblem(response);
-    throw new JobRequestError(response.status, problem.code, problem.consent, problem.message, problem.onlineOnly);
-  }
-  return response;
+function jobError(status: number, problem: DesktopProblem) {
+  return new JobRequestError(status, problem.code, problem.consent, problem.message, problem.onlineOnly, problem);
 }
 
 export type JobsApi = ReturnType<typeof createJobsApi>;

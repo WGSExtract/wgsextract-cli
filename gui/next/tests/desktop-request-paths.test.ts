@@ -211,7 +211,12 @@ for (const { name, call, timeout = DEFAULT_REQUEST_TIMEOUT_MS } of paths) {
           );
         });
       }
-      return Promise.resolve(Response.json({ error: { code: "test_problem", message: "Problem detail" } }, { status }));
+      return Promise.resolve(
+        Response.json(
+          { error: { code: "test_problem", message: "Problem detail", field: "selected", reason: "conflict" } },
+          { status }
+        )
+      );
     });
     const caller = new AbortController();
     const signal = caller.signal;
@@ -220,6 +225,11 @@ for (const { name, call, timeout = DEFAULT_REQUEST_TIMEOUT_MS } of paths) {
         assert.ok(error instanceof DesktopApiError);
         assert.equal(error.status, status);
         assert.equal(error.code, "test_problem");
+        if (name.startsWith("settings ") || name.startsWith("jobs/api ")) {
+          assert.equal(error.message, "Problem detail");
+          assert.equal(error.field, "selected");
+          assert.equal(error.reason, "conflict");
+        }
         return true;
       });
     }
@@ -343,11 +353,10 @@ test("#2785: unchecked desktopFetch calls stay in the audited response/stream ad
   assert.deepEqual(inventory, {
     "LibraryDialog.svelte": 1,
     "components/ArtifactActions.svelte": 2,
-    "jobs/api.ts": 7,
+    "jobs/api.ts": 2,
     "library-edit.ts": 1,
     "routes/access/remote-viewer.ts": 1,
     "server-events.ts": 1,
-    "settings/api.ts": 2,
     "settings/remote-access-api.ts": 1,
   });
 });

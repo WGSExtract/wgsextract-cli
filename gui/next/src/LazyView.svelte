@@ -10,12 +10,14 @@
     loadingLabel = "",
     fallback,
     failed,
+    dismiss,
     children,
   }: {
     loader: LazyComponent<C>;
     loadingLabel?: string;
     fallback?: Snippet;
     failed?: Snippet;
+    dismiss?: () => void;
     children: Snippet<[C]>;
   } = $props();
 
@@ -41,6 +43,9 @@
         <StateNotice kind="failed" title={text.failed}>
           {#snippet actions()}
             <button type="button" class="quiet" onclick={() => (attempt += 1)}>{text.retry}</button>
+            {#if dismiss}
+              <button type="button" class="quiet" onclick={dismiss}>{text.cancel}</button>
+            {/if}
           {/snippet}
         </StateNotice>
       {/if}
