@@ -13,40 +13,39 @@ import (
 )
 
 const (
-	ntObjCaseInsensitive            = 0x00000040
-	ntObjDontReparse                = 0x00001000
-	ntSynchronize                   = 0x00100000
-	ntDelete                        = 0x00010000
-	ntFileListDirectory             = 0x00000001
-	ntFileReadData                  = 0x00000001
-	ntFileTraverse                  = 0x00000020
-	ntFileReadAttributes            = 0x00000080
-	ntFileShareRead                 = 0x00000001
-	ntFileShareWrite                = 0x00000002
-	ntFileShareDelete               = 0x00000004
-	ntFileDirectoryFile             = 0x00000001
-	ntFileSynchronousIO             = 0x00000020
-	ntFileNonDirectoryFile          = 0x00000040
-	ntFileOpenReparsePoint          = 0x00200000
-	winFileTypeDisk                 = 0x0001
-	winFileBasicInfoClass           = 0
-	winFileDispositionClass         = 4
-	winFileAttributeTagInfoClass    = 9
-	winFileIdInfoClass              = 18
-	winDriveRemovable               = 2
-	winDriveFixed                   = 3
-	winDriveCDROM                   = 5
-	winDriveRAMDisk                 = 6
-	winErrSharingViolation          = syscall.Errno(32)
-	winErrReparsePoint              = syscall.Errno(4390)
-	winErrCantAccessFile            = syscall.Errno(1920)
-	ntStatusReparsePointEncountered = uint32(0xC000050B)
-	ntStatusStoppedOnSymlink        = uint32(0x8000002D)
-	ntStatusStoppedOnSymlinkAlt     = uint32(0x80000603)
-	ntStatusNotAReparsePoint        = uint32(0xC0000275)
-	ntStatusFileIsADirectory        = uint32(0xC00000BA)
-	ntStatusNotADirectory           = uint32(0xC0000103)
-	filetimeEpochDiff100ns          = 116444736000000000
+	ntObjCaseInsensitive         = 0x00000040
+	ntObjDontReparse             = 0x00001000
+	ntSynchronize                = 0x00100000
+	ntDelete                     = 0x00010000
+	ntFileListDirectory          = 0x00000001
+	ntFileReadData               = 0x00000001
+	ntFileTraverse               = 0x00000020
+	ntFileReadAttributes         = 0x00000080
+	ntFileShareRead              = 0x00000001
+	ntFileShareWrite             = 0x00000002
+	ntFileShareDelete            = 0x00000004
+	ntFileDirectoryFile          = 0x00000001
+	ntFileSynchronousIO          = 0x00000020
+	ntFileNonDirectoryFile       = 0x00000040
+	ntFileOpenReparsePoint       = 0x00200000
+	winFileTypeDisk              = 0x0001
+	winFileBasicInfoClass        = 0
+	winFileDispositionClass      = 4
+	winFileAttributeTagInfoClass = 9
+	winFileIdInfoClass           = 18
+	winDriveRemovable            = 2
+	winDriveFixed                = 3
+	winDriveCDROM                = 5
+	winDriveRAMDisk              = 6
+	winErrSharingViolation       = syscall.Errno(32)
+	winErrReparsePoint           = syscall.Errno(4390)
+	winErrCantAccessFile         = syscall.Errno(1920)
+	ntStatusStoppedOnSymlink     = uint32(0x8000002D)
+	ntStatusStoppedOnSymlinkAlt  = uint32(0x80000603)
+	ntStatusNotAReparsePoint     = uint32(0xC0000275)
+	ntStatusFileIsADirectory     = uint32(0xC00000BA)
+	ntStatusNotADirectory        = uint32(0xC0000103)
+	filetimeEpochDiff100ns       = 116444736000000000
 )
 
 var (
@@ -55,6 +54,7 @@ var (
 	procRtlNtStatusToDosError       = ntdll.NewProc("RtlNtStatusToDosError")
 	kernel32                        = syscall.NewLazyDLL("kernel32.dll")
 	procGetDriveTypeW               = kernel32.NewProc("GetDriveTypeW")
+	procQueryDosDeviceW             = kernel32.NewProc("QueryDosDeviceW")
 	procGetFileType                 = kernel32.NewProc("GetFileType")
 	procGetFileInformationByHandleE = kernel32.NewProc("GetFileInformationByHandleEx")
 	procSetFileInformationByHandle  = kernel32.NewProc("SetFileInformationByHandle")
@@ -255,6 +255,37 @@ func ntOpenRelativeNoFollow(parent syscall.Handle, name string, access, sharing,
 	return h, nil
 }
 
+func openAnchorDontReparse(ntPath string) (syscall.Handle, uint32, error) {
+	h, status, err := ntOpenHandleRaw(
+		0,
+		ntPath,
+		winNtDirReadAccess,
+		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
+		ntFileDirectoryFile|ntFileSynchronousIO,
+		true,
+	)
+	return h, uint32(status), err
+}
+
+// queryDosDevice returns the current Object Manager target of a drive (`C:`).
+func queryDosDevice(drive string) (string, error) {
+	ptr, err := syscall.UTF16PtrFromString(drive)
+	if err != nil {
+		return "", err
+	}
+	var buf [1024]uint16
+	r1, _, callErr := procQueryDosDeviceW.Call(
+		uintptr(unsafe.Pointer(ptr)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	if r1 == 0 {
+		return "", callErr
+	}
+	// The first string is the current mapping; earlier ones follow it.
+	return syscall.UTF16ToString(buf[:]), nil
+}
+
 func openDirNoFollow(absDir string) (*os.File, error) {
 	anchor, segments, err := parseWindowsLocalDirPath(filepath.Clean(absDir))
 	if err != nil {
@@ -263,14 +294,7 @@ func openDirNoFollow(absDir string) (*os.File, error) {
 	if !isLocalDriveAnchor(anchor) {
 		return nil, ErrOutsideRoot
 	}
-	h, err := ntOpenHandle(
-		0,
-		`\??\`+anchor,
-		winNtDirReadAccess,
-		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
-		ntFileDirectoryFile|ntFileSynchronousIO,
-		true,
-	)
+	h, err := openWindowsDriveAnchor(anchor, openAnchorDontReparse, queryDosDevice)
 	if err != nil {
 		return nil, err
 	}
