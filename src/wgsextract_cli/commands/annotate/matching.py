@@ -5,7 +5,6 @@ import gzip
 import hashlib
 import json
 import os
-import re
 import sqlite3
 import stat
 import sys
@@ -30,7 +29,7 @@ from wgsextract_cli.core import variant_confidence as vc
 from wgsextract_cli.core._resource_budget import bcftools_thread_args
 from wgsextract_cli.core.conversion_evidence import fd_change_time
 from wgsextract_cli.core.csq_alleles import split_origin
-from wgsextract_cli.core.dependency_checks import get_tool_version
+from wgsextract_cli.core.dependency_checks import bcftools_at_least, get_tool_version
 from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.imputed_vcf import IMPUTED_TAG
@@ -52,6 +51,9 @@ from wgsextract_cli.core.variant_table import parse_header
 from wgsextract_cli.core.vcf_output import _UPPERCASE
 
 from .matching_tables import select_snv_rows, write_table
+
+# Retain the former name for pickle compatibility.
+_bcftools_at_least = bcftools_at_least
 
 _CLINICAL_TAGS = (ce.IDENTITY, ce.STARS, ce.TIER, ce.GERMLINE)
 _REF_BLOCK_ALTS = frozenset({".", "<NON_REF>", "<*>"})
@@ -218,12 +220,6 @@ def _write_vcf(
     return records_written, has_multiallelic
 
 
-def _bcftools_at_least(major: int, minor: int) -> bool:
-    version = get_tool_version("bcftools") or ""
-    match = re.match(r"bcftools (\d+)\.(\d+)", version)
-    return bool(match and (int(match[1]), int(match[2])) >= (major, minor))
-
-
 def _sort_command(
     source: str,
     output: str,
@@ -234,10 +230,10 @@ def _sort_command(
 ) -> list[str]:
     sort_dir = str(Path(work, "sort"))
     cmd = ["bcftools", "sort"]
-    if int(threads) > 1 and _bcftools_at_least(1, 25):
+    if int(threads) > 1 and bcftools_at_least(1, 25):
         cmd.extend(bcftools_thread_args(threads))
     cmd.extend(["-T", sort_dir, "-Oz"])
-    if write_index and _bcftools_at_least(1, 19):
+    if write_index and bcftools_at_least(1, 19):
         cmd.append("-W")
     cmd.extend(["-o", output, source])
     return cmd
@@ -369,7 +365,7 @@ def _normalize_query(
     stages.append(
         ["bcftools", "norm", "-m", "-any", "--old-rec-tag", SPLIT_TAG, "-Ou", "-"]
     )
-    if _bcftools_at_least(1, 25):
+    if bcftools_at_least(1, 25):
         stages.append(["bcftools", "norm", "-f", reference, "-c", "eC", "-Ou", "-"])
     else:
         stages.append(["bcftools", "norm", "-f", reference, "-c", "e", "-Ov", "-"])

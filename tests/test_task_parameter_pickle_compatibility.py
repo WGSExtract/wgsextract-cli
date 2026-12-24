@@ -1796,20 +1796,22 @@ def test_2836_former_matching_pickles_and_runtime_bindings(name: str) -> None:
     from typing import get_type_hints
 
     from wgsextract_cli.commands.annotate import matching
+    from wgsextract_cli.core import dependency_checks
 
+    owner = dependency_checks if name == "_bcftools_at_least" else matching
     moved = getattr(matching, name)
     legacy = pickle.loads(
         ("cwgsextract_cli.commands.vcf.matching\n" + name + "\n.").encode()
     )
     assert legacy is moved
-    assert moved.__module__ == "wgsextract_cli.commands.annotate.matching"
+    assert moved.__module__ == owner.__name__
     assert pickle.loads(pickle.dumps(moved)) is moved
     assert get_type_hints(moved) == {
         key: type(None) if annotation is None else annotation
         for key, annotation in moved.__annotations__.items()
     }
     implementation = getattr(moved, "__wrapped__", moved)
-    assert implementation.__globals__ is vars(matching)
+    assert implementation.__globals__ is vars(owner)
 
 
 @pytest.mark.parametrize(
