@@ -3,11 +3,39 @@
 package confined
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestReopenWindowsRootRequiresCompleteIdentity(t *testing.T) {
+	path := t.TempDir()
+	pin, err := StatPath(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := reopenWindowsRoot(path, pin)
+	if err != nil {
+		t.Fatalf("reopening the pinned directory: %v", err)
+	}
+	_ = root.Close()
+
+	distinct := pin
+	distinct.Ino128 = "340282366920938463463374607431768211455"
+	unknown := pin
+	unknown.Ino128Unavailable = true
+	for _, invalid := range []FileMeta{distinct, unknown} {
+		root, err := reopenWindowsRoot(path, invalid)
+		if root != nil {
+			_ = root.Close()
+		}
+		if !errors.Is(err, ErrSymlink) {
+			t.Errorf("reopen accepted an unverified directory: %v", err)
+		}
+	}
+}
 
 func TestOpenDirNoFollowReadDirAndMetaWindows(t *testing.T) {
 	root := t.TempDir()

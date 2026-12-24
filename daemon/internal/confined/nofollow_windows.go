@@ -436,7 +436,11 @@ func openVerifiedWindowsRoot(parent *os.File) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, err := os.OpenRoot(parent.Name())
+	return reopenWindowsRoot(parent.Name(), parentMeta)
+}
+
+func reopenWindowsRoot(path string, parentMeta FileMeta) (*os.Root, error) {
+	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +452,7 @@ func openVerifiedWindowsRoot(parent *os.File) (*os.Root, error) {
 	}
 	dotMeta, merr := fileHandleMeta(dot)
 	_ = dot.Close()
-	if merr != nil || dotMeta.Dev != parentMeta.Dev || dotMeta.Ino != parentMeta.Ino {
+	if merr != nil || !dotMeta.SameObject(parentMeta) {
 		_ = root.Close()
 		return nil, ErrSymlink
 	}

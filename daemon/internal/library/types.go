@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -577,7 +578,19 @@ func PathID(path string) string {
 // FileGeneration computes the canonical per-file generation hash:
 // sha256(encoded_json([file.ID, stamp])).hexdigest().
 func FileGeneration(fileID string, stamp FileStamp) string {
-	raw := encodePythonCanonicalJSON([]any{fileID, stamp.PythonTuple()})
+	if stamp.Ino128Unavailable {
+		return ""
+	}
+	// Preserve existing POSIX and NTFS tokens; only wider IDs use the exact tuple.
+	var identity any = stamp.PythonTuple()
+	if stamp.Ino128 != "" {
+		exact, ok := stamp.PythonIdentityTuple()
+		if !ok {
+			return ""
+		}
+		identity = exact
+	}
+	raw := encodePythonCanonicalJSON([]any{fileID, identity})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -631,6 +644,15 @@ func writePythonJSON(buf *bytes.Buffer, v any) {
 				buf.WriteByte(',')
 			}
 			buf.WriteString(strconv.FormatInt(n, 10))
+		}
+		buf.WriteByte(']')
+	case [5]json.Number:
+		buf.WriteByte('[')
+		for i, n := range val {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			buf.WriteString(string(n))
 		}
 		buf.WriteByte(']')
 	case []any:

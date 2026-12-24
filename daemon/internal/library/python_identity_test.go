@@ -1,13 +1,36 @@
 package library
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestFileGenerationUsesCompleteIdentityWithoutChangingOldTokens(t *testing.T) {
+	stamp := mainNTFSStamp()
+	const fileID = "file"
+	check := func(wantJSON string) {
+		t.Helper()
+		if got, want := FileGeneration(fileID, stamp), fmt.Sprintf("%x", sha256.Sum256([]byte(wantJSON))); got != want {
+			t.Errorf("generation for %s = %s, want %s", wantJSON, got, want)
+		}
+	}
+	check(`["file",[-4439149020015135729,-9223372036854775807,7,100,300]]`)
+	stamp.Ino128 = "20614310289346718769086466"
+	check(`["file",[14007595053694415887,20614310289346718769086466,7,100,300]]`)
+	stamp.Ino128 = "20614310289346718769086467"
+	check(`["file",[14007595053694415887,20614310289346718769086467,7,100,300]]`)
+	stamp.Ino128 = ""
+	stamp.Ino128Unavailable = true
+	if got := FileGeneration(fileID, stamp); got != "" {
+		t.Errorf("unavailable identity must not produce a generation from a legacy index, got %q", got)
+	}
+}
 
 func TestPythonIdentityTupleExactUnsignedFileIDs(t *testing.T) {
 	for _, inode := range []string{"20614310289346718769086466", "9223372036854775809"} {

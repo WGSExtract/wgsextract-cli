@@ -87,8 +87,7 @@ type DetectedPhoto struct {
 	MtimeMs     int64
 	ETag        string
 	Removable   bool
-	Dev         uint64
-	Ino         uint64
+	id          confined.ObjectID
 	CtimeNs     int64
 	BirthTimeNs int64
 }
@@ -186,11 +185,14 @@ func SniffImageType(head []byte) string {
 
 // PhotoETag computes the stable 32-hex content-version token matching photo_etag() in Python.
 func PhotoETag(meta confined.FileMeta) string {
+	if !meta.ObjectID().Valid() {
+		return ""
+	}
 	identityNs := meta.BirthTimeNs
 	if identityNs == 0 {
 		identityNs = meta.CtimeNs
 	}
-	version := fmt.Sprintf("(%d, %d, %d, %d, %d)", meta.Dev, meta.Ino, meta.Size, meta.MtimeNs, identityNs)
+	version := fmt.Sprintf("(%d, %s, %d, %d, %d)", meta.Dev, meta.FileIDText(), meta.Size, meta.MtimeNs, identityNs)
 	sum := sha256.Sum256([]byte(version))
 	return hex.EncodeToString(sum[:])[:32]
 }
@@ -454,7 +456,7 @@ func detectPersonPhotoInDirFD(
 			if merr != nil || !om.IsRegular || om.IsOnlineOnly || om.Size <= 0 || om.Size > MaxPhotoBytes {
 				return confined.ErrNotRegular
 			}
-			if om.Dev != meta.Dev || om.Ino != meta.Ino || om.Size != meta.Size || om.MtimeNs != meta.MtimeNs {
+			if !om.SameObject(meta) || om.Size != meta.Size || om.MtimeNs != meta.MtimeNs {
 				return confined.ErrNotRegular
 			}
 			buf := make([]byte, PhotoSniffBytes)
@@ -482,8 +484,7 @@ func detectPersonPhotoInDirFD(
 			MtimeMs:     openMeta.MtimeNs / 1_000_000,
 			ETag:        PhotoETag(openMeta),
 			Removable:   isUploadPhotoName(cand.name),
-			Dev:         openMeta.Dev,
-			Ino:         openMeta.Ino,
+			id:          openMeta.ObjectID(),
 			CtimeNs:     openMeta.CtimeNs,
 			BirthTimeNs: openMeta.BirthTimeNs,
 		}
@@ -701,7 +702,7 @@ func (s *Service) OpenPersonPhoto(ctx context.Context, personID string, snapOpts
 			_ = f.Close()
 			return confined.ErrNotRegular
 		}
-		if meta.Dev != detected.Dev || meta.Ino != detected.Ino || meta.Size != detected.SizeBytes ||
+		if !detected.id.Valid() || meta.ObjectID() != detected.id || meta.Size != detected.SizeBytes ||
 			meta.MtimeNs != detected.MtimeNs || PhotoETag(meta) != detected.ETag {
 			_ = f.Close()
 			return errPhotoChanged
@@ -721,7 +722,7 @@ func (s *Service) OpenPersonPhoto(ctx context.Context, personID string, snapOpts
 			return serr
 		}
 		afterMeta, aerr := confined.FileHandleMeta(f)
-		if aerr != nil || afterMeta.Dev != meta.Dev || afterMeta.Ino != meta.Ino ||
+		if aerr != nil || !afterMeta.SameObject(meta) ||
 			afterMeta.Size != meta.Size || afterMeta.MtimeNs != meta.MtimeNs || afterMeta.CtimeNs != meta.CtimeNs {
 			_ = f.Close()
 			return errPhotoChanged
@@ -789,7 +790,8 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 		return nil, mapPhotoWriteError(werr, "Could not save person photo.")
 	}
 	savedMeta, serr := confined.StatChildNoFollow(dirFD, targetName)
-	if serr != nil || savedMeta.IsSymlink || !savedMeta.IsRegular {
+	savedID, hasSavedID := savedMeta.CompleteID()
+	if serr != nil || savedMeta.IsSymlink || !savedMeta.IsRegular || !hasSavedID {
 		return nil, &APIError{Status: http.StatusInternalServerError, Code: "io_error", Message: "Could not verify saved person photo."}
 	}
 
@@ -802,8 +804,7 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 		MtimeMs:     savedMeta.MtimeNs / 1_000_000,
 		ETag:        PhotoETag(savedMeta),
 		Removable:   true,
-		Dev:         savedMeta.Dev,
-		Ino:         savedMeta.Ino,
+		id:          savedID,
 		CtimeNs:     savedMeta.CtimeNs,
 		BirthTimeNs: savedMeta.BirthTimeNs,
 	}
@@ -946,8 +947,8 @@ func isSameDetectedPhoto(detected *DetectedPhoto, saved DetectedPhoto) bool {
 	return detected != nil &&
 		strings.EqualFold(detected.RelPath, saved.RelPath) &&
 		detected.MediaType == saved.MediaType &&
-		detected.Dev == saved.Dev &&
-		detected.Ino == saved.Ino &&
+		saved.id.Valid() &&
+		detected.id == saved.id &&
 		detected.SizeBytes == saved.SizeBytes &&
 		detected.MtimeNs == saved.MtimeNs &&
 		detected.ETag == saved.ETag
