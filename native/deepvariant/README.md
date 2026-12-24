@@ -831,7 +831,10 @@ errors rather than falling back to original reads. Indexed FASTA errors carry
 the path and region, and short fetches are rejected before entering the cache.
 Other make_examples reference fetches already use fatal `ValueOrDie` checks.
 Missing alignment/PON contigs and out-of-range realigner windows retain their
-previous skip or unchanged-read result; they are not I/O errors.
+previous skip or unchanged-read result; they are not I/O errors. Alignment
+presence checks use htslib's lookup, including `@SQ AN:` aliases, just like
+Query. This preserves standalone behavior; the CLI still checks primary
+alignment contig names against the reference dictionary.
 
 Run this Linux release regression alongside the write-error regressions above:
 

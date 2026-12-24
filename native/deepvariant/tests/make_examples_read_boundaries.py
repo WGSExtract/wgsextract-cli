@@ -78,6 +78,20 @@ def fixture(root: Path, samtools: str) -> None:
             [samtools, "sort", "-o", str(bam), str(sam)], check=True, timeout=30
         )
         subprocess.run([samtools, "index", str(bam)], check=True, timeout=30)
+    header = subprocess.check_output(
+        [samtools, "view", "-H", str(root / "reads.bam")], text=True, timeout=30
+    )
+    alias_header = root / "aliases.header.sam"
+    alias_header.write_text(header.replace("SN:chr1\t", "SN:1\tAN:chr1\t"))
+    alias_bam = root / "aliases.bam"
+    with alias_bam.open("wb") as output:
+        subprocess.run(
+            [samtools, "reheader", "-P", str(alias_header), str(root / "reads.bam")],
+            stdout=output,
+            check=True,
+            timeout=30,
+        )
+    subprocess.run([samtools, "index", str(alias_bam)], check=True, timeout=30)
     (root / "ends.bed").write_text(
         "chr1\t0\t80\nchr1\t1120\t1200\nchrM\t0\t80\nchrM\t1120\t1200\nchr2\t0\t60\n"
     )
@@ -134,6 +148,7 @@ def main() -> None:
         for case, ref, reads, regions in (
             ("ends", "ref", "reads", ""),
             ("dictionary-subset", "missing", "reads", ""),
+            ("aliases", "ref", "aliases", ""),
             ("unmapped", "ref", "unmapped", ""),
             ("bed", "ref", "reads", str(root / "ends.bed")),
             (
@@ -194,6 +209,7 @@ def main() -> None:
         for case, ref, reads, regions in (
             ("trio-ends", "ref", "reads", ""),
             ("trio-subset", "missing", "reads", ""),
+            ("trio-aliases", "ref", "aliases", ""),
             ("trio-unmapped", "ref", "unmapped", ""),
             ("trio-bed", "ref", "reads", str(root / "ends.bed")),
             (

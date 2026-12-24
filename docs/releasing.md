@@ -399,6 +399,8 @@ never become the latest release:
   `WGSE_DEEPVARIANT_VERSION` in `native/deepvariant/CMakeLists.txt` when the
   package changes, and keep `packaging/wgse-deepvariant/recipe.yaml` and
   `packaging/windows/recipes/wgse-deepvariant/recipe.yaml` at the same version.
+  The standalone `native/deepvariant/windows/build.py` reads this CMake version;
+  `tests/test_deepvariant_build_versions.py` checks that all build versions agree.
   Build and qualify the common patches together with the Windows patches before
   any Windows release. Run the [manual postprocess release gates](../native/deepvariant/README.md#postprocess-release-gates-042)
   before publication; installed-package smoke alone is not sufficient.

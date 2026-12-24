@@ -1,11 +1,10 @@
 --- a/deepvariant/native/make_examples_main.cc
 +++ b/deepvariant/native/make_examples_main.cc
-@@ -1282,6 +1282,14 @@
+@@ -1282,6 +1282,13 @@
  //
  // If a candidate's position is not in the PON, sets ref=1.0, all alts=0.0
  // (same as Python's fallback when population_vcf_reader is None).
-+template <typename Reader>
-+static bool HasContig(const Reader& reader, const std::string& name) {
++static bool HasContig(const nucleus::VcfReader& reader, const std::string& name) {
 +  for (const auto& contig : reader.Header().contigs()) {
 +    if (contig.name() == name) return true;
 +  }
@@ -15,7 +14,7 @@
  static void FillAlleleFrequencyFromPon(
      std::vector<DeepVariantCall>& candidates,
      nucleus::VcfReader& pon_reader) {
-@@ -1300,14 +1308,19 @@
+@@ -1300,14 +1307,19 @@
      range.set_start(v.start());
      range.set_end(v.end());
 
@@ -37,11 +36,11 @@
        if (pon_v.reference_bases() != v.reference_bases()) continue;
 
        // Find AF INFO field (per-allele, one value per ALT in PON entry).
-@@ -1717,19 +1730,23 @@
+@@ -1717,19 +1729,23 @@
        const bool realigner_enabled = absl::GetFlag(FLAGS_realigner_enabled);
        for (int s = 0; s < n_samples; ++s) {
          if (!ctx[s].sam_reader) continue;
-+        if (!HasContig(*ctx[s].sam_reader, region.reference_name())) {
++        if (!ctx[s].sam_reader->HasContig(region.reference_name())) {
 +          LOG(WARNING) << "No alignment contig " << region.reference_name()
 +                       << " in " << opts.sample_options(s).reads_filenames(0)
 +                       << "; skipping region";
@@ -68,11 +67,11 @@
            raw_reads.push_back(tmp_read);
          }
          reads_iter->Release().IgnoreError();
-@@ -2131,13 +2148,16 @@
+@@ -2131,13 +2147,16 @@
 
      // Query reads.
      DV_SIGNPOST_INTERVAL_BEGIN(BamQuery, region_str.c_str());
-+    if (!HasContig(*sam_reader, region.reference_name())) {
++    if (!sam_reader->HasContig(region.reference_name())) {
 +      LOG(WARNING) << "No alignment contig " << region.reference_name()
 +                   << " in " << reads_path << "; skipping region " << region_str;
 +      DV_SIGNPOST_INTERVAL_END(BamQuery);
@@ -91,7 +90,7 @@
      auto& reads_iter = reads_or.ValueOrDie();
 
      // Collect reads into a vector (AlleleCounter needs random access).
-@@ -2145,7 +2165,9 @@
+@@ -2145,7 +2164,9 @@
      nucleus::genomics::v1::Read tmp_read;
      while (true) {
        auto next = reads_iter->Next(&tmp_read);
@@ -233,3 +232,28 @@
    auto left = deepvariant::TFRecordReader::New(argv[2]);
    auto right = deepvariant::TFRecordReader::New(argv[3]);
    CHECK(left && right);
+--- a/third_party/nucleus/io/sam_reader.h
++++ b/third_party/nucleus/io/sam_reader.h
+@@ -149,6 +149,9 @@
+   StatusOr<std::shared_ptr<SamIterable>> Query(
+       const nucleus::genomics::v1::Range& region) const;
+
++  // Uses Query's htslib lookup, including @SQ AN alternative names.
++  bool HasContig(const std::string& name) const;
++
+   // Returns True if this SamReader loaded an index file.
+   bool HasIndex() const { return idx_ != nullptr; }
+
+--- a/third_party/nucleus/io/sam_reader.cc
++++ b/third_party/nucleus/io/sam_reader.cc
+@@ -1069,6 +1069,10 @@
+       MakeIterable<SamFullFileIterable>(this, fp_, header_));
+ }
+
++bool SamReader::HasContig(const std::string& name) const {
++  return bam_name2id(header_, name.c_str()) >= 0;
++}
++
+ StatusOr<std::shared_ptr<SamIterable>> SamReader::Query(
+     const Range& region) const {
+   if (fp_ == nullptr)

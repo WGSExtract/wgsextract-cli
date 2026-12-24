@@ -13,6 +13,19 @@ PORT_SHA = "a66c61c564752faf58fba086d0ff971124d4c6cfa66555b0ef0746003e341d9b"
 SSW_SHA = "b294c0cb6f0f3d578db11b4112a88b20583b9d4190b0a9cf04d83bb6a8704d9a"
 
 
+def native_version(cmake: Path) -> str:
+    """Use the package version for standalone builds too."""
+    source = cmake.read_text(encoding="utf-8")
+    match = re.search(
+        r"^set\(WGSE_DEEPVARIANT_VERSION ([0-9]+\.[0-9]+\.[0-9]+)\)$",
+        source,
+        re.MULTILINE,
+    )
+    if match is None:
+        raise ValueError(f"Missing WGSE_DEEPVARIANT_VERSION in {cmake}")
+    return match[1]
+
+
 def extract(archive: Path, sha: str, dest: Path) -> None:
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != sha:
@@ -108,7 +121,7 @@ def main() -> None:
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG",
             "-DBUILD_TESTING=OFF",
-            "-DDV_VERSION=0.4.1",
+            f"-DDV_VERSION={native_version(HERE.parent / 'CMakeLists.txt')}",
             "-DDV_SOURCE_ID=0b7b9c57+wgse-windows-research",
         ],
         check=True,
