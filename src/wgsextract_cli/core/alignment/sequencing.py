@@ -309,11 +309,8 @@ def _detect_platform(
     return platform, method
 
 
-@lru_cache(maxsize=128)
-def _first_read_name(
-    path: str, reference: str | None, size: int, mtime: int, ctime: int
-) -> str:
-    """Cache successful reads by file revision, never a failed decode."""
+def _first_read_name(path: str, reference: str | None) -> str:
+    """Read one record rather than caching a name by unreliable timestamps."""
     with checking("read names", path):
         result = run_command(
             [
@@ -352,7 +349,7 @@ def _input_platform(
             known = len(platforms) == 1 and platforms[0] in _PLATFORMS.values()
             return platforms[0] if known else None, _READ_GROUPS, None
         try:
-            qname = _first_read_name(path, reference, size, mtime, ctime)
+            qname = _first_read_name(path, reference)
         except ProbeError as error:
             if strict and path.lower().endswith(".cram"):
                 raise WGSExtractError(

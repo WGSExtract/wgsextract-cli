@@ -434,6 +434,31 @@ def test_fastq_platform_refreshes_after_same_size_rewrite_on_windows(tmp_path):
     assert resolve_platform(None, str(path)) == "pacbio"
 
 
+@needs_tools("samtools")
+def test_bam_read_name_refreshes_after_same_size_rewrite(tmp_path: Path) -> None:
+    path = tmp_path / "reads.bam"
+    sam = path.with_suffix(".sam")
+
+    def write_bam(qname: str) -> None:
+        sam.write_text(
+            f"@HD\tVN:1.6\n{qname}\t4\t*\t0\t0\t*\t*\t0\t0\tA\tI\n",
+            encoding="utf-8",
+        )
+        run_command(["samtools", "view", "--no-PG", "-u", "-o", path, sam])
+
+    write_bam("6f83796f-2ae2-43de-ac1a-e7b35db8c03d")
+    before = path.stat()
+    # Hold the reported ctime constant, as on Windows and coarse filesystems.
+    key = (str(path), None, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+    assert sequencing._input_platform(*key)[0] == "ont"
+
+    write_bam("m12345_123456_123456_s1/12345678/ccs")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = path.stat()
+    assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    assert sequencing._input_platform(*key)[0] == "pacbio"
+
+
 def test_1070_sampling_is_bounded_even_when_later_reads_differ(tmp_path):
     path = tmp_path / "reads.fq.gz"
     seq = b"A" * 1000
