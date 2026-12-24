@@ -65,9 +65,7 @@ def _download_file(
 def _file_digest(path: Path, algorithm: str) -> str:
     digest = hashlib.new(algorithm, usedforsecurity=False)
     with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(handle, lambda: digest).hexdigest()
 
 
 def _verify_digest(
@@ -84,48 +82,6 @@ def _verify_digest(
         )
 
 
-def _verified_checksum_path(path: Path, checksum: str | None) -> Path:
-    suffix = checksum.lower().strip() if checksum else "unchecked"
-    return path.with_name(f".{path.name}.{suffix}.verified")
-
-
-def _write_verified_md5_marker(path: Path, marker_path: Path, md5: str) -> None:
-    stat = path.stat()
-    marker_path.write_text(
-        "\n".join(
-            [
-                md5.lower().strip(),
-                f"size={stat.st_size}",
-                f"mtime_ns={stat.st_mtime_ns}",
-            ]
-        )
-        + "\n",
-        encoding="ascii",
-        newline="\n",
-    )
-
-
-def _has_current_verified_md5_marker(path: Path, marker_path: Path, md5: str) -> bool:
-    if not marker_path.exists():
-        return False
-    try:
-        lines = marker_path.read_text(encoding="ascii").splitlines()
-        values = {
-            key: value
-            for line in lines
-            if "=" in line
-            for key, value in [line.split("=", 1)]
-        }
-        stat = path.stat()
-    except OSError:
-        return False
-    return (
-        lines[:1] == [md5.lower().strip()]
-        and values.get("size") == str(stat.st_size)
-        and values.get("mtime_ns") == str(stat.st_mtime_ns)
-    )
-
-
 def _cached_remote_dataset_file(remote: BenchmarkRemoteFile, cache_root: Path) -> Path:
     path = cache_root / remote.filename
     if not remote.md5:
@@ -134,55 +90,42 @@ def _cached_remote_dataset_file(remote: BenchmarkRemoteFile, cache_root: Path) -
         else:
             _download_file(remote.url, path)
         return path
-    checksum_hint = f"md5:{remote.md5.lower().strip()}" if remote.md5 else None
-    verified_path = _verified_checksum_path(path, remote.md5)
-    if (
-        path.exists()
-        and remote.md5
-        and _has_current_verified_md5_marker(path, verified_path, remote.md5)
-    ):
-        store_download_in_dev_cache(remote.url, path, checksum_hint=checksum_hint)
-        return path
-    if path.exists() and remote.md5:
+    expected_md5 = remote.md5.lower().strip()
+    checksum_hint = f"md5:{expected_md5}"
+    if path.exists():
+        # Old .verified markers describe size and mtime, not the current bytes.
         try:
-            _verify_digest(path, "md5", remote.md5)
+            _verify_digest(path, "md5", expected_md5)
         except WGSExtractError as exc:
             logging.warning("Discarding cached benchmark file: %s", exc)
             path.unlink()
         else:
-            _write_verified_md5_marker(path, verified_path, remote.md5)
             store_download_in_dev_cache(remote.url, path, checksum_hint=checksum_hint)
             return path
-    if not path.exists():
-        expected_md5 = remote.md5.lower().strip() if remote.md5 else None
-        if restore_cached_download(
+    if restore_cached_download(
+        remote.url,
+        path,
+        checksum_hint=checksum_hint,
+        verify=(
+            (lambda staged: _file_digest(staged, "md5") == expected_md5)
+            if expected_md5
+            else None
+        ),
+    ):
+        return path
+    try:
+        _download_file(
             remote.url,
             path,
-            checksum_hint=checksum_hint,
-            verify=(
-                (lambda staged: _file_digest(staged, "md5") == expected_md5)
+            verify_checksum=(
+                (lambda staged: _verify_digest(staged, "md5", expected_md5, path))
                 if expected_md5
                 else None
             ),
-        ):
-            if remote.md5:
-                _write_verified_md5_marker(path, verified_path, remote.md5)
-            return path
-        try:
-            _download_file(
-                remote.url,
-                path,
-                verify_checksum=(
-                    (lambda staged: _verify_digest(staged, "md5", expected_md5, path))
-                    if expected_md5
-                    else None
-                ),
-            )
-        except DownloadChecksumError:
-            drop_cached_download(remote.url, path, checksum_hint=None)
-            raise
-    if remote.md5:
-        _write_verified_md5_marker(path, verified_path, remote.md5)
+        )
+    except DownloadChecksumError:
+        drop_cached_download(remote.url, path, checksum_hint=None)
+        raise
     store_download_in_dev_cache(remote.url, path, checksum_hint=checksum_hint)
     return path
 
