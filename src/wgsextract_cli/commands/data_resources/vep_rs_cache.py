@@ -420,7 +420,10 @@ def build_vep_rs_cache(params: DataGetParams, mirror_root: str) -> None:
 
     inputs, sources = _sources(mirror_root, params, work)
     estimate = estimate_vep_download(
-        str(engine_root), params.variations and "vcfs" in inputs, params.assembly
+        str(engine_root),
+        params.variations and "vcfs" in inputs,
+        params.assembly,
+        species=params.species,
     )
     preflight_resources(lambda: estimate)
     disk = estimate.resources[0]
@@ -467,12 +470,7 @@ def build_vep_rs_cache(params: DataGetParams, mirror_root: str) -> None:
                 "--variation-dumps", str(inputs["variation"]),
             ]  # fmt: skip
         logging.info("Building the vep-rs cache (vep-cache-builder)")
-        if (
-            variations
-            and params.species == "homo_sapiens"
-            and params.assembly == "GRCh38"
-            and estimate.resources[1].status == "LOW"
-        ):
+        if estimate.build_in_batches:
             logging.info(
                 "Building transcripts in chromosome groups before known variants"
             )

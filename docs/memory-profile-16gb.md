@@ -148,7 +148,7 @@ batch within the chosen engine when possible.
 | [Native DeepVariant](apple-silicon-16gb.md#native-deepvariant), WGS | Batch 512 on a 16 GiB Mac, 256 on supported Linux x64. Smaller positive `--batch-size` accepted. | M1 v0.1.1 chr20: 2.244 GB inference RSS, **6.557 GB footprint**, 172.30 s inference, 408.93 s total | Whole hs38, four threads: 8 GiB at 512, 6.05 GiB at 256 down to 1 | Tight. Postprocessing sets the lower bound here. Adding gVCF costs about 5 bytes per called base more. |
 | [Docker DeepVariant](deepvariant-arm64.md#resident-memory-diagnosis-and-optional-mitigation), ARM64 | Batch 1024 → 256. Lower `-t` too. | chr20: 25.72 → 7.61 GiB inference RSS; 539.25 → 537.12 s pipeline, identical VCF body | Inference plus driver 33 → 10.5 GiB; allow 2 GiB per concurrent shard plus driver | Default does not fit. Batch 256 alone still exceeds the target estimate. |
 | [Clair3](resource_estimates.md#clair3-on-the-gpu), ONT | CPU or Apple MPS, four threads → one. CUDA is separate. | 32 GiB M1 Pro, serial primary contigs with gVCF: CPU 8.47 GiB tree, 687 min; MPS 8.46 GiB, 501 min. CUDA whole genome: 15.2 GiB host, 2.5 h | 16 GiB warning on all paths, from CUDA | Marginal even per contig. No proof of fit for a single CPU or MPS invocation. CUDA exceeds target. |
-| [VEP cache build](vep-engines.md#speed-memory-and-disk), GRCh38 | vep-rs with known variants → `--no-variations` | 11 GB, 80 min → 8.5 GB, 2 min after downloads | 12 GiB either way | Full build exceeds target. Reuse a compatible cache. Omitting variants changes the data. |
+| [VEP cache build](vep-engines.md#building-the-full-grch38-cache-with-8-gib-free), human GRCh38 | vep-rs with known variants, single pass → staged | 10 GiB cap: 9.12 → 4.92 GiB anonymous memory, 71.6 → 73.7 min | 12 GiB → 8 GiB when less than 12 GiB is available | The staged build passed an 8 GiB cap with no swap in 74.8 min. All cache files matched the single-pass build. |
 | `annotate vep` | vep-rs → fewer forks; Ensembl is a different engine | HG002 5.3M calls, six threads: 7.5 GB, 8.8 min; Ensembl: 1.4 GB, 214 min | 8 GiB / 1.5 GiB | Little margin for vep-rs. Lowering forks does not unload earlier chromosomes. |
 
 `core/_resource_callers.py` takes the largest DeepVariant stage plus 1 GiB,
@@ -169,18 +169,18 @@ dosages and probabilities.
 ## What still needs testing
 
 The 3 GiB jobs could not cover whole-reference mapping, GATK's 6 GiB
-worker budget, DeepVariant, Clair3 or the full vep-rs cache build. The
+worker budget, DeepVariant or Clair3. The
 Linux account lacked Docker access, and the development build of native
 ARM Linux DeepVariant is not a selectable engine at this revision.
-ClinVar measurements do not predict VEP use. We left estimates and
-scientific defaults unchanged.
+ClinVar measurements do not predict VEP use. The later
+[full vep-rs comparison](vep-engines.md#building-the-full-grch38-cache-with-8-gib-free)
+used separate 8 and 10 GiB limits.
 
 Follow-ups to [#2976 (16 GB qualification)](https://github.com/WGSExtract/wgsextract-cli/issues/2976):
 
 - [#3042: stage CPU mapping, duplicate marking and sorting](https://github.com/WGSExtract/wgsextract-cli/issues/3042).
 - [#3040: bound minimap2 mapping buffers with a saved index](https://github.com/WGSExtract/wgsextract-cli/issues/3040).
 - [#3043: qualify a smaller ARM64 DeepVariant batch](https://github.com/WGSExtract/wgsextract-cli/issues/3043).
-- [#3041: build the full VEP cache within budget](https://github.com/WGSExtract/wgsextract-cli/issues/3041).
 
 Repeat at 8 and 10 GiB with automatic thread selection, recording
 whole-job memory, memory pressure and swap traffic. Compare decoded output
