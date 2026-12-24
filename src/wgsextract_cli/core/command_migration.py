@@ -27,7 +27,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path, PurePath
 from types import MappingProxyType
-from typing import Any
+from typing import Any, BinaryIO
 
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.paths import is_reparse_link
@@ -768,19 +768,85 @@ def _marker_bytes(path: Path) -> bytes | None:
     """The marker's content, or None only if there is no such file.
 
     Retries, because another process replacing the file looks like a failed read."""
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+
     for attempt in range(_MARKER_READ_ATTEMPTS):
         if attempt:
             time.sleep(0.05)
         try:
-            os.lstat(path)
-        except (FileNotFoundError, NotADirectoryError):
-            return None
-        except OSError as exc:
-            raise _unreadable_marker(path, exc.strerror or str(exc)) from exc
-        raw = _read_regular_file_bytes(path, max_bytes=_MAX_MARKER_READ_BYTES)
-        if raw is not None:
-            return raw
+            return _read_anchored_marker(path)
+        except OnlineOnlyError:
+            raise _unreadable_marker(
+                path, "it is stored online only; download it first"
+            ) from None
+        except (OSError, ValueError, RuntimeError):
+            continue
     raise _unreadable_marker(path, "not a readable file, or too large")
+
+
+def _read_anchored_marker(path: Path) -> bytes | None:
+    """Resolve the marker's folder once, then open that path from the drive root
+    without following links, so a link swapped in for a parent can't redirect the
+    read. The marker itself is never followed. None if there is no such file."""
+    from wgsextract_cli.core.folder_scope import open_anchored_root_fd
+
+    try:
+        root = path.parent.resolve(strict=True)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if not root.is_dir():
+        return None
+    if sys.platform == "win32":
+        from wgsextract_cli.core.windows_no_reparse import (
+            on_local_drive,
+            open_windows_viewer,
+        )
+
+        if not on_local_drive(root):
+            # Network folders can't be opened component by component.
+            anchored = root / path.name
+            if not os.path.lexists(anchored):
+                return None
+            raw = _read_regular_file_bytes(anchored, max_bytes=_MAX_MARKER_READ_BYTES)
+            if raw is None:
+                raise OSError(f"Not a readable file: {path}")
+            return raw
+        try:
+            with open_windows_viewer(
+                root,
+                (path.name,),
+                share_write=True,
+                share_delete=True,
+                check_offline=True,
+            ) as stream:
+                return _bounded_marker(stream, path)
+        except FileNotFoundError:
+            return None
+    folder = open_anchored_root_fd(root)
+    assert folder is not None
+    try:
+        try:
+            info = os.stat(path.name, dir_fd=folder, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f"Not a regular file: {path}")
+        fd = os.open(
+            path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder
+        )
+        with os.fdopen(fd, "rb") as stream:
+            return _bounded_marker(stream, path)
+    finally:
+        os.close(folder)
+
+
+def _bounded_marker(stream: BinaryIO, path: Path) -> bytes:
+    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        raise OSError(f"Not a regular file: {path}")
+    raw = stream.read(_MAX_MARKER_READ_BYTES + 1)
+    if len(raw) > _MAX_MARKER_READ_BYTES:
+        raise OSError(f"Too large: {path}")
+    return raw
 
 
 def _unreadable_marker(path: Path, reason: str) -> UnreadableMarkerError:
@@ -947,10 +1013,7 @@ def _in_progress_path(marker: Path) -> Path:
 
 def _read_in_progress_roots(path: Path) -> set[str] | None:
     """Read roots from an interrupted rewrite marker, or None if unreadable."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    data = _stored_marker(path)
     if (
         isinstance(data, dict)
         and data.get("schema") == MARKER_SCHEMA

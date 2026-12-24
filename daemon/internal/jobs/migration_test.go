@@ -1714,3 +1714,49 @@ func TestEnsureStartupMigrationNestedJobsDirUnderCanonicalJobsStore(t *testing.T
 
 func legacyCmd(spec string) string { return strings.ReplaceAll(spec, ":", " ") }
 func legacyOp(spec string) string  { return strings.ReplaceAll(spec, ":", "/") }
+
+func TestMarkerReadDoesNotFollowAParentLinkSwappedIn(t *testing.T) {
+	root := t.TempDir()
+	parent, elsewhere := filepath.Join(root, "parent"), filepath.Join(root, "elsewhere")
+	state := filepath.Join(parent, "state")
+	for _, dir := range []string{state, filepath.Join(elsewhere, "state")} {
+		writeJSONFixture(t, filepath.Join(dir, MigrationMarkerFilename), map[string]any{
+			"schema": MigrationMarkerSchema, "version": ExpectedMigrationVersion,
+		})
+	}
+	link := func(target, path string) error {
+		if runtime.GOOS == "windows" {
+			return exec.Command("cmd", "/c", "mklink", "/J", path, target).Run()
+		}
+		return os.Symlink(target, path)
+	}
+
+	// A folder reached through a link that was there all along still works.
+	linked := filepath.Join(root, "linked")
+	if err := link(parent, linked); err != nil {
+		t.Skipf("cannot create links: %v", err)
+	}
+	if err := RefuseNewerData(context.Background(), filepath.Join(linked, "state")); err != nil {
+		t.Fatalf("existing link: %v", err)
+	}
+
+	original := migrationCanonicalRoot
+	t.Cleanup(func() { migrationCanonicalRoot = original })
+	swapped := false
+	migrationCanonicalRoot = func(dir string) (string, error) {
+		resolved, err := original(dir)
+		if !swapped {
+			swapped = true
+			if err := os.Rename(parent, parent+"-moved"); err != nil {
+				t.Fatal(err)
+			}
+			if err := link(elsewhere, parent); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return resolved, err
+	}
+	if raw, err := readMarkerSync(filepath.Join(state, MigrationMarkerFilename)); err == nil || isAbsent(err) {
+		t.Fatalf("read through the swapped link: %q, %v", raw, err)
+	}
+}

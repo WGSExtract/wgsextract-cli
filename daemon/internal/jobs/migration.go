@@ -19,6 +19,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
 )
 
@@ -58,6 +59,7 @@ const (
 var (
 	errNotRegularMigrationFile = errors.New("not a regular file or exceeds size limit")
 	migrationReadRegularFile   = readRegularFileSync
+	migrationCanonicalRoot     = confined.CanonicalRoot
 	migrationAfterDirEntry     func(ctx context.Context, path string)
 )
 
@@ -190,6 +192,9 @@ func checkMarkerVersion(ctx context.Context, path string) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
+		if errors.Is(err, confined.ErrOnlineOnly) {
+			return unreadable("it is stored online only; download it first")
+		}
 		return unreadable("not a readable file, or too large")
 	}
 	var doc struct {
@@ -220,8 +225,8 @@ func readMarker(ctx context.Context, path string) (raw []byte, err error) {
 			case <-time.After(50 * time.Millisecond):
 			}
 		}
-		raw, err = readRegularFileBounded(ctx, path, false, maxMigrationMarkerBytes)
-		if err == nil || isAbsent(err) || ctx.Err() != nil {
+		raw, err = readBounded(ctx, func() ([]byte, error) { return readMarkerSync(path) })
+		if err == nil || isAbsent(err) || errors.Is(err, confined.ErrOnlineOnly) || ctx.Err() != nil {
 			return raw, err
 		}
 	}
@@ -639,7 +644,55 @@ func readRegularFileSync(path string, allowSymlink bool, maxBytes int64) ([]byte
 	return raw, nil
 }
 
+// readMarkerSync resolves the marker's folder once, then opens that path from the
+// drive root without following links, so a link swapped in for a parent can't
+// redirect the read. The marker itself is never followed.
+func readMarkerSync(path string) ([]byte, error) {
+	root, err := migrationCanonicalRoot(filepath.Dir(path))
+	if errors.Is(err, confined.ErrOutsideRoot) {
+		return nil, os.ErrNotExist // Not a folder, so it holds no marker.
+	}
+	if err != nil {
+		return nil, err
+	}
+	name := filepath.Base(path)
+	// Before opening it: reading an online-only file would download it.
+	meta, err := confined.StatInDirNoFollow(root, name)
+	if errors.Is(err, confined.ErrOutsideRoot) {
+		// Windows can't open network folders component by component.
+		return readRegularFileSync(filepath.Join(root, name), false, maxMigrationMarkerBytes)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if meta.IsOnlineOnly {
+		return nil, confined.ErrOnlineOnly
+	}
+	var raw []byte
+	err = dataless.WithoutMaterialization(func() error {
+		f, _, err := confined.OpenRegularInDirNoFollow(root, name, false)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		raw, err = io.ReadAll(io.LimitReader(f, maxMigrationMarkerBytes+1))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxMigrationMarkerBytes {
+		return nil, errNotRegularMigrationFile
+	}
+	return raw, nil
+}
+
 func readRegularFileBounded(ctx context.Context, path string, allowSymlink bool, maxBytes int64) ([]byte, error) {
+	readFn := migrationReadRegularFile
+	return readBounded(ctx, func() ([]byte, error) { return readFn(path, allowSymlink, maxBytes) })
+}
+
+func readBounded(ctx context.Context, read func() ([]byte, error)) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -647,10 +700,9 @@ func readRegularFileBounded(ctx context.Context, path string, allowSymlink bool,
 		data []byte
 		err  error
 	}
-	readFn := migrationReadRegularFile
 	ch := make(chan readResult, 1)
 	go func() {
-		data, err := readFn(path, allowSymlink, maxBytes)
+		data, err := read()
 		ch <- readResult{data: data, err: err}
 	}()
 	select {
@@ -674,7 +726,7 @@ func isMigrationMarkerCurrent(ctx context.Context, markerPath string, requiredRo
 		return false, nil
 	}
 
-	raw, err := readRegularFileBounded(ctx, markerPath, false, maxMigrationMarkerBytes)
+	raw, err := readMarker(ctx, markerPath)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return false, ctxErr

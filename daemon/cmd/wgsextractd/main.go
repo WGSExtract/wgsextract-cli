@@ -100,8 +100,25 @@ func main() {
 	}
 	if err := runServe(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "wgsextractd: %v\n", err)
-		os.Exit(1)
+		os.Exit(serveExitCode(err))
 	}
+}
+
+// Exit codes the desktop shell recognizes (gui/app/web/packagers/tauri/src/saved_data.rs):
+// it explains the problem and still offers Uninstall.
+const (
+	exitNewerData        = 3
+	exitUnreadableMarker = 4
+)
+
+func serveExitCode(err error) int {
+	switch {
+	case errors.Is(err, jobs.ErrNewerData):
+		return exitNewerData
+	case errors.Is(err, jobs.ErrUnreadableMarker):
+		return exitUnreadableMarker
+	}
+	return 1
 }
 
 func runValidateBundle(args []string) int {
@@ -325,6 +342,20 @@ func runServe(args []string) error {
 		}()
 	}
 
+	explicitCfgPath := strings.TrimSpace(*configFile)
+	explicitConfig := explicitCfgPath != ""
+	var resolvedPyExec string
+	if *pythonBin != "" {
+		pyExec := *pythonBin
+		if !filepath.IsAbs(pyExec) && strings.ContainsAny(pyExec, `/\`) {
+			absPy, aerr := filepath.Abs(pyExec)
+			if aerr != nil {
+				return fmt.Errorf("resolve --python path: %w", aerr)
+			}
+			pyExec = absPy
+		}
+		resolvedPyExec = pyExec
+	}
 	// Everything this server writes belongs to one of these folders: the job
 	// store and library registry's state folder, the workspace, or the app's own.
 	refuseNewerData := func(workspaces ...string) error {
@@ -338,13 +369,37 @@ func runServe(args []string) error {
 		}
 		return jobs.RefuseNewerData(serveCtx, dirs...)
 	}
+	loadConfig := func(workspace string) (map[string]any, string, error) {
+		doc, path, err := server.LoadEffectiveStartupConfig(server.StartupConfigOptions{
+			ExplicitConfigFile: explicitCfgPath,
+			WorkspaceDir:       workspace,
+			PythonExecutable:   resolvedPyExec,
+			AppSupportDir:      *appSupportDir,
+			RepoResourcesDir:   *resourcesDir,
+		})
+		if err != nil {
+			return nil, path, fmt.Errorf("load configuration: %w", err)
+		}
+		return doc, path, nil
+	}
+	// Preparing the desktop workspace replaces files, so this checks the folders it
+	// chooses, and the state folder configured there, first.
+	checkDesktopFolders := func(folders ...string) error {
+		if err := refuseNewerData(folders...); err != nil {
+			return err
+		}
+		doc, _, err := loadConfig(resolveStartupWorkspaceDir(explicitConfig, folders[0], *appSupportDir))
+		if err != nil {
+			return err
+		}
+		return refuseNewerData(stringFromConfigDoc(doc, "state_directory"))
+	}
 
 	if !*cliOnly && *bundleRoot != "" {
 		if *appSupportDir == "" {
 			*appSupportDir = runner.AppSupportDirectory()
 		}
-		// Preparing the workspace already writes, so check the folders it chooses first.
-		managedRoot, usersRoot, err := runner.PrepareDesktopWorkspaceChecked(serveCtx, *bundleRoot, *appSupportDir, *workspaceDir, refuseNewerData)
+		managedRoot, usersRoot, err := runner.PrepareDesktopWorkspaceChecked(serveCtx, *bundleRoot, *appSupportDir, *workspaceDir, checkDesktopFolders)
 		if err != nil {
 			return fmt.Errorf("prepare desktop workspace: %w", err)
 		}
@@ -352,8 +407,6 @@ func runServe(args []string) error {
 		*workspaceDir = usersRoot
 	}
 	// Before any service starts: opening the library, for one, can rewrite entries.
-	explicitCfgPath := strings.TrimSpace(*configFile)
-	explicitConfig := explicitCfgPath != ""
 	startupWorkspaceDir := resolveStartupWorkspaceDir(explicitConfig, *workspaceDir, *appSupportDir)
 	if err := refuseNewerData(*workspaceDir, startupWorkspaceDir); err != nil {
 		if sigCtx.Err() != nil {
@@ -399,27 +452,9 @@ func runServe(args []string) error {
 		}
 	}
 
-	var resolvedPyExec string
-	if *pythonBin != "" {
-		pyExec := *pythonBin
-		if !filepath.IsAbs(pyExec) && strings.ContainsAny(pyExec, `/\`) {
-			absPy, aerr := filepath.Abs(pyExec)
-			if aerr != nil {
-				return fmt.Errorf("resolve --python path: %w", aerr)
-			}
-			pyExec = absPy
-		}
-		resolvedPyExec = pyExec
-	}
-	effectiveDoc, effectiveCfgPath, cfgErr := server.LoadEffectiveStartupConfig(server.StartupConfigOptions{
-		ExplicitConfigFile: explicitCfgPath,
-		WorkspaceDir:       startupWorkspaceDir,
-		PythonExecutable:   resolvedPyExec,
-		AppSupportDir:      *appSupportDir,
-		RepoResourcesDir:   *resourcesDir,
-	})
+	effectiveDoc, effectiveCfgPath, cfgErr := loadConfig(startupWorkspaceDir)
 	if cfgErr != nil {
-		return fmt.Errorf("load configuration: %w", cfgErr)
+		return cfgErr
 	}
 	// The CLI records its migrations here, and they cover the same genomes and results.
 	if err := refuseNewerData(stringFromConfigDoc(effectiveDoc, "state_directory")); err != nil {

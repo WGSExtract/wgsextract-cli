@@ -889,6 +889,7 @@ func TestRunServeRefusesNewerDataBeforeWriting(t *testing.T) {
 		{"desktop workspace preparation", "ws", newer, []string{"--native-jobs", "--bundle", "bundle"}, jobs.ErrNewerData},
 		{"app folder", "app", newer, []string{"--native-jobs"}, jobs.ErrNewerData},
 		{"configured state folder", "cli-state", newer, library, jobs.ErrNewerData},
+		{"configured state folder, desktop workspace", "cli-state", newer, []string{"--native-jobs", "--bundle", "bundle"}, jobs.ErrNewerData},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -941,6 +942,13 @@ func TestRunServeRefusesNewerDataBeforeWriting(t *testing.T) {
 			case err := <-done:
 				if !errors.Is(err, tc.want) {
 					t.Fatalf("runServe = %v, want %v", err, tc.want)
+				}
+				wantCode := exitNewerData
+				if errors.Is(tc.want, jobs.ErrUnreadableMarker) {
+					wantCode = exitUnreadableMarker
+				}
+				if code := serveExitCode(err); code != wantCode {
+					t.Fatalf("exit code = %d, want %d", code, wantCode)
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatal("the server started")
