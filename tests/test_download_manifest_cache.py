@@ -76,9 +76,11 @@ def test_reference_library_caches_tofu_fasta_hash_and_invalidates_on_edit(
     calls: list[Path] = []
     real_file_digest = download_manifest.file_digest
 
-    def counting_digest(path: Path, cancel: Any = None) -> tuple[str, int]:
+    def counting_digest(
+        path: Path, cancel: Any = None, **kwargs: Any
+    ) -> tuple[str, int]:
         calls.append(path)
-        return real_file_digest(path, cancel)
+        return real_file_digest(path, cancel, **kwargs)
 
     monkeypatch.setattr(download_manifest, "file_digest", counting_digest)
 
@@ -148,10 +150,12 @@ def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_inval
     real_file_digest = download_manifest.file_digest
     digest_calls = 0
 
-    def counting_digest(path: Path, cancel: Any = None) -> tuple[str, int]:
+    def counting_digest(
+        path: Path, cancel: Any = None, **kwargs: Any
+    ) -> tuple[str, int]:
         nonlocal digest_calls
         digest_calls += 1
-        return real_file_digest(path, cancel)
+        return real_file_digest(path, cancel, **kwargs)
 
     monkeypatch.setattr(download_manifest, "file_digest", counting_digest)
 
@@ -488,6 +492,52 @@ def test_coarse_time_digest_rehashes_when_watch_target_differs(
     before = fasta.stat()
     fasta.write_bytes(b">chr1\nTTTT\n")
     os.utime(fasta, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(fasta)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux file leases")
+@pytest.mark.parametrize("swapped_during", ["watch", "hash"])
+def test_coarse_time_digest_survives_a_folder_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swapped_during: str
+) -> None:
+    """Renaming a parent folder replaces a file without changing it or its watch."""
+    good, bad = b">chr1\nACGT\n", b">chr1\nTTTT\n"
+    library, other = tmp_path / "library", tmp_path / "other"
+    fasta, _ = _write_fasta_and_manifest(library, "hg38.fa", good)
+    _write_fasta_and_manifest(other, "hg38.fa", good)
+    if swapped_during == "hash":
+        fasta.write_bytes(bad)
+
+    def swap() -> None:
+        library.rename(tmp_path / "aside")
+        other.rename(library)
+        (tmp_path / "aside").rename(other)
+
+    def swap_around(module: Any, name: str) -> None:
+        real = getattr(module, name)
+
+        def swapped(*args: Any, **kwargs: Any) -> Any:
+            monkeypatch.setattr(module, name, real)
+            swap()
+            try:
+                return real(*args, **kwargs)
+            finally:
+                swap()
+
+        monkeypatch.setattr(module, name, swapped)
+
+    monkeypatch.setattr(download_manifest, "reliable_change_times", lambda _: False)
+    monkeypatch.setattr(storage_placement, "local_write_notifications", lambda _: True)
+    if swapped_during == "watch":
+        swap_around(download_manifest, "watch_writes")
+        assert download_manifest.verify_if_recorded(fasta)
+        # Report the times of the verified file, as a coarse clock would.
+        key = download_manifest.digest_cache_key(fasta)
+        monkeypatch.setattr(download_manifest, "digest_cache_key", lambda _: key)
+        fasta.write_bytes(bad)
+    else:
+        swap_around(download_manifest, "file_digest")
     with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
         download_manifest.verify_if_recorded(fasta)
 

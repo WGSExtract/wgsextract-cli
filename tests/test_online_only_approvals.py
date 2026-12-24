@@ -1138,9 +1138,9 @@ def test_reference_library_verify_fasta_refuses_unapproved_cli_manifest(
     hashed: list[Path] = []
     real_file_digest = download_manifest.file_digest
 
-    def record_digest(path: Path, cancel: Any = None) -> tuple[str, int]:
+    def record_digest(path: Path, cancel: Any = None, **kwargs: Any) -> tuple[str, int]:
         hashed.append(path)
-        return real_file_digest(path, cancel)
+        return real_file_digest(path, cancel, **kwargs)
 
     monkeypatch.setattr(download_manifest, "file_digest", record_digest)
 

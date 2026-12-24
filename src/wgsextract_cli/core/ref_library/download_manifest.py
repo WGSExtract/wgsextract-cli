@@ -251,7 +251,12 @@ def _verify_snapshot(dest: Path, cancel: CancelEvent | None) -> str:
                             Path(key[0]), resources, device=key[1], inode=key[2]
                         )
                     )
-            actual, _ = file_digest(dest, cancel)
+            # Windows volume IDs vary by query; see stat_file_identity.
+            inode = key and (0 if os.name == "nt" else key[1], key[2])
+            try:
+                actual, _ = file_digest(dest, cancel, inode=inode)
+            except _FileReplaced:
+                continue
             with reference_read(dest):
                 if key is None:
                     after_stat = _try_stat(dest)
@@ -271,7 +276,7 @@ def _verify_snapshot(dest: Path, cancel: CancelEvent | None) -> str:
                     continue
                 _remember(entry)
                 return actual
-    raise OSError(f"File changed while verifying SHA-256: {dest}")
+    raise OSError(f"File changed while computing SHA-256: {dest}")
 
 
 class ManifestMismatch(WGSExtractError):
@@ -340,13 +345,27 @@ def _read_record(dest: Path) -> dict[str, object] | None:
     return record
 
 
-def file_digest(path: Path, cancel: CancelEvent | None = None) -> tuple[str, int]:
-    """Compute SHA-256 and size, retrying boundedly if the file changes mid-read."""
+class _FileReplaced(OSError):
+    """The path no longer names the file whose digest was requested."""
+
+
+def file_digest(
+    path: Path,
+    cancel: CancelEvent | None = None,
+    *,
+    inode: tuple[int, int] | None = None,
+) -> tuple[str, int]:
+    """Compute SHA-256 and size, retrying boundedly if the file changes mid-read.
+
+    ``inode`` is the start of the ``stat_file_identity`` that ``path`` must keep.
+    """
     with reference_read(path):
         for _ in range(_MAX_UNSTABLE_HASH_RETRIES + 1):
             if cancel is not None and cancel.is_set():
                 raise DownloadCancelled(f"Checksum cancelled for {path.name}.")
             before_path = os.stat(path)
+            if inode is not None and stat_file_identity(before_path)[:2] != inode:
+                raise _FileReplaced(f"File replaced before hashing: {path}")
             with path.open("rb") as stream:
                 fd = stream.fileno()
                 before_fd = os.fstat(fd)
