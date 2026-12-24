@@ -50,7 +50,7 @@ recipes = [
 [[source]]
 build = "wgse-clair3 (MPS)"
 repository = "HKU-BAL/Clair3"
-ref = "v2.0.5"
+ref = "v2.0.6"
 recipes = ["packaging/wgse-clair3/recipe.yaml"]
 
 [[source]]

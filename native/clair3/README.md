@@ -1,12 +1,11 @@
 # wgse-clair3: streaming Clair3 on Apple MPS
 
-Code-only osx-arm64 package based on Clair3 2.0.5
-(`ca47c1f3e004524ab466857b59df280c8b8cd7ce`). CPU remains the default.
+Code-only osx-arm64 package. The 0.2.0 recipe uses Clair3 2.0.6;
+the currently published build uses 2.0.5. CPU remains the default.
 `call small --caller clair3 --gpu` selects MPS only on Apple Silicon and refuses before
 processing reads if the patched package or PyTorch MPS is unavailable.
 There is no automatic installation, download, or CPU fallback.
-MPS stays on 2.0.5 in `clair3-mps`, separate from the 2.0.6 CPU environment.
-Moving MPS to 2.0.6 also requires checking its indel and BED changes.
+The pinned `clair3-mps` environment is separate from the 2.0.6 CPU environment.
 
 The patch propagates `--device=mps` through both Python pipelines,
 `CallVarBam`, `CallVariantsFromCffi` and `CallVariants`. It deliberately
@@ -24,14 +23,13 @@ blocks before haploid handling runs.
 
 ## gVCF likelihood cache
 
-The 0.1.1 recipe (build 3) backports only the
+The 0.1.1 recipe (build 3) backported the
 [Clair3 2.0.6 likelihood cache](https://github.com/HKU-BAL/Clair3/blob/aa4bb3773a54fe1e2ddad5b210dfe92f14945635/preprocess/utils.py).
 Each calculator has fixed scoring settings and reuses at most 4,096 results
 by reference and total read counts. Each site still gets its own reference
 base, position and list of genotype likelihoods. Block formation and
-haploid handling are unchanged. The build checks the patched file against
-the upstream SHA-256. Remove patch 0003 and its hash check when moving to
-2.0.6 or later.
+haploid handling were unchanged. The 0.2.0 recipe gets the cache directly
+from upstream 2.0.6.
 
 On an Apple M-series Mac with 16 GB, builds 2 and 3 gave identical VCF and
 gVCF records on the GPU for public HG002 ONT (chr20:10–15 Mb) and HiFi
@@ -41,15 +39,14 @@ pairs with two threads, median time for 1 Mb of ONT reads fell from 31.86 to
 without a gVCF were unchanged. Each worker briefly needs 1.1–1.7 GB of memory,
 mostly for the GPU, so more threads need more memory in either build.
 
-This recipe does not change the released 0.1.0 pin. The caller header still
-reports Clair3 2.0.5. The device check and WGS Extract gVCF provenance also
-identify the installed `wgse-clair3` version.
+The device check and WGS Extract gVCF provenance identify both the upstream
+Clair3 and the installed `wgse-clair3` versions.
 
 ## Packaging and release
 
 The recipe in `packaging/wgse-clair3` installs upstream Python caller code in
 `share/wgse-clair3`, without overwriting Bioconda's caller. Its pinned
-`clair3=2.0.5=py311h9aa1f4a_0` dependency supplies the existing native CFFI
+`clair3=2.0.6=py311h9aa1f4a_0` dependency supplies the matching native CFFI
 library and tools through relative links. The launcher fixes worker Python to
 its own dependency environment. `wgse-clair3 --wgse-device-check` reports
 the streaming-MPS protocol and MPS availability as JSON.
