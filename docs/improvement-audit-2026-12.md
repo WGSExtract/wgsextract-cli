@@ -1072,18 +1072,20 @@ adds, and what it advises against.
 #### SOTA-3 qualification follow-up (2026-12-24)
 
 [#3075](https://github.com/WGSExtract/wgsextract-cli/issues/3075) (tool and
-tree updates): retain GATK 4.6.2.0, WGSE MEM3 0.4.2 / engine 0.16.0,
-and YFull 14.06.0 for the reasons below. This qualification changes no
-shipped pins, scientific output or licence terms. Clair3 and samtools are
-handled separately. Evidence is under `out/3075b/`; the comparisons used
-base `8b752b648`. Saved GATK outputs and MEM3 differences were independently
-rechecked on 2026-12-24 (`recovery-fields.log`). These are limited input
-comparisons, not whole-genome or all-platform qualification.
+tree updates): retain locked GATK 4.6.2.0, Bioconda `bwa-mem3` 0.16.0,
+WGSE MEM3 0.4.2 / engine 0.16.0, and YFull 14.06.0 for the reasons below.
+This qualification changes no shipped pins, scientific output or licence
+terms. Clair3 and samtools are handled separately. Evidence is under
+`out/3075b/`; the comparisons used base `8b752b648`. Saved GATK VCF bodies
+and MEM3 differences were independently rechecked on 2026-12-24
+(`recovery-fields.log`). These limited input comparisons do not establish
+whole-genome or all-platform equivalence.
 
 **GATK 4.7.0.0: equivalent tested records, incomplete platform support.**
-Java 17 ran the locked 4.6.2.0 jar and checksum-verified upstream 4.7.0.0
-jar on Linux x64. HaplotypeCaller used diploid calls and, for gVCF, GQ
-bands 10/20/30/60; GenotypeGVCFs then read each gVCF.
+Java 17 ran the locked 4.6.2.0 jar and upstream 4.7.0.0 jar on Linux x64
+(SHA-256 hashes recorded in `gatk/jar-sha256.log`). HaplotypeCaller used
+diploid calls and, for gVCF, GQ bands 10/20/30/60; GenotypeGVCFs then read
+each gVCF.
 
 | Input | Direct VCF rows | gVCF rows | Genotyped VCF rows | Comparison |
 | --- | ---: | ---: | ---: | --- |
@@ -1091,14 +1093,14 @@ bands 10/20/30/60; GenotypeGVCFs then read each gVCF.
 | Public NovaSeq HG002, 44,159 alignments, hs38DH chr20:10000001–10200000 | 501 | 8,329 | 501 | All ordered body fields identical |
 
 CHROM, POS, ID, REF, ALT, QUAL, FILTER, INFO, FORMAT and every sample value
-matched; version/provenance headers were excluded. See `gatk/small.log`,
-`gatk/real.log` and the compressed VCFs. Flow-mode MarkDuplicates also
-matched every SAM body field and non-comment metrics: 381 synthetic
-records / one duplicate, then 35,399 public Ultima records / 1,643
-duplicates in the same chr20 interval (`gatk/markdup.log`). The latter is
-recovered log evidence; its BAMs were not retained. Inputs and flags are
-in `scratch/gatk3075.sh` and `scratch/gatkmark3075.sh`. GATK received BAM,
-not CRAM; native sidecars were not tested.
+matched; all VCF header lines were excluded and not compared. See
+`gatk/small.log`, `gatk/real.log` and the compressed VCFs. Flow-mode
+MarkDuplicates also matched every SAM body field and non-comment metrics:
+381 synthetic records / one duplicate, then 35,399 public Ultima records /
+1,643 duplicates in the same chr20 interval (`gatk/markdup.log`). The BAMs
+remain in `gatk/markdup/real/`, but the later recheck did not include them. Inputs
+and flags are in `scratch/gatk3075.sh` and `scratch/gatkmark3075.sh`.
+GATK received BAM, not CRAM; native sidecars were not tested.
 
 The package check (`gatk/availability.log`) found `gatk4` still at 4.6.2.0.
 The differently named `gatk4-main=4.7.0.0` has only `linux-64` and `osx-64`
@@ -1113,17 +1115,26 @@ builds. It is not a drop-in cross-platform pin update:
 | Windows x64 | No `gatk4-main` 4.7 build; shipped `gkl=0.8.11-wgse_1` and jar discovery are tied to 4.6.2.0 |
 | Windows ARM64 prototype | Not a locked Pixi platform; local NEON prototype uses GKL 0.8.11 and has no 4.7 qualification |
 
-Upstream 4.7 bundles GKL 0.9.1. Reopen when compatible packages and
-sidecars are available, or the owner approves a separate packaging plan;
-then qualify discovery, CRAM ingestion and each affected native route on
-small and realistic inputs. Version checks in `core/native_pairhmm.py`,
-`core/pixi_tools.py` and the sidecar build scripts must not simply be
-relaxed to accept the new jar.
+Upstream 4.7 bundles GKL 0.9.1. Reopen when Bioconda `gatk4` 4.7 is
+installable on all five locked GATK platforms above, or the owner approves
+a `gatk4-main` split or WGSE package. Adoption work includes rebuilding the
+PairHMM sidecars and Windows GKL against 0.9.1, then qualifying discovery,
+CRAM ingestion and each affected native route on small and realistic inputs.
+Version checks in `core/native_pairhmm.py`, `core/pixi_tools.py` and the
+sidecar build scripts must not simply be relaxed to accept the new jar.
 
-**MEM3 0.19.0: still lacks the reference-start correction.** Both unpatched
-Bioconda 0.16.0 and 0.19.0 fail the installed MEM2-compatibility fixture:
+Follow-up: cap the non-Windows `gatk4` range before a lock refresh can
+adopt 4.7 without this qualification. `pixi.toml` allows `>=4.6.2.0,<5`;
+only Windows pins `==4.6.2.0`. Elsewhere, retaining 4.6.2.0 depends on
+`pixi.lock`. This documentation change leaves both files unchanged.
+
+**MEM3 0.19.0: still lacks the reference-start correction.** These runs
+used Linux x64 only, cached or extracted Bioconda binaries, and a local
+WGSE 0.4.2 build from #3067 (reference-start correction), not the shipped
+WGSE package (`scratch/mem33075.sh`, `scratch/mem3stream3075.py`). Both
+unpatched Bioconda 0.16.0 and 0.19.0 fail the MEM2-compatibility fixture:
 read5 has POS 1 / MAPQ 0 / NM 77 instead of POS 6 / MAPQ 60 / NM 0.
-Patched WGSE 0.4.2 passes both compatibility modes (`mem3/small.log`).
+The local WGSE build passes both compatibility modes (`mem3/small.log`).
 The glibc 2.44 startup crash did not reproduce with either Bioconda build.
 
 On public HG00096 mitochondrial reads, both Bioconda builds matched all
@@ -1142,18 +1153,28 @@ decoder correction) in **every field except its renamed QNAME**
 (`read656` and `read658` there). These are the same two missing corrections,
 not new unexplained differences. See `mem3/real/bwa-mem2.examples.json`,
 `mem3/wgse-oracle.log` and `recovery-fields.log`.
-Reopen for an owner-approved 0.19 candidate port carrying the correction,
-with installed compatibility, old-index and CPU/GPU parity checks. The
-new upstream suffix-array layouts also need review against the compact
-port. No ALT or methylation default change is qualified here.
+
+Retain the separate Bioconda `bwa-mem3 = "0.16.*"` pin, locked at 0.16.0
+on Linux x64/ARM64 and Intel/Apple Silicon macOS. Its realistic comparison
+covered only single-end chrM reads. Reopen its upgrade for paired-end,
+ALT and other-platform qualification; the missing correction alone does
+not distinguish the two Bioconda versions.
+
+For WGSE, reopen for an owner-approved 0.19 candidate port carrying the
+correction, with installed compatibility, old-index and CPU/GPU parity
+checks. The new upstream suffix-array layouts also need review against
+the compact port. No ALT or methylation default change is qualified here.
 
 **YFull: requested 14.07 is absent; 14.08 changes predictions.** The
 licensed YFullTeam/YTree history goes directly from 14.06.0 to 14.08.0;
-there is no committed `tree_14.07.0.zip` (`yfull/upstream.log`). Both
-YBrowse CSV endpoints returned HTTP 200 with empty bodies. The 14.08 dry
-run reused the November 5 positions snapshot, not a fresh publication
-input. Public HG002 and HG005 retained J-C134621 and D-Y141552, respectively,
-at QC 1.0; marker counts changed and HG002 ancestral-path derived support
+there is no committed `tree_14.07.0.zip` (`yfull/upstream.log`). The YBrowse
+`snps_hg38.csv` returned HTTP 200 with an empty body over both HTTP and
+HTTPS (`yfull/ybrowse-status.log`). `handoff.md` attributes the 14.08 input
+to #2932 (YFull refresh dry run) and its November 5 snapshot. The saved run
+JSON records a panel hash, but no 14.08 build metadata is saved here to
+verify that input date. Public HG002 and HG005 retained J-C134621 and
+D-Y141552, respectively, at QC 1.0; marker counts changed and HG002
+ancestral-path derived support
 fell from 1,773 to 1,772. This is not full record equivalence.
 
 Nine synthetic probes built from removed branches' old marker paths
@@ -1164,9 +1185,9 @@ R-V3522 → R-Y199377; R-Y2205 → R-CTS1211;
 R-Y497043 → R-Y148788. These are synthetic predictions, **not** approved
 mappings for existing reports or observed changes in the two public people.
 
-Owner decision: whether to evaluate 14.08 separately once a fresh licensed
-positions CSV is available. Until then retain 14.06.0. Any later adoption
-needs the complete old/new public panel, changed names/paths/support/QC,
+Owner decision: whether to evaluate 14.08 separately once a fresh licensed,
+non-empty `snps_hg38.csv` is available. Until then retain 14.06.0. Any later
+adoption needs the complete old/new public panel, changed names/paths/support/QC,
 and saved-result read/resume checks. Keep the existing CC BY 4.0 tree and
 separate CC BY-SA positions terms; no publication or relabelling of stored
 reports is approved by this qualification.
