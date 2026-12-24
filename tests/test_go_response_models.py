@@ -74,6 +74,18 @@ def test_schema_fields_types_and_requiredness_drive_go_models() -> None:
     assert 'Version string `json:"version,omitempty"`' in rendered
 
 
+def test_new_schema_definition_must_be_accounted_for(tmp_path: Path) -> None:
+    from scripts import gen_go_responses
+
+    definitions = schema_defs()
+    definitions["FutureEnvelope"] = {"type": "object"}
+    schema = tmp_path / gen_go_responses.SCHEMA
+    schema.parent.mkdir(parents=True)
+    schema.write_text(json.dumps({"$defs": definitions}), encoding="utf-8")
+    with pytest.raises(ValueError, match="Unclassified Go response.*FutureEnvelope"):
+        gen_go_responses.artifacts(tmp_path)
+
+
 def test_native_index_schema_edit_fails_generated_check(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

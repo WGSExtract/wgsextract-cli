@@ -98,6 +98,40 @@ SERVER = {
     )
 }
 
+# See the exclusions in docs/development/go-response-models.md.
+NON_RESPONSES = {
+    "LibraryBatchVisibility",
+    "LibraryConfirmation",
+    "LibraryFileMove",
+    "LibraryFileOriginUpdate",
+    "LibraryImportDecision",
+    "LibraryImportRequest",
+    "LibraryOriginUpdate",
+    "LibraryPersonCreate",
+    "LibraryPersonRemove",
+    "LibraryPersonUpdate",
+    "LibraryPrimaryUpdate",
+    "LibraryRegistrationIds",
+    "LibraryScanRequest",
+    "LibraryVisibility",
+}
+PENDING_MODELS = {
+    "Diagnostic",
+    "DownloadRerun",
+    "Estimate",
+    "LibraryImportItem",
+    "LibraryQuickScan",
+    "LibraryScanFile",
+    "LibraryScanLimited",
+    "LibraryScanProgress",
+    "LibraryScanProposal",
+    "LibraryScanResult",
+    "OfflineRerun",
+    "PublicDownloadTarget",
+    "RepairTarget",
+    "VariantPage",
+}
+
 # The interactive coverage bridge and per-file receipts share schema definitions
 # but have different established field order and optional-value semantics.
 COVERAGE_OUTCOME_MODELS = {
@@ -537,6 +571,14 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
 def artifacts(root: Path | None = None) -> dict[Path, str]:
     root = root or ROOT
     defs = json.loads((root / SCHEMA).read_text(encoding="utf-8"))["$defs"]
+    generated = JOBS.keys() | LIBRARY.keys() | SERVER.keys()
+    skipped = NON_RESPONSES | PENDING_MODELS
+    if overlap := (generated & skipped) | (NON_RESPONSES & PENDING_MODELS):
+        raise ValueError(f"Go response definitions classified twice: {sorted(overlap)}")
+    if unknown := defs.keys() - generated - skipped:
+        raise ValueError(f"Unclassified Go response definitions: {sorted(unknown)}")
+    if missing := (generated | skipped) - defs.keys():
+        raise ValueError(f"Missing Go response definitions: {sorted(missing)}")
     return {
         root / "daemon/internal/jobs/responses_generated.go": render(
             defs, JOBS, "jobs"

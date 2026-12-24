@@ -17,6 +17,7 @@ against the schema: unknown fields are rejected only where
 `additionalProperties: false` explicitly closes the definition; omitted
 `additionalProperties` permits them. Generated files include a digest of their
 selected definitions so constraint-only changes also require regeneration.
+Every definition must be classified as generated, a non-response, or pending.
 
 ## Generated inventory
 
@@ -109,8 +110,12 @@ of every response family:
   decoded value, including null for a missing member. The snapshot version
   still comes from Go, not the helper. Quick scan and open scan/import
   payloads await migration.
-- Other definitions (Estimate, diagnostics, download targets, rerun and variant pages) remain in their existing
-  writers.
+- Remaining Library definitions: `LibraryQuickScan`, `LibraryScanResult`,
+  `LibraryScanFile`, `LibraryScanProposal`, `LibraryScanLimited`,
+  `LibraryScanProgress` and `LibraryImportItem`.
+- `Estimate`, `Diagnostic`, `PublicDownloadTarget`, `RepairTarget`,
+  `OfflineRerun`, `DownloadRerun` and `VariantPage` remain in their existing
+  writers. See the open-shape notes and Estimate audit below.
 - Desktop string errors, MCP errors, and native errors with extra payload
   fields (such as library `reason` and `path`) do not use the standard `Error`
   model. They keep their existing writers.
@@ -120,6 +125,8 @@ of every response family:
   `LibraryPrimaryUpdate`, `LibraryFileOriginUpdate`, `LibraryOriginUpdate`,
   `LibraryFileMove`, `LibraryScanRequest`, `LibraryImportRequest` and
   `LibraryImportDecision`.
+- `LibraryRegistrationIds` is a schema base for `LibraryRegistration`, not a
+  separate reply. `LibraryRegistration` already contains both ID fields.
 - `jobs.JobRecord` is the durable on-disk job format, not a response schema
   definition. It deliberately remains hand-written, including its nullable
   timestamps, ordering metadata and non-serialized sidecar fields. Its nested
