@@ -2,14 +2,27 @@
 
 import ctypes
 import os
-import shutil
 import struct
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 IMAGE_FILE_MACHINE_ARM64 = 0xAA64
 # Haplogrep 3 and haplocheck align FASTA input with JBWA's foreign JNI kernels.
 FASTA_SUFFIXES = (".fasta", ".fa", ".fas", ".fasta.gz", ".fa.gz")
+
+
+def windows_tool_name(program: str) -> str:
+    """The tool ``program`` names: ``C:\\x\\GATK.cmd`` is ``gatk``."""
+    return PureWindowsPath(program).stem.lower()
+
+
+def _is_script(path: Path) -> bool:
+    """Whether ``path`` holds no program image, whatever its name says. Windows
+    gives such a file to its own interpreter. A broken .exe is not a script."""
+    if path.suffix.lower() in (".exe", ".com"):
+        return False
+    with path.open("rb") as stream:
+        return stream.read(2) != b"MZ"
 
 
 def windows_native_machine() -> int | None:
@@ -88,7 +101,62 @@ def assert_arm64_pe(path: Path) -> None:
         )
 
 
+def _search_folders(name: str) -> list[Path]:
+    """Where CreateProcess looks for ``name``, given without a folder, in order."""
+    folders = [Path(sys.executable).parent]
+    if loader := getattr(ctypes, "WinDLL", None):
+        kernel = loader("kernel32")
+        needs_current = kernel.NeedCurrentDirectoryForExePathW
+        needs_current.argtypes = (ctypes.c_wchar_p,)
+        if needs_current(name):
+            folders.append(Path.cwd())
+        buffer = ctypes.create_unicode_buffer(32768)
+        for query in (kernel.GetSystemDirectoryW, kernel.GetWindowsDirectoryW):
+            query.argtypes = (ctypes.c_wchar_p, ctypes.c_uint)
+            if not query(buffer, len(buffer)):
+                raise OSError("Windows system folders are unavailable")
+            folders.append(Path(buffer.value))
+        folders.insert(-1, folders[-1] / "System")
+    entries = (entry.strip('"') for entry in os.get_exec_path())
+    return folders + [Path(entry) for entry in entries if entry]
+
+
+def _checked_program(name: str) -> str:
+    """Check the file Windows starts for ``name``; return the name to start it by.
+
+    CreateProcess adds only .exe to a name, unlike PATHEXT lookups such as
+    ``shutil.which``: for ``tool`` those can find a tool.cmd it never starts.
+    The answer is absolute, as Windows would search again for a relative one.
+    """
+    has_extension = bool(PureWindowsPath(name).suffix)
+    if any(separator in name for separator in "\\/:"):
+        given, program = Path(name), Path(f"{name}.exe")
+        exists = given.is_file()
+        if exists and not _is_script(given):
+            assert_arm64_pe(given)
+        if (not exists or not has_extension) and program.is_file():
+            assert_arm64_pe(program)
+            return str((given if exists else program).absolute())
+        if not exists and PureWindowsPath(name).root:
+            return name  # no search happens: let the launch report it missing
+        return str(given.absolute())
+    folders = _search_folders(name)
+    for candidate in [name] * has_extension + [f"{name}.exe"]:
+        for folder in folders:
+            path = folder / candidate
+            if path.is_file():
+                if not _is_script(path):
+                    assert_arm64_pe(path)
+                return str(path.absolute())
+    raise FileNotFoundError(
+        f"Could not find {name if has_extension else f'{name}.exe'} to start it. "
+        "A script must be named with its extension."
+    )
+
+
 def assert_native_windows_command(command: list[str]) -> None:
+    """Refuse a command that isn't native on Windows ARM64, and point
+    ``command[0]`` at the exact program file that was checked."""
     if not command or windows_native_machine() != IMAGE_FILE_MACHINE_ARM64:
         return
     assert_native_windows_python()
@@ -104,21 +172,19 @@ def assert_native_windows_command(command: list[str]) -> None:
             "Windows ARM64: the bundled JBWA JNI kernels are not qualified. Use "
             "VCF input."
         )
-    name = command[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
-    if name.removesuffix(".exe") in ("wsl", "wslhost", "bash", "sh", "docker"):
+    tool = windows_tool_name(command[0])
+    if tool in ("wsl", "wslhost", "bash", "sh", "docker"):
         raise ValueError(
             "Native Windows ARM64 does not support WSL, Unix compatibility shells "
             "or containers as tool substitutes"
         )
-    if name.removesuffix(".exe") == "pixi" and command[1:2] == ["run"]:
+    if tool == "pixi" and command[1:2] == ["run"]:
         raise ValueError(
             "Native Windows ARM64 requires tools from the active ARM64 environment "
             "or direct native executable paths; cross-environment Pixi wrappers "
             "are not qualified"
         )
-    executable = Path(shutil.which(command[0]) or command[0])
-    if executable.is_file():
-        assert_arm64_pe(executable)
+    command[0] = _checked_program(command[0])
 
 
 def assert_native_windows_python() -> None:
