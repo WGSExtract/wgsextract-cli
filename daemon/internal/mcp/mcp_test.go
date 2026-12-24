@@ -1017,8 +1017,8 @@ func TestMCPBranchesWaitOnPreparedSubmissionKind(t *testing.T) {
 	spawner := &mcpFakeSpawner{
 		handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
 			return newMCPFakeWorker(func(req jobs.WorkerRequest, stdin io.Reader, stdout io.Writer, termCh <-chan struct{}) int {
-				if dl, _ := req.Params["download"].(bool); !dl {
-					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0,"details":{"examples":[]}}}`)
+				if online, _ := req.Params["online"].(bool); !online {
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0,"details":{}}}`)
 					return 0
 				}
 				cancelCh := make(chan struct{})
@@ -1053,15 +1053,15 @@ func TestMCPBranchesWaitOnPreparedSubmissionKind(t *testing.T) {
 	pf := &fakePreflight{
 		ops: []jobs.OperationSpec{
 			{
-				Op:            "library/examples",
-				ToolName:      "library_examples",
+				Op:            "data/recheck",
+				ToolName:      "data_recheck",
 				Kind:          jobs.KindQuery,
-				Summary:       "List or download curated example datasets",
+				Summary:       "Compare recorded resource releases",
 				Certification: "experimental",
 			},
 		},
 		prepare: func(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
-			if dl, _ := req.Params["download"].(bool); dl {
+			if online, _ := req.Params["online"].(bool); online {
 				return &jobs.PreparedSubmission{
 					Op:     req.Op,
 					Kind:   jobs.KindJob,
@@ -1086,8 +1086,8 @@ func TestMCPBranchesWaitOnPreparedSubmissionKind(t *testing.T) {
 	initRec := postMCP(t, h, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 	sid := initRec.Header().Get(HeaderSessionID)
 
-	// 1. Listing (sub.Kind == KindQuery) waits for completion and returns status="succeeded".
-	listRec := postMCP(t, h, sid, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"library_examples","arguments":{}}}`)
+	// 1. An offline check (sub.Kind == KindQuery) waits for completion and returns status="succeeded".
+	listRec := postMCP(t, h, sid, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"data_recheck","arguments":{}}}`)
 	var listResp struct {
 		Result struct {
 			IsError           bool           `json:"isError"`
@@ -1098,13 +1098,13 @@ func TestMCPBranchesWaitOnPreparedSubmissionKind(t *testing.T) {
 		t.Fatalf("unmarshal list response: %v", err)
 	}
 	if listResp.Result.IsError || listResp.Result.StructuredContent["status"] != "succeeded" {
-		t.Fatalf("expected listing call to wait until succeeded, got %s", listRec.Body.String())
+		t.Fatalf("expected the offline call to wait until succeeded, got %s", listRec.Body.String())
 	}
 
-	// 2. Downloading (sub.Kind == KindJob despite catalog KindQuery) returns immediately without blocking.
+	// 2. An online check (sub.Kind == KindJob despite catalog KindQuery) returns immediately without blocking.
 	done := make(chan string, 1)
 	go func() {
-		dlRec := postMCP(t, h, sid, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"library_examples","arguments":{"download":true}}}`)
+		dlRec := postMCP(t, h, sid, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"data_recheck","arguments":{"online":true}}}`)
 		done <- dlRec.Body.String()
 	}()
 	select {

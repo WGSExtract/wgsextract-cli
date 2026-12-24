@@ -211,7 +211,7 @@ class LibraryRemoveParams(_LibraryWriteParams):
     """Remove an entry, or with ``file`` only those files, from the library.
     Lab files are never deleted: removing one only stops listing it. Removing
     an entry deletes its catalog; the outputs made in its folder are deleted
-    only with ``delete_outputs``. With the Microarray Singlets as the entry,
+    only with ``remove_outputs``. With the Microarray Singlets as the entry,
     each ``file`` leaves its own tester's entry."""
 
     COMMAND = "library remove"
@@ -223,7 +223,7 @@ class LibraryRemoveParams(_LibraryWriteParams):
         action="extend",
         metavar="FILE",
     )
-    delete_outputs: bool = param(
+    remove_outputs: bool = param(
         False,
         help="Also delete the files WGS Extract made in the entry's folder.",
         action="store_true",
@@ -236,8 +236,8 @@ class LibraryRemoveParams(_LibraryWriteParams):
             raise UsageError(
                 "Give the --file to remove from the Microarray Singlets; remove a tester by their entry."
             )
-        if self.file and self.delete_outputs:
-            raise UsageError("--delete-outputs removes a whole entry; not with --file.")
+        if self.file and self.remove_outputs:
+            raise UsageError("--remove-outputs removes a whole entry; not with --file.")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -350,11 +350,11 @@ class _SampleParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class LibraryFactsParams(_SampleParams):
+class LibraryFactsShowParams(_SampleParams):
     """Show a sample's overrides, the facts recorded for each of its files and
     the result manifests indexed in its workspace."""
 
-    COMMAND = "library facts"
+    COMMAND = "library facts show"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -431,98 +431,114 @@ class LibraryFactsDetectSexParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class LibraryExamplesParams(Params):
-    """List or download curated 1000 Genomes example datasets, or report,
-    install or delete the small hg19 benchmark test genome (1000 Genomes
-    HG00096) in the library."""
+class _ExamplesParams(Params):
+    mygenomes_library: Path | None = _examples_library_param()
+    ref: Path | None = _status_ref_param()
 
-    COMMAND = "library examples"
+    def _datasets(self) -> Path:
+        return mygenomes_library_for(self.mygenomes_library)
 
-    example_ids: tuple[str, ...] = param(
-        (),
-        help="With --download: example IDs to download. Defaults to a small starter set.",
-        doc="With download: example ids, as listing gives them; not with tag or all.",
-        metavar="EXAMPLE_ID",
-        positional=True,
-        writes=True,
-    )
-    download: bool = param(
-        False,
-        help="Download curated examples into the library (default: small starter set).",
-        action="store_true",
-        writes=True,
-        exclusive="examples-mode",
-    )
-    test_genome: bool = param(
-        False,
-        help="Report, install or delete the small hg19 benchmark test genome.",
-        action="store_true",
-        exclusive="examples-mode",
-    )
-    install: bool = param(
-        False,
-        help="With --test-genome: download and unpack the test genome (84 MB).",
-        action="store_true",
-        writes=True,
-        exclusive="test-genome-mode",
-    )
-    delete: bool = param(
-        False,
-        help="With --test-genome: delete the test genome and its download.",
-        action="store_true",
-        deletes=True,
-        writes=True,
-        exclusive="test-genome-mode",
-    )
+    def _test_genome_paths(self, *, writes: bool) -> Iterator[tuple[str, Path]]:
+        if self.ref is not None:
+            yield "ref", _library_named(self.ref)
+        if writes and self.mygenomes_library is None:
+            # The folder written is then config's mygenomes_library or the
+            # default one, which must be allowed too.
+            yield "mygenomes_library", self._datasets()
+
+
+@dataclass(frozen=True, kw_only=True)
+class LibraryExamplesListParams(_ExamplesParams):
+    """List curated 1000 Genomes example datasets, or report the small hg19
+    benchmark test genome (1000 Genomes HG00096) in the library."""
+
+    COMMAND = "library examples list"
+
     tag: tuple[str, ...] | None = param(
         None,
         help="Filter by tag (repeatable, e.g. --tag pacbio).",
         doc="Only examples carrying every one of these tags.",
         action="append",
     )
-    all: bool = param(
+    test_genome: bool = param(
         False,
-        help="With --download: download all curated examples.",
+        help="Report the small hg19 benchmark test genome instead.",
         action="store_true",
-        writes=True,
-    )
-    method: str = param(
-        "auto",
-        help="With --download: transfer method (auto uses HTTPS; pass aspera explicitly).",
-        choices=METHODS,
-        writes=True,
-    )
-    aspera_key: Path | None = param(
-        None,
-        help="With --download --method aspera: private key for ascp.",
-        doc="Aspera private key (default: Aspera Connect key if installed).",
-        path="file",
-    )
-    mygenomes_library: Path | None = _examples_library_param()
-    ref: Path | None = _status_ref_param()
-    force: bool = param(
-        False,
-        help="With --download: redownload existing/partial files instead of resuming.",
-        action="store_true",
-        writes=True,
-    )
-    dry_run: bool = param(
-        False,
-        help="With --download: print planned downloads without writing files.",
-        action="store_true",
-        writes=True,
     )
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if self.download and self.test_genome:
-            raise UsageError("--download and --test-genome can't be used together.")
-        if self.install and self.delete:
-            raise UsageError("--install and --delete can't be used together.")
-        if (self.install or self.delete) and not self.test_genome:
-            raise UsageError("--install and --delete require --test-genome.")
+        if self.test_genome and self.tag:
+            raise UsageError("--tag can't be used with --test-genome.")
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        if self.test_genome:
+            yield from self._test_genome_paths(writes=False)
+
+
+@dataclass(frozen=True, kw_only=True)
+class LibraryExamplesGetParams(_ExamplesParams):
+    """Download curated 1000 Genomes example datasets, or the small hg19
+    benchmark test genome (1000 Genomes HG00096), into the library."""
+
+    COMMAND = "library examples get"
+
+    example_ids: tuple[str, ...] = param(
+        (),
+        help="Example IDs to download, as 'library examples list' gives them.",
+        doc="Example ids, as library/examples/list gives them; not with tag, all, "
+        "starter or test_genome.",
+        metavar="EXAMPLE_ID",
+        positional=True,
+    )
+    starter: bool = param(
+        False,
+        help="Download the small starter set.",
+        action="store_true",
+    )
+    tag: tuple[str, ...] | None = param(
+        None,
+        help="Download examples with this tag (repeatable, e.g. --tag pacbio).",
+        doc="Only examples carrying every one of these tags.",
+        action="append",
+    )
+    all: bool = param(
+        False,
+        help="Download all curated examples.",
+        action="store_true",
+    )
+    test_genome: bool = param(
+        False,
+        help="Download and unpack the hg19 benchmark test genome (84 MB).",
+        action="store_true",
+    )
+    method: str = param(
+        "auto",
+        help="Transfer method (auto uses HTTPS; pass aspera explicitly).",
+        choices=METHODS,
+    )
+    aspera_key: Path | None = param(
+        None,
+        help="With --method aspera: private key for ascp.",
+        doc="Aspera private key (default: Aspera Connect key if installed).",
+        path="file",
+    )
+    force: bool = param(
+        False,
+        help="Redownload existing/partial files instead of resuming.",
+        action="store_true",
+    )
+    dry_run: bool = param(
+        False,
+        help="Print planned downloads without writing files.",
+        action="store_true",
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
         if self.test_genome and (
             self.example_ids
+            or self.starter
             or self.tag
             or self.all
             or self.method != "auto"
@@ -533,29 +549,21 @@ class LibraryExamplesParams(Params):
             raise UsageError(
                 "Example download options can't be used with --test-genome."
             )
-        if not self.download and (
-            self.example_ids
-            or self.all
-            or self.method != "auto"
-            or self.aspera_key is not None
-            or self.force
-            or self.dry_run
+        if self.starter and (self.example_ids or self.tag or self.all):
+            raise UsageError(
+                "--starter can't be used with example IDs, --tag or --all."
+            )
+        if not (
+            self.test_genome or self.example_ids or self.starter or self.tag or self.all
         ):
-            raise UsageError("Pass --download to download curated example genomes.")
-
-    def _datasets(self) -> Path:
-        return mygenomes_library_for(self.mygenomes_library)
+            raise UsageError(
+                "Name what to download: example IDs, --starter, --tag, --all or "
+                "--test-genome. `wgsextract library examples list` lists the examples."
+            )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         if self.test_genome:
-            if self.ref is not None:
-                yield "ref", _library_named(self.ref)
-            if (self.install or self.delete) and self.mygenomes_library is None:
-                # The folder written is then config's mygenomes_library or the
-                # default one, which must be allowed too.
-                yield "mygenomes_library", self._datasets()
-            return
-        if not self.download:
+            yield from self._test_genome_paths(writes=True)
             return
         # The library may come from config, and a folder or file in it may be
         # a symlink out of the allowed folders (the guard resolves those).
@@ -570,13 +578,40 @@ class LibraryExamplesParams(Params):
 
     def write_folders(self) -> Iterator[Path]:
         if self.test_genome:
-            if self.install or self.delete:
-                yield self._datasets()
+            yield self._datasets()
             return
-        if self.download:
-            collection = _target_root(self.mygenomes_library) / COLLECTION_DIR
-            yield collection
-            yield from written_paths(self, collection)
+        collection = _target_root(self.mygenomes_library) / COLLECTION_DIR
+        yield collection
+        yield from written_paths(self, collection)
+
+
+@dataclass(frozen=True, kw_only=True)
+class LibraryExamplesRemoveParams(_ExamplesParams):
+    """Remove the small hg19 benchmark test genome and its download from the
+    library. ``library remove`` removes other entries."""
+
+    COMMAND = "library examples remove"
+    DELETES = True
+
+    test_genome: bool = param(
+        False,
+        help="Remove the hg19 benchmark test genome and its download.",
+        action="store_true",
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.test_genome:
+            raise UsageError(
+                "Give --test-genome. To remove a downloaded example, use "
+                "`wgsextract library remove ENTRY`."
+            )
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        yield from self._test_genome_paths(writes=True)
+
+    def write_folders(self) -> Iterator[Path]:
+        yield self._datasets()
 
 
 def _filename(url_path: str) -> str:
@@ -610,7 +645,7 @@ def _download_paths(destination: Path) -> list[Path]:
 
 
 def written_paths(
-    params: LibraryExamplesParams, collection: Path
+    params: LibraryExamplesGetParams, collection: Path
 ) -> dict[Path, list[Path]]:
     """Each selected example's folder in ``collection`` and the files a
     download writes in it; empty when the selection is invalid (the download

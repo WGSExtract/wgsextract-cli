@@ -218,10 +218,10 @@ def test_add_and_remove_never_delete_lab_files(tmp_path, library):
         "--json", "library", "remove", entry_id,
         "--mygenomes-library", str(library),
     )  # fmt: skip
-    assert code != 0, "outputs in the folder need --delete-outputs"
+    assert code != 0, "outputs in the folder need --remove-outputs"
     assert output.exists()
 
-    gone = _mg(library, "remove", entry_id, "--delete-outputs")
+    gone = _mg(library, "remove", entry_id, "--remove-outputs")
     assert [Path(p).name for p in gone["deleted"]] == ["EF24680_idxstats.txt"]
     assert not folder.exists()
     assert bam.exists() and extra.exists()
@@ -587,16 +587,16 @@ def test_online_only_catalog_refuses_remove_and_preserves_lab_file(
     with pytest.raises(WGSExtractError, match="online-only"):
         entry_generated_outputs(loaded)
     with pytest.raises(WGSExtractError, match="online-only"):
-        remove_entry(loaded, delete_outputs=False)
+        remove_entry(loaded, remove_outputs=False)
     with pytest.raises(WGSExtractError, match="online-only"):
-        remove_entry(loaded, delete_outputs=True)
+        remove_entry(loaded, remove_outputs=True)
 
     code, result = _cli(
         "--json",
         "library",
         "remove",
         "Alice",
-        "--delete-outputs",
+        "--remove-outputs",
         "--mygenomes-library",
         str(library),
     )
@@ -635,21 +635,21 @@ def test_unreadable_catalog_refuses_generated_outputs_and_remove(
     with pytest.raises(WGSExtractError, match="unreadable"):
         entry_generated_outputs(loaded)
     with pytest.raises(WGSExtractError, match="unreadable"):
-        remove_entry(loaded, delete_outputs=True)
+        remove_entry(loaded, remove_outputs=True)
     assert lab_vcf.exists()
 
     alice.config_path.write_text("[entry\nbroken = true\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="Failed to read"):
         entry_generated_outputs(loaded)
     with pytest.raises(WGSExtractError, match="Failed to read"):
-        remove_entry(loaded, delete_outputs=True)
+        remove_entry(loaded, remove_outputs=True)
     assert lab_vcf.exists()
 
     alice.config_path.write_bytes(b'[entry]\nname = "\xff"\n')
     with pytest.raises(WGSExtractError, match="invalid UTF-8"):
         entry_generated_outputs(loaded)
     with pytest.raises(WGSExtractError, match="invalid UTF-8"):
-        remove_entry(loaded, delete_outputs=True)
+        remove_entry(loaded, remove_outputs=True)
     assert lab_vcf.exists()
 
 

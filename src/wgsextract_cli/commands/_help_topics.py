@@ -73,8 +73,8 @@ in the genome-config.toml it creates in the folder.
   wgsextract inspect --genome joe
   wgsextract microarray make --genome joe --formats 23andme_v5
 
-'library examples --download' puts public example datasets in the library, and
-'library examples --test-genome --install' a small hg19 one to try commands on
+'library examples get' puts public example datasets in the library, and
+'library examples get --test-genome' a small hg19 one to try commands on
 (--genome wgsextract-benchmark-hg19-mini).
 Reference genomes never go there: they live in reference_genome_library
 (default: the genomes/ folder beside the reference/ library).

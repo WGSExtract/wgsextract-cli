@@ -43,10 +43,10 @@ def tool_unsupported_reason(
 
 
 def tool_install_unsupported_reason(tool: str) -> str | None:
-    """Why ``tools install`` can't provide a working ``tool`` here. A build
+    """Why ``tools get`` can't provide a working ``tool`` here. A build
     already on this computer, working or broken, doesn't change what the
     lockfile would install. Only the known broken build is refused, so an
-    unreadable lockfile isn't: ``tools install`` checks what it installed."""
+    unreadable lockfile isn't: ``tools get`` checks what it installed."""
     if tool == "longphase" and is_linux_arm64():
         return _BROKEN_LONGPHASE_REASON if _locks_broken_longphase() else None
     return tool_unsupported_reason(tool)
@@ -65,7 +65,7 @@ def require_installable_tool(tool: str) -> None:
 def _longphase_build_unsupported_reason(
     tool: str, command: str | None | EllipsisType
 ) -> str | None:
-    """Why the installed LongPhase, or without one the build ``tools install``
+    """Why the installed LongPhase, or without one the build ``tools get``
     would get, can't run. Any other build is accepted."""
     if command is ...:
         from wgsextract_cli.core.dependencies import get_tool_path

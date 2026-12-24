@@ -6,13 +6,14 @@ __lazy_modules__ = [
 ]
 
 import argparse
+import shlex
 import sys
 import textwrap
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from wgsextract_cli.commands.registry import (
     COMMAND_MODULES,
@@ -35,6 +36,7 @@ from .argv import config_path_from_argv as config_path_from_argv
 from .argv import register_version
 from .config_view import configuration_rows, configured_thread_count
 from .help import (
+    COMMAND_METAVAR,
     advanced_note,
     apply_help_metadata,
     command_contract,
@@ -110,6 +112,42 @@ class WgsArgumentParser(argparse.ArgumentParser):
             for action, help_text in saved:
                 action.help = help_text
 
+    def error(self, message: str) -> NoReturn:
+        if replacement := self._replacement():
+            problem = message.partition(". ")[0].rstrip(".")
+            message = f"{problem}. Use '{replacement}' instead."
+        elif message.endswith(f": {COMMAND_METAVAR}"):
+            group = self.prog.partition(" ")[2]
+            message = (
+                f"give a subcommand: {', '.join(self._subcommands())}. "
+                f"See 'wgsextract help {group}'."
+            )
+        super().error(message)
+
+    def _replacement(self) -> str | None:
+        """What replaced the retired command line being parsed, if it is one."""
+        from wgsextract_cli.core.command_migration import (
+            RENAMED_COMMANDS,
+            current_command,
+        )
+
+        path = self.prog.split()[1:]
+        args = self._parsing_args
+        # A name such as `library facts` is now a group: a mistyped subcommand
+        # of it isn't the retired command.
+        if " ".join(path) in RENAMED_COMMANDS and args and args[0][:1] != "-":
+            return None
+        current = current_command([*path, *args])
+        return shlex.join(["wgsextract", *current]) if current else None
+
+    def _subcommands(self) -> list[str]:
+        return [
+            str(name)
+            for action in self._actions
+            if isinstance(action, argparse._SubParsersAction)
+            for name in action.choices
+        ]
+
     def _check_value(self, action: argparse.Action, value: Any) -> None:
         try:
             super()._check_value(action, value)
@@ -136,7 +174,7 @@ class WgsArgumentParser(argparse.ArgumentParser):
 
         Python 3.10 and 3.11 call ``self.error`` inside ``_parse_optional``
         while scanning tokens ahead of a subcommand, rejecting subcommand
-        options like ``library examples --download --all`` against parent
+        options like ``library examples get --all`` against parent
         ``--allow-*`` globals. Returning an action that raises only if
         consumed gives the same behaviour on Python 3.10 through 3.13+.
         """
@@ -474,7 +512,7 @@ def build_parser(
         dest="command",
         required=False,
         title="subcommands",
-        metavar="<command>",
+        metavar=COMMAND_METAVAR,
         prog="wgsextract",
         parser_class=WgsArgumentParser,
         action=_LazySubParsers if lazy else "parsers",

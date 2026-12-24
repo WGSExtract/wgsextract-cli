@@ -27,10 +27,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract tools needs -- inspect --input sample.cram",
         "wgsextract --json tools needs -- call small --input sample.bam",
     ),
-    "tools install": _h(
+    "tools get": _h(
         "Installs the tool's Pixi environment or pinned release.",
-        "wgsextract tools install gatk",
-        "wgsextract tools install dorado --accept-license",
+        "wgsextract tools get gatk",
+        "wgsextract tools get dorado --accept-license",
     ),
     "tools remove": _h(
         "Removes the tool's Pixi environment (and its other tools) or release.",

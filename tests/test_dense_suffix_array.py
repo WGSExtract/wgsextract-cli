@@ -223,7 +223,7 @@ def test_723_legacy_automatic_dense_file_cannot_escape_memory_planning(
                 "--outdir", str(out), "--threads", "2", "--aligner", "bwa",
             )  # fmt: skip
 
-    assert "0.12.1" in str(error.value) and "--delete" in str(error.value)
+    assert "0.12.1" in str(error.value) and "ref remove --dense-sa" in str(error.value)
     assert str(side) in str(error.value)
     assert not list(out.glob("*_aligned.bam"))
     assert not list(out.glob("*.fastq.gz"))
@@ -440,8 +440,8 @@ def test_the_estimate_counts_the_file_as_index_memory(tmp_path):
     assert any("dense suffix-array" in note for note in with_file.notes)
 
 
-def _ref_dense_sa(*options):
-    return _run("ref", "index", "--dense-sa", *options)
+def _ref_dense_sa(*options, verb="index"):
+    return _run("ref", verb, "--dense-sa", *options)
 
 
 def test_ref_dense_sa_builds_lists_and_deletes_the_file(tmp_path, bwa_bin):
@@ -449,8 +449,8 @@ def test_ref_dense_sa_builds_lists_and_deletes_the_file(tmp_path, bwa_bin):
     _install(bwa_bin, version="0.11.0")
 
     built = _ref_dense_sa("--ref", reads.ref, "--interval", "8")
-    listed = _ref_dense_sa("--ref", reads.ref, "--list")
-    deleted = _ref_dense_sa("--ref", reads.ref, "--delete")
+    listed = _ref_dense_sa("--ref", reads.ref, verb="list")
+    deleted = _ref_dense_sa("--ref", reads.ref, verb="remove")
 
     target = f"{reads.ref}.wgse-sa8"
     assert [o.path for o in built.outputs] == [target]
@@ -507,7 +507,7 @@ def test_ref_dense_sa_refuses_what_it_cannot_build_from(
 def test_ref_dense_sa_lists_the_cost_before_a_file_is_built(tmp_path, bwa_bin):
     reads = _prepared_short_reads(tmp_path, index_bwa=True)
 
-    listed = _ref_dense_sa("--ref", reads.ref, "--list")
+    listed = _ref_dense_sa("--ref", reads.ref, verb="list")
 
     assert listed.details["dense_suffix_array_files"] == []
     assert "builds one (0.0 MB)" in listed.text

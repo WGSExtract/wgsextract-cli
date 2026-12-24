@@ -24,7 +24,7 @@ ORIGIN_HEADER = {
 AUTOMATIC = {
     "ref/status": "Reference status check",
     "ref/list": "Reference library refresh",
-    "library/examples": "Example list refresh",
+    "library/examples/list": "Example list refresh",
     "tools/list": "Installed programs check",
 }
 
@@ -50,13 +50,8 @@ def _displayable_name(person: object) -> bool:
 
 
 def _is_automatic(op: str, params: Mapping[str, object] | None = None) -> bool:
-    if op == "library/examples":
-        if not params:
-            return True
-        return not (
-            params.get("download") or params.get("install") or params.get("delete")
-        )
-    return op in AUTOMATIC
+    # A list of a FASTA's dense suffix-array files is something a person asked for.
+    return op in AUTOMATIC and not (params or {}).get("dense_sa")
 
 
 def submitted_origin(

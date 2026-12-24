@@ -482,7 +482,9 @@ def test_library_migrate_skips_startup_auto_migration_of_configured_library(
 
     from wgsextract_cli.core.command_migration import RENAMED_COMMANDS
 
-    legacy_cmd = next(k for k, v in RENAMED_COMMANDS.items() if v == "library facts")
+    legacy_cmd = next(
+        k for k, v in RENAMED_COMMANDS.items() if v == "library facts show"
+    )
     manifest_a = lib_a / "a.manifest.json"
     manifest_b = lib_b / "b.manifest.json"
     manifest_a.write_text(json.dumps(_manifest(legacy_cmd)), encoding="utf-8")
@@ -508,7 +510,7 @@ def test_library_migrate_skips_startup_auto_migration_of_configured_library(
     )
     assert code == 0, err
     assert json.loads(manifest_b.read_text(encoding="utf-8"))["command"] == (
-        "library facts"
+        "library facts show"
     )
     assert json.loads(manifest_a.read_text(encoding="utf-8"))["command"] == legacy_cmd
 
@@ -2198,7 +2200,7 @@ def test_2181_migrated_data_and_ref_status_jobs_pass_server_path_guard(
     from wgsextract_cli.server.operation_specs import find_spec as find
     from wgsextract_cli.server.path_guard import params_from_json
 
-    assert command_migration.MIGRATION_VERSION == 15
+    assert command_migration.MIGRATION_VERSION == 16
 
     jobs_dir = tmp_path / "jobs"
     jobs_dir.mkdir()

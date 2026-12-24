@@ -450,17 +450,18 @@ def online_only_input_entries(
                     path = named.fasta if named else path
                 if (
                     field.name == "ref"
-                    and params.COMMAND == "ref index"
+                    and params.COMMAND in ("ref index", "ref list", "ref remove")
                     and getattr(params, "dense_sa", False)
                 ):
                     from wgsextract_cli.core.dense_suffix_array import (
                         dense_sa_read_paths,
                     )
 
+                    if params.COMMAND == "ref remove":
+                        continue
                     for candidate in dense_sa_read_paths(
                         path,
-                        delete=bool(getattr(params, "delete", False)),
-                        list_files=bool(getattr(params, "list_files", False)),
+                        list_files=params.COMMAND == "ref list",
                         interval=int(getattr(params, "interval", None) or 16),
                     ):
                         record(field.name, candidate)
