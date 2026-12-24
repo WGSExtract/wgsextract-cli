@@ -75,7 +75,7 @@ def tool_item(tool: str, *, required: bool = True, override: str | None = None) 
             required,
             detail=error.removeprefix("Error:").strip() or "not found",
             path=found,
-            fix_arguments=["tools", "install", tool] if info["can_install"] else None,
+            fix_arguments=["tools", "get", tool] if info["can_install"] else None,
             fix_text=None if info["can_install"] else info["note"] or _hint(version),
         )
     path = str(row["path"])

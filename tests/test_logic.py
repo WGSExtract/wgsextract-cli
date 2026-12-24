@@ -122,15 +122,14 @@ class TestExamplesDownload(unittest.TestCase):
         from wgsextract_cli import api
         from wgsextract_cli.commands.library import examples
 
-        params = api.LibraryExamplesParams(
-            download=True,
+        params = api.LibraryExamplesGetParams(
             example_ids=("phase3-chrmt-vcf",),
             method="https",
             mygenomes_library=self.test_dir,
             dry_run=True,
         )
         with patch.object(examples, "run_command") as run_command:
-            result = api.library.examples(params)
+            result = api.library.examples_get(params)
 
         run_command.assert_not_called()
         self.assertFalse(
@@ -144,8 +143,7 @@ class TestExamplesDownload(unittest.TestCase):
         from wgsextract_cli import api
         from wgsextract_cli.commands.library import examples
 
-        params = api.LibraryExamplesParams(
-            download=True,
+        params = api.LibraryExamplesGetParams(
             example_ids=("phase3-chrmt-vcf",),
             method="https",
             mygenomes_library=self.test_dir,
@@ -156,7 +154,7 @@ class TestExamplesDownload(unittest.TestCase):
             destination.write_text("data", encoding="utf-8")
 
         with patch.object(examples, "_download_file", side_effect=fake_download):
-            api.library.examples(params)
+            api.library.examples_get(params)
 
         config_path = os.path.join(
             self.test_dir,
@@ -189,8 +187,7 @@ class TestExamplesDownload(unittest.TestCase):
             Path(dest).write_text("data", encoding="utf-8")
             return True
 
-        params = api.LibraryExamplesParams(
-            download=True,
+        params = api.LibraryExamplesGetParams(
             example_ids=("phase3-chrmt-vcf",),
             method="https",
             mygenomes_library=self.test_dir,
@@ -199,7 +196,7 @@ class TestExamplesDownload(unittest.TestCase):
             patch.object(examples.shutil, "which", return_value="/usr/bin/curl"),
             patch.object(examples, "download_file", side_effect=fake_download),
         ):
-            result = api.library.examples(params, cancel=token, check=False)
+            result = api.library.examples_get(params, cancel=token, check=False)
 
         self.assertEqual(result.error.kind, "cancelled")
         [(_dest, cancel_event)] = transfers

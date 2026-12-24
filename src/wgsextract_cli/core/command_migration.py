@@ -7,7 +7,8 @@ output indexes and dependent cohort SHA-256 bindings on disk in place.
 
 It is scheduled to be deleted in a later release once existing workspaces have
 migrated. No CLI alias, HTTP alias or read-time fallback exists: readers only
-understand current command paths and op names.
+understand current command paths and op names. The CLI's usage errors use the
+same table to name the command that replaced a retired one.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from ._command_migration_rewrite import (
     _resolve_exclude_path,
     _resolve_root,
     _resolved_excludes,
+    _rewrite_step_argv,
     _step_journal_needs_migration,
 )
 from ._command_migration_rewrite import (
@@ -48,7 +50,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 15
+MIGRATION_VERSION = 16
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -203,7 +205,7 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "deps list": "tools list",
         "deps check": "tools check",
         "deps ready": "tools ready",
-        "deps install": "tools install",
+        "deps install": "tools get",
         "deps uninstall": "tools remove",
         "ref needs": "tools needs",
         "ref clair3-onnx": "tools model clair3-onnx",
@@ -232,13 +234,13 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "mygenomes remove": "library remove",
         "mygenomes set": "library set",
         "mygenomes migrate": "library migrate",
-        "sample show": "library facts",
+        "sample show": "library facts show",
         "sample set": "library facts set",
         "sample unset": "library facts unset",
         "sample detect-sex": "library facts detect-sex",
-        "example-genome list": "library examples",
-        "example-genome download": "library examples",
-        "ref test-genome": "library examples",
+        "example-genome list": "library examples list",
+        "example-genome download": "library examples get",
+        "ref test-genome": "library examples list",
         # Phase 4: ref reference-genome verbs
         "ref dense-sa": "ref index",
         "ref verify": "ref check",
@@ -293,6 +295,12 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "vep download": "data get",
         "vep verify": "data check",
         "vep delete": "data remove",
+        # #3074: one verb each for listing, getting and removing. Retired mode
+        # flags (library examples --download, ref index --dense-sa --list, ...)
+        # are resolved by _current_request and _current_argv.
+        "tools install": "tools get",
+        "library facts": "library facts show",
+        "library examples": "library examples list",
     }
 )
 
@@ -319,7 +327,6 @@ RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str | bool]] = MappingProxy
         "bam unalign": {"to": "fastq"},
         "bam to-ubam": {"to": "ubam"},
         "qc multiqc-metrics": {"metrics_only": True},
-        "example-genome download": {"download": True},
         "ref test-genome": {"test_genome": True},
         "ref dense-sa": {"dense_sa": True},
         "ref count-ns": {"count_ns": True},
@@ -334,6 +341,12 @@ RENAMED_OPS: Mapping[str, str] = MappingProxyType(
         for old, new in RENAMED_COMMANDS.items()
     }
 )
+
+
+def current_command(argv: Sequence[str]) -> list[str] | None:
+    """The command line that replaced a retired one, or None if ``argv`` isn't
+    retired. Only for usage errors: nothing runs the retired spelling."""
+    return _rewrite_step_argv(list(argv), RENAMED_COMMANDS)
 
 
 def migrate_paths(

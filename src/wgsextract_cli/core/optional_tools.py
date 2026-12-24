@@ -1,5 +1,5 @@
 """Each tool's state for ``tools list``, and installing or removing an optional
-tool for ``tools install`` and ``tools remove``.
+tool for ``tools get`` and ``tools remove``.
 
 An optional tool packaged in a Pixi environment of its own (gatk in ``gatk``,
 pbmm2, pbsv and sniffles in ``pacbio``) is installed with
@@ -132,7 +132,7 @@ def _managed_jar_path(tool: str) -> Path | None:
 
 
 def installable(tool: str) -> bool:
-    """Whether ``tools install`` can install ``tool``: either a managed JAR tool
+    """Whether ``tools get`` can install ``tool``: either a managed JAR tool
     or a tool with a Pixi environment of its own that this installation can
     manage and whose lockfile doesn't rule this platform out."""
     if tool in MANAGED_JAR_TOOLS or managed_binary(tool):
@@ -242,7 +242,7 @@ def _download_size_for_pixi_env(env: str | None) -> str | None:
 def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
     """A ``check_all_dependencies`` row with what ``tools list`` adds: the
     tool's ``group``, ``status``, Pixi ``environment`` (or ``jartools`` for
-    managed JARs), whether ``tools install`` / ``tools remove`` can act on it,
+    managed JARs), whether ``tools get`` / ``tools remove`` can act on it,
     and a ``note`` saying how to get it otherwise or why it can't be had."""
     tool = str(row["name"])
     jar_spec = MANAGED_JAR_TOOLS.get(tool) if group == "optional" else None
@@ -364,7 +364,7 @@ def unavailable_row(tool: str) -> dict[str, Any]:
 
 
 def _environment_for(tool: str) -> str:
-    """The Pixi environment ``tools install`` / ``tools remove`` act on for
+    """The Pixi environment ``tools get`` / ``tools remove`` act on for
     ``tool``; a clear error when there is none."""
     if tool in MANDATORY_TOOLS:
         raise UsageError(

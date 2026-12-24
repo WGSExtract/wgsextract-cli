@@ -7,11 +7,13 @@ dev benchmark	Tested
 cohort summarize	Tested
 config	Tested
 tools check	Tested
-tools install	Experimental
+tools get	Experimental
 tools list	Tested
 tools ready	Tested
 tools remove	Experimental
-library examples	Experimental
+library examples get	Experimental
+library examples list	Experimental
+library examples remove	Experimental
 consensus mt	Tested
 call mt	Tested
 reads region	Tested
@@ -71,7 +73,7 @@ ref status	Tested
 report diff	Tested
 report make	Tested
 report-issue	Tested
-library facts	Tested
+library facts show	Tested
 library facts set	Tested
 library facts unset	Tested
 serve	Tested

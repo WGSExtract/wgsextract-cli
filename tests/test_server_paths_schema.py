@@ -392,12 +392,18 @@ def test_path_guard_covers_the_deps_check_tool(tool):
     "value", ["D:evil", r"D:\evil", r"\\host\share\evil", r"sub\evil", "~/evil"]
 )
 def test_path_guard_covers_every_example_genome_path(op, field, value):
-    # #478: library examples is a server operation; the library a download
+    # #478: library examples are server operations; the library a download
     # writes into, the Aspera key it reads and --ref must be inside an allowed folder.
-    guard = _WINDOWS_GUARD
+    guard = (
+        _WINDOWS_DESTRUCTIVE_GUARD
+        if op == "library/examples/remove"
+        else _WINDOWS_GUARD
+    )
     allowed: dict[str, object] = {"mygenomes_library": r"C:\data"}
-    if field == "aspera_key":
-        allowed["download"] = True
+    if op == "library/examples/get":
+        allowed["starter"] = True
+    elif op == "library/examples/remove":
+        allowed["test_genome"] = True
     _check_allowed_once(guard, op, allowed)
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: value}))
@@ -406,11 +412,16 @@ def test_path_guard_covers_every_example_genome_path(op, field, value):
 
 def test_example_genome_paths_cover_every_file():
     assert {(op, item.name) for op, item in _EXAMPLE_PATHS} == {
-        ("library/examples", "mygenomes_library"),
-        ("library/examples", "aspera_key"),
-        ("library/examples", "ref"),
+        *(
+            (f"library/examples/{verb}", field)
+            for verb in ("list", "get", "remove")
+            for field in ("mygenomes_library", "ref")
+        ),
+        ("library/examples/get", "aspera_key"),
     }
-    assert find("library/examples").kind == "query"
+    assert find("library/examples/list").kind == "query"
+    assert find("library/examples/get").kind == "job"
+    assert find("library/examples/remove").deletes
 
 
 def test_library_examples_aspera_key_allowed_as_read_only_input_outside_destination(
@@ -428,7 +439,7 @@ def test_library_examples_aspera_key_allowed_as_read_only_input_outside_destinat
 
     # Allow destination folder and only the exact key file as a read-only file grant outside dest.
     guard = PathGuard([dest], files=[key_file])
-    op = find("library/examples")
+    op = find("library/examples/get")
     # aspera_key must NOT be marked writes=True.
     aspera_field = next(f for f in op.fields() if f.name == "aspera_key")
     assert aspera_field.spec.writes is False
@@ -436,7 +447,6 @@ def test_library_examples_aspera_key_allowed_as_read_only_input_outside_destinat
     sub = job_paths.prepare_submission(
         op,
         {
-            "download": True,
             "example_ids": ["phase3-chrmt-vcf"],
             "method": "aspera",
             "aspera_key": str(key_file),

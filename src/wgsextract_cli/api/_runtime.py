@@ -323,12 +323,9 @@ def _allows_downloads(params: Params) -> bool:
         in {
             "data get",
             "ref get",
-            "tools install",
+            "tools get",
+            "library examples get",
         }
-        or (
-            params.COMMAND == "library examples"
-            and bool(getattr(params, "install", False))
-        )
         or (
             params.COMMAND == "dev benchmark"
             and getattr(params, "dataset", "fake") in {"real", "real-1x", "real-30x"}

@@ -68,7 +68,7 @@ HEADER_ONLY_COMMANDS = frozenset(
         "inspect build",
         "reads index",
         "reads unindex",
-        "library facts",
+        "library facts show",
         "library facts set",
         "library facts unset",
         "report make",

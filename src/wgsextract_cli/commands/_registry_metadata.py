@@ -194,8 +194,8 @@ JOURNEYS: tuple[Journey, ...] = (
             ("data list", "list bootstrap and annotation datasets to install"),
             ("ref get", "download a reference genome"),
             (
-                "library examples",
-                "list or download a public example genome to practise on",
+                "library examples get",
+                "download a public example genome to practise on",
             ),
         ),
     ),

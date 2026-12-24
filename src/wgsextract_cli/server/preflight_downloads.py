@@ -6,7 +6,7 @@ from pathlib import Path
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.data import DataGetParams
-from wgsextract_cli.api._specs.library import LibraryExamplesParams
+from wgsextract_cli.api._specs.library import LibraryExamplesGetParams
 from wgsextract_cli.api._specs.ref import RefGetParams
 from wgsextract_cli.core import annotation_resources, gtex_data, online_only, read_scope
 from wgsextract_cli.core.config import settings
@@ -57,7 +57,7 @@ def _installer_assets(
     params: Params, root: str | Path, guard: PathGuard
 ) -> set[Asset] | None:
     if isinstance(params, RefGetParams) or (
-        isinstance(params, LibraryExamplesParams) and params.download
+        isinstance(params, LibraryExamplesGetParams) and not params.test_genome
     ):
         files = catalog_files(params)
         for _, destination in files:

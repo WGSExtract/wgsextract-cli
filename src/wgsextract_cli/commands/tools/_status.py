@@ -5,7 +5,7 @@ from typing import Any
 
 from wgsextract_cli.api._specs.tools import (
     ToolsCheckParams,
-    ToolsInstallParams,
+    ToolsGetParams,
     ToolsListParams,
     ToolsRemoveParams,
 )
@@ -113,8 +113,8 @@ def run_list(params: ToolsListParams) -> None:
     _report()
 
 
-def run_install(params: ToolsInstallParams) -> None:
-    """``tools install``."""
+def run_get(params: ToolsGetParams) -> None:
+    """``tools get``."""
     details = optional_tools.install(params.tool, accept_license=params.accept_license)
     current_result().set_details(details)
     human_output(f"Installed {params.tool} ({details['path']}).")

@@ -87,7 +87,7 @@ def index(
     check: bool = True,
 ) -> CommandResult:
     """Index the FASTA (output role ``reference_index`` for each file written),
-    or with ``dense_sa=True`` build, list or delete dense suffix-array files."""
+    or with ``dense_sa=True`` build a dense suffix-array file."""
     from wgsextract_cli.commands.ref.core_commands import run_index
 
     return execute(params, run_index, progress=progress, cancel=cancel, check=check)
