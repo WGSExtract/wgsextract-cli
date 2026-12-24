@@ -76,7 +76,7 @@ def test_pharmcat_windows_pins_follow_bcftools_and_htslib(tmp_path, monkeypatch)
             "browser_download_url": f"https://example.invalid/{name}",
             "digest": "sha256:" + "3" * 64,
         }
-        for name in ("bcftools", "htslib", "samtools", "wgse-minimap2")
+        for name in ("bcftools", "htslib", "samtools", "wgse-minimap2", "wgse-bwa-mem3")
     ]
     monkeypatch.setattr(module, "MANIFEST", manifest)
     monkeypatch.setattr(module, "release_assets", lambda _: assets)
@@ -98,6 +98,7 @@ def test_pharmcat_windows_pins_follow_bcftools_and_htslib(tmp_path, monkeypatch)
         0
     ]
     assert "example.invalid/wgse-minimap2" in default
+    assert "wgse-bwa-mem3" not in default
     assert "wgse-minimap2" not in pharmcat
 
 
