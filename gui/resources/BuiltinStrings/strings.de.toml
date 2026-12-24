@@ -4179,8 +4179,6 @@
 "next.personTasks.doWithMicroarray" = "Mit dieser Microarray-Datei arbeiten"  # i18n-source-hash:8cde16b6
 "next.personTasks.doWithMicroarrayPlural" = "Mit diesen Microarray-Dateien arbeiten"  # i18n-source-hash:c9bd5169
 "next.personTasks.doWithVcf" = "Mit dieser VCF-Datei ausführen"  # i18n-source-hash:e7a84397
-"next.personTasks.followRealign" = "Neuausrichtung verfolgen"  # i18n-source-hash:b87dc0e3
-"next.personTasks.followRealignNote" = "Die neue Ausrichtung verwenden, sobald sie geprüft ist"  # i18n-source-hash:9b917161
 "next.personTasks.makeAnotherExport" = "Weiteren Export erstellen"  # i18n-source-hash:92327691
 "next.personTasks.makeDnaNote" = "Microarray-Formate für Genotypisierungsdienste erstellen"  # i18n-source-hash:6964d606
 "next.personTasks.microarrayCompare" = "Microarray-Dateien vergleichen"  # i18n-source-hash:65cd79b7
@@ -6421,7 +6419,6 @@
 "next.ui.routes.personPage.learn-about-reference-builds" = "Neuausrichtung oder Koordinatenumrechnung (Liftover)"  # i18n-source-hash:d8383096
 "next.ui.routes.personPage.the-dna-test-kit-can-still" = "· Das Microarray-Genotypisierungsergebnis kann weiterhin zur Mischungsschätzung verwendet werden."  # i18n-source-hash:f0830ccb
 "next.ui.routes.personPage.the-new-alignment-will-be-available" = "Die neue Ausrichtung wird verfügbar sein, nachdem der Job beendet ist und seine Ausgabe überprüft wird."  # i18n-source-hash:5ba5bd9e
-"next.ui.routes.personPage.view-realign-job" = "View Realign Job"  # i18n-source-hash:985014ac
 "next.ui.routes.personPage.what-you-can-do" = "Was Sie tun können"  # i18n-source-hash:fb2dbad1
 "next.ui.routes.personPage.why-make-a-new-alignment" = "Warum eine neue Ausrichtung vornehmen?"  # i18n-source-hash:6d9263e4
 "next.ui.routes.personResults.open-folder" = "Ordner öffnen"  # i18n-source-hash:f9630141
@@ -6441,7 +6438,6 @@
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Analysen verwenden %{file}; behalten Sie diese Reads für eine mögliche Neuausrichtung."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "Die meisten Analysen brauchen diese Reads zuerst als alignierte BAM- oder CRAM-Datei."  # i18n-source-hash:91683394
 "next.ui.routes.personTasks.after-the-fix" = "Nach dem Fix"  # i18n-source-hash:2d21c560
-"next.ui.routes.personTasks.after-the-realign" = "Nach der Anpassung"  # i18n-source-hash:db53bbc1
 "next.ui.routes.privacy.a-single-gene-region-extract-or" = "Ein Einzelgen-Regionenextrakt oder eine gefilterte Variantentabelle zeigt weit weniger als 90 GB BAM, obwohl jedes Stück persönliches DNA empfindlich bleibt."  # i18n-source-hash:99536a18
 "next.ui.routes.privacy.analysis-runs-on-the-computer-holding" = "Analyse läuft auf dem Computer, der Ihre Dateien hält"  # i18n-source-hash:f9487b1a
 "next.ui.routes.privacy.and-databases" = "und Datenbanken"  # i18n-source-hash:f38cee6b
