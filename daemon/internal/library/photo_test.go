@@ -8,10 +8,16 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 var (
@@ -22,6 +28,72 @@ var (
 	testAVIFBytes = []byte{0, 0, 0, 20, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f', 0, 0, 0, 0, 'm', 'i', 'f', '1'}
 	testHEICBytes = []byte{0, 0, 0, 20, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c', 0, 0, 0, 0, 'm', 'i', 'f', '1'}
 )
+
+func TestPhotoETagMatchesPythonOnDisk(t *testing.T) {
+	python, err := testruntime.Python(t, "python3", "python")
+	if err != nil {
+		t.Skipf("Python unavailable: %v", err)
+	}
+	dir := realTempDir(t)
+	path := filepath.Join(dir, "avatar.png")
+	if err := os.WriteFile(path, testPNGBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := DetectPersonPhoto(context.Background(), dir, "Alice", nil)
+	if got == nil {
+		t.Fatal("Go did not find the local test photo")
+	}
+	src, err := filepath.Abs(filepath.Join("..", "..", "..", "src"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), python, "-c", `
+import os, sys
+from wgsextract_cli.core._person_photo_common import photo_etag
+info = os.stat(sys.argv[1])
+print(info.st_ino.bit_length(), photo_etag(info))
+`, path)
+	cmd.Env = append(os.Environ(), "PYTHONPATH="+src)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Python could not read photo metadata: %v\n%s", err, out)
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) != 2 || got.ETag != fields[1] {
+		t.Fatalf("Go photo ETag %s disagrees with Python (file ID bits and ETag): %s", got.ETag, out)
+	}
+	t.Logf("Python file ID width: %s bits", fields[0])
+}
+
+func TestPhotoETagDistinguishesCompleteFileIDs(t *testing.T) {
+	t.Parallel()
+	first := confined.FileMeta{Dev: 17, Ino: 42, Ino128: "18446744073709551658", Size: 512, MtimeNs: 123}
+	second := first
+	second.Ino128 = "36893488147419103274"
+	if PhotoETag(first) == PhotoETag(second) {
+		t.Error("different photographs with the same legacy index share an ETag")
+	}
+	unavailable := first
+	unavailable.Ino128 = ""
+	unavailable.Ino128Unavailable = true
+	if got := PhotoETag(unavailable); got != "" {
+		t.Errorf("unavailable full ID must not publish a legacy ETag, got %q", got)
+	}
+}
+
+func TestPersonPhotoReportsMissingFileIdentity(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{
+		mapPhotoOpenError(confined.ErrUnknownIdentity),
+		mapPhotoWriteError(confined.ErrUnknownIdentity, "Could not save person photo."),
+	} {
+		result, ok := err.(*APIError)
+		if !ok || result.Status != http.StatusConflict || result.Code != "file_identity_unavailable" ||
+			!strings.Contains(result.Message, "file ID") {
+			t.Errorf("missing file ID reported as %#v", err)
+		}
+	}
+}
 
 func TestSniffImageTypeAndRejectsSVG(t *testing.T) {
 	t.Parallel()
