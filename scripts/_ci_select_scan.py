@@ -397,19 +397,25 @@ def _computed_python_module(argv: list[ast.expr]) -> bool:
     arguments = iter(argv[1:])
     opaque = False
     for argument in arguments:
-        if isinstance(argument, ast.JoinedStr) and argument.values:
-            prefix = argument.values[0]
-            if isinstance(prefix, ast.Constant) and str(prefix.value).startswith("-m"):
-                return True
+        formatted = False
+        if isinstance(argument, ast.JoinedStr):
+            formatted = True
+            opaque = True
+            if argument.values:
+                argument = argument.values[0]
         if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str)):
+            if formatted:
+                return True
             opaque = True
             continue
         flag = argument.value
+        if formatted and not flag:
+            return True
         if flag.startswith("--"):
-            if flag == "--check-hash-based-pycs":
+            if not formatted and flag == "--check-hash-based-pycs":
                 next(arguments, None)
             continue
-        if not flag.startswith("-") or flag == "-":
+        if not flag.startswith("-") or (flag == "-" and not formatted):
             # This may be the value of an option held in a variable.
             if opaque:
                 continue
@@ -417,6 +423,11 @@ def _computed_python_module(argv: list[ast.expr]) -> bool:
         # Short options can be combined, as in -Im. These four take the rest
         # of the argument, or the next one, as their value.
         option = re.search(r"[cmWX]", flag)
+        if formatted:
+            # Interpolation can supply either -m or its attached target.
+            if option is None or option[0] == "m":
+                return True
+            continue
         if option is None:
             continue
         if option[0] == "c":
