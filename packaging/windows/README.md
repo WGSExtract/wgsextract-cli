@@ -53,7 +53,7 @@ an administrator. The manifest alone cannot enable long paths.
 
 Each runnable tool is compared with its original ASCII-path control on generated
 small inputs under ASCII, accented, non-Latin, over-300-character and
-over-1100-character directories.
+over-1100-character directories; BWA and BWA-MEM2 also get one over 4,200.
 Index sidecars must appear beside their reference, not in the working directory;
 BWA-family index bytes and SAM records must match the control exactly. The
 dispatcher is also exercised from a long Unicode installation directory. The
@@ -78,6 +78,11 @@ requires every index file beside its reference and none in the working directory
 and checks that `mem` reads the `.alt` file. For the two BWA packages it runs
 `aln`, `samse` and `sampe` (with and without `-P`), which build their own index
 paths.
+
+The same script checks `wgse-bwa` on Linux and macOS, without a manifest: folders
+up to the system's path limit (4,095 bytes on Linux, 1,023 on macOS) must give the
+control's indexes and records, and longer paths must be refused with an error, not
+a crash. The Windows ARM64 BWA recipes run it as the x64 ones do.
 
 The Windows HTSlib 1.24 and 1.25 recipes also replace fixed-size CRAM reference
 path buffers. The samtools gate checks default and explicit FASTA indexes,

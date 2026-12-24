@@ -61,6 +61,8 @@ def test_duplicate_and_foreign_packages_leave_no_destination(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     ("name", "build"),
     [
+        ("bwa-mem2", "wgse_arm64_0"),
+        ("bwa-mem2", "wgse_arm64_1"),
         ("samtools", "wgse_arm64_0"),
         ("samtools", "wgse_arm64_1"),
         ("htslib", "wgse_arm64_0"),
