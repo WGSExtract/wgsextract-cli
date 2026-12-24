@@ -1,7 +1,8 @@
 Subject: [PATCH] Stop postprocessing on a failed VCF record write (#3021)
 
-A transient write error can be followed by a successful close. Do not report
-success after silently skipping that record. Matches the existing merge path.
+A record conversion or formatting error before file I/O can leave close
+successful. Do not silently skip that record. Disk write errors are already
+remembered by htslib and rejected on close. Matches the existing merge path.
 
 --- a/deepvariant/native/postprocess_main.cc
 +++ b/deepvariant/native/postprocess_main.cc

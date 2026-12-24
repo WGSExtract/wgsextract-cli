@@ -397,7 +397,8 @@ never become the latest release:
   with a `SHA256SUMS` (see
   [native/deepvariant/README.md](../native/deepvariant/README.md)). Bump
   `WGSE_DEEPVARIANT_VERSION` in `native/deepvariant/CMakeLists.txt` when the
-  package changes.
+  package changes. Run the [manual postprocess release gates](../native/deepvariant/README.md#postprocess-release-gates-042)
+  before publication; installed-package smoke alone is not sufficient.
 - **Linux DeepVariant** (`linux-deepvariant-N`): Actions > Linux DeepVariant >
   Run workflow. It publishes the Linux x86-64 `wgse-deepvariant` conda
   packages (CUDA and CPU-only call_variants) built from `native/deepvariant/`
@@ -407,3 +408,5 @@ never become the latest release:
   qualified package is published, point pixi.toml's `deepvariant` feature at
   the new CUDA package's URL and sha256 and run `pixi lock`; do not pin an
   unpublished build. Patch 0015 first appears in 0.4.2, not published 0.4.1.
+  Run the [manual postprocess release gates](../native/deepvariant/README.md#postprocess-release-gates-042)
+  before publication; installed-package smoke alone is not sufficient.

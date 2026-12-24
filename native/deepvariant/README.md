@@ -113,9 +113,12 @@ google/deepvariant#1085) with the patches in [`patches/`](patches):
   memory.high reclaim may have affected both time and peak, so this is not
   an uncapped measurement. Whole-genome GIAB v4.2.1 scoring on confident
   autosomes gave SNP precision/recall/F1 0.9989/0.9940/0.9964 and indel
-  0.9979/0.9936/0.9958 (PASS calls, no extra QUAL threshold). Make_examples
+  0.9979/0.9936/0.9958 (PASS calls, no extra QUAL threshold). RTG excluded
+  five overly complex chr6 regions and skipped 19 problematic truth variants.
+  Make_examples
   and inference used the original ARM package; postprocessing used b0c33fed9.
-  This is not an old/new whole-genome byte comparison. CLI preflight
+  No complete 0.4.2 package has run a genome; this is not an old/new
+  whole-genome byte comparison. CLI preflight
   keeps an extra 0.5 B/called-base for 0.4.2+ (about 6.5 GiB postprocess on
   GRCh38, plus driver headroom), retaining 5 B/base for older/unknown builds.
 
@@ -631,21 +634,7 @@ directory, use `cmake --build <port-build> --target wgse_dense_check` or
 The scalar-reference check is Apple-only; Linux's qualified math and conda
 recipe remain unchanged.
 
-## Licences
-
-The weights archive includes Google's BSD-3-Clause DeepVariant source notice.
-The exact grant for the original 1.10.0 image checkpoints and redistributed
-conversions is unspecified: the source notice is not a checkpoint-specific
-grant. See [the resource rights inventory](../../docs/resource-mirrors.md#resource-rights-outside-the-mirror-catalog).
-The binary's archive has the licences of everything built into it in
-`share/licenses/wgse-deepvariant`: abseil (Apache-2.0), protobuf, re2 (BSD-3),
-htslib and htscodecs (MIT/BSD), libdeflate (MIT), liblzma (0BSD), Boost (BSL-1.0),
-libssw and sse2neon (MIT). The Linux packages link their dependencies from
-conda-forge, whose packages carry their own licences: ONNX Runtime (MIT), and
-in the CUDA build NVIDIA's CUDA runtime, cuBLAS and cuDNN (NVIDIA's
-redistributable licences), which conda-forge distributes.
-
-### Postprocess release gates (0.4.2)
+## Postprocess release gates (0.4.2)
 
 Before publishing a changed postprocess package, run these **manual release
 gates** on Linux under the host's resource coordinator. Retain the baseline
@@ -684,8 +673,25 @@ chromosome and whole-genome qualification.
 
 Patch **0016** (0.4.2) makes a direct VCF record write failure fatal, as the
 existing gVCF merge already does. The error regression tests both modes,
-including `/dev/full` and one injected ENOSPC write followed by successful IO:
-a successful close must not hide a lost record. Patch **0017** (0.4.2)
+including `/dev/full` and an injected pre-I/O record-formatting failure:
+a successful close must not hide a skipped record. One real `write(2)`
+ENOSPC on the old binary caused an abort on close for both plain VCF and
+BGZF, even though later writes succeeded; the disk-full false-success claim
+was incorrect. Patch **0017** (0.4.2)
 propagates TFRecord file-close errors. Its Linux test injects a close error
 and separately checks a buffered write failing at flush. Neither patch
 changes successful output records.
+
+## Licences
+
+The weights archive includes Google's BSD-3-Clause DeepVariant source notice.
+The exact grant for the original 1.10.0 image checkpoints and redistributed
+conversions is unspecified: the source notice is not a checkpoint-specific
+grant. See [the resource rights inventory](../../docs/resource-mirrors.md#resource-rights-outside-the-mirror-catalog).
+The binary's archive has the licences of everything built into it in
+`share/licenses/wgse-deepvariant`: abseil (Apache-2.0), protobuf, re2 (BSD-3),
+htslib and htscodecs (MIT/BSD), libdeflate (MIT), liblzma (0BSD), Boost (BSL-1.0),
+libssw and sse2neon (MIT). The Linux packages link their dependencies from
+conda-forge, whose packages carry their own licences: ONNX Runtime (MIT), and
+in the CUDA build NVIDIA's CUDA runtime, cuBLAS and cuDNN (NVIDIA's
+redistributable licences), which conda-forge distributes.

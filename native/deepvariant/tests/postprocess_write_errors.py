@@ -1,4 +1,4 @@
-"""Linux release regression for persistent and recoverable VCF write failures.
+"""Linux release regression for persistent and pre-I/O VCF record failures.
 
 Arguments: binary, generated memory-fixture directory, fail_vcf_write.so,
 new output directory. Compile the shim with cc -shared -fPIC ... -ldl.
