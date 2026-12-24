@@ -1,0 +1,75 @@
+# The runtime ID survives a failed setup and a retry, independently of the
+# install manifest. Never infer ownership from a path or an environment setting.
+function Get-SetupInstallId([string]$InstallDir) {
+    $file = Join-Path $InstallDir ".wgsextract-install-id"
+    if (-not [IO.File]::Exists($file)) {
+        $stream = [IO.File]::Open($file, "CreateNew", "Write", "None")
+        try {
+            $id = [Text.Encoding]::ASCII.GetBytes([guid]::NewGuid().ToString("N"))
+            $stream.Write($id, 0, $id.Length)
+        } finally { $stream.Dispose() }
+    }
+    $id = Read-SetupInstallId $InstallDir
+    if (-not $id) { throw "Invalid WGS Extract install ID in $InstallDir" }
+    return $id
+}
+
+function Read-SetupInstallId([string]$InstallDir) {
+    $file = [IO.FileInfo]::new([IO.Path]::Combine($InstallDir, ".wgsextract-install-id"))
+    if ($file.Exists -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $file.Length -eq 32) {
+        $id = [IO.File]::ReadAllText($file.FullName)
+        if ($id -cmatch '\A[0-9a-f]{32}\z') { return $id }
+    }
+}
+
+function Test-LocalSetupPath([string]$Path) {
+    if ([IO.Path]::DirectorySeparatorChar -eq "/") { return $Path -match '^/[^/\\]' }
+    # Reject UNC, device and drive-relative names before probing the filesystem.
+    if ($Path -notmatch '^[a-zA-Z]:[\\/]') { return $false }
+    return [IO.DriveInfo]::new($Path.Substring(0, 1)).DriveType -in "Fixed", "Removable", "Ram"
+}
+
+function Test-SetupDirectoryOwner([string]$Path, [string]$InstallId) {
+    if ($InstallId -cnotmatch '\A[0-9a-f]{32}\z' -or -not (Test-LocalSetupPath $Path)) { return $false }
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd([IO.Path]::DirectorySeparatorChar)
+    $marker = [IO.FileInfo]::new([IO.Path]::Combine($full, ".wgsextract-owner"))
+    if (-not $marker.Exists -or ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    # Bind the marker to the original path too: a copy isn't ours to remove.
+    $expected = "$InstallId`n$full"
+    return $marker.Length -eq [Text.Encoding]::UTF8.GetByteCount($expected) -and
+        [IO.File]::ReadAllText($marker.FullName).Equals($expected, [StringComparison]::Ordinal)
+}
+
+function New-SetupDirectory([string]$Path, [string]$InstallId) {
+    # Existing overrides may point to shared storage. Setup can still use it,
+    # but must not claim it for automatic removal.
+    if (-not (Test-LocalSetupPath $Path)) {
+        [IO.Directory]::CreateDirectory($Path) | Out-Null
+        return $false
+    }
+    if ([IO.Directory]::Exists($Path)) { return Test-SetupDirectoryOwner $Path $InstallId }
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd([IO.Path]::DirectorySeparatorChar)
+    # Publish the marker and folder together. Move fails rather than claiming a
+    # directory created by somebody else after the existence check.
+    $stage = [IO.Path]::Combine([IO.Path]::GetDirectoryName($full), ".wgse-" + [guid]::NewGuid().ToString("N"))
+    $marker = [IO.Path]::Combine($stage, ".wgsextract-owner")
+    [IO.Directory]::CreateDirectory($stage) | Out-Null
+    try {
+        [IO.File]::WriteAllText($marker, "$InstallId`n$full")
+        [IO.Directory]::Move($stage, $full)
+    } catch {
+        [IO.File]::Delete($marker)
+        [IO.Directory]::Delete($stage)
+        throw
+    }
+    return $true
+}
+
+function Initialize-SetupPixiDirectories([string]$Base, [string]$InstallId) {
+    $ownBase = New-SetupDirectory $Base $InstallId
+    foreach ($name in "cache", "envs") {
+        $child = Join-Path $Base $name
+        if ((New-SetupDirectory $child $InstallId) -and -not $ownBase) { $child }
+    }
+    if ($ownBase) { $Base }
+}

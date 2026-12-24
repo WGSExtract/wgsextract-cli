@@ -400,6 +400,13 @@ test("Tauri NSIS asks before turning on long paths, only on a new install for ev
   assert.match(postInstall, /WriteRegDWORD HKLM "SYSTEM\\CurrentControlSet\\Control\\FileSystem" "LongPathsEnabled" 1/);
 });
 
+test("NSIS partial uninstall reports kept paths without aborting app removal", async () => {
+  const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
+  const pre = hooks.slice(hooks.indexOf("nsExec::ExecToLog"), hooks.indexOf("!macro NSIS_HOOK_POSTUNINSTALL"));
+  assert.match(pre, /Pop \$0\s+\$\{If\} \$0 == 2[\s\S]*?SetErrorLevel 2/);
+  assert.doesNotMatch(pre, /\bAbort\b/);
+});
+
 test("Tauri NSIS uninstall always removes the install dir and per-user productName leftover", async () => {
   const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
 

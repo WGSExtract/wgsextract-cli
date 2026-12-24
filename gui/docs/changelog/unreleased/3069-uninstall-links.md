@@ -1,0 +1,7 @@
+## Fixed
+
+- Uninstalling the app no longer deletes files through symbolic links or
+  Windows junctions. The uninstaller reports folders it could not remove.
+  On Windows, the uninstaller removes recognized Setup files and lists
+  what it kept. Shared Pixi installations, personal files and MSYS2 home
+  folders no longer prevent removal of the application.

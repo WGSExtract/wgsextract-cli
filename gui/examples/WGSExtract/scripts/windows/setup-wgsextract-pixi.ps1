@@ -31,6 +31,7 @@ $appDir = Join-Path $installDir "app"
 $binDir = Join-Path $installDir "bin"
 
 . (Join-Path $scriptDir "wgsextract-msys2.ps1")
+. (Join-Path $scriptDir "install-ownership.ps1")
 . (Join-Path $scriptDir "setup-transaction.ps1")
 $msys2Root = Get-WGSExtractMsys2Root
 
@@ -230,10 +231,8 @@ function Resolve-LatestReleaseTag([string]$repo) {
 # Pre-state snapshot so the manifest records who owns each prerequisite.
 $msys2PreInstalled = Test-MsysInstall -Root $msys2Root
 $pixiPreInstalled = ($null -ne (Find-Pixi))
-# Where install_windows.bat installs Pixi. A PIXI_HOME that already holds
-# anything may be shared with other files, so it is never the app's to remove.
+# Where install_windows.bat installs Pixi. Even an empty existing folder is shared.
 $pixiHomeBefore = if ($env:PIXI_HOME) { $env:PIXI_HOME } else { Join-Path $HOME ".pixi" }
-$pixiHomeExisted = (Test-Path -LiteralPath $pixiHomeBefore) -and ($null -ne (Get-ChildItem -LiteralPath $pixiHomeBefore -Force -ErrorAction SilentlyContinue | Select-Object -First 1))
 
 $ref = $requestedRef
 if ($env:WGSEXTRACT_ARCHIVE_URL) {
@@ -271,6 +270,7 @@ $canClean = $false
 
 try {
     Complete-AppSetupTransaction $journal $appDir
+    $installId = Get-SetupInstallId $installDir
     $canClean = $true
     New-Item -ItemType Directory -Force -Path $workDir | Out-Null
     $transaction = @{
@@ -327,7 +327,10 @@ try {
     $pixiBaseDir = if ($env:WGSEXTRACT_PIXI_BASE_DIR) { $env:WGSEXTRACT_PIXI_BASE_DIR } else { Join-Path $env:LOCALAPPDATA "WGSExtractPixi" }
     $pixiCacheDirNew = Join-Path $pixiBaseDir "cache"
     $pixiEnvsDirNew = Join-Path $pixiBaseDir "envs"
-    New-Item -ItemType Directory -Force -Path $pixiCacheDirNew, $pixiEnvsDirNew | Out-Null
+    $ownedPixiDirs = @(Initialize-SetupPixiDirectories $pixiBaseDir $installId)
+    $ownPixiHome = -not $pixiPreInstalled -and (New-SetupDirectory $pixiHomeBefore $installId)
+    $pixiConfig = Join-Path $pixiHomeBefore "config.toml"
+    $hadPixiConfig = Test-Path -LiteralPath $pixiConfig
     $env:PIXI_CACHE_DIR = $pixiCacheDirNew
     $env:PIXI_PROJECT_ENVIRONMENT_DIR = $pixiEnvsDirNew
     if ($sourceReplaced -and (Test-Path -LiteralPath $previousAppDir)) {
@@ -354,7 +357,16 @@ try {
         $userFolder = Get-WGSExtractUserFolder
         $msys2InUserFolder = $msys2Root.StartsWith("$userFolder\", [StringComparison]::OrdinalIgnoreCase)
         if ($msys2InUserFolder) {
-            New-WGSExtractUserFolder | Out-Null
+            $ownParent = New-SetupDirectory (Split-Path -Parent $userFolder) $installId
+            New-WGSExtractUserFolder -InstallId $installId | Out-Null
+        }
+        # The legacy extractor moves msys64 into a custom-named destination.
+        # That destination must not exist yet and is not ours to mark later.
+        if (-not $msys2PreInstalled -and (Split-Path -Leaf $msys2Root) -ieq "msys64") {
+            New-SetupDirectory $msys2Root $installId | Out-Null
+        }
+        if (-not $msys2PreInstalled) {
+            New-SetupDirectory (Get-WGSExtractMsys2StartMenu) $installId | Out-Null
         }
         $env:MSYS2_ROOT = $msys2Root
     } else {
@@ -431,26 +443,29 @@ try {
     }
 
     $manifestItems = New-Object System.Collections.Generic.List[object]
-    if (-not $pixiPreInstalled) {
+    if ($ownPixiHome) {
         $pixiBinDir = Split-Path -Parent $pixi
         $pixiInstallRoot = Split-Path -Parent $pixiBinDir
-        if ($pixiInstallRoot -and -not $pixiHomeExisted) {
-            $manifestItems.Add(@{ type = "directory"; path = $pixiInstallRoot; ownedBy = "install_windows.bat" })
-        }
-        if ($pixiBinDir) {
-            $manifestItems.Add(@{ type = "userPathEntry"; path = $pixiBinDir; ownedBy = "install_windows.bat" })
+        if ($pixiInstallRoot -and (Test-SetupDirectoryOwner $pixiInstallRoot $installId)) {
+            $binaryHash = (Get-FileHash -LiteralPath $pixi).Hash
+            $configHash = if (-not $hadPixiConfig -and (Test-Path -LiteralPath $pixiConfig -PathType Leaf)) {
+                (Get-FileHash -LiteralPath $pixiConfig).Hash
+            }
+            $manifestItems.Add(@{ type = "directory"; path = $pixiInstallRoot; ownedBy = "install_windows.bat"; binaryHash = $binaryHash; configHash = $configHash })
+            $manifestItems.Add(@{ type = "userPathEntry"; path = $pixiBinDir; ownedBy = "install_windows.bat"; binaryHash = $binaryHash; configHash = $configHash })
         }
     }
     if ($usesMsys2 -and -not $msys2PreInstalled) {
         $manifestItems.Add(@{ type = "msys2Install"; root = $msys2Root; ownedBy = "install_windows.bat" })
     }
-    if ($msys2InUserFolder) {
-        # Only the app makes this folder; it and, once no other user's is left, its parent go.
+    if ($msys2InUserFolder -and (Test-SetupDirectoryOwner $userFolder $installId)) {
         $manifestItems.Add(@{ type = "directory"; path = $userFolder; ownedBy = "setup-wgsextract-pixi.ps1" })
-        $manifestItems.Add(@{ type = "directoryIfEmpty"; path = (Split-Path -Parent $userFolder); ownedBy = "setup-wgsextract-pixi.ps1" })
+        if ($ownParent) {
+            $manifestItems.Add(@{ type = "directoryIfEmpty"; path = (Split-Path -Parent $userFolder); ownedBy = "setup-wgsextract-pixi.ps1" })
+        }
     }
-    if (Test-Path -LiteralPath $pixiBaseDir) {
-        $manifestItems.Add(@{ type = "directory"; path = $pixiBaseDir; ownedBy = "setup-wgsextract-pixi.ps1" })
+    foreach ($dir in $ownedPixiDirs) {
+        $manifestItems.Add(@{ type = "directory"; path = $dir; ownedBy = "setup-wgsextract-pixi.ps1" })
     }
     # A rerun of setup finds what the first run installed already there; it is
     # still the app's to remove. So is what an earlier version's setup recorded
@@ -475,6 +490,7 @@ try {
     $order = @("msys2Package", "msys2Install", "userPathEntry", "directory", "directoryIfEmpty")
     $manifest = @{
         format = 1
+        installId = $installId
         createdAt = (Get-Date).ToUniversalTime().ToString("o")
         wgsextractRef = $installedRef
         items = @(foreach ($type in $order) { $manifestItems | Where-Object { $_.type -eq $type } })

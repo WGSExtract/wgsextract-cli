@@ -1,0 +1,449 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { findExecutableOnPath } from "./support/path-lookup.mjs";
+
+const script = fileURLToPath(new URL("../../examples/WGSExtract/scripts/windows/uninstall-wgsextract.ps1", import.meta.url));
+const shell = findExecutableOnPath(process.platform === "win32" ? "powershell.exe" : "pwsh", { directExec: true });
+
+function fixture(t) {
+  const root = mkdtempSync(path.join(realpathSync(tmpdir()), "uninstall-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const runtime = path.join(root, "runtime", "wgsextract-cli");
+  mkdirSync(runtime, { recursive: true });
+  const manifest = path.join(runtime, "install-manifest.json");
+  const local = path.join(root, "Local");
+  const pixi = path.join(root, ".pixi");
+  const msys = path.join(local, "msys64");
+  const identity = path.join(runtime, ".wgsextract-install-id");
+  writeFileSync(identity, randomUUID().replaceAll("-", ""));
+  function run(command, env) {
+    const result = spawnSync(shell, [
+      "-NoProfile", "-NonInteractive", "-Command", `function Get-CimInstance {} ; ${command}`,
+    ], {
+      encoding: "utf8",
+      env: {
+        ...process.env, UNINSTALL_SCRIPT: script, TEST_MANIFEST: manifest,
+        LOCALAPPDATA: local, APPDATA: path.join(root, "Roaming"), USERPROFILE: root, PIXI_HOME: pixi, WGSEXTRACT_PIXI_BASE_DIR: "",
+        WGSEXTRACT_MSYS2_ROOT: msys, WGSEXTRACT_GUI_APP_DATA: "", WGSEXTRACT_GUI_BUNDLE_WORKSPACE: root, ...env,
+      },
+      timeout: 30000,
+    });
+    assert.ifError(result.error);
+    return result;
+  }
+  function uninstall(items, env = {}, command = "& $env:UNINSTALL_SCRIPT; exit $LASTEXITCODE") {
+    const installId = existsSync(identity) ? readFileSync(identity, "utf8") : undefined;
+    writeFileSync(manifest, JSON.stringify({ installId, items }));
+    return run(command, env);
+  }
+  function setup(command, env = {}) {
+    const result = run(`
+      $ErrorActionPreference = "Stop"
+      . (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "install-ownership.ps1")
+      $id = Get-SetupInstallId (Split-Path $env:TEST_MANIFEST)
+      ${command}
+    `, env);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  }
+  return { root, runtime, identity, manifest, local, pixi, msys, uninstall, setup };
+}
+
+test("an existing Documents folder used as the Pixi base is not owned by Setup", { skip: !shell }, (t) => {
+  const { root, manifest, uninstall } = fixture(t);
+  const documents = path.join(root, "Documents");
+  mkdirSync(documents);
+  const data = path.join(documents, "personal.txt");
+  writeFileSync(data, "personal");
+  const result = uninstall([{ type: "directory", path: documents }], { WGSEXTRACT_PIXI_BASE_DIR: documents });
+  assert.ok(existsSync(data), "deleted personal files from the configured Pixi base");
+  assert.equal(result.status, 2, result.stdout);
+  assert.match(result.stdout.replace(/[\r\n]/g, ""), /Kept .*Documents/i);
+  assert.ok(existsSync(manifest));
+});
+
+test("PIXI_HOME does not transfer another product's folder to Setup", { skip: !shell }, (t) => {
+  const { root, uninstall } = fixture(t);
+  const product = path.join(root, "OtherProduct");
+  mkdirSync(product);
+  writeFileSync(path.join(product, "program.txt"), "other product");
+  const result = uninstall([{ type: "directory", path: product }], { PIXI_HOME: product });
+  assert.ok(existsSync(path.join(product, "program.txt")), "deleted another product's folder");
+  assert.equal(result.status, 2, result.stdout);
+});
+
+test("a recorded existing .pixi home is not proof of ownership", { skip: !shell }, (t) => {
+  const { pixi, uninstall } = fixture(t);
+  mkdirSync(pixi);
+  writeFileSync(path.join(pixi, "config.toml"), "user settings");
+  const result = uninstall([{ type: "directory", path: pixi, ownedBy: "install_windows.bat" }]);
+  assert.ok(existsSync(path.join(pixi, "config.toml")), "deleted the existing .pixi home");
+  assert.equal(result.status, 2, result.stdout);
+});
+
+test("legacy removal recognizes only the default WGSExtractPixi locations", { skip: !shell }, (t) => {
+  const { local, identity, runtime, uninstall } = fixture(t);
+  rmSync(identity);
+  const base = path.join(local, "WGSExtractPixi");
+  const dirs = ["cache", "envs"].map((name) => path.join(base, name));
+  for (const dir of dirs) mkdirSync(dir, { recursive: true });
+  const result = uninstall([...dirs, base].map((dir) => ({ type: "directory", path: dir })));
+  assert.equal(result.status, 0, result.stdout);
+  for (const dir of [...dirs, base, runtime]) assert.ok(!existsSync(dir));
+  for (const name of ["cache", "envs", "WGSExtractPixi"]) {
+    assert.match(result.stdout.replace(/[\r\n]/g, ""), new RegExp(`Removed directory: .*${name}`));
+  }
+});
+
+test("legacy custom folders and a shared .pixi are kept on a partial removal", { skip: !shell }, (t) => {
+  const { root, runtime, identity, manifest, pixi, uninstall } = fixture(t);
+  rmSync(identity);
+  const custom = path.join(root, "Documents");
+  const ordinary = path.join(runtime, "bin", "wgsextract.cmd");
+  mkdirSync(path.dirname(ordinary));
+  writeFileSync(ordinary, "app");
+  for (const dir of [custom, pixi]) mkdirSync(dir);
+  const result = uninstall([custom, pixi].map((dir) => ({ type: "directory", path: dir })), { WGSEXTRACT_PIXI_BASE_DIR: custom });
+  assert.equal(result.status, 2, result.stdout);
+  assert.ok(existsSync(custom) && existsSync(pixi));
+  assert.ok(existsSync(manifest));
+  assert.ok(!existsSync(ordinary), "ordinary runtime files should still be removed");
+});
+
+test("mixed WGSExtractPixi keeps personal files beside and inside the cache", { skip: !shell }, (t) => {
+  const { identity, local, uninstall } = fixture(t);
+  rmSync(identity);
+  const base = path.join(local, "WGSExtractPixi");
+  const cache = path.join(base, "cache");
+  const repodata = path.join(cache, "repodata");
+  mkdirSync(repodata, { recursive: true });
+  writeFileSync(path.join(repodata, "index.json"), "generated index");
+  const personal = [path.join(base, "notes.txt"), path.join(cache, "personal.txt")];
+  for (const file of personal) writeFileSync(file, "keep");
+  const result = uninstall([{ type: "directory", path: base }]);
+  for (const file of personal) {
+    assert.ok(existsSync(file), `deleted personal file: ${file}`);
+    assert.equal(readFileSync(file, "utf8"), "keep");
+    assert.ok(result.stdout.replace(/[\r\n]/g, "").includes(file));
+  }
+  assert.equal(result.status, 2, result.stdout);
+  assert.ok(!existsSync(repodata));
+});
+
+test("foreign environments survive in a marked Pixi base", { skip: !shell }, (t) => {
+  const { runtime, local, setup, uninstall } = fixture(t);
+  const base = path.join(local, "WGSExtractPixi");
+  setup('Initialize-SetupPixiDirectories (Join-Path $env:LOCALAPPDATA "WGSExtractPixi") $id');
+  const envs = path.join(base, "envs", "project", "envs");
+  for (const [name, manifest] of [["default", path.join(runtime, "app", "pixi.toml")], ["other", path.join(base, "other", "pixi.toml")]]) {
+    const metadata = path.join(envs, name, "conda-meta");
+    mkdirSync(metadata, { recursive: true });
+    writeFileSync(path.join(metadata, "pixi"), JSON.stringify({ manifest_path: manifest }));
+  }
+  const result = uninstall([{ type: "directory", path: base }]);
+  assert.ok(existsSync(path.join(envs, "other", "conda-meta", "pixi")), "deleted a foreign environment");
+  assert.ok(!existsSync(path.join(envs, "default")), "left this app's identified environment");
+  assert.equal(result.status, 2, result.stdout);
+});
+
+test("a private Pixi home requires matching Setup files before removal", { skip: !shell }, (t) => {
+  const { pixi, setup, uninstall } = fixture(t);
+  setup("New-SetupDirectory $env:PIXI_HOME $id");
+  const bin = path.join(pixi, "bin");
+  mkdirSync(bin);
+  const config = path.join(pixi, "config.toml");
+  writeFileSync(path.join(bin, "pixi.exe"), "binary");
+  writeFileSync(config, "my edits");
+  const hash = (text) => createHash("sha256").update(text).digest("hex").toUpperCase();
+  const items = [{ type: "directory", path: pixi, binaryHash: hash("binary"), configHash: hash("original") }];
+  const kept = uninstall(items);
+  assert.equal(kept.status, 2, kept.stdout);
+  assert.equal(readFileSync(config, "utf8"), "my edits");
+  assert.ok(existsSync(path.join(bin, "pixi.exe")));
+  writeFileSync(config, "original");
+  const removed = uninstall(items);
+  assert.equal(removed.status, 0, removed.stdout + removed.stderr);
+  assert.ok(!existsSync(pixi));
+});
+
+test("a recorded directory beneath the runtime is not a deletion list", { skip: !shell }, (t) => {
+  const { runtime, uninstall } = fixture(t);
+  const userFolder = path.join(runtime, "user-data");
+  mkdirSync(userFolder);
+  writeFileSync(path.join(userFolder, "report.txt"), "user");
+  const result = uninstall([{ type: "directory", path: userFolder }]);
+  assert.equal(result.status, 2, result.stdout);
+  assert.equal(readFileSync(path.join(userFolder, "report.txt"), "utf8"), "user");
+  assert.ok(result.stdout.replace(/[\r\n]/g, "").includes(userFolder));
+});
+
+test("legacy shared .pixi keeps Pixi and its configuration but removes an identified app environment", { skip: !shell }, (t) => {
+  const { root, identity, runtime, pixi, uninstall } = fixture(t);
+  rmSync(identity);
+  const bin = path.join(pixi, "bin");
+  const own = path.join(pixi, "envs", "wgse", "conda-meta");
+  for (const dir of [own, bin]) mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(own, "pixi"), JSON.stringify({ manifest_path: path.join(runtime, "app", "pixi.toml") }));
+  writeFileSync(path.join(pixi, "config.toml"), "shared");
+  writeFileSync(path.join(bin, "pixi.exe"), "shared");
+  const result = uninstall([{ type: "userPathEntry", path: bin }, { type: "directory", path: pixi }], { HOME: root, PIXI_HOME: "" });
+  assert.equal(result.status, 2, result.stdout);
+  assert.ok(!existsSync(own), "left this app's identified environment");
+  assert.equal(readFileSync(path.join(bin, "pixi.exe"), "utf8"), "shared");
+  assert.equal(readFileSync(path.join(pixi, "config.toml"), "utf8"), "shared");
+  assert.match(result.stdout.replace(/[\r\n]/g, ""), /Kept .*\.pixi/i);
+});
+
+test("a current install cannot use the legacy fallback without its marker", { skip: !shell }, (t) => {
+  const { local, uninstall } = fixture(t);
+  const base = path.join(local, "WGSExtractPixi");
+  mkdirSync(base, { recursive: true });
+  const result = uninstall([{ type: "directory", path: base }]);
+  assert.equal(result.status, 2, result.stdout);
+  assert.ok(existsSync(base));
+});
+
+function legacyMsys(t) {
+  const { root, identity, setup, uninstall } = fixture(t);
+  // The SID fallback for a profile with spaces must also stay inside the fixture.
+  const env = { WGSEXTRACT_MSYS2_ROOT: "", SystemDrive: root };
+  const msys = setup(`
+    . (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "wgsextract-msys2.ps1")
+    Get-WGSExtractMsys2Root
+  `, env);
+  assert.ok(msys.startsWith(root + path.sep), "MSYS2 test folder must be under the fixture root");
+  rmSync(identity);
+  const menu = path.join(root, "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "MSYS2");
+  const bin = path.join(msys, "usr", "bin");
+  for (const dir of [menu, bin]) mkdirSync(dir, { recursive: true });
+  for (const name of ["bash.exe", "pacman.exe"]) writeFileSync(path.join(bin, name), "");
+  // Never inspect or remove the machine's real MSYS2 registration.
+  const remove = () => uninstall([{ type: "msys2Install", root: msys }], env, `
+    function Test-Path {
+      param([string]$LiteralPath, [string]$PathType)
+      if ($LiteralPath -like "HKCU:*") { return $false }
+      Microsoft.PowerShell.Management\\Test-Path @PSBoundParameters
+    }
+    function Remove-Item {
+      param([string]$LiteralPath, [switch]$Force, [switch]$Recurse)
+      if ($LiteralPath -like "HKCU:*") { throw "Unexpected registry access" }
+    }
+    & $env:UNINSTALL_SCRIPT
+    exit $LASTEXITCODE
+  `);
+  return { msys, menu, remove };
+}
+
+test("legacy MSYS2 removal includes the default Start Menu folder", { skip: process.platform !== "win32" || !shell }, (t) => {
+  const { msys, menu, remove } = legacyMsys(t);
+  const result = remove();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(msys));
+  assert.ok(!existsSync(menu));
+});
+
+test("MSYS2 home, user files in usr/bin and unrelated Start Menu shortcuts survive", { skip: process.platform !== "win32" || !shell }, (t) => {
+  const { msys, menu, remove } = legacyMsys(t);
+  const personal = path.join(msys, "home", "project", "notes.txt");
+  const custom = path.join(msys, "usr", "bin", "mine.exe");
+  const shortcut = path.join(menu, "Mine.lnk");
+  const installed = path.join(msys, "usr", "bin", "tool.exe");
+  const pkg = path.join(msys, "var", "lib", "pacman", "local", "tool-1.0-1");
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(path.join(pkg, "files"), "%FILES%\nusr/\nusr/bin/\nusr/bin/tool.exe\nhome/project/notes.txt\n");
+  writeFileSync(installed, "packaged");
+  mkdirSync(path.dirname(personal), { recursive: true });
+  for (const file of [personal, custom, shortcut]) writeFileSync(file, "keep");
+  const result = remove();
+  for (const file of [personal, custom, shortcut]) {
+    assert.ok(existsSync(file), `deleted personal file: ${file}`);
+    assert.equal(readFileSync(file, "utf8"), "keep");
+  }
+  assert.equal(result.status, 2, result.stdout);
+  assert.ok(!existsSync(path.join(msys, "usr", "bin", "pacman.exe")));
+  assert.ok(!existsSync(installed));
+  assert.ok(result.stdout.replace(/[\r\n]/g, "").includes(path.join(msys, "home")));
+});
+
+test("legacy defaults do not authorize an overridden location or another install's marker", { skip: !shell }, (t) => {
+  const { local, identity, setup, uninstall } = fixture(t);
+  const base = path.join(local, "WGSExtractPixi");
+  setup('New-SetupDirectory (Join-Path $env:LOCALAPPDATA "WGSExtractPixi") $id');
+  rmSync(identity);
+  const items = [{ type: "directory", path: base }];
+  assert.equal(uninstall(items).status, 2);
+  assert.ok(existsSync(base));
+  rmSync(path.join(base, ".wgsextract-owner"));
+  assert.equal(uninstall(items, { WGSEXTRACT_PIXI_BASE_DIR: base }).status, 2);
+  assert.equal(uninstall(items, { PIXI_HOME: base }).status, 2);
+  assert.ok(existsSync(base));
+});
+
+test("uninstall confines manifest directories to the runtime", { skip: !shell }, (t) => {
+  const { runtime, manifest, uninstall } = fixture(t);
+  const outside = `${runtime}-other`;
+  const owned = path.join(runtime, "bin");
+  const linked = path.join(owned, "linked");
+  const empty = path.join(outside, "empty");
+  const nested = path.join(outside, "nested");
+  for (const dir of [owned, empty, nested]) mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(nested, "user.txt"), "user data");
+  writeFileSync(path.join(owned, "wgsextract.cmd"), "app data");
+  symlinkSync(outside, linked, process.platform === "win32" ? "junction" : "dir");
+  const items = [
+    { type: "directory", path: path.join(linked, "nested") },
+    { type: "directoryIfEmpty", path: empty },
+    { type: "directory", path: outside },
+    { type: "directory", path: linked },
+    { type: "directory", path: owned },
+  ];
+  const result = uninstall(items);
+  assert.equal(existsSync(path.join(nested, "user.txt")), true, "uninstall removed a file outside the install root");
+  assert.equal(readFileSync(path.join(nested, "user.txt"), "utf8"), "user data");
+  assert.ok(existsSync(empty));
+  assert.ok(!existsSync(path.join(owned, "wgsextract.cmd")));
+  // Windows PowerShell can wrap warnings in the middle of a path.
+  const warnings = result.stdout.replace(/[\r\n]/g, "");
+  assert.match(warnings, /skipping.*wgsextract-cli-other/i);
+  assert.match(warnings, /skipping.*linked/i);
+  assert.equal(result.status, 2, result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(manifest, "utf8")).items, items);
+});
+
+test("uninstall removes Setup's Pixi folders but never the user profile", { skip: !shell }, (t) => {
+  const { root, runtime, identity, manifest, local, pixi, uninstall, setup } = fixture(t);
+  const cache = path.join(local, "WGSExtractPixi");
+  rmSync(identity);
+  setup(`
+    New-SetupDirectory $env:PIXI_HOME $id
+    Initialize-SetupPixiDirectories (Join-Path $env:LOCALAPPDATA "WGSExtractPixi") $id
+  `);
+  assert.ok(existsSync(path.join(cache, "envs")));
+  const profile = uninstall([{ type: "directory", path: root }], { PIXI_HOME: root });
+  assert.equal(profile.status, 2, profile.stdout);
+  assert.ok(existsSync(manifest));
+  const result = uninstall([cache, pixi].map((dir) => ({ type: "directory", path: dir })));
+  assert.equal(result.status, 0, result.stderr);
+  for (const dir of [cache, pixi, runtime]) assert.ok(!existsSync(dir), result.stdout);
+});
+
+test("a shared Pixi base keeps existing folders and removes only marked children", { skip: !shell }, (t) => {
+  const { root, setup, uninstall } = fixture(t);
+  const base = path.join(root, "Documents");
+  const cache = path.join(base, "cache");
+  const envs = path.join(base, "envs");
+  mkdirSync(cache, { recursive: true });
+  const config = { WGSEXTRACT_PIXI_BASE_DIR: base };
+  const initialize = "Initialize-SetupPixiDirectories $env:WGSEXTRACT_PIXI_BASE_DIR $id";
+  assert.equal(setup(initialize, config), envs);
+  assert.equal(setup(initialize, config), envs, "a rerun must keep the same ownership");
+  for (const dir of [cache, base]) assert.ok(!existsSync(path.join(dir, ".wgsextract-owner")));
+  writeFileSync(path.join(cache, "personal.txt"), "shared");
+  const result = uninstall([{ type: "directory", path: envs }], config);
+  assert.equal(result.status, 0, result.stdout);
+  assert.ok(!existsSync(envs));
+  assert.ok(existsSync(path.join(cache, "personal.txt")));
+});
+
+test("an external marker from another install cannot authorize removal", { skip: !shell }, (t) => {
+  const { pixi, setup, uninstall } = fixture(t);
+  setup('New-SetupDirectory $env:PIXI_HOME ([guid]::NewGuid().ToString("N"))');
+  const result = uninstall([{ type: "directory", path: pixi }]);
+  assert.equal(result.status, 2, result.stdout);
+  assert.ok(existsSync(pixi));
+});
+
+test("a skipped link leaves the ownership marker and install ID for a retry", { skip: !shell }, (t) => {
+  const { root, pixi, identity, setup, uninstall } = fixture(t);
+  setup("New-SetupDirectory $env:PIXI_HOME $id");
+  const outside = path.join(root, "data");
+  mkdirSync(outside);
+  const link = path.join(pixi, "link");
+  symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+  const items = [{ type: "directory", path: pixi }];
+  const first = uninstall(items);
+  assert.equal(first.status, 2, first.stdout);
+  assert.ok(existsSync(identity));
+  assert.ok(existsSync(path.join(pixi, ".wgsextract-owner")));
+  unlinkSync(link);
+  const retry = uninstall(items);
+  assert.equal(retry.status, 0, retry.stdout);
+  assert.ok(!existsSync(pixi));
+  assert.ok(existsSync(outside));
+});
+
+test("UNC manifest removal reports partial and keeps the retry record", { skip: !shell }, (t) => {
+  const { identity, manifest, uninstall } = fixture(t);
+  rmSync(identity);
+  const unc = String.raw`\\localhost\C$\Profiles\fixture`;
+  const result = uninstall([{ type: "directory", path: unc }], { WGSEXTRACT_PIXI_BASE_DIR: unc });
+  assert.equal(result.status, 2, result.stdout);
+  assert.ok(result.stdout.replace(/[\r\n]/g, "").includes(`Kept ${unc}`));
+  assert.ok(existsSync(manifest));
+});
+
+test("UNC and device paths are refused before any network lookup", { skip: !shell }, (t) => {
+  const { setup } = fixture(t);
+  // Exercise the path classifier, never any filesystem operations on these names.
+  const output = setup(String.raw`
+    foreach ($path in '\\localhost\C$\Profiles\fixture', '\\?\C:\Profiles\fixture', '\\.\C:\Profiles\fixture', '//localhost/C$/Profiles/fixture') {
+      if (Test-LocalSetupPath $path) { Write-Output $path }
+    }
+  `);
+  assert.equal(output, "");
+});
+
+test("uninstall keeps its manifest when an unlisted nested symlink prevents runtime removal", { skip: !shell }, (t) => {
+  const { root, runtime, manifest, uninstall } = fixture(t);
+  const outside = path.join(root, "data");
+  mkdirSync(outside);
+  writeFileSync(path.join(outside, "keep.txt"), "keep");
+  try {
+    symlinkSync(outside, path.join(runtime, "link"), "dir");
+  } catch (err) {
+    if (process.platform === "win32" && err.code === "EPERM") return t.skip("symlink privilege unavailable");
+    throw err;
+  }
+  const result = uninstall([]);
+  assert.equal(result.status, 2, result.stdout);
+  assert.ok(existsSync(manifest));
+  assert.equal(readFileSync(path.join(outside, "keep.txt"), "utf8"), "keep");
+});
+
+test("Setup's Pixi PATH and MSYS2 entries match only their own roots", { skip: !shell }, (t) => {
+  const { pixi, msys, uninstall, setup } = fixture(t);
+  const bin = path.join(pixi, "bin");
+  setup("New-SetupDirectory $env:PIXI_HOME $id; New-SetupDirectory $env:WGSEXTRACT_MSYS2_ROOT $id");
+  mkdirSync(bin);
+  // Load the script's functions only. Neither the registry nor an actual MSYS2 install is touched.
+  const result = uninstall([
+    { type: "userPathEntry", path: bin },
+    { type: "msys2Install", root: msys },
+    { type: "directory", path: msys },
+  ], {}, `
+    $ErrorActionPreference = "Stop"
+    . (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "wgsextract-msys2.ps1")
+    . (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "install-ownership.ps1")
+    . (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "uninstall-content.ps1")
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:UNINSTALL_SCRIPT, [ref]$null, [ref]$null)
+    foreach ($node in $ast.EndBlock.Statements) {
+      if ($node -is [System.Management.Automation.Language.FunctionDefinitionAst]) {
+        . ([scriptblock]::Create($node.Extent.Text))
+      }
+    }
+    function Remove-UserPathEntry([string]$Entry) { Write-Host "PATH matched"; return $true }
+    function Invoke-Msys2Uninstall([string]$Root) { Write-Host "MSYS2 matched" }
+    Invoke-ManifestItems -ManifestPath $env:TEST_MANIFEST
+    if ($script:incomplete) { exit 2 }
+  `);
+  assert.match(result.stdout, /PATH matched/);
+  assert.match(result.stdout, /MSYS2 matched/);
+  assert.equal(result.status, 2, result.stderr);
+  assert.ok(existsSync(msys));
+});
