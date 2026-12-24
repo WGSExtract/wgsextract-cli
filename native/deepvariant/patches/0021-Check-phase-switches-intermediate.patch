@@ -1,0 +1,111 @@
+Subject: [PATCH] Check phase switches before stitching phased genotypes (#3084)
+
+Check the ONT/PacBio switches writer and verify the expected number of unique
+rows on readback, including truncation at a complete line boundary.
+
+--- a/deepvariant/merge_phased_reads.cc
++++ b/deepvariant/merge_phased_reads.cc
+@@ -264,6 +264,7 @@
+   std::ofstream csv_file_switches;
+   if (!switches_output_path.empty()) {
+     csv_file_switches.open(std::string(switches_output_path));
++    CHECK(csv_file_switches) << "Cannot open phase switches: " << switches_output_path;
+   }
+   GroupReads();
+   int cur_region = 1;
+@@ -283,6 +284,7 @@
+       if (csv_file_switches.is_open()) {
+         csv_file_switches << shard << "\t" << cur_region << "\t"
+                           << static_cast<int>(comparison_result) << "\n";
++        CHECK(csv_file_switches) << "Cannot write phase switches: " << switches_output_path;
+       }
+       MergeGroup({shard, cur_region});
+       processed_groups++;
+@@ -291,7 +293,10 @@
+     }
+     cur_region++;
+   }
+-  csv_file_switches.close();
++  if (csv_file_switches.is_open()) {
++    csv_file_switches.close();
++    CHECK(csv_file_switches) << "Cannot close phase switches: " << switches_output_path;
++  }
+ }
+
+ void MergerPeer::SetUnmergedReads(
+--- a/deepvariant/merge_phased_reads.h
++++ b/deepvariant/merge_phased_reads.h
+@@ -111,6 +111,9 @@
+   // Main API entry. Call it to merge reads.
+   void MergeReads(absl::string_view switches_output_path);
+
++  // Expected unique switch rows, valid after MergeReads completes.
++  int num_groups() const { return num_groups_; }
++
+   // Corrects phasing of reads that have an inconsistent phasing.
+   // Returns the number of corrected reads. As a result of correction the phase
+   // can be reversed or reset to zero.
+--- a/deepvariant/native/postprocess_main.cc
++++ b/deepvariant/native/postprocess_main.cc
+@@ -177,8 +177,9 @@
+
+ class PhaseSetStitcher {
+  public:
+-  explicit PhaseSetStitcher(const std::string& switches_path) {
++  PhaseSetStitcher(const std::string& switches_path, int expected_rows) {
+     std::ifstream in(switches_path);
++    CHECK(in) << "Cannot read phase switches: " << switches_path;
+     std::string line;
+     while (std::getline(in, line)) {
+       if (line.empty()) continue;
+@@ -188,6 +189,8 @@
+           << "Invalid line in switches file: " << line;
+       status_[{parts[0], parts[1]}] = status;
+     }
++    CHECK(in.eof() && !in.bad()) << "Cannot read phase switches: " << switches_path;
++    CHECK_EQ(status_.size(), expected_rows) << "Incomplete phase switches file";
+     LOG(INFO) << "Loaded " << status_.size() << " entries from switches file.";
+   }
+
+@@ -671,16 +674,18 @@
+         return 1;
+       }
+     }
++    int expected_switches = 0;
+     {
+       ::learning::genomics::deepvariant::Merger merger;
+       merger.LoadFromFiles(phased_reads);
+       merger.MergeReads(switches);
++      expected_switches = merger.num_groups();
+     }
+     if (!std::ifstream(switches)) {
+       LOG(ERROR) << "Cannot write phase switches file " << switches;
+       return 1;
+     }
+-    stitcher = std::make_unique<PhaseSetStitcher>(switches);
++    stitcher = std::make_unique<PhaseSetStitcher>(switches, expected_switches);
+   }
+
+   // --infile: comma-separated files or "name@N" shard specs, read in order.
+--- a/deepvariant/native/CMakeLists.txt
++++ b/deepvariant/native/CMakeLists.txt
+@@ -613,6 +613,8 @@
+ # old and new binaries on it under the host's resource coordinator.
+ add_executable(wgse_tfrecord_equivalence EXCLUDE_FROM_ALL tfrecord_equivalence.cc)
+ target_link_libraries(wgse_tfrecord_equivalence PRIVATE dv_make_examples_lib)
++add_executable(wgse_phase_switches_test EXCLUDE_FROM_ALL phase_switches_test.cc)
++target_link_libraries(wgse_phase_switches_test PRIVATE dv_postprocess_lib)
+ add_executable(wgse_trio_merge_test EXCLUDE_FROM_ALL trio_merge_test.cc)
+ add_executable(wgse_postprocess_merge_fixture EXCLUDE_FROM_ALL postprocess_merge_fixture.cc)
+ target_link_libraries(wgse_postprocess_merge_fixture PRIVATE dv_make_examples_lib)
+--- /dev/null
++++ b/deepvariant/native/phase_switches_test.cc
+@@ -0,0 +1,8 @@
++#include "deepvariant/merge_phased_reads.h"
++int main(int argc, char** argv) {
++  if (argc != 3) return 64;
++  learning::genomics::deepvariant::Merger merger;
++  merger.LoadFromFiles(argv[1]);
++  merger.MergeReads(argv[2]);
++  return 0;
++}

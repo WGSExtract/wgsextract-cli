@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -28,7 +29,7 @@ static void report(const char* message) {
 }
 
 static int inject(int fd) {
-  if (getenv("WGSE_TEST_FAIL_CLOSE") || !matches(fd) ||
+  if (getenv("WGSE_TEST_FAIL_CLOSE") || getenv("WGSE_TEST_TRUNCATE_BYTES") || !matches(fd) ||
       !__sync_bool_compare_and_swap(&failed, 0, 1)) return 0;
   report("INJECTED_ONE_ENOSPC_AT_OUTPUT_FD\n");
   errno = ENOSPC;
@@ -87,6 +88,14 @@ int fclose(FILE* stream) {
   int fail = getenv("WGSE_TEST_FAIL_CLOSE") && matches(fd) &&
              __sync_bool_compare_and_swap(&failed, 0, 1);
   int (*real_fclose)(FILE*) = dlsym(RTLD_NEXT, "fclose");
+  const char* cut = getenv("WGSE_TEST_TRUNCATE_BYTES");
+  if (cut && matches(fd) && __sync_bool_compare_and_swap(&failed, 0, 1)) {
+    struct stat info;
+    fflush(stream);
+    if (fstat(fd, &info) == 0 && info.st_size >= atol(cut) &&
+        ftruncate(fd, info.st_size - atol(cut)) == 0)
+      report("TRUNCATED_COMPLETE_LINE\n");
+  }
   if (fail) {
     int (*real_close)(int) = dlsym(RTLD_NEXT, "close");
     fflush(stream);

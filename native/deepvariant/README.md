@@ -758,6 +758,26 @@ The control concatenates two nonempty shards and an empty shard in the
 original order. Missing and unreadable inputs and write/close failures must
 fail within ten seconds, including partial loss at a record boundary.
 
+Patch **0021** checks the phase-switch TSV writer and its readback row count.
+This path is used by native `run` with ONT/ONT_R104 or PACBIO and by direct
+postprocess with `--phased_reads_input_path`; WGS Extract uses it for Linux
+`call small --caller deepvariant --model-type ONT_R104`. Missing switch rows
+could previously change genotype phasing/orientation or phase-set boundaries,
+not variant presence. An incomplete switches file now fails, including a
+cut at a complete line boundary. WGS runs without read phasing do not use it.
+Build `wgse_phase_switches_test` and run:
+
+```sh
+python native/deepvariant/tests/phase_switches_errors.py \
+  "$bin/wgse_phase_switches_test" "$new" \
+  out/pipeline-write-errors/cvo-control.tfrecord out/smoke/reference.fa \
+  out/fail_output_write.so out/phase-switches-errors
+```
+
+This bounded, inference-free fixture covers open, write, buffered final-flush,
+close and line-boundary readback failures. Successful switch TSV and control
+VCF bytes must match the pre-fix run.
+
 ## Licences
 
 The weights archive includes Google's BSD-3-Clause DeepVariant source notice.
