@@ -843,16 +843,20 @@ def test_972_disconnect_reaps_remote_test_children(
         )
 
 
-@pytest.mark.parametrize("workers", ["1", "auto"])
-def test_remote_worker_emits_pytest_count_and_duration(
+@pytest.mark.parametrize(
+    ("layer", "workers"), [("generic", "1"), ("generic", "auto"), ("macos-arm64", "1")]
+)
+def test_remote_worker_reports_full_selection_despite_inherited_pytest_options(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    layer: str,
     workers: str,
 ) -> None:
-    monkeypatch.setattr("platform.system", lambda: "Linux")
-    monkeypatch.setattr("platform.machine", lambda: "x86_64")
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k test_one")
     suite = tmp_path / "test_worker_timing.py"
     suite.write_text(
         "def test_one():\n    assert True\n\ndef test_two():\n    assert True\n",
@@ -884,25 +888,19 @@ def test_remote_worker_emits_pytest_count_and_duration(
         "validate_environments",
         lambda environments: None,
     )
+    commands = [
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(suite)]
+    ]
     monkeypatch.setattr(
-        ci_certify_remote_worker,
-        "generic_commands",
-        lambda head: [
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                str(suite),
-            ]
-        ],
+        ci_certify_remote_worker, "generic_commands", lambda _: commands
+    )
+    monkeypatch.setattr(
+        ci_certify_remote_worker, "platform_commands", lambda *args, **kwargs: commands
     )
     monkeypatch.setattr(
         sys,
         "argv",
-        ["ci_certify_remote_worker.py", sha, base, "generic", platform, workers],
+        ["ci_certify_remote_worker.py", sha, base, layer, platform, workers],
     )
 
     code = ci_certify_remote_worker.main()

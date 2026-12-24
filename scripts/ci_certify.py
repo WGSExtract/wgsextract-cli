@@ -199,12 +199,13 @@ def layer_command_env(
     every subprocess they spawn see only the checkout under test.
     """
     env = dict(os.environ if base_env is None else base_env)
-    blocked = {
-        *ISOLATED_PYTHON_ENV_VARS,
-        *(("PYTEST_ADDOPTS",) if clean_pytest_env else ()),
-    }
     for key in list(env):
-        if (key.upper() if sys.platform == "win32" else key) in blocked:
+        normalized = key.upper() if sys.platform == "win32" else key
+        if normalized in ISOLATED_PYTHON_ENV_VARS or (
+            clean_pytest_env
+            and normalized.startswith("PYTEST_")
+            and normalized != "PYTEST_XDIST_AUTO_NUM_WORKERS"
+        ):
             del env[key]
     if name in {"macos-arm64", "linux-arm64"} and "tests/test_imputation.py" in command:
         # Imputation must use the verified package, not a GLIMPSE2
@@ -1016,7 +1017,9 @@ def main() -> None:
                     optional_tests=head.optional_tests,
                 )
             )
-            summary, log = run_layer(name, commands, sha, args.workers)
+            summary, log = run_layer(
+                name, commands, sha, args.workers, clean_pytest_env=True
+            )
             validate_head(
                 gh_api(f"repos/{repository}/pulls/{pr['number']}"), sha, repository
             )

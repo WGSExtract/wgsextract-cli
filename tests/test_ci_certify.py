@@ -898,6 +898,9 @@ def test_2401_layer_command_env_strips_leaked_python_env_vars() -> None:
         "HOME": "/home/tester",
         "PYTHONUTF8": "1",
         "PYTEST_ADDOPTS": "-k smoke",
+        "PYTEST_PLUGINS": "host_plugin",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTEST_XDIST_AUTO_NUM_WORKERS": "2",
     }
     snapshot = dict(base)
 
@@ -919,6 +922,9 @@ def test_2401_layer_command_env_strips_leaked_python_env_vars() -> None:
         base_env=base,
     )
     assert "PYTEST_ADDOPTS" not in clean_child
+    assert "PYTEST_PLUGINS" not in clean_child
+    assert "PYTEST_DISABLE_PLUGIN_AUTOLOAD" not in clean_child
+    assert clean_child["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "2"
     for var in ISOLATED_PYTHON_ENV_VARS:
         assert var not in clean_child
 
