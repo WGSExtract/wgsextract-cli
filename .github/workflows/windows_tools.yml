@@ -17,6 +17,9 @@ on:
       - native/bwa/**
       - native/bwa-mem2/rescue_prune.cpp
       - native/bwa-mem2/wgse_rescue_prune.h
+      - native/bwa-mem3/compact/**
+      - packaging/windows-arm64/tests/bwa_smoke.py
+      - src/wgsextract_cli/core/windows_arm64.py
       - native/gpu-common/**
       - native/minimap2/**
       - native/tests/**

@@ -44,7 +44,7 @@ target_compile_definitions(hts PUBLIC
     _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS _USE_MATH_DEFINES
 )
 target_compile_options(hts PUBLIC
-    /UNDEBUG /clang:-fsigned-char /FI"${CMAKE_CURRENT_LIST_DIR}/msvc_compat.h")
+    /UNDEBUG /clang:-fsigned-char "/FI${CMAKE_CURRENT_LIST_DIR}/msvc_compat.h")
 target_include_directories(hts PUBLIC
     "${CMAKE_CURRENT_LIST_DIR}/include"
     "${WGSE_MSVC}/include"
