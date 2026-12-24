@@ -11,6 +11,7 @@ from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_fields
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
+    pacbio_platform,
     refuse_mixed_platforms,
 )
 from wgsextract_cli.core.config import settings
@@ -166,20 +167,35 @@ def _model_type(
     platform: str | None = None,
 ) -> str:
     """Use the selected model, else detect it from the alignment."""
-    if model := explicit_model_type(params):
-        return model
+    model = explicit_model_type(params)
     input_file = str(params.input)
     detected = platform
     if detected is None and ref:
         detected = input_platform(input_file, ref)
-        if detected is None:
+        if detected is None and not model:
             refuse_mixed_platforms(input_file, ref, "--model-type (or --ont/--pacbio)")
+    if (
+        detected == "pacbio"
+        and ref
+        and (header := optional_probe(get_bam_header, input_file, ref))
+    ):
+        detected = pacbio_platform(header)
+    if not model:
+        refuse_pacbio(detected, custom_checkpoint=bool(params.checkpoint))
+    if detected == "clr":
+        raise WGSExtractError(
+            "DeepVariant has no model for CLR reads (PacBio subreads)."
+        )
+    if model:
+        return model
+    if detected == "pacbio":
+        logging.info("PacBio HiFi reads: calling with DeepVariant's PACBIO model.")
+        return "PACBIO"
     if detected == "ont":
         logging.info(
             "ONT reads: calling with DeepVariant's ONT_R104 model (R10.4.1 only)."
         )
         return "ONT_R104"
-    refuse_pacbio(detected)
     if ref and ultima.alignment_flow_data(input_file, ref).flow_aware:
         logging.info("Ultima reads: calling with DeepVariant's ULTIMA model.")
         return "ULTIMA"
