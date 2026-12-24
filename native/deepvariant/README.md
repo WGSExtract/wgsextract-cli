@@ -119,8 +119,9 @@ google/deepvariant#1085) with the patches in [`patches/`](patches):
   and inference used the original ARM package; postprocessing used b0c33fed9.
   No complete 0.4.2 package has run a genome; this is not an old/new
   whole-genome byte comparison. CLI preflight
-  keeps an extra 0.5 B/called-base for 0.4.2+ (about 6.5 GiB postprocess on
-  GRCh38, plus driver headroom), retaining 5 B/base for older/unknown builds.
+  keeps an extra 0.5 B/called-base for WGS on 0.4.2+ (about 6.5 GiB postprocess on
+  GRCh38, plus driver headroom), retaining 5 B/base for older/unknown builds
+  and for ONT_R104 until measured.
 
 Standalone postprocessing uses `<output_vcf>.variants.tmp.tfrecord` beside
 its output. A failed check, signal or OOM can leave that spool and partial

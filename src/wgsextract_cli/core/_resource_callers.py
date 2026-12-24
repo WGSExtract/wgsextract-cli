@@ -54,7 +54,8 @@ def estimate_deepvariant(
 ) -> OperationEstimate:
     if deepvariant_native:
         streamed_gvcf = bool(
-            deepvariant_native_version
+            deepvariant_model == "WGS"
+            and deepvariant_native_version
             and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", deepvariant_native_version)
             and tuple(map(int, deepvariant_native_version.split("."))) >= (0, 4, 2)
         )
@@ -108,7 +109,8 @@ def estimate_deepvariant(
                 )
             else:
                 notes.append(
-                    "For wgse-deepvariant before 0.4.2 or an unknown version, "
+                    "For an unmeasured native model, wgse-deepvariant before "
+                    "0.4.2 or an unknown version, "
                     "allow for every contig's gVCF calls in memory: ~5 more "
                     "bytes per called base (~15 GiB for a genome)."
                 )

@@ -109,9 +109,9 @@ records into the gVCF, so it needs no more memory (chr20 as one partition:
 calls until it writes the gVCF, so preflight allows about 20 GiB for a whole
 genome, against 5 GiB without. Version 0.4.2+ spools resolved variants;
 serialized CVOs and the largest parsed contig still grow with the input.
-Preflight keeps 0.5 extra bytes per called base for these builds (about
+For WGS, preflight keeps 0.5 extra bytes per called base for these builds (about
 6.5 GiB postprocess plus 1 GiB driver headroom for GRCh38). Older or unknown
-versions retain the 5-byte surcharge. The new allowance includes margin over
+versions and ONT_R104 retain the 5-byte surcharge; ONT is not yet measured. The new allowance includes margin over
 HG002's 3,990,448 KiB peak under a 4 GiB cap: reclaim may have shaped that
 measurement, so it is not an uncapped peak. Inference or make_examples may
 need more; preflight uses the largest stage. See

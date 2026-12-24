@@ -1454,8 +1454,8 @@ the gVCF), 0.4 more temporary bytes per input byte for the gVCF records
 `make_examples` writes (0.26 measured), and a gVCF of 5% of the input (1.9%
 measured).
 For an already-probed native version of 0.4.2 or newer (patch 0015), the
-surcharge falls from 5 to **0.5 bytes per called base**; unknown and older
-versions keep 5. Resolved variants are spooled, but all serialized CVOs and
+WGS surcharge falls from 5 to **0.5 bytes per called base**; ONT_R104
+retains 5 until measured, as do unknown and older versions. Resolved variants are spooled, but all serialized CVOs and
 the largest parsed contig still consume memory. HG002 35x GRCh38 whole-genome
 postprocess peaked at **3,990,448 KiB under a 4 GiB hard cap** in 605.3 s.
 Memory-high reclaim may have shaped both figures; neither is an uncapped

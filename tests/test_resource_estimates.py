@@ -1456,3 +1456,20 @@ def test_native_deepvariant_streamed_gvcf_has_measurement_margin_3021(
     assert [item.components for item in estimate().resources[1:]] == [
         item.components for item in estimate(installed="0.4.1").resources[1:]
     ]
+
+
+@pytest.mark.parametrize("version", ["0.4.2", "0.5.0"])
+def test_native_ont_gvcf_keeps_unmeasured_surcharge_3021(source, tmp_path, version):
+    _regions, ref = _whole_genome(tmp_path)
+
+    def stage(installed):
+        estimate = resources.estimate_resources(
+            "deepvariant", input_paths=[str(source)], output_dir=str(tmp_path),
+            reference=str(ref), threads="4", inference_batch_size=256,
+            deepvariant_native=True, deepvariant_native_version=installed,
+            deepvariant_model="ONT_R104", reference_evidence=True,
+        )  # fmt: skip
+        return estimate.resources[0].components["largest_sequential_stage"]
+
+    assert stage(version) == stage("0.4.1")
+    assert stage(version) > 15 * GIB

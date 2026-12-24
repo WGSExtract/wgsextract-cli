@@ -110,7 +110,8 @@ NATIVE_DV_GVCF_BYTES_PER_BASE = 5.0
 # peaked at 3,990,448 KiB, but under a 4 GiB cap with memory.high reclaim:
 # not an uncapped peak. Keep 0.5 B/base beyond the serialized-CVO/largest-
 # contig model (~6.5 GiB postprocess for GRCh38, plus 1 GiB driver headroom).
-# This margin is deliberate; chr20 alone fell only 877,500 -> 824,544 KiB.
+# WGS only: ONT_R104 retains 5 B/base until measured. This margin is
+# deliberate; chr20 alone fell only 877,500 -> 824,544 KiB.
 NATIVE_DV_STREAMED_GVCF_BYTES_PER_BASE = 0.5
 NATIVE_DV_GVCF_TEMPORARY_PER_INPUT_BYTE = 0.4
 DV_GVCF_PER_INPUT_BYTE = 0.05
