@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import bisect
 import logging
 import re
 import struct
 import tarfile
 import tempfile
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -41,6 +43,7 @@ from wgsextract_cli.core.utils import WGSExtractError
 
 _MAX_MEMBER_BYTES = 64 * 1024 * 1024
 _MAX_BUNDLE_BYTES = 128 * 1024 * 1024
+_MAX_FASTA_HEADER_BYTES = 1024 * 1024
 _COPY_CHUNK = 64 * 1024
 _MD5_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 _REQUIRED_ROLES = frozenset({".fai", ".gzi", ".dict"})
@@ -53,6 +56,27 @@ class ExtractedSidecars:
     fai: Path
     gzi: Path
     dict_file: Path
+
+
+@dataclass(frozen=True, slots=True)
+class _FaiEntry:
+    """Parsed row from a FASTA ``.fai`` index."""
+
+    name: str
+    length: int
+    offset: int
+    linebases: int
+    linewidth: int
+
+
+@dataclass(frozen=True, slots=True)
+class _BgzfBlock:
+    """Validated non-empty BGZF block span in a FASTA file."""
+
+    comp_offset: int
+    comp_size: int
+    uncomp_offset: int
+    uncomp_size: int
 
 
 def _bgzf_block_size(header: bytes) -> int | None:
@@ -159,13 +183,14 @@ def extract_sidecar_bundle(archive_path: Path, dest_dir: Path) -> ExtractedSidec
     )
 
 
-def _parse_fai_strict(fai_path: Path) -> dict[str, int]:
-    """Parse and strictly validate a ``.fai`` file, returning ``{contig: length}``."""
+def _parse_fai_strict(fai_path: Path) -> list[_FaiEntry]:
+    """Parse and strictly validate a ``.fai`` file."""
     try:
         text = fai_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise WGSExtractError(f"Unreadable .fai sidecar: {exc}") from exc
-    lengths: dict[str, int] = {}
+    entries: list[_FaiEntry] = []
+    seen: set[str] = set()
     for lineno, line in enumerate(text.splitlines(), start=1):
         parts = line.split("\t")
         if len(parts) != 5:
@@ -181,17 +206,26 @@ def _parse_fai_strict(fai_path: Path) -> dict[str, int]:
             ) from exc
         if (
             not name
-            or name in lengths
+            or name in seen
             or length <= 0
             or offset < 0
             or linebases <= 0
-            or linewidth <= linebases
+            or linewidth - linebases not in {1, 2}
         ):
             raise WGSExtractError(f"Invalid .fai sidecar entry on line {lineno}.")
-        lengths[name] = length
-    if not lengths:
+        seen.add(name)
+        entries.append(
+            _FaiEntry(
+                name=name,
+                length=length,
+                offset=offset,
+                linebases=linebases,
+                linewidth=linewidth,
+            )
+        )
+    if not entries:
         raise WGSExtractError("Empty .fai sidecar.")
-    return lengths
+    return entries
 
 
 def _parse_dict_strict(dict_path: Path) -> dict[str, int]:
@@ -231,8 +265,14 @@ def _parse_dict_strict(dict_path: Path) -> dict[str, int]:
     return lengths
 
 
-def _validate_gzi_for_fasta(gzi_path: Path, fasta_path: Path) -> None:
-    """Validate binary ``.gzi`` structure and BGZF block offsets against ``fasta_path``."""
+def _validate_gzi_for_fasta(
+    gzi_path: Path, fasta_path: Path
+) -> tuple[list[_BgzfBlock], int]:
+    """Validate binary ``.gzi`` structure and BGZF block offsets against ``fasta_path``.
+
+    Returns ``(non_empty_blocks, total_uncompressed_bytes)`` for subsequent
+    random-access ``.fai`` offset and line-geometry verification.
+    """
     raw = gzi_path.read_bytes()
     if len(raw) < 8:
         raise WGSExtractError("Truncated .gzi sidecar.")
@@ -256,6 +296,7 @@ def _validate_gzi_for_fasta(gzi_path: Path, fasta_path: Path) -> None:
 
     # Walk BGZF block headers and 4-byte ISIZE trailers to verify every
     # compressed block boundary and cumulative uncompressed offset in .gzi.
+    blocks: list[_BgzfBlock] = []
     entry_idx = 0
     pos = 0
     cum_uncomp = 0
@@ -281,20 +322,29 @@ def _validate_gzi_for_fasta(gzi_path: Path, fasta_path: Path) -> None:
                     f"Truncated BGZF trailer at offset {pos} in {fasta_path.name}."
                 )
             isize = int(struct.unpack("<I", trailer)[0])
-            if pos > 0 and isize > 0:
-                if entry_idx >= num_entries:
-                    raise WGSExtractError(
-                        f".gzi sidecar is missing block offset ({pos}, {cum_uncomp}) "
-                        f"for {fasta_path.name}."
+            if isize > 0:
+                if pos > 0:
+                    if entry_idx >= num_entries:
+                        raise WGSExtractError(
+                            f".gzi sidecar is missing block offset ({pos}, {cum_uncomp}) "
+                            f"for {fasta_path.name}."
+                        )
+                    expected_comp, expected_uncomp = entries[entry_idx]
+                    if expected_comp != pos or expected_uncomp != cum_uncomp:
+                        raise WGSExtractError(
+                            f".gzi entry {entry_idx} mismatch for {fasta_path.name}: "
+                            f"got ({expected_comp}, {expected_uncomp}), "
+                            f"expected ({pos}, {cum_uncomp})."
+                        )
+                    entry_idx += 1
+                blocks.append(
+                    _BgzfBlock(
+                        comp_offset=pos,
+                        comp_size=block_size,
+                        uncomp_offset=cum_uncomp,
+                        uncomp_size=isize,
                     )
-                expected_comp, expected_uncomp = entries[entry_idx]
-                if expected_comp != pos or expected_uncomp != cum_uncomp:
-                    raise WGSExtractError(
-                        f".gzi entry {entry_idx} mismatch for {fasta_path.name}: "
-                        f"got ({expected_comp}, {expected_uncomp}), "
-                        f"expected ({pos}, {cum_uncomp})."
-                    )
-                entry_idx += 1
+                )
             pos += block_size
             cum_uncomp += isize
     if entry_idx != num_entries:
@@ -302,6 +352,166 @@ def _validate_gzi_for_fasta(gzi_path: Path, fasta_path: Path) -> None:
             f".gzi sidecar has {num_entries} entries, expected {entry_idx} "
             f"for {fasta_path.name}."
         )
+    return blocks, cum_uncomp
+
+
+def _validate_fai_against_fasta(
+    fasta_path: Path,
+    fai_entries: list[_FaiEntry],
+    blocks: list[_BgzfBlock],
+    total_uncomp: int,
+) -> None:
+    """Validate ``.fai`` sequence offsets and line geometry against ``fasta_path``."""
+    if not blocks or total_uncomp <= 0:
+        raise WGSExtractError(
+            f"{fasta_path.name} contains no uncompressed sequence data."
+        )
+    block_starts = [block.uncomp_offset for block in blocks]
+    cached_idx = -1
+    cached_bytes = b""
+
+    with reference_read(fasta_path), fasta_path.open("rb") as fh:
+
+        def read_uncomp(start: int, count: int) -> bytes:
+            nonlocal cached_idx, cached_bytes
+            if count == 0:
+                return b""
+            if start < 0 or count < 0 or start + count > total_uncomp:
+                raise WGSExtractError(
+                    f".fai offset range [{start}, {start + count}) exceeds "
+                    f"uncompressed FASTA size ({total_uncomp}) for {fasta_path.name}."
+                )
+            out = bytearray()
+            cursor = start
+            remaining = count
+            while remaining > 0:
+                idx = bisect.bisect_right(block_starts, cursor) - 1
+                if idx < 0:
+                    raise WGSExtractError(
+                        f"Could not locate BGZF block for uncompressed offset {cursor} "
+                        f"in {fasta_path.name}."
+                    )
+                block = blocks[idx]
+                if idx != cached_idx:
+                    fh.seek(block.comp_offset)
+                    raw_block = fh.read(block.comp_size)
+                    try:
+                        decompressed = zlib.decompress(raw_block, 16 + zlib.MAX_WBITS)
+                    except zlib.error as exc:
+                        raise WGSExtractError(
+                            f"Corrupt BGZF block at {block.comp_offset} in {fasta_path.name}: {exc}"
+                        ) from exc
+                    if len(decompressed) != block.uncomp_size:
+                        raise WGSExtractError(
+                            f"BGZF block uncompressed length mismatch at {block.comp_offset} "
+                            f"in {fasta_path.name}."
+                        )
+                    cached_idx = idx
+                    cached_bytes = decompressed
+                offset_in_block = cursor - block.uncomp_offset
+                take = min(remaining, len(cached_bytes) - offset_in_block)
+                if take <= 0:
+                    raise WGSExtractError(
+                        f"Unexpected BGZF block boundary at offset {cursor} in {fasta_path.name}."
+                    )
+                out.extend(cached_bytes[offset_in_block : offset_in_block + take])
+                cursor += take
+                remaining -= take
+            return bytes(out)
+
+        def _has_non_base_marker(chunk: bytes) -> bool:
+            return b"\n" in chunk or b"\r" in chunk or b">" in chunk
+
+        prev_end = 0
+        for entry in fai_entries:
+            nl = b"\r\n" if entry.linewidth - entry.linebases == 2 else b"\n"
+            nl_len = len(nl)
+            header_len = entry.offset - prev_end
+            if header_len <= 0 or header_len > _MAX_FASTA_HEADER_BYTES:
+                raise WGSExtractError(
+                    f".fai offset {entry.offset} for {entry.name!r} does not follow "
+                    f"the preceding contig in {fasta_path.name}."
+                )
+            header_bytes = read_uncomp(prev_end, header_len)
+            stripped_leading = header_bytes.lstrip(b"\r\n")
+            if (
+                not stripped_leading.startswith(b">")
+                or not stripped_leading.endswith(b"\n")
+                or b"\n" in stripped_leading[:-1]
+            ):
+                raise WGSExtractError(
+                    f".fai offset {entry.offset} for {entry.name!r} does not immediately "
+                    f"follow a FASTA header line in {fasta_path.name}."
+                )
+            header_tokens = stripped_leading[1:].rstrip(b"\r\n").split(None, 1)
+            if not header_tokens or header_tokens[0] != entry.name.encode("utf-8"):
+                raise WGSExtractError(
+                    f".fai contig {entry.name!r} at offset {entry.offset} does not match "
+                    f"FASTA header in {fasta_path.name}."
+                )
+
+            full_lines, rem = divmod(entry.length, entry.linebases)
+            seq_bytes = (
+                full_lines * entry.linewidth + rem
+                if rem
+                else (full_lines - 1) * entry.linewidth + entry.linebases
+            )
+            seq_end = entry.offset + seq_bytes
+            if seq_end > total_uncomp:
+                raise WGSExtractError(
+                    f".fai sequence range for {entry.name!r} exceeds uncompressed "
+                    f"size of {fasta_path.name}."
+                )
+
+            first_line_len = min(entry.length, entry.linebases)
+            if _has_non_base_marker(read_uncomp(entry.offset, first_line_len)):
+                raise WGSExtractError(
+                    f".fai linebases ({entry.linebases}) or offset ({entry.offset}) "
+                    f"does not match sequence line 1 for {entry.name!r} in {fasta_path.name}."
+                )
+            if entry.length > entry.linebases:
+                if read_uncomp(entry.offset + entry.linebases, nl_len) != nl:
+                    raise WGSExtractError(
+                        f".fai linewidth ({entry.linewidth}) does not match line 1 "
+                        f"terminator for {entry.name!r} in {fasta_path.name}."
+                    )
+                if _has_non_base_marker(read_uncomp(entry.offset + entry.linewidth, 1)):
+                    raise WGSExtractError(
+                        f".fai linewidth ({entry.linewidth}) does not align to line 2 "
+                        f"for {entry.name!r} in {fasta_path.name}."
+                    )
+                last_line_len = rem if rem else entry.linebases
+                last_line_start = seq_end - last_line_len
+                if read_uncomp(last_line_start - nl_len, nl_len) != nl:
+                    raise WGSExtractError(
+                        f".fai geometry does not align before the final sequence line "
+                        f"of {entry.name!r} in {fasta_path.name}."
+                    )
+                if _has_non_base_marker(read_uncomp(last_line_start, last_line_len)):
+                    raise WGSExtractError(
+                        f".fai geometry does not match the final sequence line "
+                        f"of {entry.name!r} in {fasta_path.name}."
+                    )
+
+            if seq_end < total_uncomp:
+                if read_uncomp(seq_end, nl_len) != nl:
+                    raise WGSExtractError(
+                        f".fai sequence end for {entry.name!r} does not align to a "
+                        f"line terminator in {fasta_path.name}."
+                    )
+                prev_end = seq_end + nl_len
+            else:
+                prev_end = total_uncomp
+
+        if prev_end < total_uncomp:
+            trailing_len = total_uncomp - prev_end
+            if (
+                trailing_len > _MAX_FASTA_HEADER_BYTES
+                or read_uncomp(prev_end, trailing_len).strip(b"\r\n") != b""
+            ):
+                raise WGSExtractError(
+                    f".fai does not cover trailing sequence data in {fasta_path.name}."
+                )
 
 
 def validate_sidecars_for_fasta(
@@ -316,7 +526,8 @@ def validate_sidecars_for_fasta(
     """Validate that staged ``.fai``, ``.gzi``, and ``.dict`` match ``fasta_path``."""
     if not fasta_path.is_file() or not is_bgzf(str(fasta_path)):
         raise WGSExtractError(f"{fasta_path.name} is not an intact BGZF FASTA.")
-    fai_lengths = _parse_fai_strict(fai_path)
+    fai_entries = _parse_fai_strict(fai_path)
+    fai_lengths = {entry.name: entry.length for entry in fai_entries}
     if expected_sn_count is not None and len(fai_lengths) != expected_sn_count:
         raise WGSExtractError(
             f".fai sidecar has {len(fai_lengths)} contigs, expected {expected_sn_count}."
@@ -328,7 +539,8 @@ def validate_sidecars_for_fasta(
         raise WGSExtractError(
             f".dict sidecar contigs do not match .fai for {fasta_path.name}."
         )
-    _validate_gzi_for_fasta(gzi_path, fasta_path)
+    blocks, total_uncomp = _validate_gzi_for_fasta(gzi_path, fasta_path)
+    _validate_fai_against_fasta(fasta_path, fai_entries, blocks, total_uncomp)
     return fai_lengths
 
 

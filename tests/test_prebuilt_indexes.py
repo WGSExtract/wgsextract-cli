@@ -1441,3 +1441,90 @@ def test_build_prebuilt_indexes_data_catalog_fragment_validates_with_data_catalo
     bad_sha["data_packs"]["genome-sidecars-hs38.fa.gz"]["fasta_sha256"] = "not-hex"
     with pytest.raises(ValueError, match="fasta_sha256"):
         data_catalog.validate_catalog_document(bad_sha)
+
+
+@needs_htslib
+def test_validate_sidecars_rejects_fai_with_shifted_offset_or_bad_geometry(
+    tmp_path: Path,
+) -> None:
+    fasta = tmp_path / "geom.fa.gz"
+    _make_bgzf_fasta(fasta, large=True)
+    samtools = get_tool_path("samtools") or "samtools"
+    run_command([samtools, "faidx", str(fasta)], capture_output=True)
+    dict_path = Path(reference_dict_path(fasta))
+    run_command(
+        [samtools, "dict", "-o", str(dict_path), str(fasta)], capture_output=True
+    )
+    fai_path = Path(f"{fasta}.fai")
+    gzi_path = Path(f"{fasta}.gzi")
+    orig_lines = fai_path.read_text(encoding="utf-8").splitlines()
+    assert len(orig_lines) == 2
+
+    # 1. Shifted sequence offset (+1 byte) with identical contig names/lengths.
+    parts0 = orig_lines[0].split("\t")
+    shifted_parts0 = [
+        parts0[0],
+        parts0[1],
+        str(int(parts0[2]) + 1),
+        parts0[3],
+        parts0[4],
+    ]
+    shifted_fai = tmp_path / "shifted.fa.gz.fai"
+    shifted_fai.write_text(
+        "\n".join(["\t".join(shifted_parts0), orig_lines[1]]) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(WGSExtractError, match="FASTA header|offset"):
+        ref_sidecars.validate_sidecars_for_fasta(
+            fasta, fai_path=shifted_fai, gzi_path=gzi_path, dict_path=dict_path
+        )
+
+    # 2. Wrong linebases/linewidth (59/60 instead of 60/61).
+    bad_geom_parts0 = [
+        parts0[0],
+        parts0[1],
+        parts0[2],
+        str(int(parts0[3]) - 1),
+        str(int(parts0[4]) - 1),
+    ]
+    bad_geom_fai = tmp_path / "bad_geom.fa.gz.fai"
+    bad_geom_fai.write_text(
+        "\n".join(["\t".join(bad_geom_parts0), orig_lines[1]]) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(WGSExtractError, match="linewidth|linebases|geometry"):
+        ref_sidecars.validate_sidecars_for_fasta(
+            fasta, fai_path=bad_geom_fai, gzi_path=gzi_path, dict_path=dict_path
+        )
+
+    # 3. Prebuilt bundle install rejects shifted .fai and publishes nothing.
+    shifted_bundle = tmp_path / "shifted.sidecars.tar.gz"
+    with tarfile.open(shifted_bundle, "w:gz") as tf:
+        tf.add(shifted_fai, arcname=fai_path.name)
+        tf.add(gzi_path, arcname=gzi_path.name)
+        tf.add(dict_path, arcname=dict_path.name)
+    bundle_bytes = shifted_bundle.read_bytes()
+    bundle_sha = hashlib.sha256(bundle_bytes).hexdigest()
+
+    install_dir = tmp_path / "install"
+    install_dir.mkdir()
+    target_fasta = install_dir / fasta.name
+    target_fasta.write_bytes(fasta.read_bytes())
+    fasta_sha = hashlib.sha256(target_fasta.read_bytes()).hexdigest()
+
+    with serving({f"/{shifted_bundle.name}": bundle_bytes}) as server:
+        pin = prebuilt_indexes.SidecarBundlePin(
+            url=f"{server.url}/{shifted_bundle.name}",
+            sha256=bundle_sha,
+            fasta_sha256=fasta_sha,
+            final=target_fasta.name,
+            size=len(bundle_bytes),
+        )
+        with network_options("full", allow_large=True):
+            assert not ref_sidecars.install_prebuilt_sidecars(
+                str(target_fasta), pin, downloader=rp.download_file
+            )
+
+    assert not Path(f"{target_fasta}.fai").exists()
+    assert not Path(f"{target_fasta}.gzi").exists()
+    assert not Path(reference_dict_path(target_fasta)).exists()
