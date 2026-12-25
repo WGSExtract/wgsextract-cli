@@ -560,10 +560,10 @@
 "actions.library.databases-tools.dbsnp-t2t-delete.confirm.message" = "Remove o VCF de rsIDs comuns do dbSNP T2T-CHM13, índice tabix e banco SQLite de busca de rsIDs offline dos dados de referência selecionados. Pode ser baixado novamente depois."  # i18n-source-hash:f8b999d7
 "actions.library.databases-tools.annotation-vcf-download.title" = "Instalar VCFs de anotação"  # i18n-source-hash:b5a5b0af
 "actions.library.databases-tools.annotation-vcf-download.tooltip" = "Crie, a partir dos modelos de chip do bootstrap, os arquivos de alvos SNP de genoma completo GRCh37 e GRCh38 usados pela ação geral Anotar e pelo Microarray. Isso leva alguns minutos."  # i18n-source-hash:3c543268
-"actions.library.databases-tools.annotation-vcf-delete.title" = "Excluir VCFs de anotação"  # i18n-source-hash:9de33507
-"actions.library.databases-tools.annotation-vcf-delete.tooltip" = "Exclua os arquivos de alvos SNP de genoma completo GRCh37 e GRCh38 dos dados de referência."  # i18n-source-hash:b97963a0
-"actions.library.databases-tools.annotation-vcf-delete.confirm.title" = "Excluir os VCFs de anotação?"  # i18n-source-hash:c3ab574e
-"actions.library.databases-tools.annotation-vcf-delete.confirm.message" = "Isto remove os arquivos de alvos SNP de genoma completo (All_SNPs_*_ref.tab.gz) dos dados de referência selecionados. Eles podem ser recriados mais tarde, e o Microarray recria sozinho um arquivo ausente."  # i18n-source-hash:efdec510
+"actions.library.databases-tools.annotation-vcf-delete.title" = "Excluir modelos e alvos de Microarray"  # i18n-source-hash:f3bc027a
+"actions.library.databases-tools.annotation-vcf-delete.tooltip" = "Exclua os modelos de chip de microarray, alvos SNP de genoma completo e painéis AADR dos dados de referência."  # i18n-source-hash:d3c9e0b3
+"actions.library.databases-tools.annotation-vcf-delete.confirm.title" = "Excluir modelos, alvos de microarray e painéis AADR?"  # i18n-source-hash:793ae5f0
+"actions.library.databases-tools.annotation-vcf-delete.confirm.message" = "Isto remove os modelos de chip de microarray, alvos SNP de genoma completo (microarray/) e painéis AADR (aadr/) dos dados de referência selecionados. Restaure-os depois baixando novamente com 'wgsextract data get microarray-targets'."  # i18n-source-hash:d71291cf
 "actions.library.databases-tools.annotation-vcf-delete.confirm.confirmButtonTitle" = "Excluir"  # i18n-source-hash:f6fdbe48
 "actions.library.databases-tools.annotation-vcf-delete.confirm.cancelButtonTitle" = "Cancelar"  # i18n-source-hash:77dfd213
 "actions.library.databases-tools.spliceai-download.title" = "Instalar SpliceAI"  # i18n-source-hash:93d5eb59

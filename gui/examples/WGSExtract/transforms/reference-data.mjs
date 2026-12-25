@@ -198,8 +198,17 @@ export async function items(document) {
             id: "dbsnp",
             name: "dbSNP Common rsIDs",
             installed: Boolean(dbsnp.hg38?.installed || dbsnp.hg19?.installed || dbsnp.t2t?.installed),
+            updateAvailable: Boolean(
+                (dbsnp.hg38?.installed && dbsnp.hg38?.updateAvailable === true)
+                || (dbsnp.hg19?.installed && dbsnp.hg19?.updateAvailable === true)
+                || (dbsnp.t2t?.installed && dbsnp.t2t?.updateAvailable === true),
+            ),
             tags: [{ id: "viewer", title: "Viewer", style: "secondary" }],
-            version: "b157 (~43M SNPs)",
+            version: dbsnp.hg38?.updateAvailable === true && dbsnp.hg38?.installedRelease
+                ? `${dbsnp.hg38.installedRelease} / ${dbsnp.hg38.availableRelease || "b157"}`
+                : dbsnp.hg38?.installedRelease
+                    ? `${dbsnp.hg38.installedRelease} (~43M SNPs)`
+                    : "b157 (~43M SNPs)",
             build: "37 / 38 / T2T",
             usedFor: "IGV dbSNP track & offline rsID search",
             downloadSize: "~450 MB / build",
@@ -209,9 +218,9 @@ export async function items(document) {
                 dbsnp.t2t?.vcf, dbsnp.t2t?.vcf ? `${dbsnp.t2t.vcf}.tbi` : "", dbsnp.t2t?.rsidIndex,
             ]),
             extraValues: {
-                status_hg38: dbsnp.hg38?.installed ? "installed" : "missing",
-                status_hg19: dbsnp.hg19?.installed ? "installed" : "missing",
-                status_t2t: dbsnp.t2t?.installed ? "installed" : "missing",
+                status_hg38: dbsnp.hg38?.installed ? (dbsnp.hg38?.updateAvailable === true ? "update-available" : "installed") : "missing",
+                status_hg19: dbsnp.hg19?.installed ? (dbsnp.hg19?.updateAvailable === true ? "update-available" : "installed") : "missing",
+                status_t2t: dbsnp.t2t?.installed ? (dbsnp.t2t?.updateAvailable === true ? "update-available" : "installed") : "missing",
                 size_hg38: dbsnp.hg38?.installed
                     ? (formatDiskBytes(sumPaths([dbsnp.hg38?.vcf, dbsnp.hg38?.vcf ? `${dbsnp.hg38.vcf}.tbi` : "", dbsnp.hg38?.rsidIndex])) || "~450 MB")
                     : "~450 MB",

@@ -119,6 +119,14 @@
               "size": "{{size}}",
               "split_dataset": "{{split_dataset}}",
               "split_build": "{{split_build}}",
+              "status_hg38": "{{status_hg38}}",
+              "status_hg19": "{{status_hg19}}",
+              "status_t2t": "{{status_t2t}}",
+              "status_2.1.1": "{{status_2.1.1}}",
+              "status_4.1": "{{status_4.1}}",
+              "size_hg38": "{{size_hg38}}",
+              "size_hg19": "{{size_hg19}}",
+              "size_t2t": "{{size_t2t}}",
               "size_2.1.1": "{{size_2.1.1}}",
               "size_4.1": "{{size_4.1}}"
             }

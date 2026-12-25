@@ -1004,8 +1004,11 @@ def install_microarray_pack(
                     continue
                 if member.issym() or member.islnk() or ".." in Path(rel).parts:
                     continue
-                target = (root / rel).resolve()
-                if not target.is_relative_to(root):
+                if _has_symlink_ancestor_or_self(root, PurePosixPath(rel)):
+                    continue
+                raw_target = root / rel
+                target = raw_target.resolve()
+                if not target.is_relative_to(root) or raw_target.is_symlink():
                     continue
                 if member.isdir():
                     target.mkdir(parents=True, exist_ok=True)
@@ -1017,7 +1020,7 @@ def install_microarray_pack(
                             shutil.copyfileobj(extracted, out)
         marker = root / "microarray" / _MICROARRAY_PACK_MARKER
         marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text("complete\n", encoding="utf-8")
+        marker.write_text("complete\n", encoding="utf-8", newline="\n")
         Path(dest_path).unlink(missing_ok=True)
         manifest_path(Path(dest_path)).unlink(missing_ok=True)
         logging.info("Microarray templates and targets installed.")

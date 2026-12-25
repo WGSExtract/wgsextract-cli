@@ -560,10 +560,10 @@
 "actions.library.databases-tools.dbsnp-t2t-delete.confirm.message" = "Entfernt die T2T-CHM13 dbSNP-rsID-VCF, den Tabix-Index und die Offline-SQLite-rsID-Datenbank aus den ausgewählten Referenzdaten. Sie können später erneut heruntergeladen werden."  # i18n-source-hash:f8b999d7
 "actions.library.databases-tools.annotation-vcf-download.title" = "Annotations-VCFs installieren"  # i18n-source-hash:b5a5b0af
 "actions.library.databases-tools.annotation-vcf-download.tooltip" = "Erstellen Sie aus den Chip-Vorlagen des Bootstraps die genomweiten SNP-Zieldateien für GRCh37 und GRCh38, die von der allgemeinen Annotieren-Aktion und von Microarray verwendet werden. Das dauert einige Minuten."  # i18n-source-hash:3c543268
-"actions.library.databases-tools.annotation-vcf-delete.title" = "Annotations-VCFs löschen"  # i18n-source-hash:9de33507
-"actions.library.databases-tools.annotation-vcf-delete.tooltip" = "Löschen Sie die genomweiten SNP-Zieldateien für GRCh37 und GRCh38 aus den Referenzdaten."  # i18n-source-hash:b97963a0
-"actions.library.databases-tools.annotation-vcf-delete.confirm.title" = "Annotations-VCFs löschen?"  # i18n-source-hash:c3ab574e
-"actions.library.databases-tools.annotation-vcf-delete.confirm.message" = "Dies entfernt die genomweiten SNP-Zieldateien (All_SNPs_*_ref.tab.gz) aus den ausgewählten Referenzdaten. Sie können später erneut erstellt werden, und Microarray erstellt eine fehlende Datei selbst neu."  # i18n-source-hash:efdec510
+"actions.library.databases-tools.annotation-vcf-delete.title" = "Microarray-Vorlagen & Ziele löschen"  # i18n-source-hash:f3bc027a
+"actions.library.databases-tools.annotation-vcf-delete.tooltip" = "Löschen Sie die Microarray-Chip-Vorlagen, genomweiten SNP-Ziele und AADR-Panels aus den Referenzdaten."  # i18n-source-hash:d3c9e0b3
+"actions.library.databases-tools.annotation-vcf-delete.confirm.title" = "Microarray-Vorlagen, Ziele und AADR-Panels löschen?"  # i18n-source-hash:793ae5f0
+"actions.library.databases-tools.annotation-vcf-delete.confirm.message" = "Dies entfernt die Microarray-Chip-Vorlagen, genomweiten SNP-Ziele (microarray/) und AADR-Panels (aadr/) aus den ausgewählten Referenzdaten. Stellen Sie sie später durch erneutes Herunterladen mit 'wgsextract data get microarray-targets' wieder her."  # i18n-source-hash:d71291cf
 "actions.library.databases-tools.annotation-vcf-delete.confirm.confirmButtonTitle" = "Löschen"  # i18n-source-hash:f6fdbe48
 "actions.library.databases-tools.annotation-vcf-delete.confirm.cancelButtonTitle" = "Abbrechen"  # i18n-source-hash:77dfd213
 "actions.library.databases-tools.spliceai-download.title" = "SpliceAI installieren"  # i18n-source-hash:93d5eb59

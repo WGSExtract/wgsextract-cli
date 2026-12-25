@@ -560,10 +560,10 @@
 "actions.library.databases-tools.dbsnp-t2t-delete.confirm.message" = "Supprime le VCF de rsID courants dbSNP T2T-CHM13, son index tabix et sa base SQLite de recherche rsID hors ligne des données de référence sélectionnées. Il pourra être retéléchargé ultérieurement."  # i18n-source-hash:f8b999d7
 "actions.library.databases-tools.annotation-vcf-download.title" = "Installer les VCF d’annotation"  # i18n-source-hash:b5a5b0af
 "actions.library.databases-tools.annotation-vcf-download.tooltip" = "Construire, à partir des modèles de puces du bootstrap, les fichiers de cibles SNP pangénomiques GRCh37 et GRCh38 utilisés par l’action Annoter générale et par Microarray. Cela prend quelques minutes."  # i18n-source-hash:3c543268
-"actions.library.databases-tools.annotation-vcf-delete.title" = "Supprimer les VCF d’annotation"  # i18n-source-hash:9de33507
-"actions.library.databases-tools.annotation-vcf-delete.tooltip" = "Supprimer les fichiers de cibles SNP pangénomiques GRCh37 et GRCh38 des données de référence."  # i18n-source-hash:b97963a0
-"actions.library.databases-tools.annotation-vcf-delete.confirm.title" = "Supprimer les VCF d’annotation ?"  # i18n-source-hash:c3ab574e
-"actions.library.databases-tools.annotation-vcf-delete.confirm.message" = "Cela supprime les fichiers de cibles SNP pangénomiques (All_SNPs_*_ref.tab.gz) des données de référence sélectionnées. Ils pourront être reconstruits plus tard, et Microarray reconstruit lui-même un fichier manquant."  # i18n-source-hash:efdec510
+"actions.library.databases-tools.annotation-vcf-delete.title" = "Supprimer les modèles et cibles Microarray"  # i18n-source-hash:f3bc027a
+"actions.library.databases-tools.annotation-vcf-delete.tooltip" = "Supprimer les modèles de puces Microarray, les cibles SNP pangénomiques et les panels AADR des données de référence."  # i18n-source-hash:d3c9e0b3
+"actions.library.databases-tools.annotation-vcf-delete.confirm.title" = "Supprimer les modèles, cibles Microarray et panels AADR ?"  # i18n-source-hash:793ae5f0
+"actions.library.databases-tools.annotation-vcf-delete.confirm.message" = "Cela supprime les modèles de puces Microarray, les cibles SNP pangénomiques (microarray/) et les panels AADR (aadr/) des données de référence sélectionnées. Restaurez-les plus tard en les téléchargeant à nouveau avec « wgsextract data get microarray-targets »."  # i18n-source-hash:d71291cf
 "actions.library.databases-tools.annotation-vcf-delete.confirm.confirmButtonTitle" = "Supprimer"  # i18n-source-hash:f6fdbe48
 "actions.library.databases-tools.annotation-vcf-delete.confirm.cancelButtonTitle" = "Annuler"  # i18n-source-hash:77dfd213
 "actions.library.databases-tools.spliceai-download.title" = "Installer SpliceAI"  # i18n-source-hash:93d5eb59

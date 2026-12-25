@@ -331,12 +331,32 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 		}
 		return fallback
 	}
-	dbsnpStatusFor := func(installed bool) string {
+	dbsnpStatusFor := func(m map[string]any, installed bool) string {
 		if installed {
+			if m["updateAvailable"] == true {
+				return "update-available"
+			}
 			return "installed"
 		}
 		return "missing"
 	}
+	dbsnpVersionFor := func(m map[string]any, count string) string {
+		avail := asString(m["availableRelease"])
+		if avail == "" {
+			avail = "b157"
+		}
+		inst := asString(m["installedRelease"])
+		if m["updateAvailable"] == true && inst != "" && inst != avail {
+			return inst + " / " + avail
+		}
+		if inst != "" {
+			return inst + " (" + count + ")"
+		}
+		return avail + " (" + count + ")"
+	}
+	dbsnpHG38Update := dbsnpHG38Installed && dbsnpHG38["updateAvailable"] == true
+	dbsnpHG19Update := dbsnpHG19Installed && dbsnpHG19["updateAvailable"] == true
+	dbsnpT2TUpdate := dbsnpT2TInstalled && dbsnpT2T["updateAvailable"] == true
 
 	var rows []map[string]any
 	rows = append(rows, buildRefDataRow(refDataRowSpec{
@@ -354,61 +374,65 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 	if !dbsnpAllSame {
 		rows = append(rows,
 			buildRefDataRow(refDataRowSpec{
-				id:             "dbsnp-hg38",
-				name:           "dbSNP Common rsIDs (Build 38)",
-				installed:      dbsnpHG38Installed,
-				tags:           []map[string]any{makeTag("viewer", "Viewer", "secondary")},
-				version:        "b157 (~44M SNPs)",
-				build:          "38",
-				usedFor:        "IGV dbSNP track & offline rsID search (GRCh38)",
-				downloadSize:   "~460 MB",
-				installedBytes: dbsnpHG38Bytes,
-				tooltip:        "NCBI dbSNP b157 GRCh38 common human SNPs (~44M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
-				extraValues:    map[string]any{"split_dataset": "dbsnp", "split_build": "hg38"},
+				id:              "dbsnp-hg38",
+				name:            "dbSNP Common rsIDs (Build 38)",
+				installed:       dbsnpHG38Installed,
+				updateAvailable: dbsnpHG38Update,
+				tags:            []map[string]any{makeTag("viewer", "Viewer", "secondary")},
+				version:         dbsnpVersionFor(dbsnpHG38, "~44M SNPs"),
+				build:           "38",
+				usedFor:         "IGV dbSNP track & offline rsID search (GRCh38)",
+				downloadSize:    "~460 MB",
+				installedBytes:  dbsnpHG38Bytes,
+				tooltip:         "NCBI dbSNP b157 GRCh38 common human SNPs (~44M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
+				extraValues:     map[string]any{"split_dataset": "dbsnp", "split_build": "hg38"},
 			}),
 			buildRefDataRow(refDataRowSpec{
-				id:             "dbsnp-hg19",
-				name:           "dbSNP Common rsIDs (Build 37)",
-				installed:      dbsnpHG19Installed,
-				tags:           []map[string]any{makeTag("viewer", "Viewer", "secondary")},
-				version:        "b157 (~43M SNPs)",
-				build:          "37",
-				usedFor:        "IGV dbSNP track & offline rsID search (GRCh37)",
-				downloadSize:   "~450 MB",
-				installedBytes: dbsnpHG19Bytes,
-				tooltip:        "NCBI dbSNP b157 GRCh37 common human SNPs (~43M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
-				extraValues:    map[string]any{"split_dataset": "dbsnp", "split_build": "hg19"},
+				id:              "dbsnp-hg19",
+				name:            "dbSNP Common rsIDs (Build 37)",
+				installed:       dbsnpHG19Installed,
+				updateAvailable: dbsnpHG19Update,
+				tags:            []map[string]any{makeTag("viewer", "Viewer", "secondary")},
+				version:         dbsnpVersionFor(dbsnpHG19, "~43M SNPs"),
+				build:           "37",
+				usedFor:         "IGV dbSNP track & offline rsID search (GRCh37)",
+				downloadSize:    "~450 MB",
+				installedBytes:  dbsnpHG19Bytes,
+				tooltip:         "NCBI dbSNP b157 GRCh37 common human SNPs (~43M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
+				extraValues:     map[string]any{"split_dataset": "dbsnp", "split_build": "hg19"},
 			}),
 			buildRefDataRow(refDataRowSpec{
-				id:             "dbsnp-t2t",
-				name:           "dbSNP Common rsIDs (T2T)",
-				installed:      dbsnpT2TInstalled,
-				tags:           []map[string]any{makeTag("viewer", "Viewer", "secondary")},
-				version:        "b157 (~42M SNPs)",
-				build:          "T2T",
-				usedFor:        "IGV dbSNP track & offline rsID search (T2T-CHM13)",
-				downloadSize:   "~430 MB",
-				installedBytes: dbsnpT2TBytes,
-				tooltip:        "NCBI dbSNP b157 T2T-CHM13 common human SNPs (~42M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
-				extraValues:    map[string]any{"split_dataset": "dbsnp", "split_build": "t2t"},
+				id:              "dbsnp-t2t",
+				name:            "dbSNP Common rsIDs (T2T)",
+				installed:       dbsnpT2TInstalled,
+				updateAvailable: dbsnpT2TUpdate,
+				tags:            []map[string]any{makeTag("viewer", "Viewer", "secondary")},
+				version:         dbsnpVersionFor(dbsnpT2T, "~42M SNPs"),
+				build:           "T2T",
+				usedFor:         "IGV dbSNP track & offline rsID search (T2T-CHM13)",
+				downloadSize:    "~430 MB",
+				installedBytes:  dbsnpT2TBytes,
+				tooltip:         "NCBI dbSNP b157 T2T-CHM13 common human SNPs (~42M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
+				extraValues:     map[string]any{"split_dataset": "dbsnp", "split_build": "t2t"},
 			}),
 		)
 	} else {
 		rows = append(rows, buildRefDataRow(refDataRowSpec{
-			id:             "dbsnp",
-			name:           "dbSNP Common rsIDs",
-			installed:      dbsnpHG38Installed && dbsnpHG19Installed && dbsnpT2TInstalled,
-			tags:           []map[string]any{makeTag("viewer", "Viewer", "secondary")},
-			version:        "b157 (~43M SNPs)",
-			build:          "37 / 38 / T2T",
-			usedFor:        "IGV dbSNP track & offline rsID search",
-			downloadSize:   "~450 MB / build",
-			installedBytes: dbsnpHG38Bytes + dbsnpHG19Bytes + dbsnpT2TBytes,
-			tooltip:        "NCBI dbSNP b157 common human SNPs (~43M rsIDs per build) plus offline SQLite lookup index for the Genome Viewer.",
+			id:              "dbsnp",
+			name:            "dbSNP Common rsIDs",
+			installed:       dbsnpHG38Installed && dbsnpHG19Installed && dbsnpT2TInstalled,
+			updateAvailable: dbsnpHG38Update || dbsnpHG19Update || dbsnpT2TUpdate,
+			tags:            []map[string]any{makeTag("viewer", "Viewer", "secondary")},
+			version:         dbsnpVersionFor(dbsnpHG38, "~43M SNPs"),
+			build:           "37 / 38 / T2T",
+			usedFor:         "IGV dbSNP track & offline rsID search",
+			downloadSize:    "~450 MB / build",
+			installedBytes:  dbsnpHG38Bytes + dbsnpHG19Bytes + dbsnpT2TBytes,
+			tooltip:         "NCBI dbSNP b157 common human SNPs (~43M rsIDs per build) plus offline SQLite lookup index for the Genome Viewer.",
 			extraValues: map[string]any{
-				"status_hg38": dbsnpStatusFor(dbsnpHG38Installed),
-				"status_hg19": dbsnpStatusFor(dbsnpHG19Installed),
-				"status_t2t":  dbsnpStatusFor(dbsnpT2TInstalled),
+				"status_hg38": dbsnpStatusFor(dbsnpHG38, dbsnpHG38Installed),
+				"status_hg19": dbsnpStatusFor(dbsnpHG19, dbsnpHG19Installed),
+				"status_t2t":  dbsnpStatusFor(dbsnpT2T, dbsnpT2TInstalled),
 				"size_hg38":   dbsnpSizeFor(dbsnpHG38Installed, dbsnpHG38Bytes, "~460 MB"),
 				"size_hg19":   dbsnpSizeFor(dbsnpHG19Installed, dbsnpHG19Bytes, "~450 MB"),
 				"size_t2t":    dbsnpSizeFor(dbsnpT2TInstalled, dbsnpT2TBytes, "~430 MB"),
