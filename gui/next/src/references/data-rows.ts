@@ -322,20 +322,38 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
       });
     };
 
-    const dbsnpBuildKeys = managed.t2t ? (["hg19", "hg38", "t2t"] as const) : (["hg19", "hg38"] as const);
-    const dbsnpBuilds: DataBuildState[] = dbsnpBuildKeys.map((buildKey) => ({
+    const dbsnpBuilds: DataBuildState[] = (["hg19", "hg38"] as const).map((buildKey) => ({
       buildKey,
       buildLabel: t.buildLabel[buildKey] ?? buildKey,
       state: resourceState("dbsnp", buildKey),
     }));
-    pushSplitOrCombinedBuild(
-      "dbsnp",
-      r.dbsnp,
-      true,
-      dbsnpBuilds,
-      datasetMetadata("dbsnp"),
-      activeDataJob(jobs, "dbsnp")
-    );
+    const dbsnpMeta = datasetMetadata("dbsnp");
+    pushSplitOrCombinedBuild("dbsnp", r.dbsnp, true, dbsnpBuilds, dbsnpMeta, activeDataJob(jobs, "dbsnp"));
+    if (managed.t2t) {
+      const t2tState = resourceState("dbsnp", "t2t");
+      const t2tLabel = t.buildLabel.t2t ?? "T2T";
+      const t2tRelease = t2tState === "installed" || t2tState === "update" ? status.dbsnpReleases?.t2t : undefined;
+      rows.push({
+        kind: "managed",
+        id: "dbsnp-t2t",
+        resourceId: "dbsnp",
+        name: `${r.dbsnp} · ${t2tLabel}`,
+        displayName: `${r.dbsnp} · ${t2tLabel}`,
+        build: t2tLabel,
+        scope: "build",
+        buildKey: "t2t",
+        builds: [{ buildKey: "t2t", buildLabel: t2tLabel, state: t2tState }],
+        viewer: true,
+        state: t2tState,
+        ...dbsnpMeta,
+        version:
+          t2tRelease && t2tRelease !== dbsnpMeta.version
+            ? r.versionPair(t2tRelease, dbsnpMeta.version)
+            : dbsnpMeta.version,
+        estimatedSize: dbsnpMeta.estimatedSize.replace(/\s*\/\s*build\b/i, ""),
+        diskBytes: sizes["dbsnp-t2t"],
+      });
+    }
     pushMulti("microarray-targets", r.microarray, false, r.sameScope);
 
     pushMulti("ybrowse", r.ybrowse, false, r.ybrowseScope);

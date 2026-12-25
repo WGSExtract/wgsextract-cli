@@ -1,4 +1,5 @@
 import { setFieldValues } from "./field-selection.js";
+import { createModalFocusBinder } from "./modal-focus.js";
 import { cancelPendingAlreadyRun, forceRunPendingAlreadyRun } from "./operations-already-run.js";
 import { cancelPendingPrerequisites, continuePendingPrerequisites, installPendingPrerequisites } from "./operations-prerequisites-dialog.js";
 import { bindPrerequisitesFocus } from "./prerequisites-focus.js";
@@ -57,15 +58,14 @@ export function bindRenderedEvents(app: HTMLElement) {
             }
         });
     }
-    for (const dialog of app.querySelectorAll<HTMLElement>("[data-section-dialog]")) {
-        dialog.addEventListener("keydown", (event) => {
-            if (event.key === "Escape") {
-                event.preventDefault();
-                closeSectionDialog(dialog.dataset.sectionDialog);
-            }
-        });
-    }
+    const openSectionDialog = app.querySelector<HTMLElement>("[data-section-dialog]");
+    bindSectionDialogFocus(app, () => closeSectionDialog(openSectionDialog?.dataset.sectionDialog));
 }
+
+const bindSectionDialogFocus = createModalFocusBinder(
+    "[data-section-dialog]",
+    "input:not(:disabled), select:not(:disabled), button:not(:disabled)",
+);
 
 function closeSectionDialog(sectionID: string | undefined) {
     if (!sectionID) return;

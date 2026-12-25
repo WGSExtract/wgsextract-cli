@@ -259,11 +259,10 @@ def dbsnp_releases(library: str) -> dict[str, str]:
 
 
 def managed_inventory(library: str) -> dict[str, dict[str, str]]:
+    from wgsextract_cli.core.ref_library.processing import microarray_pack_installed
+
     states = {}
-    microarray_pack_present = (
-        Path(library, "microarray", "raw_file_templates").is_dir()
-        and Path(library, "microarray", "all_sites").is_dir()
-    )
+    microarray_pack_present = microarray_pack_installed(library)
     for build in BUILDS:
         marker_path = Path(genome_wide_target_path(library, build))
         marker = _file(marker_path)

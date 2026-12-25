@@ -437,12 +437,35 @@ def classify_subtype(
     return ""
 
 
+def _read_bounded_vcf(path: Path, limit: int = 262_144) -> tuple[str, bool]:
+    """Read up to ``limit`` decoded bytes of a plain or gzipped VCF and report
+    whether the entire file was read (``complete``)."""
+    if is_cloud_offline_path(path):
+        return "", False
+    try:
+        with path.open("rb") as stream:
+            head = stream.read(2)
+            stream.seek(0)
+            if head == b"\x1f\x8b":
+                with gzip.GzipFile(fileobj=stream, mode="rb") as unzipped:
+                    raw = unzipped.read(limit + 1)
+            else:
+                raw = stream.read(limit + 1)
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as error:
+        if isinstance(error, OSError) and dataless_read_refused(error):
+            raise
+        return "", False
+    complete = len(raw) <= limit
+    return raw[:limit].decode("utf-8", errors="ignore"), complete
+
+
 def _peek_vcf_subtype(path: Path) -> str:
-    """Quick bounded peek into a local VCF to distinguish SNP-only, InDel-only,
-    CNV-only, SV-only, chrY-only, or chrM-only files when the filename is generic."""
+    """Quick bounded peek into a local VCF to distinguish gVCF files, or
+    SNP-only, InDel-only, CNV-only, SV-only, chrY-only, or chrM-only files
+    when the entire VCF fits within the bounded read."""
     if not path.is_file() or is_cloud_offline_path(path) or not may_read(path):
         return ""
-    prefix = _prefix(path)
+    prefix, complete = _read_bounded_vcf(path)
     if not prefix:
         return ""
 
@@ -489,12 +512,10 @@ def _peek_vcf_subtype(path: Path) -> str:
                     n_snp += 1
                 elif any(len(a) != len(ref) for a in alts):
                     n_indel += 1
-        if n_records >= 50:
-            break
 
     if is_gvcf:
         return "vcf_gvcf"
-    if n_records < 3:
+    if not complete or n_records < 3:
         return ""
     if chroms == {"Y"}:
         return "vcf_chry"

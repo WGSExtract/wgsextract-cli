@@ -496,7 +496,7 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 		buildAnnotationRow("clinvar", "ClinVar", asMap(annotations["clinvar"]), "Latest (NCBI)", "37 / 38", "Clinical significance & IGV track", "~200 MB"),
 		buildAnnotationRow("revel", "REVEL", asMap(annotations["revel"]), "v1.3", "37 / 38", "Missense pathogenicity scores", "~2.5 GB"),
 	)
-	rows = append(rows, buildAnnotationRows("gnomad", "gnomAD", asMap(annotations["gnomad"]), "v2.1.1 / v4.1", "37 / 38", "Population allele frequencies & IGV track", "~155 GB / ~900 GB")...)
+	rows = append(rows, buildGnomadRows(asMap(annotations["gnomad"]), asMap(details["gnomadReleases"]))...)
 	rows = append(rows, buildAnnotationRows("cadd", "CADD", asMap(annotations["cadd"]), "v1.7", "37 / 38", "Whole-genome deleteriousness scores", "~85 GB / build")...)
 	rows = append(rows, buildAnnotationRows("gerp", "GERP++", asMap(annotations["gerp"]), "RS (bigWig)", "37 / 38", "Evolutionary conservation & IGV track", "~10 GB / build")...)
 	rows = append(rows, buildAnnotationRows("phylop", "PhyloP", asMap(annotations["phylop"]), "100-way (bigWig)", "37 / 38", "Evolutionary conservation & IGV track", "~10 GB / build")...)
@@ -641,6 +641,40 @@ func buildAnnotationRow(id, name string, buildsMap map[string]any, version, buil
 		advancedOnly:   true,
 		extraValues:    extra,
 	})
+}
+
+func buildGnomadRows(buildsMap map[string]any, releasesMap map[string]any) []map[string]any {
+	row := buildAnnotationRow("gnomad", "gnomAD", buildsMap, "v2.1.1 / v4.1", "37 / 38", "Population allele frequencies & IGV track", "~155 GB / ~900 GB")
+	values := asMap(row["values"])
+	if values == nil {
+		values = map[string]any{}
+		row["values"] = values
+	}
+	relInstalled := func(rel string) bool {
+		relBuilds := asMap(releasesMap[rel])
+		for _, b := range []string{"hg38", "hg19"} {
+			if isTruthy(asMap(relBuilds[b])["installed"]) {
+				return true
+			}
+		}
+		return false
+	}
+	r211 := relInstalled("2.1.1")
+	r41 := relInstalled("4.1")
+	if !r211 && !r41 && row["status"] == "installed" {
+		r211 = true
+	}
+	if r211 {
+		values["status_2.1.1"] = "installed"
+	} else {
+		values["status_2.1.1"] = "missing"
+	}
+	if r41 {
+		values["status_4.1"] = "installed"
+	} else {
+		values["status_4.1"] = "missing"
+	}
+	return []map[string]any{row}
 }
 
 func confinedRegularFileBytes(root *confined.Reader, relPath string) int64 {

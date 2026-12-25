@@ -183,7 +183,8 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
         const code = String(row.values?.code ?? "").trim();
         const finalFile = String(row.values?.final ?? "").trim();
         const baseId = row.id.replace(/:.*$/, "");
-        const datasetToken = control.id === "reference_data" ? (DATA_DATASET_ID[baseId] ?? baseId) : "";
+        const splitDataset = String(row.values?.split_dataset ?? "").trim();
+        const datasetToken = control.id === "reference_data" ? (splitDataset || DATA_DATASET_ID[baseId] || baseId) : "";
         const splitBuild = String(row.values?.split_build ?? "").trim();
         const toolToken = control.id === "tools" ? String(row.values?.tool ?? row.id ?? "").trim() : "";
         if (!ref && !code && !finalFile && !datasetToken && !toolToken) return undefined;
@@ -192,7 +193,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
             ? new RegExp(`\\bdata\\s+(?:get|remove|check)\\s+${escapeRe(datasetToken)}(?:\\s|$)`)
             : undefined;
         const toolRe = toolToken
-            ? new RegExp(`\\btools\\s+(?:install|remove)\\s+${escapeRe(toolToken)}(?:\\s|$)`)
+            ? new RegExp(`\\btools\\s+(?:get|install|remove)\\s+${escapeRe(toolToken)}(?:\\s|$)`)
             : undefined;
         return state.terminalEntries.find((entry) => {
             if (entry.kind !== "command" || !runningJobControls.has(entry.id)) return false;
@@ -242,7 +243,12 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
             }
         }
         if (selectedRelease && row.values) {
+            const relStatus = row.values[`status_${selectedRelease}`];
             const relSize = row.values[`size_${selectedRelease}`];
+            if (typeof relStatus === "string" && relStatus) {
+                effectiveStatus = relStatus;
+                merged.status = relStatus;
+            }
             if (typeof relSize === "string" && relSize) {
                 effectiveValues = { ...(effectiveValues ?? row.values), size: relSize };
                 merged.size = relSize;
@@ -367,21 +373,27 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
                 const fromField = sizeField ? parseSizeBytes(item.values?.[sizeField]) : 0;
                 return sum + (fromField || parseSizeBytes(item.values?.size));
             }, 0);
+            const hasFilter = Boolean(filter.trim());
+            const visibleMembers = hasFilter
+                ? groupItems.filter((row) => rowMatchesFilter(rowFilterText(row, columns), filter))
+                : groupItems;
+            if (hasFilter && !visibleMembers.length) return "";
+            const showMembers = expanded || hasFilter;
             const totalSize = totalBytes > 0 ? formatGroupBytes(totalBytes) : "";
-            const groupHeader = `<tr class="library-group-row" data-library-group-toggle="${escapeAttribute(expandKey)}" aria-expanded="${expanded}">
+            const groupHeader = `<tr class="library-group-row" data-library-group-toggle="${escapeAttribute(expandKey)}" aria-expanded="${showMembers}">
                 ${selectable ? `<td class="row-check"><input type="checkbox" data-library-select-group="${escapeAttribute(selectable.field)}" data-group-values="${escapeAttribute(groupValues.join("\n"))}" aria-label="${escapeAttribute(label)}" ${allGroupChecked ? "checked" : ""}></td>` : ""}
                 <td colspan="${colSpanBeforeSize}" class="library-group-cell">
-                  <button type="button" class="library-group-button" data-library-group-toggle="${escapeAttribute(expandKey)}" aria-expanded="${expanded}">
-                    <span class="library-group-chevron" aria-hidden="true">${expanded ? "▾" : "▸"}</span>
+                  <button type="button" class="library-group-button" data-library-group-toggle="${escapeAttribute(expandKey)}" aria-expanded="${showMembers}">
+                    <span class="library-group-chevron" aria-hidden="true">${showMembers ? "▾" : "▸"}</span>
                     <span class="library-group-label">${escapeHTML(label)}</span>
-                    <span class="pill secondary">${groupItems.length}</span>
+                    <span class="pill secondary">${visibleMembers.length}</span>
                   </button>
                 </td>
                 <td class="library-group-size">${escapeHTML(totalSize)}</td>
                 ${trailingActions.length ? "<td></td>" : ""}
               </tr>`;
-            return expanded
-                ? groupHeader + groupItems.map((row) => renderDataRow(row, "library-group-member")).join("")
+            return showMembers
+                ? groupHeader + visibleMembers.map((row) => renderDataRow(row, "library-group-member")).join("")
                 : groupHeader;
         }).join("")
         : rows.map((row) => renderDataRow(row)).join("");

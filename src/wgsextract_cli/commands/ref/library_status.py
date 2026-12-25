@@ -526,12 +526,10 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     ybrowse_grch37 = _ybrowse_status(reflib, "hg19")
     gene_map = {"installed": are_gene_maps_installed(reflib)}
     dbsnp_state = dbsnp.dbsnp_status(reflib)
+    from wgsextract_cli.core.ref_library.processing import microarray_pack_installed
+
     annotation_vcf_state = {
-        "installed": bool(annotation_file)
-        or (
-            Path(reflib, "microarray", "raw_file_templates").is_dir()
-            and Path(reflib, "microarray", "all_sites").is_dir()
-        ),
+        "installed": bool(annotation_file) or microarray_pack_installed(reflib),
         "file": annotation_file or str(Path(reflib, "microarray")),
         "argument": annotation_argument,
         "ready": bool(annotation_argument),
@@ -838,12 +836,6 @@ def _haplogrep_status(reflib: str) -> dict[str, Any]:
     }
 
 
-# Microarray templates & all-sites VCFs (~285 MB compressed inside the v1 archive)
-# are shown and managed as their own removable row; Bootstrap reports only the
-# required core (liftOver chains, exome BEDs, N-counts, cytobands, gene maps).
-_MICROARRAY_ARCHIVE_BYTES = 285_000_000
-
-
 def _bootstrap_download_bytes() -> int | None:
     from wgsextract_cli.core.cytobands import CYTOBAND_SIZES
     from wgsextract_cli.core.gene_map import GENE_MAP_URLS
@@ -852,13 +844,12 @@ def _bootstrap_download_bytes() -> int | None:
     base = catalog.get(BOOTSTRAP_URL, {}).get("upstream_size_at_audit")
     if not isinstance(base, int) or base <= 0:
         return base
-    core_base = max(base - _MICROARRAY_ARCHIVE_BYTES, 0)
     cytobands = sum(CYTOBAND_SIZES.values())
     gene_maps = sum(
         int(catalog.get(url, {}).get("upstream_size_at_audit") or 0)
         for url in GENE_MAP_URLS.values()
     )
-    return core_base + cytobands + gene_maps
+    return base + cytobands + gene_maps
 
 
 def _bootstrap_status(

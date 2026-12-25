@@ -208,6 +208,20 @@ export async function items(document) {
                 dbsnp.hg19?.vcf, dbsnp.hg19?.vcf ? `${dbsnp.hg19.vcf}.tbi` : "", dbsnp.hg19?.rsidIndex,
                 dbsnp.t2t?.vcf, dbsnp.t2t?.vcf ? `${dbsnp.t2t.vcf}.tbi` : "", dbsnp.t2t?.rsidIndex,
             ]),
+            extraValues: {
+                status_hg38: dbsnp.hg38?.installed ? "installed" : "missing",
+                status_hg19: dbsnp.hg19?.installed ? "installed" : "missing",
+                status_t2t: dbsnp.t2t?.installed ? "installed" : "missing",
+                size_hg38: dbsnp.hg38?.installed
+                    ? (formatDiskBytes(sumPaths([dbsnp.hg38?.vcf, dbsnp.hg38?.vcf ? `${dbsnp.hg38.vcf}.tbi` : "", dbsnp.hg38?.rsidIndex])) || "~450 MB")
+                    : "~450 MB",
+                size_hg19: dbsnp.hg19?.installed
+                    ? (formatDiskBytes(sumPaths([dbsnp.hg19?.vcf, dbsnp.hg19?.vcf ? `${dbsnp.hg19.vcf}.tbi` : "", dbsnp.hg19?.rsidIndex])) || "~450 MB")
+                    : "~450 MB",
+                size_t2t: dbsnp.t2t?.installed
+                    ? (formatDiskBytes(sumPaths([dbsnp.t2t?.vcf, dbsnp.t2t?.vcf ? `${dbsnp.t2t.vcf}.tbi` : "", dbsnp.t2t?.rsidIndex])) || "~450 MB")
+                    : "~450 MB",
+            },
             tooltip: "NCBI dbSNP b157 common human SNPs (~43M rsIDs per build) plus offline SQLite lookup index for the Genome Viewer.",
         }),
         row({
@@ -324,7 +338,7 @@ export async function items(document) {
         // Advanced annotation resources
         annotationRow("clinvar", "ClinVar", annotations.clinvar, "Latest (NCBI)", "37 / 38", "Clinical significance & IGV track", "~200 MB"),
         annotationRow("revel", "REVEL", annotations.revel, "v1.3", "37 / 38", "Missense pathogenicity scores", "~2.5 GB"),
-        annotationRow("gnomad", "gnomAD", annotations.gnomad, "v2.1.1 / v4.1", "37 / 38", "Population allele frequencies & IGV track", "~155 GB / ~900 GB"),
+        annotationRow("gnomad", "gnomAD", annotations.gnomad, "v2.1.1 / v4.1", "37 / 38", "Population allele frequencies & IGV track", "~155 GB / ~900 GB", details.gnomadReleases),
         annotationRow("cadd", "CADD", annotations.cadd, "v1.7", "37 / 38", "Whole-genome deleteriousness scores", "~85 GB / build"),
         annotationRow("gerp", "GERP++", annotations.gerp, "RS (bigWig)", "37 / 38", "Evolutionary conservation & IGV track", "~10 GB / build"),
         annotationRow("phylop", "PhyloP", annotations.phylop, "100-way (bigWig)", "37 / 38", "Evolutionary conservation & IGV track", "~10 GB / build"),
@@ -348,11 +362,30 @@ function packVersion(entry, fallback) {
     return fallback;
 }
 
-function annotationRow(id, name, buildsMap, version, build, usedFor, downloadSize) {
+function annotationRow(id, name, buildsMap, version, build, usedFor, downloadSize, gnomadReleases) {
     const entries = Object.values(buildsMap ?? {});
     const installed = entries.some((entry) => entry?.installed);
     const updateAvailable = entries.some((entry) => entry?.installed && entry?.updateAvailable === true);
     const bytes = entries.reduce((sum, entry) => sum + sumWithIndex(entry?.file), 0);
+    const extraValues = {};
+    if (id === "cadd" || id === "gerp" || id === "phylop") {
+        for (const b of ["hg38", "hg19"]) {
+            const entry = buildsMap?.[b];
+            const bInstalled = Boolean(entry?.installed);
+            extraValues[`status_${b}`] = bInstalled ? "installed" : "missing";
+            const bBytes = bInstalled ? sumWithIndex(entry?.file) : 0;
+            extraValues[`size_${b}`] = bInstalled ? (formatDiskBytes(bBytes) || downloadSize) : downloadSize;
+        }
+    }
+    if (id === "gnomad") {
+        extraValues["size_2.1.1"] = "~155 GB";
+        extraValues["size_4.1"] = "~900 GB";
+        const relInstalled = (rel) => ["hg38", "hg19"].some((b) => Boolean(gnomadReleases?.[rel]?.[b]?.installed));
+        const r211 = relInstalled("2.1.1") || (!relInstalled("4.1") && installed);
+        const r41 = relInstalled("4.1");
+        extraValues["status_2.1.1"] = r211 ? "installed" : "missing";
+        extraValues["status_4.1"] = r41 ? "installed" : "missing";
+    }
     return row({
         id,
         name,
@@ -363,6 +396,7 @@ function annotationRow(id, name, buildsMap, version, build, usedFor, downloadSiz
         usedFor,
         downloadSize,
         installedBytes: bytes,
+        extraValues,
         tooltip: referenceDataTooltip(id, `${name} (${version}) — ${usedFor}.`),
         advancedOnly: true,
     });
@@ -385,7 +419,7 @@ function dbsnpRow(entry, build, name, shortBuild, count, downloadSize) {
     });
 }
 
-function row({ id, name, installed, updateAvailable = false, tags = [], version, build, usedFor, downloadSize, installedBytes = 0, tooltip = "", advancedOnly = false }) {
+function row({ id, name, installed, updateAvailable = false, tags = [], version, build, usedFor, downloadSize, installedBytes = 0, tooltip = "", advancedOnly = false, extraValues = {} }) {
     const diskSize = installed ? formatDiskBytes(installedBytes) : "";
     return {
         id,
@@ -399,6 +433,7 @@ function row({ id, name, installed, updateAvailable = false, tags = [], version,
             build,
             usedFor,
             size: diskSize || downloadSize,
+            ...extraValues,
         },
         ...(advancedOnly ? { advancedOnly: true } : {}),
     };

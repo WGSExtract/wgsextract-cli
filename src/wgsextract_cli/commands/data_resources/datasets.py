@@ -546,7 +546,10 @@ def run_bootstrap(params: DataGetParams) -> None:
 def run_microarray_targets(params: _DataOp, *, delete: bool = False) -> None:
     from wgsextract_cli.core.aadr_resources import aadr_2m_path, aadr_ho_1240k_path
     from wgsextract_cli.core.microarray.all_sites import all_sites_target
-    from wgsextract_cli.core.ref_library.processing import install_microarray_pack
+    from wgsextract_cli.core.ref_library.processing import (
+        install_microarray_pack,
+        microarray_pack_installed,
+    )
 
     reflib = _library(params.ref)
     if delete:
@@ -559,9 +562,7 @@ def run_microarray_targets(params: _DataOp, *, delete: bool = False) -> None:
             [Path(reflib, "aadr")],
         )
         return
-    templates_dir = Path(reflib, "microarray", "raw_file_templates")
-    all_sites_dir = Path(reflib, "microarray", "all_sites")
-    if not (templates_dir.is_dir() and all_sites_dir.is_dir()):
+    if not microarray_pack_installed(reflib):
         if not install_microarray_pack(reflib, cancel_event=cancel_event()):
             raise WGSExtractError("Could not install microarray templates and targets.")
     if not (aadr_ho_1240k_path(reflib).is_file() and aadr_2m_path(reflib).is_file()):
@@ -717,6 +718,6 @@ def remove_library_dataset(params: DataRemoveParams) -> None:
         build = params.effective_build("hg38")
         _delete_resource(reflib, "gerp", f"GERP {build}", build=build)
     elif ds == "microarray-targets":
-        _delete("microarray targets", library_removal.microarray_target_paths(reflib))
+        run_microarray_targets(params, delete=True)
     else:
         raise UsageError(f"Dataset {ds!r} cannot be removed.")

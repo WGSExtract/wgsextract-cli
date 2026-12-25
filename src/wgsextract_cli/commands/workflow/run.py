@@ -75,7 +75,7 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
     thresholds_from(job)  # reject crossed thresholds from config before any work
 
     batch_sample = job.batch_sample
-    has_inputs = job.input or job.vcf_inputs or batch_sample
+    has_inputs = job.input or job.vcf_inputs or job.entry or batch_sample
     batch_file = job.batch or (None if has_inputs else settings.get("batch_file_path"))
     if batch_file:
         run_batch_comprehensive(job, batch_file)

@@ -948,6 +948,24 @@ def download_bootstrap(
         return False
 
 
+_MICROARRAY_PACK_MARKER = ".pack-complete"
+
+
+def microarray_pack_installed(reflib_dir: str) -> bool:
+    """Return True when the microarray templates and all-sites pack is completely installed."""
+    root = Path(reflib_dir, "microarray")
+    templates_dir = root / "raw_file_templates"
+    all_sites_dir = root / "all_sites"
+    if not (templates_dir.is_dir() and all_sites_dir.is_dir()):
+        return False
+    if (root / _MICROARRAY_PACK_MARKER).is_file():
+        return True
+    # Existing installs prior to the marker file are valid when both subtrees contain files.
+    has_template = any(templates_dir.rglob("*.csv"))
+    has_site = any(all_sites_dir.glob("*.tbi")) or any(all_sites_dir.glob("*.tab.gz"))
+    return has_template and has_site
+
+
 def install_microarray_pack(
     reflib_dir: str,
     cancel_event: CancelEvent | None = None,
@@ -997,6 +1015,9 @@ def install_microarray_pack(
                     if extracted is not None:
                         with extracted, target.open("wb") as out:
                             shutil.copyfileobj(extracted, out)
+        marker = root / "microarray" / _MICROARRAY_PACK_MARKER
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("complete\n", encoding="utf-8")
         Path(dest_path).unlink(missing_ok=True)
         manifest_path(Path(dest_path)).unlink(missing_ok=True)
         logging.info("Microarray templates and targets installed.")

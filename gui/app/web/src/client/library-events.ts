@@ -13,8 +13,14 @@ export function bindLibraryEvents(root: HTMLElement) {
             return;
         }
         state.libraryFilters.set(target.dataset.libraryFilter, target.value);
-        // Filter in place so the search box keeps focus and its caret.
+        // Grouped tables omit collapsed members from the DOM, so re-render them to
+        // search across collapsed groups and hide unmatched group headers.
         const table = target.closest(".library-list");
+        if (table?.querySelector("tr[data-library-group-toggle]")) {
+            scheduleRender();
+            return;
+        }
+        // Filter in place so the search box keeps focus and its caret.
         let shown = 0;
         for (const row of table?.querySelectorAll<HTMLTableRowElement>("tr[data-filter-text]") ?? []) {
             row.hidden = !rowMatchesFilter(row.dataset.filterText ?? "", target.value);

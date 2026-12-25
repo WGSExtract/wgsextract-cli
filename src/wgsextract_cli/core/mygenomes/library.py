@@ -526,7 +526,7 @@ def resolve_entry_inputs(entry_id: str) -> tuple[str | None, list[str]]:
             vcfs.append(str(path))
 
     for slot in ("vcf", "vcf_snp", "vcf_indel", "vcf_cnv", "vcf_sv"):
-        if slot_path := primary.get(slot):
+        if slot_path := ent.primary.get(slot):
             _maybe_add_vcf(slot_path)
 
     lab_vcfs: list[Path] = []
@@ -542,8 +542,16 @@ def resolve_entry_inputs(entry_id: str) -> tuple[str | None, list[str]]:
             else:
                 other_vcfs.append(view.file.path)
 
-    # Prefer the sample's lab-delivered VCFs when present so old generated/subset VCFs aren't pulled in.
-    for path in lab_vcfs or other_vcfs:
-        _maybe_add_vcf(path)
+    # Prefer the sample's lab-delivered VCFs when present so generated subsets aren't
+    # pulled alongside a lab VCF; explicit user primary overrides above are always kept.
+    preferred_vcfs = lab_vcfs or other_vcfs
+    if preferred_vcfs:
+        preferred_keys = {mygenomes_catalog.path_key(p) for p in preferred_vcfs}
+        for slot in ("vcf", "vcf_snp", "vcf_indel", "vcf_cnv", "vcf_sv"):
+            slot_path = primary.get(slot)
+            if slot_path and mygenomes_catalog.path_key(slot_path) in preferred_keys:
+                _maybe_add_vcf(slot_path)
+        for path in preferred_vcfs:
+            _maybe_add_vcf(path)
 
     return alignment, vcfs

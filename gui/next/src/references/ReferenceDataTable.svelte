@@ -191,19 +191,33 @@
                       selectedState ??
                       (states.some((item) => item.state === "unindexed")
                         ? "unindexed"
-                        : states.some((item) => item.state === "installed")
-                          ? "installed"
-                          : "missing")}
+                        : states.some((item) => item.state === "update")
+                          ? "update"
+                          : states.some((item) => item.state === "installed")
+                            ? "installed"
+                            : "missing")}
                     {@const mixed =
                       !selectedState && state === "installed" && states.some((item) => item.state !== "installed")}
-                    <Status tone={state === "installed" ? "ready" : state === "unindexed" ? "needs_fix" : "neutral"}>
-                      {mixed ? t.someInstalled : t.status[state]}
+                    <Status
+                      tone={state === "installed"
+                        ? "ready"
+                        : state === "unindexed" || state === "update"
+                          ? "needs_fix"
+                          : "neutral"}
+                    >
+                      {state === "update" ? t.updateAvailable : mixed ? t.someInstalled : t.status[state]}
                     </Status>
                   {:else}
                     <Status
-                      tone={row.state === "installed" ? "ready" : row.state === "unindexed" ? "needs_fix" : "neutral"}
+                      tone={row.state === "installed"
+                        ? "ready"
+                        : row.state === "unindexed" || row.state === "update"
+                          ? "needs_fix"
+                          : "neutral"}
                     >
-                      {t.status[row.state === "installed" || row.state === "unindexed" ? row.state : "missing"]}
+                      {row.state === "update"
+                        ? t.updateAvailable
+                        : t.status[row.state === "installed" || row.state === "unindexed" ? row.state : "missing"]}
                     </Status>
                   {/if}
                   {#if hasDetails}

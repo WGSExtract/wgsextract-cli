@@ -542,6 +542,8 @@ def set_primary(target: Entry, path: Path, *, library: Path | None = None) -> st
     if slot is None:
         raise UsageError(f"{path.name} is {f.role}; choose an alignment, VCF or FASTQ.")
     target.set_primary(slot, f.path)
+    if f.role == "vcf" and slot != "vcf":
+        target.set_primary("vcf", f.path)
     return slot
 
 
