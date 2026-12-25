@@ -80,11 +80,6 @@ def _bgzf_block_size(header: bytes) -> int | None:
     return None
 
 
-def _is_bgzf_block_header(header: bytes) -> bool:
-    """Return True if ``header`` starts with a valid BGZF gzip member header."""
-    return _bgzf_block_size(header) is not None
-
-
 def _role_for_member_name(name: str) -> str:
     """Validate an archive member name is a safe flat sidecar filename and return its role."""
     if not name or "\\" in name or "\x00" in name:
@@ -247,48 +242,66 @@ def _validate_gzi_for_fasta(gzi_path: Path, fasta_path: Path) -> None:
             f"Corrupt .gzi sidecar length ({len(raw)} bytes for {num_entries} entries)."
         )
     fasta_size = fasta_path.stat().st_size
+    entries: list[tuple[int, int]] = []
     prev_comp = 0
     prev_uncomp = 0
-    first_comp: int | None = None
-    last_comp: int | None = None
     for idx in range(num_entries):
         comp_off, uncomp_off = struct.unpack_from("<QQ", raw, 8 + 16 * idx)
         if comp_off <= prev_comp or comp_off >= fasta_size or uncomp_off <= prev_uncomp:
             raise WGSExtractError(
                 f"Invalid .gzi offset entry {idx} for {fasta_path.name}."
             )
-        if first_comp is None:
-            first_comp = comp_off
-        last_comp = comp_off
+        entries.append((comp_off, uncomp_off))
         prev_comp, prev_uncomp = comp_off, uncomp_off
 
-    # Spot-check BGZF block headers at the indexed offsets in O(1) seeks.
-    offsets_to_check = [off for off in (first_comp, last_comp) if off is not None]
+    # Walk BGZF block headers and 4-byte ISIZE trailers to verify every
+    # compressed block boundary and cumulative uncompressed offset in .gzi.
+    entry_idx = 0
+    pos = 0
+    cum_uncomp = 0
     with reference_read(fasta_path), fasta_path.open("rb") as fh:
-        if num_entries == 0:
-            prefix = fh.read(12)
-            xlen = struct.unpack("<H", prefix[10:12])[0] if len(prefix) == 12 else 0
-            first_size = _bgzf_block_size(prefix + fh.read(xlen))
-            # A multi-block BGZF file (more than first data block + 28-byte EOF)
-            # must have at least one .gzi index entry.
-            if first_size is None or first_size + 28 < fasta_size:
-                raise WGSExtractError(
-                    f".gzi sidecar has 0 entries for multi-block BGZF {fasta_path.name}."
-                )
-        for offset in dict.fromkeys(offsets_to_check):
-            fh.seek(offset)
+        while pos < fasta_size:
+            fh.seek(pos)
             # BGZF header is 12 fixed bytes + XLEN (typically 6 bytes -> 18 bytes).
             prefix = fh.read(12)
             if len(prefix) < 12:
                 raise WGSExtractError(
-                    f".gzi offset {offset} extends past EOF of {fasta_path.name}."
+                    f"Truncated BGZF header at offset {pos} in {fasta_path.name}."
                 )
             xlen = struct.unpack("<H", prefix[10:12])[0]
-            header = prefix + fh.read(xlen)
-            if not _is_bgzf_block_header(header):
+            block_size = _bgzf_block_size(prefix + fh.read(xlen))
+            if block_size is None or block_size < 26 or pos + block_size > fasta_size:
                 raise WGSExtractError(
-                    f".gzi offset {offset} does not align to a BGZF block in {fasta_path.name}."
+                    f"Invalid BGZF block at offset {pos} in {fasta_path.name}."
                 )
+            fh.seek(pos + block_size - 4)
+            trailer = fh.read(4)
+            if len(trailer) != 4:
+                raise WGSExtractError(
+                    f"Truncated BGZF trailer at offset {pos} in {fasta_path.name}."
+                )
+            isize = int(struct.unpack("<I", trailer)[0])
+            if pos > 0 and isize > 0:
+                if entry_idx >= num_entries:
+                    raise WGSExtractError(
+                        f".gzi sidecar is missing block offset ({pos}, {cum_uncomp}) "
+                        f"for {fasta_path.name}."
+                    )
+                expected_comp, expected_uncomp = entries[entry_idx]
+                if expected_comp != pos or expected_uncomp != cum_uncomp:
+                    raise WGSExtractError(
+                        f".gzi entry {entry_idx} mismatch for {fasta_path.name}: "
+                        f"got ({expected_comp}, {expected_uncomp}), "
+                        f"expected ({pos}, {cum_uncomp})."
+                    )
+                entry_idx += 1
+            pos += block_size
+            cum_uncomp += isize
+    if entry_idx != num_entries:
+        raise WGSExtractError(
+            f".gzi sidecar has {num_entries} entries, expected {entry_idx} "
+            f"for {fasta_path.name}."
+        )
 
 
 def validate_sidecars_for_fasta(

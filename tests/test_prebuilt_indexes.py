@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 
 from scripts import build_prebuilt_indexes as builder
@@ -21,7 +22,7 @@ from tests.htslib_helpers import needs_htslib
 from tests.http_server import serving
 from wgsextract_cli.api._specs.data import DataGetParams
 from wgsextract_cli.api._specs.ref import RefGetParams
-from wgsextract_cli.core import dbsnp, prebuilt_indexes
+from wgsextract_cli.core import data_catalog, dbsnp, prebuilt_indexes
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.ref_library import processing as rp
@@ -1253,7 +1254,7 @@ def test_publish_preserves_existing_release_asset_checksums_in_sha256sums(
             uploaded_sums.append(Path(args[3]).read_text(encoding="utf-8"))
         return ""
 
-    monkeypatch.setattr(builder.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(builder, "_gh", fake_gh)
 
     actions = builder.publish("reference-sidecars-1", [rec], clobber=True)
@@ -1262,3 +1263,181 @@ def test_publish_preserves_existing_release_asset_checksums_in_sha256sums(
     assert uploaded_sums[0] == (
         f"{old_sha}  earlier.fa.gz.sidecars.tar.gz\n{new_sha}  {asset.name}\n"
     )
+
+
+@needs_htslib
+def test_validate_sidecars_rejects_gzi_with_wrong_uncompressed_offset(
+    tmp_path: Path,
+) -> None:
+    fasta = tmp_path / "multi.fa.gz"
+    _make_bgzf_fasta(fasta, large=True)
+    samtools = get_tool_path("samtools") or "samtools"
+    run_command([samtools, "faidx", str(fasta)], capture_output=True)
+    dict_path = Path(reference_dict_path(fasta))
+    run_command(
+        [samtools, "dict", "-o", str(dict_path), str(fasta)], capture_output=True
+    )
+    fai_path = Path(f"{fasta}.fai")
+    gzi_path = Path(f"{fasta}.gzi")
+
+    # Valid sidecars pass.
+    ref_sidecars.validate_sidecars_for_fasta(
+        fasta, fai_path=fai_path, gzi_path=gzi_path, dict_path=dict_path
+    )
+
+    # Keep exact BGZF compressed block boundaries and strictly increasing
+    # uncompressed offsets, but shift an uncompressed offset by +1 byte.
+    raw_gzi = bytearray(gzi_path.read_bytes())
+    num_entries = struct.unpack_from("<Q", raw_gzi, 0)[0]
+    assert num_entries >= 2
+    comp0, uncomp0 = struct.unpack_from("<QQ", raw_gzi, 8)
+    comp1, uncomp1 = struct.unpack_from("<QQ", raw_gzi, 24)
+    assert uncomp0 + 1 < uncomp1
+    struct.pack_into("<QQ", raw_gzi, 8, comp0, uncomp0 + 1)
+    tampered_gzi = tmp_path / "tampered.fa.gz.gzi"
+    tampered_gzi.write_bytes(bytes(raw_gzi))
+
+    with pytest.raises(WGSExtractError, match="mismatch"):
+        ref_sidecars.validate_sidecars_for_fasta(
+            fasta, fai_path=fai_path, gzi_path=tampered_gzi, dict_path=dict_path
+        )
+
+    # Also ensure bundle install rejects a tampered .gzi without publishing sidecars.
+    tampered_bundle = tmp_path / "tampered.sidecars.tar.gz"
+    with tarfile.open(tampered_bundle, "w:gz") as tf:
+        tf.add(fai_path, arcname=fai_path.name)
+        tf.add(tampered_gzi, arcname=gzi_path.name)
+        tf.add(dict_path, arcname=dict_path.name)
+    bundle_bytes = tampered_bundle.read_bytes()
+    bundle_sha = hashlib.sha256(bundle_bytes).hexdigest()
+
+    install_dir = tmp_path / "install"
+    install_dir.mkdir()
+    target_fasta = install_dir / fasta.name
+    target_fasta.write_bytes(fasta.read_bytes())
+    fasta_sha = hashlib.sha256(target_fasta.read_bytes()).hexdigest()
+
+    with serving({f"/{tampered_bundle.name}": bundle_bytes}) as server:
+        pin = prebuilt_indexes.SidecarBundlePin(
+            url=f"{server.url}/{tampered_bundle.name}",
+            sha256=bundle_sha,
+            fasta_sha256=fasta_sha,
+            final=target_fasta.name,
+            size=len(bundle_bytes),
+        )
+        with network_options("full", allow_large=True):
+            assert not ref_sidecars.install_prebuilt_sidecars(
+                str(target_fasta), pin, downloader=rp.download_file
+            )
+
+    assert not Path(f"{target_fasta}.fai").exists()
+    assert not Path(f"{target_fasta}.gzi").exists()
+    assert not Path(reference_dict_path(target_fasta)).exists()
+
+
+def test_build_prebuilt_indexes_data_catalog_fragment_validates_with_data_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta_sha = "1" * 64
+    sidecar_sha = "2" * 64
+    vcf_sha = "3" * 64
+    sqlite_sha = "4" * 64
+    sqlite_raw_sha = "5" * 64
+
+    sidecar_rec: dict[str, Any] = {
+        "kind": "genome_sidecars",
+        "final": "hs38.fa.gz",
+        "fasta_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/ref/hs38.fa.gz",
+        "fasta_sha256": fasta_sha,
+        "asset_name": "hs38.fa.gz.sidecars.tar.gz",
+        "sha256": sidecar_sha,
+        "size": 123456,
+        "tag": "reference-sidecars-1",
+    }
+    dbsnp_rec: dict[str, Any] = {
+        "kind": "dbsnp_sqlite",
+        "build": "hg38",
+        "release": "157",
+        "vcf_sha256": vcf_sha,
+        "asset_name": "dbsnp_157_hg38.rsid.sqlite.zst",
+        "sha256": sqlite_sha,
+        "size": 987654,
+        "format": "zst",
+        "uncompressed_sha256": sqlite_raw_sha,
+        "uncompressed_size": 2345678,
+        "tag": "dbsnp-157-sqlite-1",
+    }
+
+    manifest_out = tmp_path / "prebuilt_indexes.json"
+    fragment_out = tmp_path / "data-catalog-fragment.json"
+    builder.update_catalog(
+        [sidecar_rec, dbsnp_rec],
+        manifest_path=manifest_out,
+        data_catalog_fragment=fragment_out,
+        min_app_version="0.17.0",
+    )
+    fragment = json.loads(fragment_out.read_text(encoding="utf-8"))
+
+    catalog_doc = {
+        "schema_version": 1,
+        "catalog_version": "2026.12.25",
+        "generated_at": "2026-12-25T00:00:00Z",
+        "data_packs": fragment["data_packs"],
+        "genomes": [],
+    }
+    schema_path = (
+        Path(__file__).resolve().parents[1]
+        / "src/wgsextract_cli/assets/schemas/wgsextract.data-catalog.1.schema.json"
+    )
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    jsonschema.validate(instance=catalog_doc, schema=schema)
+    validated = data_catalog.validate_catalog_document(catalog_doc)
+
+    sidecar_pack = validated["data_packs"]["genome-sidecars-hs38.fa.gz"]
+    assert sidecar_pack["fasta_sha256"] == fasta_sha
+    dbsnp_pack = validated["data_packs"]["dbsnp-sqlite-hg38"]
+    assert dbsnp_pack["vcf_sha256"] == vcf_sha
+    assert dbsnp_pack["format"] == "zst"
+    assert dbsnp_pack["uncompressed_sha256"] == sqlite_raw_sha
+    assert dbsnp_pack["uncompressed_size"] == 2345678
+
+    # End-to-end: writing the validated catalog into .data-catalog.json resolves both pins.
+    _set_manifest(
+        monkeypatch,
+        tmp_path,
+        {"schema_version": 1, "genome_sidecars": {}, "dbsnp_sqlite": {}},
+    )
+    reflib = tmp_path / "reflib"
+    reflib.mkdir()
+    (reflib / data_catalog.CACHE_FILENAME).write_text(
+        json.dumps(validated), encoding="utf-8"
+    )
+    sc_pin = prebuilt_indexes.lookup_genome_sidecars(
+        source="GitHub",
+        fasta_sha256=fasta_sha,
+        final="hs38.fa.gz",
+        reflib_dir=reflib,
+    )
+    assert sc_pin is not None
+    assert sc_pin.sha256 == sidecar_sha
+    db_pin = prebuilt_indexes.lookup_dbsnp_sqlite(
+        "hg38", vcf_sha256=vcf_sha, release="157", reflib_dir=reflib
+    )
+    assert db_pin is not None
+    assert db_pin.sha256 == sqlite_sha
+    assert db_pin.uncompressed_sha256 == sqlite_raw_sha
+    assert db_pin.uncompressed_size == 2345678
+
+    # Invalid prebuilt pack fields are rejected by validate_catalog_document().
+    bad_fmt = json.loads(json.dumps(catalog_doc))
+    bad_fmt["data_packs"]["dbsnp-sqlite-hg38"]["format"] = "bz2"
+    with pytest.raises(ValueError, match="format"):
+        data_catalog.validate_catalog_document(bad_fmt)
+    bad_size = json.loads(json.dumps(catalog_doc))
+    bad_size["data_packs"]["dbsnp-sqlite-hg38"]["uncompressed_size"] = 0
+    with pytest.raises(ValueError, match="uncompressed_size"):
+        data_catalog.validate_catalog_document(bad_size)
+    bad_sha = json.loads(json.dumps(catalog_doc))
+    bad_sha["data_packs"]["genome-sidecars-hs38.fa.gz"]["fasta_sha256"] = "not-hex"
+    with pytest.raises(ValueError, match="fasta_sha256"):
+        data_catalog.validate_catalog_document(bad_sha)
