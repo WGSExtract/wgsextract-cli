@@ -122,6 +122,7 @@ def _parse_sidecar_pin(
     final: str = "",
     fasta_url: str = "",
     allow_loopback: bool = True,
+    require_fasta_sha256: bool = False,
 ) -> SidecarBundlePin | None:
     url = (
         _valid_download_url(raw.get("url"))
@@ -132,7 +133,7 @@ def _parse_sidecar_pin(
     if url is None or sha256 is None:
         return None
     raw_fasta_sha = raw.get("fasta_sha256")
-    if raw_fasta_sha is not None:
+    if raw_fasta_sha is not None or require_fasta_sha256:
         parsed_fasta_sha = _valid_sha256(raw_fasta_sha)
         if parsed_fasta_sha is None or parsed_fasta_sha != fasta_sha256:
             return None
@@ -305,6 +306,7 @@ def lookup_genome_sidecars(
                     final=final,
                     fasta_url=fasta_url,
                     allow_loopback=False,
+                    require_fasta_sha256=True,
                 )
                 if pin is not None:
                     return pin

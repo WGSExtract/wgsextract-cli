@@ -1620,3 +1620,93 @@ def test_prebuilt_lookup_uses_state_catalog_fallback_and_zero_padded_app_version
         reflib_dir=empty_lib,
     )
     assert lib_pin is not None and lib_pin.sha256 == lib_sidecar_sha
+
+    # A cached genome-sidecars-<final> pack omitting fasta_sha256 must NOT override.
+    data_catalog.clear_catalog_caches()
+    (empty_lib / data_catalog.CACHE_FILENAME).write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "data_packs": {
+                    "genome-sidecars-hs38.fa.gz": {
+                        "version": "1",
+                        "min_app_version": padded_min,
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-stale/hs38.fa.gz.sidecars.tar.gz",
+                        "sha256": "f" * 64,
+                        "size": 444_444,
+                    }
+                },
+                "genomes": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        prebuilt_indexes.lookup_genome_sidecars(
+            source="GitHub",
+            fasta_sha256=fasta_sha,
+            final="hs38.fa.gz",
+            reflib_dir=empty_lib,
+        )
+        is None
+    )
+
+
+@needs_htslib
+def test_validate_sidecars_rejects_reordered_dict_contigs(tmp_path: Path) -> None:
+    fasta = tmp_path / "order.fa.gz"
+    _make_bgzf_fasta(fasta, large=True)
+    samtools = get_tool_path("samtools") or "samtools"
+    run_command([samtools, "faidx", str(fasta)], capture_output=True)
+    dict_path = Path(reference_dict_path(fasta))
+    run_command(
+        [samtools, "dict", "-o", str(dict_path), str(fasta)], capture_output=True
+    )
+    fai_path = Path(f"{fasta}.fai")
+    gzi_path = Path(f"{fasta}.gzi")
+
+    dict_lines = dict_path.read_text(encoding="utf-8").splitlines()
+    hd_lines = [line for line in dict_lines if line.startswith("@HD\t")]
+    sq_lines = [line for line in dict_lines if line.startswith("@SQ\t")]
+    assert len(sq_lines) == 2
+    reordered_dict = tmp_path / "reordered.dict"
+    reordered_dict.write_text(
+        "\n".join([*hd_lines, sq_lines[1], sq_lines[0]]) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(WGSExtractError, match=r"\.dict sidecar contigs do not match"):
+        ref_sidecars.validate_sidecars_for_fasta(
+            fasta, fai_path=fai_path, gzi_path=gzi_path, dict_path=reordered_dict
+        )
+
+    reordered_bundle = tmp_path / "reordered.sidecars.tar.gz"
+    with tarfile.open(reordered_bundle, "w:gz") as tf:
+        tf.add(fai_path, arcname=fai_path.name)
+        tf.add(gzi_path, arcname=gzi_path.name)
+        tf.add(reordered_dict, arcname=dict_path.name)
+    bundle_bytes = reordered_bundle.read_bytes()
+    bundle_sha = hashlib.sha256(bundle_bytes).hexdigest()
+
+    install_dir = tmp_path / "install"
+    install_dir.mkdir()
+    target_fasta = install_dir / fasta.name
+    target_fasta.write_bytes(fasta.read_bytes())
+    fasta_sha = hashlib.sha256(target_fasta.read_bytes()).hexdigest()
+
+    with serving({f"/{reordered_bundle.name}": bundle_bytes}) as server:
+        pin = prebuilt_indexes.SidecarBundlePin(
+            url=f"{server.url}/{reordered_bundle.name}",
+            sha256=bundle_sha,
+            fasta_sha256=fasta_sha,
+            final=target_fasta.name,
+            size=len(bundle_bytes),
+        )
+        with network_options("full", allow_large=True):
+            assert not ref_sidecars.install_prebuilt_sidecars(
+                str(target_fasta), pin, downloader=rp.download_file
+            )
+
+    assert not Path(f"{target_fasta}.fai").exists()
+    assert not Path(f"{target_fasta}.gzi").exists()
+    assert not Path(reference_dict_path(target_fasta)).exists()

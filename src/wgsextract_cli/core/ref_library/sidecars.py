@@ -535,7 +535,7 @@ def validate_sidecars_for_fasta(
     if expected_signature:
         verify_sequence_signature(fasta_path.name, fai_lengths, expected_signature)
     dict_lengths = _parse_dict_strict(dict_path)
-    if dict_lengths != fai_lengths:
+    if list(dict_lengths.items()) != list(fai_lengths.items()):
         raise WGSExtractError(
             f".dict sidecar contigs do not match .fai for {fasta_path.name}."
         )
