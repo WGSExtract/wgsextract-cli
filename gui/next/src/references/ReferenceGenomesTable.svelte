@@ -336,7 +336,7 @@
                               role="menuitem"
                               disabled={checkDisabled}
                               aria-label={t.index(row.name)}
-                              title={message("next.data.run.ref-index.lesson")}
+                              title={message("next.references.indexTooltip")}
                               onclick={() => {
                                 close();
                                 check(row.file, "index", aligners[row.file] ?? "bwa");

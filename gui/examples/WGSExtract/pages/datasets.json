@@ -661,6 +661,8 @@
       "id": "mygenomes-edit",
       "title": "sections.mygenomes.edit.title",
       "subtitle": "sections.mygenomes.edit.summary",
+      "iconName": "settings",
+      "textIcon": "✎",
       "collapsible": false,
       "dialog": {
         "width": "narrow",
@@ -757,6 +759,8 @@
       "id": "mygenomes-add-file-dialog",
       "title": "sections.mygenomes.add-file.title",
       "subtitle": "sections.mygenomes.add-file.summary",
+      "iconName": "bundle-folder",
+      "textIcon": "+",
       "collapsible": false,
       "dialog": {
         "width": "narrow",

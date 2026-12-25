@@ -106,7 +106,7 @@ function flushTerminalOutput() {
             appendToLogElement(log, pre, terminalText);
         }
     }
-    for (const bar of doc.querySelectorAll<HTMLElement>("[data-transfer-entry-id]")) {
+    for (const bar of doc.querySelectorAll?.<HTMLElement>("[data-transfer-entry-id]") ?? []) {
         const id = bar.dataset.transferEntryId;
         if (!id || !updatedIDs.has(id)) continue;
         const entry = findTerminalEntry(id);

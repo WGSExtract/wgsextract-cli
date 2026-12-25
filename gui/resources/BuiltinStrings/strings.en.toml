@@ -4449,6 +4449,7 @@
 "next.references.incomplete" = "Partially installed or downloaded."
 "next.references.index" = "Build indexes for %{name}"
 "next.references.indexAction" = "Build indexes"
+"next.references.indexTooltip" = "Build the aligner index for the selected aligner (BWA or BWA-MEM2) so this reference can be used for alignment."
 "next.references.indexes" = "Indexes"
 "next.references.indexing" = "Index build in progress"
 "next.references.inspectFile" = "Inspect file"

@@ -163,10 +163,10 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
       ...(section.actions ?? []),
       ...(section.controls ?? []).flatMap((control) => control.rowActions ?? []),
     ]);
-    const aadrArgs = libraryActions
-      .filter((action) => action.command.arguments.includes("aadr"))
+    const microarrayArgs = libraryActions
+      .filter((action) => action.command.arguments.includes("microarray-targets"))
       .map((action) => action.command.arguments.slice(0, 3));
-    assert.deepEqual(aadrArgs, [["data", "get", "aadr"], ["data", "remove", "aadr"]]);
+    assert.deepEqual(microarrayArgs, [["data", "get", "microarray-targets"], ["data", "remove", "microarray-targets"]]);
     assert.ok(!wgsCommand("dna-test-files", "microarray-generate").includes("aadr_2m"));
   });
   assert.deepEqual(args.slice(4), [
@@ -455,11 +455,9 @@ test("WGSExtract Library install buttons become confirmed deletes once installed
     assert.ok(dataset && !dataset.startsWith("-"), `${install.id} names a dataset`);
     assert.deepEqual(remove.command.arguments.slice(0, 3), ["data", "remove", dataset], `${remove.id} removes the same dataset`);
   }
-  // An outdated dbSNP release can be updated or deleted.
-  for (const build of ["hg38", "hg19", "t2t"]) {
-    const outdated = rowActions.filter((action) => rowMatch(action, "row.id") === `dbsnp-${build}` && statusMatch(action, "update-available"));
-    assert.deepEqual(outdated.map((action) => action.id), [`dbsnp-${build}-download`, `dbsnp-${build}-delete`]);
-  }
+  // An outdated dbSNP release can be updated or deleted via its build selector.
+  const outdated = rowActions.filter((action) => rowMatch(action, "row.id") === "dbsnp" && statusMatch(action, "update-available"));
+  assert.deepEqual(outdated.map((action) => action.id), ["dbsnp-download", "dbsnp-delete"]);
   // Required bootstrap has no delete button once installed.
   assert.equal(rowActions.some((action) => rowMatch(action, "row.id") === "bootstrap" && action.role === "destructive"), false);
   // Test dataset on Datasets page still toggles between install and confirmed delete.

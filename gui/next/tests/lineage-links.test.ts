@@ -61,9 +61,9 @@ test("#2171/#2679: builds YFull, HRAS, and FTDNA URLs from lineage ops and metri
   }
   assert.equal(resultLinkHaplogroup("lineage/mt", { haplogroup: " K1a1b1a ", haplogroup_marker: "M-leaf" }), "K1a1b1a");
   assert.deepEqual(resultLineageLinks("lineage/mt", { haplogroup: " K1a1b1a ", haplogroup_marker: "M-leaf" }), [
-    { id: "yfull", href: "https://www.yfull.com/mtree/K1a1b1a/", haplogroup: "K1a1b1a" },
+    { id: "phylotree", href: "https://www.phylotree.org/tree/K1a1b1a.htm", haplogroup: "K1a1b1a" },
     { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=K1a1b1a", haplogroup: "K1a1b1a" },
-    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/K1a1b1a/tree", haplogroup: "K1a1b1a" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/K1a1b1a/classic", haplogroup: "K1a1b1a" },
   ]);
 
   // Real single-letter macro-haplogroups remain valid.
@@ -160,10 +160,10 @@ test("#2171/#2679: builds YFull, HRAS, and FTDNA URLs from lineage ops and metri
     ),
     [
       { id: "theytree", href: "https://www.theytree.com/en/mtintro/H1a%2B152", haplogroup: "H1a+152" },
-      { id: "yfull", href: "https://www.yfull.com/mtree/H1a/", haplogroup: "H1a" },
+      { id: "phylotree", href: "https://www.phylotree.org/tree/H1a.htm", haplogroup: "H1a" },
       { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=H1a", haplogroup: "H1a" },
       { id: "yfull", href: "https://www.yfull.com/mtree/H1a1/", haplogroup: "H1a1" },
-      { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/H1a1/tree", haplogroup: "H1a1" },
+      { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/H1a1/classic", haplogroup: "H1a1" },
     ]
   );
   // Switching from named tree checklist to mutually exclusive tree_file leaves tree=""
@@ -200,15 +200,15 @@ test("#2171: URL-encodes haplogroup names with RFC 3986 percent-encoding", () =>
   assert.equal(encodeHaplogroup("A B/C?d&e#f"), "A%20B%2FC%3Fd%26e%23f");
 
   assert.deepEqual(resultLineageLinks("lineage/mt", { haplogroup: "H1a+152" }), [
-    { id: "yfull", href: "https://www.yfull.com/mtree/H1a%2B152/", haplogroup: "H1a+152" },
+    { id: "phylotree", href: "https://www.phylotree.org/tree/H1a%2B152.htm", haplogroup: "H1a+152" },
     { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152", haplogroup: "H1a+152" },
-    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/H1a%2B152/tree", haplogroup: "H1a+152" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/H1a%2B152/classic", haplogroup: "H1a+152" },
   ]);
 
   assert.deepEqual(resultLineageLinks("lineage/mt", { haplogroup: "L3b'f" }), [
-    { id: "yfull", href: "https://www.yfull.com/mtree/L3b%27f/", haplogroup: "L3b'f" },
+    { id: "phylotree", href: "https://www.phylotree.org/tree/L3b%27f.htm", haplogroup: "L3b'f" },
     { id: "hras", href: "https://hras.yseq.net/?dna_type=mt&hg=L3b%27f", haplogroup: "L3b'f" },
-    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/L3b%27f/tree", haplogroup: "L3b'f" },
+    { id: "ftdna", href: "https://discover.familytreedna.com/mtdna/L3b%27f/classic", haplogroup: "L3b'f" },
   ]);
 });
 
@@ -267,9 +267,9 @@ test("#2171/#2679: server allowlist accepts only canonical YFull, HRAS, and FTDN
     "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
     "https://hras.yseq.net/?dna_type=mt&hg=L3b%27f",
     "https://discover.familytreedna.com/y-dna/J-ZS241/tree",
-    "https://discover.familytreedna.com/mtdna/K1a1b1a/tree",
-    "https://discover.familytreedna.com/mtdna/H1a%2B152/tree",
-    "https://discover.familytreedna.com/mtdna/L3b%27f/tree",
+    "https://discover.familytreedna.com/mtdna/K1a1b1a/classic",
+    "https://discover.familytreedna.com/mtdna/H1a%2B152/classic",
+    "https://discover.familytreedna.com/mtdna/L3b%27f/classic",
   ];
   for (const href of valid) {
     assert.equal(lineageLinkUrl(href)?.href, href);

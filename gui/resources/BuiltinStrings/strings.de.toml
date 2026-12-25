@@ -4449,6 +4449,7 @@
 "next.references.incomplete" = "Teilweise installiert oder heruntergeladen."  # i18n-source-hash:8502c76d
 "next.references.index" = "Indizes erstellen für %{name}"  # i18n-source-hash:7dcce144
 "next.references.indexAction" = "Indizes erstellen"  # i18n-source-hash:1f0a8c6f
+"next.references.indexTooltip" = "Erstellt den Aligner-Index für den ausgewählten Aligner (BWA oder BWA-MEM2), damit diese Referenz für das Alignment verwendet werden kann."  # i18n-source-hash:864c52fb
 "next.references.indexes" = "Indizes"  # i18n-source-hash:f642ee19
 "next.references.indexing" = "Indexaufbau in Arbeit"  # i18n-source-hash:66cd3e45
 "next.references.inspectFile" = "Datei prüfen"  # i18n-source-hash:57d4a65a

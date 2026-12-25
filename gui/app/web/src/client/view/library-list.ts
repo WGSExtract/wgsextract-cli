@@ -297,7 +297,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
         const isSelected = Boolean(selectedID && (effectiveRow.id === selectedID || String(effectiveRow.values?.id ?? "") === selectedID));
         const rowClass = [extraClass, isSelected ? "library-row-selected" : ""].filter(Boolean).join(" ");
         const envAttr = options.envGroup ? ` data-env-group="${escapeAttribute(options.envGroup)}"` : "";
-        return `<tr class="${rowClass}"${isSelected ? ' aria-current="true"' : ""}${envAttr} data-filter-text="${escapeAttribute(filterText)}" ${rowMatchesFilter(filterText, filter) ? "" : "hidden"}>
+        return `<tr${rowClass ? ` class="${rowClass}"` : ""}${isSelected ? ' aria-current="true"' : ""}${envAttr} data-filter-text="${escapeAttribute(filterText)}" ${rowMatchesFilter(filterText, filter) ? "" : "hidden"}>
                       ${selectable ? checkCell(effectiveRow) : ""}
                       ${leadingActions.length ? actionCell(leadingActions, effectiveRow, contextForRow, "row-actions-leading", false) : ""}
                       ${columns.map((column) => {

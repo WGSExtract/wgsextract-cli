@@ -51,11 +51,12 @@ test("groupLibraryRows collapses groups at or above minCount and leaves smaller 
     ];
     const groups = groupLibraryRows(rows, { value: "role", minCount: 3 });
     assert.deepEqual(
-        groups.map((g) => ({ key: g.key, count: g.rows.length, collapsed: g.collapsed })),
+        groups.map((g) => ({ key: g.key, count: g.rows.length, collapsed: g.collapsed, grouped: g.grouped })),
         [
-            { key: "alignment", count: 1, collapsed: false },
-            { key: "fastq", count: 3, collapsed: true },
-            { key: "vcf", count: 2, collapsed: false },
+            { key: "", count: 1, collapsed: false, grouped: false },
+            { key: "fastq", count: 3, collapsed: true, grouped: true },
+            { key: "", count: 1, collapsed: false, grouped: false },
+            { key: "", count: 1, collapsed: false, grouped: false },
         ],
     );
 });

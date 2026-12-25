@@ -182,7 +182,7 @@
 .library-row-select {
   width: auto;
   min-width: 0;
-  max-width: 100px;
+  max-width: 7rem;
   height: 22px;
   min-height: 22px;
   align-self: center;
@@ -206,7 +206,7 @@
 .library-cell-option .library-row-select {
   display: block;
   width: 100%;
-  max-width: 120px;
+  max-width: 8.5rem;
 }
 
 .library-list .row-actions {
@@ -226,7 +226,7 @@
   flex-direction: column;
   gap: 3px;
   margin-top: 6px;
-  max-width: 280px;
+  max-width: 18rem;
 }
 
 .library-progress-track {

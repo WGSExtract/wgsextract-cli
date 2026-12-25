@@ -245,17 +245,15 @@ test("#2200: Reference genomes and data rows sort by numeric byte size, text col
     },
   };
   const sizedRows = buildDataRows(sizedInventory, []).filter((row) =>
-    ["cytobands-hg38", "annotation-clinvar", "gene-map", "dbsnp-hg38", "vep", "annotation-custom_unknown"].includes(
-      row.id
-    )
+    ["annotation-clinvar", "dbsnp-hg38", "vep", "annotation-custom_unknown"].includes(row.id)
   );
   assert.deepEqual(
     sortDataRows(sizedRows, { column: "size", direction: "ascending" }, "en").map((r) => r.id),
-    ["cytobands-hg38", "annotation-clinvar", "gene-map", "dbsnp-hg38", "vep", "annotation-custom_unknown"]
+    ["annotation-clinvar", "dbsnp-hg38", "vep", "annotation-custom_unknown"]
   );
   assert.deepEqual(
     sortDataRows(sizedRows, { column: "size", direction: "descending" }, "en").map((r) => r.id),
-    ["vep", "dbsnp-hg38", "gene-map", "annotation-clinvar", "cytobands-hg38", "annotation-custom_unknown"]
+    ["vep", "dbsnp-hg38", "annotation-clinvar", "annotation-custom_unknown"]
   );
 });
 

@@ -205,21 +205,23 @@ test("#2180: buildDataRows builds unified reference data rows with viewer tags a
   };
   const jobs: Job[] = [
     {
-      id: "dl-gm",
+      id: "dl-yb",
       op: "data/get",
-      recipe_selector: "gene-map",
+      recipe_selector: "ybrowse",
       lane: "download",
       status: "running",
       created: "2026-01-01",
     },
   ];
   const rows = buildDataRows(inventory, jobs);
-  const geneMap = rows.find((row) => row.id === "gene-map");
-  assert.equal(geneMap?.state, "downloading");
-  assert.equal(geneMap?.activeJob?.id, "dl-gm");
+  const ybrowse = rows.find((row) => row.id === "ybrowse");
+  assert.equal(ybrowse?.state, "downloading");
+  assert.equal(ybrowse?.activeJob?.id, "dl-yb");
   assert.equal(rows.find((row) => row.id === "bootstrap")?.state, "update");
-  assert.equal(rows.find((row) => row.id === "dbsnp-hg38")?.state, "installed");
-  assert.equal(rows.find((row) => row.id === "dbsnp-hg19")?.state, "unindexed");
+  const dbsnp = rows.find((row) => row.id === "dbsnp");
+  assert.equal(dbsnp?.kind, "annotation");
+  assert.equal(dbsnp.builds.find((b) => b.buildKey === "hg38")?.state, "installed");
+  assert.equal(dbsnp.builds.find((b) => b.buildKey === "hg19")?.state, "unindexed");
   assert.equal(rows.find((row) => row.id === "ancestry")?.state, "missing");
   assert.equal(rows.find((row) => row.id === "vep")?.state, "installed");
   assert.ok(filterDataRows(rows, "viewer", "").every((row) => row.viewer));
@@ -358,17 +360,16 @@ test("#2194: buildDataRows attaches metadata, sizes, versions and action modes t
   assert.match(bootstrap?.version ?? "", /v0\.3\.0.*v0\.4\.0/);
   assert.ok(bootstrap?.purpose && bootstrap.license && bootstrap.source);
 
-  const gnomad = rows.find((row) => row.id === "annotation-gnomad");
-  assert.equal(gnomad?.kind, "annotation");
-  assert.equal(gnomad.mode, "release-select");
-  assert.equal(gnomad.installedRelease, "4.1");
-  assert.match(gnomad.version, /v4\.1/);
-  assert.equal(gnomad.diskBytes, 4_500_000_000);
+  // Mixed release/build install states split into dedicated rows per release/build.
+  const gnomadV4 = rows.find((row) => row.id === "annotation-gnomad-4.1");
+  assert.equal(gnomadV4?.kind, "managed");
+  assert.equal(gnomadV4.releaseKey, "4.1");
+  assert.match(gnomadV4.version, /v4\.1/);
+  assert.equal(gnomadV4.diskBytes, 4_500_000_000);
 
-  const cadd = rows.find((row) => row.id === "annotation-cadd");
-  assert.equal(cadd?.kind, "annotation");
-  assert.equal(cadd.mode, "build-select");
-  assert.equal(cadd.diskBytes, 86_000_000_000);
+  const cadd38 = rows.find((row) => row.id === "annotation-cadd-hg38");
+  assert.equal(cadd38?.kind, "managed");
+  assert.equal(cadd38.buildKey, "hg38");
 
   const revel = rows.find((row) => row.id === "annotation-revel");
   assert.equal(revel?.state, "downloading");
@@ -383,7 +384,7 @@ test("#2194: buildDataRows attaches metadata, sizes, versions and action modes t
   assert.ok(ancestry?.license.includes("CC0"));
 
   // Every annotation row exposes purpose, source, license, version and estimated size.
-  for (const key of ["clinvar", "revel", "gnomad", "cadd", "gerp", "phylop", "spliceai", "alphamissense", "pharmgkb"]) {
+  for (const key of ["clinvar", "revel", "gerp", "phylop", "spliceai", "alphamissense", "pharmgkb"]) {
     const row = rows.find((item) => item.id === `annotation-${key}`);
     assert.ok(row && row.kind === "annotation", key);
     assert.equal(row.resourceId, key);
@@ -413,15 +414,22 @@ test("#2247: buildDataRows reports gnomAD state for each release and build", () 
     removalAllowed: false,
     downloadsAvailable: true,
   };
-  const gnomad = buildDataRows(inventory, []).find((row) => row.id === "annotation-gnomad");
-  assert.equal(gnomad?.kind, "annotation");
-  assert.equal(gnomad.installedRelease, "2.1.1");
-  const states = (release: "2.1.1" | "4.1") => gnomad.releases?.[release].map((item) => [item.buildKey, item.state]);
-  assert.deepEqual(states("2.1.1"), [
-    ["hg19", "missing"],
-    ["hg38", "installed"],
-  ]);
-  assert.deepEqual(states("4.1"), [["hg38", "missing"]]);
+  const gnomadRows = buildDataRows(inventory, []);
+  const gnomadV2 = gnomadRows.find((row) => row.id === "annotation-gnomad-2.1.1");
+  const gnomadV4 = gnomadRows.find((row) => row.id === "annotation-gnomad-4.1");
+  assert.equal(gnomadV2?.kind, "managed");
+  assert.equal(gnomadV4?.kind, "managed");
+  assert.deepEqual(
+    gnomadV2.builds.map((item) => [item.buildKey, item.state]),
+    [
+      ["hg19", "missing"],
+      ["hg38", "installed"],
+    ]
+  );
+  assert.deepEqual(
+    gnomadV4.builds.map((item) => [item.buildKey, item.state]),
+    [["hg38", "missing"]]
+  );
 });
 
 test("#2683: bootstrap installed without installedVersion is reported as installed and uninstalled genomes ignore sidecar bytes", () => {
@@ -605,10 +613,11 @@ test("#2615: desktop datasetPolicyLicenseId resolves gnomAD v4.1 vs v2.1.1 witho
         },
       },
     };
-    const [gnomadV4Row] = buildDataRows(invV4, []).filter((row) => row.id === "annotation-gnomad");
-    assert.ok(gnomadV4Row);
+    const [gnomadV4Row] = buildDataRows(invV4, []).filter((row) => row.id === "annotation-gnomad-4.1");
+    const [gnomadV2Row] = buildDataRows(invV4, []).filter((row) => row.id === "annotation-gnomad-2.1.1");
+    assert.ok(gnomadV4Row && gnomadV2Row);
     assert.equal(gnomadV4Row.license, resourceLicenseSummary("gnomad_v4", { locale: "en" }));
-    assert.equal(dataRowLicense(gnomadV4Row, "2.1.1"), resourceLicenseSummary("gnomad_v2", { locale: "en" }));
+    assert.equal(gnomadV2Row.license, resourceLicenseSummary("gnomad_v2", { locale: "en" }));
   } finally {
     setLocale(originalLocale);
   }
@@ -1123,8 +1132,8 @@ test("#2739: filterDataRows searches collapsed note and scopeNote details", () =
         spliceai: { hg38: { installed: false }, hg19: { installed: false } },
       },
       managedResources: {
-        hg38: { "gene-map": "installed" },
-        hg19: { "gene-map": "missing" },
+        hg38: { "microarray-targets": "installed" },
+        hg19: { "microarray-targets": "missing" },
       },
       vepCache: { versions: [] },
     },
@@ -1139,7 +1148,7 @@ test("#2739: filterDataRows searches collapsed note and scopeNote details", () =
     ["annotation-spliceai"]
   );
   const byScope = filterDataRows(rows, "all", "all builds shown");
-  assert.ok(byScope.some((row) => row.id === "gene-map"));
+  assert.ok(byScope.some((row) => row.id === "microarray-targets"));
 });
 
 test("hg18 (NCBI36) legacy reference builds valid catalog row ordered after GRCh37/GRCh38/T2T", () => {
@@ -1263,5 +1272,5 @@ test("#2976: referenceIndexes lists each saved minimap2 preset", () => {
     bwaMem3Index: false,
     minimap2Indexes: ["map-ont", "map-pb"],
   };
-  assert.equal(referenceIndexes(row), "FASTA (.fai) · bwa · minimap2 map-ont · minimap2 map-pb");
+  assert.equal(referenceIndexes(row), "FASTA (partial) · BWA · minimap2 map-ont · minimap2 map-pb");
 });

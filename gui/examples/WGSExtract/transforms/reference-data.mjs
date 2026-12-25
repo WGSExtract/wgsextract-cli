@@ -20,6 +20,12 @@ const PROVENANCE = {
         organization: "NCBI / UCSC Genomics Institute",
         license: "Public domain / unrestricted data use (NCBI molecular data & UCSC database terms); credit NCBI RefSeq and UCSC.",
     },
+    dbsnp: {
+        summary: "Common human rsIDs from NCBI dbSNP 157 (~43M variants per build), with a SQLite index for offline rsID search.",
+        source: "https://github.com/WGSExtract/wgsextract-cli/releases/tag/dbsnp-157-common-1",
+        organization: "National Center for Biotechnology Information (NCBI / NIH); subset built by WGS Extract",
+        license: "Public domain (US government work); free for any use with attribution to NCBI dbSNP.",
+    },
     "dbsnp-hg38": {
         summary: "Common human rsIDs from NCBI dbSNP 157 for GRCh38 (~44M variants), with a SQLite index for offline rsID search.",
         source: "https://github.com/WGSExtract/wgsextract-cli/releases/tag/dbsnp-157-common-1",
