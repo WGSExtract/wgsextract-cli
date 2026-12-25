@@ -1,6 +1,6 @@
 """Shared resolution for GATK engines: Java GATK 4 and Rust ``rgatk``.
 
-``rgatk`` (https://github.com/teepean/rgatk) is a GPL-3.0-or-later Rust drop-in
+``rgatk`` (https://github.com/teepean/rgatk) is an Apache-2.0 Rust drop-in
 implementation of the three GATK/Picard tools WGS Extract calls:
 ``MarkDuplicates`` (Ultima flow mode), ``HaplotypeCaller`` (normal, GVCF, and
 Ultima flow mode), and ``GenotypeGVCFs`` (single-sample).
