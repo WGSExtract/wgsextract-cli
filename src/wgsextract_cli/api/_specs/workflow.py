@@ -75,8 +75,8 @@ class WorkflowRunParams(Params):
     input: Path | None = optional_input_param("The sample's BAM or CRAM.")
     entry: str | None = param(
         None,
-        help="My Genomes library entry ID; automatically uses the sample's "
-        "alignment and VCF files when not explicitly specified.",
+        help="My Genomes library entry ID whose alignment and VCF files serve "
+        "as default inputs.",
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("the working folder for a batch")
