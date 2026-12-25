@@ -383,11 +383,8 @@ def test_tools_download_size_uses_native_windows_architecture(
     [
         (
             "sambamba",
-            "WGS Extract packages it for Linux x64 only; samtools sorts instead",
-        ),
-        (
-            "sniffles",
-            "WGS Extract packages it for Linux x64 and macOS, but not Linux ARM64 or Windows",
+            "WGS Extract packages it for Linux x64 only; "
+            "samtools handles BAM indexing and conversion elsewhere",
         ),
     ],
 )

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { assertMainFits, launchBrowser, pressTab, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
@@ -108,7 +108,6 @@ test(
       if (params.ref !== "/data/unknown.fa") estimate.retains_combined_kit = !params.ref;
       return route.fulfill({ response, json: estimate });
     });
-    await page.reload();
     await page.goto(`${url}/next/task/microarray/${slugFor(person.id)}`);
     await page.getByRole("heading", { name: `Microarray files for ${person.name}` }).waitFor();
     assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
@@ -255,7 +254,7 @@ test("#2907: matrix data note is keyboard accessible and missing targets stay in
     await tooltip.waitFor({ state: "hidden" });
     assert.equal(await help.getAttribute("aria-expanded"), "false");
     assert.equal(await help.evaluate((element) => element === document.activeElement), true);
-    await help.press("Tab");
+    await pressTab(page);
     assert.equal(await referenceLink.evaluate((element) => element === document.activeElement), true);
   }
   targetsMissing = true;
@@ -273,8 +272,9 @@ test("#2907: matrix data note is keyboard accessible and missing targets stay in
   assert.equal(await tooltip.getByText(/Microarray target data is missing/).count(), 0);
   assert.equal(await help.getAttribute("aria-describedby"), await tooltip.getAttribute("id"));
   await help.press("Escape");
-  await help.press("Tab");
-  await referenceLink.press("Enter");
+  await pressTab(page);
+  assert.equal(await referenceLink.evaluate((element) => element === document.activeElement), true);
+  await page.keyboard.press("Enter");
   await page.waitForURL(`${url}/next/references/data`);
 });
 

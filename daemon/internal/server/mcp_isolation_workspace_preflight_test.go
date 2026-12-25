@@ -19,6 +19,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func findRepoPythonForServerTest(t *testing.T) string {
@@ -30,6 +31,17 @@ func findRepoPythonForServerTest(t *testing.T) string {
 	}
 	for _, cand := range candidates {
 		abs := cand
+		if cand == "python3" || cand == "python" {
+			other := "python"
+			if cand == "python" {
+				other = "python3"
+			}
+			found, err := testruntime.Python(t, cand, other)
+			if err != nil {
+				continue
+			}
+			abs = found
+		}
 		if strings.Contains(cand, string(filepath.Separator)) {
 			var err error
 			abs, err = filepath.Abs(cand)
@@ -270,8 +282,8 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 		t.Fatalf("expected buildPreflightContext Network=off, got %q", pctx.Network)
 	}
 	sub, pyErr := pyPF.PrepareSubmission(context.Background(), jobs.PrepareRequest{
-		Op:      "library/examples",
-		Params:  map[string]any{"download": true, "example_ids": []string{"phase3-chrmt-vcf"}, "network": "full"},
+		Op:      "library/examples/get",
+		Params:  map[string]any{"example_ids": []string{"phase3-chrmt-vcf"}, "network": "full"},
 		Context: pctx,
 	})
 	if pyErr == nil && sub != nil {
@@ -599,6 +611,15 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 		if gotDir := srv.snapshotWorkspace().nativeJobs.JobsDir(); gotDir != filepath.Join(moveDest, "server", "jobs") {
 			t.Fatalf("expected rebound JobsDir=%s, got %s", filepath.Join(moveDest, "server", "jobs"), gotDir)
 		}
+		reopenOpts := srv.snapshotWorkspace().nativeJobs.RelocateOptions("", "")
+		if err := srv.Close(); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := jobs.NewManager(reopenOpts)
+		if err != nil {
+			t.Fatalf("server shutdown retained moved jobs store: %v", err)
+		}
+		defer reopened.Close(context.Background())
 	})
 }
 

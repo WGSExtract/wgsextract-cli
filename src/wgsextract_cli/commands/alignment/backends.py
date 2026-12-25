@@ -8,6 +8,7 @@ __lazy_modules__ = [
 ]
 
 import logging
+import os
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
@@ -20,9 +21,11 @@ from wgsextract_cli.core.alignment.fastq import (
     check_primary_reads,
 )
 from wgsextract_cli.core.alignment.memory import (
+    ONT_BATCH_ARGS,
     available_memory,
     check_mapping_memory,
     estimate_mapping_memory,
+    needs_small_ont_batch,
     windows_available_commit,
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header
@@ -76,7 +79,13 @@ from .output import (
     record_alignment,
     run_streamed_alignment,
 )
-from .read_groups import _ultima_read_group, read_group, ultima_read_groups
+from .read_groups import (
+    _ultima_read_group,
+    read_group,
+    read_group_platform,
+    read_type_description,
+    ultima_read_groups,
+)
 from .reads import (
     LONG_READ_TAGS,
     _is_alignment_file,
@@ -266,7 +275,6 @@ def _sort_and_mark_ultima(
         sorted_bam,
         setup.threads,
         setup.sort_budget,
-        sam_input=True,
         temp_dir=tmp,
         input_bytes=input_bytes,
     )
@@ -336,6 +344,36 @@ def _sort_and_mark_ultima(
                 _index_output(staged, threads=setup.threads)
 
 
+def plan_minimap2_index(job: AlignJob, ref: str | None) -> None:
+    """Choose before journal lookup; pipes without a journal choose at setup."""
+    from wgsextract_cli.core.alignment.minimap2_index import select_index
+    from wgsextract_cli.core.results import current_result
+
+    if not ref or job.gpu or job.index_planned:
+        return
+    job.index_planned = True
+    preset = _minimap2_preset(job)
+    if preset == "sr" or not any(
+        os.path.lexists(f"{ref}.{preset}.mmi{ext}") for ext in ("", ".json")
+    ):
+        return
+    native = find_native_aligner("minimap2", job.native_aligners, probe=True)
+    job.saved_index = select_index(ref, preset, native)
+    job.index_rejected = job.saved_index is None
+    job.small_ont_batch = (
+        job.saved_index is not None
+        and native is None
+        and preset == "map-ont"
+        and job.platform in {"ont", "nanopore"}
+        and not job.r2
+        and needs_small_ont_batch()
+    )
+    if job.saved_index:
+        current_result().provenance.params["minimap2_index"] = (
+            job.saved_index.parameters()
+        )
+
+
 def _minimap2_command(
     job: AlignJob,
     ref: str,
@@ -376,6 +414,7 @@ def _minimap2_command(
             platform=job.platform,
             read_length=read_length,
             preset=preset,
+            saved_index=job.saved_index is not None,
             input_bytes=input_bytes,
             gpu_bytes=gpu_bytes,
         ).total
@@ -452,6 +491,7 @@ def align_minimap2(
     read_length = job.input_reads.read_length if job.input_reads else None
     if read_length is None and preset != "sr" and input_bytes:
         read_length = _long_read_length(setup.r1, job.input_cram_opt or [])
+    plan_minimap2_index(job, setup.ref)
     aligner = _minimap2_command(
         job,
         setup.ref,
@@ -472,6 +512,83 @@ def align_minimap2(
     )
     setup = setup._replace(alignment_threads=str(mapper_threads))
     gpu_bytes = aligner_gpu_bytes(aligner, setup.ref, read_count)
+    from wgsextract_cli.core.alignment.memory import MINIMAP2_BUILD_ADVICE
+    from wgsextract_cli.core.alignment.minimap2_index import IndexChanged
+    from wgsextract_cli.core.resource_estimates import HostRequirement
+    from wgsextract_cli.core.results import current_result, warn
+
+    saved = job.saved_index
+
+    def check_fallback() -> None:
+        needed = (
+            estimate_mapping_memory(
+                setup.ref,
+                "minimap2",
+                threads=setup.threads,
+                alignment_threads=setup.alignment_threads,
+                memory=setup.sort_budget,
+                samblaster=False,
+                preset=preset,
+                input_bytes=input_bytes,
+                read_length=read_length,
+                gpu_bytes=gpu_bytes,
+            ).total
+            + additional_ram_bytes
+        )
+        commit = windows_available_commit() if on_windows_x64() else None
+        if needed > available_memory() or (commit is not None and needed > commit):
+            raise WGSExtractError(
+                f"Not enough memory to rebuild from FASTA. {MINIMAP2_BUILD_ADVICE}"
+            )
+        if job.chunks:
+            demand = HostRequirement("realign", job.working_copy_disk, None, 1, None)
+            if any(v.short or v.free is None for v in demand.volumes()):
+                raise WGSExtractError(
+                    "Cannot confirm enough disk space for the private minimap2 index and chunk workspace. Free space or restore the saved index."
+                )
+
+    def use_fasta(written: int = 0) -> None:
+        nonlocal saved
+        if saved is None:
+            return
+        saved.require_reference(setup.ref)
+        warn(
+            "minimap2_index_changed",
+            f"Cannot reuse {saved.path}. Checking resources to build from the FASTA instead.",
+        )
+        saved = job.saved_index = None
+        job.index_rejected = True
+        current_result().provenance.params.pop("minimap2_index", None)
+        if job.chunks:
+            from wgsextract_cli.core.alignment.memory import reference_bases
+            from wgsextract_cli.core.chunked_alignment import private_index_bytes
+
+            # Credit newly committed groups on the output volume only. The
+            # private index and any separate scratch still need their full space.
+            extra = private_index_bytes(reference_bases(setup.ref))
+            job.working_copy_disk = tuple(
+                (path, max(0, needed - written) if path == setup.outdir else needed)
+                for path, needed in job.working_copy_disk
+            ) + ((setup.outdir, extra),)
+        check_fallback()
+
+    if saved and (not saved.current(setup.ref) or not saved.compatible(aligner.native)):
+        use_fasta()
+    if job.index_rejected:
+        start = before_write
+        # Refuse before touching a resumable workspace. Check again after
+        # preflight in case resources changed while preparing the pipeline.
+        check_fallback()
+
+        def start_fallback() -> None:
+            check_fallback()
+            if start:
+                start()
+
+        before_write = start_fallback
+    small_ont_batch = (
+        job.small_ont_batch and saved is not None and aligner.native is None
+    )
     # realign checked a chunked alignment's disk space, chunk by chunk.
     if not job.chunks and not upstream:
         preflight_resources(
@@ -486,6 +603,8 @@ def align_minimap2(
                 memory=setup.sort_budget,
                 aligner="minimap2",
                 preset=preset,
+                saved_index=saved is not None,
+                small_ont_batch=small_ont_batch,
                 samblaster=duplicates == "samblaster",
                 reads=read_count,
                 platform=job.platform,
@@ -505,6 +624,8 @@ def align_minimap2(
         platform=job.platform,
         read_length=read_length,
         preset=preset,
+        saved_index=saved is not None,
+        small_ont_batch=small_ont_batch,
         additional_ram_bytes=additional_ram_bytes,
     ):
         raise StreamingMemoryUnavailable("Collation exceeds available alignment RAM")
@@ -519,12 +640,12 @@ def align_minimap2(
         platform=job.platform,
         read_length=read_length,
         preset=preset,
+        saved_index=saved is not None,
+        small_ont_batch=small_ont_batch,
         input_bytes=input_bytes,
         additional_ram_bytes=additional_ram_bytes,
         gpu_bytes=gpu_bytes,
     )
-    aligner.announce()
-    aligner.record()
     align_cmd = [
         *aligner.argv(),
         "-ax",
@@ -546,11 +667,11 @@ def align_minimap2(
             reads = "-"
     align_cmd += [
         "-R",
-        read_group(setup.stem, job.sample, job.platform, description),
+        read_group(setup.stem, job.sample, read_group_platform(job), description),
     ]
     if job.chunks and upstream and _is_alignment_file(setup.r1):
         try:
-            ChunkedAlignment(
+            chunked = ChunkedAlignment(
                 input=job.chunk_input or setup.r1,
                 output=out_bam,
                 chunks=job.chunks,
@@ -560,6 +681,9 @@ def align_minimap2(
                 threads=setup.threads,
                 memory=setup.sort_budget,
                 mapper=align_cmd,
+                small_ont_batch=small_ont_batch,
+                saved_index=saved,
+                prepare_private_index=use_fasta,
                 compression_threads=setup.compression_threads,
                 # Building the index uses no GPU.
                 indexer=[
@@ -574,16 +698,43 @@ def align_minimap2(
                 reads=["samtools", "fastq", "-n", "-T", LONG_READ_TAGS, "-"],
                 decode=job.input_cram_opt or [],
                 resume=job.resume_chunks,
+                restart=job.restart,
                 working_copy_disk=job.working_copy_disk,
-            ).run(before_write=before_write)
+            ).for_resume()
+            if chunked.mapper[0] != align_cmd[0]:
+                aligner = AlignerCommand("minimap2")
+                if saved:
+                    # Recheck the engine and the index rather than relabelling
+                    # a native plan's verified snapshot as upstream.
+                    upstream_job = replace(
+                        job,
+                        native_aligners="off",
+                        index_planned=False,
+                        saved_index=None,
+                    )
+                    plan_minimap2_index(upstream_job, setup.ref)
+                    chunked.saved_index = upstream_job.saved_index
+                    chunked.small_ont_batch = upstream_job.small_ont_batch
+                    if not chunked.saved_index:
+                        use_fasta()
+            aligner.announce()
+            aligner.record()
+            chunked.run(before_write=before_write)
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e
         record_alignment(out_bam, "minimap2", setup.ref)
         return
-    align_cmd += [setup.ref, reads]
-    try:
+    aligner.announce()
+    aligner.record()
+    if saved:
+        logging.info("Using saved minimap2 index %s.", saved.path)
+
+    def map_reads(start_mapping: Callable[[], None] | None) -> None:
         run_streamed_alignment(
-            align_cmd + ([job.r2] if job.r2 and not upstream else []),
+            align_cmd
+            + (list(ONT_BATCH_ARGS) if small_ont_batch and saved else [])
+            + [str(saved.path) if saved else setup.ref, reads]
+            + ([job.r2] if job.r2 and not upstream else []),
             out_bam,
             threads=setup.threads,
             memory=setup.sort_budget,
@@ -595,10 +746,29 @@ def align_minimap2(
             discarded_fastq=discarded_fastq,
             expected_reads=read_count if upstream else None,
             exact_reads=job.exact_reads,
-            before_write=before_write,
+            before_write=start_mapping,
+            saved_index=saved,
             input_bytes=regular_files_bytes(read_files) if upstream else input_bytes,
             sort_total_threads=job.sort_threads is not None,
         )
+
+    try:
+        try:
+            map_reads(before_write)
+        except IndexChanged as error:
+            if not saved:
+                raise
+            if input_bytes is None:
+                raise WGSExtractError(
+                    f"{error} Discarding the alignment. The input cannot be replayed; restart with the original reads."
+                ) from error
+            logging.warning(
+                "%s Discarding the alignment and checking the index for one retry.",
+                error,
+            )
+            if not saved.current(setup.ref, force=True):
+                use_fasta()
+            map_reads(None)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e
     record_alignment(out_bam, "minimap2", setup.ref)
@@ -651,7 +821,14 @@ def align_pbmm2(job: AlignJob) -> None:
     if job.is_fastq_input:
         cmd.append("--unmapped")
     if setup.r1.lower().endswith((".fastq", ".fastq.gz", ".fq", ".fq.gz")):
-        cmd.extend(["--rg", f"@RG\\tID:{setup.stem}\\tSM:{sample}"])
+        read_type = read_type_description(read_group_platform(job))
+        cmd.extend(
+            [
+                "--rg",
+                f"@RG\\tID:{setup.stem}\\tSM:{sample}"
+                + (f"\\tDS:{read_type}" if read_type else ""),
+            ]
+        )
     try:
         if not atomic_outputs_enabled():
             for index in retired_alignment_indexes(Path(out_bam)):

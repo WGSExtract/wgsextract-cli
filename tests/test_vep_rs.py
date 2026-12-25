@@ -685,6 +685,96 @@ def test_download_builds_the_vep_rs_cache_from_ensembl_files(
     assert verified.metrics["damaged_files"] == 0
 
 
+def _multicontig_inputs(tmp_path: Path) -> dict[str, Path]:
+    inputs = {
+        "gff3": tmp_path / "genes.gff3.gz",
+        "pep": tmp_path / "protein.fa.gz",
+        "genome": tmp_path / "genome.fa.gz",
+        "core": tmp_path / "core",
+        "vcfs": tmp_path / "ensembl/vcfs",
+        "variation": tmp_path / "ensembl/dumps",
+    }
+    _variation_inputs(tmp_path / "ensembl")
+    _domain_inputs(inputs["core"])
+    gene = (FIXTURES / "genes.gff3").read_text()
+    genome = (FIXTURES / "genome.fa").read_text()
+    protein = (FIXTURES / "protein.fa").read_text()
+    with (
+        gzip.open(inputs["gff3"], "wt") as genes,
+        gzip.open(inputs["genome"], "wt") as dna,
+        gzip.open(inputs["pep"], "wt") as pep,
+    ):
+        for i, contig in enumerate(("1", "MT", "20", "KI270728.1"), 1):
+            records = gene.replace("\n1\t", f"\n{contig}\t")
+            genes.write(records.replace("00001", f"{i:05}"))
+            dna.write(genome.replace(">1", f">{contig}"))
+            pep.write(protein.replace("00001", f"{i:05}"))
+    return inputs
+
+
+@needs_vep_rs
+def test_3041_low_memory_build_matches_stock_cache(tmp_path, monkeypatch):
+    """Keep every contig, transcript, known variant and builder checksum."""
+    from tests.disk_volumes import Volumes
+    from wgsextract_cli.core import resource_estimates
+
+    Volumes(monkeypatch).free[tmp_path] = 100
+    inputs = _multicontig_inputs(tmp_path)
+    monkeypatch.setattr(
+        resource_estimates.alignment_memory,
+        "windows_commit_limits",
+        lambda: resource_estimates.alignment_memory.WindowsCommitLimits(None),
+    )
+    monkeypatch.setattr(
+        _vep_rs_cache, "vep_rs_sources", lambda root, **kwargs: (inputs, [])
+    )
+    run = _vep_rs_cache.run_command
+    builds = []
+
+    def record(cmd):
+        if "--gff3" in cmd:
+            builds.append(cmd)
+        return run(cmd)
+
+    monkeypatch.setattr(_vep_rs_cache, "run_command", record)
+
+    def build(gib):
+        builds.clear()
+        monkeypatch.setattr(
+            resource_estimates.alignment_memory,
+            "available_memory",
+            lambda: gib * resource_estimates.GIB,
+        )
+        params = DataGetParams(
+            dataset="vep", engine="vep-rs", vep_cache=tmp_path / str(gib), network="off"
+        )
+        api.data.get(params)
+        return params.version_dir()
+
+    stock = build(16)
+    assert len(builds) == 1
+    bounded = build(8)
+    assert len(builds) > 1
+    assert (bounded / "CHECKSUMS.sha256").read_bytes() == (
+        stock / "CHECKSUMS.sha256"
+    ).read_bytes()
+    assert not _vep_rs_cache._checksum_failures(bounded)
+
+    # A bad variation file fails after transcript generation, before publication.
+    (inputs["vcfs"] / "homo_sapiens-chr1.vcf.gz").write_bytes(b"not a VCF")
+    result = api.data.get(
+        DataGetParams(
+            dataset="vep", engine="vep-rs", vep_cache=tmp_path / "8", network="off"
+        ),
+        check=False,
+    )
+    assert result.status != "ok"
+    assert (bounded / "CHECKSUMS.sha256").read_bytes() == (
+        stock / "CHECKSUMS.sha256"
+    ).read_bytes()
+    assert not _vep_rs_cache._checksum_failures(bounded)
+
+
 @needs_vep_rs
 def test_download_fails_when_ensembl_checksums_are_unreadable(
     tmp_path, monkeypatch, vep_server

@@ -7,6 +7,17 @@ headers and the same patched HTSlib as our native Windows tools. The shared
 build helper checks that each executable imports only Windows system DLLs.
 Phase requires AVX2/FMA, as upstream does; the other tools use x86-64-v2.
 
+Every executable receives a UTF-8/longPathAware manifest. The build checks
+that the manifest edit leaves executable code and data unchanged. It also
+compares `GLIMPSE2_chunk` records with an ASCII-path control using a synthetic
+panel and the public HG002 test genetic map under accented, Japanese/Cyrillic
+and long paths. The indexed VCF in `tests/` contains no genotypes: it has 600
+synthetic A/C variants on chr20 from position 10,000,001 at 500-base intervals,
+each with `AC=1;AN=2`, compressed with `bgzip` and indexed with `tabix -p vcf`.
+The other executables receive a `--help` smoke test and the binary comparison,
+not the path/record comparison. Long paths require Windows long path support
+to be enabled; UTF-8 paths require Windows 10 version 1903 or later.
+
 The **Native GLIMPSE2** workflow builds the conda package, runs every tool's
 `--help`, then installs it into a disposable CI checkout's Pixi environment.
 Outside MSYS2, the HG002 fixture tests prepare several reference chunks, phase

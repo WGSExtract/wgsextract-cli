@@ -1047,10 +1047,14 @@
             "max_depth",
             "max_entries",
             "max_files",
+            "max_ownership_bytes",
+            "max_ownership_depth",
+            "max_ownership_folders",
             "max_registry_bytes",
             "max_registry_records",
             "max_remembered_paths",
-            "max_workspace_bytes"
+            "max_workspace_bytes",
+            "ownership_timeout_seconds"
           ],
           "properties": {
             "max_browse_entries": { "$ref": "#/$defs/positiveInt" },
@@ -1060,10 +1064,14 @@
             "max_depth": { "$ref": "#/$defs/positiveInt" },
             "max_entries": { "$ref": "#/$defs/positiveInt" },
             "max_files": { "$ref": "#/$defs/positiveInt" },
+            "max_ownership_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_ownership_depth": { "$ref": "#/$defs/positiveInt" },
+            "max_ownership_folders": { "$ref": "#/$defs/positiveInt" },
             "max_registry_bytes": { "$ref": "#/$defs/positiveInt" },
             "max_registry_records": { "$ref": "#/$defs/positiveInt" },
             "max_remembered_paths": { "$ref": "#/$defs/positiveInt" },
-            "max_workspace_bytes": { "$ref": "#/$defs/positiveInt" }
+            "max_workspace_bytes": { "$ref": "#/$defs/positiveInt" },
+            "ownership_timeout_seconds": { "$ref": "#/$defs/positiveInt" }
           }
         },
         "mcp": {

@@ -281,34 +281,10 @@ Sources and their licenses:
 
 ### Refreshing the YFull tree
 
-1. Clone [YFullTeam/YTree](https://github.com/YFullTeam/YTree) and download
-   YBrowse's `snps_hg38.csv` into `scratch/`. Have indexed hg38, hg19 and T2T
-   (CHM13v2.0) FASTAs, a reference library with reference bootstrap v1 (for
-   its `GRCh38_to_GRCh37.chain.gz` and `grch38-chm13v2.chain`) and the Yleaf
-   v4.1.9 data cache at hand.
-2. Build both modules and review `build_info.json`'s counts (capture under
-   `out/`). The tarballs are byte-reproducible from the same inputs:
-
-   ```sh
-   pixi run python scripts/build_yfull_tree.py --ytree scratch/YTree \
-     --version 14.06.0 --ybrowse scratch/ybrowse/snps_hg38.csv --ybrowse-date 2026-11-05 \
-     --chains <reference_library> \
-     --ref-hg38 hs38DH.fa.gz --ref-hg19 hg19.fa.gz --ref-t2t chm13v2.0.fa.gz \
-     --major-tables <reference_library>/yleaf/v4.1.9/hg_prediction_tables/major_tables \
-     --output out/yleaf-yfull/14.06.0
-   ```
-
-3. Benchmark the tree against the previous tree on male WGS with known
-   haplogroups (for example 1000 Genomes, Poznik et al. 2016).
-   Rebuilding the same tree version (new chains, say) takes `--release N`,
-   which names the release `yleaf-yfull-v<version>-<N>`.
-4. Create a draft, non-latest release `yleaf-yfull-v<version>` with the files
-   listed in the output's `SHA256SUMS` (each module's tarball and
-   `<module>-<version>.build_info.json`, `LICENSE-YTree.md`,
-   `NOTICE-YBrowse.md` and the YBrowse snapshot
-   `ybrowse-snps_hg38-<date>.csv.gz`) and `SHA256SUMS` itself, check the
-   assets, then publish it with `--draft=false --latest=false`.
-5. Rerun with `--write-manifest`, which updates `trees.json`, and commit.
+Follow the [developer refresh checklist](../../../../docs/developer_setup.md#refreshing-lineage-trees)
+to build both modules, compare marker counts and calls, and stage the pins and
+rights. Only the owner publishes release assets after reviewing the staged
+hashes. Verify the uploaded files before adopting the candidate manifests.
 
 ## Engine choice
 

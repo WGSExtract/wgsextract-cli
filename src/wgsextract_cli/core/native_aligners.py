@@ -5,7 +5,8 @@ wgse-bwa-mem3 (bwa-mem3) writes bwa's or bwa-mem2's exact records with
 all of them are built, and all but wgse-minimap2 can also run on the Metal GPU;
 on Linux, wgse-bwa is, and on x86-64 wgse-bwa-mem3 and wgse-minimap2 too, all of
 which can also run on an NVIDIA GPU (CUDA) there. On Windows x86-64, wgse-bwa
-and wgse-minimap2 support CPU and CUDA. Builds are used when installed;
+and wgse-minimap2 support CPU and CUDA. Windows x64 (AVX2) and ARM64
+also have experimental CPU builds of bwa-mem3. Builds are used when installed;
 they are never installed here.
 
 Tools are asked what they can do (``capabilities --json``), and anything
@@ -22,10 +23,13 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from wgsextract_cli.core import _mac_aligner_paths
+from wgsextract_cli.core._mac_aligner_paths import MAC_PACKAGES
 from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.result_context import active_result, warn
@@ -60,12 +64,21 @@ MINIMUM_VERSIONS = {
 # (@PG aside; native/README.md).
 BWA_MEM3_COMPAT = {"bwa": "bwa-mem", "bwa-mem2": "bwa-mem2"}
 BWA_MEM3_FAST = "--fast"
+COMPACT_MEM3 = "wgse-bwa-mem3-compact"
 # The oldest Bioconda bwa-mem3 that stands in on Linux (find_bwa_mem3): the
 # release whose --compat records were checked against bwa's and bwa-mem2's.
 BIOCONDA_BWA_MEM3_MINIMUM = (0, 16, 0)
 # From this release wgse-bwa-mem2 maps (CPU and --metal) without bwa-mem2's
 # 6.2 GB .0123 file (native/README.md, Memory).
 BWA_MEM2_WITHOUT_0123 = (0, 5, 0)
+# From these releases our builds place reads at the start of the first reference
+# sequence correctly in bwa-mem2's records (#3067). Upstream's builds don't.
+MEM2_START_FIX_VERSIONS = {
+    "wgse-bwa-mem2": (0, 5, 5),
+    "wgse-bwa-mem3": (0, 4, 2),
+}
+# The first of our Windows bwa-mem2 package builds with it (still version 2.3).
+MEM2_START_FIX_BUILDS = {"wgse_": 4, "wgse_arm64_": 2}
 # From this release wgse-minimap2 takes --backend auto (its gap fills on CUDA,
 # native/README.md). Its Mac --metal stays unused here.
 MINIMAP2_GPU_VERSION = (0, 4, 0)
@@ -88,7 +101,7 @@ class NativeAligner:
 
     tool: str  # the upstream aligner it builds (its capabilities' engine)
     binary: str
-    command: str  # how to run it: its name on PATH
+    command: str  # name on PATH or the resolved executable
     path: str
     version: str
     engine_version: str
@@ -97,6 +110,10 @@ class NativeAligner:
     # A usable NVIDIA GPU, busy or not: cuda_available also depends on the
     # GPU's free memory at the moment of the capabilities probe.
     cuda_hardware_supported: bool = False
+
+    @property
+    def packaged(self) -> bool:
+        return _is_packaged(self.binary, self.path)
 
     @property
     def gpu(self) -> str | None:
@@ -119,6 +136,11 @@ class NativeAligner:
             and version is not None
             and version >= MINIMAP2_GPU_VERSION
         )
+
+    @property
+    def fixes_mem2_start(self) -> bool:
+        """Whether its bwa-mem2 records have the reference-start fix (#3067)."""
+        return fixes_mem2_start(self.binary, self.version)
 
     @property
     def reads_0123(self) -> bool:
@@ -198,7 +220,16 @@ class AlignerCommand:
         ``engine``, or wgse-bwa-mem2 when it maps without the .0123 file."""
         if self.engine == "bwa-mem2" and self.native and not self.native.reads_0123:
             return "wgse-bwa-mem2"
+        if self.binary == COMPACT_MEM3:
+            return "bwa-mem3-compact"
         return self.engine
+
+    @property
+    def fixes_mem2_start(self) -> bool:
+        """Whether its bwa-mem2 records have the reference-start fix (#3067)."""
+        if self.native is None:
+            return self.tool == "bwa-mem2" and _mem2_package_fixed()
+        return self.native.fixes_mem2_start
 
     @property
     def bwa_mem3_mode(self) -> str | None:
@@ -237,6 +268,8 @@ class AlignerCommand:
             return
         if self.bwa_mem3_mode:
             result.add_metrics(bwa_mem3_mode=self.bwa_mem3_mode)
+        if self.tool == "bwa-mem2":
+            result.add_metrics(bwa_mem2_reference_start_fixed=self.fixes_mem2_start)
         if self.native is None:
             return
         result.record_tool_version(self.native.binary, self.native.version)
@@ -245,6 +278,10 @@ class AlignerCommand:
             native_aligner_version=self.native.version,
             native_aligner_backend=self.backend,
         )
+        if apple_silicon():
+            result.add_metrics(
+                native_aligner_source="pixi" if self.native.packaged else "path"
+            )
         if self.memory_decision:
             decision = self.memory_decision
             result.add_metrics(
@@ -303,8 +340,13 @@ class AlignerCommand:
             if self.dense_sa
             else ""
         )
+        status = (
+            " (Experimental)"
+            if self.native.tool == "bwa-mem3" and platform.system() == "Windows"
+            else ""
+        )
         logging.info(
-            f"Aligning with {self.native.binary} {self.native.version}{options} on "
+            f"Aligning with {self.native.binary} {self.native.version}{status}{options} on "
             f"{backend} ({self.native.path}); its alignments are {output}.{dense}"
         )
 
@@ -332,10 +374,9 @@ def native_setting(value: str | None) -> str:
 
 
 def apple_silicon() -> bool:
-    return platform.system() == "Darwin" and platform.machine().lower() in {
-        "arm64",
-        "aarch64",
-    }
+    return platform.system() == "Darwin" and _mac_aligner_paths.arm64_process(
+        platform.machine()
+    )
 
 
 def on_linux() -> bool:
@@ -358,7 +399,21 @@ def on_windows_x64() -> bool:
         return False
 
 
-def _build_path(binary: str) -> str | None:
+def windows_mem3() -> bool:
+    return platform.system() == "Windows" and (
+        platform.machine().lower() in {"arm64", "aarch64"} or on_windows_x64()
+    )
+
+
+def _is_packaged(binary: str, path: str) -> bool:
+    return (
+        binary in MAC_PACKAGES
+        and apple_silicon()
+        and path == str(_mac_aligner_paths.packaged_path(sys.prefix, binary))
+    )
+
+
+def build_path(binary: str) -> str | None:
     if binary == BINARIES["bwa"] and on_windows_x64():
         from wgsextract_cli.core.config import settings
 
@@ -366,6 +421,10 @@ def _build_path(binary: str) -> str | None:
         if configured:
             # Probe explicit paths even when missing, so the usual fallback warns.
             return str(Path(configured).resolve())
+    if platform.system() == "Darwin":
+        return _mac_aligner_paths.build_path(
+            binary, prefix=sys.prefix, machine=platform.machine()
+        )
     return shutil.which(binary)
 
 
@@ -375,7 +434,9 @@ def platform_binaries() -> dict[str, str]:
     if apple_silicon():
         return BINARIES
     if on_windows_x64():
-        return {tool: BINARIES[tool] for tool in ("bwa", "minimap2")}
+        return {tool: BINARIES[tool] for tool in ("bwa", "bwa-mem3", "minimap2")}
+    if windows_mem3():
+        return {"bwa-mem3": BINARIES["bwa-mem3"]}
     if platform.system() != "Linux":
         return {}
     machine = platform.machine().lower()
@@ -392,6 +453,24 @@ def _version_tuple(version: object) -> tuple[int, int, int] | None:
         return None
     major, minor, patch = (int(part) for part in match.groups())
     return major, minor, patch
+
+
+def fixes_mem2_start(binary: object, version: object) -> bool:
+    """Whether this build writes bwa-mem2's records with the reference-start fix."""
+    minimum = MEM2_START_FIX_VERSIONS.get(str(binary))
+    parsed = _version_tuple(version)
+    return minimum is not None and parsed is not None and parsed >= minimum
+
+
+def _mem2_package_fixed() -> bool:
+    """Whether the bwa-mem2 on PATH is our Windows package with the fix."""
+    from wgsextract_cli.core.conda_packages import package_build
+    from wgsextract_cli.core.dependencies import get_tool_path
+
+    path = get_tool_path("bwa-mem2")
+    build = package_build(path, "bwa-mem2") if path else None
+    match = re.fullmatch(r"(wgse_(?:arm64_)?)(\d+)", build or "")
+    return bool(match and int(match[2]) >= MEM2_START_FIX_BUILDS[match[1]])
 
 
 @lru_cache(maxsize=16)
@@ -450,6 +529,8 @@ def _check(tool: str, binary: str, path: str) -> NativeAligner:
             f"it reports engine {document.get('engine')!r}, not {tool}"
         )
     if document.get("cpu_available") is not True:
+        if windows and tool == "bwa-mem3":
+            raise NativeAlignerUnusable("bwa-mem3 needs AVX2 on Windows x64")
         raise NativeAlignerUnusable("it reports no CPU backend")
     version = document.get("version")
     parsed = _version_tuple(version)
@@ -462,7 +543,9 @@ def _check(tool: str, binary: str, path: str) -> NativeAligner:
     return NativeAligner(
         tool=tool,
         binary=binary,
-        command=path if windows else binary,
+        command=path
+        if platform.system() == "Windows" or _is_packaged(binary, path)
+        else binary,
         path=path,
         version=str(version),
         engine_version=str(document.get("engine_version") or ""),
@@ -472,9 +555,47 @@ def _check(tool: str, binary: str, path: str) -> NativeAligner:
     )
 
 
+def find_compact_mem3(setting: str | None) -> NativeAligner | None:
+    """The optional CPU-only mapper uses the upstream version command."""
+    windows = windows_mem3()
+    if native_setting(setting) == "off" or not (
+        apple_silicon()
+        or windows
+        or platform.system() == "Linux"
+        and platform.machine().lower() in {"x86_64", "amd64", "aarch64", "arm64"}
+    ):
+        return None
+    path = build_path(COMPACT_MEM3)
+    if not path:
+        return None
+    try:
+        if windows:
+            _check("bwa-mem3", BINARIES["bwa-mem3"], path)
+        result = run_captured([path, "version"], timeout=_PROBE_TIMEOUT_SECONDS)
+    except NativeAlignerUnusable as error:
+        logging.warning("Skipping %s: %s.", path, error)
+        return None
+    except (OSError, subprocess.TimeoutExpired) as error:
+        logging.warning("Cannot run %s version: %s", path, error)
+        return None
+    version = result.stdout.partition("\n")[0].strip()
+    if result.returncode or version != "0.16.0-compact":
+        logging.warning("Skipping %s: expected compact bwa-mem3 0.16.0.", path)
+        return None
+    return NativeAligner(
+        "bwa-mem3",
+        COMPACT_MEM3,
+        path,
+        path,
+        version,
+        version.removesuffix("-compact"),
+        False,
+    )
+
+
 def find_bwa_mem3(setting: str | None, *, instead: str) -> NativeAligner | None:
-    """The bwa-mem3 that can stand in for upstream ``instead`` (bwa or
-    bwa-mem2) with ``--compat``, or None: wgse-bwa-mem3 on Apple Silicon and
+    """The bwa-mem3 that can stand in for upstream ``instead`` (bwa, or
+    bwa-mem2 if it fixes_mem2_start) with ``--compat``, or None: wgse-bwa-mem3 on Windows, Apple Silicon and
     Linux x86-64 (find_native_aligner), else on Linux Bioconda's bwa-mem3
     (its own Pixi environment, #591), which has the same output modes (#672).
     Off with native_aligners off, like the builds."""
@@ -585,10 +706,10 @@ def bwa_mem3_failure() -> str | None:
 
 
 def installed_build(tool: str) -> NativeAligner:
-    """The build on PATH that replaces upstream ``tool``, wherever this runs;
+    """The selected build that replaces upstream ``tool``, wherever this runs;
     NativeAlignerUnusable says why there is none."""
     binary = BINARIES[tool]
-    path = _build_path(binary)
+    path = build_path(binary)
     if path is None:
         raise NativeAlignerUnusable("isn't installed")
     try:
@@ -612,7 +733,7 @@ def find_native_aligner(
     binary = platform_binaries().get(tool)
     if binary is None or native_setting(setting) == "off":
         return None
-    path = _build_path(binary)
+    path = build_path(binary)
     if path is None:
         if quiet or probe:
             return None

@@ -398,6 +398,7 @@ def check_host_requirement(
     disk_advice: str = "",
     memory_advice: str = "",
     memory_floor_advice: str = "",
+    memory_alternative: str = "",
 ) -> None:
     """Print the one-line host requirement, record it on the result
     (``details.host_requirement``) and refuse a run this computer can't meet:
@@ -489,6 +490,8 @@ def check_host_requirement(
                 if memory_source == "Docker"
                 else "Use a computer with more memory for this run."
             )
+    if memory_alternative:
+        memory_advice = f"{memory_advice} {memory_alternative}"
     fit = "".join(
         f" {advice}"
         for advice, short in ((disk_advice, disk_short), (memory_advice, memory_short))
@@ -529,6 +532,9 @@ VEP_RS_GENOME_BYTES = int(3.0 * GIB)
 VEP_RS_CACHE_BYTES = {False: int(5.7 * GIB), True: 17 * GIB}
 # vep-cache-builder peaked at 8.5 GB RSS without variations, 11 GB with.
 VEP_RS_BUILD_MEMORY = 12 * GIB
+# Release 116 with known variants: the staged build passed an 8 GiB
+# no-swap cap (4.92 GiB peak anonymous memory), where one pass failed.
+VEP_RS_BATCH_BUILD_MEMORY = 8 * GIB
 # Its T2T-CHM13v2.0 cache (#630), from Ensembl's rapid-release gene set: 0.95
 # GB of downloads, a 3.0 GB genome, a 1.2 GB cache, 2.8 GB peak RSS; no
 # variations.
@@ -564,14 +570,32 @@ CLAIR3_GVCF_TIME_FACTOR = {"clair3": 2.4, "clair3-gpu": 4.3}
 CLAIR3_GVCF_BYTES_PER_BASE = 0.35
 
 
+@dataclass(frozen=True)
+class VepDownloadEstimate(PreflightEstimate):
+    """Keep the selected builder and its budget on the same memory reading."""
+
+    build_in_batches: bool = False
+
+
 def estimate_vep_download(
-    cache_dir: str, variations: bool, assembly: str = "GRCh38"
-) -> PreflightEstimate:
+    cache_dir: str,
+    variations: bool,
+    assembly: str = "GRCh38",
+    *,
+    species: str = "homo_sapiens",
+) -> VepDownloadEstimate:
     """Disk and memory a vep-rs cache build needs: the downloads and the
     unpacked genome stay until the cache beside them is complete."""
     from wgsextract_cli.core.vep_engines import CHM13
 
     _, free = _disk_space(cache_dir)
+    available = _available_memory()
+    batched = False
+    if species == "homo_sapiens" and assembly == "GRCh38" and variations:
+        limits = alignment_memory.windows_commit_limits()
+        budgets = (available, limits.system, limits.job, limits.process)
+        available = min((n for n in budgets if n is not None), default=None)
+        batched = available is not None and available < VEP_RS_BUILD_MEMORY
     if assembly == CHM13:
         components, memory = dict(VEP_RS_CHM13_BYTES), VEP_RS_CHM13_BUILD_MEMORY
     else:
@@ -580,16 +604,17 @@ def estimate_vep_download(
             "genome": VEP_RS_GENOME_BYTES,
             "cache": VEP_RS_CACHE_BYTES[variations],
         }
-        memory = VEP_RS_BUILD_MEMORY
-    return PreflightEstimate(
+        memory = VEP_RS_BATCH_BUILD_MEMORY if batched else VEP_RS_BUILD_MEMORY
+    return VepDownloadEstimate(
         "vep-download",
         (
             ResourceEstimate(
                 "disk", sum(components.values()), free, components, (cache_dir,)
             ),
-            ResourceEstimate("memory", memory, _available_memory(), {}),
+            ResourceEstimate("memory", memory, available, {}),
         ),
         (),
+        build_in_batches=batched,
     )
 
 

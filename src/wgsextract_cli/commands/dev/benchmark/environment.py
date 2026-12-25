@@ -45,7 +45,9 @@ from wgsextract_cli.core.dev_download_cache import (
     store_download_in_dev_cache,
 )
 from wgsextract_cli.core.mini_genome import extract_zip_safely
+from wgsextract_cli.core.process_registry import launch_program
 from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
+from wgsextract_cli.core.runtime_discovery import find_runtime
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import chromosome_aliases
 
@@ -271,7 +273,8 @@ def _command_output(
     command: list[str], match: str | None = None, first_value: bool = False
 ) -> str | None:
     try:
-        completed = subprocess.run(
+        completed = launch_program(
+            subprocess.run,
             command,
             capture_output=True,
             text=True,
@@ -294,9 +297,12 @@ def _command_output(
 
 def _windows_cim_values(class_name: str, expression: str) -> str | None:
     """Query WMI through PowerShell CIM (wmic is removed from recent Windows 11)."""
+    shell = find_runtime("powershell", "pwsh")
+    if shell is None:
+        return None
     return _command_output(
         [
-            "powershell",
+            shell,
             "-NoProfile",
             "-NonInteractive",
             "-Command",

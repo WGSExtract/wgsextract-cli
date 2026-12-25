@@ -9,8 +9,11 @@ from pathlib import Path
 
 import pytest
 
+from wgsextract_cli.core.runtime_discovery import runtime_on_path
+from wgsextract_cli.core.windows_arm64 import windows_native_machine
+
 ROOT = Path(__file__).resolve().parents[1]
-POWERSHELL = shutil.which("pwsh") or shutil.which("powershell.exe")
+POWERSHELL = runtime_on_path("pwsh", "powershell.exe")
 pytestmark = pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
 _SHARED_XDG_CACHE: Path | None = None
 
@@ -218,7 +221,7 @@ def test_1717_windows_pixi_ownership_round_trips_across_install_and_update(
 ) -> None:
     if sys.platform != "win32" and shell_name == "powershell.exe":
         pytest.skip("Windows PowerShell 5.1 requires native Windows")
-    shell = shutil.which(shell_name)
+    shell = runtime_on_path(shell_name)
     if not shell:
         pytest.fail(f"{shell_name} is required for the ownership round-trip test")
     shared_bin = scenario == "shared-bin"
@@ -472,6 +475,10 @@ def test_1717_windows_batch_reports_literal_option_text(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires native cmd.exe")
+@pytest.mark.skipif(
+    windows_native_machine() == 0xAA64,
+    reason="native ARM64 installer refuses before archive bootstrap",
+)
 def test_1717_windows_standalone_archive_digest_allows_safe_retry(
     tmp_path: Path,
 ) -> None:
@@ -657,5 +664,5 @@ def test_2787_windows_install_and_uninstall_manage_user_launcher(
         'set "WGSE_PIXI_PATH=%USERPROFILE%\\.pixi\\bin"',
         'if defined PIXI_HOME set "WGSE_PIXI_PATH=%PIXI_HOME%\\bin;%USERPROFILE%\\.pixi\\bin"',
         'set "PATH=%WGSE_PIXI_PATH%;%PATH%"',
-        'pixi run --no-install --frozen --manifest-path "%WGSE_DIR%pixi.toml" wgsextract %*',
+        'pixi run --no-install --frozen --environment default --manifest-path "%WGSE_DIR%pixi.toml" wgsextract %*',
     ]

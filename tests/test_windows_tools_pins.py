@@ -76,7 +76,7 @@ def test_pharmcat_windows_pins_follow_bcftools_and_htslib(tmp_path, monkeypatch)
             "browser_download_url": f"https://example.invalid/{name}",
             "digest": "sha256:" + "3" * 64,
         }
-        for name in ("bcftools", "htslib", "samtools", "wgse-minimap2")
+        for name in ("bcftools", "htslib", "samtools", "wgse-minimap2", "wgse-bwa-mem3")
     ]
     monkeypatch.setattr(module, "MANIFEST", manifest)
     monkeypatch.setattr(module, "release_assets", lambda _: assets)
@@ -98,4 +98,52 @@ def test_pharmcat_windows_pins_follow_bcftools_and_htslib(tmp_path, monkeypatch)
         0
     ]
     assert "example.invalid/wgse-minimap2" in default
+    assert "wgse-bwa-mem3" not in default
     assert "wgse-minimap2" not in pharmcat
+
+
+@pytest.mark.parametrize("part", ["resource", "code", "header", "overlay"])
+def test_native_manifest_comparison_only_allows_resource_edits(part):
+    import struct
+
+    script = Path(__file__).parents[1] / "packaging/windows/windows_manifest.py"
+    spec = importlib.util.spec_from_file_location("windows_manifest_comparison", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    # A PE layout fixture, never loaded or executed: header, code, resource.
+    before = bytearray(1536)
+    before[:2] = b"MZ"
+    struct.pack_into("<I", before, 0x3C, 128)
+    before[128:132] = b"PE\0\0"
+    struct.pack_into("<HH", before, 132, 0x8664, 2)
+    struct.pack_into("<H", before, 148, 240)
+    struct.pack_into("<H", before, 152, 0x20B)
+    for number, name in enumerate((b".text", b".rsrc")):
+        entry = 392 + number * 40
+        before[entry : entry + len(name)] = name
+        struct.pack_into(
+            "<IIII",
+            before,
+            entry + 8,
+            512,
+            4096 * (number + 1),
+            512,
+            512 * (number + 1),
+        )
+    before[512:1024] = b"C" * 512
+    before[1024:1536] = b"R" * 512
+    after = bytearray(before)
+    if part == "resource":
+        after[1024] ^= 1
+        struct.pack_into("<I", after, 152 + 64, 123)  # PE checksum
+        module.verify_binary_unchanged(bytes(before), bytes(after))
+    else:
+        if part == "code":
+            after[512] ^= 1
+        elif part == "header":
+            after[144] ^= 1
+        else:
+            after.extend(b"unexpected overlay")
+        with pytest.raises(ValueError):
+            module.verify_binary_unchanged(bytes(before), bytes(after))

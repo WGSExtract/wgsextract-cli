@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from argparse import Namespace
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -30,7 +31,7 @@ from tests.htslib_helpers import (
 from tests.prepared_data import copy_prepared, sparse_truncate
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from tests.vcf_pipeline_helpers import fast_bgzip, fast_run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.commands._extract_helpers import alignments_to_fastq
 from wgsextract_cli.commands.reads import align
@@ -1045,6 +1046,7 @@ def _paired_cram_fixture(tmp_path_factory):
 
 @needs_tools("bwa", "samtools")
 @pytest.mark.parametrize("decoder", ["library", "target"])
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_realign_decodes_a_cram_input_with_the_fasta_it_was_encoded_with(
     tmp_path, request, monkeypatch, _paired_cram_fixture, decoder
 ):
@@ -1252,7 +1254,6 @@ def test_2642_streamed_realignment_allocates_unified_thread_budget(tmp_path):
                     "512M",
                     fmt="BAM",
                     reference=str(tmp_path / "ref.fa"),
-                    sam_input=True,
                     write_index=True,
                     input_bytes=1024,
                     total_threads=True,
@@ -1261,6 +1262,98 @@ def test_2642_streamed_realignment_allocates_unified_thread_budget(tmp_path):
                     1 if duplicates == "samblaster" else 0
                 )
             assert upstream_eff + mapper_t + downstream_eff <= budget
+
+
+@needs_tools("minimap2", "samtools")
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_align_missing_reference_names_install_destination(tmp_path, dry_run):
+    from wgsextract_cli.core.pixi_tools import _join_command
+
+    r1 = tmp_path / "reads.fq"
+    r1.write_text("@r1\nACTG\n+\nIIII\n", encoding="ascii")
+    library = tmp_path / "empty reference library"
+    library.mkdir()
+
+    with pytest.raises(api.CommandFailed) as exc:
+        api.reads.align(
+            api.ReadsAlignParams(
+                r1=r1,
+                ref=library,
+                aligner="minimap2",
+                platform="illumina",
+                dry_run=dry_run,
+            )
+        )
+
+    assert exc.value.result.exit_code == 3
+    advice = str(exc.value)
+    assert f"wgsextract ref list {_join_command(['--ref', str(library)])}" in advice
+    assert (
+        f"wgsextract ref get <CODE> {_join_command(['--ref', str(library)])}" in advice
+    )
+    assert "matching FASTA with --ref" in advice
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@needs_tools("minimap2", "samtools")
+def test_align_requires_a_fasta_when_library_has_more_than_one(tmp_path, dry_run):
+    r1 = tmp_path / "reads.fq"
+    r1.write_text("@r1\nACTG\n+\nIIII\n", encoding="ascii")
+    library = tmp_path / "reference library"
+    library.mkdir()
+    first = write_fasta(library / "first.fa", {"chr1": "ACTG"})
+    second = write_fasta(library / "second.fa", {"chr1": "TGAC"})
+    outdir = tmp_path / "out"
+
+    with pytest.raises(api.CommandFailed, match="pass --ref <FASTA>") as exc:
+        api.reads.align(
+            api.ReadsAlignParams(
+                r1=r1,
+                ref=library,
+                outdir=outdir,
+                aligner="minimap2",
+                platform="illumina",
+                dry_run=dry_run,
+            )
+        )
+
+    assert str(first) in str(exc.value)
+    assert str(second) in str(exc.value)
+    assert not list(outdir.glob("*.bam"))
+    assert not list(outdir.glob("*.steps.json"))
+
+
+@needs_tools("minimap2", "samtools")
+def test_align_dry_run_reuses_alignment_after_library_grows(tmp_path):
+    library = tmp_path / "references"
+    library.mkdir()
+    rng = random.Random(2787)
+    seq = "".join(rng.choices("ACGT", k=1200))
+    reference = fast_bgzip(library / "hs38.fa.gz", f">chr1\n{seq}\n")
+    run_command(["samtools", "faidx", reference])
+    r1 = tmp_path / "sample_R1.fastq"
+    r2 = tmp_path / "sample_R2.fastq"
+    write_read_pairs(seq, r1, r2, range(0, 700, 100))
+    outdir = tmp_path / "out"
+    params = api.ReadsAlignParams(
+        r1=r1,
+        r2=r2,
+        ref=library,
+        outdir=outdir,
+        aligner="minimap2",
+        platform="illumina",
+    )
+    api.reads.align(params)
+    (alignment,) = outdir.glob("*.bam")
+    original_mtime = alignment.stat().st_mtime_ns
+    write_fasta(library / "second.fa", {"chr1": "TGAC"})
+
+    api.reads.align(params)
+    assert alignment.stat().st_mtime_ns == original_mtime
+    dry = api.reads.align(replace(params, dry_run=True))
+    stages = dry.details["stage_plan"]["stages"]
+    assert stages[0]["action"] == "reuse"
+    assert alignment.stat().st_mtime_ns == original_mtime
 
 
 @needs_tools("minimap2", "samtools")

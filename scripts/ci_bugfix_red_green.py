@@ -41,6 +41,7 @@ from scripts.ci_bugfix_gui import (  # noqa: E402
     changed_gui_cases,
     is_app_test_file,
     is_gui_test_file,
+    load_node_test_runtime,
     prepare_gui,
     prepare_gui_parser,
     run_gui_tests,
@@ -657,6 +658,35 @@ def overlay_test_changes(
             dest.write_bytes(blob)
             if mode == "100755":
                 dest.chmod(0o755)
+    _commit_overlay(parent_tree, [path for _, path in entries])
+
+
+def _commit_overlay(tree: Path, paths: Sequence[str]) -> None:
+    """Commit the overlay in its disposable worktree, so HEAD matches the files.
+
+    Head's checkout is clean. A test that compares its own checkout with
+    `git show HEAD` would otherwise fail on the parent because of the overlay.
+    """
+    git = ("git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false")
+    identity = ("-c", "user.name=Bugfix replay", "-c", "user.email=ci@example.invalid")
+    for command in (
+        [*git, "add", "-A", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"],
+        [*git, *identity, "commit", "-q", "--allow-empty", "-m", "Replay test changes"],
+    ):
+        completed = subprocess.run(
+            command,
+            cwd=tree,
+            input="\0".join(f":(literal){path}" for path in paths),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if completed.returncode:
+            raise RuntimeError(
+                f"Could not commit the replayed tests: {completed.stderr.strip()}"
+            )
 
 
 @contextmanager
@@ -1461,9 +1491,18 @@ def _run_verification_with_head(
                 else nullcontext(head_tree)
             )
             with gui_head_ctx as gui_head_tree:
+                # Both sides run the head's tests and flags so a changed flag
+                # cannot supply the parent's red.
+                gui_runtime = load_node_test_runtime(gui_head_tree, active_gui_targets)
                 prepare_gui(gui_head_tree, active_gui_targets)
                 gui_head = combine_test_runs(
-                    run_gui_tests(gui_head_tree, "head", gui_cases, gui_timeout)
+                    run_gui_tests(
+                        gui_head_tree,
+                        "head",
+                        gui_cases,
+                        gui_timeout,
+                        runtime=gui_runtime,
+                    )
                 )
         else:
             gui_head = combine_test_runs(())
@@ -1478,7 +1517,7 @@ def _run_verification_with_head(
                 parent_sha=parent_sha,
                 bug_issues=bug_issues,
             )
-        if not gui_head.passed_cleanly:
+        if not active_gui_targets or not gui_head.passed_cleanly:
             if not combined_head.passed_cleanly:
                 return evaluate_red_green(
                     combined_head,
@@ -1502,7 +1541,9 @@ def _run_verification_with_head(
         )
         prepare_gui(parent_tree, active_gui_targets)
         gui_parent = combine_test_runs(
-            run_gui_tests(parent_tree, "parent", gui_cases, gui_timeout)
+            run_gui_tests(
+                parent_tree, "parent", gui_cases, gui_timeout, runtime=gui_runtime
+            )
         )
     return evaluate_red_green(
         combined_head,

@@ -58,11 +58,18 @@ export function renderControl(control: ControlSpec, sectionContext: CommandConte
     const key = `control:${control.id}`;
     const location: ManifestLocation = { ...sectionLocation, controlID: control.id };
     let renderedControl = control;
+    let preview = false;
     if (control.dataSource) {
         ensureDataSource(key, location, commandContext());
         const payload = state.dataSourcePayloads.get(key);
         if (payload) {
             renderedControl = applyDataSourcePayload(control, payload);
+        } else if (control.kind === "libraryList" && state.loadingDataSources.has(key)) {
+            const stale = state.staleDataSourcePayloads.get(key);
+            if (stale?.rows) {
+                renderedControl = { ...control, rows: stale.rows };
+                preview = true;
+            }
         }
     }
     const loading = state.loadingDataSources.has(key);
@@ -94,7 +101,7 @@ export function renderControl(control: ControlSpec, sectionContext: CommandConte
             body = renderInfoGrid(renderedControl);
             break;
         case "libraryList":
-            body = renderLibraryList(renderedControl, sectionContext, location, invocations, headerActions);
+            body = renderLibraryList(renderedControl, sectionContext, location, invocations, headerActions, preview);
             break;
         case "configEditor":
             body = renderConfigEditor(renderedControl, location, reportSetupRequired);

@@ -3,6 +3,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import testRuntime from "./node-test-runtime.json" with { type: "json" };
+import { testConcurrencyArgs } from "./test-workers.mjs";
 
 function discoverTests() {
   const testDir = fileURLToPath(new URL("../tests/", import.meta.url));
@@ -24,7 +26,17 @@ const forceExitAfterWatchdogMs = 10_000;
 function parseArgs(argv) {
   let watchdogMs = defaultWatchdogMs;
   const files = [];
-  for (const arg of argv) {
+  const concurrency = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--test-concurrency" || arg.startsWith("--test-concurrency=")) {
+      concurrency.push(arg);
+      if (arg === "--test-concurrency") {
+        if (++index === argv.length) throw new Error("--test-concurrency needs a number");
+        concurrency.push(argv[index]);
+      }
+      continue;
+    }
     if (arg.startsWith("--watchdog-ms=")) {
       const value = Number(arg.slice("--watchdog-ms=".length));
       if (!Number.isFinite(value) || value <= 0) {
@@ -37,11 +49,12 @@ function parseArgs(argv) {
   }
   return {
     watchdogMs,
+    concurrency: testConcurrencyArgs(concurrency),
     tests: files.length > 0 ? files : discoverTests(),
   };
 }
 
-const { watchdogMs, tests } = parseArgs(process.argv.slice(2));
+const { watchdogMs, tests, concurrency } = parseArgs(process.argv.slice(2));
 // The app's data folder (from LOCALAPPDATA or XDG_DATA_HOME) holds the CLI runtime that uninstall tests remove,
 // stopping whatever uses it. Tests get a throwaway one, so a test that forgets to isolate it can't touch the
 // developer's own installed app.
@@ -62,6 +75,7 @@ const trackerPath = fileURLToPath(new URL("./node-test-tracker.mjs", import.meta
 const trackerURL = `${pathToFileURL(trackerPath).href}?events=${encodeURIComponent(eventsFile)}`;
 const child = spawn(process.execPath, [
   "--test",
+  ...concurrency,
   `--test-timeout=${testTimeoutMs}`,
   "--test-reporter=spec",
   "--test-reporter-destination=stdout",
@@ -72,6 +86,9 @@ const child = spawn(process.execPath, [
   stdio: ["ignore", "pipe", "pipe"],
   windowsHide: true,
   env: mergeEnvCaseInsensitive(process.env, {
+    // Node 25 enables native Web Storage. Browser fakes (including child
+    // fixtures) own this boundary, as they do on the CI Node 24 runtime.
+    NODE_OPTIONS: [process.env.NODE_OPTIONS ?? "", ...testRuntime.appNodeOptions].join(" ").trim(),
     LOCALAPPDATA: path.join(isolatedRoot, "LocalAppData"),
     XDG_DATA_HOME: path.join(isolatedRoot, "data"),
     WGSE_TEST_HANDLE_DUMP: path.join(isolatedRoot, "handle-dump.log"),

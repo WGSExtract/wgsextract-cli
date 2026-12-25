@@ -210,6 +210,7 @@ PACKAGED_ASSET_READERS: dict[str, tuple[str, ...]] = {
     "src/wgsextract_cli/assets/reference/seed_genomes.csv": (
         "src/wgsextract_cli/core/ref_library/catalog.py",
         "src/wgsextract_cli/core/issue_report/runs.py",
+        "scripts/data_catalog.py",
         "scripts/gen_reference_ncounts.py",
         "scripts/mirror_reference_genomes.py",
         "scripts/reference_signatures.py",
@@ -220,6 +221,7 @@ PACKAGED_ASSET_READERS: dict[str, tuple[str, ...]] = {
     ),
     "src/wgsextract_cli/assets/resource_terms/rights.json": (
         "src/wgsextract_cli/core/ref_library/catalog.py",
+        "scripts/refresh_lineage_trees.py",
     ),
     "src/wgsextract_cli/assets/resource_mirrors.json": (
         "src/wgsextract_cli/core/_resource_mirror_catalog.py",
@@ -235,6 +237,7 @@ PACKAGED_ASSET_READERS: dict[str, tuple[str, ...]] = {
         "src/wgsextract_cli/ydna/yleaf_native/trees.py",
         "scripts/build_y_polarity.py",
         "scripts/build_yfull_tree.py",
+        "scripts/check_lineage_trees.py",
     ),
     "src/wgsextract_cli/ydna/yleaf_native/data_manifest.json": (
         "src/wgsextract_cli/ydna/yleaf_native/data.py",
@@ -242,6 +245,7 @@ PACKAGED_ASSET_READERS: dict[str, tuple[str, ...]] = {
     ),
     "src/wgsextract_cli/core/haplogrep_trees.json": (
         "src/wgsextract_cli/core/haplogrep_trees.py",
+        "scripts/check_lineage_trees.py",
     ),
 }
 

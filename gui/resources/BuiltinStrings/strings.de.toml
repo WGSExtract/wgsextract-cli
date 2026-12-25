@@ -107,6 +107,10 @@
 "app.desktop.removePath" = "%{name} entfernen"  # i18n-source-hash:9009b203
 "app.desktop.resizeSidebar" = "Größe der Seitenleiste ändern"  # i18n-source-hash:1b96244f
 "app.desktop.resizeTerminal" = "Größe der Befehlsausgabe ändern"  # i18n-source-hash:324ac5a4
+"app.desktop.savedData.newer" = "Ihre Daten wurden zuletzt mit einer neueren Version von %{name} verwendet. Zu ihrem Schutz hat diese Version nichts geöffnet oder geändert. Aktualisieren Sie %{name}, um fortzufahren."  # i18n-source-hash:d103644a
+"app.desktop.savedData.title" = "%{name} kann Ihre Daten nicht öffnen"  # i18n-source-hash:9f75dc8d
+"app.desktop.savedData.uninstall" = "Um die App stattdessen zu entfernen, wählen Sie im Menü „Datei“ den Eintrag „%{name} deinstallieren“."  # i18n-source-hash:dbafe2d7
+"app.desktop.savedData.unreadable" = "%{name} kann nicht feststellen, welche Version Ihre Daten zuletzt verwendet hat. Zu ihrem Schutz wurde nichts geöffnet oder geändert."  # i18n-source-hash:75d3d304
 "app.desktop.savedStateReset" = "Der gespeicherte Zustand wurde zurückgesetzt"  # i18n-source-hash:f9145c12
 "app.desktop.setupReport.confirmButton" = "Im Browser öffnen"  # i18n-source-hash:56c8f9db
 "app.desktop.setupReport.confirmMessage" = "Ihr Browser öffnet ein neues GitHub-Issue, ausgefüllt mit den Versionen von App und System und der Ausgabe der Einrichtung. Ihr Home-Ordner und Ihr Benutzername werden vorher entfernt. Es wird kein Issue erstellt, bevor Sie es dort geprüft und selbst abgeschickt haben."  # i18n-source-hash:2a397b71
@@ -121,6 +125,7 @@
 "app.desktop.uninstall.linuxBefore" = "Entfernen Sie anschließend das Paket %{name} mit Ihrer Paketverwaltung (oder löschen Sie das AppImage)."  # i18n-source-hash:380d535d
 "app.desktop.uninstall.macAfter" = "%{name} wurde in den Papierkorb verschoben."  # i18n-source-hash:1264b53a
 "app.desktop.uninstall.macBefore" = "%{name} wird in den Papierkorb verschoben, bevor seine Daten gelöscht werden."  # i18n-source-hash:161a5990
+"app.desktop.uninstall.partial" = "Einige Ordner konnten nicht entfernt werden. Öffnen Sie %{name} und wählen Sie erneut „Deinstallieren“, um den Vorgang abzuschließen.\n\n%{details}"  # i18n-source-hash:fc7ca14d
 "app.desktop.uninstall.prompt" = "Die Deinstallationsschritte von %{name} werden ausgeführt. Die Daten und die bei der Einrichtung installierten Komponenten werden gelöscht. Als Nächstes können Sie entscheiden, ob Sie den Benutzerarbeitsbereich behalten möchten. Anderswo gespeicherte Dateien bleiben erhalten.\n\n%{note}"  # i18n-source-hash:4e2aff96
 "app.desktop.uninstall.removed" = "Die Daten von %{name} und die bei der Einrichtung installierten Komponenten wurden entfernt. %{note}"  # i18n-source-hash:897c6acc
 "app.desktop.uninstall.title" = "%{name} deinstallieren"  # i18n-source-hash:0c9581be
@@ -316,7 +321,9 @@
 "app.nextSetup.updateAvailable" = "Update verfügbar: %{version}"  # i18n-source-hash:f4e1d476
 "app.nextSetup.updateCheck" = "Nach Updates suchen…"  # i18n-source-hash:e7acf742
 "app.nextSetup.updateCurrent" = "Du verwendest die neueste Version."  # i18n-source-hash:af04d57a
+"app.nextSetup.updateNeeded" = "Die Analyseprogramme müssen eingerichtet werden. Führen Sie die Einrichtung aus, um WGS Extract vorzubereiten."  # i18n-source-hash:3344ec78
 "app.nextSetup.updateNotes" = "Versionshinweise"  # i18n-source-hash:cd5af734
+"app.nextSetup.updateOffline" = "Die Einrichtung benötigt Netzwerkzugriff. Sie können weiterhin Ihre Bibliothek und gespeicherten Ergebnisse ansehen."  # i18n-source-hash:424d1099
 "app.nextSetup.updateOpenAbout" = "Programminfo öffnen"  # i18n-source-hash:1f552608
 "app.page.empty.title" = "Keine Seiten"  # i18n-source-hash:d269aee1
 "app.pathPicker.chooseButton.title" = "Auswählen..."  # i18n-source-hash:1f77e839
@@ -717,6 +724,7 @@
 "next.access.viewer.onDesktop" = "Öffne den Genom-Viewer auf dem Computer, auf dem die App läuft, oder lade Dateien aus der Bibliothek oder einem Auftragsergebnis herunter."  # i18n-source-hash:0568c1f9
 "next.access.viewer.person" = "Person"  # i18n-ignore
 "next.access.viewer.presets" = "Springen Sie auf"  # i18n-source-hash:cfd6869b
+"next.access.viewer.problems.cliUpdateRequired" = "Der Viewer hat seine Werkzeuge nicht gestartet: Die installierten WGS-Extract-Programme sind zu alt, um sie für Windows ARM64 zu prüfen. Führen Sie die Einrichtung aus, um die Programme zu aktualisieren, und versuchen Sie es dann erneut."  # i18n-source-hash:9802d191
 "next.access.viewer.problems.headerToolMissing" = "Der Header dieser Datei konnte nicht gelesen werden. Prüfen Sie die Datei und Ihre installierten Programme."  # i18n-source-hash:4c0c6789
 "next.access.viewer.problems.indexMissing" = "Diese Datei hat keinen Index. Machen Sie einen Index neben der Datei, damit der Betrachter zu einer Region springen kann."  # i18n-source-hash:134e9143
 "next.access.viewer.problems.libraryUnavailable" = "Der Betrachter konnte diese Spur nicht öffnen. Versuchen Sie es noch einmal, oder überprüfen Sie es in der Bibliothek."  # i18n-source-hash:e493ec8a
@@ -966,6 +974,7 @@
 "next.data.catalog.index-reference-fasta" = "Indexreferenz FASTA"  # i18n-source-hash:957ff90f
 "next.data.catalog.index-vcf-or-bcf" = "Index VCF oder BCF"  # i18n-source-hash:8e1fdd30
 "next.data.catalog.inspect-file-facts" = "Dateifakten"  # i18n-source-hash:aae7d635
+"next.data.catalog.list-dense-sa" = "Dichte Suffix-Array-Dateien auflisten"  # i18n-source-hash:aa452c7a
 "next.data.catalog.make-an-unsorted-copy" = "Machen Sie eine unsortierte Kopie"  # i18n-source-hash:16ae33eb
 "next.data.catalog.merge-read-files" = "Merge Read Files"  # i18n-source-hash:4b861f04
 "next.data.catalog.merge-variant-calls" = "Zusammenführung von Variantenaufrufen"  # i18n-source-hash:39b08ef8
@@ -984,6 +993,7 @@
 "next.data.catalog.region-or-gene" = "Region oder Gen"  # i18n-source-hash:af01bf17
 "next.data.catalog.relatedness" = "Verbundenheit"  # i18n-source-hash:7e898b93
 "next.data.catalog.remove-alignment-index" = "Entfernt den Ausrichtungsindex"  # i18n-source-hash:5b60f43b
+"next.data.catalog.remove-dense-sa" = "Dichte Suffix-Array-Dateien entfernen"  # i18n-source-hash:b0f4f064
 "next.data.catalog.repair-familytreedna-files" = "Reparatur von FamilyTreeDNA Dateien"  # i18n-source-hash:98daa67d
 "next.data.catalog.research-acmg-classes" = "Forschung ACMG Klassen"  # i18n-source-hash:327615c0
 "next.data.catalog.research-panel-audit" = "Prüfung durch das Forschungsgremium"  # i18n-source-hash:a63d3a9b
@@ -1154,7 +1164,7 @@
 "next.data.field.after-help" = "Wählen Sie die .manifest.json-Datei des späteren Laufs für dieselbe Aufgabe und Probe."  # i18n-source-hash:8e17f92a
 "next.data.field.align-gpu-help" = "Auf einer NVIDIA-GPU mit Parabricks alignieren (Linux, Docker). Nanopore-Reads brauchen CPU-Alignment, damit ihre Methylierungs-Tags erhalten bleiben."  # i18n-source-hash:e0767dd2
 "next.data.field.aligner-index" = "Zu erstellender Aligner-Index"  # i18n-source-hash:7f9e9342
-"next.data.field.aligner-index-help" = "Der Index von bwa-mem2 aligniert schneller, braucht für ein menschliches Genom aber etwa 17 GB Arbeitsspeicher. Mit erlaubten Downloads wird der hs38DH-Index geladen; jeden anderen zu erstellen braucht etwa 90 GB Arbeitsspeicher."  # i18n-source-hash:12cd9f04
+"next.data.field.aligner-index-help" = "Der Index von bwa-mem2 beschleunigt das Alignment, benötigt für ein menschliches Genom aber etwa 17 GB Arbeitsspeicher. Wenn Downloads erlaubt sind, wird der bwa-mem2-Index für hs38DH heruntergeladen. Für eine andere menschliche Referenz benötigt die Erstellung eines bwa-mem2-Index etwa 90 GB Arbeitsspeicher."  # i18n-source-hash:ac5d1e00
 "next.data.field.alignment-preset" = "Alignment-Voreinstellung"  # i18n-source-hash:5ca5549a
 "next.data.field.alignment-preset-help" = "Gilt nur für minimap2 oder pbmm2. Leer lassen für map-hifi bei PacBio-Reads oder map-ont bei Nanopore-Reads."  # i18n-source-hash:dada6a4b
 "next.data.field.alignment-reference" = "Referenz-FASTA für das Alignment"  # i18n-source-hash:f3ecbbc5
@@ -1236,9 +1246,8 @@
 "next.data.field.cursor-help" = "Fügen Sie den Seitencursor einer früheren Abfrage ein, um die nächste Seite abzurufen."  # i18n-source-hash:ea7323fa
 "next.data.field.dataset" = "Datensatz"  # i18n-source-hash:10526894
 "next.data.field.deepvariant-ont-help" = "Verwendet das Nanopore-Modell, das nur R10.4.1-Reads unterstützt und einen x86-64-Computer erfordert."  # i18n-source-hash:fafd7755
-"next.data.field.delete" = "Dateien löschen"  # i18n-source-hash:223d8539
-"next.data.field.delete-outputs" = "Erzeugte Ausgaben ebenfalls löschen"  # i18n-source-hash:20d31ade
 "next.data.field.dense-sa" = "Dichtes Suffix-Array"  # i18n-source-hash:dfb8da48
+"next.data.field.dense-sa-ref-help" = "Wählen Sie die FASTA-Datei, deren dichte Suffix-Array-Dateien Sie sehen oder entfernen möchten."  # i18n-source-hash:a111a98c
 "next.data.field.dense-suffix-array" = "Dichter Suffix-Array-Index"  # i18n-source-hash:83da1a67
 "next.data.field.dense-suffix-array-help" = "Liefert dieselben Alignments schneller, indem die dichte Suffix-Array-Datei von wgse-bwa im Arbeitsspeicher gehalten wird. Nur verwendet, wenn wgse-bwa aligniert."  # i18n-source-hash:091f2a8a
 "next.data.field.direct-cram31" = "Direkte CRAM-3.1-Eingabe"  # i18n-source-hash:517ea581
@@ -1316,8 +1325,6 @@
 "next.data.field.input-r2" = "Read-2-Eingabe-FASTQ"  # i18n-source-hash:1b5fb006
 "next.data.field.input-ref" = "Quellreferenz"  # i18n-source-hash:3c71be9b
 "next.data.field.input-ref-help" = "Die FASTA, mit der eine Eingabe-CRAM kodiert wurde; sie kann von der Referenz abweichen, an der Sie ausrichten. Leer lassen, um automatisch eine passende zu wählen."  # i18n-source-hash:2f38ff75
-"next.data.field.install-test-genome" = "Testgenom installieren"  # i18n-source-hash:565aa679
-"next.data.field.install-test-genome-help" = "Das 84 MB große Testgenom herunterladen, seine SHA-256-Prüfsumme prüfen und entpacken."  # i18n-source-hash:087d01e9
 "next.data.field.interval" = "Suffix-Array-Intervall"  # i18n-source-hash:f06817d8
 "next.data.field.inventory-only" = "Nur installierte Einträge"  # i18n-source-hash:6eac5da6
 "next.data.field.keep-fastq" = "Extrahierte FASTQ-Dateien behalten"  # i18n-source-hash:7b70f665
@@ -1329,7 +1336,6 @@
 "next.data.field.liftover-chain-help" = "Bei GRCh37 die Ziele mit dieser Chain-Datei übertragen."  # i18n-source-hash:9ffe9e49
 "next.data.field.limit" = "Ergebnisse pro Seite"  # i18n-source-hash:e08b0f0c
 "next.data.field.limit-help" = "Maximale Anzahl Varianten pro Seite für ein Gen oder eine Region (1 bis 1000)."  # i18n-source-hash:5f7f899d
-"next.data.field.list-files" = "Indexdateien auflisten"  # i18n-source-hash:10a741bc
 "next.data.field.list-presets" = "Genpanel-Vorlagen auflisten"  # i18n-source-hash:9f41d30f
 "next.data.field.literal-region" = "Wörtliche Region"  # i18n-source-hash:dcac495c
 "next.data.field.literal-region-help" = "Gib eine Region oder den Namen einer BED-Datei ein, keine Vorlage. Lass das Feld „Region“ leer."  # i18n-source-hash:b6e13529
@@ -1452,6 +1458,8 @@
 "next.data.field.reference-code" = "Referenzcode"  # i18n-source-hash:b2acd6af
 "next.data.field.reference-code-help" = "Überschreibt den Referenzcode im Ausgabe-Header. Leer lassen, um den Code der gewählten Referenz zu verwenden."  # i18n-source-hash:d69e965a
 "next.data.field.reference-evidence" = "Referenz-Nachweise"  # i18n-source-hash:5926284e
+"next.data.field.reference-index-preset" = "Index-Voreinstellung für lange Reads"  # i18n-source-hash:e7d39872
+"next.data.field.reference-index-preset-help" = "Wählen Sie die Voreinstellung, mit der Sie Ihre langen Reads alignieren. Für minimap2 ist die Auswahl erforderlich. Lassen Sie das Feld bei anderen Alignern leer. Ein Index für ein menschliches Genom belegt etwa 6–7 GB Speicherplatz. Die Erstellung benötigt etwa 13 GB Arbeitsspeicher."  # i18n-source-hash:d2a1bc67
 "next.data.field.reference-library" = "Referenzbibliothek"  # i18n-source-hash:188f9921
 "next.data.field.region-set" = "Regionssatz"  # i18n-source-hash:f050f5d0
 "next.data.field.region-set-help" = "RefSeq-Promotoren, maskierte CpG-Inseln von UCSC oder geprägte DMRs nur für die Forschung (nur GRCh38)."  # i18n-source-hash:2e1f158e
@@ -1463,6 +1471,7 @@
 "next.data.field.regulatory-bed-help" = "Ein sortiertes, sechsspaltiges GRCh38-SCREEN-v4-BED, optional gzip-komprimiert."  # i18n-source-hash:96a14e10
 "next.data.field.release" = "Datensatz-Version"  # i18n-source-hash:ed27cc23
 "next.data.field.remote-sizes" = "Downloadgrößen abfragen"  # i18n-source-hash:ae89df29
+"next.data.field.remove-outputs" = "Erzeugte Ausgaben ebenfalls löschen"  # i18n-source-hash:20d31ade
 "next.data.field.repeat-sex-help" = "Legt die Anzahl der chrX-Allele fest. Leer lassen, um sie aus der chrX- und chrY-Abdeckung abzuleiten."  # i18n-source-hash:50eb2791
 "next.data.field.report" = "Persönlicher Bericht"  # i18n-source-hash:8749ab4e
 "next.data.field.report-help" = "Wählen Sie eine persönliche Berichts-JSON oder deren Ordner, um gespeicherte Befunde einzubinden. Standard ist der Bericht im Eingabeordner."  # i18n-source-hash:e51bef70
@@ -1501,6 +1510,7 @@
 "next.data.field.site-data" = "Quelle der Positionsfrequenzen"  # i18n-source-hash:a14045f7
 "next.data.field.snapshot" = "YBrowse-VCF"  # i18n-source-hash:68e2fab6
 "next.data.field.source" = "Datenquelle"  # i18n-source-hash:ffb77dd8
+"next.data.field.starter" = "Startauswahl"  # i18n-source-hash:284d98bf
 "next.data.field.status" = "Vorhandene Berichte prüfen"  # i18n-source-hash:4a24507b
 "next.data.field.status-help" = "Prüft, ob gespeicherte Tiefenstufen-Berichte neuer als die Eingabe sind."  # i18n-source-hash:0e10d5be
 "next.data.field.subset-wes-help" = "Nur Reads in den Exom-Regionen (WES) der Referenzbibliothek behalten. Die Eingabe muss auf GRCh37 oder GRCh38 basieren."  # i18n-source-hash:830ad926
@@ -2239,6 +2249,10 @@
 "next.data.run.basecall.action" = "Basecall liest sich"  # i18n-source-hash:1d76e872
 "next.data.run.basecall.lesson" = "Basecalling-Decodes speicherten das Nanopore-Signal und passten das installierte Modell an die Sequenzierung des Samples an."  # i18n-source-hash:623dd9a6
 "next.data.run.basecall.output" = "Basenannte Lesewerte"  # i18n-source-hash:5c873569
+"next.data.run.dense-sa-list.lesson" = "Zeigt, welche optionalen Dateien zur Beschleunigung des Alignments neben der Referenz liegen und welche davon verwendet wird."  # i18n-source-hash:087cc406
+"next.data.run.dense-sa-list.output" = "Liste der Dateien mit ihrer Größe"  # i18n-source-hash:d83385bc
+"next.data.run.dense-sa-remove.lesson" = "Entfernt nur die optionalen Dateien zur Beschleunigung des Alignments. Die Referenz und ihre anderen Indizes bleiben erhalten."  # i18n-source-hash:6d98bbed
+"next.data.run.dense-sa-remove.output" = "Freigegebener Speicherplatz"  # i18n-source-hash:c07c37db
 "next.data.run.extract-bam-subset.action" = "Machen Sie Lese-Subset"  # i18n-source-hash:711076ed
 "next.data.run.extract-bam-subset.lesson" = "Eine zufällige Teilmenge ist für schnelle Versuche nützlich. Reduzierte Beweise können die Abdeckung und die Variantenaufrufe verändern."  # i18n-source-hash:3bd0ea3a
 "next.data.run.extract-bam-subset.output" = "Kleinere Ausrichtung"  # i18n-source-hash:34951d99
@@ -3942,6 +3956,22 @@
 "next.learn.title" = "Lernen"  # i18n-source-hash:b048378e
 "next.learn.unknownTerm" = "Glossareintrag nicht gefunden."  # i18n-source-hash:a8a8aefe
 "next.library.indexSubmissionChecking" = "Eine frühere Index-Anfrage wird noch geprüft. Siehe Stapelergebnisse."  # i18n-source-hash:fbb730ee
+"next.library.limit.accessOnly" = "Nur Zugriff erlauben ist aktiviert, daher ändern kleinere erlaubte Ordner die Liste in Meine Genome nicht; öffnen Sie die Datei direkt in einem Werkzeug."  # i18n-source-hash:9fd1f5f2
+"next.library.limit.added" = "Diese Datei wurde hinzugefügt, fehlt aber in dieser unvollständigen Liste. Die Datei selbst ist sicher und kann weiterhin direkt in einem Werkzeug geöffnet werden."  # i18n-source-hash:7054ef86
+"next.library.limit.assignment" = "Es ließ sich nicht prüfen, wem diese Datei gehört. Überprüfen Sie, ob die Bibliotheksordner lesbar und offline verfügbar sind."  # i18n-source-hash:51c51c7a
+"next.library.limit.bound" = "Die Prüfung der Dateizuordnung hat bei %{path} das Zeit- oder Größenlimit erreicht. Prüfen Sie den Ordnerzugriff oder verringern Sie die Anzahl oder Größe der Kataloge."  # i18n-source-hash:73993cc8
+"next.library.limit.count.one" = "Die Bibliothek hat nach %{count} aufgelisteten Datei angehalten."  # i18n-source-hash:6412681e
+"next.library.limit.count.other" = "Die Bibliothek hat nach %{count} aufgelisteten Dateien angehalten."  # i18n-source-hash:824bd526
+"next.library.limit.link" = "Die Dateizuordnung lässt sich nicht über eine Verknüpfung bei %{path} prüfen. Verwenden Sie die ursprüngliche Datei oder den ursprünglichen Ordner."  # i18n-source-hash:530ee3f9
+"next.library.limit.linkedNotListed" = "Eine verknüpfte Datei wird in dieser unvollständigen Bibliothek nicht aufgelistet."  # i18n-source-hash:dfc73089
+"next.library.limit.local" = "Um die übrigen zu sehen, wählen Sie kleinere Ordner in den Einstellungen unter"  # i18n-source-hash:6e909476
+"next.library.limit.none" = "Die Bibliothek hat angehalten, bevor sie Dateien aufgelistet hat."  # i18n-source-hash:4de7ec12
+"next.library.limit.notListed" = "Unter den aufgelisteten Personen und Dateien nicht gefunden."  # i18n-source-hash:ff0314e5
+"next.library.limit.offline" = "Machen Sie %{path} offline verfügbar und versuchen Sie es erneut."  # i18n-source-hash:98604269
+"next.library.limit.remote" = "Bitten Sie die Person, die diese Bibliothek verwaltet, um Hilfe beim Finden der fehlenden Dateien."  # i18n-source-hash:1e45824b
+"next.library.limit.restore" = "Diese Kataloge konnten nicht wiederhergestellt werden: %{path}. Aktualisieren Sie die Bibliothek und verschieben Sie die Datei erneut."  # i18n-source-hash:73b79da8
+"next.library.limit.title" = "Einige Personen und Dateien werden nicht aufgelistet."  # i18n-source-hash:6e475a33
+"next.library.limit.unreadable" = "Um zu prüfen, wem diese Datei gehört, muss %{path} lesbar sein. Überprüfen Sie Inhalt und Berechtigungen und versuchen Sie es erneut."  # i18n-source-hash:aa0e5276
 "next.library.multiSelect.barLabel" = "Ausgewählte Personen"  # i18n-source-hash:49a953a1
 "next.library.multiSelect.clear" = "Auswahl aufheben"  # i18n-source-hash:247fd631
 "next.library.multiSelect.noTasksFit" = "Keine Aufgaben für mehrere Personen passen zu diesen Dateien."  # i18n-source-hash:54b46e01
@@ -4034,6 +4064,10 @@
 "next.library.summary.person" = "Person"  # i18n-ignore
 "next.library.summary.search" = "Personen oder Dateien filtern"  # i18n-source-hash:42098b98
 "next.library.summary.view" = "Bibliotheksansicht"  # i18n-source-hash:58c2a275
+"next.libraryFolder.link" = "Dieser Ordner ist ein Link. Wählen Sie stattdessen den tatsächlichen Ordner."  # i18n-source-hash:2552e978
+"next.libraryFolder.linkTarget" = "Dieser Ordner ist ein Link. Wählen Sie stattdessen den tatsächlichen Ordner: %{folder}"  # i18n-source-hash:e694a2f3
+"next.libraryFolder.missing" = "Dieser Ordner fehlt. Prüfen Sie seinen Speicherort oder verbinden Sie das Laufwerk erneut."  # i18n-source-hash:b92220b8
+"next.libraryFolder.unreadable" = "Dieser Ordner kann nicht gelesen werden. Prüfen Sie seine Zugriffsrechte und versuchen Sie es erneut."  # i18n-source-hash:f1260fd7
 "next.libraryMeta.batchUnlistConfirm" = "Dateien ausblenden"  # i18n-source-hash:bf4f0962
 "next.libraryMeta.batchUnlistDeleteInstructions" = "Um diese Dateien selbst zu löschen und Speicherplatz freizugeben, entfernen Sie sie manuell in Ihrem Dateimanager (Finder, Datei-Explorer oder Ihrem System-Dateimanager)."  # i18n-source-hash:bf199299
 "next.libraryMeta.batchUnlistHelp" = "Als Sicherheitsmaßnahme, damit unersetzliche Genom- und Sequenzierungsdateien niemals versehentlich vom Datenträger gelöscht werden, blendet WGS Extract die ausgewählten Dateien nur für diese Person und in Ihrer Bibliothek aus und lässt die Dateien auf dem Datenträger unverändert. Sie können sie später unter Nicht in der Liste aufgeführte Dateien wiederherstellen."  # i18n-source-hash:b6cb3b51
@@ -4129,6 +4163,7 @@
 "next.personPhoto.resetCrop" = "Zurücksetzen"  # i18n-source-hash:44c57abd
 "next.personPhoto.save" = "Foto speichern"  # i18n-source-hash:9badd716
 "next.personPhoto.saveFailed" = "Das Foto konnte nicht gespeichert werden. Versuchen Sie ein anderes Bild."  # i18n-source-hash:dd12a428
+"next.personPhoto.savedNotSelected" = "Das Foto wurde gespeichert, konnte aber nicht ausgewählt werden, weil das Laufwerk keine Datei-ID bereitgestellt hat. Prüfen Sie den Ordner der Person auf ältere person_photo-Dateien, bevor Sie es erneut versuchen."  # i18n-source-hash:ac74e93d
 "next.personPhoto.tooLarge" = "Dieses Foto ist größer als das Limit von 20 MB. Wählen Sie ein kleineres Bild."  # i18n-source-hash:a2348c9b
 "next.personPhoto.unsupportedFormat" = "Nicht unterstütztes Bildformat. Wählen Sie ein JPEG-, PNG-, WebP-, GIF-, AVIF- oder HEIC-Bild (SVG wird nicht unterstützt)."  # i18n-source-hash:57f9c2b5
 "next.personPhoto.uploading" = "Foto wird gespeichert…"  # i18n-source-hash:48870194
@@ -4153,8 +4188,6 @@
 "next.personTasks.doWithMicroarray" = "Mit dieser Microarray-Datei arbeiten"  # i18n-source-hash:8cde16b6
 "next.personTasks.doWithMicroarrayPlural" = "Mit diesen Microarray-Dateien arbeiten"  # i18n-source-hash:c9bd5169
 "next.personTasks.doWithVcf" = "Mit dieser VCF-Datei ausführen"  # i18n-source-hash:e7a84397
-"next.personTasks.followRealign" = "Neuausrichtung verfolgen"  # i18n-source-hash:b87dc0e3
-"next.personTasks.followRealignNote" = "Die neue Ausrichtung verwenden, sobald sie geprüft ist"  # i18n-source-hash:9b917161
 "next.personTasks.makeAnotherExport" = "Weiteren Export erstellen"  # i18n-source-hash:92327691
 "next.personTasks.makeDnaNote" = "Microarray-Formate für Genotypisierungsdienste erstellen"  # i18n-source-hash:6964d606
 "next.personTasks.microarrayCompare" = "Microarray-Dateien vergleichen"  # i18n-source-hash:65cd79b7
@@ -4647,6 +4680,10 @@
 "next.remoteSignIn.title" = "Bei WGS Extract anmelden"  # i18n-source-hash:a2b077a8
 "next.remoteSignIn.wrongPassword" = "Falsches Passwort. Versuchen Sie es erneut."  # i18n-source-hash:d8f714b3
 "next.scan.addToExisting" = "Zu vorhandener Person hinzufügen"  # i18n-source-hash:ce3ec26d
+"next.scan.addedNotListed.one" = "Hinzugefügt, aber nicht in dieser unvollständigen Bibliothek aufgelistet:"  # i18n-source-hash:83ec0a12
+"next.scan.addedNotListed.other" = "Hinzugefügt, aber nicht in dieser unvollständigen Bibliothek aufgelistet:"  # i18n-source-hash:83ec0a12
+"next.scan.addedSafe.one" = "Diese Datei ist sicher und kann weiterhin direkt in einem Werkzeug geöffnet werden."  # i18n-source-hash:d31f491c
+"next.scan.addedSafe.other" = "Diese Dateien sind sicher und können weiterhin direkt in einem Werkzeug geöffnet werden."  # i18n-source-hash:8dc89ffd
 "next.scan.cancelDeep" = "Scan abbrechen"  # i18n-source-hash:b37844ba
 "next.scan.cancelFailed" = "Der gründliche Scan konnte nicht abgebrochen werden. Versuchen Sie es erneut."  # i18n-source-hash:cc40fac4
 "next.scan.checkAgain" = "Erneut prüfen"  # i18n-source-hash:e185048c
@@ -5573,8 +5610,11 @@
 "next.ui.batch.batchOutcomes.batch-results" = "Chargenergebnisse ·"  # i18n-source-hash:2ce4aa16
 "next.ui.batch.batchOutcomes.finished" = "fertig"  # i18n-source-hash:f957097d
 "next.ui.batch.batchOutcomes.of" = "von"  # i18n-source-hash:de04fa0e
-"next.ui.batch.batchSheet.a-decision" = "eine Entscheidung"  # i18n-source-hash:9d129fb9
-"next.ui.batch.batchSheet.start" = "Beginn"  # i18n-source-hash:952f3754
+"next.ui.batch.batchSheet.decision.one" = "%{count} Eintrag braucht eine Entscheidung"  # i18n-source-hash:d033a798
+"next.ui.batch.batchSheet.decision.other" = "%{count} Einträge brauchen eine Entscheidung"  # i18n-source-hash:18be3535
+"next.ui.batch.batchSheet.nothingToFix" = "Nichts zu beheben · %{count} mit einsatzbereiten Quelldateien"  # i18n-source-hash:ede5defa
+"next.ui.batch.batchSheet.start.one" = "%{count} Job starten"  # i18n-source-hash:4924ccce
+"next.ui.batch.batchSheet.start.other" = "%{count} Jobs starten"  # i18n-source-hash:cad331e2
 "next.ui.components.librarySourcePicker.add-to-library" = "Genomdatei hinzufügen"  # i18n-source-hash:16ab00a7
 "next.ui.components.librarySourcePicker.browse-computer" = "Computer durchsuchen…"  # i18n-source-hash:dfd8bce0
 "next.ui.components.librarySourcePicker.clear-search" = "Suche löschen"  # i18n-source-hash:67300d0f
@@ -6388,7 +6428,6 @@
 "next.ui.routes.personPage.learn-about-reference-builds" = "Neuausrichtung oder Koordinatenumrechnung (Liftover)"  # i18n-source-hash:d8383096
 "next.ui.routes.personPage.the-dna-test-kit-can-still" = "· Das Microarray-Genotypisierungsergebnis kann weiterhin zur Mischungsschätzung verwendet werden."  # i18n-source-hash:f0830ccb
 "next.ui.routes.personPage.the-new-alignment-will-be-available" = "Die neue Ausrichtung wird verfügbar sein, nachdem der Job beendet ist und seine Ausgabe überprüft wird."  # i18n-source-hash:5ba5bd9e
-"next.ui.routes.personPage.view-realign-job" = "View Realign Job"  # i18n-source-hash:985014ac
 "next.ui.routes.personPage.what-you-can-do" = "Was Sie tun können"  # i18n-source-hash:fb2dbad1
 "next.ui.routes.personPage.why-make-a-new-alignment" = "Warum eine neue Ausrichtung vornehmen?"  # i18n-source-hash:6d9263e4
 "next.ui.routes.personResults.open-folder" = "Ordner öffnen"  # i18n-source-hash:f9630141
@@ -6408,7 +6447,6 @@
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Analysen verwenden %{file}; behalten Sie diese Reads für eine mögliche Neuausrichtung."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "Die meisten Analysen brauchen diese Reads zuerst als alignierte BAM- oder CRAM-Datei."  # i18n-source-hash:91683394
 "next.ui.routes.personTasks.after-the-fix" = "Nach dem Fix"  # i18n-source-hash:2d21c560
-"next.ui.routes.personTasks.after-the-realign" = "Nach der Anpassung"  # i18n-source-hash:db53bbc1
 "next.ui.routes.privacy.a-single-gene-region-extract-or" = "Ein Einzelgen-Regionenextrakt oder eine gefilterte Variantentabelle zeigt weit weniger als 90 GB BAM, obwohl jedes Stück persönliches DNA empfindlich bleibt."  # i18n-source-hash:99536a18
 "next.ui.routes.privacy.analysis-runs-on-the-computer-holding" = "Analyse läuft auf dem Computer, der Ihre Dateien hält"  # i18n-source-hash:f9487b1a
 "next.ui.routes.privacy.and-databases" = "und Datenbanken"  # i18n-source-hash:f38cee6b
@@ -7022,9 +7060,11 @@
 "viewer.addTrack" = "Spur hinzufügen"  # i18n-source-hash:316cad87
 "viewer.addTrackEmpty" = "Keine kompatiblen Bibliotheksspuren gefunden."  # i18n-source-hash:c77153b4
 "viewer.addTrackFilter" = "Nach Person, Dateiname oder Format filtern…"  # i18n-source-hash:2b7924eb
+"viewer.addTrackIncomplete" = "Einige Personen und Dateien werden nicht aufgelistet. Sie können eine Datei weiterhin direkt öffnen, wenn Sie sie hier nicht finden."  # i18n-source-hash:3168b6e3
 "viewer.addTrackLoaded" = "Geladen"  # i18n-source-hash:6db90a0a
 "viewer.addTrackLoading" = "Bibliotheksspuren werden geladen…"  # i18n-source-hash:5ab05e69
 "viewer.addTrackNeedsFix" = "Index fehlt"  # i18n-source-hash:640d8259
+"viewer.addTrackNotListed" = "Unter den aufgelisteten Personen und Dateien nicht gefunden."  # i18n-source-hash:ff0314e5
 "viewer.addTrackOnlineOnly" = "Nur online"  # i18n-source-hash:f79cb9ff
 "viewer.addTrackTitle" = "Spur aus Bibliothek hinzufügen"  # i18n-source-hash:12902048
 "viewer.addTrackTooltip" = "Eine weitere Spur aus den verfügbaren Genombibliotheken hinzufügen."  # i18n-source-hash:8ebc71ac
@@ -7084,6 +7124,7 @@
 "viewer.nextViewAt" = "Position %{locus} anzeigen"  # i18n-source-hash:2daacfe1
 "viewer.open" = "Lokale Dateien öffnen"  # i18n-source-hash:71b77366
 "viewer.openLibrary" = "Bibliotheksdatei öffnen"  # i18n-source-hash:a91e3d1e
+"viewer.openSetup" = "Einrichtung"  # i18n-source-hash:cdd7bb28
 "viewer.privacy" = "Die lokale Ansicht bleibt auf diesem Computer. Die Fernansicht sendet Dateipfade und Bytebereich-Anfragen erst nach Ihrer Zustimmung an den gewählten Server. Öffentliche Referenzen und Suchen werden nicht verwendet."  # i18n-source-hash:da1aeff4
 "viewer.ready" = "Lokale Spuren geladen. Ziehen zum Verschieben, vergrößern für einzelne Basen oder auf einen Read bzw. eine Variante klicken für Details."  # i18n-source-hash:f136d021
 "viewer.reference" = "Lokale Referenz-FASTA und Index"  # i18n-source-hash:2844ca6e
@@ -7127,6 +7168,7 @@
 "viewer.rsidMissing" = "dbSNP-Häufige-rsIDs (%{file}) ist für %{build} nicht installiert. Öffnen Sie die Seite Referenzdaten, um dbSNP-Häufige-rsIDs (%{build}) herunterzuladen, und öffnen Sie diese Datei erneut. Reads und Koordinaten funktionieren weiterhin; der Viewer lädt nichts herunter."  # i18n-source-hash:f54262c1
 "viewer.rsidNotFound" = "rsID wurde im installierten dbSNP-Häufige-rsID-Index dieser Referenz nicht gefunden. rsID prüfen oder nach Gensymbol oder Koordinaten navigieren."  # i18n-source-hash:575dbe4e
 "viewer.rsidSearchUnavailable" = "Die rsID-Suche benötigt die dbSNP-Häufige-rsIDs-Datenbank für diesen Referenzbuild. Öffnen Sie die Seite Referenzdaten, um dbSNP-Häufige-rsIDs herunterzuladen, und öffnen Sie diese Datei erneut."  # i18n-source-hash:f1da0a0b
+"viewer.setupRequired" = "WGS Extract konnte seine mitgelieferten Programme nicht starten. Öffnen Sie die Einrichtung, um die Installation zu prüfen."  # i18n-source-hash:f1b99e37
 "viewer.showInViewer" = "Im Genombetrachter anzeigen"  # i18n-source-hash:155bc8f9
 "viewer.showTrack" = "%{track} einblenden"  # i18n-source-hash:ebe7a7db
 "viewer.snapshot" = "Schnappschuss"  # i18n-source-hash:b08ae37e

@@ -33,6 +33,8 @@ def estimate_resources(
     memory: str = "512M",
     aligner: str = "bwa",
     preset: str | None = None,
+    saved_index: bool = False,
+    small_ont_batch: bool = False,
     reads: int | None = None,
     platform: str | None = None,
     read_length: float | None = None,
@@ -133,6 +135,8 @@ def estimate_resources(
             memory=memory,
             aligner=aligner,
             preset=preset,
+            saved_index=saved_index,
+            small_ont_batch=small_ont_batch,
             reads=reads,
             platform=platform,
             read_length=read_length,
@@ -220,6 +224,7 @@ def estimate_resources(
             estimate.memory,
         ),
         *disks,
+        *estimate.commit,
     ]
     if operation in {"align", "realign"} and not reference:
         resources.append(ResourceEstimate("disk", None, None, {}))

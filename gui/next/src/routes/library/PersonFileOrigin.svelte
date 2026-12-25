@@ -175,6 +175,7 @@
       {@const handlers = boundInspectCallbacks(inspectOp, scopeKey, file.path)}
       {#key `${person?.id ?? "unassigned"}:${inspectOp}:${file.id}:${file.path ?? ""}`}
         <PersonCalcStatus
+          repairContext={{ person, file: file }}
           op={inspectOp}
           starting={calcState.starting}
           job={calcState.job}

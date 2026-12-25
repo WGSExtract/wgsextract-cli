@@ -89,6 +89,9 @@ mem2_seam(fmi_header "    int64_t sentinel_index;\nprivate:"
     "    int64_t sentinel_index;\n    const int64_t *wgse_count() const { return count; }\n    const CP_OCC *wgse_cp_occ() const { return cp_occ; }\n    void wgse_getSMEMsOnePosLockstep(uint8_t *enc_qdb, int16_t *query_pos_array,\n        int32_t *min_intv_array, int32_t *rid_array, int32_t numReads, int32_t max_readlength,\n        int32_t minSeedLen, SMEM *matchArray, int64_t *__numTotalSmem, const bseq1_t *seq_,\n        int32_t *query_cum_len_ar);\n    int64_t wgse_bwtSeedStrategyLockstep(uint8_t *enc_qdb, int32_t *max_intv_array,\n        int32_t numReads, const bseq1_t *seq_, int32_t *query_cum_len_ar, int32_t minSeedLen,\n        SMEM *matchArray);\n    const void *wgse_prefixes();\nprivate:")
 file(WRITE "${mem2_src}/FMI_search.h" "${fmi_header}")
 file(READ "${mem2_SOURCE_DIR}/src/FMI_search.cpp" fmi_source)
+# At the sentinel SA is zero, but the original row is still offset steps away.
+mem2_seam(fmi_source "if (b == 4) {\n            sa_entry = 0;"
+    "if (b == 4) {\n            sa_entry = offset;")
 mem2_seam(fmi_source "(CP_OCC *)_mm_malloc(cp_occ_size * sizeof(CP_OCC), 64)) == NULL"
     "(CP_OCC *)wgse_metal_index_alloc(cp_occ_size * sizeof(CP_OCC))) == NULL")
 # An abandoned GPU command (watchdog) may still read the checkpoints.
@@ -317,7 +320,7 @@ target_compile_options(metal_backend PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(metal_backend PUBLIC mem2_core mem2_rescue_prune wgse_metal_common)
 add_executable(wgse-bwa-mem2 main.cpp)
 target_link_libraries(wgse-bwa-mem2 PRIVATE metal_backend)
-set(WGSE_BWA_MEM2_VERSION 0.5.4)
+set(WGSE_BWA_MEM2_VERSION 0.5.5)
 target_compile_definitions(wgse-bwa-mem2 PRIVATE WGSE_VERSION="${WGSE_BWA_MEM2_VERSION}")
 target_compile_options(wgse-bwa-mem2 PRIVATE -Wall -Wextra -Werror)
 
@@ -332,6 +335,9 @@ if(BUILD_TESTING)
     add_test(NAME bwa_mem2_capabilities COMMAND wgse-bwa-mem2 capabilities --json)
     add_test(NAME bwa_mem2_smoke COMMAND "${PROJECT_SOURCE_DIR}/tests/smoke.sh"
         $<TARGET_FILE:wgse-bwa-mem2> "${CMAKE_CURRENT_BINARY_DIR}/smoke" force-gpu)
+    add_test(NAME bwa_mem2_contig_start COMMAND python3
+        "${PROJECT_SOURCE_DIR}/tests/test_mem2_contig_start.py"
+        $<TARGET_FILE:wgse-bwa-mem2> "${CMAKE_CURRENT_BINARY_DIR}/contig-start")
     add_test(NAME bwa_mem2_rescue_parity
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/rescue_parity.sh"
         $<TARGET_FILE:wgse-bwa-mem2> "${CMAKE_CURRENT_BINARY_DIR}/rescue-parity")

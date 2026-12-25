@@ -46,7 +46,7 @@ wgsextract tools needs -- microarray make --input sample.cram --formats 23andme_
 wgsextract tools ready -- call small --input sample.cram
 
 # Try the public example genome or manage your saved genome library
-wgsextract library examples --test-genome --install
+wgsextract library examples get --test-genome
 wgsextract library list
 
 # Run an end-to-end analysis workflow and build a personal report
@@ -134,7 +134,7 @@ GATK (Python 3.10, Java 17) and FreeBayes live in their own environments. Instal
 
 ::: card
 ### cyrius, t1k, and expansionhunter
-Gene and repeat typing: `health cyp2d6` (Cyrius), `health hla` (T1K), and `health repeats` (ExpansionHunter). Linux x86_64 and macOS, where packaged; not qualified on Linux ARM64. Install once with `pixi install --locked -e <environment>`; Cyrius's PolyForm Strict license allows noncommercial use only, and no distribution or modification; WGS Extract doesn't bundle it.
+Gene and repeat typing: `health cyp2d6` (Cyrius), `health hla` (T1K), and `health repeats` (ExpansionHunter). Linux x86_64 and macOS, where packaged. Cyrius also supports Linux ARM64, checked on small inputs; T1K and ExpansionHunter are not qualified on Linux ARM64. Install once with `pixi install --locked -e <environment>`; Cyrius's PolyForm Strict license allows noncommercial use only, and no distribution or modification; WGS Extract doesn't bundle it.
 :::
 
 ::: card

@@ -117,8 +117,7 @@ func ParseByteRange(header string, size int64, bodyless bool, maxImplicitBytes i
 
 type grantedFile struct {
 	path               string
-	dev                uint64
-	ino                uint64
+	id                 confined.ObjectID
 	size               int64
 	mtimeNs            int64
 	ctimeNs            int64
@@ -154,7 +153,12 @@ type GrantOptions struct {
 	TrackPath          PathAuthorizer
 	ApprovedOnlineOnly []string
 	CheckOnlineOnly    OnlineOnlyFunc
+	VerifyTrack        TrackVerifier
 }
+
+// TrackVerifier checks the open track file that is about to be granted. It runs once:
+// later reads only require the granted file to be unchanged.
+type TrackVerifier func(ctx context.Context, canonical string, f *os.File, meta confined.FileMeta) error
 
 // GrantResult holds the newly created session ID, viewer header credential, and opaque file URLs.
 type GrantResult struct {
@@ -337,6 +341,12 @@ func (fs *FileStore) GrantWithOptions(ctx context.Context, opts GrantOptions) (*
 		} else {
 			vf, err = openLocalViewerFile(ctx, item.path, trackPath, true, approved, checkOnlineOnly)
 		}
+		if err == nil && !item.reference && opts.VerifyTrack != nil {
+			err = opts.VerifyTrack(ctx, vf.canonical, vf.file, vf.meta)
+			if err != nil {
+				_ = vf.Close()
+			}
+		}
 		if err != nil {
 			return nil, mapViewerOpenError(err, item.path)
 		}
@@ -348,8 +358,7 @@ func (fs *FileStore) GrantWithOptions(ctx context.Context, opts GrantOptions) (*
 		}
 		entries[fileID] = grantedFile{
 			path:               item.path,
-			dev:                vf.meta.Dev,
-			ino:                vf.meta.Ino,
+			id:                 vf.meta.ObjectID(),
 			size:               vf.meta.Size,
 			mtimeNs:            vf.meta.MtimeNs,
 			ctimeNs:            vf.meta.CtimeNs,
@@ -489,8 +498,7 @@ func (fs *FileStore) AddTrackFiles(ctx context.Context, id, rootKey string, trac
 		}
 		entries[fileID] = grantedFile{
 			path:      f,
-			dev:       vf.meta.Dev,
-			ino:       vf.meta.Ino,
+			id:        vf.meta.ObjectID(),
 			size:      vf.meta.Size,
 			mtimeNs:   vf.meta.MtimeNs,
 			ctimeNs:   vf.meta.CtimeNs,
@@ -649,7 +657,7 @@ func (fs *FileStore) ServeCfastaSlice(w http.ResponseWriter, r *http.Request, pa
 			return nil, toHTTPError(mapViewerOpenError(err, gf.path))
 		}
 		meta := vf.meta
-		if !meta.IsRegular || meta.Dev != gf.dev || meta.Ino != gf.ino ||
+		if !meta.IsRegular || !gf.id.Valid() || meta.ObjectID() != gf.id ||
 			meta.Size != gf.size || meta.MtimeNs != gf.mtimeNs || meta.CtimeNs != gf.ctimeNs {
 			_ = vf.Close()
 			return nil, &auth.HTTPError{Status: http.StatusConflict, Message: "Viewer file changed. Open it again."}
@@ -810,7 +818,7 @@ func (fs *FileStore) Serve(w http.ResponseWriter, r *http.Request, pathname stri
 
 	handle := vf.file
 	meta := vf.meta
-	if !meta.IsRegular || meta.Dev != file.dev || meta.Ino != file.ino ||
+	if !meta.IsRegular || !file.id.Valid() || meta.ObjectID() != file.id ||
 		meta.Size != file.size || meta.MtimeNs != file.mtimeNs || meta.CtimeNs != file.ctimeNs {
 		return &auth.HTTPError{Status: http.StatusConflict, Message: "Viewer file changed. Open it again."}
 	}
@@ -881,7 +889,7 @@ func (fs *FileStore) Serve(w http.ResponseWriter, r *http.Request, pathname stri
 			if n > 0 {
 				curMeta, merr := confined.FileHandleMeta(handle)
 				if merr != nil || !curMeta.IsRegular ||
-					curMeta.Dev != file.dev || curMeta.Ino != file.ino ||
+					curMeta.ObjectID() != file.id ||
 					curMeta.Size != file.size || curMeta.MtimeNs != file.mtimeNs ||
 					curMeta.CtimeNs != file.ctimeNs {
 					changed = true

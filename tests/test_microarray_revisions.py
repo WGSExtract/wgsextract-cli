@@ -1246,3 +1246,18 @@ def test_2606_packaged_templates_shares_one_context_across_modules(tmp_path) -> 
     ids = record.read_text(encoding="utf-8").splitlines()
     assert len(ids) == 2
     assert ids[0] == ids[1]
+
+
+def test_2977_packaged_id_cache_is_read_only_mapped_storage() -> None:
+    import mmap
+
+    from tests.microarray_template_cache import _load_packaged_template_ids
+
+    ids = _load_packaged_template_ids("23andMe_V4")
+    # The session must not retain a private bytes copy of every template.
+    assert isinstance(ids._buf, mmap.mmap)
+    marker = ids._buf[1 : ids._buf.find(b"\n", 1)].decode("utf-8")
+    assert marker in ids
+    assert ids & frozenset({marker, "not-a-packaged-marker"}) == {marker}
+    with pytest.raises(TypeError):
+        ids._buf[0] = 0

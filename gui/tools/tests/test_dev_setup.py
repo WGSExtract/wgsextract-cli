@@ -85,6 +85,25 @@ def smoke_server(replies: list[str]) -> Iterator[tuple[str, list[str]]]:
             thread.join(timeout=5)
 
 
+class BootstrapNodeVersionTests(unittest.TestCase):
+    def test_dev_setup_scripts_pin_the_same_node_with_the_undici_tos_fix(self) -> None:
+        versions: list[tuple[int, ...]] = []
+        for name, pattern in (
+            ("dev_setup.sh", r"^    version=(\d+\.\d+\.\d+)$"),
+            ("dev_setup.ps1", r'^    \$version = "(\d+\.\d+\.\d+)"$'),
+        ):
+            with self.subTest(script=name):
+                source = SCRIPT.with_name(name).read_text(encoding="utf-8")
+                pins = re.findall(pattern, source, re.MULTILINE)
+                self.assertEqual(len(pins), 1)
+                version = tuple(int(part) for part in pins[0].split("."))
+                # Node 24.22.3 first fixed uncaught setTypeOfService errors (#3085).
+                self.assertGreaterEqual(version, (24, 22, 3))
+                versions.append(version)
+        self.assertEqual(len(versions), 2)
+        self.assertEqual(versions[0], versions[1])
+
+
 class DesktopPrerequisiteTests(unittest.TestCase):
     def test_issue_1154_closed_port_connect_timeout_confirms_smoke_shutdown(
         self,

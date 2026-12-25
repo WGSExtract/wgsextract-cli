@@ -122,15 +122,14 @@ class TestExamplesDownload(unittest.TestCase):
         from wgsextract_cli import api
         from wgsextract_cli.commands.library import examples
 
-        params = api.LibraryExamplesParams(
-            download=True,
+        params = api.LibraryExamplesGetParams(
             example_ids=("phase3-chrmt-vcf",),
             method="https",
             mygenomes_library=self.test_dir,
             dry_run=True,
         )
         with patch.object(examples, "run_command") as run_command:
-            result = api.library.examples(params)
+            result = api.library.examples_get(params)
 
         run_command.assert_not_called()
         self.assertFalse(
@@ -144,8 +143,7 @@ class TestExamplesDownload(unittest.TestCase):
         from wgsextract_cli import api
         from wgsextract_cli.commands.library import examples
 
-        params = api.LibraryExamplesParams(
-            download=True,
+        params = api.LibraryExamplesGetParams(
             example_ids=("phase3-chrmt-vcf",),
             method="https",
             mygenomes_library=self.test_dir,
@@ -156,7 +154,7 @@ class TestExamplesDownload(unittest.TestCase):
             destination.write_text("data", encoding="utf-8")
 
         with patch.object(examples, "_download_file", side_effect=fake_download):
-            api.library.examples(params)
+            api.library.examples_get(params)
 
         config_path = os.path.join(
             self.test_dir,
@@ -189,8 +187,7 @@ class TestExamplesDownload(unittest.TestCase):
             Path(dest).write_text("data", encoding="utf-8")
             return True
 
-        params = api.LibraryExamplesParams(
-            download=True,
+        params = api.LibraryExamplesGetParams(
             example_ids=("phase3-chrmt-vcf",),
             method="https",
             mygenomes_library=self.test_dir,
@@ -199,7 +196,7 @@ class TestExamplesDownload(unittest.TestCase):
             patch.object(examples.shutil, "which", return_value="/usr/bin/curl"),
             patch.object(examples, "download_file", side_effect=fake_download),
         ):
-            result = api.library.examples(params, cancel=token, check=False)
+            result = api.library.examples_get(params, cancel=token, check=False)
 
         self.assertEqual(result.error.kind, "cancelled")
         [(_dest, cancel_event)] = transfers
@@ -341,54 +338,6 @@ def test_resource_defaults_clamp_non_positive_thread_count(ram):
 
     assert threads == "1"
     assert memory == "4G"
-
-
-class TestSamtoolsCommands(unittest.TestCase):
-    def test_sambamba_memory_parser_accepts_suffixes_and_decimals(self):
-        from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
-
-        with (
-            patch.object(samtools_commands, "get_tool_path", return_value="sambamba"),
-            patch.object(samtools_commands.platform, "system", return_value="Linux"),
-        ):
-            gb_cmd = samtools_commands.get_sam_sort_cmd(
-                "out.bam", "2", "1GB", fmt="BAM", prefer_sambamba=True
-            )
-            decimal_cmd = samtools_commands.get_sam_sort_cmd(
-                "out.bam", "2", "1.5G", fmt="BAM", prefer_sambamba=True
-            )
-            mb_cmd = samtools_commands.get_sam_sort_cmd(
-                "out.bam", "2", "512MB", fmt="BAM", prefer_sambamba=True
-            )
-
-        self.assertEqual(gb_cmd[gb_cmd.index("-m") + 1], "2G")
-        self.assertEqual(decimal_cmd[decimal_cmd.index("-m") + 1], "3G")
-        self.assertEqual(mb_cmd[mb_cmd.index("-m") + 1], "1024M")
-
-    def test_default_sort_uses_samtools_even_when_sambamba_available(self):
-        from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
-
-        with (
-            patch.object(samtools_commands, "get_tool_path", return_value="sambamba"),
-            patch.object(samtools_commands.platform, "system", return_value="Linux"),
-        ):
-            cmd = samtools_commands.get_sam_sort_cmd("out.bam", "2", "1G", fmt="BAM")
-
-        self.assertEqual(cmd[0], "samtools")
-        self.assertEqual(cmd[1], "sort")
-
-    def test_sam_input_sort_never_uses_sambamba(self):
-        from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
-
-        with (
-            patch.object(samtools_commands, "get_tool_path", return_value="sambamba"),
-            patch.object(samtools_commands.platform, "system", return_value="Linux"),
-        ):
-            cmd = samtools_commands.get_sam_sort_cmd(
-                "out.bam", "2", "1G", fmt="BAM", sam_input=True
-            )
-
-        self.assertEqual(cmd[:2], ["samtools", "sort"])
 
 
 class TestCLILogic(unittest.TestCase):

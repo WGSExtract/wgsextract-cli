@@ -3,12 +3,14 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import os
 from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
+from wgsextract_cli import __version__
 from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.utils import WGSExtractError
@@ -231,12 +233,176 @@ PET_GENOMES: list[dict[str, Any]] = [
 ]
 
 
+def _genome_terms(
+    code: str,
+    terms_by_code: Mapping[str, dict[str, str]],
+    remote_terms: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    if remote_terms:
+        return dict(remote_terms)
+    terms = terms_by_code.get(_REFERENCE_TERMS_ALIASES.get(code, code))
+    if terms:
+        return dict(terms)
+    return {
+        "license": "unspecified",
+        "reason": "No source-rights record is available for this catalog entry.",
+    }
+
+
+def _remote_genome_is_fresher(
+    entry: Mapping[str, Any],
+    *,
+    catalog_version: str | None,
+    app_version: str | None,
+) -> bool:
+    """Return True when a remote genome entry should override a bundled row."""
+    revision = entry.get("revision")
+    if isinstance(revision, int) and not isinstance(revision, bool) and revision > 1:
+        return True
+    if not app_version:
+        return True
+    from wgsextract_cli.core.data_catalog import compare_versions, parse_version
+
+    min_ver = entry.get("min_app_version")
+    if isinstance(min_ver, str):
+        cmp_min = compare_versions(min_ver, app_version)
+        if cmp_min is not None and cmp_min >= 0:
+            return True
+    if isinstance(catalog_version, str) and parse_version(catalog_version) is not None:
+        cmp_cat = compare_versions(catalog_version, app_version)
+        if cmp_cat is not None:
+            return cmp_cat >= 0
+    return False
+
+
+def merge_genome_catalog(
+    bundled: Sequence[Mapping[str, Any]],
+    remote_entries: Sequence[Mapping[str, Any]],
+    *,
+    terms_by_code: Mapping[str, dict[str, str]] | None = None,
+    catalog_version: str | None = None,
+    app_version: str | None = None,
+) -> list[dict[str, Any]]:
+    """Merge compatible remote genome entries onto the bundled catalog.
+
+    Existing ``(code, source)`` rows are updated in place only when their
+    ``final`` filename matches, preserving catalog ordering and leaving local
+    installs untouched. New mirrors are grouped beside their code; new genome
+    assemblies are appended.
+    """
+    terms_lookup = terms_by_code if terms_by_code is not None else _reference_terms()
+    merged: list[dict[str, Any]] = []
+    for row in bundled:
+        copy = dict(row)
+        copy["terms"] = (
+            dict(row["terms"])
+            if isinstance(row.get("terms"), Mapping)
+            else _genome_terms(str(row["code"]), terms_lookup)
+        )
+        merged.append(copy)
+
+    by_pair: dict[tuple[str, str], int] = {
+        (str(g["code"]).upper(), str(g.get("source") or "").upper()): idx
+        for idx, g in enumerate(merged)
+    }
+    for entry in remote_entries:
+        code = str(entry["code"])
+        source = str(entry.get("source") or "")
+        final = str(entry["final"])
+        pair = (code.upper(), source.upper())
+        remote_terms = (
+            entry["terms"] if isinstance(entry.get("terms"), Mapping) else None
+        )
+        if pair in by_pair:
+            existing = merged[by_pair[pair]]
+            if existing["final"] != final:
+                logging.warning(
+                    "Ignoring remote catalog entry for %s (%s): filename %s differs from bundled %s.",
+                    code,
+                    source,
+                    final,
+                    existing["final"],
+                )
+                continue
+            if not _remote_genome_is_fresher(
+                entry, catalog_version=catalog_version, app_version=app_version
+            ):
+                continue
+            for field in (
+                "tag",
+                "url",
+                "label",
+                "description",
+                "sn_count",
+                "md5",
+                "sha256",
+                "size",
+                "y_par_masked",
+            ):
+                if field in entry and entry[field] is not None:
+                    existing[field] = entry[field]
+            if remote_terms is not None:
+                existing["terms"] = dict(remote_terms)
+            continue
+
+        new_row: dict[str, Any] = {
+            "code": code,
+            "tag": entry.get("tag") or MODEL_TAGS_BY_CODE.get(code, ""),
+            "source": source,
+            "final": final,
+            "url": entry["url"],
+            "label": entry["label"],
+            "description": entry.get("description", ""),
+            "sn_count": entry.get("sn_count"),
+            "md5": entry.get("md5") or "",
+            "sha256": str(entry["sha256"]).lower(),
+            "size": entry.get("size"),
+            "y_par_masked": entry.get("y_par_masked"),
+            "terms": _genome_terms(code, terms_lookup, remote_terms),
+        }
+        same_code = [
+            idx
+            for idx, g in enumerate(merged)
+            if str(g["code"]).upper() == code.upper()
+        ]
+        if same_code:
+            insert_at = same_code[-1] + 1
+            merged.insert(insert_at, new_row)
+            by_pair = {
+                (str(g["code"]).upper(), str(g.get("source") or "").upper()): idx
+                for idx, g in enumerate(merged)
+            }
+        else:
+            by_pair[pair] = len(merged)
+            merged.append(new_row)
+    return merged
+
+
+def _file_stamp(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    return (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _configured_catalog_library() -> str | None:
+    from wgsextract_cli.core.config import settings
+
+    configured = settings.get("reference_library")
+    return configured if isinstance(configured, str) and configured.strip() else None
+
+
 @cache
-def get_available_genomes() -> list[dict[str, Any]]:
-    csv_path = _ASSETS / "reference" / "seed_genomes.csv"
-    genomes = load_genomes_from_csv(str(csv_path)) or [
-        dict(g) for g in FALLBACK_GENOMES
-    ]
+def _load_merged_genomes(
+    csv_path: str,
+    csv_stamp: tuple[int, int, int, int] | None,
+    cache_path: str | None,
+    cache_stamp: tuple[int, int, int, int] | None,
+    app_version: str,
+) -> list[dict[str, Any]]:
+    del csv_stamp, cache_stamp
+    genomes = load_genomes_from_csv(csv_path) or [dict(g) for g in FALLBACK_GENOMES]
 
     # Append pet genomes if not already present
     for pg in PET_GENOMES:
@@ -245,18 +411,70 @@ def get_available_genomes() -> list[dict[str, Any]]:
 
     terms_by_code = _reference_terms()
     for genome in genomes:
-        code = genome["code"]
-        terms = terms_by_code.get(_REFERENCE_TERMS_ALIASES.get(code, code))
-        genome["terms"] = (
-            dict(terms)
-            if terms
-            else {
-                "license": "unspecified",
-                "reason": "No source-rights record is available for this catalog entry.",
-            }
+        genome["terms"] = _genome_terms(str(genome["code"]), terms_by_code)
+
+    if cache_path is None:
+        return genomes
+    from wgsextract_cli.core.data_catalog import (
+        compatible_genomes,
+        load_cached_catalog,
+    )
+
+    remote_catalog = load_cached_catalog(cache_file=Path(cache_path))
+    remote_entries = compatible_genomes(remote_catalog, app_version=app_version)
+    if not remote_entries:
+        return genomes
+    return merge_genome_catalog(
+        genomes,
+        remote_entries,
+        terms_by_code=terms_by_code,
+        catalog_version=(
+            str(remote_catalog["catalog_version"])
+            if remote_catalog and remote_catalog.get("catalog_version")
+            else None
+        ),
+        app_version=app_version,
+    )
+
+
+class _AvailableGenomesLoader:
+    """Cached accessor merging bundled ``seed_genomes.csv`` with validated cache."""
+
+    def __call__(self, reflib_dir: str | Path | None = None) -> list[dict[str, Any]]:
+        from wgsextract_cli.core.data_catalog import active_cache_path
+
+        csv_path = _ASSETS / "reference" / "seed_genomes.csv"
+        library = (
+            reflib_dir if reflib_dir is not None else _configured_catalog_library()
+        )
+        cache_file = active_cache_path(library)
+        return _load_merged_genomes(
+            str(csv_path),
+            _file_stamp(csv_path),
+            str(cache_file) if cache_file is not None else None,
+            _file_stamp(cache_file) if cache_file is not None else None,
+            __version__,
         )
 
-    return genomes
+    def cache_clear(self) -> None:
+        _load_merged_genomes.cache_clear()
+
+    def cache_info(self) -> Any:
+        return _load_merged_genomes.cache_info()
+
+
+_DEFAULT_GENOMES_LOADER = _AvailableGenomesLoader()
+get_available_genomes = _DEFAULT_GENOMES_LOADER
+
+
+def available_genomes_for(
+    loader: Any = None, reflib_dir: str | Path | None = None
+) -> list[dict[str, Any]]:
+    """Call ``loader`` with ``reflib_dir`` when it is the default loader, else zero-arg."""
+    fn = get_available_genomes if loader is None else loader
+    if reflib_dir is not None and fn is _DEFAULT_GENOMES_LOADER:
+        return fn(reflib_dir)
+    return list(fn())
 
 
 def get_genome_status(
@@ -359,8 +577,10 @@ def is_y_par_masked(code_or_file: str) -> bool | None:
     return None
 
 
-def library_mirrors(install: str) -> Sequence[Mapping[str, str]]:
-    genomes = get_available_genomes()
+def library_mirrors(
+    install: str, reflib_dir: str | Path | None = None
+) -> Sequence[Mapping[str, str]]:
+    genomes = available_genomes_for(get_available_genomes, reflib_dir)
     choice = install.upper()
     # A code names the genome on every mirror that hosts it, in catalog order.
     targets = [g for g in genomes if g["code"].upper() == choice]

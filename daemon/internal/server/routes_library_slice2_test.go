@@ -93,6 +93,47 @@ func setupNativeLibraryHTTPServer(t *testing.T, allowDestructive bool) (*Server,
 	return srv, client, ts.URL, remoteBase, remoteCookie, libRoot, wsDir
 }
 
+func TestNativeLibraryOwnershipLimitHTTP(t *testing.T) {
+	_, client, desktopBase, _, _, root, _ := setupNativeLibraryHTTPServer(t, false)
+	headers := map[string]string{auth.APITokenHeader: testDesktopToken}
+	file := filepath.Join(root, "sample.fastq")
+	if err := os.WriteFile(file, []byte("@sample\nACGT\n+\nIIII\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(root, "Original")
+	if err := os.Mkdir(dest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dest, library.GenomeConfigFileName)
+	if err := os.WriteFile(cfg, make([]byte, library.MaxCatalogBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deep := root
+	for range library.MaxDepth + 1 {
+		deep = filepath.Join(deep, "d")
+	}
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, raw := doJSONString(t, client, http.MethodGet, desktopBase+"/v1/library?include_unlisted=1", nil, headers)
+	var lib library.Library
+	if err := json.Unmarshal([]byte(raw), &lib); err != nil || !lib.Truncated {
+		t.Fatalf("expected a truncated listing: %s", raw)
+	}
+	resp, raw := doJSONString(t, client, http.MethodPost, desktopBase+"/v1/library/files/"+library.PathID(file)+"/person",
+		map[string]any{"person_id": library.PathID(dest), "version": lib.Version}, headers)
+	var problem struct {
+		Error struct{ Code, Reason, Path string }
+	}
+	if err := json.Unmarshal([]byte(raw), &problem); err != nil || resp.StatusCode != http.StatusConflict ||
+		problem.Error.Code != "library_truncated" || problem.Error.Reason != "limit" || problem.Error.Path != cfg {
+		t.Fatalf("expected ownership limit and folder, got %d: %s", resp.StatusCode, raw)
+	}
+	if info, err := os.Stat(cfg); err != nil || info.Size() != library.MaxCatalogBytes+1 {
+		t.Fatalf("changed a catalog despite an incomplete ownership check: %v", err)
+	}
+}
+
 func TestNativeLibrarySlice2MutationsBrowseDisksAndDeleteHTTP(t *testing.T) {
 	t.Parallel()
 	_, client, desktopBase, remoteBase, remoteCookie, libRoot, _ := setupNativeLibraryHTTPServer(t, true)

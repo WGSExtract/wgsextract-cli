@@ -58,6 +58,8 @@ class Alignment:
     outdir: str
     threads: str
     header: str = ""
+    purpose: str = "this command"
+    requested_ref: str | None = None
 
     @property
     def is_cram(self) -> bool:
@@ -69,8 +71,13 @@ class Alignment:
 
     def require_reference(self) -> str:
         if not self.reference:
-            raise WGSExtractError(
-                "--ref is required: the reference FASTA the input was aligned to."
+            from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+            raise missing_reference_error(
+                self.purpose,
+                input_path=self.path,
+                header=self.header,
+                ref=self.requested_ref,
             )
         return self.reference
 
@@ -134,6 +141,8 @@ def open_alignment(
         outdir=outdir,
         threads=threads,
         header=header,
+        purpose=purpose,
+        requested_ref=ref,
     )
     if aln.is_cram:
         aln.require_reference()

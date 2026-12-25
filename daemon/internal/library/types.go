@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -13,21 +14,24 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-// Scanner bounds come from the central policy library limits.
+// Library bounds come from the central policy library limits.
 var (
-	MaxDepth   = policy.Default().Limits.Library.MaxDepth
-	MaxEntries = policy.Default().Limits.Library.MaxEntries
-	MaxFiles   = policy.Default().Limits.Library.MaxFiles
-)
+	libraryLimits = policy.Default().Limits.Library
+	MaxDepth      = libraryLimits.MaxDepth
+	MaxEntries    = libraryLimits.MaxEntries
+	MaxFiles      = libraryLimits.MaxFiles
 
-// Metadata size bounds.
-const (
-	MaxWorkspaceBytes = 1 << 20 // 1 MiB
-	MaxCatalogBytes   = 1 << 20 // 1 MiB
-	MaxRegistryBytes  = 4 << 20 // 4 MiB
+	MaxBrowseEntries    = libraryLimits.MaxBrowseEntries
+	maxBrowsePathDepth  = libraryLimits.MaxBrowsePathDepth
+	maxBrowsePathLength = libraryLimits.MaxBrowsePathLength
+	MaxWorkspaceBytes   = libraryLimits.MaxWorkspaceBytes
+	MaxCatalogBytes     = libraryLimits.MaxCatalogBytes
+	MaxRegistryBytes    = libraryLimits.MaxRegistryBytes
+	MaxRegistryRecords  = libraryLimits.MaxRegistryRecords
 )
 
 // ErrVisibilityPolicyUnavailable indicates registry visibility metadata exists or failed
@@ -70,12 +74,18 @@ const (
 // On Windows, CtimeNs holds NTFS ChangeTime (for internal cache invalidation) while
 // BirthTimeNs holds CreationTime (matching Python's stat_identity_time_ns).
 type FileStamp struct {
-	Dev         uint64 `json:"dev"`
-	Ino         uint64 `json:"ino"`
-	Size        int64  `json:"size"`
-	MtimeNs     int64  `json:"mtime_ns"`
-	CtimeNs     int64  `json:"ctime_ns"`
-	BirthTimeNs int64  `json:"birthtime_ns"`
+	Dev               uint64 `json:"dev"`
+	Ino               uint64 `json:"ino"`
+	Ino128            string `json:"ino128,omitempty"`
+	Ino128Unavailable bool   `json:"ino128_unavailable,omitempty"`
+	Size              int64  `json:"size"`
+	MtimeNs           int64  `json:"mtime_ns"`
+	CtimeNs           int64  `json:"ctime_ns"`
+	BirthTimeNs       int64  `json:"birthtime_ns"`
+}
+
+func (s FileStamp) metaIdentity() confined.FileMeta {
+	return confined.FileMeta{Dev: s.Dev, Ino: s.Ino, Ino128: s.Ino128, Ino128Unavailable: s.Ino128Unavailable}
 }
 
 // Tuple returns the 5-element integer stamp matching Python's file_stamp().
@@ -248,11 +258,12 @@ func (l *Library) Clone() *Library {
 		return nil
 	}
 	cp := &Library{
-		People:     make([]LibraryPerson, len(l.People)),
-		Unassigned: make([]LibraryFile, len(l.Unassigned)),
-		Unlisted:   make([]LibraryFile, len(l.Unlisted)),
-		Truncated:  l.Truncated,
-		Version:    l.Version,
+		People:          make([]LibraryPerson, len(l.People)),
+		Unassigned:      make([]LibraryFile, len(l.Unassigned)),
+		Unlisted:        make([]LibraryFile, len(l.Unlisted)),
+		Truncated:       l.Truncated,
+		Version:         l.Version,
+		RootDiagnostics: append([]LibraryRootDiagnostic(nil), l.RootDiagnostics...),
 	}
 	for i, p := range l.People {
 		cp.People[i] = p.Clone()
@@ -272,6 +283,10 @@ func (l *Library) RedactForSummary() *Library {
 	cp := l.Clone()
 	if cp == nil {
 		return nil
+	}
+	for i := range cp.RootDiagnostics {
+		cp.RootDiagnostics[i].Root = ""
+		cp.RootDiagnostics[i].SuggestedFolder = ""
 	}
 	cp.Unlisted = []LibraryFile{}
 	for i := range cp.People {
@@ -430,6 +445,10 @@ func (l *Library) RedactForRemote() *Library {
 	if cp == nil {
 		return nil
 	}
+	for i := range cp.RootDiagnostics {
+		cp.RootDiagnostics[i].Root = ""
+		cp.RootDiagnostics[i].SuggestedFolder = ""
+	}
 	cp.Unlisted = []LibraryFile{}
 
 	filteredPeople := make([]LibraryPerson, 0, len(cp.People))
@@ -559,7 +578,11 @@ func PathID(path string) string {
 // FileGeneration computes the canonical per-file generation hash:
 // sha256(encoded_json([file.ID, stamp])).hexdigest().
 func FileGeneration(fileID string, stamp FileStamp) string {
-	raw := encodePythonCanonicalJSON([]any{fileID, stamp.PythonTuple()})
+	identity, ok := stamp.versionIdentityTuple()
+	if !ok {
+		return ""
+	}
+	raw := encodePythonCanonicalJSON([]any{fileID, identity})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -613,6 +636,15 @@ func writePythonJSON(buf *bytes.Buffer, v any) {
 				buf.WriteByte(',')
 			}
 			buf.WriteString(strconv.FormatInt(n, 10))
+		}
+		buf.WriteByte(']')
+	case [5]json.Number:
+		buf.WriteByte('[')
+		for i, n := range val {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			buf.WriteString(string(n))
 		}
 		buf.WriteByte(']')
 	case []any:

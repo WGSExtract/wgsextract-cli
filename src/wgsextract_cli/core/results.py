@@ -124,9 +124,9 @@ from wgsextract_cli.core.result_files import (
 from wgsextract_cli.core.result_files import (
     manifest_path_for as manifest_path_for,
 )
+from wgsextract_cli.core.result_warnings import WINDOWS_NATIVE_PATHS, add_warning
 from wgsextract_cli.core.result_warnings import ResultWarning as ResultWarning
 from wgsextract_cli.core.result_warnings import Scalar as Scalar
-from wgsextract_cli.core.result_warnings import add_warning
 from wgsextract_cli.core.tool_versions import tool_version, tools_in_command
 
 SCHEMA_RESOURCE = "assets/schemas/wgsextract.result.1.schema.json"
@@ -450,6 +450,13 @@ class CommandResult:
     ) -> None:
         self.status = "cancelled" if kind == "cancelled" else "failed"
         self.exit_code = exit_code
+        if kind != "cancelled":
+            for warning in self.warnings:
+                if (
+                    warning.code == WINDOWS_NATIVE_PATHS
+                    and warning.message not in message
+                ):
+                    message += "\n" + warning.message
         self.error = ResultError(kind, _redact_strings(message), code)
 
     def manifest_path(self) -> Path | None:
@@ -576,6 +583,22 @@ def fail_from_exception(
     elif isinstance(error, WGSExtractError):
         _fail_unexpected(result, error, str(error))
         _log_error(result, str(error))
+    elif (
+        isinstance(error, PermissionError)
+        and getattr(error, "winerror", None) in {5, 32, 33}
+        and error.filename2
+    ):
+        message = (
+            f"Could not move {error.filename or 'the file'} to {error.filename2}. "
+            f"Windows reported: {error}. A file involved may be open in another program "
+            "or read-only, or you may not have permission to change it. "
+            "Close programs using the file, check its read-only attribute and permissions, "
+            "or choose another writable output location."
+        )
+        result.fail("failure", message, EXIT_FAILURE, code="output_not_writable")
+        _log_error(result, message)
+        if debug:
+            logging.debug("File replacement failed", exc_info=error)
     elif isinstance(error, KeyboardInterrupt):
         logging.error("Interrupted.")
         result.fail("cancelled", "Interrupted.", 128 + signal.SIGINT)
@@ -606,6 +629,8 @@ def fail_from_exception(
 
 
 def _log_error(result: CommandResult, message: str) -> None:
+    if result.error and any(w.code == WINDOWS_NATIVE_PATHS for w in result.warnings):
+        message = result.error.message
     logging.error(with_doc_url(message, result.error.doc_url if result.error else None))
 
 

@@ -856,6 +856,7 @@ def test_2188_yfull_preflight_ref_mismatches_for_bam_and_cram(
 
 
 @needs_tools("samtools", "bgzip", "bwa")
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_2188_yfull_t2t_female_sample_ready_in_preflight_and_extracts_mtdna(
     tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,

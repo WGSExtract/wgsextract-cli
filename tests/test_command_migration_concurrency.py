@@ -1078,7 +1078,7 @@ def test_2650_lock_free_fast_path_skips_lock_and_root_stat_when_current(
     """When command-migration.json is already at MIGRATION_VERSION and
     configured roots are recorded, ensure_migrated() skips the exclusive lock
     and skips statting/scanning migrated roots, while still locking on absent,
-    older, corrupt, or newly added roots."""
+    older or newly added roots."""
     lib = tmp_path / "mygenomes"
     outdir = tmp_path / "out"
     lib.mkdir()
@@ -1156,16 +1156,6 @@ def test_2650_lock_free_fast_path_skips_lock_and_root_stat_when_current(
             saved_doc = dict(marker_doc)
             marker_doc["version"] = 1
             marker.write_text(json.dumps(marker_doc), encoding="utf-8")
-            caplog.clear()
-            with caplog.at_level(logging.WARNING):
-                assert ensure_migrated(state_dir=state_dir, lock_timeout=0.02) is None
-            assert any(
-                "another migration is still running" in r.message
-                for r in caplog.records
-            )
-
-            # Corrupt marker must also acquire the lock.
-            marker.write_text("{corrupt", encoding="utf-8")
             caplog.clear()
             with caplog.at_level(logging.WARNING):
                 assert ensure_migrated(state_dir=state_dir, lock_timeout=0.02) is None

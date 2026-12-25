@@ -225,11 +225,19 @@ func buildCatalogProtectionIndex(overlays []*MyGenomesEntry, scanRoots []string)
 		excludedPathKeys:      make(map[string]struct{}),
 		ambiguousLabFoldKeys:  make(map[string]struct{}),
 	}
+	idx.addCatalogs(context.Background(), overlays, scanRoots)
+	return idx
+}
+
+func (idx *catalogProtectionIndex) addCatalogs(ctx context.Context, overlays []*MyGenomesEntry, scanRoots []string) {
 	for _, ov := range overlays {
 		if ov == nil {
 			continue
 		}
 		for _, cf := range ov.Files {
+			if ctx.Err() != nil {
+				return
+			}
 			if cf.Path == "" {
 				continue
 			}
@@ -253,6 +261,9 @@ func buildCatalogProtectionIndex(overlays []*MyGenomesEntry, scanRoots []string)
 			}
 		}
 		for _, ex := range ov.Excluded {
+			if ctx.Err() != nil {
+				return
+			}
 			resolved := resolveCatalogPath(ov.Folder, ex)
 			if resolved == "" {
 				continue
@@ -272,7 +283,6 @@ func buildCatalogProtectionIndex(overlays []*MyGenomesEntry, scanRoots []string)
 			}
 		}
 	}
-	return idx
 }
 
 // isGenomeWorkspaceFolder classifies whether folder holds folder-wide person overrides
@@ -609,14 +619,7 @@ func readConfinedChildBytes(
 	if !meta.IsRegular {
 		return nil, FileStamp{}, false, true, confined.ErrNotRegular
 	}
-	stamp = FileStamp{
-		Dev:         meta.Dev,
-		Ino:         meta.Ino,
-		Size:        meta.Size,
-		MtimeNs:     meta.MtimeNs,
-		CtimeNs:     meta.CtimeNs,
-		BirthTimeNs: meta.BirthTimeNs,
-	}
+	stamp = stampFromMeta(meta)
 	if meta.IsOnlineOnly {
 		return nil, stamp, true, true, nil
 	}
@@ -657,14 +660,7 @@ func readConfinedChildBytes(
 		if maxBytes > 0 && int64(len(b)) > maxBytes {
 			return confined.ErrTooLarge
 		}
-		stamp = FileStamp{
-			Dev:         fmeta.Dev,
-			Ino:         fmeta.Ino,
-			Size:        fmeta.Size,
-			MtimeNs:     fmeta.MtimeNs,
-			CtimeNs:     fmeta.CtimeNs,
-			BirthTimeNs: fmeta.BirthTimeNs,
-		}
+		stamp = stampFromMeta(fmeta)
 		buf = b
 		return nil
 	})
@@ -1441,6 +1437,11 @@ const browseSampleBytes int64 = 4096
 // confined directory handle without following symlinks and without materializing dataless files,
 // matching library_browse.py:_fingerprint() (_SAMPLE = 4096).
 func ComputeBrowseFingerprint(parentFD *os.File, name string) (string, FileStamp, error) {
+	return computeBrowseFingerprintWithBuffer(parentFD, name, nil)
+}
+
+// A nonempty buffer must hold browseSampleBytes and may be reused only between sequential reads.
+func computeBrowseFingerprintWithBuffer(parentFD *os.File, name string, buf []byte) (string, FileStamp, error) {
 	var out string
 	var stamp FileStamp
 	err := dataless.WithoutMaterialization(func() error {
@@ -1460,14 +1461,17 @@ func ComputeBrowseFingerprint(parentFD *os.File, name string) (string, FileStamp
 			return confined.ErrOnlineOnly
 		}
 		size := beforeMeta.Size
+		if len(buf) == 0 {
+			buf = make([]byte, browseSampleBytes)
+		}
 		h := sha256.New()
 		fmt.Fprintf(h, "%d:%d:", size, beforeMeta.MtimeNs)
 		if size <= 3*browseSampleBytes {
-			if _, cerr := io.Copy(h, io.LimitReader(f, 3*browseSampleBytes)); cerr != nil {
+			if _, cerr := io.CopyBuffer(h, io.LimitReader(f, 3*browseSampleBytes), buf); cerr != nil {
 				return cerr
 			}
 		} else {
-			buf := make([]byte, browseSampleBytes)
+			buf = buf[:browseSampleBytes]
 			offsets := [3]int64{
 				0,
 				(size - browseSampleBytes) / 2,
@@ -1506,12 +1510,15 @@ func ComputeBrowseFingerprint(parentFD *os.File, name string) (string, FileStamp
 	return out, stamp, nil
 }
 
-// ComputeFileVersion computes the exact file_version hash matching library_browse.py:_file_version().
+// ComputeFileVersion hashes the browsed file's path, stamp and fingerprint.
 func ComputeFileVersion(fullPath string, stamp FileStamp, browseFingerprint string) string {
-	t := stamp.PythonTuple()
+	t, ok := stamp.versionIdentityTuple()
+	if !ok {
+		return ""
+	}
 	h := sha256.New()
 	h.Write([]byte(fullPath))
-	fmt.Fprintf(h, ":(%d, %d, %d, %d, %d):%s", t[0], t[1], t[2], t[3], t[4], browseFingerprint)
+	fmt.Fprintf(h, ":(%s, %s, %s, %s, %s):%s", t[0], t[1], t[2], t[3], t[4], browseFingerprint)
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -1942,7 +1949,7 @@ func WriteRegistryFileConfined(
 			restoreReserve++
 		}
 	}
-	if len(payload)+restoreReserve > MaxRegistryBytes {
+	if int64(len(payload)+restoreReserve) > MaxRegistryBytes {
 		return nil, errEditLimit()
 	}
 

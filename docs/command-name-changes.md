@@ -149,7 +149,7 @@ historical: this table resolves intermediate names to the current invocation.
 | `ref library` | `ref list; ref get; ref remove` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | Choose the verb matching the former list/get/delete action. |
 | `ref status` | `ref status` | Original | Unchanged | Ordinary genome status is unchanged. Dataset verification uses `data check DATASET`; see the status-option reconciliation above. |
 | `ref recheck` | `data recheck` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Rechecks annotation and analysis datasets. |
-| `ref test-genome` | `library examples --test-genome` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `ref test-genome` | `library examples list --test-genome` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | The 0.17.0 name was a flag of `library examples`; use `get` or `remove` for its install and delete modes. |
 | `ref needs` | `tools needs` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `ref gene-map` | `data get gene-map; data check gene-map; data remove gene-map` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
 | `ref cytobands` | `data get cytobands; data check cytobands; data remove cytobands` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
@@ -171,10 +171,10 @@ historical: this table resolves intermediate names to the current invocation.
 | `deps check` | `tools check` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `deps list` | `tools list` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `deps ready` | `tools ready` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
-| `deps install` | `tools install` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `deps install` | `tools get` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | The 0.17.0 name was `tools install`. |
 | `deps uninstall` | `tools remove` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
-| `example-genome list` | `library examples` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
-| `example-genome download` | `library examples --download` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `example-genome list` | `library examples list` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | The 0.17.0 name was `library examples`. |
+| `example-genome download` | `library examples get` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | The 0.17.0 name was a flag of `library examples`. |
 | `mygenomes list` | `library list` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `mygenomes show` | `library show` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `mygenomes scan` | `library scan` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
@@ -182,7 +182,7 @@ historical: this table resolves intermediate names to the current invocation.
 | `mygenomes add` | `library add` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `mygenomes remove` | `library remove` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `mygenomes set` | `library set` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
-| `sample show` | `library facts` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `sample show` | `library facts show` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | The 0.17.0 name was `library facts`. |
 | `sample set` | `library facts set` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `sample unset` | `library facts unset` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `config` | `config` | Original | Unchanged | Unchanged. |
@@ -275,3 +275,6 @@ historical: this table resolves intermediate names to the current invocation.
 | `ref library-list` | `ref list` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `ref yleaf` | `data get yleaf; data check yleaf; data remove yleaf` | Later | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
 | `sample detect-sex` | `library facts detect-sex` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
+| `library examples` | `library examples list` | Later | [Get and remove](release-notes/unreleased/3074-command-spellings.md) | Use `library examples get` for `--download` and `library examples remove` for `--test-genome --delete`. |
+| `library facts` | `library facts show` | Later | [Get and remove](release-notes/unreleased/3074-command-spellings.md) |  |
+| `tools install` | `tools get` | Later | [Get and remove](release-notes/unreleased/3074-command-spellings.md) |  |

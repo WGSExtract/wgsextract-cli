@@ -23,6 +23,12 @@ export function useWebKit() {
   engine = webkit;
 }
 
+export async function pressTab(page, { backward = false } = {}) {
+  // macOS WebKit requires Option to include buttons and links in native focus traversal.
+  const macWebKit = process.platform === "darwin" && page.context().browser()?.browserType().name() === "webkit";
+  await page.keyboard.press(`${macWebKit ? "Alt+" : ""}${backward ? "Shift+" : ""}Tab`);
+}
+
 async function closeSharedBrowsers() {
   const launches = [...sharedBrowsers.values()];
   sharedBrowsers.clear();

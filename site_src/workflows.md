@@ -10,9 +10,9 @@ lede: 'Whole genome workflows are easier when you choose the output first: an up
 ## Check prerequisites, run a workflow, and build a personal report
 {{ lede: Start by inspecting your file and asking `tools needs` what references or optional tools are missing. Use `workflow run` to run repeatable multi-step analyses and `report make` to compile a local HTML/JSON personal report from the results. }}
 
-`tools needs` inspects a command line without running it and prints the exact `wgsextract ref get`, `data get`, or `tools install` lines for anything missing (add `--check` in scripts to exit 3 when anything is missing). `tools ready` confirms offline readiness before starting a long job.
+`tools needs` inspects a command line without running it and prints the exact `wgsextract ref get`, `data get`, or `tools get` lines for anything missing (add `--check` in scripts to exit 3 when anything is missing). `tools ready` confirms offline readiness before starting a long job.
 
-Use `library` to register your sample folders so later commands can select a genome by name (`--genome`), or run `library examples` to install a small public test genome before touching real files.
+Use `library` to register your sample folders so later commands can select a genome by name (`--genome`), or run `library examples get --test-genome` to install a small public test genome before touching real files.
 For a CRAM, replace `/path/to/matching.fa` with the exact reference FASTA
 used to create your file.
 :::
@@ -30,7 +30,7 @@ wgsextract report make --input sample.cram --outdir out/sample
 
 # 3. Manage saved genomes or try the public example genome
 wgsextract library list
-wgsextract library examples --test-genome --install
+wgsextract library examples get --test-genome
 ```
 :::
 :::

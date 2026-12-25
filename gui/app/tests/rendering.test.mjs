@@ -658,7 +658,7 @@ test("an action keeps other pages' library lists cached unless it is in their co
   invalidateAfterAction({ id: "call", command: { executable: "x", arguments: ["call", "all"] } }, "vcf");
   assert.deepEqual(cached(), ["control:genomes", "control:tools"]);
   reset();
-  invalidateAfterAction({ id: "install", command: { executable: "x", arguments: ["tools", "install", "gatk"] } }, "vcf");
+  invalidateAfterAction({ id: "install", command: { executable: "x", arguments: ["tools", "get", "gatk"] } }, "vcf");
   assert.deepEqual(cached(), ["control:genomes"]);
   reset();
   invalidateAfterAction({ id: "index", command: { executable: "x", arguments: ["ref", "index"] } }, "tools");

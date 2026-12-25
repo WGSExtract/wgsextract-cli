@@ -17,6 +17,9 @@ from wgsextract_cli.core.alignment._host_memory import (
 from wgsextract_cli.core.alignment._host_memory import (
     parse_memory as parse_memory,
 )
+from wgsextract_cli.core.alignment._index_sidecars import (
+    written_index as written_index,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.file_limits import open_file_limit_hint, raise_nofile_limit
@@ -39,15 +42,6 @@ def alignment_index(path: PathInput) -> str | None:
         (str(index) for index in alignment_index_candidates(path) if index.exists()),
         None,
     )
-
-
-def written_index(path: PathInput, *, fmt: str | None = None) -> str:
-    """The index ``--write-index`` writes beside a BAM or CRAM: x.bam.bai or
-    x.cram.crai. Unnamed, samtools would write a CSI for BAM, which htsjdk
-    tools such as GATK can't read."""
-    file = fspath(path)
-    cram = fmt == "cram" if fmt else file.lower().endswith(".cram")
-    return file + (".crai" if cram else ".bai")
 
 
 def indexed_output(path: PathInput) -> str:
@@ -109,10 +103,6 @@ def validate_crai_order(crai_path: Path) -> None:
         raise WGSExtractError(f"Invalid CRAM index {crai_path}: {exc}") from exc
 
 
-def _format_memory(amount: float, unit: str) -> str:
-    return f"{amount:g}{unit}"
-
-
 _MIB = 1024**2
 # samtools sort mallocs all of -@ × -m when it starts, and the kernel refuses
 # an allocation beyond RAM plus swap, however few reads arrive (#781).
@@ -144,7 +134,7 @@ def estimated_sort_spills(
     return min(batches, _SORT_MAX_SPILLS) if consolidates else batches * workers
 
 
-def _sort_consolidates() -> bool:
+def samtools_sort_consolidates() -> bool:
     from wgsextract_cli.core.dependency_checks import get_tool_version
 
     match = re.match(r"samtools\s+(\d+)\.(\d+)", get_tool_version("samtools") or "")
@@ -164,7 +154,7 @@ def samtools_sort_resources(
         return threads, memory
     budget = limit - _FD_HEADROOM
     if decoded_bytes is None:
-        if budget >= _SORT_MAX_SPILLS and _sort_consolidates():
+        if budget >= _SORT_MAX_SPILLS and samtools_sort_consolidates():
             return threads, memory
         if budget < _SORT_MAX_SPILLS:
             raise SamtoolsSortLimitError(
@@ -192,7 +182,7 @@ def samtools_sort_resources(
     spills = estimated_sort_spills(decoded_bytes, count, per_thread, consolidates=False)
     if budget >= 0 and spills <= budget:
         return threads, memory
-    consolidates = _sort_consolidates()
+    consolidates = samtools_sort_consolidates()
     spills = estimated_sort_spills(
         decoded_bytes, count, per_thread, consolidates=consolidates
     )
@@ -280,7 +270,7 @@ def regular_files_bytes(paths: Iterable[PathInput]) -> int | None:
 def sort_memory(
     threads: str, memory: str, *, input_bytes: int | None = None, log: bool = True
 ) -> str:
-    """The per-thread memory (-m) to give samtools (or sambamba) sort for a
+    """The per-thread memory (-m) to give samtools sort for a
     ``memory`` budget: no more than ``input_bytes`` of read files can fill
     (but at least 16M), and with -@ × -m at most SORT_RAM_FRACTION of
     effective RAM, leaving room for other pipeline allocations. ``memory``
@@ -329,55 +319,20 @@ def get_sam_sort_cmd(
     reference: PathInput | None = None,
     name_sort: bool = False,
     temp_dir: PathInput | None = None,
-    sam_input: bool = False,
-    write_index: bool = False,
     *,
-    prefer_sambamba: bool = False,
+    write_index: bool = False,
     input_bytes: int | None = None,
     decoded_bytes: int | None = None,
     total_threads: bool = False,
 ) -> list[str]:
     """
-    Return a command list for sorting BAM/CRAM read from stdin.
-    Uses samtools sort by default (current samtools matches or beats sambamba
-    1.0.1 and supports single-pass --write-index and SAM/CRAM input); callers
-    may still opt in with prefer_sambamba=True.
-    sambamba sort cannot read SAM, so pass sam_input=True for aligner output streams.
+    Return a samtools command list for sorting SAM, BAM or CRAM from stdin.
     write_index has samtools index the BAM/CRAM as it writes it (written_index).
     """
     from wgsextract_cli.core.temp_directory import configured_temp_directory
 
     if temp_dir is None:
         temp_dir = configured_temp_directory()
-    threads_val = int(threads)
-    mem_val, mem_unit = parse_memory(memory)
-
-    if (
-        prefer_sambamba
-        and fmt == "BAM"
-        and not sam_input
-        and not write_index
-        and _use_sambamba()
-    ):
-        total_mem = mem_val * threads_val
-        total_mem_str = _format_memory(total_mem, mem_unit)
-        cmd = [
-            "sambamba",
-            "sort",
-            "-t",
-            threads,
-            "-m",
-            total_mem_str,
-            "-o",
-            fspath(out_file),
-            "/dev/stdin",
-        ]
-        if name_sort:
-            cmd.insert(2, "-n")
-        if temp_dir:
-            cmd.insert(2, "--tmpdir")
-            cmd.insert(3, fspath(temp_dir))
-        return cmd
 
     if write_index and (name_sort or fmt not in ("BAM", "CRAM")):
         raise ValueError("Only a coordinate-sorted BAM or CRAM can be indexed")

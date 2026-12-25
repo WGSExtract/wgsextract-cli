@@ -10,6 +10,28 @@ from typing import Any
 import pytest
 
 from scripts import ci_certify, ci_certify_macos
+from scripts.ci_certifications import MACOS_CERTIFIER_INPUTS, MACOS_TEST_INPUTS
+
+
+def build_tree(changed: str = "") -> dict[str, Any]:
+    paths = (
+        *MACOS_CERTIFIER_INPUTS,
+        *MACOS_TEST_INPUTS,
+        ".github/workflows/verify-macos-build.yml",
+        ".github/workflows/glimpse2.yml",
+        ".github/workflows/mimalloc.yml",
+    )
+    return {
+        "truncated": False,
+        "tree": [
+            {
+                "path": path,
+                "type": "tree" if path == ".github/actions" else "blob",
+                "sha": ("a" if path == changed else "b") * 40,
+            }
+            for path in paths
+        ],
+    }
 
 
 class ReleaseCheckout:

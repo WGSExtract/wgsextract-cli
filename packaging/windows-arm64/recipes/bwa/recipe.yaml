@@ -12,9 +12,10 @@ source:
   patches:
     - ../../../windows/recipes/bwa/patches/0001-windows-native-build.patch
     - ../../../windows/recipes/bwa/patches/0002-batched-suffix-array-lookups.patch
+    - ../../../windows/recipes/bwa/patches/0003-length-sized-index-paths.patch
 
 build:
-  number: 0
+  number: 1
   string: wgse_arm64_${{ build_number }}
   script:
     content:

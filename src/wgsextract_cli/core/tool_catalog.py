@@ -83,7 +83,7 @@ INSTALL_HINTS = {
     "dorado": "Dorado is ONT's basecaller, licensed under the Oxford Nanopore "
     "Technologies PLC. Public License Version 2.0 for research use only. "
     "On Linux x64 or ARM64, Apple silicon Macs and Windows x64, install it "
-    "from the Tools page or with 'wgsextract tools install dorado "
+    "from the Tools page or with 'wgsextract tools get dorado "
     "--accept-license'. Elsewhere, download the release for your system from "
     "https://github.com/nanoporetech/dorado#installation, unpack it and put its "
     "bin folder on PATH, or set dorado_executable in config.toml (or pass "
@@ -91,22 +91,24 @@ INSTALL_HINTS = {
     "wgse-deepvariant": "wgse-deepvariant (DeepVariant without Docker): on "
     "Linux `pixi install -e deepvariant` (NVIDIA driver) or the CPU-only "
     "linux-deepvariant package on PATH, on a Mac a macos-deepvariant release on "
-    "PATH; set deepvariant_weights in config.toml (native/deepvariant/README.md).",
-    "java17": "Install Java 17 with 'wgsextract tools install java17' (or "
+    "PATH; set deepvariant_weights in config.toml. The Windows x64 package has "
+    "not been released yet: build it from its recipe "
+    "(native/deepvariant/README.md).",
+    "java17": "Install Java 17 with 'wgsextract tools get java17' (or "
     "install OpenJDK 17 yourself and put it on PATH or set java17_executable "
     "in config.toml). Required by DISCVRSeq VariantQC.",
-    "discvrseq": "Install with 'wgsextract tools install discvrseq' (or download "
+    "discvrseq": "Install with 'wgsextract tools get discvrseq' (or download "
     "DISCVRSeq.jar from https://github.com/BimberLab/DISCVRSeq/releases into "
     "jartools, set discvrseq_jar in config.toml, or pass qc vcf --engine variantqc "
     "--discvrseq-jar). Requires Java 17 (java17); optional, used by qc vcf --engine variantqc.",
-    "granite": "Install with 'wgsextract tools install granite' (or install "
+    "granite": "Install with 'wgsextract tools get granite' (or install "
     "granite-suite from https://github.com/dbmi-bgm/granite with "
     "'pip install granite-suite' and put granite on PATH, or set "
     "granite_executable in config.toml / pass qc vcf --engine granite --granite-path). "
     "Optional, used by qc vcf --engine granite.",
     "rgatk": "rgatk is a fast, Java-free Rust replacement for the GATK/Picard "
     "tools WGS Extract uses (MarkDuplicates, HaplotypeCaller, GenotypeGVCFs), "
-    "licensed under GPL-3.0-or-later. Install with 'wgsextract tools install "
+    "licensed under GPL-3.0-or-later. Install with 'wgsextract tools get "
     "rgatk', or download a release from https://github.com/teepean/rgatk/releases "
     "and put it on PATH or set rgatk_executable in config.toml.",
 }
@@ -171,11 +173,12 @@ _GLIMPSE2 = "GLIMPSE2 is built for x64 computers and for Linux and macOS on ARM6
 # available on <computer>" in `tools list` and the GUI's Tools page.
 UNAVAILABLE_WHY = {
     "bwa-mem3": f"{_BIOCONDA_ONLY}; bwa-mem2 aligns instead",
-    "sambamba": "WGS Extract packages it for Linux x64 only; samtools sorts instead",
+    "sambamba": "WGS Extract packages it for Linux x64 only; "
+    "samtools handles BAM indexing and conversion elsewhere",
     "bonefish": "it has no native Windows release; run it under WSL, or align "
     "with minimap2",
-    "cyrius": "WGS Extract packages it for Linux x64 and macOS only",
-    "pharmcat_python": "the PharmCAT environment does not include Linux ARM64",
+    "cyrius": "the Cyrius Pixi environment does not provide it for this platform",
+    "pharmcat_python": "the PharmCAT Pixi environment does not provide it for this platform",
     "smn_caller.py": _NEEDS_PYSAM,
     "paraphase": f"{_BIOCONDA_ONLY}, and {_NEEDS_PYSAM}",
     "whatshap": _NEEDS_PYSAM,
@@ -197,14 +200,13 @@ UNAVAILABLE_WHY = {
     "freebayes": _BIOCONDA_ONLY,
     "pbmm2": "PacBio publishes it on Bioconda for Linux x64 only",
     "pbsv": "PacBio publishes it on Bioconda for Linux x64 only",
-    "sniffles": "WGS Extract packages it for Linux x64 and macOS, but not Linux "
-    "ARM64 or Windows",
+    "sniffles": _BIOCONDA_ONLY,
     "run_clair3.sh": "Bioconda builds Clair3 2.0.5+ for Linux and Apple silicon "
     "Macs only",
     "run_deepvariant": "Google's DeepVariant image is x86-64 only; Apple "
     "silicon Macs use WGS Extract's native wgse-deepvariant instead",
     "wgse-deepvariant": "DeepVariant builds only on Linux, so WGS Extract's "
-    "native build is for Linux x64 and Apple silicon Macs",
+    "native build is for Linux x64, Windows x64 and Apple silicon Macs",
     "GLIMPSE2_phase": _GLIMPSE2,
     "GLIMPSE2_ligate": _GLIMPSE2,
     "GLIMPSE2_chunk": _GLIMPSE2,
@@ -280,15 +282,14 @@ def _x86_deepvariant_host() -> bool:
 
 
 def _native_deepvariant_host() -> bool:
-    """Whether wgse-deepvariant (Apple Silicon, Linux x86-64) can be used."""
+    """Whether wgse-deepvariant (Apple Silicon, Linux and Windows x64) can be used."""
     from wgsextract_cli.core.native_host import is_arm64_docker_host
 
     if sys.platform == "darwin":
         return is_arm64_docker_host()
-    return sys.platform.startswith("linux") and platform.machine().lower() in {
-        "x86_64",
-        "amd64",
-    }
+    return (
+        sys.platform.startswith("linux") or sys.platform == "win32"
+    ) and platform.machine().lower() in {"x86_64", "amd64"}
 
 
 # Optional tools that need a particular OS and CPU.
@@ -312,7 +313,22 @@ def _built_for_host(tool: str) -> bool:
 
 def optional_dependency_tools() -> list[str]:
     """Return the optional dependency tools that apply to this platform."""
-    return [tool for tool in OPTIONAL_TOOLS if _built_for_host(tool)]
+    tools = [tool for tool in OPTIONAL_TOOLS if _built_for_host(tool)]
+    if sys.platform == "darwin":
+        from wgsextract_cli.core._mac_aligner_paths import (
+            MAC_PACKAGES,
+            arm64_process,
+            build_path,
+        )
+
+        machine = platform.machine()
+        if arm64_process(machine):
+            tools.extend(
+                tool
+                for tool in MAC_PACKAGES
+                if build_path(tool, prefix=sys.prefix, machine=machine)
+            )
+    return tools
 
 
 def platform_unavailable_tools() -> list[str]:

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
-import { withPausedPollClock } from "./poll-clock.mjs";
+import { advancePoll, withPausedPollClock } from "./poll-clock.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w2b/", import.meta.url));
 
@@ -14,29 +14,6 @@ async function openBrowser(t, { installClock = false } = {}) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light", locale: "en-US" });
   if (installClock) await page.clock.install();
   return { page, url };
-}
-
-async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
-  const before = getCount();
-  const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
-  const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
-  const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
-  void response.catch(() => undefined);
-  return withPausedPollClock(page, maxBudgetMs, async (advanced) => {
-    while (getCount() === before && advanced < maxBudgetMs) {
-      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-      if (getCount() > before) break;
-      const step = Math.min(tickMs, maxBudgetMs - advanced);
-      await page.clock.fastForward(step);
-      advanced += step;
-    }
-    // Fake time drives the timer, not real request/response delivery.
-    // Let the armed response wait finish before checking the route counter.
-    const settled = await response;
-    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    await settled.finished();
-    return settled;
-  });
 }
 
 async function advanceAbortedPoll(page, getCount, matchRequest, expectedIntervalMs) {
@@ -330,8 +307,7 @@ test(
     await advancePoll(
       page,
       () => logReads,
-      (response) =>
-        new URL(response.url()).pathname === "/api/next/jobs/live-output/log" && response.request().method() === "GET",
+      (request) => new URL(request.url()).pathname === "/api/next/jobs/live-output/log" && request.method() === "GET",
       1_200
     );
     assert.match(await output.textContent(), /First pass 0/);
@@ -447,8 +423,8 @@ test(
         },
       });
     });
-    const isCacheJobResponse = (response) =>
-      new URL(response.url()).pathname === "/api/next/jobs/cache-job" && response.request().method() === "GET";
+    const isCacheJobRequest = (request) =>
+      new URL(request.url()).pathname === "/api/next/jobs/cache-job" && request.method() === "GET";
     await page.goto(`${url}/next/jobs/cache-job`);
     const details = page.getByRole("region", { name: "Details" });
     const preparing = details.getByText("Preparing a working copy on SSD…");
@@ -456,15 +432,15 @@ test(
     const finalSummary = details.getByText("Working copy on SSD: 3 GB, removed after 6 h idle.");
     await preparing.waitFor();
     phase = "ready";
-    await advancePoll(page, () => jobPolls, isCacheJobResponse, 3_000);
+    await advancePoll(page, () => jobPolls, isCacheJobRequest, 3_000);
     await firstSummary.waitFor();
     await preparing.waitFor({ state: "hidden" });
     phase = "second";
-    await advancePoll(page, () => jobPolls, isCacheJobResponse, 3_000);
+    await advancePoll(page, () => jobPolls, isCacheJobRequest, 3_000);
     await preparing.waitFor();
     await firstSummary.waitFor();
     phase = "finished";
-    await advancePoll(page, () => jobPolls, isCacheJobResponse, 3_000);
+    await advancePoll(page, () => jobPolls, isCacheJobRequest, 3_000);
     await finalSummary.waitFor();
     await page.reload();
     await finalSummary.waitFor();
@@ -2692,7 +2668,7 @@ test(
       },
       { id: "probe-ref-status", op: "ref/status", kind: "query", status: "succeeded", created },
       { id: "probe-ref-lib", op: "ref/list", kind: "query", status: "succeeded", created },
-      { id: "probe-examples", op: "library/examples", kind: "query", status: "succeeded", created },
+      { id: "probe-examples", op: "library/examples/list", kind: "query", status: "succeeded", created },
       { id: "probe-deps-list", op: "tools/list", kind: "query", status: "succeeded", created },
       { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
       {

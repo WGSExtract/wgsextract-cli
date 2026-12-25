@@ -1,5 +1,5 @@
 """Deleting what the ``ref`` and ``vep`` installers put in a reference library,
-and the test genome ``library examples --test-genome`` puts in the dataset library.
+and the test genome ``library examples get --test-genome`` puts in the dataset library.
 
 Each ``*_paths`` function lists what one installer leaves: its files, their
 indexes and an interrupted download's leftovers. ``remove`` deletes them, and
@@ -29,20 +29,22 @@ from wgsextract_cli.core.config import get_config_path, read_toml, settings
 from wgsextract_cli.core.dbsnp_paths import DBSNP_BUILDS
 from wgsextract_cli.core.file_lock import exclusive_lock, held, shared_file_lock
 from wgsextract_cli.core.ref_library.assets import (
-    GENOME_SIDECARS,
     annotation_vcf_names,
     configured_reference_library,
     genome_index_locks,
     genome_restart_dir,
     is_configured_reference,
+    managed_genome_files,
     reference_dict_path,
     reference_genomes_dir,
     reference_work_lock,
+    verified_indexes,
 )
 from wgsextract_cli.core.ref_library.download_manifest import (
     genome_source_manifest_folder,
     manifest_path,
 )
+from wgsextract_cli.core.ref_library.index_retirement import remove_verified_indexes
 from wgsextract_cli.core.ref_library.layout import download_dirs, downloads_dir
 from wgsextract_cli.core.results import MANIFEST_SUFFIX, manifest_path_for
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -336,13 +338,13 @@ def vep_release_paths(
 
 def genome_paths(fasta: Path) -> list[Path]:
     """What a genome leaves beside its FASTA: the FASTA, a partial download,
-    its indexes (samtools, bwa, bwa-mem2 and wgse-bwa's dense suffix arrays),
+    its unconditional indexes (saved minimap2 files are checked separately),
     its sequence dictionary and their run manifests, and staging from an
     interrupted replacement or index build. Not its N counts, which the library bootstrap
     ships for every catalog genome."""
     made = [
         fasta,
-        *(Path(f"{fasta}{ext}") for ext in GENOME_SIDECARS),
+        *managed_genome_files(fasta),
         Path(reference_dict_path(fasta)),
     ]
     name = escape(fasta.name)
@@ -370,11 +372,12 @@ def genome_paths(fasta: Path) -> list[Path]:
 
 
 def _staging_folders(fasta: Path) -> list[Path]:
-    """The folders bwa and bwa-mem2 index builds stage in beside ``fasta``."""
+    """The folders aligner index builds stage in beside ``fasta``."""
     name = escape(fasta.name)
     return sorted(
         path
         for pattern in (
+            f".{name}.mmi-index-*",
             f".{name}.bwa-index-*",
             f".{name}.bwa-mem2-index-*",
             f".{name}.bwa-mem2-download",
@@ -460,6 +463,8 @@ def remove_genome(
                         f"Another run is building {lock.name.removesuffix('.lock')}"
                         f" ({lock}); delete {name} once it has finished."
                     )
+            # Hash large index pairs before locking settings.
+            pairs = verified_indexes(fasta)
             config = get_config_path().resolve()
             try:
                 config = stack.enter_context(shared_file_lock(config, timeout=10))
@@ -514,6 +519,7 @@ def remove_genome(
                 if path.is_dir() and not path.is_symlink() and path not in staging:
                     raise WGSExtractError(f"{path} is a folder; not deleting {name}.")
             sizes = {path: _size(path) for path in found}
+            index_sizes = remove_verified_indexes(pairs)
             removed = remove([*found, *locks])
             deleted = True
     finally:
@@ -522,7 +528,7 @@ def remove_genome(
         # only those this call made.
         for guard in guards if deleted else ours:
             guard.unlink(missing_ok=True)
-    return {path: sizes[path] for path in removed if path in sizes}
+    return index_sizes | {path: sizes[path] for path in removed if path in sizes}
 
 
 def remove_test_genome(datasets: Path) -> dict[Path, int]:

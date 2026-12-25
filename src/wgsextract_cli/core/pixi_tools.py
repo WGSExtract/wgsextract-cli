@@ -32,7 +32,8 @@ from wgsextract_cli.core._pixi_env import (
 from wgsextract_cli.core._pixi_env import (
     pixi_subprocess_env as pixi_subprocess_env,
 )
-from wgsextract_cli.core.paths import absolute_path, expand_path, java_local_path
+from wgsextract_cli.core._pixi_env import pixi_tool_prefix
+from wgsextract_cli.core.paths import expand_path, java_local_path
 from wgsextract_cli.core.pixi_lock import (
     FileStamp,
     cached_locked_packages,
@@ -73,34 +74,7 @@ def is_pixi_tool_command(path: str) -> bool:
 
 def is_pixi_tool_path(path: str) -> bool:
     """Return whether a resolved executable lives inside the active Pixi env."""
-    expanded_path = str(absolute_path(expand_path(path)))
-    pixi_prefix = os.environ.get("PIXI_PREFIX")
-    if pixi_prefix and _is_relative_to(expanded_path, pixi_prefix):
-        return True
-    conda_prefix = os.environ.get("CONDA_PREFIX")
-    if (
-        conda_prefix
-        and _is_pixi_environment_active()
-        and _is_relative_to(expanded_path, conda_prefix)
-    ):
-        return True
-    prefix_info = current_pixi_prefix_info()
-    return bool(
-        prefix_info is not None
-        and _is_relative_to(expanded_path, str(prefix_info.prefix))
-    )
-
-
-def _is_pixi_environment_active() -> bool:
-    pixi_env_vars = (
-        "PIXI_EXE",
-        "PIXI_IN_SHELL",
-        "PIXI_PROJECT_MANIFEST",
-        "PIXI_PROJECT_NAME",
-        "PIXI_PROJECT_ROOT",
-        "PIXI_PROJECT_VERSION",
-    )
-    return any(os.environ.get(env_var) for env_var in pixi_env_vars)
+    return pixi_tool_prefix(path) is not None
 
 
 def _resolve_pixi_command() -> str | None:
@@ -582,7 +556,7 @@ def pixi_install_command(tool: str) -> str | None:
     )
     if callable(catalog_binary) and isinstance(catalog_map, dict):
         if catalog_binary(tool):
-            return f"wgsextract tools install {tool}"
+            return f"wgsextract tools get {tool}"
         if tool in catalog_map and runtime.is_windows_host():
             # A release replaces the Pixi build only where Pixi has none.
             return None
@@ -590,7 +564,7 @@ def pixi_install_command(tool: str) -> str | None:
         from wgsextract_cli.core import _managed_binary_paths
 
         if _managed_binary_paths.has_managed_binary(tool):
-            return f"wgsextract tools install {tool}"
+            return f"wgsextract tools get {tool}"
         if (
             _managed_binary_paths.is_managed_binary_tool(tool)
             and runtime.is_windows_host()
@@ -622,7 +596,7 @@ def pixi_environment_argv(action: str, env: str) -> list[str] | None:
 
 
 def can_manage_environments() -> bool:
-    """Whether ``tools install`` / ``tools remove`` can run here: a Pixi and
+    """Whether ``tools get`` / ``tools remove`` can run here: a Pixi and
     this installation's own manifest (see ``pixi_environment_argv``)."""
     return bool(_resolve_pixi_command() and _pixi_manifest_args())
 
@@ -639,6 +613,24 @@ def locked_for_platform(tool: str) -> bool | None:
     if packages is None:
         return None
     return PIXI_TOOL_PACKAGES.get(tool, tool) in packages
+
+
+def locks_conda_build(env: str, platform: str, build: str) -> bool:
+    """Whether this installation's own lockfile, the one ``tools get`` uses,
+    gives ``env`` on ``platform`` exactly the conda package ``build``
+    (name-version-build). Needs no Pixi."""
+    root = runtime.source_checkout_root()
+    if root is None:
+        return False
+    lockfile = root / "pixi.lock"
+    stamp = file_stamp(lockfile)
+    if stamp is None:
+        return False
+    with hold_metadata_lock(_metadata_lock):
+        files = pixi_lock.cached_locked_conda_files(lockfile, stamp)
+    return not files.get((env, platform), frozenset()).isdisjoint(
+        {f"{build}.conda", f"{build}.tar.bz2"}
+    )
 
 
 def _probe_environment(

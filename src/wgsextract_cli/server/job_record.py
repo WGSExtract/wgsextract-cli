@@ -499,16 +499,9 @@ def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
             return species
     if op == "qc/coverage" and params.get("quick") is True:
         return "quick"
-    if op == "library/examples":
-        if params.get("test_genome") is True:
-            if params.get("delete") is True:
-                return "test-genome-delete"
-            if params.get("install") is True:
-                return "test-genome-install"
-            return "test-genome-status"
-        if params.get("download") is True:
-            return "download"
-    if op == "ref/index" and params.get("dense_sa"):
+    if op.startswith("library/examples/") and params.get("test_genome") is True:
+        return "test-genome"
+    if op in ("ref/index", "ref/list", "ref/remove") and params.get("dense_sa"):
         return "dense-sa"
     if op == "ref/check" and params.get("count_ns"):
         return "count-ns"

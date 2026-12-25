@@ -1,0 +1,65 @@
+Subject: [PATCH] Use ordered FP32 fused accumulation for Windows dense layers (#2997)
+
+The ARM Linux control uses one rounding per multiply-add. Do not select
+different arithmetic for tails, or require FMA in the x86-64 binary.
+
+diff --git a/deepvariant/native/small_model_inference.mm b/deepvariant/native/small_model_inference.mm
+--- a/deepvariant/native/small_model_inference.mm
++++ b/deepvariant/native/small_model_inference.mm
+@@ -93,12 +93,45 @@
+
+ }  // namespace
+
+-// Sequential scalar FP32 dense forward: y[o] = sum_i x[i] * W[i, o] + b[o]
+-// with strict left-to-right accumulation order — matches Eigen's
+-// single-thread scalar GEMM bit-for-bit when no FMA fusion.
++#if defined(_WIN32)
++namespace {
++
++// Inline the same expression in the baseline and FMA-enabled routines.
++// Only the latter may assume the x86 FMA instruction is available.
++__attribute__((always_inline)) inline void DenseFused(
++    const float* x, int in_dim, const float* W, const float* b,
++    int out_dim, float* y) {
++  for (int o = 0; o < out_dim; ++o) {
++    float acc = 0.0f;
++    for (int i = 0; i < in_dim; ++i) {
++      acc = std::fma(x[i], W[i * out_dim + o], acc);
++    }
++    y[o] = acc + b[o];
++  }
++}
++
++#if defined(__x86_64__) && !defined(WGSE_TEST_NO_FMA)
++__attribute__((target("fma"), noinline)) void DenseHardwareFma(
++    const float* x, int in_dim, const float* W, const float* b,
++    int out_dim, float* y) {
++  DenseFused(x, in_dim, W, b, out_dim, y);
++}
++#endif
++
++}  // namespace
++#endif
++
+ void DenseFp32(const float* x, int in_dim,
+                const float* W, const float* b,
+                int out_dim, float* y) {
++#if defined(_WIN32)
++#if defined(__x86_64__) && !defined(WGSE_TEST_NO_FMA)
++  if (__builtin_cpu_supports("fma")) {
++    return DenseHardwareFma(x, in_dim, W, b, out_dim, y);
++  }
++#endif
++  return DenseFused(x, in_dim, W, b, out_dim, y);
++#else
+ #if defined(__APPLE__)
+   if (out_dim >= 4) {
+     // Independent outputs are SIMD lanes, never a horizontal reduction.
+@@ -121,6 +154,7 @@
+     }
+     y[o] = acc + b[o];
+   }
++#endif
+ }
+
+ namespace {

@@ -7,9 +7,9 @@ FetchContent_Declare(mem3
     URL https://github.com/fg-labs/bwa-mem3/archive/refs/tags/v0.16.0.tar.gz
     URL_HASH SHA256=28f7e4be7cf359e97b59f2925bb67b27905058c13e6c8af08507b13f2c10662c
     SOURCE_SUBDIR unused)
-# A newer sse2neon than the one bwa-mem2 and minimap2 declare as "neon" (Apple Silicon only:
+# A newer sse2neon than the one bwa-mem2 and minimap2 declare as "neon" (ARM only:
 # x86-64 builds use the SSE and AVX intrinsics themselves).
-if(APPLE)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
     FetchContent_Declare(mem3_neon
         URL https://github.com/DLTcollab/sse2neon/archive/92f6de174717aef09033ad21568d5bb9e5470404.tar.gz
         URL_HASH SHA256=c6b1abea2debdd534a3845e9079a99cac1c585ded4f8822676e6734ff3d55acb
@@ -42,20 +42,20 @@ set(SKIP_INSTALL_ALL ON)
 FetchContent_MakeAvailable(mem3 mem3_libsais mem3_mimalloc mem3_zlibng mem3_libdeflate)
 
 # Bump when the wgse-bwa-mem3 package changes; it is versioned separately from bwa-mem3.
-set(WGSE_BWA_MEM3_VERSION 0.4.1)
+set(WGSE_BWA_MEM3_VERSION 0.4.2)
 set(MEM3_VERSION 0.16.0)
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # src/ includes the vendored "../ext/pdqsort/pdqsort.h".
 file(COPY "${mem3_SOURCE_DIR}/ext/pdqsort" DESTINATION "${generated}/ext")
 
 file(GLOB libdeflate_sources "${mem3_libdeflate_SOURCE_DIR}/lib/*.c")
-if(APPLE)
-    set(libdeflate_cpu arm)
-else()
-    set(libdeflate_cpu x86)
+# libdeflate detects CPU features at run time only on ARM and x86.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+    list(APPEND libdeflate_sources "${mem3_libdeflate_SOURCE_DIR}/lib/arm/cpu_features.c")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    list(APPEND libdeflate_sources "${mem3_libdeflate_SOURCE_DIR}/lib/x86/cpu_features.c")
 endif()
-add_library(mem3_libdeflate STATIC ${libdeflate_sources}
-    "${mem3_libdeflate_SOURCE_DIR}/lib/${libdeflate_cpu}/cpu_features.c")
+add_library(mem3_libdeflate STATIC ${libdeflate_sources})
 target_include_directories(mem3_libdeflate SYSTEM PUBLIC "${mem3_libdeflate_SOURCE_DIR}")
 set_target_properties(mem3_libdeflate PROPERTIES OUTPUT_NAME deflate
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/libdeflate")
@@ -162,11 +162,20 @@ set(mem3_tier_flags_avx -mavx -mpopcnt)
 set(mem3_tier_flags_avx2 -mavx -mavx2 -mpopcnt)
 set(mem3_tier_flags_avx512bw -mavx -mavx2 -mavx512f -mavx512bw -mpopcnt)
 set(mem3_definitions ENABLE_PREFETCH V17=1 MATE_SORT=0 USE_MIMALLOC=1)
-if(APPLE)
+if(mem3_neon_SOURCE_DIR)
     list(APPEND mem3_definitions APPLE_SILICON=1 __SSE__=1 __SSE2__=1 __SSE3__=1 __SSSE3__=1
         __SSE4_1__=1 __SSE4_2__=1 CACHE_LINE_BYTES=128)
 endif()
 function(mem3_core target source_dir)
+    # Both native builds use the corrected MEM2 coordinate. Leave the upstream
+    # test executable untouched so it still exposes the old compatibility bug.
+    if(NOT source_dir STREQUAL "${generated}/upstream-src")
+        file(READ "${mem3_SOURCE_DIR}/src/compat_target.cpp" compat)
+        mem3_seam(compat
+            "/* .sa_sentinel_drop_offset */ 1,     /* bwa-mem2 call_one_step sets sa_entry = 0 */"
+            "/* .sa_sentinel_drop_offset */ 0,")
+        file(WRITE "${source_dir}/compat_target.cpp" "${compat}")
+    endif()
     list(TRANSFORM mem3_names PREPEND "${source_dir}/" OUTPUT_VARIABLE sources)
     list(TRANSFORM sources APPEND ".cpp")
     list(TRANSFORM mem3_c_names PREPEND "${source_dir}/" OUTPUT_VARIABLE c_sources)
@@ -177,7 +186,7 @@ function(mem3_core target source_dir)
     target_include_directories(${target} SYSTEM PUBLIC "${source_dir}")
     target_compile_options(${target} PRIVATE -O3 -UNDEBUG
         $<$<COMPILE_LANGUAGE:CXX>:-fpermissive> -w)
-    if(APPLE)
+    if(mem3_neon_SOURCE_DIR)
         target_include_directories(${target} SYSTEM PUBLIC "${mem3_neon_SOURCE_DIR}")
     else()
         target_compile_options(${target} PRIVATE -mavx2)
@@ -206,6 +215,11 @@ function(mem3_core target source_dir)
     endif()
     set_target_properties(${target} PROPERTIES INTERPROCEDURAL_OPTIMIZATION ${WGSE_MEM3_LTO})
 endfunction()
+
+if(WGSE_MEM3_COMPACT_ONLY)
+    add_subdirectory(compact)
+    return()
+endif()
 
 # A patched copy of src/: main() becomes a function of the wrapper, and @PG VN gains
 # a -wgse-<version> suffix.
@@ -352,7 +366,11 @@ if(BUILD_TESTING)
         PASS_REGULAR_EXPRESSION "^wgse-bwa-mem3 [0-9.]+; bwa-mem3 [0-9.]+\n$")
     add_test(NAME bwa_mem3_smoke COMMAND "${PROJECT_SOURCE_DIR}/tests/smoke.sh"
         $<TARGET_FILE:wgse-bwa-mem3> "${CMAKE_CURRENT_BINARY_DIR}/smoke" metal)
-    # Unmodified upstream sources, to check that wgse-bwa-mem3 changes no alignment.
+    add_test(NAME bwa_mem3_mem2_contig_start COMMAND python3
+        "${PROJECT_SOURCE_DIR}/tests/test_mem2_contig_start.py"
+        $<TARGET_FILE:wgse-bwa-mem3> "${CMAKE_CURRENT_BINARY_DIR}/contig-start"
+        --compat=bwa-mem2)
+    # Unmodified upstream sources for parity checks.
     set(upstream_src "${generated}/upstream-src")
     file(COPY "${mem3_SOURCE_DIR}/src/" DESTINATION "${upstream_src}")
     file(WRITE "${upstream_src}/version.h" "#define PACKAGE_VERSION \"${MEM3_VERSION}\"\n")

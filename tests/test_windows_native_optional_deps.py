@@ -19,6 +19,7 @@ from tests.http_server import serving
 from tests.test_alignment_commands import _programs, _samtools, _short_reads
 from wgsextract_cli import api
 from wgsextract_cli.core.process_registry import proc_registry
+from wgsextract_cli.core.runtime_discovery import runtime_on_path
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -105,7 +106,10 @@ def test_windows_installer_only_needs_pixi() -> None:
     ):
         assert retired not in installer
     assert "msys2" not in prereqs.lower()
-    assert 'pixi run --manifest-path "%SCRIPT_DIR%pixi.toml" deps-check' in installer
+    assert (
+        'pixi run --environment default --manifest-path "%SCRIPT_DIR%pixi.toml" deps-check'
+        in installer
+    )
 
 
 def _test_conda(message: str) -> bytes:
@@ -187,7 +191,7 @@ def _pixi_host_platform(pixi: str) -> str:
 def test_1860_windows_installer_retries_with_the_original_digest(
     tmp_path: Path, response: str
 ) -> None:
-    pwsh = shutil.which("powershell" if sys.platform == "win32" else "pwsh")
+    pwsh = runtime_on_path("powershell" if sys.platform == "win32" else "pwsh")
     pixi = shutil.which("pixi")
     if not pwsh or not pixi:
         pytest.skip("PowerShell and Pixi are required")
@@ -321,7 +325,7 @@ packages:
 
 
 def test_pixi_bootstrap_sha256_fails_closed(tmp_path: Path) -> None:
-    pwsh = shutil.which("pwsh") or shutil.which("powershell")
+    pwsh = runtime_on_path("pwsh", "powershell")
     if not pwsh:
         pytest.skip("PowerShell is not installed")
     payload = tmp_path / "pixi.exe"
@@ -381,7 +385,7 @@ try {{
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")
 def test_pixi_user_path_preserves_variables_and_deduplicates(tmp_path) -> None:
-    pwsh = shutil.which("pwsh") or shutil.which("powershell")
+    pwsh = runtime_on_path("pwsh", "powershell")
     if not pwsh:
         pytest.skip("PowerShell is not installed")
     bootstrap = (ROOT / "scripts/bootstrap_windows_prereqs.ps1").read_text(

@@ -13,14 +13,13 @@ Operations raise ``CommandFailed`` (carrying the failed ``Result``) unless
 called with ``check=False``. They accept a ``progress`` callback and a
 ``CancelToken``. Operations that write files or run long run one at a time
 per process; quick read-only ones (``inspect``, ``microarray identify``, ``lookup variant``,
-``library facts``, ``library list``, ``library show``, ``library scan``,
-``library examples``, ``ref status``, ``ref list``, ``data status``,
+``library facts show``, ``library list``, ``library show``, ``library scan``,
+``library examples list``, ``ref status``, ``ref list``, ``data status``,
 ``data list``, ``data recheck``, ``report diff``, ``tools check``,
 ``tools list``)
 may run on several threads at once, each call with its own result, progress,
 cancellation and settings, unless asked to save files (``inspect`` with
-``detailed`` or ``table_format``, ``library examples`` with ``download``,
-``install`` or ``delete``, ``ref list`` with ``remote_sizes``,
+``detailed`` or ``table_format``, ``ref list`` with ``remote_sizes``,
 ``data recheck`` with ``online``),
 which makes them one at a time too. They write the same
 output files and manifests as the CLI but print nothing to stdout: the
@@ -130,9 +129,11 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "InspectParams": ("._specs.inspect", "InspectParams"),
     "IssueReport": ("wgsextract_cli.core.issue_report", "IssueReport"),
     "LibraryAddParams": ("._specs.library", "LibraryAddParams"),
-    "LibraryExamplesParams": ("._specs.library", "LibraryExamplesParams"),
+    "LibraryExamplesGetParams": ("._specs.library", "LibraryExamplesGetParams"),
+    "LibraryExamplesListParams": ("._specs.library", "LibraryExamplesListParams"),
+    "LibraryExamplesRemoveParams": ("._specs.library", "LibraryExamplesRemoveParams"),
     "LibraryFactsDetectSexParams": ("._specs.library", "LibraryFactsDetectSexParams"),
-    "LibraryFactsParams": ("._specs.library", "LibraryFactsParams"),
+    "LibraryFactsShowParams": ("._specs.library", "LibraryFactsShowParams"),
     "LibraryFactsSetParams": ("._specs.library", "LibraryFactsSetParams"),
     "LibraryFactsUnsetParams": ("._specs.library", "LibraryFactsUnsetParams"),
     "LibraryImportParams": ("._specs.library", "LibraryImportParams"),
@@ -193,12 +194,13 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "SignCreateParams": ("._specs.sign", "SignCreateParams"),
     "SignVerifyParams": ("._specs.sign", "SignVerifyParams"),
     "ToolsCheckParams": ("._specs.tools", "ToolsCheckParams"),
-    "ToolsInstallParams": ("._specs.tools", "ToolsInstallParams"),
+    "ToolsGetParams": ("._specs.tools", "ToolsGetParams"),
     "ToolsListParams": ("._specs.tools", "ToolsListParams"),
     "ToolsModelClair3OnnxParams": (
         "._specs.tools_model_clair3_onnx",
         "ToolsModelClair3OnnxParams",
     ),
+    "ToolsModelDeepvariantParams": ("._specs.tools", "ToolsModelDeepvariantParams"),
     "ToolsNeedsParams": ("._specs.tools", "ToolsNeedsParams"),
     "ToolsReadyParams": ("._specs.tools", "ToolsReadyParams"),
     "ToolsRemoveParams": ("._specs.tools", "ToolsRemoveParams"),

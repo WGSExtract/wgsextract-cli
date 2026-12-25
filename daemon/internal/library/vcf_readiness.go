@@ -194,7 +194,7 @@ func readVariantVerdictsFile(ctx context.Context, path string, isOnlineOnly func
 
 // variantVerdictKeyWithTime matches library_variant_facts.py:_key(path, stamp):
 // sha256(b"vcf-end-v2\0" + os.fsencode(path.resolve()) + b":" + repr(stamp).encode()).hexdigest().
-// Uses uint64 Dev/Ino so high-bit Windows NTFS file IDs match Python's unsigned os.stat().st_ino.
+// Preserve unsigned volume IDs and the complete Windows FileIdInfo inode.
 func variantVerdictKeyWithTime(path string, stamp FileStamp, timeNs int64) string {
 	resolved := path
 	if r, err := filepath.EvalSymlinks(path); err == nil && r != "" {
@@ -202,7 +202,11 @@ func variantVerdictKeyWithTime(path string, stamp FileStamp, timeNs int64) strin
 	} else if abs, err := filepath.Abs(path); err == nil && abs != "" {
 		resolved = filepath.Clean(abs)
 	}
-	stampRepr := fmt.Sprintf("(%d, %d, %d, %d, %d)", stamp.Dev, stamp.Ino, stamp.Size, stamp.MtimeNs, timeNs)
+	inode, ok := stamp.PythonInode()
+	if !ok {
+		return ""
+	}
+	stampRepr := fmt.Sprintf("(%d, %s, %d, %d, %d)", stamp.Dev, inode, stamp.Size, stamp.MtimeNs, timeNs)
 	var buf bytes.Buffer
 	buf.WriteString("vcf-end-v2\x00")
 	buf.WriteString(resolved)
@@ -222,6 +226,9 @@ func variantVerdictKey(path string, stamp FileStamp) string {
 }
 
 func (s VariantVerdictsSnapshot) lookupForStamp(path string, stamp FileStamp) (VariantVerdict, bool) {
+	if _, known := stamp.PythonInode(); !known {
+		return VariantVerdict{}, false
+	}
 	if v, ok := s.Verdicts[variantVerdictKey(path, stamp)]; ok {
 		return v, true
 	}

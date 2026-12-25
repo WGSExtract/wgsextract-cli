@@ -110,6 +110,9 @@ if sys.platform == "win32":
     _drive_type = _kernel32.GetDriveTypeW
     _drive_type.argtypes = (wintypes.LPCWSTR,)
     _drive_type.restype = wintypes.UINT
+    _query_dos_device = _kernel32.QueryDosDeviceW
+    _query_dos_device.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+    _query_dos_device.restype = wintypes.DWORD
     _file_information = _kernel32.GetFileInformationByHandleEx
     _file_information.argtypes = (
         wintypes.HANDLE,
@@ -199,6 +202,26 @@ if sys.platform == "win32":
             raise OSError(errno.ELOOP, "A link or junction is on the way", name)
         raise ctypes.WinError(_dos_error(status))
 
+    def _volume_device_root(name: str) -> str | None:
+        """Root of the volume device behind a drive root (``\\??\\C:\\``), else None.
+
+        SUBST drives and network redirectors map to a longer path that may
+        itself cross a link, so only a single device name is accepted.
+        """
+        drive = name.removeprefix("\\??\\").removesuffix("\\")
+        if name != f"\\??\\{drive}\\" or len(drive) != 2 or drive[1] != ":":
+            return None
+        buffer = ctypes.create_unicode_buffer(1024)
+        if not _query_dos_device(drive, buffer, len(buffer)):
+            return None
+        # The value stops at the first string, which is the current mapping.
+        device = buffer.value.removeprefix("\\Device\\")
+        if buffer.value != f"\\Device\\{device}" or (
+            _invalid_component(device) or ";" in device
+        ):
+            return None
+        return f"\\Device\\{device}\\"
+
     def _create(
         name: str,
         parent: int | None,
@@ -267,6 +290,23 @@ if sys.platform == "win32":
         )
         if status >= 0:
             return value
+        if parent is None and status & 0xFFFFFFFF == _STATUS_REPARSE_POINT_ENCOUNTERED:
+            # Windows build 17763 (Server 2019, Windows 10 1809) counts the drive
+            # letter's own Object Manager link as a reparse. Open the volume device
+            # it names instead, still with OBJ_DONT_REPARSE.
+            device_root = _volume_device_root(name)
+            if device_root is not None:
+                return _create(
+                    device_root,
+                    None,
+                    access=access,
+                    disposition=disposition,
+                    options=options,
+                    attributes=attributes,
+                    sharing=sharing,
+                    ignore_case=ignore_case,
+                    retry_reparse=retry_reparse,
+                )
         # Only a single name relative to an already-open parent is eligible:
         # FILE_OPEN_REPARSE_POINT protects the final component, not ancestors.
         # Exclusive creation (O_CREAT|O_EXCL -> _FILE_CREATE) must never retry

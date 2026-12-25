@@ -190,3 +190,24 @@ test("formatTechnicalMeta and formatJobErrorSummary format concise diagnostics",
   assert.equal(routeHref("/next/jobs/abc-1#log"), "/next/jobs/abc-1#log");
   assert.equal(routeHref("/next/jobs/abc-1?view=full#log"), "/next/jobs/abc-1?view=full#log");
 });
+
+test("#3007 rerun and job-card repair advice stays localized and links Setup", async () => {
+  const { recoveryLink } = await import("../src/jobs/details.ts");
+  const { activeLocale, setLocale, message } = await import("../src/locale.ts");
+  const previous = activeLocale();
+  try {
+    setLocale("fr");
+    const raw = "Run Setup again to repair the saved WGS Extract environment.";
+    const error = describeJobActionError(new JobRequestError(503, "setup_required", undefined, raw), {
+      fallback: "Fallback",
+    });
+    assert.equal(error.title, message("app.nextSetup.failed"));
+    assert.equal(error.detail, undefined);
+    assert.equal(recoveryLink(error.code)?.href, "/next/setup");
+    const summary = formatJobErrorSummary({ status: "failed", error: { code: "setup_required", message: raw } });
+    assert.ok(summary?.startsWith(message("app.nextSetup.failed")));
+    assert.ok(!summary?.includes(raw));
+  } finally {
+    setLocale(previous);
+  }
+});

@@ -8,9 +8,14 @@ import sys
 from pathlib import Path
 
 if __package__ in {None, ""}:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    # Keep the checkout behind the standard library under isolated Python.
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
 
-from scripts.ci_certifications import RELEASE_MACOS, CertificationTestFailure  # noqa: E402
+from scripts.ci_certifications import (  # noqa: E402
+    MACOS_PR_LAYERS,
+    RELEASE_MACOS,
+    CertificationTestFailure,
+)
 from scripts.ci_certify import (  # noqa: E402
     generic_commands,
     git,
@@ -46,7 +51,7 @@ def execute(
     base: str,
     name: str,
     platform: str,
-    workers: int,
+    workers: int | None,
     *,
     prepared_only: bool = False,
 ) -> tuple[int, int]:
@@ -97,9 +102,15 @@ def execute(
             setup_selected=setup_checks(head.paths),
         )
     )
-    outcome = run_layer_result(name, commands, sha, workers, stream_output=True)
+    outcome = run_layer_result(
+        name, commands, sha, workers, stream_output=True, clean_pytest_env=True
+    )
     verify_checkout(sha, platform)
     return outcome.pytest_count, outcome.duration_s
+
+
+# Capability marker read by newer bootstraps before invoking historical heads.
+AUTO_WORKERS_PROTOCOL = 1
 
 
 def main() -> int:
@@ -109,7 +120,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("sha", "base", "layer", "platform"):
         parser.add_argument(argument)
-    parser.add_argument("workers", type=int)
+    parser.add_argument(
+        "workers", type=lambda value: None if value == "auto" else int(value)
+    )
     parser.add_argument("--prepared-only", action="store_true")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--weights-url", default="")
@@ -145,6 +158,10 @@ def main() -> int:
                     stream_output=True,
                 )
             result["summary"] = summary
+        elif name in MACOS_PR_LAYERS.values():
+            from scripts.ci_macos_pr_build import run_build
+
+            result["artifact"] = run_build(sha, name.split("/")[1])
         else:
             if name not in {platform, "generic"}:
                 raise ValueError(f"Unsupported remote layer {name}")

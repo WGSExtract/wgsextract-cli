@@ -68,6 +68,12 @@ Sorting retains these tags. Long reads from a BAM/CRAM keep its read groups'
 descriptions (`DS`, where Dorado names its `basecall_model` and
 `modbase_models`, and PacBio its `READTYPE`) in the new read group, so
 `call small --caller clair3` can still choose its model from them.
+For PacBio FASTQs, `--platform clr` records `READTYPE=SUBREAD` and
+`--platform hifi` records `READTYPE=CCS`. Detected PacBio FASTQs get no `READTYPE`.
+`call small --caller deepvariant` chooses its PACBIO model only when every read
+group says `READTYPE=CCS`. It refuses any `READTYPE=SUBREAD` (CLR) read group,
+even with `--pacbio`, a platform override or another platform's reads; split those reads out with `samtools split`. If read groups
+name no type, pass `--pacbio` for reads you know are HiFi.
 FASTQ input first passes through `samtools import -T MM,ML,MN,pi`, so ordinary
 ONT `runid`/channel comments do not become invalid SAM fields with `-y`.
 Realignment streams single-end tagged FASTQ instead
@@ -203,23 +209,39 @@ the input (default `4G`; `0` aligns in one pass):
 - Each chunk's primary reads (those starting in its regions, planned from the
   `.crai` or the BAM's `.bai`) are aligned and sorted on their own, then split
   into about 24 groups of the output's contigs. Unplaced unmapped reads form
-  a chunk and a group of their own. The minimap2 index is built once, beside
-  the output.
+  a chunk and a group of their own. The command uses a verified saved minimap2 index
+  when available. Otherwise it builds one private index beside the output.
 - When every chunk is done, each group is sorted across the chunks and
   appended to the output, and its pieces are deleted.
 - Work lives in `<output>.chunks/`, and `state.json` there records each
   finished chunk and appended group. An interrupted or cancelled run
-  resumes at its first unfinished chunk or group. Changing the input,
-  reference, format, `--chunk-size`, minimap2 build, CRAM decoding settings,
-  or read extraction settings starts the chunks over. `--no-resume` and
-  `--force` also start over. A rerun that aligns in one pass removes the directory.
+  resumes at its first unfinished chunk or group. Adding or removing a saved
+  index does not invalidate completed work. Provenance lists the index form
+  for each chunk in order (`minimap2_chunk_indexes`). Installing a native build does not switch an
+  interrupted run away from upstream minimap2. If the input, reference,
+  minimap2 or samtools version, or settings no longer match, or a one-pass
+  run would replace completed chunks, WGS Extract stops and keeps the work,
+  including an assembled file awaiting indexing. Restore the original input,
+  reference, tool versions and settings to resume. To discard that work,
+  use `--force-step align` to restart alignment, or `--no-resume` or
+  `--force` to restart the whole run.
 - The records are the same as a single pass's, in the same order. Only the
   header differs: minimap2's `@PG` names the index, and there is no
   `samtools sort` `@PG`.
 
+**Before updating from v0.17.2:** finish interrupted chunked runs in that
+version first. Its version 3 chunk files cannot be resumed with the newer
+version 4 format, which uses BAM for intermediate groups. WGS Extract stops and reports how many
+chunks and groups it would redo. Use `--force` or `--no-resume` only if you
+want to discard that work. Completed `reads realign` journals
+from v0.17.2 still work. Version 4 chunks can resume with or without a saved
+minimap2 index. If a development build from before this check stopped after assembling the whole
+BAM or CRAM, a newer version leaves that file unchanged and asks for a restart:
+the saved progress holds only its size, which cannot prove what the file contains.
+
 Temporary space is then about the largest chunk's sort spills, or the
-largest group's. The output directory needs the output, plus the index
-(about 7.5 GB for hs38) while aligning, plus the largest group while
+largest group's. The output directory needs the output, plus a private index
+(about 7.5 GB for hs38) when no saved index is used, plus the largest group while
 assembling. The preflight checks this, sized from the index, and counts what
 an interrupted run already wrote as done.
 These still align in one pass:
@@ -249,9 +271,13 @@ wgsextract reads realign \
 - The output goes to the current folder unless `--outdir` says otherwise.
 - Chunks and resuming work as for a local file. The step journal recognises
   the input by the server's `ETag` or `Last-Modified`, so a rerun skips an
-  unchanged input and redoes a changed one. A server sending neither gets no
-  reuse: a rerun starts over.
-- A dropped connection fails the chunk it was in; rerun to resume there.
+  completed alignment for an unchanged input. If the server sends neither
+  header, WGS Extract cannot verify that the input is unchanged. It cannot
+  resume completed chunks and stops rather than discarding them. Use
+  `--force-step align` to start the alignment over. Without completed chunks
+  to protect, a rerun starts over automatically.
+- A dropped connection fails the chunk it was in. If the input can be
+  verified, rerun to resume there.
   Failing to download the index stops the run too. Only a missing index
   (404, or S3's 403) makes the run align in one pass.
 - The URL must be public: one with a query string or credentials (a signed
@@ -313,7 +339,7 @@ Nanopore devices.
 
 WGS Extract installs Dorado 2.2.0 once you accept that licence: the Tools
 page's Install button asks first, or run
-`wgsextract tools install dorado --accept-license`. Without
+`wgsextract tools get dorado --accept-license`. Without
 `--accept-license` the command shows the licence and downloads nothing. It
 downloads ONT's official release for Linux x64 (about 3.5 GB) or ARM64
 (1.8 GB; ONT's default CUDA 12 build), Apple silicon Macs (52 MB) or
@@ -413,7 +439,7 @@ refuses missing/unpatched packages or unavailable PyTorch MPS, even with
 `--no-preflight`, rather than falling back or installing anything. On Apple
 Silicon, run `pixi install -e clair3-mps` to install the pinned 2.0.5 MPS package
 ([release and pin](../native/clair3/README.md#packaging-and-release)).
-Its patch needs porting to 2.0.6, so MPS does not include that release's fixes.
+The released MPS package does not include Clair3 2.0.6's fixes.
 Models are resolved and checked the same way as on the CPU; the MPS package
 redistributes **no weights** (ONT Rerio's licence is research-only).
 This is the WGSE-patched build; [upstream MPS support](https://github.com/WGSExtract/wgsextract-cli/issues/985)
@@ -454,6 +480,38 @@ The paired whole-genome outputs were not identical: two VCF variant keys
 Some records with matching keys had different QUAL or annotations.
 MPS emitted one extra gVCF reference record; the other reference records
 matched in every column.
+
+#### Clair3 2.0.6 MPS candidate
+
+On Apple Silicon, paired CPU and MPS runs on public HG002 chr20:10–11 Mb
+used the same Clair3 2.0.6 native library and `r1041_e82_400bps_sup_v410`
+weights. All 1,819 VCF and 34,206 gVCF record keys matched. GT, FILTER,
+AF, AD, DP, PL and INFO matched, including the five previously recorded
+AF corrections. Ten sites differed in QUAL (maximum 0.97) and two in GQ
+(maximum 1). The same sites differed in both VCF and gVCF.
+
+| chr20 position (1-based) | REF>ALT | CPU / MPS QUAL | CPU / MPS GQ |
+|---:|:---:|---:|---:|
+| 10,005,695 | A>G | 30.45 / 30.44 | 30 / 30 |
+| 10,096,627 | A>G | 72.25 / 73.22 | 72 / 73 |
+| 10,117,874 | A>G | 31.23 / 31.22 | 31 / 31 |
+| 10,121,600 | T>C | 30.56 / 30.57 | 30 / 30 |
+| 10,391,809 | T>C | 26.98 / 26.99 | 26 / 26 |
+| 10,449,208 | T>G | 30.19 / 30.18 | 30 / 30 |
+| 10,476,141 | A>G | 70.79 / 71.45 | 70 / 71 |
+| 10,498,221 | A>G | 32.58 / 32.59 | 32 / 32 |
+| 10,520,625 | T>G | 29.34 / 29.33 | 29 / 29 |
+| 10,633,647 | A>G | 26.85 / 26.86 | 26 / 26 |
+
+At the two sites with GQ changes, the full-alignment model's selected
+float32 probability was two representable steps higher on MPS. At
+10,096,627 the probabilities were 0.9999994039535522 and
+0.9999995231628418; at 10,476,141 they were 0.9999991655349731 and
+0.9999992847442627. Substituting those probabilities into Clair3's
+`10 - 10 log10((1 - p + 1e-10) / (p + 1e-10))` score reproduced both
+QUAL differences. The score amplifies small probability differences near
+one. This check does not identify which inference operation contributed
+the difference or establish a bound for other samples.
 
 On **x86-64 Linux**, `call small --caller clair3 --gpu` runs its neural networks on an NVIDIA
 GPU from HKU's CUDA image of Clair3
@@ -693,9 +751,9 @@ PacBio input gets a long-read caller too, whether detected (read group
 HiFi reads get pbsv's CCS thresholds; detected subreads (CLR, every read group's
 `DS` naming `READTYPE=SUBREAD`) keep its defaults, as does an explicit
 `--caller pbsv` unless `--ccs` is added. When neither pbsv nor
-Sniffles is installed, `call sv` stops and names the `pacbio` Pixi environment
-that provides them, rather than silently falling back to Delly; it never
-installs them. Pass `--caller delly` to use Delly anyway. The result manifest's
+Sniffles is installed, `call sv` stops and names the `pacbio` Pixi environment,
+which provides Sniffles, and pbsv on Linux x64 only, rather than silently
+falling back to Delly; it never installs them. Pass `--caller delly` to use Delly anyway. The result manifest's
 `caller` metric names the tool and `caller_reason` says why it was chosen (for
 example `detected PacBio HiFi reads`, `--pacbio`, or `--caller`).
 
@@ -940,6 +998,10 @@ wgsextract call phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa
   `phased_pct`, `phase_blocks` and `block_n50_bp` (block span = last minus
   first phased position, as `whatshap stats` measures it).
 - Linux and macOS only. LongPhase has no Intel-Mac build; WhatsHap is used there.
+  On Linux ARM64 the packaged LongPhase 2.1.1 (build `h02b7777_0`) never
+  finishes reading its options, so WGS Extract doesn't offer or run it
+  ([#2971, LongPhase ARM64 option parsing](https://github.com/WGSExtract/wgsextract-cli/issues/2971));
+  use `--phaser whatshap`.
 
 Measured on HG002 against the GIAB v4.2.1 phased benchmark
 (`whatshap compare`, all assessed pairs), 4 cores:

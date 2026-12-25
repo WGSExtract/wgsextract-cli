@@ -195,6 +195,22 @@ bwa-mem2 where it used to pick bwa, and a re-run gives a different BAM; it
 logs when it does. To compare runs, pin the aligner with `--aligner bwa` (or
 `--aligner bwa-mem2`).
 
+### Compact bwa-mem3
+
+On Linux x86-64 with AVX2, Linux ARM64 and Apple silicon, you can
+[build or package the optional CPU mapper](../native/bwa-mem3/compact/README.md)
+and put `wgse-bwa-mem3-compact` on `PATH`. It isn't in the default install.
+Keep the standard stride-8 bwa-mem3 or bwa-mem2 index.
+
+`reads align` and `reads realign` keep stock bwa-mem3 when it fits.
+When it doesn't, they can use compact for `--aligner bwa-mem3` or in
+place of `bwa` (including when `auto` chooses `bwa`). The estimate must
+fit available RAM, including sorting and duplicate marking. If neither
+build fits, an explicit request with compact installed stops before
+mapping; otherwise the usual BWA selection continues. `--native-aligners off`
+disables compact. It doesn't support `--fast`, bwa-mem2 output or GPU mapping.
+See [measured memory and time](memory-profile-16gb.md#compact-bwa-mem3).
+
 ### bwa-mem3 on Linux
 
 [bwa-mem3](https://github.com/fg-labs/bwa-mem3) writes bwa's exact
@@ -203,10 +219,12 @@ bwa-mem2's index without its `.0123` file, several times faster. Bioconda's
 build needs a newer htslib than the default environment's samtools, so it has
 its own environment; install it with `pixi install --locked -e bwa-mem3` (Linux
 and macOS). On Linux, when it is installed and the reference has bwa-mem2's
-index, `reads align` and `reads realign` run it in place of bwa or bwa-mem2 (whichever
-`--aligner` or `auto` chose), under the same memory rules as `wgse-bwa-mem3` on
-a Mac ([Apple Silicon](#apple-silicon-metal)): in bwa's place its pipeline must
-fit the RAM available, so on 16 GB computers bwa usually runs. Ultima reads keep
+index, `reads align` and `reads realign` run it in place of bwa, under the same
+memory rules as `wgse-bwa-mem3` on
+a Mac ([Apple Silicon](#apple-silicon-metal)): its pipeline must
+fit the RAM available, so on 16 GB computers bwa usually runs. It doesn't run in
+bwa-mem2's place because it can misplace reads near the start of the first
+reference sequence; `wgse-bwa-mem3` 0.4.2 or later does. Ultima reads keep
 BWA. `--native-aligners off` (or `native_aligners = "off"`) turns this off. A
 bwa-mem3 older than 0.16.0, or one whose `bwa-mem3 version` fails, raises the
 `native_aligner_unusable` warning and bwa or bwa-mem2 runs. The result manifest
@@ -215,7 +233,8 @@ records `native_aligner` `bwa-mem3` and `bwa_mem3_mode`, as on a Mac.
 **Measured** with `wgsextract reads align` on the first 5M HG002 read pairs (30x
 NovaSeq) on hs38, 16 threads, BAM output, two rounds in reversed order, on
 Azure 16-vCPU, 64 GiB VMs with Ubuntu 24.04. The records were the same with and
-without bwa-mem3 (SHA-256 of `samtools view`, 10,062,598 records):
+without bwa-mem3 (SHA-256 of `samtools view`, 10,062,598 records). The
+`--aligner bwa-mem2` columns predate the restriction above:
 
 | Computer | `--aligner bwa` | with bwa-mem3 | `--aligner bwa-mem2` | with bwa-mem3 |
 | :--- | ---: | ---: | ---: | ---: |
@@ -236,7 +255,8 @@ with an error that says so.
 On Linux x86-64, WGS Extract's `wgse-bwa-mem3` 0.4.0 or later (bwa-mem3 0.16.0
 without that allocator, from the `linux-aligners-*` prereleases; see
 [native/README.md](../native/README.md#wgse-bwa-mem3-on-linux-x86-64)) stands
-in the same way, ahead of Bioconda's, when it's on `PATH`. It runs
+in the same way, ahead of Bioconda's, when it's on `PATH`, and from 0.4.2 for
+bwa-mem2 too. It runs
 `--backend auto`: on an NVIDIA GPU when its capabilities report
 `cuda_available` (**experimental**: seeding, seed extension and mate rescue),
 otherwise on the CPU, with the same records either way. The manifest records
@@ -859,10 +879,14 @@ WGS Extract publishes its own builds of four aligners for Apple Silicon Macs:
 (bwa-mem3 0.16.0) and `wgse-minimap2` (minimap2 2.31). Each writes the same
 alignments as its upstream release and reads the same index files; `wgse-bwa`,
 `wgse-bwa-mem2` and `wgse-bwa-mem3` can run some of the work on the Metal GPU.
-Install them as the [Installing](../native/README.md#installing) section of
-`native/README.md` describes; WGS Extract doesn't install them.
+On macOS 13 or later, WGS Extract looks first on `PATH`, then in the active
+Pixi environment for `wgse-bwa`, `wgse-bwa-mem3` and `wgse-minimap2`.
+The default installation does not yet include these packages. You can use
+one without installing the others. `wgse-bwa-mem2` is a [separate download](../native/README.md#installing):
+it can change the [automatic choice](#automatic-short-read-selection) between
+bwa and bwa-mem2. The other three builds do not make that choice.
 
-When one is on `PATH`, `reads align` and `reads realign` run it in place of bwa, bwa-mem2
+When one is installed, `reads align` and `reads realign` run it in place of bwa, bwa-mem2
 or minimap2 (`native_aligners = "auto"`, the default; `--native-aligners off`
 or `native_aligners = "off"` in `config.toml` turns this off). The upstream
 aligner is still needed: it builds missing indexes. Each run asks the build for
@@ -877,7 +901,8 @@ the check, or is older than the oldest supported release, raises the
   11 GiB of memory against 6 and 11.5 GiB. So when the reference has that
   index, `wgse-bwa-mem3` runs in place of bwa or bwa-mem2 (whichever
   `--aligner` or `auto` chose) in the matching `--compat` mode, if its
-  pipeline fits:
+  pipeline fits. Only 0.4.2 or later runs in bwa-mem2's place: older builds can
+  misplace reads near the start of the first reference sequence.
   - In bwa's place it needs more memory than bwa, so the alignment's memory
     estimate with it must fit the RAM available when the run starts (and the
     Mac's RAM less 2 GiB). On 8 to 16 GB Macs `wgse-bwa` usually runs instead.
@@ -963,8 +988,9 @@ the check, or is older than the oldest supported release, raises the
   - `wgsextract ref index --dense-sa --ref <fasta>` builds it with `wgse-bwa
     densify-sa` (it shows the disk it will take first; `--interval 8`, `4` or
     `2` makes a larger file with shorter walks; on x86 Linux interval 8 wasn't
-    clearly faster than 16), `--list` shows the FASTA's files and the
-    one `wgse-bwa` would read here, and `--delete` removes them.
+    clearly faster than 16). `wgsextract ref list --dense-sa --ref <fasta>`
+    shows the FASTA's files and the one `wgse-bwa` would read here, and
+    `wgsextract ref remove --dense-sa --ref <fasta>` removes them.
   - `reads align` and `reads realign` read it with `--dense-suffix-array`, or
     `dense_suffix_array = true` in `config.toml` (`--no-dense-suffix-array`
     turns that off for a run). Otherwise wgse-bwa 0.12.1 or later gets
@@ -972,7 +998,7 @@ the check, or is older than the oldest supported release, raises the
     Production 0.11.0 and 0.12.0 cannot parse that switch: the CLI omits it
     when no side file exists, but refuses alignment if one is present.
     Upgrade to 0.12.1 or delete the side files with
-    `wgsextract ref index --dense-sa --ref <fasta> --delete`;
+    `wgsextract ref remove --dense-sa --ref <fasta>`;
     those older builds cannot safely honor the opt-in setting.
     The memory estimate counts the file as index memory (with the GPU it
     replaces the denser sample the GPU
@@ -989,7 +1015,7 @@ the check, or is older than the oldest supported release, raises the
 
 `--aligner bwa-mem3` asks for bwa-mem3 itself: `wgse-bwa-mem3` on Apple
 Silicon, else (or with `--native-aligners off`) `bwa-mem3` on `PATH`, for
-example from Bioconda on Linux; WGS Extract installs neither, and the run
+example from Bioconda on Linux. The run
 stops if neither is there or the reference lacks bwa-mem2's index. It writes
 bwa's records (`--compat=bwa-mem`). `--fast` (which implies `--aligner
 bwa-mem3`) runs bwa-mem3's speed preset instead, about twice as fast again,
@@ -1145,8 +1171,8 @@ give no meaningful benefit.
   qualification of the **16 GB base M1**; that remains follow-up.
   See [measurements and qualification limits](resource_estimates.md#apple-silicon-cpu-hill-climb).
   Linux ARM64 has a
-  [native CPU build](deepvariant-arm64.md); native Windows has no DeepVariant
-  ([Windows](windows.md)).
+  [native CPU build](deepvariant-arm64.md), and Windows x64 an optional CPU-only
+  one ([Windows](windows.md#deepvariant-on-windows-x64)).
 
 ## Qualification benchmarks
 
@@ -1157,10 +1183,9 @@ complementary truth sets:
 | Benchmark | Reference(s) | What it qualifies |
 | --- | --- | --- |
 | **GIAB HG002 v4.2.1** | GRCh37, GRCh38 | Autosomal small-variant baseline (SNPs and indels) and caller parity across CPU/GPU/native backends. |
-| **GIAB HG002 X/Y (v1.0)** | GRCh37, GRCh38 | Sex-chromosome calling directly: PAR1/PAR2 diploid boundaries and haploid non-PAR chrX/chrY ploidy handling ([caller ploidy](caller-ploidy.md)). |
-| **T2T-HG002 Q100 (v1.1)** | T2T-CHM13v2.0, GRCh38 | Challenging/repetitive regions, T2T-CHM13v2.0 small-variant accuracy, and structural variant calling beyond v4.2.1 confident regions. |
+| **GIAB HG002 X/Y (v1.0)** | GRCh38 | Sex-chromosome calling directly: PAR1/PAR2 diploid boundaries and haploid non-PAR chrX/chrY ploidy handling ([caller ploidy](caller-ploidy.md)). |
+| **GIAB HG002 v5.0q (T2T-HG002 Q100 v1.1 assembly)** | T2T-CHM13v2.0, GRCh38 | Small-variant accuracy in challenging regions beyond the v4.2.1 confident regions. GIAB publishes a separate SV benchmark. |
 
-When re-baselining a caller or native build, record the exact truth-set
-version, reference model, and per-region precision/recall (autosomes, chrX
-PAR/non-PAR, chrY) in the qualification notes alongside wall time and peak
-RSS.
+Use the [HG002 qualification driver](giab-qualification.md) to fetch the
+matching truth and reference and record precision, recall and F1 by region
+and ploidy, alongside wall time and peak RSS.

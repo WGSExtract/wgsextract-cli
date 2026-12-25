@@ -3,6 +3,7 @@ from __future__ import annotations
 import atexit
 import logging
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -13,11 +14,14 @@ import weakref
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
+from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core import stop
 from wgsextract_cli.core._windows_job import WindowsJob
 from wgsextract_cli.core.download_progress import CancelEvent
+from wgsextract_cli.core.errors import ToolLaunchError
+from wgsextract_cli.core.windows_arm64 import check_windows_arm64_launch
 
 if TYPE_CHECKING:
     import psutil
@@ -36,6 +40,7 @@ _owned_jobs: weakref.WeakKeyDictionary[subprocess.Popen[Any], WindowsJob] = (
 
 
 _MAX_POSIX_PID = 0x7FFFFFFF
+_ERROR_FILENAME_EXCED_RANGE = 206
 
 
 def _valid_posix_pgid(value: Any) -> int | None:
@@ -112,6 +117,77 @@ def _is_reconcilable_handle(process: subprocess.Popen[Any]) -> bool:
     if process in _owned_jobs or process in _owned_groups:
         return True
     return _valid_posix_pgid(getattr(process, "pid", None)) is not None
+
+
+def _long_windows_program(command: Sequence[Any], error: OSError) -> str | None:
+    """The .exe whose own path made CreateProcess refuse ``command``, if any."""
+    if getattr(error, "winerror", None) != _ERROR_FILENAME_EXCED_RANGE or not command:
+        return None
+    from wgsextract_cli.core.windows_native_paths import _long_path
+
+    name: str = os.fspath(command[0])
+    if not PureWindowsPath(name).suffix:
+        name += ".exe"  # CreateProcess adds it too
+    program = os.path.abspath(name) if os.path.dirname(name) else shutil.which(name)
+    # Windows starts batch files through cmd.exe, which parses the command line
+    # itself; their launch must not change.
+    if (
+        program
+        and PureWindowsPath(program).suffix.casefold() == ".exe"
+        and _long_path(program)
+    ):
+        return program
+    return None
+
+
+# The app's scripts import this to tell this launcher from the ones before it,
+# which start a tool on Windows ARM64 without checking it.
+LAUNCH_CHECKS_WINDOWS_ARM64 = True
+
+
+def launch_program[T](
+    launch: Callable[..., T],
+    command: Sequence[Any],
+    *,
+    executable: str | None = None,
+    **kwargs: Any,
+) -> T:
+    """Start an external tool: every launch in the CLI ends here.
+
+    On Windows ARM64 the program is checked first, also when a caller that ran
+    the check itself passes the result as ``executable``. A native program keeps
+    its argv, as tools write argv[0] into their output's headers.
+
+    Also starts a program whose own path is 260 characters or more.
+    CreateProcess can't take such a path from the command line (WinError 206),
+    but accepts it as a separate application name. Only that failure is retried,
+    so every launch that works by itself is unchanged.
+    """
+    words = [str(part) for part in command]
+    if executable is not None:
+        words[:1] = [executable]  # Windows starts this, whatever argv[0] says
+    try:
+        checked = check_windows_arm64_launch(words)
+    except ValueError as error:
+        raise ToolLaunchError(str(error)) from error
+    if executable is not None:
+        # The absolute path that was checked: Windows would search again for a
+        # relative one, and could find another program.
+        executable = checked or words[0]
+    else:
+        executable = checked
+        if words and words[0] != str(command[0]):
+            command = words  # a script, which Windows finds by argv[0]
+    if executable is not None:
+        # Never retry a checked program by searching for argv[0] again.
+        return launch(command, executable=executable, **kwargs)
+    try:
+        return launch(command, **kwargs)
+    except OSError as error:
+        program = _long_windows_program(command, error)
+        if program is None:
+            raise
+    return launch(command, executable=program, **kwargs)
 
 
 class ProcessRegistry:
@@ -217,9 +293,19 @@ class ProcessRegistry:
         *,
         new_group: bool = True,
         factory: Callable[..., subprocess.Popen[Any]] | None = None,
+        private_arguments: bool = False,
         **kwargs: Any,
     ) -> subprocess.Popen[Any]:
         """Start and register a tool before a Windows launcher can spawn children."""
+        from wgsextract_cli.core.windows_native_paths import validate_native_paths
+
+        executable = kwargs.get("executable")
+        validate_native_paths(
+            [executable, *command[1:]] if executable else command,
+            env=kwargs.get("env"),
+            private_arguments=private_arguments,
+            cwd=kwargs.get("cwd"),
+        )
         if (
             not uses_windows_processes()
             or threading.current_thread() is not threading.main_thread()
@@ -282,7 +368,7 @@ class ProcessRegistry:
             with ownership as env:
                 if env is not None:
                     kwargs["env"] = env
-                process = launch(command, **flags, **kwargs)
+                process = launch_program(launch, command, **flags, **kwargs)
                 if new_group:
                     remember_process_group(process)
                 admitted = self.register_process(key, process)
@@ -817,12 +903,14 @@ def run_captured_pipes(
     timeout: float,
     checkpoint: Callable[[], None],
     cwd: str | None = None,
+    executable: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Capture a bounded probe whose wrapper may exit before closing its pipes."""
     checkpoint()
     try:
         with managed_process(
             command,
+            executable=executable,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

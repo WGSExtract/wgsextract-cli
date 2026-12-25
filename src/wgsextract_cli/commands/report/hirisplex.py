@@ -29,8 +29,8 @@ from wgsextract_cli.core.chromosomes import (
     match_chromosome_name,
     strip_chr_prefix,
 )
-from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.hirisplex_panel import PANEL, Marker
 from wgsextract_cli.core.microarray.chm13_indels import likelihood_gq
 from wgsextract_cli.core.microarray.quality import MicroarrayQuality
@@ -57,7 +57,6 @@ from wgsextract_cli.core.variant_files import (
     vcf_index_chromosomes,
     verify_paths_exist,
 )
-from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.variant_sample import subset_vcf_sample
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_samples import header_samples, vcf_sample_index
@@ -411,17 +410,7 @@ def _read_calls(
 
 
 def _indexed_contigs(path: Path) -> list[str]:
-    if contigs := vcf_index_chromosomes(path):
-        return contigs
-    # Older tabix indexes can seek even without the per-contig record
-    # counts required by `bcftools index -s`.
-    if not any(index.is_file() for index in variant_index_candidates(path)):
-        return []
-    if tabix := get_tool_path("tabix"):
-        result = run_command([tabix, "-l", path], capture_output=True, check=False)
-        if not result.returncode:
-            return result.stdout.splitlines()
-    return []
+    return optional_probe(vcf_index_chromosomes, path) or []
 
 
 def _vcf_calls(

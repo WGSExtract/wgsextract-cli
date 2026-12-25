@@ -112,12 +112,19 @@ func (d *OnlineOnlyDisclosure) Clone() *OnlineOnlyDisclosure {
 	}
 }
 
+// AdmittedFolderFailure is internal Python admission provenance, not an HTTP field.
+type AdmittedFolderFailure struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
 // RequestError represents a structured HTTP-mappable error returned by job operations.
 type RequestError struct {
-	Status     int
-	Code       string
-	Message    string
-	OnlineOnly *OnlineOnlyDisclosure
+	AdmittedFolder *AdmittedFolderFailure `json:"-"`
+	Status         int
+	Code           string
+	Message        string
+	OnlineOnly     *OnlineOnlyDisclosure
 }
 
 func (e *RequestError) Error() string {
@@ -921,7 +928,8 @@ func SupportsStepResume(params map[string]any) bool {
 
 var (
 	downloadInstallers = map[string]struct{}{
-		"ref/get": {},
+		"library/examples/get": {},
+		"ref/get":              {},
 	}
 	readsExtractPresets = map[string]struct{}{
 		"mt":       {},
@@ -963,19 +971,13 @@ func IsDownload(op string, params map[string]any) bool {
 		}
 		return true
 	}
-	if op == "library/examples" {
-		if boolParam(params, "test_genome") {
-			return boolParam(params, "install")
-		}
-		return boolParam(params, "download")
-	}
 	return false
 }
 
 // JobDeletesData reports whether op/params delete user or reference data, matching operations.py.
 func JobDeletesData(op string, params map[string]any) bool {
 	switch op {
-	case RemoveSourceOp, ReferenceRemovalOp, "data/remove":
+	case RemoveSourceOp, ReferenceRemovalOp, "data/remove", "library/examples/remove":
 		return true
 	}
 	if boolParam(params, "delete") {
@@ -1140,20 +1142,11 @@ func recipeSelector(op string, params map[string]any) string {
 		if boolParam(params, "quick") {
 			return "quick"
 		}
-	case "library/examples":
+	case "library/examples/list", "library/examples/get", "library/examples/remove":
 		if boolParam(params, "test_genome") {
-			if boolParam(params, "delete") {
-				return "test-genome-delete"
-			}
-			if boolParam(params, "install") {
-				return "test-genome-install"
-			}
-			return "test-genome-status"
+			return "test-genome"
 		}
-		if boolParam(params, "download") {
-			return "download"
-		}
-	case "ref/index":
+	case "ref/index", "ref/list", "ref/remove":
 		if boolParam(params, "dense_sa") {
 			return "dense-sa"
 		}
@@ -2150,6 +2143,10 @@ func computeLogGeneration(f *os.File, deliveredEnd int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !meta.ObjectID().Valid() {
+		return "", errors.New("log file identity is unavailable")
+	}
+	inode := meta.FileIDText()
 	if deliveredEnd < 0 {
 		deliveredEnd = 0
 	}
@@ -2162,11 +2159,11 @@ func computeLogGeneration(f *os.File, deliveredEnd int64) (string, error) {
 	}
 
 	fh := sha256.New()
-	_, _ = fmt.Fprintf(fh, "wgse-log-gen-v2-file\x00%d:%d", meta.Dev, meta.Ino)
+	_, _ = fmt.Fprintf(fh, "wgse-log-gen-v2-file\x00%d:%s", meta.Dev, inode)
 	fileID := hex.EncodeToString(fh.Sum(nil)[:16])
 
 	ph := sha256.New()
-	_, _ = fmt.Fprintf(ph, "wgse-log-gen-v2-prefix\x00%d:%d:%d\x00", meta.Dev, meta.Ino, prefixLen)
+	_, _ = fmt.Fprintf(ph, "wgse-log-gen-v2-prefix\x00%d:%s:%d\x00", meta.Dev, inode, prefixLen)
 	if prefixLen > 0 {
 		prefix := make([]byte, prefixLen)
 		n, rerr := f.ReadAt(prefix, 0)
@@ -2186,7 +2183,7 @@ func computeLogGeneration(f *os.File, deliveredEnd int64) (string, error) {
 	}
 	tailLen := deliveredEnd - tailStart
 	th := sha256.New()
-	_, _ = fmt.Fprintf(th, "wgse-log-gen-v2-tail\x00%d:%d:%d:%d\x00", meta.Dev, meta.Ino, tailStart, tailLen)
+	_, _ = fmt.Fprintf(th, "wgse-log-gen-v2-tail\x00%d:%s:%d:%d\x00", meta.Dev, inode, tailStart, tailLen)
 	if tailLen > 0 {
 		tail := make([]byte, tailLen)
 		n, rerr := f.ReadAt(tail, tailStart)

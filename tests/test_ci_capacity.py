@@ -17,6 +17,7 @@ import pytest
 import yaml
 
 from scripts import ci_admission, ci_capacity, ci_capacity_macos
+from tests.ci_certify_helpers import build_tree
 from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
@@ -479,10 +480,14 @@ def mac_route(
         },
         f"{verifier}?ref={PR_BASE}": {"sha": "trusted"},
         f"{verifier}?ref={PR_HEAD}": {"sha": "trusted"},
+        f"{repo}/git/trees/{PR_BASE}?recursive=1": build_tree(),
+        f"{repo}/git/trees/{PR_HEAD}?recursive=1": build_tree(),
         f"{repo}/commits/{PR_HEAD}/status?per_page=100": {"sha": PR_HEAD},
         f"{repo}/commits/{PR_HEAD}/statuses?per_page=100&page=1": [
             {
                 "context": "local-ci/macos-arm64",
+                "description": f"mini 19233 pytest 872s sha256:{'a' * 64}",
+                "target_url": f"https://github.com/{REPO}/compare/{PR_BASE}...{PR_HEAD}",
                 "state": certificate,
                 "creator": {"login": "certifier"},
                 "url": f"https://api.github.com/{repo}/statuses/{PR_HEAD}",
@@ -678,6 +683,54 @@ def test_1929_standalone_mac_forecasts_follow_ready_workflow_path_filters() -> N
             "!**/*.md",
             *(f"!{p}" for p in excludes),
         }, workflow
+
+
+@pytest.mark.parametrize(
+    ("path", "eligible"),
+    [
+        (".github/actions/setup-pixi/action.yml", False),
+        ("packaging/glimpse2-arm64/recipe.yaml", True),
+    ],
+)
+def test_certified_build_only_releases_its_own_mac_slot(
+    capsys: Any, path: str, eligible: bool
+) -> None:
+    endpoints = mac_route("success", path=path)
+    endpoints[f"repos/{REPO}/git/trees/{PR_BASE}?recursive=1"] = build_tree()
+    endpoints[f"repos/{REPO}/git/trees/{PR_HEAD}?recursive=1"] = build_tree(
+        "" if eligible else ".github/actions"
+    )
+    statuses = endpoints[f"repos/{REPO}/commits/{PR_HEAD}/statuses?per_page=100&page=1"]
+    statuses.append(
+        {
+            **statuses[0],
+            "context": "local-ci/macos/glimpse2/build-arm64",
+            "description": f"mini 45s sha256:log={'a' * 43} art={'b' * 43}",
+        }
+    )
+    fake = FakeActions(snapshot(endpoints=endpoints))
+    _, report, _ = invoke(fake, "--pr", "2", capsys=capsys)
+    assert ("glimpse2.yml" not in report["macos"]["candidate"]) is eligible
+    if not eligible:
+        assert report["macos"]["candidate"]["mimalloc.yml"] == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_slots"),
+    [
+        ("packaging/windows/recipes/bwa/build.sh", 0),
+        ("packaging/glimpse2/recipe.yaml", 0),
+        ("packaging/glimpse2-arm64/recipe.yaml", 1),
+        ("packaging/windows/upstream.yaml", 1),
+    ],
+)
+def test_glimpse2_mac_forecast_requires_arm64_inputs(
+    path: str, expected_slots: int, capsys: Any
+) -> None:
+    fake = FakeActions(snapshot(endpoints=mac_route("success", path=path)))
+    code, report, _ = invoke(fake, "--pr", "2", capsys=capsys)
+    assert code == ci_capacity.OK
+    assert report["macos"]["candidate"].get("glimpse2.yml", 0) == expected_slots
 
 
 @pytest.mark.parametrize(

@@ -22,6 +22,7 @@ from wgsextract_cli.core.alignment.publication import alignment_unindex_candidat
 from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.optional_tools import install_environment, missing_tools
 from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
+from wgsextract_cli.core.process_registry import launch_program
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
@@ -128,7 +129,8 @@ def _gpu() -> str | None:
     smi = shutil.which("nvidia-smi")
     if smi:
         try:
-            result = subprocess.run(
+            result = launch_program(
+                subprocess.run,
                 [smi, "--query-gpu=index", "--format=csv,noheader"],
                 check=True,
                 capture_output=True,

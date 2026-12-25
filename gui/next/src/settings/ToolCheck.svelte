@@ -113,11 +113,11 @@
     </button>
     {@render children()}
   </div>
-
-  <style>
-    p {
-      margin: 0;
-      font-size: var(--fs-sm);
-    }
-  </style>
 </div>
+
+<style>
+  p {
+    margin: 0;
+    font-size: var(--fs-sm);
+  }
+</style>

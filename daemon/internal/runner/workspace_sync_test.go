@@ -144,7 +144,7 @@ func TestWorkspaceInitializationRejectsOverlapBeforeWrites(t *testing.T) {
 			if entrypoint == "desktop" {
 				_, _, err = PrepareDesktopWorkspace(context.Background(), source, source, users)
 			} else {
-				_, _, err = prepareBundleTestWorkspace(&BundleManifest{ID: "workspace-fixture"}, source, "", users, source)
+				_, _, err = prepareBundleTestWorkspace(&BundleManifest{ID: "workspace-fixture"}, source, "", users, source, nil)
 			}
 			if err == nil || !strings.Contains(err.Error(), "overlap") {
 				t.Fatalf("expected overlap rejection, got %v", err)
@@ -180,7 +180,7 @@ func TestWorkspaceInitializationRetry(t *testing.T) {
 					_, _, err := PrepareDesktopWorkspace(context.Background(), source, appData, users)
 					return err
 				}
-				_, _, err := prepareBundleTestWorkspace(&BundleManifest{ID: "workspace-fixture"}, source, "", users, appData)
+				_, _, err := prepareBundleTestWorkspace(&BundleManifest{ID: "workspace-fixture"}, source, "", users, appData, nil)
 				return err
 			}
 			if err := prepare(); err == nil {
@@ -263,7 +263,7 @@ func TestBundleTestWorkspacePhysicalAlias(t *testing.T) {
 	if err := os.Symlink(source, alias); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	_, _, err := prepareBundleTestWorkspace(&BundleManifest{ID: "workspace-fixture"}, source, alias, users, appData)
+	_, _, err := prepareBundleTestWorkspace(&BundleManifest{ID: "workspace-fixture"}, source, alias, users, appData, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

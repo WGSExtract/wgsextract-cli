@@ -76,8 +76,8 @@ you start yourself:
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
   `--allow-destructive`: `reads unindex`, `library facts unset`,
-  `bam remove-source`, `ref remove`, and `data get gene-map`,
-  `ref index --dense-sa` and `library examples --test-genome` with `delete`. Over MCP, `reads_unindex`, `library_facts_unset`,
+  `bam remove-source`, `ref remove`, `data remove`,
+  `library examples remove`, and `library remove` with `remove_outputs`. Over MCP, `reads_unindex`, `library_facts_unset`,
   `bam_remove_source` and `ref_remove` are offered only then, and their tools carry
   `destructiveHint`.
   Regenerating a command's own outputs (`restart`, `force_*`) isn't
@@ -184,6 +184,7 @@ external locations or replace config values.
 | `POST /v1/library/files/{id}/visibility` | Unlist or restore an existing file |
 | `POST /v1/library/files/visibility` | Batch-unlist or restore multiple files without deleting them |
 | `POST /v1/library/files/origin` | Mark one or more files as `lab` originals or `generated` outputs |
+| `POST /v1/library/files/{id}/person` | Assign a listed file to another person without moving it on disk |
 | `GET /v1/disks` | Free, total and job-reserved bytes for each allowed folder's filesystem |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |
@@ -212,7 +213,7 @@ external locations or replace config values.
 | `GET` / `HEAD` `/v1/viewer-file?path=` | Read a guarded file or byte range, only with `server.viewer_files = true` |
 
 Review a download with `{"kind":"reference","id":"hs38"}` or with
-`kind: "example"` and an ID from `library/examples`. The review reports
+`kind: "example"` and an ID from `library/examples/list`. The review reports
 possible source origins, files, destination folders, and a cached byte estimate
 or `null`. It sends no requests to those sources. To start, send the same
 selection with the returned `plan`, `network: "low"` or `"full"`,
@@ -237,7 +238,7 @@ with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
-`microarray/identify`, `call/small`, `lineage/mt`, `library/facts`. Parameters
+`microarray/identify`, `call/small`, `lineage/mt`, `library/facts/show`. Parameters
 are the API's Params fields, for example:
 
 ```sh
@@ -642,6 +643,22 @@ the next server replaces it on startup.
 
 ### Library and disk inventory
 
+The optional `root_diagnostics` array describes allowed scan folders that could
+not be used. `reason` is `link`, `missing` or `unreadable`. Only the local
+full-path view (`include_unlisted=1`) includes `root` and an optional
+`suggested_folder`; other views expose only the reason. Link suggestions read
+the first link's stored target and never approve or open it. A missing configured
+My Genomes folder strictly inside an existing workspace is treated as not yet
+created; this exception does not apply to other allowed scan roots. Links and
+unreadable folders are still reported.
+
+The service does not record whether that My Genomes folder existed before.
+Renaming or removing it, or losing a drive mounted there, can therefore leave an
+empty library without a missing-folder notice while the workspace remains
+accessible. An unmounted drive whose empty mount folder remains can also look
+like an empty library. Stale inventory omits diagnostics until fresh revalidation
+completes.
+
 `GET /v1/library` returns `people`, `unassigned`, `unlisted`, `truncated` and
 an opaque `version`. A person has `id`, `name`, `files`, an optional `note`
 and an optional user-entered `relationship`. A person found from
@@ -811,6 +828,33 @@ change again; don't resubmit with a new version automatically. An exact
 retry of the latest successful registration can recover its receipt
 without making another edit.
 
+The display limit doesn't prevent registration or reassignment. For incomplete
+lists, the server checks for additional person catalogs, including nested
+person folders. The `library` section of the
+[shared limits](https://github.com/WGSExtract/wgsextract-cli/blob/main/policy/defaults/limits.json)
+sets the check's depth, folder, byte and time limits (`max_ownership_depth`,
+`max_ownership_folders`, `max_ownership_bytes` and `ownership_timeout_seconds`).
+An unreadable folder or catalog only blocks an edit if it contains
+the file, is the requested destination, or a record links it to this file.
+If the check can't finish, the server returns 409 `library_truncated` before
+writing, with the affected `path` and a `reason`: `unreadable`, `online_only`,
+`link` or `limit`. Check access or reduce the number or size of the catalogs
+before trying again. Without a My Genomes root, the registry assignment takes
+precedence and catalog files stay unchanged. Deleting outputs still requires
+a complete file list.
+
+If a source catalog update fails, the server tries to restore every catalog
+it already saved. If any restore fails, it logs the failure and returns
+500 `ownership_restore_failed` with the affected catalog paths in `path`,
+separated by semicolons. Refresh the Library, then move the file again.
+If the scan finds another catalog claiming the file, the Library marks it
+with `ownership_conflict: true`. Only the nearest enclosing catalog can claim
+a file by folder location. An explicit record or primary in any catalog
+still counts. When the list is incomplete, another claim may be outside the
+scan. Choosing the displayed owner again releases other claims found by
+the scan or the additional check. A catalog below the ownership depth limit
+must appear in the regular scan for the server to update it.
+
 - To rename a person or change their note, send `{version, name, note}` to
   their edit route. Use an empty string to clear a note.
 - To remove a person, send `{version, confirmed: true}` to their removal
@@ -856,6 +900,14 @@ cancelled/interrupted) jobs do not reserve space; leftover partials still
 count toward filesystem use. Restart recovery does not restore reservations
 for interrupted jobs. Both endpoints require the server token; the
 responses may reveal private names and metadata.
+
+Folder-scan failures preserve their existing HTTP status and error code
+(`path_not_allowed`, `not_found` or `usage`); there are no `folder_*` codes.
+A failure after folder admission may also return `folder_diagnostic` beside
+`error`, with the same fields as an inventory diagnostic. Requests refused
+on path text alone retain their original scope advice and receive no extra
+filesystem inspection. Admission provenance is internal to the helper bridge,
+never a client request field or HTTP response field.
 
 On loopback only, `POST /v1/library/scan` scans one local folder in an
 allowed folder (`path`), grouped by `layout` and `origin_mode` as
@@ -1029,12 +1081,12 @@ curl -H "Authorization: ******" \
   the resend is refused, changing folders still uses the same ID, so a late
   original attempt cannot create two jobs.
 
-- **Queries and jobs.** Quick queries (`inspect`, `microarray/identify`, `library/facts`,
+- **Queries and jobs.** Quick queries (`inspect`, `microarray/identify`, `library/facts/show`,
   `ref/status`, `ref/list`) start at once. Analysis jobs and dedicated
   downloads have independent limits (`--max-jobs`, default 1, and
   `--max-downloads`, default 3). The job response and both job listings mark
   dedicated downloads with `"lane": "download"`. These include explicit catalog
-  installs (`ref/get`, `data/get`, `library/examples`) and
+  installs (`ref/get`, `data/get`, `library/examples/get`) and
   dedicated resource fetches (for example `data/get` with `download: true`).
   Local indexing, imports, deletion and analysis that may fetch prerequisites
   stay in the analysis lane. An install can still verify and prepare its own
@@ -1355,7 +1407,7 @@ example:
 ```
 
 Tools are named after the operations, with `_` between words: `info`,
-`microarray_identify`, `lookup_variant`, `library_facts`, and with `--allow-jobs` also `call_small`,
+`microarray_identify`, `lookup_variant`, `library_facts_show`, and with `--allow-jobs` also `call_small`,
 `lineage_mt` and the others. Each tool's input schema is its
 Params' JSON Schema. These tools are always offered:
 

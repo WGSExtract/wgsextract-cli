@@ -7,7 +7,7 @@ Ultima flow mode), and ``GenotypeGVCFs`` (single-sample).
 
 ``config.toml``'s ``gatk_engine`` controls selection:
 - ``auto`` (default): prefer ``rgatk`` when installed (via ``rgatk_executable``,
-  ``PATH``, or ``wgsextract tools install rgatk``), otherwise fall back to Java
+  ``PATH``, or ``wgsextract tools get rgatk``), otherwise fall back to Java
   ``gatk``.
 - ``rgatk``: require ``rgatk``.
 - ``gatk``: use ``gatk`` (still detects an ``rgatk`` banner if the user placed

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/server"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testhome"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func TestRunServePortFileHandshakeAndShutdown(t *testing.T) {
@@ -870,6 +872,125 @@ func TestRunServeNativeJobsMigratesLegacyRecordsOnStartup(t *testing.T) {
 	}
 }
 
+func TestRunServeRefusesNewerDataBeforeWriting(t *testing.T) {
+	newer := fmt.Sprintf(`{"schema":%q,"version":%d,"migrated_roots":[]}`,
+		jobs.MigrationMarkerSchema, jobs.ExpectedMigrationVersion+1)
+	library := []string{"--native-library", "--library-registry", "state/server/library.json", "--mygenomes-dir", "genomes"}
+	for _, tc := range []struct {
+		name, markerDir, marker string
+		args                    []string
+		want                    error
+	}{
+		{"library before jobs", "state", newer, append([]string{"--native-jobs", "--jobs-dir", "state/server/jobs"}, library...), jobs.ErrNewerData},
+		{"library only", "state", newer, library, jobs.ErrNewerData},
+		{"library, damaged marker", "state", "{", library, jobs.ErrUnreadableMarker},
+		{"cli-only", "state", newer, append([]string{"--cli-only"}, library...), jobs.ErrNewerData},
+		{"read-only MCP", "ws", newer, []string{"--native-jobs", "--mcp"}, jobs.ErrNewerData},
+		{"desktop workspace preparation", "ws", newer, []string{"--native-jobs", "--bundle", "bundle"}, jobs.ErrNewerData},
+		{"app folder", "app", newer, []string{"--native-jobs"}, jobs.ErrNewerData},
+		{"configured state folder", "cli-state", newer, library, jobs.ErrNewerData},
+		{"configured state folder, desktop workspace", "cli-state", newer, []string{"--native-jobs", "--bundle", "bundle"}, jobs.ErrNewerData},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, content := range map[string]string{
+				"ws/config.toml": fmt.Sprintf("state_directory = %q\n", filepath.ToSlash(filepath.Join(root, "cli-state"))),
+				// Opening this library writes a genome folder for Joe.
+				"state/server/library.json":                       `{"revision":"1","people":{"joe":{"name":"Joe","created":true}}}`,
+				"bundle/manifest.json":                            `{"id":"fixture","displayName":"Fixture","pages":[]}`,
+				tc.markerDir + "/" + jobs.MigrationMarkerFilename: tc.marker,
+			} {
+				path := filepath.Join(root, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files := func() string {
+				var out []string
+				_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+					out = append(out, path)
+					if err == nil && !entry.IsDir() {
+						raw, _ := os.ReadFile(path)
+						out = append(out, string(raw))
+					}
+					return err
+				})
+				return strings.Join(out, "\n")
+			}
+			before := files()
+			t.Setenv("GFC_PORT_FILE", filepath.Join(t.TempDir(), "newer.port"))
+			t.Setenv("GFC_API_TOKEN", strings.Repeat("S", 36))
+
+			args := []string{
+				"--host", "127.0.0.1", "--port", "0",
+				"--workspace-dir", filepath.Join(root, "ws"), "--app-support-dir", filepath.Join(root, "app"),
+				"--config-file", filepath.Join(root, "ws", "config.toml"),
+				"--python", filepath.Join(root, "unused-python"),
+			}
+			for _, arg := range tc.args {
+				if !strings.HasPrefix(arg, "--") {
+					arg = filepath.Join(root, filepath.FromSlash(arg))
+				}
+				args = append(args, arg)
+			}
+			done := make(chan error, 1)
+			go func() { done <- runServe(args) }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("runServe = %v, want %v", err, tc.want)
+				}
+				wantCode := exitNewerData
+				if errors.Is(tc.want, jobs.ErrUnreadableMarker) {
+					wantCode = exitUnreadableMarker
+				}
+				if code := serveExitCode(err); code != wantCode {
+					t.Fatalf("exit code = %d, want %d", code, wantCode)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the server started")
+			}
+			if after := files(); after != before {
+				t.Fatalf("server wrote beside newer data:\n%s", after)
+			}
+		})
+	}
+}
+
+func TestRunTestBundleRefusesNewerDataBeforeWriting(t *testing.T) {
+	root := t.TempDir()
+	bundle, users, workspace := filepath.Join(root, "bundle"), filepath.Join(root, "users"), filepath.Join(root, "workspace")
+	for _, dir := range []string{bundle, users} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker := fmt.Sprintf(`{"schema":%q,"version":%d}`, jobs.MigrationMarkerSchema, jobs.ExpectedMigrationVersion+1)
+	for path, content := range map[string]string{
+		filepath.Join(bundle, "manifest.json"):             `{"id":"fixture","displayName":"Fixture","pages":[]}`,
+		filepath.Join(users, jobs.MigrationMarkerFilename): marker,
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := filepath.Join(root, "test.log")
+	code := runTestBundle([]string{
+		"--workspace", workspace, "--users-workspace", users,
+		"--log", log, "--report", filepath.Join(root, "report.json"), "--run-setup", "--quiet", bundle,
+	})
+	raw, _ := os.ReadFile(log)
+	if code != 1 || !strings.Contains(string(raw), "written by a newer WGS Extract") {
+		t.Fatalf("test-bundle = %d: %s", code, raw)
+	}
+	if _, err := os.Stat(workspace); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("test-bundle prepared the workspace: %v", err)
+	}
+}
+
 func TestRunServeReadOnlyMCPSkipsStartupMigration(t *testing.T) {
 	pyExec := findMigrationPythonForMainTest(t)
 
@@ -1290,6 +1411,17 @@ func findRepoPythonForMainTest(t *testing.T) string {
 	)
 	for _, cand := range candidates {
 		abs := cand
+		if cand == "python3" || cand == "python" {
+			other := "python"
+			if cand == "python" {
+				other = "python3"
+			}
+			found, err := testruntime.Python(t, cand, other)
+			if err != nil {
+				continue
+			}
+			abs = found
+		}
 		if strings.ContainsAny(cand, `/\`) {
 			var err error
 			abs, err = filepath.Abs(cand)

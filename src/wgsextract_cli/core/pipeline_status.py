@@ -27,7 +27,15 @@ _PIPE_WRITES = (
     "[mpileup] Error: close failed .. (null)",
 )
 _BWA_ALIGNERS = frozenset(
-    {"bwa", "bwa-mem2", "bwa-mem3", "wgse-bwa", "wgse-bwa-mem2", "wgse-bwa-mem3"}
+    {
+        "bwa",
+        "bwa-mem2",
+        "bwa-mem3",
+        "wgse-bwa",
+        "wgse-bwa-mem2",
+        "wgse-bwa-mem3",
+        "wgse-bwa-mem3-compact",
+    }
 )
 _BWA_FATAL_STDERR = (
     b"the 1st file has fewer sequences",

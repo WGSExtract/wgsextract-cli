@@ -2,7 +2,11 @@
 
 from dataclasses import dataclass, field
 
-from ._resource_inputs import alignment_index_bytes, long_read_index_bytes
+from ._resource_inputs import (
+    ResourceEstimate,
+    alignment_index_bytes,
+    long_read_index_bytes,
+)
 
 DiskDemand = tuple[str, str, int | None]
 
@@ -18,6 +22,7 @@ class OperationEstimate:
     # Contig lengths for long_read_index_bytes when long_read_index_applies;
     # None keeps the shared allowance.
     long_read_index_lengths: tuple[int, ...] | None = None
+    commit: tuple[ResourceEstimate, ...] = ()
 
     @property
     def indexes(self) -> int | None:

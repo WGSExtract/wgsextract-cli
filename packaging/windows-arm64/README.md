@@ -113,12 +113,20 @@ The complete Windows ARM assignment settles at **$15.00865 including
 conservative disk/network reserves**, below the $20 cap. All three owned VMs
 and associated assets are deleted and independently verified absent.
 
-Package publication, an enabled default lock and root release approval remain
-separate gates; this evidence does not enable the platform.
+[Windows ARM64 tools release 1](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-arm64-tools-1)
+publishes the pinned BWA and BWA-MEM2 packages and their `SHA256SUMS`.
+It does not publish an installable CLI environment. The remaining packages,
+locked `default` and `dev` environments, and release approval are separate
+gates. The production Windows installer still refuses ARM64.
 
 ## Explicit fresh candidate installation
 
 This is an opt-in qualification path, **not** an enabled release environment.
+The [ARM64 aligner prerelease](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-arm64-tools-1)
+contains only BWA `0.7.19-wgse_arm64_1` and BWA-MEM2 `2.3-wgse_arm64_2`.
+Verify those downloads against [`candidate-release-pins.sha256`](candidate-release-pins.sha256).
+The two downloads alone do not form the complete prefix required below.
+
 Use artifacts from one successful `windows_arm64.yml` run, including its
 post-processed setuptools package. Check the run's source revision and package
 qualification evidence before running an installer; keep its logs and SHA-256
@@ -180,6 +188,14 @@ threads and requires the complete ordered SAM body to match Linux BWA
 The reference and reads are generated with Python's seeded `random.Random(236)`;
 no genome download is needed and genuine `@PG` command headers are preserved.
 
+The BWA and BWA-MEM2 recipes also apply the x64 recipes'
+`0003-length-sized-index-paths.patch`, embed the UTF-8 and long-path settings and
+run the x64 path gate ([native_paths.py](../windows/README.md)). Index bytes and
+records must match the short-path control in accented and non-Latin folders and in
+ones over 300, 1,100 and 4,200 characters: ARM64 BWA-MEM2's limit was 4,096, not
+1,024. The build machine needs
+Windows long paths enabled. The other ARM64 tools do not carry these settings yet.
+
 The minimap2 recipe translates the upstream `arm_neon=1` Makefile selection
 into clang-cl/CMake: the three extension kernels use the bundled sse2neon
 header, not x86 dispatch. `_M_ARM64` excludes hybrid code generation and
@@ -217,7 +233,14 @@ embedded Linux package recipe proves it uses the same 2.3 source archive.
 The Windows recipe at that commit also pins the identical source SHA.
 Do not reject or identify this oracle from the reported version alone.
 
-The staged HTS 1.24 recipe reuses all three unchanged x64 CRAM/BAM optimization
+Upstream BWA-MEM2 reserves its read buffers for the largest `-K` batch: 1.4 GB
+for the CLI's 100,000,000 bases. Windows commits all of it, so the ARM64 build
+aborted on a small input under a memory limit. `0002-batch-sized-read-buffers.patch`
+starts small and lets upstream's own regrowth follow each batch; if memory runs out
+there, it exits with an error. The smoke gate runs under a memory cap that upstream's
+reservation exceeds.
+
+The staged HTS 1.25 recipe reuses all three x64 CRAM/BAM optimization
 patches, static pinned compression/TRE dependencies and the existing regressions.
 It includes the native CRAM rANS NEON translation unit; compiler evidence is
 required. Native compilation, packaging, PE audit and CRAM/BAM optimization
@@ -229,13 +252,14 @@ Samblaster's staged native recipe reuses the existing POSIX/binary-I/O shim,
 adds MSVC's missing `mempcpy`, and supplies a real SAM header before holding
 stdin open for its live process/module audit. Native compilation, allocated-format
 regression, four-record duplicate-pair fixture and live AA64 audit pass.
-Samtools/bcftools 1.24 are staged against the same native HTS library build,
+Samtools/bcftools 1.25 are staged against the same native HTS library build,
 with all existing Windows optimization patches. Their packages install only
 their own executables, avoiding duplicate HTS files in the installed prefix.
 Source checksums and complete upstream C source lists have been checked.
 BCFtools' native package, existing regressions and region-index regression pass;
 samtools' native package and regressions now also pass. The generated whole-pipeline
-fixture passes; full-genome candidate qualification is reported above.
+fixture passes; full-genome candidate qualification is reported above. These
+pipeline and full-genome results are from the 1.24 builds.
 The ARM64 HTS library propagates an 8 MiB linker stack reserve to its consumers.
 The default MSVC 1 MiB
 reserve caused `0xC00000FD` while indexing a public-genome realigned CRAM:
@@ -249,6 +273,12 @@ BGZF. Closing the original descriptor made samtools' final `fclose(stdout)`
 invoke the UCRT invalid-parameter fast-fail (`0xC0000409`), despite upstream
 intending to ignore `EBADF`. A native header-rewrite regression requires normal
 exit, complete BAM output and byte-identical ordered alignment records.
+BAM `samtools cat` duplicates stdout the same way. It also ignores `SIGTERM`
+while writing there: HTSlib raises that signal when a pipe has no reader, and
+the UCRT default then ends the process with status 3 and no message. `cat`
+checks its BAM writes and close, so it now reports the failure and exits 1.
+Other commands, including CRAM `cat`, keep HTSlib's behavior because they do
+not all check every write.
 BCFtools' private 32-bit region-index symbols are namespaced independently of
 HTSlib's 64-bit region API; duplicate-symbol suppression would join incompatible
 interfaces. The unchanged upstream region-index regression runs with seed 236.

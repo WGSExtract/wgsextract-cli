@@ -87,6 +87,8 @@ MACOS_BUILD_INPUTS = {
             "LICENSE",
             ".github/workflows/macos_aligners.yml",
             "scripts/macos-build/aligners.sh",
+            "packaging/macos-aligners/",
+            ".github/actions/setup-pixi/",
             "scripts/macos-build/common.sh",
             ".github/actions/compiler-cache/",
         ),

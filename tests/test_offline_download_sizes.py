@@ -18,7 +18,7 @@ from wgsextract_cli.api._specs._examples_catalog import (
 from wgsextract_cli.api._specs.annotate import AnnotatePharmgkbParams
 from wgsextract_cli.api._specs.data import DataGetParams
 from wgsextract_cli.api._specs.health import HealthPgsParams
-from wgsextract_cli.api._specs.library import LibraryExamplesParams
+from wgsextract_cli.api._specs.library import LibraryExamplesGetParams
 from wgsextract_cli.api._specs.ref import (
     RefGetParams,
     RefListParams,
@@ -191,9 +191,7 @@ def test_pinned_reference_resources_report_offline_download_sizes(
             aadr_resources.AADR_2M_SIZE,
         ),
         (
-            LibraryExamplesParams(
-                test_genome=True, install=True, mygenomes_library=tmp_path
-            ),
+            LibraryExamplesGetParams(test_genome=True, mygenomes_library=tmp_path),
             mini_genome.SIZE,
         ),
     ]
@@ -303,8 +301,7 @@ def test_all_example_genomes_report_offline_download_sizes(
     per_example_total = 0
     for example in EXAMPLES:
         plan = public_download_plan(
-            LibraryExamplesParams(
-                download=True,
+            LibraryExamplesGetParams(
                 example_ids=(example.example_id,),
                 mygenomes_library=tmp_path,
             ),
@@ -315,7 +312,7 @@ def test_all_example_genomes_report_offline_download_sizes(
         per_example_total += size
 
     all_plan = public_download_plan(
-        LibraryExamplesParams(download=True, all=True, mygenomes_library=tmp_path),
+        LibraryExamplesGetParams(all=True, mygenomes_library=tmp_path),
         guard,
     )
     assert all_plan["download_bytes"] == per_example_total
@@ -329,8 +326,8 @@ def test_example_genome_estimate_and_downloads_agree_across_states(
     """/estimate and /downloads agree for an empty library, an existing VCF with
     a missing .tbi index, and repeated example IDs."""
     guard = PathGuard([tmp_path])
-    single = LibraryExamplesParams(
-        download=True, example_ids=("phase3-chrmt-vcf",), mygenomes_library=tmp_path
+    single = LibraryExamplesGetParams(
+        example_ids=("phase3-chrmt-vcf",), mygenomes_library=tmp_path
     )
 
     # 1. Empty library: both sum VCF (206,142) + .tbi (119).
@@ -339,8 +336,7 @@ def test_example_genome_estimate_and_downloads_agree_across_states(
     assert empty_plan == empty_est == 206_142 + 119
 
     # 2. Repeated example ID: deduplicated in both /downloads and /estimate.
-    repeated = LibraryExamplesParams(
-        download=True,
+    repeated = LibraryExamplesGetParams(
         example_ids=("phase3-chrmt-vcf", "phase3-chrmt-vcf"),
         mygenomes_library=tmp_path,
     )
@@ -359,8 +355,7 @@ def test_example_genome_estimate_and_downloads_agree_across_states(
     assert partial_plan == partial_est == 119
 
     # With force=True, both count both files again.
-    forced = LibraryExamplesParams(
-        download=True,
+    forced = LibraryExamplesGetParams(
         example_ids=("phase3-chrmt-vcf",),
         mygenomes_library=tmp_path,
         force=True,

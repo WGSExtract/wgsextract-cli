@@ -66,7 +66,11 @@ def test_conda_builds_intel_macos_only_on_publish_dispatch(
     workflow: str, event: str, tag: str, releasing: bool
 ) -> None:
     jobs = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
-    context = {"github.event_name": event, "inputs.release_tag": tag}
+    context = {
+        "github.event_name": event,
+        "inputs.release_tag": tag,
+        "needs.mac-cert.outputs.certified": "",
+    }
     matrix = jobs["build"]["strategy"]["matrix"]
     rows = render_matrix_array(matrix["include"], context)
     platforms = {row["platform"] for row in rows}
@@ -82,4 +86,8 @@ def test_conda_builds_intel_macos_only_on_publish_dispatch(
         expected_mac_runners["osx-64"] = "macos-15-intel"
     assert platforms == expected
     assert mac_runners == expected_mac_runners
-    assert matches_workflow_condition(jobs["publish"]["if"], context) is releasing
+    condition = jobs["publish"]["if"].removeprefix("${{").removesuffix("}}")
+    for result in ("success", "failure", "skipped"):
+        assert matches_workflow_condition(
+            condition, {**context, "cancelled()": False, "needs.build.result": result}
+        ) is (releasing and result == "success")

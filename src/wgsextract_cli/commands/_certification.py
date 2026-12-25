@@ -99,7 +99,7 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_ref_needs.py",
             "Offline readiness checked against fixture resource states.",
         ),
-        "tools install": experimental(
+        "tools get": experimental(
             "2026-11-25",
             "External installers are mocked in fixture tests.",
             f"{REPO}/blob/main/tests/test_deps_manage.py",
@@ -113,6 +113,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-12-01",
             "Linux x64 export for the pinned Clair3 SUP v400 checkpoints only.",
             f"{REPO}/issues/1120",
+        ),
+        "tools model deepvariant": tested(
+            "2026-12-23",
+            "test_deepvariant_weights.py",
+            "Reads TensorFlow's checkpoint format; every result is checked against pinned hashes.",
         ),
     },
     "dev": {
@@ -750,7 +755,7 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_mygenomes.py",
             "One-time manifest and job-record migration checked.",
         ),
-        "library facts": tested(
+        "library facts show": tested(
             "2026-11-25",
             "test_sample_workspace.py",
             "Local sample metadata lookup checked.",
@@ -770,7 +775,17 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_sample_detect_sex.py",
             "Fast local sex detection across BAM/CRAM, VCF, microarray raw and cFASTA checked.",
         ),
-        "library examples": experimental(
+        "library examples list": experimental(
+            "2026-11-25",
+            "Catalog listing, test-genome install/removal and local HTTP download resume are exercised locally, but public example sources and all transports are not qualified.",
+            f"{REPO}/blob/main/tests/test_download_file_http.py",
+        ),
+        "library examples get": experimental(
+            "2026-11-25",
+            "Catalog listing, test-genome install/removal and local HTTP download resume are exercised locally, but public example sources and all transports are not qualified.",
+            f"{REPO}/blob/main/tests/test_download_file_http.py",
+        ),
+        "library examples remove": experimental(
             "2026-11-25",
             "Catalog listing, test-genome install/removal and local HTTP download resume are exercised locally, but public example sources and all transports are not qualified.",
             f"{REPO}/blob/main/tests/test_download_file_http.py",

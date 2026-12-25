@@ -175,6 +175,7 @@ def _onto(genome: str, qname: str) -> str:
         (".sam", "renamed", "@RG\tID:r\tPL:ULTIMA", "ultima"),
     ],
 )
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_other_platforms_keep_illumina_alignment_defaults(
     tmp_path, monkeypatch, genome_ref, suffix, qname, header, detected
 ):

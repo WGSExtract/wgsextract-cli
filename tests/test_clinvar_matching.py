@@ -604,6 +604,46 @@ def test_837_phased_snvs_recover_mnv_only_with_cis_phase(
         assert (gene["heterozygous"], gene["status"]) == (1, "carrier")
 
 
+def test_2837_clinvar_chain_preserves_composed_mnv_provenance(
+    tmp_path: Path, _shared_matching_inputs: dict[str, Path]
+) -> None:
+    from wgsextract_cli.commands.annotate.annotation_helpers import annotate_vcf
+    from wgsextract_cli.commands.annotate.matching import is_query_normalized
+    from wgsextract_cli.core.clinical_evidence import COMPONENTS, ORIGIN
+
+    ref = str(_shared_matching_inputs["ref_1"])
+    resource = str(_shared_matching_inputs["mnv_mutyh_gz"])
+    sample = vcf(
+        tmp_path / "sample.vcf",
+        [
+            "11 component1 C A 99 PASS . GT:PS:DP:GQ:AD 0|1:11:30:99:15,15",
+            "12 component2 C A 99 PASS . GT:PS:DP:GQ:AD 0|1:11:30:99:15,15",
+        ],
+    )
+
+    def annotate_pass(source: Path, dest: Path) -> None:
+        annotate_vcf(
+            str(source), resource, "INFO/CLNSIG", str(dest), str(tmp_path),
+            "ClinVar", threads=1, reference=ref, compose_mnvs=True,
+        )  # fmt: skip
+
+    first = tmp_path / "first.vcf.gz"
+    annotate_pass(sample, first)
+    (mnv,) = [row for row in records(first) if f"{COMPONENTS}=" in row[7]]
+    assert mnv[1:5] == ["11", ".", "CC", "AA"]
+    assert f"{ORIGIN}=" not in mnv[7]
+
+    copied = tmp_path / "unmarked.vcf.gz"
+    shutil.copyfile(first, copied)
+    assert is_query_normalized(str(first), ref)
+    assert not is_query_normalized(str(copied), ref)
+
+    reused, fresh = (tmp_path / f"{side}.vcf.gz" for side in ("reused", "fresh"))
+    annotate_pass(first, reused)
+    annotate_pass(copied, fresh)
+    assert records(fresh) == records(reused)
+
+
 def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(
     tmp_path, _shared_matching_inputs
 ):

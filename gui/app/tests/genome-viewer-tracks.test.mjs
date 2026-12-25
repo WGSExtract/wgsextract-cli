@@ -163,3 +163,9 @@ test("renderLibraryTrackList filters groups and disables already-loaded or onlin
     assert.doesNotMatch(container.innerHTML, /Alice/);
     assert.match(container.innerHTML, /bob\.cram/);
 });
+
+test("empty viewer track searches announce their qualified absence", () => {
+    const container = { innerHTML: "" };
+    renderLibraryTrackList(container, [], new Set(), "missing", { empty: "Not found among the listed people and files." });
+    assert.equal(container.innerHTML, '<p class="viewer-dialog-empty" role="status">Not found among the listed people and files.</p>');
+});

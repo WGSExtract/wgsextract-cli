@@ -131,7 +131,7 @@ func isDarwinICloudHomeFolder(cleanPath string, mounts map[string]string) bool {
 	if err != nil {
 		return false
 	}
-	return folderMeta.IsDir && folderMeta.Dev == syncedMeta.Dev && folderMeta.Ino == syncedMeta.Ino
+	return folderMeta.IsDir && folderMeta.SameObject(syncedMeta)
 }
 
 func newStorageClassifierPlatform(ctx context.Context) (*StorageClassifier, error) {

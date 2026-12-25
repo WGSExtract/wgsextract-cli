@@ -452,7 +452,7 @@ func (e *PythonPreflightEvaluator) Prewarm(ctx context.Context) error {
 	if e.IdleTTL > 0 {
 		e.pool.setIdleTTL(e.IdleTTL)
 	}
-	rt, err := e.resolvePreflightRuntime(nil)
+	rt, err := e.resolvePreflightRuntime(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -841,7 +841,7 @@ func (e *PythonPreflightEvaluator) invokeWarmWithIdentity(
 			if msg == "" {
 				msg = "Preflight request failed."
 			}
-			return nil, &RequestError{Status: status, Code: code, Message: msg, OnlineOnly: envResp.Error.OnlineOnly}
+			return nil, &RequestError{Status: status, Code: code, Message: msg, OnlineOnly: envResp.Error.OnlineOnly, AdmittedFolder: envResp.Error.AdmittedFolder}
 		}
 		return envResp.Data, nil
 	}

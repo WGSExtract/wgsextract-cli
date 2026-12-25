@@ -31,10 +31,13 @@ import re
 import shutil
 import stat
 from collections.abc import Callable, Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, NoReturn
+
+if TYPE_CHECKING:
+    from wgsextract_cli.core.alignment.minimap2_index import SavedIndex
 
 from wgsextract_cli.core import execution_context, paths, step_identity
 from wgsextract_cli.core.alignment import splice as alignment_splice
@@ -49,6 +52,7 @@ from wgsextract_cli.core.alignment._chunk_index import (
     idxstats_segments,
 )
 from wgsextract_cli.core.alignment.idxstats import run_idxstats
+from wgsextract_cli.core.alignment.memory import ONT_BATCH_ARGS
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
     publish_alignment,
@@ -71,12 +75,129 @@ from wgsextract_cli.core.utils import (
 )
 
 SCHEMA = "wgsextract.chunked-alignment/4"
+_OLDER_SCHEMAS = (
+    "wgsextract.chunked-alignment/1",
+    "wgsextract.chunked-alignment/2",
+    "wgsextract.chunked-alignment/3",
+)
 DEFAULT_CHUNK_SIZE = "4G"
 # The output's contigs are split into about this many groups (and one of
 # the unmapped reads): the largest, sorted beside the output, bounds the
 # extra space assembly needs.
 _OUTPUT_GROUPS = 24
 _UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+
+
+def _finished_path(workdir: Path, published: Path | None) -> Path | None:
+    for name in ("assembly.bam", "assembly.cram"):
+        assembly = workdir / name
+        if assembly.is_file():
+            return assembly
+    return published if published and published.is_file() else None
+
+
+def read_chunk_checkpoint(
+    workdir: Path, *, restart: bool = False
+) -> dict[str, Any] | None:
+    """Preserve incompatible work unless the caller explicitly requests a restart."""
+    path = workdir / "state.json"
+    try:
+        if paths.is_reparse_link(workdir.lstat()):
+            return None
+        info = path.lstat()
+        if paths.is_reparse_link(info) or not stat.S_ISREG(info.st_mode):
+            return None
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    if not restart and state.get("schema") in _OLDER_SCHEMAS:
+        chunks = state.get("chunks")
+        merged = state.get("merged")
+        count = len(chunks) if isinstance(chunks, dict) else 0
+        groups = len(merged) if isinstance(merged, list) else 0
+        if not count and not groups:
+            return None  # Nothing finished, so nothing to lose by starting over.
+        kept = ""
+        if state.get("done"):
+            finished = _finished_path(workdir, workdir.with_suffix(""))
+            if finished:
+                kept = f"The finished {finished.suffix[1:].upper()} is kept at {finished}. "
+        raise WGSExtractError(
+            f"This version cannot resume the older chunk format in {workdir}. Work to redo: "
+            f"{count} completed chunk{'s' if count != 1 else ''}, {groups} merged output group{'s' if groups != 1 else ''}. "
+            f"{kept}Finish the run with the earlier version. To discard that work and start over, "
+            "use --force or --no-resume, or choose Rerun all steps in the app."
+        )
+    return state
+
+
+def discard_chunk_workspace(output: Path, *, ignore_errors: bool = False) -> None:
+    """Remove only a recognized, non-linked chunk workspace beside this output."""
+    workdir = Path(f"{output}.chunks")
+    state = read_chunk_checkpoint(workdir, restart=True)
+    if state and state.get("schema") in (*_OLDER_SCHEMAS, SCHEMA):
+        logging.info("Removing %s, left by a chunked run.", workdir)
+        shutil.rmtree(workdir, ignore_errors=ignore_errors)
+
+
+def _keep_finished(path: Path, reason: str) -> NoReturn:
+    fmt = path.suffix[1:].upper()
+    raise WGSExtractError(
+        f"{reason} The finished {fmt} is kept at {path}. "
+        "Choose another --outdir to keep it separate, or start over here with "
+        "--force-step align, --force or --no-resume."
+    )
+
+
+def _keep_unverified(path: Path, state: dict[str, Any] | None) -> NoReturn:
+    fmt = path.suffix[1:].upper()
+    why = (
+        "Its checkpoint is from an earlier version that saved only the file's size, "
+        "which another file can match."
+        if state and "publication" not in state
+        else "Its checkpoint has no usable record of the file's contents."
+    )
+    raise WGSExtractError(
+        f"Found a {fmt} at {path}, but cannot confirm that the interrupted run wrote it. "
+        f"{why} The {fmt} was left unchanged. To keep it, choose another --outdir. "
+        "To realign from the start and replace it, rerun the same command with "
+        "--force-step align (--force or --no-resume also work)."
+    )
+
+
+def preserve_finished_chunks(
+    workdir: Path,
+    state: dict[str, Any] | None,
+    *,
+    published: Path | None = None,
+    unverifiable: bool = False,
+) -> None:
+    """A different mapper or a one-pass plan must not erase partial results."""
+    # Assembly finishes before indexing and publication. A failed index
+    # leaves the only copy of the completed alignment inside this folder.
+    if not state:
+        if published and published.is_file():
+            _keep_unverified(published, state)
+    elif state.get("done"):
+        if finished := _finished_path(workdir, published):
+            # Restoring the settings cannot resume a checkpoint without an identity.
+            if unverifiable or "publication" not in state:
+                _keep_unverified(finished, state)
+            _keep_finished(
+                finished,
+                "Cannot resume the completed chunks: the input, reference, tools or "
+                "settings changed. Restore the original files, tools and settings to resume.",
+            )
+    elif state.get("chunks"):
+        raise WGSExtractError(
+            f"Cannot resume the completed chunks in {workdir} "
+            "with the current input, tools or settings. To resume, restore the original "
+            "input, reference, minimap2 and samtools versions, and settings. A URL without "
+            "an ETag or Last-Modified header cannot be resumed. To discard the chunks "
+            "and start over, use --force-step align, --force or --no-resume."
+        )
 
 
 def parse_size(text: str) -> int:
@@ -257,6 +378,11 @@ def chunked_disk(
     return max(aligning[0], assembling[0]), max(aligning[1], assembling[1])
 
 
+def private_index_bytes(bases: int) -> int:
+    """Largest supported long-read MMI, rounded up from hs38 ONT."""
+    return math.ceil(2.4 * bases)
+
+
 def chunked_disk_phases(
     output_bytes: int,
     group_bytes: int,
@@ -264,6 +390,8 @@ def chunked_disk_phases(
     chunk_spill_bytes: int,
     plan: ChunkPlan,
     reference: Sequence[tuple[str, int]],
+    *,
+    saved_index: bool = False,
 ) -> tuple[tuple[int, int], tuple[int, int]]:
     """Output and scratch bytes while mapping chunks and while assembling.
 
@@ -299,13 +427,13 @@ def chunked_disk_phases(
                 for group in groups
             ),
         )
-    bases = sum(length for _, length in reference)
+    bases = 0 if saved_index else sum(length for _, length in reference)
     assembling = max(
         group_bytes + output_bytes * share,
         output_bytes + max(output_bytes, group_bytes) * share,
     )
     return (
-        (math.ceil(group_bytes + 2.4 * bases), chunk_spill_bytes),
+        (group_bytes + private_index_bytes(bases), chunk_spill_bytes),
         (math.ceil(assembling), group_spill(share)),
     )
 
@@ -397,10 +525,15 @@ class ChunkedAlignment:
     indexer: list[str]
     reads: list[str]
     decode: list[str]
+    saved_index: SavedIndex | None = None
+    prepare_private_index: Callable[[int], None] | None = None
     resume: bool = False
+    restart: bool = False
     output_profile: str = "default"
     compression_threads: str | None = None
     working_copy_disk: Sequence[tuple[str, int | None]] = ()
+    # Like the thread count, this memory choice does not invalidate checkpoints.
+    small_ont_batch: bool = False
 
     @property
     def workdir(self) -> Path:
@@ -414,7 +547,7 @@ class ChunkedAlignment:
             *(path for path in self.input.split("##idx##", 1) if not is_url(path)),
         )
         groups = output_groups(contigs(self.reference))
-        state = self._state(groups)
+        state = self._state(groups, journaled=before_write is not None)
         missing_chunks = len(state["chunks"]) < len(self.chunks)
         if not state.get("done") and missing_chunks:
             samtools_sort_options(self.threads, self.memory, input_bytes=None)
@@ -424,12 +557,18 @@ class ChunkedAlignment:
             if missing_chunks:
                 self._align_remaining(state, groups)
             self._assemble(state, groups)
+        result = execution_context.current().result
+        if result:
+            forms = state.get("index_forms", {})
+            result.provenance.params["minimap2_chunk_indexes"] = [
+                forms.get(str(number), "private") for number in range(len(self.chunks))
+            ]
         if self._assembly().is_file():
             assembled = self._assembly()
             run_sam_index(assembled, threads=self.threads)
             publish_alignment(assembled, Path(self.output))
         else:
-            # Older checkpoints could publish the BAM before completing its index.
+            # Already published and verified; its index may be incomplete.
             with staged_alignment_index(self.output) as (index, _):
                 run_sam_index(self.output, threads=self.threads, index=index)
 
@@ -462,7 +601,9 @@ class ChunkedAlignment:
             # output reference headers still belong to the original files.
             reader = replace(self, input=reads, decode=decode)
             reader._preflight(state)
-            index = self._index(state)
+            index = (
+                str(self.saved_index.path) if self.saved_index else self._index(state)
+            )
             complete = next(iter(state["chunks"]), None)
             split = chunk_group_output(
                 self.workdir, [[r.contig for r in group] for group in groups],
@@ -470,15 +611,54 @@ class ChunkedAlignment:
                 self.compression_threads or self.threads,
                 self._group_file(0, int(complete)) if complete is not None else None,
             )  # fmt: skip
+            from wgsextract_cli.core.alignment.minimap2_index import IndexChanged
+
+            # Preflight already credited the workspace from earlier runs.
+            resumed = set(state["chunks"])
             for number, chunk in enumerate(self.chunks):
-                reader._align_chunk(state, number, chunk, groups, index, split)
-            Path(index).unlink(missing_ok=True)
+                for attempt in range(2):
+                    try:
+                        reader._align_chunk(state, number, chunk, groups, index, split)
+                        break
+                    except IndexChanged as error:
+                        # These files have not entered the checkpoint. Never
+                        # discard a group file belonging to an earlier chunk.
+                        for group in range(len(groups)):
+                            self._group_file(group, number).unlink(missing_ok=True)
+                        self._temp(f"chunk-{number:05d}.bam")
+                        self._temp(f"chunk-{number:05d}.unplaced.cram")
+                        if attempt or not self.saved_index:
+                            raise
+                        logging.warning(
+                            "%s Discarding chunk %d and checking the index for one retry.",
+                            error,
+                            number + 1,
+                        )
+                        if not self.saved_index.current(self.reference, force=True):
+                            if self.prepare_private_index is None:
+                                raise
+                            written = sum(
+                                sum(sizes)
+                                for key, sizes in state["chunks"].items()
+                                if key not in resumed
+                            )
+                            self.prepare_private_index(written)
+                            reader.saved_index = self.saved_index = None
+                            index = self._index(state)
+            if not self.saved_index:
+                Path(index).unlink(missing_ok=True)
+
+    @property
+    def _mapper_name(self) -> str:
+        """The mapper without its folder or the .exe that Windows adds."""
+        return Path(self.mapper[0]).name.casefold().removesuffix(".exe")
 
     def _engine(self) -> str:
-        """The aligner's version, so that another build restarts the work."""
+        """Identify the build before reusing its chunks."""
         command = [self.mapper[0], "--version"]
         try:
-            return run_command(command, capture_output=True, check=False).stdout.strip()
+            probe = run_command(command, capture_output=True, check=False)
+            return probe.stdout.strip() if probe.returncode == 0 else ""
         except OSError:
             return ""
 
@@ -487,6 +667,14 @@ class ChunkedAlignment:
             # Threads don't change the alignment, nor does the backend: --backend
             # auto (the GPU's gap fills) writes the CPU's records, and comes and
             # goes with the GPU's availability.
+            # The Pixi prefix may move. Keep wrapper commands and non-mapper
+            # tools intact, including the released Windows absolute-path keys.
+            if (
+                argv
+                and os.name != "nt"
+                and Path(argv[0]).name in {"wgse-minimap2", "minimap2"}
+            ):
+                argv = [Path(argv[0]).name, *argv[1:]]
             unkeyed = ("-t", "--backend")
             return [
                 a
@@ -527,18 +715,41 @@ class ChunkedAlignment:
         text = json.dumps(plan, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
 
-    def _state(self, groups: list[Chunk]) -> dict[str, Any]:
+    def for_resume(self) -> ChunkedAlignment:
+        """A new native installation must not replace the mapper mid-run.
+
+        Released /4 checkpoints store only the plan hash. Try upstream's plan
+        with its live version, never an executable named by checkpoint data.
+        """
+        if not self.resume or self.restart or self._mapper_name != "wgse-minimap2":
+            return self
+        state = read_chunk_checkpoint(self.workdir)
+        if not state or not state.get("chunks"):
+            return self
+        args = self.mapper[1:]
+        if args[:2] == ["--backend", "auto"]:
+            args = args[2:]
+        upstream = replace(
+            self, mapper=["minimap2", *args], indexer=["minimap2", *self.indexer[1:]]
+        )
+        if state.get("key") != upstream._key(output_groups(contigs(self.reference))):
+            return self
+        logging.info("Finishing the interrupted alignment with upstream minimap2.")
+        return upstream
+
+    def _state(self, groups: list[Chunk], *, journaled: bool = False) -> dict[str, Any]:
         key = self._key(groups)
         if token := execution_context.current().cancel:
             token.raise_if_cancelled()
-        path = self.workdir / "state.json"
-        state: dict[str, Any] | None = None
-        if self.resume:
-            try:
-                state = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                state = None
-        if state and state.get("schema") == SCHEMA and state.get("key") == key:
+        state = read_chunk_checkpoint(self.workdir, restart=self.restart)
+        published = Path(self.output) if journaled else None
+        if (
+            self.resume
+            and not self.restart
+            and state
+            and state.get("schema") == SCHEMA
+            and state.get("key") == key
+        ):
             if self._intact(state, len(groups)):
                 done = len(state["chunks"])
                 logging.info(
@@ -550,12 +761,18 @@ class ChunkedAlignment:
                     len(groups),
                 )
                 return state
+            if state.get("done"):
+                preserve_finished_chunks(
+                    self.workdir, state, published=published, unverifiable=True
+                )
             logging.warning(
                 "Restarting the chunked alignment: files an interrupted run kept "
                 "in %s are missing or changed.",
                 self.workdir,
             )
         elif self.workdir.exists():
+            if not self.restart and self._mapper_name in {"minimap2", "wgse-minimap2"}:
+                preserve_finished_chunks(self.workdir, state, published=published)
             logging.info("Removing %s, left by an earlier run.", self.workdir)
         shutil.rmtree(self.workdir, ignore_errors=True)
         self.workdir.mkdir(parents=True)
@@ -589,8 +806,32 @@ class ChunkedAlignment:
                 return False
         assembly = self._assembly()
         if state.get("done"):
-            # Finished; it may already have been moved to the output.
-            return assembly.is_file() or Path(self.output).is_file()
+            # A previous generation may already exist at the destination.
+            # A missing assembly alone does not prove it was published there.
+            if state["assembled"] != groups or len(state["chunks"]) != len(self.chunks):
+                return False
+            candidate = assembly if assembly.is_file() else Path(self.output)
+            if not candidate.is_file():
+                return False
+            try:
+                # Earlier /4 checkpoints have no publication identity. Size and
+                # an EOF marker cannot tell this run's output from another file.
+                identity = state.get("publication")
+                if not isinstance(identity, dict) or not identity.get("digest"):
+                    return False
+                actual = step_identity.file_identity(candidate)
+                if not identity.get("fingerprint") or not actual["fingerprint"]:
+                    return False
+                if step_identity.file_drift(identity, actual) is None:
+                    return True
+            except (OSError, step_identity.NotARegularFile):
+                return False
+            _keep_finished(
+                candidate,
+                "The assembled file changed."
+                if candidate == assembly
+                else "The published file changed.",
+            )
         return not state["bytes"] or (
             assembly.is_file() and assembly.stat().st_size >= state["bytes"]
         )
@@ -776,20 +1017,26 @@ class ChunkedAlignment:
         sort_prefix = self._temp(f"chunk-{number:05d}.sort")
         view = ["-u", "-F", "0x900", *chunk_filter(chunk), *self.decode]
         unplaced = self._unplaced_cram(chunk, number, state)
-        run_pipeline(
-            [
-                self._view(view, self.input, chunk, f"chunk-{number:05d}")
-                if unplaced is None
-                else ["samtools", "view", *view, "-e", _UNPLACED, str(unplaced)],
-                self.reads,
-                [*self.mapper, index, "-"],
-                split.sort(sorted_chunk, sort_prefix, self.threads, self.memory),
-                *split.stages(number),
-            ],
-            description=f"Alignment of chunk {number + 1} of {total}",
-            cancel_event=execution_context.current().cancel,
-            heartbeat=True,
-        )
+        batch = ONT_BATCH_ARGS if self.small_ont_batch and self.saved_index else ()
+        with (
+            self.saved_index.mapping(self.reference)
+            if self.saved_index
+            else nullcontext()
+        ):
+            run_pipeline(
+                [
+                    self._view(view, self.input, chunk, f"chunk-{number:05d}")
+                    if unplaced is None
+                    else ["samtools", "view", *view, "-e", _UNPLACED, str(unplaced)],
+                    self.reads,
+                    [*self.mapper, *batch, index, "-"],
+                    split.sort(sorted_chunk, sort_prefix, self.threads, self.memory),
+                    *split.stages(number),
+                ],
+                description=f"Alignment of chunk {number + 1} of {total}",
+                cancel_event=execution_context.current().cancel,
+                heartbeat=True,
+            )
         if not split.splitter:
             for group, regions in enumerate(groups):
                 options = ["--no-PG", "-@", self.compression_threads or self.threads, *split.options,
@@ -803,6 +1050,9 @@ class ChunkedAlignment:
             Path(f"{sorted_chunk}.csi").unlink(missing_ok=True)
         if unplaced is not None:
             unplaced.unlink()
+        state.setdefault("index_forms", {})[str(number)] = (
+            "saved" if self.saved_index else "private"
+        )
         state["chunks"][str(number)] = [
             self._group_file(group, number).stat().st_size
             for group in range(len(groups))
@@ -861,5 +1111,7 @@ class ChunkedAlignment:
             self._save(state)
             piece.unlink()
         alignment_splice.finish(assembly, state["bytes"])
+        # A crash after the rename may leave no chance to record publication.
+        state["publication"] = step_identity.file_identity(assembly)
         state["done"] = True
         self._save(state)

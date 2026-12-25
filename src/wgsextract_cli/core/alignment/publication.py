@@ -17,7 +17,7 @@ from wgsextract_cli.core.alignment._index_sidecars import (
 from wgsextract_cli.core.alignment._index_sidecars import (
     retired_alignment_indexes as retired_alignment_indexes,
 )
-from wgsextract_cli.core.alignment.samtools_commands import written_index
+from wgsextract_cli.core.alignment._index_sidecars import written_index
 from wgsextract_cli.core.atomic_output import publication_lock, publish_output_set
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.operation_signals import checkpoint

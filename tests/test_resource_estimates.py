@@ -53,6 +53,60 @@ GIB = 1024**3
 H2_READS = 679_639_896
 
 
+@pytest.mark.parametrize(
+    ("available", "budget", "status"),
+    [(7, 8, "LOW"), (8, 8, "OK"), (10, 8, "OK"), (12, 12, "OK")],
+)
+def test_3041_vep_preflight_matches_the_selected_build(
+    tmp_path, monkeypatch, available, budget, status
+):
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: available * GIB)
+    monkeypatch.setattr(
+        alignment_memory,
+        "windows_commit_limits",
+        lambda: alignment_memory.WindowsCommitLimits(None),
+    )
+    estimate = resources.estimate_vep_download(str(tmp_path), variations=True)
+    disk, memory = estimate.resources
+    assert (memory.estimated_bytes, memory.status) == (budget * GIB, status)
+    assert estimate.build_in_batches == (available < 12)
+    assert disk.components["cache"] == resources.VEP_RS_CACHE_BYTES[True]
+
+
+@pytest.mark.parametrize(
+    ("limits", "available", "status"),
+    [
+        (alignment_memory.WindowsCommitLimits(10 * GIB), 10, "OK"),
+        (alignment_memory.WindowsCommitLimits(None, job=8 * GIB), 8, "OK"),
+        (alignment_memory.WindowsCommitLimits(18 * GIB, process=7 * GIB), 7, "LOW"),
+    ],
+)
+def test_3041_vep_batches_when_windows_commit_is_tighter_than_ram(
+    tmp_path, monkeypatch, limits, available, status
+):
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 16 * GIB)
+    monkeypatch.setattr(alignment_memory, "windows_commit_limits", lambda: limits)
+    estimate = resources.estimate_vep_download(str(tmp_path), variations=True)
+    assert estimate.build_in_batches
+    memory = estimate.resources[1]
+    assert (memory.available_bytes, memory.status) == (available * GIB, status)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"variations": False}, {"assembly": "GRCh37"}, {"species": "mus_musculus"}],
+)
+def test_3041_other_vep_builds_keep_the_single_pass_budget(
+    tmp_path, monkeypatch, options
+):
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 8 * GIB)
+    estimate = resources.estimate_vep_download(
+        str(tmp_path), **{"variations": True, **options}
+    )
+    assert not estimate.build_in_batches
+    assert estimate.resources[1].status == "LOW"
+
+
 def test_arm_deepvariant_inference_floor_survives_fewer_shards_and_small_regions(
     source, tmp_path, monkeypatch, caplog
 ):
@@ -356,6 +410,11 @@ def test_h2_envelope_reuses_memory_model_and_scales_disk_by_input_reads(
     reference.write_text(">chr1\nA\n", encoding="utf-8")
     Path(str(reference) + ".fai").write_text("chr1\t3217346917\t0\t1\t2\n", encoding="utf-8")  # fmt: skip
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
+    monkeypatch.setattr(
+        alignment_memory,
+        "windows_commit_limits",
+        lambda: alignment_memory.WindowsCommitLimits(64 * GIB, 20 * GIB),
+    )
     monkeypatch.setattr(pipeline, "_disk_space", lambda _: ("same", 500 * GIB))
     options = {
         "input_paths": [str(source)],
@@ -373,7 +432,14 @@ def test_h2_envelope_reuses_memory_model_and_scales_disk_by_input_reads(
     expected = alignment_memory.estimate_mapping_memory(
         str(reference), "bwa", threads="6", memory="256M", reads=H2_READS
     )
-    memory, disk = estimate.resources
+    if sys.platform == "win32":
+        memory, disk, commit = estimate.resources
+        assert commit.resource == "commit"
+        assert commit.estimated_bytes == expected.total
+        assert commit.status == "OK"
+        assert doubled.resources[2].status == "LOW"
+    else:
+        memory, disk = estimate.resources
     assert memory.estimated_bytes == expected.total
     assert 18 * GIB < expected.total < 19 * GIB
     assert 70e9 < disk.components["temporary"] < 90e9
@@ -390,6 +456,11 @@ def test_shared_volume_is_compared_to_combined_temp_output_and_index_need(
     tmp_path, source, monkeypatch, caplog
 ):
     monkeypatch.setattr(pipeline, "_disk_space", lambda _: ("C:", 90 * GIB))
+    monkeypatch.setattr(
+        alignment_memory,
+        "windows_commit_limits",
+        lambda: alignment_memory.WindowsCommitLimits(64 * GIB, process=6 * GIB),
+    )
     estimate = resources.estimate_resources(
         "align",
         input_paths=[str(source)],
@@ -398,7 +469,12 @@ def test_shared_volume_is_compared_to_combined_temp_output_and_index_need(
         reads=H2_READS,
         output_format="CRAM",
     )
-    memory, disk, unknown = estimate.resources
+    if sys.platform == "win32":
+        memory, disk, commit, process, unknown = estimate.resources
+        assert commit.resource == "commit" and commit.status == "OK"
+        assert process.resource == "process commit" and process.status == "LOW"
+    else:
+        memory, disk, unknown = estimate.resources
     assert unknown.status == "UNKNOWN" and not unknown.paths
     assert disk.components["temporary"] < 90 * GIB
     assert disk.components["output"] < 90 * GIB

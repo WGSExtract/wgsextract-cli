@@ -20,6 +20,97 @@ statically, so it needs only Windows' own DLLs: no MSYS2, Cygwin or WSL on the
 user's PC, and no Linux VM between the tools and the files. Each is a conda
 package (`Library\bin\*.exe`) that `pixi.toml` pins by URL and SHA-256.
 
+## Windows filename qualification
+
+The default native-tool build step is `install_path_aware_exe` in
+`recipes/env.sh`, backed by `native_paths.py`. The two MSVC-ABI aligner recipes
+call the same Python step after installation. Python is a build-only dependency;
+it is not added to these native packages' runtime dependencies.
+
+The step merges UTF-8 `activeCodePage` and `longPathAware` into every embedded
+manifest language, preserving existing execution-level and Segment Heap settings.
+It checks that all code/data sections, their addresses and flags, and any overlay
+are byte-identical before/after embedding. Only resource data and the necessary PE
+size/checksum/resource-directory/section-table fields may change. Signed binaries
+are not accepted for post-build resource editing.
+
+| Package / executables | Previous path manifest | Build coverage |
+| --- | --- | --- |
+| htslib: bgzip, tabix, htsfile | Neither setting | Compression, indexing, format detection |
+| samtools: samtools, samtools-mimalloc | Neither setting | BAM conversion, sorting, indexing; CRAM round trips and reference index lookup |
+| bcftools | Neither setting; plugins are not built | VCF sorting, temporary files, indexing, decoded records |
+| bwa | Neither setting | Index names/bytes and alignment records |
+| bwa-mem2: dispatcher, SSE4.1, SSE4.2, AVX, AVX2, AVX512BW | Neither setting | Every binary's resources/code/data; runnable variants and dispatcher do real index/alignment checks |
+| minimap2 | Neither setting | Index construction and alignment records |
+| fastp | Neither setting | FASTQ input/output and report files |
+| samblaster | Neither setting | SAM input/output records |
+| wgse-bwa | Segment Heap only | Preserve heap setting; index/alignment path gate in its CI recipe |
+| wgse-minimap2 | Neither setting | Index construction and alignment records |
+
+Run the qualification on Windows 10 version 1903 or later (required for
+`activeCodePage`), with Windows long paths (`LongPathsEnabled=1`) enabled by
+an administrator. The manifest alone cannot enable long paths.
+
+Each runnable tool is compared with its original ASCII-path control on generated
+small inputs under ASCII, accented, non-Latin, over-300-character and
+over-1100-character directories; BWA and BWA-MEM2 also get one over 4,200.
+Index sidecars must appear beside their reference, not in the working directory;
+BWA-family index bytes and SAM records must match the control exactly. The
+dispatcher is also exercised from a long Unicode installation directory. The
+package gate passes its native executable explicitly to Windows CreateProcess:
+argv-only launch has a separate MAX_PATH module-name limit (#3004).
+
+An unavailable CPU ISA is reported explicitly, for example
+`not run: CPU lacks AVX512`; its mandatory binary comparison still runs. At least
+one current, hash-matched CPU variant and the dispatcher must actually pass their
+runtime checks. Results are written under the build's `out/native-paths/`.
+
+The path sweep also found application-level buffers that a manifest cannot fix.
+The Windows BWA/BWA-MEM2 recipes use length-sized index filename storage; the
+BWA patch is shared by the `wgse-bwa` recipe. Upstream's POSIX BWA-MEM2 dispatcher
+is not built on Windows; the native Windows dispatcher grows its own path buffer.
+BWA's shared-memory command is disabled by the Windows recipe. Other inspected
+`strcpy`/`sprintf` sites in BWA and minimap2 use length-sized allocations; sequence
+annotation/name buffers are not filesystem paths and were not changed.
+
+For BWA and BWA-MEM2 the gate also builds an index under an explicit `-p` prefix,
+requires every index file beside its reference and none in the working directory,
+and checks that `mem` reads the `.alt` file. For the two BWA packages it runs
+`aln`, `samse` and `sampe` (with and without `-P`), which build their own index
+paths.
+
+The same script checks `wgse-bwa` on Linux and macOS, without a manifest: folders
+up to the system's path limit (4,095 bytes on Linux, 1,023 on macOS) must give the
+control's indexes and records, and longer paths must be refused with an error, not
+a crash. The Windows ARM64 BWA recipes run it as the x64 ones do.
+
+The Windows HTSlib 1.25 recipes also replace fixed-size CRAM reference
+path buffers. The samtools gate checks default and explicit FASTA indexes,
+verifies the complete reference path in the CRAM header, and decodes without an
+explicit reference argument.
+
+**Known limits:** The samtools/BCF reheader and collate helpers retain bounded Windows temporary
+path probes; those unqualified subcommands are not covered by the BAM/VCF gate.
+The recorded source sweep is not a proof that every subcommand accepts every
+Windows path. NTFS, live cloud placeholders and suspend/resume require separate
+qualification.
+
+Optional pipelines are separate. Released fastvep and vep-rs/cache-builder passed
+accented, non-Latin and over-300-character database-build/annotation checks with
+identical records despite lacking these manifest settings. The
+[GLIMPSE2 recipe](../glimpse2/README.md) applies the shared manifests and checks
+chunk records on ASCII, accented, non-Latin and long paths. The current released
+GLIMPSE2 package is unchanged. GKL is JNI DLL/JAR code inside Java's process,
+not an executable to which this manifest applies.
+Python, Java, curl, Node, Go and other upstream-distributed tools are not rebuilt
+by this step.
+
+The locked `windows-tools-17` packages include the path manifests, the BWA and
+BWA-MEM2 index filename changes, and the CRAM reference path patches.
+Native qualification builds made with a private toolchain must record `pacman -Q`
+and compare it with the release's `msys2-packages-used.txt`; they are not release
+artifacts merely because their small-data checks pass.
+
 ## Porting
 
 Unix tools assume what Windows doesn't give them. The recipes deal with:
@@ -40,7 +131,7 @@ Unix tools assume what Windows doesn't give them. The recipes deal with:
   before `main()`, so output matches Linux byte for byte.
 - **Missing POSIX functions.** `compat/` supplies the drand48 family (POSIX's
   exact generator, so BWA's random choices match Linux), `getrusage`, `times`,
-  anonymous `mmap`, `pread`/`pwrite` and `getline`. The header is
+  anonymous and read-only file-backed `mmap`, `pread`/`pwrite` and `getline`. The header is
   force-included (`-include wgse_compat.h`) and the object linked into each tool.
   `pread`/`pwrite` reopen the disk file with the requested access and use an
   independent handle, so sequential I/O on the descriptor keeps its position.
@@ -126,16 +217,41 @@ and whole-genome confirmation. Apple Silicon bcftools injection is unchanged.
 
 **Release status:** All default and shared Windows x86-64 tool pins, the GKL
 pin for GATK, and the bcftools and htslib pins for PharmCAT use
-[`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
+[`windows-tools-17`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-17).
 See [the Windows performance track](https://github.com/WGSExtract/wgsextract-cli/issues/673)
 for the matched-machine benchmarks and record hashes.
 
 ## Building
 
+### Experimental wgse-bwa-mem3
+
+Use `rattler-build build --experimental --recipe-dir packaging/windows/recipes/bwa-mem3 --target-platform win-64 --output-dir out/conda`
+with the MSYS2 UCRT64 packages above. For native ARM64, use
+`packaging/windows-arm64/recipes/bwa-mem3` and `--target-platform win-arm64`
+with the [ARM64 toolchain](../windows-arm64/README.md). Both recipes need
+Git for the compact source patches. The ARM64 build uses clang-cl, either
+with Visual Studio or with Ninja and lld-link; both need the ARM64 C++ tools
+from Visual Studio.
+
+The package installs `wgse-bwa-mem3` and `wgse-bwa-mem3-compact`. Each x64
+launcher checks for AVX2 before loading its adjacent `.engine.dll`. The
+recipe disassembles both launchers to check that their startup code runs
+without AVX. The stock mapper dispatches AVX2 or AVX-512BW kernels on x64
+and NEON kernels on ARM64.
+The Windows builds accept files and standard input, not POSIX pipes,
+network URLs or the `shm` command. The recipe runs both mappers under a
+900 MiB process limit with Unicode paths longer than 4,200 characters,
+checks reference-start coordinates, parallel loading and index replacement,
+and compares 256 ordered SAM records, including rescued mates, against
+digests verified on macOS ARM64. To repeat the comparison, run
+`python packaging/windows/tests/mem3_records.py /path/to/wgse-bwa-mem3 out/mem3-records`
+with the macOS CPU build of `wgse-bwa-mem3` 0.4.2. Compact supports only
+`--compat=bwa-mem`.
+
 ### wgse-bwa (Windows x86-64)
 
 `wgse-bwa` is built from a separate recipe. The default win-64 Pixi environment
-pins `wgse-bwa` from `windows-tools-15`. The Windows build enables Segment Heap.
+pins `wgse-bwa` from `windows-tools-17`. The Windows build enables Segment Heap.
 It uses the MSVC ABI: clang-cl compiles BWA's GNU-style C
 extensions, nvcc uses Visual Studio 2022 `cl.exe` for its host code, and
 lld-link links the executable. It does not use MSYS2. CUDA 13.5 and the
@@ -168,7 +284,7 @@ The `wgse-minimap2` recipe uses the same clang-cl, VS 2022 and
 CUDA 13.5 toolchain as `wgse-bwa`. The GPU is not needed to build, install or
 use its CPU backend. Build it by replacing `wgse-bwa` with `wgse-minimap2`
 in the `rattler-build` command above. The default win-64 Pixi environment
-pins `wgse-minimap2` from `windows-tools-15`.
+pins `wgse-minimap2` from `windows-tools-17`.
 See [Windows alignment](../../docs/windows.md#wgse-minimap2-for-long-reads).
 
 ### GATK kernels
@@ -205,9 +321,11 @@ optional build package, explicitly listed in the build toolchain.
 
 ### Tool release
 
-The [Windows Tools](../../.github/workflows/windows_tools.yml) workflow builds
-every recipe on pull requests that change them. To release a complete set, run
-it with a new `release_tag` (`windows-tools-<n>`), then pin it:
+The [Windows Tools](../../.github/workflows/windows_tools.yml) workflow
+qualifies `bwa-mem3` separately on pull requests and manual runs without
+a release tag. Its candidate artifact stays out of releases and `pin.py`
+skips it. To release the default set, run the workflow with a new
+`release_tag` (`windows-tools-<n>`), then pin it:
 
 ```sh
 python packaging/windows/pin.py windows-tools-<n>
@@ -229,7 +347,7 @@ repository root:
 $env:MSYS2_ROOT = "C:\msys64"   # where MSYS2 is
 $env:PATH = "$env:MSYS2_ROOT\ucrt64\bin;$env:MSYS2_ROOT\usr\bin;$env:PATH"
 $recipes = Get-ChildItem packaging/windows/recipes -Directory |
-    Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2' } |
+    Where-Object { $_.Name -notin 'wgse-bwa', 'wgse-minimap2', 'wgse-deepvariant', 'bwa-mem3' } |
     ForEach-Object { '--recipe'; $_.FullName }
 pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
     @recipes --output-dir out/conda --target-platform win-64
@@ -237,10 +355,9 @@ pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
 
 Shared upstream archive URLs, SHA-256 checksums and versions live in
 [`upstream.yaml`](upstream.yaml). The pinned rattler-build uses `--experimental`
-to load that file relative to each recipe. The `hts_124` group serves Samtools,
-the ARM64 HTS recipes and GLIMPSE2; `hts_125` serves x64 HTSlib and BCFtools.
-Keep the matching patch series until every package in the older group has been
-requalified against the newer release.
+to load that file relative to each recipe. The `hts_125` group serves the
+Windows HTS recipes and GLIMPSE2.
+The unused 1.24 patches stay until the 1.25 packages are published and pinned.
 
 An MSYS2 recipe is `recipe.yaml` (source, patches, tests)
 plus `build.sh`, which sources [recipes/env.sh](recipes/env.sh) for the shared

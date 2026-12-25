@@ -4,6 +4,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,6 +53,13 @@ func TestEnsureStartupMigrationRejectsFIFOConfigAndMarkerWithoutBlocking(t *test
 	ok, err := isMigrationMarkerCurrent(ctx, fifoMarker, []string{jobsDir})
 	if err != nil || ok {
 		t.Fatalf("isMigrationMarkerCurrent(fifo): expected (false, nil), got (%v, %v)", ok, err)
+	}
+
+	if err := RefuseNewerData(ctx, ws); !errors.Is(err, ErrUnreadableMarker) {
+		t.Fatalf("RefuseNewerData(fifo) = %v, want ErrUnreadableMarker", err)
+	}
+	if err := os.Remove(fifoMarker); err != nil {
+		t.Fatal(err)
 	}
 
 	out, err := EnsureStartupMigration(ctx, StartupMigrationOptions{

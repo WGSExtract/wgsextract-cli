@@ -3,7 +3,6 @@
 package confined
 
 import (
-	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,40 +13,41 @@ import (
 )
 
 const (
-	ntObjCaseInsensitive            = 0x00000040
-	ntObjDontReparse                = 0x00001000
-	ntSynchronize                   = 0x00100000
-	ntDelete                        = 0x00010000
-	ntFileListDirectory             = 0x00000001
-	ntFileReadData                  = 0x00000001
-	ntFileTraverse                  = 0x00000020
-	ntFileReadAttributes            = 0x00000080
-	ntFileShareRead                 = 0x00000001
-	ntFileShareWrite                = 0x00000002
-	ntFileShareDelete               = 0x00000004
-	ntFileDirectoryFile             = 0x00000001
-	ntFileSynchronousIO             = 0x00000020
-	ntFileNonDirectoryFile          = 0x00000040
-	ntFileOpenReparsePoint          = 0x00200000
-	winFileTypeDisk                 = 0x0001
-	winFileBasicInfoClass           = 0
-	winFileDispositionClass         = 4
-	winFileAttributeTagInfoClass    = 9
-	winFileIdInfoClass              = 18
-	winDriveRemovable               = 2
-	winDriveFixed                   = 3
-	winDriveCDROM                   = 5
-	winDriveRAMDisk                 = 6
-	winErrSharingViolation          = syscall.Errno(32)
-	winErrReparsePoint              = syscall.Errno(4390)
-	winErrCantAccessFile            = syscall.Errno(1920)
-	ntStatusReparsePointEncountered = uint32(0xC000050B)
-	ntStatusStoppedOnSymlink        = uint32(0x8000002D)
-	ntStatusStoppedOnSymlinkAlt     = uint32(0x80000603)
-	ntStatusNotAReparsePoint        = uint32(0xC0000275)
-	ntStatusFileIsADirectory        = uint32(0xC00000BA)
-	ntStatusNotADirectory           = uint32(0xC0000103)
-	filetimeEpochDiff100ns          = 116444736000000000
+	ntObjCaseInsensitive         = 0x00000040
+	ntObjDontReparse             = 0x00001000
+	ntSynchronize                = 0x00100000
+	ntDelete                     = 0x00010000
+	ntFileListDirectory          = 0x00000001
+	ntFileReadData               = 0x00000001
+	ntFileTraverse               = 0x00000020
+	ntFileReadAttributes         = 0x00000080
+	ntFileShareRead              = 0x00000001
+	ntFileShareWrite             = 0x00000002
+	ntFileShareDelete            = 0x00000004
+	ntFileDirectoryFile          = 0x00000001
+	ntFileSynchronousIO          = 0x00000020
+	ntFileNonDirectoryFile       = 0x00000040
+	ntFileOpenReparsePoint       = 0x00200000
+	winFileTypeDisk              = 0x0001
+	winFileBasicInfoClass        = 0
+	winFileDispositionClass      = 4
+	winFileAttributeTagInfoClass = 9
+	winFileIdInfoClass           = 18
+	winDriveRemovable            = 2
+	winDriveFixed                = 3
+	winDriveCDROM                = 5
+	winDriveRAMDisk              = 6
+	winVolumeNameNT              = 0x2
+	winVolumeNameNone            = 0x4
+	winErrSharingViolation       = syscall.Errno(32)
+	winErrReparsePoint           = syscall.Errno(4390)
+	winErrCantAccessFile         = syscall.Errno(1920)
+	ntStatusStoppedOnSymlink     = uint32(0x8000002D)
+	ntStatusStoppedOnSymlinkAlt  = uint32(0x80000603)
+	ntStatusNotAReparsePoint     = uint32(0xC0000275)
+	ntStatusFileIsADirectory     = uint32(0xC00000BA)
+	ntStatusNotADirectory        = uint32(0xC0000103)
+	filetimeEpochDiff100ns       = 116444736000000000
 )
 
 var (
@@ -56,9 +56,11 @@ var (
 	procRtlNtStatusToDosError       = ntdll.NewProc("RtlNtStatusToDosError")
 	kernel32                        = syscall.NewLazyDLL("kernel32.dll")
 	procGetDriveTypeW               = kernel32.NewProc("GetDriveTypeW")
+	procQueryDosDeviceW             = kernel32.NewProc("QueryDosDeviceW")
 	procGetFileType                 = kernel32.NewProc("GetFileType")
 	procGetFileInformationByHandleE = kernel32.NewProc("GetFileInformationByHandleEx")
 	procSetFileInformationByHandle  = kernel32.NewProc("SetFileInformationByHandle")
+	procGetFinalPathNameByHandleW   = kernel32.NewProc("GetFinalPathNameByHandleW")
 )
 
 type unicodeString struct {
@@ -88,11 +90,6 @@ type fileBasicInfo struct {
 	ChangeTime     int64
 	FileAttributes uint32
 	_              uint32
-}
-
-type fileIdInfo struct {
-	VolumeSerialNumber uint64
-	FileId             [16]byte
 }
 
 type fileAttributeTagInfo struct {
@@ -161,7 +158,10 @@ func ntStatusToError(status int32) error {
 	}
 }
 
-func ntOpenHandleRaw(parent syscall.Handle, name string, access, sharing, options uint32, dontReparse bool) (syscall.Handle, int32, error) {
+// Keep the raw open injectable so tests can reproduce older Windows NTSTATUS results.
+var ntOpenHandleRaw = ntOpenHandleRawImpl
+
+func ntOpenHandleRawImpl(parent syscall.Handle, name string, access, sharing, options uint32, dontReparse bool) (syscall.Handle, int32, error) {
 	utf16, err := syscall.UTF16FromString(name)
 	if err != nil {
 		return 0, 0, err
@@ -261,6 +261,37 @@ func ntOpenRelativeNoFollow(parent syscall.Handle, name string, access, sharing,
 	return h, nil
 }
 
+func openAnchorDontReparse(ntPath string) (syscall.Handle, uint32, error) {
+	h, status, err := ntOpenHandleRaw(
+		0,
+		ntPath,
+		winNtDirReadAccess,
+		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
+		ntFileDirectoryFile|ntFileSynchronousIO,
+		true,
+	)
+	return h, uint32(status), err
+}
+
+// queryDosDevice returns the current Object Manager target of a drive (`C:`).
+func queryDosDevice(drive string) (string, error) {
+	ptr, err := syscall.UTF16PtrFromString(drive)
+	if err != nil {
+		return "", err
+	}
+	var buf [1024]uint16
+	r1, _, callErr := procQueryDosDeviceW.Call(
+		uintptr(unsafe.Pointer(ptr)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	if r1 == 0 {
+		return "", callErr
+	}
+	// The first string is the current mapping; earlier ones follow it.
+	return syscall.UTF16ToString(buf[:]), nil
+}
+
 func openDirNoFollow(absDir string) (*os.File, error) {
 	anchor, segments, err := parseWindowsLocalDirPath(filepath.Clean(absDir))
 	if err != nil {
@@ -269,14 +300,7 @@ func openDirNoFollow(absDir string) (*os.File, error) {
 	if !isLocalDriveAnchor(anchor) {
 		return nil, ErrOutsideRoot
 	}
-	h, err := ntOpenHandle(
-		0,
-		`\??\`+anchor,
-		winNtDirReadAccess,
-		ntFileShareRead|ntFileShareWrite|ntFileShareDelete,
-		ntFileDirectoryFile|ntFileSynchronousIO,
-		true,
-	)
+	h, err := openWindowsDriveAnchor(anchor, openAnchorDontReparse, queryDosDevice)
 	if err != nil {
 		return nil, err
 	}
@@ -411,35 +435,29 @@ func metaFromHandle(h syscall.Handle) (FileMeta, error) {
 	dev := uint64(byHandle.VolumeSerialNumber)
 	ino := (uint64(byHandle.FileIndexHigh) << 32) | uint64(byHandle.FileIndexLow)
 	var idInfo fileIdInfo
-	r2, _, _ := procGetFileInformationByHandleE.Call(
+	r2, _, queryErr := procGetFileInformationByHandleE.Call(
 		uintptr(h),
 		uintptr(winFileIdInfoClass),
 		uintptr(unsafe.Pointer(&idInfo)),
 		uintptr(unsafe.Sizeof(idInfo)),
 	)
-	if r2 != 0 && idInfo.VolumeSerialNumber != 0 {
-		// Match CPython 3.12+ os.stat(path).st_dev (64-bit NTFS VolumeSerialNumber from FileIdInfo).
-		dev = idInfo.VolumeSerialNumber
-		if idInfo.FileId[8]|idInfo.FileId[9]|idInfo.FileId[10]|idInfo.FileId[11]|idInfo.FileId[12]|idInfo.FileId[13]|idInfo.FileId[14]|idInfo.FileId[15] == 0 {
-			if idLo := binary.LittleEndian.Uint64(idInfo.FileId[:8]); idLo != 0 {
-				ino = idLo
-			}
-		}
-	}
+	dev, ino, ino128, ino128Unavailable := idInfo.identity(dev, ino, r2 != 0, queryErr)
 
 	isReg, isDir, isSymlink, isOnlineOnly := classifyWindowsFileMeta(isDisk, attrs, reparseTag)
 	return FileMeta{
-		Dev:          dev,
-		Ino:          ino,
-		Nlink:        uint64(byHandle.NumberOfLinks),
-		Size:         (int64(byHandle.FileSizeHigh) << 32) | int64(byHandle.FileSizeLow),
-		MtimeNs:      mtimeNs,
-		CtimeNs:      ctimeNs,
-		BirthTimeNs:  birthNs,
-		IsRegular:    isReg,
-		IsDir:        isDir,
-		IsSymlink:    isSymlink,
-		IsOnlineOnly: isOnlineOnly,
+		Dev:               dev,
+		Ino:               ino,
+		Ino128:            ino128,
+		Ino128Unavailable: ino128Unavailable,
+		Nlink:             uint64(byHandle.NumberOfLinks),
+		Size:              (int64(byHandle.FileSizeHigh) << 32) | int64(byHandle.FileSizeLow),
+		MtimeNs:           mtimeNs,
+		CtimeNs:           ctimeNs,
+		BirthTimeNs:       birthNs,
+		IsRegular:         isReg,
+		IsDir:             isDir,
+		IsSymlink:         isSymlink,
+		IsOnlineOnly:      isOnlineOnly,
 	}, nil
 }
 
@@ -448,6 +466,35 @@ func openVerifiedWindowsRoot(parent *os.File) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
+	return reopenWindowsRoot(parent, parentMeta)
+}
+
+func finalPathFromHandle(f *os.File, volumeName uintptr) (string, bool) {
+	buf := make([]uint16, syscall.MAX_LONG_PATH)
+	n, _, _ := procGetFinalPathNameByHandleW.Call(
+		f.Fd(), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), volumeName,
+	)
+	runtime.KeepAlive(f)
+	if n == 0 || n >= uintptr(len(buf)) {
+		return "", false
+	}
+	return syscall.UTF16ToString(buf[:n]), true
+}
+
+// sameVolumeRoot recognises a drive's top folder, which has no file ID on FAT32
+// and exFAT. The volume's device name identifies it because a volume has one root.
+func sameVolumeRoot(a, b *os.File) bool {
+	for _, f := range []*os.File{a, b} {
+		if path, ok := finalPathFromHandle(f, winVolumeNameNone); !ok || path != `\` {
+			return false
+		}
+	}
+	left, leftOK := finalPathFromHandle(a, winVolumeNameNT)
+	right, rightOK := finalPathFromHandle(b, winVolumeNameNT)
+	return leftOK && rightOK && left == right
+}
+
+func reopenWindowsRoot(parent *os.File, parentMeta FileMeta) (*os.Root, error) {
 	root, err := os.OpenRoot(parent.Name())
 	if err != nil {
 		return nil, err
@@ -459,10 +506,25 @@ func openVerifiedWindowsRoot(parent *os.File) (*os.Root, error) {
 		return nil, err
 	}
 	dotMeta, merr := fileHandleMeta(dot)
+	parentID, parentOK := parentMeta.CompleteID()
+	dotID, dotOK := dotMeta.CompleteID()
+	var verifyErr error
+	switch {
+	case merr != nil:
+		verifyErr = merr
+	case parentOK && dotOK:
+		if parentID != dotID {
+			verifyErr = ErrSymlink
+		}
+	case !parentOK && !dotOK && sameVolumeRoot(parent, dot):
+		// A volume can have only one top folder.
+	default:
+		verifyErr = ErrUnknownIdentity
+	}
 	_ = dot.Close()
-	if merr != nil || dotMeta.Dev != parentMeta.Dev || dotMeta.Ino != parentMeta.Ino {
+	if verifyErr != nil {
 		_ = root.Close()
-		return nil, ErrSymlink
+		return nil, verifyErr
 	}
 	return root, nil
 }

@@ -348,11 +348,13 @@ def test_a_resolved_haplogrep_command_runs_as_it_is(tmp_path):
         assert lineage._jar_command(str(jar), jar.name) == [*JAVA_JAR, str(jar)]
 
 
-def test_windows_wrapper_commands_keep_backslashes():
+def test_windows_wrapper_commands_keep_backslashes(monkeypatch):
     """Windows `pixi run` wrappers are list2cmdline-quoted; paths without spaces
     stay unquoted, so POSIX splitting would strip their backslashes."""
-    from wgsextract_cli.core import runtime
+    from wgsextract_cli.core import runtime, windows_arm64
     from wgsextract_cli.core.utils import _normalize_subprocess_cmd
+
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
 
     wrapper = (
         r"C:\Users\bob\.pixi\bin\pixi.exe run --manifest-path C:\Users\bob\w\pixi.toml"

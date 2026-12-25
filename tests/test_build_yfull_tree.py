@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.build_yfull_tree import write_pack
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.core.liftover_chains import ChainSource
 
@@ -69,6 +70,7 @@ _TEMPLATE_NAMES = (
     "t2t.fa",
     "t2t.fa.fai",
     "major_tables",
+    "previous.tar.gz",
 )
 
 
@@ -111,6 +113,16 @@ def _populate_inputs(root: Path) -> None:
     tables = root / "major_tables"
     tables.mkdir()
     (tables / "Intermediates.txt").write_text("R\nR~\n", encoding="utf-8")
+    previous = {
+        "positions": {"snp_groups": {"snp_groups": 3}},
+        "builds": {
+            build: {"markers": count}
+            for build, count in (("hg38", 3), ("hg19", 2), ("t2t", 3))
+        },
+    }
+    write_pack(
+        {"build_info.json": json.dumps(previous).encode()}, root / "previous.tar.gz"
+    )
 
 
 def _args_for(root: Path) -> list[str]:
@@ -121,6 +133,8 @@ def _args_for(root: Path) -> list[str]:
         "--ref-hg38", str(root / "hg38.fa"),
         "--ref-hg19", str(root / "hg19.fa"), "--ref-t2t", str(root / "t2t.fa"),
         "--major-tables", str(root / "major_tables"),
+        "--previous-positions", str(root / "previous.tar.gz"),
+        "--previous-positions-sha256", hashlib.sha256((root / "previous.tar.gz").read_bytes()).hexdigest(),
     ]  # fmt: skip
 
 
@@ -359,6 +373,8 @@ def _untracked_tree(tmp_path: Path) -> None:
         (lambda t: (t / "major_tables/Intermediates.txt").unlink(), "missing or empty"),
         # PR #451 review: an uncommitted tree has no provenance to record.
         (_untracked_tree, "is not committed"),
+        # Upstream returned HTTP 200 with an empty CSV during the 14.08.0 refresh.
+        (lambda t: (t / "snps_hg38.csv").write_bytes(b""), "No YTree markers resolved"),
     ],
 )
 def test_unverifiable_inputs_are_rejected(
@@ -404,13 +420,39 @@ def test_2609_a_chain_other_than_the_bootstrap_pin_is_refused(
     assert not (tmp_path / "out").exists()
 
 
+@pytest.mark.parametrize(
+    ("input_file", "message"),
+    [("snps_hg38.csv", "resolved_positions: 3 -> 1"), ("hg19.fa", "hg19: 2 -> 1")],
+)
+def test_refuses_large_marker_drops(tmp_path, tmp_path_factory, input_file, message):
+    args = _inputs(tmp_path, tmp_path_factory)
+    if input_file == "snps_hg38.csv":
+        snapshot = tmp_path / input_file
+        snapshot.write_text(
+            "\n".join(snapshot.read_text(encoding="utf-8").splitlines()[:2]) + "\n",
+            encoding="utf-8",
+        )
+    else:
+        _fasta(tmp_path / input_file, {20: "A", 40: "G", 60: "T"}, SIZE + 10)
+    result = _run([*args, "--output", tmp_path / "out"])
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert "limit 10%" in result.stderr
+    assert not (tmp_path / "out").exists()
+    accepted = _run(
+        [*args, "--max-marker-drop-percent", "80", "--output", tmp_path / "out"]
+    )
+    assert accepted.returncode == 0, accepted.stderr
+
+
 @pytest.mark.skipif(not shutil.which("samtools"), reason="samtools required")
 def test_tree_is_read_as_committed_not_from_the_working_copy(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     # PR #451 review: an edited working-copy ZIP must not ship under the commit's URL.
     args = _inputs(tmp_path, tmp_path_factory)
-    committed = _build(args, tmp_path / "a")["tree"]["tree.json"]
+    committed = _build(args, tmp_path / "a")["tree"]
     with zipfile.ZipFile(tmp_path / "YTree/ytree/tree_1.0.0.zip", "w") as archive:
         archive.writestr("tree_1.0.0.json", json.dumps({"id": "", "children": []}))
-    assert _build(args, tmp_path / "b")["tree"]["tree.json"] == committed
+    (tmp_path / "YTree/LICENSE.md").write_text("Edited copy\n", encoding="utf-8")
+    assert _build(args, tmp_path / "b")["tree"] == committed

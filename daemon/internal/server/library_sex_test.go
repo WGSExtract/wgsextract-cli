@@ -15,6 +15,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
@@ -67,6 +68,7 @@ func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
 	toniStamp := library.FileStamp{
 		Dev:         toniMeta.Dev,
 		Ino:         toniMeta.Ino,
+		Ino128:      toniMeta.Ino128,
 		Size:        toniMeta.Size,
 		MtimeNs:     toniMeta.MtimeNs,
 		CtimeNs:     toniMeta.CtimeNs,
@@ -168,7 +170,7 @@ func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
 					"mtime_ns":    toniStamp.MtimeNs,
 					"ctime_ns":    toniStamp.PythonTuple()[4],
 					"device":      toniStamp.Dev,
-					"inode":       toniStamp.Ino,
+					"inode":       pythonInode(t, toniStamp),
 					"fingerprint": toniFP,
 				},
 				"observed": map[string]any{
@@ -365,6 +367,7 @@ func TestLibrarySexEnrichmentRejectsSamePathReplacementOutsideSampledBlocks(t *t
 	origStamp := library.FileStamp{
 		Dev:         origMeta.Dev,
 		Ino:         origMeta.Ino,
+		Ino128:      origMeta.Ino128,
 		Size:        origMeta.Size,
 		MtimeNs:     origMeta.MtimeNs,
 		CtimeNs:     origMeta.CtimeNs,
@@ -406,7 +409,7 @@ func TestLibrarySexEnrichmentRejectsSamePathReplacementOutsideSampledBlocks(t *t
 					"mtime_ns":    origStamp.MtimeNs,
 					"ctime_ns":    origStamp.PythonTuple()[4],
 					"device":      origStamp.Dev,
-					"inode":       origStamp.Ino,
+					"inode":       pythonInode(t, origStamp),
 					"fingerprint": origFP,
 				},
 				"observed": map[string]any{
@@ -525,7 +528,7 @@ func TestPythonInputSignatureMatchesGoSexReceipt(t *testing.T) {
 
 	pythonBin := os.Getenv("WGSE_PYTHON")
 	if pythonBin == "" {
-		if found, err := exec.LookPath("python3"); err == nil {
+		if found, err := testruntime.Python(t, "python3", "python"); err == nil {
 			pythonBin = found
 		}
 	}
@@ -647,6 +650,16 @@ print(json.dumps(res.to_dict()))
 		}
 	}
 	t.Fatalf("cross_23andme.txt not found in %s", body)
+}
+
+// pythonInode is st_ino as a Python worker records it, complete on ReFS too.
+func pythonInode(t *testing.T, stamp library.FileStamp) json.Number {
+	t.Helper()
+	inode, ok := stamp.PythonInode()
+	if !ok {
+		t.Fatal("the volume returned no complete file ID")
+	}
+	return inode
 }
 
 func jsonNumberInt(n int) string {

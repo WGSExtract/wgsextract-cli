@@ -90,6 +90,15 @@ from an elevated shell, or `-InstallScope CurrentUser`, after
 `-ReplaceCurrentUserInstall` to `AllUsers` for the upgrade from 0.14; it needs
 `gh` signed in.
 
+On a fresh, disposable Windows machine, run the same script with
+`-InstallScope CurrentUser -LegacyUninstallResidue` to test a silent install
+and uninstall over older per-user residue without launching the desktop.
+It checks the install-location and uninstall records, shortcuts, old app-data
+folder, and both managed runtime layouts. It also checks that user settings,
+workspace files, a user file under the install folder, and a differently named
+product survive. The script refuses to overwrite an existing install or its
+app data in this mode and leaves the results in place for inspection.
+
 Window close must stop both the app and all matched app processes within
 `-ShutdownTimeoutSeconds` (30 seconds by default). The harness waits for
 asynchronous descendant cleanup without killing or ignoring survivors; it logs

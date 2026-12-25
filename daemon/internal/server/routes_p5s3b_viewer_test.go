@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/viewer"
 )
 
@@ -241,12 +242,9 @@ func (f *viewerTestFixture) postJSON(t *testing.T, route string, body any, token
 
 func createRsidSQLiteFixture(t *testing.T, dbPath, build string) {
 	t.Helper()
-	python, err := exec.LookPath("python3")
+	python, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
-		python, err = exec.LookPath("python")
-		if err != nil {
-			t.Skip("python3/python unavailable")
-		}
+		t.Skip("python3/python unavailable")
 	}
 	script := `
 import sqlite3, sys
@@ -522,6 +520,11 @@ func TestViewerOpenContext_LibraryResultJobInput_And_OnlineOnlyApprovals(t *test
 		if err != nil {
 			t.Fatal(err)
 		}
+		recorded, err := os.ReadFile(bamPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recordedFingerprint := testWGSEFP1(t, recorded)
 		upstreamServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			switch r.URL.RequestURI() {
@@ -547,10 +550,11 @@ func TestViewerOpenContext_LibraryResultJobInput_And_OnlineOnlyApprovals(t *test
 					Status: "succeeded",
 					Result: &jobResultSnapshot{
 						Outputs: []jobFileRecord{{
-							Path:      bamPath,
-							Exists:    &ex,
-							SizeBytes: &sz,
-							Metrics:   &jobFileMetrics{Locus: "chr1:2-3"},
+							Path:        bamPath,
+							Exists:      &ex,
+							SizeBytes:   &sz,
+							Metrics:     &jobFileMetrics{Locus: "chr1:2-3"},
+							Fingerprint: recordedFingerprint,
 						}},
 					},
 				})
@@ -685,6 +689,20 @@ func TestViewerOpenContext_LibraryResultJobInput_And_OnlineOnlyApprovals(t *test
 		_ = r.Body.Close()
 		if r.StatusCode != http.StatusOK || sess.Locus != "chr1:2-3" {
 			t.Fatalf("result open-context: status=%d sess=%+v", r.StatusCode, sess)
+		}
+
+		// Same-length content -> trackChanged; the job recorded a fingerprint.
+		if err := os.WriteFile(f.inputBAM, []byte("other"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		changed := f.postJSON(t, "/api/viewer/open-context", map[string]any{
+			"source": "result", "jobId": "job-res", "outputIndex": idx, "approvedOnlineOnly": []string{f.inputBAM},
+		}, f.apiToken)
+		var replaced viewer.ProblemResult
+		_ = json.NewDecoder(changed.Body).Decode(&replaced)
+		_ = changed.Body.Close()
+		if replaced.Problem != "trackChanged" {
+			t.Fatalf("same-length replacement: status=%d prob=%+v, want trackChanged", changed.StatusCode, replaced)
 		}
 
 		// Modify BAM size -> trackChanged.
@@ -979,5 +997,112 @@ func TestViewerRemoteRoutes_NetworkMode_Consent_Picker_And_CancelInFlight(t *tes
 		if st.ID != "" || st.Destination != "" {
 			t.Fatalf("status after forget should be empty, got %+v", st)
 		}
+	}
+}
+
+func TestViewerStaleActivationExplainsSetupAtEveryEntry(t *testing.T) {
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+	fileID := strings.Repeat("a", 64)
+	f := newViewerTestFixture(t, func(cfg *Config, fx *viewerTestFixture) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.RequestURI() {
+			case "/v1":
+				_ = json.NewEncoder(w).Encode(map[string]any{"allowed_paths": []string{fx.libraryDir}})
+			case "/v1/library?include_unlisted=1":
+				_ = json.NewEncoder(w).Encode(librarySnapshot{Unassigned: []libraryFileEntry{{ID: fileID, Location: fx.inputBAM, Status: "ready"}}})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(upstream.Close)
+		cfg.UpstreamURL, _ = url.Parse(upstream.URL)
+		cfg.UpstreamToken = "upstream-token-0123456789abcdef0123456789"
+	})
+	opened := f.postJSON(t, "/api/viewer/open", viewerOpenRequest{Path: f.inputBAM}, f.apiToken)
+	var session viewer.Session
+	if err := json.NewDecoder(opened.Body).Decode(&session); err != nil {
+		t.Fatal(err)
+	}
+	opened.Body.Close()
+	if session.ID == "" {
+		t.Fatal("fixture did not open session")
+	}
+	// The next calls use the real installed-runtime resolver, not the fixture.
+	f.srv.cfg.ViewerReferenceResolver = nil
+	app := filepath.Join(f.root, "app-support", "runtime", "wgsextract-cli", "app")
+	prefix := filepath.Join(app, ".pixi", "envs", "dev")
+	if err := os.MkdirAll(prefix, 0755); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]string{"prefix": prefix})
+	if err := os.WriteFile(filepath.Join(app, ".pixi", "wgsextract-activation.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A distinct BAM exercises supplemental header resolution, not duplicate-track handling.
+	extra := filepath.Join(f.libraryDir, "second.bam")
+	data, err := os.ReadFile(f.inputBAM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(extra, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(extra+".bai", []byte("index"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		route string
+		body  any
+	}{
+		{"/api/viewer/open", viewerOpenRequest{Path: f.inputBAM}},
+		{"/api/viewer/open-context", viewerOpenContextRequest{Source: "library", FileID: fileID}},
+		{"/api/viewer/add-track", viewerAddTrackRequest{ID: session.ID, Path: extra}},
+	} {
+		response := f.postJSON(t, tc.route, tc.body, f.apiToken)
+		body, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		if response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "setup_required") || !strings.Contains(string(body), "Run Setup again") {
+			t.Fatalf("%s hides Setup repair: %d %s", tc.route, response.StatusCode, body)
+		}
+	}
+}
+
+func TestViewerOpenReportsCliUpdateRequired(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in Python is a POSIX shell script")
+	}
+	for _, tc := range []struct{ name, script, want string }{
+		{"script names the problem", `echo '{"problem": "cliUpdateRequired"}'`, "cliUpdateRequired"},
+		{"script fails", "exit 1", "headerToolMissing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			python := filepath.Join(t.TempDir(), "python")
+			if err := os.WriteFile(python, []byte("#!/bin/sh\n"+tc.script+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f := newViewerTestFixture(t, func(cfg *Config, _ *viewerTestFixture) {
+				scripts := filepath.Join(cfg.BundleRoot, "scripts")
+				if err := os.MkdirAll(scripts, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(scripts, "viewer_reference.py"), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				cfg.PythonExecutable = python
+				cfg.ViewerReferenceResolver = nil
+			})
+			resp := f.postJSON(t, "/api/viewer/open", viewerOpenRequest{Path: "{{usersWorkspace}}/mygenomes/sample.bam"}, f.apiToken)
+			defer func() { _ = resp.Body.Close() }()
+			var problem viewer.ProblemResult
+			if err := json.NewDecoder(resp.Body).Decode(&problem); err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != http.StatusOK || problem.Problem != tc.want {
+				t.Fatalf("status=%d problem=%q, want %q", resp.StatusCode, problem.Problem, tc.want)
+			}
+		})
 	}
 }

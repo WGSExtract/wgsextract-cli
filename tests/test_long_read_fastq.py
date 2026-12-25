@@ -7,6 +7,7 @@ import random
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.commands.alignment.reads import resolve_platform
 from wgsextract_cli.core import sample_workspace
-from wgsextract_cli.core.alignment import sequencing as sequencing
+from wgsextract_cli.core.alignment import fastq_platform, sequencing
 from wgsextract_cli.core.alignment.fastq import validate_fastq
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
@@ -39,6 +40,26 @@ _GENOME_1070 = "".join(random.Random(1070).choices("ACGT", k=8000))
 def _fast_long_read_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
     install_cached_build_parser(monkeypatch)
+
+
+@pytest.fixture
+def coarse_file_stat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[Path], os.stat_result]:
+    def freeze(path: Path) -> os.stat_result:
+        original_stat = Path.stat
+        before = original_stat(path)
+
+        def stat(target: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            # Model a filesystem that reports the old ctime after a rewrite.
+            if target == path and follow_symlinks:
+                return before
+            return original_stat(target, follow_symlinks=follow_symlinks)
+
+        monkeypatch.setattr(Path, "stat", stat)
+        return before
+
+    return freeze
 
 
 @pytest.fixture(scope="session")
@@ -410,6 +431,80 @@ def test_1070_platform_sample_cache_invalidates_for_replaced_fastq(tmp_path):
     assert resolve_platform(None, str(path)) == "pacbio"
     _fastq(path, [f"renamed{i} runid=abc" for i in range(3)])
     assert resolve_platform(None, str(path)) == "ont"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ctime is creation time")
+def test_fastq_evidence_refreshes_after_same_size_rewrite_on_windows(tmp_path):
+    path = _fastq(tmp_path / "reads.fq", ["renamed runid=abc"], lengths=(1000,))
+    fingerprint = fastq_platform.fastq_evidence_fingerprint(str(path))
+    before = path.stat()
+    _fastq(path, ["renamed np=000012"], lengths=(1000,))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    assert fastq_platform.fastq_evidence_fingerprint(str(path)) != fingerprint
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ctime is creation time")
+def test_fastq_platform_refreshes_after_same_size_rewrite_on_windows(tmp_path):
+    path = _fastq(tmp_path / "reads.fq", ["renamed runid=abc"], lengths=(1000,))
+    assert resolve_platform(None, str(path)) == "ont"
+    before = path.stat()
+    _fastq(path, ["renamed np=000012"], lengths=(1000,))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    assert resolve_platform(None, str(path)) == "pacbio"
+
+
+@needs_tools("samtools")
+def test_bam_read_name_refreshes_after_same_size_rewrite(
+    tmp_path: Path, coarse_file_stat: Callable[[Path], os.stat_result]
+) -> None:
+    path = tmp_path / "reads.bam"
+    sam = path.with_suffix(".sam")
+
+    def write_bam(qname: str) -> None:
+        sam.write_text(
+            f"@HD\tVN:1.6\n{qname}\t4\t*\t0\t0\t*\t*\t0\t0\tA\tI\n",
+            encoding="utf-8",
+        )
+        run_command(["samtools", "view", "--no-PG", "-u", "-o", path, sam])
+
+    write_bam("6f83796f-2ae2-43de-ac1a-e7b35db8c03d")
+    before = coarse_file_stat(path)
+    assert sequencing.input_platform(path) == "ont"
+
+    write_bam("m12345_123456_123456_s1/12345678/ccs")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = os.stat(path)
+    assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    assert sequencing.input_platform(path) == "pacbio"
+
+
+@needs_tools("samtools")
+def test_bam_read_group_platforms_refresh_after_same_size_reheader(
+    tmp_path: Path, coarse_file_stat: Callable[[Path], os.stat_result]
+) -> None:
+    path = tmp_path / "reads.bam"
+    sam = path.with_suffix(".sam")
+
+    def write_bam(platform: str) -> None:
+        sam.write_text(
+            "@HD\tVN:1.6\n@RG\tID:a\tSM:sample\tPL:ONT\n"
+            f"@RG\tID:b\tSM:sample\tPL:{platform}\n"
+            "read\t4\t*\t0\t0\t*\t*\t0\t0\tA\tI\tRG:Z:b\n",
+            encoding="utf-8",
+        )
+        run_command(["samtools", "view", "--no-PG", "-u", "-o", path, sam])
+
+    write_bam("PACBIO")
+    before = coarse_file_stat(path)
+    assert sequencing.mixed_platforms(path) == ["ont", "pacbio"]
+
+    write_bam("DNBSEQ")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = os.stat(path)
+    assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    assert sequencing.mixed_platforms(path) == ["dnbseq", "ont"]
 
 
 def test_1070_sampling_is_bounded_even_when_later_reads_differ(tmp_path):

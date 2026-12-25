@@ -27,6 +27,7 @@ from tests.test_native_aligners import (
     _native,
     _prepared_short_reads,
     _run_realign,
+    sparse_truncate,
 )
 from tests.test_native_aligners import (
     _install_build as _base_install_build,
@@ -54,7 +55,8 @@ from tests.test_native_aligners import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from wgsextract_cli.core import native_aligners, progress, utils
+from wgsextract_cli.commands.realignment import steps as realign_steps
+from wgsextract_cli.core import native_aligners, progress, utils, windows_arm64
 from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory,
 )
@@ -108,7 +110,8 @@ def _install_bwa_mem3(
     path = _base_install_bwa_mem3(
         bindir, name=name, capabilities=caps, mem2=mem2, real_bin=real_bin
     )
-    return _wrap_fast_probes(path, capabilities=caps, version="0.16.0")
+    version = "0.16.0-compact" if name == "wgse-bwa-mem3-compact" else "0.16.0"
+    return _wrap_fast_probes(path, capabilities=caps, version=version)
 
 
 def _install_build(bindir, engine, capabilities=None, status=0, real=None):
@@ -122,6 +125,50 @@ def _install_build(bindir, engine, capabilities=None, status=0, real=None):
 def _install_wgse_bwa_mem2(bindir, version):
     caps = _capabilities("bwa-mem2", version=version, metal_available=False)
     return _install_build(bindir, "bwa-mem2", capabilities=caps, real="bwa")
+
+
+@pytest.mark.usefixtures("reference_memory_capacity")
+@pytest.mark.parametrize("arch", ["AMD64", "ARM64"])
+def test_windows_mem3_uses_installed_cpu_mapper(tmp_path, mem3_bin, monkeypatch, arch):
+    reads = _mem3_reads(tmp_path)
+    _install_bwa_mem3(
+        mem3_bin, capabilities=_capabilities("bwa-mem3", metal_available=False)
+    )
+    monkeypatch.setattr(
+        native_aligners,
+        "platform",
+        Namespace(system=lambda: "Windows", machine=lambda: arch),
+    )
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: None)
+
+    _, result = _align(reads, tmp_path / "mapped", "--aligner", "bwa-mem2")
+    assert result.metrics["native_aligner"] == "wgse-bwa-mem3"
+    assert result.metrics["native_aligner_backend"] == "cpu"
+    assert result.metrics["bwa_mem3_mode"] == "compat=bwa-mem2"
+
+
+@pytest.mark.usefixtures("reference_memory_capacity")
+def test_windows_mem3_without_avx2_falls_back_to_mem2(tmp_path, mem3_bin, monkeypatch):
+    reads = _mem3_reads(tmp_path)
+    for name in ("wgse-bwa-mem3", "wgse-bwa-mem3-compact"):
+        _install_bwa_mem3(
+            mem3_bin,
+            name=name,
+            capabilities=_capabilities("bwa-mem3", cpu_available=False),
+        )
+    monkeypatch.setattr(
+        native_aligners,
+        "platform",
+        Namespace(system=lambda: "Windows", machine=lambda: "AMD64"),
+    )
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: None)
+
+    _, result = _align(reads, tmp_path / "fallback", "--aligner", "bwa-mem2")
+    assert result.metrics["aligner"] == "bwa-mem2"
+    assert "native_aligner" not in result.metrics
+    assert any("AVX2" in warning.message for warning in result.warnings)
+    with pytest.raises(WGSExtractError, match="AVX2"):
+        _align(reads, tmp_path / "explicit", "--aligner", "bwa-mem3")
 
 
 @pytest.fixture(autouse=True)
@@ -211,10 +258,11 @@ def test_wgse_bwa_mem3_stands_in_with_the_requested_aligners_records(
     assert native.metrics["bwa_mem3_mode"] == f"compat={compat}"
     assert _native(native) == {
         "native_aligner": "wgse-bwa-mem3",
-        "native_aligner_version": "0.2.0",
+        "native_aligner_version": "0.4.2",
+        "native_aligner_source": "path",
         "native_aligner_backend": "metal",
     }
-    assert native.provenance.tools["wgse-bwa-mem3"] == "0.2.0"
+    assert native.provenance.tools["wgse-bwa-mem3"] == "0.4.2"
     assert not native.warnings
 
 
@@ -250,6 +298,58 @@ def test_a_mac_short_of_ram_for_bwa_mem3_aligns_with_bwa(tmp_path, mem3_bin, ram
 
     assert _mapper(bam).startswith("bwa mem ")
     assert _native(result) == {} and not result.warnings
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("aligner", ["bwa", "bwa-mem3"])
+@pytest.mark.parametrize(
+    ("available", "binary"), [(12, "wgse-bwa-mem3-compact"), (24, "wgse-bwa-mem3")]
+)
+def test_compact_only_when_stock_pipeline_does_not_fit(
+    tmp_path, mem3_bin, ram, aligner, available, binary
+):
+    reads = _mem3_reads(tmp_path)
+    sparse_truncate(Path(reads.ref + ".bwt.2bit.64"), 9 * GIB)
+    _install_bwa_mem3(mem3_bin)
+    _install_bwa_mem3(mem3_bin, name="wgse-bwa-mem3-compact")
+    ram(16 * GIB if available == 12 else 32 * GIB, available=available * GIB)
+
+    bam, result = _align(reads, tmp_path / "out", "--aligner", aligner)
+
+    assert _mapper(bam).startswith(binary + " ")
+    assert result.metrics["bwa_mem3_mode"] == "compat=bwa-mem"
+    assert result.metrics["native_aligner_backend"] == (
+        "cpu" if available == 12 else "metal"
+    )
+
+
+@pytest.mark.usefixtures("apple_silicon")
+def test_compact_refuses_when_sorting_would_exceed_ram(tmp_path, mem3_bin, ram):
+    reads = _mem3_reads(tmp_path)
+    sparse_truncate(Path(reads.ref + ".bwt.2bit.64"), 9 * GIB)
+    _install_bwa_mem3(mem3_bin, name="wgse-bwa-mem3-compact")
+    ram(16 * GIB, available=8 * GIB + GIB // 4)
+
+    with pytest.raises(WGSExtractError, match="compact bwa-mem3.*including sorting"):
+        _align(reads, tmp_path / "out", "--aligner", "bwa-mem3")
+
+
+@pytest.mark.usefixtures("linux")
+def test_auto_can_use_compact_alone_unless_native_builds_are_off(
+    tmp_path, mem3_bin, ram
+):
+    reads = _mem3_reads(tmp_path)
+    _bloat_0123(reads.ref)
+    sparse_truncate(Path(reads.ref + ".bwt.2bit.64"), 9 * GIB)
+    _install_bwa_mem3(mem3_bin, name="wgse-bwa-mem3-compact")
+    ram(16 * GIB, available=10 * GIB)
+
+    compact, _ = _align(reads, tmp_path / "compact")
+    plain, _ = _align(reads, tmp_path / "plain", "--native-aligners", "off")
+
+    assert _mapper(compact).startswith("wgse-bwa-mem3-compact mem --compat=bwa-mem ")
+    assert _mapper(plain).startswith("bwa mem ")
+    assert _samtools("view", compact) == _samtools("view", plain)
 
 
 @pytest.mark.usefixtures("apple_silicon")
@@ -372,6 +472,49 @@ def test_aligner_bwa_mem3_without_bwa_mem2s_index_fails_clearly(tmp_path, mem3_b
 
     with pytest.raises(UsageError, match="ref index --aligner bwa-mem2"):
         _align(reads, tmp_path / "out", "--aligner", "bwa-mem3")
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("collate_gib", [1, 6])
+def test_realign_plans_compact_before_deciding_to_stream(
+    tmp_path, mem3_bin, ram, monkeypatch, collate_gib
+):
+    source, ref = _mem3_realign_source(tmp_path)
+    sparse_truncate(Path(ref + ".bwt.2bit.64"), 11 * GIB)
+    _install_bwa_mem3(mem3_bin)
+    _install_bwa_mem3(mem3_bin, name="wgse-bwa-mem3-compact")
+    ram(16 * GIB, available=14 * GIB)
+    monkeypatch.setattr(realign_steps, "indexed_read_count", lambda *_: 10_000_000)
+    monkeypatch.setattr(
+        realign_steps, "collate_working_memory", lambda *a, **kw: collate_gib * GIB
+    )
+    out = tmp_path / "out"
+
+    result = _run_realign(source, ref, out, aligner="bwa-mem3")
+
+    mapper = _mapper(str(out / "x_aligned.bam"))
+    assert result.metrics["native_aligner"] == "wgse-bwa-mem3-compact"
+    assert (" -p " in mapper) == (collate_gib == 1)
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize(
+    ("available", "message"),
+    [(8, "Even compact bwa-mem3"), (24, "Stock bwa-mem3 fits")],
+)
+def test_realign_rejects_compact_only_install_before_extraction(
+    tmp_path, mem3_bin, ram, available, message
+):
+    source, ref = _mem3_realign_source(tmp_path)
+    sparse_truncate(Path(ref + ".bwt.2bit.64"), 10 * GIB)
+    _install_bwa_mem3(mem3_bin, name="wgse-bwa-mem3-compact")
+    ram(32 * GIB, available=available * GIB)
+    out = tmp_path / "out"
+
+    with pytest.raises(WGSExtractError, match=message):
+        _run_realign(source, ref, out, aligner="bwa-mem3", keep_fastq=True)
+
+    assert not list(out.rglob("*.fastq.gz"))
 
 
 @pytest.mark.usefixtures("apple_silicon")
@@ -631,3 +774,165 @@ def test_native_aligners_off_still_needs_bwa_mem2s_0123_file(tmp_path, mem3_bin)
     assert _mapper(bam, "bwa-mem2").startswith("bwa-mem2 mem ")
     assert "native_aligner" not in result.metrics
     assert Path(reads.ref + ".0123").is_file()
+
+
+def _mem3_version(version):
+    return _capabilities("bwa-mem3", version=version)
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize(
+    ("mem3", "mem2", "native"),
+    [
+        ("0.4.1", "0.5.5", "wgse-bwa-mem2"),
+        ("0.4.1", None, None),
+        ("0.4.2", "0.5.4", "wgse-bwa-mem3"),
+    ],
+)
+def test_3067_only_a_fixed_bwa_mem3_stands_in_for_bwa_mem2(
+    tmp_path, mem3_bin, mem3, mem2, native
+):
+    # bwa-mem3 before 0.4.2 misplaces reads at the reference start in
+    # bwa-mem2's records, but took a fixed bwa-mem2's place.
+    reads = _mem3_reads(tmp_path)
+    _install_bwa_mem3(mem3_bin, capabilities=_mem3_version(mem3))
+    if mem2:
+        _install_wgse_bwa_mem2(mem3_bin, mem2)
+
+    _, result = _align(reads, tmp_path / "mem2", "--aligner", "bwa-mem2")
+    assert result.metrics["aligner"] == "bwa-mem2"
+    assert result.metrics.get("native_aligner") == native
+
+    # bwa's records don't have the fault, so any supported build writes them.
+    _, result = _align(reads, tmp_path / "bwa", "--aligner", "bwa")
+    assert result.metrics["native_aligner"] == "wgse-bwa-mem3"
+
+
+def _steps_run(result):
+    return {s["step"] for s in result.details["steps"] if s["action"] == "run"}
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("command", ["align", "realign"])
+@pytest.mark.parametrize("aligner", ["bwa-mem2", "auto"])
+@pytest.mark.parametrize("fixed", ["wgse-bwa-mem2", "wgse-bwa-mem3"])
+def test_3067_a_fixed_build_reruns_an_affected_alignment(
+    tmp_path, mem3_bin, command, aligner, fixed
+):
+    # The journal recorded only upstream bwa-mem2's version, so an alignment
+    # with misplaced reads was reused after the fixed build was installed.
+    if command == "align":
+        reads = _mem3_reads(tmp_path)
+        run = lambda: _align(reads, tmp_path / "out", "--aligner", aligner)[1]  # noqa: E731
+    else:
+        source, ref = _mem3_realign_source(tmp_path)
+        run = lambda: _run_realign(source, ref, tmp_path / "out", aligner=aligner)  # noqa: E731
+    _install_wgse_bwa_mem2(mem3_bin, "0.5.4")
+
+    assert run().metrics["native_aligner_version"] == "0.5.4"
+    assert "align" not in _steps_run(run())
+
+    if fixed == "wgse-bwa-mem2":
+        _install_wgse_bwa_mem2(mem3_bin, "0.5.5")
+    else:
+        _install_bwa_mem3(mem3_bin)
+    rerun = run()
+    assert "align" in _steps_run(rerun)
+    assert rerun.metrics["native_aligner"] == fixed
+    assert "align" not in _steps_run(run())
+
+    # The other fixed build doesn't invalidate a fixed alignment.
+    _install_wgse_bwa_mem2(mem3_bin, "0.5.5")
+    _install_bwa_mem3(mem3_bin)
+    assert "align" not in _steps_run(run())
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("aligner", ["bwa", "auto"])
+def test_3067_fixed_builds_keep_an_alignment_with_bwas_records(
+    tmp_path, mem3_bin, aligner
+):
+    reads = _mem3_reads(tmp_path)
+    # Without bwa-mem2's .0123 file auto keeps bwa's records.
+    Path(reads.ref + ".0123").unlink()
+    run = lambda: _align(reads, tmp_path / "out", "--aligner", aligner)[1]  # noqa: E731
+    assert run().metrics["aligner"] == "bwa"
+
+    _install_wgse_bwa_mem2(mem3_bin, "0.5.5")
+    _install_bwa_mem3(mem3_bin)
+
+    assert not _steps_run(run())
+
+
+@pytest.mark.parametrize(
+    ("build", "fixed"),
+    [
+        ("wgse_3", False),
+        ("wgse_4", True),
+        ("wgse_arm64_0", False),
+        ("wgse_arm64_2", True),
+    ],
+)
+def test_3067_windows_bwa_mem2_packages_are_told_apart_by_build(
+    tmp_path, monkeypatch, build, fixed
+):
+    # Both report version 2.3, so the version alone reused affected alignments.
+    from wgsextract_cli.core import dependencies
+
+    exe = tmp_path / "Library/bin/bwa-mem2.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    (tmp_path / "conda-meta").mkdir()
+    (tmp_path / "conda-meta" / f"bwa-mem2-2.3-{build}.json").write_text(
+        json.dumps(
+            {"name": "bwa-mem2", "build": build, "files": ["Library/bin/bwa-mem2.exe"]}
+        ),
+        encoding="utf-8",
+    )
+    # Windows' shutil.which spells the suffix as PATHEXT does.
+    found = exe.with_suffix(".EXE") if os.name == "nt" else exe
+    monkeypatch.setattr(dependencies, "get_tool_path", lambda tool: str(found))
+
+    command = native_aligners.AlignerCommand("bwa-mem2")
+    assert command.fixes_mem2_start is fixed
+    assert not native_aligners.AlignerCommand("bwa").fixes_mem2_start
+
+
+@pytest.mark.usefixtures("apple_silicon")
+@pytest.mark.parametrize("command", ["align", "realign"])
+@pytest.mark.parametrize("fixed_first", [False, True])
+def test_3067_resume_goes_by_the_build_that_ran(
+    tmp_path, mem3_bin, ram, command, fixed_first
+):
+    # With only bwa-mem3 fixed, low memory makes bwa-mem2 align. The journal
+    # recorded what was installed, so that alignment was reused once bwa-mem3 fit.
+    if command == "align":
+        reads = _mem3_reads(tmp_path)
+        run = lambda: _align(reads, tmp_path / "out", "--aligner", "bwa-mem2")[1]  # noqa: E731
+    else:
+        source, ref = _mem3_realign_source(tmp_path)
+        reads = Namespace(ref=ref)
+        run = lambda: _run_realign(source, ref, tmp_path / "out", aligner="bwa-mem2")  # noqa: E731
+    _bloat_0123(reads.ref)
+    _install_bwa_mem3(mem3_bin, mem2="bwa")
+    _install_wgse_bwa_mem2(mem3_bin, "0.5.4")
+    low = _mem3_needed(reads, "bwa-mem3", memory="256M", gpu_bytes=GIB // 4) + GIB
+
+    ram(64 * GIB if fixed_first else low)
+    first = run()
+    assert first.metrics["native_aligner"] == (
+        "wgse-bwa-mem3" if fixed_first else "wgse-bwa-mem2"
+    )
+
+    # While bwa-mem3 doesn't fit, a rerun could do no better.
+    ram(low)
+    resumed = run()
+    assert "align" not in _steps_run(resumed)
+
+    ram(64 * GIB)
+    again = run()
+    assert ("align" in _steps_run(again)) is not fixed_first
+    assert again.metrics["native_aligner"] == "wgse-bwa-mem3"
+    assert "align" not in _steps_run(run())
+    ran = [r.metrics["bwa_mem2_reference_start_fixed"] for r in (first, resumed, again)]
+    assert ran == [fixed_first, fixed_first, True]

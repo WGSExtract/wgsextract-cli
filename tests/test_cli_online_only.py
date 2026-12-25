@@ -13,6 +13,7 @@ import pytest
 
 from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.consent_disclosure import record_consent_access
+from tests.fake_tool_launchers import HOST_IS_WINDOWS_ARM64, python_tool
 from tests.htslib_helpers import needs_tools, write_build_vcf
 from tests.online_only_helpers import _forbid_reads, _offline
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -23,13 +24,14 @@ from wgsextract_cli.api import (
     ReadsConvertParams,
     RefCheckParams,
     RefIndexParams,
+    RefListParams,
     WorkflowRunParams,
 )
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.cli import online_only as cli_online_only
 from wgsextract_cli.commands.ancestry._cfasta_relate import resolve_relate_reference
 from wgsextract_cli.commands.ref.core_commands import run_check
-from wgsextract_cli.commands.ref.dense_sa import run_dense_sa
+from wgsextract_cli.commands.ref.dense_sa import list_dense_sa
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
 from wgsextract_cli.core.alignment.bwa_index import INDEX_SUFFIXES
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
@@ -91,6 +93,16 @@ def _write_native_fake(
     bindir: Path, name: str, posix_script: bytes, windows_script: bytes
 ) -> Path:
     if os.name == "nt":
+        if HOST_IS_WINDOWS_ARM64:
+            # python_tool removes {name}.cmd when it creates {name}.exe.
+            payload = bindir / f"{name}-payload.cmd"
+            payload.write_bytes(windows_script)
+            command = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", str(payload)]
+            return python_tool(
+                bindir,
+                name,
+                f"import subprocess, sys\nraise SystemExit(subprocess.call({command!r} + sys.argv[1:]))\n",
+            )
         launcher = bindir / f"{name}.cmd"
         launcher.write_bytes(windows_script)
         return launcher
@@ -853,9 +865,8 @@ def test_ref_dense_sa_delete_does_not_need_fasta_download_approval(
     main(
         [
             "ref",
-            "index",
+            "remove",
             "--dense-sa",
-            "--delete",
             "--ref",
             str(fasta),
             "--network",
@@ -905,9 +916,8 @@ def test_ref_dense_sa_list_estimates_without_fasta_approval(
     main(
         [
             "ref",
-            "index",
+            "list",
             "--dense-sa",
-            "--list",
             "--ref",
             str(fasta),
             "--network",
@@ -1043,10 +1053,10 @@ def test_ref_dense_sa_list_estimate_guards_online_only_sa_at_runtime(
     _offline(monkeypatch, sa)
     attempts = _forbid_reads(monkeypatch, {sa})
 
-    params = RefIndexParams(ref=fasta, dense_sa=True, list_files=True)
+    params = RefListParams(ref=fasta, dense_sa=True)
     # Check admission and then exercise the read guard independently.
     with execution_context.bound(cli_run=True):
-        for check in (cli_online_only.check_reference_inputs, run_dense_sa):
+        for check in (cli_online_only.check_reference_inputs, list_dense_sa):
             with pytest.raises(
                 OnlineOnlyError, match="--allow-online-only PATH"
             ) as denied:
@@ -1068,14 +1078,14 @@ def test_ref_dense_sa_list_guards_native_probe_inputs(
     sa.touch()
     dense.touch()
     _offline(monkeypatch, fasta, sa, dense)
-    params = RefIndexParams(ref=fasta, dense_sa=True, list_files=True)
+    params = RefListParams(ref=fasta, dense_sa=True)
 
     def no_index_probe(argv: Sequence[str]) -> None:
         if str(fasta) in argv:
             pytest.fail("wgse-bwa probed an unapproved index")
 
     with execution_context.bound(cli_run=True), tool_hook(no_index_probe):
-        for check in (cli_online_only.check_reference_inputs, run_dense_sa):
+        for check in (cli_online_only.check_reference_inputs, list_dense_sa):
             with pytest.raises(
                 OnlineOnlyError, match="--allow-online-only PATH"
             ) as denied:

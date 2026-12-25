@@ -10,9 +10,11 @@ __lazy_modules__ = [
 ]
 
 import logging
-import shutil
+import subprocess
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import psutil
 
@@ -23,12 +25,17 @@ from wgsextract_cli.core.alignment.memory import (
     BWA_MEM3_CUDA_BYTES,
     BWA_MEM3_METAL_BYTES,
     MINIMAP2_CUDA_BYTES,
+    CommitCheck,
+    WindowsCommitLimits,
     available_memory,
     bwa_gpu_memory,
     estimate_mapping_memory,
-    windows_available_commit,
+    windows_commit_limits,
 )
-from wgsextract_cli.core.alignment.samtools_commands import parse_memory
+from wgsextract_cli.core.alignment.samtools_commands import (
+    parse_memory,
+    samtools_sort_consolidates,
+)
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.native_aligners import (
@@ -37,17 +44,24 @@ from wgsextract_cli.core.native_aligners import (
     INSTALL_HINT,
     AlignerCommand,
     NativeAligner,
+    NativeAlignerUnusable,
     NativeMemoryDecision,
+    build_path,
     bwa_mem3_failure,
     find_bwa_mem3,
+    find_compact_mem3,
     find_native_aligner,
+    installed_build,
     native_gpu_preference,
     native_setting,
     on_windows_x64,
     platform_binaries,
+    windows_mem3,
 )
 from wgsextract_cli.core.pixi_tools import pixi_install_command
+from wgsextract_cli.core.resource_estimates import PreflightEstimate
 from wgsextract_cli.core.resource_policy import stage_thread_plan
+from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -62,6 +76,7 @@ if TYPE_CHECKING:
 
 from .common import (
     AlignJob,
+    StreamingMemoryUnavailable,
     ensure_fasta_index,
 )
 
@@ -122,6 +137,50 @@ def short_read_aligner(
     return "bwa"
 
 
+def _automatic_sort_memory(job: AlignJob) -> bool:
+    requested = job.memory if job.memory_explicit else settings.get("memory_limit")
+    return requested is None or str(requested).strip().lower() == "auto"
+
+
+class DiskFallback(NamedTuple):
+    command: AlignerCommand
+    sorting: str
+    estimate: PreflightEstimate
+
+
+def disk_fallback(
+    job: AlignJob,
+    staged: PreflightEstimate,
+    workspace: Path,
+    cpu_estimate: Callable[[], DiskFallback | None],
+) -> DiskFallback | None:
+    """Keep the guarded plan unless a fresh direct run fits on every volume and in RAM."""
+    if job.staging_disk_short or not any(
+        row.resource == "disk" and row.status == "LOW" for row in staged.resources
+    ):
+        return None
+    # Leave checkpoint validation to the staged worker. Never bypass it
+    # (including its refusal of stale or incomplete work) to save disk.
+    if any((workspace / name).exists() for name in ("alignment.json", "parts.json")):
+        return None
+    try:
+        cpu = cpu_estimate()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if cpu is None or cpu.command.gpu:
+        return None
+    rows = [r for r in cpu.estimate.resources if r.resource in {"disk", "memory"}]
+    if {r.resource for r in rows} != {"disk", "memory"} or any(
+        r.status != "OK" for r in rows
+    ):
+        return None
+    job.staging_disk_short = True
+    logging.info(
+        "Not enough disk space for staged Metal alignment. The direct CPU plan fits."
+    )
+    return cpu
+
+
 def short_read_command(
     job: AlignJob,
     ref: str,
@@ -139,7 +198,7 @@ def short_read_command(
     the sort memory per thread to use. Without ``announce``, a plan made
     before the alignment (realign's) logs less."""
     tool = short_read_aligner(
-        requested_aligner(job),
+        "bwa" if job.staging_disk_short else requested_aligner(job),
         ref,
         threads=threads,
         alignment_threads=str(stage_thread_plan(job.threads).alignment),
@@ -150,7 +209,7 @@ def short_read_command(
     )
     if tool == "bwa-mem2":
         ensure_fasta_index(ref)
-    return native_short_read_aligner(
+    aligner, sorting = native_short_read_aligner(
         job,
         tool,
         ref,
@@ -162,6 +221,66 @@ def short_read_command(
         additional_ram_bytes=additional_ram_bytes,
         announce=announce,
     )
+    # Only change the downstream sort. Realignment's collate budget determines
+    # the order of the pairs that reach BWA, and hence their alignments.
+    # Keep the existing streaming fit check: if collation does not fit beside
+    # alignment, realign extracts first and sizes the downstream sort then.
+    if (
+        aligner.engine != "bwa"
+        or aligner.gpu
+        or not samblaster
+        or additional_ram_bytes
+        or not _automatic_sort_memory(job)
+    ):
+        return aligner, sorting
+    amount, unit = parse_memory(sorting)
+    mib = amount * (1024 if unit == "G" else 1)
+    if mib <= 64:
+        return aligner, sorting
+    estimate = estimate_mapping_memory(
+        ref,
+        "bwa",
+        threads=threads,
+        alignment_threads=str(
+            job.alignment_threads or stage_thread_plan(job.threads).alignment
+        ),
+        memory=sorting,
+        reads=reads,
+        read_length=read_length,
+        platform=job.platform,
+        dense_sa_bytes=aligner.dense_sa_bytes,
+    )
+    available = available_memory()
+    remaining = available - (estimate.total - estimate.sort)
+    # Older samtools needs a file descriptor per spill. A smaller budget can
+    # make a previously feasible sort fail after FASTQ extraction.
+    if remaining >= estimate.sort or not samtools_sort_consolidates():
+        return aligner, sorting
+    # Sort memory scales linearly with -m. Keep the largest fitting step;
+    # even when BWA alone is too large, leave its existing LOW warning intact.
+    chosen = 64
+    for step in (4096, 2048, 1024, *_GPU_SORT_MEMORY_STEPS_MIB, 128):
+        if step < mib and estimate.sort * step <= remaining * mib:
+            chosen = step
+            break
+    reduced = f"{chosen}M"
+    if aligner.memory_decision:
+        aligner = replace(
+            aligner,
+            memory_decision=replace(
+                aligner.memory_decision, sort_memory_actual=reduced
+            ),
+        )
+    if announce:
+        logging.info(
+            "With %.1f GiB available, reducing BWA sort memory from %s to %s per thread. "
+            "Sorting may take longer and use more temporary files.",
+            available / 1024**3,
+            sorting,
+            reduced,
+        )
+        current_result().provenance.params["bwa_sort_memory"] = reduced
+    return aligner, reduced
 
 
 def stand_in_label(aligner: AlignerCommand) -> str | None:
@@ -184,6 +303,8 @@ def streaming_mapping_fits(
     read_length: float | None,
     additional_ram_bytes: int,
     preset: str | None = None,
+    saved_index: bool = False,
+    small_ont_batch: bool = False,
     gpu_bytes: int = 0,
     dense_sa_bytes: int = 0,
     staged: bool = False,
@@ -199,11 +320,18 @@ def streaming_mapping_fits(
         platform=platform,
         read_length=read_length,
         preset=preset,
+        saved_index=saved_index,
+        small_ont_batch=small_ont_batch,
         gpu_bytes=gpu_bytes,
         dense_sa_bytes=dense_sa_bytes,
         staged=staged,
     )
-    return estimate.total + additional_ram_bytes <= available_memory()
+    if estimate.total + additional_ram_bytes > available_memory():
+        return False
+    if gpu_bytes and tool == "bwa" and not staged and on_windows_x64():
+        need = estimate.bwa_commit(gpu_bytes, additional_ram_bytes)
+        return not windows_commit_limits().budget(need).short
+    return True
 
 
 def short_read_sort_memory(aligner: str, memory: str, *, log: bool = True) -> str:
@@ -320,7 +448,7 @@ def native_short_read_aligner(
             additional_ram_bytes=additional_ram_bytes,
             dense_sa=dense_sa,
         )
-    if announce:
+    if announce and not aligner.staged:
         aligner.announce()
     return aligner, memory
 
@@ -345,14 +473,14 @@ def _bwa_gpu_fit(
     dense_sa_bytes = dense_sa.stat().st_size if dense_sa else 0
     budget = _gpu_budget(additional_ram_bytes)
     windows_cuda = native.gpu == "cuda" and on_windows_x64()
-    commit = windows_available_commit() if windows_cuda else None
+    limits = windows_commit_limits() if windows_cuda else WindowsCommitLimits(None)
     amount, unit = parse_memory(memory)
     mib = amount * (1024 if unit == "G" else 1)
     candidates = [memory] + [
         f"{step}M" for step in _GPU_SORT_MEMORY_STEPS_MIB if step < mib
     ]
 
-    def needed(sort_memory: str, gpu_bytes: int = gpu) -> tuple[int, int]:
+    def needed(sort_memory: str, gpu_bytes: int = gpu) -> tuple[int, CommitCheck]:
         estimate = estimate_mapping_memory(
             ref,
             tool,
@@ -369,13 +497,9 @@ def _bwa_gpu_fit(
             dense_sa_bytes=dense_sa_bytes,
         )
         physical = estimate.total + additional_ram_bytes
-        committed = physical
-        if commit is not None and gpu_bytes:
-            # WDDM charges the device index and CUDA scratch to host commit
-            # (#1119: 10.9 GiB committed vs 5.8 GiB resident at 5M pairs).
-            # Allow another 512 MiB for scratch and any implicit dense SA copy.
-            committed += estimate.index_resident + max(gpu_bytes - 256 * 1024**2, 0)
-        return physical, committed
+        return physical, limits.budget(
+            estimate.bwa_commit(gpu_bytes, additional_ram_bytes)
+        )
 
     ram_fitting = fitting = None
     for candidate in candidates:
@@ -384,7 +508,7 @@ def _bwa_gpu_fit(
             continue
         if ram_fitting is None:
             ram_fitting = candidate
-        if not windows_cuda or (commit is not None and committed <= commit):
+        if not windows_cuda or (limits.shared is not None and not committed.short):
             fitting = candidate
             break
     preferred_memory = memory if job.memory_explicit or mib <= 256 else "256M"
@@ -420,10 +544,8 @@ def _bwa_gpu_fit(
         requested_memory = memory
         gpu_estimate, gpu_commit = needed(candidates[-1])
         staged_estimate = None
-        if native.gpu == "metal" and samblaster:
-            chunk_memory = (
-                memory if job.memory_explicit or settings.get("memory_limit") else "2G"
-            )
+        if native.gpu == "metal" and samblaster and not job.staging_disk_short:
+            chunk_memory = "2G" if _automatic_sort_memory(job) else memory
             chunk_amount, chunk_unit = parse_memory(chunk_memory)
             if chunk_amount * (1024 if chunk_unit == "G" else 1) > 2048:
                 chunk_memory = "2G"
@@ -456,12 +578,6 @@ def _bwa_gpu_fit(
                     break
             assert staged_estimate is not None
             if staged_estimate <= budget:
-                logging.info(
-                    "Separating Metal alignment from duplicate marking/sorting: "
-                    "estimated %.1f GiB against %.1f GiB; compressed staged checkpoints.",
-                    staged_estimate / 1024**3,
-                    budget / 1024**3,
-                )
                 return AlignerCommand(
                     tool,
                     native,
@@ -479,21 +595,29 @@ def _bwa_gpu_fit(
                 ), chunk_memory
         reason = "memory_budget_cpu"
         limit = budget
-        if windows_cuda and commit is None:
+        if job.staging_disk_short and native.gpu == "metal":
+            reason = "disk_budget_cpu"
+        elif windows_cuda and limits.shared is None:
             reason = "windows_commit_unavailable_cpu"
             logging.info(
-                "Running %s on the CPU: Windows commit headroom could not be checked.",
+                "Running %s on the CPU because the memory limit set by Windows or "
+                "the program that started WGS Extract could not be checked. "
+                "To use the graphics card (CUDA), check the launcher's memory limit.",
                 native.binary,
             )
-        elif commit is not None and gpu_commit > commit:
+        elif gpu_commit.short:
             reason = "windows_commit_budget_cpu"
-            gpu_estimate, limit = gpu_commit, commit
+            assert gpu_commit.available is not None
+            gpu_estimate, limit = gpu_commit.needed, gpu_commit.available
             logging.info(
-                "Running %s on the CPU: CUDA needs about %.1f GiB of Windows commit "
-                "but only %.1f GiB is available (RAM plus page file).",
+                "Running %s on the CPU: using the graphics card (CUDA) needs "
+                "about %.1f GiB, but Windows or the program that started WGS Extract "
+                "allows only %.1f GiB to be reserved (Windows commit). "
+                "To use CUDA, close other programs, increase the Windows page file "
+                "or raise the launcher's memory limit. Alignment records are unchanged.",
                 native.binary,
-                gpu_commit / 1024**3,
-                commit / 1024**3,
+                gpu_estimate / 1024**3,
+                limit / 1024**3,
             )
         else:
             override = (
@@ -511,13 +635,14 @@ def _bwa_gpu_fit(
                 budget / 1024**3,
                 override,
             )
-        cpu_budget = min(budget, commit) if commit is not None else budget
-        if mib > 256 and needed(memory, 0)[0] > cpu_budget:
-            logging.info(
-                "Sorting with 256M per thread (not %s) to reduce the over-budget "
-                "CPU pipeline's concurrent memory; workers and batch size are unchanged.",
-                memory,
-            )
+        cpu_ram, cpu_commit = needed(memory, 0)
+        if mib > 256 and (cpu_ram > budget or cpu_commit.short):
+            if not job.staging_disk_short:
+                logging.info(
+                    "Sorting with 256M per thread (not %s) to reduce the over-budget "
+                    "CPU pipeline's concurrent memory; workers and batch size are unchanged.",
+                    memory,
+                )
             memory = "256M"
         aligner = AlignerCommand(
             tool,
@@ -546,8 +671,10 @@ def _bwa_gpu_fit(
                 "windows_commit_budget_low_sort"
                 if commit_limited
                 else f"memory_budget_{native.gpu}_low_sort",
-                needed(fitting)[1 if commit_limited else 0],
-                commit if commit_limited and commit is not None else budget,
+                committed.needed if commit_limited else physical,
+                committed.available
+                if commit_limited and committed.available is not None
+                else budget,
                 memory,
                 fitting,
             )
@@ -576,15 +703,30 @@ def _gpu_budget(additional_ram_bytes: int) -> int:
 
 
 def bwa_mem3_build(job: AlignJob, tool: str, ref: str) -> NativeAligner | None:
-    """The bwa-mem3 (wgse-bwa-mem3 on Apple Silicon and Linux x86-64, else
+    """The bwa-mem3 (wgse-bwa-mem3 on Windows, Apple Silicon and Linux x86-64, else
     Bioconda's on Linux: find_bwa_mem3) that can write ``tool``'s exact
     records (--compat) for this run, memory aside, or None. It needs the reference's bwa-mem2 index.
+    For bwa-mem2's records it must also have the reference-start fix (#3067).
     Ultima reads keep BWA, which is qualified for their flow tags."""
-    if tool not in BWA_MEM3_COMPAT or job.platform == "ultima":
+    if (
+        job.staging_disk_short
+        or tool not in BWA_MEM3_COMPAT
+        or job.platform == "ultima"
+    ):
         return None
     if not bwa_mem2.has_bwa_mem3_index(ref):
         return None
-    return find_bwa_mem3(job.native_aligners, instead=tool)
+    native = find_bwa_mem3(job.native_aligners, instead=tool)
+    if tool == "bwa-mem2" and native is not None and not native.fixes_mem2_start:
+        logging.info(
+            f"Not using {native.binary} {native.version} in place of bwa-mem2: it "
+            "can misplace reads near the start of the first reference sequence. "
+            "wgse-bwa-mem3 0.4.2 fixes this."
+        )
+        return None
+    if native is None and tool == "bwa":
+        return find_compact_mem3(job.native_aligners)
+    return native
 
 
 def bwa_mem3_stand_in(
@@ -620,6 +762,36 @@ def bwa_mem3_stand_in(
         options=(f"--compat={BWA_MEM3_COMPAT[tool]}",),
     )
 
+    return fit_mem3(
+        job,
+        aligner,
+        ref,
+        threads=threads,
+        memory=memory,
+        samblaster=samblaster,
+        reads=reads,
+        read_length=read_length,
+        additional_ram_bytes=additional_ram_bytes,
+    )
+
+
+def fit_mem3(
+    job: AlignJob,
+    aligner: AlignerCommand,
+    ref: str,
+    *,
+    threads: str,
+    memory: str,
+    samblaster: bool,
+    reads: int | None,
+    read_length: float | None,
+    additional_ram_bytes: int,
+) -> AlignerCommand | None:
+    """Keep stock when it fits; compact only implements BWA-compatible output."""
+    tool = aligner.tool
+    explicit = tool == "bwa-mem3"
+    compact_only = aligner.memory_model == "bwa-mem3-compact"
+
     def needed(engine: str, gpu_bytes: int = 0) -> int:
         estimate = estimate_mapping_memory(
             ref,
@@ -639,7 +811,7 @@ def bwa_mem3_stand_in(
 
     stand_in = needed("bwa-mem3", aligner_gpu_bytes(aligner, ref, reads))
     budget = _gpu_budget(additional_ram_bytes)
-    if tool == "bwa":
+    if tool == "bwa" or explicit:
         limit = min(budget, available_memory())
         room = f"the {limit / 1024**3:.1f} GiB of RAM available"
     elif requested_aligner(job) == "auto":
@@ -649,14 +821,51 @@ def bwa_mem3_stand_in(
     else:
         limit = max(budget, needed(bwa_mem2_memory_model(job.native_aligners)))
         room = f"the {budget / 1024**3:.1f} GiB of RAM it can use"
-    if stand_in > limit:
-        logging.info(
-            f"Not using {native.binary} in place of {tool}: the alignment is "
-            f"estimated to need {stand_in / 1024**3:.1f} GiB with it, more than "
-            f"{room}."
-        )
+    if compact_only and stand_in <= limit:
+        if explicit:
+            raise UsageError(
+                "Stock bwa-mem3 fits in memory but isn't installed. Install it "
+                "or use --aligner bwa. The compact build is for low memory only."
+            )
         return None
-    return aligner
+    if stand_in <= limit:
+        return aligner
+    compact = None
+    if aligner.bwa_mem3_mode == "compat=bwa-mem":
+        compact = (
+            aligner.native if compact_only else find_compact_mem3(job.native_aligners)
+        )
+    if compact is not None:
+        if aligner.gpu and needed("bwa-mem3") <= limit:
+            return replace(aligner, gpu=False)
+        size = needed("bwa-mem3-compact")
+        if size <= limit:
+            logging.info(
+                "Using %s: stock bwa-mem3 needs %.2f GiB, compact needs "
+                "%.2f GiB including sorting, with %.2f GiB available.",
+                compact.binary,
+                stand_in / 1024**3,
+                size / 1024**3,
+                limit / 1024**3,
+            )
+            return AlignerCommand(tool, compact, options=aligner.options)
+        if explicit:
+            message = (
+                f"Even compact bwa-mem3 needs {size / 1024**3:.2f} GiB "
+                f"including sorting, with {limit / 1024**3:.2f} GiB available. "
+                "Lower --threads or --memory, or use --aligner bwa."
+            )
+            if additional_ram_bytes:
+                raise StreamingMemoryUnavailable(message)
+            raise WGSExtractError(message)
+    if explicit:
+        return aligner
+    logging.info(
+        f"Not using {aligner.binary} in place of {tool}: the alignment is "
+        f"estimated to need {stand_in / 1024**3:.1f} GiB with it, more than "
+        f"{room}."
+    )
+    return None
 
 
 def bwa_mem2_memory_model(native_aligners: str | None) -> str:
@@ -671,14 +880,14 @@ def bwa_mem2_index_ready(model: str, ref: str) -> bool:
     """Whether ``ref`` has every index file that the aligner of memory
     ``model`` (AlignerCommand.memory_model) reads: bwa-mem3 and wgse-bwa-mem2
     0.5.0 and later don't read the .0123 file."""
-    if model in {"bwa-mem3", "wgse-bwa-mem2"}:
+    if model in {"bwa-mem3", "bwa-mem3-compact", "wgse-bwa-mem2"}:
         return bwa_mem2.has_bwa_mem3_index(ref)
     return bwa_mem2.has_index(ref)
 
 
 def bwa_index_suffixes(model: str) -> tuple[str, ...]:
     """Sidecars read by the selected BWA build, including optional ALT data."""
-    if model in {"bwa-mem3", "wgse-bwa-mem2"}:
+    if model in {"bwa-mem3", "bwa-mem3-compact", "wgse-bwa-mem2"}:
         return (*bwa_mem2.BWA_MEM3_INDEX_SUFFIXES, ".alt")
     if model == "bwa-mem2":
         return (*bwa_mem2.INDEX_SUFFIXES, ".alt")
@@ -700,17 +909,27 @@ def aligner_gpu_bytes(aligner: AlignerCommand, ref: str, reads: int | None) -> i
 
 
 def bwa_mem3_command(job: AlignJob) -> AlignerCommand:
-    """How to run --aligner bwa-mem3: wgse-bwa-mem3 (on Apple Silicon and
+    """How to run --aligner bwa-mem3: wgse-bwa-mem3 (on Windows, Apple Silicon and
     Linux x86-64), else bwa-mem3 from PATH or its Pixi environment, writing
     bwa's records (--compat=bwa-mem) or, with --fast, its faster preset's."""
     options = (BWA_MEM3_FAST,) if job.fast else ("--compat=bwa-mem",)
-    native = find_native_aligner("bwa-mem3", job.native_aligners)
+    windows_failure = None
+    if windows_mem3() and native_setting(job.native_aligners) != "off":
+        try:
+            native = installed_build("bwa-mem3")
+        except NativeAlignerUnusable as error:
+            windows_failure = str(error)
+            native = None
+    else:
+        native = find_native_aligner("bwa-mem3", job.native_aligners)
     if native is not None:
         return AlignerCommand(
             "bwa-mem3", native, gpu=native.gpu is not None, options=options
         )
     failure = None
     if get_tool_path("bwa-mem3") is None or (failure := bwa_mem3_failure()):
+        if not job.fast and (compact := find_compact_mem3(job.native_aligners)):
+            return AlignerCommand("bwa-mem3", compact, options=options)
         option = "--aligner bwa-mem3" if job.aligner == "bwa-mem3" else "--fast"
         otherwise = (
             "drop --fast"
@@ -727,12 +946,17 @@ def bwa_mem3_command(job: AlignJob) -> AlignerCommand:
         if (
             native_setting(job.native_aligners) == "off"
             and "bwa-mem3" in platform_binaries()
-            and shutil.which("wgse-bwa-mem3")
+            and build_path("wgse-bwa-mem3")
         ):
             raise WGSExtractError(
                 f"{option} needs bwa-mem3: wgse-bwa-mem3 is installed, but "
                 "native_aligners is off (use --native-aligners auto), and "
                 f"bwa-mem3 isn't installed. Or {otherwise}."
+            )
+        if windows_failure:
+            raise WGSExtractError(
+                f"{option} needs the Experimental wgse-bwa-mem3 package: "
+                f"{windows_failure}. Use --aligner bwa-mem2 or bwa without --fast."
             )
         install = pixi_install_command("bwa-mem3") or (
             "pixi install --locked -e bwa-mem3"

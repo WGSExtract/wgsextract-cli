@@ -143,7 +143,7 @@ labels), NVIDIA GPUs and driver, Clair3 models and wgse-deepvariant weights
 against their pinned SHA-256, and the input, reference genome, indexes and
 annotation data. Each item is `runnable`, `installed`, `unverified`,
 `unsupported`, `missing`, `stale` or `incompatible`; a missing one names the
-explicit setup or download step that provides it (`tools install`,
+explicit setup or download step that provides it (`tools get`,
 `ref get`, `docker pull`, `ref check`, `reads index`). The check
 installs, pulls and downloads nothing and makes no network request; a command
 that downloads, or a remote input, is reported as needing the network. It
@@ -235,7 +235,7 @@ behavior. Classification describes the baseline, before this change.
 | `ref get --url`, genome-library install, bootstrap, annotation resources, gene maps, microarray targets, ancestry/AADR/somalier/imputation/yBrowse/gnomAD-SV install, ACMG data preparation | Yes | Explicit network operations; retain downloads and mirrors |
 | Reference/dataset listing/status/verify/count/delete | No | Local metadata; remote sizes only with the opt-in above |
 | `ref index --aligner bwa-mem2` on hs38DH | Yes if published index absent | **Default-violation** found in independent review: fetching prebuilt indexes now requires `--download`; local index building stays available |
-| `data get vep`, `library examples --download` | Yes | Explicit network operations; retain downloads |
+| `data get vep`, `library examples get` | Yes | Explicit network operations; retain downloads |
 | `ancestry admixture`, calibrated `health pgs` | Yes when reference absent | **Default-violation**: require `--download` |
 | `health pgs --trait/--pgs-id` | Yes, including repeated runs | **Default-violation**: require `--download` for absent Catalog files; reuse local copies |
 | `health hla` without local index | Yes | **Default-violation**: require `--download` for IPD-IMGT/HLA |

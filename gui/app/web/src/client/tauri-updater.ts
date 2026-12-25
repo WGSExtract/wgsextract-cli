@@ -1,3 +1,4 @@
+import { api } from "./api.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { networkAllowed } from "../../../shared/network-settings.js";
@@ -171,6 +172,10 @@ async function runUpdateCheck(options: UpdateCheckOptions) {
     const freshSettings = await fetchNetworkSettings().catch(() => undefined);
     if (!freshSettings || (options.requireEnabled && !freshSettings.allowUpdateChecks)
         || !networkAllowed(freshSettings, options.activity ?? "external")) return;
+    // Refresh the cached remote data-catalog.json quietly alongside update checks when opted in.
+    if (networkAllowed(freshSettings, "startup-update")) {
+        void api("/api/data-catalog/refresh", { body: {} }).catch(() => {});
+    }
     if (activeNativeOp !== null || state.update.status === "downloading" || state.update.status === "installing") return;
     const tauri = tauriAPI();
     if (!tauri) {

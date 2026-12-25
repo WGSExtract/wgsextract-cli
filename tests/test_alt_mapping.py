@@ -120,3 +120,11 @@ def test_alt_guidance_851_does_not_promise_minimap2_alt_awareness(tmp_path):
     assert "--aligner bwa-mem2" in message
     assert ".alt" in message
     assert "minimap2 path does not configure ALT" in message
+
+
+@needs_samtools
+def test_alt_probe_skips_unindexed_bam(tmp_path, caplog):
+    bam = _probe_bam(tmp_path, mapq=0)
+    Path(f"{bam}.bai").unlink()
+    assert alt_unaware(bam) is None
+    assert "Could not check ALT-aware mapping" not in caplog.text

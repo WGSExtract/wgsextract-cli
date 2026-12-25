@@ -16,6 +16,7 @@ import shutil
 from pathlib import Path
 
 from wgsextract_cli.core import mt_heteroplasmy as mt
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     fasta_mito,
@@ -110,7 +111,7 @@ def keep(
                 "sensitivity near positions 1 and 16,569 is reduced.",
             )
     current_result().add_metrics(**metrics)
-    sequence = fasta_mito(fasta, contig)
+    sequence = optional_probe(fasta_mito, fasta, contig)
     details: dict[str, object] = {
         "caller": "mutserve",
         "version": version,

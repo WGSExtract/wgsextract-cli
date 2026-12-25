@@ -164,9 +164,9 @@ func hasEntries(folder string) bool {
 
 // sameFolder compares existing folders by identity, others by cleaned path.
 func sameFolder(left, right string) bool {
-	if leftInfo, err := os.Stat(left); err == nil {
-		if rightInfo, err := os.Stat(right); err == nil {
-			return os.SameFile(leftInfo, rightInfo)
+	if leftID, err := confined.PathIdentity(left, true); err == nil {
+		if rightID, err := confined.PathIdentity(right, true); err == nil {
+			return leftID == rightID
 		}
 	}
 	left, right = filepath.Clean(left), filepath.Clean(right)

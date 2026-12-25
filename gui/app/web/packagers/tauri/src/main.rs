@@ -36,6 +36,8 @@ mod native_picker;
 mod native_strings;
 #[cfg(target_os = "macos")]
 mod network_cost;
+mod saved_data;
+mod startup_failure;
 mod update_e2e_overlay;
 
 use menu::{
@@ -134,6 +136,7 @@ fn main() {
         .expect("could not register shutdown signals");
 
     let started_at = Instant::now();
+    let exit = |code| std::process::exit(code);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -158,6 +161,9 @@ fn main() {
                 _ => {}
             }
         })
+        .register_uri_scheme_protocol(saved_data::SCHEME, |context, _request| {
+            saved_data::page(context.app_handle())
+        })
         .manage(BackendProcess::new())
         .manage(NativeLocale::default())
         .manage(app_update::UpdateInFlight::default())
@@ -166,7 +172,7 @@ fn main() {
             started_at,
             rendered: AtomicBool::new(false),
         })
-        .setup(move |app| {
+        .setup(startup_failure::recording(exit, move |app| {
             print_metric(started_at, "appSetupStarted");
             let paths = AppPaths::resolve(app, explicit_daemon_path.as_deref())?;
             let settings_file =
@@ -187,7 +193,7 @@ fn main() {
             let picker_listener = TcpListener::bind(("127.0.0.1", 0))?;
             let picker_port = picker_listener.local_addr()?.port();
             start_native_picker_listener(picker_listener, app.handle().clone(), api_token.clone());
-            let (backend_pid, port) = app.state::<BackendProcess>().launch(BackendLaunch {
+            let launched = app.state::<BackendProcess>().launch(BackendLaunch {
                 paths: &paths,
                 picker_port,
                 application_name: &application_name,
@@ -196,7 +202,13 @@ fn main() {
                 ui_override,
                 app_settings_file: Some(&app_settings_path),
                 workspace_dir: Some(&workspace_dir),
-            })?;
+            });
+            let (backend_pid, port) = match launched {
+                Err(error) if error.is::<saved_data::SavedDataRefused>() => {
+                    return saved_data::show_refusal(app, *error.downcast()?);
+                }
+                launched => launched?,
+            };
             println!("backend_pid={backend_pid}");
             print_metric(started_at, "backendProcessStarted");
             print_metric(started_at, "serverRootReady");
@@ -308,7 +320,7 @@ fn main() {
                 &format!("Installed version: {application_version}"),
             );
             Ok(())
-        })
+        }))
         .build(tauri::generate_context!())
         .expect("failed to build WGS Extract GUI Tauri app");
     #[cfg(unix)]

@@ -1,4 +1,4 @@
-"""`tools list`, `tools install` and `tools remove`, behind the desktop app's
+"""`tools list`, `tools get` and `tools remove`, behind the desktop app's
 Tools page, and the missing optional tools `tools needs` names so the app can
 offer "Install and Continue" before a run, as it does for a missing genome."""
 
@@ -189,7 +189,7 @@ def test_list_tells_how_to_install_a_tool_the_app_cannot(host, capsys):
     ],
 )
 def test_install_refuses_what_it_cannot_install(host, capsys, tool, code, fact):
-    exit_code, document = _json(capsys, "tools", "install", tool)
+    exit_code, document = _json(capsys, "tools", "get", tool)
 
     assert exit_code == code
     assert fact in document["error"]["message"]
@@ -213,7 +213,7 @@ def test_install_then_uninstall_an_optional_tool(host, fake_pixi, multiqc_env, c
     _, before = _json(capsys, "tools", "list")
     assert _row(before, "multiqc")["can_install"]
 
-    code, installed = _json(capsys, "tools", "install", "multiqc")
+    code, installed = _json(capsys, "tools", "get", "multiqc")
     assert code == 0 and fake_pixi.installed("multiqc")
     assert installed["details"]["environment"] == "multiqc"
     clear_tool_caches()  # as the app's next CLI process starts afresh
@@ -251,7 +251,7 @@ def test_needs_names_a_missing_tool_with_its_install(host, multiqc_env, capsys):
     (item,) = _needs(capsys, "qc", "multiqc", "-i", ".")
 
     assert item["kind"] == "tool" and item["name"] == "multiqc"
-    assert item["installArguments"] == ["tools", "install", "multiqc"]
+    assert item["installArguments"] == ["tools", "get", "multiqc"]
     assert _needs(capsys, "qc", "multiqc", "--metrics-only", "-i", ".") == []
 
 
@@ -290,7 +290,7 @@ def test_plink2_installs_from_its_own_environment(host, fake_pixi, capsys):
 
     assert row["status"] == "missing" and row["can_install"]
     assert row["environment"] == "plink2"
-    assert item["installArguments"] == ["tools", "install", "plink2"]
+    assert item["installArguments"] == ["tools", "get", "plink2"]
 
 
 @posix_pixi
@@ -418,7 +418,7 @@ def test_a_native_release_without_a_pixi_build_is_installed_by_hand(
     if tool not in optional_dependency_tools():
         pytest.skip(f"{tool} isn't supported on this host")
     if managed_binary(tool):
-        pytest.skip(f"tools install downloads {tool}'s release on this host")
+        pytest.skip(f"tools get downloads {tool}'s release on this host")
     fake_pixi.env(PIXI_TOOL_ENVS[tool], locked=(), installed=False)
 
     _, document = _json(capsys, "tools", "list")
@@ -488,7 +488,7 @@ def test_needs_pharmcats_own_environment(host, fake_pixi, capsys):
     missing = _needs(capsys, "health", "pgx", "--vcf-input", "x.vcf.gz")
 
     (item,) = [item for item in missing if item["name"] == "pharmcat_python"]
-    assert item["installArguments"] == ["tools", "install", "pharmcat_python"]
+    assert item["installArguments"] == ["tools", "get", "pharmcat_python"]
 
 
 def test_needs_trusts_an_executable_the_user_named(host, capsys):
@@ -568,10 +568,10 @@ def test_discvrseq_install_and_uninstall_managed_jar(
         "x.vcf.gz",
     )
     by_name = {item["name"]: item for item in missing}
-    assert by_name["java17"]["installArguments"][-3:] == ["tools", "install", "java17"]
+    assert by_name["java17"]["installArguments"][-3:] == ["tools", "get", "java17"]
     assert by_name["discvrseq"]["installArguments"][-3:] == [
         "tools",
-        "install",
+        "get",
         "discvrseq",
     ]
 
@@ -585,9 +585,7 @@ def test_discvrseq_install_and_uninstall_managed_jar(
         "wgsextract_cli.core.ref_library.downloads.download_file", fake_download
     )
 
-    code, installed = _json(
-        capsys, "--config", str(cfg), "tools", "install", "discvrseq"
-    )
+    code, installed = _json(capsys, "--config", str(cfg), "tools", "get", "discvrseq")
     assert code == 0
     jar_path = Path(installed["details"]["jar_path"])
     assert jar_path.is_file() and jar_path.parent == jar_dir
@@ -667,14 +665,14 @@ def test_needs_offers_granite_install_for_vcf_granite_qc(host, fake_pixi, capsys
         capsys, "qc", "vcf", "--engine", "granite", "--vcf-input", "x.vcf.gz"
     )
     assert item["name"] == "granite"
-    assert item["installArguments"] == ["tools", "install", "granite"]
+    assert item["installArguments"] == ["tools", "get", "granite"]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows plink2 release")
 def test_plink2_installs_and_uninstalls_from_its_windows_release(
     host, fake_pixi, tmp_path, monkeypatch, capsys
 ):
-    """Bioconda has no win-64 plink2: tools install unpacks the official
+    """Bioconda has no win-64 plink2: tools get unpacks the official
     Windows build into the managed tools folder, and uninstall removes it."""
     import os
     import zipfile
@@ -695,13 +693,13 @@ def test_plink2_installs_and_uninstalls_from_its_windows_release(
     assert row["status"] == "missing" and row["can_install"]
     assert release.version in row["note"]
     (item,) = _needs(capsys, "--config", str(cfg), *_PLINK2_CHECK)
-    assert item["installArguments"][-3:] == ["tools", "install", "plink2"]
+    assert item["installArguments"][-3:] == ["tools", "get", "plink2"]
     # The repair hint offers the release, not a Pixi build Windows lacks.
     code, check = _json(
         capsys, "--config", str(cfg), "tools", "check", "--tool", "plink2"
     )
     assert code != 0
-    assert "Run: wgsextract tools install plink2" in json.dumps(check)
+    assert "Run: wgsextract tools get plink2" in json.dumps(check)
 
     # Mock only the network download boundary: the release's zip holds more
     # programs than plink2, which alone is unpacked.
@@ -715,7 +713,7 @@ def test_plink2_installs_and_uninstalls_from_its_windows_release(
     monkeypatch.setattr(
         "wgsextract_cli.core.ref_library.downloads.download_file", fake_download
     )
-    code, installed = _json(capsys, "--config", str(cfg), "tools", "install", "plink2")
+    code, installed = _json(capsys, "--config", str(cfg), "tools", "get", "plink2")
     assert code == 0
     assert Path(installed["details"]["path"]).parent == jar_dir / "plink2"
     assert sorted(p.name for p in (jar_dir / "plink2").iterdir()) == ["plink2.exe"]
@@ -788,7 +786,7 @@ def test_dorado_installs_only_once_its_licence_is_accepted(
     host, tmp_path, monkeypatch, capsys
 ):
     """Dorado's research-only licence is shown and must be accepted before
-    tools install downloads it; uninstall removes only the release folder."""
+    tools get downloads it; uninstall removes only the release folder."""
     from pathlib import Path
 
     release = managed_binary("dorado")
@@ -814,12 +812,12 @@ def test_dorado_installs_only_once_its_licence_is_accepted(
     assert row["license"]["name"] == release.license.name
     assert "research" in row["note"] and release.license.name in row["note"]
 
-    code, refused = _json(capsys, "--config", str(cfg), "tools", "install", "dorado")
+    code, refused = _json(capsys, "--config", str(cfg), "tools", "get", "dorado")
     assert code == 2 and downloads == []
     assert "--accept-license" in refused["error"]["message"]
 
     code, installed = _json(
-        capsys, "--config", str(cfg), "tools", "install", "dorado", "--accept-license"
+        capsys, "--config", str(cfg), "tools", "get", "dorado", "--accept-license"
     )
     assert code == 0 and installed["details"]["license"]["url"] == release.license.url
     folder = jar_dir / "dorado"
@@ -836,7 +834,7 @@ def test_dorado_installs_only_once_its_licence_is_accepted(
 
     # A reinstall replaces the release in place.
     code, _ = _json(
-        capsys, "--config", str(cfg), "tools", "install", "dorado", "--accept-license"
+        capsys, "--config", str(cfg), "tools", "get", "dorado", "--accept-license"
     )
     assert code == 0 and sorted(p.name for p in folder.iterdir()) == ["release"]
 
@@ -880,7 +878,7 @@ def test_a_release_that_writes_outside_its_folder_is_refused(
         "wgsextract_cli.core.ref_library.downloads.download_file", fake_download
     )
     code, document = _json(
-        capsys, "--config", str(cfg), "tools", "install", "dorado", "--accept-license"
+        capsys, "--config", str(cfg), "tools", "get", "dorado", "--accept-license"
     )
 
     assert code != 0 and "unsafe path" in document["error"]["message"]
@@ -889,13 +887,15 @@ def test_a_release_that_writes_outside_its_folder_is_refused(
 
 
 def test_2682_parallel_check_all_dependencies_preserves_order_and_emits_progress(
-    host, tmp_path
+    host, tmp_path, monkeypatch
 ):
     """Parallel tool probes preserve exact deterministic order even when later
     tools complete first, and emit structured progress updates."""
     from wgsextract_cli.core import dependency_checks, execution_context
     from wgsextract_cli.core.operation_signals import ProgressEvent
 
+    # Model parallel admission even when the test itself has a one-core lease.
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
     mandatory = ["samtools", "bcftools", "bwa"]
     optional = ["minimap2", "fastp", "fastqc", "delly"]
     all_probed = [*mandatory, *optional]
@@ -1004,8 +1004,14 @@ def test_2682_parallel_check_all_dependencies_isolates_timeouts_and_errors(
 @pytest.mark.parametrize(
     ("tool", "reason"),
     [
-        ("pharmcat_python", "the PharmCAT environment does not include Linux ARM64"),
-        ("cyrius", "WGS Extract packages it for Linux x64 and macOS only"),
+        (
+            "pharmcat_python",
+            "the PharmCAT Pixi environment does not provide it for this platform",
+        ),
+        (
+            "cyrius",
+            "the Cyrius Pixi environment does not provide it for this platform",
+        ),
     ],
 )
 def test_2964_environment_excluding_host_is_not_offered_for_install(
@@ -1041,3 +1047,231 @@ def test_2964_environment_excluding_host_is_not_offered_for_install(
     assert row["status"] == "unavailable"
     assert row["can_install"] is False
     assert row["note"] == f"{tool} isn't available on Linux ARM64: {reason}."
+
+
+@pytest.mark.parametrize("tool", ["pharmcat_python", "cyrius", "sniffles"])
+def test_2966_linux_arm_optional_tools_are_offered_from_shipped_lock(
+    host, fake_pixi, capsys, monkeypatch, tool
+):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    env = PIXI_TOOL_ENVS[tool]
+    fake_pixi.env(env, installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": "linux-aarch64",
+                "environments_info": [
+                    {
+                        "name": env,
+                        "platforms": [
+                            {"name": "linux-aarch64", "subdir": "linux-aarch64"}
+                        ],
+                    }
+                ],
+            }
+        ),
+    )
+    assert pixi_tools.locked_for_platform(tool) is True
+    host_is_arm64.cache_clear()
+    try:
+        _, document = _json(capsys, "tools", "list")
+    finally:
+        host_is_arm64.cache_clear()
+    row = _row(document, tool)
+    assert row["status"] != "unavailable"
+    assert row["can_install"] is True
+
+
+@pytest.fixture
+def lock_longphase(tmp_path, host, fake_pixi, monkeypatch):
+    """A Linux ARM64 workspace whose uninstalled phasing environment locks
+    WhatsHap and the given LongPhase build."""
+    root = tmp_path / "checkout"
+    root.mkdir()
+    (root / "pixi.toml").write_text("", encoding="utf-8")
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: root)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    prefix = fake_pixi.env("phasing", locked=("whatshap", "longphase"), installed=False)
+    fake_pixi.set(
+        manifest=str(root / "pixi.toml"),
+        info_stdout=json.dumps(
+            {
+                "platform": "linux-aarch64",
+                "environments_info": [
+                    {
+                        "name": "phasing",
+                        "prefix": str(prefix),
+                        "platforms": [
+                            {"name": "linux-aarch64", "subdir": "linux-aarch64"}
+                        ],
+                    }
+                ],
+            }
+        ),
+    )
+
+    def write(version: str, build: str) -> None:
+        channel = "https://conda.anaconda.org/bioconda"
+        (root / "pixi.lock").write_text(
+            "version: 7\n"
+            "environments:\n"
+            "  phasing:\n"
+            "    packages:\n"
+            "      linux-64:\n"
+            f"      - conda: {channel}/linux-64/longphase-2.1.1-h02b7777_0.conda\n"
+            "      linux-aarch64:\n"
+            f"      - conda: {channel}/linux-aarch64/longphase-{version}-{build}.conda\n"
+            f"      - conda: {channel}/linux-aarch64/whatshap-2.8-py313_1.conda\n"
+            "packages: []\n",
+            encoding="utf-8",
+        )
+
+    host_is_arm64.cache_clear()
+    yield write
+    host_is_arm64.cache_clear()
+
+
+def test_2971_the_locked_broken_longphase_is_not_offered_for_install(
+    lock_longphase, fake_pixi, capsys
+):
+    lock_longphase("2.1.1", "h02b7777_0")
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert (row["status"], row["can_install"]) == ("unavailable", False)
+    assert "build h02b7777_0 is unavailable on Linux ARM64" in row["note"]
+    assert row["note"].endswith("/issues/2971.")
+    assert _row(document, "whatshap")["can_install"] is True
+
+    code, refused = _json(capsys, "tools", "get", "longphase")
+    assert code != 0
+    assert row["note"] in json.dumps(refused)
+    assert not fake_pixi.installed("phasing")
+
+
+@pytest.mark.parametrize(
+    ("version", "build"), [("2.1.1", "h02b7777_1"), ("2.1.2", "h02b7777_0")]
+)
+def test_2971_a_relocked_longphase_is_offered_again(
+    lock_longphase, capsys, version, build
+):
+    lock_longphase("2.1.1", "h02b7777_0")
+    _json(capsys, "tools", "list")
+    lock_longphase(version, build)
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert (row["status"], row["can_install"]) == ("missing", True)
+
+
+posix_path_tool = pytest.mark.skipif(
+    HOST_IS_WINDOWS, reason="PATH lookup as Linux can't find a batch file"
+)
+
+
+@posix_path_tool
+def test_2971_a_longphase_installed_between_reports_is_found(lock_longphase, host):
+    from wgsextract_cli.core.dependency_checks import check_all_dependencies
+
+    def report() -> dict:
+        return check_all_dependencies([], ["longphase"])["optional"][0]
+
+    lock_longphase("2.1.1", "h02b7777_0")
+    assert report()["path"] is None
+    # No cache clearing: a server process outlives an install in a terminal.
+    working = _echo_tool(host, "longphase", "LongPhase Ver 2.1.1")
+
+    row = report()
+    assert (row["path"], row["version"]) == (str(working), "LongPhase Ver 2.1.1")
+
+
+@posix_path_tool
+def test_2971_a_working_longphase_does_not_unlock_the_broken_install(
+    lock_longphase, host, fake_pixi, capsys
+):
+    from wgsextract_cli.commands.call.phasing import choose_phaser
+
+    lock_longphase("2.1.1", "h02b7777_0")
+    working = _echo_tool(host, "longphase", "LongPhase Ver 2.1.1")
+    clear_tool_caches()
+
+    code, refused = _json(capsys, "tools", "get", "longphase")
+    assert "build h02b7777_0 is unavailable on Linux ARM64" in json.dumps(refused)
+    assert "/issues/2971." in json.dumps(refused)
+    assert code != 0 and not fake_pixi.installed("phasing")
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert (row["status"], row["path"]) == ("installed", str(working))
+    assert choose_phaser(None, "ont") == "longphase"
+
+
+def _conda_longphase(prefix: Path, build: str) -> Path:
+    """LongPhase in ``prefix`` as conda installs it, with its package record."""
+    record = prefix / "conda-meta" / f"longphase-2.1.1-{build}.json"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(
+        json.dumps(
+            {
+                "name": "longphase",
+                "version": "2.1.1",
+                "build": build,
+                "subdir": "linux-aarch64",
+            }
+        ),
+        encoding="utf-8",
+    )
+    return _echo_tool(prefix / "bin", "longphase", "LongPhase Ver 2.1.1")
+
+
+@posix_path_tool
+def test_2971_a_broken_longphase_on_path_is_reported_after_a_repaired_install(
+    lock_longphase, host, fake_pixi, tmp_path, capsys, monkeypatch
+):
+    from wgsextract_cli.commands.call.phasing import choose_phaser
+    from wgsextract_cli.core.errors import WGSExtractError
+
+    lock_longphase("2.1.1", "h02b7777_1")
+    _conda_longphase(fake_pixi.root / "envs" / "phasing", "h02b7777_1")
+    broken = _conda_longphase(tmp_path / "conda", "h02b7777_0")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(broken.parent), str(host)]))
+    clear_tool_caches()
+
+    _, document = _json(capsys, "tools", "list")
+    row = _row(document, "longphase")
+    assert row["path"] is None and "h02b7777_0" in row["version"]
+    assert (row["status"], row["can_install"]) == ("missing", True)
+
+    code, conflict = _json(capsys, "tools", "get", "longphase")
+    assert code != 0 and fake_pixi.installed("phasing")
+    message = conflict["error"]["message"]
+    assert str(broken) in message and "/issues/2971." in message
+    assert "off PATH" in message
+    with pytest.raises(WGSExtractError, match="h02b7777_0 is unavailable"):
+        choose_phaser(None, "ont")
+
+    # The remedy the message names.
+    monkeypatch.setenv("PATH", str(host))
+    clear_tool_caches()
+    code, installed = _json(capsys, "tools", "get", "longphase")
+    assert code == 0 and "-e phasing" in installed["details"]["path"]
+    assert choose_phaser(None, "ont") == "longphase"
+
+
+@posix_path_tool
+@pytest.mark.parametrize("build", ["h02b7777_0", "h02b7777_1"])
+@pytest.mark.parametrize("lock", [None, "not: [a lock"])
+def test_2971_an_unknown_lock_ignores_the_installed_longphase(
+    lock_longphase, host, tmp_path, monkeypatch, lock, build
+):
+    from wgsextract_cli.core.optional_tools import unavailable_reason
+
+    if lock is not None:
+        (tmp_path / "checkout" / "pixi.lock").write_text(lock, encoding="utf-8")
+    executable = _conda_longphase(tmp_path / "conda", build)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(executable.parent), str(host)]))
+    clear_tool_caches()
+
+    assert unavailable_reason("longphase") is None

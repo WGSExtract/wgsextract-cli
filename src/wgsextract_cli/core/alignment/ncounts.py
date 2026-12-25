@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.ref_library import ncount_table
 from wgsextract_cli.core.ref_library.assets import (
     n_count_paths,
@@ -102,6 +103,6 @@ def alignment_n_lengths(alignment: str, reference: str | None) -> ReferenceNs:
     from wgsextract_cli.core.ref_library.models import sequence_lengths
     from wgsextract_cli.core.variant_files import calculate_bam_md5
 
-    header = get_bam_header(alignment, reference)
+    header = optional_probe(get_bam_header, alignment, reference)
     signature = calculate_bam_md5(alignment, header=header) if header else None
     return reference_n_lengths(sequence_lengths(header or ""), signature, reference)

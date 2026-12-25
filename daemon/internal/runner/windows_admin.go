@@ -20,6 +20,8 @@ const (
 	windowsAdminQueueEnv          = "WGSEXTRACT_GUI_WINDOWS_ADMIN_QUEUE"
 	defaultElevatedCancelGrace    = 5 * time.Second
 	defaultElevatedCancelPoll     = 50 * time.Millisecond
+	// Leave time for a cold taskkill launch and wrapper exit before the desktop deadline.
+	elevatedWrapperStopBudget = 2 * time.Second
 )
 
 // WindowsAdminSettings describes how an elevated Windows process is launched:
@@ -471,6 +473,13 @@ func WindowsAdminWrapperScript(
 		"  }",
 		"  return $false",
 		"}",
+		"function Write-Utf8ConsoleText {",
+		"  param([string]$Text, [bool]$IsError)",
+		"  $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)",
+		"  $output = if ($IsError) { [Console]::OpenStandardError() } else { [Console]::OpenStandardOutput() }",
+		"  $output.Write($bytes, 0, $bytes.Length)",
+		"  $output.Flush()",
+		"}",
 		"function Write-NewFileContent {",
 		"  param([string]$Path, [ref]$Position, [System.Text.Decoder]$Decoder, [bool]$IsError, [bool]$Flush = $false)",
 		"  if (Test-Path -LiteralPath $Path) {",
@@ -492,7 +501,7 @@ func WindowsAdminWrapperScript(
 		"            $written = $Decoder.GetChars($buffer, $offset, $byteCount, $chars, 0, $false)",
 		"            if ($written -gt 0) {",
 		"              $text = [string]::new($chars, 0, $written)",
-		"              if ($IsError) { [Console]::Error.Write($text) } else { [Console]::Out.Write($text) }",
+		"              Write-Utf8ConsoleText -Text $text -IsError $IsError",
 		"            }",
 		"          }",
 		"        }",
@@ -508,7 +517,7 @@ func WindowsAdminWrapperScript(
 		"    $written = $Decoder.GetChars($empty, 0, 0, $chars, 0, $true)",
 		"    if ($written -gt 0) {",
 		"      $text = [string]::new($chars, 0, $written)",
-		"      if ($IsError) { [Console]::Error.Write($text) } else { [Console]::Out.Write($text) }",
+		"      Write-Utf8ConsoleText -Text $text -IsError $IsError",
 		"    }",
 		"  }",
 		"}",
@@ -718,7 +727,7 @@ func PrepareWindowsAdminCommand(cmd ResolvedCommand, opts RunOptions) (ResolvedC
 // (childExitedCh closing) without a valid exit-code file never confirms elevated completion;
 // polling continues until a valid exit code appears or grace expires. Once a valid exit code
 // is observed, it gives the wrapper a brief drain window to exit cleanly before returning true.
-func waitForElevatedCancel(artifacts *WindowsAdminArtifacts, childExitedCh <-chan struct{}, grace time.Duration) bool {
+func (pm *ProcessManager) waitForElevatedCancel(artifacts *WindowsAdminArtifacts, childExitedCh <-chan struct{}, grace time.Duration) bool {
 	if artifacts == nil || grace <= 0 {
 		return false
 	}
@@ -752,6 +761,9 @@ func waitForElevatedCancel(artifacts *WindowsAdminArtifacts, childExitedCh <-cha
 		case <-deadline.C:
 			return artifacts.ConfirmedCompleteOrNeverLaunched()
 		case <-ticker.C:
+			if stop := pm.shutdownDeadline.Load(); stop != nil && time.Until(*stop) <= elevatedWrapperStopBudget {
+				return artifacts.ConfirmedCompleteOrNeverLaunched()
+			}
 			if artifacts.ConfirmedCompleteOrNeverLaunched() {
 				waitWrapperDrain()
 				return true

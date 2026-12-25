@@ -17,6 +17,8 @@ type APIError struct {
 	Status  int
 	Code    string
 	Message string
+	Reason  string
+	Path    string
 }
 
 func (e *APIError) Error() string {

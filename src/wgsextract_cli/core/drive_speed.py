@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Literal
 from xml.parsers.expat import ExpatError
 
+from wgsextract_cli.core.process_registry import launch_program
+from wgsextract_cli.core.runtime_discovery import find_runtime
 from wgsextract_cli.core.storage_placement import StorageInspector
 
 DriveSpeed = Literal["fast", "slow", "unknown"]
@@ -73,7 +75,15 @@ def _zfs_data_devices(status: str, pool: str = "") -> list[str]:
 def command_bytes(*argv: str) -> bytes:
     """Bounded, local OS storage query."""
     try:
-        return subprocess.check_output(argv, stderr=subprocess.DEVNULL, timeout=3)
+        result: subprocess.CompletedProcess[bytes] = launch_program(
+            subprocess.run,
+            argv,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+        return result.stdout
     except (OSError, subprocess.SubprocessError):
         return b""
 
@@ -162,9 +172,10 @@ def _windows_speed(path: Path) -> DriveSpeed:
         "@{bus=[string]$d.BusType; media=if ($p.Count -eq 1) "
         "{[string]$p[0].MediaType} else {''}} | ConvertTo-Json -Compress"
     )
-    raw = command_bytes(
-        "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query
-    )
+    shell = find_runtime("powershell", "pwsh")
+    if shell is None:
+        return "unknown"
+    raw = command_bytes(shell, "-NoProfile", "-NonInteractive", "-Command", query)
     if not raw:
         return "unknown"
     try:

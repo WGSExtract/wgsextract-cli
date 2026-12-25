@@ -227,6 +227,13 @@ The experimental Clair3 ONNX smoke runs separately on `windows-latest` for
 changes to its runtime, fixture, workflow or Pixi dependencies, or by manual
 dispatch. It uses synthetic tensors and does not fetch model weights.
 
+For GLIMPSE2 pull requests, the `changes` job routes Windows packaging inputs
+to `build` and ARM64 recipe inputs to `build-arm64`. Both jobs use the upstream
+pins in `packaging/windows/upstream.yaml`. Changes to those pins, the workflow,
+the shared setup-pixi, compiler-cache or apt-install actions, or the HG002
+imputation fixture select both jobs. The macOS capacity forecast uses the
+ARM64 route. Manual runs still build the chosen target.
+
 These are estimates from the pre-routing workflow medians, not billing claims.
 Native build/package time depends on architecture and CUDA compilation; routing
 does not promise to make those builds faster. The overall 40% weekly reduction
@@ -346,9 +353,12 @@ it.
     locked `gui/app` dependencies and runs `npm run build` in disposable head
     and parent worktrees, filters edited/added cases with
     `--test-name-pattern`, and isolates `LOCALAPPDATA`/`XDG_DATA_HOME`.
+    Desktop app and New UI unit replay use the head's Node runtime flags on
+    both sides, from the normal runners' `gui/app/scripts/node-test-runtime.json`.
   After running the selected tests on head, the job overlays head's `tests/`,
-  `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree
-  and reruns the same targets, with a shared 120 s test budget per side (across
+  `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree,
+  commits them there so that a test comparing its checkout with `HEAD` sees a
+  clean tree on both sides, and reruns the same targets, with a shared 120 s test budget per side (across
   Python, New UI unit, desktop app and New UI browser invocations; dependency
   setup has a separate 180 s timeout per command) and a 15-minute job timeout.
   Policy code comes from the merge commit's base when it supports the required
@@ -663,17 +673,23 @@ st_ctime_ns]` for its verified inputs and hs38 FASTA indexes in
 
 Keep owner PRs in draft while reviewing. Run the scoped local preflight, batch
 fixes, and finish the review of the current pushed SHA before requesting
-certification. Use the single automatic Copilot round or record a local review
-of that head. Read the diff and map every finding to a fix or a recorded decline.
+certification. Complete the single automatic Copilot round or record a local
+review of that head. Read the diff and map every finding to a fix or a recorded decline.
 If no substantive review completed on an earlier head, including when Copilot
 never finished, the local review must be substantive. Fix verification covers
 only already-reviewed scope; review new scope substantively and keep independent
-review for risky content. Handle all actionable threads and obtain any required
-approvals. Do not certify each round. Attempt each eligible layer once on that
-head, reuse only valid evidence for that SHA, and
-cancel stale work. Do not refresh a mergeable PR merely because main advanced.
+review by a model different from the author's for risky content. Handle all actionable threads and obtain any required
+approvals. Trivial site/docs batches need only the Copilot round. Push one
+batch of fixes per review round. Do not re-request Copilot after a fix or
+merge push. If findings keep coming after two fix rounds, keep the PR in draft
+and escalate to the owner.
+
+Do not certify each round. Attempt each eligible layer once on that head,
+reuse only valid evidence for that SHA, and cancel stale work. Refresh only
+for conflicts or if main changed the same area, such as generated files or
+the help budget.
 If a necessary fix or refresh changes the SHA, return to draft and settle review
-again before certification or a new ready matrix.
+again before certification or a new ready matrix. Drafts run no validation jobs.
 
 Use the existing ready router, not a separate path allowlist:
 
@@ -699,14 +715,22 @@ exception. Keep ready admission and the passing current-head hosted `required`
 verdict; jobs without matching evidence still run hosted.
 
 On a clean checkout, use `just certify --generic-only` for generic and
-`just certify --platform-only` on each selected native host.
+`just certify --platform-only` on each selected native host except Apple
+silicon. On Apple silicon, plain `just certify` runs the generic checks only.
+For the native lane use `just certify --remote macos-arm64 --platform-only`
+from the controller.
 On shared Linux hosts use
 `agent-coord run --cores 4 --mem 8G --label "PR certification" -- just certify --generic-only`
 for generic (substitute `--platform-only` for the native layer).
 The host platform is detected, never overridden; Linux x64 cannot certify ARM64,
 macOS or Windows. All selected tests run locally in full, without CI's
-passed-test cache. Lint, strict typing, changed-file lint, routed docs/site checks
+passed-test cache. Local and remote certification ignore inherited pytest
+options and plugin settings. Use `--workers` or
+`PYTEST_XDIST_AUTO_NUM_WORKERS` to control parallelism without changing test
+selection. Lint, strict typing, changed-file lint, routed docs/site checks
 and the selector's complete affected CI-policy union form the generic layer.
+Windows requires the Python executable's PE machine to match the OS's native
+machine. Native ARM64 qualification runs do not issue Windows x64 attestations.
 Logs/JUnit live in `out/certify/<sha>/<layer>/`; successful exact-head statuses
 include machine, test count, duration and the full log SHA-256.
 
@@ -812,6 +836,83 @@ remote-hosts configuration file are eligible; there is no built-in fallback.
 If `--remote-config` is omitted, the controller reads `config.toml` in its
 working directory.
 
+##### macOS PR builds when hosted runners are unavailable
+
+From the reviewed, pushed PR branch, name the workflows whose Apple silicon
+jobs need replacement. Use their filenames without `.yml`:
+
+```sh
+just certify --remote macos-arm64 --workers 2 --builds glimpse2 mimalloc gui-rust
+```
+
+`--builds` alone runs only those jobs. Other choices are `fastvep`, `vep_rs`,
+`gui-ci`, `gui-dev-setup` and `dev_setup`. If PR area checks also select
+`macos / test-macos / all` or a smaller native selection, prepare that head's
+native inputs first and add `--platform-only`. For example:
+
+```sh
+just certify --remote macos-arm64 --workers 2 --platform-only --builds gui-rust gui-ci gui-dev-setup
+```
+
+Keep writer credentials on the controller only. To run the controller from
+a clean checkout of the trusted PR base while the current directory is the
+pushed branch checkout, replace `just certify` above with
+`python -I "$TRUSTED_BASE/scripts/ci_certify.py"`. Keep the host registry
+outside the branch checkout and pass `--remote-config` with its path.
+
+The controller holds one host lock, posts a separate status for each build,
+then runs the selected native tests with `--prepared-only`. The native
+`local-ci/macos-arm64` status links to the exact base and head comparison
+that selected those tests. A changed base, a missing link or a report with
+no executed tests leaves the native lane hosted. A build status cannot
+replace the native tests. Pure-move guards still run hosted.
+
+Use a registered alias instead of the platform to select one Mac. Set its
+`mem` lease to fit the machine and the largest selected job.
+The worker needs `agent-coord`, Pixi, Python 3.11+ and Xcode command line
+tools. Supply rustup and its `cargo` and `rustc` proxies together in
+`$CARGO_HOME/bin` (default `~/.cargo/bin`) or one directory on the worker's
+SSH `PATH`. Put Node 24 and npm together in a directory on
+that `PATH`; the runner looks past newer Node versions in Pixi. Supply Go
+matching `daemon/go.mod` and gofmt. GUI setup exposes only those two tools
+from their installation to the fresh shell, even when Go shares a directory
+with Node or Cargo. The locked dev environment provides Python 3.13.
+Setup jobs can download tools into a disposable home.
+
+Certify before marking ready. If a hosted run has already queued, an
+attestation cannot change its matrix. Cancel the stalled run and **rerun the
+whole affected workflow** on the same SHA (`gh run rerun RUN_ID`), including
+the verifier. Rerunning only failed jobs can reuse the old routing decision.
+Wait for the replacement run and the ordinary `required` and ready checks.
+
+The worker runs the workflow's shell steps in a fresh clone, substitutes
+the macOS matrix values and hashes the files the job would upload. Nothing
+is released. The controller posts `local-ci/macos/<workflow>/<job>` on the
+exact head. Its description gives the first 24 characters of the SSH alias,
+elapsed seconds and full SHA-256 digests in unpadded base64url. `log` covers
+the streamed log. `art` covers one artifact, or the sorted `sha256sum`-style
+manifest in that log for multiple files; `-` means no artifact. To exercise
+a job on a leased Mac without posting anything, run
+`pixi run --locked -e dev python -m scripts.ci_macos_pr_build --dry-run glimpse2`.
+
+The Ubuntu verifier runs only base-SHA code. It requires a same-repository
+PR, unchanged verifier, latest successful status from a current writer and
+matching job evidence. Missing, unreadable, stale or unsuccessful evidence
+retains the hosted job. Because local setup substitutes for hosted actions,
+the controller and verifier compare Git object IDs at base and head. Changes
+to `pixi.toml`, `pixi.lock`, `.github/actions/`, the certification scripts
+or any `scripts/` module they import, directly or indirectly, require all
+hosted Mac checks. This
+includes the selector and reference store. Changes to `verify-macos-build.yml`
+require hosted builds.
+Changes to an individual workflow, including action pins, require its hosted
+job. Changes to the PR area or native test workflows require hosted native
+tests. Only the certified macOS row disappears; other
+platforms, dispatches, releases and merge groups keep their checks. The
+ordinary `local-ci/macos-arm64` test status cannot replace a build.
+
+##### Remote worker safeguards
+
 The controller enforces the same clean, pushed, same-repository open-PR and
 writer checks as local certification. It holds a local `agent-coord` lock named
 for the selected alias and bound to the controller PID, including for Windows
@@ -836,7 +937,9 @@ On hosts without it, coordinate explicitly with anyone else using the machine.
 
 The bootstrap fetches the exact pushed head and base SHAs over public HTTPS
 and creates `~/src/wgsextract-cli/scratch/certify-<head-sha>` as a detached
-worktree if absent. Branch names never enter the remote command. Remote
+worktree if absent. It starts the worker with isolated Python and puts the
+checkout after the standard library on the import path. Branch names never
+enter the remote command. Remote
 certification uses the same native platform or generic commands as local
 certification. Prepare locked environments and retained inputs separately
 from ready admission; if required inputs are absent, fall back to hosted
@@ -1015,9 +1118,18 @@ Its AST import graph follows transitive imports, relative imports,
 `from package import submodule`, and package initializers. Literal
 `command_handler` targets and the finite `CommandRegistration` registry from
 #804 (lazy CLI startup) are resolved without importing application code.
-Unresolved dynamic imports conservatively include their readers; if a CLI
-entry-point test reaches one, selection fails open to `all`. Literal module
-names used by subprocesses and patch targets also participate.
+The selector scans Python source in string and byte literals, including
+`python -c` commands. It follows static imports, literal dynamic imports
+and `runpy.run_module` targets, including multiline imports in templates.
+It can combine literal fragments joined with `+` or `join`. It does not
+execute code to discover generated scripts.
+When it detects an import with an unresolved target, including a module
+name built with string formatting or a placeholder it cannot parse, it
+includes the tests that reach the import. The same applies to computed
+`sys.executable -m` targets after interpreter options, including in joined
+argument lists and direct `asyncio.create_subprocess_exec` calls.
+If a CLI entry-point test reaches one, selection fails open to `all`.
+Literal module names used by subprocesses and patch targets also participate.
 Applicable conftest modules are implicit imports of every test. Shared helper
 imports therefore participate transitively too, including sibling test
 modules used as helpers; their literal file inputs propagate to importers.
@@ -1302,6 +1414,12 @@ never run the Rust check matrix. Keeping `gui-ci.yml` separate preserves its
 broader PR paths, nightly schedule, lost-runner reporting, and independent
 PR cancellation group. No GUI job is part of the `required` area verdict.
 
+The existing routed Linux New UI browser shards replay the four Classic-derived
+plans against the offline mock. Scheduled and manual runs retain the aggregate
+report, per-plan reports and step logs as `new-ui-offline-scenarios-shard-*`.
+This uses the existing browser run; it adds no runner or PR run. These artifacts
+do not qualify the real desktop server or the CLI.
+
 Intel macOS (`macos-15-intel`) builds run only for releases. GUI distribution
 includes the Intel installer when given a release `tag`, both for Release
 preflight and for repairing a published release. Untagged installer builds
@@ -1366,10 +1484,21 @@ a failing CodeQL app check.
 
 ### CLI test time and tiers
 
-Each OS runs all tiers with `-n logical --dist loadgroup`: one worker per
-vCPU. `-n auto` counts physical cores when psutil is installed, so
-it ran two workers on the four-vCPU hosted Ubuntu and Windows runners (#1305,
-CI slowdown); macOS's three vCPUs and ARM64's four are physical either way.
+Each OS runs all tiers with `-n logical --dist loadgroup`. Hosted jobs explicitly
+set `PYTEST_XDIST_AUTO_NUM_WORKERS` to preserve one worker per vCPU: four on
+Ubuntu, Windows x64 and Linux ARM64, three on the 7 GB macOS runner. These counts
+remain aligned with the shard planner, irrespective of available RAM. The
+Ubuntu/Windows merge-queue smoke job and Ubuntu Pixi-refresh job explicitly
+retain four workers too. Local
+`-n logical` and `-n auto` use the shared memory budget unless an explicit worker
+count or the xdist environment override is supplied. A core count that came with
+a resource lease is not an override: it is bounded by the leased memory. Without an override,
+`auto` starts from physical cores and `logical` from vCPUs; the former used to
+select only two workers on four-vCPU Ubuntu/Windows runners (#1305, CI slowdown).
+GUI unit jobs similarly pass explicit concurrency: three on Ubuntu/Windows and
+two on macOS. A memory warning never changes an explicit count, and each runner
+prints its selected count. Older remote certification workers receive their
+historical numeric default (four), not the newer `auto` protocol token.
 Pixi and reference setup run on each allocated runner; installer validation
 and dedicated integration checks run once per OS. The tier definitions remain
 available for local diagnosis:
@@ -1590,7 +1719,7 @@ whose ref is gone.
 
 Agents enqueue with `gh pr merge PR --squash --auto --match-head-commit SHA` after
 every check, advisory ones included, is green, and don't update branches that
-are merely BEHIND (see [Babysitting a PR](../AGENTS.md#babysitting-a-pr)).
+are merely BEHIND (see the [babysitting runbook](../.agents/skills/ci-pr-autopilot/SKILL.md)).
 Wait for checks with a nonempty structured report rather than a fixed count:
 
 ```sh
@@ -1627,7 +1756,7 @@ reviews/threads and mergeability separately; enqueue with
 The readiness gate runs only on PRs before enqueueing, not on merge-group
 commits. Queue runs need only the `required` set; their smaller matrix must not
 be rejected for omitting the PR-only gate or advisory jobs.
-See [Babysitting a PR](../AGENTS.md#babysitting-a-pr) for the enqueueing policy.
+See the [babysitting runbook](../.agents/skills/ci-pr-autopilot/SKILL.md) for the enqueueing policy.
 This validator does not itself merge anything.
 
 Auto-merge never enqueues a PR that conflicts with its base, and GitHub
@@ -1655,13 +1784,61 @@ group's base), it also fails a release (a change that adds a `vX.Y.Z.md` or
 bumps the version) if fragments remain or the desktop changelog is missing
 the release's dated entry.
 
+### Owner batch PRs
+
+Follow the [supervisor and issue queue rules](../AGENTS.md#supervisor-model-and-issue-queue)
+for timing, slots and exceptions.
+
+1. Keep one accumulator branch, `batch/<yyyymmdd-hhmm>`. After a topic
+   passes focused tests, merge it into the accumulator with `git merge --no-ff`
+   and resolve conflicts at that point. Before merging a bug topic, record the
+   regression selector, the base and topic SHAs and the matching red and green
+   logs. The hosted gate accepts matching assertion failures, not collection
+   errors or timeouts. It supports Python, GUI Node or browser tests; Go alone
+   cannot qualify.
+2. Before opening the draft, run scoped local lint, relevant tests and type
+   checks, freshness checks and gitleaks. Start the PR body with one line,
+   `(AI): Closes #123, Closes #456`, repeating `Closes` for each issue whose
+   acceptance criteria the batch meets. Use `Part of #N` for partial work.
+   Include one row per bug with links to its evidence or an owner-approved
+   reason: the hosted gate proves only one matching failure per PR. Open one
+   draft PR and start a fresh accumulator from `main`. Post an `(AI):` comment
+   on each included issue with the draft link and validation evidence.
+3. Before readiness, copy each retained topic's commit subject and issue
+   number into the PR body's `Topics` section. The squash commit uses the PR
+   title and description. Keep closing keywords on the first line, not in
+   `Topics`. Do not split routine batches into per-issue PRs.
+4. Fix failures on the batch branch. If a topic breaks the batch and has no
+   quick fix, revert its merge with `git revert -m 1` and defer dependent
+   topics. Remove the affected closing references, red/green rows and `Topics`
+   entries, update the affected issues, and carry the topics into the next
+   batch once fixed. If the PR was already ready, return it to draft and
+   rerun all checks after editing closing references. Undo a landed topic
+   with a follow-up fix.
+
 ### Ready admission
 
 The Free plan runs at most 20 hosted jobs at once and GitHub gives queued
 jobs no priority, so a burst of ready PRs starves the merge queue (#1373).
-Before `gh pr ready`, agents run `python scripts/ci_capacity.py --wait --pr N`.
-It reads PRs, workflow runs and jobs through `gh api` (read-only) and exits 0
-when admission is fine. The `priority` label, added to PRs from non-bot
+Before `gh pr ready`, note the draft head and ensure `out/` exists. Launch
+the following as one attached background command with a completion notification:
+
+```sh
+python scripts/ci_capacity.py --wait --pr N --timeout 7200 > out/ci-admission-N.log 2>&1
+```
+
+Keep the exit status and log with the [admission evidence](#admission-wait-evidence).
+Transfer the wait to the supervisor and yield or do other eligible work. The
+script owns the backoff; do not poll in model turns or chain `gh pr ready`
+to the command.
+
+The script reads PRs, workflow runs and jobs through `gh api` (read-only)
+and exits 0 when admission is fine. A timeout, error or interruption leaves
+the PR in draft. On exit 0, verify that the PR still has the recorded head
+and is still a draft, and that no other admission intervened. Discard success
+if any of those checks fails; get fresh evidence before acting.
+
+The `priority` label, added to PRs from non-bot
 collaborators with write access other than `theontho`, lets the named PR skip
 the capacity gate. For other PRs, the gate exits 3 (hold) while any job for a
 priority PR or any `merge_group` job is queued for a runner, or more than
@@ -1750,7 +1927,7 @@ verifier, latest successful exact-head status from a writer). It does not
 credit missing, invalid or pending certificates or assume a pure move's
 hosted guard is covered. A certificate posted after routing started does not
 clear an active run's reservation before its Mac branch is listed. Separate
-GUI, setup and native jobs still count.
+GUI, setup and native builds count unless each has its own valid status.
 Prefer existing exact-head evidence or an immediately available native slot;
 do not wait for a busy Mac or change the hosted fallback.
 
@@ -1794,8 +1971,9 @@ unassigned work; revert the change if gate or receipt coverage falls.
   only move your existing queue entry after you enable auto-merge or enqueue
   the PR yourself. Agents never push to, ready, or review-fix your PR.
 
-To skip the hosted macOS lane, usually the slowest, run `just certify-setup`
-and then `just certify` on your own Mac on the exact pushed PR head. See
+To skip the hosted macOS lane, prepare the exact pushed head on a registered
+Mac, then run `just certify --remote macos-arm64 --platform-only` from the
+controller. Plain `just certify` on Apple silicon covers generic checks only. See
 [Writer self-certification](#writer-self-certification) for setup and reference
 requirements. Batch review fixes into one push to avoid rerunning the full
 selected matrix after each fix.
@@ -1860,9 +2038,15 @@ Every workflow installs Pixi through `.github/actions/setup-pixi`, which pins
 the release executable by version, platform and SHA-256. Main seeds the
 executable cache separately from the project environment; every consumer
 checks the digest, and a cold download has bounded retries. The action
-validator rejects direct `prefix-dev/setup-pixi` steps. Pixi-binary-only build
-jobs pass `install: "false"` to skip project environment caching. A
-binary-only Windows ARM64 job keeps the Pixi and vcpkg caches warm on a
+validator rejects direct `prefix-dev/setup-pixi` steps. Environment installs
+stream output once per attempt and retry only recognized transient network
+errors, at most twice, after 10 and 30 seconds. Each retry emits a workflow
+warning. Hash mismatches, stale or unsatisfiable locks, missing packages (404),
+disk-full errors and unknown failures stop immediately with Pixi's exit code.
+Pixi retains its resumable install state between attempts; the environment
+cache is saved only after all selected environments install successfully.
+Pixi-binary-only build jobs pass `install: "false"` to skip project environment
+caching. A binary-only Windows ARM64 job keeps the Pixi and vcpkg caches warm on a
 schedule without starting native qualifications. The vcpkg bootstrap verifies
 the native executable against its own digest and checks that its release tag
 matches the pinned ports checkout. Manual mirror/bwa qualification jobs

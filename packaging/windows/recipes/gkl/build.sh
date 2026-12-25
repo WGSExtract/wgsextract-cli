@@ -1,4 +1,24 @@
 # shellcheck shell=bash
+set -e
+
+report_failure() {
+    local status=$1 failed_command=$2 tool resolved
+    {
+        printf 'GKL build failed (exit %s): %s\n' "$status" "$failed_command"
+        for tool in cygpath gcc g++ ccache "${SRC_U:-.}/.wgse-fp-test.exe" \
+            mkdir ldd objdump grep cp "${JAR:-jar.exe}"; do
+            if resolved=$(command -v -- "$tool"); then
+                printf 'command -v %s: %s\n' "$tool" "$resolved"
+            else
+                printf 'command -v %s: not found\n' "$tool"
+            fi
+        done
+        printf 'PATH=%s\n' "$PATH"
+    } >&2
+    exit "$status"
+}
+trap 'report_failure "$?" "$BASH_COMMAND"' ERR
+
 # shellcheck disable=SC1091
 source "$(cygpath -u "$RECIPE_DIR")/../env.sh"
 

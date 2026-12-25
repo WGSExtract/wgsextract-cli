@@ -74,7 +74,7 @@ type activeDeepScan struct {
 	state      string // running | done | cancelled | failed
 	plan       map[string]any
 	progress   map[string]any
-	errPayload map[string]string
+	errPayload *ErrorDetail
 	expiresAt  time.Time
 	cancelCh   chan struct{}
 	cancelOnce sync.Once
@@ -96,21 +96,20 @@ func (d *activeDeepScan) isCancelled() bool {
 	}
 }
 
-func (d *activeDeepScan) viewLocked() map[string]any {
+func (d *activeDeepScan) viewLocked() *LibraryDeepScan {
 	prog := d.progress
 	if prog == nil {
 		prog = map[string]any{"folders": 0, "entries": 0, "files": 0}
 	}
-	shown := map[string]any{
-		"scan_id":  d.id,
-		"state":    d.state,
-		"progress": prog,
+	shown := &LibraryDeepScan{
+		ScanID:   d.id,
+		State:    d.state,
+		Progress: prog,
+		Error:    d.errPayload,
 	}
 	if d.plan != nil {
-		shown["plan"] = publicScanPlan(d.plan)
-	}
-	if d.errPayload != nil {
-		shown["error"] = d.errPayload
+		plan := publicScanPlan(d.plan)
+		shown.Plan = &plan
 	}
 	return shown
 }
@@ -177,9 +176,9 @@ func (st *libraryScanStore) RetainQuick(generation uint64, plan, progress map[st
 	return res, nil
 }
 
-type deepScanRunner func(cancelCh <-chan struct{}, onProgress func(map[string]any)) (plan map[string]any, progress map[string]any, cancelled bool, errPayload map[string]string)
+type deepScanRunner func(cancelCh <-chan struct{}, onProgress func(map[string]any)) (plan map[string]any, progress map[string]any, cancelled bool, errPayload *ErrorDetail)
 
-func (st *libraryScanStore) StartDeep(generation uint64, version string, run deepScanRunner) (map[string]any, *auth.HTTPError) {
+func (st *libraryScanStore) StartDeep(generation uint64, version string, run deepScanRunner) (*LibraryDeepScan, *auth.HTTPError) {
 	st.mu.Lock()
 	if st.closing {
 		st.mu.Unlock()
@@ -244,7 +243,7 @@ func (st *libraryScanStore) StartDeep(generation uint64, version string, run dee
 	return view, nil
 }
 
-func (st *libraryScanStore) Status(generation uint64, scanID string) (map[string]any, *auth.HTTPError) {
+func (st *libraryScanStore) Status(generation uint64, scanID string) (*LibraryDeepScan, *auth.HTTPError) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.expireLocked()
@@ -254,14 +253,14 @@ func (st *libraryScanStore) Status(generation uint64, scanID string) (map[string
 	return st.deep.viewLocked(), nil
 }
 
-func (st *libraryScanStore) Cancel(generation uint64, scanID string) (map[string]any, *auth.HTTPError) {
+func (st *libraryScanStore) Cancel(generation uint64, scanID string) (*LibraryDeepScan, *auth.HTTPError) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.expireLocked()
 	if st.quick != nil && st.quick.id == scanID && st.quick.generation == generation {
 		prog := st.quick.progress
 		st.quick = nil
-		return map[string]any{"scan_id": scanID, "state": "cancelled", "progress": prog}, nil
+		return &LibraryDeepScan{ScanID: scanID, State: "cancelled", Progress: prog}, nil
 	}
 	if st.deep == nil || st.deep.id != scanID || st.deep.generation != generation {
 		return nil, &auth.HTTPError{Status: http.StatusNotFound, Code: "not_found", Message: "That folder scan is no longer available."}
@@ -720,6 +719,9 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		if err != nil {
+			if writeFolderScanDiagnostic(w, err) {
+				return
+			}
 			writeJobsError(w, err, true)
 			return
 		}
@@ -744,6 +746,9 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if verr != nil {
+		if writeFolderScanDiagnostic(w, verr) {
+			return
+		}
 		writeJobsError(w, verr, true)
 		return
 	}
@@ -751,7 +756,7 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 	pyEval := jobs.UnwrapPythonPreflight(s.preflight)
 	if pyEval == nil {
 		// In unit tests with a fake LibraryScanEvaluator (no real Python), run synchronously in background via LibraryScanQuick.
-		view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
+		view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, *ErrorDetail) {
 			runCtx, cancel := context.WithCancel(ws.ctx)
 			defer cancel()
 			go func() {
@@ -768,9 +773,9 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 				}
 				var reqErr *jobs.RequestError
 				if errors.As(err, &reqErr) && reqErr != nil {
-					return nil, nil, false, map[string]string{"code": reqErr.Code, "message": reqErr.Message}
+					return nil, nil, false, &ErrorDetail{Code: reqErr.Code, Message: reqErr.Message}
 				}
-				return nil, nil, false, map[string]string{"code": "internal", "message": "The scan failed."}
+				return nil, nil, false, &ErrorDetail{Code: "internal", Message: "The scan failed."}
 			}
 			return res.Plan, res.Progress, false, nil
 		})
@@ -783,8 +788,12 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	pyExec, pyEnv, pyCwd := pyEval.ResolvePythonRuntime()
-	view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, onProgress func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
+	pyExec, pyEnv, pyCwd, runtimeErr := pyEval.ResolvePythonRuntime()
+	if runtimeErr != nil {
+		writeJobsError(w, runtimeErr, true)
+		return
+	}
+	view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, onProgress func(map[string]any)) (map[string]any, map[string]any, bool, *ErrorDetail) {
 		return runDeepScanSubprocessWithRuntime(ws.ctx, pyExec, pyEnv, pyCwd, scanReq, cancelCh, onProgress)
 	})
 	if sherr != nil {
@@ -801,7 +810,7 @@ func runDeepScanSubprocess(
 	scanReq jobs.LibraryScanRequest,
 	cancelCh <-chan struct{},
 	onProgress func(map[string]any),
-) (map[string]any, map[string]any, bool, map[string]string) {
+) (map[string]any, map[string]any, bool, *ErrorDetail) {
 	return runDeepScanSubprocessWithRuntime(parentCtx, pyExec, nil, "", scanReq, cancelCh, onProgress)
 }
 
@@ -813,7 +822,7 @@ func runDeepScanSubprocessWithRuntime(
 	scanReq jobs.LibraryScanRequest,
 	cancelCh <-chan struct{},
 	onProgress func(map[string]any),
-) (map[string]any, map[string]any, bool, map[string]string) {
+) (map[string]any, map[string]any, bool, *ErrorDetail) {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
@@ -822,7 +831,7 @@ func runDeepScanSubprocessWithRuntime(
 
 	encoded, merr := json.Marshal(scanReq)
 	if merr != nil {
-		return nil, nil, false, map[string]string{"code": "internal", "message": "Could not encode scan request."}
+		return nil, nil, false, &ErrorDetail{Code: "internal", Message: "Could not encode scan request."}
 	}
 	encoded = append(encoded, '\n')
 
@@ -838,7 +847,7 @@ func runDeepScanSubprocessWithRuntime(
 		if parentCtx.Err() != nil {
 			return nil, nil, true, nil
 		}
-		return nil, nil, false, map[string]string{"code": "internal", "message": "Could not start the scan."}
+		return nil, nil, false, &ErrorDetail{Code: "internal", Message: "Could not start the scan."}
 	}
 	stdin := proc.Stdin()
 	stdout := proc.Stdout()
@@ -921,7 +930,7 @@ func runDeepScanSubprocessWithRuntime(
 		streamedPlan  map[string]any
 		finalProgress map[string]any
 		wasCancelled  bool
-		errPayload    map[string]string
+		errPayload    *ErrorDetail
 		gotTerminal   bool
 	)
 
@@ -1008,9 +1017,9 @@ func runDeepScanSubprocessWithRuntime(
 				if message == "" {
 					message = "The scan failed."
 				}
-				errPayload = map[string]string{"code": code, "message": message}
+				errPayload = &ErrorDetail{Code: code, Message: message}
 			} else {
-				errPayload = map[string]string{"code": "internal", "message": "The scan failed."}
+				errPayload = &ErrorDetail{Code: "internal", Message: "The scan failed."}
 			}
 		}
 	}
@@ -1049,9 +1058,9 @@ func runDeepScanSubprocessWithRuntime(
 				if errPayload != nil {
 					return nil, finalProgress, false, errPayload
 				}
-				return nil, finalProgress, false, map[string]string{"code": "internal", "message": "Could not start the scan."}
+				return nil, finalProgress, false, &ErrorDetail{Code: "internal", Message: "Could not start the scan."}
 			}
-			return nil, finalProgress, false, map[string]string{"code": "internal", "message": "The scan failed."}
+			return nil, finalProgress, false, &ErrorDetail{Code: "internal", Message: "The scan failed."}
 		}
 	}
 	return finalPlan, finalProgress, wasCancelled, errPayload
@@ -1437,9 +1446,9 @@ func (s *Server) handleNativeLibraryImport(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"version":  freshVersion,
-		"imported": importRes["imported"],
+	writeJSON(w, http.StatusOK, LibraryImportResult{
+		Version:  freshVersion,
+		Imported: importRes["imported"],
 	})
 }
 
@@ -1504,7 +1513,11 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 	stopWatch := context.AfterFunc(ws.ctx, cancel)
 	defer stopWatch()
 
-	pyExec, pyEnv, pyCwd := pyEval.ResolvePythonRuntime()
+	pyExec, pyEnv, pyCwd, runtimeErr := pyEval.ResolvePythonRuntime()
+	if runtimeErr != nil {
+		writeJobsError(w, runtimeErr, true)
+		return
+	}
 	report, rherr := s.comparisonSlot.RunPreparedWithRuntime(
 		callCtx,
 		pyExec,

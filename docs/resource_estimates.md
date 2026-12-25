@@ -1,5 +1,8 @@
 # CLI resource preflight and reusable estimates
 
+For measured peaks, wall times and limits with 8–10 GB free,
+see [Memory by step on a 16 GB computer](memory-profile-16gb.md).
+
 For measured Apple Silicon GATK PairHMM slice timings, see
 [NEON prototype evidence](hardware.md#experimental-apple-silicon-neon-pairhmm).
 These are not full-chromosome or whole-genome measurements and do not
@@ -28,7 +31,7 @@ pixi run wgsextract dev benchmark --profile smoke --suite core --outdir out/benc
 The default is synthetic; `--dataset real` is the release-backed mini-genome,
 while `real-1x`/`real-30x` use public WGS data. HTTP downloads resume
 `.partial` files and publish only after completion and available checksum
-verification. `library examples --download` shares this downloader; FTP/Aspera
+verification. `library examples get` shares this downloader; FTP/Aspera
 keep their specialized transports. See [download safety](reference-genomes.md#download-safety).
 Keep larger runs last and budget CPU, RAM and disk first.
 
@@ -310,6 +313,28 @@ at the risk of heavy swap. Explicit `--memory` is retained on an override;
 default/config memory is capped at 256M, subject to general sort limits.
 [Windows CUDA](windows.md#wgse-bwa-and-optional-nvidia-cuda) is automatic when
 RAM and commit both fit, and never bypasses either check.
+The BWA `commit` row compares the concurrent pipeline with the smaller of
+system commit remaining (limit minus current charge) and the current Windows
+job's remaining allowance. The estimate adds a device copy of the index
+and CUDA scratch to the RAM estimate, which already includes pinned host
+buffers, samblaster and sort. A separate `process commit` row compares the
+largest single stage against the memory available to a process, including
+any per-process limit. For launchers such as uv that put Python in a job
+its children do not inherit, a small Python process checks which limits
+the alignment tools inherit. If a nested job hides the limit, preflight
+notes this and checks the remaining system commit and any allowance
+reported by the programs that launched WGS Extract. An unknown job limit
+alone does not disable CUDA. If CUDA does not fit, the CPU fallback can
+reduce sort memory to 256M per thread to fit the commit budget. Low commit
+alone does not force CPU realignment to extract FASTQ files.
+
+The Windows check on hs38DH used 50,000 pairs of 150-base reads, or 15 million
+bases (15% of one `-K 100000000` batch). With 149M per sort thread, the CUDA
+estimate was 14.60 GiB for two workers and 14.78 GiB for three. Sampled private
+commit peaked at 11.20 and 11.37 GiB. That difference is not all spare memory:
+allowing for the [7.96 GB full-batch BWA measurement](hardware.md) leaves
+roughly 1.5 GiB of estimated margin. This was not a full-depth genome test.
+
 `--no-prefer-native-gpu` forces CPU on Windows. The manifest's
 `native_aligner_backend_reason`, `native_aligner_memory_estimate_bytes`,
 `native_aligner_memory_budget_bytes`, `native_aligner_sort_memory_requested`
@@ -341,7 +366,13 @@ includes the guard's safety reserve once per guarded filesystem, the extraction
 collation phase, and one bounded intermediate merge group. Merge fan-in stays
 at64 regardless of the operating system's file-descriptor limit.
 
-Reasons are `memory_budget_cpu`, `memory_budget_metal_staged`,
+If staged Metal needs more disk space than is free, `reads align` and
+`reads realign` can switch to direct CPU alignment (`disk_budget_cpu`).
+They do so only before a checkpoint exists and only when the CPU plan fits
+available RAM and disk space on every volume. Otherwise the staged plan
+and its space checks still apply. The switch keeps BWA's records.
+
+Reasons are `memory_budget_cpu`, `disk_budget_cpu`, `memory_budget_metal_staged`,
 `memory_budget_metal_low_sort` (or CUDA),
 and `prefer_gpu`; preference reasons/journal changes occur only when it
 replaces the RAM-safe plan. `alignment_mode="staged_metal"` and the checkpoint,
@@ -443,15 +474,54 @@ order are unchanged: a sort that fits its input sorts in memory, and a sort
 that spills merges its spills stably. FASTQ collation uses the total budget
 to size its buckets and does not have samtools sort's per-thread minimum.
 Alignment memory checks count the sort's reservation (threads × `-m`) at
-least, as well as what its reads fill. `reads realign`'s checks before extracting
-FASTQs use the requested `--memory`, so they never ask for less than its
-alignment uses.
+least, as well as what its reads fill.
+
+`reads sort` budgets for samtools on every platform: the sort buffers plus
+256 MiB of overhead, and 120 bytes per estimated input record for temporary
+BAM spills. The output is budgeted separately because it can coexist with
+spill files during the merge. Sambamba is not part of this sort estimate.
+In [#3078](https://github.com/WGSExtract/wgsextract-cli/issues/3078), samtools
+1.25 used 3.21 GiB of spill space for 44.8 million HG002 records (77 bytes per
+record). The estimate keeps the larger allowance for other inputs.
+
+For paired reads mapped by BWA on the CPU with samblaster, the automatic
+sort budget also accounts for RAM available now. If the pipeline estimate
+is too high, WGS Extract tries smaller sort buffers down to 64M per thread
+with samtools 1.17 or newer. Earlier versions keep the original budget to
+avoid exceeding the open-file limit when more records spill to disk.
+It keeps a smaller input-based budget and does not change `--memory` or a
+configured budget in this step. More records may spill to disk. This does
+not change the aligner, batch size, worker count or FASTQ collation order.
+`reads realign` checks whether collation fits beside alignment before this
+adjustment. If not, it extracts FASTQs first and sizes the sort again when
+mapping starts. A `LOW` warning means the run may still exceed available RAM.
 
 ## minimap2 (long reads)
 
-minimap2 builds its index from the reference FASTA in memory on every run;
-WGSExtract keeps no `.mmi` file. Its preflight therefore counts the index for
-the selected preset, plus the larger of the build's scratch and mapping's
+By default minimap2 builds its index in memory from the reference FASTA.
+With a [verified saved index](reference-genomes.md#save-a-minimap2-index-for-long-reads),
+preflight uses the load peak instead of the build peak for ONT and CLR. On
+hs38 we allow 9.3 GB for loading ONT and 7.1 GB for CLR before overhead,
+rounded up from peaks of 8.92 GB and 6.81 GB. For startup we allow about
+8 seconds instead of 80 for ONT and 6 instead of 60 for CLR. First-use
+verification takes extra time. HiFi still exceeded a 9 GiB limit with the
+saved index, so its estimates stay unchanged. A saved index can help on a
+16 GB computer, but it does not reduce sorting, decoding or mapping buffers.
+
+For single-end ONT reads with a verified `map-ont` index, upstream
+minimap2 uses `-K 10M` instead of its default 500 million bases per batch
+when available RAM or Windows commit headroom is below 13 GiB. The
+[hs38 measurement](memory-profile-16gb.md#saved-ont-index-on-windows-x64)
+put the default job peak at 10.91 GiB for two full batches. The threshold
+adds 15% and rounds up to the next GiB. On a smaller slice, `-K 10M`
+reduced mapper working set by 1.08 GiB at four threads. Preflight reduces
+the full-batch
+allowance from 2.5 to 1.5 GiB, still capped by input size. The admission
+floor, per-thread buffers, decoder and sort allowances stay unchanged.
+This setting does not apply to `wgse-minimap2`, PacBio or paired reads.
+
+Preflight counts the index for the selected preset, plus the larger of
+indexing scratch and mapping's
 batches and per-thread buffers, plus the sort and a fixed overhead (and
 samblaster for paired `sr` reads). Only samblaster depends on the read count.
 The batches, the threads' buffers and the sort's buffers fill only as reads
@@ -1138,7 +1208,8 @@ also applies.
   memory pressure. Completion under compression/swap does not validate an
   8–10 GiB working-set budget. This heavy swapping is tracked as product bug
   [#747](https://github.com/WGSExtract/wgsextract-cli/issues/747): LOW memory
-  predicts the problem, but defaults do not yet adapt to avoid it.
+  predicted the problem. Current defaults can reduce the sort buffers or
+  select a CPU backend, but a whole genome may still exceed available RAM.
   The conservative RAM model is unchanged.
 - Ultima pipelines using GATK flow duplicate marking pass
   `duplicate_marking="gatk-flow"`. Their temporary budget includes retained

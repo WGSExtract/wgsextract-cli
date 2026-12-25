@@ -6,8 +6,9 @@ from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.tools import (
     ToolsCheckParams,
-    ToolsInstallParams,
+    ToolsGetParams,
     ToolsListParams,
+    ToolsModelDeepvariantParams,
     ToolsNeedsParams,
     ToolsReadyParams,
     ToolsRemoveParams,
@@ -55,9 +56,9 @@ def register(
             "wgsextract_cli.commands.tools.needs", "run_needs", ToolsNeedsParams
         )
     )
-    add("install", "cmd_tools-install", ToolsInstallParams).set_defaults(
+    add("get", "cmd_tools-get", ToolsGetParams).set_defaults(
         func=command_handler(
-            "wgsextract_cli.commands.tools._status", "run_install", ToolsInstallParams
+            "wgsextract_cli.commands.tools._status", "run_get", ToolsGetParams
         )
     )
     add("remove", "cmd_tools-remove", ToolsRemoveParams).set_defaults(
@@ -87,5 +88,19 @@ def register(
             "wgsextract_cli.commands.tools.model_clair3_onnx",
             "run_export",
             ToolsModelClair3OnnxParams,
+        )
+    )
+    deepvariant = model_subs.add_parser(
+        "deepvariant",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_tools-model-deepvariant"],
+        description=CLI_HELP["cmd_tools-model-deepvariant"],
+    )
+    add_arguments(deepvariant, ToolsModelDeepvariantParams)
+    deepvariant.set_defaults(
+        func=command_handler(
+            "wgsextract_cli.commands.tools.model_deepvariant",
+            "run_convert",
+            ToolsModelDeepvariantParams,
         )
     )

@@ -21,7 +21,11 @@ from scripts.ci_changes import queue_windows_required, routes
 from scripts.ci_moves import select_moves
 from scripts.ci_select_tests import _SCANNER, ImportGraph, _scan_files, select_tests
 from scripts.ci_test_dependencies import ROOT
-from tests.test_ci_selection import _run_router_in_process, repository
+from tests.test_ci_selection import (
+    _isolate_ci_caches,
+    _run_router_in_process,
+    repository,
+)
 from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
@@ -197,8 +201,10 @@ def _warm_real_repo_scan_cache(root: Path) -> None:
 
 
 def test_1045_whole_tree_scanners_do_not_disable_real_repository_moves(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The scan of this temporary checkout is as large as the real one's.
+    _isolate_ci_caches(monkeypatch)
     root = tmp_path / "checkout"
     subprocess.run(
         [
@@ -434,7 +440,7 @@ def test_1872_pure_move_keeps_import_guards_without_deleted_module_fallback(
     guard = "tests/test_import_layers.py"
     root, base = moved_repository(tmp_path, extra={guard: "def test_layers(): pass\n"})
     package = root / "src" / "wgsextract_cli"
-    if layer != "core":
+    if layer == "api":
         (package / layer).mkdir()
         git(
             root,
@@ -443,7 +449,7 @@ def test_1872_pure_move_keeps_import_guards_without_deleted_module_fallback(
             str(package / layer / "new.py"),
         )
         (package / "core" / "reader.py").write_text(
-            f"from ..{layer}.new import VALUE\n", encoding="utf-8"
+            "from ..api.new import VALUE\n", encoding="utf-8"
         )
     git(root, "add", ".")
     git(root, "commit", "-qm", "move")

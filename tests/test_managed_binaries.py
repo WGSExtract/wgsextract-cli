@@ -130,13 +130,13 @@ def test_an_install_waits_for_another_of_the_same_tool(dorado, capsys, monkeypat
     holder = threading.Thread(target=other_install)
     holder.start()
     assert held.wait(timeout=30)
-    code, document = _run(capsys, cfg, "install", "dorado", "--accept-license")
+    code, document = _run(capsys, cfg, "get", "dorado", "--accept-license")
     started = time.monotonic()
     holder.join(timeout=30)
 
     assert code == 0, document
     assert released and released[0] <= started
-    assert _run(capsys, cfg, "install", "dorado", "--accept-license")[0] == 0
+    assert _run(capsys, cfg, "get", "dorado", "--accept-license")[0] == 0
     first, second = (path.parent for path in downloads)
     assert first != second and first.name.startswith(".unpacking-")
     assert sorted(p.name for p in folder.iterdir()) == [release.installed]
@@ -154,10 +154,10 @@ def test_a_reinstall_keeps_the_new_release_when_the_old_cant_be_deleted(dorado, 
     left with a warning naming it, and the new release is used."""
     release, jar_dir, cfg, _ = dorado
     folder = jar_dir / "dorado"
-    assert _run(capsys, cfg, "install", "dorado", "--accept-license")[0] == 0
+    assert _run(capsys, cfg, "get", "dorado", "--accept-license")[0] == 0
     _pin(folder / release.installed)
     try:
-        code, document = _run(capsys, cfg, "install", "dorado", "--accept-license")
+        code, document = _run(capsys, cfg, "get", "dorado", "--accept-license")
         (left,) = folder.glob(f".old-{release.installed}-*")
         assert code == 0, document
         assert Path(document["details"]["path"]) == folder / release.executable
@@ -171,7 +171,7 @@ def test_an_uninstall_succeeds_when_its_files_cant_be_deleted(dorado, capsys):
     can't be deleted, with a warning naming where they were left."""
     release, jar_dir, cfg, _ = dorado
     folder = jar_dir / "dorado"
-    assert _run(capsys, cfg, "install", "dorado", "--accept-license")[0] == 0
+    assert _run(capsys, cfg, "get", "dorado", "--accept-license")[0] == 0
     _pin(folder / release.installed)
     try:
         code, document = _run(capsys, cfg, "remove", "dorado")

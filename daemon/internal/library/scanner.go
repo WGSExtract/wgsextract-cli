@@ -26,12 +26,12 @@ const (
 	vcfCopyMaxBytes           = 16 << 20
 	vcfCopyMaxCompressedBytes = vcfCopyMaxBytes + (vcfCopyMaxBytes >> 6) + (64 << 10)
 	vcfCopyCompareChunk       = 256 << 10
-	maxBrowsePathDepth        = 24
-	maxBrowsePathLength       = 4096
 )
 
 // Options configures a native Go library Scanner/Service.
 type Options struct {
+	// WorkspaceDir identifies the existing workspace for an uncreated My Genomes root.
+	WorkspaceDir string
 	// AllowedRoots specifies the host root directories allowed to be scanned.
 	AllowedRoots []string
 	// BrowseRoots optionally restricts /v1/browse and genome selection independently of AllowedRoots.
@@ -202,9 +202,10 @@ type Service struct {
 	inflight   *inflightScan
 	bgClosed   bool
 
-	bgCtx    context.Context
-	bgCancel context.CancelFunc
-	bgWG     sync.WaitGroup
+	bgCtx          context.Context
+	bgCancel       context.CancelFunc
+	bgWG           sync.WaitGroup
+	ownershipProbe chan struct{}
 
 	diskWriteMu  sync.Mutex
 	flushTimerMu sync.Mutex
@@ -254,10 +255,11 @@ func NewService(opts Options) *Service {
 	opts.ReferenceRoots = append([]string(nil), opts.ReferenceRoots...)
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	svc := &Service{
-		opts:     opts,
-		cache:    newScanCache(),
-		bgCtx:    bgCtx,
-		bgCancel: bgCancel,
+		opts:           opts,
+		cache:          newScanCache(),
+		bgCtx:          bgCtx,
+		bgCancel:       bgCancel,
+		ownershipProbe: make(chan struct{}, 1),
 	}
 	if strings.TrimSpace(opts.CacheDir) != "" {
 		svc.cache.onDirty = svc.scheduleDiskFlush
@@ -431,6 +433,7 @@ func (s *Service) RelocateOptions(oldRoot, newRoot string) Options {
 	opts.RegistryPath = relocateLibraryPrefix(opts.RegistryPath, oldRoot, newRoot)
 	opts.CacheDir = relocateLibraryPrefix(opts.CacheDir, oldRoot, newRoot)
 	opts.MyGenomesRoot = relocateLibraryPrefix(opts.MyGenomesRoot, oldRoot, newRoot)
+	opts.WorkspaceDir = relocateLibraryPrefix(opts.WorkspaceDir, oldRoot, newRoot)
 	if opts.AllowedRoots != nil {
 		relocated := make([]string, len(opts.AllowedRoots))
 		for i, r := range opts.AllowedRoots {
@@ -884,6 +887,7 @@ func buildSnapshotScopeFingerprint(
 		BrowseRoots:      append([]string(nil), normBrowseRoots...),
 		ReferenceRoots:   append([]string(nil), normRefRoots...),
 		MyGenomesRoot:    normMG,
+		WorkspaceDir:     opts.WorkspaceDir,
 		RegistryPath:     opts.RegistryPath,
 		RegistryStatus:   regRes.Status,
 		RegistryStamp:    regStampCopy,
@@ -956,6 +960,8 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 	}
 
 	proj := projectSnapshot(candidate, snapOpts)
+	// Stale inventory is useful immediately; stale filesystem explanations are not.
+	proj.RootDiagnostics = nil
 	if s.cache.currentGen() != startGen {
 		lib, err := s.Snapshot(ctx, snapOpts)
 		return lib, false, err
@@ -2230,6 +2236,21 @@ func (s *Service) validateCachedTree(
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					if _, wasCached := pubDirs[root]; !wasCached {
+						hadMissingDiagnostic := false
+						for _, diagnostic := range pub.snapshot.RootDiagnostics {
+							if normalizeConfiguredPath(diagnostic.Root) != root {
+								continue
+							}
+							if diagnostic.Reason != "missing" {
+								valid = false
+								return nil
+							}
+							hadMissingDiagnostic = true
+						}
+						if hadMissingDiagnostic == uncreatedMyGenomesRoot(root, pub.scope.MyGenomesRoot, pub.scope.WorkspaceDir) {
+							valid = false
+							return nil
+						}
 						continue
 					}
 				}
@@ -2358,6 +2379,7 @@ func (s *Service) scanAndBuild(
 	seenDirs := make(map[string]struct{})
 	refDirs := make(map[string]FileStamp)
 	var scannedDirs []scannedDirResult
+	var rootDiagnostics []LibraryRootDiagnostic
 	totalEntries := 0
 	totalFiles := 0
 	truncated := false
@@ -2904,6 +2926,10 @@ func (s *Service) scanAndBuild(
 			}
 			rootFD, err := confined.OpenDirNoFollow(root)
 			if err != nil {
+				diagnostic := diagnoseRootFailure(configuredRootName(opts, root), err)
+				if diagnostic.Reason != "missing" || !uncreatedMyGenomesRoot(root, normMG, opts.WorkspaceDir) {
+					rootDiagnostics = append(rootDiagnostics, diagnostic)
+				}
 				continue
 			}
 			walkDir(rootFD, walkItem{
@@ -2928,6 +2954,7 @@ func (s *Service) scanAndBuild(
 
 	normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
 	lib, locs, stamps, meta := s.assembleLibrary(ctx, scannedDirs, normRoots, normBrowseRoots, scanRoots, normMG, opts, totalEntries, totalFiles, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
+	lib.RootDiagnostics = rootDiagnostics
 	pubDirs := make(map[string]publishedDirStamp, len(scannedDirs)+len(refDirs))
 	for refPath, refStamp := range refDirs {
 		pubDirs[refPath] = publishedDirStamp{
@@ -3009,6 +3036,7 @@ type mutationInventory struct {
 	reg                  *RegistryFile
 	regStamp             *FileStamp
 	regLoadedRevision    string
+	ownershipTransferred bool
 	lib                  *Library
 	locations            map[string]string
 	stamps               map[string]FileStamp
@@ -4085,7 +4113,7 @@ func (s *Service) verifyAliasAssignment(
 		Stamp:       stamp,
 	}
 	if !onlineOnly && assign.Fingerprint != "" {
-		fp, ferr := s.getOrComputeBrowseFP(targetParentFD, targetBase, targetFullPath, stamp)
+		fp, ferr := s.getOrComputeBrowseFP(targetParentFD, targetBase, targetFullPath, stamp, nil)
 		if ferr != nil {
 			if errors.Is(ferr, confined.ErrOnlineOnly) {
 				onlineOnly = true
@@ -4175,7 +4203,7 @@ func (s *Service) verifyRegistryFile(
 	stamp := stampFromMeta(meta)
 
 	if checkFP && !onlineOnly {
-		fp, ferr := s.getOrComputeBrowseFP(parentFD, base, fullPath, stamp)
+		fp, ferr := s.getOrComputeBrowseFP(parentFD, base, fullPath, stamp, nil)
 		if ferr != nil {
 			if errors.Is(ferr, confined.ErrOnlineOnly) {
 				onlineOnly = true
@@ -4244,12 +4272,12 @@ func openRelParentNoFollow(absRoot, relSlash string) (*os.File, bool, string, er
 	return cur, true, parts[len(parts)-1], nil
 }
 
-func (s *Service) getOrComputeBrowseFP(parentFD *os.File, name, fullPath string, expectedStamp FileStamp) (string, error) {
+func (s *Service) getOrComputeBrowseFP(parentFD *os.File, name, fullPath string, expectedStamp FileStamp, buffer []byte) (string, error) {
 	if fp, ok := s.cache.getBrowseFP(fullPath, expectedStamp); ok {
 		return fp, nil
 	}
 	observedAtNs := s.observationNs()
-	fp, actualStamp, err := ComputeBrowseFingerprint(parentFD, name)
+	fp, actualStamp, err := computeBrowseFingerprintWithBuffer(parentFD, name, buffer)
 	if err != nil {
 		return "", err
 	}
@@ -4272,6 +4300,7 @@ func (s *Service) attachDesktopSelections(
 	if lib == nil || len(normRoots) == 0 {
 		return
 	}
+	fingerprintBuffer := make([]byte, browseSampleBytes)
 	attachOne := func(f *LibraryFile) {
 		if f.Status == StatusOnlineOnly || f.OnlineOnly {
 			return
@@ -4318,7 +4347,7 @@ func (s *Service) attachDesktopSelections(
 		if stampFromMeta(meta) != expectedStamp {
 			return
 		}
-		fp, ferr := s.getOrComputeBrowseFP(parentFD, base, fullPath, expectedStamp)
+		fp, ferr := s.getOrComputeBrowseFP(parentFD, base, fullPath, expectedStamp, fingerprintBuffer)
 		if ferr != nil {
 			if errors.Is(ferr, confined.ErrOnlineOnly) {
 				f.Status = StatusOnlineOnly
@@ -4326,10 +4355,12 @@ func (s *Service) attachDesktopSelections(
 			}
 			return
 		}
-		f.Selection = &LibrarySelection{
-			Root:        PathID(rootPath),
-			Path:        relSlash,
-			FileVersion: ComputeFileVersion(fullPath, expectedStamp, fp),
+		if version := ComputeFileVersion(fullPath, expectedStamp, fp); version != "" {
+			f.Selection = &LibrarySelection{
+				Root:        PathID(rootPath),
+				Path:        relSlash,
+				FileVersion: version,
+			}
 		}
 	}
 
@@ -4377,7 +4408,7 @@ func (s *Service) assembleLibrary(
 ) (*Library, map[string]string, map[string]FileStamp, assembledMeta) {
 	// Collect all MyGenomesEntry overlays from scanned directories.
 	var allOverlays []*MyGenomesEntry
-	catalogByFolder := make(map[string]*MyGenomesEntry)
+	catalogByFolder := make(map[string]*MyGenomesEntry) // PathKey(folder) -> catalog
 	unreadableByFolder := make(map[string]bool)
 	unreadableCatalogs := make(map[string]bool) // folder -> onlineOnly
 	workspaceStamps := make(map[string]*FileStamp)
@@ -4412,7 +4443,7 @@ func (s *Service) assembleLibrary(
 			if sd.entry.Catalog.Entry != nil {
 				ov := sd.entry.Catalog.Entry
 				allOverlays = append(allOverlays, ov)
-				catalogByFolder[sd.entry.Path] = ov
+				catalogByFolder[PathKey(sd.entry.Path)] = ov
 				pid := PathID(ov.Folder)
 				if !ov.Removed {
 					for _, cf := range ov.Files {
@@ -4465,7 +4496,7 @@ func (s *Service) assembleLibrary(
 			}
 			return p
 		}
-		ov := catalogByFolder[ownerPath]
+		ov := catalogByFolder[PathKey(ownerPath)]
 		name := defaultName
 		var note, relationship, firstTested string
 		if ov != nil {
@@ -4543,7 +4574,7 @@ func (s *Service) assembleLibrary(
 				anyUnreadable = true
 			}
 			if nearest == nil {
-				if ov, ok := catalogByFolder[cur]; ok {
+				if ov, ok := catalogByFolder[PathKey(cur)]; ok {
 					nearest = ov
 					nearestFolder = cur
 				}
@@ -4642,7 +4673,7 @@ func (s *Service) assembleLibrary(
 					isAssigned = false
 					targetPersonID = ""
 				} else if targetOwner != "" {
-					if ov := catalogByFolder[targetOwner]; ov != nil && ov.Removed {
+					if ov := catalogByFolder[PathKey(targetOwner)]; ov != nil && ov.Removed {
 						isAssigned = false
 						targetPersonID = ""
 					}
@@ -5028,6 +5059,9 @@ func (s *Service) assembleLibrary(
 		people = append(people, *p)
 	}
 	SortPeople(people)
+	if normMG != "" && len(allOverlays) > 1 {
+		markOwnershipConflicts(people, locationsByID, personOverlay, catalogByFolder)
+	}
 
 	if unassigned == nil {
 		unassigned = []LibraryFile{}
@@ -5172,6 +5206,9 @@ func preEnrichFileMap(f LibraryFile) map[string]any {
 	}
 	if f.Primary {
 		m["primary"] = true
+	}
+	if f.OwnershipConflict {
+		m["ownership_conflict"] = true
 	}
 	if f.Build != "" {
 		m["build"] = f.Build
@@ -5799,12 +5836,14 @@ func hasUnownedProcessingSegment(folder, root string) bool {
 
 func stampFromMeta(m confined.FileMeta) FileStamp {
 	return FileStamp{
-		Dev:         m.Dev,
-		Ino:         m.Ino,
-		Size:        m.Size,
-		MtimeNs:     m.MtimeNs,
-		CtimeNs:     m.CtimeNs,
-		BirthTimeNs: m.BirthTimeNs,
+		Dev:               m.Dev,
+		Ino:               m.Ino,
+		Ino128:            m.Ino128,
+		Ino128Unavailable: m.Ino128Unavailable,
+		Size:              m.Size,
+		MtimeNs:           m.MtimeNs,
+		CtimeNs:           m.CtimeNs,
+		BirthTimeNs:       m.BirthTimeNs,
 	}
 }
 

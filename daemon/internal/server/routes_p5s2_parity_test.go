@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 type stubParityPreflight struct {
@@ -1223,7 +1223,7 @@ func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 }
 
 func TestDeepScanChunkedPlanAndReapsChildOnOversizedLine(t *testing.T) {
-	py, err := exec.LookPath("python3")
+	py, err := testruntime.Python(t, "python3", "python")
 	if err != nil {
 		t.Skip("python3 not found")
 	}
@@ -1276,7 +1276,7 @@ else:
 		t.Fatalf("unexpected progress: %v", prog)
 	}
 
-	doneCh := make(chan map[string]string, 1)
+	doneCh := make(chan *ErrorDetail, 1)
 	go func() {
 		_, _, _, ep := runDeepScanSubprocess(
 			context.Background(), py, jobs.LibraryScanRequest{Path: "oversized"}, make(chan struct{}), nil,
@@ -1285,7 +1285,7 @@ else:
 	}()
 	select {
 	case ep := <-doneCh:
-		if ep == nil || ep["code"] != "internal" {
+		if ep == nil || ep.Code != "internal" {
 			t.Fatalf("expected internal error on oversized line, got %v", ep)
 		}
 	case <-time.After(5 * time.Second):

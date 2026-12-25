@@ -23,6 +23,7 @@ from wgsextract_cli.core.chromosomes import (
     match_chromosome_name as match_chromosome_name,
 )
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import (
     PathInput,
@@ -37,14 +38,10 @@ from wgsextract_cli.core.ref_library.resolver import (
 from wgsextract_cli.core.temp_directory import input_scratch_directory
 
 from .sidecar_permissions import apply_source_read_mode
-from .utils import (
-    MissingDependencyError,
-    UsageError,
-    WGSExtractError,
-    run_command,
-)
-from .variant_index_paths import short_index_sibling
+from .utils import MissingDependencyError, UsageError, WGSExtractError, run_command
+from .variant_index_paths import short_index_sibling, variant_index_candidates
 from .variant_integrity import variant_end_problem
+from .windows_tool_directory import tool_directory
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz", ".gvcf", ".gvcf.gz", ".gvcf.bgz")
 
@@ -162,22 +159,28 @@ def ensure_vcf_indexed(vcf_path: PathInput, *, display_name: str | None = None) 
             generation = _stage_vcf_for_indexing(vcf.resolve(strict=True), staged_vcf)
             tbi = append_suffix(staged_vcf, ".tbi")
             csi = append_suffix(staged_vcf, ".csi")
-            if any(index.suffix == ".tbi" for index in destinations):
-                try:
-                    run_command(
-                        [tabix, "-f", "-p", "vcf", staged_vcf], capture_output=True
-                    )
-                except subprocess.CalledProcessError as exc:
-                    if "cannot be stored in a tbi index" not in (exc.stderr or ""):
-                        raise
-                    tbi.unlink(missing_ok=True)
-            need_csi = not tbi.exists() or any(
-                index.suffix == ".csi" for index in destinations
-            )
-            if need_csi:
-                run_command(
-                    [tabix, "-f", "-C", "-p", "vcf", staged_vcf], capture_output=True
+            with tool_directory(Path(stage)) as cwd:
+                name = staged_vcf.name if cwd else staged_vcf
+                if any(index.suffix == ".tbi" for index in destinations):
+                    try:
+                        run_command(
+                            [tabix, "-f", "-p", "vcf", name],
+                            capture_output=True,
+                            cwd=cwd,
+                        )
+                    except subprocess.CalledProcessError as exc:
+                        if "cannot be stored in a tbi index" not in (exc.stderr or ""):
+                            raise
+                        tbi.unlink(missing_ok=True)
+                need_csi = not tbi.exists() or any(
+                    index.suffix == ".csi" for index in destinations
                 )
+                if need_csi:
+                    run_command(
+                        [tabix, "-f", "-C", "-p", "vcf", name],
+                        capture_output=True,
+                        cwd=cwd,
+                    )
             if file_generation(vcf) != generation:
                 raise WGSExtractError(f"VCF changed while indexing {vcf}; retry.")
             published: dict[Path, tuple[os.stat_result, contextlib.ExitStack]] = {}
@@ -439,13 +442,26 @@ def check_header_build(
         )
 
 
+def has_variant_index(path: PathInput) -> bool:
+    return any(index.is_file() for index in variant_index_candidates(Path(path)))
+
+
 def vcf_index_chromosomes(vcf_path: PathInput) -> list[str]:
     """Return contigs listed in a bgzipped VCF index."""
+    if not has_variant_index(vcf_path):
+        return []  # Streaming callers also accept unindexed inputs.
     try:
-        res = run_command(["bcftools", "index", "-s", vcf_path], capture_output=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        logging.debug(f"Could not inspect VCF chromosome index for {vcf_path}: {e}")
-        return []
+        with checking("indexed contigs", vcf_path):
+            res = run_command(
+                ["bcftools", "index", "-s", vcf_path], capture_output=True
+            )
+    except ProbeError as error:
+        # Older tabix indexes can support region queries but not counts.
+        try:
+            with checking("indexed contigs", vcf_path):
+                res = run_command(["tabix", "-l", vcf_path], capture_output=True)
+        except ProbeError:
+            raise error from error.__cause__
     return [
         line.split("\t", 1)[0]
         for line in (res.stdout or "").splitlines()
@@ -709,14 +725,16 @@ def is_unaligned(
         return False
     if isinstance(cram_opt, (str, os.PathLike)):
         cram_opt = ["-T", fspath(cram_opt)]
-    head = run_command(
-        ["samtools", "head", "-h", "0", "-n", str(UNALIGNED_SAMPLE_RECORDS + 1)]
-        + list(cram_opt or [])
-        + [fspath(bam_path)],
-        capture_output=True,
-        check=False,
-    )
-    if head.returncode != 0:
+    try:
+        with checking("whether reads are aligned", bam_path):
+            head = run_command(
+                ["samtools", "head", "-h", "0", "-n", str(UNALIGNED_SAMPLE_RECORDS + 1)]
+                + list(cram_opt or [])
+                + [fspath(bam_path)],
+                capture_output=True,
+            )
+    except ProbeError as error:
+        error.warn()
         return False
     records = [line.split("\t", 4) for line in str(head.stdout).splitlines() if line]
     if not records or not all(
@@ -744,8 +762,8 @@ def _index_counts_no_mapped(bam_path: PathInput) -> bool:
 def get_file_version(filepath: PathInput) -> str:
     """Retrieve the format and version of a genomic file using htsfile."""
     try:
-        res = run_command(["htsfile", filepath], capture_output=True, check=False)
-        if res.returncode == 0:
+        with checking("the file format", filepath):
+            res = run_command(["htsfile", filepath], capture_output=True)
             # Output format: "path:\tFormat version X sequence data", e.g.
             # "file.cram:\tCRAM version 3.1 sequence data". Split at the tab: a
             # Windows path has a colon of its own (C:\...).
@@ -755,6 +773,6 @@ def get_file_version(filepath: PathInput) -> str:
                 # Clean up "sequence data" suffix if present
                 version_info = version_info.replace(" sequence data", "")
                 return version_info
-    except (OSError, subprocess.SubprocessError):
-        logging.debug("Could not determine file version with htsfile for %s", filepath)
+    except ProbeError as error:
+        error.warn()
     return "Unknown"

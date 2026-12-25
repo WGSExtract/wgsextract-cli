@@ -908,10 +908,10 @@ def test_2181_dense_sa_readiness_checks_wgse_bwa_only_for_build(
     assert (bwa_item["status"], bwa_item["blocking"]) == ("missing", True)
     assert "isn't installed" in bwa_item["detail"]
 
-    # List and delete modes remain tool-free and ready offline without wgse-bwa.
-    for mode in ("--list", "--delete"):
+    # Listing and removing stay tool-free and ready offline without wgse-bwa.
+    for verb in ("list", "remove"):
         mode_code, mode_details = ready(
-            capsys, "ref", "index", "--dense-sa", mode, "--ref", str(fasta)
+            capsys, "ref", verb, "--dense-sa", "--ref", str(fasta)
         )
         assert mode_code == 0, mode_details
         assert all(i["kind"] != "tool" for i in mode_details["items"])
@@ -969,3 +969,18 @@ def test_2969_ready_hides_unknown_version_without_losing_runnable(monkeypatch):
     assert "runnable     tool       fastp" in result.text.splitlines()
     assert result.details["items"][0]["version"] == "Unknown"
     assert result.details["items"][0]["status"] == "runnable"
+
+
+def test_ready_keeps_report_on_unreadable_annotation_header(offline, tmp_path, capsys):
+    source = tmp_path / "broken.vcf.gz"
+    source.write_bytes(b"unreadable")
+    _, details = ready(
+        capsys,
+        "annotate",
+        "clinvar",
+        "--vcf-input",
+        str(source),
+        "--ref",
+        str(tmp_path),
+    )
+    assert item(details, "input")["name"] == str(source)

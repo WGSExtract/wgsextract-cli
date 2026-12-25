@@ -59,6 +59,47 @@ Use `config.toml`, flags and portable path placeholders instead. Machine-path
 exceptions cover synthetic fixtures, docs examples and fixed test/container
 accounts.
 
+Start external tools with `run_command`, `popen` or `run_pipeline` from
+`core/utils.py`, or with `launch_program`, `managed_process` or `run_captured`
+from `core/process_registry.py`. They check a tool's architecture on Windows
+ARM64; a direct `subprocess` call doesn't. `tests/test_tool_launch_guard.py`
+fails for a direct call that isn't in its `ALLOWED` list with a reason.
+
+### Full checks on Windows
+
+The setup smoke tests need only the native tools above. The full developer
+suite also runs shell-script checks and OpenSSH signing round trips. Use Git
+for Windows' shell and OpenSSH in this repository's PowerShell session:
+
+```powershell
+$gitRoot = Join-Path $env:ProgramFiles 'Git' # adjust for a custom Git installation
+$env:PATH = "$gitRoot\bin;$gitRoot\usr\bin;$env:PATH"
+pixi install --locked -e gatk
+pixi run test -n auto --dist loadgroup --basetemp=out/pytest-tmp
+pixi run test-e2e-fake --basetemp=out/e2e-tmp
+just lint
+just typecheck
+```
+
+This changes only the current shell and its children, not the user or system
+PATH. Close it when finished: Git's `usr\bin` also puts Unix `find`, `sort`
+and `link` ahead of the Windows commands with those names. The inbox OpenSSH
+can hang when signing files; WGS Extract bounds that wait at 60 seconds and
+reports which executable failed. Git for Windows' OpenSSH avoids that hang.
+The native Windows GATK kernel tests require the optional locked `gatk`
+environment even though the initial smoke tests do not.
+
+For GUI unit and quality checks, finish the GUI setup before running individual
+Next UI commands. The Classic build generates the shared server contracts used
+by Next UI's lint and type checks. Run `just gui-test` and `just gui-lint` from
+the contributor shell; `npm --prefix gui/next run typecheck` alone in a fresh
+checkout has no generated contracts yet. GUI setup details are in
+[the desktop developer guide](../gui/devdocs/developer_setup.md).
+
+The Next UI checks out with LF endings even when Git's `core.autocrlf` is true,
+matching its formatter without a global Git configuration change. Native
+Windows batch files continue to use CRLF.
+
 ### Pixi environments
 
 Optional tools live in separate environments. From a source checkout or the
@@ -72,11 +113,11 @@ You may also run a whole command inside its installed environment.
 | Environment | Used for |
 | :--- | :--- |
 | `default` | Standard commands |
-| `pacbio` | pbmm2, pbsv, Sniffles; `pixi run -e pacbio wgsextract call sv --pacbio` |
+| `pacbio` | pbmm2/pbsv on Linux x64; Sniffles on Linux (x64/ARM64) and macOS; `pixi run -e pacbio wgsextract call sv --pacbio` |
 | `vep-rs` | Default `annotate vep` / `data get vep`, all platforms; [engines](vep-engines.md) |
 | `vep` | `annotate vep --engine ensembl`, not native Windows |
 | `cyrius`, `smn`, `t1k`, `expansionhunter`, `longtr`, `strkit` | CYP2D6, SMN, HLA and repeat typing, Linux/macOS; [requirements/licences](variants.md#pharmacogenomics-and-repeat-typing) |
-| `pharmcat` | PharmCAT Python/Java/bcftools runtime |
+| `pharmcat` | PharmCAT Python/Java/bcftools runtime, including Linux ARM64 |
 | `modkit` | Methylation pileup, Linux/macOS |
 | `verifybamid2` | Contamination QC, Linux/macOS |
 | `parquet` | pyarrow for `--format parquet`, e.g. `pixi run -e parquet wgsextract vcf export ... --format parquet`; no Windows ARM64; [details](parquet.md) |
@@ -204,6 +245,101 @@ external format specifies a different encoding, use that encoding and document
 why. Keep binary streams in binary mode. Ruff's `PLW1514` checks text file opens
 for an explicit encoding.
 
+### Refreshing lineage trees
+
+Check the shipped haplogroup tree pins quarterly and before each minor release.
+The read-only check lists pins offline by default. `--online` requests public
+metadata from GitHub and Zenodo; it sends no sample data and downloads no tree archives.
+Review each `update available` line. A failed upstream check exits nonzero and
+does not mean the pin is current.
+
+```sh
+pixi run --locked -e dev python -m scripts.check_lineage_trees --online
+```
+
+1. **Review the sources and terms.** Use only the committed, versioned YFull
+   YTree bulk export (CC BY 4.0) and a fresh public YBrowse `snps_hg38.csv`
+   snapshot (CC BY-SA, version not stated, Thomas Krahn YSEQ). Verify the
+   snapshot is nonempty and record its retrieval date and SHA-256. If the
+   source is empty or unavailable, an older verified snapshot can exercise the
+   process locally, but does not qualify the refresh for publication. Keep the
+   tree and YBrowse modules separate, with their notices and snapshot.
+   The export currently lacks the alleles and coordinates needed to add
+   T2T-only markers directly; the builder still lifts positions from GRCh38.
+   The shipped TheYtree Y-DNA v0.0.26 snapshot is CC BY 4.0
+   ([#584](https://github.com/WGSExtract/wgsextract-cli/issues/584),
+   [#2772](https://github.com/WGSExtract/wgsextract-cli/issues/2772)).
+   The checker looks at its Zenodo record metadata, without assuming an
+   attachment name is a version or that the licence covers live site data.
+   TheYtree is check-only here: review the exact version, its bulk export
+   and its terms before staging any newer snapshot. Do not fetch
+   login-gated or unlicensed data.
+2. **Stage Y-DNA.** Download the currently pinned tree and positions archives, check out the
+   reported revision in a YFullTeam/YTree clone, and point the builder at the
+   reference bootstrap chains, indexed reference FASTAs and Yleaf major
+   tables. Keep the inputs until review. For a rebuild of a shipped tree
+   version, choose the next unused `--release` number.
+
+   ```sh
+   pixi run --locked -e dev python -m scripts.refresh_lineage_trees yfull \
+       --version "$version" --previous "$pinned_tree_archive" \
+       --previous-positions "$pinned_positions_archive" \
+       --ytree "$ytree_checkout" --ybrowse "$snapshot_csv" --ybrowse-date "$retrieved" \
+       --chains "$reference_library" --major-tables "$major_tables" \
+       --ref-hg38 "$grch38_fasta" --ref-hg19 "$hg19_fasta" --ref-t2t "$chm13_fasta" \
+       --output out/lineage-refresh/yfull
+   ```
+
+   The script checks both previous archives against their shipped pins and
+   rejects a drop greater than 10% in resolved positions (one per matched SNP
+   group before reference filters) or final markers on any build. Investigate
+   the snapshot, chains and references before using `--max-marker-drop-percent`
+   for an explained drop. The script runs `build_yfull_tree.py` twice and
+   compares SHA-256 and size for every output. The new folder contains
+   `release/`, candidate `trees.json` and `rights.json`, and `review.json`
+   with marker-count deltas and examples of haplogroup changes. Review
+   reference polarity in the positions build report and verify
+   `release/SHA256SUMS` from inside `release/`.
+3. **Stage mtDNA.** PhyloTree 17, its Forensic Update, FamilyTreeDNA Mitotree
+   and YFull MTree use upstream Haplogrep ZIPs directly. Review the upstream
+   terms for the release, including PhyloTree's bundled annotations, then
+   download the old pinned ZIP and the new ZIP shown by the online check.
+   Use the published candidate SHA-256:
+
+   ```sh
+   pixi run --locked -e dev python -m scripts.refresh_lineage_trees mitotree-rcrs \
+       --version "$version" --previous "$pinned_zip" --archive "$upstream_zip" \
+       --sha256 "$upstream_sha256" --output out/lineage-refresh/mitotree
+   ```
+
+   The script checks both ZIPs, records member checksums, and writes a candidate
+   `haplogrep_trees.json` that points directly to upstream. `review.json`
+   counts added and removed haplogroups and changes to their parents or
+   defining variants. The local ZIP is a byte-for-byte copy for testing; do
+   not rebuild or rehost it. Mitotree is CC BY-NC-ND 4.0: non-commercial use
+   only, attribution required, no sharing of adapted material. Retain the
+   existing notice. Do not add mitoLEAF or any other tree without established
+   permission and a licensed bulk release. If several trees changed, combine
+   only their reviewed entries into one manifest; each staged manifest starts
+   from the shipped pins.
+4. **Compare calls before changing pins.** Use the same small public or
+   synthetic male-reference and mtDNA specimens with the old and staged
+   modules in separate reference libraries. Compare haplogroup, supporting
+   markers or variants, confidence scores and call time. Explain changed
+   calls against the tree and marker diffs, then repeat with realistic
+   reference samples before shipping. Keep the evidence and SHA-256
+   inventories under `out/`; include a release-note fragment for changed
+   shipped data.
+5. **Get owner approval.** Submit the input revisions and licences, both
+   verification reports, sample comparisons, the candidate pin and rights diffs, and
+   the Y-DNA tag and asset names with their hashes. Only the owner may
+   publish the Y-DNA release assets. Verify the published bytes against the
+   candidate pins before copying the manifests into the checkout. Update
+   `src/wgsextract_cli/assets/resource_terms/rights.json` with the staged YFull source, licence
+   URL and attribution, and check the YBrowse attribution. mtDNA
+   updates change pins only. If staging fails, use a new output directory
+   after fixing the input; neither script writes shipped files.
+
 ### Checks and test data
 
 Developer tasks select `dev` automatically:
@@ -231,8 +367,79 @@ and generated small/full-genome integration without formatting,
 keeping pytest scratch under `out/`. `just check` uses the normal affected-test
 selector against the merge base with `origin/main`, including staged, unstaged
 and untracked files. Unknown inputs retain the full-suite fallback; an empty
-selection does not launch pytest. `test-ci` uses one worker per logical CPU and
-`loadgroup` scheduling for both local selections and hosted runs.
+selection does not launch pytest. `test-ci` uses at most one worker per logical
+CPU, bounded by available memory, with `loadgroup` scheduling for both local
+selections and hosted runs. The same memory rule covers `-n auto`, `-n logical`,
+`just check`, `just ci` and certification. Certification defaults to at most four
+workers, chosen on the execution host (older remote workers retain their prior
+four-worker default). Explicit `-n N`, a `PYTEST_XDIST_AUTO_NUM_WORKERS` set by hand and
+certification `--workers N` remain overrides; an estimate exceeding available memory prints a
+warning rather than changing the requested count. Pytest's explicit numeric
+`-n`/`--numprocesses` and `--maxprocesses` options take precedence, followed by
+certification `--workers`, the xdist environment override, then the memory rule.
+The actual selected count is recorded in the hashed certification log.
+
+The resource coordinator exports `PYTEST_XDIST_AUTO_NUM_WORKERS` from `--cores`
+and the leased memory as `COMPUTE_LEASE_MEM`. Pytest, local and remote
+certification (still at most four workers) and the desktop unit tests
+apply the memory rule to that lease, on every platform: four cores and 4 GiB
+start two or three pytest workers (Linux and Windows can deduct what the job
+already uses),
+four cores and 2 GiB start one. An environment count
+that differs from the leased cores was set by hand and is kept.
+
+### Development on 16 GB
+
+Leave about 8–10 GB available and run the commands below one at a time; no worker
+tuning is needed. Automatic pytest counts reserve 1 GiB per worker plus 1 GiB
+for shared imports, the controller and transient children. The Python probe
+includes Linux cgroup v2 limits and Windows shared system and Job Object
+commit headroom; it does not inspect cgroup v1 limits. Desktop unit tests use
+one Node helper for both UIs, with 0.75 GiB
+per worker plus 1 GiB reserved; explicit `--test-concurrency` still wins. On
+macOS a bounded `vm_stat` probe counts free, inactive and speculative pages;
+if unavailable, Node keeps its previous core-based default. Linux retains the
+host MemAvailable bound and reclaimable v2 headroom when readable; otherwise
+it retains the smaller native/host estimate, including native v1 allowances.
+Both runners print the chosen count. Hosted CI pins its prior counts explicitly:
+pytest 4 on Linux/Windows/ARM and 3 on macOS (including four-worker
+Ubuntu/Windows queue smoke and Ubuntu Pixi refresh), Node unit tests 3 on Linux/Windows
+and 2 on macOS. Browser scripts keep their existing one-worker (or two-worker
+`:fast`) settings.
+
+Measured on a 16 GB Apple silicon Mac with 12 cores and about 9 GB available.
+Nothing was swapped out, and about 6 GB stayed available throughout:
+
+| Command | Peak memory | Wall time |
+| :--- | :--- | :--- |
+| `pixi install --locked -e dev`, empty cache | 0.5 GiB | 16 s |
+| Both `npm ci --ignore-scripts` installs, empty cache | 0.2 GiB | 5 s |
+| `pixi run lint` | 0.1 GiB | 5 s |
+| `pixi run typecheck`, no mypy cache | 2.1 GiB | 9 s |
+| `pixi run test-ci`, eight workers (automatic) | 5.5 GiB | 4 min 10 s |
+| `pixi run test-ci`, six workers | 3.9 GiB | 5 min 15 s |
+| `pixi run test-ci`, two workers | 2.1 GiB | 11 min 45 s |
+| `go test ./...` from `daemon/` | 0.9 GiB | 30 s |
+| Web UI build (`npm --prefix gui/app run build` then `build:next`) | 0.9 GiB | 4 s |
+| Native desktop build (`npm --prefix gui/app run tauri:build`), no earlier build | 2.7 GiB | 39 s |
+| Next unit tests (`npm --prefix gui/next test`), ten workers (automatic) | 3.4 GiB | 13 s |
+| Classic unit tests (`npm --prefix gui/app test`) | 0.8 GiB | 8 s |
+| `npm --prefix gui/next run test:browser` | 1.6 GiB | 6 min 30 s |
+
+Peaks are the sampled sum of each process's own memory. On a 16 GB Linux ARM64
+laptop two workers finished the suite inside a 4 GiB cap in about 10 min, with
+2.4 GiB of program memory, and one worker inside 2 GiB in 28 min. A Linux x64
+computer limited to four cores took 37 s for
+the type checks, 46 s for the Go tests and about 5 min for the native build, with
+similar peaks. Downloads and cold compiler caches add time.
+
+A pytest worker stays alive for the whole suite, so whatever a test module
+keeps stays with it. `tests/conftest.py` empties the memo functions a finished
+test module defines, its dictionaries made with `module_cache(__name__)`, and the
+product's largest reference data. Keep other large data in fixtures, and run
+whole-repository syntax scans or mypy with `tests.bounded_child.run_child`, which
+stops a hung child before the test deadline: memory they free
+in the worker is often too fragmented to return to the system.
 
 PR/main CI is bounded and cancels superseded runs. A separate lint-only
 environment runs Ruff, workflows and strict mypy without reference downloads;
@@ -966,7 +1173,46 @@ pixi run python scripts/dev_annotate_proxy.py serve \
   --sink-command "python3 -c 'import json, subprocess, sys; d = json.load(sys.stdin); subprocess.Popen([\"codex\", \"exec\", d[\"prompt\"]], cwd=d[\"repo\"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)'"
 ```
 
+### Agent resource limits
+
+On Linux, skill-dump's agent launchers use `agents.slice` with automatic RAM
+ceilings: 80% of RAM for all agents and 20% per tool command. Check
+`/proc/self/cgroup` for `agents.slice`. Inside it, lease only heavy, timed,
+GPU, VM or disk-reserving work. Outside it, also run ordinary tests, lint,
+builds, browser runs and dev servers through:
+
+```sh
+agent-coord run --cores N --mem SIZE --label "what" -- COMMAND
+```
+
+Linux and Windows enforce the cap; macOS only reserves the resources. On
+macOS, keep chains short, run one at a time and stop runs whose memory or
+logs keep growing. The enforced cap stops a runaway inside its command
+instead of letting it take down the host ([recursing browser test (#2011)](https://github.com/WGSExtract/wgsextract-cli/issues/2011)).
+
+### Agent handoffs
+
+Implementers hand off topic commits and evidence to the supervisor, who owns
+PR watches. Record state, commits, checks and log paths, blockers and next
+action in `out/<issue>/handoff.md`, along with the PR/head or job, result
+path, watcher owner and resume trigger. Before retiring a waiting agent, get
+the supervisor's acknowledgement of watcher or lease ownership and the trigger.
+
+Use an attached, bounded background wait with completion or failure
+notification: `gh run watch RUN --exit-status`, a resource lease, or a
+result-file watcher. Do not loop over status reads or capped wait tools in
+model turns. Detach only jobs that must outlive the session; give each a
+living owner, a result file and a failure alert.
+
 ## Retire stale agent worktrees
+
+Retire a worktree after its topic merges into the batch, its batch PR merges,
+or work stops (the stop point is reached, research is done, or work is
+abandoned). First copy its `out/` logs and small text evidence into
+`out/archive/<worktree>/` in the primary checkout. Then run `git worktree remove`.
+Keep the branch even if work never merged. Do this before
+`gh pr merge --delete-branch`, which can remove the worktree and its untracked
+`out/` without saving the evidence.
 
 The Linux `cleanup-worktrees` command, optional activity inspector and
 schedule live in [skill-dump's workstation tooling](https://github.com/theontho/skill-dump/tree/main/tools/worktree-cleanup).

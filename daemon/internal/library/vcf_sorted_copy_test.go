@@ -139,19 +139,19 @@ func TestSortedVCFCoverage(t *testing.T) {
 				t.Fatal("expected the newer lineage record to win")
 			}
 			if scenario == "unsampled edit" || scenario == "large copy" || scenario == "large unsorted source" {
-				if plain.Readiness.IndexBlocker != sortedVCFCopyTooLargeMessage {
+				if plain.Readiness == nil || plain.Readiness.IndexBlocker != sortedVCFCopyTooLargeMessage {
 					t.Fatalf("missing size guidance: %+v", plain.Readiness)
 				}
 			}
 			stamps := svc.SortedVCFStamps(t.Context(), source, []string{root}, opts)
 			if scenario == "verified" {
-				if plain.CompressedCopyID != findFileByName(t, files, filepath.Base(dest)).ID || plain.Readiness.IndexBlocker != "" || len(plain.Readiness.Repairs) != 0 || len(stamps) != 3 {
+				if plain.Readiness == nil || plain.CompressedCopyID != findFileByName(t, files, filepath.Base(dest)).ID || plain.Readiness.IndexBlocker != "" || len(plain.Readiness.Repairs) != 0 || len(stamps) != 3 {
 					t.Fatalf("missing coverage: %+v, %+v, %v", plain, plain.Readiness, stamps)
 				}
 				if svc.SortedVCFStamps(t.Context(), source, []string{source}, opts) != nil {
 					t.Fatal("a source-only grant must not authorize siblings")
 				}
-			} else if plain.CompressedCopyID != "" || stamps != nil || plain.Readiness.IndexBlocker == "" {
+			} else if plain.Readiness == nil || plain.CompressedCopyID != "" || stamps != nil || plain.Readiness.IndexBlocker == "" {
 				t.Fatalf("expected no coverage: %+v, %+v, %v", plain, plain.Readiness, stamps)
 			}
 		})

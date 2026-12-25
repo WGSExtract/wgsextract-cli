@@ -157,6 +157,7 @@ class ErrorPayload(TypedDict, total=False):
     code: str
     message: str
     online_only: OnlineOnlyErrorPayload
+    admitted_folder: dict[str, str]
 
 
 class SuccessResponse(TypedDict):
@@ -506,19 +507,9 @@ def _serialize_submission(
                 op, sub.values, ctx.default_outdir, read_only=read_only
             )
         )
-    kind = (
-        "job"
-        if op.name == "library/examples"
-        and (
-            sub.values.get("download")
-            or sub.values.get("install")
-            or sub.values.get("delete")
-        )
-        else op.kind
-    )
     payload: dict[str, Any] = {
         "op": op.name,
-        "kind": kind,
+        "kind": op.kind,
         "params": sub.values,
         "outdir": sub.outdir,
         "write_folders": write_folders,
@@ -877,7 +868,12 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
                 "references": err.references,
                 "digest": err.digest,
             }
-        return _error_response(err.status, err.code, str(err), online_only=online_only)
+        response = _error_response(
+            err.status, err.code, str(err), online_only=online_only
+        )
+        if isinstance(err, library_scan_helper.AdmittedFolderError):
+            response["error"]["admitted_folder"] = err.admitted_folder
+        return response
     except Exception as exc:
         return _error_response(500, "internal", f"Preflight failed: {exc}")
 

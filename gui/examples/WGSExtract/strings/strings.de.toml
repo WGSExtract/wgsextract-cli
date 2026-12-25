@@ -1258,7 +1258,7 @@
 "controls.cli.align_gpu.label" = "NVIDIA-GPU nutzen (Parabricks)"  # i18n-source-hash:35274243
 "controls.cli.align_gpu.tooltip" = "Auf einer NVIDIA-GPU mit Parabricks ausführen (Linux, Docker)."  # i18n-source-hash:28c41a3a
 "controls.cli.align_native_aligners.label" = "Native Aligner für Apple Silicon"  # i18n-source-hash:2865e168
-"controls.cli.align_native_aligners.tooltip" = "auto nutzt die schnelleren wgse-bwa, wgse-bwa-mem2 oder wgse-minimap2, wenn sie im PATH sind; off nie."  # i18n-source-hash:fd582d7c
+"controls.cli.align_native_aligners.tooltip" = "auto verwendet installierte native Aligner und sucht zuerst im PATH. Mit off verwenden Sie die Originalversionen."  # i18n-source-hash:576514d6
 "options.cli.value.off.title" = "off"  # i18n-ignore i18n-source-hash:da7a6873
 "controls.cli.realign_format.label" = "Ausgabeformat"  # i18n-source-hash:c03f08a8
 "controls.cli.realign_format.tooltip" = "Die neu ausgerichtete Datei als BAM oder CRAM schreiben."  # i18n-source-hash:0ca9b3d5
@@ -1421,7 +1421,7 @@
 "controls.cli.realign_no_gpu_check.label" = "GPU-Speicherprüfung überspringen"  # i18n-source-hash:4ab16d5b
 "controls.cli.realign_no_gpu_check.tooltip" = "Mit der GPU trotz zu wenig GPU- oder Hauptspeicher ausführen."  # i18n-source-hash:4ddcb821
 "controls.cli.realign_native_aligners.label" = "Native Aligner für Apple Silicon"  # i18n-source-hash:2865e168
-"controls.cli.realign_native_aligners.tooltip" = "auto nutzt die schnelleren wgse-bwa, wgse-bwa-mem2 oder wgse-minimap2, wenn sie im PATH sind; off nie."  # i18n-source-hash:fd582d7c
+"controls.cli.realign_native_aligners.tooltip" = "auto verwendet installierte native Aligner und sucht zuerst im PATH. Mit off verwenden Sie die Originalversionen."  # i18n-source-hash:576514d6
 "controls.cli.realign_force_step.label" = "Ab Schritt neu ausführen"  # i18n-source-hash:0a7e015b
 "controls.cli.realign_force_step.tooltip" = "Diesen Schritt und die Schritte, die seine Ausgaben nutzen, neu ausführen."  # i18n-source-hash:11d049d1
 "options.cli.value.extract.title" = "extract"  # i18n-ignore i18n-source-hash:e4f23495
@@ -1484,9 +1484,9 @@
 "actions.tools.tool-management.tool-install-licensed.confirm.message" = "{{row.name}} steht unter der {{row.license}}: {{row.licenseTerms}}. Lesen Sie sie unter {{row.licenseUrl}}. Installieren Sie es nur, wenn Sie diese Bedingungen akzeptieren."  # i18n-source-hash:d089e2ea
 "actions.tools.tool-management.tool-install-licensed.confirm.title" = "Lizenz von {{row.name}} akzeptieren?"  # i18n-source-hash:149ec63b
 "actions.tools.tool-management.tool-install-licensed.title" = "Installieren"  # i18n-source-hash:fd6c3ebf
-"actions.tools.tool-management.tool-install-licensed.tooltip" = "Lädt dieses Werkzeug herunter und installiert es, sobald Sie seine Lizenz akzeptieren (wgsextract tools install --accept-license)."  # i18n-source-hash:cf17ddd2
+"actions.tools.tool-management.tool-install-licensed.tooltip" = "Lädt dieses Werkzeug herunter und installiert es, sobald Sie seine Lizenz akzeptieren (wgsextract tools get --accept-license)."  # i18n-source-hash:277360e9
 "actions.tools.tool-management.tool-install.title" = "Installieren"  # i18n-source-hash:fd6c3ebf
-"actions.tools.tool-management.tool-install.tooltip" = "Lädt dieses optionale Werkzeug herunter und installiert es (wgsextract tools install)."  # i18n-source-hash:71ad835a
+"actions.tools.tool-management.tool-install.tooltip" = "Lädt dieses optionale Werkzeug herunter und installiert es (wgsextract tools get)."  # i18n-source-hash:93e77d79
 "actions.tools.tool-management.tool-uninstall.title" = "Deinstallieren"  # i18n-source-hash:a735da1d
 "actions.tools.tool-management.tool-uninstall.tooltip" = "Entfernt dieses installierte optionale Werkzeug (wgsextract tools remove)."  # i18n-source-hash:c4bbc141
 "actions.tools.tool-management.tool-uninstall.confirm.title" = "{{row.name}} deinstallieren?"  # i18n-source-hash:3cd24944

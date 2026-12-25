@@ -3,7 +3,7 @@ import type { BundleManifest, CommandContext, ControlSpec, ManifestLocation, Row
 import { actionTitledForUIMode, basicCommandPrefixes, commandRunBy, isShownInUIMode, visibleRows, type UIMode } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
-import { buildTagStyle, localizedStatus, localizedTag, renderLoadingBox, renderTooltip, tagStyle } from "../model.js";
+import { buildTagStyle, localizedStatus, localizedTag, renderLoadingBox, renderLoadingInline, renderTooltip, tagStyle } from "../model.js";
 import { state } from "../state.js";
 import { renderActions } from "./actions.js";
 import { renderDefaultSortButton, renderSortableHeading, sortedRows } from "./library-sort.js";
@@ -38,7 +38,7 @@ export function hiddenRowTags(control: ControlSpec, checked: boolean | undefined
     return hide.tags.map(String);
 }
 
-export function renderLibraryList(control: ControlSpec, context: CommandContext, location: ManifestLocation, invocations: ActionInvocations = new Map(), headerActions = "") {
+export function renderLibraryList(control: ControlSpec, context: CommandContext, location: ManifestLocation, invocations: ActionInvocations = new Map(), headerActions = "", preview = false) {
     const listed = withoutRemovedRows(control, modeRows(control, state.manifest, state.uiMode));
     const key = `control:${control.id}`;
     const hide = control.hideRows as { label?: unknown; tooltip?: unknown; advancedOnly?: boolean } | undefined;
@@ -47,7 +47,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
     const columns = (control.columns ?? []).filter((column) => isShownInUIMode(column, state.uiMode));
     const sort = state.librarySorts.get(key);
     const rows = sortedRows(listed.filter((row) => !(row.tags ?? []).some((tag) => hiddenTags.includes(String(tag.id ?? "")))), columns, sort);
-    if (state.loadingDataSources.has(key) && !state.dataSourcePayloads.has(key)) {
+    if (!preview && state.loadingDataSources.has(key) && !state.dataSourcePayloads.has(key)) {
         return `
       <div class="library-list">
         <div class="library-list-header">
@@ -58,7 +58,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
       </div>
     `;
     }
-    const selectable = control.selectable;
+    const selectable = preview ? undefined : control.selectable;
     const checked = new Set(selectable ? splitPathList(state.fieldValues[selectable.field]) : []);
     const rowValue = (row: RowSpec) => selectable ? String(row.values?.[selectable.value] ?? "") : "";
     const checkCell = (row: RowSpec) => `<td class="row-check"><input type="checkbox" data-library-select="${escapeAttribute(selectable?.field ?? "")}"
@@ -67,8 +67,8 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
     const rowActions = control.rowActions ?? [];
     const leadingActions = rowActions.filter((action) => action.placement === "leading");
     const trailingActions = rowActions.filter((action) => action.placement !== "leading");
-    const actionCell = (actions: typeof rowActions, contextForRow: CommandContext, className: string) =>
-        `<td class="${className}"><div class="row-actions">${renderActions(actions.map((action) => actionTitledForUIMode(action, state.uiMode)), contextForRow, location, true, invocations, undefined, false, true)}</div></td>`;
+    const actionCell = (actions: typeof rowActions, contextForRow: CommandContext | undefined, className: string) =>
+        `<td class="${className}">${contextForRow ? `<div class="row-actions">${renderActions(actions.map((action) => actionTitledForUIMode(action, state.uiMode)), contextForRow, location, true, invocations, undefined, false, true)}</div>` : ""}</td>`;
     const filter = state.libraryFilters.get(key) ?? "";
     const matches = rows.filter((row) => rowMatchesFilter(rowFilterText(row, columns), filter)).length;
     return `
@@ -87,6 +87,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
         : ""}
         ${headerActions ? `<div class="row-actions">${headerActions}</div>` : ""}
       </div>
+      ${preview ? renderLoadingInline(state.labels.loadingTitle) : ""}
       ${listed.length
         ? `<p class="empty" role="status" data-library-no-matches="${escapeAttribute(key)}" ${matches ? "hidden" : ""}>${escapeHTML(state.labels.libraryNoMatchesTitle)}</p>`
         : ""}
@@ -103,7 +104,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
               <tbody>
                 ${rows
             .map((row) => {
-            const contextForRow = rowContext(context, row);
+            const contextForRow = preview ? undefined : rowContext(context, row);
             const filterText = rowFilterText(row, columns);
             return `<tr data-filter-text="${escapeAttribute(filterText)}" ${rowMatchesFilter(filterText, filter) ? "" : "hidden"}>
                       ${selectable ? checkCell(row) : ""}

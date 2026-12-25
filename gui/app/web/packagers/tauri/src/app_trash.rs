@@ -91,6 +91,16 @@ pub(crate) struct TrashedApp {
 }
 
 impl TrashedApp {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn restore_for_retry(&self) -> Result<(), String> {
+        rename_exclusive(&self.destination, &self.original).map_err(|error| {
+            format!(
+                "Could not restore {} from the Trash: {error}",
+                self.destination.display()
+            )
+        })
+    }
+
     pub(crate) fn relocate(&self, path: &Path) -> PathBuf {
         match path.strip_prefix(&self.original) {
             Ok(relative) => self.destination.join(relative),
@@ -106,28 +116,35 @@ fn app_bundle(executable: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn move_app_to_trash(app: &Path, trash: &Path) -> std::io::Result<PathBuf> {
+fn rename_exclusive(source: &Path, destination: &Path) -> std::io::Result<()> {
     use std::{ffi::CString, io, os::unix::ffi::OsStrExt};
 
+    let from = CString::new(source.as_os_str().as_bytes())?;
+    let to = CString::new(destination.as_os_str().as_bytes())?;
+    // SAFETY: both paths are NUL-terminated and live through the call.
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn move_app_to_trash(app: &Path, trash: &Path) -> std::io::Result<PathBuf> {
     let stem = app
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let from = CString::new(app.as_os_str().as_bytes())?;
     for copy in 1.. {
         let candidate = trash.join(if copy == 1 {
             format!("{stem}.app")
         } else {
             format!("{stem} {copy}.app")
         });
-        let to = CString::new(candidate.as_os_str().as_bytes())?;
-        // SAFETY: both paths are NUL-terminated and live through the call.
-        if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
-            return Ok(candidate);
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::AlreadyExists {
-            return Err(error);
+        match rename_exclusive(app, &candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
         }
     }
     unreachable!()
@@ -212,5 +229,14 @@ mod tests {
         assert!(moved.is_dir());
         assert!(trash.join("Tool.app").is_dir());
         assert!(!app.exists());
+        let trashed = TrashedApp {
+            original: app.clone(),
+            destination: moved,
+        };
+        std::fs::create_dir(&app).unwrap();
+        assert!(trashed.restore_for_retry().is_err());
+        std::fs::remove_dir(&app).unwrap();
+        trashed.restore_for_retry().unwrap();
+        assert!(app.is_dir());
     }
 }

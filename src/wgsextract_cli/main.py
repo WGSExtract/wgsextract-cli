@@ -70,8 +70,17 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) 
         start_parent_monitor,
     )
     from .core import stop
+    from .core.command_migration import SavedDataError, refuse_newer_data
     from .core.process_registry import cleanup_processes
     from .core.run_log import RunLogError, run_logging
+
+    # Before the run log and every other write. No command is exempt: even
+    # `sign verify` saves a last-run record.
+    try:
+        refuse_newer_data()
+    except SavedDataError as exc:
+        print(f"wgsextract: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
 
     configure_logging(debug=args.debug, quiet=args.quiet)
     shutdown.enter_context(signal_handlers())
@@ -104,6 +113,9 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) 
 
                     try:
                         ensure_migrated()
+                    except SavedDataError as exc:
+                        print(f"wgsextract: error: {exc}", file=sys.stderr)
+                        raise SystemExit(1) from None
                     except Exception as exc:
                         import logging
 

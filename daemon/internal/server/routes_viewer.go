@@ -302,7 +302,8 @@ type viewerLibraryTrackGroup struct {
 }
 
 type viewerLibraryTracksResponse struct {
-	Groups []viewerLibraryTrackGroup `json:"groups"`
+	Truncated bool                      `json:"truncated"`
+	Groups    []viewerLibraryTrackGroup `json:"groups"`
 }
 
 type viewerRemoteImportRequest struct {
@@ -709,7 +710,11 @@ func (s *Server) viewerReferenceResolver(bundleRoot string) viewer.ReferenceReso
 		pyExec := s.cfg.PythonExecutable
 		var activatedEnv []string
 		if pyExec == "" {
-			pyExec, activatedEnv = jobs.ResolveInstalledRuntimePython(appSupport)
+			var resolveErr error
+			pyExec, activatedEnv, resolveErr = jobs.ResolveInstalledRuntimePython(appSupport)
+			if resolveErr != nil {
+				return nil, jobsErrToHTTPError(resolveErr)
+			}
 		}
 		baseEnv := activatedEnv
 		if baseEnv == nil {
@@ -1155,6 +1160,16 @@ func (s *Server) handleViewerOpenContext(w http.ResponseWriter, r *http.Request,
 		}
 		return canonical, nil
 	}
+	verifyTrack := func(ctx context.Context, canonical string, f *os.File, meta confined.FileMeta) error {
+		// Reading an online-only file would download it.
+		if canonical != requested || output == nil || output.Fingerprint == "" || meta.IsOnlineOnly {
+			return nil
+		}
+		if fingerprint, ok := pinnedWGSEFP1(ctx, f, metaToIdentity(meta)); !ok || fingerprint != output.Fingerprint {
+			return &auth.HTTPError{Status: http.StatusConflict, Message: "trackChanged"}
+		}
+		return nil
+	}
 
 	isCurrent := func() bool {
 		if ctx.Err() != nil {
@@ -1235,6 +1250,7 @@ func (s *Server) handleViewerOpenContext(w http.ResponseWriter, r *http.Request,
 		ExpandPath:         func(p string) string { return s.expandViewerPath(p, snap.bundleRoot) },
 		CheckOnlineOnly:    s.checkPlatformOnlineOnly,
 		ResolveReference:   s.viewerReferenceResolver(snap.bundleRoot),
+		VerifyTrack:        verifyTrack,
 	})
 	if err != nil {
 		if viewer.IsMissingViewerPath(err) {
@@ -1243,6 +1259,10 @@ func (s *Server) handleViewerOpenContext(w http.ResponseWriter, r *http.Request,
 		}
 		var aerr *auth.HTTPError
 		if errors.As(err, &aerr) {
+			if aerr.Code == "setup_required" {
+				writeHTTPError(w, aerr, true)
+				return
+			}
 			if aerr.Status == http.StatusForbidden {
 				writeJSON(w, http.StatusOK, viewer.ProblemResult{Problem: "trackDenied"})
 				return
@@ -1447,6 +1467,7 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 
 	ws := s.snapshotWorkspace()
 	groups := make([]viewerLibraryTrackGroup, 0)
+	truncated := false
 	seen := make(map[string]struct{})
 
 	addLibraryFiles := func(files []library.LibraryFile, extraDirs map[string]struct{}) []viewerLibraryTrackItem {
@@ -1491,6 +1512,7 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 			JobEpoch:        jobEpoch,
 		}, true)
 		if err == nil && snap != nil {
+			truncated = snap.Truncated
 			for _, person := range snap.People {
 				dirs := make(map[string]struct{})
 				if person.Location != "" {
@@ -1615,7 +1637,7 @@ func (s *Server) handleViewerLibraryTracks(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	writeJSON(w, http.StatusOK, viewerLibraryTracksResponse{Groups: groups})
+	writeJSON(w, http.StatusOK, viewerLibraryTracksResponse{Groups: groups, Truncated: truncated})
 }
 
 func (s *Server) handleViewerAddTrack(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {

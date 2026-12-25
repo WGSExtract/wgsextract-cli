@@ -31,7 +31,6 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.input_kinds import input_kind
-from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.quick_sex import file_sex, screen_vcf_sex
@@ -46,6 +45,7 @@ from wgsextract_cli.core.raw.gvcf_to_hfasta import (
 )
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.ref_library.needs import missing_reference_error
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.resource_policy import (
     bcftools_thread_args,
@@ -289,7 +289,11 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
     if kind == "cfasta":
         ref = resolve_ref_for_cfa(params.ref, input_path)
         if params.ref is not None and (not ref or not Path(ref).is_file()):
-            raise WGSExtractError(f"Reference FASTA not found: {params.ref}")
+            raise missing_reference_error(
+                "haploid consensus FASTA generation",
+                input_path=input_path,
+                ref=params.ref,
+            )
     else:
         input_header = get_bam_header(input_path) if kind == "alignment" else None
         input_md5 = (
@@ -301,10 +305,12 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
             params.ref, input_md5, input_path=input_path, header=input_header
         ).fasta
         if not ref or not Path(ref).is_file():
-            raise WGSExtractError(
-                LOG_MESSAGES["ref_required_for"].format(
-                    task="haploid consensus FASTA generation"
-                )
+            raise missing_reference_error(
+                "haploid consensus FASTA generation",
+                input_path=input_path,
+                header=input_header,
+                signature=input_md5,
+                ref=params.ref,
             )
         verify_paths_exist({"--ref": ref})
 

@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
+  import { libraryRepairContext } from "../tools/context.ts";
+  import { message, plural } from "../locale.ts";
   import { onMount } from "svelte";
   import Avatar from "../components/Avatar.svelte";
   import FailureNotice from "../jobs/FailureNotice.svelte";
-  import type { Person } from "../library.ts";
+  import type { GenomeFile, Person } from "../library.ts";
   import { text } from "../strings.ts";
   import InlineRepairAction from "../tools/InlineRepairAction.svelte";
   import { canInlineRepair } from "../tools/inline-repair.ts";
@@ -13,9 +14,16 @@
   let {
     plan,
     people = [],
+    unassigned = [],
     close,
     submit,
-  }: { plan: BatchPlan; people?: Person[]; close: () => void; submit: (consent: boolean) => void } = $props();
+  }: {
+    plan: BatchPlan;
+    people?: Person[];
+    unassigned?: GenomeFile[];
+    close: () => void;
+    submit: (consent: boolean) => void;
+  } = $props();
   let dialog: HTMLDialogElement;
   let cancel: HTMLButtonElement;
   let consent = $state(false);
@@ -64,6 +72,7 @@
                 {#if decisionDiag && inlineRepair}
                   <FailureNotice
                     diagnostic={decisionDiag}
+                    repairContext={libraryRepairContext(decisionDiag, people, unassigned)}
                     fallback={item.eligibility.kind === "decision" ? item.eligibility.reason : undefined}
                     inline
                     actions={repairAction}
@@ -96,16 +105,19 @@
     {#if decisions.length}
       <details open={!!plan.skippedLabel}>
         <summary>
-          {decisions.length}
-          {decisions.length === 1 ? "needs" : "need"}
-          {message("next.ui.batch.batchSheet.a-decision")}
+          {plural(
+            { one: "next.ui.batch.batchSheet.decision.one", other: "next.ui.batch.batchSheet.decision.other" },
+            decisions.length
+          )}
         </summary>
         {@render groups(decisions)}
       </details>
     {/if}
     {#if redundant.length}
       <details open={!!plan.skippedLabel}>
-        <summary>{plan.skippedLabel ?? `Nothing to fix · ${redundant.length} with ready source files`}</summary>
+        <summary>
+          {plan.skippedLabel ?? message("next.ui.batch.batchSheet.nothingToFix", { count: redundant.length })}
+        </summary>
         {@render groups(redundant)}
       </details>
     {/if}
@@ -136,9 +148,10 @@
         close();
       }}
     >
-      {message("next.ui.batch.batchSheet.start")}
-      {quick.length}
-      {quick.length === 1 ? "job" : "jobs"}
+      {plural(
+        { one: "next.ui.batch.batchSheet.start.one", other: "next.ui.batch.batchSheet.start.other" },
+        quick.length
+      )}
     </button>
   </footer>
 </dialog>

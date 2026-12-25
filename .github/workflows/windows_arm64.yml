@@ -15,7 +15,14 @@ on:
     paths:
       - packaging/windows-arm64/**
       - packaging/windows/compat/**
+      - packaging/windows/recipes/bwa-mem3/**
+      - packaging/windows/recipes/htslib/patches/**
+      - packaging/windows/tests/mem3_records.py
+      - packaging/windows/windows_manifest.py
       - packaging/windows/upstream.yaml
+      - native/bwa-mem3/compact/**
+      - native/tests/test_mem2_contig_start.py
+      - src/wgsextract_cli/core/windows_native_paths.py
       - scripts/audit_windows_arm64.ps1
       - scripts/qualify_windows_arm64_process.ps1
       - scripts/restore_pixi_hashes.py
@@ -87,9 +94,15 @@ jobs:
         with:
           python-version: "3.13.17"
           architecture: arm64
+      - uses: ./.github/actions/setup-gui
+        with:
+          npm-install: none
+          go: "true"
       - name: Install test dependencies
         shell: pwsh
         run: |
+          python -I packaging/windows-arm64/check_python.py
+          if ($LASTEXITCODE) { throw "Native Python architecture check failed" }
           python -m pip install -e . pytest tomli zstandard==0.25.0
           if ($LASTEXITCODE) { throw "Native test dependency installation failed" }
       - name: Native Windows ARM64 Python tests
@@ -112,7 +125,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        recipe: [python-source, bwa, minimap2, bwa-mem2, htslib, samblaster, samtools, bcftools, openjdk, fastp, curl, fastqc, haplogrep3, haplocheck, setuptools]
+        recipe: [python-source, bwa, minimap2, bwa-mem2, bwa-mem3, htslib, samblaster, samtools, bcftools, openjdk, fastp, curl, fastqc, haplogrep3, haplocheck, setuptools]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,9 +134,15 @@ jobs:
         with:
           python-version: "3.13.17"
           architecture: arm64
+      - uses: ./.github/actions/setup-gui
+        with:
+          npm-install: none
+          go: "true"
       - name: Install test dependencies
         shell: pwsh
         run: |
+          python -I packaging/windows-arm64/check_python.py
+          if ($LASTEXITCODE) { throw "Native Python architecture check failed" }
           python -m pip install -e . pytest zstandard==0.25.0
           if ($LASTEXITCODE) { throw "Native test dependency installation failed" }
       - name: Fail-fast and PE validation tests
@@ -188,6 +207,8 @@ jobs:
       - name: Install build-time integration dependencies
         shell: pwsh
         run: |
+          python -I packaging/windows-arm64/check_python.py
+          if ($LASTEXITCODE) { throw "Native Python architecture check failed" }
           New-Item -ItemType Directory -Force -Path out/integration | Out-Null
           python -m pip install -e . pytest tomli zstandard==0.25.0
           if ($LASTEXITCODE) { throw "Integration dependency installation failed" }

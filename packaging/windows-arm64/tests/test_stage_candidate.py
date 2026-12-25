@@ -14,7 +14,12 @@ candidate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate)
 
 
-def artifact(path: Path, build: str | None = None, stale: str | None = None) -> None:
+def artifact(
+    path: Path,
+    build: str | None = None,
+    stale: str | None = None,
+    stale_version: str | None = None,
+) -> None:
     with ZipFile(path, "w") as archive:
         for name, (version, qualified_build) in candidate.EXPECTED.items():
             selected = (
@@ -22,6 +27,8 @@ def artifact(path: Path, build: str | None = None, stale: str | None = None) -> 
                 if build is not None and (stale is None or stale == name)
                 else qualified_build
             )
+            if stale == name and stale_version is not None:
+                version = stale_version
             archive.writestr(
                 f"win-arm64/{name}-{version}-{selected}.conda", name.encode()
             )
@@ -59,20 +66,26 @@ def test_duplicate_and_foreign_packages_leave_no_destination(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize(
-    ("name", "build"),
+    ("name", "version", "build"),
     [
-        ("samtools", "wgse_arm64_0"),
-        ("samtools", "wgse_arm64_1"),
-        ("htslib", "wgse_arm64_0"),
-        ("bcftools", "wgse_arm64_0"),
-        ("samtools", "wgse_arm64_3"),
+        ("bwa-mem2", "2.3", "wgse_arm64_0"),
+        ("bwa-mem2", "2.3", "wgse_arm64_1"),
+        ("samtools", "1.24", "wgse_arm64_1"),
+        ("samtools", "1.24", "wgse_arm64_6"),
+        ("htslib", "1.24", "wgse_arm64_1"),
+        ("htslib", "1.24", "wgse_arm64_3"),
+        ("bcftools", "1.24", "wgse_arm64_1"),
+        ("bcftools", "1.24", "wgse_arm64_3"),
+        ("samtools", "1.25", "wgse_arm64_0"),
+        ("htslib", "1.25", "wgse_arm64_0"),
+        ("bcftools", "1.25", "wgse_arm64_0"),
     ],
 )
 def test_stale_or_unqualified_builds_leave_no_destination(
-    name: str, build: str, tmp_path: Path
+    name: str, version: str, build: str, tmp_path: Path
 ) -> None:
     source = tmp_path / "artifact.zip"
-    artifact(source, build, name)
+    artifact(source, build, name, version)
     output = tmp_path / "candidate"
     with pytest.raises(ValueError, match="Unqualified"):
         candidate.stage_candidate([source], output, ["qualified-run"])

@@ -29,6 +29,7 @@ from wgsextract_cli.core.config import (
     typed_settings,
 )
 from wgsextract_cli.core.folder_scope import is_disallowed_root_path, is_network_path
+from wgsextract_cli.core.process_registry import launch_program
 from wgsextract_cli.core.results import json_mode
 from wgsextract_cli.core.users_workspace import users_workspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -453,12 +454,17 @@ def _run(args: argparse.Namespace) -> None:
         host = listener.address
         listen_port = listener.port
 
-    from wgsextract_cli.core.command_migration import ensure_migrated
+    from wgsextract_cli.core.command_migration import (
+        SavedDataError,
+        ensure_migrated,
+    )
 
     # Read-only MCP sessions must not write to disk (see docs/server.md).
     if not (transport and not args.allow_jobs):
         try:
             ensure_migrated(extra_roots=explicit_roots)
+        except SavedDataError:
+            raise
         except Exception as exc:
             logging.warning(
                 "Command-name migration failed; continuing startup "
@@ -800,7 +806,8 @@ def _serve_go(
             mcp_discovery_file=private_mcp_discovery,
         )
         try:
-            proc = subprocess.Popen(
+            proc: subprocess.Popen[bytes] = launch_program(
+                subprocess.Popen,
                 cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL if ready_json else None,
