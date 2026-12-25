@@ -162,3 +162,74 @@ def test_callers_give_a_genbank_y_no_sex_when_off():
     with execution_context.bound(accession_names=False):
         assert caller_ploidy._sex_contig("CM000686.2") is None
         assert caller_ploidy._sex_contig("NC_000024.10") == "Y"
+
+
+def test_the_scan_reads_indexes_only_with_permission(tmp_path, monkeypatch):
+    mixed = ["chr1", "NC_012920.1"]
+    fasta = _fasta(tmp_path / "ref.fa", mixed)
+    consensus = _fasta(tmp_path / "a.cfa", mixed)
+    vcf = _vcf(tmp_path / "a.vcf.gz", ["chr1"])
+    Path(f"{vcf}.tbi").write_bytes(_tbi(["chr1", "NC_000015.10"]))
+    paths = (fasta, consensus, vcf)
+    assert [len(list(contig_names(path))) for path in paths] == [2, 2, 3]
+    real_open, opened = Path.open, []
+    monkeypatch.setattr(
+        execution_context,
+        "is_unapproved_online_only",
+        lambda path: str(path).endswith((".fai", ".tbi")),
+    )
+    monkeypatch.setattr(
+        Path,
+        "open",
+        lambda self, *a, **k: opened.append(self) or real_open(self, *a, **k),
+    )
+    monkeypatch.setattr("gzip.open", lambda path, *a, **k: pytest.fail(f"read {path}"))
+    assert [list(contig_names(path)) for path in paths[:2]] == [[], []]
+    assert not [path for path in opened if path.suffix == ".fai"]
+
+
+def _tbi(names: list[str]) -> bytes:
+    listed = b"".join(name.encode() + b"\0" for name in names)
+    return gzip.compress(
+        b"TBI\1"
+        + struct.pack("<8i", len(names), 2, 1, 2, 0, 35, 0, len(listed))
+        + listed
+    )
+
+
+@pytest.mark.parametrize("suffix", [".tbi", ".csi"])
+def test_an_index_can_show_contigs_the_header_leaves_out(tmp_path, suffix):
+    vcf = _vcf(tmp_path / "a.vcf.gz", ["chr1"])
+    raw = _tbi(["chr1", "NC_000015.10"])
+    if suffix == ".csi":
+        aux = gzip.decompress(raw)[8:]
+        raw = gzip.compress(b"CSI\1" + struct.pack("<3i", 14, 5, len(aux)) + aux)
+    Path(f"{vcf}{suffix}").write_bytes(raw)
+    with accession_scope({"input": vcf}):
+        assert not c.accession_names_enabled()
+
+
+def test_a_mixed_input_does_not_leave_its_reading_of_another_file_behind(tmp_path):
+    from wgsextract_cli.commands.inspect.runner import _save_cache
+    from wgsextract_cli.core import sample_workspace
+    from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
+
+    folder = tmp_path / "genome"
+    folder.mkdir()
+    (folder / WORKSPACE_FILE).write_text("", encoding="utf-8")
+    uniform = _vcf(folder / "a.vcf", GRCH38)
+    mixed = _fasta(tmp_path / "ref.fa", ["chr1", "NC_012920.1"])
+
+    def stored(arguments) -> tuple[bool, bool]:
+        with accession_scope(arguments):
+            fact = sample_workspace.record(
+                "sex", uniform, "Unknown", method="test", confidence="low"
+            )
+            return fact, _save_cache(str(tmp_path / "cache.json"), {})
+
+    assert stored({"input": uniform, "ref": mixed}) == (False, False)
+    with accession_scope({"input": mixed}):  # a step of a run that is off
+        assert stored({"input": uniform}) == (False, False)
+    assert stored({"input": uniform}) == (True, True)
+    # A mixed file is read the same way in every run, so its results may be kept.
+    assert stored({"input": mixed})[1]

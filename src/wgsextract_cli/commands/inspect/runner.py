@@ -122,9 +122,12 @@ def _load_cache(path: str, signature: dict[str, int | str] | None) -> dict[str, 
 
 
 def _save_cache(path: str, data: dict[str, Any]) -> bool:
-    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core import execution_context, read_scope
     from wgsextract_cli.core.results import MANIFESTS_DIR
 
+    if not execution_context.current().store_measurements:
+        logging.debug(f"Not writing metrics cache {path}: names of mixed inputs")
+        return False
     if not read_scope.may_follow(path):
         logging.debug(f"Not writing metrics cache {path}: outside the allowed folders")
         return False

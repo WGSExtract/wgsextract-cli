@@ -8,15 +8,18 @@ whole run.
 
 from __future__ import annotations
 
+import gzip
 import logging
+import re
+import struct
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 
 from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.chromosomes import (
-    accession_chromosome,
     accession_names_usable,
+    is_primary_accession,
 )
 
 _FASTA_SUFFIXES = tuple(
@@ -31,10 +34,21 @@ def accession_scope(
 ) -> AbstractContextManager[object]:
     """Run a command with accession names on only if all the files among its
     ``arguments`` allow it. A nested command can only turn them off."""
+    named = [n for n in (list(contig_names(p)) for p in _files(arguments)) if n]
     allowed = execution_context.current().accession_names and all(
-        accession_names_usable(contig_names(path)) for path in _files(arguments)
+        map(accession_names_usable, named)
     )
-    return execution_context.bound(accession_names=allowed)
+    # Such a file alone would be read by its accessions, so what this run
+    # measures in it must not be stored for later runs.
+    misread = not allowed and any(
+        accession_names_usable(names) and any(map(is_primary_accession, names))
+        for names in named
+    )
+    context = execution_context.current()
+    return execution_context.bound(
+        accession_names=allowed,
+        store_measurements=context.store_measurements and not misread,
+    )
 
 
 def _files(arguments: Mapping[str, object]) -> Iterator[Path]:
@@ -48,15 +62,18 @@ def _files(arguments: Mapping[str, object]) -> Iterator[Path]:
             for text in dict.fromkeys((item, item.partition("=")[2])):
                 path = Path(text).expanduser() if text else None
                 try:
-                    if (
-                        path
-                        and read_scope.may_follow(path)
-                        and path.is_file()
-                        and not execution_context.is_unapproved_online_only(path)
-                    ):
+                    if path and _readable(path):
                         yield path
                 except (OSError, ValueError):  # such as text too long for a path
                     continue
+
+
+def _readable(path: Path) -> bool:
+    return (
+        read_scope.may_follow(path)
+        and path.is_file()
+        and not execution_context.is_unapproved_online_only(path)
+    )
 
 
 def _values(value: object) -> Iterator[str]:
@@ -85,11 +102,8 @@ def _contig_names(path: Path) -> Iterable[str]:
     from wgsextract_cli.core._header_parsing import header_sequences
     from wgsextract_cli.core.artifact_facts import read_header
     from wgsextract_cli.core.raw.reader import ConsensusFastaReader, is_cfasta_path
-    from wgsextract_cli.core.variant_files import (
-        is_vcf_path,
-        vcf_header_chromosomes,
-        vcf_index_chromosomes,
-    )
+    from wgsextract_cli.core.ref_library.metadata_io import read_fai_lengths
+    from wgsextract_cli.core.variant_files import is_vcf_path, vcf_header_chromosomes
 
     name = path.name.lower()
     if name.endswith((".bam", ".cram")):
@@ -100,24 +114,51 @@ def _contig_names(path: Path) -> Iterable[str]:
         else:
             header = read_header(path, "bam", bam_sequences=True)
         return [row["SN"] for row in header_sequences(header or "") if "SN" in row]
-    fasta = name.endswith(_FASTA_SUFFIXES)
-    consensus = is_cfasta_path(path)
-    if is_vcf_path(path) or (name.endswith(".bgz") and not fasta and not consensus):
+    if ".bfa" in Path(name).suffixes:  # has its own index inside
+        gzi = Path(f"{path}.gzi")
+        if gzi.exists() and not _readable(gzi):
+            return ()
+        with ConsensusFastaReader(path) as reader:
+            return list(reader.main_contigs)
+    if name.endswith(_FASTA_SUFFIXES) or is_cfasta_path(path):
+        return read_fai_lengths(path) or _first_sequence(path)
+    if is_vcf_path(path) or name.endswith(".bgz"):
         kind = "bcf" if name.endswith(".bcf") else "vcf"
         declared = vcf_header_chromosomes(read_header(path, kind) or "")
-        # The header need not declare the contigs its records use. Reading the
-        # index starts a tool, so only when it could change the answer.
-        if not declared or any(accession_chromosome(contig) for contig in declared):
-            return [*declared, *vcf_index_chromosomes(path)]
-        return declared
-    if consensus:
-        with ConsensusFastaReader(path) as reader:
-            if reader.main_contigs:
-                return list(reader.main_contigs)
-            return [reader.header.name] if reader.header else []
-    if fasta:
-        index = Path(f"{path}.fai")
-        if index.is_file():
-            with index.open(encoding="utf-8") as lines:
-                return [line.split("\t", 1)[0] for line in lines]
+        # The header need not declare every contig its records use.
+        return [*declared, *_indexed_names(path)]
     return ()
+
+
+def _first_sequence(path: Path) -> list[str]:
+    """The first sequence of a FASTA without a readable index."""
+    with path.open("rb") as raw:
+        packed = raw.read(2) == b"\x1f\x8b"
+        raw.seek(0)
+        start = (gzip.GzipFile(fileobj=raw) if packed else raw).read(65536)
+    names = re.findall(rb"^>(\S+)", start, flags=re.MULTILINE)
+    return [name.decode() for name in names[:1]]
+
+
+def _indexed_names(path: Path) -> list[str]:
+    """The contigs at the start of a VCF's .tbi or .csi. A BCF's index has
+    none: its header must declare them all."""
+    from wgsextract_cli.core.variant_index_paths import variant_index_candidates
+
+    for index in variant_index_candidates(path):
+        if not _readable(index):
+            continue
+        with gzip.open(index) as stream:
+            if stream.read(4) == b"CSI\1":
+                *_, length = struct.unpack("<3i", stream.read(12))
+                if length < 28:
+                    return []
+            else:
+                stream.read(4)  # the number of contigs
+            *_, length = struct.unpack("<7i", stream.read(28))
+            return [
+                n.decode()
+                for n in stream.read(min(max(length, 0), 1 << 20)).split(b"\0")
+                if n
+            ]
+    return []

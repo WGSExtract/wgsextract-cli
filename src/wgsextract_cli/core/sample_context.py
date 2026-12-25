@@ -277,8 +277,15 @@ def record(
 ) -> bool:
     """Record a detected fact in ``file``'s workspace, if it has one, and warn
     if it contradicts the user's override."""
+    from wgsextract_cli.core import execution_context
+
     workspace = workspace_for(file)
-    if workspace is None or file is None or not _recording.get():
+    if (
+        workspace is None
+        or file is None
+        or not _recording.get()
+        or not execution_context.current().store_measurements
+    ):
         return False
     recorded = workspace._record(
         name, file, value, method=method, confidence=confidence, statistics=statistics

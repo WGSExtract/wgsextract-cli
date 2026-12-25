@@ -237,6 +237,11 @@ def accession_names_enabled() -> bool:
     return context is None or context.accession_names
 
 
+def is_primary_accession(name: str) -> bool:
+    """Whether a name is any version of a primary chromosome's accession."""
+    return _PRIMARY_ACCESSION.fullmatch(name) is not None
+
+
 def accession_names_usable(names: Iterable[str]) -> bool:
     """Whether a file with these contigs leaves accession names usable: it has
     none, or names every primary chromosome it holds by accession, all from one
@@ -244,7 +249,7 @@ def accession_names_usable(names: Iterable[str]) -> bool:
     mitochondrial accession alone, or a version not known here, shows no build."""
     accessions, ordinary = set(), False
     for name in names:
-        if _PRIMARY_ACCESSION.fullmatch(name):
+        if is_primary_accession(name):
             accessions.add(name.upper())
         elif re.sub("^chr", "", name, flags=re.IGNORECASE).upper() in (
             _PRIMARY_CHROMOSOMES
