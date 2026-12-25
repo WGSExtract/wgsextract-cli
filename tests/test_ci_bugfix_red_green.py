@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 import yaml
 
@@ -33,6 +34,7 @@ from scripts.ci_bugfix_red_green import (
 )
 from scripts.ci_bugfix_verdict import ReplayRunResult
 from scripts.ci_test_dependencies import ROOT
+from tests.node_runtime_helpers import node_runtime_files
 from tests.test_ci_required import LINUX_BASH, workflow_shell
 from wgsextract_cli.core.file_lock import build_lock
 
@@ -844,6 +846,127 @@ def test_2607_preflight_selects_only_changed_new_ui_test_files(
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_3057_desktop_node_replay_matches_gui_test_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = tmp_path / "tree"
+    app = tree / ci_bugfix_gui.APP_ROOT
+    runner = ROOT / ci_bugfix_gui.APP_ROOT / "scripts" / "run-node-tests.mjs"
+    test_path = ci_bugfix_gui.APP_TEST_ROOT / "storage.test.mjs"
+    _write_files(
+        tree,
+        {
+            str(test_path): (
+                'import assert from "node:assert/strict";\n'
+                'import { test } from "node:test";\n'
+                'test("browser fakes own web storage", () => {\n'
+                '  assert.equal("localStorage" in globalThis, false);\n'
+                "});\n"
+            )
+        },
+    )
+    # Exercise the app's override even on Node releases with a different default.
+    monkeypatch.setenv("NODE_OPTIONS", "--experimental-webstorage")
+    normal = subprocess.run(
+        ["node", str(runner), "tests/storage.test.mjs"],
+        cwd=app,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert normal.returncode == 0, normal.stdout + normal.stderr
+
+    (replay,) = ci_bugfix_gui.run_gui_tests(
+        tree,
+        "head",
+        {
+            str(test_path): [
+                {"name": "browser fakes own web storage", "line": 3, "column": 1}
+            ]
+        },
+        timeout=30.0,
+        runtime=ci_bugfix_gui.load_node_test_runtime(ROOT, [str(test_path)]),
+    )
+    assert replay.exit_code == 0, replay.stdout + replay.stderr
+    assert len(replay.passed) == 1
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+@pytest.mark.parametrize(
+    "remove_runtime", [False, True], ids=["changed-flags", "missing-head-config"]
+)
+def test_3057_gui_replay_uses_head_runtime_on_both_sides(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    remove_runtime: bool,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    test_path = str(ci_bugfix_gui.APP_TEST_ROOT / "storage.test.mjs")
+    runtime_path = str(ci_bugfix_gui.NODE_TEST_RUNTIME)
+    _write_files(repo, {runtime_path: '{"appNodeOptions":[],"nextUnitArgs":[]}'})
+    base = _commit(repo, "parent uses native Node web storage")
+    _write_files(
+        repo,
+        {
+            runtime_path: (
+                None
+                if remove_runtime
+                else '{"appNodeOptions":["--no-experimental-webstorage"],"nextUnitArgs":[]}'
+            ),
+            test_path: (
+                'import assert from "node:assert/strict";\n'
+                'import { test } from "node:test";\n'
+                'test("browser fakes own web storage", () => {\n'
+                '  assert.equal("localStorage" in globalThis, false);\n'
+                "});\n"
+            ),
+        },
+    )
+    head = _commit(repo, "change only runtime flags and add the test to replay")
+    monkeypatch.setenv("NODE_OPTIONS", "--experimental-webstorage")
+    monkeypatch.setattr(bugfix_red_green_mod, "prepare_gui_parser", lambda _tree: None)
+    monkeypatch.setattr(
+        bugfix_red_green_mod, "prepare_gui", lambda _tree, _targets: None
+    )
+    monkeypatch.setattr(
+        bugfix_red_green_mod,
+        "changed_gui_cases",
+        lambda _tree, _diffs: {
+            test_path: [
+                {"name": "browser fakes own web storage", "line": 3, "column": 1}
+            ]
+        },
+    )
+
+    if remove_runtime:
+        exit_code = bugfix_main(
+            [
+                "verify",
+                "--repo",
+                str(repo),
+                "--base",
+                base,
+                "--head",
+                head,
+                "--bug-issues",
+                "[3057]",
+            ]
+        )
+        err = capsys.readouterr().err
+        assert exit_code == 1
+        assert (
+            "Bugfix red->green check error: Missing Node test runtime configuration in the head checkout"
+            in err
+        )
+        assert runtime_path in err
+    else:
+        verdict = verify_red_green(repo=repo, base=base, head=head, bug_issues=[3057])
+        assert verdict.classification == "green-green", verdict.summary
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
 @pytest.mark.parametrize("package", ["next", "app"])
 def test_2818_node_replay_imports_reporter_as_file_url(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package: str
@@ -880,6 +1003,7 @@ def test_2818_node_replay_imports_reporter_as_file_url(
         "head",
         {target: [{"name": "portable", "line": 2, "column": 1}]},
         timeout=30.0,
+        runtime=ci_bugfix_gui.load_node_test_runtime(ROOT, [target]),
     )
 
     # Node imports custom reporters as ESM, so drive letters must not be schemes.
@@ -978,6 +1102,7 @@ def test_2607_fixture_repo_replays_only_edited_or_added_node_cases(
             f"{gui}/tests/unchanged.test.ts": "throw Error('must not run');\n",
             test: imports + context,
             ".gitignore": "node_modules/\n",
+            **node_runtime_files(),
         },
     )
     parent = _commit(repo, "GUI code with bug and existing test")
@@ -1254,6 +1379,7 @@ def test_2607_fixture_repo_ignores_moved_renamed_and_cosmetic_node_edits(
         monkeypatch,
         typescript_entry,
         {
+            **node_runtime_files(),
             f"{gui}/src/value.ts": "export const value = 0;\n",
             **{
                 f"{gui}/tests/{name}": imports + body
@@ -1599,6 +1725,7 @@ def test_2607_retained_case_in_file_a_does_not_suppress_new_same_body_case_in_fi
         monkeypatch,
         typescript_entry,
         {
+            **node_runtime_files(),
             f"{gui}/src/a.ts": "export const subject = () => 1;\n",
             f"{gui}/src/b.ts": "export const subject = () => 0;\n",
             f"{gui}/tests/a.test.ts": body
@@ -1767,7 +1894,10 @@ def test_2607_assertion_error_with_timeout_text_stays_assertion_red(
         tmp_path,
         monkeypatch,
         typescript_entry,
-        {f"{gui}/src/value.mjs": 'export const actual = "wrong diagnostic";\n'},
+        {
+            **node_runtime_files(),
+            f"{gui}/src/value.mjs": 'export const actual = "wrong diagnostic";\n',
+        },
         {
             f"{gui}/src/value.mjs": 'export const actual = "Timeout 30000ms exceeded";\n',
             f"{gui}/tests/timeout-text.test.mjs": (
@@ -1892,7 +2022,10 @@ def test_2607_dynamic_import_syntax_error_is_load_error_while_json_parse_stays_f
         tmp_path,
         monkeypatch,
         typescript_entry,
-        {f"{gui}/{rel}": content for rel, content in parent_files.items()},
+        {
+            **node_runtime_files(),
+            **{f"{gui}/{rel}": content for rel, content in parent_files.items()},
+        },
         {f"{gui}/{rel}": content for rel, content in head_files.items()},
     )
     verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
@@ -1979,11 +2112,13 @@ def test_2607_node_replay_timeout_terminates_spawned_child_processes(
                     raise AssertionError("spawned children did not record their pids")
                 time.sleep(0.02)
             assert pid_file.is_file()
-            pids = [
-                int(pid) for pid in json.loads(pid_file.read_text(encoding="utf-8"))
+            # Keep the processes, since a PID can be reused once they exit (#3055).
+            children = [
+                psutil.Process(int(pid))
+                for pid in json.loads(pid_file.read_text(encoding="utf-8"))
             ]
-            observed["pids"] = pids
-            observed["alive_before"] = [_pid_is_alive(pid) for pid in pids]
+            observed["children"] = children
+            observed["alive_before"] = [_pid_is_alive(child.pid) for child in children]
             return super().communicate(input=input, timeout=0.05)
 
     monkeypatch.setattr(subprocess, "Popen", TriggerTimeoutOnceChildrenStart)
@@ -1997,20 +2132,26 @@ def test_2607_node_replay_timeout_terminates_spawned_child_processes(
                 ]
             },
             timeout=30.0,
+            runtime=ci_bugfix_gui.load_node_test_runtime(
+                ROOT, [f"{gui}/tests/hang.test.mjs"]
+            ),
         )
         assert len(runs) == 1
         assert runs[0].timed_out is True
         assert runs[0].exit_code == -1
-        pids = observed["pids"]
-        assert len(pids) == 2
+        children = observed["children"]
+        assert len(children) == 2
         assert observed["alive_before"] == [True, True]
-        assert [_pid_is_alive(pid) for pid in pids] == [False, False]
+        if sys.platform == "win32":
+            # taskkill returns before the children finish exiting.
+            psutil.wait_procs(children, timeout=5)
+        assert [child.is_running() for child in children] == [False, False]
     finally:
-        for pid in observed.get("pids", ()):
-            if isinstance(pid, int) and _pid_is_alive(pid):
+        for child in observed.get("children", ()):
+            if child.is_running():
                 if sys.platform == "win32":
                     subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(pid)],
+                        ["taskkill", "/F", "/T", "/PID", str(child.pid)],
                         stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
@@ -2020,7 +2161,7 @@ def test_2607_node_replay_timeout_terminates_spawned_child_processes(
                     try:
                         from scripts.safe_kill import safe_kill_pid
 
-                        safe_kill_pid(pid, signal.SIGKILL)
+                        safe_kill_pid(child.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
 
@@ -2686,6 +2827,34 @@ def test_2290_fixture_repo_rejects_import_error_on_parent_and_accepts_helper_ove
     assert "no assertion ran" in import_verdict.summary
     assert overlay_verdict.passed is True, overlay_verdict.summary
     assert overlay_verdict.classification == "red-green", overlay_verdict.summary
+
+
+def test_3047_fixture_repo_uncommitted_overlay_never_supplies_red(
+    tmp_path: Path,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+            "tests/test_calc.py": None,
+            "tests/test_checkout.py": (
+                "import subprocess\n\n"
+                "def test_checkout_matches_its_commit():\n"
+                "    status = subprocess.check_output(\n"
+                "        ['git', 'status', '--porcelain', '--', 'tests'], text=True\n"
+                "    )\n"
+                "    assert status == ''\n"
+            ),
+        },
+    )
+    head = _commit(repo, "fix add but only test the checkout")
+
+    verdict = verify_red_green(
+        repo=repo, base=base, head=head, python_executable=sys.executable
+    )
+
+    assert (verdict.outcome, verdict.classification) == ("fail", "green-green")
 
 
 def test_2290_fixture_repo_unions_helper_consumers_with_changed_tests(
@@ -3704,6 +3873,7 @@ def test_2666_mixed_pr_short_circuits_gui_after_python_proves_red_green(
         _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
         _timeout: float,
         *,
+        runtime: ci_bugfix_gui.NodeTestRuntime,
         deadline: float | None = None,
     ) -> list[ReplayRunResult]:
         gui_calls.append(f"run_gui_tests:{side}")
@@ -3776,6 +3946,7 @@ def test_2666_mixed_pr_falls_through_to_gui_when_python_has_no_red(
         _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
         _timeout: float,
         *,
+        runtime: ci_bugfix_gui.NodeTestRuntime,
         deadline: float | None = None,
     ) -> list[ReplayRunResult]:
         gui_sides.append(side)
@@ -3854,6 +4025,7 @@ def test_2666_mixed_pr_fails_closed_when_python_head_fails(
         _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
         _timeout: float,
         *,
+        runtime: ci_bugfix_gui.NodeTestRuntime,
         deadline: float | None = None,
     ) -> list[ReplayRunResult]:
         gui_calls.append(f"run_gui_tests:{side}")
@@ -3956,6 +4128,7 @@ def test_2666_gui_browser_timeout_scales_independently_and_honors_small_override
         _cases: dict[str, list[ci_bugfix_gui.GuiTestCase]],
         timeout: float,
         *,
+        runtime: ci_bugfix_gui.NodeTestRuntime,
         deadline: float | None = None,
     ) -> list[ReplayRunResult]:
         recorded_gui.append((side, timeout, deadline))
@@ -4452,6 +4625,7 @@ def test_2290_fixture_repo_replays_changed_gui_app_tests(
             f"{gui_app}/tests/unchanged.test.mjs": "throw new Error('must not run');\n",
             test: imports + untouched + context,
             ".gitignore": "node_modules/\n",
+            **node_runtime_files(),
         },
     )
     parent = _commit(repo, "desktop app with bug and existing test")
@@ -4611,6 +4785,7 @@ def test_2290_gui_app_build_emits_dist_and_leaves_repo_checkout_untouched(
         repo,
         {
             ".gitignore": "node_modules/\ndist/\ngui/app/shared/generated/\n",
+            **node_runtime_files(),
             **_locked_local_node_dependency(gui_next, "typescript", typescript_entry),
             **app_pkg_files,
             f"{gui_app}/scripts/build.mjs": build_script,
@@ -4679,6 +4854,7 @@ def test_2290_changed_gui_cases_runs_on_trusted_parent_before_prepare_gui(
         repo_cosmetic,
         {
             ".gitignore": "node_modules/\n",
+            **node_runtime_files(),
             **_locked_local_node_dependency(gui_next, "typescript", typescript_entry),
             **app_pkg_files,
             f"{gui_app}/scripts/dev.mjs": "export const ok = true;\n",
@@ -4727,6 +4903,7 @@ def test_2290_changed_gui_cases_runs_on_trusted_parent_before_prepare_gui(
         repo_tamper,
         {
             ".gitignore": "node_modules/\n",
+            **node_runtime_files(),
             **_locked_local_node_dependency(gui_next, "typescript", typescript_entry),
             **app_pkg_clean,
             f"{gui_app}/scripts/dev.mjs": "export const val = 0;\n",
@@ -4792,6 +4969,7 @@ def test_2290_mixed_next_and_app_same_filename_cases_do_not_collide(
             f"{gui_app}/package.json": '{"type":"module"}',
             f"{gui_app}/scripts/val.mjs": "export const val = 0;\n",
             ".gitignore": "node_modules/\n",
+            **node_runtime_files(),
         },
     )
     parent = _commit(repo, "parent with app bug and green next module")
@@ -4829,3 +5007,338 @@ def test_2290_mixed_next_and_app_same_filename_cases_do_not_collide(
     assert verdict.classification == "red-green"
     assert verdict.red_tests == (f"{app_test}.4:1::same title",)
     assert _worktree_count(repo) == 1
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+@pytest.mark.parametrize("failure", ["assertion", "import", "setup", "flaky-import"])
+def test_2981_parent_recovers_only_selected_red_after_node_collection_abort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int, failure: str
+) -> None:
+    from scripts.ci_bugfix_verdict import evaluate_red_green
+
+    repo, _ = _make_fixture_repo(tmp_path)
+    targets = [
+        "tests/test_good.py::test_selected",
+        "tests/test_unloadable.py::test_selected",
+    ]
+    good = "def test_selected():\n    assert True\n"
+    _write_files(repo, {path.split("::")[0]: good for path in targets})
+    args = ("-p", "xdist", "-n", str(workers)) if workers else ()
+    budgets = []
+    run = subprocess.run
+
+    def recorded_run(command, **kwargs):
+        if command[1:3] == ["-m", "pytest"]:
+            budgets.append(kwargs["timeout"])
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", recorded_run)
+
+    def replay(name, parent=False):
+        return run_pytest(
+            repo,
+            targets,
+            junit_path=tmp_path / f"{name}.xml",
+            basetemp=tmp_path / name,
+            timeout=30,
+            extra_args=(*args, *bugfix_red_green_mod.PARENT_PYTEST_ARGS)
+            if parent
+            else args,
+        )
+
+    head = replay("head")
+    assert head.passed_cleanly
+    if failure == "assertion":
+        good = "def test_selected():\n    assert False, 'selected red'\n"
+    elif failure == "setup":
+        good = "import pytest\n@pytest.fixture\ndef broken():\n    raise RuntimeError('setup only')\ndef test_selected(broken):\n    pass\n"
+    bad = "raise ImportError('unloadable')\n"
+    if failure == "flaky-import":
+        bad = (
+            "import os\nfrom pathlib import Path\n"
+            "marker = Path('import-' + os.environ.get('PYTEST_XDIST_WORKER', 'serial'))\n"
+            "if not marker.exists():\n    marker.touch()\n    raise ImportError('first import')\n"
+            "def test_selected():\n    assert True\n"
+            "class TestUnselected:\n    def test_red(self):\n        assert False, 'unselected red'\n"
+            "    def test_green(self):\n        pass\n"
+        )
+    _write_files(repo, {"tests/test_good.py": good, "tests/test_unloadable.py": bad})
+    budgets.clear()
+    parent = replay("parent", parent=True)
+    assert len(budgets) == 2, parent.stdout + parent.stderr
+    assert 0 < budgets[1] < budgets[0] == 30
+    assert (
+        "",
+        "tests.test_unloadable",
+        "collection failure",
+    ) in parent.collection_errors
+    assert all(
+        not case[0].startswith("tests.test_unloadable")
+        for case in parent.passed | parent.failed | parent.skipped
+    )
+    verdict = evaluate_red_green(
+        head, parent, targets=targets, parent_sha="123456789abc"
+    )
+    if failure == "assertion":
+        assert verdict.red_tests == ("tests.test_good::test_selected",), verdict.summary
+        assert verdict.passed
+    else:
+        assert not verdict.passed, verdict.summary
+        assert not parent.failed
+        assert parent.passed == (
+            frozenset()
+            if failure == "setup"
+            else frozenset({("tests.test_good", "test_selected")})
+        )
+    if failure == "flaky-import":
+        assert (
+            "unselected red" in parent.stdout
+        )  # It loaded on retry, but cannot supply evidence.
+
+
+def test_2981_ordinary_parent_setup_verdict_is_unchanged(tmp_path: Path) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "tests/test_setup.py": "import pytest\n@pytest.fixture\ndef broken():\n    raise RuntimeError('setup only')\ndef test_selected(broken):\n    pass\n"
+        },
+    )
+    result = run_pytest(
+        repo,
+        ["tests/test_setup.py::test_selected"],
+        junit_path=tmp_path / "setup.xml",
+        basetemp=tmp_path / "setup",
+        extra_args=bugfix_red_green_mod.PARENT_PYTEST_ARGS,
+    )
+    assert result.failed == frozenset({("tests.test_setup", "test_selected")})
+
+
+@pytest.mark.parametrize("mode", ["head", "executed", "deadline"])
+def test_2981_collection_recovery_does_not_change_other_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "tests/test_good.py": "def test_red():\n    assert False\n",
+            "tests/test_bad.py": "raise ImportError('unloadable')\n",
+        },
+    )
+    targets = ["tests/test_good.py::test_red", "tests/test_bad.py"]
+    if mode != "executed":
+        targets[1] += "::test_selected"
+    run = subprocess.run
+    calls = []
+    clock = time.monotonic
+    elapsed = 0
+
+    def recorded_run(command, **kwargs):
+        nonlocal elapsed
+        result = run(command, **kwargs)
+        if command[1:3] == ["-m", "pytest"]:
+            calls.append(command)
+            if mode == "deadline":
+                elapsed = 31
+        return result
+
+    monkeypatch.setattr(subprocess, "run", recorded_run)
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + elapsed)
+    result = run_pytest(
+        repo,
+        targets,
+        junit_path=tmp_path / "result.xml",
+        basetemp=tmp_path / "run",
+        timeout=30,
+        extra_args=() if mode == "head" else bugfix_red_green_mod.PARENT_PYTEST_ARGS,
+    )
+    assert len(calls) == 1
+    assert result.collection_errors
+    assert bool(result.failed) == (mode == "executed")
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_2981_automatic_xdist_collection_recovery_keeps_runner_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crash: bool
+) -> None:
+    from scripts.ci_bugfix_verdict import evaluate_red_green
+
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    repo, _ = _make_fixture_repo(tmp_path)
+    targets = [
+        f"tests/test_{name}.py::test_selected"
+        for name in ("red", "runner", "green", "unloadable")
+    ]
+    good = (
+        "import os\n"
+        "def test_selected():\n"
+        "    assert os.environ.get('PYTEST_XDIST_WORKER', '').startswith('gw')\n"
+    )
+    _write_files(repo, {target.partition("::")[0]: good for target in targets})
+    commands = []
+    run = subprocess.run
+
+    def recorded_run(command, **kwargs):
+        if command[1:3] == ["-m", "pytest"]:
+            commands.append(command)
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", recorded_run)
+    head = run_pytest(
+        repo, targets, junit_path=tmp_path / "head.xml", basetemp=tmp_path / "head"
+    )
+    assert head.passed_cleanly, head.stdout + head.stderr
+    _write_files(
+        repo,
+        {
+            "tests/test_red.py": good + "    assert False, 'selected red'\n",
+            "tests/test_runner.py": good + ("    os._exit(137)\n" if crash else ""),
+            "tests/test_unloadable.py": "raise ImportError('unloadable')\n",
+        },
+    )
+    commands.clear()
+    parent = run_pytest(
+        repo,
+        targets,
+        junit_path=tmp_path / "parent.xml",
+        basetemp=tmp_path / "parent",
+        extra_args=bugfix_red_green_mod.PARENT_PYTEST_ARGS,
+    )
+    assert len(commands) == 2, parent.stdout + parent.stderr
+    for command in commands:
+        assert command[command.index("-n") + 1] == "2"
+        assert command[command.index("--dist") + 1] == "loadgroup"
+    assert "tests/test_unloadable.py::test_selected" in commands[0]
+    assert "tests/test_unloadable.py" in commands[1]
+    assert (
+        "",
+        "tests.test_unloadable",
+        "collection failure",
+    ) in parent.collection_errors
+    verdict = evaluate_red_green(
+        head, parent, targets=targets, parent_sha="123456789abc"
+    )
+    if crash:
+        assert parent.runner_errors
+        assert not verdict.passed, verdict.summary
+        assert verdict.classification == "parent-error"
+    else:
+        assert not parent.runner_errors
+        assert verdict.passed, verdict.summary
+        assert verdict.red_tests == ("tests.test_red::test_selected",)
+
+
+def test_2981_timeout_during_collection_recovery_keeps_original_import_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts.ci_bugfix_verdict import evaluate_red_green
+
+    repo, _ = _make_fixture_repo(tmp_path)
+    targets = [
+        "tests/test_body.py::test_selected",
+        "tests/test_unloadable.py::test_selected",
+    ]
+    _write_files(
+        repo,
+        {
+            target.partition("::")[0]: "def test_selected():\n    pass\n"
+            for target in targets
+        },
+    )
+    head = run_pytest(
+        repo, targets, junit_path=tmp_path / "head.xml", basetemp=tmp_path / "head"
+    )
+    assert head.passed_cleanly
+    started = repo / "body-started"
+    _write_files(
+        repo,
+        {
+            "tests/test_body.py": (
+                "import time\nfrom pathlib import Path\n"
+                "def test_selected():\n"
+                "    Path('body-started').touch()\n"
+                "    time.sleep(30)\n"
+            ),
+            "tests/test_unloadable.py": "raise ImportError('unloadable')\n",
+        },
+    )
+    triggered = False
+
+    class TimeoutAfterReplayBodyStarts(subprocess.Popen[str]):
+        def communicate(self, input=None, timeout=None):
+            nonlocal triggered
+            if "tests/test_unloadable.py" not in self.args or triggered:
+                return super().communicate(input=input, timeout=timeout)
+            # Keep collection/startup out of this injected timeout: the recovery
+            # must actually reach the selected test body before it is interrupted.
+            deadline = time.monotonic() + timeout
+            while not started.is_file():
+                assert self.poll() is None, "recovery exited before the test body"
+                assert time.monotonic() < deadline, "recovery never reached the body"
+                time.sleep(0.01)
+            triggered = True
+            return super().communicate(input=input, timeout=0.05)
+
+    monkeypatch.setattr(subprocess, "Popen", TimeoutAfterReplayBodyStarts)
+    parent = run_pytest(
+        repo,
+        targets,
+        junit_path=tmp_path / "parent.xml",
+        basetemp=tmp_path / "parent",
+        extra_args=bugfix_red_green_mod.PARENT_PYTEST_ARGS,
+        timeout=30,
+    )
+    assert triggered and started.is_file()
+    assert parent.timed_out
+    assert parent.exit_code == -1
+    assert (
+        "",
+        "tests.test_unloadable",
+        "collection failure",
+    ) in parent.collection_errors
+    verdict = evaluate_red_green(
+        head, parent, targets=targets, parent_sha="123456789abc"
+    )
+    assert not verdict.passed, verdict.summary
+    assert not verdict.red_tests
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+@pytest.mark.parametrize("unloadable", [True, False])
+def test_2981_module_skip_does_not_block_collection_recovery(
+    tmp_path: Path, workers: int, unloadable: bool
+) -> None:
+    """A module skipped while collecting ran nothing, so the abort still hides red."""
+    repo, _ = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "tests/test_good.py": "def test_selected():\n    assert False, 'selected red'\n",
+            "tests/test_unloadable.py": "raise ImportError('unloadable')\n",
+            "tests/test_skipped.py": (
+                "import pytest\n"
+                "pytest.skip('not on this platform', allow_module_level=True)\n"
+            ),
+        },
+    )
+    parent = run_pytest(
+        repo,
+        [
+            "tests/test_good.py::test_selected",
+            # Only a node ID makes the aborted run record the module's skip.
+            "tests/test_skipped.py::test_selected",
+            *(["tests/test_unloadable.py::test_selected"] if unloadable else []),
+        ],
+        junit_path=tmp_path / "parent.xml",
+        basetemp=tmp_path / "parent",
+        timeout=30,
+        extra_args=(
+            *(("-p", "xdist", "-n", str(workers)) if workers else ()),
+            *bugfix_red_green_mod.PARENT_PYTEST_ARGS,
+        ),
+    )
+    assert parent.failed == {("tests.test_good", "test_selected")}
+    assert not parent.passed
+    assert bool(parent.collection_errors) == unloadable

@@ -31,6 +31,7 @@ $appDir = Join-Path $installDir "app"
 $binDir = Join-Path $installDir "bin"
 
 . (Join-Path $scriptDir "wgsextract-msys2.ps1")
+. (Join-Path $scriptDir "install-ownership.ps1")
 . (Join-Path $scriptDir "setup-transaction.ps1")
 $msys2Root = Get-WGSExtractMsys2Root
 
@@ -89,6 +90,7 @@ function Restore-AppSource {
     param(
         [Parameter(Mandatory = $true)][string]$Archive,
         [Parameter(Mandatory = $true)][string]$AppDir,
+        [Parameter(Mandatory = $true)][string]$InstallId,
         [Parameter(Mandatory = $true)][string]$ReleaseTag,
         [Parameter(Mandatory = $true)][string]$Journal,
         [Parameter(Mandatory = $true)][hashtable]$Transaction
@@ -121,6 +123,7 @@ function Restore-AppSource {
                 throw "Downloaded archive did not contain $required."
             }
         }
+        Write-SetupFileInventory $top[0].FullName $InstallId
         Save-AppSetupTransaction $Journal $Transaction
         if ($Transaction.HadApp) { Move-AppDirectory $AppDir $previousAppDir }
         Move-AppDirectory $top[0].FullName $AppDir
@@ -230,10 +233,8 @@ function Resolve-LatestReleaseTag([string]$repo) {
 # Pre-state snapshot so the manifest records who owns each prerequisite.
 $msys2PreInstalled = Test-MsysInstall -Root $msys2Root
 $pixiPreInstalled = ($null -ne (Find-Pixi))
-# Where install_windows.bat installs Pixi. A PIXI_HOME that already holds
-# anything may be shared with other files, so it is never the app's to remove.
+# Where install_windows.bat installs Pixi. Even an empty existing folder is shared.
 $pixiHomeBefore = if ($env:PIXI_HOME) { $env:PIXI_HOME } else { Join-Path $HOME ".pixi" }
-$pixiHomeExisted = (Test-Path -LiteralPath $pixiHomeBefore) -and ($null -ne (Get-ChildItem -LiteralPath $pixiHomeBefore -Force -ErrorAction SilentlyContinue | Select-Object -First 1))
 
 $ref = $requestedRef
 if ($env:WGSEXTRACT_ARCHIVE_URL) {
@@ -271,6 +272,7 @@ $canClean = $false
 
 try {
     Complete-AppSetupTransaction $journal $appDir
+    $installId = Get-SetupInstallId $installDir
     $canClean = $true
     New-Item -ItemType Directory -Force -Path $workDir | Out-Null
     $transaction = @{
@@ -309,7 +311,7 @@ try {
     if (-not $downloaded) {
         throw "Failed to download WGS Extract CLI from any of: $($archiveUrls -join ', ')"
     }
-    $sourceReplaced = Restore-AppSource -Archive $archive -AppDir $appDir -ReleaseTag $ref -Journal $journal -Transaction $transaction
+    $sourceReplaced = Restore-AppSource -Archive $archive -AppDir $appDir -InstallId $installId -ReleaseTag $ref -Journal $journal -Transaction $transaction
     $installedRef = if ($ref -ceq "custom") {
         $sourceTag = Get-SourceReleaseTag -AppDir $appDir
         if ($sourceTag) { $sourceTag } else { $ref }
@@ -327,7 +329,11 @@ try {
     $pixiBaseDir = if ($env:WGSEXTRACT_PIXI_BASE_DIR) { $env:WGSEXTRACT_PIXI_BASE_DIR } else { Join-Path $env:LOCALAPPDATA "WGSExtractPixi" }
     $pixiCacheDirNew = Join-Path $pixiBaseDir "cache"
     $pixiEnvsDirNew = Join-Path $pixiBaseDir "envs"
-    New-Item -ItemType Directory -Force -Path $pixiCacheDirNew, $pixiEnvsDirNew | Out-Null
+    $createdPixiDirs = [Collections.Generic.List[string]]::new()
+    $ownedPixiDirs = @(Initialize-SetupPixiDirectories $pixiBaseDir $installId $createdPixiDirs)
+    $ownPixiHome = -not $pixiPreInstalled -and (New-SetupDirectory $pixiHomeBefore $installId)
+    $pixiConfig = Join-Path $pixiHomeBefore "config.toml"
+    $hadPixiConfig = Test-Path -LiteralPath $pixiConfig
     $env:PIXI_CACHE_DIR = $pixiCacheDirNew
     $env:PIXI_PROJECT_ENVIRONMENT_DIR = $pixiEnvsDirNew
     if ($sourceReplaced -and (Test-Path -LiteralPath $previousAppDir)) {
@@ -354,18 +360,30 @@ try {
         $userFolder = Get-WGSExtractUserFolder
         $msys2InUserFolder = $msys2Root.StartsWith("$userFolder\", [StringComparison]::OrdinalIgnoreCase)
         if ($msys2InUserFolder) {
-            New-WGSExtractUserFolder | Out-Null
+            $ownParent = New-SetupDirectory (Split-Path -Parent $userFolder) $installId
+            New-WGSExtractUserFolder -InstallId $installId | Out-Null
+        }
+        # The legacy extractor moves msys64 into a custom-named destination.
+        # That destination must not exist yet and is not ours to mark later.
+        if (-not $msys2PreInstalled -and (Split-Path -Leaf $msys2Root) -ieq "msys64") {
+            New-SetupDirectory $msys2Root $installId | Out-Null
+        }
+        if (-not $msys2PreInstalled) {
+            New-SetupDirectory (Get-WGSExtractMsys2StartMenu) $installId | Out-Null
         }
         $env:MSYS2_ROOT = $msys2Root
     } else {
         $msys2InUserFolder = $false
     }
-    # install_windows.bat saves its runtime defaults in the user's own CLI config
-    # (platformdirs' user_config_dir("wgsextract", "theontho")). The app's commands
-    # use the bundle's config and find MSYS2 through MSYS2_ROOT, so that file is put
-    # back as it was: a user's own CLI settings stay theirs, and none is left behind.
-    $userCliConfig = Join-Path $env:LOCALAPPDATA "theontho\wgsextract\config.toml"
-    $userCliConfigBefore = if (Test-Path -LiteralPath $userCliConfig -PathType Leaf) { [System.IO.File]::ReadAllBytes($userCliConfig) } else { $null }
+    # Legacy installers save runtime defaults through platformdirs (4.9.6 in
+    # v0.2.0, the first Windows installer). Its override keeps those writes in
+    # this transaction, never in the user's config, even if Setup is killed.
+    # The app does not need these defaults: it finds MSYS2 through MSYS2_ROOT.
+    # Leave LOCALAPPDATA alone: prerequisites must still install at their real paths.
+    # platformdirs ignores an override that is not an absolute path.
+    $installerConfigRoot = [IO.Path]::GetFullPath((Join-Path $workDir "installer-config"))
+    New-Item -ItemType Directory -Path $installerConfigRoot | Out-Null
+    $previousConfigRoot = $env:WIN_PD_OVERRIDE_LOCAL_APPDATA
 
     Write-Host "Delegating to upstream install_windows.bat (installs Pixi as needed and the CLI's tools)..."
     Push-Location $appDir
@@ -375,20 +393,12 @@ try {
             $transaction.EnvsDir = $pixiEnvsDirNew
             Save-AppSetupTransaction $journal $transaction
         }
+        $env:WIN_PD_OVERRIDE_LOCAL_APPDATA = $installerConfigRoot
         & $env:ComSpec /d /c "call `"$installBat`""
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     } finally {
+        $env:WIN_PD_OVERRIDE_LOCAL_APPDATA = $previousConfigRoot
         Pop-Location
-        if ($null -ne $userCliConfigBefore) {
-            [System.IO.File]::WriteAllBytes($userCliConfig, $userCliConfigBefore)
-        } elseif (Test-Path -LiteralPath $userCliConfig) {
-            Remove-Item -LiteralPath $userCliConfig -Force
-            foreach ($dir in (Split-Path -Parent $userCliConfig), (Join-Path $env:LOCALAPPDATA "theontho")) {
-                if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
-                    Remove-Item -LiteralPath $dir -Force
-                }
-            }
-        }
     }
 
     if ($usesMsys2 -and -not (Test-MsysInstall -Root $msys2Root)) {
@@ -414,8 +424,7 @@ try {
         $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
         [Console]::OutputEncoding = $OutputEncoding
         $activationPath = Join-Path $appDir ".pixi\wgsextract-activation.json"
-        Remove-Item -LiteralPath $activationPath -ErrorAction SilentlyContinue
-        $activation = & $pixi shell-hook --json --frozen | Out-String
+        $activation = & $pixi shell-hook --json --frozen --environment default | Out-String
         if ($LASTEXITCODE -ne 0) { throw "Pixi activation failed" }
         $prefix = ($activation | ConvertFrom-Json).environment_variables.CONDA_PREFIX
         if (-not $prefix) { throw "Pixi did not activate a Python environment" }
@@ -425,34 +434,44 @@ try {
             throw "Could not save activation"
         }
     } catch {
-        Write-Warning "Could not cache CLI activation; commands will continue to run through Pixi. $_"
+        if (Test-Path -LiteralPath $activationPath) {
+            Write-Warning "Could not replace the saved environment. Run Setup again to repair it. $_"
+        } else {
+            Write-Warning "Could not cache CLI activation; commands will continue to run through Pixi. $_"
+        }
     } finally {
         [Console]::OutputEncoding = $previousConsoleEncoding
         $OutputEncoding = $previousOutputEncoding
         Pop-Location
     }
 
+    foreach ($dir in $createdPixiDirs) {
+        if (Test-SetupDirectoryOwner $dir $installId) { Write-SetupFileInventory $dir $installId }
+    }
     $manifestItems = New-Object System.Collections.Generic.List[object]
-    if (-not $pixiPreInstalled) {
+    if ($ownPixiHome) {
         $pixiBinDir = Split-Path -Parent $pixi
         $pixiInstallRoot = Split-Path -Parent $pixiBinDir
-        if ($pixiInstallRoot -and -not $pixiHomeExisted) {
-            $manifestItems.Add(@{ type = "directory"; path = $pixiInstallRoot; ownedBy = "install_windows.bat" })
-        }
-        if ($pixiBinDir) {
-            $manifestItems.Add(@{ type = "userPathEntry"; path = $pixiBinDir; ownedBy = "install_windows.bat" })
+        if ($pixiInstallRoot -and (Test-SetupDirectoryOwner $pixiInstallRoot $installId)) {
+            $binaryHash = Get-SetupFileHash $pixi
+            $configHash = if (-not $hadPixiConfig -and (Test-Path -LiteralPath $pixiConfig -PathType Leaf)) {
+                Get-SetupFileHash $pixiConfig
+            }
+            $manifestItems.Add(@{ type = "directory"; path = $pixiInstallRoot; ownedBy = "install_windows.bat"; binaryHash = $binaryHash; configHash = $configHash })
+            $manifestItems.Add(@{ type = "userPathEntry"; path = $pixiBinDir; ownedBy = "install_windows.bat"; binaryHash = $binaryHash; configHash = $configHash })
         }
     }
     if ($usesMsys2 -and -not $msys2PreInstalled) {
         $manifestItems.Add(@{ type = "msys2Install"; root = $msys2Root; ownedBy = "install_windows.bat" })
     }
-    if ($msys2InUserFolder) {
-        # Only the app makes this folder; it and, once no other user's is left, its parent go.
+    if ($msys2InUserFolder -and (Test-SetupDirectoryOwner $userFolder $installId)) {
         $manifestItems.Add(@{ type = "directory"; path = $userFolder; ownedBy = "setup-wgsextract-pixi.ps1" })
-        $manifestItems.Add(@{ type = "directoryIfEmpty"; path = (Split-Path -Parent $userFolder); ownedBy = "setup-wgsextract-pixi.ps1" })
+        if ($ownParent) {
+            $manifestItems.Add(@{ type = "directoryIfEmpty"; path = (Split-Path -Parent $userFolder); ownedBy = "setup-wgsextract-pixi.ps1" })
+        }
     }
-    if (Test-Path -LiteralPath $pixiBaseDir) {
-        $manifestItems.Add(@{ type = "directory"; path = $pixiBaseDir; ownedBy = "setup-wgsextract-pixi.ps1" })
+    foreach ($dir in $ownedPixiDirs) {
+        $manifestItems.Add(@{ type = "directory"; path = $dir; ownedBy = "setup-wgsextract-pixi.ps1" })
     }
     # A rerun of setup finds what the first run installed already there; it is
     # still the app's to remove. So is what an earlier version's setup recorded
@@ -477,6 +496,7 @@ try {
     $order = @("msys2Package", "msys2Install", "userPathEntry", "directory", "directoryIfEmpty")
     $manifest = @{
         format = 1
+        installId = $installId
         createdAt = (Get-Date).ToUniversalTime().ToString("o")
         wgsextractRef = $installedRef
         items = @(foreach ($type in $order) { $manifestItems | Where-Object { $_.type -eq $type } })

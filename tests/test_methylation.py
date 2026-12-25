@@ -574,6 +574,25 @@ def test_api_pileup_writes_the_bedmethyl_summary_and_metrics(
 
 
 @needs_samtools
+def test_pileup_missing_reference_explains_how_to_install(
+    tmp_path, fake_modkit, tagged
+):
+    bam, _ = tagged
+    library = tmp_path / "reference library"
+    library.mkdir()
+
+    result = api.methylation.pileup(
+        MethylationPileupParams(input=bam, ref=library), check=False
+    )
+
+    assert result.exit_code == 3
+    assert result.error is not None
+    assert "wgsextract ref get <CODE> --ref " in result.error.message
+    assert str(library) in result.error.message
+    assert fake_modkit() == []
+
+
+@needs_samtools
 def test_api_expands_home_in_every_path(tmp_path, fake_modkit, tagged, monkeypatch):
     """#478: `~` paths reach modkit expanded, with no literal `~` folder."""
     monkeypatch.setenv("HOME", str(tmp_path))

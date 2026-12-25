@@ -660,12 +660,7 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 			binsChecked := checkJobFileRecord(*binsRec, roots, true)
 			if binsChecked.state == "available" && !binsChecked.onlineOnly &&
 				!s.isOnlineOnlyArtifact(r.Context(), ws, binsChecked.resolved, true) {
-				binsIdentity = &jobs.ArtifactIdentity{
-					Dev:     binsChecked.identity.Dev,
-					Ino:     binsChecked.identity.Ino,
-					Size:    binsChecked.identity.Size,
-					MtimeNs: binsChecked.identity.MtimeNs,
-				}
+				binsIdentity = binsChecked.identity.pythonArtifactIdentity()
 			}
 		}
 	}
@@ -686,11 +681,14 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 
 	pctx := s.buildPreflightContextForWorkspace(ws, local)
 	pctx.Allowed = roots
-	pctx.ExpectedIdentity = &jobs.ArtifactIdentity{
-		Dev:     checked.identity.Dev,
-		Ino:     checked.identity.Ino,
-		Size:    checked.identity.Size,
-		MtimeNs: checked.identity.MtimeNs,
+	pctx.ExpectedIdentity = checked.identity.pythonArtifactIdentity()
+	if pctx.ExpectedIdentity == nil {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "coverage_source_unverified",
+			Message: "The alignment for this result could not be verified.",
+		}, jobServerErrorShape)
+		return
 	}
 
 	callCtx, cancel := context.WithCancel(r.Context())
@@ -833,6 +831,12 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	fileChanged := &auth.HTTPError{Status: http.StatusConflict, Message: "The saved file changed after this job finished.", Code: "file_changed"}
+	if !savedFileMatchesReceipt(r.Context(), *artifact, checked, roots) {
+		writeHTTPError(w, fileChanged, jobServerErrorShape)
+		return
+	}
+
 	if ws.nativeJobs != nil {
 		lookupEval, ok := s.preflight.(jobs.LookupEvaluator)
 		if !ok || lookupEval == nil {
@@ -856,11 +860,10 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 		}
 		pctx := s.buildPreflightContextForWorkspace(ws, local)
 		pctx.Allowed = roots
-		pctx.ExpectedIdentity = &jobs.ArtifactIdentity{
-			Dev:     checked.identity.Dev,
-			Ino:     checked.identity.Ino,
-			Size:    checked.identity.Size,
-			MtimeNs: checked.identity.MtimeNs,
+		pctx.ExpectedIdentity = checked.identity.pythonArtifactIdentity()
+		if pctx.ExpectedIdentity == nil {
+			writeHTTPError(w, fileChanged, jobServerErrorShape)
+			return
 		}
 
 		lookupCtx, cancel := context.WithCancel(r.Context())
@@ -887,6 +890,14 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 			}
 			writeJobsError(w, err, jobServerErrorShape)
 			return
+		}
+		// Python's pin has no change time, so catch an edit between the two reads here.
+		if artifact.Fingerprint != "" {
+			after, _, _, aerr := statConfinedRegularFile(checked.resolved, roots, nil)
+			if aerr != nil || !fileIdentityEqual(after, checked.identity) {
+				writeHTTPError(w, fileChanged, jobServerErrorShape)
+				return
+			}
 		}
 		if !local {
 			res = projectSavedArtifactForRemote(kind, res)
@@ -1153,7 +1164,8 @@ func readRelatednessTable(ctx context.Context, outputs []jobFileRecord, role str
 	}
 	expectedSize := *record.SizeBytes
 	checked := checkJobFileRecord(*record, roots, true)
-	if checked.state != "available" || checked.onlineOnly || ctx.Err() != nil {
+	if checked.state != "available" || checked.onlineOnly || ctx.Err() != nil ||
+		!savedFileMatchesReceipt(ctx, *record, checked, roots) {
 		return nil
 	}
 	f, before, _, err := openConfinedRegularFile(ctx, checked.resolved, roots, false, nil)
@@ -1162,13 +1174,8 @@ func readRelatednessTable(ctx context.Context, outputs []jobFileRecord, role str
 	}
 	defer f.Close()
 
-	var recordedNs int64
-	var hasRecorded bool
-	if record.Mtime != nil {
-		recordedNs, hasRecorded = recordedTimeNs(*record.Mtime)
-	}
-	if !before.IsRegular || before.Dev != checked.identity.Dev || before.Ino != checked.identity.Ino ||
-		before.Size != expectedSize || !matchesRecordedMtime(before.MtimeNs, recordedNs, hasRecorded) {
+	// checked has the recorded size and time.
+	if !fileIdentityEqual(before, checked.identity) {
 		return nil
 	}
 
@@ -1373,6 +1380,31 @@ func matchesWGSEFP1WithExact(ctx context.Context, record jobFileRecord, roots []
 		}
 	}
 
+	fingerprint, ok := pinnedWGSEFP1(ctx, f, before)
+	return ok && fingerprint == record.Fingerprint
+}
+
+// savedFileMatchesReceipt reports whether the file checked against record still has
+// the content that the job recorded: size and time alone can be restored after an
+// edit. A record without a fingerprint has only those to go by.
+func savedFileMatchesReceipt(ctx context.Context, record jobFileRecord, checked checkedFileResult, roots []string) bool {
+	if record.Fingerprint == "" {
+		return true
+	}
+	f, opened, _, err := openConfinedRegularFile(ctx, checked.resolved, roots, false, nil)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if !fileIdentityEqual(opened, checked.identity) {
+		return false
+	}
+	fingerprint, ok := pinnedWGSEFP1(ctx, f, opened)
+	return ok && fingerprint == record.Fingerprint
+}
+
+// pinnedWGSEFP1 fingerprints an open file, if it stays unchanged meanwhile.
+func pinnedWGSEFP1(ctx context.Context, f *os.File, before FileIdentity) (string, bool) {
 	size := before.Size
 	blockLen := int64(wgseFP1BlockBytes)
 	offsets := []int64{0}
@@ -1412,9 +1444,9 @@ func matchesWGSEFP1WithExact(ctx context.Context, record jobFileRecord, roots []
 		return nil
 	})
 	if scopeErr != nil || failed {
-		return false
+		return "", false
 	}
-	return "wgse-fp1:"+hex.EncodeToString(h.Sum(nil)) == record.Fingerprint
+	return "wgse-fp1:" + hex.EncodeToString(h.Sum(nil)), true
 }
 
 // projectSavedArtifactForRemote returns a remote-safe projection of a saved report

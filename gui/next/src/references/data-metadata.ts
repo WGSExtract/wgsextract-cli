@@ -42,9 +42,9 @@ const CATALOG: Record<string, StaticMeta> = {
     purposeKey: "next.references.meta.dbsnp.purpose",
     policyLicenseId: "dbsnp",
     source: "NCBI / NIH (ncbi.nlm.nih.gov/snp)",
-    version: "b151 (~37M SNPs)",
-    estimatedSize: "~1.5 GB / build",
-    estimatedBytes: 1_500_000_000,
+    version: "157",
+    estimatedSize: "~450 MB / build",
+    estimatedBytes: 450_000_000,
   },
   cytobands: {
     purposeKey: "next.references.meta.cytobands.purpose",

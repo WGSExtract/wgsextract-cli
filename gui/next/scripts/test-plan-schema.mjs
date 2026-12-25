@@ -69,6 +69,7 @@ const STEP_KEYS = new Set([
   "requiresNetwork",
   "consent",
   "params",
+  "presetParams",
   "actions",
   "assertions",
   "timeoutMs",
@@ -370,6 +371,13 @@ function validateAction(action, context) {
       if (action.buttonName !== undefined && (typeof action.buttonName !== "string" || !action.buttonName.trim())) {
         throw new PlanValidationError(`${context}.buttonName must be a non-empty string`);
       }
+      if (action.type === "submit-task" && (action.dialogName !== undefined || action.confirmName !== undefined)) {
+        if ([action.dialogName, action.confirmName].some((value) => typeof value !== "string" || !value.trim())) {
+          throw new PlanValidationError(
+            `${context} task confirmation requires non-empty "dialogName" and "confirmName"`
+          );
+        }
+      }
       break;
   }
   if (action.request !== undefined) {
@@ -639,6 +647,13 @@ export function validatePlan(raw) {
       validateParamValue(rawStep.params, `${stepContext}.params`);
       params = JSON.parse(JSON.stringify(rawStep.params));
     }
+    const presetParams = rawStep.presetParams === undefined ? [] : rawStep.presetParams;
+    if (
+      !Array.isArray(presetParams) ||
+      presetParams.some((key) => typeof key !== "string" || !Object.hasOwn(params, key))
+    ) {
+      throw new PlanValidationError(`${stepContext}.presetParams must list keys declared in params`);
+    }
     const actions = Array.isArray(rawStep.actions)
       ? rawStep.actions.map((action, actionIndex) => validateAction(action, `${stepContext}.actions[${actionIndex}]`))
       : rawStep.actions === undefined
@@ -687,6 +702,7 @@ export function validatePlan(raw) {
       requiresNetwork: rawStep.requiresNetwork === true,
       consent,
       params,
+      presetParams: [...presetParams],
       actions,
       assertions,
       timeoutMs,

@@ -58,7 +58,7 @@ _DATASET_DESCRIPTIONS: dict[str, str] = {
     "cadd": "CADD v1.7 deleteriousness scores (hg19/hg38)",
     "clinvar": "NCBI ClinVar clinical significance VCFs (hg19/hg38)",
     "cytobands": "UCSC primary-chromosome cytoband tables (hg19/hg38)",
-    "dbsnp": "NCBI dbSNP b151 common rsIDs and SQLite lookup (hg19/hg38)",
+    "dbsnp": "dbSNP 157 common rsIDs and SQLite lookup (hg19/hg38/t2t)",
     "gene-map": "RefSeq gene maps and exon/transcript models (hg19/hg38)",
     "gerp": "GERP++ conservation bigWigs (hg19/hg38)",
     "gnomad": "gnomAD population allele frequencies (v2.1.1 / v4.1)",
@@ -127,7 +127,7 @@ def _dataset_status_entry(
         dbsnp_map = status.get("dbsnp") or {}
         installed = any(bool(v.get("installed")) for v in dbsnp_map.values())
         state = "installed" if installed else "missing"
-        size_bytes = sizes.get("dbsnp-hg38", 0) + sizes.get("dbsnp-hg19", 0)
+        size_bytes = sum(sizes.get(f"dbsnp-{b}", 0) for b in dbsnp_map)
     elif dataset == "cytobands":
         managed = status.get("managedResources") or {}
         states = [

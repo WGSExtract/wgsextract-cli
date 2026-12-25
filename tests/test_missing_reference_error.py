@@ -45,9 +45,15 @@ def test_missing_reference_error_install_hint_preserves_library(
     message = str(error)
     if reference_name is not None:
         assert reference_name in message
-    match = re.search(r"(wgsextract ref get .*?)', or pass", message)
+    match = re.search(r"`(wgsextract ref get .*?)`, or pass", message)
     assert match is not None, message
     split = _windows_command_line_split if windows else shlex.split
+    if code == "<CODE>":
+        listing = re.search(r"`(wgsextract ref list .*?)`, install", message)
+        assert listing is not None, message
+        assert split(listing.group(1)) == [
+            "wgsextract", "ref", "list", "--ref", destination
+        ]  # fmt: skip
     words = split(match.group(1))
     assert words == ["wgsextract", "ref", "get", code, "--ref", destination]
     # A fallback's placeholder must be replaced with a catalog code by the user.
@@ -69,4 +75,4 @@ def test_missing_reference_error_install_hint_does_not_use_fasta_as_library(ref)
     error = missing_reference_error(
         "variant calling", header=_HS37D5_HEADER, signature="unmatched", ref=ref
     )
-    assert "'wgsextract ref get hs37d5'" in str(error)
+    assert "`wgsextract ref get hs37d5`" in str(error)

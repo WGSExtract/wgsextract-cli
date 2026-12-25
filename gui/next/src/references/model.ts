@@ -238,6 +238,7 @@ export function referenceIndexes(row?: LocalGenome) {
       row.bwaIndex && "BWA",
       row.bwaMem2Index && "BWA-MEM2",
       !row.bwaMem2Index && row.bwaMem3Index && "BWA-MEM3",
+      ...(row.minimap2Indexes ?? []).map((preset) => `minimap2 ${preset}`),
     ]
       .filter(Boolean)
       .join(" · ") || t.noIndexes

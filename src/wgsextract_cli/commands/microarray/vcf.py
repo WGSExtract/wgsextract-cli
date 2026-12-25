@@ -24,8 +24,10 @@ from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.bgzf import bgzip_command
+from wgsextract_cli.core.dependency_checks import bcftools_sort_threads
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.file_probes import checking
 from wgsextract_cli.core.imputed_vcf import (
     LOW_CONFIDENCE_FILTER,
     describe,
@@ -40,12 +42,7 @@ from wgsextract_cli.core.resource_policy import (
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
-from wgsextract_cli.core.utils import (
-    WGSExtractError,
-    popen,
-    run_command,
-    run_pipeline,
-)
+from wgsextract_cli.core.utils import WGSExtractError, popen, run_command, run_pipeline
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
     ensure_vcf_indexed,
@@ -136,11 +133,12 @@ def split_snps_by_chrom(ref_vcf_tab: str, outdir: str) -> dict[str, str]:
 
 
 def _target_tab_chromosomes(ref_vcf_tab: str) -> list[str]:
-    try:
-        res = run_command(["tabix", "-l", ref_vcf_tab], capture_output=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        logging.debug(f"Could not list target chromosomes for {ref_vcf_tab}: {e}")
+    from wgsextract_cli.core.variant_files import has_variant_index
+
+    if not has_variant_index(ref_vcf_tab):
         return []
+    with checking("indexed contigs", ref_vcf_tab):
+        res = run_command(["tabix", "-l", ref_vcf_tab], capture_output=True)
     return [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
 
 
@@ -730,7 +728,7 @@ def _expand_gvcf_targets(
                 [
                     "bcftools",
                     "sort",
-                    *bcftools_thread_args(sort_t),
+                    *bcftools_sort_threads(bcftools_thread_args(sort_t)),
                     "-T",
                     work,
                     "-Ou",

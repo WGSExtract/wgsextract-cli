@@ -54,6 +54,9 @@ export function describeJobActionError(error: unknown, options: JobActionErrorOp
   if (error instanceof JobRequestError) {
     const { code, status } = error;
     const serverMessage = serverMessageOf(error);
+    if (code === "setup_required") {
+      return { title: plainFailure({ code }), code, status };
+    }
 
     if (code === "path_not_allowed") {
       return {
@@ -243,7 +246,7 @@ export function formatJobErrorSummary(job: Pick<Job, "status" | "error" | "failu
           ...job.result?.error,
         }
       : undefined;
-  const rawMessage = diagnostic?.message?.trim();
+  const rawMessage = diagnostic?.code === "setup_required" ? undefined : diagnostic?.message?.trim();
   const base =
     rawMessage ||
     (job.status === "failed" || job.status === "interrupted"

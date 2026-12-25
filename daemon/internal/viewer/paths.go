@@ -217,14 +217,8 @@ func GuardedViewerPath(file string, roots []string) (string, error) {
 	return "", &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
 }
 
-type dirIdentity struct {
-	dev uint64
-	ino uint64
-}
-
-func sameDirIdentity(a, b dirIdentity) bool {
-	return a.dev == b.dev && a.ino == b.ino
-}
+// dirIdentity is a file's or folder's complete identity.
+type dirIdentity = confined.ObjectID
 
 type verifiedFile struct {
 	file          *os.File
@@ -433,12 +427,10 @@ func openGuardedViewerFile(
 			continue
 		}
 
-		if expectedRoot != nil {
-			curRootID := dirIdentity{dev: rootMeta.Dev, ino: rootMeta.Ino}
-			if !sameDirIdentity(curRootID, *expectedRoot) {
-				_ = rootFD.Close()
-				continue
-			}
+		rootID := rootMeta.ObjectID()
+		if !rootID.Valid() || (expectedRoot != nil && rootID != *expectedRoot) {
+			_ = rootFD.Close()
+			continue
 		}
 
 		if !canonicalResolved {
@@ -545,7 +537,7 @@ func openGuardedViewerFile(
 			meta:          meta,
 			canonical:     canonical,
 			canonicalRoot: canonicalRoot,
-			rootID:        dirIdentity{dev: rootMeta.Dev, ino: rootMeta.Ino},
+			rootID:        rootMeta.ObjectID(),
 			hasRootID:     true,
 		}, nil
 	}
@@ -653,13 +645,13 @@ func lstatIdentity(p string) (dirIdentity, bool, bool, bool, error) {
 				meta, merr := confined.FileHandleMeta(f)
 				_ = f.Close()
 				if merr == nil && meta.IsDir {
-					id = dirIdentity{dev: meta.Dev, ino: meta.Ino}
+					id = meta.ObjectID()
 				}
 			}
 		} else if isRegular {
 			if f, meta, oerr := confined.OpenRegularInDirNoFollow(filepath.Dir(p), filepath.Base(p), false); oerr == nil {
 				_ = f.Close()
-				id = dirIdentity{dev: meta.Dev, ino: meta.Ino}
+				id = meta.ObjectID()
 			}
 		}
 		return nil
@@ -685,9 +677,8 @@ func directoryIdentity(dir string) (dirIdentity, bool, error) {
 		if merr != nil {
 			return merr
 		}
-		if meta.IsDir && meta.Ino != 0 {
-			id = dirIdentity{dev: meta.Dev, ino: meta.Ino}
-			ok = true
+		if meta.IsDir {
+			id, ok = meta.CompleteID()
 		}
 		return nil
 	})
@@ -767,14 +758,14 @@ func (sc *Scope) Authorize(file string, allowIndexSymlink bool) (string, error) 
 			continue
 		}
 		for _, entry := range level {
-			if !sameDirIdentity(candID, entry.identity) {
+			if candID != entry.identity {
 				continue
 			}
 			curID, curOK, err := directoryIdentity(entry.root)
 			if err != nil {
 				return "", err
 			}
-			if !curOK || !sameDirIdentity(curID, entry.identity) {
+			if !curOK || curID != entry.identity {
 				continue
 			}
 			_, _, linkIsFile, linkIsSymlink, err := lstatIdentity(file)
@@ -810,7 +801,7 @@ func (sc *Scope) Authorize(file string, allowIndexSymlink bool) (string, error) 
 			if err != nil {
 				return "", err
 			}
-			if !linkAncDir || !sameDirIdentity(linkAncID, entry.identity) {
+			if !linkAncDir || linkAncID != entry.identity {
 				continue
 			}
 			_, _, canonIsFile, _, err := lstatIdentity(canonical)
@@ -851,7 +842,7 @@ func SameViewerOutput(expected, actual string) (bool, error) {
 		}
 		return false, err
 	}
-	return savedIsFile && savedID.ino != 0 && sameDirIdentity(savedID, openedID), nil
+	return savedIsFile && savedID.Valid() && savedID == openedID, nil
 }
 
 // RecordedTime parses an ISO-8601 receipt mtime string into nanoseconds with microsecond precision.

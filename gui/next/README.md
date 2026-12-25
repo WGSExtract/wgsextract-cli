@@ -145,19 +145,32 @@ Run them via `npm --prefix gui/next run test:plan -- <options>`:
 - `--out <dir>`: output folder strictly inside `out/` for `report.json` and
   per-step logs under `steps/` (defaults to `out/next-test-plans/`).
 
-The hg19 fixture provides **partial Classic execution parity**, not full workflow
-qualification. Conversion, alignment, trio, mtDNA haplogroup and unindex steps
-are navigation-only or schema/preflight-only: they do not submit jobs or check
-terminal completion. Coverage uses one submission rather than Classic's distinct
-coverage modes; both alignment conversions are not executed. An `api-op` assertion
-with status `ok` can be satisfied by an operation-schema GET, not a completed job.
-The missing submissions, separate coverage modes and terminal checks remain in
-#2205, along with real-server/CLI qualification. Mock success verifies the fixture
-and runner behavior, not scientific outputs or full Classic parity.
+The hg19 fixture provides **partial Classic execution parity**. It submits both
+coverage modes and both directions of BAM/CRAM conversion, as well as alignment,
+trio analysis, mtDNA haplogroup analysis and BAM index removal. These steps check
+the submitted inputs and wait for the corresponding jobs to succeed. Real trio
+analysis needs separate parent VCFs (`trio_mother` and `trio_father`). Use a
+disposable benchmark copy for the index-removal step. The plan also submits
+custom-region extraction and the DELLY, FreeBayes and GATK jobs. It does not
+replay every Classic action or check the contents of scientific outputs.
+Real-server/CLI qualification remains open in #2205. A mock pass does not
+validate scientific outputs.
+
+The Linux browser lane replays all four plans against the offline mock. Its
+download dialogs use a local fake; no external transfers are allowed. Nightly
+and manual GUI CI runs retain the reports and step logs.
 
 Jobs verification checks result links for the last submitted job ID of each
 specified operation, retained across step boundaries; an empty Jobs page or a
 missing expected job fails even if the operation completed through the API.
+Plans that generate more jobs than the preview shows can expand the older jobs
+list before checking the links.
+
+Use `presetParams` for a route or tool preset that has no editable control. The
+runner still checks its value in the estimate and submission payloads. For a
+destructive task, declare `dialogName` and `confirmName` together on
+`submit-task` so the runner uses the named confirmation before checking the
+submission.
 
 See [gui/AGENTS.md](../AGENTS.md) and the repository's
 [developer setup](../../docs/developer_setup.md) for contribution and testing

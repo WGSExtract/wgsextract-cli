@@ -738,7 +738,7 @@ func (s *Server) handleNextReferencesExamples(w http.ResponseWriter, r *http.Req
 	exCh := make(chan res, 1)
 	stCh := make(chan res, 1)
 	go func() {
-		d, e := s.runReferenceJob(r.Context(), ws, caps, "library/examples", nil)
+		d, e := s.runReferenceJob(r.Context(), ws, caps, "library/examples/list", nil)
 		exCh <- res{d, e}
 	}()
 	go func() {
@@ -1245,7 +1245,7 @@ func validReferenceResourceChoices(resource, action string, choices map[string]a
 		if !ok {
 			return false
 		}
-		if _, valid := refBuilds[bs]; !valid {
+		if _, valid := refBuilds[bs]; !valid && (resource != "dbsnp" || bs != "t2t") {
 			return false
 		}
 	}
@@ -1332,7 +1332,7 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 			return
 		}
 		location = tgPath
-		operation = "library/examples"
+		operation = "library/examples/list"
 		params["test_genome"] = true
 		params["mygenomes_library"] = filepath.Dir(location)
 		if action == "verify" {
@@ -1349,7 +1349,7 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 			writeJSON(w, http.StatusOK, map[string]any{"checked": checked})
 			return
 		}
-		params["delete"] = true
+		operation = "library/examples/remove"
 	case "vep":
 		vepMap, _ := status["vepCache"].(map[string]any)
 		vepPath, okP := vepMap["path"].(string)

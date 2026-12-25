@@ -2,7 +2,7 @@
   import { ApiError, estimate, lookupJob, newJobId, start, type Diagnostic, type Estimate } from "./tools/api.ts";
   import FailureNotice from "./jobs/FailureNotice.svelte";
   import { bytes } from "./jobs/format.ts";
-  import type { GenomeFile } from "./library.ts";
+  import type { GenomeFile, Person } from "./library.ts";
   import { message } from "./locale.ts";
   import { jobHref } from "./jobs/format.ts";
   import { indexRepair } from "./routes/library/repair-plan.ts";
@@ -10,19 +10,23 @@
 
   let {
     file,
+    person,
     primary = false,
     onSubmitted,
-  }: { file: GenomeFile; primary?: boolean; onSubmitted?: (id: string) => void } = $props();
+  }: { file: GenomeFile; person?: Person; primary?: boolean; onSubmitted?: (id: string) => void } = $props();
   let dialog = $state<HTMLDialogElement>();
   let busy = $state(false);
-  let job = $state("");
-  let uncertain = $state(false);
+  let receipt = $state.raw<{ id: string; op: string; uncertain: boolean }>();
   let problem = $state.raw<Partial<Diagnostic>>();
   let report = $state.raw<Estimate>();
   const repair = $derived(indexRepair(file));
   const sortCopy = $derived(repair.kind === "eligible" && repair.op === "vcf/sort");
-  const copy = $derived(repair.kind === "eligible" && (repair.op === "vcf/compress" || repair.op === "vcf/sort"));
+  const copy = $derived(repair.kind === "eligible" && isCopyOperation(repair.op));
   const staleIndex = $derived(!copy && file.readiness?.index === "stale");
+
+  function isCopyOperation(op: string) {
+    return op === "vcf/compress" || op === "vcf/sort";
+  }
 
   async function confirm() {
     if (repair.kind !== "eligible") return;
@@ -41,7 +45,7 @@
   }
 
   async function submit() {
-    if (repair.kind !== "eligible" || busy || job) return;
+    if (repair.kind !== "eligible" || busy || receipt) return;
     const { op, params } = repair;
     const signal = AbortSignal.timeout(15_000);
     busy = true;
@@ -55,7 +59,7 @@
       }
       const id = newJobId();
       try {
-        job = (await start(op, params, id)).id;
+        receipt = { id: (await start(op, params, id)).id, op, uncertain: false };
       } catch (error) {
         if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
           problem =
@@ -65,10 +69,9 @@
           return;
         }
         const found = await lookupJob(id, signal).catch(() => undefined);
-        uncertain = found?.op !== op;
-        job = id;
+        receipt = { id, op, uncertain: found?.op !== op };
       }
-      if (!uncertain) onSubmitted?.(job);
+      if (!receipt.uncertain) onSubmitted?.(receipt.id);
       dialog?.close();
     } catch (error) {
       problem = error instanceof ApiError ? error : { message: text.indexStartFailed };
@@ -78,18 +81,19 @@
   }
 </script>
 
-{#if job}
+{#if receipt}
+  {@const submittedCopy = isCopyOperation(receipt.op)}
   <p role="status">
-    {uncertain
-      ? copy
+    {receipt.uncertain
+      ? submittedCopy
         ? message("next.library.repair.copyUncertain")
         : text.indexUncertain
-      : sortCopy
+      : receipt.op === "vcf/sort"
         ? message("next.library.repair.sortQueued")
-        : copy
+        : submittedCopy
           ? message("next.library.repair.copyQueued")
           : text.indexSubmitted}
-    <a href={jobHref(job)}>{copy ? message("next.context.viewJob") : text.viewIndexJob}</a>
+    <a href={jobHref(receipt.id)}>{submittedCopy ? message("next.context.viewJob") : text.viewIndexJob}</a>
   </p>
 {:else if file.readiness?.index === "missing" || file.readiness?.index === "stale" || copy}
   {#if repair.kind === "eligible"}
@@ -145,10 +149,16 @@
         {#if copy && typeof report?.output_bytes === "number" && report.output_bytes > 0}
           <p>{message("next.library.repair.copySpace", { size: bytes(report.output_bytes) })}</p>
         {/if}
-        {#if problem}<FailureNotice diagnostic={problem} inline announce="alert" />{/if}
+        {#if problem}<FailureNotice
+            repairContext={{ person, file }}
+            diagnostic={problem}
+            inline
+            announce="alert"
+          />{/if}
         {#each report?.diagnostics ?? [] as diagnostic (diagnostic)}
           <FailureNotice
             {diagnostic}
+            repairContext={{ person, file }}
             op={repair.op}
             inline
             kind={diagnostic.severity === "warning" ? "info" : "failed"}

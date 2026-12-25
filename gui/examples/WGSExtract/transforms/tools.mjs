@@ -1,5 +1,5 @@
 // Maps `wgsextract --json tools list` (every mandatory and optional tool, with
-// its status and what `tools install` / `tools remove` can do about it) to the
+// its status and what `tools get` / `tools remove` can do about it) to the
 // Tools page's table. The CLI decides what is installed, installable or
 // unavailable on this computer; only how the app shows it is here.
 //
@@ -641,7 +641,7 @@ function row(tool) {
             name: label,
             tool: tool.name,
             usedBy: (tool.used_by ?? []).join(","),
-            details: installed ? tool.version ?? "" : tool.note ?? "",
+            details: installed ? (["Unknown", "Available"].includes(tool.version) ? "" : tool.version ?? "") : tool.note ?? "",
             environment: source(tool),
             size: tool.download_size ?? "",
             environmentTools: (tool.environment_tools ?? []).join(", "),

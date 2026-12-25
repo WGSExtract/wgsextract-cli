@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import ast
+import re
 import sys
+import textwrap
+from collections.abc import Iterator
 from importlib.util import resolve_name
 from pathlib import Path
 from typing import Any
@@ -66,6 +69,382 @@ _SCANNER = (
 )
 
 
+def _checkout_file(key: ast.expr | None) -> bool:
+    if isinstance(key, ast.JoinedStr) and key.values:
+        key = key.values[-1]
+    return (
+        isinstance(key, ast.Constant)
+        and isinstance(key.value, str)
+        and key.value.endswith(".py")
+    )
+
+
+_SCRIPT = "tests._embedded_script"
+_HOLE = "__ci_interpolation__"
+_IMPORT_STATEMENT = re.compile(
+    r"(?m)(?:^|;)[ \t]*("
+    r"from[ \t]+[^;\n]+?[ \t]+import[ \t]*\([^)]*\)"
+    r"|(?:from|import)[ \t]+[^;\n]*)"
+)
+_IMPORT_FORMAT = re.compile(
+    r"%(?:\(\w+\))?[#0 +\-]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlL]?[diouxXeEfFgGcrsa]"
+    r"|\{(?:[\w.:!\[\]<>^=+\-, #%]|\{[\w.:!\[\]]*\})*\}"
+    r"|\$(?:[a-zA-Z_]\w*|\{\w+\})"
+)
+
+
+def _literal_script_fragments(
+    names: dict[str, list[ast.Name]],
+    parents: dict[ast.AST, ast.AST],
+    shadowed: set[str],
+) -> dict[str, ast.Constant]:
+    fragments: dict[str, ast.Constant] = {}
+    for name in names.keys() - shadowed:
+        uses = names[name]
+        bindings = [use for use in uses if not isinstance(use.ctx, ast.Load)]
+        if len(bindings) != 1:
+            continue
+        parent = parents.get(bindings[0])
+        if (
+            isinstance(parent, (ast.Assign, ast.AnnAssign))
+            and isinstance(parent.value, ast.Constant)
+            and isinstance(parent.value.value, (str, bytes))
+            and (
+                bindings[0] in parent.targets
+                if isinstance(parent, ast.Assign)
+                else parent.target is bindings[0]
+            )
+        ):
+            fragments[name] = parent.value
+    return fragments
+
+
+def _script_text(node: ast.AST, fragments: dict[str, ast.Constant] | None) -> str:
+    """Keep substitutions visible, including those inside a module name."""
+    if isinstance(node, ast.Name) and fragments and node.id in fragments:
+        node = fragments[node.id]
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bytes):
+            return node.value.decode(errors="replace")
+        if isinstance(node.value, str):
+            return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(_script_text(part, fragments) for part in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _script_text(node.left, fragments) + _script_text(node.right, fragments)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        if (
+            node.func.attr == "join"
+            and len(node.args) == 1
+            and isinstance(node.args[0], (ast.List, ast.Tuple))
+        ):
+            return _script_text(node.func.value, fragments).join(
+                _script_text(part, fragments) for part in node.args[0].elts
+            )
+        if node.func.attr == "replace" and len(node.args) in {2, 3}:
+            token = _script_text(node.args[0], fragments)
+            subject = _script_text(node.func.value, fragments)
+            if fragments is None and (_HOLE in subject or _HOLE in token):
+                # Never apply string methods to the sentinel itself: e.g.
+                # replace("_", "") would turn it into a plausible identifier.
+                return _HOLE
+            if token and token != _HOLE:
+                # The replacement can change a module name that otherwise looks literal.
+                replacement = _script_text(node.args[1], fragments)
+                count = -1
+                if len(node.args) == 3:
+                    limit = node.args[2]
+                    if isinstance(limit, ast.Constant) and isinstance(limit.value, int):
+                        count = limit.value
+                    else:
+                        replacement = _HOLE
+                return subject.replace(token, replacement, count)
+    return _HOLE
+
+
+def _embedded_ops(
+    node: ast.AST,
+    parents: dict[ast.AST, ast.AST],
+    names: dict[str, list[ast.Name]],
+    fragments: dict[str, ast.Constant],
+) -> Iterator[list[Any]]:
+    """Scan scripts such as ``python -c`` without executing the source."""
+    parent = parents.get(node)
+    if isinstance(parent, (ast.Expr, ast.JoinedStr)):
+        return
+    # Synthetic checkout files are input data, not scripts. Tests provide
+    # them either as {path: source} mappings or through write(path, source).
+    if (
+        isinstance(parent, ast.Call)
+        and isinstance(parent.func, ast.Name)
+        and parent.func.id == "write"
+        and len(parent.args) == 2
+        and parent.args[1] is node
+    ):
+        return
+    if isinstance(parent, ast.DictComp) and _checkout_file(parent.key):
+        return
+    if isinstance(parent, ast.Dict) and any(
+        value is node and _checkout_file(key)
+        for key, value in zip(parent.keys, parent.values, strict=True)
+    ):
+        return
+    text = _script_text(node, fragments)
+    if scan := _scan_script_text(node, text):
+        yield from scan["ops"]
+    yield from _additional_script_ops(node, text, parents, names)
+
+
+_LOADER_NAMES = "import_module|__import__|run_module|command_handler"
+_LOADER_ALIAS = re.compile(rf"\b(?:{_LOADER_NAMES})\s+as\s+(\w+)")
+_ASSIGNED_LOADER = re.compile(rf"\b(\w+)\s*=\s*(?:\w+\.)?({_LOADER_NAMES})\b(?!\s*\()")
+_SETUP_PLACEHOLDER = re.compile(
+    rf"(?m)^[ \t]*(?:{_IMPORT_FORMAT.pattern})(?=(?:from|import)\s)"
+)
+_PAREN_IMPORT = re.compile(r"from[ \t]+[^;\n]+?[ \t]+import[ \t]*\(")
+
+
+def _assigned_loader_ops(text: str) -> Iterator[list[Any]]:
+    aliases = _ASSIGNED_LOADER.findall(text)
+    if not aliases:
+        return
+    try:
+        tree = ast.parse(textwrap.dedent(text))
+    except (SyntaxError, ValueError):
+        yield ["unsafe", ""]
+        return
+    nodes, parents, _ = _runtime_nodes_and_parents(tree)
+    for alias, loader in aliases:
+        called = False
+        for use in nodes:
+            if not (
+                isinstance(use, ast.Name)
+                and use.id == alias
+                and isinstance(use.ctx, ast.Load)
+            ):
+                continue
+            call = parents[use]
+            if not (
+                isinstance(call, ast.Call)
+                and call.func is use
+                and len(call.args) == 1
+                and not call.keywords
+                and isinstance(call.args[0], ast.Constant)
+                and isinstance(target := call.args[0].value, str)
+                and not target.startswith(".")
+                and _HOLE not in target
+                and not _IMPORT_FORMAT.search(target)
+            ):
+                yield ["unsafe", ""]
+                return
+            called = True
+            yield ["import", target]
+            if loader == "run_module":
+                yield ["import", f"{target}.__main__"]
+        if not called:
+            yield ["unsafe", ""]
+
+
+def _combined_fragment(
+    node: ast.AST,
+    parents: dict[ast.AST, ast.AST],
+    names: dict[str, list[ast.Name]],
+) -> bool:
+    """A literal call proves nothing about calls in the rest of a script."""
+    pending = [node]
+    seen: set[str] = set()
+    while pending:
+        part = pending.pop()
+        parent = parents.get(part)
+        if isinstance(parent, (ast.BinOp, ast.FormattedValue, ast.Attribute)):
+            return True
+        if isinstance(parent, (ast.List, ast.Tuple, ast.keyword, ast.Dict)):
+            pending.append(parent)
+        if (
+            isinstance(parent, ast.Call)
+            and isinstance(parent.func, ast.Attribute)
+            and parent.func.attr in {"join", "format", "format_map", "replace"}
+        ):
+            return True
+        if isinstance(parent, (ast.Assign, ast.AnnAssign)) and parent.value is part:
+            targets = (
+                parent.targets if isinstance(parent, ast.Assign) else [parent.target]
+            )
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id not in seen:
+                    seen.add(target.id)
+                    pending.extend(
+                        use
+                        for use in names.get(target.id, ())
+                        if isinstance(use.ctx, ast.Load)
+                    )
+    return False
+
+
+def _additional_script_ops(
+    node: ast.AST,
+    expanded: str,
+    parents: dict[ast.AST, ast.AST],
+    names: dict[str, list[ast.Name]],
+) -> Iterator[list[Any]]:
+    # Keep the original scan above, including its literal substitutions. Also
+    # scan without any bindings: a name might refer to a parameter, import,
+    # class attribute or a different local at the point of evaluation.
+    plain = expanded if isinstance(node, ast.Constant) else _script_text(node, None)
+    if plain != expanded and (scan := _scan_script_text(node, plain)):
+        yield from scan["ops"]
+    for text in (plain,) if plain == expanded else (plain, expanded):
+        if (
+            "import" not in text
+            and "run_module" not in text
+            and "command_handler" not in text
+        ):
+            continue
+        # A loader bound in a setup fragment can be used in another string
+        # (including an f-string or an opaque body). Do not assume a unique
+        # assignment or try to emulate Python scope rules across fragments.
+        aliases = _LOADER_ALIAS.findall(text)
+        if aliases or _ASSIGNED_LOADER.search(text):
+            # Widths, conversions and nested format fields can all disguise
+            # a target or add a second call after an apparently literal one.
+            if (
+                _HOLE in text
+                or re.search(r"[%{$]", text)
+                or _combined_fragment(node, parents, names)
+                or any(not re.search(rf"\b{alias}\s*\(", text) for alias in aliases)
+            ):
+                yield ["unsafe", ""]
+            yield from _assigned_loader_ops(text)
+
+        # Recover a leading setup placeholder and logical import lines. Strip
+        # comments only in this extra pass, never in the original source.
+        logical = _SETUP_PLACEHOLDER.sub("", re.sub(r"\\\r?\n", "", text))
+        if _PAREN_IMPORT.search(logical):
+            logical = re.sub(r"#[^\n]*", "", logical)
+            for statement in _IMPORT_STATEMENT.findall(logical):
+                if not _PAREN_IMPORT.match(statement):
+                    continue
+                try:
+                    ast.parse(_IMPORT_FORMAT.sub(_HOLE, statement))
+                except (SyntaxError, ValueError):
+                    yield ["unsafe", ""]
+        if logical != text and (scan := _scan_script_text(node, logical)):
+            yield from scan["ops"]
+
+
+def _scan_script_text(node: ast.AST, text: str) -> FileScan | None:
+    dynamic = "(" in text and any(
+        name in text for name in ("import_module", "__import__", "command_handler")
+    )
+    if not dynamic and "run_module" not in text and "import" not in text:
+        return None
+    # A setup snippet may end with a newline before the first import.
+    text = re.sub(rf"(?m)^{_HOLE}(?=(?:from|import)\s)", "", text)
+    unsafe = dynamic and isinstance(node, ast.JoinedStr)
+    try:
+        tree = ast.parse(textwrap.dedent(text))
+    except (SyntaxError, ValueError):
+        # A template or shell wrapper may still contain complete import statements.
+        unsafe |= dynamic or bool(re.search(r"\brun_module\s*\(", text))
+        tree = ast.Module(body=[], type_ignores=[])
+        for statement in _IMPORT_STATEMENT.findall(text):
+            try:
+                tree.body.extend(ast.parse(_IMPORT_FORMAT.sub(_HOLE, statement)).body)
+            except (SyntaxError, ValueError):
+                # The module name is missing or uses a placeholder we cannot parse.
+                # JavaScript's `import { name }` has a space inside the brace.
+                if re.fullmatch(r"import\s+", statement) or re.match(
+                    r"(?:from|import)\s+(?!\d)[\w.]*(?:[%$]|\{(?!\s))", statement
+                ):
+                    unsafe = True
+    if not tree.body and not unsafe:
+        return None
+    scan = scan_module(_SCRIPT, False, tree)
+    if unsafe:
+        scan["ops"].append(["unsafe", ""])
+    return scan
+
+
+def _joined_argv(node: ast.BinOp) -> list[ast.expr]:
+    argv: list[ast.expr] = []
+    pending: list[ast.expr] = [node]
+    sequence_type: type[ast.List] | type[ast.Tuple] | None = None
+    while pending:
+        part = pending.pop()
+        if isinstance(part, ast.BinOp) and isinstance(part.op, ast.Add):
+            pending.extend((part.right, part.left))
+        elif isinstance(part, (ast.List, ast.Tuple)):
+            if sequence_type is not None and type(part) is not sequence_type:
+                return []
+            sequence_type = type(part)
+            argv.extend(part.elts)
+        else:
+            return []
+    return argv
+
+
+def _computed_python_module(argv: list[ast.expr]) -> bool:
+    if len(argv) < 2:
+        return False
+    executable = argv[0]
+    if not (
+        isinstance(executable, ast.Attribute)
+        and executable.attr == "executable"
+        and isinstance(executable.value, ast.Name)
+        and executable.value.id == "sys"
+    ):
+        return False
+    arguments = iter(argv[1:])
+    opaque = False
+    for argument in arguments:
+        formatted = False
+        if isinstance(argument, ast.JoinedStr):
+            formatted = True
+            opaque = True
+            if argument.values:
+                argument = argument.values[0]
+        if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str)):
+            if formatted:
+                return True
+            opaque = True
+            continue
+        flag = argument.value
+        if formatted and not flag:
+            return True
+        if flag.startswith("--"):
+            if not formatted and flag == "--check-hash-based-pycs":
+                next(arguments, None)
+            continue
+        if not flag.startswith("-") or (flag == "-" and not formatted):
+            # This may be the value of an option held in a variable.
+            if opaque:
+                continue
+            return False
+        # Short options can be combined, as in -Im. These four take the rest
+        # of the argument, or the next one, as their value.
+        option = re.search(r"[cmWX]", flag)
+        if formatted:
+            # Interpolation can supply either -m or its attached target.
+            if option is None or option[0] == "m":
+                return True
+            continue
+        if option is None:
+            continue
+        if option[0] == "c":
+            return False
+        if option.end() < len(flag):
+            if option[0] == "m":
+                return False
+            continue
+        target = next(arguments, None)
+        if option[0] == "m":
+            # A list ending in -m gets its target from code outside the list.
+            return not (
+                isinstance(target, ast.Constant) and isinstance(target.value, str)
+            )
+    return False
+
+
 def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     package = name if is_package else name.rpartition(".")[0]
     ops: dict[tuple[str, Any], None] = {}
@@ -80,6 +459,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     strings: set[str] = set()
     nodes, parents, all_nodes = _runtime_nodes_and_parents(tree)
     shadowed_names, names_by_id = _index_name_uses(nodes, parents)
+    fragments = _literal_script_fragments(names_by_id, parents, shadowed_names)
     lazy_table: dict[str, str] = {}
     lazy_defined: list[str] = []
     authorized_lazy_call: ast.Call | None = None
@@ -92,9 +472,21 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             if sym not in lazy_table and sym != "__getattr__"
         ]
     builtin_names = {"__import__"}
-    dynamic_names: set[str] = set()
+    # The import of the loader may live in another concatenated/joined fragment.
+    dynamic_names: set[str] = {"import_module"} if name == _SCRIPT else set()
+    run_names = {"run_module"} if name == _SCRIPT else set()
     lazy_names = {"command_handler"}
     for node in nodes:
+        if (
+            name == _SCRIPT
+            and isinstance(node, ast.ImportFrom)
+            and node.module == "runpy"
+        ):
+            run_names.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "run_module"
+            )
         if isinstance(node, ast.ImportFrom) and node.module == "importlib":
             dynamic_names.update(
                 alias.asname or alias.name
@@ -113,10 +505,24 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 for alias in node.names
                 if alias.name == "command_handler"
             )
+    embedded_cli = False
     for node in nodes:
+        if isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call)):
+            for kind, value in _embedded_ops(node, parents, names_by_id, fragments):
+                if kind in {"statement", "import", "reference"} and (
+                    value.startswith("tests.") or value in CLI_BOUNDARY
+                ):
+                    embedded_cli = True
+                if kind == "bound_module":
+                    attrs = None if value[1] is None else tuple(value[1])
+                    add(kind, (value[0], attrs))
+                else:
+                    add(kind, tuple(value) if isinstance(value, list) else value)
         if isinstance(node, ast.Import):
             top_level = _is_module_level(node, parents)
             for alias in node.names:
+                if name == _SCRIPT and _HOLE in alias.name:
+                    add("unsafe")
                 add("statement", alias.name)
                 if alias.asname is not None:
                     attrs = _bound_literal_attrs(
@@ -160,6 +566,8 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             add("statement", prefix)
             for alias in node.names:
                 full = f"{prefix}.{alias.name}" if prefix else alias.name
+                if name == _SCRIPT and _HOLE in full:
+                    add("unsafe")
                 add("statement", full)
                 if prefix:
                     add("from_attr", (prefix, alias.name))
@@ -189,10 +597,41 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 and isinstance(parents.get(node), (ast.List, ast.Tuple))
             ):
                 add("reference", CLI_MAIN)
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            if _computed_python_module(node.elts):
+                add("unsafe")
+        elif isinstance(node, ast.BinOp):
+            if _computed_python_module(_joined_argv(node)):
+                add("unsafe")
         elif isinstance(node, ast.Call):
             if node is authorized_lazy_call:
                 continue
             func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr == "create_subprocess_exec"
+                or isinstance(func, ast.Name)
+                and func.id == "create_subprocess_exec"
+            ) and _computed_python_module(node.args):
+                add("unsafe")
+            if name == _SCRIPT and (
+                isinstance(func, ast.Name)
+                and func.id in run_names
+                or isinstance(func, ast.Attribute)
+                and func.attr == "run_module"
+            ):
+                module = _call_argument(node, 0, "mod_name")
+                if (
+                    isinstance(module, ast.Constant)
+                    and isinstance(module.value, str)
+                    and _HOLE not in module.value
+                    and not _IMPORT_FORMAT.search(module.value)
+                ):
+                    add("import", module.value)
+                    add("import", f"{module.value}.__main__")
+                else:
+                    add("unsafe")
+                continue
             builtin = (isinstance(func, ast.Name) and func.id in builtin_names) or (
                 isinstance(func, ast.Attribute) and func.attr == "__import__"
             )
@@ -211,6 +650,10 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             argument = _call_argument(node, 0, "module" if lazy else "name")
             if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
                 target = argument.value
+                if name == _SCRIPT and (
+                    _HOLE in target or _IMPORT_FORMAT.search(target)
+                ):
+                    add("unsafe")
                 if argument.value.startswith("."):
                     supplied = _call_argument(node, 1, "package")
                     if isinstance(supplied, ast.Constant) and isinstance(
@@ -280,7 +723,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     cli_groups: list[str] | None = None
     local_cli_wrappers: dict[str, str] = {}
     verified_cli_boundaries: list[str] = []
-    if name not in CLI_BOUNDARY:
+    if name not in CLI_BOUNDARY and not embedded_cli:
         cli_groups, local_cli_wrappers, verified_cli_boundaries = _scan_cli_groups(
             name,
             package,

@@ -191,13 +191,28 @@ def _strip_interval_argv(args: list[str]) -> list[str]:
 
 _RETAINED_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
-        "microarray": frozenset({"make", "compare", "merge", "liftover", "identify"}),
+        "microarray": frozenset(
+            {"make", "compare", "merge", "liftover", "identify", "to-vcf"}
+        ),
+    }
+)
+# Retired names that are now groups. Only the word right after one is a
+# subcommand: `library facts --workspace DIR set` is still a retired form.
+_CURRENT_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "library examples": frozenset({"list", "get", "remove"}),
+        "library facts": frozenset({"show", "set", "unset", "detect-sex"}),
+        "lookup": frozenset({"variant", "gene"}),
+        "report": frozenset({"make", "diff", "hirisplex-s"}),
     }
 )
 
 _REWRITTEN_SUBCOMMANDS: Mapping[tuple[str, str], str] = MappingProxyType(
     {
         ("info", "chip"): "microarray identify",
+        # `library facts --workspace DIR set ...` was accepted before #3074.
+        ("library facts", "set"): "library facts set",
+        ("library facts", "unset"): "library facts unset",
     }
 )
 
@@ -250,6 +265,7 @@ _VALUE_OPTIONS = frozenset(
         "--working-copy-dir",
         "--working-copy-idle-hours",
         "--working-copy-max-size",
+        "--workspace",
     }
 )
 
@@ -273,6 +289,8 @@ def _find_subcommand_index(
 
 
 def _has_retained_subcommand(old: str, args: Sequence[str]) -> bool:
+    if args and args[0] in _CURRENT_SUBCOMMANDS.get(old, ()):
+        return True
     retained = _RETAINED_SUBCOMMANDS.get(old)
     if not retained:
         return False
@@ -325,6 +343,162 @@ def _vcf_info_argv(args: list[str]) -> list[str]:
             rewritten.append(arg)
         index += 1
     return rewritten
+
+
+_EXAMPLE_MODES = ("download", "install", "delete")
+_EXAMPLE_LOCATIONS = frozenset({"mygenomes_library", "ref"})
+_EXAMPLE_FIELDS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "list": _EXAMPLE_LOCATIONS | {"tag", "test_genome"},
+        "get": _EXAMPLE_LOCATIONS
+        | {
+            "all",
+            "aspera_key",
+            "dry_run",
+            "example_ids",
+            "force",
+            "method",
+            "starter",
+            "tag",
+            "test_genome",
+        },
+        "remove": _EXAMPLE_LOCATIONS | {"test_genome"},
+    }
+)
+_EXAMPLE_VALUE_FLAGS = frozenset(
+    {"--tag", "--method", "--aspera-key", "--mygenomes-library"}
+)
+_EXAMPLE_GET_FLAGS = frozenset({"--all", "--force", "--dry-run", "--starter"})
+_DENSE_SA_BUILD_FIELDS = frozenset(
+    {
+        "aligner",
+        "delete",
+        "download",
+        "interval",
+        "list",
+        "list_files",
+        "preset",
+        "threads",
+    }
+)
+
+
+def _example_verb(
+    current: str, *, test_genome: bool, download: bool, install: bool, delete: bool
+) -> str:
+    if test_genome:
+        return "remove" if delete else "get" if install else current
+    return "get" if download else current
+
+
+def _current_request(command: str, params: object) -> tuple[str, dict[str, Any]] | None:
+    """Resolve the mode flags #3074 retired into the command that replaced them."""
+    if not isinstance(params, dict):
+        return None
+    updated = dict(params)
+    if command in ("library examples list", "library examples get"):
+        modes = {name: bool(updated.pop(name, False)) for name in _EXAMPLE_MODES}
+        test_genome = bool(updated.get("test_genome"))
+        verb = _example_verb(
+            command.rpartition(" ")[2], test_genome=test_genome, **modes
+        )
+        for name in _EXAMPLE_FIELDS["get"] - _EXAMPLE_FIELDS[verb]:
+            updated.pop(name, None)
+        if verb == "get" and not any(
+            updated.get(name)
+            for name in ("example_ids", "tag", "all", "starter", "test_genome")
+        ):
+            updated["starter"] = True
+        command = f"library examples {verb}"
+    elif command == "ref index":
+        listing = updated.get("list") or updated.get("list_files")
+        if updated.get("dense_sa") and (listing or updated.get("delete")):
+            command = "ref list" if listing else "ref remove"
+            for name in _DENSE_SA_BUILD_FIELDS:
+                updated.pop(name, None)
+        else:
+            for name in ("list", "list_files", "delete"):
+                updated.pop(name, None)
+    elif command == "library remove" and "delete_outputs" in updated:
+        updated["remove_outputs"] = updated.pop("delete_outputs")
+    return (command, updated) if updated != params else None
+
+
+def _current_argv(argv: list[str], *, renamed: bool) -> list[str] | None:
+    """``_current_request`` for a command line; None when it is current.
+
+    ``renamed`` says the command itself was retired, so a download without a
+    target meant the starter set rather than a mistake."""
+    options, separator, rest = argv, [], []
+    if "--" in argv:
+        end = argv.index("--")
+        options, separator, rest = argv[:end], ["--"], argv[end + 1 :]
+    if options[:3] in (["library", "examples", "list"], ["library", "examples", "get"]):
+        flags = options[3:]
+        verb = _example_verb(
+            options[2],
+            test_genome="--test-genome" in flags,
+            download="--download" in flags,
+            install="--install" in flags,
+            delete="--delete" in flags,
+        )
+        kept = [f for f in flags if f not in ("--download", "--install", "--delete")]
+        if verb != "get":
+            kept = _strip_value_flag_argv(
+                kept, {"--method", "--aspera-key"}, _EXAMPLE_GET_FLAGS
+            )
+        elif (
+            (renamed or kept != flags)
+            and "--test-genome" not in kept
+            and not _names_examples(kept)
+            and not rest
+        ):
+            kept.append("--starter")
+        updated = ["library", "examples", verb, *kept]
+    elif options[:2] == ["ref", "index"] and "--dense-sa" in options:
+        if "--list" not in options and "--delete" not in options:
+            return None
+        verb = "list" if "--list" in options else "remove"
+        updated = [
+            "ref",
+            verb,
+            *_strip_value_flag_argv(
+                options[2:],
+                {"--interval", "--aligner", "--preset"},
+                {"--list", "--delete", "--download", "--no-download"},
+            ),
+        ]
+    elif options[:2] == ["library", "remove"]:
+        updated = [
+            "--remove-outputs" if arg == "--delete-outputs" else arg for arg in options
+        ]
+    else:
+        return None
+    return [*updated, *separator, *rest] if updated != options else None
+
+
+def _names_examples(flags: Sequence[str]) -> bool:
+    """Whether ``library examples get`` options select what to download."""
+    index = 0
+    while index < len(flags):
+        flag = flags[index]
+        if flag in ("--all", "--starter", "--tag") or flag.startswith("--tag="):
+            return True
+        if not flag.startswith("-"):
+            return True
+        takes_value = flag in _EXAMPLE_VALUE_FLAGS or flag in _VALUE_OPTIONS
+        index += 2 if takes_value else 1
+    return False
+
+
+def _rewrite_producer_name(
+    producer: dict[str, Any], renamed: Mapping[str, str]
+) -> bool:
+    """Rename the command that made a file; only a download made example files."""
+    changed = _rewrite_name_field(producer, renamed)
+    if changed and producer["command"] == "library examples list":
+        producer["command"] = "library examples get"
+    return changed
 
 
 def _is_legacy_vcf_info(command: str) -> bool:
@@ -802,6 +976,20 @@ def _renamed_argv(old: str, new: str) -> list[str]:
 
 
 def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool:
+    changed = _rewrite_retired_op(mapping, renamed_ops)
+    op = mapping.get("op")
+    if isinstance(op, str) and (
+        current := _current_request(op.replace("/", " "), mapping.get("params", {}))
+    ):
+        mapping["op"] = current[0].replace(" ", "/")
+        mapping["params"] = current[1]
+        changed = True
+    return changed
+
+
+def _rewrite_retired_op(
+    mapping: dict[str, Any], renamed_ops: Mapping[str, str]
+) -> bool:
     old = mapping.get("op")
     if not isinstance(old, str):
         return False
@@ -840,6 +1028,21 @@ def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool
 def _rewrite_command_prefix(
     value: str, renamed_commands: Mapping[str, str]
 ) -> str | None:
+    rewritten = _rewrite_retired_prefix(value, renamed_commands)
+    text = value if rewritten is None else rewritten
+    prefix = "wgsextract " if text.startswith("wgsextract ") else ""
+    with contextlib.suppress(ValueError):
+        argv = _current_argv(
+            shlex.split(text[len(prefix) :]), renamed=rewritten is not None
+        )
+        if argv is not None:
+            return f"{prefix}{shlex.join(argv)}"
+    return rewritten
+
+
+def _rewrite_retired_prefix(
+    value: str, renamed_commands: Mapping[str, str]
+) -> str | None:
     prefix = "wgsextract " if value.startswith("wgsextract ") else ""
     body = value[len(prefix) :]
     if body == "ref status" or (
@@ -863,7 +1066,7 @@ def _rewrite_command_prefix(
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
             args = body[len(old) :]
-            if old in _RETAINED_SUBCOMMANDS or any(
+            if old in {*_RETAINED_SUBCOMMANDS, *_CURRENT_SUBCOMMANDS} or any(
                 parent == old for parent, _ in _REWRITTEN_SUBCOMMANDS
             ):
                 try:
@@ -985,6 +1188,16 @@ def _rewrite_step_argv(
 ) -> list[str] | None:
     if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
         return None
+    rewritten = _rewrite_retired_step_argv(argv, renamed_commands)
+    current = _current_argv(
+        argv if rewritten is None else rewritten, renamed=rewritten is not None
+    )
+    return rewritten if current is None else current
+
+
+def _rewrite_retired_step_argv(
+    argv: list[str], renamed_commands: Mapping[str, str]
+) -> list[str] | None:
     if argv[:2] == ["ref", "status"]:
         return _rewrite_legacy_ref_status_argv(argv[2:])
     for target in set(renamed_commands.values()):
@@ -1066,8 +1279,35 @@ def _rewrite_step_journal(
                     output.get("result_producer") if isinstance(output, dict) else None
                 )
                 if isinstance(producer, dict):
-                    changed |= _rewrite_name_field(producer, renamed_commands)
+                    changed |= _rewrite_producer_name(producer, renamed_commands)
     return changed
+
+
+def _resolve_result_mode(document: dict[str, Any], old: str) -> bool:
+    """Apply ``_current_request`` to a result's command and provenance."""
+    provenance = document.get("provenance")
+    if not isinstance(provenance, dict):
+        return False
+    command = document["command"]
+    if isinstance(params := provenance.get("params"), dict):
+        current = _current_request(command, params)
+        if current is None:
+            return False
+        document["command"], provenance["params"] = current
+        return True
+    argv = provenance.get("argv")
+    if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
+        return False
+    words = old.split()
+    tail = argv[len(words) :] if argv[: len(words)] == words else argv
+    renamed = _renamed_argv(old, command)
+    resolved = _current_argv([*renamed, *tail], renamed=old != command)
+    if resolved is None:
+        return False
+    size = 3 if resolved[:2] == ["library", "examples"] else 2
+    # The argv keeps the old spelling as history, so it resolves again every time.
+    document["command"] = " ".join(resolved[:size])
+    return bool(document["command"] != command)
 
 
 def _rewrite_result_dict(
@@ -1154,6 +1394,8 @@ def _rewrite_result_dict(
                 params = _rewritten_params(old, provenance.get("params"))
                 if params is not None:
                     provenance["params"] = params
+    if isinstance(old, str):
+        changed |= _resolve_result_mode(document, old)
 
     run = document.get("run")
     children = run.get("children") if isinstance(run, dict) else None
@@ -1169,7 +1411,7 @@ def _rewrite_result_dict(
         for entry in entries:
             artifact = entry.get("artifact") if isinstance(entry, dict) else None
             producer = artifact.get("producer") if isinstance(artifact, dict) else None
-            if isinstance(producer, dict) and _rewrite_name_field(
+            if isinstance(producer, dict) and _rewrite_producer_name(
                 producer, renamed_commands
             ):
                 changed = True
@@ -1310,6 +1552,18 @@ def _cohort_result_bindings(document: dict[str, Any]) -> Iterator[dict[str, Any]
         yield result_binding
 
 
+def _leads_to(digests: Mapping[str, str], start: str, goal: str) -> bool:
+    """Whether recorded rewrites, possibly from several migrations, turn the
+    file whose digest was ``start`` into the one whose digest is ``goal``."""
+    seen: set[str] = set()
+    while start in digests and start not in seen:
+        seen.add(start)
+        start = digests[start]
+        if start == goal:
+            return True
+    return False
+
+
 def _rewrite_cohort_bindings(
     cohort_path: Path,
     document: dict[str, Any],
@@ -1349,16 +1603,17 @@ def _rewrite_cohort_bindings(
         target_key = _path_parts(target)
         if target_key in rewritten_by_path:
             old_sha, new_sha = rewritten_by_path[target_key]
-            if recorded_sha == old_sha:
+            if recorded_sha == old_sha or _leads_to(
+                prior_digests, recorded_sha, old_sha
+            ):
                 binding["sha256"] = new_sha
                 changed = True
         elif recorded_sha in prior_digests:
-            expected_new = prior_digests[recorded_sha]
             actual_sha, unreadable = _file_sha256_checked(target)
             if unreadable:
                 had_unreadable_target = True
-            elif actual_sha == expected_new:
-                binding["sha256"] = expected_new
+            elif actual_sha and _leads_to(prior_digests, recorded_sha, actual_sha):
+                binding["sha256"] = actual_sha
                 changed = True
     return changed, had_unreadable_target
 

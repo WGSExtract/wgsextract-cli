@@ -11,7 +11,7 @@ import (
 func TestCoverageAndSexEnrichmentRespectsDeclaredOverride(t *testing.T) {
 	t.Parallel()
 
-	root := t.TempDir()
+	root := realTempDir(t)
 	// 1. Plain allowed-path folder "byron" (no genome-config.toml, no wgsextract.sample.toml)
 	byronDir := filepath.Join(root, "byron")
 	byronBam := filepath.Join(byronDir, "byron.bam")

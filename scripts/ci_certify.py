@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import platform
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -16,12 +18,14 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.ci_certifications import (  # noqa: E402
+    MACOS_PR_JOBS,
     RELEASE_MACOS,
     RELEASE_TAG_PATTERN,
     WRITERS,
@@ -44,16 +48,45 @@ from scripts.ci_changes import (  # noqa: E402
 )
 from scripts.ci_optional_tools import SUITES, selected_suites  # noqa: E402
 from scripts.ci_select_tests import ci_test_targets, os_selection, select_tests  # noqa: E402
+from scripts.ci_worker_lease import leased_test_memory  # noqa: E402
+
+
+def windows_architecture() -> ModuleType:
+    """Load the check beside this certifier, not from the installed package.
+
+    A trusted certifier can run from another checkout, where the package is the
+    PR head's: it may be older, and must not supply its own host check.
+    """
+    path = (
+        Path(__file__)
+        .resolve()
+        .parents[1]
+        .joinpath("src", "wgsextract_cli", "core", "windows_arm64.py")
+    )
+    spec = importlib.util.spec_from_file_location("_certifier_windows_arm64", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def host_platform() -> str:
     system = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(
         platform.system()
     )
+    if system == "windows":
+        try:
+            machine = windows_architecture().native_windows_python_machine()
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Cannot certify on this Windows host: {error}") from error
+        if machine != 0x8664:
+            raise ValueError("Unsupported certification host")
+        return "windows-x64"
+
     arch = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
         platform.machine().lower()
     )
-    if not system or not arch or (system == "windows" and arch != "x64"):
+    if not system or not arch:
         raise ValueError("Unsupported certification host")
     return f"{system}-{arch}"
 
@@ -166,12 +199,13 @@ def layer_command_env(
     every subprocess they spawn see only the checkout under test.
     """
     env = dict(os.environ if base_env is None else base_env)
-    blocked = {
-        *ISOLATED_PYTHON_ENV_VARS,
-        *(("PYTEST_ADDOPTS",) if clean_pytest_env else ()),
-    }
     for key in list(env):
-        if (key.upper() if sys.platform == "win32" else key) in blocked:
+        normalized = key.upper() if sys.platform == "win32" else key
+        if normalized in ISOLATED_PYTHON_ENV_VARS or (
+            clean_pytest_env
+            and normalized.startswith("PYTEST_")
+            and normalized != "PYTEST_XDIST_AUTO_NUM_WORKERS"
+        ):
             del env[key]
     if name in {"macos-arm64", "linux-arm64"} and "tests/test_imputation.py" in command:
         # Imputation must use the verified package, not a GLIMPSE2
@@ -194,11 +228,49 @@ def format_layer_summary(host: str, count: int, duration: int, digest: str) -> s
     return f"{host[:25]} {count} pytest {duration}s sha256:{digest}"
 
 
+def pytest_worker_options(
+    command: list[str], workers: int | None, env: Mapping[str, str]
+) -> list[str]:
+    """Keep pytest flags ahead of certification, environment and default counts."""
+    options = [*shlex.split(env.get("PYTEST_ADDOPTS", "")), *command]
+    count: str | None = None
+    maximum: str | None = None
+    for index, option in enumerate(options):
+        value: str | None = None
+        if option in {"-n", "--numprocesses"} and index + 1 < len(options):
+            value = options[index + 1]
+        elif option.startswith("--numprocesses="):
+            value = option.partition("=")[2]
+        elif option.startswith("-n") and not option.startswith("--"):
+            value = option[2:]
+        # Task defaults such as test-ci's -n logical must not erase a numeric
+        # PYTEST_ADDOPTS choice. Later numeric command options still win.
+        if value is not None and value not in {"auto", "logical"}:
+            count = value
+        if option == "--maxprocesses" and index + 1 < len(options):
+            maximum = options[index + 1]
+        elif option.startswith("--maxprocesses="):
+            maximum = option.partition("=")[2]
+    if count is None:
+        # A lease's own core count is a default, not a choice: leave it to the
+        # suite, which also fits it to the leased memory (#2977).
+        if workers is None and leased_test_memory(env) is None:
+            try:
+                workers = int(env.get("PYTEST_XDIST_AUTO_NUM_WORKERS", ""))
+            except ValueError:
+                pass
+        count = str(workers) if workers is not None else "logical"
+        if workers is None and maximum is None:
+            maximum = "4"
+    # Repeat explicit settings after the task's own command-line defaults.
+    return ["-n", count, *(["--maxprocesses", maximum] if maximum is not None else [])]
+
+
 def run_layer_result(
     name: str,
     commands: list[list[str]],
     sha: str,
-    workers: int,
+    workers: int | None,
     *,
     stream_output: bool = False,
     clean_pytest_env: bool = False,
@@ -254,12 +326,14 @@ def run_layer_result(
             no_skips = pytest_command and any(
                 suite in command for suite in NO_SKIPS_SUITES
             )
+            env = layer_command_env(
+                name, command, clean_pytest_env=clean_pytest_env or no_skips
+            )
             if pytest_command:
                 xml.unlink(missing_ok=True)
                 command = [
                     *command,
-                    "-n",
-                    str(workers),
+                    *pytest_worker_options(command, workers, env),
                     f"--junitxml={xml}",
                     f"--basetemp={pytest_basetemp(directory, sha, name, index)}",
                 ]
@@ -279,9 +353,6 @@ def run_layer_result(
             stream.write(f"\n$ {json.dumps(command)} (cwd={cwd or '.'})\n")
             stream.flush()
             print(f"{name}: {' '.join(command[:7])}", flush=True)
-            env = layer_command_env(
-                name, command, clean_pytest_env=clean_pytest_env or no_skips
-            )
             try:
                 if stream_output:
                     with subprocess.Popen(
@@ -357,7 +428,7 @@ def run_layer(
     name: str,
     commands: list[list[str]],
     sha: str,
-    workers: int,
+    workers: int | None,
     *,
     stream_output: bool = False,
     clean_pytest_env: bool = False,
@@ -750,7 +821,7 @@ def validate_release_tag(repository: str, tag: str, sha: str) -> None:
 
 
 def run_release_suite(
-    sha: str, workers: int, *, stream_output: bool = False
+    sha: str, workers: int | None, *, stream_output: bool = False
 ) -> tuple[str, str]:
     validate_host_prerequisites()
     validate_environments(
@@ -789,7 +860,7 @@ def run_release_suite(
 
 def certify_release_tag(
     tag: str,
-    workers: int,
+    workers: int | None,
     *,
     remote: str | None = None,
     remote_config: Path = Path("config.toml"),
@@ -856,6 +927,12 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--platform-only", action="store_true")
     mode.add_argument("--generic-only", action="store_true")
+    parser.add_argument(
+        "--builds",
+        choices=MACOS_PR_JOBS,
+        nargs="+",
+        help="Certify these macOS PR jobs; add --platform-only for the native test lane.",
+    )
     mode.add_argument(
         "--release-tag",
         metavar="vX.Y.Z",
@@ -868,8 +945,18 @@ def main() -> None:
         action="store_true",
         help="For a remote run, refuse missing prepared inputs instead of provisioning.",
     )
-    parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        choices=range(1, 5),
+        default=None,
+        help="Force this worker count; default: memory-aware, up to four on the execution host.",
+    )
     args = parser.parse_args()
+    if args.builds and (
+        not args.remote or args.prepared_only or args.generic_only or args.release_tag
+    ):
+        parser.error("--builds requires --remote and a fresh build")
     if args.release_tag:
         if args.prepared_only:
             parser.error("--release-tag always requires prepared CLI environments")
@@ -887,6 +974,12 @@ def main() -> None:
         certify_remote(repository, pr, sha, args)
         return
     host = host_platform()
+    if host == RELEASE_MACOS and not args.generic_only:
+        hint = "Use --remote macos-arm64 --platform-only for native Mac checks."
+        if args.platform_only:
+            parser.error(hint)
+        print(f"Running generic checks only. {hint}", file=sys.stderr)
+        args.generic_only = True
     subprocess.run(["git", "fetch", "origin", pr["base"]["sha"]], check=True)
     head = head_selection(pr["base"]["sha"], sha, host)
     layers = {}
@@ -924,7 +1017,9 @@ def main() -> None:
                     optional_tests=head.optional_tests,
                 )
             )
-            summary, log = run_layer(name, commands, sha, args.workers)
+            summary, log = run_layer(
+                name, commands, sha, args.workers, clean_pytest_env=True
+            )
             validate_head(
                 gh_api(f"repos/{repository}/pulls/{pr['number']}"), sha, repository
             )

@@ -1,4 +1,4 @@
-import { localViewerFiles, localViewerLocus, ViewerFileError, viewerNavigationCopy, type LocalViewerFiles } from "../../../shared/genome-viewer.js";
+import { viewerRequestProblem, localViewerFiles, localViewerLocus, ViewerFileError, viewerNavigationCopy, type LocalViewerFiles } from "../../../shared/genome-viewer.js";
 import { addLibraryTrack, listLibraryTracks, lookupLibraryRsid, releaseLibraryViewer, requestLibraryViewer, type LibraryTrackGroup } from "./genome-viewer-library.js";
 import type { StringMap } from "../../../shared/types.js";
 import { genomeViewerLabels } from "./genome-viewer-labels.js";
@@ -75,8 +75,10 @@ let managedTracks: ManagedTrackEntry[] = [];
 let loadedTrackPaths = new Set<string>();
 let trackCounter = 0;
 let cachedLibraryGroups: LibraryTrackGroup[] = [];
+let cachedLibraryTruncated = false;
 let currentPrimaryPath = "";
 let currentExtraTrackPaths: string[] = [];
+let setRemoteViewerBusy: ((busy: boolean) => void) | undefined;
 // A result row's build holds only for the file and position it opened with; editing either drops it.
 let requiredBuild = "";
 const root = document.querySelector<HTMLElement>("#genome-viewer");
@@ -184,6 +186,7 @@ try {
         <div class="viewer-dialog-body">
           <input type="search" data-dialog-filter class="viewer-dialog-filter" placeholder="${escapeAttribute(text("addTrackFilter"))}" autocomplete="off" spellcheck="false">
           <p data-dialog-error class="inline-error" role="alert" hidden></p>
+          <p data-library-incomplete role="status" hidden></p>
           <div data-dialog-list class="viewer-dialog-groups"></div>
         </div>
         <div class="viewer-dialog-footer">
@@ -240,7 +243,7 @@ try {
 function bindManualForms(root: HTMLElement, labels: Awaited<ReturnType<typeof genomeViewerLabels>>, navigation: HTMLFormElement, host: HTMLElement) {
     const filesForm = required<HTMLFormElement>("[data-files]");
     const libraryForm = required<HTMLFormElement>("[data-library]");
-    bindRemoteViewer(root, text, status, async (session) => {
+    setRemoteViewerBusy = bindRemoteViewer(root, text, status, async (session) => {
         currentPrimaryPath = "";
         currentExtraTrackPaths = [];
         await openTracks(session.files, session.locus, navigation, host);
@@ -343,9 +346,23 @@ function required<T extends Element>(selector: string): T {
     return element;
 }
 
+function showViewerProblem(element: HTMLElement, key: string, fileName = "") {
+    element.textContent = text(key).replace("%{file}", fileName);
+    if (key !== "setupRequired") return;
+    const link = document.createElement("a");
+    link.textContent = text("openSetup");
+    link.href = new URLSearchParams(location.search).get("from") === "next" || location.pathname === "/viewer/context" ? "/next/setup" : "/classic/?setup=1";
+    link.addEventListener("click", event => {
+        if (window.parent === window) return;
+        event.preventDefault();
+        window.parent.postMessage({ type: "genomeViewerSetup" }, location.origin);
+    });
+    element.append(" ", link);
+}
+
 function status(key: string, isError = false, fileName = "") {
     const element = required<HTMLElement>("[data-viewer-status]");
-    element.textContent = text(key).replace("%{file}", fileName);
+    showViewerProblem(element, key, fileName);
     element.classList.toggle("inline-error", isError);
     element.setAttribute("role", isError ? "alert" : "status");
 }
@@ -406,15 +423,16 @@ async function openLibrary(form: HTMLFormElement, navigation: HTMLFormElement, h
         currentExtraTrackPaths = [...extraTracks];
         await openTracks(result.files, result.locus, navigation, host, result.id);
         window.scrollTo({ top: 0 });
-    } catch {
-        status("libraryUnavailable", true);
+    } catch (error) {
+        status(viewerRequestProblem(error, "libraryUnavailable").problem, true);
     } finally {
         setBusy(false);
     }
 }
 
 function setBusy(busy: boolean) {
-    root?.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement>("form input, form button, form textarea").forEach((element) => { element.disabled = busy; });
+    root?.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement>("form:not([data-remote-form]) :is(input, button, textarea)").forEach((element) => { element.disabled = busy; });
+    setRemoteViewerBusy?.(busy);
 }
 
 async function openTracks(files: LocalViewerFiles<File | string>, locus: string, navigation: HTMLFormElement, host: HTMLElement, sessionID?: string) {
@@ -906,7 +924,7 @@ function addTrackDialogText() {
         title: text("addTrackTitle"),
         filterPlaceholder: text("addTrackFilter"),
         loading: text("addTrackLoading"),
-        empty: text("addTrackEmpty"),
+        empty: text(cachedLibraryTruncated ? "addTrackNotListed" : "addTrackEmpty"),
         loaded: text("addTrackLoaded"),
         onlineOnly: text("addTrackOnlineOnly"),
         needsFix: text("addTrackNeedsFix"),
@@ -920,6 +938,14 @@ function bindTrackBarControls() {
     const filterInput = dialog?.querySelector<HTMLInputElement>("[data-dialog-filter]");
     const listContainer = dialog?.querySelector<HTMLElement>("[data-dialog-list]");
     const dialogError = dialog?.querySelector<HTMLElement>("[data-dialog-error]");
+    const incompleteNotice = dialog?.querySelector<HTMLElement>("[data-library-incomplete]");
+    const setLibraryTruncated = (truncated: boolean) => {
+        cachedLibraryTruncated = truncated;
+        if (incompleteNotice) {
+            incompleteNotice.hidden = !truncated;
+            incompleteNotice.textContent = truncated ? text("addTrackIncomplete") : "";
+        }
+    };
 
     bar?.addEventListener("click", (event) => {
         const toggleBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-track-toggle]") : null;
@@ -935,6 +961,7 @@ function bindTrackBarControls() {
         }
         const addBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-add-track]") : null;
         if (addBtn && dialog && listContainer) {
+            setLibraryTruncated(false);
             if (dialogError) {
                 dialogError.textContent = "";
                 dialogError.hidden = true;
@@ -946,10 +973,12 @@ function bindTrackBarControls() {
             void listLibraryTracks()
                 .then((res) => {
                     cachedLibraryGroups = res.groups ?? [];
+                    setLibraryTruncated(res.truncated === true);
                     renderLibraryTrackList(listContainer, cachedLibraryGroups, loadedTrackPaths, filterInput?.value ?? "", addTrackDialogText());
                 })
                 .catch(() => {
                     cachedLibraryGroups = [];
+                    setLibraryTruncated(false);
                     renderLibraryTrackList(listContainer, [], loadedTrackPaths, "", addTrackDialogText());
                 });
         }
@@ -987,7 +1016,7 @@ function bindTrackBarControls() {
                 if ("problem" in result) {
                     pickBtn.disabled = false;
                     if (dialogError) {
-                        dialogError.textContent = text(result.problem).replace("%{file}", result.fileName ?? "");
+                        showViewerProblem(dialogError, result.problem, result.fileName ?? "");
                         dialogError.hidden = false;
                     }
                     return;
@@ -1008,11 +1037,11 @@ function bindTrackBarControls() {
                 reapplyHeightResize?.();
                 dialog.close();
             })
-            .catch(() => {
+            .catch((error) => {
                 if (activeSessionID !== reqSessionID || browser !== reqBrowser) return;
                 pickBtn.disabled = false;
                 if (dialogError) {
-                    dialogError.textContent = text("loadFailed");
+                    showViewerProblem(dialogError, viewerRequestProblem(error, "loadFailed").problem);
                     dialogError.hidden = false;
                 }
             });

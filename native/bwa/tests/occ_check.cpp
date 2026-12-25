@@ -1,4 +1,4 @@
-/* bwt_occ4() and bwt_2occ4() (occ_oracle.c.in) must return the counts of each
+/* wgse_locate_occ(), bwt_occ4() and bwt_2occ4() (occ_oracle.c.in) must return the counts of each
  * base up to k: checked against counting a random BWT directly, for every k
  * (including -1 and those around the primary row and block edges) and for
  * pairs in the same and in different occurrence blocks. */
@@ -40,6 +40,7 @@ int main(int argc, char **argv)
 			++c[s[i]];
 			memcpy(want[i + 1].data(), c, sizeof(c)); /* want[x + 1]: counts of s[0..x] */
 		}
+		for (int base = 0; base < 4; ++base) bwt.L2[base + 1] = bwt.L2[base] + c[base];
 	}
 	/* The counts bwt_occ4(k) returns: of s[0..k - (k >= primary)], none for k == -1. */
 #define WANT(k) ((k) == (bwtint_t)-1 ? want[0].data() : want[(k) - ((k) >= bwt.primary) + 1].data())
@@ -48,6 +49,11 @@ int main(int argc, char **argv)
 		bwt_occ4(&bwt, i, got);
 		bad += memcmp(got, WANT(i), sizeof(got)) != 0;
 		++checked;
+		for (ubyte_t base = 0; base < 4; ++base) {
+			const bwtint_t count = wgse_locate_occ(&bwt, i, base);
+			bad += count != WANT(i)[base] || count != bwt_occ(&bwt, i, base);
+			++checked;
+		}
 	}
 	for (j = 0; j < 2000000; ++j) {
 		bwtint_t k = rnd() % (n + 2) - 1, l = rnd() % 4 ? k + rnd() % 300 : rnd() % (n + 1), gk[4], gl[4];

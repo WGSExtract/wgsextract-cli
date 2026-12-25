@@ -20,6 +20,9 @@ const (
 	winNtFileReadAttributes uint32 = 0x00000080
 	winNtDirReadAccess      uint32 = winNtSynchronize | winNtFileListDirectory | winNtFileTraverse | winNtFileReadAttributes
 
+	// STATUS_REPARSE_POINT_ENCOUNTERED: OBJ_DONT_REPARSE stopped at a link.
+	ntStatusReparsePointEncountered uint32 = 0xC000050B
+
 	// Win32 reparse tag constants (<winnt.h>).
 	winReparseTagNameSurrogateBit uint32 = 0x20000000
 	winReparseTagMountPoint       uint32 = 0xA0000003
@@ -102,4 +105,45 @@ func parseWindowsLocalDirPath(raw string) (anchor string, segments []string, err
 		segments = append(segments, seg)
 	}
 	return anchor, segments, nil
+}
+
+// windowsDriveDeviceRoot returns the root folder of the volume device a drive
+// letter maps to (`\Device\HarddiskVolume2` gives `\Device\HarddiskVolume2\`).
+// Only a single device name is accepted: SUBST drives (`\??\C:\folder`) and
+// network redirectors map to a longer path that may itself cross a link.
+func windowsDriveDeviceRoot(target string) (string, bool) {
+	name, ok := strings.CutPrefix(target, `\Device\`)
+	if !ok || name == "" || strings.ContainsAny(name, "\\/:;\x00") {
+		return "", false
+	}
+	return target + `\`, true
+}
+
+// openWindowsDriveAnchor opens a drive root (`C:\`) without following links.
+//
+// `\??\C:` is itself an Object Manager symbolic link to the volume device.
+// Windows Server 2019 and Windows 10 1809 (build 17763) count that as a reparse
+// under OBJ_DONT_REPARSE and refuse every drive-letter path. Only then, look up
+// the device and open its root with the same flag, so links stay refused.
+//
+// open must always apply OBJ_DONT_REPARSE, and returns the raw NTSTATUS.
+func openWindowsDriveAnchor[H any](
+	anchor string,
+	open func(ntPath string) (h H, status uint32, err error),
+	queryDevice func(drive string) (string, error),
+) (H, error) {
+	h, status, err := open(`\??\` + anchor)
+	if err == nil || status != ntStatusReparsePointEncountered {
+		return h, err
+	}
+	target, queryErr := queryDevice(strings.TrimSuffix(anchor, `\`))
+	if queryErr != nil {
+		return h, err
+	}
+	deviceRoot, ok := windowsDriveDeviceRoot(target)
+	if !ok {
+		return h, err
+	}
+	h, _, err = open(deviceRoot)
+	return h, err
 }

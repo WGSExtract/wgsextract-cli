@@ -317,7 +317,7 @@ def run_clinvar(params: _DataOp, *, delete: bool = False) -> None:
 
 def run_dbsnp(params: _DataOp, *, delete: bool = False) -> None:
     reflib = _library(params.ref)
-    builds = (params.build,) if params.build else ("hg38", "hg19")
+    builds = (params.build,) if params.build else dbsnp.DBSNP_BUILDS
     label = f"dbSNP common rsIDs ({', '.join(builds)})"
     if delete:
         removed = library_removal.remove_dbsnp(reflib, builds)
@@ -682,7 +682,7 @@ def remove_library_dataset(params: DataRemoveParams) -> None:
     elif ds == "clinvar":
         _delete_resource(reflib, "clinvar", "ClinVar")
     elif ds == "dbsnp":
-        dbsnp_builds = (params.build,) if params.build else ("hg38", "hg19")
+        dbsnp_builds = (params.build,) if params.build else dbsnp.DBSNP_BUILDS
         label = f"dbSNP common rsIDs ({', '.join(dbsnp_builds)})"
         removed = library_removal.remove_dbsnp(reflib, dbsnp_builds)
         current_result().add_metrics(deleted=len(removed))

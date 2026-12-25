@@ -1850,6 +1850,42 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
   );
 
   test(
+    "#3033: no stylesheet is loading when parsing ends, so WebKit leaves focus alone while the address has a #section",
+    { timeout: 45_000 },
+    async (t) => {
+      const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+      await page.route("**/next/assets/*.css", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await route.continue();
+      });
+      await page.addInitScript(() => {
+        document.addEventListener("DOMContentLoaded", () => {
+          globalThis.__stylesLoadingAfterParse = [...document.querySelectorAll('link[rel="stylesheet"]')]
+            .filter((link) => !link.sheet)
+            .map((link) => new URL(link.href).pathname);
+        });
+      });
+      await page.goto(`${url}/next/settings#network`, { waitUntil: "domcontentloaded" });
+      assert.deepEqual(await page.evaluate(() => globalThis.__stylesLoadingAfterParse), []);
+      await page.waitForFunction(() => document.activeElement?.id === "network-title");
+
+      const field = page.locator("section#network input").first();
+      await field.focus();
+      await page.evaluate(async () => {
+        const style = document.createElement("style");
+        style.textContent = ".issue-3033 { color: inherit; }";
+        document.head.append(style);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      });
+      assert.equal(
+        await field.evaluate((element) => element === document.activeElement),
+        true,
+        "Adding styles must not take focus from the field in use"
+      );
+    }
+  );
+
+  test(
     "Direct Report issue opens /next/report-issue with local screenshots, open-failure recovery, and legacy #report-issue redirect",
     { timeout: 60_000 },
     async (t) => {

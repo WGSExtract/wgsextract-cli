@@ -428,7 +428,7 @@ def _run_gatk(
             raise UsageError(
                 f"GATK {'.'.join(match.groups())} cannot read CRAM 3.1 directly; "
                 "GATK 4.7 or newer can. Upgrade GATK, install rgatk (`wgsextract "
-                "tools install rgatk`), use --output-profile calling when aligning, "
+                "tools get rgatk`), use --output-profile calling when aligning, "
                 "convert to BAM, or pass --region for automatic regional conversion."
             )
     if sys.platform == "win32" and not is_rgatk:

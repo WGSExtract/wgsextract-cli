@@ -32,8 +32,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  mac-cert:
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    permissions:
+      contents: read
+      statuses: read
+    uses: ./.github/workflows/verify-macos-build.yml
+    with:
+      workflow: mimalloc
+
   build:
-    if: ${{ github.event.pull_request.draft != true }}
+    needs: mac-cert
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.mac-cert.outputs.certified != 'true' }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -60,7 +70,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15

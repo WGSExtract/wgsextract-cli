@@ -101,6 +101,24 @@ update them by running the installer again as an administrator. Add
 `--enable-long-paths` to also turn on Windows long paths (`LongPathsEnabled`)
 for programs that support them; the install itself keeps its paths short.
 
+The tools from `windows-tools-17` open files and folders with accented and
+non-Latin names on Windows 10 version 1903 or later, without changing any
+setting. Paths of 260 characters or more also need an administrator to enable
+Windows long paths (`LongPathsEnabled`). Keep installation and CRAM reference
+paths short.
+
+Older Windows Tools packages can fail on these names. The CLI warns before
+running a tool that cannot open a path. What the command reports about that
+file may be wrong or missing, even if the command finishes. Copy or rename the
+input to a short path with plain English letters. For a new output, choose a
+short name and folder instead.
+
+If Windows would substitute a different existing file, the CLI stops the tool
+to avoid reading or overwriting the wrong file. Two names for the same file
+are allowed. Check the index too: a hard link to a BAM does not link its index.
+Use full paths for outputs. The CLI checks a relative name only if it names an
+existing file in the tool's working folder, not a new relative output.
+
 To remove it, run `uninstall_windows.bat --scope machine` from an
 administrator's PowerShell (from `%ProgramFiles%\WGSExtract\CLI`,
 `--scope machine` is chosen for you). It stops programs running from the
@@ -288,7 +306,7 @@ haplocheck 1.3.3 can't load its HTML report template on Windows, so
 `lineage mt --contamination` writes only its text reports there
 and warns `haplocheck_no_html`.
 `tools check` lists what isn't available on Windows (for example Ensembl VEP,
-DeepVariant, Delly and FreeBayes).
+Delly and FreeBayes).
 
 Variant effect prediction runs on Windows with vep-rs, the default VEP
 engine everywhere: install its environment
@@ -304,20 +322,85 @@ launching Java so GATK does not mistake `R:` for a URI provider. Explicit URIs
 are preserved.
 
 Commands needing pyBigWig (bigWig-backed `annotate phylop`, `annotate gerp` and their
-reference downloads), Ensembl VEP (`--engine ensembl`; the default vep-rs works), DeepVariant, Delly,
+reference downloads), Ensembl VEP (`--engine ensembl`; the default vep-rs works), Delly,
 FreeBayes, Cyrius, SMNCopyNumberCaller, T1K, ExpansionHunter, VerifyBamID2
 (`qc contamination`), somalier (`ancestry relate`) or PacBio tools are not supported
 on Windows. They fail
 before processing inputs or creating output folders, naming the unavailable
 tool. PhyloP TSV/VCF resources remain supported. Parabricks `--gpu` modes
-require Linux with an NVIDIA GPU.
+require Linux with an NVIDIA GPU. DeepVariant needs the optional package
+described next.
+
+### DeepVariant on Windows x64
+
+`call small --caller deepvariant` can run DeepVariant 1.10.0 natively on the
+CPU of a Windows x64 computer, without Docker, WSL or TensorFlow. It uses the
+optional `wgse-deepvariant` package, which WGS Extract never installs by
+itself. **The Windows package has not been released yet.** Until it is, build
+it from the [recipe](../packaging/windows/recipes/wgse-deepvariant/recipe.yaml)
+([instructions](../native/deepvariant/README.md#windows-x64-cpu)).
+
+It calls Illumina-style short-read whole genomes (the WGS model) on the CPU
+only. ONT, PacBio, exome and Ultima reads, your own checkpoints and `--gpu`
+are refused; use DeepVariant on Linux, for example under WSL2, for those.
+Reads detected as ONT or PacBio are refused even without an option.
+Windows ARM64 isn't supported.
+
+1. Install the package in a folder of its own. Save this as `pixi.toml` there,
+   beside the package, and run `pixi install`:
+
+   ```toml
+   [workspace]
+   name = "wgse-deepvariant"
+   channels = ["conda-forge"]
+   platforms = ["win-64"]
+
+   [dependencies]
+   wgse-deepvariant = { path = "./wgse-deepvariant-0.4.1-win64_cpu_wgse_0.conda" }
+   ```
+
+   Then add that folder's `.pixi\envs\default\Library\bin` to your `PATH`.
+2. Download Google's WGS model (90 MB) from Google. In PowerShell:
+
+   ```powershell
+   mkdir google-model; cd google-model
+   $google = "https://storage.googleapis.com/deepvariant/models/DeepVariant/1.10.0"
+   curl.exe -fO "$google/savedmodels/deepvariant.wgs.savedmodel/variables/variables.index"
+   curl.exe -fO "$google/savedmodels/deepvariant.wgs.savedmodel/variables/variables.data-00000-of-00001"
+   curl.exe -fO "$google/smallmodels/deepvariant.wgs.smallmodel/model.keras"
+   cd ..
+   ```
+
+3. Convert it on your computer. This takes seconds and works offline:
+
+   ```powershell
+   wgsextract tools model deepvariant --source google-model --output deepvariant-weights
+   ```
+
+   The command checks the SHA-256 of all three downloads before converting
+   them and of every converted file afterwards. WGS Extract doesn't pass on
+   converted weights for Windows.
+4. Set `deepvariant_weights` in `config.toml` to the new folder, in single
+   quotes so that backslashes are kept:
+
+   ```toml
+   deepvariant_weights = 'D:\genomes\deepvariant-weights'
+   ```
+
+Keep the reads, the reference and the output folder in paths with plain Latin
+letters for now. Spaces work, but the currently released Windows samtools
+can't open paths with other characters.
+
+`wgsextract tools ready -- call small --caller deepvariant --input sample.bam`
+checks the package and the weights. Without the package, or with
+`deepvariant_native = "off"`, DeepVariant is refused before any work starts.
 
 ### Experimental Clair3 inference on Windows x64
 
 `call clair3-onnx` runs the Clair3 neural network on precomputed tensors with
 ONNX Runtime CPU. It does not take a BAM or produce a VCF. Clair3's CFFI
 pileup and full-alignment tensor generation, phasing, and the complete caller
-still need Linux or WSL. DeepVariant is unchanged.
+still need Linux or WSL.
 
 Install the optional runtime yourself with `pixi install --locked -e onnx`.
 Then use graphs exported locally on Linux x64 from the pinned Clair3
@@ -417,12 +500,13 @@ the bwa-mem2 index for your reference, run:
 pixi run wgsextract ref index --aligner bwa-mem2 --ref C:\path\to\reference.fa
 ```
 
-The pinned bwa-mem2 `2.3-wgse_2` package from `windows-tools-15` supports
+The pinned bwa-mem2 `2.3-wgse_4` package from `windows-tools-17` supports
 native full-human index construction. It includes the fixes for large-transfer
 and 64-bit-offset corruption tracked in [#264](https://github.com/WGSExtract/wgsextract-cli/issues/264),
 first verified with `windows-tools-8`.
-All five index files for the 3,217,346,917-base GRCh38 reference were verified
-byte-identical to a Linux-built index. Building it needs roughly 80 GB of RAM;
+With the earlier `2.3-wgse_2` build, all five index files for the
+3,217,346,917-base GRCh38 reference were verified byte-identical to a
+Linux-built index. Building it needs roughly 80 GB of RAM;
 the CLI checks its build-memory estimate before starting. Existing indexes and
 the verified published hs38DH index download remain supported.
 `ref index`, alignment and realignment prepare missing FASTA length metadata
@@ -435,10 +519,23 @@ needed for reads, sorting and Windows. The CLI checks the reference's memory
 estimate before choosing it. `--aligner bwa` selects the lower-memory option;
 `--aligner bwa-mem2` selects bwa-mem2 explicitly.
 
+### Experimental bwa-mem3
+
+The `wgse-bwa-mem3` Windows package is an unpublished candidate. It runs
+on the CPU: ARM64 uses NEON, and x64 needs AVX2 and uses AVX-512BW when
+available. On older x64 computers, leave `--aligner auto` selected to
+keep using bwa-mem2 or bwa.
+
+With the candidate on `PATH`, `reads align` and `reads realign` can use
+`wgse-bwa-mem3.exe` with an existing BWA-MEM2 index. The compact mapper
+supports only BWA-compatible records when the standard mapper needs too
+much memory. Use `--native-aligners off` to disable these builds.
+Whole-genome qualification is still in progress.
+
 ### wgse-bwa and optional NVIDIA CUDA
 
 The default Pixi environment on Windows x86-64 includes `wgse-bwa` from
-[`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
+[`windows-tools-17`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-17).
 When BWA is selected, `reads align` and `reads realign` use the validated `wgse-bwa.exe`
 from the environment. No manual PATH or configuration changes are needed.
 Run `pixi run wgsextract tools check --tool wgse-bwa` to see the installed path.
@@ -456,10 +553,17 @@ On Windows x86-64, `reads align` and `reads realign` use CUDA automatically when
 `wgse-bwa` reports CUDA available and the alignment fits.
 CUDA needs a supported NVIDIA GPU and driver, not Docker, WSL or a CUDA
 Toolkit installation. It is distinct from the Linux-only `--gpu` Parabricks
-option. Windows can charge CUDA allocations to system commit (RAM plus
-page file) even when physical RAM is available. Preflight can reduce
-sort memory to fit both budgets; it uses the CPU if either check fails
-or available commit cannot be measured.
+option. Windows can run out of commit (memory backed by RAM and the page
+file) while RAM is still free. BWA preflight reports commit separately
+from RAM. It counts the CUDA buffers and index, duplicate marking, sorting
+and any overlapping read extraction. If a launcher limits memory, preflight
+also checks each process's limit and the space left after other processes
+in the same Windows job have taken their share. Preflight can reduce
+sort memory to fit both budgets. An unknown job limit does not disable
+CUDA: preflight still checks system commit and any memory allowance
+reported by the launcher. It uses the CPU if the plan does not fit or
+Windows cannot report system commit. Low commit alone does not make CPU
+realignment extract FASTQ files.
 
 Pass `--no-prefer-native-gpu` to force CPU, or set `prefer_native_gpu = false`
 in `config.toml` for future runs. `--prefer-native-gpu` overrides that setting
@@ -479,7 +583,7 @@ identical decoded BAM records: 99.81% mapped and 99.12% properly paired.
 ### wgse-minimap2 for long reads
 
 The default Pixi environment on Windows x86-64 includes `wgse-minimap2` from
-[`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
+[`windows-tools-17`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-17).
 With `native_aligners = "auto"`, `reads align` and `reads realign` use it instead of
 stock minimap2 for long reads. No manual PATH or configuration changes are
 needed. Run `pixi run wgsextract tools check --tool wgse-minimap2` to see the

@@ -12,6 +12,7 @@ import subprocess
 from wgsextract_cli.core.alignment.cram_counts import cram_container_totals
 from wgsextract_cli.core.alignment.idxstats import try_idxstats
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.utils import popen, run_command
@@ -27,16 +28,18 @@ def vcf_record_count(vcf: PathInput) -> int | None:
     htsjdk indexes omit counts. Confirm a reported zero with one record,
     retaining None rather than inventing a count for a nonempty VCF.
     """
-    try:
-        res = run_command(
-            ["bcftools", "index", "--nrecords", str(vcf)],
-            capture_output=True,
-            check=False,
-        )
-    except OSError:
+    if not os.path.isfile(vcf):
         return None
     try:
-        count = int(res.stdout.strip()) if res.returncode == 0 else None
+        with checking("record counts", vcf):
+            res = run_command(
+                ["bcftools", "index", "--nrecords", str(vcf)], capture_output=True
+            )
+    except ProbeError as error:
+        error.warn()
+        return None
+    try:
+        count = int(res.stdout.strip())
     except ValueError:
         return None
     if count != 0:

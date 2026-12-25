@@ -4,8 +4,8 @@
 `src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json`.
 The schema is produced from Python's transport records by
 `scripts/gen_server_contracts.py`. Run `pixi run python scripts/regen.py` to
-regenerate in dependency order, or add `--check` to either individual generator
-to check its outputs without writing. Generation uses only Python's standard
+regenerate in dependency order, or add `--check` to check the tracked contracts
+without writing. Generation uses only Python's standard
 library, not a Go schema tool or runtime validator.
 
 `tests/test_go_response_models.py` checks freshness, repeat generation, stale
@@ -17,6 +17,7 @@ against the schema: unknown fields are rejected only where
 `additionalProperties: false` explicitly closes the definition; omitted
 `additionalProperties` permits them. Generated files include a digest of their
 selected definitions so constraint-only changes also require regeneration.
+Every definition must be classified as generated, a non-response, or pending.
 
 ## Generated inventory
 
@@ -29,10 +30,20 @@ names match unless shown):
 - `ReferenceDownload`, `JobEvent`, `JobSummary`, `JobDetail`, `JobHistoryUsage`
 - `Job` → `JobView`, `OperationSummary`, `OperationDescription`, `Capabilities`
 - `CoverageChromosome`, `CoverageSummary`, `LibrarySex` → `SexEvidence`
-- `CoverageBandRow`, `CoverageBands`, `CoverageOutcome` (summary map retained for byte compatibility)
+- `CoverageBandRow`, `CoverageBands`, `CoverageOutcome`, with separate
+  `CoverageOutcomeSummary`, `CoverageOutcomeChromosome` and
+  `CoverageOutcomeSexEvidence` types for the interactive bridge. These use the
+  same schema definitions as the receipt types but keep the bridge's former
+  alphabetical key order and include explicitly empty optional strings.
 
 `daemon/internal/server/responses_generated.go` owns `Health`, used directly by
-`/v1/health`. It also owns the `Operations` listing envelope, which references
+`/v1/health`, and `Index`, used by the CLI-only `/v1` and `/v1/` routes. `Index`
+keeps the previous map's alphabetical key order and emits `[]` for unconfigured
+allowed paths. `Error` and `ErrorDetail` are used by the standard `/v1` bridge
+error writer and the library folder diagnostic writer. Their key order and
+omitted optional fields match the former map writers. HTTP contract tests
+compare these response bodies byte for byte with the former map encoding.
+The same file also owns the `Operations` listing envelope, which references
 existing generated `jobs.OperationSummary` values. The envelope preserves the
 previous map's JSON bytes, including null versus empty operation lists. Existing
 job handlers use the generated job types without adapters.
@@ -91,15 +102,31 @@ Raw-byte snapshots compare the previous map writer and the generated writer.
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- Library scan/import models and remaining response envelopes await migration.
-- Other definitions (Estimate, diagnostics, download targets, rerun and variant pages) remain in their existing
-  writers.
+- The native deep-scan status envelope, `LibraryDeepScan`, uses the generated
+  model and the generated `ErrorDetail`. It retains the old map writer's key
+  order, along with open plan and progress objects from the scan helper.
+  Retained fingerprints stay private. The import writer uses the generated
+  `LibraryImportResult` envelope. Its `imported` member still uses the helper's
+  decoded value, including null for a missing member. The snapshot version
+  still comes from Go, not the helper. Quick scan and open scan/import
+  payloads await migration.
+- Remaining Library definitions: `LibraryQuickScan`, `LibraryScanResult`,
+  `LibraryScanFile`, `LibraryScanProposal`, `LibraryScanLimited`,
+  `LibraryScanProgress` and `LibraryImportItem`.
+- `Estimate`, `Diagnostic`, `PublicDownloadTarget`, `RepairTarget`,
+  `OfflineRerun`, `DownloadRerun` and `VariantPage` remain in their existing
+  writers. See the open-shape notes and Estimate audit below.
+- Desktop string errors, MCP errors, and native errors with extra payload
+  fields (such as library `reason` and `path`) do not use the standard `Error`
+  model. They keep their existing writers.
 - Request definitions included in the shared schema are not response models:
   `LibraryPersonCreate`, `LibraryPersonUpdate`, `LibraryConfirmation`,
   `LibraryPersonRemove`, `LibraryVisibility`, `LibraryBatchVisibility`,
   `LibraryPrimaryUpdate`, `LibraryFileOriginUpdate`, `LibraryOriginUpdate`,
   `LibraryFileMove`, `LibraryScanRequest`, `LibraryImportRequest` and
   `LibraryImportDecision`.
+- `LibraryRegistrationIds` is a schema base for `LibraryRegistration`, not a
+  separate reply. `LibraryRegistration` already contains both ID fields.
 - `jobs.JobRecord` is the durable on-disk job format, not a response schema
   definition. It deliberately remains hand-written, including its nullable
   timestamps, ordering metadata and non-serialized sidecar fields. Its nested
@@ -435,15 +462,14 @@ and the interactive bridge. Requiredness, enums, numeric constraints and native
 producer bytes are unchanged. Duplicate nested keys are rejected by the bridge;
 its established top-level last-summary-wins behavior is retained.
 
-CoverageOutcome.Summary deliberately remains map[string]any, as approved after
-reviewing byte compatibility: native receipt structs have non-alphabetical field
-order and omit an empty region, while the outcome map alphabetically orders
-nested keys and preserves region:"". Reusing the native struct would change
-bytes; introducing duplicate core types would create drift risk. The map is not
-an open-shape fallback: all its keys and values are validated against the closed
-core definitions at the bridge and in contract tests. Its generator override
-still guards the CoverageSummary reference. Literal outcome snapshots retain
-optional zero/false/empty values, negative zero, wide numbers and escaping.
+`CoverageOutcome.Summary` uses a generated view of the closed core definitions.
+It preserves the former map bytes: nested keys are alphabetical and an
+explicitly empty `region` is not omitted. Native receipt structs keep their
+original field order and omission rules. Both views come from the same
+definitions. The existing bridge validation and its last-wins behavior for
+duplicate outer fields are unchanged. Outcome snapshots compare with the
+former map encoder, including explicit zero/false/empty values, negative zero,
+wide numbers and escaping.
 Complete native jobs/library full/minimal fixtures and real enriched library GET
 responses validate the closed core definitions. Real Python receipt, chromosome,
 sex, enrichment and aggregation producers validate too. No native hot-path gate

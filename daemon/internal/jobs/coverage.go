@@ -106,7 +106,7 @@ type CoverageQueryTarget struct {
 	MtimeNs          int64
 	CtimeNs          int64
 	Device           uint64
-	Inode            uint64
+	Inode            json.Number
 	HasStampIdentity bool
 }
 

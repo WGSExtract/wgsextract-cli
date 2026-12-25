@@ -338,19 +338,19 @@ func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
 	}
 	ubamIn := DisplayInputs("reads/convert", map[string]any{
 		"to": "ubam",
-		"r1": "/data/reads_R1.fastq.gz",
-		"r2": "/data/reads_R2.fastq.gz",
+		"r1": filepath.Join(dir, "reads_R1.fastq.gz"),
+		"r2": filepath.Join(dir, "reads_R2.fastq.gz"),
 	})
-	if ubamIn == nil || len(ubamIn.Paths) != 2 {
+	if ubamIn == nil || len(ubamIn.Paths) != 2 || ubamIn.Paths[0] != filepath.Join(dir, "reads_R1.fastq.gz") || ubamIn.Paths[1] != filepath.Join(dir, "reads_R2.fastq.gz") {
 		t.Fatalf("DisplayInputs(reads/convert ubam) = %+v, want 2 FASTQ paths", ubamIn)
 	}
 	fastqIn := DisplayInputs("reads/convert", map[string]any{
 		"to":    "fastq",
-		"input": "/data/sample.bam",
-		"r1":    "/data/out_R1.fastq.gz",
-		"r2":    "/data/out_R2.fastq.gz",
+		"input": filepath.Join(dir, "sample.bam"),
+		"r1":    filepath.Join(dir, "out_R1.fastq.gz"),
+		"r2":    filepath.Join(dir, "out_R2.fastq.gz"),
 	})
-	if fastqIn == nil || len(fastqIn.Paths) != 1 || fastqIn.Paths[0] != "/data/sample.bam" {
+	if fastqIn == nil || len(fastqIn.Paths) != 1 || fastqIn.Paths[0] != filepath.Join(dir, "sample.bam") {
 		t.Fatalf("DisplayInputs(reads/convert fastq) = %+v, want only input BAM", fastqIn)
 	}
 	if got := recipeSelector("qc/multiqc", map[string]any{"metrics_only": true}); got != "metrics" {
@@ -513,7 +513,7 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mgr, err := NewManager(ManagerOptions{StateDir: stateDir})
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{StateDir: stateDir}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -569,7 +569,7 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 	}
 
 	// Second manager on same dir must fail while first holds owner lock.
-	if _, err := NewManager(ManagerOptions{StateDir: stateDir}); err == nil {
+	if _, err := NewManager(testManagerOptions(t, ManagerOptions{StateDir: stateDir})); err == nil {
 		t.Fatalf("expected second Manager on same stateDir to fail owner lock")
 	}
 }
@@ -707,14 +707,14 @@ func TestExecWorkerProtocolRoundTrip(t *testing.T) {
 		t.Fatalf("os.Executable: %v", err)
 	}
 	stateDir := t.TempDir()
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Spawner: &ExecWorkerSpawner{
 			Executable: exe,
 			Args:       []string{"-test.run=^TestHelperWorkerProcess$"},
 			Env:        append(os.Environ(), "WGSE_TEST_WORKER_MODE=roundtrip"),
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -765,7 +765,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 
 	t.Run("graceful_stdin_cancel", func(t *testing.T) {
 		t.Parallel()
-		mgr, err := NewManager(ManagerOptions{
+		mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 			StateDir:    t.TempDir(),
 			CancelGrace: 5 * time.Second,
 			Spawner: &ExecWorkerSpawner{
@@ -773,7 +773,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 				Args:       []string{"-test.run=^TestHelperWorkerProcess$"},
 				Env:        append(os.Environ(), "WGSE_TEST_WORKER_MODE=graceful_cancel"),
 			},
-		})
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -814,7 +814,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 
 	t.Run("stubborn_worker_killed_after_grace", func(t *testing.T) {
 		t.Parallel()
-		mgr, err := NewManager(ManagerOptions{
+		mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 			StateDir:    t.TempDir(),
 			CancelGrace: 150 * time.Millisecond,
 			KillGrace:   150 * time.Millisecond,
@@ -823,7 +823,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 				Args:       []string{"-test.run=^TestHelperWorkerProcess$"},
 				Env:        append(os.Environ(), "WGSE_TEST_WORKER_MODE=stubborn_ignore_cancel"),
 			},
-		})
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -890,13 +890,13 @@ func TestManagerQueueLanesFolderOverlapAndConcurrentCancel(t *testing.T) {
 		},
 	}
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir:     t.TempDir(),
 		MaxJobs:      1,
 		MaxDownloads: 2,
 		CancelGrace:  time.Second,
 		Spawner:      spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1102,6 +1102,11 @@ func TestHistoryPruningAndRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close history store: %v", err)
+		}
+	})
 
 	for i := 0; i < 5; i++ {
 		id := fmt.Sprintf("20260101-00000%d-aaaaaa", i)
@@ -1175,13 +1180,13 @@ func TestConcurrentSubmitCancelAndSSEUnderRace(t *testing.T) {
 		},
 	}
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir:     t.TempDir(),
 		MaxJobs:      3,
 		MaxDownloads: 3,
 		CancelGrace:  500 * time.Millisecond,
 		Spawner:      spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1279,23 +1284,24 @@ func TestRecipeSelectorLibraryExamplesModes(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name   string
+		op     string
 		params map[string]any
 		want   string
 	}{
-		{"list", map[string]any{}, ""},
-		{"download", map[string]any{"download": true}, "download"},
-		{"test-genome-status", map[string]any{"test_genome": true}, "test-genome-status"},
-		{"test-genome-install", map[string]any{"test_genome": true, "install": true}, "test-genome-install"},
-		{"test-genome-delete", map[string]any{"test_genome": true, "delete": true}, "test-genome-delete"},
+		{"list", "library/examples/list", map[string]any{}, ""},
+		{"get", "library/examples/get", map[string]any{"starter": true}, ""},
+		{"test-genome-status", "library/examples/list", map[string]any{"test_genome": true}, "test-genome"},
+		{"test-genome-get", "library/examples/get", map[string]any{"test_genome": true}, "test-genome"},
+		{"test-genome-remove", "library/examples/remove", map[string]any{"test_genome": true}, "test-genome"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := recipeSelector("library/examples", tc.params); got != tc.want {
-				t.Fatalf("recipeSelector(library/examples, %v) = %q, want %q", tc.params, got, tc.want)
+			if got := recipeSelector(tc.op, tc.params); got != tc.want {
+				t.Fatalf("recipeSelector(%s, %v) = %q, want %q", tc.op, tc.params, got, tc.want)
 			}
 			rec := &JobRecord{
 				ID:      "job-" + tc.name,
-				Op:      "library/examples",
+				Op:      tc.op,
 				Kind:    KindJob,
 				Status:  StatusSucceeded,
 				Created: "2026-12-16T00:00:00+00:00",

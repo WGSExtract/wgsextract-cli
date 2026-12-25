@@ -1,4 +1,4 @@
-"""NCBI dbSNP b151 common human rsIDs (~37M SNPs) and offline SQLite lookup index."""
+"""dbSNP 157 common human rsIDs (~42-44M variants) and offline SQLite lookup index."""
 
 from __future__ import annotations
 
@@ -10,14 +10,29 @@ import os
 import re
 import sqlite3
 import subprocess
+import tempfile
 import uuid
-from collections.abc import Iterator, Sequence
+import zlib
+from collections.abc import Callable, Iterator, Sequence
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING, BinaryIO
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.annotation_resources import _check_indexed
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core.dbsnp_paths import (
+    DBSNP_BUILDS as DBSNP_BUILDS,
+)
+from wgsextract_cli.core.dbsnp_paths import (
+    DBSNP_INDEX_SHA256 as DBSNP_INDEX_SHA256,
+)
+from wgsextract_cli.core.dbsnp_paths import (
+    DBSNP_RELEASE as DBSNP_RELEASE,
+)
+from wgsextract_cli.core.dbsnp_paths import (
+    DBSNP_SIZES as DBSNP_SIZES,
+)
 from wgsextract_cli.core.dbsnp_paths import (
     DBSNP_SOURCES as DBSNP_SOURCES,
 )
@@ -26,6 +41,9 @@ from wgsextract_cli.core.dbsnp_paths import (
 )
 from wgsextract_cli.core.dbsnp_paths import (
     _search_dirs as _search_dirs,
+)
+from wgsextract_cli.core.dbsnp_paths import (
+    dbsnp_sqlite_copies as dbsnp_sqlite_copies,
 )
 from wgsextract_cli.core.dbsnp_paths import (
     dbsnp_sqlite_path as dbsnp_sqlite_path,
@@ -65,6 +83,9 @@ from wgsextract_cli.core.utils import (
     run_command,
 )
 
+if TYPE_CHECKING:
+    import numpy as np
+
 DBSNP_TERMS = (
     "NCBI dbSNP data are public domain "
     "(https://www.ncbi.nlm.nih.gov/home/about/policies/)."
@@ -74,13 +95,17 @@ DBSNP_SCHEMA_VERSION = "1"
 _RSID_BYTES_RE = re.compile(rb"^[rR][sS]([0-9]+)$")
 _RSID_STR_RE = re.compile(r"^rs([0-9]+)$", re.IGNORECASE)
 _BGZF_EOF = bytes.fromhex("1f8b08040000000000ff0600424302001b0003000000000000000000")
-_BATCH_SIZE = 50_000
+_BATCH_SIZE = 500_000
+# rsIDs are sorted in ranges of 2**26, so memory stays bounded.
+_RANGE_BITS = 26
+_SOURCE_RE = re.compile(r"^dbSNP_b([0-9]+)_common$")
+_VCF_RELEASE_RE = re.compile(rb"^##dbSNP_BUILD_ID=([0-9]+)\s*$", re.MULTILINE)
 
 
 def dbsnp_status(reflib: str | Path) -> dict[str, dict[str, object]]:
-    """Installed status for hg19 and hg38 dbSNP common VCF + rsID SQLite index."""
+    """Each build's dbSNP common VCF and rsID index, with the installed release."""
     result: dict[str, dict[str, object]] = {}
-    for build in ("hg19", "hg38"):
+    for build in ("hg19", "hg38", "t2t"):
         vcf = find_dbsnp_vcf(reflib, build)
         indexed = bool(
             vcf and any(Path(f"{vcf}{ext}").is_file() for ext in (".tbi", ".csi"))
@@ -91,14 +116,73 @@ def dbsnp_status(reflib: str | Path) -> dict[str, dict[str, object]]:
             and read_scope.may_follow(sqlite_file)
             and validate_rsid_sqlite(sqlite_file, build, guard_reads=True)
         )
+        installed = indexed and sqlite_ok
+        release = (
+            rsid_sqlite_release(sqlite_file, guard_reads=True)
+            if installed and sqlite_file
+            else None
+        )
         result[build] = {
             "vcf": str(vcf) if vcf else "",
             "indexed": indexed,
             "rsidIndex": str(sqlite_file) if sqlite_file else "",
             "rsidIndexValid": sqlite_ok,
-            "installed": indexed and sqlite_ok,
+            "installed": installed,
+            "installedRelease": release or "",
+            "availableRelease": DBSNP_RELEASE,
+            "updateAvailable": update_available(release, vcf, build),
         }
     return result
+
+
+def is_older_release(release: str | None) -> bool:
+    """Whether a known installed release predates the one WGS Extract installs."""
+    return release is not None and int(release) < int(DBSNP_RELEASE)
+
+
+def is_superseded_file(vcf_path: Path, build: str) -> bool:
+    """Whether a VCF of the current release isn't the file now pinned for it.
+
+    A corrected file keeps its dbSNP release number. Its size tells the two apart
+    without hashing hundreds of megabytes each time.
+    """
+    expected = DBSNP_SIZES.get(DBSNP_SOURCES[build][0])
+    try:
+        return expected is not None and vcf_path.stat().st_size != expected
+    except OSError:
+        return False
+
+
+def update_available(release: str | None, vcf_path: Path | None, build: str) -> bool:
+    """Whether an installed build is an older release or a superseded file."""
+    return is_older_release(release) or (
+        release == DBSNP_RELEASE
+        and vcf_path is not None
+        and is_superseded_file(vcf_path, build)
+    )
+
+
+def rsid_sqlite_release(sqlite_path: Path, *, guard_reads: bool = False) -> str | None:
+    """The dbSNP release an rsID index was built from, or None if it names none."""
+    try:
+        uri = f"{sqlite_path.resolve().as_uri()}?mode=ro"
+        guard = reference_read(sqlite_path) if guard_reads else contextlib.nullcontext()
+        with guard, contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key = 'source'").fetchone()
+    except (OSError, sqlite3.Error):
+        return None
+    match = _SOURCE_RE.match(str(row[0])) if row else None
+    return match.group(1) if match else None
+
+
+def vcf_release(vcf_path: Path) -> str | None:
+    """The dbSNP release named in a VCF header, or None if it names none."""
+    try:
+        with reference_read(vcf_path), gzip.open(vcf_path, "rb") as handle:
+            match = _VCF_RELEASE_RE.search(handle.read(1 << 16))
+    except (OSError, EOFError, zlib.error):
+        return None
+    return match.group(1).decode("ascii") if match else None
 
 
 def validate_rsid_sqlite(
@@ -175,6 +259,61 @@ def _stream_vcf_lines(vcf_path: Path) -> Iterator[Iterator[bytes]]:
             yield iter(handle)
 
 
+def _merged_rsids(line: bytes) -> list[bytes]:
+    """rsIDs that dbSNP has merged into this record, from its OLDRS field."""
+    at = line.find(b"OLDRS=")
+    if at < 1 or line[at - 1 : at] not in (b";", b"\t"):
+        return []
+    return line[at + 6 :].split(b";", 1)[0].strip().split(b",")
+
+
+class _RsidSpill:
+    """rsID rows held on disk by rsID range, then read back in rsID order.
+
+    Inserting in key order keeps the SQLite build sequential; dbSNP files are in
+    position order, which would touch a random page for every row.
+    """
+
+    def __init__(self, folder: Path) -> None:
+        import numpy as np
+
+        self._np = np
+        self._folder = folder
+        self._row = np.dtype(
+            [("rsid", "<i8"), ("merged", "?"), ("cid", "<i4"), ("pos", "<i8")]
+        )
+        self._handles: dict[int, BinaryIO] = {}
+
+    def add(self, rows: list[tuple[int, bool, int, int]]) -> None:
+        if not rows:
+            return
+        block = self._np.array(rows, dtype=self._row)
+        ranges = block["rsid"] >> _RANGE_BITS
+        for number in self._np.unique(ranges).tolist():
+            handle = self._handles.get(number)
+            if handle is None:
+                handle = (self._folder / f"{number}.rows").open("w+b")
+                self._handles[number] = handle
+            handle.write(block[ranges == number].tobytes())
+
+    def ordered(self) -> Iterator[np.ndarray]:
+        """Unique rows by rsID; a current rsID wins over a merged one, then file order."""
+        np = self._np
+        for number in sorted(self._handles):
+            handle = self._handles[number]
+            handle.seek(0)
+            block = np.frombuffer(handle.read(), dtype=self._row)
+            key = block["rsid"] * 2 + block["merged"]
+            block = block[np.argsort(key, kind="stable")]
+            first = np.ones(len(block), dtype=bool)
+            first[1:] = block["rsid"][1:] != block["rsid"][:-1]
+            yield block[first]
+
+    def close(self) -> None:
+        for handle in self._handles.values():
+            handle.close()
+
+
 def build_rsid_sqlite(
     vcf_path: Path,
     sqlite_path: Path,
@@ -184,24 +323,27 @@ def build_rsid_sqlite(
 ) -> int:
     """Build an offline rsID -> (chrom, pos) SQLite lookup index atomically."""
     build = _require_build(build)
+    release = vcf_release(vcf_path)
     sqlite_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = sqlite_path.parent / f".{sqlite_path.name}.{uuid.uuid4().hex}.tmp"
-    chrom_ids: dict[str, int] = {}
-    batch: list[tuple[int, int, int]] = []
-    inserted = 0
 
-    def cancelled() -> bool:
-        return bool(cancel_event and cancel_event.is_set())
+    def checkpoint() -> None:
+        if cancel_event and cancel_event.is_set():
+            raise WGSExtractError("dbSNP index build cancelled.")
 
     logging.info("Building offline rsID search index for %s...", build)
     try:
-        conn = sqlite3.connect(tmp_path)
-        try:
+        with (
+            tempfile.TemporaryDirectory(
+                dir=sqlite_path.parent, prefix=".dbsnp-index-"
+            ) as work,
+            contextlib.closing(_RsidSpill(Path(work))) as spill,
+            contextlib.closing(sqlite3.connect(tmp_path)) as conn,
+        ):
+            chrom_ids = _spill_vcf_rsids(vcf_path, spill, build, checkpoint)
             conn.execute("PRAGMA page_size = 4096")
             conn.execute("PRAGMA journal_mode = OFF")
             conn.execute("PRAGMA synchronous = OFF")
-            conn.execute("PRAGMA temp_store = MEMORY")
-            conn.execute("PRAGMA cache_size = -131072")
             conn.execute(
                 "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID"
             )
@@ -211,77 +353,39 @@ def build_rsid_sqlite(
             conn.execute(
                 "CREATE TABLE rsids (rsid INTEGER PRIMARY KEY, cid INTEGER NOT NULL, pos INTEGER NOT NULL)"
             )
-            cur = conn.cursor()
-            with _stream_vcf_lines(vcf_path) as lines:
-                for raw_line in lines:
-                    if not raw_line or raw_line[0] == 35:  # '#'
-                        continue
-                    parts = raw_line.split(b"\t", 3)
-                    if len(parts) < 3:
-                        continue
-                    raw_chrom, raw_pos, raw_ids = parts[0], parts[1], parts[2]
-                    if not raw_ids or raw_ids == b".":
-                        continue
-                    try:
-                        pos = int(raw_pos)
-                    except ValueError:
-                        continue
-                    if pos < 1:
-                        continue
-                    for token in raw_ids.split(b";"):
-                        match = _RSID_BYTES_RE.match(token)
-                        if not match:
-                            continue
-                        chrom = raw_chrom.decode("ascii", errors="ignore")
-                        if not chrom:
-                            continue
-                        cid = chrom_ids.get(chrom)
-                        if cid is None:
-                            cid = len(chrom_ids) + 1
-                            chrom_ids[chrom] = cid
-                            cur.execute(
-                                "INSERT INTO chroms (cid, name) VALUES (?, ?)",
-                                (cid, chrom),
-                            )
-                        batch.append((int(match.group(1)), cid, pos))
-                    if len(batch) >= _BATCH_SIZE:
-                        if cancelled():
-                            raise WGSExtractError("dbSNP index build cancelled.")
-                        cur.executemany(
-                            "INSERT OR IGNORE INTO rsids (rsid, cid, pos) VALUES (?, ?, ?)",
-                            batch,
-                        )
-                        inserted += len(batch)
-                        batch.clear()
-                        if inserted % 5_000_000 == 0:
-                            logging.info(
-                                "Indexed %s rsIDs for %s...", f"{inserted:,}", build
-                            )
-            if cancelled():
-                raise WGSExtractError("dbSNP index build cancelled.")
-            if batch:
-                cur.executemany(
-                    "INSERT OR IGNORE INTO rsids (rsid, cid, pos) VALUES (?, ?, ?)",
-                    batch,
-                )
-                batch.clear()
-            actual_count = int(cur.execute("SELECT COUNT(*) FROM rsids").fetchone()[0])
+            conn.executemany(
+                "INSERT INTO chroms (name, cid) VALUES (?, ?)", chrom_ids.items()
+            )
+            actual_count = 0
+            for block in spill.ordered():
+                for start in range(0, len(block), _BATCH_SIZE):
+                    checkpoint()
+                    rows = block[start : start + _BATCH_SIZE]
+                    conn.executemany(
+                        "INSERT INTO rsids (rsid, cid, pos) VALUES (?, ?, ?)",
+                        zip(
+                            rows["rsid"].tolist(),
+                            rows["cid"].tolist(),
+                            rows["pos"].tolist(),
+                            strict=True,
+                        ),
+                    )
+                actual_count += len(block)
+            checkpoint()
             if actual_count < 1:
                 raise WGSExtractError(
                     f"No valid rsID records found in {vcf_path.name}."
                 )
-            cur.executemany(
+            conn.executemany(
                 "INSERT INTO meta (key, value) VALUES (?, ?)",
                 [
                     ("schema_version", DBSNP_SCHEMA_VERSION),
                     ("build", build),
-                    ("source", "dbSNP_b151_common"),
+                    ("source", f"dbSNP_b{release}_common" if release else "dbSNP"),
                     ("count", str(actual_count)),
                 ],
             )
             conn.commit()
-        finally:
-            conn.close()
         os.replace(tmp_path, sqlite_path)
         logging.info(
             "Built offline rsID search index for %s (%s rsIDs): %s",
@@ -295,17 +399,82 @@ def build_rsid_sqlite(
         raise
 
 
-def _verify_md5(path: Path, expected_md5: str, filename: str) -> None:
-    logging.info("Verifying MD5 of %s...", filename)
-    digest = hashlib.md5(usedforsecurity=False)
+def _spill_vcf_rsids(
+    vcf_path: Path, spill: _RsidSpill, build: str, checkpoint: Callable[[], None]
+) -> dict[str, int]:
+    """Spill a VCF's current and merged rsIDs; return its chromosome IDs."""
+    chrom_ids: dict[str, int] = {}
+    batch: list[tuple[int, bool, int, int]] = []
+    read = 0
+    with _stream_vcf_lines(vcf_path) as lines:
+        for raw_line in lines:
+            if not raw_line or raw_line[0] == 35:  # '#'
+                continue
+            parts = raw_line.split(b"\t", 3)
+            if len(parts) < 3:
+                continue
+            try:
+                pos = int(parts[1])
+            except ValueError:
+                continue
+            chrom = parts[0].decode("ascii", errors="ignore")
+            if pos < 1 or not chrom:
+                continue
+            for merged, tokens in (
+                (False, parts[2].split(b";")),
+                (True, _merged_rsids(raw_line)),
+            ):
+                for token in tokens:
+                    match = _RSID_BYTES_RE.match(token)
+                    if match:
+                        cid = chrom_ids.setdefault(chrom, len(chrom_ids) + 1)
+                        batch.append((int(match.group(1)), merged, cid, pos))
+            if len(batch) >= _BATCH_SIZE:
+                checkpoint()
+                spill.add(batch)
+                before, read = read, read + len(batch)
+                batch.clear()
+                if read // 5_000_000 > before // 5_000_000:
+                    logging.info("Read %s rsIDs for %s...", f"{read:,}", build)
+    checkpoint()
+    spill.add(batch)
+    return chrom_ids
+
+
+def _verify_sha256(path: Path, expected_sha256: str, filename: str) -> None:
+    logging.info("Verifying SHA-256 of %s...", filename)
+    digest = hashlib.sha256()
     with reference_read(path), path.open("rb") as handle:
         while chunk := handle.read(8 << 20):
             digest.update(chunk)
-    actual = digest.hexdigest().lower()
-    if actual != expected_md5.lower():
+    actual = digest.hexdigest()
+    if actual != expected_sha256.lower():
         raise WGSExtractError(
-            f"MD5 mismatch for {filename}: expected {expected_md5}, got {actual}."
+            f"SHA-256 mismatch for {filename}: expected {expected_sha256}, got {actual}."
         )
+
+
+def _verify_new_vcf(
+    path: Path, expected_sha256: str, vcf_path: Path, rsid_indexes: Sequence[Path]
+) -> None:
+    """Check a staged VCF, then drop the indexes of the file it replaces.
+
+    Runs just before the VCF is replaced, so an interrupted update leaves the old
+    VCF without its indexes, never the new VCF with the old file's indexes. They
+    go even at the same release, because a corrected file keeps its number.
+    """
+    _verify_sha256(path, expected_sha256, vcf_path.name)
+    # First, because Windows refuses to delete an rsID index that is in use.
+    for index in rsid_indexes:
+        index.unlink(missing_ok=True)
+    tbi_path = Path(f"{vcf_path}.tbi")
+    for stale in (
+        tbi_path,
+        manifest_path(tbi_path),
+        manifest_path(vcf_path),
+        Path(f"{vcf_path}.csi"),
+    ):
+        stale.unlink(missing_ok=True)
 
 
 def _check_vcf_complete(vcf_path: Path) -> None:
@@ -323,9 +492,11 @@ def _check_vcf_complete(vcf_path: Path) -> None:
         _check_indexed(str(vcf_path))
 
 
-def _vcf_ready(vcf_path: Path) -> bool:
+def _vcf_ready(vcf_path: Path, build: str) -> bool:
     tbi_path = Path(f"{vcf_path}.tbi")
     if not (vcf_path.is_file() and tbi_path.is_file()):
+        return False
+    if vcf_release(vcf_path) != DBSNP_RELEASE or is_superseded_file(vcf_path, build):
         return False
     verify_indexed_download(vcf_path)
     try:
@@ -337,9 +508,20 @@ def _vcf_ready(vcf_path: Path) -> bool:
         return False
 
 
+def _require_in_library(reflib: str | Path, paths: Sequence[Path]) -> None:
+    """Refuse to change files that a linked folder places in another library."""
+    root = Path(reflib).resolve()
+    for path in paths:
+        if not path.parent.resolve().is_relative_to(root):
+            raise WGSExtractError(
+                f"{path} is in a linked folder outside the reference library. "
+                "Update that library instead, or remove the link."
+            )
+
+
 def install_dbsnp(
     reflib: str | Path,
-    builds: Sequence[str] = ("hg38", "hg19"),
+    builds: Sequence[str] = DBSNP_BUILDS,
     *,
     cancel_event: CancelEvent | None = None,
     progress_callback: ProgressCallback | None = None,
@@ -361,24 +543,23 @@ def install_dbsnp(
         vcf_path = dbsnp_vcf_path(reflib, build)
         tbi_path = Path(f"{vcf_path}.tbi")
         sqlite_path = dbsnp_sqlite_path(reflib, build)
-        url, expected_md5 = DBSNP_SOURCES[build]
+        url, expected_sha256 = DBSNP_SOURCES[build]
 
         with build_lock(f"{vcf_path}.lock"):
-            if not _vcf_ready(vcf_path):
+            if not _vcf_ready(vcf_path, build):
+                rsid_indexes = dbsnp_sqlite_copies(reflib, build)
+                _require_in_library(reflib, [vcf_path, sqlite_path, *rsid_indexes])
                 logging.info("Downloading dbSNP common rsIDs (%s)...", build)
                 if not download_file(
                     url,
                     str(vcf_path),
                     progress_callback,
                     cancel_event,
-                    verify_checksum=(
-                        partial(
-                            _verify_md5,
-                            expected_md5=expected_md5,
-                            filename=vcf_path.name,
-                        )
-                        if expected_md5
-                        else None
+                    verify_checksum=partial(
+                        _verify_new_vcf,
+                        expected_sha256=expected_sha256,
+                        vcf_path=vcf_path,
+                        rsid_indexes=rsid_indexes,
                     ),
                 ):
                     raise WGSExtractError(
@@ -388,7 +569,11 @@ def install_dbsnp(
                     raise WGSExtractError("dbSNP installation cancelled.")
                 logging.info("Downloading dbSNP common rsIDs index (%s)...", build)
                 tbi_ok = download_file(
-                    f"{url}.tbi", str(tbi_path), progress_callback, cancel_event
+                    f"{url}.tbi",
+                    str(tbi_path),
+                    progress_callback,
+                    cancel_event,
+                    expected_sha256=DBSNP_INDEX_SHA256.get(f"{url}.tbi"),
                 )
                 if not tbi_ok and get_tool_path("tabix"):
                     if cancel_event and cancel_event.is_set():
@@ -415,7 +600,11 @@ def install_dbsnp(
                         f"dbSNP common rsIDs ({build}) failed verification: {exc}"
                     ) from exc
 
-            if not validate_rsid_sqlite(sqlite_path, build):
+            if (
+                not validate_rsid_sqlite(sqlite_path, build)
+                or rsid_sqlite_release(sqlite_path) != DBSNP_RELEASE
+            ):
+                _require_in_library(reflib, [sqlite_path])
                 build_rsid_sqlite(
                     vcf_path, sqlite_path, build, cancel_event=cancel_event
                 )

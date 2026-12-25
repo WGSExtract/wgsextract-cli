@@ -51,6 +51,7 @@ class OnlineOnlyDisclosure(TypedDict):
 
 class Error(ErrorRequired, total=False):
     online_only: OnlineOnlyDisclosure
+    folder_diagnostic: "LibraryRootDiagnostic"
 
 
 class Capabilities(TypedDict):
@@ -266,6 +267,7 @@ class LibraryFile(LibraryFileRequired, total=False):
     compressed_copy_id: str
     origin: Literal["lab", "generated"]
     primary: bool
+    ownership_conflict: bool
 
 
 AvatarMediaType = Literal[
@@ -313,12 +315,25 @@ class LibraryPerson(LibraryPersonRequired, total=False):
     catalog_unreadable: bool
 
 
-class Library(TypedDict):
+class LibraryRootDiagnosticRequired(TypedDict):
+    reason: Literal["link", "missing", "unreadable"]
+
+
+class LibraryRootDiagnostic(LibraryRootDiagnosticRequired, total=False):
+    root: str
+    suggested_folder: str
+
+
+class LibraryRequired(TypedDict):
     people: list[LibraryPerson]
     unassigned: list[LibraryFile]
     unlisted: list[LibraryFile]
     truncated: bool
     version: LibraryVersion
+
+
+class Library(LibraryRequired, total=False):
+    root_diagnostics: list[LibraryRootDiagnostic]
 
 
 class LibraryDisk(TypedDict):

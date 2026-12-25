@@ -18,6 +18,16 @@ const taskNames: Record<string, () => string> = {
   "vcf/sort": () => message("next.data.catalog.sort-vcf"),
   "ref/get": () => message("next.jobs.task.downloadData"),
 };
+const denseSaLabels = new Map([
+  ["ref/index", "next.jobs.task.refDenseSa"],
+  ["ref/list", "next.data.catalog.list-dense-sa"],
+  ["ref/remove", "next.data.catalog.remove-dense-sa"],
+]);
+const testGenomeLabels = new Map([
+  ["library/examples/get", "next.jobs.task.refTestGenome"],
+  ["library/examples/list", "next.jobs.task.checkTestGenome"],
+  ["library/examples/remove", "next.jobs.task.deleteTestGenome"],
+]);
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
 
 export function hasOperationLabel(op: string): boolean {
@@ -33,7 +43,9 @@ export function operationLabel(op: string, selector?: string): string {
   if (op === "qc/multiqc" && selector === "metrics") {
     return message("next.jobs.task.multiqcMetrics");
   }
-  if (op === "ref/index" && selector === "dense-sa") return message("next.jobs.task.refDenseSa");
+  const modeLabel =
+    selector === "dense-sa" ? denseSaLabels.get(op) : selector === "test-genome" ? testGenomeLabels.get(op) : undefined;
+  if (modeLabel) return message(modeLabel);
   if (op === "ref/check" && selector === "count-ns") return message("next.data.file-catalog.reference-n-counts");
   if (selector && (op === "data/get" || op === "data/check" || op === "data/remove")) {
     if (selector === "vep") {
@@ -66,27 +78,11 @@ export function jobIcon(op?: string): WgseIconName | undefined {
   return undefined;
 }
 
-export function jobTitle(
-  job: Pick<Job, "op" | "reference_download" | "lane" | "destructive" | "recipe_selector">,
-  person?: string
-) {
+export function jobTitle(job: Pick<Job, "op" | "reference_download" | "recipe_selector">, person?: string) {
   if (job.op === "reads/realign" && person) return message("next.jobs.task.realignPerson", { person });
   if (job.op === "microarray/make" && person) return message("next.jobs.task.dnaPerson", { person });
   if (job.reference_download) {
     const task = message("next.jobs.task.downloadReference", { code: job.reference_download.code });
-    return person ? message("next.jobs.task.forPerson", { task, person }) : task;
-  }
-  if (job.op === "library/examples") {
-    const task =
-      job.recipe_selector === "test-genome-delete" || (job.destructive === true && job.lane !== "download")
-        ? message("next.jobs.task.deleteTestGenome")
-        : job.recipe_selector === "test-genome-install"
-          ? message("next.jobs.task.refTestGenome")
-          : job.recipe_selector === "test-genome-status"
-            ? message("next.jobs.task.checkTestGenome")
-            : job.recipe_selector === "download" || job.lane === "download"
-              ? message("next.jobs.task.downloadExample")
-              : operationLabel(job.op);
     return person ? message("next.jobs.task.forPerson", { task, person }) : task;
   }
   const task = operationLabel(job.op, job.recipe_selector);
@@ -173,14 +169,14 @@ export function savedRecipeSlug({ op, recipe_selector: selector }: Job) {
   if (op === "reads/align" && (selector === "dog" || selector === "cat")) return "pet-align";
   if (op === "qc/coverage") return selector === "quick" ? "coverage-sample" : "coverage";
   if (op === "ref/check" && selector === "count-ns") return "reference-n-counts";
-  if (op === "ref/index" && selector === "dense-sa") return "sort-index";
+  if (selector === "dense-sa") return "sort-index";
 }
 
 export function savedRecipeSelector(job: Job) {
   if (job.op === "reads/align" && (job.recipe_selector === "dog" || job.recipe_selector === "cat")) {
     return job.recipe_selector;
   }
-  if (job.op === "ref/index" && job.recipe_selector === "dense-sa") {
+  if (job.recipe_selector === "dense-sa") {
     return job.recipe_selector;
   }
   return savedRecipeSlug(job) ? undefined : job.recipe_selector;
@@ -190,11 +186,14 @@ export function toolHref(op: string, slug?: string, selector?: string) {
   if (op === "ref/check" && slug !== "reference-n-counts" && selector !== "count-ns") {
     return undefined;
   }
+  // Plain ref/list and ref/remove belong to the Reference genomes page.
+  if ((op === "ref/list" || op === "ref/remove") && selector !== "dense-sa") return undefined;
   const tool = toolForOperation(op, slug);
   return tool ? toolTaskHref(tool.slug, { op, selector }) : undefined;
 }
 
 export function recoveryLink(code?: string, repair?: string) {
+  if (code === "setup_required") return { href: "/next/setup", label: message("next.settings.setupLink") };
   if (code === "path_not_allowed")
     return { href: "/next/settings", label: message("next.jobs.failure.allowedFolders") };
   if (code === "input_unavailable" || code === "fastq_input_missing" || code === "missing_input") {

@@ -1,7 +1,6 @@
 import gzip
 import hashlib
 import logging
-import re
 import subprocess
 import tempfile
 from collections.abc import Iterator, Sequence
@@ -19,9 +18,11 @@ from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.dependency_checks import bcftools_at_least
 from wgsextract_cli.core.errors import PUBLIC_DATA_MISSING, CodedError
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.file_probes import checking
 from wgsextract_cli.core.output_checks import (
     vcf_record_count,
     warn_if_nothing_annotated,
@@ -235,11 +236,12 @@ def annotation_chromosomes(annotation_path: str) -> list[str]:
     """Contigs in an indexed annotation resource (VCF or tabix-indexed TSV)."""
     if is_vcf_path(annotation_path, bcf=False):
         return vcf_index_chromosomes(annotation_path)
-    try:
-        res = run_command(["tabix", "-l", annotation_path], capture_output=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        logging.debug(f"Could not list contigs of {annotation_path}: {e}")
+    from wgsextract_cli.core.variant_files import has_variant_index
+
+    if not has_variant_index(annotation_path):
         return []
+    with checking("indexed contigs", annotation_path):
+        res = run_command(["tabix", "-l", annotation_path], capture_output=True)
     return [line for line in (res.stdout or "").splitlines() if line.strip()]
 
 
@@ -333,12 +335,9 @@ def _split_and_count_non_snvs(input_vcf: str, split_out: str) -> int:
     """Split multiallelic records, uppercase sequence alleles, compress to
     ``split_out``, and count unnormalized non-SNV variant records in a single
     stream pass without decompressing ``split_out`` a second time."""
-    from wgsextract_cli.core.dependency_checks import get_tool_version
     from wgsextract_cli.core.vcf_alleles import allele_key
 
-    version = get_tool_version("bcftools") or ""
-    match = re.match(r"bcftools (\d+)\.(\d+)", version)
-    norm_uppercases = bool(match and (int(match[1]), int(match[2])) >= (1, 25))
+    norm_uppercases = bcftools_at_least(1, 25)
     norm_cmd = [
         "bcftools",
         "norm",

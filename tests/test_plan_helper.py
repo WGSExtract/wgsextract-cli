@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
+import select
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import textwrap
@@ -479,7 +482,52 @@ def test_serve_helper_retains_sigterm_handling_before_stdin_eof() -> None:
         encoding="utf-8",
     ) as proc:
         try:
-            assert proc.stdout is not None
+            assert proc.stdin is not None and proc.stdout is not None
+            assert json.loads(proc.stdout.readline())["ready"] is True
+            proc.stdin.write('{"action":"list_lookups"}\n')
+            proc.stdin.flush()
+            assert json.loads(proc.stdout.readline())["ok"] is True
+            proc.send_signal(signal.SIGTERM)
+            assert proc.wait(timeout=20) == -signal.SIGTERM
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM disposition is Unix-only")
+def test_serve_helper_retains_sigterm_handling_during_imports() -> None:
+    script = textwrap.dedent(
+        """
+        import runpy, sys
+
+        class BlockedImport:
+            def find_spec(self, fullname, path, target=None):
+                if fullname == "wgsextract_cli.api":
+                    print("import started", file=sys.stderr, flush=True)
+                    sys.stdin.buffer.peek(1)
+
+        sys.meta_path.insert(0, BlockedImport())
+        sys.argv = ["plan_helper", "--serve"]
+        runpy.run_module("wgsextract_cli.server.plan_helper", run_name="__main__")
+        """
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    ) as proc:
+        try:
+            assert proc.stdout is not None and proc.stderr is not None
+            assert proc.stderr.readline() == "import started\n"
+            # The import now waits on stdin, so the banner must already be here;
+            # reading first would hang instead of failing when it is late.
+            assert select.select([proc.stdout], [], [], 0)[0], (
+                "no banner before imports"
+            )
             assert json.loads(proc.stdout.readline())["ready"] is True
             proc.send_signal(signal.SIGTERM)
             assert proc.wait(timeout=20) == -signal.SIGTERM
@@ -487,6 +535,78 @@ def test_serve_helper_retains_sigterm_handling_before_stdin_eof() -> None:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+
+
+@pytest.mark.parametrize("exception", ["ModuleNotFoundError", "RuntimeError"])
+def test_serve_helper_reports_import_failure_then_exits(exception: str) -> None:
+    script = textwrap.dedent(
+        f"""
+        import runpy, sys
+
+        class BrokenImport:
+            def find_spec(self, fullname, path, target=None):
+                if fullname == "wgsextract_cli.api":
+                    print("Loading test modules", flush=True)
+                    raise {exception}("missing test dependency " + "x" * 512)
+
+        sys.meta_path.insert(0, BrokenImport())
+        sys.argv = ["plan_helper", "--serve"]
+        runpy.run_module("wgsextract_cli.server.plan_helper", run_name="__main__")
+        """
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        input='{"action":"list_lookups"}\n{"action":"list_lookups"}\n',
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=20,
+    )
+    assert proc.returncode == 1
+    banner, response = [json.loads(line) for line in proc.stdout.splitlines()]
+    assert banner == {"ready": True, "protocol": 1}
+    assert response["ok"] is False
+    assert response["error"]["status"] == 503
+    assert response["error"]["code"] == "preflight_unavailable"
+    message = response["error"]["message"]
+    assert f"{exception}: missing test dependency" in message
+    assert len(message) == 256
+    assert proc.stderr == "Loading test modules\n"
+
+
+@pytest.mark.parametrize("exception", ["KeyboardInterrupt()", "SystemExit(7)"])
+def test_serve_helper_preserves_import_interrupts(exception: str) -> None:
+    script = textwrap.dedent(
+        f"""
+        import runpy, sys
+
+        class InterruptedImport:
+            def find_spec(self, fullname, path, target=None):
+                if fullname == "wgsextract_cli.api":
+                    raise {exception}
+
+        sys.meta_path.insert(0, InterruptedImport())
+        sys.argv = ["plan_helper", "--serve"]
+        runpy.run_module("wgsextract_cli.server.plan_helper", run_name="__main__")
+        """
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        input='{"action":"list_lookups"}\n',
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=20,
+    )
+    assert json.loads(proc.stdout) == {"ready": True, "protocol": 1}
+    if exception == "SystemExit(7)":
+        assert proc.returncode == 7
+        assert proc.stderr == ""
+    else:
+        assert proc.returncode != 0
+        assert "KeyboardInterrupt" in proc.stderr
 
 
 def test_capabilities_and_working_copies_actions(tmp_path: Path) -> None:
@@ -544,6 +664,22 @@ def _stat_identity(path: Path) -> dict[str, int]:
         "size": st.st_size,
         "mtime_ns": st.st_mtime_ns,
     }
+
+
+@pytest.mark.parametrize("inode", [42, 2**53 + 1, 2**63 + 1, (0x1CA4F0 << 64) | 2])
+def test_saved_file_pin_compares_complete_inode(inode: int) -> None:
+    info = os.stat_result(
+        (stat.S_IFREG | 0o644, inode, 2**63 + 5, 1, 0, 0, 7, 1, 1, 1),
+        {"st_mtime_ns": 1_000_000_000},
+    )
+    wire = json.loads(
+        f'{{"dev": {2**63 + 5}, "ino": {inode}, "size": 7, "mtime_ns": 1000000000}}'
+    )
+    pin = plan_helper._parse_expected_identity(wire)
+    assert pin is not None
+    assert pin.matches(info)
+    assert not dataclasses.replace(pin, ino=inode + 2**64).matches(info)
+    assert not dataclasses.replace(pin, dev=0, ino=0).matches(info)
 
 
 def test_pinned_lookup_verifies_identity_and_refuses_symlinks(

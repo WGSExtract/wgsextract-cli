@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { RepairContext } from "../../tools/context.ts";
   import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import FailureNotice from "../../jobs/FailureNotice.svelte";
   import { fraction, type Job, type JobsApi, type OnlineOnlyApproval, type Progress } from "../../jobs/api.ts";
@@ -14,6 +15,7 @@
 
   let {
     op,
+    repairContext,
     starting = false,
     job,
     jobId,
@@ -28,6 +30,7 @@
     onRepairSubmitted,
   }: {
     op: PersonCalcOp;
+    repairContext?: RepairContext;
     starting?: boolean;
     job?: Job;
     jobId?: string;
@@ -87,6 +90,7 @@
     {#key `${op}:${String(error.params?.input ?? error.params?.vcf_input ?? "")}:${error.diagnostic?.code ?? ""}`}
       <FailureNotice
         diagnostic={error.diagnostic}
+        {repairContext}
         {op}
         fallback={error.fallback}
         inline

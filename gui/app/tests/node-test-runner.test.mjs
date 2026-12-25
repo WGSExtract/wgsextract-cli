@@ -118,3 +118,24 @@ test("#2774 disables PowerShell and .NET background startup hooks in the child t
     const { stdout } = await promisify(execFile)(process.execPath, [runner, fixture], { env, timeout: 10_000 });
     assert.match(stdout, /Node tests passed/);
 });
+
+test("#2977 browser test fakes do not inherit Node's native Web Storage", async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), "gui-test-storage-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const fixture = path.join(root, "storage.test.mjs");
+    await writeFile(fixture, `
+        import assert from "node:assert/strict";
+        import test from "node:test";
+        import { execFileSync } from "node:child_process";
+        test("browser storage remains a test-owned boundary", () => {
+            assert.equal(typeof globalThis.localStorage, "undefined");
+            assert.equal(execFileSync(process.execPath,
+                ["-p", "typeof globalThis.localStorage"], { encoding: "utf8" }).trim(), "undefined");
+        });
+    `);
+    const runner = fileURLToPath(new URL("../scripts/run-node-tests.mjs", import.meta.url));
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const result = await promisify(execFile)(process.execPath, [runner, fixture], { env });
+    assert.match(result.stdout, /1 passed/);
+});

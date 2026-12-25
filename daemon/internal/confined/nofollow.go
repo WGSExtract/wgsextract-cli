@@ -9,12 +9,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 var (
+	ErrUnknownIdentity = errors.New("file identity is unavailable")
 	// ErrNotRegular indicates a file is not a regular file (e.g., directory, FIFO, socket, device, symlink).
 	ErrNotRegular = errors.New("path is not a regular file")
 	// ErrFileBusy indicates a file cannot be opened safely because another writer holds an incompatible share lock.
@@ -29,18 +31,99 @@ var (
 
 // FileMeta captures kernel metadata from an open file handle or no-follow metadata lookup.
 type FileMeta struct {
-	Dev          uint64
-	Ino          uint64
-	Nlink        uint64
-	Size         int64
-	MtimeNs      int64
-	CtimeNs      int64
-	BirthTimeNs  int64
-	Mode         os.FileMode
-	IsRegular    bool
-	IsDir        bool
-	IsSymlink    bool
-	IsOnlineOnly bool
+	Dev uint64
+	Ino uint64
+	// Ino128 stores the exact decimal Windows file ID when Ino cannot represent it.
+	// Only volumes without FileIdInfo support may use Ino after a query error.
+	Ino128            string
+	Ino128Unavailable bool
+	Nlink             uint64
+	Size              int64
+	MtimeNs           int64
+	CtimeNs           int64
+	BirthTimeNs       int64
+	Mode              os.FileMode
+	IsRegular         bool
+	IsDir             bool
+	IsSymlink         bool
+	IsOnlineOnly      bool
+}
+
+// ObjectID tells files and folders apart. Windows doesn't promise that Ino is
+// unique on ReFS, so the complete ID takes part whenever Ino can't hold it.
+type ObjectID struct {
+	Dev    uint64
+	Ino    uint64
+	Ino128 string
+}
+
+// ObjectID returns an empty key when the identity is unknown. A complete
+// Windows ID replaces the legacy index; the two are independent identifiers.
+func (m FileMeta) ObjectID() ObjectID {
+	if m.Ino128Unavailable {
+		return ObjectID{}
+	}
+	if m.Ino128 != "" {
+		return ObjectID{Dev: m.Dev, Ino128: m.Ino128}
+	}
+	return ObjectID{Dev: m.Dev, Ino: m.Ino}
+}
+
+func (id ObjectID) Valid() bool {
+	return id != (ObjectID{})
+}
+
+// CompleteID returns ObjectID if it proves that two names mean one object.
+func (m FileMeta) CompleteID() (ObjectID, bool) {
+	id := m.ObjectID()
+	return id, id.Valid()
+}
+
+func (m FileMeta) SameObject(other FileMeta) bool {
+	id := m.ObjectID()
+	return id.Valid() && id == other.ObjectID()
+}
+
+// FileIDText preserves existing decimal tokens when the file ID fits in Ino.
+func (m FileMeta) FileIDText() string {
+	if m.Ino128 != "" {
+		return m.Ino128
+	}
+	return strconv.FormatUint(m.Ino, 10)
+}
+
+// StatPath snapshots an object's metadata without opening its data.
+// When follow is false, only the final component is opened without following
+// links. Callers that need to confine every component must use other helpers.
+func StatPath(path string, follow bool) (FileMeta, error) {
+	if path == "" {
+		return FileMeta{}, &os.PathError{Op: "stat", Path: path, Err: os.ErrNotExist}
+	}
+	meta, err := pathMeta(path, follow)
+	if err != nil {
+		return FileMeta{}, &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	return meta, nil
+}
+
+func PathIdentity(path string, follow bool) (ObjectID, error) {
+	meta, err := StatPath(path, follow)
+	if err != nil {
+		return ObjectID{}, err
+	}
+	if id, ok := meta.CompleteID(); ok {
+		return id, nil
+	}
+	return ObjectID{}, &os.PathError{Op: "identify", Path: path, Err: ErrUnknownIdentity}
+}
+
+func SamePathObject(a, b string) bool {
+	left, err := PathIdentity(a, true)
+	if err != nil {
+		return false
+	}
+	right, err := PathIdentity(b, true)
+	return err == nil && left == right
 }
 
 func validateSingleName(name string) error {

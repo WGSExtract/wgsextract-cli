@@ -20,12 +20,14 @@ const execFileAsync = promisify(execFile);
 const RUNNER_SCRIPT = path.join(NEXT_ROOT, "scripts", "run-test-plan.mjs");
 const TEMP_OUT_BASE = path.join(REPO_ROOT, "out", "next-test-plans");
 
-async function createTempOutDir(t, prefix) {
+async function createTempOutDir(t, prefix, keep = false) {
   await mkdir(TEMP_OUT_BASE, { recursive: true });
   const dir = await mkdtemp(path.join(TEMP_OUT_BASE, prefix));
-  t.after(async () => {
-    await rm(dir, { recursive: true, force: true });
-  });
+  if (!keep) {
+    t.after(async () => {
+      await rm(dir, { recursive: true, force: true });
+    });
+  }
   return dir;
 }
 
@@ -77,8 +79,9 @@ test(
   "all 4 shipped Classic-migrated plans execute end-to-end in offline mock/fixture mode and emit valid reports + logs",
   { timeout: 120_000 },
   async (t) => {
-    const outDir = await createTempOutDir(t, "browser-all-");
+    const outDir = await createTempOutDir(t, "browser-all-", process.env.WGSE_KEEP_PLAN_REPORTS === "1");
 
+    // The local fake serves the consent flows; mock mode still aborts external requests.
     const { report, reportPath, results } = await runAllTestPlans({
       mode: "mock",
       allowNetwork: true,

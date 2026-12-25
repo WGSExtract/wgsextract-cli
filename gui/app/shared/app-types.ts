@@ -175,6 +175,8 @@ export interface ManifestResponse {
     workspaceMoveRevision?: string;
     setupRevision?: number;
     bundleGeneration?: number;
+    cliRuntimeError?: string | undefined;
+    cliRuntimeErrorCode?: string | undefined;
     cliRuntimeReady?: boolean;
     bundleRootPath: string;
     usersWorkspacePath?: string;
@@ -385,6 +387,7 @@ export interface WebUIState {
     configValues: ValueMap;
     configFilePaths: StringMap;
     dataSourcePayloads: Map<string, DataSourcePayload>;
+    staleDataSourcePayloads: Map<string, DataSourcePayload>;
     dataSourceErrors: Map<string, DataSourceError>;
     loadingDataSources: Set<string>;
     /** Collapsible sections the user opened or closed from their default, by "pageID/sectionID". */
@@ -419,6 +422,8 @@ export interface WebUIState {
     loadingActionPrechecks: Set<string>;
     exitCodeReference: Map<number, ExitCodeReference>;
     setupRun: SetupRun | null;
+    cliRuntimeError?: string | undefined;
+    cliRuntimeErrorCode?: string | undefined;
     cliRuntimeReady: boolean;
     setupPreflight: PrecheckResult | null;
     setupPreflightError: string;

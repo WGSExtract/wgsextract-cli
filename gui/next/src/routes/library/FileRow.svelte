@@ -464,6 +464,7 @@
     {@const handlers = boundMicroarrayCallbacks(chipScopeKey, file.path)}
     {#key `${chipScopeKey}:microarray/identify:${file.id}:${file.path ?? ""}`}
       <PersonCalcStatus
+        repairContext={{ person, file: file }}
         op="microarray/identify"
         starting={chipCalcState.starting}
         job={chipCalcState.job}

@@ -717,3 +717,30 @@ def test_2247_inventory_reports_gnomad_state_per_release(tmp_path: Path) -> None
         "file": str(table),
         "installed": False,
     }
+
+
+def test_ref_status_minimap2_pairs_and_removal_are_preset_specific(tmp_path, capsys):
+    from wgsextract_cli.core.ref_library.removal import remove_genome
+
+    genomes = tmp_path / "genomes"
+    genomes.mkdir()
+    ref = genomes / "hs38.fa.gz"
+    ref.write_bytes(b"FASTA")
+    for suffix in (
+        ".map-ont.mmi",
+        ".map-ont.mmi.json",
+        ".map-pb.mmi",
+        ".map-hifi.mmi",
+        ".map-hifi.mmi.json",
+        ".foreign.mmi",
+    ):
+        Path(f"{ref}{suffix}").write_bytes(b"file")
+    status = api.ref.status(RefStatusParams(ref=tmp_path)).details
+    [genome] = status["genomes"]
+    assert genome["minimap2Indexes"] == ["map-ont", "map-hifi"]
+    assert genome["sizeBytes"] == 25
+    print_ref_status(status)
+    assert "minimap2 map-ont, minimap2 map-hifi" in capsys.readouterr().out
+    before = {p.name: p.read_bytes() for p in genomes.glob("hs38.fa.gz.*")}
+    remove_genome(genomes, ref.name)
+    assert {p.name: p.read_bytes() for p in genomes.glob("hs38.fa.gz.*")} == before

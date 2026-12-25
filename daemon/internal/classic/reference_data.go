@@ -32,15 +32,21 @@ var refDataProvenance = map[string]Provenance{
 		License:      "Public domain (US government work); free for any use with attribution to NCBI dbSNP.",
 	},
 	"dbsnp-hg38": {
-		Summary:      "NCBI dbSNP b151 GRCh38 common human SNPs (~37M rsIDs) plus offline SQLite rsID lookup index.",
-		Source:       "https://www.ncbi.nlm.nih.gov/snp/",
-		Organization: "National Center for Biotechnology Information (NCBI / NIH)",
+		Summary:      "Common human rsIDs from NCBI dbSNP 157 for GRCh38 (~44M variants), with a SQLite index for offline rsID search.",
+		Source:       "https://github.com/WGSExtract/wgsextract-cli/releases/tag/dbsnp-157-common-1",
+		Organization: "National Center for Biotechnology Information (NCBI / NIH); subset built by WGS Extract",
 		License:      "Public domain (US government work); free for any use with attribution to NCBI dbSNP.",
 	},
 	"dbsnp-hg19": {
-		Summary:      "NCBI dbSNP b151 GRCh37 common human SNPs (~37M rsIDs) plus offline SQLite rsID lookup index.",
-		Source:       "https://www.ncbi.nlm.nih.gov/snp/",
-		Organization: "National Center for Biotechnology Information (NCBI / NIH)",
+		Summary:      "Common human rsIDs from NCBI dbSNP 157 for GRCh37 (~43M variants), with a SQLite index for offline rsID search.",
+		Source:       "https://github.com/WGSExtract/wgsextract-cli/releases/tag/dbsnp-157-common-1",
+		Organization: "National Center for Biotechnology Information (NCBI / NIH); subset built by WGS Extract",
+		License:      "Public domain (US government work); free for any use with attribution to NCBI dbSNP.",
+	},
+	"dbsnp-t2t": {
+		Summary:      "Common human rsIDs from NCBI dbSNP 157 for T2T-CHM13 (~42M variants), with a SQLite index for offline rsID search. Converted from GRCh38 by WGS Extract; not an NCBI release.",
+		Source:       "https://github.com/WGSExtract/wgsextract-cli/releases/tag/dbsnp-157-common-3",
+		Organization: "National Center for Biotechnology Information (NCBI / NIH); subset built by WGS Extract",
 		License:      "Public domain (US government work); free for any use with attribution to NCBI dbSNP.",
 	},
 	"cytobands-hg38": {
@@ -209,6 +215,31 @@ func buildRefDataRow(spec refDataRowSpec) map[string]any {
 	return row
 }
 
+func dbsnpRow(entry map[string]any, build, name, shortBuild, count, downloadSize string) map[string]any {
+	vcf := asString(entry["vcf"])
+	tbi := ""
+	if vcf != "" {
+		tbi = vcf + ".tbi"
+	}
+	version := "157 (" + count + " variants)"
+	updateAvailable := entry["updateAvailable"] == true
+	if installed := asString(entry["installedRelease"]); updateAvailable && installed != "" {
+		version = installed + " / 157"
+	}
+	return buildRefDataRow(refDataRowSpec{
+		id:              "dbsnp-" + build,
+		name:            "dbSNP Common rsIDs (" + name + ")",
+		installed:       isTruthy(entry["installed"]),
+		updateAvailable: updateAvailable,
+		tags:            []map[string]any{makeTag("viewer", "Viewer", "secondary")},
+		version:         version,
+		build:           shortBuild,
+		usedFor:         "IGV dbSNP track & offline rsID search (" + name + ")",
+		downloadSize:    downloadSize,
+		installedBytes:  sumFilePaths([]string{vcf, tbi, asString(entry["rsidIndex"])}),
+	})
+}
+
 // ReferenceDataItems maps `wgsextract --json ref status` into rows, storage facts,
 // and displayPaths for the Reference Data table, matching
 // gui/examples/WGSExtract/transforms/reference-data.mjs.
@@ -234,8 +265,6 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 	annotations := asMap(details["annotations"])
 	vep := asMap(details["vepCache"])
 	dbsnp := asMap(details["dbsnp"])
-	dbsnpHG38 := asMap(dbsnp["hg38"])
-	dbsnpHG19 := asMap(dbsnp["hg19"])
 
 	rawVepVersions := asSlice(vep["versions"])
 	vepVersions := make([]string, 0, len(rawVepVersions))
@@ -271,15 +300,16 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 		bootstrapSize = formatFixed(dlBytes/(1024*1024), 1) + " MiB"
 	}
 
-	dbsnpHG38Vcf := asString(dbsnpHG38["vcf"])
-	dbsnpHG38Tbi := ""
-	if dbsnpHG38Vcf != "" {
-		dbsnpHG38Tbi = dbsnpHG38Vcf + ".tbi"
-	}
-	dbsnpHG19Vcf := asString(dbsnpHG19["vcf"])
-	dbsnpHG19Tbi := ""
-	if dbsnpHG19Vcf != "" {
-		dbsnpHG19Tbi = dbsnpHG19Vcf + ".tbi"
+	dbsnpHG38 := asMap(dbsnp["hg38"])
+	dbsnpHG19 := asMap(dbsnp["hg19"])
+	dbsnpT2T := asMap(dbsnp["t2t"])
+	dbsnpFiles := func(m map[string]any) int64 {
+		vcf := asString(m["vcf"])
+		tbi := ""
+		if vcf != "" {
+			tbi = vcf + ".tbi"
+		}
+		return sumFilePaths([]string{vcf, tbi, asString(m["rsidIndex"])})
 	}
 
 	vepVersionStr := "v116"
@@ -289,15 +319,17 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 
 	dbsnpHG38Installed := isTruthy(dbsnpHG38["installed"])
 	dbsnpHG19Installed := isTruthy(dbsnpHG19["installed"])
-	dbsnpHG38Bytes := sumFilePaths([]string{dbsnpHG38Vcf, dbsnpHG38Tbi, asString(dbsnpHG38["rsidIndex"])})
-	dbsnpHG19Bytes := sumFilePaths([]string{dbsnpHG19Vcf, dbsnpHG19Tbi, asString(dbsnpHG19["rsidIndex"])})
-	dbsnpSizeFor := func(installed bool, b int64) string {
+	dbsnpT2TInstalled := isTruthy(dbsnpT2T["installed"])
+	dbsnpHG38Bytes := dbsnpFiles(dbsnpHG38)
+	dbsnpHG19Bytes := dbsnpFiles(dbsnpHG19)
+	dbsnpT2TBytes := dbsnpFiles(dbsnpT2T)
+	dbsnpSizeFor := func(installed bool, b int64, fallback string) string {
 		if installed {
 			if formatted := FormatDiskBytes(float64(b), false); formatted != "" {
 				return formatted
 			}
 		}
-		return "~1.5 GB / build"
+		return fallback
 	}
 	dbsnpStatusFor := func(installed bool) string {
 		if installed {
@@ -318,19 +350,20 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 		downloadSize:    bootstrapSize,
 		tooltip:         "Required core reference support files: liftover chains, exome BEDs, N-count tables, cytobands, and gene maps.",
 	}))
-	if dbsnpHG38Installed != dbsnpHG19Installed {
+	dbsnpAllSame := dbsnpHG38Installed == dbsnpHG19Installed && dbsnpHG19Installed == dbsnpT2TInstalled
+	if !dbsnpAllSame {
 		rows = append(rows,
 			buildRefDataRow(refDataRowSpec{
 				id:             "dbsnp-hg38",
 				name:           "dbSNP Common rsIDs (Build 38)",
 				installed:      dbsnpHG38Installed,
 				tags:           []map[string]any{makeTag("viewer", "Viewer", "secondary")},
-				version:        "b151 (~37M SNPs)",
+				version:        "b157 (~44M SNPs)",
 				build:          "38",
 				usedFor:        "IGV dbSNP track & offline rsID search (GRCh38)",
-				downloadSize:   "~1.5 GB",
+				downloadSize:   "~460 MB",
 				installedBytes: dbsnpHG38Bytes,
-				tooltip:        "NCBI dbSNP b151 GRCh38 common human SNPs (~37M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
+				tooltip:        "NCBI dbSNP b157 GRCh38 common human SNPs (~44M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
 				extraValues:    map[string]any{"split_dataset": "dbsnp", "split_build": "hg38"},
 			}),
 			buildRefDataRow(refDataRowSpec{
@@ -338,32 +371,47 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 				name:           "dbSNP Common rsIDs (Build 37)",
 				installed:      dbsnpHG19Installed,
 				tags:           []map[string]any{makeTag("viewer", "Viewer", "secondary")},
-				version:        "b151 (~37M SNPs)",
+				version:        "b157 (~43M SNPs)",
 				build:          "37",
 				usedFor:        "IGV dbSNP track & offline rsID search (GRCh37)",
-				downloadSize:   "~1.5 GB",
+				downloadSize:   "~450 MB",
 				installedBytes: dbsnpHG19Bytes,
-				tooltip:        "NCBI dbSNP b151 GRCh37 common human SNPs (~37M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
+				tooltip:        "NCBI dbSNP b157 GRCh37 common human SNPs (~43M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
 				extraValues:    map[string]any{"split_dataset": "dbsnp", "split_build": "hg19"},
+			}),
+			buildRefDataRow(refDataRowSpec{
+				id:             "dbsnp-t2t",
+				name:           "dbSNP Common rsIDs (T2T)",
+				installed:      dbsnpT2TInstalled,
+				tags:           []map[string]any{makeTag("viewer", "Viewer", "secondary")},
+				version:        "b157 (~42M SNPs)",
+				build:          "T2T",
+				usedFor:        "IGV dbSNP track & offline rsID search (T2T-CHM13)",
+				downloadSize:   "~430 MB",
+				installedBytes: dbsnpT2TBytes,
+				tooltip:        "NCBI dbSNP b157 T2T-CHM13 common human SNPs (~42M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
+				extraValues:    map[string]any{"split_dataset": "dbsnp", "split_build": "t2t"},
 			}),
 		)
 	} else {
 		rows = append(rows, buildRefDataRow(refDataRowSpec{
 			id:             "dbsnp",
 			name:           "dbSNP Common rsIDs",
-			installed:      dbsnpHG38Installed && dbsnpHG19Installed,
+			installed:      dbsnpHG38Installed && dbsnpHG19Installed && dbsnpT2TInstalled,
 			tags:           []map[string]any{makeTag("viewer", "Viewer", "secondary")},
-			version:        "b151 (~37M SNPs)",
-			build:          "37 / 38",
+			version:        "b157 (~43M SNPs)",
+			build:          "37 / 38 / T2T",
 			usedFor:        "IGV dbSNP track & offline rsID search",
-			downloadSize:   "~1.5 GB / build",
-			installedBytes: dbsnpHG38Bytes + dbsnpHG19Bytes,
-			tooltip:        "NCBI dbSNP b151 common human SNPs (~37M rsIDs per build) plus offline SQLite lookup index for the Genome Viewer.",
+			downloadSize:   "~450 MB / build",
+			installedBytes: dbsnpHG38Bytes + dbsnpHG19Bytes + dbsnpT2TBytes,
+			tooltip:        "NCBI dbSNP b157 common human SNPs (~43M rsIDs per build) plus offline SQLite lookup index for the Genome Viewer.",
 			extraValues: map[string]any{
 				"status_hg38": dbsnpStatusFor(dbsnpHG38Installed),
 				"status_hg19": dbsnpStatusFor(dbsnpHG19Installed),
-				"size_hg38":   dbsnpSizeFor(dbsnpHG38Installed, dbsnpHG38Bytes),
-				"size_hg19":   dbsnpSizeFor(dbsnpHG19Installed, dbsnpHG19Bytes),
+				"status_t2t":  dbsnpStatusFor(dbsnpT2TInstalled),
+				"size_hg38":   dbsnpSizeFor(dbsnpHG38Installed, dbsnpHG38Bytes, "~460 MB"),
+				"size_hg19":   dbsnpSizeFor(dbsnpHG19Installed, dbsnpHG19Bytes, "~450 MB"),
+				"size_t2t":    dbsnpSizeFor(dbsnpT2TInstalled, dbsnpT2TBytes, "~430 MB"),
 			},
 		}))
 	}

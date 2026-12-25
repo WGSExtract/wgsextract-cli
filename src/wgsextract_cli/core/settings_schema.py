@@ -441,8 +441,8 @@ class Settings:
     native_aligners: str | None = setting(
         None,
         "Apple Silicon: `align`/`realign` use wgse-bwa, wgse-bwa-mem2, "
-        "wgse-bwa-mem3 and wgse-minimap2 when on PATH (auto, the default) or "
-        "never (off); Linux: Bioconda's bwa-mem3 in place of bwa/bwa-mem2; "
+        "wgse-bwa-mem3 and wgse-minimap2 when installed (auto, the default) or "
+        "never (off); Linux: Bioconda's bwa-mem3 in place of bwa; "
         "Windows x86-64: use wgse-bwa and wgse-minimap2 when installed",
         choices=AUTO_OFF,
         fold_case=True,
@@ -453,7 +453,7 @@ class Settings:
     output_profile: str = setting(
         "default",
         "`align`/`realign`: default keeps --format; archive selects lossless "
-        "CRAM 3.1 (~10% smaller than normal CRAM 3.1 at ~3.7x decode CPU; "
+        "CRAM 3.1 (3.1x write time and 9.4% smaller than default on full HG002; "
         "GATK 4.7+); calling selects compatible CRAM 3.0; "
         "fast selects faster, larger CRAM 3.1",
         choices=("default", "archive", "calling", "fast"),
@@ -555,15 +555,16 @@ class Settings:
     )
     deepvariant_native: str | None = setting(
         None,
-        "`call small --caller deepvariant` runs wgse-deepvariant (Apple Silicon, Linux x86-64) "
-        "when it is on PATH (auto, the default) or never (off)",
+        "`call small --caller deepvariant` runs wgse-deepvariant (Apple Silicon, Linux x86-64, "
+        "Windows x64) when it is on PATH (auto, the default) or never (off)",
         choices=AUTO_OFF,
         fold_case=True,
     )
     deepvariant_weights: str | None = setting(
         None,
         "Folder of the weights wgse-deepvariant calls with (from its "
-        "macos-deepvariant or linux-deepvariant release)",
+        "macos-deepvariant or linux-deepvariant release; on Windows, written by "
+        "`tools model deepvariant`)",
         path=True,
     )
     deepvariant_ultima_image: str | None = setting(

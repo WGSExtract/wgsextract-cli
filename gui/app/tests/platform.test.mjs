@@ -243,6 +243,26 @@ test("Tauri hands test harnesses the token only next to the port file they asked
   assert.match(lifecycle, /TryAddWithoutValidation\("x-gfc-token",\s*\$Token\)/);
 });
 
+test("issue #3008: a failed Tauri launch saves its reason and stops the backend before the app ends", async () => {
+  const source = (name) => readFile(new URL(`../web/packagers/tauri/src/${name}`, import.meta.url), "utf8").catch(() => "");
+  const main = await source("main.rs");
+  const failure = await source("startup_failure.rs");
+  const wrapper = failure.slice(failure.indexOf("fn recording"), failure.indexOf("fn save"));
+
+  // All of setup is covered, window creation included: nothing it does with `?` escapes the wrapper.
+  assert.match(main, /\.setup\(startup_failure::recording\(/);
+  assert.equal([...main.matchAll(/\.setup\(/g)].length, 1);
+  assert.match(failure, /app\.path\(\)\.app_log_dir\(\)/);
+  assert.ok(
+    wrapper.indexOf("save(app") > 0 && wrapper.indexOf("save(app") < wrapper.indexOf("backend.terminate()"),
+    "the reason is saved before the wait for the backend to stop",
+  );
+  // Left to Tauri's panic, a launch that fails before it has a window never ends on Windows.
+  assert.match(failure, /const EXIT_CODE: i32 = 101;/);
+  assert.match(wrapper, /backend\.terminate\(\);\s*\}\s*exit\(EXIT_CODE\);/);
+  assert.match(main, /let exit = \|code\| std::process::exit\(code\);/);
+});
+
 test("Tauri updater menu follows platform menu conventions", async () => {
   const menuRs = await readFile(new URL("../web/packagers/tauri/src/menu.rs", import.meta.url), "utf8");
   const mainRs = await readFile(new URL("../web/packagers/tauri/src/main.rs", import.meta.url), "utf8");
@@ -363,7 +383,9 @@ test("Windows installer lifecycle runs installed for every user, for the current
   assert.match(lifecycle, /-ArgumentString "\/S \/\$Scope _\?=\$Directory"/);
   assert.match(lifecycle, /\$AllUsersInstallDirectory = Join-Path \$env:ProgramFiles \$ProductName/);
   assert.match(lifecycle, /\$CurrentUserInstallDirectory = Join-Path \$env:LOCALAPPDATA "Programs\\\$ProductName"/);
-  const runs = [...workflow.matchAll(/validate-windows-tauri-lifecycle\.ps1 (.*)/g)].map((match) => match[1]);
+  const runs = [...workflow.matchAll(/validate-windows-tauri-lifecycle\.ps1 (.*)/g)]
+    .map((match) => match[1])
+    .filter((args) => !args.includes("-LegacyUninstallResidue"));
   // An administrator's default first, as the release preflight's runner is one.
   assert.match(runs[0], /-InstallScope AllUsers(?! -ReplaceCurrentUserInstall)/);
   assert.ok(runs.some((args) => /-InstallScope CurrentUser/.test(args)));
@@ -380,6 +402,13 @@ test("Tauri NSIS asks before turning on long paths, only on a new install for ev
   assert.match(postInstall, /WriteRegDWORD HKLM "SYSTEM\\CurrentControlSet\\Control\\FileSystem" "LongPathsEnabled" 1/);
 });
 
+test("NSIS partial uninstall reports kept paths without aborting app removal", async () => {
+  const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
+  const pre = hooks.slice(hooks.indexOf("nsExec::ExecToLog"), hooks.indexOf("!macro NSIS_HOOK_POSTUNINSTALL"));
+  assert.match(pre, /Pop \$0\s+\$\{If\} \$0 == 2[\s\S]*?SetErrorLevel 2/);
+  assert.doesNotMatch(pre, /\bAbort\b/);
+});
+
 test("Tauri NSIS uninstall always removes the install dir and per-user productName leftover", async () => {
   const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
 
@@ -393,8 +422,17 @@ test("Tauri NSIS uninstall always removes the install dir and per-user productNa
   const uninstallExeIndex = postUninstall.indexOf("Delete /REBOOTOK \"$INSTDIR\\uninstall.exe\"");
   assert.ok(updateGuardIndex >= 0 && uninstallExeIndex > updateGuardIndex,
     "install-dir cleanup must be guarded by $UpdateMode but not by $DeleteAppDataCheckboxState");
-  assert.ok(!postUninstall.includes("$DeleteAppDataCheckboxState"),
+  assert.match(postUninstall,
+    /\$\{EndIf\}\s+SetShellVarContext current\s+Delete \/REBOOTOK "\$INSTDIR\\uninstall\.exe"/,
     "install-dir cleanup must not depend on the $DeleteAppDataCheckboxState branch");
+});
+
+test("Tauri NSIS uninstall removes only the install-location record for the copy being removed", async () => {
+  const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
+  const postUninstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_POSTUNINSTALL")).replace(/^\s*;.*$/gm, "");
+
+  assert.match(postUninstall,
+    /\$\{If\} \$UpdateMode <> 1\s+\$\{If\} \$DeleteAppDataCheckboxState <> 1\s+ReadRegStr \$R0 SHCTX "\$\{MANUPRODUCTKEY\}" ""\s+\$\{If\} \$R0 == \$INSTDIR\s+DeleteRegValue SHCTX "\$\{MANUPRODUCTKEY\}" ""\s+DeleteRegKey \/ifempty SHCTX "\$\{MANUPRODUCTKEY\}"\s+\$\{EndIf\}/);
 });
 
 function joinedPath(...parts) {

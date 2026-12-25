@@ -13,6 +13,8 @@ source:
     patches:
       - ../../../windows/recipes/bwa-mem2/patches/0001-windows-native-build.patch
       - patches/0001-native-neon-dispatch.patch
+      - patches/0002-batch-sized-read-buffers.patch
+      - ../../../windows/recipes/bwa-mem2/patches/0004-sentinel-offset.patch
   - url: https://github.com/DLTcollab/sse2neon/archive/refs/tags/v1.9.1.tar.gz
     sha256: 6b70e7cb8c5ce4641002b85deaafe97efdf9ade9b49884edeaf678b35f0e132f
     target_directory: sse2neon
@@ -28,9 +30,12 @@ source:
   - url: https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/${{ index_fix_commit }}/packaging/windows/tests/mem2_io.cpp
     sha256: 8164b8b8d666398092077191b01fb6aa5c0faa3f304c11aae0f7cf6b7b7e34a6
     target_directory: index64
+  # Applied after the pinned index64 patch, which its context includes.
+  - path: ../../../windows/recipes/bwa-mem2/patches/0003-length-sized-index-paths.patch
+    target_directory: index64
 
 build:
-  number: 0
+  number: 2
   string: wgse_arm64_${{ build_number }}
   script:
     - 'pwsh.exe -NoProfile -File "%RECIPE_DIR%\build.ps1"'

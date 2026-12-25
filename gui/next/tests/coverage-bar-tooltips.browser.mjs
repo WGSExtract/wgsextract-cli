@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launchBrowser, slugFor } from "./browser.mjs";
+import { launchBrowser, pressTab, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const longClippedName = "chrUn_KI270742v1_long_unplaced_contig_0001";
@@ -363,6 +363,35 @@ test(
 );
 
 test(
+  "#3026: moving over a bar after scrolling it out and back restores its tooltip",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, coverage } = await openCoveragePage(t, { viewport: { width: 1280, height: 220 } });
+    const label = `${longClippedName}: 1,000× (above chart scale)`;
+    const bar = coverage.getByRole("button", { name: label }); // locator-guard: dynamic — fixture clipped chromosome bar label
+    const tooltip = page.getByRole("tooltip");
+    await bar.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const box = await bar.boundingBox();
+    assert.ok(box);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await tooltip.waitFor();
+
+    await page.mouse.wheel(0, 200);
+    await tooltip.waitFor({ state: "hidden" });
+    await page.mouse.wheel(0, -200);
+    await page.waitForFunction(
+      ({ x, y, label }) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label") === label,
+      { x, y, label }
+    );
+    await page.mouse.move(x, y + 3);
+    assert.equal(await tooltip.isVisible(), true, "Moving within the bar must restore its tooltip");
+    assert.ok((await tooltip.innerText()).includes(longClippedName));
+  }
+);
+
+test(
   "#2742: latest deliberate input wins across hover -> Escape -> Tab, Enter/Space toggles, touch pin over stale hover, and blur",
   { timeout: 45_000 },
   async (t) => {
@@ -385,7 +414,7 @@ test(
     assert.equal(await chr1.evaluate((el) => el === document.activeElement), true, "Escape keeps focus on chr1");
 
     // Pressing Tab to chr2 while pointer stays stationary on chr1 opens chr2 and never reopens chr1.
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(await chr2.evaluate((el) => el === document.activeElement), true, "Tab moves focus to chr2");
     await tooltip.waitFor();
     assert.equal(await chr1.getAttribute("aria-describedby"), null);
@@ -595,21 +624,21 @@ test(
     await tooltip.waitFor({ state: "hidden" });
     await chrY.focus();
     await tooltip.waitFor();
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     const tipLink = tooltip.getByRole("link", { name: learnLinkLabel, exact: true });
     assert.equal(
       await tipLink.evaluate((el) => el === document.activeElement),
       true,
       "Tabbing from focused chrY bar moves keyboard focus onto the tooltip Learn link even when chrUn follows chrY"
     );
-    await page.keyboard.press("Shift+Tab");
+    await pressTab(page, { backward: true });
     assert.equal(
       await chrY.evaluate((el) => el === document.activeElement),
       true,
       "Shift+Tab from tooltip Learn link returns focus to chrY bar"
     );
     assert.equal(await tooltip.isVisible(), true, "Returning focus to chrY bar keeps tooltip open");
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(await tipLink.evaluate((el) => el === document.activeElement), true);
     await page.keyboard.press("Escape");
     await tooltip.waitFor({ state: "hidden" });
@@ -621,11 +650,11 @@ test(
 
     // Tabbing past the tooltip Learn link advances cleanly to the trailing chrUn bar.
     await chrX.focus();
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     await tooltip.waitFor();
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(await tipLink.evaluate((el) => el === document.activeElement), true);
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(
       await chrUn.evaluate((el) => el === document.activeElement),
       true,
@@ -636,7 +665,7 @@ test(
     // Focus chrY bar -> Tab to Learn link -> Enter navigates to /next/learn/sequencing#female-y-coverage.
     await chrY.focus();
     await tooltip.waitFor();
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(await tipLink.evaluate((el) => el === document.activeElement), true);
     assert.equal(await tipLink.getAttribute("href"), "/next/learn/sequencing#female-y-coverage");
     await page.keyboard.press("Enter");

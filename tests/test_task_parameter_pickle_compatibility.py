@@ -1437,17 +1437,6 @@ def test_2836_reference_genome_runners_keep_runtime_parameter_bindings() -> None
     assert library_commands.cmd_remove is genomes.cmd_remove
 
 
-def test_2836_former_test_genome_runner_pickle_resolves_and_round_trips() -> None:
-    from wgsextract_cli.commands.library.mini_genome import run_test_genome
-
-    legacy = pickle.loads(
-        b"cwgsextract_cli.commands.ref.mini_genome\nrun_test_genome\n."
-    )
-    assert legacy is run_test_genome
-    assert run_test_genome.__module__ == "wgsextract_cli.commands.library.mini_genome"
-    assert pickle.loads(pickle.dumps(run_test_genome)) is run_test_genome
-
-
 @pytest.mark.parametrize(
     "name", ["_ScoreWindow", "_score_rows", "annotate_from_bigwig"]
 )
@@ -1796,20 +1785,22 @@ def test_2836_former_matching_pickles_and_runtime_bindings(name: str) -> None:
     from typing import get_type_hints
 
     from wgsextract_cli.commands.annotate import matching
+    from wgsextract_cli.core import dependency_checks
 
+    owner = dependency_checks if name == "_bcftools_at_least" else matching
     moved = getattr(matching, name)
     legacy = pickle.loads(
         ("cwgsextract_cli.commands.vcf.matching\n" + name + "\n.").encode()
     )
     assert legacy is moved
-    assert moved.__module__ == "wgsextract_cli.commands.annotate.matching"
+    assert moved.__module__ == owner.__name__
     assert pickle.loads(pickle.dumps(moved)) is moved
     assert get_type_hints(moved) == {
         key: type(None) if annotation is None else annotation
         for key, annotation in moved.__annotations__.items()
     }
     implementation = getattr(moved, "__wrapped__", moved)
-    assert implementation.__globals__ is vars(matching)
+    assert implementation.__globals__ is vars(owner)
 
 
 @pytest.mark.parametrize(

@@ -8,6 +8,8 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- WebKit runs module scripts before the stylesheets load. This classic script keeps parsing open until they have (#3033). -->
+    <script src="/assets/after-styles.js"></script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

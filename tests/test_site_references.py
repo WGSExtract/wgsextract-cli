@@ -52,6 +52,20 @@ def test_1531_site_build_publishes_live_references_and_cli_cards(
         assert f'href="../reference/{name}.html"' in pages["reference"]
 
 
+def test_2973_dev_fake_data_page_explains_scaled_round_trip_limit(site_pages):
+    page = site_pages["commands/dev-fake-data.html"]
+
+    assert "Default scaled output has a repetitive reference:" in page
+    assert "MAPQ 0 and no variant calls." in page
+    assert "It is not suitable for validating an align-then-call round trip." in page
+    assert (
+        "tests.htslib_helpers.snp_sample (a unique 3 kb reference with exact SNP truth)"
+        in page
+    )
+    assert "extract FASTQ from its BAM before aligning." in page
+    assert "Keep caller filters unchanged." in page
+
+
 def test_2871_approved_pages_and_live_commands(site_pages: dict[str, str]) -> None:
     from wgsextract_cli.cli.help import command_index
     from wgsextract_cli.cli.parser import build_parser

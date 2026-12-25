@@ -67,6 +67,9 @@ from .deepvariant_pipeline.models import (
     _SETUP as _SETUP,
 )
 from .deepvariant_pipeline.models import (
+    _WINDOWS_ALTERNATIVES as _WINDOWS_ALTERNATIVES,
+)
+from .deepvariant_pipeline.models import (
     DEFAULT_ARM64_IMAGE as DEFAULT_ARM64_IMAGE,
 )
 from .deepvariant_pipeline.models import (
@@ -192,6 +195,9 @@ from .deepvariant_pipeline.stages import (
 )
 from .deepvariant_pipeline.stages import (
     _stage_files as _stage_files,
+)
+from .deepvariant_pipeline.stages import (
+    native_directory as native_directory,
 )
 
 # Parabricks DeepVariant: its --mode per model type (WGS and WES are short reads).
@@ -328,6 +334,9 @@ def _deepvariant_parabricks(
     # fits itself to the GPU's memory again just before it runs.
     plan_gpu_memory("deepvariant", "deepvariant", check=not params.no_gpu_memory_check)
     setup = caller or setup_caller(params)
+    if caller is None:
+        # A model option skipped detection when --gpu chose its backend.
+        model_type = _model_type(params, setup.ref, setup.platform)
     _require_ont_x86(model_type)
     if model_type == "ONT_R104":
         _warn_ont_chemistry(str(params.input), setup.ref)
@@ -441,16 +450,18 @@ def _native_gpu_preflight(native: native_deepvariant.NativeDeepVariant | None) -
 
 def _native_model(path: str, model_type: str, checkpoint: str | None) -> bool:
     """Whether wgse-deepvariant at ``path`` calls with this model here. On a
-    Mac, where Google's image can't run, the others are refused; on Linux
-    they run in the image (or Parabricks) as before, as do models the
+    Mac or Windows, where Google's image can't run, the others are refused; on
+    Linux they run in the image (or Parabricks) as before, as do models the
     installed build predates."""
     if not checkpoint and model_type in native_deepvariant.models():
         return native_deepvariant.qualified(path, model_type)
-    if sys.platform == "darwin":
+    if native_deepvariant.native_only():
         selection = "--checkpoint" if checkpoint else f"model {model_type}"
+        windows = sys.platform == "win32"
         raise WGSExtractError(
             f"wgse-deepvariant runs only the WGS model; DeepVariant {selection} "
-            f"isn't qualified on Apple Silicon. {_ARM64_ALTERNATIVES}"
+            f"isn't qualified on {'Windows' if windows else 'Apple Silicon'}. "
+            f"{_WINDOWS_ALTERNATIVES if windows else _ARM64_ALTERNATIVES}"
         )
     return False
 
@@ -625,6 +636,8 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
     if native and any(i.ploidy != 2 for i in ploidy):
         native.require_haploid()
     region, region_directory = _calling_region(region, ploidy, work, bool(native))
+    if native and region:
+        region_directory = native_directory(work)
     haploid = sorted({i.chrom for i in ploidy if i.ploidy == 1})
     par = None
     policy = ploidy
@@ -695,10 +708,11 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
         shards = _shard_count(journal, int(threads))
         if native:
             batch_size = batch_size or native_deepvariant.default_batch_size()
+            elsewhere = launcher.cram_reference or launcher.working_directory
             dv_args = _native_args(
                 native,
-                str(absolute_path(ref)) if launcher.cram_reference else ref,
-                str(absolute_path(reads)) if launcher.cram_reference else reads,
+                str(absolute_path(ref)) if elsewhere else ref,
+                str(absolute_path(reads)) if elsewhere else reads,
                 str(work / Path(out_vcf).name), shards, work,
                 region, batch_size, native_gpu, int(threads),
                 str(work / GVCF_NAME) if gvcf else None,
@@ -741,24 +755,33 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
                 lambda: estimate_with(threads, batch, postprocess)
             )
             try:
-                # The least it can run in: one thread, a batch of 256.
+                # Admission uses one thread and at most a batch of 256.
                 floor: PreflightEstimate | None = estimate_with(
                     "1", min(batch, 256), None
                 )
             except (OSError, ValueError):
                 floor = None
+            try:
+                # Docker inference can shrink below the admission floor. Native
+                # postprocessing also depends on the selected region, so its
+                # minimum across accepted settings is not established here.
+                minimum = None if native else estimate_with("1", 1, None)
+            except (OSError, ValueError):
+                minimum = None
             check_host_requirement(
                 _host_requirement(
                     estimate, floor, input_file=input_file, ref=ref, region=region,
                     threads=int(threads), model_type=model_type,
                     native=bool(native), native_gpu=native_gpu,
                     staged_reads=staged_reads, work=work, engine=engine,
+                    minimum=minimum,
                 ),
                 enforce=fresh and not params.no_preflight,
                 unenforced="--no-preflight" if fresh else "finished stages are kept",
                 disk_advice="Free up space, choose an --outdir on a bigger disk "
                 "or call a --region.",
                 memory_advice="Lower --batch-size or --threads.",
+                memory_floor_advice="" if native else "Lower --batch-size.",
             )  # fmt: skip
 
         recorded_image: dict[str, str | None] = {"image": local_dv}

@@ -10,6 +10,7 @@
   import Status from "./components/Status.svelte";
   import LibraryDialog from "./LibraryDialog.svelte";
   import { LibraryError, register, sameBrowseFile, type BrowseEntry, type Registration } from "./library-edit.ts";
+  import { ownershipProblem } from "./library-limit.ts";
   import PersonSuggestions from "./PersonSuggestions.svelte";
   import { bytes } from "./jobs/format.ts";
   import type { GenomeFile, Library, Person } from "./library.ts";
@@ -79,6 +80,7 @@
   let reviewHeading = $state<HTMLElement>();
   let nextAction = $state<HTMLAnchorElement>();
   let selectionVersion = "";
+  let omittedAddedFiles = $state<Set<string>>(new Set());
   const unsaved = $derived(choices.filter((choice) => !choice.receipt && !choice.uncertain));
   const wanted = $derived(unsaved.filter(({ personId }) => personId !== skip));
   const added = $derived(choices.filter((choice) => choice.receipt));
@@ -220,6 +222,16 @@
     try {
       const inventory = await refresh();
       if (!inventory?.version) refreshFailed = true;
+      if (inventory) {
+        const listed = new Set(
+          [...inventory.people.flatMap(({ files }) => files), ...inventory.unassigned].map(({ id }) => id)
+        );
+        omittedAddedFiles = new Set(
+          inventory.truncated
+            ? added.flatMap(({ receipt }) => (receipt && !listed.has(receipt.file_id) ? [receipt.file_id] : []))
+            : []
+        );
+      }
       return inventory?.version;
     } finally {
       refreshing = false;
@@ -245,6 +257,11 @@
     const code = reason instanceof LibraryError ? reason.code : undefined;
     if (code === "library_changed") {
       requiresReview = text.libraryChanged;
+    } else if (reason instanceof LibraryError && code === "ownership_restore_failed") {
+      choice.uncertain = true;
+      requiresReview = ownershipProblem(reason);
+    } else if (reason instanceof LibraryError && code === "library_truncated") {
+      choice.error = ownershipProblem(reason);
     } else if (reason instanceof LibraryError && reason.status < 500) {
       choice.reselect = code === "file_changed" || code === "path_not_allowed";
       choice.error =
@@ -523,7 +540,10 @@
               {#each members as member (key(member.file))}
                 {#if member.receipt}
                   {@const file = owner?.files.find(({ id }) => id === member.receipt?.file_id)}
-                  {#if installed && file}<AddIndex {file} />{/if}
+                  {#if installed && file}<AddIndex {file} person={owner} />{/if}
+                  {#if omittedAddedFiles.has(member.receipt.file_id)}<p role="status">
+                      {message("next.library.limit.added")}
+                    </p>{/if}
                 {:else if member.uncertain}
                   <p role="alert" class="library-edit-error">{text.addUncertain}</p>
                 {/if}

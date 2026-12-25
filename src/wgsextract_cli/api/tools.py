@@ -1,8 +1,9 @@
 """``tools check`` and ``tools list``: which bioinformatics tools this
 installation finds, where, and in what version; ``tools ready`` and
 ``tools needs``: offline readiness and missing prerequisites for a command
-line; ``tools install`` and ``tools remove``: add or remove an optional tool;
-``tools model clair3-onnx``: export a verified Clair3 checkpoint to ONNX.
+line; ``tools get`` and ``tools remove``: add or remove an optional tool;
+``tools model clair3-onnx``: export a verified Clair3 checkpoint to ONNX;
+``tools model deepvariant``: convert Google's DeepVariant WGS model.
 
 ``check`` without ``tool`` lists every mandatory and optional tool. The
 result's ``details`` hold ``mandatory`` and ``optional``: one
@@ -23,7 +24,7 @@ own), a ``note`` (how to install it yourself, or why it can't be had), and
 ``used_by``, the commands whose runs need or may use it. A tool installed
 from its official release carries its ``license`` (``name``, ``terms``,
 ``url``) when it has a restrictive one, and ``license_acceptance_required``
-while install needs ``accept_license``. ``details["host"]`` describes this
+while ``get`` needs ``accept_license``. ``details["host"]`` describes this
 computer: ``os``, ``architecture``, ``cpu_threads``, ``cpu_cores``,
 ``memory_total`` and ``memory_available`` (bytes), and ``disks``, each with
 the WGS Extract folders it holds (``used_for``) and its ``free`` and
@@ -46,17 +47,19 @@ names host paths its folder checks can't vet.
 ``needs`` reports the reference genome, annotation data or optional tools a
 command line needs that aren't installed, and the command that installs each.
 
-``install`` downloads and installs the Pixi environment that provides an
+``get`` downloads and installs the Pixi environment that provides an
 optional tool (``pixi install --locked -e <env>``); ``remove`` removes it
 (``pixi clean -e <env>``), and with it the other tools in that environment.
 DISCVRSeq installs as one verified JAR, and PLINK 2 on Windows and Dorado from
 their pinned, verified official releases, into the managed tools folder.
-Dorado's licence allows research use only: install refuses (usage error) until
+Dorado's licence allows research use only: ``get`` refuses (usage error) until
 ``accept_license`` is given. Tools that come with the CLI itself, or that you
 install yourself, are refused with how to get them.
 
 ``model_clair3_onnx`` exports a verified local Clair3 ONT checkpoint to ONNX
-on Linux x64."""
+on Linux x64. ``model_deepvariant`` converts Google's published DeepVariant
+1.10.0 WGS model, already downloaded, to the weights wgse-deepvariant calls
+with; the inputs and the result are checked against pinned SHA-256 digests."""
 
 from __future__ import annotations
 
@@ -72,8 +75,9 @@ from ._params import Params as Params
 from ._params import param as param
 from ._runtime import CancelToken, ProgressCallback, execute
 from ._specs.tools import ToolsCheckParams as ToolsCheckParams
-from ._specs.tools import ToolsInstallParams as ToolsInstallParams
+from ._specs.tools import ToolsGetParams as ToolsGetParams
 from ._specs.tools import ToolsListParams as ToolsListParams
+from ._specs.tools import ToolsModelDeepvariantParams as ToolsModelDeepvariantParams
 from ._specs.tools import ToolsNeedsParams as ToolsNeedsParams
 from ._specs.tools import ToolsReadyParams as ToolsReadyParams
 from ._specs.tools import ToolsRemoveParams as ToolsRemoveParams
@@ -132,17 +136,17 @@ def needs(
     return execute(params, run_needs, progress=progress, cancel=cancel, check=check)
 
 
-def install(
-    params: ToolsInstallParams,
+def get(
+    params: ToolsGetParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Install an optional tool's Pixi environment (see ``ToolsInstallParams``)."""
-    from wgsextract_cli.commands.tools._status import run_install
+    """Install an optional tool's Pixi environment (see ``ToolsGetParams``)."""
+    from wgsextract_cli.commands.tools._status import run_get
 
-    return execute(params, run_install, progress=progress, cancel=cancel, check=check)
+    return execute(params, run_get, progress=progress, cancel=cancel, check=check)
 
 
 def remove(
@@ -171,18 +175,33 @@ def model_clair3_onnx(
     return execute(params, run_export, progress=progress, cancel=cancel, check=check)
 
 
+def model_deepvariant(
+    params: ToolsModelDeepvariantParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Convert Google's DeepVariant WGS model (see ``ToolsModelDeepvariantParams``)."""
+    from wgsextract_cli.commands.tools.model_deepvariant import run_convert
+
+    return execute(params, run_convert, progress=progress, cancel=cancel, check=check)
+
+
 __all__ = [
     "ToolsCheckParams",
-    "ToolsInstallParams",
+    "ToolsGetParams",
     "ToolsListParams",
     "ToolsModelClair3OnnxParams",
+    "ToolsModelDeepvariantParams",
     "ToolsNeedsParams",
     "ToolsReadyParams",
     "ToolsRemoveParams",
     "check",
-    "install",
+    "get",
     "list",
     "model_clair3_onnx",
+    "model_deepvariant",
     "needs",
     "ready",
     "remove",

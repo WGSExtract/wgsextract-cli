@@ -11,7 +11,7 @@ import pytest
 
 from tests.home_isolation import state_directory_setting
 from wgsextract_cli.commands._extract_helpers import cleanup_files, derive_output_path
-from wgsextract_cli.core import config, paths, tool_commands
+from wgsextract_cli.core import config, paths, tool_commands, windows_arm64
 from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
 from wgsextract_cli.core.paths import (
     absolute_path,
@@ -238,7 +238,11 @@ def test_long_wrapper_command_is_not_treated_as_a_filename(
     command = "pixi run -e default samtools --argument=" + "a" * 300
     expected = shlex.split(command)
     assert tool_commands._tool_command_parts(command) == expected
-    assert _normalize_subprocess_cmd([command]) == expected
+    if windows_arm64.windows_native_machine() == windows_arm64.IMAGE_FILE_MACHINE_ARM64:
+        with pytest.raises(WGSExtractError, match="cross-environment Pixi wrappers"):
+            _normalize_subprocess_cmd([command])
+    else:
+        assert _normalize_subprocess_cmd([command]) == expected
 
 
 def test_2656_windows_command_line_split_uses_private_windll_and_typed_localfree(

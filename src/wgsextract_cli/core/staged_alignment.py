@@ -233,6 +233,35 @@ def _worker_ticket_path(workspace: Path) -> Path:
     return workspace / "worker-ticket"
 
 
+def discard_partial_mapping(workspace: Path) -> None:
+    """Retire only our unfinished mapping when execution switches to the CPU."""
+    partial = workspace / "unsorted.partial.bam"
+    if workspace.is_symlink() or not partial.is_file():
+        return
+    with exclusive_lock(_worker_lock(workspace), timeout=0):
+        _private_directory(workspace)
+        if any(
+            (workspace / name).exists() for name in ("alignment.json", "parts.json")
+        ):
+            raise WGSExtractError(
+                f"Staged work appeared in {workspace}; rerun to resume it."
+            )
+        ticket = _worker_ticket_path(workspace)
+        try:
+            for path in (ticket, partial):
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    return
+                if sys.platform != "win32" and info.st_uid != os.getuid():
+                    return
+            with ticket.open("rb") as handle:
+                marker = handle.read(33)
+            if len(marker) == 32 and all(ch in b"0123456789abcdef" for ch in marker):
+                partial.unlink()
+        except FileNotFoundError:
+            return
+
+
 def _contract(
     commands: Sequence[Sequence[object]], memory: str, chunks: int
 ) -> dict[str, Any]:

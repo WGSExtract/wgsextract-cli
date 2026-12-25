@@ -90,28 +90,35 @@ export function clearDataSourceCache() {
     keyGenerations.clear();
     sourcePages.clear();
     state.dataSourcePayloads.clear();
+    state.staleDataSourcePayloads.clear();
     state.dataSourceErrors.clear();
     state.loadingDataSources.clear();
     clearStorageSummaryCache();
     clearActionStatusCache();
 }
 
-/** Drops the cached results (and errors and loads under way) of the data sources `drop` picks, so they load again. */
-export function invalidateDataSources(drop: (key: string) => boolean) {
-    const keys = new Set([...state.dataSourcePayloads.keys(), ...state.dataSourceErrors.keys(), ...state.loadingDataSources]);
+/** Drops cached results, errors and loads so the selected sources load again. Read-only previews can retain their last result. */
+export function invalidateDataSources(drop: (key: string) => boolean, retain?: (key: string) => boolean) {
+    const keys = new Set([...state.dataSourcePayloads.keys(), ...state.staleDataSourcePayloads.keys(), ...state.dataSourceErrors.keys(), ...state.loadingDataSources]);
     for (const key of keys) {
         if (drop(key)) {
-            invalidateDataSource(key);
+            invalidateDataSource(key, retain?.(key));
         }
     }
 }
 
-function invalidateDataSource(key: string) {
+function invalidateDataSource(key: string, retain = false) {
     keyGenerations.set(key, (keyGenerations.get(key) ?? 0) + 1);
+    if (retain) {
+        const payload = state.dataSourcePayloads.get(key);
+        if (payload?.rows?.length) state.staleDataSourcePayloads.set(key, payload);
+    } else {
+        state.staleDataSourcePayloads.delete(key);
+        sourcePages.delete(key);
+    }
     state.dataSourcePayloads.delete(key);
     state.dataSourceErrors.delete(key);
     state.loadingDataSources.delete(key);
-    sourcePages.delete(key);
 }
 
 /** Drops a data source's cached result, failure or load when another page started it. */
@@ -170,6 +177,7 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
     })
         .finally(() => {
         if (current()) {
+            state.staleDataSourcePayloads.delete(key);
             state.loadingDataSources.delete(key);
             scheduleRender();
         }

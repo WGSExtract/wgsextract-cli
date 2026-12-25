@@ -28,6 +28,7 @@ from wgsextract_cli.core.download_progress import format_bytes, redact_urls
 from wgsextract_cli.core.gene_map import are_gene_maps_installed
 from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.pixi_tools import _join_command
 from wgsextract_cli.core.ref_library.assets import (
     fasta_prefix,
     n_count_paths,
@@ -41,6 +42,7 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.ref_library.catalog import (
     PINNED_GENOME_SIZES,
+    available_genomes_for,
     get_available_genomes,
     get_genome_status,
 )
@@ -99,10 +101,10 @@ def run_index(params: RefIndexParams) -> None:
     ref = fspath(params.ref)
     verify_paths_exist({"--ref": ref})
     with online_only.reference_read(ref), reference_work_lock(Path(ref)):
-        _index_reference(ref, aligner, bool(params.download))
+        _index_reference(ref, aligner, params)
 
 
-def _index_reference(ref: str, aligner: str, download: bool) -> None:
+def _index_reference(ref: str, aligner: str, params: RefIndexParams) -> None:
     from wgsextract_cli.core.atomic_output import atomic_output
     from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
@@ -125,8 +127,12 @@ def _index_reference(ref: str, aligner: str, download: bool) -> None:
 
         _ensure_custom_n_counts(ref)
 
-        if aligner == "bwa-mem2":
-            bwa_mem2.ensure_index(ref, download=download)
+        if aligner == "minimap2":
+            from wgsextract_cli.core.alignment.minimap2_index import build_index
+
+            build_index(Path(ref), params.preset or "", params.threads)
+        elif aligner == "bwa-mem2":
+            bwa_mem2.ensure_index(ref, download=bool(params.download))
         else:
             logging.info("Indexing FASTA with bwa index (required for alignment)...")
             from wgsextract_cli.core.alignment.bwa_index import ensure_index
@@ -451,8 +457,13 @@ def _library_needed_genomes() -> tuple[dict[str, list[str]], dict[str, list[str]
 def run_list(params: RefListParams) -> None:
     """The catalog's genomes with their state in the library, and its
     annotation data, as ``details`` and the CLI's table."""
+    if params.dense_sa:
+        from .dense_sa import list_dense_sa
+
+        list_dense_sa(params)
+        return
     reflib_dir = "" if params.catalog_only else str(params.library())
-    catalog = get_available_genomes()
+    catalog = available_genomes_for(get_available_genomes, reflib_dir or None)
     library = Path(reflib_dir)
     genomes_dir = Path(reference_genomes_dir(reflib_dir)) if reflib_dir else Path()
     remote = (
@@ -511,6 +522,7 @@ def run_list(params: RefListParams) -> None:
                 else None,
                 "remote_bytes": (
                     remote.get(g.get("url") or "")
+                    or g.get("size")
                     or PINNED_GENOME_SIZES.get(g.get("url") or "")
                 ),
                 # Bootstrap ships every catalog genome's N-counts; they matter
@@ -537,9 +549,7 @@ def run_list(params: RefListParams) -> None:
     if reflib_dir:
         human_output(f"\nREFERENCE LIBRARY: {reflib_dir}")
         if not library.is_dir():
-            human_output(
-                "  (this folder does not exist yet; set reference_library or pass --ref)"
-            )
+            human_output("  (this folder does not exist yet; ref get can create it)")
     else:
         human_output("\nREFERENCE CATALOG (local status not checked)")
     human_output(rule)
@@ -569,7 +579,7 @@ def run_list(params: RefListParams) -> None:
         "missing": "not installed",
         "incomplete": "incomplete",
         "unindexed": "unindexed",
-        "unknown": "unknown",
+        "unknown": "not checked",
     }
     for catalog_index, row, vep, mirror_count in grouped:
         details = ["N-counts"] if row["n_counts"] else []
@@ -596,24 +606,28 @@ def run_list(params: RefListParams) -> None:
             f"{', '.join(details)}"
         )
 
-    if not reflib_dir:
+    human_output(rule)
+    if reflib_dir:
+
+        def installed(flag: bool) -> str:
+            return "installed" if flag else "not installed"
+
+        human_output(
+            f"{'Gene Maps (GRCh37 / GRCh38)':<54} {'':<10} {installed(gene_maps)}"
+        )
+        names = {"clinvar": "ClinVar", "revel": "REVEL", "phylop": "PhyloP"}
+        for build, found in builds.items():
+            build_name = display_build(build) or build
+            for key, flag in found.items():
+                name = f"{names.get(key, 'gnomAD')} ({build_name})"
+                human_output(f"{name:<54} {'':<10} {installed(flag)}")
         human_output(rule)
-        human_output("Install a genome with: wgsextract ref get <CODE> (or <#>)")
-        return
-    human_output(rule)
 
-    def installed(flag: bool) -> str:
-        return "installed" if flag else "not installed"
-
-    human_output(f"{'Gene Maps (GRCh37 / GRCh38)':<54} {'':<10} {installed(gene_maps)}")
-    names = {"clinvar": "ClinVar", "revel": "REVEL", "phylop": "PhyloP"}
-    for build, found in builds.items():
-        build_name = display_build(build) or build
-        for key, flag in found.items():
-            name = f"{names.get(key, 'gnomAD')} ({build_name})"
-            human_output(f"{name:<54} {'':<10} {installed(flag)}")
-    human_output(rule)
-    human_output("Install a genome with: wgsextract ref get <CODE> (or <#>)")
+    install = "wgsextract ref get <CODE>"
+    if reflib_dir and params.ref is not None:
+        install += f" {_join_command(['--ref', reflib_dir])}"
+    human_output(f"Install a genome with: {install}")
+    human_output("Use the CODE or # column to select a genome.")
 
 
 cmd_index = cli_handler(RefIndexParams, run_index)

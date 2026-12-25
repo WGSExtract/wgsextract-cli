@@ -296,6 +296,7 @@
   let nextCropSessionId = 0;
   let activeLoadController: AbortController | null = null;
   const photoEditable = $derived(Boolean(edit) && !remote());
+  const photoPersonId = $derived(person.id);
   const currentAvatarKey = $derived(person.avatar ? photoCacheKey(person.id, person.avatar) : null);
   const heicUndisplayable = $derived(photoDecodeFailed && isHeicMediaType(person.avatar?.media_type));
   const canAdjustPhoto = $derived(photoEditable && Boolean(person.avatar) && photoDisplayed);
@@ -319,7 +320,7 @@
   });
 
   $effect(() => {
-    const currentId = person.id;
+    const currentId = photoPersonId;
     const editable = photoEditable;
     photoRequestGeneration += 1;
     activeLoadController?.abort();
@@ -343,6 +344,7 @@
 
   function photoErrorMessage(error: unknown, action: "upload" | "remove"): string {
     if (error instanceof LibraryError) {
+      if (error.code === "photo_saved_not_selected") return message("next.personPhoto.savedNotSelected");
       if (error.status === 413 || error.code === "too_large") return message("next.personPhoto.tooLarge");
       if (error.status === 415 || error.code === "unsupported_media_type") {
         return message("next.personPhoto.unsupportedFormat");
@@ -359,6 +361,7 @@
       await uploadPersonPhoto(personId, file, AbortSignal.timeout(30_000));
       refreshLibrary?.();
     } catch (error) {
+      if (error instanceof LibraryError && error.code === "photo_saved_not_selected") refreshLibrary?.();
       if (mounted && person.id === personId) photoError = photoErrorMessage(error, "upload");
     } finally {
       photoBusyByPerson.delete(personId);
@@ -481,6 +484,11 @@
       await uploadPersonPhoto(personId, file, linked.signal);
       closeCropSession(session);
       refreshLibrary?.();
+    } catch (error) {
+      if (!(error instanceof LibraryError) || error.code !== "photo_saved_not_selected") throw error;
+      closeCropSession(session);
+      refreshLibrary?.();
+      if (mounted && person.id === personId) photoError = photoErrorMessage(error, "upload");
     } finally {
       linked.cleanup();
       photoBusyByPerson.delete(personId);
@@ -660,7 +668,7 @@
     <JobProgress job={realign} />
   </aside>
 {:else if work && !active(work)}
-  {#key work.id}<PersonJobFailure job={work} {api} {store} />{/key}
+  {#key work.id}<PersonJobFailure job={work} {api} {store} {person} />{/key}
 {/if}
 {#if fixes.length}
   <aside class="notice library-notice person-notice">
@@ -793,21 +801,17 @@
               {message("next.ui.routes.personPage.learn-about-reference-builds")}
             </a>
           </p>
-          <div class="realign-links">
-            {#if realign}<a class="ui-button" data-size="small" href={jobHref(realign.id)}>
-                {message("next.ui.routes.personPage.view-realign-job")}
-              </a>
-            {:else if alignment?.job}<a class="ui-button" data-size="small" href={jobHref(alignment.job)}>
-                {text.viewResult}
-              </a>
-            {:else if realignHelp}<a
-                class="ui-button"
-                data-size="small"
-                href={toolFileHref("realign", person, olderAlignments)}
-              >
-                {message("next.intake.planRealign")}
-              </a>{/if}
-          </div>
+          {#if !realign && (alignment?.job || realignHelp)}
+            <div class="realign-links">
+              {#if alignment?.job}
+                <a class="ui-button" data-size="small" href={jobHref(alignment.job)}>{text.viewResult}</a>
+              {:else}
+                <a class="ui-button" data-size="small" href={toolFileHref("realign", person, olderAlignments)}>
+                  {message("next.intake.planRealign")}
+                </a>
+              {/if}
+            </div>
+          {/if}
         </details>
       {/if}
     </section>

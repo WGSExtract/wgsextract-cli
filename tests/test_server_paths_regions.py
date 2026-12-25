@@ -1,6 +1,7 @@
 """Focused server_paths regions regressions."""
 
 import contextlib
+import os
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -180,6 +181,82 @@ def test_1250_windows_path_guard_accepts_structural_region_lists(op):
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
     body = {"input": r"C:\data\a.bam", "outdir": r"C:\data"}
     guard.check(params_from_json(find(op), {**body, "region": "1:1-1,000, X:-300"}))
+
+
+def test_cold_preflight_keeps_the_worker_while_domain_imports_are_blocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Hold the first domain import until the daemon sends the request. If the
+    # handshake waits on imports, the daemon discards the worker at 15 s and
+    # starts a second cold interpreter with only half the request budget left.
+    (tmp_path / "sitecustomize.py").write_text(
+        """
+import sys
+from pathlib import Path
+
+class ColdStart:
+    def find_spec(self, fullname, path, target=None):
+        if fullname == "wgsextract_cli.api" and sys.stdin.buffer.peek(1):
+            print("Loading test modules", flush=True)
+            mode = "serve" if "--serve" in sys.argv else "one-shot"
+            Path(__file__).with_suffix(".mode").write_text(mode, encoding="utf-8")
+
+if "wgsextract_cli.server.plan_helper" in sys.orig_argv:
+    sys.meta_path.insert(0, ColdStart())
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path), prepend=os.pathsep)
+    body = {
+        "input": str(tmp_path / "a.bam"),
+        "region": "chr1,-U/x/leak.bam",
+        "haplotag": True,
+    }
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, response = client.request("POST", "/ops/call/phase", body)
+        assert (status, response["error"]["code"]) == (400, "usage")
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+    assert (tmp_path / "sitecustomize.mode").read_text(encoding="utf-8") == "serve"
+
+
+def test_preflight_import_failure_reaches_the_user_without_restarting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "sitecustomize.py").write_text(
+        """
+import os
+import sys
+from pathlib import Path
+
+class BrokenImport:
+    def find_spec(self, fullname, path, target=None):
+        if fullname == "wgsextract_cli.api" and sys.stdin.buffer.peek(1):
+            Path(__file__).with_name(f"request-{os.getpid()}").touch()
+            print("Loading test modules", flush=True)
+            raise ModuleNotFoundError("missing test dependency " + "x" * 512)
+
+if "wgsextract_cli.server.plan_helper" in sys.orig_argv:
+    sys.meta_path.insert(0, BrokenImport())
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path), prepend=os.pathsep)
+    with _serve(tmp_path, [tmp_path]) as client:
+        for _ in range(2):
+            status, response = client.request(
+                "POST", "/estimate", {"op": "vcf/index", "params": {}}
+            )
+            assert (status, response["error"]["code"]) == (
+                503,
+                "preflight_unavailable",
+            )
+            message = response["error"]["message"]
+            assert "ModuleNotFoundError: missing test dependency" in message
+            assert len(message) <= 256
+            assert "Traceback" not in message
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+    # Each request gets one diagnostic, not an EOF retry or a one-shot fallback.
+    assert len(list(tmp_path.glob("request-*"))) == 2
 
 
 @pytest.mark.xdist_group("server_paths_regions_daemon")

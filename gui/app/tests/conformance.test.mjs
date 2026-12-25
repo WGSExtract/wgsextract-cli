@@ -411,6 +411,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.deepEqual(refDataTable.dataSource.optionalArguments, [["--ref", "{{ref_path}}"], ["--mygenomes-library", "{{mygenomes_library}}"]]);
   assert.deepEqual(refDataTable.dataSource.transform, { module: "transforms/reference-data.mjs", export: "items" });
   assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-download"));
+  assert.ok(refDataTable.rowActions.find((action) => action.id === "annotation-vcf-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "spliceai-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "alphamissense-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "pharmgkb-download"));
@@ -426,11 +427,11 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const downloadAction = testDataset.actions.find((action) => action.id === "test-dataset-download");
   assert.ok(downloadAction, "test genome download action exists");
   const libraryArguments = [["--ref", "{{ref_path}}"], ["--mygenomes-library", "{{mygenomes_library}}"]];
-  assert.deepEqual(downloadAction.command.arguments, ["library", "examples", "--test-genome", "--install"]);
+  assert.deepEqual(downloadAction.command.arguments, ["library", "examples", "get", "--test-genome"]);
   assert.deepEqual(downloadAction.command.optionalArguments, libraryArguments);
   const deleteAction = testDataset.actions.find((action) => action.id === "test-dataset-delete");
   assert.ok(deleteAction, "test genome delete action exists");
-  assert.deepEqual(deleteAction.command.arguments, ["library", "examples", "--test-genome", "--delete"]);
+  assert.deepEqual(deleteAction.command.arguments, ["library", "examples", "remove", "--test-genome"]);
   assert.deepEqual(deleteAction.command.optionalArguments, libraryArguments);
   assert.ok(deleteAction.confirm);
 

@@ -126,7 +126,7 @@
     {:else if outcome.inspection}
       <h4>
         {message(
-          op === "library/facts" || op.startsWith("library/facts/")
+          op === "library/facts/show" || op.startsWith("library/facts/")
             ? "next.recipe.sampleFacts"
             : "next.recipe.fileFacts"
         )}

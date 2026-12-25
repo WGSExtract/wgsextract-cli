@@ -56,6 +56,7 @@ from wgsextract_cli.core import (
     process_registry,
 )
 from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.annotation_resources import (
     ALPHAMISSENSE_URLS,
     CLINVAR_URLS,
@@ -217,7 +218,7 @@ def test_index_bwa_mem2_without_memory_fails_after_the_fai_and_dict(
     tmp_path, monkeypatch
 ):
     ref = _bgzipped_fasta(tmp_path, _random_seqs())
-    monkeypatch.setattr(bwa_mem2, "_total_memory", lambda: 0)
+    monkeypatch.setattr(alignment_memory, "total_memory", lambda: 0)
 
     with pytest.raises(api.CommandFailed, match="Indexing failed: .*--aligner bwa"):
         api.ref.index(RefIndexParams(ref=ref, aligner="bwa-mem2"))
@@ -289,16 +290,16 @@ def test_check_rejects_outdir_without_count_ns(tmp_path):
 
 def test_index_validates_dense_sa_compatibility(tmp_path):
     fasta = tmp_path / "ref.fa"
-    with pytest.raises(UsageError, match="--list requires --dense-sa"):
-        RefIndexParams(ref=fasta, list_files=True)
-    with pytest.raises(UsageError, match="--delete requires --dense-sa"):
-        RefIndexParams(ref=fasta, delete=True)
     with pytest.raises(UsageError, match="--interval requires --dense-sa"):
         RefIndexParams(ref=fasta, interval=8)
     with pytest.raises(UsageError, match="--dense-sa only applies with --aligner bwa"):
         RefIndexParams(ref=fasta, dense_sa=True, aligner="bwa-mem2")
-    with pytest.raises(UsageError, match="--list and --delete can't be used together"):
-        RefIndexParams(ref=fasta, dense_sa=True, list_files=True, delete=True)
+    with pytest.raises(UsageError, match="can't be used with --catalog-only"):
+        RefListParams(ref=fasta, dense_sa=True, catalog_only=True)
+    with pytest.raises(UsageError, match="can't be used with GENOME"):
+        RefRemoveParams(ref=fasta, dense_sa=True, genome="hs38")
+    with pytest.raises(UsageError, match="Set genome"):
+        RefRemoveParams(ref=fasta)
 
 
 # --- ref check ---------------------------------------------------------------
@@ -1285,18 +1286,36 @@ def test_library_list_finds_the_build_of_a_genome_from_its_signature(
 def test_library_list_collapses_mirrors_and_flags_missing_folder(
     tmp_path, monkeypatch, capsys
 ):
+    from wgsextract_cli.core.pixi_tools import _join_command
+
     catalog_entries = [
         {"code": "hg38", "final": "hg38.fa.gz", "label": "hg38 (Primary)"},
         {"code": "hg38", "final": "hg38.fa.gz", "label": "hg38 (Mirror)"},
         {"code": "T2Tv20", "final": "chm13v2.0.fa.gz", "label": "T2T_v2.0"},
     ]
     monkeypatch.setattr(core_commands, "get_available_genomes", lambda: catalog_entries)
-    missing_lib = tmp_path / "does-not-exist"
+    missing_lib = tmp_path / "reference library"
     core_commands.cmd_list(Namespace(ref=str(missing_lib)))
     out = capsys.readouterr().out
     assert "this folder does not exist yet" in out
-    assert "Install a genome with: wgsextract ref get <CODE> (or <#>)" in out
+    install = f"wgsextract ref get <CODE> {_join_command(['--ref', str(missing_lib)])}"
+    assert f"Install a genome with: {install}" in out
+    assert "Use the CODE or # column to select a genome." in out
     rows = _rows(out)
     assert "hg38 (Mirror)" not in rows
     assert rows["hg38 (Primary)"] == ["hg38", "hg38h", "not installed", "", "2 mirrors"]
     assert rows["T2T_v2.0"] == ["T2Tv20", "T2T CHM13", "not installed"]
+
+
+def test_ref_list_catalog_does_not_report_unchecked_genomes_as_missing(
+    monkeypatch, capsys
+):
+    genome = {"code": "hs38", "final": "hs38.fa.gz", "label": "hs38"}
+    monkeypatch.setattr(core_commands, "get_available_genomes", lambda: [genome])
+
+    core_commands.cmd_list(Namespace(catalog_only=True))
+
+    out = capsys.readouterr().out
+    assert "REFERENCE CATALOG (local status not checked)" in out
+    assert _rows(out)["hs38"][2] == "not checked"
+    assert "Install a genome with: wgsextract ref get <CODE>\n" in out

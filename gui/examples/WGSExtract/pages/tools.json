@@ -115,7 +115,7 @@
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
                   "tools",
-                  "install",
+                  "get",
                   "{{row.tool}}"
                 ]
               },
@@ -136,7 +136,7 @@
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
                   "tools",
-                  "install",
+                  "get",
                   "{{row.tool}}",
                   "--accept-license"
                 ]

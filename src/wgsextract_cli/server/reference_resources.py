@@ -17,7 +17,7 @@ from .catalog_sizes import MAX_SAFE_INT, transfer_bytes
 
 if TYPE_CHECKING:
     from wgsextract_cli.api._specs.data import DataGetParams
-    from wgsextract_cli.api._specs.library import LibraryExamplesParams
+    from wgsextract_cli.api._specs.library import LibraryExamplesGetParams
 
 
 def _mygenomes_library_for(library: Path | None) -> Path:
@@ -34,11 +34,7 @@ RESOURCE_INSTALLS: dict[str, tuple[str, dict[str, Any], set[str]]] = {
     "aadr": ("data/get", {"dataset": "aadr"}, {"ref"}),
     "ancestry": ("data/get", {"dataset": "ancestry"}, set()),
     "ybrowse": ("data/get", {"dataset": "ybrowse"}, {"ref"}),
-    "test-genome": (
-        "library/examples",
-        {"test_genome": True, "install": True},
-        set(),
-    ),
+    "test-genome": ("library/examples/get", {"test_genome": True}, set()),
     "clinvar": ("data/get", {"dataset": "clinvar"}, {"ref"}),
     "revel": ("data/get", {"dataset": "revel"}, {"ref"}),
     "gnomad": ("data/get", {"dataset": "gnomad"}, {"release", "ref"}),
@@ -60,9 +56,9 @@ RESOURCE_INSTALLS: dict[str, tuple[str, dict[str, Any], set[str]]] = {
 
 def resource_download_files(params: Params) -> list[tuple[str, Path]]:
     cmd = params.COMMAND
-    if cmd == "library examples":
-        ex_params = cast("LibraryExamplesParams", params)
-        if ex_params.test_genome and ex_params.install:
+    if cmd == "library examples get":
+        ex_params = cast("LibraryExamplesGetParams", params)
+        if ex_params.test_genome:
             from wgsextract_cli.core import mini_genome
 
             root = _mygenomes_library_for(ex_params.mygenomes_library)
@@ -83,10 +79,14 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
             for build, url in GENE_MAP_URLS.items()
         ]
     if ds == "dbsnp":
-        from wgsextract_cli.core.dbsnp import DBSNP_SOURCES, dbsnp_vcf_path
+        from wgsextract_cli.core.dbsnp import (
+            DBSNP_BUILDS,
+            DBSNP_SOURCES,
+            dbsnp_vcf_path,
+        )
 
         files = []
-        for build in (get_params.build,) if get_params.build else DBSNP_SOURCES:
+        for build in (get_params.build,) if get_params.build else DBSNP_BUILDS:
             source, _ = DBSNP_SOURCES[build]
             destination = dbsnp_vcf_path(get_params.library(), build)
             files.extend(
@@ -115,10 +115,14 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
         # The GRCh37_to_GRCh38 chain ships with the bootstrap.
         return [(AADR_ARCHIVE_URL, aadr_archive_path(str(get_params.library())))]
     if ds == "bootstrap":
-        from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME, BOOTSTRAP_URL
+        from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
+        from wgsextract_cli.core.ref_library.processing import (
+            effective_bootstrap_release,
+        )
 
         root = get_params.library()
-        return [(BOOTSTRAP_URL, root / BOOTSTRAP_FILENAME)]
+        _, bootstrap_url, _, _ = effective_bootstrap_release(root)
+        return [(bootstrap_url, root / BOOTSTRAP_FILENAME)]
     if ds == "ancestry":
         from wgsextract_cli.core import ancestry_reference
 
@@ -372,50 +376,51 @@ def resource_extra_folders(params: Params) -> list[Path]:
 
 def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int | None:
     cmd = params.COMMAND
-    if cmd == "library examples":
-        ex_params = cast("LibraryExamplesParams", params)
+    if cmd == "library examples get":
+        ex_params = cast("LibraryExamplesGetParams", params)
         if ex_params.test_genome:
             from wgsextract_cli.core import mini_genome
 
             return mini_genome.SIZE
-        if ex_params.download:
-            by_example: dict[str, dict[Path, set[str]]] = {}
-            for source, target in files:
-                by_example.setdefault(target.parent.name, {}).setdefault(
-                    target, set()
-                ).add(source)
-            selected = _select_examples(
-                ex_params.example_ids, ex_params.all, ex_params.tag
+        by_example: dict[str, dict[Path, set[str]]] = {}
+        for source, target in files:
+            by_example.setdefault(target.parent.name, {}).setdefault(target, set()).add(
+                source
             )
-            if not selected:
+        selected = _select_examples(ex_params.example_ids, ex_params.all, ex_params.tag)
+        if not selected:
+            return None
+        total = 0
+        for example in selected:
+            targets = by_example.get(example.example_id, {})
+            pending = [
+                urls
+                for target, urls in targets.items()
+                if ex_params.force or not target.is_file()
+            ]
+            if not pending:
+                continue
+            per_file = [transfer_bytes(urls, {}) for urls in pending]
+            if all(size is not None for size in per_file):
+                total += sum(size for size in per_file if size is not None)
+                continue
+            match = re.search(r"~([\d.]+) GB", example.size)
+            if match is None:
                 return None
-            total = 0
-            for example in selected:
-                targets = by_example.get(example.example_id, {})
-                pending = [
-                    urls
-                    for target, urls in targets.items()
-                    if ex_params.force or not target.is_file()
-                ]
-                if not pending:
-                    continue
-                per_file = [transfer_bytes(urls, {}) for urls in pending]
-                if all(size is not None for size in per_file):
-                    total += sum(size for size in per_file if size is not None)
-                    continue
-                match = re.search(r"~([\d.]+) GB", example.size)
-                if match is None:
-                    return None
-                total += round(float(match[1]) * 10**9)
-            return total if total <= MAX_SAFE_INT else None
-        return None
+            total += round(float(match[1]) * 10**9)
+        return total if total <= MAX_SAFE_INT else None
     if cmd == "data get":
         get_params = cast("DataGetParams", params)
         ds = get_params.dataset
         if ds == "bootstrap":
-            from wgsextract_cli.core.constants import BOOTSTRAP_URL
+            from wgsextract_cli.core.ref_library.processing import (
+                effective_bootstrap_release,
+            )
 
-            return transfer_bytes({BOOTSTRAP_URL}, {})
+            _, bootstrap_url, _, remote_size = effective_bootstrap_release(
+                get_params.library()
+            )
+            return transfer_bytes({bootstrap_url}, {}) or remote_size
         if ds == "ancestry":
             from wgsextract_cli.core import ancestry_reference
 

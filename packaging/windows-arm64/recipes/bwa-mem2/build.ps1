@@ -9,8 +9,10 @@ if (-not (Test-Path "$vcpkg\scripts\buildsystems\vcpkg.cmake")) {
 }
 & git -C $env:SRC_DIR init --quiet
 if ($LASTEXITCODE) { throw "Index patch worktree initialization failed" }
-& git -C $env:SRC_DIR apply --ignore-space-change "$env:SRC_DIR\index64\0002-index64-chunked-io.patch"
-if ($LASTEXITCODE) { throw "Pinned index64 patch failed" }
+foreach ($patch in @("0002-index64-chunked-io", "0003-length-sized-index-paths")) {
+    & git -C $env:SRC_DIR apply --ignore-space-change "$env:SRC_DIR\index64\$patch.patch"
+    if ($LASTEXITCODE) { throw "Index patch failed: $patch" }
+}
 & cmake -S $env:RECIPE_DIR -B $build -G "Visual Studio 18 2026" -A ARM64 -T ClangCL `
     "-DCMAKE_TOOLCHAIN_FILE=$vcpkg\scripts\buildsystems\vcpkg.cmake" `
     "-DVCPKG_TARGET_TRIPLET=arm64-windows-static" `
@@ -27,7 +29,13 @@ if (-not (Get-Item "$evidence\neon-selection.txt").Length) {
 }
 & cmake --install $build --config Release
 if ($LASTEXITCODE) { throw "MEM2 ARM64 install failed" }
+# Embed the UTF-8 and long-path settings, then require control-identical records.
+& python "$repo\packaging\windows\native_paths.py" "$build\Release\bwa-mem2.exe" `
+    "$env:PREFIX\Library\bin\bwa-mem2.exe" --result "$evidence\native-paths.json"
+if ($LASTEXITCODE) { throw "MEM2 ARM64 long-path qualification failed" }
 $bwa = "$env:PREFIX\Library\bin\bwa-mem2.exe"
+& python "$repo\native\tests\test_mem2_contig_start.py" $bwa "$evidence\contig-start"
+if ($LASTEXITCODE) { throw "MEM2 reference-start regression failed" }
 & "$repo\scripts\audit_windows_arm64.ps1" -Prefix $env:PREFIX -Report "$evidence\pe.json"
 & "$build\Release\mem2_io_test.exe" "$build\seek.bin" "$build\mini.fa"
 if ($LASTEXITCODE) { throw "Native >4-GiB seek/partial/chunk regression failed" }

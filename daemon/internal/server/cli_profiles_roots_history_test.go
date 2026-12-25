@@ -20,7 +20,7 @@ import (
 
 func TestCLIOnlyProfileEnforcesBearerAuthAndBlocksDesktopAdminRoutes(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := realExternalServerTempDir(t)
 	allowed := filepath.Join(tmp, "allowed")
 	opOnly := filepath.Join(tmp, "op-only")
 	if err := os.MkdirAll(allowed, 0o755); err != nil {
@@ -39,10 +39,10 @@ func TestCLIOnlyProfileEnforcesBearerAuthAndBlocksDesktopAdminRoutes(t *testing.
 	}
 
 	jobsDir := filepath.Join(tmp, "jobs")
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowed, opOnly},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestTrailingSpaceBrowseRootDoesNotAuthorizeTrimmedSibling(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("trailing spaces in directory names are not distinct on Windows")
 	}
-	tmp := t.TempDir()
+	tmp := realExternalServerTempDir(t)
 	spaced := filepath.Join(tmp, "data ")
 	trimmed := filepath.Join(tmp, "data")
 	if err := os.MkdirAll(spaced, 0o755); err != nil {
@@ -317,14 +317,14 @@ func TestExplicitZeroHistoryPolicyPrunesPrunableRecords(t *testing.T) {
 	}
 
 	// High MinJobs protects the record even with tiny MaxBytes.
-	mgrKeep, err := jobs.NewManager(jobs.ManagerOptions{
+	mgrKeep, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		HistoryPolicy: jobs.HistoryPolicy{
 			MinJobs:  5,
 			MaxBytes: 1,
 			Explicit: true,
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,14 +335,14 @@ func TestExplicitZeroHistoryPolicyPrunesPrunableRecords(t *testing.T) {
 	_ = mgrKeep.Close(t.Context())
 
 	// Explicit MinJobs=0, MaxBytes=0 prunes the prunable record on startup.
-	mgrPrune, err := jobs.NewManager(jobs.ManagerOptions{
+	mgrPrune, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		HistoryPolicy: jobs.HistoryPolicy{
 			MinJobs:  0,
 			MaxBytes: 0,
 			Explicit: true,
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,4 +350,13 @@ func TestExplicitZeroHistoryPolicyPrunesPrunableRecords(t *testing.T) {
 	if got := mgrPrune.HistoryUsage().Jobs; got != 0 {
 		t.Fatalf("with Explicit MinJobs=0 MaxBytes=0 expected 0 jobs after pruning, got %d", got)
 	}
+}
+
+func realExternalServerTempDir(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
 }

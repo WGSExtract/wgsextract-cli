@@ -5,13 +5,16 @@ from ..tools import (
     ToolsCheckParams as ToolsCheckParams,
 )
 from ..tools import (
-    ToolsInstallParams as ToolsInstallParams,
+    ToolsGetParams as ToolsGetParams,
 )
 from ..tools import (
     ToolsListParams as ToolsListParams,
 )
 from ..tools import (
     ToolsModelClair3OnnxParams as ToolsModelClair3OnnxParams,
+)
+from ..tools import (
+    ToolsModelDeepvariantParams as ToolsModelDeepvariantParams,
 )
 from ..tools import (
     ToolsNeedsParams as ToolsNeedsParams,

@@ -128,12 +128,7 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
     for tool in command_tools(args):
         if tool not in family:
             report.add(tool_item(tool, override=executable_override(tool, args)))
-    if (
-        command == "ref index"
-        and getattr(args, "dense_sa", False)
-        and not getattr(args, "list", False)
-        and not getattr(args, "delete", False)
-    ):
+    if command == "ref index" and getattr(args, "dense_sa", False):
         report.add(_dense_sa_build_item())
     data = data_items(command, args, _file_options(command, args))
     report.add(*data)
@@ -231,8 +226,11 @@ def run_ready(params: ToolsReadyParams) -> None:
     human_output(f"Readiness: wgsextract {shlex.join(details['command_line'])}")
     host = details["host"]
     human_output(f"Host: {host['os']} {host['machine']}\n")
+    from wgsextract_cli.core.dependency_checks import reported_tool_version
+
     for item in details["items"]:
-        version = f" [{item['version']}]" if item["version"] else ""
+        reported = reported_tool_version(item["version"])
+        version = f" [{reported}]" if reported else ""
         note = "" if item["required"] else " (advisory)"
         human_output(
             f"{item['status']:<12} {item['kind']:<10} {item['name']}{version}{note}"

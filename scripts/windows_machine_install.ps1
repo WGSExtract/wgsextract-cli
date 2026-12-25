@@ -139,7 +139,7 @@ function Write-Launcher {
         '@echo off',
         'setlocal DisableDelayedExpansion',
         "set `"PIXI_CACHE_DIR=$(Join-Path $DataRoot 'pixi\cache')`"",
-        "`"$PixiExe`" run --no-install --frozen --manifest-path `"$(Join-Path $InstallDir 'pixi.toml')`" wgsextract %*",
+        "`"$PixiExe`" run --no-install --frozen --environment default --manifest-path `"$(Join-Path $InstallDir 'pixi.toml')`" wgsextract %*",
         ''
     ) -join "`r`n"
     Write-Utf8File (Join-Path $bin 'wgsextract.cmd') $launcher

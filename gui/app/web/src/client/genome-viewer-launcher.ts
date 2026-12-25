@@ -1,3 +1,7 @@
+import { closeGenePage } from "./feature-modules.js";
+import { viewerRequestProblem } from "../../../shared/genome-viewer.js";
+import { state } from "./state.js";
+import { setupPageID } from "./view/setup.js";
 import type { Labels } from "../../../shared/types.js";
 import type { AddLibraryTrackResult, LibraryTracksResponse, LibraryViewerResult, RsidLookupResult } from "./genome-viewer-library.js";
 import { api } from "./api.js";
@@ -77,6 +81,21 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
     };
     const onMessage = (event: MessageEvent) => {
         if (event.origin !== location.origin || event.source !== frame.contentWindow || closed) return;
+        if (event.data?.type === "genomeViewerSetup") {
+            closeGenomeViewer();
+            closeGenePage();
+            state.activePageID = setupPageID();
+            state.setupExpanded = true;
+            scheduleRender(() => {
+                const target = document.querySelector<HTMLElement>("#app [data-run-setup]:not(:disabled)")
+                    ?? document.querySelector<HTMLElement>("#app .setup-status-card h3");
+                if (target) {
+                    if (target.tagName === "H3") target.tabIndex = -1;
+                    target.focus();
+                }
+            });
+            return;
+        }
         if (event.data?.type === "genomeViewerRelease" && typeof event.data.requestID === "string") {
             void release(event.data.keepalive === true).then(() => {
                 frame.contentWindow?.postMessage({ type: "genomeViewerReleased", requestID: event.data.requestID }, location.origin);
@@ -128,7 +147,7 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
                     ...(isViewerBuild(event.data.build) ? { build: event.data.build } : {}),
                 },
             })
-                .catch((): LibraryViewerResult => ({ problem: "libraryUnavailable" }))
+                .catch((error): LibraryViewerResult => viewerRequestProblem(error, "libraryUnavailable"))
                 .then((result) => {
                     if ("id" in result) {
                         if (closed || generation !== selection) {
@@ -185,7 +204,7 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
                 bundleGeneration: bundle.bundleGeneration,
                 body: { id: event.data.id, path: event.data.path },
             })
-                .catch((): AddLibraryTrackResult => ({ problem: "loadFailed" }))
+                .catch((error): AddLibraryTrackResult => viewerRequestProblem(error, "loadFailed"))
                 .then(send);
         }
         if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.type === "genomeViewerInstallResource"

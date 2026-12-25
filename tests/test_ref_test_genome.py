@@ -1,4 +1,4 @@
-"""#825: `library examples --test-genome` reports, installs and deletes the test genome, as
+"""#825: `library examples list|get|remove --test-genome` handles the test genome, as
 the app's Datasets page did with its own script."""
 
 import functools
@@ -99,10 +99,10 @@ def published(monkeypatch):
         yield http
 
 
-def _run(capsys, datasets: Path, *flags: str) -> dict:
+def _run(capsys, datasets: Path, verb: str = "list") -> dict:
     try:
-        main(["--json", "library", "examples", "--test-genome", "--mygenomes-library", str(datasets),
-              *flags])  # fmt: skip
+        main(["--json", "library", "examples", verb, "--test-genome",
+              "--mygenomes-library", str(datasets)])  # fmt: skip
     except SystemExit:
         pass
     return json.loads(capsys.readouterr().out)
@@ -123,7 +123,7 @@ def test_install_status_and_delete(tmp_path, published, capsys):
 
     assert _run(capsys, datasets)["details"]["status"] == "missing"
 
-    installed = _run(capsys, datasets, "--install")
+    installed = _run(capsys, datasets, "get")
     assert installed["details"] == {
         "library": str(datasets),
         "installed": True,
@@ -138,17 +138,17 @@ def test_install_status_and_delete(tmp_path, published, capsys):
 
     # Complete: nothing is fetched again. A file gone: unpacked again from
     # the kept zip, without a download.
-    assert _run(capsys, datasets, "--install")["details"]["changed"] is False
+    assert _run(capsys, datasets, "get")["details"]["changed"] is False
     (genome / "S.bam").unlink()
     requests = len(published.requests)
-    assert _run(capsys, datasets, "--install")["details"]["changed"] is True
+    assert _run(capsys, datasets, "get")["details"]["changed"] is True
     assert (genome / "S.bam").is_file() and len(published.requests) == requests
 
     size = sum(p.stat().st_size for p in datasets.rglob("*") if p.is_file())
-    deleted = _run(capsys, datasets, "--delete")["details"]
+    deleted = _run(capsys, datasets, "remove")["details"]
     assert deleted["status"] == "missing" and deleted["bytes_freed"] == size
     assert _tree(datasets) == []
-    assert _run(capsys, datasets, "--delete")["details"]["deleted"] == []
+    assert _run(capsys, datasets, "remove")["details"]["deleted"] == []
 
 
 def test_a_download_that_fails_its_hash_installs_nothing(
@@ -157,7 +157,7 @@ def test_a_download_that_fails_its_hash_installs_nothing(
     monkeypatch.setattr(mini_genome, "SHA256", "0" * 64)
     datasets = tmp_path / "datasets"
 
-    result = _run(capsys, datasets, "--install")
+    result = _run(capsys, datasets, "get")
 
     assert result["status"] == "failed" and "SHA-256" in result["error"]["message"]
     assert not (datasets / mini_genome.DATASET_ID).exists()
@@ -189,8 +189,8 @@ def test_issue_801_download_satisfies_app_required_output(
         [
             "library",
             "examples",
+            "get",
             "--test-genome",
-            "--install",
             "--mygenomes-library",
             str(datasets),
         ]
@@ -208,7 +208,7 @@ def test_a_partial_download_is_incomplete_and_deleted(tmp_path, capsys):
     partial.write_bytes(b"half")
 
     assert _run(capsys, datasets)["details"]["status"] == "incomplete"
-    assert _run(capsys, datasets, "--delete")["details"]["deleted"] == [str(partial)]
+    assert _run(capsys, datasets, "remove")["details"]["deleted"] == [str(partial)]
     assert not datasets.joinpath(".downloads").exists()
 
 
@@ -219,7 +219,7 @@ def test_2009_a_manifest_entry_linked_outside_the_scope_counts_as_missing(
     from wgsextract_cli.core import read_scope
 
     datasets = tmp_path / "datasets"
-    _run(capsys, datasets, "--install")
+    _run(capsys, datasets, "get")
     folder = mini_genome.folder(datasets)
     outside = tmp_path / "outside.bam"
     outside.write_text("x", encoding="utf-8")
@@ -238,7 +238,7 @@ def test_delete_unlinks_a_linked_dataset_not_what_it_points_to(tmp_path, capsys)
     datasets.mkdir()
     (datasets / mini_genome.DATASET_ID).symlink_to(elsewhere)
 
-    _run(capsys, datasets, "--delete")
+    _run(capsys, datasets, "remove")
 
     assert _tree(datasets) == [] and (elsewhere / "genome-config.toml").exists()
 
@@ -249,7 +249,7 @@ def test_issue_947_a_zip_with_an_unsafe_entry_installs_nothing(
 ):
     datasets = tmp_path / "datasets"
     with _published(monkeypatch, _dataset_zip(unsafe)):
-        result = _run(capsys, datasets, "--install")
+        result = _run(capsys, datasets, "get")
 
     assert "Unsafe dataset zip entry" in result["error"]["message"]
     zip_name = Path(".downloads") / f"{mini_genome.DATASET_ID}.zip"
@@ -263,17 +263,17 @@ def test_issue_960_refused_zip_can_be_deleted_and_replaced(
     """Refusal keeps only the cached archive, with no open Windows handles."""
     datasets = tmp_path / "datasets"
     with _published(monkeypatch, _dataset_zip(unsafe)):
-        refused = _run(capsys, datasets, "--install")
+        refused = _run(capsys, datasets, "get")
 
     assert refused["status"] == "failed"
     assert _run(capsys, datasets)["details"]["status"] == "missing"
-    assert _run(capsys, datasets, "--delete")["details"]["deleted"] == [
+    assert _run(capsys, datasets, "remove")["details"]["deleted"] == [
         str(datasets / ".downloads" / f"{mini_genome.DATASET_ID}.zip")
     ]
     assert _tree(datasets) == []
 
     with _published(monkeypatch, _dataset_zip()):
-        installed = _run(capsys, datasets, "--install")
+        installed = _run(capsys, datasets, "get")
 
     assert installed["details"]["status"] == "installed"
     assert (datasets / mini_genome.DATASET_ID / "S.bam").read_text(
@@ -281,9 +281,10 @@ def test_issue_960_refused_zip_can_be_deleted_and_replaced(
     ) == "S.bam"
 
 
-def test_install_and_delete_together_is_a_usage_error(tmp_path, capsys):
+@pytest.mark.parametrize("verb", ["get", "remove"])
+def test_3074_a_verb_without_a_target_is_a_usage_error(tmp_path, capsys, verb):
     with pytest.raises(SystemExit) as exit_info:
-        main(["library", "examples", "--test-genome", "--install", "--delete",
-              "--mygenomes-library", str(tmp_path)])  # fmt: skip
+        main(["library", "examples", verb, "--mygenomes-library", str(tmp_path)])
     assert exit_info.value.code == 2
+    assert "--test-genome" in capsys.readouterr().err
     assert os.listdir(tmp_path) == []

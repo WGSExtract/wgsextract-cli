@@ -1837,12 +1837,7 @@ func sameInterpreterFile(a, b string) bool {
 			return true
 		}
 	}
-	if fiA, errA := os.Stat(a); errA == nil {
-		if fiB, errB := os.Stat(b); errB == nil && os.SameFile(fiA, fiB) {
-			return true
-		}
-	}
-	return false
+	return confined.SamePathObject(a, b)
 }
 
 // cliRootForActivePython resolves the owning CLI root for pyPath, matching it
@@ -1862,7 +1857,7 @@ func (s *Server) cliRootForActivePython(pyPath string) string {
 	if supportDir == "" {
 		supportDir = runner.AppSupportDirectory()
 	}
-	if rtExec, rtAppDir, _ := jobs.ResolveInstalledRuntimeRoot(supportDir); rtAppDir != "" {
+	if rtExec, rtAppDir, _, _ := jobs.ResolveInstalledRuntimeRoot(supportDir); rtAppDir != "" {
 		resolvedRT := rtExec
 		if r := resolveExecutableFile(rtExec); r != "" {
 			resolvedRT = r
@@ -1886,7 +1881,7 @@ func (s *Server) activeCLIInstallRoot() string {
 			return s.cliRootForActivePython(pyPath)
 		}
 		if pyPF.ResolvePython != nil {
-			if pyPath, _ := pyPF.ResolvePython(); strings.TrimSpace(pyPath) != "" {
+			if pyPath, _, _ := pyPF.ResolvePython(); strings.TrimSpace(pyPath) != "" {
 				return s.cliRootForActivePython(pyPath)
 			}
 		}
@@ -1904,7 +1899,7 @@ func (s *Server) activeCLIInstallRoot() string {
 		supportDir = runner.AppSupportDirectory()
 	}
 	if supportDir != "" {
-		if _, appDir, _ := jobs.ResolveInstalledRuntimeRoot(supportDir); appDir != "" {
+		if _, appDir, _, _ := jobs.ResolveInstalledRuntimeRoot(supportDir); appDir != "" {
 			return appDir
 		}
 		defaultAppDir := filepath.Join(supportDir, "runtime", "wgsextract-cli", "app")

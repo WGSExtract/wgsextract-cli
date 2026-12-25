@@ -26,10 +26,27 @@ for tool in wgse-bwa wgse-bwa-mem2 wgse-bwa-mem3 wgse-minimap2; do
     wgse-minimap2) native/minimap2/tests/smoke.sh "$binary" "$out/smoke-$tool" ;;
     *) native/tests/smoke.sh "$binary" "$out/smoke-$tool" metal ;;
   esac
+  if [[ "$tool" == wgse-bwa ]]; then
+    pixi exec --spec "python 3.13.*" -- python packaging/windows/native_paths.py "$binary" \
+      --result "$out/native-paths/$tool.json"
+  fi
   package="$tool-$version-macos-arm64"
   stage="$out/stage/$package"
   mkdir -p "$stage/bin" "$stage/share/licenses"
   cp "$binary" "$stage/bin/"
   cp -R "$out/prefix/share/licenses/$tool" "$stage/share/licenses/"
   tar -C "$out/stage" -czf "$out/packages/$package.tar.gz" "$package"
+
+  # wgse-bwa-mem2 changes which records auto writes. Keep it standalone.
+  if [[ "$tool" == wgse-bwa-mem2 ]]; then continue; fi
+  WGSE_TOOL="$tool" WGSE_TOOL_VERSION="$version" WGSE_STAGE="$stage" \
+    pixi exec --spec rattler-build==0.77.0 -- rattler-build build \
+      --recipe-dir packaging/macos-aligners --target-platform osx-arm64 \
+      --output-dir "$out/conda" --no-build-id
+  artifacts=("$out/conda/osx-arm64/$tool-$version-"*.conda)
+  if [[ ${#artifacts[@]} != 1 || ! -f "${artifacts[0]}" ]]; then
+    echo "Expected one conda package for $tool $version" >&2
+    exit 1
+  fi
+  cp "${artifacts[0]}" "$out/packages/"
 done

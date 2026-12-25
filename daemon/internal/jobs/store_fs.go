@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
 func isSingleFileName(name string) bool {
@@ -33,7 +35,7 @@ func openConfinedJobsRoot(directory string) (*os.Root, error) {
 	}
 	absDir = filepath.Clean(absDir)
 
-	linfo, err := os.Lstat(absDir)
+	pre, err := confined.StatPath(absDir, false)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
@@ -47,13 +49,17 @@ func openConfinedJobsRoot(directory string) (*os.Root, error) {
 		if mkErr := os.Mkdir(absDir, privateDirMode); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
 			return nil, mkErr
 		}
-		linfo, err = os.Lstat(absDir)
+		pre, err = confined.StatPath(absDir, false)
 		if err != nil {
 			return nil, err
 		}
 	}
-	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.IsDir() {
+	if pre.IsSymlink || !pre.IsDir {
 		return nil, fmt.Errorf("jobs directory %s is not a real directory", absDir)
+	}
+	id, known := pre.CompleteID()
+	if !known {
+		return nil, fmt.Errorf("cannot verify jobs directory %s: %w", absDir, confined.ErrUnknownIdentity)
 	}
 
 	root, err := os.OpenRoot(absDir)
@@ -65,13 +71,18 @@ func openConfinedJobsRoot(directory string) (*os.Root, error) {
 		_ = root.Close()
 		return nil, err
 	}
-	finfo, serr := dirFile.Stat()
+	meta, serr := confined.FileHandleMeta(dirFile)
 	if serr != nil {
 		_ = dirFile.Close()
 		_ = root.Close()
 		return nil, serr
 	}
-	if !finfo.IsDir() || !os.SameFile(linfo, finfo) {
+	if !meta.ObjectID().Valid() {
+		_ = dirFile.Close()
+		_ = root.Close()
+		return nil, fmt.Errorf("cannot verify jobs directory %s: %w", absDir, confined.ErrUnknownIdentity)
+	}
+	if !meta.IsDir || meta.ObjectID() != id {
 		_ = dirFile.Close()
 		_ = root.Close()
 		return nil, fmt.Errorf("jobs directory %s changed during open", absDir)

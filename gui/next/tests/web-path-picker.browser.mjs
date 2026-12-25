@@ -520,6 +520,104 @@ describe("web-path-picker", { concurrency: SUITE_CONCURRENCY }, () => {
     });
   });
 
+  test("#3031: Classic Viewer can choose a server while the saved one is checked", { timeout: 45_000 }, async () => {
+    await withPickerPage(async ({ page, origin }) => {
+      const held = Promise.withResolvers();
+      const checking = Promise.withResolvers();
+      await page.route(
+        "**/api/viewer/remote/status",
+        async (route) => {
+          checking.resolve();
+          await held.promise;
+          await route.fulfill({ json: {} });
+        },
+        { times: 1 }
+      );
+      await page.goto(`${origin}/viewer`, { waitUntil: "domcontentloaded" });
+      await page.getByText("View files on a remote server", { exact: true }).click();
+      await checking.promise;
+      const choose = page.getByRole("button", { name: "Choose remote server config.toml" });
+      assert.equal(await choose.isEnabled(), true, "the status check must not swallow a click on Choose");
+      await choose.click();
+      const picker = page.getByRole("dialog", { name: "Choose remote server config.toml" });
+      await picker.getByRole("button", { name: rootName }).click();
+      await picker.getByRole("button", { name: connectionConfig }).click();
+      const input = page.getByRole("textbox", { name: "Remote BAM, CRAM or bgzip VCF path" });
+      await input.waitFor();
+
+      // The check started before the import, so its late "not connected" answer is out of date.
+      const late = page.waitForEvent("requestfinished", (request) =>
+        request.url().endsWith("/api/viewer/remote/status")
+      );
+      held.resolve();
+      await late;
+      await page.evaluate(() => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+      assert.equal(await input.isVisible(), true, "a late status answer must not hide the chosen server");
+      assert.equal(await input.isEnabled(), true);
+    });
+  });
+
+  test("#3039: Classic Viewer keeps Connect blocked during a saved server check", { timeout: 45_000 }, async () => {
+    await withPickerPage(async ({ page, origin }) => {
+      const saved = { id: "saved-server", destination: "https://fixture.invalid" };
+      const checking = Promise.withResolvers();
+      const status = Promise.withResolvers();
+      let checks = 0;
+      await page.route("**/api/viewer/remote/status", async (route) => {
+        if (++checks > 1) {
+          checking.resolve();
+          await status.promise;
+        }
+        await route.fulfill({ json: saved });
+      });
+      await page.route("**/api/viewer/open", (route) => route.fulfill({ json: { problem: "trackUnsupported" } }));
+      await page.route("**/api/viewer/remote/open", (route) => route.fulfill({ json: { cancelled: true } }));
+      await page.addInitScript(() => {
+        const fetch = globalThis.fetch;
+        globalThis.__connects = 0;
+        globalThis.fetch = (...args) => {
+          if (String(args[0]).endsWith("/api/viewer/remote/open")) globalThis.__connects++;
+          return fetch(...args);
+        };
+      });
+
+      await page.goto(`${origin}/viewer`, { waitUntil: "domcontentloaded" });
+      const remote = page.getByText("View files on a remote server", { exact: true });
+      await remote.click();
+      const connect = page.locator("[data-remote-form] button[type=submit]");
+      await connect.waitFor();
+      const form = page.locator("[data-remote-form]");
+      await form.locator('[name="remote-path"]').fill("/data/fixture.bam");
+      await form.locator('[name="remote-index"]').fill("/data/fixture.bam.bai");
+      await form.locator('[name="remote-reference"]').fill("/data/reference.fa");
+      await form.locator('[name="remote-locus"]').fill("chr1:1000-2000");
+      await form.getByRole("checkbox").check();
+      await remote.click();
+      await remote.click();
+      await checking.promise;
+
+      const library = page.locator("form[data-library]");
+      try {
+        await library.locator('[name="library-path"]').fill("/fixture/local.bam");
+        await library.locator("button[type=submit]").click();
+        await page.locator("[data-viewer-status][role=alert]").waitFor();
+        assert.equal(await connect.isDisabled(), true, "local completion must not unlock Connect");
+        assert.equal(await page.locator("[data-remote-import]").isEnabled(), true);
+        await form.dispatchEvent("submit", { cancelable: true });
+        assert.equal(await page.evaluate(() => globalThis.__connects), 0);
+      } finally {
+        status.resolve();
+      }
+
+      await page.waitForFunction(() => !document.querySelector("[data-remote-form] button[type=submit]")?.disabled);
+      await form.getByRole("checkbox").check();
+      const opening = page.waitForRequest("**/api/viewer/remote/open");
+      void opening.catch(() => undefined);
+      await connect.click();
+      assert.equal((await opening).postDataJSON().id, saved.id);
+    });
+  });
+
   test(
     "#2603: Next saves a browser-selected folder and filename without overwriting",
     { timeout: 45_000 },

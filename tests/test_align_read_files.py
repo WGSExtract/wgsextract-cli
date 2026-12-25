@@ -12,11 +12,15 @@ import pytest
 from tests._vcf_cli_helpers import cached_lazy_parser, fast_run_wgsextract
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.cli.parser import parse_args
+from wgsextract_cli.commands.alignment.read_groups import read_group_descriptions
+from wgsextract_cli.commands.call import deepvariant
+from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.genome_library import apply_genome_selection
-from wgsextract_cli.core.utils import UsageError, run_command
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
@@ -40,6 +44,10 @@ def _revcomp(seq: str) -> str:
 def _view(path, *opts):
     out = run_command(["samtools", "view", *opts, str(path)], capture_output=True)
     return [line.split("\t") for line in out.stdout.splitlines()]
+
+
+def _header(path) -> str:
+    return get_bam_header(str(path))
 
 
 @pytest.fixture(scope="module")
@@ -137,6 +145,7 @@ esac
 shift 4
 median_filter=0
 unmapped=0
+rg='@RG\\tID:default'
 while [ $# -gt 0 ]; do
     case "$1" in
         --sort)
@@ -153,6 +162,7 @@ while [ $# -gt 0 ]; do
                     exit 2
                     ;;
             esac
+            if [ "$1" = --rg ]; then rg="$2"; fi
             shift 2
             ;;
         --median-filter)
@@ -183,7 +193,7 @@ case "$reads" in
             fi
         else
             if [ "$unmapped" -eq 1 ]; then
-                {minimap2} -ax map-hifi -t 1 "$ref" "$reads" | {samtools} sort -o "$out" -
+                {minimap2} -ax map-hifi -R "$rg" -t 1 "$ref" "$reads" | {samtools} sort -o "$out" -
             else
                 {minimap2} -ax map-hifi -t 1 "$ref" "$reads" | {samtools} view -u -F 4 - | {samtools} sort -o "$out" -
             fi
@@ -277,6 +287,9 @@ def test_pbmm2_fastq_retains_unmapped_reads_and_all_subreads(
     records = _view(tmp_path / "out/subreads_aligned.bam", "-F", "0x900")
     assert {record[0] for record in records} == {"movie/1/0_1000", "movie/1/1000_2000"}
     assert sum(bool(int(record[1]) & 4) for record in records) == 1
+    # contract: DeepVariant tells CLR from HiFi by the read group's READTYPE.
+    read_type = {"hifi": "CCS", "clr": "SUBREAD"}[platform]
+    assert f"DS:READTYPE={read_type}" in _header(tmp_path / "out/subreads_aligned.bam")
     if record_limit is None:
         assert result.metrics["primary_records"] == result.metrics["input_reads"] == 2
     else:
@@ -480,3 +493,62 @@ def test_pacbio_reads_pbmm2_cannot_read_align_with_minimap2(
     assert sorted(r[0] for r in primary) == sorted(reads)
     assert {(r[2], r[3]) for r in primary} == {("chr1", "501"), ("chr1", "4001")}
     assert all("MM:Z:C+m,0,1;" in r[11:] for r in primary)
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("realigned", [False, True])
+@pytest.mark.parametrize(
+    ("options", "outcome"),
+    [
+        (("--platform", "clr"), "no model for CLR"),
+        (("--platform", "pacbio", "--preset", "map-pb"), "no model for CLR"),
+        (("--platform", "pacbio"), "name no READTYPE.*--pacbio"),
+        (("--platform", "hifi"), "PACBIO"),
+    ],
+)
+def test_3060_aligned_pacbio_fastq_keeps_its_read_type(
+    tmp_path, genome, monkeypatch, options, outcome, realigned
+):
+    """CLR FASTQs aligned here got PL:PACBIO alone, so DeepVariant called
+    them with its HiFi model."""
+    monkeypatch.setitem(settings, "deepvariant_native", "off")
+    seq, ref = genome
+    reads = tmp_path / "reads.fastq"
+    reads.write_text(
+        f"@movie/1/0_2000\n{seq[500:2500]}\n+\n{'5' * 2000}\n", encoding="utf-8"
+    )
+    common = ("--ref", str(ref), "--threads", "1", "--memory", "256M")
+    fast_run_wgsextract(
+        "reads", "align", "--r1", str(reads), "--aligner", "minimap2", *options,
+        "--outdir", str(tmp_path / "out"), *common,
+    )  # fmt: skip
+    bam = tmp_path / "out/reads_aligned.bam"
+    if realigned:
+        fast_run_wgsextract(
+            "reads", "realign", "--input", str(bam), "--aligner", "minimap2",
+            "--outdir", str(tmp_path / "again"), "--no-preflight", *common,
+        )  # fmt: skip
+        (bam,) = (tmp_path / "again").glob("*_aligned.bam")
+
+    params = VcfDeepvariantParams(input=bam)
+    if outcome == "PACBIO":
+        assert deepvariant._model_type(params, str(ref)) == "PACBIO"
+    else:
+        with pytest.raises(WGSExtractError, match=outcome):
+            deepvariant._model_type(params, str(ref))
+
+
+@needs_tools("samtools")
+def test_3060_merged_read_groups_keep_a_missing_read_type(tmp_path):
+    """Realigning joins the descriptions into one read group, which would say
+    CCS for the reads whose own group named no READTYPE."""
+    group = "@RG\tPL:PACBIO\tSM:s"
+    bam = sam_to_bam(
+        [
+            f"{group}\tID:a\tDS:READTYPE=CCS",
+            f"{group}\tID:b",
+            "r1\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tIIII\tRG:Z:a",
+        ],
+        tmp_path / "merged.bam",
+    )
+    assert read_group_descriptions(str(bam), None) == "READTYPE=CCS READTYPE=UNKNOWN"

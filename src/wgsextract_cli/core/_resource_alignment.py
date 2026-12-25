@@ -2,6 +2,7 @@
 
 import json
 import math
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -13,6 +14,7 @@ from ._resource_inputs import (
     GIB,
     SORT_BYTES_PER_READ,
     LongReadDisk,
+    ResourceEstimate,
     long_read_index_applies,
 )
 from ._resource_operation import DiskDemand, OperationEstimate
@@ -28,6 +30,8 @@ def estimate_alignment(
     memory: str,
     aligner: str,
     preset: str | None,
+    saved_index: bool,
+    small_ont_batch: bool,
     reads: int | None,
     platform: str | None,
     read_length: float | None,
@@ -70,6 +74,8 @@ def estimate_alignment(
         platform=platform,
         read_length=read_length,
         preset=preset,
+        saved_index=saved_index,
+        small_ont_batch=small_ont_batch,
         input_bytes=size if aligner == "minimap2" else None,
         gpu_bytes=gpu_bytes,
         dense_sa_bytes=dense_sa_bytes,
@@ -85,11 +91,22 @@ def estimate_alignment(
             f"Index memory includes {dense_sa_bytes / 1024**3:.1f} GiB for "
             "wgse-bwa's dense suffix-array file."
         )
-    if aligner == "minimap2":
+    if aligner == "minimap2" and saved_index:
+        notes.append(
+            f"minimap2 loads a verified {preset} index. Sorting and mapping buffers still need memory."
+        )
+        if small_ont_batch:
+            notes.append("minimap2 maps ONT reads in batches of 10 million bases.")
+    elif aligner == "minimap2":
         notes.append(
             f"minimap2 builds its {preset or 'largest (sr)'} index in memory each "
             "run; working memory is its build peak or its mapping batches."
         )
+    if aligner == "minimap2" and preset not in (None, "sr"):
+        seconds = alignment_memory.minimap2_startup_seconds(
+            reference, preset, saved_index
+        )
+        notes.append(f"Estimated minimap2 index startup: {seconds:.1f} seconds.")
     if aligner == "bwa":
         length = (
             read_length
@@ -253,6 +270,7 @@ def estimate_alignment(
         "bwa": (".bwt", ".sa", ".pac", ".ann", ".amb"),
         "bwa-mem2": (".0123", ".bwt.2bit.64", ".pac", ".ann", ".amb"),
         "bwa-mem3": (".bwt.2bit.64", ".pac", ".ann", ".amb"),
+        "bwa-mem3-compact": (".bwt.2bit.64", ".pac", ".ann", ".amb"),
         "wgse-bwa-mem2": (".bwt.2bit.64", ".pac", ".ann", ".amb"),
     }
     if reference and aligner in index_suffixes:
@@ -280,6 +298,37 @@ def estimate_alignment(
             notes.append(
                 "Missing reference indexes include an additional build-space allowance."
             )
+    commit: list[ResourceEstimate] = []
+    if sys.platform == "win32" and aligner == "bwa" and not staged:
+        limits = alignment_memory.windows_commit_limits()
+        need = mapping.bwa_commit(gpu_bytes, additional_ram_bytes)
+        commit.append(
+            ResourceEstimate(
+                "commit",
+                need.total,
+                limits.shared,
+                {**memory_components, "cuda_device": need.device},
+            )
+        )
+        if limits.process is not None:
+            commit.append(
+                ResourceEstimate(
+                    "process commit",
+                    need.largest_process,
+                    limits.process,
+                    {"largest_process": need.largest_process},
+                )
+            )
+        if limits.job_unknown:
+            notes.append(
+                "The Windows job limit is unknown. Preflight uses system commit "
+                "and any memory allowance reported by the launcher."
+            )
+        elif limits.job is not None:
+            notes.append(
+                f"The Windows job has {limits.job / GIB:.2f} GiB of commit left "
+                "after counting all processes in the job."
+            )
     return OperationEstimate(
         memory_components,
         output,
@@ -291,6 +340,7 @@ def estimate_alignment(
         )
         if long_read_index_applies(aligner, preset, output_format)
         else None,
+        commit=tuple(commit),
     )
 
 

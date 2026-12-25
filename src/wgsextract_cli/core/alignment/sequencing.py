@@ -2,9 +2,7 @@
 
 import os
 import re
-import subprocess
 import zlib
-from functools import lru_cache
 from pathlib import Path
 
 from wgsextract_cli.core import sample_workspace
@@ -16,6 +14,7 @@ from wgsextract_cli.core.alignment.fastq_platform import (
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.constants import SEQUENCERS
+from wgsextract_cli.core.file_probes import ProbeError, checking, optional_probe
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.remote_input import is_url, remote_file
 from wgsextract_cli.core.results import current_result, warn
@@ -78,27 +77,9 @@ def read_group_platforms(header: str) -> list[str]:
     )
 
 
-@lru_cache(maxsize=128)
-def _header_platforms(
-    path: str, reference: str | None, size: int, mtime: int, ctime: int
-) -> tuple[str, ...]:
-    """read_group_platforms of an alignment's header, read once per file
-    revision (a URL's is keyed by its HEAD)."""
-    return tuple(read_group_platforms(get_bam_header(path, reference)))
-
-
-def _alignment_platforms(reads: PathInput, reference: PathInput | None) -> list[str]:
-    ref = str(reference) if reference else None
-    if is_url(reads):
-        remote = remote_file(os.fspath(reads))
-        key = (os.fspath(reads), ref, remote.size, hash(remote.fingerprint), 0)
-    else:
-        stat = Path(reads).stat()
-        key = (
-            str(Path(reads).resolve()), ref, stat.st_size, stat.st_mtime_ns,
-            stat.st_ctime_ns,
-        )  # fmt: skip
-    return list(_header_platforms(*key))
+def _header_platforms(path: str, reference: str | None) -> list[str]:
+    """Read the header anew: a same-size reheader can preserve timestamps."""
+    return read_group_platforms(get_bam_header(path, reference))
 
 
 def mixed_platforms(
@@ -108,9 +89,14 @@ def mixed_platforms(
     (such as ONT and Illumina reads merged), else []."""
     if reads is None or not str(reads).lower().endswith((".bam", ".cram", ".sam")):
         return []
-    if not is_url(reads) and not Path(reads).is_file():
-        return []
-    platforms = _alignment_platforms(reads, reference)
+    if is_url(reads):
+        path = os.fspath(reads)
+        remote_file(path)
+    else:
+        if not Path(reads).is_file():
+            return []
+        path = str(Path(reads).resolve())
+    platforms = _header_platforms(path, str(reference) if reference else None)
     return platforms if len(platforms) > 1 else []
 
 
@@ -143,7 +129,9 @@ def warn_mixed_platforms(
     """Warn (on the result manifest too) about a mixed-platform input where
     that is harmless, saying what this command does with it; returns its
     platforms, or [] when it isn't mixed."""
-    if reads is None or not (platforms := mixed_platforms(reads, reference)):
+    if reads is None or not (
+        platforms := optional_probe(mixed_platforms, reads, reference)
+    ):
         return []
     warn(
         "mixed_platforms",
@@ -153,14 +141,26 @@ def warn_mixed_platforms(
     return platforms
 
 
+def description_read_types(description: str) -> set[str]:
+    """The PacBio READTYPEs a read group's DS names. It can hold several
+    descriptions, joined when reads from several groups were realigned."""
+    return set(re.findall(r"(?:^|[;\s])READTYPE=([^;\s]+)", description.upper()))
+
+
+def pacbio_read_types(header: str) -> set[str]:
+    """Every read group's PacBio READTYPE, or "UNKNOWN" for one without it
+    (as pbmm2 writes)."""
+    return {
+        read_type
+        for group in read_groups(header)
+        for read_type in description_read_types(group.get("DS", "")) or {"UNKNOWN"}
+    }
+
+
 def pacbio_platform(header: str) -> str:
     """ "clr" when every read group is of subreads (READTYPE=SUBREAD), else
-    "pacbio" (HiFi/CCS)."""
-    groups = read_groups(header)
-    subreads = bool(groups) and all(
-        "READTYPE=SUBREAD" in group.get("DS", "").upper().split(";") for group in groups
-    )
-    return "clr" if subreads else "pacbio"
+    "pacbio", which may be HiFi (pacbio_read_types tells)."""
+    return "clr" if pacbio_read_types(header) == {"SUBREAD"} else "pacbio"
 
 
 def input_platform(
@@ -174,8 +174,7 @@ def input_platform(
     override or the recorded value
     in its sample workspace, else detected (and recorded) from the read groups
     or a bounded FASTQ sample. An override is still checked against that cheap
-    detection, since it picks the aligner presets and calling models. Detection is cached per file revision, not just
-    path (outputs can be replaced in place).
+    detection, since it picks the aligner presets and calling models.
 
     With ``strict``, an undecodable CRAM read-name probe is an error rather than
     "unknown", so alignment never silently falls back to short-read defaults,
@@ -188,17 +187,14 @@ def input_platform(
     if is_url(reads):
         if strict:
             refuse_mixed_platforms(reads, reference, "--platform")
-        # A remote file has no sample workspace; its HEAD keys the cache.
-        remote = remote_file(os.fspath(reads))
+        # Validate remote input even when the caller supplied a platform.
+        remote_file(os.fspath(reads))
         return (
             override
             or _input_platform(
                 os.fspath(reads),
                 str(reference) if reference else None,
-                remote.size,
-                hash(remote.fingerprint),
-                0,
-                strict,
+                strict=strict,
             )[0]
         )
     if not Path(reads).is_file():
@@ -230,14 +226,7 @@ def input_platform(
     if strict and selected is None:
         if statistics is None and not _is_alignment(str(reads)):
             try:
-                path = Path(reads)
-                stat = path.stat()
-                statistics = fastq_platform(
-                    str(path.resolve()),
-                    stat.st_size,
-                    stat.st_mtime_ns,
-                    stat.st_ctime_ns,
-                ).statistics
+                statistics = fastq_platform(str(Path(reads).resolve())).statistics
             except (OSError, EOFError, ValueError, zlib.error):
                 pass  # Full FASTQ validation reports damaged input.
         if statistics and statistics["median_length"] >= LONG_READ_MIN_MEDIAN:
@@ -288,26 +277,14 @@ def _detect_platform(
 ) -> tuple[str | None, str | None]:
     path = Path(reads)
     try:
-        stat = path.stat()
+        resolved = str(path.resolve(strict=True))
     except OSError:
         return None, None
-    platform, method = _input_platform(
-        str(path.resolve()),
+    platform, method, statistics = _input_platform(
+        resolved,
         str(reference) if reference else None,
-        stat.st_size,
-        stat.st_mtime_ns,
-        stat.st_ctime_ns,
-        strict,
+        strict=strict,
     )
-    statistics = None
-    if method != _READ_NAME and not _is_alignment(str(path)):
-        try:
-            sample = fastq_platform(
-                str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
-            )
-            statistics = sample.statistics
-        except (OSError, EOFError, ValueError, zlib.error):
-            pass  # A recognized read name needs no sequence/quality inference.
     confidence: sample_workspace.Confidence = (
         "low" if platform is None else "high" if method == _READ_GROUPS else "medium"
     )
@@ -324,59 +301,65 @@ def _detect_platform(
     return platform, method
 
 
-@lru_cache(maxsize=128)
+def _first_read_name(path: str, reference: str | None) -> str:
+    """Read one record rather than caching a name by unreliable timestamps."""
+    with checking("read names", path):
+        result = run_command(
+            [
+                "samtools",
+                "head",
+                "-h",
+                "0",
+                "-n",
+                "1",
+                *(["--reference", reference] if reference else []),
+                path,
+            ],
+            capture_output=True,
+        )
+    return result.stdout.split("\t", 1)[0].strip()
+
+
 def _input_platform(
     path: str,
     reference: str | None,
-    size: int,
-    mtime: int,
-    ctime: int,
+    *,
     strict: bool = False,
-) -> tuple[str | None, str | None]:
-    """(platform, how it was found)."""
+) -> tuple[str | None, str | None, dict[str, float] | None]:
+    """(platform, how it was found, statistics from a FASTQ sample)."""
     if path.lower().endswith((".bam", ".cram", ".sam")):
-        if platforms := _header_platforms(path, reference, size, mtime, ctime):
-            known = len(platforms) == 1 and platforms[0] in _PLATFORMS.values()
-            return platforms[0] if known else None, _READ_GROUPS
         try:
-            result = run_command(
-                [
-                    "samtools",
-                    "head",
-                    "-h",
-                    "0",
-                    "-n",
-                    "1",
-                    *(["--reference", reference] if reference else []),
-                    path,
-                ],
-                capture_output=True,
-                check=False,
-            )
-            if result.returncode:
-                raise subprocess.CalledProcessError(
-                    result.returncode, result.args, result.stdout, result.stderr
-                )
-            qname = result.stdout.split("\t", 1)[0].strip()
-        except (OSError, subprocess.SubprocessError) as error:
+            platforms = _header_platforms(path, reference)
+        except ProbeError as error:
+            if strict:
+                raise
+            error.warn()
+            platforms = []
+        if platforms:
+            known = len(platforms) == 1 and platforms[0] in _PLATFORMS.values()
+            return platforms[0] if known else None, _READ_GROUPS, None
+        try:
+            qname = _first_read_name(path, reference)
+        except ProbeError as error:
             if strict and path.lower().endswith(".cram"):
                 raise WGSExtractError(
                     "Unable to probe CRAM read names for platform detection; "
                     "ONT cannot be excluded. Supply the original decoding FASTA "
                     "(--input-ref for realign); refusing to silently choose "
-                    "paired short-read defaults."
+                    f"paired short-read defaults. {error}"
                 ) from error
-            return None, None
-        return platform_from_metadata(qname=qname), _READ_NAME
+            error.warn()
+            return None, None, None
+        return platform_from_metadata(qname=qname), _READ_NAME, None
     if Path(path).is_file():
         try:
-            sequencer = fastq_sequencer(path, size, mtime, ctime)
+            sequencer = fastq_sequencer(path)
         except (OSError, EOFError, ValueError, zlib.error):
             sequencer = None
         if platform := platform_from_metadata(sequencer=sequencer):
-            return platform, _READ_NAME
+            return platform, _READ_NAME, None
         try:
-            sample = fastq_platform(path, size, mtime, ctime)
+            sample = fastq_platform(path)
         except FastqSampleLimit:
             if strict:
                 raise UsageError(
@@ -384,8 +367,8 @@ def _input_platform(
                     "Pass --platform ont, --platform hifi or --platform clr "
                     "(--platform illumina for known short reads)."
                 ) from None
-            return None, None
+            return None, None, None
         except (OSError, EOFError, ValueError, zlib.error):
-            return None, None
-        return sample.platform, sample.method
-    return None, None
+            return None, None, None
+        return sample.platform, sample.method, sample.statistics
+    return None, None, None

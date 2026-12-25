@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func findRepoPythonForMigrationTest(t *testing.T) string {
@@ -32,6 +34,17 @@ func findRepoPythonForMigrationTest(t *testing.T) string {
 	)
 	for _, cand := range candidates {
 		abs := cand
+		if cand == "python3" || cand == "python" {
+			other := "python"
+			if cand == "python" {
+				other = "python3"
+			}
+			found, err := testruntime.Python(t, cand, other)
+			if err != nil {
+				continue
+			}
+			abs = found
+		}
 		if strings.ContainsAny(cand, `/\`) {
 			var err error
 			abs, err = filepath.Abs(cand)
@@ -223,11 +236,11 @@ func TestEnsureStartupMigrationRewritesLegacyJobsBeforeNewManager(t *testing.T) 
 	}
 
 	// 2. jobs.NewManager immediately sees migrated qc/coverage, library/facts/detect-sex, and inspect records!
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		JobsDir:    jobsDir,
 		ConfigPath: cfgPath,
 		Allowed:    []string{ws},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -434,6 +447,70 @@ func TestEnsureStartupMigrationExplicitConfigIsolation(t *testing.T) {
 	}
 }
 
+func TestEnsureStartupMigrationRefusesNewerData(t *testing.T) {
+	marker := func(version int, padding int) []byte {
+		return fmt.Appendf(nil, `{"schema":%q,"version":%d,"pad":%q}`,
+			MigrationMarkerSchema, version, strings.Repeat("x", padding))
+	}
+	for _, tc := range []struct {
+		name    string
+		content []byte
+		want    error
+	}{
+		{"newer", marker(ExpectedMigrationVersion+1, 0), ErrNewerData},
+		{"newer, over 10 MiB", marker(ExpectedMigrationVersion+1, 10<<20), ErrNewerData},
+		{"over the read limit", marker(ExpectedMigrationVersion, maxMigrationMarkerBytes), ErrUnreadableMarker},
+		{"empty", nil, ErrUnreadableMarker},
+		{"truncated", marker(ExpectedMigrationVersion, 0)[:20], ErrUnreadableMarker},
+		{"no version", []byte(`{"schema":"` + MigrationMarkerSchema + `"}`), ErrUnreadableMarker},
+		{"other schema", []byte(`{"schema":"x","version":1}`), ErrUnreadableMarker},
+		{"current", marker(ExpectedMigrationVersion, 0), nil},
+	} {
+		for _, name := range []string{MigrationMarkerFilename, MigrationInProgressFilename} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				ws := t.TempDir()
+				jobsDir := filepath.Join(ws, "server", "jobs")
+				if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(ws, name), tc.content, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := RefuseNewerData(context.Background(), "", ws); !errors.Is(err, tc.want) {
+					t.Fatalf("RefuseNewerData = %v, want %v", err, tc.want)
+				}
+				if tc.want == nil {
+					return
+				}
+				_, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+					JobsDir: jobsDir,
+					RunPython: func(context.Context, []string) error {
+						t.Error("migration ran")
+						return nil
+					},
+				})
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("EnsureStartupMigration = %v, want %v", err, tc.want)
+				}
+			})
+		}
+	}
+	t.Run("a folder in its place", func(t *testing.T) {
+		ws := t.TempDir()
+		if err := os.Mkdir(filepath.Join(ws, MigrationMarkerFilename), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := RefuseNewerData(context.Background(), ws); !errors.Is(err, ErrUnreadableMarker) {
+			t.Fatalf("RefuseNewerData = %v", err)
+		}
+	})
+	t.Run("no marker", func(t *testing.T) {
+		if err := RefuseNewerData(context.Background(), t.TempDir()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestEnsureStartupMigrationReRunsOnOlderMarkerOrInProgress(t *testing.T) {
 	ws := t.TempDir()
 	jobsDir := filepath.Join(ws, "server", "jobs")
@@ -473,8 +550,9 @@ func TestEnsureStartupMigrationReRunsOnOlderMarkerOrInProgress(t *testing.T) {
 		"missing_roots":  []string{},
 	})
 	writeJSONFixture(t, filepath.Join(stateDir, MigrationInProgressFilename), map[string]any{
-		"schema": MigrationMarkerSchema,
-		"roots":  []string{resolvedJobs},
+		"schema":  MigrationMarkerSchema,
+		"version": ExpectedMigrationVersion,
+		"roots":   []string{resolvedJobs},
 	})
 	out, err = EnsureStartupMigration(context.Background(), StartupMigrationOptions{
 		JobsDir:      jobsDir,
@@ -1047,7 +1125,10 @@ func TestMigrationPathComparisonIsCaseSensitive(t *testing.T) {
 	}
 
 	// Marker recording differing-case spelling MUST NOT falsely cover a root on fast-path.
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	outDir := filepath.Join(root, "Out")
 	if err := os.MkdirAll(outDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -1404,7 +1485,10 @@ with open(pid_file, "w", encoding="utf-8") as fh:
 }
 
 func TestMigrationMarkerNotCurrentWhenPendingCohortRepairsExistForRoot(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	dirA := filepath.Join(root, "config_a")
 	dirB := filepath.Join(root, "config_b")
 	for _, d := range []string{dirA, dirB} {
@@ -1630,3 +1714,49 @@ func TestEnsureStartupMigrationNestedJobsDirUnderCanonicalJobsStore(t *testing.T
 
 func legacyCmd(spec string) string { return strings.ReplaceAll(spec, ":", " ") }
 func legacyOp(spec string) string  { return strings.ReplaceAll(spec, ":", "/") }
+
+func TestMarkerReadDoesNotFollowAParentLinkSwappedIn(t *testing.T) {
+	root := t.TempDir()
+	parent, elsewhere := filepath.Join(root, "parent"), filepath.Join(root, "elsewhere")
+	state := filepath.Join(parent, "state")
+	for _, dir := range []string{state, filepath.Join(elsewhere, "state")} {
+		writeJSONFixture(t, filepath.Join(dir, MigrationMarkerFilename), map[string]any{
+			"schema": MigrationMarkerSchema, "version": ExpectedMigrationVersion,
+		})
+	}
+	link := func(target, path string) error {
+		if runtime.GOOS == "windows" {
+			return exec.Command("cmd", "/c", "mklink", "/J", path, target).Run()
+		}
+		return os.Symlink(target, path)
+	}
+
+	// A folder reached through a link that was there all along still works.
+	linked := filepath.Join(root, "linked")
+	if err := link(parent, linked); err != nil {
+		t.Skipf("cannot create links: %v", err)
+	}
+	if err := RefuseNewerData(context.Background(), filepath.Join(linked, "state")); err != nil {
+		t.Fatalf("existing link: %v", err)
+	}
+
+	original := migrationCanonicalRoot
+	t.Cleanup(func() { migrationCanonicalRoot = original })
+	swapped := false
+	migrationCanonicalRoot = func(dir string) (string, error) {
+		resolved, err := original(dir)
+		if !swapped {
+			swapped = true
+			if err := os.Rename(parent, parent+"-moved"); err != nil {
+				t.Fatal(err)
+			}
+			if err := link(elsewhere, parent); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return resolved, err
+	}
+	if raw, err := readMarkerSync(filepath.Join(state, MigrationMarkerFilename)); err == nil || isAbsent(err) {
+		t.Fatalf("read through the swapped link: %q, %v", raw, err)
+	}
+}

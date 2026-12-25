@@ -106,11 +106,22 @@ does not load installed gene maps; coordinate navigation remains available.
 
 ## Installed dbSNP common rsIDs and offline rsID search
 
-Install NCBI dbSNP b151 common human rsIDs (~37M SNPs for hg38 and hg19) from
-**Reference Data** (**Download dbSNP Common rsIDs**) or via
-`wgsextract data get dbsnp` (optionally `--build hg38` or `--build hg19`). The
+Install common human rsIDs from NCBI dbSNP 157 (42 to 44 million variants per
+build, about 450 MB each) from **Reference Data** (**Download dbSNP Common
+rsIDs**) or with `wgsextract data get dbsnp`. That installs GRCh38, GRCh37 and
+T2T-CHM13; add `--build hg38`, `--build hg19` or `--build t2t` for one. The
 installer saves `downloads/dbsnp_common_<build>.vcf.gz` (+ `.tbi`) and builds
 an offline SQLite lookup index `downloads/dbsnp_common_<build>.rsid.sqlite`.
+
+NCBI last published a common-variant file for build 151. WGS Extract builds
+these files from the full build 157 release: every variant dbSNP marks as
+common, plus every rsID from the build 151 common files. An rsID that dbSNP has
+since merged into another still finds its variant. NCBI has no build 157 file
+for T2T-CHM13, so that set is converted from GRCh38. About 95% of the GRCh38
+variants convert, and none are mitochondrial.
+
+An installed build 151 file keeps working. **Reference Data** shows **Update
+available** for it, and downloading again replaces it with build 157.
 
 When present for the loaded reference build, the viewer automatically:
 

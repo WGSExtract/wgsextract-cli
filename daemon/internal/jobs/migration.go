@@ -13,17 +13,20 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
 )
 
 const (
 	// ExpectedMigrationVersion MUST equal wgsextract_cli.core.command_migration.MIGRATION_VERSION.
 	// Kept in sync by the Python/Go parity test in tests/test_command_migration_cli.py.
-	ExpectedMigrationVersion = 15
+	ExpectedMigrationVersion = 16
 
 	// MigrationMarkerSchema matches command_migration.MARKER_SCHEMA.
 	MigrationMarkerSchema = "wgsextract.command-migration/1"
@@ -44,7 +47,8 @@ const (
 	// inside Tauri's 15-second desktop backend startup deadline.
 	DefaultMigrationTimeout = 8 * time.Second
 
-	maxMigrationMarkerBytes  = 10 << 20 // 10 MiB
+	// Matches command_migration._MAX_MARKER_READ_BYTES; that writes at most 8 MiB.
+	maxMigrationMarkerBytes  = 64 << 20
 	maxMigrationConfigBytes  = 10 << 20 // 10 MiB
 	maxMigrationOutputBytes  = 64 << 10 // 64 KiB
 	migrationPipeDrainGrace  = 2 * time.Second
@@ -55,6 +59,7 @@ const (
 var (
 	errNotRegularMigrationFile = errors.New("not a regular file or exceeds size limit")
 	migrationReadRegularFile   = readRegularFileSync
+	migrationCanonicalRoot     = confined.CanonicalRoot
 	migrationAfterDirEntry     func(ctx context.Context, path string)
 )
 
@@ -93,7 +98,7 @@ type StartupMigrationOptions struct {
 	// Executable is the explicit Python interpreter path (optional; falls back to ResolvePython / python3).
 	Executable string
 	// ResolvePython lazily resolves an installed runtime Python executable + activation env.
-	ResolvePython func() (executable string, extraEnv []string)
+	ResolvePython func() (executable string, extraEnv []string, err error)
 	// Env overrides the base environment for Python invocation (optional; scrubbed of GFC_*).
 	Env []string
 	// Timeout bounds the Python migration subprocess (defaults to DefaultMigrationTimeout).
@@ -146,6 +151,88 @@ func ResolveMigrationStateDir(jobsDir, workspaceDir, appSupportDir string) strin
 	return ""
 }
 
+// ErrNewerData reports saved data that a later release migrated, or began
+// migrating. This release can't tell what changed, so it must not write there.
+var ErrNewerData = errors.New("this data was written by a newer WGS Extract")
+
+// ErrUnreadableMarker reports a marker that exists but doesn't say which release
+// migrated the data. It is never treated as absent.
+var ErrUnreadableMarker = errors.New("cannot tell which WGS Extract version last updated this data, so nothing was changed")
+
+// RefuseNewerData returns ErrNewerData or ErrUnreadableMarker when this release
+// must not write to the data that any of stateDirs tracks. It only reads. Call it
+// before a process's first write; empty names are ignored.
+func RefuseNewerData(ctx context.Context, stateDirs ...string) error {
+	seen := make(map[string]struct{}, len(stateDirs))
+	for _, raw := range stateDirs {
+		dir := cleanNonEmptyPath(raw)
+		if _, done := seen[dir]; dir == "" || done {
+			continue
+		}
+		seen[dir] = struct{}{}
+		for _, name := range []string{MigrationMarkerFilename, MigrationInProgressFilename} {
+			if err := checkMarkerVersion(ctx, filepath.Join(dir, name)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func checkMarkerVersion(ctx context.Context, path string) error {
+	unreadable := func(reason string) error {
+		return fmt.Errorf("%w: %s can't be read (%s). Restore the file from a backup. If you have never used a newer WGS Extract with this folder, you can delete the file instead",
+			ErrUnreadableMarker, path, reason)
+	}
+	raw, err := readMarker(ctx, path)
+	if isAbsent(err) {
+		return nil
+	}
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if errors.Is(err, confined.ErrOnlineOnly) {
+			return unreadable("it is stored online only; download it first")
+		}
+		return unreadable("not a readable file, or too large")
+	}
+	var doc struct {
+		Schema  string `json:"schema"`
+		Version *int   `json:"version"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Schema != MigrationMarkerSchema || doc.Version == nil {
+		return unreadable("damaged")
+	}
+	if *doc.Version > ExpectedMigrationVersion {
+		return fmt.Errorf("%w (data version %d; this version supports up to %d). Update WGS Extract to use it: %s",
+			ErrNewerData, *doc.Version, ExpectedMigrationVersion, filepath.Dir(path))
+	}
+	return nil
+}
+
+func isAbsent(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// readMarker retries, because another process replacing the file looks like a failed read.
+func readMarker(ctx context.Context, path string) (raw []byte, err error) {
+	for attempt := range 5 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		raw, err = readBounded(ctx, func() ([]byte, error) { return readMarkerSync(path) })
+		if err == nil || isAbsent(err) || errors.Is(err, confined.ErrOnlineOnly) || ctx.Err() != nil {
+			return raw, err
+		}
+	}
+	return nil, err
+}
+
 // EnsureStartupMigration runs one-time on-disk command/op name migration before
 // jobs.NewManager loads JobsDir. It uses a < 0.1ms Go fast-path to skip spawning
 // Python whenever the migration marker is already at ExpectedMigrationVersion and
@@ -184,6 +271,9 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	if stateDir == "" || isNetworkRootPath(stateDir) {
 		out.Skipped = "no_state_dir"
 		return out, nil
+	}
+	if err := RefuseNewerData(runCtx, stateDir); err != nil {
+		return out, err
 	}
 
 	workspaceDir := cleanNonEmptyPath(opts.WorkspaceDir)
@@ -387,7 +477,11 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 	executable := strings.TrimSpace(opts.Executable)
 	effectiveEnv := opts.Env
 	if executable == "" && opts.ResolvePython != nil {
-		if resolvedExe, resolvedEnv := opts.ResolvePython(); resolvedExe != "" {
+		resolvedExe, resolvedEnv, resolveErr := opts.ResolvePython()
+		if resolveErr != nil {
+			return "", resolveErr
+		}
+		if resolvedExe != "" {
 			executable = resolvedExe
 			if effectiveEnv == nil && resolvedEnv != nil {
 				effectiveEnv = resolvedEnv
@@ -503,20 +597,24 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 }
 
 func readRegularFileSync(path string, allowSymlink bool, maxBytes int64) ([]byte, error) {
-	var (
-		info os.FileInfo
-		err  error
-	)
+	var id confined.ObjectID
 	if allowSymlink {
-		info, err = os.Stat(path)
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxBytes {
+			return nil, errNotRegularMigrationFile
+		}
 	} else {
-		info, err = os.Lstat(path)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxBytes {
-		return nil, errNotRegularMigrationFile
+		meta, err := confined.StatPath(path, false)
+		if err != nil {
+			return nil, err
+		}
+		id = meta.ObjectID()
+		if !meta.IsRegular || !id.Valid() || meta.Size > maxBytes {
+			return nil, errNotRegularMigrationFile
+		}
 	}
 	f, err := openRegularFileReadOnly(path, allowSymlink)
 	if err != nil {
@@ -527,8 +625,14 @@ func readRegularFileSync(path string, allowSymlink bool, maxBytes int64) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() || fi.Size() > maxBytes || (!allowSymlink && !os.SameFile(info, fi)) {
+	if !fi.Mode().IsRegular() || fi.Size() > maxBytes {
 		return nil, errNotRegularMigrationFile
+	}
+	if !allowSymlink {
+		meta, err := confined.FileHandleMeta(f)
+		if err != nil || meta.ObjectID() != id {
+			return nil, errNotRegularMigrationFile
+		}
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
@@ -540,7 +644,55 @@ func readRegularFileSync(path string, allowSymlink bool, maxBytes int64) ([]byte
 	return raw, nil
 }
 
+// readMarkerSync resolves the marker's folder once, then opens that path from the
+// drive root without following links, so a link swapped in for a parent can't
+// redirect the read. The marker itself is never followed.
+func readMarkerSync(path string) ([]byte, error) {
+	root, err := migrationCanonicalRoot(filepath.Dir(path))
+	if errors.Is(err, confined.ErrOutsideRoot) {
+		return nil, os.ErrNotExist // Not a folder, so it holds no marker.
+	}
+	if err != nil {
+		return nil, err
+	}
+	name := filepath.Base(path)
+	// Before opening it: reading an online-only file would download it.
+	meta, err := confined.StatInDirNoFollow(root, name)
+	if errors.Is(err, confined.ErrOutsideRoot) {
+		// Windows can't open network folders component by component.
+		return readRegularFileSync(filepath.Join(root, name), false, maxMigrationMarkerBytes)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if meta.IsOnlineOnly {
+		return nil, confined.ErrOnlineOnly
+	}
+	var raw []byte
+	err = dataless.WithoutMaterialization(func() error {
+		f, _, err := confined.OpenRegularInDirNoFollow(root, name, false)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		raw, err = io.ReadAll(io.LimitReader(f, maxMigrationMarkerBytes+1))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxMigrationMarkerBytes {
+		return nil, errNotRegularMigrationFile
+	}
+	return raw, nil
+}
+
 func readRegularFileBounded(ctx context.Context, path string, allowSymlink bool, maxBytes int64) ([]byte, error) {
+	readFn := migrationReadRegularFile
+	return readBounded(ctx, func() ([]byte, error) { return readFn(path, allowSymlink, maxBytes) })
+}
+
+func readBounded(ctx context.Context, read func() ([]byte, error)) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -548,10 +700,9 @@ func readRegularFileBounded(ctx context.Context, path string, allowSymlink bool,
 		data []byte
 		err  error
 	}
-	readFn := migrationReadRegularFile
 	ch := make(chan readResult, 1)
 	go func() {
-		data, err := readFn(path, allowSymlink, maxBytes)
+		data, err := read()
 		ch <- readResult{data: data, err: err}
 	}()
 	select {
@@ -575,7 +726,7 @@ func isMigrationMarkerCurrent(ctx context.Context, markerPath string, requiredRo
 		return false, nil
 	}
 
-	raw, err := readRegularFileBounded(ctx, markerPath, false, maxMigrationMarkerBytes)
+	raw, err := readMarker(ctx, markerPath)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return false, ctxErr
@@ -586,7 +737,7 @@ func isMigrationMarkerCurrent(ctx context.Context, markerPath string, requiredRo
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return false, nil
 	}
-	if doc.Schema != MigrationMarkerSchema || doc.Version < ExpectedMigrationVersion {
+	if doc.Schema != MigrationMarkerSchema || doc.Version != ExpectedMigrationVersion {
 		return false, nil
 	}
 

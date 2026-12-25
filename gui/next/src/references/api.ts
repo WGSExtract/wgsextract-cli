@@ -29,10 +29,18 @@ export type LocalGenome = {
   bwaIndex: boolean;
   bwaMem2Index: boolean;
   bwaMem3Index: boolean;
+  minimap2Indexes?: string[];
 };
 
-type Annotation = { installed: boolean; file?: string };
-export type ResourceState = "installed" | "unindexed" | "missing";
+type Annotation = {
+  installed: boolean;
+  file?: string;
+  installedVersion?: string;
+  availableVersion?: string;
+  updateAvailable?: boolean;
+  downloadBytes?: number | null;
+};
+export type ResourceState = "installed" | "update" | "unindexed" | "missing";
 export type GnomadRelease = "2.1.1" | "4.1";
 export type AnnotationResourceID =
   "clinvar" | "revel" | "gnomad" | "cadd" | "gerp" | "phylop" | "spliceai" | "alphamissense" | "pharmgkb";
@@ -65,6 +73,7 @@ export type Inventory = {
     annotations: Record<string, Record<string, Annotation>>;
     gnomadReleases?: Partial<Record<GnomadRelease, Record<string, Annotation>>>;
     managedResources?: Record<string, Partial<Record<ResourceID, ResourceState>>>;
+    dbsnpReleases?: Record<string, string>;
     resourceSizes?: Record<string, number>;
     bootstrap?: {
       installed?: boolean;
@@ -75,6 +84,12 @@ export type Inventory = {
     };
     ancestry?: Annotation;
     vepCache: VepInventory;
+    dataCatalog?: {
+      cached: boolean;
+      catalogVersion?: string | null;
+      generatedAt?: string | null;
+      updates?: Record<string, { availableVersion?: string | null; updateAvailable?: boolean }>;
+    };
   };
   listing: { genomes: CatalogGenome[] };
   removalAllowed: boolean;

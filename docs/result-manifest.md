@@ -284,6 +284,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 
 | Code | Raised by | Meaning |
 | --- | --- | --- |
+| `probe_failed` | `inspect` and other commands with optional file checks | The tool could not check a fact. The message names the file and gives the reason. For an unreadable VCF index, `inspect` keeps exit code 0, sets `details.counts_unknown` to `true` and leaves `details.records` and `metrics.records` as `null`. |
 | `low_coverage` | `inspect --detailed`, variant calling, lineage, `microarray`, `methylation`, `health smn` | Depth is below a threshold (`depth`, `threshold`). |
 | `aligner_not_calibrated` | `health smn` | The @PG aligner isn't bwa-like (BWA, DRAGEN, Isaac), which SMNCopyNumberCaller is calibrated on (`aligner`). |
 | `possible_silent_carrier` | `health smn` | Two SMN1 copies with g.27134T>G, associated with a 2+0 silent carrier (`g27134tg_copy_number`). |
@@ -299,7 +300,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `alignment_memory` | `reads align`, `reads realign` | minimap2 is estimated to need more RAM than is available (`aligner`, `estimated_gib`, `available_gib`, and `suggested_threads`/`suggested_memory` that fit, or `null`). The run continues. |
 | `aligner_stalled` | `reads align`, `reads realign` | The aligner reported no progress, and no stage of its pipeline used CPU, for 15 minutes (`tool`, `minutes`): it is waiting on its input or output. A quiet aligner whose pipeline is busy (a slow batch of centromeric long reads, or samtools collate reading the whole input first) is not stalled. |
 | `dense_suffix_array_unused` | `reads align`, `reads realign` asked to use the dense suffix-array file; `ref index --dense-sa` | It wasn't used (`reason`: `other_aligner` with the `aligner` that ran, `missing`, `unusable`, `wgse_bwa_too_old` or `no_wgse_bwa`; `path`, `version`); the alignment ran without it, with the same records. |
-| `native_aligner_unusable` | `reads align`, `reads realign` on Apple Silicon | A `wgse-bwa`, `wgse-bwa-mem2`, `wgse-bwa-mem3` or `wgse-minimap2` on `PATH` failed its `capabilities --json` check or is too old (`binary`, `path`, `aligner`); `aligner` ran instead. |
+| `native_aligner_unusable` | `reads align`, `reads realign` on Apple Silicon | A `wgse-bwa`, `wgse-bwa-mem2`, `wgse-bwa-mem3` or `wgse-minimap2` installed on the computer failed its `capabilities --json` check or is too old (`binary`, `path`, `aligner`); `aligner` ran instead. |
 | `bwa_mem3_fast` | `reads align`, `reads realign` with `--fast` | bwa-mem3's speed preset aligned the reads (`aligner`: the binary), so the alignments differ from BWA's (on 5M HG002 pairs, 3.5% of primary records were placed differently). |
 | `short_read_phasing`, `no_variants_phased` | `call phase` | The reads are not Nanopore or PacBio (`platform`), so read-backed phasing links few variants; or no heterozygous variant (`heterozygous_variants`) was phased. |
 | `high_depth_imputation` | `call impute` | The reads average more than 8x on the autosomes (`depth`): calling them directly is as accurate and keeps rare variants. |
@@ -365,6 +366,18 @@ as generic warnings.
 | 3 | Missing dependency: a required external tool is absent, will not run, or is too old, including when a command reports it as part of its own failure message. |
 | 128+N | Stopped by signal N (130 for Ctrl-C). |
 
+If neither bcftools nor the on-disk VCF header can identify the samples,
+`inspect` reports `null` for `details.sample_count` and `metrics.samples`
+instead of reporting a sites-only file. Other available fields are kept.
+
+When a required header or reference check fails, `qc segments`, `lineage mt`,
+`reads align`, `reads realign` and `vcf site-evidence` report the tool error
+in `error.message` (`kind: failure`, exit 1). A successful check that finds
+incompatible builds in `qc segments` or a mismatched CRAM reference in
+`reads align` still gives a usage error (exit 2).
+A failed check for Ultima flow tags also exits 1. The caller cannot choose
+a model from an unreadable sample of reads.
+
 How refusals are classified:
 
 - **Your option choice is unsupported → 2.** Conflicting flags (`call sv
@@ -381,7 +394,7 @@ How refusals are classified:
   `--r1`, `methylation --combine-strands` with a non-CpG context, `sign verify
   --allowed-signers` without `--identity`, a non-positive `benchmark
   --coverage` or `--target-count`, `dev fake-data --legacy-bam --full-size`,
-  `library examples --download --method aspera` without a key, a resource file
+  `library examples get --method aspera` without a key, a resource file
   option of a `vcf` annotator (`--clinvar-file`, `--gnomad-file`,
   `--cadd-indel-file`, `--gnomad-sv-file` and the rest, or its config.toml setting)
   that names no file, and options
@@ -397,7 +410,7 @@ How refusals are classified:
   mandatory tool is missing, `tools check --tool NAME` when `NAME` is not
   found, and a missing container setup (Docker or its daemon, an image, or for
   `--gpu` the NVIDIA driver or container runtime, or `curl`/`ascp` for
-  `library examples --download`). Missing optional tools are reported but keep exit 0.
+  `library examples get`). Missing optional tools are reported but keep exit 0.
 
 ## Versioning
 
@@ -440,13 +453,17 @@ download`, `sign` and `report`.
 `reads align` and `reads realign` record the `aligner` (bwa, bwa-mem2, bwa-mem3, minimap2
 or pbmm2) and the alignment's `records`. When bwa-mem3 ran, `bwa_mem3_mode`
 records its output: `compat=bwa-mem` (bwa's records), `compat=bwa-mem2`
-(bwa-mem2's) or `fast`. When one of WGS Extract's aligner builds ran in the
+(bwa-mem2's) or `fast`. When `aligner` is bwa-mem2,
+`bwa_mem2_reference_start_fixed` says whether the build that ran places reads
+near the start of the first reference sequence correctly. When one of WGS Extract's aligner builds ran in the
 aligner's place they also record `native_aligner` (for example `wgse-bwa`, or
 `wgse-bwa-mem3` standing in for bwa),
 `native_aligner_version` and `native_aligner_backend` (`metal` or `cuda`
 when it ran with `--backend auto` for that GPU, which uses the GPU where it can
 and otherwise finishes on the CPU, so the GPU may have done none of the work;
-`cpu` when it ran on the CPU only), and list the build under `tools`. For a
+`cpu` when it ran on the CPU only), and list the build under `tools`. On Apple silicon,
+`native_aligner_source` is `path` for a build found on `PATH` or `pixi` for a
+packaged build in the active environment. Older runs may omit this field. For a
 BAM also `mapped_records` and `unmapped_records` (from the index, without
 decoding reads). CRAM counts come from container headers, which also count
 unmapped reads placed beside their mates, so a CRAM reports `records` only.

@@ -604,23 +604,23 @@ class _Build:
         path = self.spliceai
         if not read_scope.may_follow(path):
             raise WGSExtractError(f"{path} leads outside the folders this run may use.")
-        verify_indexed_download(path)
-        header = require_grch38_vcf(path)
-        date = next(
-            (h.split("=", 1)[1] for h in header if h.startswith("##fileDate=")), ""
-        )
         if not any(Path(f"{path}{ext}").is_file() for ext in (".tbi", ".csi")):
             raise WGSExtractError(
                 f"{path} has no tabix index; index it with 'tabix -p vcf {path}'."
             )
+        # A same-size edit can preserve mtime. Hash once, sharing the full
+        # digest with receipt verification instead of reading the VCF twice.
+        logging.info("Hashing %s...", path.name)
+        sha256 = _sha256(path, self.cancel)
+        verify_indexed_download(path, actual_sha256=sha256)
+        header = require_grch38_vcf(path)
+        date = next(
+            (h.split("=", 1)[1] for h in header if h.startswith("##fileDate=")), ""
+        )
         stat = path.stat()
         info = self.manifest["sources"].get("spliceai", {})
         before = info.get("files", {}).get(path.name, {})
-        unchanged = bool(before.get("sha256")) and (
-            before.get("file"),
-            before.get("bytes"),
-            before.get("mtime_ns"),
-        ) == (str(path), stat.st_size, stat.st_mtime_ns)
+        unchanged = (before.get("file"), before.get("sha256")) == (str(path), sha256)
         # Where the file came from is recorded with it: the source's label is
         # that of the file used last, which may have been another.
         if self.plan.spliceai:
@@ -646,11 +646,6 @@ class _Build:
                 "url": "",
             }
             verified = "found in the library"
-        if unchanged:
-            sha256 = str(before["sha256"])
-        else:
-            logging.info("Hashing %s...", path.name)
-            sha256 = _sha256(path, self.cancel)
         self.record_source(
             "spliceai",
             path.name,

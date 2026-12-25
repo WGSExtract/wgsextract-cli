@@ -101,7 +101,7 @@ def managed_executable_relpath(tool: str) -> str | None:
 
 
 def has_managed_binary(tool: str) -> bool:
-    """Whether ``tools install`` unpacks a managed release for ``tool`` on this host."""
+    """Whether ``tools get`` unpacks a managed release for ``tool`` on this host."""
     return managed_executable_relpath(tool) is not None
 
 

@@ -1,4 +1,3 @@
-import csv
 import json
 import os
 import signal
@@ -9,9 +8,11 @@ import textwrap
 import threading
 import time
 import unittest
+from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import psutil
@@ -611,26 +612,22 @@ def test_1643_windows_cleanup_kills_break_ignoring_descendants_in_both_trees(tmp
             assert all(parent.poll() is None for parent in parents)
             assert time.monotonic() < deadline, "descendants did not initialize"
             time.sleep(0.05)
-        descendants = [int(path.read_text(encoding="utf-8")) for path in pid_files]
+        descendants = [
+            psutil.Process(int(path.read_text(encoding="utf-8"))) for path in pid_files
+        ]
         registry.cleanup()
         for parent in parents:
             parent.wait(timeout=5)
-        for pid in descendants:
-            listing = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=True,
-                timeout=10,
+        # taskkill returns before the descendants finish exiting. Then compare the
+        # processes, since a PID alone can already belong to a new one (#3055).
+        psutil.wait_procs(descendants, timeout=5)
+        for descendant in descendants:
+            assert not descendant.is_running(), (
+                f"descendant {descendant.pid} survived cleanup"
             )
-            assert not any(
-                len(row) > 1 and row[1] == str(pid)
-                for row in csv.reader(listing.stdout.splitlines())
-            ), f"descendant {pid} survived cleanup"
         descendants.clear()
     finally:
-        remaining = descendants + [
+        remaining = [child.pid for child in descendants if child.is_running()] + [
             parent.pid for parent in parents if parent.poll() is None
         ]
         for pid in remaining:
@@ -752,19 +749,30 @@ deadline = time.monotonic() + 15
 while not Path({str(release)!r}).exists() and time.monotonic() < deadline:
     time.sleep(0.01)
 """
-    launcher = python_tool(
-        tmp_path / "bin",
-        "python",
-        f"""
-import os, subprocess, sys
-if sys.argv[1:3] != ["-m", "wgsextract_cli.main"]:
-    os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
+    launcher_code = f"""
+import subprocess, sys
 subprocess.Popen(
     [{sys.executable!r}, "-c", {descendant!r}], stdout=sys.stdout, stderr=sys.stderr
 )
-""",
-    )
-    monkeypatch.setattr(sys, "executable", str(launcher))
+"""
+    real_spawn = process_registry.ProcessRegistry.spawn
+    leader: subprocess.Popen[bytes] | None = None
+
+    def spawn(
+        registry: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
+        nonlocal leader
+        if list(command[:3]) == [sys.executable, "-m", "wgsextract_cli.main"]:
+            leader = real_spawn(
+                registry, key, [sys.executable, "-c", launcher_code], **kwargs
+            )
+            return leader
+        return real_spawn(registry, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
 
     token = CancelToken()
     child: psutil.Process | None = None
@@ -784,7 +792,10 @@ subprocess.Popen(
             time.sleep(seconds)
             return
         if child is None:
+            assert leader is not None
+            assert leader.wait(timeout=5) == 0
             child = psutil.Process(int(ready.read_text(encoding="utf-8")))
+            assert child.is_running()
             cancelled_at = time.monotonic()
             token.cancel()
             return

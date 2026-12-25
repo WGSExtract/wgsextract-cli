@@ -5,12 +5,14 @@ import os
 import platform
 import re
 import sys
+from pathlib import Path
 
 from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_fields
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
+    pacbio_read_types,
     refuse_mixed_platforms,
 )
 from wgsextract_cli.core.config import settings
@@ -19,6 +21,11 @@ from wgsextract_cli.core.containers import (
     docker_info,
     host_path,
     require_image,
+)
+from wgsextract_cli.core.file_probes import optional_probe
+from wgsextract_cli.core.native_deepvariant import (
+    WINDOWS_INSTALL_HINT,
+    refuse_pacbio,
 )
 from wgsextract_cli.core.native_support import is_arm64_docker_host
 from wgsextract_cli.core.region_selection import (
@@ -68,6 +75,12 @@ _ARM64_SETUP = (
 _ARM64_ALTERNATIVES = (
     "Otherwise call variants with call small --caller clair3 (ONT reads), call small and call small --variants indel "
     "(bcftools, short reads), or run DeepVariant on an x86-64 host."
+)
+
+
+_WINDOWS_ALTERNATIVES = (
+    "Run it with DeepVariant on x86-64 Linux, for example under WSL2, or call "
+    "short reads with call small (bcftools)."
 )
 
 
@@ -154,15 +167,40 @@ def _model_type(
     ref: str | None = None,
     platform: str | None = None,
 ) -> str:
-    """Use the selected model, else detect it from the alignment."""
-    if model := explicit_model_type(params):
-        return model
+    """Use the selected model, else detect it from the alignment. CLR read
+    groups are refused whatever the options, platform override or PL say."""
+    model = explicit_model_type(params)
     input_file = str(params.input)
-    detected = platform
+    header = (
+        optional_probe(get_bam_header, input_file, ref)
+        if ref or Path(input_file).is_file()
+        else None
+    )
+    read_types = pacbio_read_types(header or "")
+    if "SUBREAD" in read_types and len(read_types) > 1:
+        raise UsageError(
+            f"Some read groups in {input_file} are PacBio subreads "
+            "(READTYPE=SUBREAD), and DeepVariant has no model for CLR reads. "
+            "Split the reads by read group (`samtools split`) and call the "
+            "others separately."
+        )
+    detected = "clr" if read_types == {"SUBREAD"} else platform
     if detected is None and ref:
         detected = input_platform(input_file, ref)
-        if detected is None:
+        if detected is None and not model:
             refuse_mixed_platforms(input_file, ref, "--model-type (or --ont/--pacbio)")
+    if not model:
+        refuse_pacbio(detected, custom_checkpoint=bool(params.checkpoint))
+    if detected == "clr":
+        raise WGSExtractError(
+            "DeepVariant has no model for CLR reads (PacBio subreads)."
+        )
+    if model:
+        return model
+    if detected == "pacbio":
+        _require_hifi(input_file, read_types)
+        logging.info("PacBio HiFi reads: calling with DeepVariant's PACBIO model.")
+        return "PACBIO"
     if detected == "ont":
         logging.info(
             "ONT reads: calling with DeepVariant's ONT_R104 model (R10.4.1 only)."
@@ -172,6 +210,30 @@ def _model_type(
         logging.info("Ultima reads: calling with DeepVariant's ULTIMA model.")
         return "ULTIMA"
     return "WGS"
+
+
+def _require_hifi(input_file: str, read_types: set[str]) -> None:
+    """Choose the PACBIO model only when every read group says HiFi (CCS)."""
+    if read_types == {"CCS"}:
+        return
+    known = sorted(read_types - {"UNKNOWN"})
+    found = (
+        f"they name READTYPE {', '.join(known)}"
+        + (", and some name none" if "UNKNOWN" in read_types else "")
+        if known
+        else "they name no READTYPE"
+    )
+    split = (
+        " Split the reads by read group (`samtools split`) to call only the HiFi reads."
+        if len(read_types) > 1
+        else ""
+    )
+    raise UsageError(
+        f"{input_file} has PacBio reads, but its read groups don't show that all of "
+        f"them are HiFi (CCS): {found}. DeepVariant's PACBIO model is for HiFi reads, "
+        "and it has no model for CLR reads (subreads). If these are HiFi reads, pass "
+        f"--pacbio (or --model-type PACBIO).{split}"
+    )
 
 
 def _require_ont_x86(model_type: str) -> None:
@@ -187,7 +249,7 @@ def _require_ont_x86(model_type: str) -> None:
 
 def _warn_ont_chemistry(alignment: str, ref: str) -> None:
     metadata = []
-    for line in get_bam_header(alignment, ref).splitlines():
+    for line in (optional_probe(get_bam_header, alignment, ref) or "").splitlines():
         if line.startswith("@PG\t"):
             metadata.append(line)
         elif (fields := read_group_fields(line)) is not None:
@@ -208,7 +270,10 @@ def _verify_docker(model_type: str = "WGS") -> None:
     """Docker runs here (Windows can't run DeepVariant's Linux image)."""
     setup = _SETUP.format(image=deepvariant_image(model_type))
     if sys.platform == "win32":
-        raise WGSExtractError(f"DeepVariant isn't available on Windows. {setup}")
+        raise WGSExtractError(
+            f"DeepVariant isn't available on Windows without its package. {setup} "
+            f"{WINDOWS_INSTALL_HINT}"
+        )
     docker_info(setup)
 
 

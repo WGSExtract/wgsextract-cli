@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,6 +19,217 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 )
+
+func TestNativeIndexResponseContract(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+	for _, tc := range []struct {
+		name  string
+		path  string
+		roots []string
+	}{
+		{name: "empty", path: "/v1", roots: nil},
+		{name: "configured", path: "/v1/", roots: []string{"/b&c", "/a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Server{cfg: Config{NativeLibrary: &library.Service{}, CLIVersion: "test", APIToken: "token", PreflightAllowed: tc.roots}}
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080"+tc.path, nil)
+			req.RemoteAddr = "127.0.0.1:12345"
+			req.Header.Set("Authorization", "Bearer token")
+			rec := httptest.NewRecorder()
+			s.serveCLIOnlyHTTP(rec, req, 8080, false)
+
+			legacy := map[string]any{
+				"allowed_paths": append([]string{}, tc.roots...),
+				"jobs":          "/v1/jobs",
+				"lookups":       []string{"/v1/manifest", "/v1/variants", "/v1/report"},
+				"name":          "wgsextract",
+				"openapi":       "/v1/openapi.json",
+				"ops":           "/v1/ops",
+				"version":       "test",
+			}
+			checkNativeResponseBytes(t, defs, "Index", rec, http.StatusOK, legacy)
+		})
+	}
+}
+
+func TestNativeErrorResponseContract(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+	t.Run("plain", func(t *testing.T) {
+		s := Server{cfg: Config{NativeLibrary: &library.Service{}}}
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/v1", nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		rec := httptest.NewRecorder()
+		s.serveCLIOnlyHTTP(rec, req, 8080, false)
+		legacy := map[string]any{"error": map[string]string{
+			"code": "unauthorized", "message": "Send 'Authorization: Bearer <token>'.",
+		}}
+		checkNativeResponseBytes(t, defs, "Error", rec, http.StatusUnauthorized, legacy)
+	})
+	t.Run("folder diagnostic", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		if !writeFolderScanDiagnostic(rec, &jobs.RequestError{
+			Status: http.StatusForbidden, Code: "path_not_allowed",
+			AdmittedFolder: &jobs.AdmittedFolderFailure{Path: "/sample&folder", Reason: "missing"},
+		}) {
+			t.Fatal("folder diagnostic was not written")
+		}
+		legacy := map[string]any{
+			"error":             map[string]string{"code": "path_not_allowed", "message": "This folder is missing. Check its location or reconnect the drive."},
+			"folder_diagnostic": library.LibraryRootDiagnostic{Root: "/sample&folder", Reason: "missing"},
+		}
+		checkNativeResponseBytes(t, defs, "Error", rec, http.StatusForbidden, legacy)
+	})
+}
+
+func TestNativeDeepScanResponseContract(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+	id := strings.Repeat("a", 32)
+	progress := map[string]any{"entries": 2, "files": 4, "folders": 1, "extra": false}
+	plan := map[string]any{
+		"schema": "test", "scanned": []string{"/test&scan"}, "layout": "auto",
+		"origin_mode": "mixed", "depth": "deep", "entries": []any{}, "singlets": []any{},
+		"extra": []any{nil, false},
+	}
+	privatePlan := make(map[string]any, len(plan)+1)
+	for key, item := range plan {
+		privatePlan[key] = item
+	}
+	privatePlan["fingerprints"] = map[string]string{"0": "not public"}
+
+	for _, tc := range []struct {
+		name   string
+		scan   *activeDeepScan
+		legacy map[string]any
+	}{
+		{
+			name: "running",
+			scan: &activeDeepScan{id: id, state: "running"},
+			legacy: map[string]any{
+				"scan_id": id, "state": "running", "progress": map[string]any{"entries": 0, "files": 0, "folders": 0},
+			},
+		},
+		{
+			name: "done with open fields",
+			scan: &activeDeepScan{id: id, state: "done", progress: progress, plan: privatePlan},
+			legacy: map[string]any{
+				"scan_id": id, "state": "done", "progress": progress, "plan": plan,
+			},
+		},
+		{
+			name: "failed",
+			scan: &activeDeepScan{id: id, state: "failed", progress: progress,
+				errPayload: &ErrorDetail{Code: "internal", Message: "The scan failed."}},
+			legacy: map[string]any{
+				"scan_id": id, "state": "failed", "progress": progress,
+				"error": map[string]string{"code": "internal", "message": "The scan failed."},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeJSON(rec, http.StatusOK, tc.scan.viewLocked())
+			checkNativeResponseBytes(t, defs, "LibraryDeepScan", rec, http.StatusOK, tc.legacy)
+		})
+	}
+}
+
+func TestNativeDeepScanPreservesEmptyPlan(t *testing.T) {
+	scan := activeDeepScan{id: "id", state: "done", plan: map[string]any{"fingerprints": map[string]string{}}}
+	got, err := json.Marshal(scan.viewLocked())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"plan":{},"progress":{"entries":0,"files":0,"folders":0},"scan_id":"id","state":"done"}`
+	if string(got) != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestNativeQuickScanCancelResponseContract(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+	for _, tc := range []struct {
+		name     string
+		progress map[string]any
+	}{
+		{name: "with progress", progress: map[string]any{"entries": 2, "files": 4, "folders": 1}},
+		{name: "nil progress"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newLibraryScanStore()
+			quick, err := store.RetainQuick(1, nil, tc.progress, "version")
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := quick["scan_id"].(string)
+			cancelled, err := store.Cancel(1, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			writeJSON(rec, http.StatusOK, cancelled)
+			legacy := map[string]any{"scan_id": id, "state": "cancelled", "progress": tc.progress}
+			if tc.progress == nil {
+				// The legacy writer allows null even though the schema requires an object.
+				checkLegacyResponseBytes(t, rec, http.StatusOK, legacy)
+				return
+			}
+			checkNativeResponseBytes(t, defs, "LibraryDeepScan", rec, http.StatusOK, legacy)
+		})
+	}
+}
+
+func TestNativeLibraryImportResponseContract(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+	version := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name     string
+		imported []any
+	}{
+		{name: "empty", imported: []any{}},
+		{name: "items", imported: []any{map[string]any{
+			"added": []string{"a", "b"}, "created": false, "id": "person-id",
+			"name": "A&B", "extra": map[string]any{"count": float64(2)},
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeJSON(rec, http.StatusOK, LibraryImportResult{Version: version, Imported: tc.imported})
+			checkNativeResponseBytes(t, defs, "LibraryImportResult", rec, http.StatusOK,
+				map[string]any{"version": version, "imported": tc.imported})
+		})
+	}
+	t.Run("null imported", func(t *testing.T) {
+		// A missing or null "imported" helper field reaches the writer as nil.
+		rec := httptest.NewRecorder()
+		writeJSON(rec, http.StatusOK, LibraryImportResult{Version: version})
+		checkLegacyResponseBytes(t, rec, http.StatusOK, map[string]any{"version": version, "imported": nil})
+	})
+}
+
+func checkLegacyResponseBytes(t *testing.T, rec *httptest.ResponseRecorder, status int, legacy any) {
+	t.Helper()
+	var want bytes.Buffer
+	if err := json.NewEncoder(&want).Encode(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != status || !bytes.Equal(rec.Body.Bytes(), want.Bytes()) {
+		t.Fatalf("got %d %q, want %d %q", rec.Code, rec.Body.String(), status, want.String())
+	}
+}
+
+func checkNativeResponseBytes(t *testing.T, defs map[string]map[string]any, name string, rec *httptest.ResponseRecorder, status int, legacy any) {
+	t.Helper()
+	checkLegacyResponseBytes(t, rec, status, legacy)
+	dec := json.NewDecoder(rec.Body)
+	dec.UseNumber()
+	var payload any
+	if err := dec.Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateAgainstSchemaDef(defs, name, payload); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+}
 
 func loadServerResponsesSchemaDefs(t *testing.T) map[string]map[string]any {
 	t.Helper()
@@ -351,6 +564,19 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		SexEvidence:   &jobsSex,
 		Chromosomes:   []jobs.CoverageChromosome{jobsCovChrom},
 	}
+	jobsCovOutcomeSex := jobs.CoverageOutcomeSexEvidence{
+		Value: jobsSex.Value, Method: jobsSex.Method, Confidence: jobsSex.Confidence, Declared: jobsSex.Declared,
+	}
+	jobsCovOutcomeChrom := jobs.CoverageOutcomeChromosome{
+		Name: jobsCovChrom.Name, Depth: jobsCovChrom.Depth, BreadthPct: jobsCovChrom.BreadthPct,
+	}
+	jobsCovOutcomeSum := jobs.CoverageOutcomeSummary{
+		JobID: jobsCovSum.JobID, Scope: jobsCovSum.Scope, Region: &jobsCovSum.Region,
+		Sampled: jobsCovSum.Sampled, DepthMethod: &jobsCovSum.DepthMethod, BreadthMethod: &jobsCovSum.BreadthMethod,
+		NGapsExcluded: jobsCovSum.NGapsExcluded, MeanDepth: jobsCovSum.MeanDepth, MappedPct: jobsCovSum.MappedPct,
+		ReadLength: jobsCovSum.ReadLength, Paired: jobsCovSum.Paired, SexEvidence: &jobsCovOutcomeSex,
+		Chromosomes: []jobs.CoverageOutcomeChromosome{jobsCovOutcomeChrom},
+	}
 	jobsWC := jobs.WorkingCopyUsage{Bytes: 4096, IdleHours: 1.5}
 	jobsProg := jobs.JobProgress{
 		Stage:          "indexing",
@@ -482,6 +708,28 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		// server package response DTOs, including generated envelopes
 		{name: "server.Health", defName: "Health", full: Health{OK: true, Version: "1.0.0"}, minimal: Health{}},
 		{
+			name:    "server.Index",
+			defName: "Index",
+			full:    Index{Name: "wgsextract", Version: "1.0.0", Ops: "/v1/ops", Jobs: "/v1/jobs", OpenAPI: "/v1/openapi.json", Lookups: []string{"/v1/manifest"}, AllowedPaths: []string{"/allowed"}},
+			minimal: Index{Lookups: []string{}, AllowedPaths: []string{}},
+		},
+		{
+			name:    "server.ErrorDetail",
+			defName: "ErrorDetail",
+			full:    ErrorDetail{Code: "not_found", Message: "Not found."},
+			minimal: ErrorDetail{},
+		},
+		{
+			name:    "server.Error",
+			defName: "Error",
+			full: Error{
+				Error:            ErrorDetail{Code: "online_only", Message: "Offline"},
+				OnlineOnly:       &jobs.OnlineOnlyDisclosure{Files: []string{"a.bam"}, References: []string{}, Digest: hex64},
+				FolderDiagnostic: &library.LibraryRootDiagnostic{Root: "/folder", Reason: "missing"},
+			},
+			minimal: Error{Error: ErrorDetail{Code: "not_found", Message: "Not found."}},
+		},
+		{
 			name:    "server.Jobs",
 			defName: "Jobs",
 			full:    Jobs{Jobs: []jobs.JobSummary{{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}},
@@ -518,7 +766,10 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{name: "jobs.CoverageSummary", defName: "CoverageSummary", full: jobsCovSum, minimal: jobs.CoverageSummary{JobID: "j1", Scope: "whole_file", Chromosomes: []jobs.CoverageChromosome{}}},
 		{name: "jobs.CoverageBandRow", defName: "CoverageBandRow", full: jobs.CoverageBandRow{Name: "chr1", Fractions: []float64{0.1, 0.2, 0.3, 0.4}}, minimal: jobs.CoverageBandRow{Name: "", Fractions: []float64{}}},
 		{name: "jobs.CoverageBands", defName: "CoverageBands", full: jobs.CoverageBands{NGapsExcluded: true, Rows: []jobs.CoverageBandRow{{Name: "chr1", Fractions: []float64{1}}}}, minimal: jobs.CoverageBands{Rows: []jobs.CoverageBandRow{}}},
-		{name: "jobs.CoverageOutcome", defName: "CoverageOutcome", full: jobs.CoverageOutcome{Summary: decodeJSONUseNumber(t, jobsCovSum).(map[string]any), Bands: &jobs.CoverageBands{Rows: []jobs.CoverageBandRow{{Name: "chr1", Fractions: []float64{1}}}}, BandsUnavailable: boolPtr(false)}, minimal: jobs.CoverageOutcome{Summary: map[string]any{"job_id": "", "scope": "targets", "sampled": false, "chromosomes": []any{}}}},
+		{name: "jobs.CoverageOutcomeSummary", defName: "CoverageSummary", full: jobsCovOutcomeSum, minimal: jobs.CoverageOutcomeSummary{Scope: "targets", Chromosomes: []jobs.CoverageOutcomeChromosome{}}},
+		{name: "jobs.CoverageOutcomeChromosome", defName: "CoverageChromosome", full: jobsCovOutcomeChrom, minimal: jobs.CoverageOutcomeChromosome{Name: "chr1"}},
+		{name: "jobs.CoverageOutcomeSexEvidence", defName: "LibrarySex", full: jobsCovOutcomeSex, minimal: jobs.CoverageOutcomeSexEvidence{Confidence: "low"}},
+		{name: "jobs.CoverageOutcome", defName: "CoverageOutcome", full: jobs.CoverageOutcome{Summary: &jobsCovOutcomeSum, Bands: &jobs.CoverageBands{Rows: []jobs.CoverageBandRow{{Name: "chr1", Fractions: []float64{1}}}}, BandsUnavailable: boolPtr(false)}, minimal: jobs.CoverageOutcome{Summary: &jobs.CoverageOutcomeSummary{Scope: "targets", Chromosomes: []jobs.CoverageOutcomeChromosome{}}}},
 		{name: "jobs.FailureAdvice", defName: "FailureAdvice", full: jobsFail, minimal: jobs.FailureAdvice{Reason: "missing_tool"}},
 		{
 			name:    "jobs.JobView",
@@ -742,8 +993,6 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		payload any
 	}{
 		{defName: "Health", payload: Health{OK: true, Version: "1.0.0"}},
-		{defName: "ErrorDetail", payload: map[string]any{"code": "not_found", "message": "Not found."}},
-		{defName: "Error", payload: map[string]any{"error": map[string]any{"code": "online_only", "message": "Offline"}, "online_only": jobs.OnlineOnlyDisclosure{Files: []string{"a.bam"}, References: []string{}, Digest: hex64}}},
 		{defName: "Jobs", payload: Jobs{Jobs: []jobs.JobSummary{{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
 		{defName: "DetailedJobs", payload: DetailedJobs{Jobs: []jobs.JobDetail{{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
 		{defName: "Operations", payload: map[string]any{"ops": []jobs.OperationSummary{{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect", Certification: "Certified"}}}},
@@ -833,7 +1082,7 @@ func TestCoverageOutcomeValidatesClosedSummaryProperties(t *testing.T) {
 		"sex_evidence": map[string]any{"value": "", "method": "", "confidence": "low", "declared": false},
 		"region":       "",
 	}
-	outcome := jobs.CoverageOutcome{Summary: summary}
+	outcome := map[string]any{"summary": summary}
 	for _, name := range []string{"CoverageSummary", "CoverageOutcome"} {
 		var value any = summary
 		if name == "CoverageOutcome" {

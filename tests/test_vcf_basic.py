@@ -1460,22 +1460,46 @@ def test_2836_mixed_vcf_runner_annotations_resolve() -> None:
 
 
 def test_2836_mixed_vcf_task_imports_do_not_load_other_runners() -> None:
-    code = """
-import importlib
-import sys
-importlib.import_module(sys.argv[1])
-assert 'wgsextract_cli.commands.vcf.basic' not in sys.modules
-assert sys.argv[2] not in sys.modules
-"""
-    for module, forbidden in (
+    for statement, forbidden in (
         (
-            "wgsextract_cli.commands.annotate.custom",
+            "import wgsextract_cli.commands.annotate.custom",
             "wgsextract_cli.commands.call.bcftools",
         ),
         (
-            "wgsextract_cli.commands.call.bcftools",
+            "import wgsextract_cli.commands.call.bcftools",
             "wgsextract_cli.commands.annotate.custom",
         ),
-        ("wgsextract_cli.commands.vcf.inputs", "wgsextract_cli.commands.call.setup"),
+        (
+            "import wgsextract_cli.commands.vcf.inputs",
+            "wgsextract_cli.commands.call.setup",
+        ),
     ):
-        subprocess.run([os.sys.executable, "-c", code, module, forbidden], check=True)
+        code = (
+            statement
+            + """
+import sys
+assert 'wgsextract_cli.commands.vcf.basic' not in sys.modules
+assert sys.argv[1] not in sys.modules
+"""
+        )
+        subprocess.run([os.sys.executable, "-c", code, forbidden], check=True)
+
+
+@needs_htslib
+def test_2969_baq_gate_explains_unreported_version(sample, tmp_path, monkeypatch):
+    from wgsextract_cli.core.utils import MissingDependencyError
+
+    monkeypatch.setattr(bcftools, "get_tool_version", lambda tool: "Unknown")
+    with pytest.raises(MissingDependencyError) as error:
+        _call(
+            "snp",
+            sample,
+            tmp_path / "rejected",
+            "--baq",
+            "--reference-evidence",
+            "gvcf",
+        )
+    assert str(error.value) == (
+        "--baq requires bcftools 1.13 or newer for heuristic BAQ "
+        "(detected: version not reported). Use --no-baq otherwise."
+    )

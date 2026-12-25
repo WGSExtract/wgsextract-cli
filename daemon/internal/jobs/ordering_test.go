@@ -13,6 +13,74 @@ import (
 	"time"
 )
 
+func BenchmarkJobDetailsPage(b *testing.B) {
+	history := &HistoryStore{entries: make(map[string]*historyEntry)}
+	for i := range 5_000 {
+		id := fmt.Sprintf("job-%05d", i)
+		history.entries[id] = &historyEntry{
+			status: StatusSucceeded,
+			detailFull: JobDetail{
+				ID:         id,
+				Status:     StatusSucceeded,
+				Created:    "2026-01-01T00:00:00Z",
+				createdSeq: uint64(i + 1),
+				Inputs:     &JobInputs{Paths: []string{"/inputs/sample.bam"}},
+				Origin:     &JobOrigin{Surface: "library", People: []string{"person-1"}},
+			},
+		}
+	}
+	mgr := &Manager{history: history}
+	b.Run("full", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = mgr.Details("", true)
+		}
+	})
+	b.Run("page-50", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_, _ = mgr.DetailsPage("", true, 100, 50)
+		}
+	})
+}
+
+func TestJobDetailsPage(t *testing.T) {
+	first := JobDetail{
+		ID: "first", Status: StatusSucceeded, Created: "2026-01-01T00:00:00Z",
+		Inputs: &JobInputs{Paths: []string{"/inputs/sample.bam"}},
+	}
+	last := JobDetail{ID: "last", Status: StatusSucceeded, Created: "2026-01-01T00:00:02Z"}
+	manager := &Manager{
+		history: &HistoryStore{entries: map[string]*historyEntry{
+			"first": {status: first.Status, detailFull: first, detailRemote: JobDetail{
+				ID: first.ID, Status: first.Status, Created: first.Created,
+			}},
+			"last": {status: last.Status, detailFull: last, detailRemote: last},
+		}},
+		jobs: map[string]*managedJob{
+			"first":  {rec: &JobRecord{ID: first.ID, Status: StatusRunning, Created: first.Created}},
+			"middle": {rec: &JobRecord{ID: "middle", Status: StatusRunning, Created: "2026-01-01T00:00:01Z"}},
+		},
+	}
+	page, more := manager.DetailsPage("", true, 0, 2)
+	if !more || len(page) != 2 || page[0].ID != "first" || page[0].Status != StatusSucceeded || page[1].ID != "middle" {
+		t.Fatalf("first page = %+v, more = %v", page, more)
+	}
+	page[0].Inputs.Paths[0] = "/mutated"
+	page, more = manager.DetailsPage("succeeded", true, 0, 1)
+	if !more || len(page) != 1 || page[0].Inputs.Paths[0] != "/inputs/sample.bam" {
+		t.Fatalf("filtered page = %+v, more = %v", page, more)
+	}
+	remote, more := manager.RemoteDetailsPage("", 0, 1)
+	if !more || len(remote) != 1 || remote[0].ID != "first" || remote[0].Inputs != nil {
+		t.Fatalf("remote page = %+v, more = %v", remote, more)
+	}
+	page, more = manager.DetailsPage("", true, 2, 0)
+	if more || len(page) != 1 || page[0].ID != "last" {
+		t.Fatalf("last page = %+v, more = %v", page, more)
+	}
+}
+
 func newClockedResultSpawner(build func(spec WorkerLaunchSpec) map[string]any) WorkerSpawner {
 	return &fakeSpawner{
 		handler: func(spec WorkerLaunchSpec) *fakeWorker {
@@ -67,11 +135,11 @@ func TestSameSecondAndBackwardClockJobListingOrder(t *testing.T) {
 	}
 
 	spawner := newClockedResultSpawner(nil)
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -154,11 +222,11 @@ func TestSameSecondAndBackwardClockJobListingOrder(t *testing.T) {
 	}
 	setClock(time.Date(2026, 12, 16, 11, 0, 0, 50_000_000, time.UTC))
 
-	reopened, err := NewManager(ManagerOptions{
+	reopened, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager after restart: %v", err)
 	}
@@ -194,7 +262,7 @@ func TestSameSecondAndBackwardClockHistoryPruneRetainsNewest(t *testing.T) {
 	}
 
 	spawner := newClockedResultSpawner(nil)
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
@@ -203,7 +271,7 @@ func TestSameSecondAndBackwardClockHistoryPruneRetainsNewest(t *testing.T) {
 			MaxBytes: DefaultHistoryMaxBytes,
 			Explicit: true,
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -242,7 +310,7 @@ func TestSameSecondAndBackwardClockHistoryPruneRetainsNewest(t *testing.T) {
 	}
 
 	// Reopen with MinJobs=1, MaxBytes=1 so startup Prune reclaims the older record and retains the newer one.
-	prunedMgr, err := NewManager(ManagerOptions{
+	prunedMgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
@@ -251,7 +319,7 @@ func TestSameSecondAndBackwardClockHistoryPruneRetainsNewest(t *testing.T) {
 			MaxBytes: 1,
 			Explicit: true,
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager prune pass 1: %v", err)
 	}
@@ -340,11 +408,11 @@ func TestSameSecondAndBackwardClockCoverageEnrichmentSelectsLatest(t *testing.T)
 		}
 	})
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -391,11 +459,11 @@ func TestSameSecondAndBackwardClockCoverageEnrichmentSelectsLatest(t *testing.T)
 		}
 	}
 
-	reopened, err := NewManager(ManagerOptions{
+	reopened, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager reopen: %v", err)
 	}
@@ -494,11 +562,11 @@ func TestSameSecondAndBackwardClockSexEnrichmentSelectsLatest(t *testing.T) {
 		}
 	})
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -544,11 +612,11 @@ func TestSameSecondAndBackwardClockSexEnrichmentSelectsLatest(t *testing.T) {
 		}
 	}
 
-	reopened, err := NewManager(ManagerOptions{
+	reopened, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      nowFn,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager reopen: %v", err)
 	}
@@ -561,7 +629,7 @@ func TestSameSecondAndBackwardClockSexEnrichmentSelectsLatest(t *testing.T) {
 		MtimeNs:          mtimeNs,
 		CtimeNs:          mtimeNs,
 		Device:           7,
-		Inode:            99,
+		Inode:            "99",
 		HasStampIdentity: true,
 	}}
 	cands := reopened.MatchSexCandidates(targets, nil, 8)
@@ -599,12 +667,12 @@ func TestConcurrentSubmitMonotonicOrderUnderRace(t *testing.T) {
 	}
 
 	spawner := newClockedResultSpawner(nil)
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		MaxJobs:  4,
 		Now:      fixedNow,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -645,11 +713,11 @@ func TestConcurrentSubmitMonotonicOrderUnderRace(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	reopened, err := NewManager(ManagerOptions{
+	reopened, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      fixedNow,
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager reopen: %v", err)
 	}
@@ -701,11 +769,11 @@ func TestSubmitBatchPreservesSubmissionOrderWithinSameSecond(t *testing.T) {
 		return time.Date(2026, 12, 16, 12, 0, 0, 250_000_000, time.UTC)
 	}
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: stateDir,
 		Now:      fixedNow,
 		Spawner:  newClockedResultSpawner(nil),
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

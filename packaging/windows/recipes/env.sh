@@ -56,13 +56,14 @@ check_system_dlls() {
     fi
 }
 
-# install_exe NAME...: copy built executables into the package's bin and
-# prove each runs and links only system DLLs.
-install_exe() {
+# Embed the Windows path settings, check each executable's qualification,
+# and verify it links only system DLLs.
+install_path_aware_exe() {
     local exe dest
     for exe in "$@"; do
         dest="$BIN/$(basename "${exe%.exe}").exe"
-        install -m 755 "$exe" "$dest"
+        "$(cygpath -u "$BUILD_PREFIX")/python.exe" "$COMPAT/../native_paths.py" \
+            "$exe" "$dest" --result "$SRC_DIR/out/native-paths/$(basename "${exe%.exe}").json"
         check_system_dlls "$dest"
     done
 }

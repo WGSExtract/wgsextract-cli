@@ -56,6 +56,9 @@ _INDEX_PARTS = {
     "wgse-bwa-mem2": ((".bwt.2bit.64", ".pac"), 3.5),
     # bwa-mem3 maps with bwa-mem2's index but without its .0123 file.
     "bwa-mem3": ((".bwt.2bit.64", ".pac"), 3.5),
+    # Checkpoints halve, and stride-16 packed suffix samples take less
+    # than half the space. Keep the full packed reference (0.25 bytes/base).
+    "bwa-mem3-compact": ((".bwt.2bit.64", ".pac"), 1.875),
 }
 _ALIGNER_WORKING_BYTES = 2 * _GIB
 _H2_INPUT_READS = 679_639_896
@@ -83,10 +86,19 @@ BWA_MEM3_CUDA_BYTES = _GIB // 2
 # wgse-minimap2 --cuda's pinned batch buffers and CUDA context: its peak RSS was
 # 0.8 GiB above the CPU backend's for HiFi and ONT at 8 threads (native/README.md).
 MINIMAP2_CUDA_BYTES = _GIB
-# minimap2 2.31 builds its index from the FASTA on every run. On hs38 (3.10
+# Without a saved index, minimap2 2.31 builds from FASTA. On hs38 (3.10
 # Gbases) the build peaked at 11.1-11.3 GiB with every preset but map-pb's
 # homopolymer-compressed 8.6 GiB. The built index (as a saved .mmi) is smaller:
 # the build's scratch is freed before mapping starts.
+MINIMAP2_BUILD_ADVICE = (
+    "Building a saved human minimap2 index needs about 13 GB of RAM once. "
+    "You can copy or download a matching .mmi and .mmi.json pair from a trusted source instead."
+)
+
+
+# Full hs38: saved ONT mapped at up to 8.924 GB private, CLR at 6.806 GB.
+# Keep the higher build estimate for HiFi: loading exceeded a 9 GiB cap.
+_MINIMAP2_LOAD_BYTES_PER_BASE = {"map-ont": 3.0, "map-pb": 2.3}
 _MINIMAP2_BUILD_BYTES_PER_BASE = {"map-pb": 3.05}
 _MINIMAP2_BUILD_DEFAULT = 3.95
 _MINIMAP2_INDEX_BYTES_PER_BASE = {
@@ -103,6 +115,12 @@ _MINIMAP2_BATCH_BYTES = 5 * _GIB // 2
 # That is about 5.4 bytes per batched base, so read files smaller than about
 # 30 MB (DECODED_BYTES_PER_INPUT_BYTE) fill one smaller batch. The same bound
 # caps the threads' work, which only grows as reads arrive.
+
+# Saved hs38, upstream map-ont: two full 500M batches peaked at 10.91 GiB
+# committed. Add 15% and round up, covering the earlier 12.6 GiB genome peak.
+# Credit only the 1 GiB saving seen even on the smaller slice.
+ONT_BATCH_ARGS = ("-K", "10M")
+_ONT_DEFAULT_BUDGET = 13 * _GIB
 # gzip/BGZF stores a FASTA's bases in at least 0.2 bytes each.
 _FASTA_GZ_BASES_PER_BYTE = 5
 _MINIMAP2_THREAD_BYTES = _GIB // 2
@@ -140,6 +158,107 @@ class MappingMemory(NamedTuple):
         table and read-scaled transients can swap, slowly (#690)."""
         return self.index_resident + self.working + _PIPELINE_OVERHEAD_BYTES
 
+    def bwa_commit(self, gpu_bytes: int, collation: int = 0) -> "BwaCommit":
+        """Windows charges the WDDM device index and scratch as well as the
+        host buffers already in working memory (#1119, #2987). Include any
+        implicit dense SA in the device copy, too."""
+        device = self.index_resident + max(0, gpu_bytes - _GIB // 4) if gpu_bytes else 0
+        largest = self.overhead + max(
+            self.index_resident + self.working + device,
+            self.samblaster,
+            self.sort,
+            collation,
+        )
+        return BwaCommit(self.total + collation + device, largest, device)
+
+
+class BwaCommit(NamedTuple):
+    total: int
+    largest_process: int
+    device: int
+
+
+class CommitCheck(NamedTuple):
+    needed: int
+    available: int | None
+
+    @property
+    def short(self) -> bool:
+        return self.available is not None and self.needed > self.available
+
+
+class WindowsCommitLimits(NamedTuple):
+    system: int | None
+    job: int | None = None
+    process: int | None = None
+    job_unknown: bool = False
+
+    @property
+    def shared(self) -> int | None:
+        if self.system is None:
+            return None
+        return min(self.system, self.job) if self.job is not None else self.system
+
+    def budget(self, need: BwaCommit) -> CommitCheck:
+        """The tightest check. Each child gets its own process allowance."""
+        shared = self.shared
+        if self.process is not None and (
+            shared is None or self.process - need.largest_process < shared - need.total
+        ):
+            return CommitCheck(need.largest_process, self.process)
+        return CommitCheck(need.total, shared)
+
+
+class _PerformanceInformation(ctypes.Structure):
+    _fields_ = [
+        ("cb", ctypes.c_uint32),
+        ("CommitTotal", ctypes.c_size_t),
+        ("CommitLimit", ctypes.c_size_t),
+        ("CommitPeak", ctypes.c_size_t),
+        ("PhysicalTotal", ctypes.c_size_t),
+        ("PhysicalAvailable", ctypes.c_size_t),
+        ("SystemCache", ctypes.c_size_t),
+        ("KernelTotal", ctypes.c_size_t),
+        ("KernelPaged", ctypes.c_size_t),
+        ("KernelNonpaged", ctypes.c_size_t),
+        ("PageSize", ctypes.c_size_t),
+        ("HandleCount", ctypes.c_uint32),
+        ("ProcessCount", ctypes.c_uint32),
+        ("ThreadCount", ctypes.c_uint32),
+    ]
+
+
+def windows_commit_limits() -> WindowsCommitLimits:
+    """System and job headroom are shared; the process cap applies separately."""
+    if sys.platform != "win32":
+        return WindowsCommitLimits(None)
+    from ctypes import wintypes
+
+    from wgsextract_cli.core import _windows_job
+
+    job = _windows_job.memory_limits()
+    system = None
+    try:
+        info = _PerformanceInformation()
+        query = ctypes.WinDLL("psapi", use_last_error=True).GetPerformanceInfo
+        query.argtypes = (ctypes.POINTER(_PerformanceInformation), wintypes.DWORD)
+        query.restype = wintypes.BOOL
+        if (
+            query(ctypes.byref(info), ctypes.sizeof(info))
+            and info.PageSize
+            and info.CommitLimit
+        ):
+            system = max(0, info.CommitLimit - info.CommitTotal) * info.PageSize
+    except (AttributeError, OSError):
+        pass
+    try:
+        process = windows_available_commit()
+    except (AttributeError, OSError):
+        process = None
+    if job.process is not None:
+        process = min(process, job.process) if process is not None else job.process
+    return WindowsCommitLimits(system, job.remaining, process, job.unknown)
+
 
 class _WindowsMemoryStatus(ctypes.Structure):
     _fields_ = [
@@ -169,6 +288,15 @@ def windows_available_commit() -> int | None:
     return int(status.available_commit) if query(ctypes.byref(status)) else None
 
 
+def needs_small_ont_batch() -> bool:
+    """Compare available RAM and Windows commit headroom with the mapper peak."""
+    limits = windows_commit_limits()
+    return any(
+        budget is not None and budget < _ONT_DEFAULT_BUDGET
+        for budget in (available_memory(), limits.system, limits.job, limits.process)
+    )
+
+
 def _working_memory(
     aligner: str,
     threads: int,
@@ -180,7 +308,7 @@ def _working_memory(
         raise ValueError("read_length must be finite and positive")
     if threads < 1:
         raise ValueError("threads must be positive")
-    if aligner == "bwa-mem3":
+    if aligner in {"bwa-mem3", "bwa-mem3-compact"}:
         return _BWA_MEM3_WORKING_BYTES
     if aligner != "bwa":
         return _ALIGNER_WORKING_BYTES
@@ -205,12 +333,28 @@ def _long_read_preset(preset: str | None) -> bool:
     return preset is not None and preset != "sr"
 
 
+def minimap2_startup_seconds(
+    ref: str | None, preset: str | None, saved_index: bool
+) -> float:
+    """hs38 mapping startup (2 threads), rounded up; not a disk speed guarantee."""
+    fresh, saved = {"map-ont": (80, 8), "map-pb": (60, 6), "map-hifi": (55, 55)}.get(
+        preset or "", (0, 0)
+    )
+    return (
+        (saved if saved_index else fresh)
+        * _model_bases(ref, "minimap2")
+        / 3_099_922_541
+    )
+
+
 def _minimap2_memory(
     bases: int,
     preset: str | None,
     threads: int,
     input_bytes: int | None,
     read_length: float | None = None,
+    saved_index: bool = False,
+    small_ont_batch: bool = False,
 ) -> tuple[int, int, int]:
     """(resident index, the build's scratch beyond it, mapping's working
     memory beyond it) for minimap2. An unknown preset gets the largest index.
@@ -230,7 +374,11 @@ def _minimap2_memory(
         bases
         * _MINIMAP2_BUILD_BYTES_PER_BASE.get(preset or "", _MINIMAP2_BUILD_DEFAULT)
     )
+    if saved_index and preset in _MINIMAP2_LOAD_BYTES_PER_BASE:
+        build = math.ceil(bases * _MINIMAP2_LOAD_BYTES_PER_BASE[preset])
     batch = _MINIMAP2_BATCH_BYTES
+    if small_ont_batch and saved_index and preset == "map-ont":
+        batch -= _GIB
     per_thread: float = _MINIMAP2_THREAD_BYTES
     if _long_read_preset(preset):
         length = read_length or _LONG_READ_CALIBRATION_LENGTH
@@ -297,6 +445,7 @@ def least_mapping_memory(
     *,
     memory: str = "256M",
     preset: str | None = None,
+    saved_index: bool = False,
     input_bytes: int | None = None,
     read_length: float | None = None,
     gpu_bytes: int = 0,
@@ -307,14 +456,14 @@ def least_mapping_memory(
     reads, the larger of its index build and its mapping, whichever phase
     the estimate's total picks."""
     one = estimate_mapping_memory(
-        ref, aligner, threads="1", memory=memory, preset=preset,
+        ref, aligner, threads="1", memory=memory, preset=preset, saved_index=saved_index,
         input_bytes=input_bytes, read_length=read_length, gpu_bytes=gpu_bytes,
         **options,
     )  # fmt: skip
     if aligner != "minimap2" or not _long_read_preset(preset):
         return one.essential
     index, build, mapping = _minimap2_memory(
-        _model_bases(ref, aligner), preset, 1, input_bytes, read_length
+        _model_bases(ref, aligner), preset, 1, input_bytes, read_length, saved_index
     )
     return index + max(build, mapping) + gpu_bytes + _PIPELINE_OVERHEAD_BYTES
 
@@ -331,6 +480,8 @@ def estimate_mapping_memory(
     platform: str | None = None,
     read_length: float | None = None,
     preset: str | None = None,
+    saved_index: bool = False,
+    small_ont_batch: bool = False,
     input_bytes: int | None = None,
     gpu_bytes: int = 0,
     dense_sa_bytes: int = 0,
@@ -351,7 +502,13 @@ def estimate_mapping_memory(
     if aligner == "minimap2":
         long_read = _long_read_preset(preset)
         index, build, mapping = _minimap2_memory(
-            bases, preset, mapper_threads, input_bytes, read_length
+            bases,
+            preset,
+            mapper_threads,
+            input_bytes,
+            read_length,
+            saved_index,
+            small_ont_batch,
         )
         # A GPU backend's buffers are set up before the index builds or loads.
         build += gpu_bytes
@@ -392,9 +549,10 @@ def estimate_mapping_memory(
     index = int(bases * bytes_per_base)
     if ref:
         try:
-            index = sum(
-                append_suffix(ref, suffix).stat().st_size for suffix in suffixes
-            )
+            parts = [append_suffix(ref, suffix).stat().st_size for suffix in suffixes]
+            if aligner == "bwa-mem3-compact":
+                parts[0] = (parts[0] + 1) // 2
+            index = sum(parts)
         except OSError:
             pass
     result = MappingMemory(
@@ -429,6 +587,8 @@ def check_mapping_memory(
     read_length: float | None = None,
     additional_ram_bytes: int = 0,
     preset: str | None = None,
+    saved_index: bool = False,
+    small_ont_batch: bool = False,
     input_bytes: int | None = None,
     gpu_bytes: int = 0,
     dense_sa_bytes: int = 0,
@@ -446,6 +606,8 @@ def check_mapping_memory(
             aligner,
             threads=threads,
             alignment_threads=alignment_threads,
+            saved_index=saved_index,
+            small_ont_batch=small_ont_batch,
             memory=memory,
             samblaster=samblaster,
             reads=reads,
@@ -500,13 +662,15 @@ def check_mapping_memory(
             " No reliable input read count was available; using a 680-million-read "
             "fallback. Larger inputs may need more."
         )
-    if aligner in {"bwa-mem2", "wgse-bwa-mem2"} or required:
+    if aligner in {"bwa-mem2", "wgse-bwa-mem2", "bwa-mem3-compact"} or required:
         raise WGSExtractError(message + " Use --aligner bwa for its smaller index.")
-    if aligner == "minimap2":
+    if aligner == "minimap2" and not saved_index:
         message += (
             f" minimap2 builds a {requested.index_resident / _GIB:.1f} GiB index of "
             "the reference however few threads it has."
         )
+        if preset in _MINIMAP2_LOAD_BYTES_PER_BASE:
+            message += f" {MINIMAP2_BUILD_ADVICE}"
     fit = _fitting_settings(
         lambda t, m: estimate(t, m).total + additional_ram_bytes <= available,
         int(threads),
@@ -527,6 +691,8 @@ def check_mapping_memory(
             " Even one thread exceeds the available-memory estimate: it needs "
             f"{(least.total + additional_ram_bytes) / _GIB:.1f} GiB."
         )
+    if aligner == "bwa" and not gpu_bytes:
+        message += " The CPU alignment may run slowly and use swap space."
     message += f" Continuing with {aligner}."
     if aligner != "minimap2":
         # Without a read count BWA's estimate assumes a 680-million-read

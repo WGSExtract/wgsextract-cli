@@ -203,7 +203,8 @@
                 "default": "hg38",
                 "options": [
                   { "id": "hg38", "title": "Build 38" },
-                  { "id": "hg19", "title": "Build 37" }
+                  { "id": "hg19", "title": "Build 37" },
+                  { "id": "t2t", "title": "T2T" }
                 ]
               },
               "confirm": {
@@ -219,7 +220,10 @@
                 },
                 {
                   "placeholder": "row.status",
-                  "equals": "missing"
+                  "in": [
+                    "missing",
+                    "update-available"
+                  ]
                 }
               ],
               "command": {
@@ -247,7 +251,8 @@
                 "default": "hg38",
                 "options": [
                   { "id": "hg38", "title": "Build 38" },
-                  { "id": "hg19", "title": "Build 37" }
+                  { "id": "hg19", "title": "Build 37" },
+                  { "id": "t2t", "title": "T2T" }
                 ]
               },
               "confirm": {
@@ -263,7 +268,10 @@
                 },
                 {
                   "placeholder": "row.status",
-                  "equals": "installed"
+                  "in": [
+                    "installed",
+                    "update-available"
+                  ]
                 }
               ],
               "command": {
@@ -1264,7 +1272,8 @@
                   "placeholder": "row.split_build",
                   "in": [
                     "hg38",
-                    "hg19"
+                    "hg19",
+                    "t2t"
                   ]
                 },
                 {
@@ -1303,7 +1312,8 @@
                   "placeholder": "row.split_build",
                   "in": [
                     "hg38",
-                    "hg19"
+                    "hg19",
+                    "t2t"
                   ]
                 },
                 {

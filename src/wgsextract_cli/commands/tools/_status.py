@@ -5,13 +5,16 @@ from typing import Any
 
 from wgsextract_cli.api._specs.tools import (
     ToolsCheckParams,
-    ToolsInstallParams,
+    ToolsGetParams,
     ToolsListParams,
     ToolsRemoveParams,
 )
 from wgsextract_cli.commands._command_needs import tool_users
 from wgsextract_cli.core import optional_tools
-from wgsextract_cli.core.dependency_checks import check_all_dependencies
+from wgsextract_cli.core.dependency_checks import (
+    check_all_dependencies,
+    reported_tool_version,
+)
 from wgsextract_cli.core.issue_report.environment import host_details
 from wgsextract_cli.core.native_support import require_native_tool
 from wgsextract_cli.core.pixi_tools import batch_locked_queries, pixi_install_command
@@ -80,6 +83,8 @@ def run(params: ToolsCheckParams, *, debug: bool = False) -> None:
                 logging.debug(f"Found {params.tool} at {path}")
             return
         else:
+            if reason := optional_tools.unavailable_reason(params.tool):
+                raise MissingDependencyError(reason)
             command = pixi_install_command(params.tool)
             hint = f". Run: {command}" if command else ""
             raise MissingDependencyError(f"Tool not found: {params.tool}{hint}")
@@ -108,8 +113,8 @@ def run_list(params: ToolsListParams) -> None:
     _report()
 
 
-def run_install(params: ToolsInstallParams) -> None:
-    """``tools install``."""
+def run_get(params: ToolsGetParams) -> None:
+    """``tools get``."""
     details = optional_tools.install(params.tool, accept_license=params.accept_license)
     current_result().set_details(details)
     human_output(f"Installed {params.tool} ({details['path']}).")
@@ -161,7 +166,9 @@ def _report() -> dict[str, list[dict[str, Any]]]:
     for tool in results["mandatory"]:
         status = _status_text(tool["path"], alt_env=bool(tool.get("alt_env")))
         source = _tool_source(tool)
-        version = f" ({tool['version']})" if tool["version"] else ""
+        version = (
+            f" ({tool['version']})" if reported_tool_version(tool["version"]) else ""
+        )
         human_output(f"{status} {tool['name']:<20} {source}{version}")
 
     human_output("\nOptional Tools:")
@@ -171,7 +178,9 @@ def _report() -> dict[str, list[dict[str, Any]]]:
             tool["path"], optional=True, alt_env=bool(tool.get("alt_env"))
         )
         source = _tool_source(tool)
-        version = f" ({tool['version']})" if tool["version"] else ""
+        version = (
+            f" ({tool['version']})" if reported_tool_version(tool["version"]) else ""
+        )
         human_output(f"{status} {tool['name']:<20} {source}{version}")
 
     if unavailable:

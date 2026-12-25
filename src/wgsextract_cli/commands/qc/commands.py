@@ -30,6 +30,7 @@ from wgsextract_cli.core.imputed_vcf import describe, imputation_info
 from wgsextract_cli.core.paths import absolute_path, java_local_path
 from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.pixi_tools import pixi_run_install_stamp
+from wgsextract_cli.core.process_registry import launch_program
 from wgsextract_cli.core.results import Scalar, current_result, warn
 from wgsextract_cli.core.temp_directory import (
     link_new_file,
@@ -88,7 +89,8 @@ def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
         if cached is not None and cached[0] == fingerprint:
             return cached[1]
     try:
-        res = subprocess.run(
+        res = launch_program(
+            subprocess.run,
             [*parts, "--help"],
             stdin=subprocess.DEVNULL,
             capture_output=True,

@@ -223,7 +223,7 @@ func TestStaticCacheAndWarmPoolInvalidateOnExecutableChange(t *testing.T) {
 		t.Fatalf("write dummy exe: %v", err)
 	}
 	dummyEval := &PythonPreflightEvaluator{Executable: dummyExe}
-	rt1, err := dummyEval.resolvePreflightRuntime(nil)
+	rt1, err := dummyEval.resolvePreflightRuntime(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("resolvePreflightRuntime v1: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestStaticCacheAndWarmPoolInvalidateOnExecutableChange(t *testing.T) {
 	if err := os.Chtimes(dummyExe, future, future); err != nil {
 		t.Fatalf("chtimes dummy exe: %v", err)
 	}
-	rt2, err := dummyEval.resolvePreflightRuntime(nil)
+	rt2, err := dummyEval.resolvePreflightRuntime(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("resolvePreflightRuntime v2: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestStaticCacheAndWarmPoolInvalidateOnExecutableChange(t *testing.T) {
 	if err := os.WriteFile(dummyExe, []byte("v3-longer-binary"), 0o700); err != nil {
 		t.Fatalf("rewrite dummy exe: %v", err)
 	}
-	rt3, err := dummyEval.resolvePreflightRuntime(nil)
+	rt3, err := dummyEval.resolvePreflightRuntime(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("resolvePreflightRuntime v3: %v", err)
 	}
@@ -455,7 +455,7 @@ print(json.dumps({"ok": True, "data": data}))
 		pctx1 := PreflightContext{
 			Allowed:              []string{allowedDir},
 			WorkingCopyOverrides: map[string]any{"nested": nested},
-			ExpectedIdentity:     &ArtifactIdentity{Dev: 1, Ino: 2, Size: 10, MtimeNs: 20},
+			ExpectedIdentity:     &ArtifactIdentity{Dev: 1, Ino: "2", Size: 10, MtimeNs: 20},
 		}
 		pctx2 := PreflightContext{Allowed: []string{allowedDir}}
 
@@ -553,7 +553,7 @@ func TestResolvePreflightRuntimePreservesNonNilEmptyEnv(t *testing.T) {
 		Executable: "python3",
 		Env:        []string{},
 	}
-	rt, err := eval.resolvePreflightRuntime(nil)
+	rt, err := eval.resolvePreflightRuntime(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("resolvePreflightRuntime: %v", err)
 	}

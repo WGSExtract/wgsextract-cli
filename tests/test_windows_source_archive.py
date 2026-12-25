@@ -12,6 +12,8 @@ import pytest
 
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.runtime_discovery import require_runtime, runtime_on_path
+from wgsextract_cli.core.windows_arm64 import windows_native_machine
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS_INSTALLER = ROOT / "install_windows.bat"
@@ -21,7 +23,7 @@ GUI_INSTALLER = (
 SHELLS = [
     shell
     for name in ("powershell", "pwsh")
-    if (shell := shutil.which(name)) is not None
+    if (shell := runtime_on_path(name)) is not None
 ]
 # #1769, #1836: allow headroom over the 63.61 s observed on hosted Windows.
 ARCHIVE_INSTALL_TIMEOUT = 128 if os.name == "nt" else 30
@@ -215,6 +217,16 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
                 r".\install_windows.bat",
                 "--allow-nonempty-bootstrap-dir",
             ]
+            if windows_native_machine() == 0xAA64:
+                # Test archive validation independently of the unsupported installer entry point.
+                payload = tmp_path / "restore.ps1"
+                payload.write_text(_bootstrap_command(), encoding="utf-8")
+                command = [
+                    require_runtime("pwsh", "powershell.exe"),
+                    "-NoProfile",
+                    "-File",
+                    str(payload),
+                ]
         else:
             pytest.skip("No Windows command interpreter or PowerShell available")
         result = _run_archive_installer(
@@ -306,3 +318,44 @@ def test_windows_archive_module_mismatch_does_not_break_install(
     )
     assert not (app / ".wgse-bootstrap").exists()
     assert not list(temp_dir.glob("wgse-bootstrap-*"))
+
+
+@pytest.mark.parametrize("shell", SHELLS or [None])
+@pytest.mark.parametrize("matches", [True, False])
+def test_source_archive_digest_does_not_need_powershell_hash_module(
+    tmp_path: Path, shell: str | None, matches: bool
+) -> None:
+    if shell is None:
+        pytest.skip("PowerShell is not installed")
+    import hashlib
+
+    archive = tmp_path / "source.zip"
+    archive.write_bytes(b"source archive fixture")
+    expected = hashlib.sha256(archive.read_bytes()).hexdigest()
+    function = (
+        "function Get-Archive"
+        + _bootstrap_command()
+        .split("function Get-Archive", 1)[1]
+        .split("\nfunction Enable-DurablePublication", 1)[0]
+    )
+    script = tmp_path / "digest.ps1"
+    script.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        "function Get-FileHash { throw 'hash module unavailable' }\n"
+        + function
+        + "\nGet-Archive (Join-Path $env:TEMP 'copy.zip')\n",
+        encoding="utf-8",
+    )
+    result = _run_archive_installer(
+        [shell, "-NoProfile", "-File", str(script)],
+        env={
+            **_bootstrap_env(tmp_path, archive, tmp_path),
+            "WGSE_BOOTSTRAP_SHA256": expected.upper() if matches else "0" * 64,
+        },
+    )
+    if matches:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[-1] == expected
+    else:
+        assert result.returncode != 0
+        assert "source archive SHA-256 verification failed" in result.stderr

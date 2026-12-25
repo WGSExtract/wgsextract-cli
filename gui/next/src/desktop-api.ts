@@ -1,4 +1,4 @@
-import type { OnlineOnlyDisclosure } from "../../app/shared/generated/server-transport.ts";
+import type { LibraryRootDiagnostic, OnlineOnlyDisclosure } from "../../app/shared/generated/server-transport.ts";
 import type { BrowsePickerListing } from "../../app/shared/types.js";
 import { readDownloadConsent, type DownloadConsent } from "./jobs/consent.ts";
 import { isRecord } from "./json.ts";
@@ -14,48 +14,48 @@ export interface DesktopFetchInit extends RequestInit {
   timeoutMs?: number | null;
 }
 
-export interface DesktopRequestInit extends DesktopFetchInit {
+export interface DesktopRequestInit extends DesktopFetchInit, DesktopResponseOptions {
   /** JSON body to serialize with `content-type: application/json`. */
   json?: unknown;
-  /** Optional per-request unauthorized callback in addition to the registered global hook. */
-  onUnauthorized?: () => void;
 }
 
 export interface DesktopProblem {
   code?: string;
+  reason?: string;
   message?: string;
   field?: string;
   path?: string;
   consent?: DownloadConsent;
   onlineOnly?: OnlineOnlyDisclosure;
+  folderDiagnostic?: LibraryRootDiagnostic;
+}
+
+interface DesktopResponseOptions {
+  /** Override the registered global unauthorized hook for this request. */
+  onUnauthorized?: () => void;
+  errorFromProblem?: (status: number, problem: DesktopProblem) => DesktopApiError;
 }
 
 export class DesktopApiError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly reason?: string;
   readonly field?: string;
   readonly path?: string;
   readonly consent?: DownloadConsent;
   readonly onlineOnly?: OnlineOnlyDisclosure;
+  readonly folderDiagnostic?: LibraryRootDiagnostic;
 
-  constructor(
-    status: number,
-    options: {
-      code?: string;
-      message?: string;
-      field?: string;
-      path?: string;
-      consent?: DownloadConsent;
-      onlineOnly?: OnlineOnlyDisclosure;
-    } = {}
-  ) {
+  constructor(status: number, options: DesktopProblem = {}) {
     super(options.message ?? `Request failed (${status})`);
     this.status = status;
     this.code = options.code;
+    this.reason = options.reason;
     this.field = options.field;
     this.path = options.path;
     this.consent = options.consent;
     this.onlineOnly = options.onlineOnly;
+    this.folderDiagnostic = options.folderDiagnostic;
   }
 }
 
@@ -147,31 +147,60 @@ export async function desktopProblem(response: Response): Promise<DesktopProblem
   const field = typeof nested?.field === "string" ? nested.field : undefined;
   const path = typeof nested?.path === "string" ? nested.path : undefined;
   const rawOnlineOnly = body.online_only ?? nested?.online_only;
+  const diagnostic = isRecord(body.folder_diagnostic) ? body.folder_diagnostic : undefined;
+  const reason = diagnostic?.reason;
+  const folderDiagnostic: LibraryRootDiagnostic | undefined =
+    reason === "link" || reason === "missing" || reason === "unreadable"
+      ? {
+          reason,
+          ...(typeof diagnostic?.root === "string" ? { root: diagnostic.root } : {}),
+          ...(typeof diagnostic?.suggested_folder === "string"
+            ? { suggested_folder: diagnostic.suggested_folder }
+            : {}),
+        }
+      : undefined;
   return {
     code: nestedCode ?? flatCode,
+    ...(typeof nested?.reason === "string" ? { reason: nested.reason } : {}),
     message: nestedMessage ?? flatMessage,
     field,
     path,
     consent: readDownloadConsent(body.consent),
     onlineOnly: readOnlineOnlyDisclosure(rawOnlineOnly),
+    folderDiagnostic,
   };
 }
 
-/** Canonical checked request helper with default timeout, structured problem parsing, and 401 handling. */
+/** Check a response after the caller has handled any special statuses (such as 304 or 416). */
+export async function checkDesktopResponse(
+  response: Response,
+  { onUnauthorized, errorFromProblem }: DesktopResponseOptions = {}
+): Promise<Response> {
+  if (!response.ok) {
+    if (response.status === 401) notifyUnauthorized(onUnauthorized);
+    const problem = await desktopProblem(response);
+    throw errorFromProblem?.(response.status, problem) ?? new DesktopApiError(response.status, problem);
+  }
+  return response;
+}
+
+/** Canonical checked request helper with the default timeout. */
 export async function desktopRequest(path: ApiPath, init: DesktopRequestInit = {}): Promise<Response> {
-  const { json, onUnauthorized, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, headers: rawHeaders, ...rest } = init;
+  const {
+    json,
+    onUnauthorized,
+    errorFromProblem,
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    headers: rawHeaders,
+    ...rest
+  } = init;
   const headers = new Headers(rawHeaders);
   const body = json !== undefined ? JSON.stringify(json) : rest.body;
   if (json !== undefined && !headers.has("content-type")) {
     headers.set("content-type", "application/json");
   }
   const response = await desktopFetch(path, { ...rest, headers, body, timeoutMs });
-  if (!response.ok) {
-    if (response.status === 401) notifyUnauthorized(onUnauthorized);
-    const problem = await desktopProblem(response);
-    throw new DesktopApiError(response.status, problem);
-  }
-  return response;
+  return checkDesktopResponse(response, { onUnauthorized, errorFromProblem });
 }
 
 let cachedManifest: { promise: Promise<unknown>; expiresAt: number } | undefined;

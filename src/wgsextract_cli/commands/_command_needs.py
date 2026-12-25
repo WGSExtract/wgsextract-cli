@@ -89,9 +89,10 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "tools list": _n(SECONDS, scale=""),
         "tools ready": _n(SECONDS, scale=""),
         "tools needs": _n(SECONDS, optional="bcftools tabix", scale=""),
-        "tools install": _n(DOWNLOAD, optional="java java17"),
+        "tools get": _n(DOWNLOAD, optional="java java17"),
         "tools remove": _n(SECONDS, scale=""),
         "tools model clair3-onnx": _n(MINUTES, scale=""),
+        "tools model deepvariant": _n(SECONDS, scale=""),
         # dev
         "dev fake-data": _n(
             SECONDS,
@@ -282,7 +283,9 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "ref list": _n(SECONDS, scale=""),
         "ref get": _n(DOWNLOAD, "bcftools", "bgzip", "htsfile", "samtools", "tabix"),
         "ref remove": _n(SECONDS, scale=""),
-        "ref index": _n(HOURS, *_SAM, optional="bwa bwa-mem2", scale=REFERENCE),
+        "ref index": _n(
+            HOURS, *_SAM, optional="bwa bwa-mem2 minimap2", scale=REFERENCE
+        ),
         "ref check": _n(MINUTES, *_SAM, scale=REFERENCE),
         "ref status": _n(SECONDS, scale=""),
         # data
@@ -340,13 +343,15 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "library remove": _n(INSTANT),
         "library set": _n(INSTANT),
         "library migrate": _n(INSTANT),
-        "library facts": _n(INSTANT),
+        "library facts show": _n(INSTANT),
         "library facts set": _n(INSTANT),
         "library facts unset": _n(INSTANT),
         "library facts detect-sex": _n(
             SECONDS, optional="samtools bcftools", scale=" on an indexed file"
         ),
-        "library examples": _n(DOWNLOAD),
+        "library examples list": _n(INSTANT),
+        "library examples get": _n(DOWNLOAD),
+        "library examples remove": _n(SECONDS, scale=""),
         # sign
         "sign create": _n(
             MINUTES, optional="ssh-keygen", scale=" for genome-sized files"

@@ -14,6 +14,7 @@ import string
 import subprocess
 from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,6 +26,7 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
 from scripts.maintainer_git import git_bytes
 from tests.powershell_array import extract_ps_array_tokens
 from wgsextract_cli import api
+from wgsextract_cli.cli import argv as cli_argv
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core import (
@@ -33,6 +35,7 @@ from wgsextract_cli.core import (
     personal_report,
     release_recheck,
     run_delta,
+    tool_commands,
 )
 from wgsextract_cli.core.command_migration import (
     MARKER_FILENAME,
@@ -47,6 +50,7 @@ from wgsextract_cli.core.command_migration import (
 from wgsextract_cli.core.last_run import SCHEMA_ID as LAST_RUN_SCHEMA
 from wgsextract_cli.core.personal_report import SCHEMA_ID as REPORT_SCHEMA
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
+from wgsextract_cli.main import main
 from wgsextract_cli.server import job_record, operation_specs, path_guard, queries
 
 REPOSITORY_GUARD = True
@@ -95,6 +99,7 @@ _ALLOWED_EXACT = frozenset(
         "docs/command-name-changes.md",
         "gui/docs/CHANGELOG.md",
         "docs/improvement-audit-2026-12.md",
+        "docs/release-notes/unreleased/3074-command-spellings.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
         "docs/release-notes/unreleased/2181-qc-multiqc-metrics-only.md",
@@ -135,6 +140,8 @@ _BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
     "report": ("make", "diff", "hirisplex-s"),
     "lookup": ("variant", "gene"),
     "microarray": ("make", "compare", "merge", "liftover", "identify", "to-vcf"),
+    "library facts": ("show", "set", "unset", "detect-sex"),
+    "library examples": ("list", "get", "remove"),
 }
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
@@ -391,6 +398,9 @@ serve""".splitlines()
 
 
 _UNRELEASED_CROSSWALK_PHASE_ENTRIES = {
+    "release-notes/unreleased/3074-command-spellings.md": (
+        "- Downloads and removals now use one spelling in every command group"
+    ),
     "release-notes/unreleased/2181-data-group.md": (
         "- Moved managed reference datasets, `ref recheck`, and the `vep` cache commands "
         "into the new `data` command group"
@@ -526,6 +536,8 @@ def _check_command_name_crosswalk(text: str, root: argparse.ArgumentParser) -> N
             assert old not in entries, old
             if old in command_migration.LEGACY_DATA_COMMANDS or old == "ref recheck":
                 expected_phase = data_path
+            elif old in ("library examples", "library facts", "tools install"):
+                expected_phase = "release-notes/unreleased/3074-command-spellings.md"
             elif old == "consensus dfasta":
                 expected_phase = "release-notes/unreleased/2883-cfasta-part-1.md"
             elif old in phase15_names:
@@ -688,6 +700,10 @@ def test_command_name_crosswalk_rejects_drift(
         ["deps", "ready", "--help"],
         ["deps", "install", "--help"],
         ["deps", "uninstall", "--help"],
+        ["tools", "install", "gatk"],
+        ["library", "facts", "--genome", "joe"],
+        ["library", "examples"],
+        ["library", "examples", "--download", "phase3-chrmt-vcf"],
         ["ref", "needs", "--help"],
         ["ref", "clair3-onnx", "--help"],
         ["qc", "fake-data", "--help"],
@@ -1309,6 +1325,28 @@ def test_migrate_skips_foreign_json_without_parsing_and_survives_recursion_error
     assert not any("other" in payload for payload in parsed_payloads)
 
 
+def test_shellcheck_config_keeps_lf_with_windows_autocrlf(tmp_path: Path) -> None:
+    """ShellCheck rejects CRLF in its config even when every script has LF."""
+    (tmp_path / ".gitattributes").write_bytes((ROOT / ".gitattributes").read_bytes())
+    config = tmp_path / ".shellcheckrc"
+    config.write_bytes(b"external-sources=true\n")
+    for args in (["init", "-q"], ["add", "."]):
+        subprocess.run(
+            ["git", "-c", "core.autocrlf=true", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+    config.unlink()
+    subprocess.run(
+        ["git", "-c", "core.autocrlf=true", "checkout-index", "--all"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    assert config.read_bytes() == b"external-sources=true\n"
+
+
 def test_gitattributes_patterns_match_existing_files() -> None:
     """Every path-bearing pattern in .gitattributes must still match a file."""
     unmatched: list[str] = []
@@ -1518,7 +1556,9 @@ def _retired_scanner_tables() -> tuple[
     for k in unambiguous_ops:
         group = k.split("/", 1)[0]
         for sep in _OP_SEPARATORS:
-            op_groups[group + sep].append(k.replace("/", sep))
+            # An encoded separator can't end a name: library%2Ffacts%2Fset is current.
+            if sep == "/" or k.replace("/", " ") not in _BARE_GROUP_COMMANDS:
+                op_groups[group + sep].append(k.replace("/", sep))
 
     english_phrases = tuple(sorted(_ENGLISH_PHRASE_COMMANDS, key=len, reverse=True))
     single_words = tuple(sorted(_SINGLE_WORD_COMMANDS, key=len, reverse=True))
@@ -1536,7 +1576,11 @@ def _retired_scanner_tables() -> tuple[
     ]
     wgse_rx = re.compile(r"wgsextract (" + "|".join(wgse_alternatives) + r")")
     ops_single = tuple(
-        sorted((*single_words, *_BARE_GROUP_COMMANDS), key=len, reverse=True)
+        sorted(
+            (*single_words, *(g.replace(" ", "/") for g in _BARE_GROUP_COMMANDS)),
+            key=len,
+            reverse=True,
+        )
     )
     ops_rx = re.compile(
         r"/ops/(" + "|".join(re.escape(w) for w in ops_single) + r")(?![A-Za-z0-9_/-])"
@@ -1549,6 +1593,9 @@ def _retired_scanner_tables() -> tuple[
         parts = old.split()
         if len(parts) == 2:
             a, b = parts
+            kept = "|".join(_BARE_GROUP_COMMANDS.get(old, ()))
+            # A verb held in a variable can't be judged here.
+            followed = rf"(?!\s*,\s*(?:[\"'](?:{kept})[\"']|[a-z_]+\b))" if kept else ""
             pair_groups[a].append(
                 (
                     old,
@@ -1556,7 +1603,7 @@ def _retired_scanner_tables() -> tuple[
                     f"'{b}'",
                     re.compile(
                         # A Literal type is a set of values, not CLI arguments.
-                        rf'(?<!Literal\[)(["\']){re.escape(a)}\1\s*,\s*(["\']){re.escape(b)}\2'
+                        rf'(?<!Literal\[)(["\']){re.escape(a)}\1\s*,\s*(["\']){re.escape(b)}\2{followed}'
                     ),
                 )
             )
@@ -1674,36 +1721,6 @@ def _retired_word_tables() -> tuple[
     return word_tables, english_entries, ident_entries, wgse_rx, ops_rx
 
 
-@functools.cache
-def _git_grep_prefilter_args() -> tuple[str, ...]:
-    """Return exact POSIX-ERE alternation for multi-threaded git grep prefiltering."""
-    (
-        cmd_groups,
-        op_groups,
-        english_phrases,
-        _wgse_rx,
-        _ops_rx,
-        pair_groups,
-    ) = _retired_scanner_tables()
-    needles = sorted(
-        {
-            *(tok for _, toks in cmd_groups for tok in toks),
-            *(tok for _, toks in op_groups for tok in toks),
-            *english_phrases,
-            *_BARE_GROUP_COMMANDS,
-            *_IDENT_ANCHORS,
-            "wgsextract ",
-            "/ops/",
-            *(dq_a for (dq_a, _), _ in pair_groups),
-            *(sq_a for (_, sq_a), _ in pair_groups),
-        }
-    )
-    ere_pat = "|".join(
-        re.sub(r"([.^$*+?{}\[\]\\|()])", r"\\\1", needle) for needle in needles
-    )
-    return ("grep", "--text", "-l", "-z", "-E", ere_pat)
-
-
 _CLI_ENTRY_RX = re.compile(
     r"(?:(?<![A-Za-z0-9_./-])(?:wgsextract(?:\.exe)?|run-wgsextract\.(?:sh|ps1))"
     r"|python3?\s+-m\s+wgsextract_cli(?:\.main)?"
@@ -1759,7 +1776,10 @@ def _check_cli_argv(
             if nxt not in (*_BARE_GROUP_COMMANDS[tok], "-h", "--help"):
                 hits.add(f"cli:{tok}")
         elif i + 1 < len(tokens) and f"{tok} {tokens[i + 1]}" in RENAMED_COMMANDS:
-            hits.add(f"cli:{tok} {tokens[i + 1]}")
+            pair = f"{tok} {tokens[i + 1]}"
+            verb = tokens[i + 2] if i + 2 < len(tokens) else ""
+            if verb not in (*_BARE_GROUP_COMMANDS.get(pair, ()), "-h", "--help"):
+                hits.add(f"cli:{pair}")
         break
     return hits
 
@@ -1912,35 +1932,12 @@ def _find_retired_command_references(
     findings: list[str] = []
     root_str = str(root)
 
-    all_rels = [
-        os.fsdecode(name)
-        for name in git_bytes("ls-files", "-z", cwd=root).split(b"\0")
-        if name
-    ]
-    # Multi-threaded C git grep filters large tracked trees to files containing
-    # at least one exact needle; CLI caller files are always scanned too.
-    if len(all_rels) > 50:
-        grep_res = subprocess.run(
-            ["git", *_git_grep_prefilter_args()],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-        if grep_res.returncode in (0, 1):
-            candidates: set[str] = {
-                os.fsdecode(name) for name in grep_res.stdout.split(b"\0") if name
-            }
-            for rel in all_rels:
-                if _is_cli_caller_file(rel):
-                    candidates.add(rel)
-            tracked_rels = sorted(candidates)
-        else:
-            tracked_rels = all_rels
-    else:
-        tracked_rels = all_rels
-
-    # Downloaded reference bundles can contain historical command examples.
-    for rel in tracked_rels:
+    # Filter paths before reading files. A whole-tree git grep -E also ran
+    # the entire alternation over compressed assets on hosted Macs.
+    for name in git_bytes("ls-files", "-z", cwd=root).split(b"\0"):
+        if not name:
+            continue
+        rel = os.fsdecode(name)
         if (
             _is_allowed(rel)
             or "vendor" in rel.split("/")[:-1]
@@ -2228,13 +2225,33 @@ def test_retired_name_scan_matches_exhaustive_regex_scan_on_adversarial_fixtures
     } & set(by_file)
 
 
-def test_git_grep_prefilter_includes_bare_group_commands() -> None:
-    """Prefilter needles must include every bare group command so git grep on
-    Linux/GNU finds the same files as the full-tree fallback on macOS/BSD."""
-    args = _git_grep_prefilter_args()
-    pattern = args[-1]
-    for group in _BARE_GROUP_COMMANDS:
-        assert re.search(rf"(?:^|\|){re.escape(group)}(?:$|\|)", pattern), group
+def test_3010_retired_name_scan_covers_all_tracked_text_extensions(
+    tmp_path: Path,
+) -> None:
+    suffixes = {
+        Path(os.fsdecode(name)).suffix.lower()
+        for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0")
+        if name
+    }
+    targets = {f"sample{suffix}" for suffix in suffixes - _BINARY_SUFFIXES}
+    ignored = {"vendor/library.py", "docs/command-name-changes.md", "archive.gz"}
+    sample = "wgsextract extract ydna-vcf\n" + "".join(
+        f"{group} --json\n" for group in _BARE_GROUP_COMMANDS
+    )
+    for rel in targets | ignored:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(sample, encoding="utf-8")
+    git_bytes("init", "-q", cwd=tmp_path)
+    git_bytes("add", "-f", "--", ".", cwd=tmp_path)
+
+    findings = _find_retired_command_references(tmp_path)
+    by_file = dict(entry.split(": ", 1) for entry in findings)
+    assert set(by_file) == targets
+    for rel, hits in by_file.items():
+        assert "extract ydna-vcf" in hits, rel
+        for group in _BARE_GROUP_COMMANDS:
+            assert f"bare:{group}" in hits, rel
 
 
 def test_retired_name_scan_ignores_untracked_reference_bootstrap(
@@ -2308,22 +2325,17 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
     assert "cli:realign" in by_file["pixi.toml"]
     assert "cli:basecall" in by_file["pixi.toml"]
 
-    # Exercise the large-tree (>50 files) git-grep prefilter branch and confirm
-    # Path.suffix filtering still scans dotfiles like `.lock` while skipping `*.lock`.
-    pad_dir = bad / "docs"
-    pad_dir.mkdir()
-    for idx in range(51):
-        (pad_dir / f"note_{idx}.txt").write_text("clean text\n", encoding="utf-8")
+    # Path.suffix still scans dotfiles like `.lock` while skipping `*.lock`.
     (bad / ".lock").write_text("wgsextract extract ydna-vcf\n", encoding="utf-8")
     (bad / "skip.lock").write_text("wgsextract extract ydna-vcf\n", encoding="utf-8")
     git_bytes("add", "-f", "--", ".", cwd=bad)
-    large_by_file = {
+    with_dotfile = {
         entry.split(": ", 1)[0]: entry.split(": ", 1)[1]
         for entry in _find_retired_command_references(bad)
     }
-    assert set(large_by_file) == {*by_file, ".lock"}
-    assert "extract ydna-vcf" in large_by_file[".lock"]
-    assert "skip.lock" not in large_by_file
+    assert set(with_dotfile) == {*by_file, ".lock"}
+    assert "extract ydna-vcf" in with_dotfile[".lock"]
+    assert "skip.lock" not in with_dotfile
 
     # Control tree with current command paths passes cleanly.
     good = tmp_path / "good"
@@ -2809,7 +2821,7 @@ def test_v10_migrates_tools_and_dev_commands_and_jobs(
         ("deps list", "tools list", "deps/list", "tools/list"),
         ("deps check", "tools check", "deps/check", "tools/check"),
         ("deps ready", "tools ready", "deps/ready", "tools/ready"),
-        ("deps install", "tools install", "deps/install", "tools/install"),
+        ("deps install", "tools get", "deps/install", "tools/get"),
         ("deps uninstall", "tools remove", "deps/uninstall", "tools/remove"),
         ("ref needs", "tools needs", "ref/needs", "tools/needs"),
         (
@@ -2945,7 +2957,14 @@ def test_v11_migrates_library_group_commands_and_jobs(
             {},
             {},
         ),
-        ("sample show", "library facts", "sample/show", "library/facts", {}, {}),
+        (
+            "sample show",
+            "library facts show",
+            "sample/show",
+            "library/facts/show",
+            {},
+            {},
+        ),
         (
             "sample set",
             "library facts set",
@@ -2972,27 +2991,27 @@ def test_v11_migrates_library_group_commands_and_jobs(
         ),
         (
             "example-genome list",
-            "library examples",
+            "library examples list",
             "example-genome/list",
-            "library/examples",
+            "library/examples/list",
             {},
             {},
         ),
         (
             "example-genome download",
-            "library examples",
+            "library examples get",
             "example-genome/download",
-            "library/examples",
+            "library/examples/get",
             {"example_ids": ["phase3-chrmt-vcf"]},
-            {"example_ids": ["phase3-chrmt-vcf"], "download": True},
+            {"example_ids": ["phase3-chrmt-vcf"]},
         ),
         (
             "ref test-genome",
-            "library examples",
+            "library examples list",
             "ref/test-genome",
-            "library/examples",
+            "library/examples/get",
             {"install": True},
-            {"install": True, "test_genome": True},
+            {"test_genome": True},
         ),
     ]
     library = tmp_path / "mygenomes"
@@ -3072,7 +3091,7 @@ def test_library_examples_rejects_legacy_aliases_and_migrates_them_on_disk(
     """#2181: no live --target-root/target_root aliases; legacy names migrate on disk."""
     root, base = _cli_parser_pair
     for bad_argv in (
-        ["library", "examples", "--target-root", str(tmp_path)],
+        ["library", "examples", "list", "--target-root", str(tmp_path)],
         ["library", "list", "--dataset-library", str(tmp_path)],
         ["library", "list", "--genome-library", str(tmp_path)],
     ):
@@ -3081,7 +3100,7 @@ def test_library_examples_rejects_legacy_aliases_and_migrates_them_on_disk(
         assert exc.value.code == 2
         assert capsys.readouterr().err
 
-    op_spec = operation_specs.find_spec("library/examples")
+    op_spec = operation_specs.find_spec("library/examples/list")
     for bad_field in ("target_root", "dataset_library"):
         with pytest.raises(path_guard.RequestError) as refused:
             path_guard.params_from_json(op_spec, {bad_field: str(tmp_path)})
@@ -3105,40 +3124,16 @@ def test_library_examples_rejects_legacy_aliases_and_migrates_them_on_disk(
 
     assert migrate_paths([tmp_path]).rewritten == 2
     migrated_ex = json.loads(job_file.read_text(encoding="utf-8"))
-    assert migrated_ex["op"] == "library/examples"
-    assert migrated_ex["params"]["download"] is True
+    assert migrated_ex["op"] == "library/examples/get"
     assert migrated_ex["params"]["mygenomes_library"] == str(tmp_path)
     assert "target_root" not in migrated_ex["params"]
 
     migrated_tg = json.loads(tg_job_file.read_text(encoding="utf-8"))
-    assert migrated_tg["op"] == "library/examples"
+    assert migrated_tg["op"] == "library/examples/get"
     assert migrated_tg["params"]["test_genome"] is True
-    assert migrated_tg["params"]["install"] is True
+    assert "install" not in migrated_tg["params"]
     assert migrated_tg["params"]["mygenomes_library"] == str(tmp_path)
     assert "dataset_library" not in migrated_tg["params"]
-
-    # Python compact view recipe_selector differentiates every library/examples mode.
-    assert job_record._recipe_selector("library/examples", {}) is None
-    assert (
-        job_record._recipe_selector("library/examples", {"download": True})
-        == "download"
-    )
-    assert (
-        job_record._recipe_selector("library/examples", {"test_genome": True})
-        == "test-genome-status"
-    )
-    assert (
-        job_record._recipe_selector(
-            "library/examples", {"test_genome": True, "install": True}
-        )
-        == "test-genome-install"
-    )
-    assert (
-        job_record._recipe_selector(
-            "library/examples", {"test_genome": True, "delete": True}
-        )
-        == "test-genome-delete"
-    )
 
 
 def test_v11_migrates_ref_genome_verbs_and_selectors(tmp_path: Path) -> None:
@@ -3341,27 +3336,472 @@ def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
     assert got_api_install["command"] == "ref get"
     assert got_api_install["provenance"]["params"] == {"genome": "hs38"}
 
-    # Every migrated ref/index job must validate cleanly against RefIndexParams.
-    ref_index_op = operation_specs.find_spec("ref/index")
-    for name, expect_interval in (
-        ("job-dense-list.json", None),
-        ("job-dense-del.json", None),
-        ("job-dense-build.json", 8),
+    # Every migrated job must validate cleanly against its command's parameters.
+    for name, op, cls, expect_interval in (
+        ("job-dense-list.json", "ref/list", api.RefListParams, None),
+        ("job-dense-del.json", "ref/remove", api.RefRemoveParams, None),
+        ("job-dense-build.json", "ref/index", api.RefIndexParams, 8),
     ):
         job = json.loads((jobs_dir / name).read_text(encoding="utf-8"))
-        assert job["op"] == "ref/index"
-        parsed = path_guard.params_from_json(ref_index_op, job["params"])
-        assert isinstance(parsed, api.RefIndexParams)
+        assert job["op"] == op
+        parsed = path_guard.params_from_json(
+            operation_specs.find_spec(op), job["params"]
+        )
+        assert isinstance(parsed, cls)
         assert parsed.dense_sa is True
-        assert parsed.interval == expect_interval
+        assert getattr(parsed, "interval", None) == expect_interval
 
     assert _rewrite_step_argv(
         ["ref", "dense-sa", "--ref", "/tmp/hs38.fa", "--interval", "16", "--list"],
         RENAMED_COMMANDS,
-    ) == ["ref", "index", "--dense-sa", "--ref", "/tmp/hs38.fa", "--list"]
+    ) == ["ref", "list", "--dense-sa", "--ref", "/tmp/hs38.fa"]
 
     # Idempotent second pass.
     assert migrate_paths([tmp_path]).rewritten == 0
+
+
+_KEPT_FIELDS: dict[str, object] = {"network": None, "allow_large_download": False}
+_KEPT_EXAMPLE_FIELDS: dict[str, object] = {"mygenomes_library": None, "ref": None}
+_OLD_INDEX_FIELDS: dict[str, object] = {
+    "ref": "/r/hs38.fa",
+    "aligner": None,
+    "preset": None,
+    "interval": None,
+    "list_files": False,
+    "delete": False,
+    "threads": None,
+    "download": False,
+    "network": None,
+    "allow_large_download": False,
+}
+_OLD_EXAMPLE_FIELDS: dict[str, object] = {
+    "all": False,
+    "aspera_key": None,
+    "delete": False,
+    "download": False,
+    "dry_run": False,
+    "example_ids": None,
+    "force": False,
+    "install": False,
+    "method": None,
+    "mygenomes_library": None,
+    "network": None,
+    "ref": None,
+    "tag": None,
+    "test_genome": False,
+    "allow_large_download": False,
+}
+_V16_REQUESTS = [
+    # (old op, old params, new op, new params)
+    ("library/facts", {"input": "a.bam"}, "library/facts/show", {"input": "a.bam"}),
+    ("library/examples", {}, "library/examples/list", {}),
+    (
+        "library/examples",
+        {"tag": ["pacbio"], "download": False, "method": "auto"},
+        "library/examples/list",
+        {"tag": ["pacbio"]},
+    ),
+    (
+        "library/examples",
+        {"download": True, "network": "low"},
+        "library/examples/get",
+        {"starter": True, "network": "low"},
+    ),
+    (
+        "library/examples",
+        {"download": True, "example_ids": ["phase3-chrmt-vcf"], "force": True},
+        "library/examples/get",
+        {"example_ids": ["phase3-chrmt-vcf"], "force": True},
+    ),
+    (
+        "library/examples",
+        {"test_genome": True},
+        "library/examples/list",
+        {"test_genome": True},
+    ),
+    (
+        "library/examples",
+        {"test_genome": True, "install": True},
+        "library/examples/get",
+        {"test_genome": True},
+    ),
+    (
+        "library/examples",
+        {"test_genome": True, "delete": True},
+        "library/examples/remove",
+        {"test_genome": True},
+    ),
+    (
+        "ref/index",
+        {"ref": "/r/hs38.fa", "dense_sa": True, "list_files": True},
+        "ref/list",
+        {"ref": "/r/hs38.fa", "dense_sa": True},
+    ),
+    (
+        "ref/index",
+        {"ref": "/r/hs38.fa", "dense_sa": True, "delete": True, "aligner": "bwa"},
+        "ref/remove",
+        {"ref": "/r/hs38.fa", "dense_sa": True},
+    ),
+    (
+        "ref/index",
+        {"ref": "/r/hs38.fa", "dense_sa": True, "interval": 8, "delete": False},
+        "ref/index",
+        {"ref": "/r/hs38.fa", "dense_sa": True, "interval": 8},
+    ),
+    (
+        "library/remove",
+        {"entry": "Joe", "delete_outputs": True},
+        "library/remove",
+        {"entry": "Joe", "remove_outputs": True},
+    ),
+    # Every field the old forms accepted, as the desktop saves them: unset ones
+    # as null or false.
+    (
+        "ref/index",
+        _OLD_INDEX_FIELDS | {"dense_sa": True, "list_files": True},
+        "ref/list",
+        {"ref": "/r/hs38.fa", "dense_sa": True} | _KEPT_FIELDS,
+    ),
+    (
+        "ref/index",
+        _OLD_INDEX_FIELDS | {"dense_sa": True, "delete": True, "threads": 8},
+        "ref/remove",
+        {"ref": "/r/hs38.fa", "dense_sa": True} | _KEPT_FIELDS,
+    ),
+    (
+        "library/examples",
+        _OLD_EXAMPLE_FIELDS,
+        "library/examples/list",
+        {"tag": None, "test_genome": False} | _KEPT_FIELDS | _KEPT_EXAMPLE_FIELDS,
+    ),
+    (
+        "library/examples",
+        _OLD_EXAMPLE_FIELDS | {"test_genome": True, "delete": True},
+        "library/examples/remove",
+        {"test_genome": True} | _KEPT_FIELDS | _KEPT_EXAMPLE_FIELDS,
+    ),
+]
+
+
+@pytest.mark.parametrize(("old_op", "old", "op", "params"), _V16_REQUESTS)
+def test_3074_saved_requests_migrate_to_current_verbs(
+    tmp_path: Path,
+    old_op: str,
+    old: dict[str, object],
+    op: str,
+    params: dict[str, object],
+) -> None:
+    command = old_op.replace("/", " ")
+    doc = _job_doc("job", old_op, command, invocation={"argv": ["stale"]})
+    doc["params"] = old
+    doc["result"] = _manifest(command, provenance={"params": dict(old)})
+    saved = tmp_path / "job.json"
+    saved.write_text(json.dumps(doc), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 1
+
+    job = json.loads(saved.read_text(encoding="utf-8"))
+    assert (job["op"], job["params"]) == (op, params)
+    assert "invocation" not in job
+    assert job["result"]["command"] == op.replace("/", " ")
+    assert job["result"]["provenance"]["params"] == params
+    # The server can rerun it.
+    path_guard.params_from_json(operation_specs.find_spec(op), job["params"])
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_3074_results_with_only_an_argv_and_example_files_migrate(
+    tmp_path: Path,
+) -> None:
+    ran = tmp_path / "ran.manifest.json"
+    ran.write_text(
+        json.dumps(
+            _manifest(
+                "library examples",
+                provenance={"argv": ["library", "examples", "--download", "x"]},
+            )
+        ),
+        encoding="utf-8",
+    )
+    used = tmp_path / "used.manifest.json"
+    used.write_text(
+        json.dumps(
+            _manifest(
+                "inspect",
+                inputs=[
+                    {
+                        "path": "x.bam",
+                        "artifact": {"producer": {"command": "library examples"}},
+                    }
+                ],
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+
+    assert json.loads(ran.read_text(encoding="utf-8"))["command"] == (
+        "library examples get"
+    )
+    (source,) = json.loads(used.read_text(encoding="utf-8"))["inputs"]
+    assert source["artifact"]["producer"]["command"] == "library examples get"
+    # The recorded argv keeps --download; it doesn't make the file change again.
+    once = ran.read_bytes(), used.read_bytes()
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert (ran.read_bytes(), used.read_bytes()) == once
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("tools install gatk", "tools get gatk"),
+        ("--threads 4 tools install gatk", "--threads 4 tools get gatk"),
+        (
+            "--ref other.fa ref index --dense-sa --delete",
+            "--ref other.fa ref remove --dense-sa",
+        ),
+        (
+            "--config=c.toml --ref other.fa ref --threads 2 index --dense-sa --delete",
+            "--config=c.toml --ref other.fa --threads 2 ref remove --dense-sa",
+        ),
+        ("ref --ref other.fa clinvar --delete", "--ref other.fa data remove clinvar"),
+        ("--debug --threads 4 deps install gatk", "--debug --threads 4 tools get gatk"),
+        ("library facts --genome joe", "library facts show --genome joe"),
+        (
+            "library facts --workspace w set --sex Male",
+            "library facts set --workspace w --sex Male",
+        ),
+        ("library examples", "library examples list"),
+        ("library examples --download", "library examples get --starter"),
+        ("library examples --download --tag hifi", "library examples get --tag hifi"),
+        (
+            "library examples --download --method https id",
+            "library examples get --method https id",
+        ),
+        (
+            "library examples --test-genome --install",
+            "library examples get --test-genome",
+        ),
+        (
+            "library examples --test-genome --delete",
+            "library examples remove --test-genome",
+        ),
+        (
+            "ref index --dense-sa --ref r.fa --list",
+            "ref list --dense-sa --ref r.fa",
+        ),
+        (
+            "ref index --dense-sa --interval 8 --delete --ref r.fa",
+            "ref remove --dense-sa --ref r.fa",
+        ),
+        ("library remove Joe --delete-outputs", "library remove Joe --remove-outputs"),
+        ("ref clinvar --delete", "data remove clinvar"),
+        ("deps install gatk", "tools get gatk"),
+    ],
+)
+def test_3074_retired_spellings_name_the_new_command(
+    old: str,
+    new: str,
+    capsys: pytest.CaptureFixture[str],
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    root, base = _cli_parser_pair
+    with pytest.raises(SystemExit) as exc:
+        cli_parser.parse_args(root, base, old.split())
+    assert exc.value.code == 2
+    assert f"Use 'wgsextract {new}' instead." in capsys.readouterr().err
+    # The suggestion is itself a command line the parser accepts.
+    cli_parser.parse_args(root, base, new.split())
+
+
+def test_3074_suggestion_quotes_the_options_it_keeps(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    root, base = _cli_parser_pair
+    argv = ["--ref", "my refs/$a's.fa", "ref", "index", "--dense-sa", "--delete"]
+    for shell, label, quoted in (
+        ("posix", "for sh, bash or zsh", """'my refs/$a'"'"'s.fa'"""),
+        ("powershell", "for PowerShell", "'my refs/$a''s.fa'"),
+        ("cmd", "for Command Prompt", '"my refs/$a\'s.fa"'),
+    ):
+        monkeypatch.setattr(cli_argv, "current_shell", lambda shell=shell: shell)
+        with pytest.raises(SystemExit):
+            cli_parser.parse_args(root, base, argv)
+        assert (
+            f"Use this instead ({label}):\n"
+            f"  wgsextract --ref {quoted} ref remove --dense-sa\n"
+        ) in capsys.readouterr().err
+
+
+_HOSTILE_ARGS = (
+    "C:\\refs\\$sample.fa",
+    "C:\\refs\\$(1+1)`n.fa",
+    "C:\\100%\\%PATH%.fa",
+    "C:\\my refs\\a&b^c.fa",
+    "C:\\my refs\\",
+    "it's \u2019here\u2018",
+    'say "hi"',
+    "--ref=C:\\a b\\$x.fa",
+    "--ref=C:\\r.fa",
+    "",
+)
+
+
+def _suggested(shell: cli_argv.Shell, arg: str) -> str:
+    """The suggested command line for one argument of a program named ``x``."""
+    lines = cli_argv.use_instead(["x", arg, "$y"], shell).splitlines()
+    return lines[1].strip()
+
+
+@pytest.mark.parametrize("arg", _HOSTILE_ARGS)
+def test_3074_suggestion_is_literal_in_posix_shells(arg: str) -> None:
+    assert shlex.split(_suggested("posix", arg)) == ["x", arg, "$y"]
+
+
+@pytest.mark.parametrize("arg", _HOSTILE_ARGS)
+def test_3074_suggestion_is_literal_or_left_out_in_windows_shells(arg: str) -> None:
+    powershell = _suggested("powershell", arg).split(" ", 1)[1]
+    cmd = _suggested("cmd", arg).split(" ", 1)[1]
+
+    if '"' in arg or not arg or arg.endswith(" refs\\"):
+        assert powershell == "... '$y'"
+    else:
+        # Single quotes: PowerShell expands nothing between them.
+        doubled = re.sub("(['\u2018\u2019])", r"\1\1", arg)
+        assert powershell == f"'{doubled}' '$y'"
+    if "%" in arg or '"' in arg:
+        assert cmd == '... "$y"'
+    else:
+        assert tool_commands._split_windows_argv(cmd) == [arg, "$y"]
+        assert "&" not in re.sub('"[^"]*"', "", cmd)
+
+
+def test_3074_suggestion_says_when_a_value_was_left_out() -> None:
+    message = cli_argv.use_instead(["x", "--ref=%A%.fa", "$y"], "cmd")
+    assert message.splitlines()[1:] == [
+        '  x --ref=... "$y"',
+        "Replace ... with the value you gave; it has characters that can't be "
+        "quoted safely there.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("parents", "shell"),
+    [
+        (["python.exe", "pwsh.exe", "cmd.exe"], "powershell"),
+        (["wgsextract.exe", "cmd.exe", "explorer.exe"], "cmd"),
+        (["bash.exe", "powershell.exe"], "posix"),
+        (["explorer.exe"], "powershell"),
+    ],
+)
+def test_3074_suggestion_is_for_the_nearest_shell_on_windows(
+    monkeypatch: pytest.MonkeyPatch, parents: list[str], shell: str
+) -> None:
+    import psutil
+
+    processes = [SimpleNamespace(name=lambda name=name: name) for name in parents]
+    monkeypatch.setattr(
+        psutil, "Process", lambda: SimpleNamespace(parents=lambda: processes)
+    )
+    monkeypatch.setattr(cli_argv, "os", SimpleNamespace(name="nt"))
+    assert cli_argv.current_shell() == shell
+
+
+_IDEMPOTENCE_TAILS = (
+    (),
+    ("--input", "s.bam"),
+    ("--dense-sa", "--list", "--ref", "r.fa"),
+    ("--dense-sa", "--delete", "--ref", "r.fa"),
+    ("--test-genome", "--delete"),
+    ("--test-genome",),
+    ("--download",),
+    ("--list",),
+    ("--delete",),
+)
+
+
+def test_3074_migrating_journals_and_reports_twice_changes_nothing(
+    tmp_path: Path,
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    root, _ = _cli_parser_pair
+    current = {" ".join(entry.path) for entry in cli_help.walk_commands(root)}
+    names = sorted(current | set(RENAMED_COMMANDS))
+    lines = [[*name.split(), *tail] for name in names for tail in _IDEMPOTENCE_TAILS]
+    journal = tmp_path / "analyze.steps.json"
+    report = tmp_path / "sample_personal_report.json"
+
+    from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
+
+    with StepJournal(journal, "workflow run", ResumePolicy()) as steps:
+        for number, argv in enumerate(lines):
+            step = Step(f"s:{number}", params={"command": argv})
+            with steps.running(steps.decide(step)):
+                pass
+    report.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "all": {
+                        "missing": [
+                            {"what": "x", "command": f"wgsextract {shlex.join(argv)}"}
+                            for argv in lines
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    once = journal.read_bytes(), report.read_bytes()
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert (journal.read_bytes(), report.read_bytes()) == once
+
+    recommended = [
+        item["command"].removeprefix("wgsextract ")
+        for item in json.loads(once[1])["sections"]["all"]["missing"]
+    ]
+    for argv, line in zip(lines, recommended, strict=True):
+        name = " ".join(argv)
+        # Commands that are current, and never were a retired spelling, stay.
+        if name in current and name not in RENAMED_COMMANDS:
+            assert line == name
+
+
+def test_3074_help_names_the_new_command(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["help", "tools", "install"])
+    assert exc.value.code == 2
+    assert "Use 'wgsextract help tools get'." in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["tools"], "give a subcommand: check, list,"),
+        (["library", "facts", "shwo"], "Did you mean 'show'"),
+        (["tools", "gett"], "Did you mean 'get'"),
+        (["library", "examples", "get", "--strater"], "Did you mean '--starter'"),
+    ],
+)
+def test_3074_bare_groups_and_typos_do_not_name_a_retired_command(
+    argv: list[str],
+    expected: str,
+    capsys: pytest.CaptureFixture[str],
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    root, base = _cli_parser_pair
+    with pytest.raises(SystemExit):
+        cli_parser.parse_args(root, base, argv)
+    error = capsys.readouterr().err
+    assert expected in error and " instead." not in error
 
 
 def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
@@ -4196,19 +4636,25 @@ def test_2836_reference_dataset_guard_skips_non_candidates(
     test_2836_reference_dataset_imports_use_current_implementations()
 
 
-@pytest.mark.parametrize("module", ["acmg_data", "cytobands", "gtex", "regulatory"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from wgsextract_cli.commands.ref import (\n    acmg_data as ref_acmg_data,\n)\n",
+        "from wgsextract_cli.commands.ref import (\n    cytobands as ref_cytobands,\n)\n",
+        "from wgsextract_cli.commands.ref import (\n    gtex as ref_gtex,\n)\n",
+        "from wgsextract_cli.commands.ref import (\n    regulatory as ref_regulatory,\n)\n",
+    ],
+    ids=["acmg_data", "cytobands", "gtex", "regulatory"],
+)
 @pytest.mark.parametrize(
     "relative", ["src/dispatcher.py", "scripts/dispatcher.py", "tests/dispatcher.py"]
 )
 def test_2836_reference_dataset_guard_rejects_former_import_from_aliases(
-    module: str, relative: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    source: str, relative: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / relative
     path.parent.mkdir(parents=True)
-    path.write_text(
-        f"from wgsextract_cli.commands.ref import (\n    {module} as ref_{module},\n)\n",
-        encoding="utf-8",
-    )
+    path.write_text(source, encoding="utf-8")
     monkeypatch.setattr(f"{__name__}.ROOT", tmp_path)
     monkeypatch.setattr(
         f"{__name__}.git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
@@ -4221,15 +4667,12 @@ def test_2836_reference_dataset_guard_rejects_former_import_from_aliases(
 @pytest.mark.parametrize("module", ["acmg_data", "cytobands", "gtex", "regulatory"])
 @pytest.mark.parametrize(
     ("relative", "reference"),
-    [
-        ("scripts/dispatcher.py", "import wgsextract_cli.commands.ref.{module}\n"),
-        (
-            "tests/dispatcher.py",
-            "from wgsextract_cli.commands.ref.{module} import run\n",
-        ),
-        ("docs/dataset.md", "src/wgsextract_cli/commands/ref/{module}.py\n"),
-        ("paths.lock", "wgsextract_cli/commands/ref/{module}.py\n"),
-    ],
+    {
+        "scripts/dispatcher.py": "import wgsextract_cli.commands.ref.{module}\n",
+        "tests/dispatcher.py": "from wgsextract_cli.commands.ref.{module} import run\n",
+        "docs/dataset.md": "src/wgsextract_cli/commands/ref/{module}.py\n",
+        "paths.lock": "wgsextract_cli/commands/ref/{module}.py\n",
+    }.items(),
 )
 def test_2836_reference_dataset_guard_rejects_former_text_references(
     module: str,
@@ -5106,22 +5549,6 @@ def test_2836_reference_genome_guard_allows_nonretired_consumers(
     test_2836_reference_genome_consumers_use_task_module()
 
 
-def test_2836_test_genome_former_module_is_import_only() -> None:
-    import ast
-
-    relative = "src/wgsextract_cli/commands/ref/mini_genome.py"
-    tree = ast.parse((ROOT / relative).read_bytes())
-    assert isinstance(tree.body[0], ast.Expr)
-    assert len(tree.body) == 2
-    node = tree.body[1]
-    assert isinstance(node, ast.ImportFrom)
-    assert node.level == 0
-    assert node.module == "wgsextract_cli.commands.library.mini_genome"
-    assert [(alias.name, alias.asname) for alias in node.names] == [
-        ("run_test_genome", "run_test_genome")
-    ]
-
-
 def _test_genome_former_imports(text: bytes, relative: str) -> list[int]:
     import ast
     import importlib.util
@@ -5166,10 +5593,6 @@ def _test_genome_former_imports(text: bytes, relative: str) -> list[int]:
 
 
 def test_2836_test_genome_consumers_use_library_module() -> None:
-    compatibility_paths = {
-        "src/wgsextract_cli/commands/ref/mini_genome.py",
-        "tests/test_task_parameter_pickle_compatibility.py",
-    }
     retired_references = (
         b"wgsextract_cli.commands.ref.mini_genome",
         b"wgsextract_cli/commands/ref/mini_genome.py",
@@ -5179,11 +5602,7 @@ def test_2836_test_genome_consumers_use_library_module() -> None:
             continue
         relative = os.fsdecode(name)
         path = ROOT / relative
-        if (
-            not path.is_file()
-            or relative in compatibility_paths
-            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
-        ):
+        if not path.is_file() or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}:
             continue
         text = path.read_bytes()
         if b"mini_genome" not in text:

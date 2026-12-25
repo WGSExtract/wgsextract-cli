@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -17,6 +16,8 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testhome"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/testruntime"
 )
 
 func setupIsolatedLegacyPath(t *testing.T, home string) string {
@@ -26,6 +27,7 @@ func setupIsolatedLegacyPath(t *testing.T, home string) string {
 	case "darwin":
 		return filepath.Join(home, ".config", "wgsextract", "config.toml")
 	case "windows":
+		t.Setenv("USERPROFILE", home)
 		localAppData := filepath.Join(home, "AppData", "Local")
 		t.Setenv("LOCALAPPDATA", localAppData)
 		t.Setenv("WIN_PD_OVERRIDE_LOCAL_APPDATA", localAppData)
@@ -176,10 +178,10 @@ func Test2753DesktopSettingsLayerLegacyUnderWorkspaceAndExplicitConfigIsolates(t
 	}
 
 	// Verify jobs.Manager preserves nil Config for default discovery vs non-nil for explicit config.
-	defaultMgr, err := jobs.NewManager(jobs.ManagerOptions{
+	defaultMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:    t.TempDir(),
 		ConfigPath: "",
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,10 +190,10 @@ func Test2753DesktopSettingsLayerLegacyUnderWorkspaceAndExplicitConfigIsolates(t
 		t.Fatalf("default Manager.ConfigPath() = %q, want empty", got)
 	}
 
-	explicitMgr, err := jobs.NewManager(jobs.ManagerOptions{
+	explicitMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:    t.TempDir(),
 		ConfigPath: explicitCfg,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,13 +542,13 @@ func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
 	pyBin := strings.TrimSpace(os.Getenv("WGSE_PYTHON"))
 	if pyBin == "" {
 		var err error
-		pyBin, err = exec.LookPath("python3")
+		pyBin, err = testruntime.Python(t, "python3", "python")
 		if err != nil {
 			t.Skip("python interpreter unavailable")
 		}
 	}
 
-	home := t.TempDir()
+	home := realServerTempDir(t)
 	legacyCfg := setupIsolatedLegacyPath(t, home)
 	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
 		t.Fatal(err)
@@ -582,13 +584,14 @@ func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
 			Executable: pyBin,
 			Args:       []string{"-m", "wgsextract_cli.server.worker"},
 		}
-		mgr, err := jobs.NewManager(jobs.ManagerOptions{
-			JobsDir:      t.TempDir(),
-			WorkspaceDir: wsDir,
-			ConfigPath:   cfgPath,
-			Allowed:      []string{home},
-			Spawner:      spawner,
-		})
+		mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
+			JobsDir:           realServerTempDir(t),
+			ServerActivityDir: filepath.Join(realServerTempDir(t), "activity"),
+			WorkspaceDir:      wsDir,
+			ConfigPath:        cfgPath,
+			Allowed:           []string{home},
+			Spawner:           spawner,
+		}))
 		if err != nil {
 			t.Fatalf("NewManager: %v", err)
 		}
@@ -887,11 +890,11 @@ func Test2753LiveServerReplacesShadowedLegacyRootWhenSettingsOverrides(t *testin
 		t.Fatal(err)
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:      t.TempDir(),
 		WorkspaceDir: wsDir,
 		Allowed:      MergeAllowedRoots([]string{baseDir}, []string{legacyRef}),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -973,21 +976,21 @@ func Test2753LiveServerNilPreflightAllowedAndMCPRefreshOnSettingsOverride(t *tes
 		t.Fatal(err)
 	}
 
-	nativeMgr, err := jobs.NewManager(jobs.ManagerOptions{
+	nativeMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:      t.TempDir(),
 		WorkspaceDir: wsDir,
 		Allowed:      []string{baseDir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer nativeMgr.Close(context.Background())
 
-	mcpMgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mcpMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:      t.TempDir(),
 		WorkspaceDir: wsDir,
 		Allowed:      []string{baseDir},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1139,7 +1142,12 @@ func Test2753ApplyAllowedRootsFailsClosedOnEffectiveConfigReadError(t *testing.T
 }
 
 func Test2753MCPNonNilEmptyAllowlistPreservedAcrossUnrelatedSettingsSave(t *testing.T) {
-	home := t.TempDir()
+	// This test must exercise auto-provisioning rather than inject an MCP manager.
+	home := testhome.Isolate(t)
+	activity := jobs.DefaultServerActivityDir()
+	if rel, err := filepath.Rel(home, activity); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		t.Fatalf("default activity outside isolated home: %q", activity)
+	}
 	wsDir := filepath.Join(home, "wgs-extract")
 	if err := os.MkdirAll(wsDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -1213,11 +1221,11 @@ func Test2753InitialNilAllowedBaseDoesNotPromoteDerivedRootIntoBase(t *testing.T
 	}
 
 	// NativeJobManager intentionally starts with nil Allowed() and PreflightAllowed is nil.
-	nativeMgr, err := jobs.NewManager(jobs.ManagerOptions{
+	nativeMgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir:      t.TempDir(),
 		WorkspaceDir: wsDir,
 		Allowed:      nil,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

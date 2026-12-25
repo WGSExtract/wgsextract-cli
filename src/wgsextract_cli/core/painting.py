@@ -27,6 +27,8 @@ the same most probable (unordered) pair of components.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy"]
+
 from dataclasses import dataclass
 from typing import Protocol, cast
 

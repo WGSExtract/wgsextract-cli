@@ -6,7 +6,6 @@ otherwise, so a run takes seconds however large the files are."""
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 from typing import Any
 
@@ -103,11 +102,9 @@ def _file_entry(f: FastqFile) -> dict[str, Any]:
 
 
 def _platform(path: Path) -> dict[str, Any]:
-    info = os.stat(path)
-    key = (str(path), info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-    sequencer = fastq_sequencer(*key)
+    sequencer = fastq_sequencer(str(path))
     try:
-        sample = fastq_platform(*key)
+        sample = fastq_platform(str(path))
     except (FastqSampleLimit, ValueError, OSError) as e:
         logging.warning("Could not sample the reads of %s: %s", path.name, e)
         return {"sequencer": sequencer}

@@ -21,15 +21,21 @@ const PROVENANCE = {
         license: "Public domain / unrestricted data use (NCBI molecular data & UCSC database terms); credit NCBI RefSeq and UCSC.",
     },
     "dbsnp-hg38": {
-        summary: "NCBI dbSNP b151 GRCh38 common human SNPs (~37M rsIDs) plus offline SQLite rsID lookup index.",
-        source: "https://www.ncbi.nlm.nih.gov/snp/",
-        organization: "National Center for Biotechnology Information (NCBI / NIH)",
+        summary: "Common human rsIDs from NCBI dbSNP 157 for GRCh38 (~44M variants), with a SQLite index for offline rsID search.",
+        source: "https://github.com/WGSExtract/wgsextract-cli/releases/tag/dbsnp-157-common-1",
+        organization: "National Center for Biotechnology Information (NCBI / NIH); subset built by WGS Extract",
         license: "Public domain (US government work); free for any use with attribution to NCBI dbSNP.",
     },
     "dbsnp-hg19": {
-        summary: "NCBI dbSNP b151 GRCh37 common human SNPs (~37M rsIDs) plus offline SQLite rsID lookup index.",
-        source: "https://www.ncbi.nlm.nih.gov/snp/",
-        organization: "National Center for Biotechnology Information (NCBI / NIH)",
+        summary: "Common human rsIDs from NCBI dbSNP 157 for GRCh37 (~43M variants), with a SQLite index for offline rsID search.",
+        source: "https://github.com/WGSExtract/wgsextract-cli/releases/tag/dbsnp-157-common-1",
+        organization: "National Center for Biotechnology Information (NCBI / NIH); subset built by WGS Extract",
+        license: "Public domain (US government work); free for any use with attribution to NCBI dbSNP.",
+    },
+    "dbsnp-t2t": {
+        summary: "Common human rsIDs from NCBI dbSNP 157 for T2T-CHM13 (~42M variants), with a SQLite index for offline rsID search. Converted from GRCh38 by WGS Extract; not an NCBI release.",
+        source: "https://github.com/WGSExtract/wgsextract-cli/releases/tag/dbsnp-157-common-3",
+        organization: "National Center for Biotechnology Information (NCBI / NIH); subset built by WGS Extract",
         license: "Public domain (US government work); free for any use with attribution to NCBI dbSNP.",
     },
     "cytobands-hg38": {
@@ -185,22 +191,24 @@ export async function items(document) {
         row({
             id: "dbsnp",
             name: "dbSNP Common rsIDs",
-            installed: Boolean(dbsnp.hg38?.installed || dbsnp.hg19?.installed),
+            installed: Boolean(dbsnp.hg38?.installed || dbsnp.hg19?.installed || dbsnp.t2t?.installed),
             tags: [{ id: "viewer", title: "Viewer", style: "secondary" }],
-            version: "b151 (~37M SNPs)",
-            build: "37 / 38",
+            version: "b157 (~43M SNPs)",
+            build: "37 / 38 / T2T",
             usedFor: "IGV dbSNP track & offline rsID search",
-            downloadSize: "~1.5 GB / build",
+            downloadSize: "~450 MB / build",
             installedBytes: sumPaths([
                 dbsnp.hg38?.vcf, dbsnp.hg38?.vcf ? `${dbsnp.hg38.vcf}.tbi` : "", dbsnp.hg38?.rsidIndex,
                 dbsnp.hg19?.vcf, dbsnp.hg19?.vcf ? `${dbsnp.hg19.vcf}.tbi` : "", dbsnp.hg19?.rsidIndex,
+                dbsnp.t2t?.vcf, dbsnp.t2t?.vcf ? `${dbsnp.t2t.vcf}.tbi` : "", dbsnp.t2t?.rsidIndex,
             ]),
-            tooltip: "NCBI dbSNP b151 common human SNPs (~37M rsIDs per build) plus offline SQLite lookup index for the Genome Viewer.",
+            tooltip: "NCBI dbSNP b157 common human SNPs (~43M rsIDs per build) plus offline SQLite lookup index for the Genome Viewer.",
         }),
         row({
             id: "annotation-vcf",
             name: "Microarray Templates & Targets",
             installed: Boolean(details.annotationVcf?.installed),
+            updateAvailable: details.annotationVcf?.updateAvailable === true || details.aadr?.updateAvailable === true,
             version: "Chip templates, targets & AADR v66.p1",
             build: "37 / 38 / T2T",
             usedFor: "Microarray RAW export, AADR (HO/1240K/2M), & VCF annotation (pre-installed; removable)",
@@ -216,7 +224,8 @@ export async function items(document) {
             id: "ancestry-reference",
             name: "Ancestral Roots Reference (HGDP + 1KG)",
             installed: Boolean(details.ancestry?.installed),
-            version: "v1 (K=7, K=12)",
+            updateAvailable: details.ancestry?.updateAvailable === true,
+            version: packVersion(details.ancestry, "v1 (K=7, K=12)"),
             build: "37 / 38 / T2T",
             usedFor: "Ancestral Roots & polygenic score percentiles",
             downloadSize: "~16 MB",
@@ -227,7 +236,8 @@ export async function items(document) {
             id: "yleaf-tables",
             name: "Yleaf Y-DNA Trees",
             installed: Boolean(details.yleaf?.installed),
-            version: "YFull 14.06, FTDNA, ISOGG",
+            updateAvailable: details.yleaf?.updateAvailable === true,
+            version: packVersion(details.yleaf, "YFull 14.06, FTDNA, ISOGG"),
             build: "37 / 38 / T2T",
             usedFor: "Y-DNA haplogroups (all trees)",
             downloadSize: "~170 MB",
@@ -238,7 +248,8 @@ export async function items(document) {
             id: "haplogrep-trees",
             name: "Haplogrep Mito Trees",
             installed: Boolean(details.haplogrep?.installed),
-            version: "PhyloTree 17 FU, PhyloTree 17, FTDNA Mitotree",
+            updateAvailable: details.haplogrep?.updateAvailable === true,
+            version: packVersion(details.haplogrep, "PhyloTree 17 FU, PhyloTree 17, FTDNA Mitotree"),
             build: "mtDNA",
             usedFor: "mtDNA haplogroups (all trees)",
             downloadSize: "~25 MB",
@@ -249,7 +260,8 @@ export async function items(document) {
             id: "ybrowse",
             name: "yBrowse Y-SNPs",
             installed: Boolean(details.ybrowse?.installed),
-            version: "GRCh38 snapshot",
+            updateAvailable: details.ybrowse?.updateAvailable === true,
+            version: packVersion(details.ybrowse, "GRCh38 snapshot"),
             build: "38",
             usedFor: "Y-chromosome SNP names & extraction",
             downloadSize: "~25 MB",
@@ -271,7 +283,8 @@ export async function items(document) {
             id: "spliceai",
             name: "SpliceAI Scores",
             installed: Boolean(details.spliceai?.installed),
-            version: "v1.4 MANE",
+            updateAvailable: details.spliceai?.updateAvailable === true,
+            version: packVersion(details.spliceai, "v1.4 MANE"),
             build: "38",
             usedFor: "Splicing impact annotation",
             downloadSize: "~1.4 GB",
@@ -282,7 +295,8 @@ export async function items(document) {
             id: "alphamissense",
             name: "AlphaMissense Scores",
             installed: Boolean(details.alphamissense?.installed),
-            version: "v1",
+            updateAvailable: details.alphamissense?.updateAvailable === true,
+            version: packVersion(details.alphamissense, "v1"),
             build: "37 / 38",
             usedFor: "Missense pathogenicity scores",
             downloadSize: "~1.2 GB",
@@ -293,7 +307,8 @@ export async function items(document) {
             id: "pharmgkb",
             name: "PharmGKB Annotations",
             installed: Boolean(details.pharmgkb?.installed),
-            version: "Latest",
+            updateAvailable: details.pharmgkb?.updateAvailable === true,
+            version: packVersion(details.pharmgkb, "Latest"),
             build: "38",
             usedFor: "Pharmacogenomic variant annotation",
             downloadSize: "~15 MB",
@@ -320,14 +335,23 @@ export async function items(document) {
     return { items: rows, facts, displayPaths: { ref_path: refRoot } };
 }
 
+function packVersion(entry, fallback) {
+    if (entry?.updateAvailable === true && entry.installedVersion && entry.availableVersion) {
+        return `${entry.installedVersion} / ${entry.availableVersion}`;
+    }
+    return fallback;
+}
+
 function annotationRow(id, name, buildsMap, version, build, usedFor, downloadSize) {
     const entries = Object.values(buildsMap ?? {});
     const installed = entries.some((entry) => entry?.installed);
+    const updateAvailable = entries.some((entry) => entry?.installed && entry?.updateAvailable === true);
     const bytes = entries.reduce((sum, entry) => sum + sumWithIndex(entry?.file), 0);
     return row({
         id,
         name,
         installed,
+        updateAvailable,
         version,
         build,
         usedFor,
@@ -335,6 +359,23 @@ function annotationRow(id, name, buildsMap, version, build, usedFor, downloadSiz
         installedBytes: bytes,
         tooltip: referenceDataTooltip(id, `${name} (${version}) — ${usedFor}.`),
         advancedOnly: true,
+    });
+}
+
+function dbsnpRow(entry, build, name, shortBuild, count, downloadSize) {
+    const updateAvailable = entry?.updateAvailable === true;
+    const availableRelease = entry?.availableRelease || "157";
+    return row({
+        id: `dbsnp-${build}`,
+        name: `dbSNP Common rsIDs (${name})`,
+        installed: Boolean(entry?.installed),
+        updateAvailable,
+        tags: [{ id: "viewer", title: "Viewer", style: "secondary" }],
+        version: updateAvailable && entry.installedRelease ? `${entry.installedRelease} / ${availableRelease}` : `${availableRelease} (${count} variants)`,
+        build: shortBuild,
+        usedFor: `IGV dbSNP track & offline rsID search (${name})`,
+        downloadSize,
+        installedBytes: sumPaths([entry?.vcf, entry?.vcf ? `${entry.vcf}.tbi` : "", entry?.rsidIndex]),
     });
 }
 

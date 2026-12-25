@@ -17,7 +17,7 @@ from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text
-from wgsextract_cli.core import dependency_checks
+from wgsextract_cli.core import dependency_checks, windows_arm64
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.main import main
 
@@ -173,9 +173,10 @@ def test_fastqc_failure_is_reported(tmp_path):
         run_wgsextract("qc", "fastqc", "--input", str(bad), "--threads", "1")
 
 
-def test_fastqc_requires_input():
+@pytest.mark.parametrize("command", ["fastqc", "vcf"])
+def test_qc_requires_input(command):
     with pytest.raises(WGSExtractError, match="--input is required"):
-        run_wgsextract("qc", "fastqc")
+        run_wgsextract("qc", command)
 
 
 def _visible(folder: Path) -> list[str]:
@@ -443,6 +444,8 @@ def test_multiqc_flags_bypass_cache_when_pixi_install_stamp_is_missing(
     from wgsextract_cli.commands.qc import commands
     from wgsextract_cli.core.pixi_tools import _join_command
 
+    # Windows ARM64 refuses Pixi wrappers.
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
     fake_pixi = tmp_path / "pixi"
     fake_pixi.write_text("#!/bin/sh\n", encoding="utf-8")
     tool_cmd = _join_command(
@@ -604,11 +607,6 @@ def test_vcf_qc_writes_bcftools_stats(tmp_path):
     stats = (outdir / "sample.vcf.gz.vcfstats.txt").read_text(encoding="utf-8")
     assert "number of SNPs:\t2" in stats
     assert "number of indels:\t1" in stats
-
-
-def test_vcf_qc_requires_input():
-    with pytest.raises(WGSExtractError, match="--input is required"):
-        run_wgsextract("qc", "vcf")
 
 
 @needs_tools("bcftools")

@@ -22,7 +22,6 @@ from tests import htslib_helpers
 from tests.disk_volumes import GIB, Volumes
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fast_htslib_queries import install_fast_htslib_queries
-from tests.fat_volume import exfat_volume as exfat_volume
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -499,6 +498,7 @@ def test_small_long_read_realign_fits_under_a_gib_of_free_space(
 
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("short", [None, "scratch", "output"])
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_long_read_cram_realign_budgets_its_spills_and_cram_output(
     capsys, monkeypatch, tmp_path, volumes, folders, short
 ):

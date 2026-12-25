@@ -5,11 +5,15 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
+from tests._vcf_cli_helpers import fast_run_wgsextract
 from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB
 from tests.fakes.gpu import set_gpus
@@ -59,13 +63,16 @@ from tests.test_deepvariant import (
 from tests.test_deepvariant import (
     ultima_gpu as ultima_gpu,
 )
+from wgsextract_cli.api._specs.call_variants import VcfDeepvariantParams
 from wgsextract_cli.commands.call import deepvariant
+from wgsextract_cli.commands.call.deepvariant_readiness import deepvariant_items
 from wgsextract_cli.core import (
     native_deepvariant,
     parabricks,
 )
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.readiness.model import INCOMPATIBLE, RUNNABLE
 from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
@@ -454,6 +461,162 @@ def test_gpu_with_deepvariant_native_off_runs_parabricks_719(
     assert linux_native.deepvariant.runs("wgse-deepvariant run") == []
 
 
+@pytest.mark.parametrize("gpu", [False, True], ids=["google", "parabricks"])
+@pytest.mark.parametrize("read_type", ["CCS", "SUBREAD", "explicit-CLR"])
+def test_3060_container_pacbio_model(dv, monkeypatch, ram, gpu, read_type):
+    monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
+    host = None
+    if gpu:
+        ram(128 * 10**9)
+        host = FakeParabricks(dv.tmp / "gpu", parabricks.DEFAULT_IMAGE)
+        monkeypatch.setenv("PATH", f"{host.bin}{os.pathsep}{os.environ['PATH']}")
+        clear_tool_caches()
+    hifi = read_type == "CCS"
+    dv.sample = other_sample(dv, HIFI if hifi else CLR)
+    options = ["--gpu"] if gpu else []
+    pacbio = read_type == "explicit-CLR"
+    if pacbio:
+        options.append("--pacbio")
+    params = VcfDeepvariantParams(input=Path(dv.sample.bam), gpu=gpu, pacbio=pacbio)
+
+    if hifi:
+        call(dv, *options)
+        if host:
+            ((tool, args),) = host.runs()
+            assert tool == "deepvariant"
+            assert "--mode" in args and args[args.index("--mode") + 1] == "pacbio"
+        else:
+            (plan,) = dv.deepvariant.runs("run_deepvariant")
+            assert plan["opts"]["model_type"] == "PACBIO"
+        (backend,) = [
+            item
+            for item in deepvariant_items(params, dv.sample.ref)
+            if item.kind == "backend"
+        ]
+        assert (backend.status, backend.evidence["model_type"]) == (RUNNABLE, "PACBIO")
+    else:
+        with pytest.raises(WGSExtractError, match="no model for CLR"):
+            call(dv, *options)
+        assert (host.runs() if host else dv.docker.runs()) == []
+        items = deepvariant_items(params, dv.sample.ref)
+        (failure,) = [item for item in items if item.status == INCOMPATIBLE]
+        assert "no model for CLR" in failure.detail
+        assert not any(item.kind == "backend" for item in items)
+
+
+@pytest.mark.parametrize(
+    ("groups", "found"),
+    [
+        (["READTYPE=CCS", ""], "READTYPE CCS, and some name none"),
+        ([""], "name no READTYPE"),
+        (["READTYPE=UNKNOWN"], "name no READTYPE"),
+    ],
+)
+def test_3060_pacbio_model_needs_every_read_group_to_say_hifi(
+    dv, monkeypatch, groups, found
+):
+    monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
+    header = "\n".join(
+        f"@RG\tID:rg{i or ''}\tSM:S\tPL:PACBIO" + (f"\tDS:{ds}" if ds else "")
+        for i, ds in enumerate(groups)
+    )
+    dv.sample = other_sample(dv, header)
+
+    with pytest.raises(WGSExtractError, match=found) as error:
+        call(dv)
+    assert "--pacbio" in str(error.value)
+    assert dv.docker.runs() == []
+
+    call(dv, "--pacbio")  # the user's choice
+    (plan,) = dv.deepvariant.runs("run_deepvariant")
+    assert plan["opts"]["model_type"] == "PACBIO"
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        ["PACBIO\tDS:READTYPE=CCS", "PACBIO\tDS:READTYPE=SUBREAD"],
+        ["PACBIO\tDS:READTYPE=CCS;BINDINGKIT=1 READTYPE=SUBREAD;X=1"],
+        ["PACBIO\tDS:READTYPE=SUBREAD;X=1 READTYPE=CCS"],
+        ["PACBIO", "PACBIO\tDS:READTYPE=SUBREAD"],
+        ["ILLUMINA", "PACBIO\tDS:READTYPE=SUBREAD"],
+        # Detected as Illumina: the subread group names no platform.
+        ["ILLUMINA", "\tDS:READTYPE=SUBREAD"],
+    ],
+)
+@pytest.mark.parametrize("option", [None, "--pacbio", "--model-type=PACBIO", "--wes"])
+@pytest.mark.parametrize("override", [None, "Illumina", "PacBio"])
+def test_3060_nothing_overrides_clr_read_groups(
+    dv, monkeypatch, groups, option, override
+):
+    monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
+    header = "\n".join(
+        f"@RG\tID:rg{i or ''}\tSM:S\tPL:{group}".replace("\tPL:\t", "\t")
+        for i, group in enumerate(groups)
+    )
+    dv.sample = other_sample(dv, header)
+    if override:
+        fast_run_wgsextract(
+            "library", "facts", "set", "--input", dv.sample.bam, "--platform", override
+        )  # fmt: skip
+    refusal = "READTYPE=SUBREAD.*no model for CLR"
+    with pytest.raises(WGSExtractError, match=refusal):
+        call(dv, *([option] if option else []))
+    assert dv.docker.runs() == []
+
+    name, _, value = (option or "").removeprefix("--").partition("=")
+    params = VcfDeepvariantParams(
+        input=Path(dv.sample.bam),
+        **({name.replace("-", "_"): value or True} if option else {}),
+    )
+    # contract: `tools ready` and the reference-free early checks refuse too.
+    for ref in (dv.sample.ref, None):
+        (item,) = [
+            i for i in deepvariant_items(params, ref) if i.status == INCOMPATIBLE
+        ]
+        assert "no model for CLR" in item.detail
+    with pytest.raises(WGSExtractError, match=refusal):
+        deepvariant._gpu_model(params)
+
+
+@pytest.mark.parametrize("option", [None, "--pacbio"])
+def test_3060_an_illumina_override_does_not_hide_clr_reads(dv, monkeypatch, option):
+    monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
+    dv.sample = other_sample(dv, CLR)
+    fast_run_wgsextract(
+        "library", "facts", "set", "--input", dv.sample.bam, "--platform", "Illumina"
+    )
+    with pytest.raises(WGSExtractError, match="no model for CLR"):
+        call(dv, *([option] if option else []))
+    assert dv.docker.runs() == []
+
+
+def test_3060_pacbio_checkpoint_skips_installed_native_build(linux_native):
+    dv = linux_native
+    dv.sample = other_sample(dv, HIFI)
+    model = dv.tmp / "pb.ckpt"
+    model.with_suffix(".ckpt.index").write_text("weights", encoding="utf-8")
+    # A custom checkpoint selects Google's runner, even with native installed.
+    params = VcfDeepvariantParams(input=Path(dv.sample.bam), checkpoint=model)
+    (backend,) = [
+        item
+        for item in deepvariant_items(params, dv.sample.ref)
+        if item.kind == "backend"
+    ]
+    assert (backend.name, backend.status, backend.evidence["model_type"]) == (
+        "Google's DeepVariant image",
+        RUNNABLE,
+        "PACBIO",
+    )
+    call(dv, "--checkpoint", str(model))
+    (plan,) = dv.deepvariant.runs("run_deepvariant")
+    assert (plan["opts"]["model_type"], plan["opts"]["customized_model"]) == (
+        "PACBIO",
+        str(model),
+    )
+    assert dv.deepvariant.runs("wgse-deepvariant run") == []
+
+
 def test_a_busy_gpu_stops_wgse_deepvariant_before_call_variants_719(linux_native):
     set_gpus(linux_native.gpus, (24_576, 24_576 - 2_048))
     with pytest.raises(WGSExtractError, match="free memory on GPU 0"):
@@ -637,8 +800,44 @@ def test_arm_refuses_emulation_before_reading_input(arm64, engine, image, messag
     assert arm64.docker.runs() == []
 
 
+@pytest.fixture
+def _native_launch_timings(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Correlate slow launches with the remote supervisor's monotonic trace."""
+    start = time.monotonic()
+    launches: list[str] = []
+    item = request.node
+    assert isinstance(item, pytest.Item)
+    init = subprocess.Popen.__init__
+
+    def timed_init(
+        process: subprocess.Popen[Any], args: Any, *a: Any, **kw: Any
+    ) -> None:
+        executable = args[0] if isinstance(args, (list, tuple)) else args
+        name = Path(os.fsdecode(executable)).name
+        before = time.monotonic()
+        try:
+            init(process, args, *a, **kw)
+        finally:
+            line = f"{before:.6f} {name} launch {time.monotonic() - before:.6f}s"
+            launches.append(line)
+            item.add_report_section("call", "process launch", line)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", timed_init)
+    yield
+    elapsed = time.monotonic() - start
+    if elapsed >= 5:
+        item.warn(
+            pytest.PytestWarning(
+                f"Native image test took {elapsed:.3f}s from {start:.6f}:\n"
+                + "\n".join(launches)
+            )
+        )
+
+
 def test_arm_runs_the_native_image_past_its_entrypoint_and_local_launchers(
-    arm64, monkeypatch
+    _native_launch_timings, arm64, monkeypatch
 ):
     """Community ARM images' entrypoints auto-select INT8/BF16 models, and a
     run_deepvariant on PATH isn't audited: each stage runs its own binary in
@@ -708,3 +907,46 @@ def test_arm_run_reports_the_deepvariant_preflight(arm64, caplog):
     assert "Preflight deepvariant" in caplog.text
     assert "DeepVariant WGS uses sequential stages" in caplog.text
     assert "postprocess_variants: 4 workers" in caplog.text
+
+
+@pytest.mark.parametrize("cram", [False, True], ids=["bam", "cram"])
+def test_1120_native_region_works_in_an_output_folder_with_spaces(
+    linux_native, monkeypatch, cram
+):
+    """wgse-deepvariant splits --regions on spaces, its BED's folder included."""
+    sample = linux_native.sample
+    monkeypatch.chdir(Path(sample.ref).parent)
+    sample.ref = Path(sample.ref).name  # the run changes folder
+    linux_native.out = linux_native.tmp / "my results"
+    reads = Path(sample.cram if cram else sample.bam).name
+    call(linux_native, "--region", "chr1:900-1600", reads=reads, threads="2")
+    assert (
+        vcf_calls(linux_native.out / "s_snp.indel.deepvariant.vcf.gz") == sample.calls
+    )
+    assert not (linux_native.out / deepvariant.WORK_DIRECTORY).exists()
+
+
+HIFI = "@RG\tID:rg\tSM:S\tPL:PACBIO\tDS:READTYPE=CCS"
+CLR = "@RG\tID:rg\tSM:S\tPL:PACBIO\tDS:READTYPE=SUBREAD"
+
+
+@pytest.mark.parametrize("host", ["linux_native", "mac_native"])
+@pytest.mark.parametrize("reads", [HIFI, CLR], ids=["hifi", "clr"])
+def test_1120_native_build_refuses_detected_pacbio_reads(request, host, reads):
+    """Without a model option, PacBio reads got the short-read WGS model."""
+    dv = request.getfixturevalue(host)
+    sample = other_sample(dv, reads)
+    with pytest.raises(WGSExtractError, match="PacBio.*short-read"):
+        call(dv, reads=sample.bam)
+    assert dv.deepvariant.stages() == []
+    assert not (dv.out / deepvariant.WORK_DIRECTORY).exists()
+
+
+def test_1120_ready_reports_detected_pacbio_reads(linux_native):
+    sample = other_sample(linux_native, HIFI)
+    items = deepvariant_items(
+        VcfDeepvariantParams(input=Path(sample.bam)), str(sample.ref)
+    )
+    refused = [item for item in items if item.status == INCOMPATIBLE]
+    assert [item.name for item in refused] == ["reads' platform"]
+    assert "PacBio" in refused[0].detail

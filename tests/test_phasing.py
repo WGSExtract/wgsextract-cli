@@ -1042,8 +1042,15 @@ def test_short_reads_get_a_warning_and_no_longphase(aligned, tmp_path):
     )
 
     if get_tool_path("longphase"):
-        with pytest.raises(api.CommandFailed, match="LongPhase phases Nanopore or"):
-            _phase((illumina, ref), tmp_path, phaser="longphase")
+        from wgsextract_cli.core.native_support import tool_unsupported_reason
+
+        if reason := tool_unsupported_reason("longphase"):
+            with pytest.raises(api.CommandFailed) as error:
+                _phase((illumina, ref), tmp_path, phaser="longphase")
+            assert str(error.value) == reason
+        else:
+            with pytest.raises(api.CommandFailed, match="LongPhase phases Nanopore or"):
+                _phase((illumina, ref), tmp_path, phaser="longphase")
     result = _phase((illumina, ref), tmp_path)
     assert result.metrics["phaser"] == "whatshap"
     assert [w.code for w in result.warnings] == ["short_read_phasing"]
@@ -1317,8 +1324,16 @@ def test_several_regions_are_tagged_and_nothing_else(aligned, tmp_path, phaser):
     }
 
 
-def test_2642_phasing_threads_and_piped_whatshap_sort(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("version", "sort_threads"), [("1.25", 6), ("1.24", 1)])
+def test_2642_phasing_threads_and_piped_whatshap_sort(
+    tmp_path, monkeypatch, version, sort_threads
+):
     from wgsextract_cli.commands.call import phasing
+    from wgsextract_cli.core import dependency_checks
+
+    monkeypatch.setattr(
+        dependency_checks, "get_tool_version", lambda _tool: f"bcftools {version}"
+    )
 
     def effective_bcftools_threads(cmd: list[str]) -> int:
         return 1 + int(cmd[cmd.index("--threads") + 1]) if "--threads" in cmd else 1
@@ -1374,8 +1389,8 @@ def test_2642_phasing_threads_and_piped_whatshap_sort(tmp_path, monkeypatch):
     assert "concat" in merge_stages[0] and "-Ou" in merge_stages[0]
     assert "sort" in merge_stages[1] and merge_stages[1][-1] == "-"
     assert effective_bcftools_threads(merge_stages[0]) == 2
-    assert effective_bcftools_threads(merge_stages[1]) == 6
-    assert sum(effective_bcftools_threads(s) for s in merge_stages) == 8
+    # bcftools sort has no --threads before 1.25 (#3049).
+    assert effective_bcftools_threads(merge_stages[1]) == sort_threads
     assert not (tmp_path / "concat.bcf").exists()
 
 
@@ -1701,8 +1716,13 @@ phasing.haplotag('whatshap', sys.argv[1], sys.argv[2], sys.argv[3],
         )  # fmt: skip
         try:
             deadline = time.monotonic() + 15
-            # All real preparation tools have exited before the fake writes this marker.
-            while not marker.is_file():
+            # Opening the marker precedes writing its path. Wait for the reported
+            # staged file, not just the empty marker, before killing its writer.
+            while True:
+                if marker.is_file():
+                    reported = marker.read_text(encoding="utf-8")
+                    if reported and Path(reported).is_file():
+                        break
                 if proc.poll() is not None or time.monotonic() > deadline:
                     pytest.fail("haplotag did not reach its private output stage")
                 time.sleep(0.01)

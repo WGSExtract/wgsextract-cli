@@ -25,7 +25,7 @@ from wgsextract_cli.core.raw.cfasta_ancestry import decode_biallelic_dosage
 from wgsextract_cli.core.raw.reader import ConsensusFastaReader
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.roh_regions import bare
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 
 _DEFAULT_SOMALIER_DEPTH = 20
@@ -180,8 +180,10 @@ def resolve_relate_reference(
         resolve_ref_for_cfa(ref, item_path) if item_kind == "cfasta" else None
     )
     if not fasta or not Path(fasta).is_file():
-        raise WGSExtractError(
-            f"--ref is required for {item_path}: the reference FASTA it was aligned or called against."
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            f"ancestry relate on {item_path}", input_path=item_path, ref=ref
         )
     guard_reference = item_kind == "cfasta" and guards_reference_reads()
     cache_key = (fasta, guard_reference)

@@ -11,17 +11,28 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import zipfile
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 
 from scripts import ci_certify, ci_certify_remote_worker
+from scripts.ci_certifications import MACOS_CERTIFIER_INPUTS
 from scripts.ci_certify import HeadSelection, host_platform
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
+from tests.ci_certify_helpers import build_tree
+from tests.ci_supervisor_trace import (
+    _snapshot,
+    supervisor_diagnostics,
+    traced_child,
+    traced_supervisor,
+)
 
 CI_POLICY = True
 
@@ -220,12 +231,15 @@ def transport(
     remote_environment: dict[str, str] | None = None,
     result_extra: dict[str, Any] | None = None,
     comments: list[str] | None = None,
+    changed_input: str = "",
+    then_native: bool = False,
 ) -> tuple[list[dict[str, str]], list[str]]:
     popen = subprocess.Popen
     statuses: list[dict[str, str]] = []
     locks: list[str] = []
 
     def boundary(command: list[str], *args: Any, **kwargs: Any) -> Any:
+        nonlocal layer
         output = ""
         exit_code = 0
         if command[0] == "ssh":
@@ -269,8 +283,12 @@ def transport(
                 "layer": layer,
                 "state": state,
             }
+            if layer == "macos-arm64" and result_extra is None:
+                result.update(pytest_count=123, duration_s=45)
             if result_extra:
                 result.update(result_extra)
+            if streaming and then_native:
+                layer = "macos-arm64"
             output = "live remote test output\n"
             if not disconnect:
                 output += RESULT + json.dumps(result) + "\n"
@@ -297,7 +315,10 @@ def transport(
                 **kwargs,
             )
         elif command[0] == "gh":
-            if "comment" in command:
+            if "/git/trees/" in command[2]:
+                changed = changed_input if pr["head"]["sha"] in command[2] else ""
+                output = json.dumps(build_tree(changed))
+            elif "comment" in command:
                 if comments is not None and "--body" in command:
                     comments.append(command[command.index("--body") + 1])
             else:
@@ -361,6 +382,10 @@ def test_972_remote_success_streams_and_posts_local_log_digest(
     assert "live remote test output" in log.read_text(encoding="utf-8")
     assert [status["state"] for status in statuses] == ["pending", "success"]
     assert "mac-fixture" in statuses[-1]["description"]
+    assert (
+        statuses[-1]["target_url"]
+        == f"https://github.com/{REPOSITORY}/compare/{remote_pr['base']['sha']}...{sha}"
+    )
     assert digest in statuses[-1]["description"]
     assert locks == ["lock", "unlock"]
 
@@ -377,6 +402,8 @@ def test_972_remote_success_streams_and_posts_local_log_digest(
         ({"moved_pr": True}, "error"),
         ({"state": "success", "code": 1}, "error"),
         ({"result_platform": "windows-x64"}, "error"),
+        ({"result_extra": {"pytest_count": 0, "duration_s": 0}}, "error"),
+        ({"result_extra": {}}, "error"),
         ({"lock_refused": True}, "error"),
         ({"cleanup_refused": True}, "error"),
         ({"cancel_interrupted": True}, "error"),
@@ -730,21 +757,25 @@ def test_1495_refuses_repository_local_public_https_overrides(
     assert "unmodified public HTTPS" in run.stderr
 
 
-def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
+@pytest.mark.parametrize("stop", ["disconnect", "cancel"])
+@pytest.mark.parametrize("separate_group", [False, True])
+def test_972_disconnect_reaps_remote_test_children(
+    tmp_path: Path, stop: str, separate_group: bool
+) -> None:
     if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
         pytest.skip("Remote supervisor integration needs its 30 GiB disk reserve")
     child_script = (
         "import os, subprocess, sys, time; "
         "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], "
-        "start_new_session=os.name != 'nt'); "
+        f"start_new_session=os.name != 'nt' and {separate_group!r}); "
         "print(child.pid, flush=True); time.sleep(300)"
     )
     run_id = "a" * 32
     env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
-    supervisor = [sys.executable, "-u", "-c", SUPERVISOR]
+    supervisor = [sys.executable, "-u", "-c", traced_supervisor(SUPERVISOR)]
 
     def request(identifier: str, script: str) -> str:
-        return json.dumps({"id": identifier, "script": script}) + "\n"
+        return json.dumps({"id": identifier, "script": traced_child(script)}) + "\n"
 
     with subprocess.Popen(
         supervisor,
@@ -758,24 +789,36 @@ def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
         assert process.stdin is not None and process.stdout is not None
         process.stdin.write(request(run_id, child_script))
         process.stdin.flush()
-        pid = int(process.stdout.readline())
-        retry = subprocess.run(
+        test_child = psutil.Process(int(process.stdout.readline()))
+        with subprocess.Popen(
             supervisor,
             env=env,
-            input=request("b" * 32, "print('retry bootstrapped')"),
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
-            timeout=15,
-            check=False,
-        )
-        assert retry.returncode == 2
-        assert "Another remote certification" in retry.stdout
-        assert "retry bootstrapped" not in retry.stdout
-        process.stdin.close()
-        assert process.wait(timeout=15) == 2
+        ) as retry:
+            try:
+                with supervisor_diagnostics(retry, tmp_path):
+                    refused, _ = retry.communicate(
+                        request("b" * 32, "print('retry bootstrapped')"), timeout=15
+                    )
+            except subprocess.TimeoutExpired:
+                retry.kill()
+                raise
+            assert retry.returncode == 2
+            assert "Another remote certification" in refused
+            assert "retry bootstrapped" not in refused
+        if stop == "disconnect":
+            process.stdin.close()
+        else:
+            control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
+            (control / (run_id + ".cancel")).touch()
+        with supervisor_diagnostics(process, tmp_path):
+            assert process.wait(timeout=15) == 2
         output = process.stdout.read()
-    assert "disconnected" in output
+    assert ("disconnected" if stop == "disconnect" else "cancelled") in output
     control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
     assert (control / (run_id + ".done")).is_file()
     with subprocess.Popen(
@@ -790,31 +833,30 @@ def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
         retry_process.stdin.write(request("c" * 32, "print('retry bootstrapped')"))
         retry_process.stdin.flush()
         assert retry_process.stdout.readline().strip() == "retry bootstrapped"
-        assert retry_process.wait(timeout=15) == 0
-    if sys.platform == "win32":
-        rows = subprocess.check_output(
-            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-            text=True,
-            encoding="utf-8",
+        with supervisor_diagnostics(retry_process, tmp_path):
+            assert retry_process.wait(timeout=15) == 0
+    # Windows can give the dead child's PID to the next process, even to a tool
+    # started to look it up (#3055), so compare the process and not just its PID.
+    with suppress(psutil.NoSuchProcess):
+        assert (
+            not test_child.is_running() or test_child.status() == psutil.STATUS_ZOMBIE
         )
-        assert f'"{pid}"' not in rows
-    else:
-        status = subprocess.run(
-            ["ps", "-o", "stat=", "-p", str(pid)],
-            text=True,
-            encoding="utf-8",
-            stdout=subprocess.PIPE,
-            check=False,
-        )
-        assert not status.stdout.strip() or status.stdout.strip().startswith("Z")
 
 
-def test_remote_worker_emits_pytest_count_and_duration(
+@pytest.mark.parametrize(
+    ("layer", "workers"), [("generic", "1"), ("generic", "auto"), ("macos-arm64", "1")]
+)
+def test_remote_worker_reports_full_selection_despite_inherited_pytest_options(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    layer: str,
+    workers: str,
 ) -> None:
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k test_one")
     suite = tmp_path / "test_worker_timing.py"
     suite.write_text(
         "def test_one():\n    assert True\n\ndef test_two():\n    assert True\n",
@@ -846,25 +888,19 @@ def test_remote_worker_emits_pytest_count_and_duration(
         "validate_environments",
         lambda environments: None,
     )
+    commands = [
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(suite)]
+    ]
     monkeypatch.setattr(
-        ci_certify_remote_worker,
-        "generic_commands",
-        lambda head: [
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                str(suite),
-            ]
-        ],
+        ci_certify_remote_worker, "generic_commands", lambda _: commands
+    )
+    monkeypatch.setattr(
+        ci_certify_remote_worker, "platform_commands", lambda *args, **kwargs: commands
     )
     monkeypatch.setattr(
         sys,
         "argv",
-        ["ci_certify_remote_worker.py", sha, base, "generic", platform, "1"],
+        ["ci_certify_remote_worker.py", sha, base, layer, platform, workers],
     )
 
     code = ci_certify_remote_worker.main()
@@ -885,7 +921,7 @@ def test_remote_worker_emits_pytest_count_and_duration(
     ("alias", "platform", "pytest_count", "duration_s"),
     [
         ("mac-fixture", "macos-arm64", 123, 45),
-        ("mac-fixture", "macos-arm64", 0, 0),
+        ("windows-fixture", "windows-x64", 0, 0),
         ("long-remote-certification-host-alias-001", "windows-x64", 999999, 123456),
     ],
 )
@@ -951,12 +987,13 @@ def test_remote_layer_falls_back_when_timing_fields_absent_or_invalid(
     statuses, locks = transport(
         monkeypatch,
         remote_pr,
+        layer="generic",
         result_extra=result_extra,
         comments=comments,
     )
-    certify(remote_pr)
+    certify(remote_pr, generic=True)
     sha = remote_pr["head"]["sha"]
-    log = Path("out/certify") / sha / "remote-mac-fixture/macos-arm64/run.log"
+    log = Path("out/certify") / sha / "remote-mac-fixture/generic/run.log"
     digest = hashlib.sha256(log.read_bytes()).hexdigest()
     expected = f"mac-fixture sha256:{digest}"
 
@@ -964,7 +1001,7 @@ def test_remote_layer_falls_back_when_timing_fields_absent_or_invalid(
     assert statuses[-1]["description"] == expected
     assert len(statuses[-1]["description"]) <= 140
     assert len(comments) == 1
-    assert f"macos-arm64: {expected} (log `{log}`)" in comments[0]
+    assert f"generic: {expected} (log `{log}`)" in comments[0]
     assert locks == ["lock", "unlock"]
 
 
@@ -1004,6 +1041,8 @@ def test_2803_remote_host_rejects_invalid_mem_lease(
 def test_2820_remote_native_worker_refuses_go_gap_before_tests_or_setup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prepared_only: bool
 ) -> None:
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr("platform.machine", lambda: "x86_64")
     monkeypatch.chdir(tmp_path)
 
     def git(*args: str) -> str:
@@ -1147,3 +1186,345 @@ def test_2820_optional_only_native_layer_refuses_go_gap_before_tests(
     message = str(caught.value)
     assert "Offline daemon Go module cache" in message
     assert "reference" not in message
+
+
+@pytest.mark.parametrize(
+    ("modern", "workers", "lease_cores", "expected"),
+    [
+        (False, None, None, "4"),
+        (True, None, None, "None"),
+        (False, 2, None, "2"),
+        (True, 2, None, "2"),
+        (True, None, "6", "None"),
+        (False, None, "6", "4"),
+        (True, 2, "6", "2"),
+        (True, None, "8", "6"),
+    ],
+)
+def test_2977_bootstrap_negotiates_worker_count_with_checked_out_head(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    modern: bool,
+    workers: int | None,
+    lease_cores: str | None,
+    expected: str,
+) -> None:
+    home = tmp_path / "home"
+    checkout = home / "src/wgsextract-cli/scratch/certify-head"
+    (checkout / "scripts").mkdir(parents=True)
+    worker = checkout / "scripts/ci_certify_remote_worker.py"
+    worker.write_text(
+        ("AUTO_WORKERS_PROTOCOL = 1\n" if modern else "")
+        + "import argparse\np=argparse.ArgumentParser()\n"
+        + "for name in ('sha','base','layer','platform'): p.add_argument(name)\n"
+        + (
+            "p.add_argument('workers',type=lambda x: None if x=='auto' else int(x))\n"
+            if modern
+            else "p.add_argument('workers',type=int)\n"
+        )
+        + "print(p.parse_args().workers)\n",
+        encoding="utf-8",
+    )
+    # What the resource coordinator exports with a 2 GiB lease.
+    leased = {
+        "PYTEST_XDIST_AUTO_NUM_WORKERS": "6",
+        "COMPUTE_LEASE_CORES": lease_cores,
+        "COMPUTE_LEASE_MEM": "2048",
+    }
+    for name, value in leased.items():
+        monkeypatch.delenv(name, raising=False)
+        if lease_cores and value:
+            monkeypatch.setenv(name, value)
+    run_worker_bootstrap(home, monkeypatch, "generic", workers)
+    assert capsys.readouterr().out.strip().endswith(expected)
+
+
+@pytest.mark.parametrize("layer", ["macos/mimalloc/build", "macos-arm64"])
+def test_mac_worker_ignores_checkout_stdlib_shadows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    layer: str,
+) -> None:
+    home = tmp_path / "home"
+    checkout = home / "src/wgsextract-cli/scratch/certify-head"
+    (checkout / "scripts").mkdir(parents=True)
+    for path in MACOS_CERTIFIER_INPUTS:
+        if path.endswith(".py"):
+            shutil.copyfile(path, checkout / path)
+    for directory in (checkout, checkout / "scripts"):
+        (directory / "argparse.py").write_text(
+            "raise RuntimeError('checkout argparse loaded')\n", encoding="utf-8"
+        )
+    monkeypatch.setenv("PYTHONPATH", str(checkout))
+    run_worker_bootstrap(home, monkeypatch, layer, 2, "--help")
+    assert "usage:" in capsys.readouterr().out
+
+
+def run_worker_bootstrap(
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    layer: str,
+    workers: int | None,
+    *extra: str,
+) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(home)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda _path: SimpleNamespace(free=40 * 1024**3)
+    )
+    monkeypatch.setattr(
+        shutil, "which", lambda name: name if layer.startswith("macos") else None
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda args, **kw: (
+            "https://github.com/WGSExtract/wgsextract-cli.git"
+            if "ls-remote" in args
+            else "head"
+            if "rev-parse" in args
+            else ""
+        ),
+    )
+    real_run = subprocess.run
+
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if args[0] == "git":
+            return subprocess.CompletedProcess(args, 1 if "--get-regexp" in args else 0)
+        result = real_run(
+            [sys.executable, *args[args.index("python") + 1 :], *extra],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        assert result.returncode == 0, result.stderr
+        print(result.stdout)
+        return result
+
+    monkeypatch.setattr(subprocess, "run", run)
+    request = {
+        "sha": "head",
+        "base": "head",
+        "layer": layer,
+        "platform": "macos-arm64" if layer.startswith("macos") else "linux-x64",
+        "workers": workers,
+    }
+    with pytest.raises(SystemExit) as stopped:
+        exec(BOOTSTRAP, {"request": request})
+    assert stopped.value.code == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process identity")
+def test_3010_exited_child_pid_reuse_is_not_signalled(tmp_path: Path) -> None:
+    if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
+        pytest.skip("Remote supervisor integration needs its 30 GiB disk reserve")
+    ready = tmp_path / "ps-ready"
+    record = tmp_path / "child-row"
+    with subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(300)"],
+        start_new_session=True,
+    ) as unrelated:
+        try:
+            fake_ps = tmp_path / "ps"
+            fake_ps.write_text(
+                f"#!{sys.executable}\n"
+                "import os, pathlib, subprocess\n"
+                f"record = pathlib.Path({str(record)!r})\n"
+                "if record.exists():\n"
+                "    pid, parent, group, state, started = record.read_text().split(maxsplit=4)\n"
+                "    started = 'different birth time'\n"
+                f"    print(pid, 1, {unrelated.pid}, state, started)\n"
+                "else:\n"
+                f"    rows = subprocess.check_output([{shutil.which('ps')!r}, '-axo', "
+                "'pid=,ppid=,pgid=,stat=,lstart='], text=True)\n"
+                "    for row in rows.splitlines():\n"
+                "        pid, parent, group, state, started = row.split(maxsplit=4)\n"
+                "        if int(parent) == os.getppid() and int(pid) != os.getpid():\n"
+                "            record.write_text(row)\n"
+                "            print(row)\n"
+                f"    pathlib.Path({str(ready)!r}).touch()\n",
+                encoding="utf-8",
+            )
+            fake_ps.chmod(0o755)
+            script = (
+                "import pathlib, time\n"
+                f"while not pathlib.Path({str(ready)!r}).exists(): time.sleep(0.01)\n"
+                "time.sleep(0.2)\n"
+                "print('child finished', flush=True)\n"
+            )
+            run_id = "e" * 32
+            with subprocess.Popen(
+                [sys.executable, "-u", "-c", SUPERVISOR],
+                env={
+                    **os.environ,
+                    "HOME": str(tmp_path),
+                    "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+                },
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+            ) as process:
+                assert process.stdin is not None and process.stdout is not None
+                process.stdin.write(json.dumps({"id": run_id, "script": script}) + "\n")
+                process.stdin.flush()
+                assert process.stdout.readline().strip() == "child finished"
+                assert process.wait(timeout=15) == 0, process.stdout.read()
+            assert unrelated.poll() is None
+            control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
+            assert (control / (run_id + ".done")).is_file()
+        finally:
+            if unrelated.poll() is None:
+                unrelated.kill()
+            unrelated.wait(timeout=5)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process group cleanup")
+@pytest.mark.parametrize(
+    ("confirmed", "exit_phase"),
+    [(False, "after"), (True, "after"), (True, "loop"), (True, "cleanup")],
+)
+def test_3010_exited_child_group_cleanup_requires_confirmation(
+    tmp_path: Path,
+    confirmed: bool,
+    exit_phase: str,
+) -> None:
+    if shutil.disk_usage(tmp_path).free < 30 * 1024**3:
+        pytest.skip("Remote supervisor integration needs its 30 GiB disk reserve")
+    ready = tmp_path / "descendant-pid"
+    record = tmp_path / "descendant-row"
+    stopped = tmp_path / "descendant-stopped"
+    run_id = "f" * 32
+    done = (
+        tmp_path / "src/wgsextract-cli/out/certify/remote-control" / (run_id + ".done")
+    )
+    fake_ps = tmp_path / "ps"
+    fake_ps.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, subprocess, time\n"
+        f"ready = pathlib.Path({str(ready)!r})\n"
+        f"record = pathlib.Path({str(record)!r})\n"
+        f"phase = {exit_phase!r}\n"
+        f"done = pathlib.Path({str(done)!r})\n"
+        "while not ready.exists() or not ready.read_text(): time.sleep(0.01)\n"
+        f"if record.exists() and not {confirmed!r}:\n"
+        "    print(record.read_text())\n"
+        "else:\n"
+        f"    rows = subprocess.check_output([{shutil.which('ps')!r}, '-axo', "
+        "'pid=,ppid=,pgid=,stat=,lstart='], text=True)\n"
+        "    table = {row.split()[0]: row for row in rows.splitlines()}\n"
+        "    row = table.get(ready.read_text())\n"
+        "    if not record.exists():\n"
+        "        pid, parent, rest = row.split(maxsplit=2)\n"
+        # In both race cases the supervisor already saw the direct child
+        # in an earlier snapshot, before the grandchild appeared.
+        "        prior = record.with_suffix('.prior')\n"
+        "        if phase != 'after' and not prior.exists():\n"
+        "            print(table[parent])\n"
+        "            prior.touch()\n"
+        "            if phase == 'cleanup': done.with_suffix('.cancel').touch()\n"
+        "            raise SystemExit\n"
+        # During cleanup the grandchild is already reparented, so only
+        # signalling the previously observed child's group can stop it.
+        "        if phase == 'cleanup': rows = rows.replace(row, f'{pid} 1 {rest}')\n"
+        "        record.write_text(row)\n"
+        # Hold this snapshot until the direct child has exited but cannot
+        # yet be reaped by the supervisor, which is waiting for our output.
+        "        if phase != 'after':\n"
+        f"            while not subprocess.check_output([{shutil.which('ps')!r}, '-o', "
+        "'stat=', '-p', parent], text=True).strip().startswith('Z'): time.sleep(0.01)\n"
+        "    elif row is None or row.split()[3].startswith('Z'):\n"
+        "        assert not done.exists()\n"
+        f"        pathlib.Path({str(stopped)!r}).touch()\n"
+        "    print(rows, end='')\n",
+        encoding="utf-8",
+    )
+    fake_ps.chmod(0o755)
+    # The race cases must also terminate on a broken supervisor that misses
+    # the descendant and writes .done without signalling it.
+    sleeper = (
+        "import pathlib, time\ndeadline = time.monotonic() + 300\n"
+        f"while time.monotonic() < deadline and not pathlib.Path({str(done)!r}).exists(): time.sleep(0.1)"
+        if exit_phase != "after"
+        else "import time; time.sleep(300)"
+    )
+    script = (
+        "import pathlib, subprocess, sys, time\n"
+        f"child = subprocess.Popen([sys.executable, '-c', {sleeper!r}])\n"
+        f"pathlib.Path({str(ready)!r}).write_text(str(child.pid))\n"
+        f"while not pathlib.Path({str(record)!r}).exists(): time.sleep(0.01)\n"
+        "time.sleep(0.2)\n"
+        "print('child finished', flush=True)\n"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-u", "-c", SUPERVISOR],
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+        },
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+    ) as process:
+        assert process.stdin is not None and process.stdout is not None
+        process.stdin.write(json.dumps({"id": run_id, "script": script}) + "\n")
+        process.stdin.flush()
+        if exit_phase == "cleanup":
+            assert "cancelled" in process.stdout.readline()
+        assert process.stdout.readline().strip() == "child finished"
+        code = process.wait(timeout=15)
+        output = process.stdout.read()
+    assert done.exists() is confirmed
+    assert stopped.exists() is confirmed
+    if confirmed:
+        assert code == (2 if exit_phase == "cleanup" else 0), output
+    else:
+        assert code != 0
+        assert "POSIX process-group termination not confirmed" in output
+    status = subprocess.run(
+        [shutil.which("ps") or "ps", "-o", "stat=", "-p", ready.read_text()],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert not status.stdout.strip() or status.stdout.strip().startswith("Z")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process table snapshot")
+@pytest.mark.parametrize("stall", ["launch", "running"])
+def test_3010_timeout_snapshot_does_not_wait_for_stuck_ps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stall: str
+) -> None:
+    release = threading.Event()
+    killed = threading.Event()
+
+    class StuckPs:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            if stall == "launch":
+                release.wait()
+
+        def poll(self) -> None:
+            return None
+
+        def kill(self) -> None:
+            killed.set()
+
+    monkeypatch.setattr(subprocess, "Popen", StuckPs)
+    try:
+        note = _snapshot(os.getpid(), tmp_path)
+        assert "snapshot timed out" in note
+        if stall == "launch":
+            assert not killed.is_set()
+    finally:
+        release.set()
+    assert killed.wait(10)

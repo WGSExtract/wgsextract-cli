@@ -27,8 +27,8 @@ from wgsextract_cli import api
 from wgsextract_cli.commands.inspect.sequencing import screen_sequencing
 from wgsextract_cli.commands.reads import _yfull as _extract_yfull
 from wgsextract_cli.core import process_registry, wes_regions, yfull_realign
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.ref_library import assets
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.wes_regions import (
     WesScreen,
@@ -303,8 +303,32 @@ def library(tmp_path, monkeypatch):
     folder = tmp_path / "lib"
     folder.mkdir()
     (folder / "xgen_plus_spikein.GRCh38.bed").write_text(EXOME_BED, encoding="utf-8")
-    monkeypatch.setattr(assets, "resolve_reference_library", lambda *_: str(folder))
+    # The setting, not a fake lookup: a module first imported during the test
+    # would keep the fake (#2825).
+    monkeypatch.setitem(settings, "reference_library", str(folder))
     return folder
+
+
+def test_2825_library_fixture_leaves_no_fake_in_modules_imported_under_it(
+    library, tmp_path, monkeypatch
+):
+    """A product module first imported while a test runs keeps whatever its
+    from-imports find, so a fake library lookup outlived the test that made it
+    and sent later N-count lookups in that worker to a deleted folder."""
+    from wgsextract_cli.core import alignment
+    from wgsextract_cli.core.alignment import ncounts as imported
+
+    # Undone after the test, so other tests keep the module they imported.
+    monkeypatch.delitem(sys.modules, imported.__name__)
+    monkeypatch.delattr(alignment, "ncounts")
+    from wgsextract_cli.core.alignment import ncounts
+
+    assert ncounts is not imported
+    assert ncounts.resolve_reference_library() == str(library)
+
+    later = tmp_path / "later"
+    monkeypatch.setitem(settings, "reference_library", str(later))
+    assert ncounts.resolve_reference_library() == str(later)
 
 
 def _names(bam) -> set[str]:
@@ -566,6 +590,7 @@ def test_t2t_input_has_its_y_and_mt_extracted_without_realigning(tmp_path):
 
 
 @needs_tools("bwa", "samtools")
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_other_builds_y_and_mt_reads_are_realigned_to_t2t(tmp_path, monkeypatch):
     rng = random.Random(3)
     seqs = {c: "".join(rng.choice("ACGT") for _ in range(3000)) for c in CONTIGS}

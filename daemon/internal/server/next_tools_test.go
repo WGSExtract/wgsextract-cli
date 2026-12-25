@@ -52,7 +52,7 @@ func TestHandleNextToolsStreamsNDJSONProgress(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs/deps-job-1/events":
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("event: progress\ndata: {\"type\":\"progress\",\"stage\":\"probe\",\"step\":\"mandatory\",\"message\":\"Checking mandatory tools (3/6)\",\"fraction\":0.5}\n\n"))
+			_, _ = w.Write([]byte("event: progress\ndata: {\"type\":\"progress\",\"stage\":\"probe\",\ndata: \"step\":\"mandatory\",\"message\":\"Checking mandatory tools (3/6)\",\"fraction\":0.5}\n\n"))
 			_, _ = w.Write([]byte("event: progress\ndata: {\"type\":\"progress\",\"stage\":\"probe\",\"step\":\"optional\",\"message\":\"Checking optional tools (6/6)\",\"fraction\":1.0}\n\n"))
 			_, _ = w.Write([]byte("event: status\ndata: {\"type\":\"status\",\"status\":\"succeeded\"}\n\n"))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs":
@@ -171,5 +171,32 @@ func TestHandleNextToolsStreamsNDJSONProgress(t *testing.T) {
 	inv, ok := last["inventory"].(map[string]any)
 	if !ok || inv["status"] != "ok" {
 		t.Fatalf("unexpected inventory in complete event: %+v", last["inventory"])
+	}
+}
+
+func Test2969ExtractToolVersion(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"Unknown", ""},
+		{"Python 3.12.16", "3.12.16"},
+		{"bsdtar 3.7.4 - libarchive 3.7.4", "3.7.4"},
+		{"ExpansionHunter v5.0.0", "5.0.0"},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			if got := extractToolVersion(tc.raw); got != tc.want {
+				t.Fatalf("extractToolVersion(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func Test2969UnknownToolVersionRemainsInstalled(t *testing.T) {
+	entry, ok := normalizeToolEntry(map[string]any{
+		"name": "samtools", "path": "/tools/samtools", "version": "Unknown",
+	}, false, "mandatory")
+	if !ok || entry["status"] != "installed" {
+		t.Fatalf("unknown version must not change availability: %#v", entry)
+	}
+	if _, exists := entry["version"]; exists {
+		t.Fatalf("desktop must receive no version field: %#v", entry)
 	}
 }

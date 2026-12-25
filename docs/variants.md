@@ -99,6 +99,8 @@ A 30x genome trio took about 70 minutes with 8 threads.
   (WGS only, GPU call_variants, published weight hashes checked), or Linux
   x86-64 (`pixi install -e deepvariant`, native 0.4.0, WGS/ONT_R104);
   set `deepvariant_weights` to `wgse-deepvariant-weights-1.10.0`.
+  Windows x64 has an optional CPU-only build for WGS
+  ([setup](windows.md#deepvariant-on-windows-x64)).
   Linux uses CPU or `--gpu` CUDA; `deepvariant_native = "off"` keeps
   Docker/Parabricks;
 - [Parabricks](hardware.md#nvidia-gpus-parabricks) with `--gpu`;
@@ -275,7 +277,7 @@ optional `--vcf-input` BAF/LOH and `--bin-size`, default 10,000 bp) and
 optional `--vcf-input` SNVs for LOH).
 On Linux and macOS, install the optional caller environments with
 `pixi install --locked -e delly`, `-e cnvpytor` or `-e spectre` (or
-`wgsextract tools install delly|cnvpytor|spectre`). WGS Extract finds them in
+`wgsextract tools get delly|cnvpytor|spectre`). WGS Extract finds them in
 those environments; Delly still requires htslib 1.24, while samtools and
 bcftools 1.25 use htslib 1.25.
 ONT/PacBio detection or `--ont`, `--pacbio`, or `--long-read` selects Sniffles
@@ -378,7 +380,7 @@ Extract `pharmcat-pipeline-<version>.tar.gz`
 from [PharmCAT releases](https://github.com/PharmGKB/PharmCAT/releases) into
 `<reference library>/pharmcat` or `pharmcat_directory`; PharmCAT is not on
 conda. `pixi install -e pharmcat` supplies Python/Java/bcftools on macOS,
-Linux and Windows. Input must be GRCh38; gVCFs work. CYP2D6/HLA need reads,
+Linux (x64 and ARM64) and Windows x64. Input must be GRCh38; gVCFs work. CYP2D6/HLA need reads,
 not a VCF: give `health cyp2d6`'s `<stem>.cyp2d6.pharmcat.tsv` and `health hla`'s
 `<stem>.hla.pharmcat.tsv` via repeatable `--outside-call`. They merge into
 `<stem>.outside.tsv`, also picked up on later runs.
@@ -440,6 +442,7 @@ It is not a diagnosis.
 `health cyp2d6` (Cyrius), `health hla` (T1K) and `health repeats`
 (ExpansionHunter) need indexed whole-genome BAM/CRAM (~30x).
 Install `cyrius`, `t1k` or `expansionhunter` explicitly on Linux/macOS.
+Cyrius 1.1.1 also runs natively on Linux ARM64.
 Cyrius is PolyForm Strict: noncommercial only, no distribution/modification;
 it is not bundled. If its index is missing, `health hla --download` explicitly
 allows T1K to download IPD-IMGT/HLA data and build the index at

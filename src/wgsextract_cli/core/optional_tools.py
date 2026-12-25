@@ -1,5 +1,5 @@
 """Each tool's state for ``tools list``, and installing or removing an optional
-tool for ``tools install`` and ``tools remove``.
+tool for ``tools get`` and ``tools remove``.
 
 An optional tool packaged in a Pixi environment of its own (gatk in ``gatk``,
 pbmm2, pbsv and sniffles in ``pacbio``) is installed with
@@ -29,7 +29,10 @@ from typing import Any
 
 from wgsextract_cli.core import managed_binaries, runtime
 from wgsextract_cli.core.managed_binaries import license_fields, managed_binary
-from wgsextract_cli.core.native_support import tool_unsupported_reason
+from wgsextract_cli.core.native_support import (
+    tool_install_unsupported_reason,
+    tool_unsupported_reason,
+)
 from wgsextract_cli.core.pixi_lock import locked_environment_download_bytes
 from wgsextract_cli.core.pixi_tools import (
     can_manage_environments,
@@ -129,11 +132,11 @@ def _managed_jar_path(tool: str) -> Path | None:
 
 
 def installable(tool: str) -> bool:
-    """Whether ``tools install`` can install ``tool``: either a managed JAR tool
+    """Whether ``tools get`` can install ``tool``: either a managed JAR tool
     or a tool with a Pixi environment of its own that this installation can
     manage and whose lockfile doesn't rule this platform out."""
     if tool in MANAGED_JAR_TOOLS or managed_binary(tool):
-        return _unavailable_reason(tool) is None
+        return unavailable_reason(tool) is None
     return (
         own_environment(tool) is not None
         and can_manage_environments()
@@ -141,12 +144,14 @@ def installable(tool: str) -> bool:
     )
 
 
-def _unavailable_reason(tool: str) -> str | None:
+def unavailable_reason(tool: str) -> str | None:
     """Why ``tool`` can't be had on this computer, or None when it can, from
     its environment or from a release the user installs."""
     if tool in platform_unavailable_tools():
         return unavailable_message(tool)
-    reason = unsupported_windows_arm64_tool(tool) or tool_unsupported_reason(tool)
+    reason = unsupported_windows_arm64_tool(tool) or tool_install_unsupported_reason(
+        tool
+    )
     if reason:
         return reason
     no_build = PIXI_TOOL_ENVS.get(tool) and locked_for_platform(tool) is False
@@ -214,8 +219,15 @@ def _format_download_size(size_bytes: int) -> str:
 
 
 def _pixi_host_platform() -> str | None:
-    """Host Pixi platform for lockfile lookups (Windows ARM64 runs win-64 Pixi envs)."""
+    """Native host Pixi platform for lockfile download-size lookups."""
     if sys.platform == "win32":
+        from wgsextract_cli.core.windows_arm64 import (
+            IMAGE_FILE_MACHINE_ARM64,
+            windows_native_machine,
+        )
+
+        if windows_native_machine() == IMAGE_FILE_MACHINE_ARM64:
+            return "win-arm64"
         return "win-64"
     return managed_binaries.host_platform()
 
@@ -247,13 +259,13 @@ def _download_size_for_pixi_env(env: str | None) -> str | None:
 def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
     """A ``check_all_dependencies`` row with what ``tools list`` adds: the
     tool's ``group``, ``status``, Pixi ``environment`` (or ``jartools`` for
-    managed JARs), whether ``tools install`` / ``tools remove`` can act on it,
+    managed JARs), whether ``tools get`` / ``tools remove`` can act on it,
     and a ``note`` saying how to get it otherwise or why it can't be had."""
     tool = str(row["name"])
     jar_spec = MANAGED_JAR_TOOLS.get(tool) if group == "optional" else None
     env = own_environment(tool) if group == "optional" else None
     path = row.get("path")
-    unavailable = None if path or group != "optional" else _unavailable_reason(tool)
+    unavailable = None if path or group != "optional" else unavailable_reason(tool)
     status = INSTALLED if path else UNAVAILABLE if unavailable else MISSING
     if jar_spec is not None:
         managed_jar = _managed_jar_path(tool) if path else None
@@ -374,7 +386,7 @@ def unavailable_row(tool: str) -> dict[str, Any]:
 
 
 def _environment_for(tool: str) -> str:
-    """The Pixi environment ``tools install`` / ``tools remove`` act on for
+    """The Pixi environment ``tools get`` / ``tools remove`` act on for
     ``tool``; a clear error when there is none."""
     if tool in MANDATORY_TOOLS:
         raise UsageError(
@@ -488,19 +500,20 @@ def install(tool: str, *, accept_license: bool = False) -> dict[str, Any]:
 
     require_allowed_tool(tool)
     if spec := MANAGED_JAR_TOOLS.get(tool):
-        if reason := _unavailable_reason(tool):
+        if reason := unavailable_reason(tool):
             raise WGSExtractError(reason)
         return _install_managed_jar(tool, spec)
     if binary := managed_binary(tool):
-        if reason := _unavailable_reason(tool):
+        if reason := unavailable_reason(tool):
             raise WGSExtractError(reason)
         return managed_binaries.install(tool, binary, accept_license=accept_license)
     env = _environment_for(tool)
-    if reason := _unavailable_reason(tool):
+    if reason := unavailable_reason(tool):
         raise WGSExtractError(reason)
     if locked_for_platform(tool) is False:
         raise WGSExtractError(
-            f"No {tool} build is available for {host_label()}. {INSTALL_HINTS[tool]}"
+            f"No Pixi package for {tool} is available for {host_label()}. "
+            f"{INSTALL_HINTS[tool]}"
         )
     tools = environment_tools(env)
     logging.info(
@@ -515,6 +528,14 @@ def install(tool: str, *, accept_license: bool = False) -> dict[str, Any]:
     if not path:
         raise MissingDependencyError(
             f"Installed the Pixi environment '{env}', but {tool} still isn't found."
+        )
+    if reason := tool_unsupported_reason(tool, path):
+        if _from_environment(path, env):
+            raise WGSExtractError(reason)
+        raise WGSExtractError(
+            f"Installed the Pixi environment '{env}', but {path} is found first and "
+            f"can't be used. {reason} To use the installed {tool}, delete that copy "
+            "or take its folder off PATH."
         )
     if hint := PIXI_SETUP_HINTS.get(tool):
         logging.info(f"{tool} is installed; {hint}")
@@ -592,11 +613,13 @@ def _vep_tools(args: argparse.Namespace, *, download: bool) -> list[str]:
 
 
 def _phase_tools(args: argparse.Namespace) -> list[str]:
-    """Without --phaser, WhatsHap unless LongPhase is installed (which it
-    uses for long reads): as ``call phase`` chooses."""
+    """Without --phaser, WhatsHap unless a usable LongPhase is installed (which
+    it uses for long reads): as ``call phase`` chooses."""
     from wgsextract_cli.core.dependencies import get_tool_path
 
-    if getattr(args, "phaser", None) or get_tool_path("longphase"):
+    if getattr(args, "phaser", None):
+        return []
+    if get_tool_path("longphase") and not tool_unsupported_reason("longphase"):
         return []
     return ["whatshap"]
 
@@ -879,5 +902,5 @@ def missing_tools(
         and tool not in unavailable
         and not executable_override(tool, args)
         and not get_tool_path(tool, fresh=fresh)
-        and not _unavailable_reason(tool)
+        and not unavailable_reason(tool)
     ]

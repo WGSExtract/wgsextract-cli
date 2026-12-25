@@ -151,16 +151,19 @@ def _streaming_memory_fits(
                 additional_ram_bytes=additional_ram_bytes,
             )
         assert target is not None
-        aligner, aligner_memory = _short_read_plan(
-            job,
-            target,
-            threads=threads,
-            memory=memory,
-            samblaster=samblaster,
-            reads=reads,
-            read_length=read_length,
-            additional_ram_bytes=additional_ram_bytes,
-        )
+        try:
+            aligner, aligner_memory = _short_read_plan(
+                job,
+                target,
+                threads=threads,
+                memory=memory,
+                samblaster=samblaster,
+                reads=reads,
+                read_length=read_length,
+                additional_ram_bytes=additional_ram_bytes,
+            )
+        except align_cmd.StreamingMemoryUnavailable:
+            return False
         return align_cmd.streaming_mapping_fits(
             target,
             aligner.memory_model,
@@ -537,7 +540,7 @@ def _run_steps(
             read_length=read_length,
             additional_ram_bytes=additional_ram_bytes,
         )
-    elif minimap2 and not job.gpu:
+    elif minimap2 and not job.gpu and not align_cmd.is_long_read(job):
         # Short reads with --aligner minimap2 (--preset sr).
         needs = _minimap2_needs(
             job,
@@ -592,6 +595,7 @@ def _run_steps(
             memory=memory,
         )
         if minimap2:
+            align_cmd.plan_minimap2_index(job, target)
             needs = _minimap2_needs(job, [job.r1], target, threads, memory)
     else:
         disk = _disk_requirements(

@@ -7,25 +7,29 @@ output indexes and dependent cohort SHA-256 bindings on disk in place.
 
 It is scheduled to be deleted in a later release once existing workspaces have
 migrated. No CLI alias, HTTP alias or read-time fallback exists: readers only
-understand current command paths and op names.
+understand current command paths and op names. The CLI's usage errors use the
+same table to name the command that replaced a retired one.
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import itertools
 import json
 import logging
 import math
 import os
 import stat
 import sys
+import time
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path, PurePath
 from types import MappingProxyType
-from typing import Any
+from typing import Any, BinaryIO
 
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.paths import is_reparse_link
 from wgsextract_cli.core.sample_workspace_format import tomllib
 
@@ -39,6 +43,7 @@ from ._command_migration_rewrite import (
     _resolve_exclude_path,
     _resolve_root,
     _resolved_excludes,
+    _rewrite_step_argv,
     _step_journal_needs_migration,
 )
 from ._command_migration_rewrite import (
@@ -48,7 +53,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 15
+MIGRATION_VERSION = 16
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -56,7 +61,15 @@ DIGEST_JOURNAL_FILENAME = "command-migration.digests.jsonl"
 IN_PROGRESS_FILENAME = "command-migration.in-progress.json"
 _AUTO_LOCK_TIMEOUT = 10.0
 _EXPLICIT_LOCK_TIMEOUT = 120.0
-_MAX_MIGRATION_METADATA_BYTES = 10 << 20  # 10 MiB, matches Go config/marker caps
+_MAX_MIGRATION_METADATA_BYTES = 10 << 20  # 10 MiB, matches Go's config cap
+# Earlier releases didn't limit what they wrote, so read more than is written now.
+_MAX_MARKER_READ_BYTES = 64 << 20  # matches Go's maxMigrationMarkerBytes
+_MAX_MARKER_WRITE_BYTES = 8 << 20  # below the 10 MiB earlier releases can read
+_MARKER_READ_ATTEMPTS = 5
+# About 140 bytes each. A dropped digest only means that a cohort still naming
+# that old result has to be pointed at the current file by hand.
+_MAX_MARKER_DIGESTS = 20_000
+_MAX_MARKER_SKIPPED_FILES = 1_000
 
 LEGACY_CUSTOM_EXTRACT = "extract custom"
 LEGACY_LIBRARY_COMMANDS = frozenset(
@@ -203,7 +216,7 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "deps list": "tools list",
         "deps check": "tools check",
         "deps ready": "tools ready",
-        "deps install": "tools install",
+        "deps install": "tools get",
         "deps uninstall": "tools remove",
         "ref needs": "tools needs",
         "ref clair3-onnx": "tools model clair3-onnx",
@@ -232,13 +245,13 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "mygenomes remove": "library remove",
         "mygenomes set": "library set",
         "mygenomes migrate": "library migrate",
-        "sample show": "library facts",
+        "sample show": "library facts show",
         "sample set": "library facts set",
         "sample unset": "library facts unset",
         "sample detect-sex": "library facts detect-sex",
-        "example-genome list": "library examples",
-        "example-genome download": "library examples",
-        "ref test-genome": "library examples",
+        "example-genome list": "library examples list",
+        "example-genome download": "library examples get",
+        "ref test-genome": "library examples list",
         # Phase 4: ref reference-genome verbs
         "ref dense-sa": "ref index",
         "ref verify": "ref check",
@@ -293,6 +306,12 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "vep download": "data get",
         "vep verify": "data check",
         "vep delete": "data remove",
+        # #3074: one verb each for listing, getting and removing. Retired mode
+        # flags (library examples --download, ref index --dense-sa --list, ...)
+        # are resolved by _current_request and _current_argv.
+        "tools install": "tools get",
+        "library facts": "library facts show",
+        "library examples": "library examples list",
     }
 )
 
@@ -319,7 +338,6 @@ RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str | bool]] = MappingProxy
         "bam unalign": {"to": "fastq"},
         "bam to-ubam": {"to": "ubam"},
         "qc multiqc-metrics": {"metrics_only": True},
-        "example-genome download": {"download": True},
         "ref test-genome": {"test_genome": True},
         "ref dense-sa": {"dense_sa": True},
         "ref count-ns": {"count_ns": True},
@@ -334,6 +352,12 @@ RENAMED_OPS: Mapping[str, str] = MappingProxyType(
         for old, new in RENAMED_COMMANDS.items()
     }
 )
+
+
+def current_command(argv: Sequence[str]) -> list[str] | None:
+    """The command line that replaced a retired one, or None if ``argv`` isn't
+    retired. Only for usage errors: nothing runs the retired spelling."""
+    return _rewrite_step_argv(list(argv), RENAMED_COMMANDS)
 
 
 def migrate_paths(
@@ -728,22 +752,162 @@ def marker_path(state_dir: Path | None = None) -> Path:
     return (state_dir or state_directory()) / MARKER_FILENAME
 
 
-def _read_marker(path: Path) -> dict[str, Any] | None:
-    raw = _read_regular_file_bytes(path)
+class SavedDataError(WGSExtractError):
+    """This release must not write to the saved data."""
+
+
+class NewerDataError(SavedDataError):
+    """The saved data was migrated by a later release than this one."""
+
+
+class UnreadableMarkerError(SavedDataError):
+    """A marker exists but doesn't say which release migrated the data."""
+
+
+def _marker_bytes(path: Path) -> bytes | None:
+    """The marker's content, or None only if there is no such file.
+
+    Retries, because another process replacing the file looks like a failed read."""
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+
+    for attempt in range(_MARKER_READ_ATTEMPTS):
+        if attempt:
+            time.sleep(0.05)
+        try:
+            return _read_anchored_marker(path)
+        except OnlineOnlyError:
+            raise _unreadable_marker(
+                path, "it is stored online only; download it first"
+            ) from None
+        except (OSError, ValueError, RuntimeError):
+            continue
+    raise _unreadable_marker(path, "not a readable file, or too large")
+
+
+def _read_anchored_marker(path: Path) -> bytes | None:
+    """Resolve the marker's folder once, then open that path from the drive root
+    without following links, so a link swapped in for a parent can't redirect the
+    read. The marker itself is never followed. None if there is no such file."""
+    from wgsextract_cli.core.folder_scope import (
+        open_anchored_root_fd,
+        supports_safe_dir_fd_links,
+    )
+
+    try:
+        root = path.parent.resolve(strict=True)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if not root.is_dir():
+        return None
+    if sys.platform == "win32":
+        from wgsextract_cli.core.windows_no_reparse import (
+            on_local_drive,
+            open_windows_viewer,
+        )
+
+        if on_local_drive(root):
+            try:
+                with open_windows_viewer(
+                    root,
+                    (path.name,),
+                    share_write=True,
+                    share_delete=True,
+                    check_offline=True,
+                ) as stream:
+                    return _bounded_marker(stream, path)
+            except FileNotFoundError:
+                return None
+    if sys.platform == "win32" or not supports_safe_dir_fd_links():
+        # Windows can't open network folders component by component.
+        anchored = root / path.name
+        try:
+            os.lstat(anchored)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        # Any other error (access denied, network failure) must refuse writes,
+        # never read as "no marker".
+        raw = _read_regular_file_bytes(anchored, max_bytes=_MAX_MARKER_READ_BYTES)
+        if raw is None:
+            raise OSError(f"Not a readable file: {path}")
+        return raw
+    folder = open_anchored_root_fd(root)
+    assert folder is not None
+    try:
+        try:
+            info = os.stat(path.name, dir_fd=folder, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f"Not a regular file: {path}")
+        fd = os.open(
+            path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder
+        )
+        with os.fdopen(fd, "rb") as stream:
+            return _bounded_marker(stream, path)
+    finally:
+        os.close(folder)
+
+
+def _bounded_marker(stream: BinaryIO, path: Path) -> bytes:
+    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        raise OSError(f"Not a regular file: {path}")
+    raw = stream.read(_MAX_MARKER_READ_BYTES + 1)
+    if len(raw) > _MAX_MARKER_READ_BYTES:
+        raise OSError(f"Too large: {path}")
+    return raw
+
+
+def _unreadable_marker(path: Path, reason: str) -> UnreadableMarkerError:
+    return UnreadableMarkerError(
+        f"Cannot tell which WGS Extract version last updated this data, so nothing "
+        f"was changed: {path} can't be read ({reason}). Restore the file from a "
+        "backup. If you have never used a newer WGS Extract with this folder, you "
+        "can delete the file instead."
+    )
+
+
+def _stored_marker(path: Path) -> dict[str, Any] | None:
+    """The marker or in-progress record at ``path``, whichever version wrote it;
+    None only if there is no such file.
+
+    Raises ``SavedDataError`` for a later version or a file that can't be read:
+    this release can't tell what changed, so nothing may be written."""
+    raw = _marker_bytes(path)
     if raw is None:
         return None
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return None
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise _unreadable_marker(path, "damaged") from None
     if (
-        isinstance(data, dict)
-        and data.get("schema") == MARKER_SCHEMA
-        and isinstance(data.get("version"), int)
-        and data["version"] >= MIGRATION_VERSION
+        not isinstance(data, dict)
+        or data.get("schema") != MARKER_SCHEMA
+        or type(data.get("version")) is not int
     ):
-        return data
-    return None
+        raise _unreadable_marker(path, "damaged")
+    if data["version"] > MIGRATION_VERSION:
+        raise NewerDataError(
+            f"This data was written by a newer WGS Extract (data version "
+            f"{data['version']}; this version supports up to "
+            f"{MIGRATION_VERSION}). Update WGS Extract to use it: {path.parent}"
+        )
+    return data
+
+
+def _read_marker(path: Path) -> dict[str, Any] | None:
+    """The marker, if this version's migration wrote it."""
+    marker = _stored_marker(path)
+    return marker if marker and marker["version"] == MIGRATION_VERSION else None
+
+
+def refuse_newer_data(state_dir: Path | None = None) -> None:
+    """Raise ``SavedDataError`` if a later release migrated, or began migrating,
+    the data this state folder tracks, or if that can't be told. Reads only.
+
+    Every process that can write saved data calls this before its first write."""
+    marker = marker_path(state_dir)
+    for path in (marker, _in_progress_path(marker)):
+        _stored_marker(path)
 
 
 def _marker_strings(marker: Mapping[str, Any] | None, key: str) -> set[str]:
@@ -857,10 +1021,7 @@ def _in_progress_path(marker: Path) -> Path:
 
 def _read_in_progress_roots(path: Path) -> set[str] | None:
     """Read roots from an interrupted rewrite marker, or None if unreadable."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    data = _stored_marker(path)
     if (
         isinstance(data, dict)
         and data.get("schema") == MARKER_SCHEMA
@@ -909,7 +1070,7 @@ def _update_marker_checked_targets(
         payload["checked_root_targets"] = dict(sorted(checked_root_targets.items()))
     else:
         payload.pop("checked_root_targets", None)
-    encoded = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    encoded = _encode_marker(payload)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         from wgsextract_cli.core.atomic_output import atomic_write
@@ -917,6 +1078,58 @@ def _update_marker_checked_targets(
         atomic_write(path, encoded)
     except OSError as exc:
         logging.warning("Could not update command migration marker %s: %s", path, exc)
+
+
+def _newest(digests: Mapping[str, str], limit: int) -> dict[str, str]:
+    """The last ``limit`` entries; digests are kept oldest first."""
+    return dict(itertools.islice(digests.items(), max(0, len(digests) - limit), None))
+
+
+def _encode_marker(payload: Mapping[str, Any]) -> bytes:
+    """The marker as JSON, small enough for every release to read.
+
+    Its history grows with each migration, so only the newest part is kept. If
+    long paths still make it too large, whole optional parts go: a folder no
+    longer listed as migrated is only scanned again."""
+    bounded = dict(payload)
+    bounded["skipped_files"] = list(bounded.get("skipped_files") or ())[
+        :_MAX_MARKER_SKIPPED_FILES
+    ]
+    digests = bounded.get("migrated_digests") or {}
+    if len(digests) > _MAX_MARKER_DIGESTS:
+        bounded["migrated_digests"] = _newest(digests, _MAX_MARKER_DIGESTS)
+        logging.warning(
+            "Kept the newest %d of %d result checksums changed by command-name "
+            "migration. A cohort that still names an older result may need that "
+            "result added again.",
+            _MAX_MARKER_DIGESTS,
+            len(digests),
+        )
+    if pending := bounded.get("pending_cohort_repairs"):
+        # Every folder keeps an entry, so it is still repaired when it returns;
+        # migrated_digests supplies the rest.
+        share = max(1, _MAX_MARKER_DIGESTS // len(pending))
+        bounded["pending_cohort_repairs"] = {
+            root: _newest(owed, share) for root, owed in pending.items()
+        }
+    for optional in (
+        None,
+        "skipped_files",
+        "checked_root_targets",
+        "pending_cohort_repairs",
+        "migrated_digests",
+        "migrated_roots",
+        "missing_roots",
+    ):
+        if optional is not None:
+            bounded.pop(optional, None)
+            logging.warning(
+                "The command-name migration record is too large; left out %s.", optional
+            )
+        encoded = (json.dumps(bounded, indent=2) + "\n").encode("utf-8")
+        if len(encoded) <= _MAX_MARKER_WRITE_BYTES:
+            break
+    return encoded
 
 
 def _marker_digests(marker: Mapping[str, Any] | None) -> dict[str, str]:
@@ -1006,16 +1219,16 @@ def _write_marker(
     if checked_root_targets:
         payload["checked_root_targets"] = dict(sorted(checked_root_targets.items()))
     if migrated_digests:
-        payload["migrated_digests"] = dict(sorted(migrated_digests.items()))
+        payload["migrated_digests"] = dict(migrated_digests)
     if pending_cohort_repairs:
         normalized_pending = {
-            root: dict(sorted(digests.items()))
+            root: digests
             for root, digests in sorted(pending_cohort_repairs.items())
             if digests
         }
         if normalized_pending:
             payload["pending_cohort_repairs"] = normalized_pending
-    encoded = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    encoded = _encode_marker(payload)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         from wgsextract_cli.core.atomic_output import atomic_write
@@ -1358,7 +1571,11 @@ def _run_migration_locked(
     include_ambient_roots: bool,
     incremental: bool,
 ) -> MigrationSummary | None:
+    refuse_newer_data(marker.parent)
     existing = _read_marker(marker)
+    # An older version's marker doesn't mean its folders are done, but its digest
+    # changes and unfinished cohort repairs still apply.
+    recorded = _stored_marker(marker)
     in_progress = _in_progress_path(marker)
     had_in_progress = in_progress.exists()
     interrupted_roots = (
@@ -1372,8 +1589,9 @@ def _run_migration_locked(
     )
     prior_checked_targets = _marker_root_targets(existing) if incremental else {}
     prior_skipped = _marker_strings(existing, "skipped_files") if incremental else set()
-    prior_pending_repairs = _marker_pending_cohort_repairs(existing)
-    prior_digests = {**_marker_digests(existing), **journal_digests}
+    known_roots = _marker_strings(recorded, "migrated_roots")
+    prior_pending_repairs = _marker_pending_cohort_repairs(recorded)
+    prior_digests = {**_marker_digests(recorded), **journal_digests}
 
     from wgsextract_cli.core.last_run import state_directory
 
@@ -1550,11 +1768,11 @@ def _run_migration_locked(
     }
 
     rescan_set: set[str] = set()
-    if new_digests and already_migrated:
+    if new_digests and known_roots:
         candidate_cohort_roots = (
-            already_migrated & requested_scope
+            known_roots & requested_scope
             if requested_scope is not None
-            else already_migrated
+            else known_roots
         )
         rescan_set.update(candidate_cohort_roots)
     if pending_in_scope:
@@ -1601,8 +1819,8 @@ def _run_migration_locked(
             next_pending_repairs.setdefault(root_str, {}).update(retained)
 
     rescanned_roots = set(cohort_rescan_root_strs) - failed_cohort_roots
-    if new_digests and already_migrated:
-        for root_str in sorted(already_migrated):
+    if new_digests and known_roots:
+        for root_str in sorted(known_roots):
             if root_str in just_scanned or root_str in rescanned_roots:
                 continue
             root_path = Path(root_str)
@@ -1676,6 +1894,7 @@ def _run_migration(
         state_dir = derived
 
     marker = marker_path(state_dir)
+    refuse_newer_data(marker.parent)
     if (
         incremental
         and library is None

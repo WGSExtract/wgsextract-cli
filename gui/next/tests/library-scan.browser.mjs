@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser, pressTab } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 import { withPausedPollClock } from "./poll-clock.mjs";
 
@@ -104,6 +104,8 @@ function createFixture({ people = [], onLibraryGet, onQuickScan, onDeepScan } = 
     cancelFailures: 0,
     conflicts: 0,
     importRefusals: [],
+    importedItems: [],
+    truncated: false,
     race: undefined,
     raceHeld: false,
     raceAnswered: false,
@@ -137,7 +139,7 @@ async function handleFixtureRequest(fixture, request, response) {
   if (request.method === "GET" && url.pathname === "/v1/") return send(200, { name: "wgsextract", version: "fixture" });
   if (request.method === "GET" && url.pathname === "/v1/library") {
     onLibraryGet?.();
-    return send(200, { people, unassigned: [], unlisted: [], truncated: false, version: version() });
+    return send(200, { people, unassigned: [], unlisted: [], truncated: state.truncated, version: version() });
   }
   if (request.method === "GET" && url.pathname === "/v1/disks") return send(200, { disks: [] });
   if (state.quickId && request.method === "DELETE" && url.pathname === `/v1/library/scan/${state.quickId}`) {
@@ -230,7 +232,22 @@ async function handleFixtureRequest(fixture, request, response) {
     if (data.scan_id === state.quickId && state.quickId) state.quickId = undefined;
     else if (data.scan_id !== scanId) return send(404, { error: { code: "not_found" } });
     changeLibrary();
-    return send(200, { version: version(), imported: [] });
+    if (!state.truncated) {
+      for (const item of state.importedItems)
+        people.push({
+          id: item.id,
+          name: item.name,
+          files: item.added.map((path) => ({
+            id: path,
+            name: path.split("/").at(-1),
+            location: path,
+            kind: "BAM",
+            status: "ready",
+            size_bytes: 20,
+          })),
+        });
+    }
+    return send(200, { version: version(), imported: state.importedItems });
   }
   if (request.method === "POST" && url.pathname === "/v1/library/people") {
     if (data.version !== version()) return send(409, { error: { code: "library_changed" } });
@@ -397,7 +414,7 @@ test("#2890: Library groups New person in the toolbar above storage at desktop a
     );
     const allFiles = toolbar.getByRole("radio", { name: "All files", exact: true });
     await allFiles.focus();
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(
       await newPerson.evaluate((element) => element === document.activeElement),
       true,
@@ -1025,3 +1042,66 @@ test("#2785: followDeep pauses hidden status reads and resumes without cancellin
     assert.equal(state.cancelled, 0);
   });
 });
+
+for (const incomplete of [true, false]) {
+  test(`#2991: folder import reports its omitted files when truncated=${incomplete}`, async (t) => {
+    const added = Array.from(
+      { length: 40 },
+      (_, i) => `/data/family/Imported/sample-${String(i).padStart(2, "0")}.bam`
+    );
+    const people = [
+      {
+        id: "existing",
+        name: "Existing person",
+        files: Array.from({ length: 2000 }, (_, i) => ({
+          id: `existing-${i}`,
+          name: `existing-${i}.bam`,
+          kind: "BAM",
+          size_bytes: 20,
+          status: "ready",
+          location: `/data/existing-${i}.bam`,
+        })),
+      },
+    ];
+    const fixture = await startFixtureServer(t, { people });
+    fixture.state.truncated = incomplete;
+    fixture.state.quickLimited = undefined;
+    fixture.state.quickEntries = [
+      proposal(
+        "imported",
+        "Imported person",
+        "/data/family/Imported",
+        added.map((path, i) => ({ ...scanFile(i, "/data/family/Imported", path.split("/").at(-1), "alignment"), path }))
+      ),
+    ];
+    fixture.state.importedItems = [{ id: "imported", name: "Imported person", created: true, added }];
+    const page = await openScanPage(t, fixture);
+    await page.getByRole("button", { name: "Scan folder", exact: true }).click();
+    await page.getByRole("button", { name: "Import selected (40)", exact: true }).click();
+    const status = page.getByRole("status").filter({ hasText: "Imported 40 file(s) into the library." });
+    await status.waitFor();
+    // Wait until the import and its inventory refresh have settled.
+    await page.getByRole("button", { name: "Scan folder", exact: true }).waitFor({ state: "visible" });
+    if (incomplete) {
+      await status.getByText("Added, but not listed in this incomplete Library:", { exact: true }).waitFor();
+      assert.deepEqual(await status.getByRole("listitem").allTextContents(), added);
+      assert.equal(
+        await status
+          .getByText("These files are safe and can still be opened directly in a tool.", { exact: true })
+          .count(),
+        1
+      );
+      await page.setViewportSize({ width: 390, height: 900 });
+      await assertMainFits(page);
+      const output = new URL("../../../out/2991-folder-import/", import.meta.url);
+      await mkdir(output, { recursive: true });
+      await page.screenshot({ path: fileURLToPath(new URL("after-import.png", output)), animations: "disabled" });
+    } else {
+      assert.equal(await status.getByRole("listitem").count(), 0);
+      assert.equal(
+        await status.getByText("Added, but not listed in this incomplete Library:", { exact: true }).count(),
+        0
+      );
+    }
+  });
+}

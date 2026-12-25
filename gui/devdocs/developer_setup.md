@@ -20,9 +20,13 @@ powershell -ExecutionPolicy Bypass -File .\make.ps1 setup
 
 ## What setup does
 
-- Installs missing **user-level** uv, Node.js (22+; bootstraps 24.15.0), and
+- Installs missing **user-level** uv, Node.js (22+; bootstraps 24.24.0), and
   Rust/Cargo (minimal stable toolchain). uv supplies Python 3.13+ when needed.
-  Node archives are verified against the publisher's SHA-256 checksums.
+  Node archives are verified against the publisher's
+  [SHA-256 checksums](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt).
+  Setup keeps existing Node 22+ installations. If you use Node 24 older than
+  24.22.3, upgrade it to 24.24.0: those older releases can crash development
+  HTTP probes with an uncaught `setTypeOfService` error. Node 22 is unaffected.
 - Runs `uv sync --locked` and installs the locked npm dependencies in `app/`
   and `next/`; does not rewrite lockfiles.
 - Checks tool versions (including the Go version declared in `daemon/go.mod`,
@@ -58,6 +62,20 @@ Skip only the quick smoke check with `sh scripts/dev_setup.sh --skip-smoke` or
 For browser-only work, add `--web-only` / `-WebOnly` to waive desktop prerequisite
 checks (Rust is still installed). Default setup exits nonzero if desktop system
 prerequisites are missing, after preparing the Web UI.
+
+### Repeated local GUI checks
+
+The GUI pre-commit hook uses `tools/tasks.py lint-cached`. It keeps every quality
+check, but reuses Next UI ESLint results when the complete GUI type/configuration
+sources and installed dependency bytes are unchanged. Shared/generated type
+changes invalidate the whole typed-lint cache, not just the edited file. Linked
+code or dependency inputs fall back to a complete uncached check.
+
+`make lint`, `just gui-lint`, `npm --prefix gui/next run lint` and GUI CI keep
+running the full uncached lint command. To use the local cache explicitly, run
+`npm --prefix gui/next run lint:cached`. Cache files stay in the checkout's ignored
+`out/gui-lint/` directory; removing that directory only makes the next local run
+cold. No global npm or user configuration is changed.
 
 ## Several worktrees on one machine
 
@@ -247,6 +265,10 @@ repository root before committing. This also formats the Learn lesson templates.
 | Type-aware ESLint for Svelte and TypeScript | `npm --prefix next run lint` |
 | Svelte and TypeScript test types | `npm --prefix next run typecheck` |
 | Copy/paste detection, including `.svelte` | `npx --prefix app jscpd --config .jscpd.json --reporters console .` |
+
+The New UI uses TypeScript 6 because `svelte-check` and type-aware ESLint
+need the JavaScript compiler API. Classic uses TypeScript 7 for its `tsc`
+build. Both extend `gui/tsconfig.base.json`.
 
 The duplication check looks for matching blocks of at least 25 lines and
 70 tokens, with a 0.5% GUI-wide duplication budget.

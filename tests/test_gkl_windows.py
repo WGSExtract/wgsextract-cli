@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import csv
 import runpy
+import shutil
+import subprocess
 import sys
 from functools import cache
 from pathlib import Path
@@ -11,10 +13,74 @@ from typing import Any
 
 import pytest
 
+from wgsextract_cli.core.windows_arm64 import unsupported_windows_arm64_tool
+
+_GATK_UNSUPPORTED = unsupported_windows_arm64_tool("gatk")
+
 _GKL_TESTS_DIR = (
     Path(__file__).resolve().parents[1] / "packaging/windows/recipes/gkl/tests"
 )
 _GKL_BASELINE = _GKL_TESTS_DIR / "linux-avx2-golden.tsv"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Uses POSIX Bash stubs")
+@pytest.mark.parametrize("failure_point", ["probe", "link"])
+def test_gkl_recipe_reports_failure_after_fp_message(tmp_path, failure_point):
+    recipe = tmp_path / "gkl"
+    recipe.mkdir()
+    shutil.copyfile(_GKL_TESTS_DIR.parent / "build.sh", recipe / "build.sh")
+    (tmp_path / "jni.h").touch()
+    (tmp_path / "jar.exe").touch()
+    (tmp_path / "env.sh").write_text(
+        """\
+set -euo pipefail
+BIN=$BUILD_PREFIX
+export PATH="$BUILD_PREFIX:$PATH"
+""",
+        encoding="utf-8",
+    )
+    compiler = tmp_path / "g++"
+    compiler.write_text(
+        """\
+#!/bin/bash
+case " $* " in
+    *'/.wgse-fp-test.exe '*)
+        printf '#!/bin/bash\\necho "FTZ/DAZ passed"\\nexit %s\\n' \
+            "$PROBE_STATUS" > "$SRC_DIR/.wgse-fp-test.exe"
+        chmod +x "$SRC_DIR/.wgse-fp-test.exe"
+        ;;
+    *'/gkl_pairhmm.dll '*) exit 127 ;;
+esac
+""",
+        encoding="utf-8",
+    )
+    compiler.chmod(0o755)
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'cygpath() { printf "%s\\n" "$2"; }; export -f cygpath; exec bash "$1"',
+            "gkl-test",
+            str(recipe / "build.sh"),
+        ],
+        env={
+            "RECIPE_DIR": str(recipe),
+            "BUILD_PREFIX": str(tmp_path),
+            "SRC_DIR": str(tmp_path),
+            "PROBE_STATUS": "127" if failure_point == "probe" else "0",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+
+    assert result.returncode == 127
+    assert result.stdout == "FTZ/DAZ passed\n"
+    command = ".wgse-fp-test.exe" if failure_point == "probe" else "gkl_pairhmm.dll"
+    assert any("127" in line and command in line for line in result.stderr.splitlines())
+    assert f"command -v g++: {compiler}\n" in result.stderr
+    assert f"PATH={tmp_path}:" in result.stderr
 
 
 @cache
@@ -31,6 +97,9 @@ def genome(tmp_path_factory: pytest.TempPathFactory) -> Any:
     return test_vcf_callers.genome.__wrapped__(tmp_path_factory)
 
 
+@pytest.mark.skipif(
+    bool(_GATK_UNSUPPORTED), reason=_GATK_UNSUPPORTED or "GATK platform support"
+)
 @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows kernel gate")
 def test_windows_gatk_loads_native_utils_omp_pairhmm_and_smithwaterman(
     genome, tmp_path, capfd
@@ -71,6 +140,9 @@ def test_windows_gatk_loads_native_utils_omp_pairhmm_and_smithwaterman(
     )
 
 
+@pytest.mark.skipif(
+    bool(_GATK_UNSUPPORTED), reason=_GATK_UNSUPPORTED or "GATK platform support"
+)
 @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows launcher")
 def test_windows_gatk_accepts_launcher_java_options():
     from wgsextract_cli.core.utils import run_command

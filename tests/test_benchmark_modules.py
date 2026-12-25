@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -614,7 +615,7 @@ def test_download_file_writes_atomically_and_retains_partial_for_resume(
     assert not (tmp_path / "b.zip.partial").exists()
 
 
-def test_cached_remote_file_downloads_verifies_and_then_trusts_marker(tmp_path, served):
+def test_cached_remote_file_rechecks_md5_after_same_size_rewrite(tmp_path, served):
     files, fetched = served
     url = "https://example.test/sample.cram"
     files[url] = b"cram bytes"
@@ -624,18 +625,15 @@ def test_cached_remote_file_downloads_verifies_and_then_trusts_marker(tmp_path, 
 
     path = datasets._cached_remote_dataset_file(remote, tmp_path)
     assert path.read_bytes() == b"cram bytes"
-    marker = datasets._verified_checksum_path(path, remote.md5)
-    assert marker.name == f".sample.cram.{remote.md5.lower()}.verified"
-    assert marker.read_text(encoding="utf-8").splitlines()[0] == remote.md5.lower()
+    assert datasets._cached_remote_dataset_file(remote, tmp_path) == path
+    assert fetched == [url]
 
-    # The marker vouches for an unchanged file without rehashing it: same-size
-    # bytes swapped in under the old mtime are kept, not refetched.
     stat = path.stat()
     path.write_bytes(b"CRAM BYTES")
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     assert datasets._cached_remote_dataset_file(remote, tmp_path) == path
-    assert path.read_bytes() == b"CRAM BYTES"
-    assert fetched == [url]
+    assert path.read_bytes() == b"cram bytes"
+    assert fetched == [url, url]
 
 
 def test_cached_remote_file_without_md5_reuses_any_existing_file(tmp_path, served):
@@ -682,7 +680,7 @@ def test_cached_remote_file_refetches_after_a_corrupt_download(tmp_path, served)
 
     # An older marker that records only the MD5 can't vouch for the file.
     (tmp_path / "sample.cram").write_bytes(b"CRAM BYTES")
-    datasets._verified_checksum_path(tmp_path / "sample.cram", remote.md5).write_text(
+    (tmp_path / f".sample.cram.{remote.md5}.verified").write_text(
         remote.md5 + "\n", encoding="utf-8"
     )
     assert datasets._cached_remote_dataset_file(remote, tmp_path).read_bytes() == good
@@ -749,10 +747,7 @@ def test_cached_remote_file_drops_corrupt_dev_cache_copy_and_downloads(
     assert fetched == [url]
     assert cached.read_bytes() == b"good"
     published = sorted(p.name for p in cache_root.iterdir() if p.suffix != ".guard")
-    assert published == [
-        f".sample.cram.{remote.md5}.verified",
-        "sample.cram",
-    ]
+    assert published == ["sample.cram"]
 
 
 def test_real_dataset_cache_dir_precedence(tmp_path, monkeypatch):
@@ -1674,3 +1669,43 @@ def test_2606_p7_benchmark_subprocess_honors_execution_monkeypatches(
     assert (
         _subprocess._tool_active_for_benchmark("sambamba", "/usr/bin/sambamba") is True
     )
+
+
+def test_machine_stats_preserve_report_when_native_cpu_frequency_is_unavailable(
+    tmp_path, monkeypatch
+):
+    import psutil
+
+    def unavailable_frequency():
+        raise SystemError(
+            "<built-in function cpu_freq> returned a result with an exception set"
+        )
+
+    # psutil has no cpu_freq at all on virtual Macs.
+    monkeypatch.setattr(psutil, "cpu_freq", unavailable_frequency, raising=False)
+    stats = machine._machine_stats(tmp_path)
+    assert stats["cpu_frequency"] is None
+    assert stats["architecture"] == platform.machine()
+    assert stats["logical_cores"] == psutil.cpu_count(logical=True)
+    assert stats["ram_total"] == machine._format_bytes(psutil.virtual_memory().total)
+
+
+def test_2969_benchmark_unknown_version_text_and_markdown(tmp_path, monkeypatch):
+    _steps(monkeypatch, tmp_path, "dev fake-data")
+    monkeypatch.setattr(environment, "get_tool_path", lambda tool: "/bin/" + tool)
+    monkeypatch.setattr(environment, "get_tool_version", lambda tool: "Unknown")
+    monkeypatch.setattr(environment, "get_tool_runtime", lambda path: "native")
+
+    result = _run(tmp_path, dataset="fake")
+
+    assert result.exit_code == 1
+    assert (
+        "  samtools [required, active] - BAM/CRAM/FASTA indexing and conversion | native: /bin/samtools | version unavailable"
+        in result.text.splitlines()
+    )
+    (report,) = tmp_path.glob("runs/*/benchmark_report.md")
+    assert (
+        "| samtools | True | active | native | `/bin/samtools` | version unavailable | BAM/CRAM/FASTA indexing and conversion |"
+        in report.read_text().splitlines()
+    )
+    assert _report(tmp_path)["metadata"]["external_tools"][0]["version"] == "Unknown"

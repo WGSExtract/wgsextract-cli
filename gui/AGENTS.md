@@ -57,5 +57,3 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
   or changing shared CLI defaults. See [settings](docs/settings.md).
 - Redact keys, tokens, and secrets in displayed configuration.
 - Behavior must work the same on Windows, macOS, and Linux; platform-specific script folders in bundles are the extension point.
-
-Split modules by responsibility, not by line count.

@@ -1,0 +1,43 @@
+name: Verify macOS build
+
+on:
+  workflow_call:
+    inputs:
+      workflow:
+        type: string
+        required: true
+    outputs:
+      certified:
+        value: ${{ jobs.verify.outputs.certified }}
+
+permissions:
+  contents: read
+  statuses: read
+
+jobs:
+  verify:
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      certified: ${{ steps.cert.outcome == 'success' && steps.cert.outputs.certified == 'true' }}
+    steps:
+      - name: Check out the trusted base verifier
+        id: base
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci_certifications.py
+          sparse-checkout-cone-mode: false
+      - name: Read this job's writer certification using only base code
+        id: cert
+        if: steps.base.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.workflow }}
+        run: |
+          python3 -I scripts/ci_certifications.py --event "$GITHUB_EVENT_PATH" \
+            --repository "$GITHUB_REPOSITORY" --output "$GITHUB_OUTPUT" --build "$BUILD"

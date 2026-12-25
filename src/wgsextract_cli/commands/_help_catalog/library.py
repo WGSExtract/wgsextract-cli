@@ -36,10 +36,10 @@ ENTRIES = {
         "Rewrites retired command names in manifests and job records in place.",
         "wgsextract library migrate",
     ),
-    "library facts": _h(
+    "library facts show": _h(
         "Prints overrides, detected facts and indexed results; writes no files.",
-        "wgsextract library facts --genome HG002",
-        "wgsextract library facts --input sample.cram --json",
+        "wgsextract library facts show --genome HG002",
+        "wgsextract library facts show --input sample.cram --json",
     ),
     "library facts set": _h(
         "wgsextract.sample.toml in the sample folder (the --genome folder, "
@@ -59,12 +59,21 @@ ENTRIES = {
         "wgsextract library facts detect-sex --input sample.cram",
         "wgsextract library facts detect-sex --input microarray.txt --raw --json",
     ),
-    "library examples": _h(
-        "Lists curated examples, downloads them into <mygenomes_library>/test-1000genomes/ "
-        "(--download), or manages wgsextract-benchmark-hg19-mini/ (--test-genome).",
-        "wgsextract library examples",
-        f"wgsextract library examples --tag {_PACBIO_TAG}",
-        f"wgsextract library examples --download {_STARTER_EXAMPLE}",
-        "wgsextract library examples --test-genome --install",
+    "library examples list": _h(
+        "Prints the curated examples, or with --test-genome the state of "
+        "wgsextract-benchmark-hg19-mini/; writes no files.",
+        "wgsextract library examples list",
+        f"wgsextract library examples list --tag {_PACBIO_TAG}",
+    ),
+    "library examples get": _h(
+        "<mygenomes_library>/test-1000genomes/<ID>/, or with --test-genome "
+        "<mygenomes_library>/wgsextract-benchmark-hg19-mini/.",
+        f"wgsextract library examples get {_STARTER_EXAMPLE}",
+        "wgsextract library examples get --starter --dry-run",
+        "wgsextract library examples get --test-genome",
+    ),
+    "library examples remove": _h(
+        "Deletes wgsextract-benchmark-hg19-mini/ and its download from the library.",
+        "wgsextract library examples remove --test-genome",
     ),
 }

@@ -26,7 +26,7 @@ from wgsextract_cli import api
 from wgsextract_cli.core import (
     dependency_checks,
     execution_context,
-    native_support,
+    native_host,
     pixi_lock,
     pixi_tools,
     runtime,
@@ -47,7 +47,7 @@ def _x64_host(monkeypatch: pytest.MonkeyPatch) -> None:
     # Windows ARM64 hosts skip probing other environments, and Linux ARM64
     # ones refuse GATK.
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
-    monkeypatch.setattr(native_support.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(native_host.platform, "machine", lambda: "x86_64")
 
 
 def _run(command: str, *args: str) -> str:
@@ -989,3 +989,110 @@ def test_cli8_env_only_tool_still_uses_dedicated_pixi_env(
     assert command is not None
     assert pixi_tools.is_pixi_tool_command(command)
     assert _run(command, "-c", "import sys; print(sys.prefix)") == f"{cyrius_prefix}\n"
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"), [("osx-arm64", False), ("linux-64", None)]
+)
+def test_2968_pixi_distinguishes_incompatible_host_from_unknown_virtual_packages(
+    fake_pixi, monkeypatch, host, expected
+):
+    from wgsextract_cli.core import optional_tools, tool_catalog
+
+    monkeypatch.setitem(tool_catalog.HOST_ONLY_TOOLS, "wgse-deepvariant", lambda: True)
+
+    prefix = fake_pixi.env("deepvariant", installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": host,
+                "environments_info": [
+                    {
+                        "name": "deepvariant",
+                        "prefix": str(prefix),
+                        "platforms": [
+                            {
+                                "name": "linux-64-cuda",
+                                "subdir": "linux-64",
+                                "virtual_packages": ["cuda=12"],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        list_returncode=1,
+        list_stdout="unsupported-platform",
+    )
+    assert pixi_tools.locked_for_platform("wgse-deepvariant") is expected
+    if expected is False:
+        assert optional_tools.installable("wgse-deepvariant") is False
+        assert pixi_tools.pixi_install_command("wgse-deepvariant") is None
+        from wgsextract_cli.core.tool_catalog import INSTALL_HINTS, host_label
+
+        with pytest.raises(api.CommandFailed) as error:
+            api.tools.get(api.ToolsGetParams(tool="wgse-deepvariant"))
+        assert str(error.value) == (
+            f"No Pixi package for wgse-deepvariant is available for {host_label()}. "
+            f"{INSTALL_HINTS['wgse-deepvariant']}"
+        )
+        assert not fake_pixi.installed("deepvariant")
+
+
+def test_2968_same_os_other_architecture_defers_to_pixi(fake_pixi):
+    prefix = fake_pixi.env("deepvariant", installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": "osx-arm64",
+                "environments_info": [
+                    {
+                        "name": "deepvariant",
+                        "prefix": str(prefix),
+                        "platforms": [{"name": "osx-64", "subdir": "osx-64"}],
+                    }
+                ],
+            }
+        ),
+        list_stdout='[{"name": "wgse-deepvariant"}]',
+    )
+    assert pixi_tools.locked_for_platform("wgse-deepvariant") is True
+
+
+@pytest.mark.parametrize(
+    ("host", "platforms", "expected"),
+    [
+        ("linux-aarch64", [{"name": "linux-64", "subdir": "linux-64"}], False),
+        ("osx-arm64", [{"name": "osx-64", "subdir": "osx-64"}], None),
+        ("win-arm64", [{"name": "win-64", "subdir": "win-64"}], None),
+        ("linux-aarch64", [], None),
+        ("linux-aarch64", None, None),
+        ("linux-aarch64", [{}], None),
+        (
+            "linux-aarch64",
+            [
+                {
+                    "name": "linux-aarch64-custom",
+                    "subdir": "linux-aarch64",
+                    "virtual_packages": {"__cuda": "12"},
+                }
+            ],
+            None,
+        ),
+    ],
+)
+def test_2964_platform_exclusion_is_distinct_from_unknown_or_virtual_selection(
+    fake_pixi, host, platforms, expected
+):
+    fake_pixi.env("pharmcat", installed=False)
+    fake_pixi.set(
+        info_stdout=json.dumps(
+            {
+                "platform": host,
+                "environments_info": [{"name": "pharmcat", "platforms": platforms}],
+            }
+        ),
+        list_stdout="unavailable",
+        list_returncode=1,
+    )
+    assert pixi_tools.locked_for_platform("pharmcat_python") is expected

@@ -6,12 +6,14 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fat_volume import exfat_mount as exfat_mount
+from tests.fat_volume import exfat_volume as exfat_volume
 from tests.home_isolation import (
     StateSnapshot,
     external_state_owner_dirs,
@@ -24,8 +26,10 @@ from tests.home_isolation import (
     state_directory_setting,
     target_write_violations,
 )
+from tests.import_isolation import rebind_captured_imports
 from tests.macos_openmp import sweep_unwritten_openmp_registrations
 from tests.path_budget import utf16_len
+from tests.process_memory import release_module_caches, release_product_data
 from tests.timeout_guard import (
     DEFAULT_TEST_TIMEOUT_SECONDS,
     cancel_active_timeouts,
@@ -73,6 +77,34 @@ def _parse_ci_shard(value: str) -> tuple[int, int] | None:
     if not index.isdecimal() or not count.isdecimal() or int(index) >= int(count):
         raise ValueError("expected 0 <= shard index < shard count")
     return int(index), int(count)
+
+
+_AUTO_WORKERS = pytest.StashKey[bool]()
+
+
+@pytest.hookimpl(optionalhook=True, wrapper=True)
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int, int]:
+    from tests.worker_resources import (
+        available_test_memory,
+        leased_test_memory,
+        memory_worker_limit,
+    )
+
+    cores = yield
+    available = available_test_memory()
+    override = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
+    leased = leased_test_memory(os.environ)
+    if leased is not None:
+        available = min(available, leased)
+    elif override is not None:
+        try:
+            int(override)
+        except ValueError:
+            pass  # xdist diagnoses invalid values and chooses its normal default.
+        else:
+            return cores
+    config.stash[_AUTO_WORKERS] = True
+    return min(cores, memory_worker_limit(available))
 
 
 @pytest.hookimpl(optionalhook=True, tryfirst=True)
@@ -207,6 +239,10 @@ def _check_needs_tools(item: pytest.Item) -> None:
     for mark in markers:
         for tool in mark.args:
             name = str(tool)
+            from wgsextract_cli.core.native_support import tool_unsupported_reason
+
+            if reason := tool_unsupported_reason(name):
+                pytest.skip(reason)
             if name not in cache:
                 from wgsextract_cli.core.dependencies import get_tool_path
 
@@ -219,6 +255,30 @@ def _check_needs_tools(item: pytest.Item) -> None:
 
 def pytest_configure(config: pytest.Config) -> None:
     configure_stderr_fd(config)
+    workers = config.getoption("numprocesses", None)
+    if not hasattr(config, "workerinput") and isinstance(workers, int) and workers > 0:
+        from tests.worker_resources import (
+            CONTROLLER_BYTES,
+            GIB,
+            WORKER_BYTES,
+            available_test_memory,
+        )
+
+        maximum = config.getoption("maxprocesses", None)
+        selected = min(workers, maximum) if maximum else workers
+        automatic = config.stash.get(_AUTO_WORKERS, False)
+        mode = "automatic" if automatic else "explicit"
+        print(f"pytest workers: {selected} ({mode})", file=sys.stderr)
+        available = available_test_memory()
+        needed = CONTROLLER_BYTES + selected * WORKER_BYTES
+        if not automatic and needed > available:
+            noun, verb = ("worker", "needs") if selected == 1 else ("workers", "need")
+            print(
+                f"Warning: {selected} explicit pytest {noun} {verb} about {needed / GIB:.2f} GiB; "
+                f"{available / GIB:.2f} GiB is available. Keeping the override; "
+                "use -n auto for memory-aware worker selection.",
+                file=sys.stderr,
+            )
     from tests.fakes.in_process_callers import set_real_stand_ins
 
     set_real_stand_ins(bool(config.getoption("--real-stand-ins", False)))
@@ -229,6 +289,23 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
     set_real_stand_ins(False)
     unconfigure_stderr_fd(config)
+
+
+class _WorkerReports:
+    def __init__(self, stats: dict[str, list[Any]]) -> None:
+        self._stats = stats
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_runtest_logreport(self) -> None:
+        self._stats.clear()
+
+
+def _drop_worker_reports(config: pytest.Config) -> None:
+    """xdist workers send each report to the controller, which prints them. The
+    worker's own silent terminal reporter would also keep every one, with its
+    captured output, until the run ends (#2977)."""
+    if reporter := config.pluginmanager.get_plugin("terminalreporter"):
+        config.pluginmanager.register(_WorkerReports(reporter.stats))
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -337,6 +414,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             external_state_owner_dirs(_CHECKOUT_STATE)
         )
         _start_repo_scan_warmup(session.config)
+    else:
+        _drop_worker_reports(session.config)
     reload_settings()
 
 
@@ -425,6 +504,16 @@ def _isolate_session_config(
         yield
     settings.clear()
     settings.update(saved)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _release_module_caches(request: pytest.FixtureRequest) -> Iterator[None]:
+    imported = frozenset(sys.modules)
+    yield
+    # Set up before the file's own fixtures, so its fakes are undone by now.
+    rebind_captured_imports(imported)
+    release_module_caches(request.module)
+    release_product_data()
 
 
 _HOMES = pytest.StashKey[tuple[Path, "itertools.count[int]"]]()
@@ -551,6 +640,13 @@ def ram(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
 
 
 @pytest.fixture
+def reference_memory_capacity(ram: Callable[..., None]) -> None:
+    """Tiny reference workflows test output, not this computer's RAM: neither
+    its size nor what other programs or a container's cap leave free."""
+    ram(16 * 1024**3)
+
+
+@pytest.fixture
 def open_stdin() -> Iterator[None]:
     """Our stdin is an open pipe with nothing in it, like a terminal."""
     read, write = os.pipe()
@@ -560,3 +656,16 @@ def open_stdin() -> Iterator[None]:
     os.dup2(saved, 0)
     for fd in (read, write, saved):
         os.close(fd)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def native_python_tool_cache(tmp_path_factory: pytest.TempPathFactory) -> None:
+    from tests.fake_tool_launchers import HOST_IS_WINDOWS_ARM64
+
+    if HOST_IS_WINDOWS_ARM64:
+        from tests.native_python_launcher import configure_native_python_launcher
+        from tests.vep_pgs_helpers import shared_basetemp_cache
+
+        configure_native_python_launcher(
+            shared_basetemp_cache(tmp_path_factory, "native-python-launcher")
+        )

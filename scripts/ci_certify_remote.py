@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -10,15 +11,22 @@ import re
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from scripts.ci_certifications import (
+    ARTIFACT_BUILDS,
+    MACOS_PR_LAYERS,
     RELEASE_MACOS,
     CertificationTestFailure,
+    eligible_macos_jobs,
     gh_api,
+    macos_selection_url,
+    post_status,
     publish_certification,
 )
 from scripts.ci_certify import format_layer_summary, validate_head
@@ -71,14 +79,26 @@ if effective_url != url or http_config.returncode != 1:
 worktree = root / "scratch" / ("certify-" + request["sha"])
 prepared_only = request.get("prepared_only", False)
 release = request.get("release", False)
-if release:
+build = request["layer"].startswith("macos/")
+mac = release or build or request["layer"] == "macos-arm64"
+if mac:
     if sys.version_info < (3, 11):
-        raise ValueError("Remote macOS release certification requires Python 3.11+ as python3")
+        raise ValueError("Remote macOS certification requires Python 3.11+ as python3")
     os.environ["PATH"] = str(pathlib.Path.home() / ".local/bin") + os.pathsep + os.environ["PATH"]
 coordinator = shutil.which("agent-coord")
-if release and not coordinator:
-    raise ValueError("Remote macOS release certification requires agent-coord")
-cores = request["workers"]
+if mac and not coordinator:
+    raise ValueError("Remote macOS certification requires agent-coord")
+workers = request["workers"]
+default_workers = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS", "")
+# As scripts/ci_worker_lease.py: a lease's own core count is a default, not a choice.
+leased = (default_workers == os.environ.get("COMPUTE_LEASE_CORES")
+          and os.environ.get("COMPUTE_LEASE_MEM", "").isdecimal())
+if workers is None and not leased:
+    try:
+        workers = int(default_workers)
+    except ValueError:
+        pass
+cores = workers or 4
 if release and request["layer"] in {"macos_aligners.yml", "macos_deepvariant.yml"}:
     # One CMake job can spawn HTSlib's make -j4 while other jobs keep running.
     cores += 3
@@ -106,9 +126,18 @@ dirty = subprocess.check_output(
     ["git", "status", "--porcelain", "--untracked-files=all"], encoding="utf-8")
 if head != request["sha"] or dirty:
     raise ValueError("Remote checkout is dirty or HEAD changed before execution")
+if workers is None:
+    try:
+        source = pathlib.Path("scripts/ci_certify_remote_worker.py").read_text(encoding="utf-8")
+    except OSError:
+        source = ""
+    workers = "auto" if "AUTO_WORKERS_PROTOCOL = 1" in source.splitlines() else 4
+    if workers == 4:
+        print("Older certification worker: retaining its four-worker default.", flush=True)
 worker_args = ["scripts/ci_certify_remote_worker.py", request["sha"],
-               request["base"], request["layer"], request["platform"], str(request["workers"])]
-command = ["pixi", "run", "--no-install", "python", "-X", "utf8", *worker_args]
+               request["base"], request["layer"], request["platform"], str(workers)]
+pixi_args = ["--locked", "-e", "dev"] if build else ["--no-install"]
+command = ["pixi", "run", *pixi_args, "python", "-I", "-X", "utf8", *worker_args]
 if release:
     command = [sys.executable, "-I", "-X", "utf8", "-u", *worker_args, "--release"]
     if request["weights_url"]:
@@ -133,7 +162,7 @@ def remote_layer(
     pr: dict[str, Any],
     sha: str,
     name: str,
-    workers: int,
+    workers: int | None,
     host: RemoteHost,
     *,
     prepared_only: bool = False,
@@ -151,10 +180,12 @@ def remote_layer(
     digest = hashlib.sha256(log.read_bytes()).hexdigest()
     count = _non_negative_int(result.get("pytest_count"))
     duration = _non_negative_int(result.get("duration_s"))
-    if count is not None and duration is not None:
+    if count is not None and duration is not None and (count or name != RELEASE_MACOS):
         summary = format_layer_summary(host.alias, count, duration, digest)
         if len(summary) <= 140:
             return summary, str(log)
+    if name == RELEASE_MACOS:
+        raise ValueError(f"Missing or malformed native macOS test evidence; see {log}")
     return f"{host.alias} sha256:{digest}", str(log)
 
 
@@ -163,7 +194,7 @@ def remote_result(
     sha: str,
     base: str,
     name: str,
-    workers: int,
+    workers: int | None,
     *,
     prepared_only: bool = False,
     release: bool = False,
@@ -212,7 +243,7 @@ def verify_remote_result(
 
 
 def remote_release_layer(
-    sha: str, name: str, workers: int, host: RemoteHost, *, weights_url: str = ""
+    sha: str, name: str, workers: int | None, host: RemoteHost, *, weights_url: str = ""
 ) -> tuple[str, str]:
     from scripts.ci_release_gate import MACOS_BUILD_GATES
 
@@ -229,6 +260,44 @@ def remote_release_layer(
     if not isinstance(summary, str) or not summary:
         raise ValueError(f"Missing remote macOS build or test evidence; see {log}")
     return summary, str(log)
+
+
+def build_summary(alias: str, duration: int, log: Path, artifact: str) -> str:
+    def encode(value: bytes) -> str:
+        return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+    with log.open("rb") as stream:
+        log_hash = encode(hashlib.file_digest(stream, "sha256").digest())
+    art = "-" if artifact == "-" else encode(bytes.fromhex(artifact))
+    return f"{alias[:24]} {duration}s sha256:log={log_hash} art={art}"
+
+
+def remote_build(
+    repository: str,
+    pr: dict[str, Any],
+    sha: str,
+    workflow: str,
+    workers: int | None,
+    host: RemoteHost,
+) -> tuple[str, str]:
+    if host.platform != RELEASE_MACOS or repository != REPOSITORY:
+        raise ValueError("PR builds require a registered native macOS ARM64 host")
+    base = pr["base"]["sha"]
+    start = time.monotonic()
+    code, result, log = remote_result(
+        host, sha, base, MACOS_PR_LAYERS[workflow], workers
+    )
+    verify_remote_result(code, result, log, host)
+    artifact = result.get("artifact")
+    pattern = r"[a-f0-9]{64}" if workflow in ARTIFACT_BUILDS else "-"
+    if not isinstance(artifact, str) or not re.fullmatch(pattern, artifact):
+        raise ValueError(f"Missing or malformed macOS build evidence; see {log}")
+    current = gh_api(f"repos/{repository}/pulls/{pr['number']}")
+    validate_head(current, sha, repository)
+    if current["base"]["sha"] != base:
+        raise ValueError("PR base changed during macOS build")
+    duration = int(time.monotonic() - start)
+    return build_summary(host.alias, duration, log, artifact), str(log)
 
 
 def acquire_host_lock(alias: str) -> None:
@@ -312,9 +381,42 @@ def certify_remote(
     if repository != REPOSITORY:
         raise ValueError("Unsupported remote certification repository")
     hosts = hosts_for(args.remote, args.remote_config)
+    builds = getattr(args, "builds", None)
+    requested = set(builds or ())
+    if (
+        hosts[0].platform == RELEASE_MACOS
+        and not args.generic_only
+        and (not builds or args.platform_only)
+    ):
+        requested.add(RELEASE_MACOS)
+    if requested:
+        refused = requested - eligible_macos_jobs(
+            repository, pr["base"]["sha"], sha, gh_api
+        )
+        if refused:
+            raise ValueError(
+                "Mac setup or workflow changed or unverifiable; use hosted CI for "
+                + ", ".join(sorted(refused))
+            )
     summaries = []
 
     with remote_certification_host(hosts) as host:
+        if builds:
+            if host.platform != RELEASE_MACOS:
+                raise ValueError("PR builds require native macOS ARM64")
+            for workflow in dict.fromkeys(builds):
+                layer = MACOS_PR_LAYERS[workflow]
+                summary, log = publish_certification(
+                    repository,
+                    sha,
+                    layer,
+                    partial(
+                        remote_build, repository, pr, sha, workflow, args.workers, host
+                    ),
+                )
+                print(f"{layer}: {summary} (log {log})", flush=True)
+            if not args.platform_only:
+                return
         layers = ([] if args.generic_only else [host.platform]) + (
             [] if args.platform_only else ["generic"]
         )
@@ -328,10 +430,16 @@ def certify_remote(
                     name,
                     args.workers,
                     host,
-                    prepared_only=args.prepared_only,
+                    prepared_only=args.prepared_only or bool(builds),
                 )
 
-            summary, log = publish_certification(repository, sha, name, operation)
+            post = post_status
+            if name == RELEASE_MACOS:
+                post = partial(
+                    post_status,
+                    target_url=macos_selection_url(repository, pr["base"]["sha"], sha),
+                )
+            summary, log = publish_certification(repository, sha, name, operation, post)
             summaries.append(f"{name}: {summary} (log `{log}`)")
     subprocess.run(
         [

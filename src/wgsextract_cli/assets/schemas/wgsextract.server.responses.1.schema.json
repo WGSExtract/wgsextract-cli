@@ -166,10 +166,34 @@
         },
         "online_only": {
           "$ref": "#/$defs/OnlineOnlyDisclosure"
+        },
+        "folder_diagnostic": {
+          "$ref": "#/$defs/LibraryRootDiagnostic"
         }
       },
       "required": [
         "error"
+      ]
+    },
+    "LibraryRootDiagnostic": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "enum": [
+            "link",
+            "missing",
+            "unreadable"
+          ]
+        },
+        "root": {
+          "type": "string"
+        },
+        "suggested_folder": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
       ]
     },
     "Capabilities": {
@@ -940,6 +964,9 @@
         },
         "primary": {
           "type": "boolean"
+        },
+        "ownership_conflict": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1092,6 +1119,12 @@
         "version": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "root_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryRootDiagnostic"
+          }
         }
       },
       "required": [

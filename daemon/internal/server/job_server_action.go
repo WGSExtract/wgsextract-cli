@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
@@ -342,13 +342,7 @@ func (s *Server) dispatchServerOperation(
 		return runner.ActionRunResult{}, true, &jobStatusUnknownError{jobID: jobID}
 	}
 
-	// Fetch job log (best effort).
-	if logText := s.fetchJobLog(ws, jobID); logText != "" {
-		if !strings.HasSuffix(logText, "\n") {
-			logText += "\n"
-		}
-		writeOut(logText)
-	}
+	s.streamJobLog(followCtx, ws, jobID, writeOut)
 
 	stderrText := ""
 	if rawErr := jobObj["error"]; rawErr != nil {
@@ -408,57 +402,14 @@ func (s *Server) dispatchServerOperation(
 }
 
 func (s *Server) followJobEvents(ctx context.Context, ws workspaceSnapshot, jobID string, writeOut func(string)) {
-	evURL := url.URL{
-		Scheme: ws.upstream.Scheme,
-		Host:   ws.upstream.Host,
-		Path:   "/v1/jobs/" + jobID + "/events",
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, evURL.String(), nil)
-	if err != nil {
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+ws.upstreamToken)
-	req.Header.Set("Accept", "text/event-stream")
-	resp, err := s.upstreamClient.Do(req)
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return
-	}
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 4096), 512*1024)
-	eventType := ""
-	var dataLines []string
-	flushEvent := func() {
-		if len(dataLines) == 0 {
-			eventType = ""
-			return
-		}
-		raw := strings.Join(dataLines, "\n")
-		dataLines = nil
+	_ = s.readUpstreamJobEvents(ctx, ws, jobID, 512*1024, func(eventType, raw string) {
 		var payload map[string]any
 		if json.Unmarshal([]byte(raw), &payload) == nil && payload != nil {
 			if line := formatJobEventLine(eventType, payload); line != "" {
 				writeOut(line + "\n")
 			}
 		}
-		eventType = ""
-	}
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			flushEvent()
-			continue
-		}
-		if strings.HasPrefix(line, "event:") {
-			eventType = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-		} else if strings.HasPrefix(line, "data:") {
-			dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
-		}
-	}
-	flushEvent()
+	})
 }
 
 func formatJobEventLine(eventType string, data map[string]any) string {
@@ -511,25 +462,55 @@ func (s *Server) fetchJobRecord(ws workspaceSnapshot, jobID string) (map[string]
 	return obj, nil
 }
 
-func (s *Server) fetchJobLog(ws workspaceSnapshot, jobID string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), jobServerReqTimeout)
+func (s *Server) streamJobLog(ctx context.Context, ws workspaceSnapshot, jobID string, writeOut func(string)) {
+	ctx, cancel := context.WithTimeout(ctx, jobServerReqTimeout)
 	defer cancel()
 	u := url.URL{Scheme: ws.upstream.Scheme, Host: ws.upstream.Host, Path: "/v1/jobs/" + jobID + "/log"}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return ""
+		return
 	}
 	req.Header.Set("Authorization", "Bearer "+ws.upstreamToken)
 	resp, err := s.upstreamClient.Do(req)
 	if err != nil {
-		return ""
+		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ""
+		return
 	}
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return string(data)
+
+	// Preserve the same preview limit and output order without waiting for the
+	// whole log. Keep partial UTF-8 characters together across JSON frames.
+	reader := io.LimitReader(resp.Body, 1<<20)
+	buf := make([]byte, 32<<10)
+	pending := 0
+	var last byte = '\n'
+	for {
+		count, err := reader.Read(buf[pending:])
+		count += pending
+		end := count
+		if err == nil && count > 0 {
+			start := count - 1
+			for start > 0 && count-start < utf8.UTFMax && !utf8.RuneStart(buf[start]) {
+				start--
+			}
+			if !utf8.FullRune(buf[start:count]) {
+				end = start
+			}
+		}
+		if end > 0 {
+			writeOut(string(buf[:end]))
+			last = buf[end-1]
+		}
+		if err != nil {
+			break
+		}
+		pending = copy(buf, buf[end:count])
+	}
+	if last != '\n' {
+		writeOut("\n")
+	}
 }
 
 func extractUpstreamErrorMessage(raw []byte, status int) string {

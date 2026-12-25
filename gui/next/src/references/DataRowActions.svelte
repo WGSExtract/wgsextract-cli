@@ -235,6 +235,7 @@
     {@const present = managedRow.builds.some((item) => item.state !== "missing")}
     {@const allInstalled =
       managedRow.builds.length > 0 && managedRow.builds.every((item) => item.state === "installed")}
+    {@const isUpdate = managedRow.state === "update"}
     {@const managedOptions = managedRowOptions(managedRow.buildKey, managedRow.releaseKey)}
     {@const managedSelection = {
       resource: managedRow.resourceId,
@@ -248,16 +249,16 @@
         label: managedRow.name,
         options: managedOptions,
       })}
-    {#if !allInstalled}
+    {#if !allInstalled || isUpdate}
       <div class="action-primary">
         <button
           type="button"
           class="utility-button"
           disabled={downloadBlocked}
-          aria-label={r.install(managedRow.name)}
+          aria-label={isUpdate ? r.update(managedRow.name) : r.install(managedRow.name)}
           onclick={reviewManaged}
         >
-          {installLabel}
+          {isUpdate ? r.updateAction : installLabel}
         </button>
       </div>
     {:else if canRemove}
@@ -336,33 +337,34 @@
     {/if}
   {:else if row.kind === "ancestry"}
     {@const reviewAncestry = () => review({ kind: "resource", id: "ancestry", label: row.name })}
-    {#if row.state === "missing"}
+    {@const isUpdate = row.state === "update"}
+    {#if row.state === "missing" || isUpdate}
       <div class="action-primary">
         <button
           type="button"
           class="utility-button"
           disabled={downloadBlocked}
-          aria-label={r.install(row.name)}
+          aria-label={isUpdate ? r.update(row.name) : r.install(row.name)}
           onclick={reviewAncestry}
         >
-          {installLabel}
+          {isUpdate ? r.updateAction : installLabel}
         </button>
       </div>
-    {:else}
-      {#if canRemove}
-        <div class="action-primary">
-          <ResourceAction
-            onFeedback={showFeedback}
-            onConfirm={confirmRemoval}
-            action="remove"
-            copy={r}
-            label={row.name}
-            buttonLabel={removeLabel}
-            selection={{ resource: "ancestry", expected: library }}
-            {changed}
-          />
-        </div>
-      {/if}
+    {:else if canRemove}
+      <div class="action-primary">
+        <ResourceAction
+          onFeedback={showFeedback}
+          onConfirm={confirmRemoval}
+          action="remove"
+          copy={r}
+          label={row.name}
+          buttonLabel={removeLabel}
+          selection={{ resource: "ancestry", expected: library }}
+          {changed}
+        />
+      </div>
+    {/if}
+    {#if row.state === "installed" || row.state === "update"}
       <ActionMenu label={t.actionsFor(row.name)} iconOnly>
         {#snippet children(close: () => void)}
           <div class="action-secondary">

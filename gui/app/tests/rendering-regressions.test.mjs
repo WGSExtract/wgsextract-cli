@@ -443,16 +443,22 @@ test("WGSExtract Library install buttons become confirmed deletes once installed
     .controls.find((control) => control.id === "reference_data");
   const rowActions = refDataTable.rowActions;
   const rowMatch = (action, placeholder) => (action.visibleWhen ?? []).find((rule) => rule.placeholder === placeholder)?.equals;
+  const statusMatch = (action, status) => (action.visibleWhen ?? []).some((rule) => rule.placeholder === "row.status" && (rule.equals === status || rule.in?.includes(status)));
   const deletableRows = ["dbsnp", "annotation-vcf", "ancestry-reference", "yleaf-tables", "haplogrep-trees", "ybrowse", "vep", "spliceai", "alphamissense", "pharmgkb"];
   for (const rowID of deletableRows) {
-    const install = rowActions.find((action) => rowMatch(action, "row.id") === rowID && rowMatch(action, "row.status") === "missing");
+    const install = rowActions.find((action) => rowMatch(action, "row.id") === rowID && statusMatch(action, "missing"));
     assert.ok(install, `${rowID} has an install/download row action`);
-    const remove = rowActions.find((action) => rowMatch(action, "row.id") === rowID && rowMatch(action, "row.status") === "installed" && action.role === "destructive");
+    const remove = rowActions.find((action) => rowMatch(action, "row.id") === rowID && statusMatch(action, "installed") && action.role === "destructive");
     assert.ok(remove, `${rowID} has a destructive delete row action once installed`);
     assert.ok(remove.confirm?.message, `${remove.id} asks first`);
     const dataset = install.command.arguments[2];
     assert.ok(dataset && !dataset.startsWith("-"), `${install.id} names a dataset`);
     assert.deepEqual(remove.command.arguments.slice(0, 3), ["data", "remove", dataset], `${remove.id} removes the same dataset`);
+  }
+  // An outdated dbSNP release can be updated or deleted.
+  for (const build of ["hg38", "hg19", "t2t"]) {
+    const outdated = rowActions.filter((action) => rowMatch(action, "row.id") === `dbsnp-${build}` && statusMatch(action, "update-available"));
+    assert.deepEqual(outdated.map((action) => action.id), [`dbsnp-${build}-download`, `dbsnp-${build}-delete`]);
   }
   // Required bootstrap has no delete button once installed.
   assert.equal(rowActions.some((action) => rowMatch(action, "row.id") === "bootstrap" && action.role === "destructive"), false);

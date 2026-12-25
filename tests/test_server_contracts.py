@@ -785,16 +785,11 @@ def test_person_page_lineage_mt_for_two_people_preserves_both_saved_results(
         ")\n",
         encoding="utf-8",
     )
-    wrapper = tmp_path / ("fake_haplogrep.bat" if os.name == "nt" else "fake_haplogrep")
-    if os.name == "nt":
-        wrapper.write_text(
-            f'@echo off\n"{sys.executable}" "{fake_hg}" %*\n', encoding="utf-8"
-        )
-    else:
-        wrapper.write_text(
-            f'#!/bin/sh\nexec "{sys.executable}" "{fake_hg}" "$@"\n', encoding="utf-8"
-        )
-        wrapper.chmod(0o755)
+    from tests.fake_tool_launchers import python_tool
+
+    wrapper = python_tool(
+        tmp_path, "fake_haplogrep", fake_hg.read_text(encoding="utf-8")
+    )
 
     byron_vcf = tmp_path / "byron_mt.vcf"
     ladan_vcf = tmp_path / "ladan_mt.vcf"
@@ -1410,7 +1405,7 @@ def test_2526_cfasta_retention_follows_its_reference_header(
         "qc/coverage",
         "call/small",
         "lineage/y",
-        "library/examples",
+        "library/examples/get",
         "microarray/make",
         "reads/extract",
         "consensus/cfasta",
@@ -1466,9 +1461,8 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
         (allowed / f".bootstrap-{BOOTSTRAP_VERSION}").write_text(
             "ok\n", encoding="utf-8"
         )
-    if op == "library/examples":
+    if op == "library/examples/get":
         params = {
-            "download": True,
             "example_ids": ["phase3-chrmt-vcf"],
             "network": "full",
         }
@@ -1956,28 +1950,28 @@ def test_1289_variant_pages_return_read_phase_and_gnomad_columns(
 
 
 @pytest.mark.parametrize(
-    ("params", "expected_selector"),
+    ("op", "params", "expected_selector"),
     [
-        ({}, None),
-        ({"download": True}, "download"),
-        ({"test_genome": True}, "test-genome-status"),
-        ({"test_genome": True, "install": True}, "test-genome-install"),
-        ({"test_genome": True, "delete": True}, "test-genome-delete"),
+        ("library/examples/list", {}, None),
+        ("library/examples/get", {"starter": True}, None),
+        ("library/examples/list", {"test_genome": True}, "test-genome"),
+        ("library/examples/get", {"test_genome": True}, "test-genome"),
+        ("library/examples/remove", {"test_genome": True}, "test-genome"),
     ],
 )
 def test_library_examples_job_detail_list_row_includes_recipe_selector(
+    op: str,
     params: dict[str, Any],
     expected_selector: str | None,
 ) -> None:
     """#2181: Job.detail() list rows emit recipe_selector without requiring params."""
     from wgsextract_cli.server.job_record import Job
+    from wgsextract_cli.server.operation_specs import find_spec
 
     job = Job(
         id="00000000-0000-4000-8000-000000000001",
-        op="library/examples",
-        kind="job"
-        if expected_selector not in (None, "test-genome-status")
-        else "query",
+        op=op,
+        kind=find_spec(op).kind,
         params=params,
     )
     row = job.detail()
@@ -1994,6 +1988,8 @@ def test_2181_job_detail_emits_recipe_selector_for_consolidated_ref_modes() -> N
 
     for op, params, expected in (
         ("ref/index", {"ref": "/tmp/hs38.fa", "dense_sa": True}, "dense-sa"),
+        ("ref/list", {"ref": "/tmp/hs38.fa", "dense_sa": True}, "dense-sa"),
+        ("ref/remove", {"ref": "/tmp/hs38.fa", "dense_sa": True}, "dense-sa"),
         ("ref/index", {"ref": "/tmp/hs38.fa", "aligner": "bwa"}, None),
         ("ref/check", {"ref": "/tmp/hs38.fa", "count_ns": True}, "count-ns"),
         ("ref/check", {"ref": "/tmp/hs38.fa"}, None),

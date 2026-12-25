@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -46,10 +47,11 @@ func TestSortedVCFEstimateInputPrecedence(t *testing.T) {
 		"schema": "wgsextract.result/1", "command": "vcf sort", "status": "ok", "exit_code": 0,
 		"inputs": []any{fileRecord(source, vcf)}, "outputs": []any{fileRecord(copyPath, packed)},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
-		StateDir: t.TempDir(), Allowed: []string{root},
-		Spawner: &staticResultSpawner{buildResult: func(jobs.WorkerLaunchSpec) map[string]any { return result }},
-	})
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
+		StateDir: realServerTempDir(t), Allowed: []string{root},
+		ServerActivityDir: filepath.Join(realServerTempDir(t), "activity"),
+		Spawner:           &staticResultSpawner{buildResult: func(jobs.WorkerLaunchSpec) map[string]any { return result }},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +65,7 @@ func TestSortedVCFEstimateInputPrecedence(t *testing.T) {
 		t.Fatalf("sort failed: %v, %v", finished, err)
 	}
 	pf := &stubPreflightEvaluator{}
-	svc := library.NewService(library.Options{AllowedRoots: []string{root}, RegistryPath: filepath.Join(t.TempDir(), "library.json")})
+	svc := library.NewService(library.Options{AllowedRoots: []string{root}, RegistryPath: filepath.Join(realServerTempDir(t), "library.json")})
 	_, client, base, _, _ := setupP4S4ServerWithRemote(t, Config{
 		NativeLibrary: svc, NativeJobManager: mgr, PreflightEvaluator: pf, PreflightAllowed: []string{root},
 	})
@@ -89,7 +91,7 @@ func TestSortedVCFEstimateInputPrecedence(t *testing.T) {
 			stamps := pf.lastEstimate.Context.SortedVCFStamps
 			pf.mu.Unlock()
 			if tc.covered {
-				if len(stamps) != 3 || stamps[source][2] != int64(len(vcf)) || stamps[copyPath][2] != int64(len(packed)) {
+				if len(stamps) != 3 || stamps[source][2].String() != fmt.Sprint(len(vcf)) || stamps[copyPath][2].String() != fmt.Sprint(len(packed)) {
 					t.Fatalf("missing sorted-copy decision: %v", stamps)
 				}
 			} else if len(stamps) != 0 {

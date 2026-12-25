@@ -13,7 +13,7 @@
     "call/small": ["job", "Call small variants", 40, "Call small variants from aligned reads"],
     inspect: ["query", "Inspect file", 0.2, "Inspect a BAM/CRAM, FASTQ, VCF/gVCF/BCF or cFASTA file"],
     "qc/coverage": ["job", "Coverage", 25, "Coverage per chromosome"],
-    "library/facts": ["query", "Sample", 0.1, "Show a sample's settings"],
+    "library/facts/show": ["query", "Sample", 0.1, "Show a sample's settings"],
     "ref/status": ["query", "Reference status", 0.1, "Which reference data is installed"],
     "tools/check": ["query", "Check tools", 0.1, "Check the tools on this computer"],
     "tools/list": ["query", "List tools", 0, "List tools and their installation status"],
@@ -41,7 +41,8 @@
     "data/recheck": ["query", "Recheck saved results", 0.1, "Compare saved results against current datasets"],
     "data/list": ["query", "List reference data", 0.1, "List managed datasets"],
     "data/status": ["query", "Reference data status", 0.1, "Inspect managed datasets"],
-    "library/examples": ["net", "Download an example genome", 9.6, "List or download example genomes"],
+    "library/examples/list": ["query", "Library", 0.1, "List example genomes"],
+    "library/examples/get": ["net", "Download an example genome", 9.6, "Download example genomes"],
     "call/sv": ["job", "Structural variants", 80, "Find structural variants"],
     "call/cnv": ["job", "Copy-number changes", 90, "Find copy-number changes"],
     "vcf/trio": ["job", "Family trio", 10, "Analyse a child with both parents"],
@@ -220,7 +221,7 @@
       return [{ path: p.output || dir + "/" + name, gb: gb, kind: kind, role: "output" }];
     }
     var bamSize = size * (file && file.tag === "CRAM" ? 3 : 1);
-    if (op === "reads/unindex" || op === "sign/verify" || op === "library/facts" || op === "microarray/identify" || op === "inspect/build") return [];
+    if (op === "reads/unindex" || op === "sign/verify" || op === "library/facts/show" || op === "microarray/identify" || op === "inspect/build") return [];
     if (op === "library/facts/set" || op === "library/facts/unset") return output("wgsextract.sample.toml", 0.000001, "toml");
     if (op === "reads/sort" || op === "reads/unsort") {
       var kind = file && file.tag === "CRAM" ? "cram" : "bam";

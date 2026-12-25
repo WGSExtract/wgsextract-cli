@@ -16,7 +16,7 @@ use std::os::unix::process::CommandExt;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-use crate::{child_process_path, AppPaths};
+use crate::{child_process_path, saved_data::SavedDataRefused, AppPaths};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -416,6 +416,28 @@ impl BackendChild {
         self.child.try_wait().map(|status| status.is_some())
     }
 
+    /// The code it exited with; None while it runs or if a signal ended it.
+    #[cfg(unix)]
+    fn exit_code(&self) -> Option<i32> {
+        // SAFETY: as in has_exited; the child stays unreaped, so its group ID stays valid.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let read = libc::waitid(
+                libc::P_PID,
+                self.child.id() as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            );
+            (read == 0 && info.si_pid() != 0 && info.si_code == libc::CLD_EXITED)
+                .then(|| info.si_status())
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn exit_code(&mut self) -> Option<i32> {
+        self.child.try_wait().ok().flatten()?.code()
+    }
+
     #[cfg(unix)]
     fn signal_group(&self, signal: libc::c_int) {
         // SAFETY: spawn made this unreaped child's PID its process-group ID.
@@ -449,6 +471,23 @@ pub(crate) struct BackendProcess(Arc<Mutex<Option<BackendState>>>);
 impl BackendProcess {
     pub(crate) fn new() -> Self {
         Self(Arc::new(Mutex::new(None)))
+    }
+
+    /// A backend that is `command`, listening on `port`, with its input and output, which must be piped.
+    #[cfg(test)]
+    pub(crate) fn running(
+        command: Command,
+        port: u16,
+    ) -> (Self, std::process::ChildStdin, std::process::ChildStdout) {
+        let mut process = BackendChild::spawn(command).unwrap();
+        let input = process.child.stdin.take().unwrap();
+        let output = process.child.stdout.take().unwrap();
+        let state = BackendState {
+            process,
+            port,
+            api_token: String::new(),
+        };
+        (Self(Arc::new(Mutex::new(Some(state)))), input, output)
     }
 
     /// Starts wgsextractd on an OS-assigned port and waits until it reports that port.
@@ -541,6 +580,9 @@ fn wait_for_port_file(
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     while Instant::now() < deadline {
         if process.has_exited()? {
+            if let Some(refused) = process.exit_code().and_then(SavedDataRefused::from_exit_code) {
+                return Err(refused.into());
+            }
             return Err("WebUI backend exited during startup".into());
         }
         if let Ok(contents) = fs::read_to_string(port_file) {

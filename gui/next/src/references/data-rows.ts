@@ -64,7 +64,7 @@ export type DataRow = RowMeta &
         name: string;
         build: string;
         viewer: false;
-        state: "downloading" | "installed" | "missing";
+        state: "downloading" | "installed" | "update" | "missing";
         activeJob?: Job;
       }
     | {
@@ -118,6 +118,7 @@ function activeDataJob(jobs: readonly Job[], dataset: string): Job | undefined {
 
 function combinedResourceState(states: ResourceState[]): ResourceState {
   if (states.some((item) => item === "unindexed")) return "unindexed";
+  if (states.some((item) => item === "update")) return "update";
   if (states.some((item) => item === "installed")) return "installed";
   return "missing";
 }
@@ -155,12 +156,14 @@ export function compareBuildKey(a: string, b: string): number {
   return a.localeCompare(b, "en", { sensitivity: "base" });
 }
 
-function annotationBuilds(buildsMap: Record<string, { installed: boolean; file?: string }>): DataBuildState[] {
+function annotationBuilds(
+  buildsMap: Record<string, { installed: boolean; file?: string; updateAvailable?: boolean }>
+): DataBuildState[] {
   return Object.entries(buildsMap)
     .map(([buildKey, item]): DataBuildState => ({
       buildKey,
       buildLabel: t.buildLabel[buildKey] ?? buildKey,
-      state: item.installed ? "installed" : item.file ? "unindexed" : "missing",
+      state: item.installed ? (item.updateAvailable ? "update" : "installed") : item.file ? "unindexed" : "missing",
     }))
     .sort((a, b) => compareBuildKey(a.buildKey, b.buildKey));
 }
@@ -267,15 +270,17 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
       activeJob?: Job,
       rowIdPrefix = ""
     ) => {
-      const hg38 = builds.find((b) => b.buildKey === "hg38");
-      const hg19 = builds.find((b) => b.buildKey === "hg19");
-      const hg38Present = Boolean(hg38 && hg38.state !== "missing");
-      const hg19Present = Boolean(hg19 && hg19.state !== "missing");
-      if (hg38 && hg19 && hg38Present !== hg19Present) {
+      const presentFlags = builds.map((b) => b.state !== "missing");
+      const allSame = presentFlags.every((flag) => flag === presentFlags[0]);
+      if (builds.length > 1 && !allSame) {
         const singleEst = meta.estimatedSize.replace(/\s*\/\s*build\b/i, "");
-        for (const item of [hg38, hg19]) {
+        for (const item of builds) {
           const buildKey = item.buildKey;
           const rowId = `${rowIdPrefix}${id}-${buildKey}`;
+          const release =
+            id === "dbsnp" && (item.state === "installed" || item.state === "update")
+              ? status.dbsnpReleases?.[buildKey]
+              : undefined;
           rows.push({
             kind: "managed",
             id: rowId,
@@ -289,6 +294,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
             viewer,
             state: item.state,
             ...meta,
+            version: release && release !== meta.version ? r.versionPair(release, meta.version) : meta.version,
             estimatedSize: singleEst,
             diskBytes: sizes[`${id}-${buildKey}`],
           });
@@ -316,7 +322,8 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
       });
     };
 
-    const dbsnpBuilds: DataBuildState[] = (["hg19", "hg38"] as const).map((buildKey) => ({
+    const dbsnpBuildKeys = managed.t2t ? (["hg19", "hg38", "t2t"] as const) : (["hg19", "hg38"] as const);
+    const dbsnpBuilds: DataBuildState[] = dbsnpBuildKeys.map((buildKey) => ({
       buildKey,
       buildLabel: t.buildLabel[buildKey] ?? buildKey,
       state: resourceState("dbsnp", buildKey),
@@ -336,15 +343,27 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
 
   if (status.ancestry) {
     const ancestryJob = activeDataJob(jobs, "ancestry");
+    const ancestryMeta = datasetMetadata("ancestry");
+    const ancestryVersion =
+      status.ancestry.updateAvailable && status.ancestry.installedVersion && status.ancestry.availableVersion
+        ? r.versionPair(status.ancestry.installedVersion, status.ancestry.availableVersion)
+        : ancestryMeta.version;
     rows.push({
       kind: "ancestry",
       id: "ancestry",
       name: t.ancestryReference,
       build: t.allBuilds,
       viewer: false,
-      state: ancestryJob ? "downloading" : status.ancestry.installed ? "installed" : "missing",
+      state: ancestryJob
+        ? "downloading"
+        : status.ancestry.installed
+          ? status.ancestry.updateAvailable
+            ? "update"
+            : "installed"
+          : "missing",
       activeJob: ancestryJob,
-      ...datasetMetadata("ancestry"),
+      ...ancestryMeta,
+      version: ancestryVersion,
       diskBytes: sizes.ancestry,
     });
   }
@@ -536,7 +555,7 @@ export function dataStateLabel(row: DataRow): string {
     if (firstState && row.builds.every((item) => item.state === firstState)) return t.status[firstState];
     return row.builds.map((item) => `${item.buildLabel} · ${t.status[item.state]}`).join(" ");
   }
-  return t.status[row.state === "installed" || row.state === "unindexed" ? row.state : "missing"];
+  return t.status[row.state === "downloading" ? "missing" : row.state];
 }
 
 const dataSortColumns: readonly SortColumn<DataRow, DataSortColumn>[] = [

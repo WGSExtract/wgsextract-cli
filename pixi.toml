@@ -40,7 +40,7 @@ gatk4 = ">=4.6.2.0,<5"
 # The sidecar implements GKL 0.8.11's JNI ABI bundled with this GATK version.
 gatk4 = "==4.6.2.0"
 # gatk-windows-tools-begin
-gkl = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/gkl-0.8.11-wgse_1.conda", sha256 = "74ae99a6e9762ff80a8696396b556da10d9a866b125fe813a0c4aab67e5e653b" }
+gkl = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/gkl-0.8.11-wgse_1.conda", sha256 = "2e4bc3ceb6f6b929de9a8555a209524770bb49c42da4be27f86c25e6c676842c" }
 # gatk-windows-tools-end
 
 # PharmCAT's pipeline is a release download the user extracts (see
@@ -48,7 +48,7 @@ gkl = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/wi
 # bcftools/bgzip 1.18 or later. On Windows, bcftools and htslib are the Windows Tools
 # builds the default environment uses (pin.py keeps both blocks in step).
 [feature.pharmcat]
-platforms = ["linux-64", "osx-64", "osx-arm64", "win-64"]
+platforms = ["linux-aarch64", "linux-64", "osx-64", "osx-arm64", "win-64"]
 
 [feature.pharmcat.dependencies]
 python = "3.12.*"
@@ -67,8 +67,8 @@ libcblas = { build = "*_accelerate" }
 
 [feature.pharmcat.target.win-64.dependencies]
 # pharmcat-windows-tools-begin
-bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda", sha256 = "a70b5c29d321ba882df490f6f72fb6c2b9a560942f0555788454eecdae880602" }
-htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda", sha256 = "279e3edda518516657111c70f1a142a073f9c767204cdc528d5a0005d035ac70" }
+bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/bcftools-1.25-wgse_2.conda", sha256 = "8b6377e652a81fb0acc4290b41056cfc37c3b5902d5eb93c0bace80604b1e186" }
+htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/htslib-1.25-wgse_2.conda", sha256 = "2819ded3dcac9232295f662011f92257cdbde87c3c3fb7c8de8a0b257aaee1be" }
 # pharmcat-windows-tools-end
 
 [feature.bio-tools.target.unix.dependencies]
@@ -93,8 +93,8 @@ pybigwig = ">=0.3.24,<0.4"
 
 [feature.bio-tools.target.linux-64.dependencies]
 wget = ">=1.25,<2"
-# Only Linux uses sambamba (macOS sorts with samtools); its osx-arm64 build
-# segfaults even on --version.
+# Used for BAM indexing and conversion; the osx-arm64 build segfaults
+# even on --version.
 sambamba = ">=1.0.1,<2"
 
 [feature.bio-tools.target.osx.dependencies]
@@ -115,16 +115,16 @@ haplocheck = "==1.3.3"
 # `python packaging/windows/pin.py <tag>`, then `pixi lock`. For partial releases,
 # update only the selected URL/SHA-256 entries by hand; never use pin.py.
 # windows-tools-begin
-bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda", sha256 = "a70b5c29d321ba882df490f6f72fb6c2b9a560942f0555788454eecdae880602" }
-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-0.7.19-wgse_3.conda", sha256 = "0eb2d6f9f782f9f0a96755f5cc9d3912ea5ac754958245a33b8914d308c4d6c8" }
-bwa-mem2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-mem2-2.3-wgse_2.conda", sha256 = "3cb40fe2d70384e95001fc98f2836ae76d3cc324ee0f3185f8fa91489780eddf" }
-fastp = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/fastp-1.4.0-wgse_1.conda", sha256 = "cfb6abb6a98905074213c61b33ebe4a9b5a3eaa769cdeff1cd97afe57b29f500" }
-htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda", sha256 = "279e3edda518516657111c70f1a142a073f9c767204cdc528d5a0005d035ac70" }
-minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/minimap2-2.31-wgse_1.conda", sha256 = "d2e199e8564eb6b326b7f8cc930ac01600c149013d51c3cda566a84f92d31323" }
-samblaster = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samblaster-0.1.26-wgse_2.conda", sha256 = "bbb54b871425d816aab7aae9ee0d4e906c8fad88741a8d5dea05b6c8be41d581" }
-samtools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samtools-1.24-wgse_4.conda", sha256 = "40e6965e866766eef7ca2d9d3accff98be35c62f58e96b973c9fe45fce1e5072" }
-wgse-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-bwa-0.14.1-win64_wgse_0.conda", sha256 = "0b94dba5c15dc56cb51fa5c464e165ff1dc634cbf283f63483fcbfe9f00aadf7" }
-wgse-minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-minimap2-0.4.1-win64_wgse_0.conda", sha256 = "ca0704334f357e56a8f02a72777b1957fd85418893a3a6399ebdecdd269168dd" }
+bcftools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/bcftools-1.25-wgse_2.conda", sha256 = "8b6377e652a81fb0acc4290b41056cfc37c3b5902d5eb93c0bace80604b1e186" }
+bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/bwa-0.7.19-wgse_4.conda", sha256 = "6829b4addb198334f373b09328e513210692659f784749f9480b76e778a885f0" }
+bwa-mem2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/bwa-mem2-2.3-wgse_4.conda", sha256 = "f63a6e875bcba40a8df3ec621cc9935373ff28aa6a8cb8cb7a81720f6904e1a9" }
+fastp = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/fastp-1.4.0-wgse_2.conda", sha256 = "f2e5f585cd8a5c59d50bf89d91bcca5bdb2f75bb32c854cc30f78f7faed89b9e" }
+htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/htslib-1.25-wgse_2.conda", sha256 = "2819ded3dcac9232295f662011f92257cdbde87c3c3fb7c8de8a0b257aaee1be" }
+minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/minimap2-2.31-wgse_2.conda", sha256 = "95e70c9c24d11c0413fd2b4e74d8b549b065283ec998bc042523f2702fbd4448" }
+samblaster = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/samblaster-0.1.26-wgse_3.conda", sha256 = "db6fbd787998914223515d641bf7b6221da26484259abcfedd964f07ffd289b7" }
+samtools = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/samtools-1.24-wgse_6.conda", sha256 = "4f7ac90ecafc579377a35c8043393042cd490e80e6040d7d77b65ee0872e146f" }
+wgse-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/wgse-bwa-0.14.2-win64_wgse_1.conda", sha256 = "66f96d045bd52f6ae6e67f4c0df1e1d03a99eb40ad956745f35ef4cbabfa37b9" }
+wgse-minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/wgse-minimap2-0.4.1-win64_wgse_1.conda", sha256 = "1616cdbaf7bdd58b7f1c373a84ad1f428ad576f870bdbc2f16bd65d392b11c2c" }
 # windows-tools-end
 
 # bcftools and samtools 1.25 use htslib 1.25; Delly still requires 1.24.
@@ -189,6 +189,9 @@ wgsextract-cli = { path = ".", editable = true }
 pbmm2 = ">=26.2.99,<27"
 pbsv = ">=2.11,<3"
 sniffles = ">=2.8.1,<3"
+
+[feature.pacbio.target.linux-aarch64.dependencies]
+sniffles = "==2.8.1"
 
 [feature.pacbio.target.osx-arm64.dependencies]
 sniffles = ">=2.8.1,<3"
@@ -271,7 +274,7 @@ somalier = ">=0.3.7,<0.4"
 # PLINK 2 cross-checks a PGS Catalog score's matched-set sum
 # (`health pgs --plink2-check`). Opt-in environment (`pixi install -e plink2`);
 # Bioconda builds it for Linux and macOS, not Windows, where
-# `wgsextract tools install plink2` downloads the official build instead.
+# `wgsextract tools get plink2` downloads the official build instead.
 [feature.plink2]
 platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 
@@ -308,6 +311,10 @@ fastvep = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/downloa
 # osx-arm64 build pins htslib <1.24, so it can't join the default solve group.
 [feature.verifybamid2.target.unix.dependencies]
 verifybamid2 = "==2.0.3"
+
+[feature.verifybamid2.target.osx-arm64.dependencies]
+# VerifyBamID2 2.0.3 links libomp.dylib but its package omits the runtime dependency.
+llvm-openmp = ">=23.1.7,<24"
 
 # Read-backed phasing of long-read calls (`call phase`): WhatsHap, and the
 # faster LongPhase where Bioconda builds it (not Intel macOS or Windows).
@@ -393,7 +400,7 @@ pysam = ">=0.24.1,<0.25"
 # no distribution or modification. So it's never bundled: an opt-in environment
 # (`pixi install -e cyrius`) fetches it from PyPI, and the CLI runs it from there.
 [feature.cyrius]
-platforms = ["linux-64", "osx-64", "osx-arm64"]
+platforms = ["linux-aarch64", "linux-64", "osx-64", "osx-arm64"]
 
 [feature.cyrius.dependencies]
 python = "3.12.*"
@@ -553,7 +560,7 @@ smoke-test = "pytest tests/test_smoke.py tests/test_smoke_real_basics.py tests/t
 smoke-test-full = "pytest tests/test_smoke.py tests/test_smoke_real_basics.py tests/test_smoke_real_vcf.py tests/test_smoke_real_vcf_ann.py tests/test_smoke_real_expert.py tests/test_smoke_real_ref.py tests/test_smoke_real_full.py tests/test_smoke_real_pet.py"
 actionlint = "actionlint"
 validate-actions = "python scripts/validate_github_actions.py"
-lint = { cmd = "ruff check . && python scripts/validate_site_sources.py && actionlint && python scripts/validate_github_actions.py && python scripts/check_env_settings.py && python scripts/check_machine_paths.py && python scripts/check_terminology.py --check-shrink-from git:origin/main", depends-on = ["zizmor"] }
+lint = { cmd = "ruff check . && python scripts/validate_site_sources.py && actionlint && python scripts/validate_github_actions.py && python scripts/check_env_settings.py && python scripts/check_machine_paths.py && python scripts/check_terminology.py --check-shrink-from git:origin/main", depends-on = [{ task = "zizmor", environment = "dev" }] }
 format = "ruff format ."
 typecheck = "pixi run --no-install -e dev typecheck-platforms"
 test-smells = { cmd = "python scripts/test_smells.py", description = "Advisory: flag change-detector patterns in test lines added since origin/main." }

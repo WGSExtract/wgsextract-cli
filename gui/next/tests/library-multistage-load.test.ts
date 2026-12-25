@@ -156,3 +156,17 @@ test("#2738: readLibrary works seamlessly when a server ignores X-WGSE-Library-S
   );
   controller.abort();
 });
+
+test("readLibrary preserves scan truncation for both local and remote consumers", async () => {
+  for (const remote of [false, true]) {
+    for (const truncated of [true, false]) {
+      await withMockBrowser(
+        () => Promise.resolve(jsonResponse({ people: [], unassigned: [], unlisted: [], disks: [], truncated })),
+        async () => {
+          const result = await readLibrary(new AbortController().signal, false, remote);
+          assert.equal(result && "truncated" in result && result.truncated, truncated);
+        }
+      );
+    }
+  }
+});

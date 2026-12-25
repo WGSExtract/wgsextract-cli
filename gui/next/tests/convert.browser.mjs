@@ -7,9 +7,9 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
+import { assertMainFits, launchBrowser, pressTab, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
-import { withPausedPollClock } from "./poll-clock.mjs";
+import { advancePoll } from "./poll-clock.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5c/", import.meta.url));
 
@@ -18,30 +18,6 @@ const guidedPreviewArgs = ["--mock-speed", "10", "--mock-guided"];
 async function openPage(t) {
   const browser = await launchBrowser(t);
   return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
-}
-
-async function advancePoll(page, getCount, expectedIntervalMs, urlPattern) {
-  const before = getCount();
-  const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
-  const response = urlPattern ? page.waitForResponse(urlPattern, { timeout: 5_000 }) : null;
-  try {
-    await withPausedPollClock(page, maxBudgetMs, async (advanced) => {
-      while (getCount() === before && advanced < maxBudgetMs) {
-        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
-        if (getCount() > before) break;
-        const step = Math.min(500, maxBudgetMs - advanced);
-        await page.clock.fastForward(step);
-        advanced += step;
-      }
-      // Fake time drives the timer, not real request/response delivery.
-      // Let the armed response wait finish before checking the route counter.
-      if (response) await response;
-      assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
-    });
-  } catch (error) {
-    void response?.catch(() => undefined);
-    throw error;
-  }
 }
 
 test(
@@ -147,7 +123,7 @@ test(
     );
     await page.getByText("All options", { exact: true }).click();
     await page.getByRole("textbox", { name: "From", exact: true }).focus();
-    await page.keyboard.press("Tab");
+    await pressTab(page);
     assert.equal(await formats.evaluate((group) => group.contains(document.activeElement)), true);
     await page.keyboard.press("Space");
     assert.ok(await formats.getByRole("radio", { checked: true }).count());
@@ -570,7 +546,7 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
   await page.getByRole("link", { name: "Library", exact: true }).click();
   assert.equal(await page.getByText("new-output.bam").count(), 0); // locator-guard: dynamic — fixture filename
   finished = true;
-  await advancePoll(page, () => jobReads, 2_000, /\/v1\/jobs\/[^/]+$/);
+  await advancePoll(page, () => jobReads, /\/v1\/jobs\/[^/]+$/, 2_000);
   await page.getByText("new-output.bam").waitFor(); // locator-guard: dynamic — fixture filename
 });
 
@@ -774,7 +750,7 @@ async function conversionFollowUps(t, options = {}) {
   const verifyButton = page.getByRole("button", { name: "Verify conversion", exact: true });
   assert.equal(await verifyButton.count(), 0);
   converted = true;
-  await advancePoll(page, () => jobReads, 2_000, /\/v1\/jobs\/[^/]+$/);
+  await advancePoll(page, () => jobReads, /\/v1\/jobs\/[^/]+$/, 2_000);
   await verifyButton.click();
   await page.getByText("Comparing every alignment record…").waitFor();
   assert.equal(
@@ -784,7 +760,7 @@ async function conversionFollowUps(t, options = {}) {
   const moveButton = page.getByRole("button", { name: "Move original to the recoverable folder", exact: true });
   assert.equal(await moveButton.count(), 0);
   verifyFinished = true;
-  await advancePoll(page, () => jobReads, 1_000, /\/v1\/jobs\/[^/]+$/);
+  await advancePoll(page, () => jobReads, /\/v1\/jobs\/[^/]+$/, 1_000);
   await page.getByText("The files passed verification.").waitFor();
   const dialog = page.getByRole("dialog");
   return {
@@ -950,7 +926,7 @@ test(
     assert.equal(await convert.isDisabled(), true);
 
     // Without touching any inputs, automatic backoff retries and enables Run once 200 returns.
-    await advancePoll(page, () => cramAttempts, 2_000, /\/v1\/estimate$/);
+    await advancePoll(page, () => cramAttempts, /\/v1\/estimate$/, 2_000);
     await convert.and(page.locator(":enabled")).waitFor();
     assert.equal(cramAttempts, 2);
     assert.equal(await checkAgain.count(), 0);

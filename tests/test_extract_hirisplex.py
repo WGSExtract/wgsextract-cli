@@ -26,6 +26,7 @@ from tests.server_helpers import work as work
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
+from wgsextract_cli.commands.inspect import InspectParams
 from wgsextract_cli.commands.report import hirisplex as export
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -264,7 +265,8 @@ def test_hirisplex_guided_history_keeps_only_unambiguous_source_results(
         )
         assert status == 202, queued
         job_id = queued["id"]
-        status, result = http.request("GET", f"/jobs/{job_id}?wait=30")
+        http.events(job_id)
+        status, result = http.request("GET", f"/jobs/{job_id}")
         assert status == 200 and result["status"] == "succeeded", result
         assert result["result"]["metrics"]["vcf_multisample"] is joint
         assert "vcf_sample" not in result["result"]["metrics"]
@@ -311,6 +313,10 @@ def test_vcf_accepts_legacy_tabix_index_without_record_counts(tmp_path):
         ["bcftools", "index", "-s", vcf], capture_output=True, check=False
     )
     assert stats.returncode != 0
+    info = api.inspect.inspect(InspectParams(input=vcf))
+    assert "Counts not stored" in info.text
+    assert info.details["records"] is None and info.details["present_contigs"]
+    assert not any(w.code == "probe_failed" for w in info.warnings)
     assert _rows(_run(vcf, tmp_path, sample="personal-name")) == DOSAGES
     assert index.read_bytes() == recorded
 

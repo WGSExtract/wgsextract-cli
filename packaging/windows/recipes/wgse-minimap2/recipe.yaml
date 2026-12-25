@@ -21,7 +21,7 @@ source:
     target_directory: zlib
 
 build:
-  number: 0
+  number: 1
   string: win64_wgse_${{ build_number }}
   skip:
     - not win64
@@ -30,6 +30,7 @@ build:
 
 requirements:
   build:
+    - python 3.13.*
     - vs_win-64 2022.*
     - clang ==22.1.8
     - lld ==23.1.6

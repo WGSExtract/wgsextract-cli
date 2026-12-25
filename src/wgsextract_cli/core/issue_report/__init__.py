@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli import __version__
+from wgsextract_cli.core.dependency_checks import reported_tool_version
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.policy import load_default_policy
 
@@ -145,7 +146,7 @@ class IssueReport:
 
 STEPS_PLACEHOLDER = (
     "1. Run `wgsextract ...`\n2. ...\n\nIf you can, reproduce it on public or "
-    "fake data (`wgsextract library examples`, `wgsextract dev fake-data`) "
+    "fake data (`wgsextract library examples get`, `wgsextract dev fake-data`) "
     "so the steps can be shared."
 )
 
@@ -398,8 +399,10 @@ def _tool_lines(
     """Tool versions: what the run recorded first, then what is installed now."""
     lines: dict[str, str] = {}
     for name in dict.fromkeys([*used, *installed]):
-        recorded = str(used.get(name) or "").strip()
+        recorded = reported_tool_version(str(used.get(name) or "").strip())
         now = installed.get(name)
+        if now is not None:
+            now = reported_tool_version(now) or "version not reported"
         if not recorded:
             lines[name] = now or "not found"
         elif now is None or now == recorded:

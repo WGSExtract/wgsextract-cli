@@ -251,11 +251,11 @@ func TestWorkerRequestAllowedNilEmptyPopulated(t *testing.T) {
 					return 0, ""
 				})
 			})
-			mgr, err := NewManager(ManagerOptions{
+			mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 				StateDir: t.TempDir(),
 				Allowed:  tc.allowed,
 				Spawner:  spawner,
-			})
+			}))
 			if err != nil {
 				t.Fatalf("NewManager: %v", err)
 			}
@@ -280,7 +280,7 @@ func TestOwnerGuardKernelLockExclusion(t *testing.T) {
 	t.Parallel()
 	jobsDir := filepath.Join(t.TempDir(), "jobs")
 
-	mgr1, err := NewManager(ManagerOptions{JobsDir: jobsDir})
+	mgr1, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: jobsDir}))
 	if err != nil {
 		t.Fatalf("first NewManager: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestOwnerGuardKernelLockExclusion(t *testing.T) {
 		t.Fatalf("expected owner.guard to exist: %v", err)
 	}
 	// Same-process exclusion.
-	if _, err := NewManager(ManagerOptions{JobsDir: jobsDir}); err == nil {
+	if _, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: jobsDir})); err == nil {
 		t.Fatalf("expected second NewManager in same process to fail while owner.guard is held")
 	}
 	if err := mgr1.Close(context.Background()); err != nil {
@@ -326,7 +326,7 @@ func TestOwnerGuardKernelLockExclusion(t *testing.T) {
 	}
 
 	// While child process holds owner.guard, NewManager must be rejected.
-	if _, err := NewManager(ManagerOptions{JobsDir: jobsDir}); err == nil {
+	if _, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: jobsDir})); err == nil {
 		_ = cmd.Process.Kill()
 		t.Fatalf("expected NewManager to fail while another process holds owner.guard")
 	}
@@ -336,7 +336,7 @@ func TestOwnerGuardKernelLockExclusion(t *testing.T) {
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 
-	mgr2, err := NewManager(ManagerOptions{JobsDir: jobsDir})
+	mgr2, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: jobsDir}))
 	if err != nil {
 		t.Fatalf("NewManager after crashed holder exited: %v", err)
 	}
@@ -359,12 +359,12 @@ func TestCancelStalledLargeRequestDoesNotBlockGraceTimer(t *testing.T) {
 		return stalled
 	})
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir:    t.TempDir(),
 		CancelGrace: 100 * time.Millisecond,
 		KillGrace:   100 * time.Millisecond,
 		Spawner:     spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func TestStartupAbortReapsChildAndFlushesStderr(t *testing.T) {
 	reapOrderWorker.inR, reapOrderWorker.inW = io.Pipe()
 	reapOrderWorker.outR, reapOrderWorker.outW = io.Pipe()
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir:  t.TempDir(),
 		KillGrace: 200 * time.Millisecond,
 		Spawner: funcSpawner(func(_ WorkerLaunchSpec) WorkerProcess {
@@ -481,7 +481,7 @@ func TestStartupAbortReapsChildAndFlushesStderr(t *testing.T) {
 			<-resumeSpawn
 			return reapOrderWorker
 		}),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,14 +511,14 @@ func TestStartupAbortReapsChildAndFlushesStderr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mgr2, err := NewManager(ManagerOptions{
+	mgr2, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: t.TempDir(),
 		Spawner: &ExecWorkerSpawner{
 			Executable: exe,
 			Args:       []string{"-test.run=^TestHelperStderrFlushWorker$"},
 			Env:        append(os.Environ(), "WGSE_TEST_STDERR_FLUSH_MODE=1"),
 		},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -586,7 +586,7 @@ func TestRemoveHistoryWaitsForTerminalSave(t *testing.T) {
 		var saveHeld atomic.Bool
 		var releaseOnce sync.Once
 		release := func() { releaseOnce.Do(func() { close(releaseSave) }) }
-		mgr, err := NewManager(ManagerOptions{
+		mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 			StateDir: stateDir,
 			Spawner: funcSpawner(func(spec WorkerLaunchSpec) WorkerProcess {
 				return newFakeWorker(spec, func(_ context.Context, _ WorkerRequest, _ io.Reader, stdout io.Writer, _ io.Writer, _ <-chan struct{}) (int, string) {
@@ -594,7 +594,7 @@ func TestRemoveHistoryWaitsForTerminalSave(t *testing.T) {
 					return 0, ""
 				})
 			}),
-		})
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -667,7 +667,7 @@ func TestRemoveHistoryWaitsForTerminalSave(t *testing.T) {
 		if err := mgr.Close(context.Background()); err != nil {
 			t.Fatalf("Close after save: %v", err)
 		}
-		reopened, err := NewManager(ManagerOptions{StateDir: stateDir})
+		reopened, err := NewManager(testManagerOptions(t, ManagerOptions{StateDir: stateDir}))
 		if err != nil {
 			t.Fatalf("reopen: %v", err)
 		}
@@ -684,7 +684,7 @@ func TestRemoveHistoryWaitsForTerminalSave(t *testing.T) {
 func TestCloseWaitsForInFlightMutationsAndRefusesNewOnes(t *testing.T) {
 	t.Parallel()
 	jobsDir := filepath.Join(t.TempDir(), "jobs")
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		JobsDir: jobsDir,
 		Spawner: funcSpawner(func(spec WorkerLaunchSpec) WorkerProcess {
 			return newFakeWorker(spec, func(_ context.Context, _ WorkerRequest, _ io.Reader, stdout io.Writer, _ io.Writer, _ <-chan struct{}) (int, string) {
@@ -692,7 +692,7 @@ func TestCloseWaitsForInFlightMutationsAndRefusesNewOnes(t *testing.T) {
 				return 0, ""
 			})
 		}),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -726,7 +726,7 @@ func TestCloseWaitsForInFlightMutationsAndRefusesNewOnes(t *testing.T) {
 	}
 
 	// Replacement manager immediately acquires owner.guard cleanly.
-	mgr2, err := NewManager(ManagerOptions{JobsDir: jobsDir})
+	mgr2, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: jobsDir}))
 	if err != nil {
 		t.Fatalf("replacement NewManager after Close: %v", err)
 	}
@@ -789,7 +789,7 @@ func TestSchedulerCanonicalWriteFoldersOverlap(t *testing.T) {
 	var activeCount, maxConcurrent atomic.Int32
 	started := make(chan struct{}, 2)
 	release := make(chan struct{})
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: t.TempDir(),
 		MaxJobs:  2,
 		Spawner: funcSpawner(func(spec WorkerLaunchSpec) WorkerProcess {
@@ -808,7 +808,7 @@ func TestSchedulerCanonicalWriteFoldersOverlap(t *testing.T) {
 				return 0, ""
 			})
 		}),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -837,7 +837,7 @@ func TestSchedulerCanonicalWriteFoldersOverlap(t *testing.T) {
 // P1 #11: Global SSE never misses a terminal transition between snapshot and registration.
 func TestSubscribeGlobalDoesNotMissTerminalTransition(t *testing.T) {
 	t.Parallel()
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir: t.TempDir(),
 		MaxJobs:  4,
 		Spawner: funcSpawner(func(spec WorkerLaunchSpec) WorkerProcess {
@@ -847,7 +847,7 @@ func TestSubscribeGlobalDoesNotMissTerminalTransition(t *testing.T) {
 				return 0, ""
 			})
 		}),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -889,7 +889,7 @@ func TestSubscribeGlobalDoesNotMissTerminalTransition(t *testing.T) {
 // P1 #12: Eviction and pruning call ForgetJob so EventHub memory stays bounded and reused IDs start fresh.
 func TestEvictionAndPruneForgetHubHistoryAndAllowIDReuse(t *testing.T) {
 	t.Parallel()
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		StateDir:      t.TempDir(),
 		HistoryPolicy: HistoryPolicy{MinJobs: 2, MaxBytes: 1500},
 		Spawner: funcSpawner(func(spec WorkerLaunchSpec) WorkerProcess {
@@ -899,7 +899,7 @@ func TestEvictionAndPruneForgetHubHistoryAndAllowIDReuse(t *testing.T) {
 				return 0, ""
 			})
 		}),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1049,7 +1049,7 @@ func TestInterruptedJobsPreservedThroughPruning(t *testing.T) {
 
 	started := make(chan string, 4)
 	release := make(chan struct{})
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		JobsDir:       jobsDir,
 		MaxJobs:       1,
 		HistoryPolicy: HistoryPolicy{MinJobs: 1, MaxBytes: 1200},
@@ -1075,7 +1075,7 @@ func TestInterruptedJobsPreservedThroughPruning(t *testing.T) {
 				return 0, ""
 			})
 		}),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1164,11 +1164,11 @@ func TestDesktopDetailAnalysisKeyAndGuardedReferenceDownload(t *testing.T) {
 		})
 	})
 
-	mgr, err := NewManager(ManagerOptions{
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1273,11 +1273,11 @@ func TestDesktopDetailAnalysisKeyAndGuardedReferenceDownload(t *testing.T) {
 	_ = mgr.Close(context.Background())
 
 	// Restart manager from disk and verify recovery also restores analysis_key + guarded reference_download!
-	mgrReloaded, err := NewManager(ManagerOptions{
+	mgrReloaded, err := NewManager(testManagerOptions(t, ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

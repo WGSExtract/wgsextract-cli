@@ -26,3 +26,4 @@ rem A CUDA DLL in the import table would prevent CPU startup without the driver.
 dumpbin /dependents "build\minimap2\wgse-minimap2.exe" > "build\minimap2\imports.txt" || exit /b 1
 findstr /i /r /c:"nvcuda[.]dll" /c:"cudart.*[.]dll" "build\minimap2\imports.txt" && exit /b 1
 cmake --install build --prefix "%PREFIX%\Library" || exit /b 1
+"%BUILD_PREFIX%\python.exe" "%RECIPE_DIR%\..\..\native_paths.py" "build\minimap2\wgse-minimap2.exe" "%PREFIX%\Library\bin\wgse-minimap2.exe" --result "out\native-paths\wgse-minimap2.json" || exit /b 1

@@ -113,13 +113,13 @@ func TestGuidedSourceLookupAndJobEndpointsSameSecondAndBackwardClock(t *testing.
 	}
 
 	jobsDir := filepath.Join(base, "jobs")
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		MaxJobs: 4,
 		Now:     nowFn,
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,13 +254,13 @@ func TestGuidedSourceLookupAndJobEndpointsSameSecondAndBackwardClock(t *testing.
 	}
 	setClock(time.Date(2026, 12, 16, 11, 0, 0, 50_000_000, time.UTC))
 
-	reopened, err := jobs.NewManager(jobs.ManagerOptions{
+	reopened, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		MaxJobs: 4,
 		Now:     nowFn,
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

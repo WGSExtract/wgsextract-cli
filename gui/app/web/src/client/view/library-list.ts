@@ -4,7 +4,7 @@ import { actionTitledForUIMode, basicCommandPrefixes, commandRunBy, isShownInUIM
 import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { renderStopJob, runningJobControls } from "../job-controls.js";
-import { buildTagStyle, localizedStatus, localizedTag, renderLoadingBox, renderTooltip, tagStyle } from "../model.js";
+import { buildTagStyle, localizedStatus, localizedTag, renderLoadingBox, renderLoadingInline, renderTooltip, tagStyle } from "../model.js";
 import { state } from "../state.js";
 import { parseTransferProgress } from "../terminal-output.js";
 import { renderActions } from "./actions.js";
@@ -132,7 +132,7 @@ export function groupLibraryRows(rows: RowSpec[], groupBy?: LibraryGroupBySpec):
     return result;
 }
 
-export function renderLibraryList(control: ControlSpec, context: CommandContext, location: ManifestLocation, invocations: ActionInvocations = new Map(), headerActions = "") {
+export function renderLibraryList(control: ControlSpec, context: CommandContext, location: ManifestLocation, invocations: ActionInvocations = new Map(), headerActions = "", preview = false) {
     const listed = withoutRemovedRows(control, modeRows(control, state.manifest, state.uiMode));
     const key = `control:${control.id}`;
     const activeTab = activeLibraryTab(control, context, state.libraryTabs.get(key));
@@ -152,7 +152,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
     const columns = allModeColumns.filter((column) => !column.optional || visibleOptional.has(column.id));
     const sort = state.librarySorts.get(key);
     const rows = sortedRows(tabRows, columns, sort);
-    if (state.loadingDataSources.has(key) && !state.dataSourcePayloads.has(key)) {
+    if (!preview && state.loadingDataSources.has(key) && !state.dataSourcePayloads.has(key)) {
         return `
       <div class="library-list">
         <div class="library-list-header">
@@ -163,7 +163,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
       </div>
     `;
     }
-    const selectable = control.selectable;
+    const selectable = preview ? undefined : control.selectable;
     const checked = new Set(selectable ? splitPathList(state.fieldValues[selectable.field]) : []);
     const rowValue = (row: RowSpec) => selectable ? String(row.values?.[selectable.value] ?? "") : "";
     const checkCell = (row: RowSpec) => `<td class="row-check"><input type="checkbox" data-library-select="${escapeAttribute(selectable?.field ?? "")}"
@@ -258,6 +258,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
         return { effectiveRow, contextForRow: { ...base, rowValues: merged } };
     };
     const renderRowOptionControls = (actions: typeof rowActions, row: RowSpec, contextForRow: CommandContext, targetColumn?: string): string => {
+        if (preview) return "";
         const controls: string[] = [];
         const seenKeys = new Set<string>();
         for (const action of actions) {
@@ -276,6 +277,9 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
         return controls.join("");
     };
     const actionCell = (actions: typeof rowActions, row: RowSpec, contextForRow: CommandContext, className: string, allowTransfer: boolean, running?: ReturnType<typeof activeRowTransfer>) => {
+        if (preview) {
+            return `<td class="${className}"></td>`;
+        }
         if (allowTransfer && running) {
             return `<td class="${className}"><div class="library-row-transfer">${renderStopJob(running)}</div></td>`;
         }
@@ -410,6 +414,7 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
         : ""}
         ${headerActions ? `<div class="row-actions">${headerActions}</div>` : ""}
       </div>
+      ${preview ? renderLoadingInline(state.labels.loadingTitle) : ""}
       ${listed.length
         ? `<p class="empty" role="status" data-library-no-matches="${escapeAttribute(key)}" ${matches || !rows.length ? "hidden" : ""}>${escapeHTML(state.labels.libraryNoMatchesTitle)}</p>`
         : ""}

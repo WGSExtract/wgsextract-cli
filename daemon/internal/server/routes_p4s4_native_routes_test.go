@@ -69,13 +69,14 @@ func (s *stubWorkflowPreflight) JobCoverage(ctx context.Context, req jobs.JobCov
 	if fn != nil {
 		return fn(ctx, req)
 	}
+	id, _ := req.Job["id"].(string)
+	depth, breadth := 31.4, 99.1
 	return &jobs.CoverageOutcome{
-		Summary: map[string]any{
-			"job_id":      req.Job["id"],
-			"scope":       "whole_file",
-			"sampled":     false,
-			"mean_depth":  31.4,
-			"chromosomes": []any{map[string]any{"name": "chr1", "depth": 31.4, "breadth_pct": 99.1}},
+		Summary: &jobs.CoverageOutcomeSummary{
+			JobID:       id,
+			Scope:       "whole_file",
+			MeanDepth:   &depth,
+			Chromosomes: []jobs.CoverageOutcomeChromosome{{Name: "chr1", Depth: &depth, BreadthPct: &breadth}},
 		},
 	}, nil
 }
@@ -197,7 +198,7 @@ func setupP4S4ServerWithRemote(
 
 func TestNativePersonPhotoRoutesDesktopAndRemotePrivacy(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := realServerTempDir(t)
 	libRoot := filepath.Join(tmp, "genomes")
 	aliceDir := filepath.Join(libRoot, "Alice_Tester")
 	bobDir := filepath.Join(libRoot, "Bob_Unreadable")
@@ -439,7 +440,7 @@ func wgseFP1ForBytes(data []byte) string {
 
 func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) {
 	t.Parallel()
-	tmp := t.TempDir()
+	tmp := realServerTempDir(t)
 	allowedDir := filepath.Join(tmp, "genomes")
 	jobsDir := filepath.Join(tmp, "jobs")
 	if err := os.MkdirAll(allowedDir, 0o755); err != nil {
@@ -497,11 +498,11 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 		},
 	}
 
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,10 +535,11 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 	var onlineFlag atomic.Int32 // 0=none, 1=bam online-only, 2=bins online-only
 	wf := &stubWorkflowPreflight{
 		coverageFn: func(_ context.Context, req jobs.JobCoverageRequest) (*jobs.CoverageOutcome, error) {
+			id, _ := req.Job["id"].(string)
+			depth := 31.4
 			out := &jobs.CoverageOutcome{
-				Summary: map[string]any{
-					"job_id": req.Job["id"], "scope": "whole_file", "sampled": false,
-					"mean_depth": 31.4, "chromosomes": []any{},
+				Summary: &jobs.CoverageOutcomeSummary{
+					JobID: id, Scope: "whole_file", MeanDepth: &depth, Chromosomes: []jobs.CoverageOutcomeChromosome{},
 				},
 			}
 			if req.BinsIdentity != nil {
@@ -674,11 +676,11 @@ func TestNativeAnalysisBatchConsentAtomicityAndDenial(t *testing.T) {
 			return map[string]any{"schema": "wgsextract.result/1", "command": spec.Request.Op, "status": "ok", "exit_code": 0}
 		},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -847,11 +849,11 @@ func TestNativeGuardedRerunAndAlternateOutputConsentAndDenial(t *testing.T) {
 			return map[string]any{"schema": "wgsextract.result/1", "command": spec.Request.Op, "status": "ok", "exit_code": 0}
 		},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		JobsDir: jobsDir,
 		Allowed: []string{allowedDir},
 		Spawner: spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1149,7 +1151,7 @@ func TestHybridModePreservesUpstreamFallbackForP4S4Routes(t *testing.T) {
 
 	root := t.TempDir()
 	libSvc := library.NewService(library.Options{AllowedRoots: []string{root}})
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{StateDir: t.TempDir()})
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{StateDir: t.TempDir()}))
 	if err != nil {
 		t.Fatal(err)
 	}

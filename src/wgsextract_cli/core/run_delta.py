@@ -31,6 +31,7 @@ from wgsextract_cli.core.delta_documents import (
     FindingChange,
     ReleaseChange,
 )
+from wgsextract_cli.core.dependency_checks import reported_tool_version
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.provenance_records import ResourceRecord
 from wgsextract_cli.core.release_recheck import load_manifest
@@ -624,7 +625,13 @@ def _changes(
     add("version", "wgsextract", prov_a.get("version"), prov_b.get("version"))
     tools_a, tools_b = prov_a.get("tools") or {}, prov_b.get("tools") or {}
     for tool in sorted(tools_a.keys() | tools_b.keys()):
-        add("tool", tool, tools_a.get(tool), tools_b.get(tool))
+        # Older manifests saved a marker when a tool reported no version.
+        add(
+            "tool",
+            tool,
+            reported_tool_version(tools_a.get(tool)),
+            reported_tool_version(tools_b.get(tool)),
+        )
     ref_a, ref_b = prov_a.get("reference") or {}, prov_b.get("reference") or {}
     add("reference", "fingerprint", ref_a.get("fingerprint"), ref_b.get("fingerprint"))
     if report:

@@ -1820,7 +1820,7 @@ func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *tes
 		}
 	}
 
-	view1, herr := st.StartDeep(1, "v1", func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
+	view1, herr := st.StartDeep(1, "v1", func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, *ErrorDetail) {
 		enter()
 		defer activeRunners.Add(-1)
 		close(scan1Entered)
@@ -1832,11 +1832,11 @@ func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *tes
 	if herr != nil {
 		t.Fatalf("StartDeep #1 failed: %v", herr)
 	}
-	scan1ID, _ := view1["scan_id"].(string)
+	scan1ID := view1.ScanID
 	<-scan1Entered
 
 	// StartDeep #2 cancels #1 and must NOT invoke runner #2 until runner #1 exits.
-	view2, herr := st.StartDeep(1, "v2", func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
+	view2, herr := st.StartDeep(1, "v2", func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, *ErrorDetail) {
 		enter()
 		defer activeRunners.Add(-1)
 		close(scan2Entered)
@@ -1850,7 +1850,7 @@ func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *tes
 	if herr != nil {
 		t.Fatalf("StartDeep #2 failed: %v", herr)
 	}
-	scan2ID, _ := view2["scan_id"].(string)
+	scan2ID := view2.ScanID
 
 	// Runner #1 must observe cancellation while runner #2 is still blocked on <-prevDone.
 	<-scan1SawCancel
@@ -1879,12 +1879,12 @@ func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *tes
 	}()
 	<-closeDone
 
-	if _, err := st.StartDeep(1, "v3", func(<-chan struct{}, func(map[string]any)) (map[string]any, map[string]any, bool, map[string]string) {
+	if _, err := st.StartDeep(1, "v3", func(<-chan struct{}, func(map[string]any)) (map[string]any, map[string]any, bool, *ErrorDetail) {
 		return nil, nil, false, nil
 	}); err == nil || err.Status != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 stopping after Close, got %v", err)
 	}
-	if status, err := st.Status(1, scan2ID); err != nil || status["state"] != "cancelled" {
+	if status, err := st.Status(1, scan2ID); err != nil || status.State != "cancelled" {
 		t.Fatalf("expected scan2 cancelled after Close, got status=%v err=%v", status, err)
 	}
 }
@@ -1908,11 +1908,11 @@ func TestInterleavingNativeJobSubmitRejectsWorkspaceSwapDuringPreflight(t *testi
 			})
 		},
 	}
-	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+	mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 		StateDir: t.TempDir(),
 		Allowed:  []string{allowedDir},
 		Spawner:  spawner,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -2038,7 +2038,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		t.Cleanup(fakeUp.Close)
 		upURL, _ := url.Parse(fakeUp.URL)
 
-		mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 			StateDir: filepath.Join(tmp, "jobs"),
 			Allowed:  []string{},
 			Spawner: &serverFakeSpawner{handler: func(jobs.WorkerLaunchSpec) jobs.WorkerProcess {
@@ -2050,7 +2050,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 					return 0
 				})
 			}},
-		})
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}

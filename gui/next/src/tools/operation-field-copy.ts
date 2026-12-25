@@ -102,7 +102,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   force: {
     ...forOps(["lineage/y", "lineage/y-private", "lineage/y-str"], yForce),
-    "library/examples": ["next.data.field.redownload", "next.data.field.redownload-help"],
+    "library/examples/get": ["next.data.field.redownload", "next.data.field.redownload-help"],
     "qc/multiqc": ["next.data.recipe.replace-an-existing-report", "next.data.recipe.allow-the-new-multiqc-report-to"],
     "annotate/vep": ["next.data.field.rerun-existing-output"],
   },
@@ -125,9 +125,6 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       "next.data.recipe.also-report-hmc-from-a-compatible",
     ],
     "methylation/regions": ["next.data.recipe.include-hydroxymethylation", "next.data.field.regions-5hmc-help"],
-  },
-  install: {
-    "library/examples": ["next.data.field.install-test-genome", "next.data.field.install-test-genome-help"],
   },
   long_read: {
     "call/cnv": ["next.data.field.long-read-data", "next.data.field.cnv-long-read-help"],
@@ -191,11 +188,16 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ),
     "methylation/regions": ["next.data.field.region-set", "next.data.field.region-set-help"],
     "annotate/vep": ["next.data.field.annotation-preset", "next.data.field.annotation-preset-help"],
+    "ref/index": ["next.data.field.reference-index-preset", "next.data.field.reference-index-preset-help"],
   },
   r1: {
     ...forOps(["reads/convert", "qc/fastp", "reads/archive"], read1),
     "reads/align": ["next.data.recipe.read", "next.data.recipe.choose-the-first-fastq-or-a"],
     "reads/realign": ["next.data.recipe.read", "next.data.field.extracted-read-1-help"],
+  },
+  output_r2: {
+    "reads/restore": ["next.data.field.output-r2", "next.data.field.output-r2-help"],
+    "reads/bin-quality": ["next.data.field.output-r2", "next.data.field.output-r2-quality-help"],
   },
   r2: {
     ...forOps(["reads/convert", "qc/fastp", "qc/fastqc", "reads/align", "reads/archive", "reads/realign"], read2),
@@ -443,6 +445,8 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     output: ["next.data.field.restored-read-1", "next.data.field.restored-read-1-help"],
   },
   "ref/index": { ref: ["next.data.recipe.reference-fasta", "next.data.recipe.choose-the-fasta-file-to-index"] },
+  "ref/list": { ref: ["next.data.recipe.reference-fasta", "next.data.field.dense-sa-ref-help"] },
+  "ref/remove": { ref: ["next.data.recipe.reference-fasta", "next.data.field.dense-sa-ref-help"] },
   "report/make": { input: ["next.data.recipe.input-file", "next.data.field.report-input-help"] },
   "annotate/chain": {
     table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-used-when-you"],

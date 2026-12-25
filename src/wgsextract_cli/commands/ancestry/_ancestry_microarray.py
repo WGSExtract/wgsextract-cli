@@ -4,6 +4,8 @@ reverse-strand calls corrected and strand-ambiguous sites dropped."""
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy"]
+
 from typing import TYPE_CHECKING
 
 import numpy as np

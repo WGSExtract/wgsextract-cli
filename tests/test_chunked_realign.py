@@ -44,7 +44,7 @@ from wgsextract_cli.core.resource_estimates import GIB
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
-pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "reference_memory_capacity")
 
 _PYSAM_LOCK = threading.Lock()
 _SAMTOOLS_DICT_MEM: dict[str, str] = {}
@@ -439,7 +439,7 @@ def _chunk_size(source):
     return str(os.path.getsize(source) // 8)
 
 
-def _two_chunks(source):
+def _two_chunks(source: str | Path) -> str:
     """A chunk size splitting ``source`` into two or three chunks (still
     multi-chunk, fewer subprocess rounds where exact 8-chunk counts aren't needed)."""
     return str(os.path.getsize(source) // 2)
@@ -1537,7 +1537,7 @@ def test_resuming_needs_only_the_disk_space_left_to_fill(
 
 @pytest.mark.skipif(platform.system() == "Windows", reason="bash PATH shims")
 @needs_tools("samtools", "minimap2")
-def test_a_one_pass_rerun_removes_an_interrupted_runs_chunks(
+def test_a_one_pass_rerun_removes_chunks_only_after_explicit_restart(
     tmp_path, ont, killed_chunked_states
 ):
     """#578 review: rerunning an interrupted chunked realign in one pass
@@ -1548,7 +1548,12 @@ def test_a_one_pass_rerun_removes_an_interrupted_runs_chunks(
     argv = _chunked_argv(ont, out)
     assert (out / "x_aligned.bam.chunks").is_dir()
 
-    run_wgsextract("reads", "realign", *argv, "--chunk-size", "0", "--no-preflight")
+    with pytest.raises(WGSExtractError, match="completed chunks.*--force"):
+        run_wgsextract("reads", "realign", *argv, "--chunk-size", "0", "--no-preflight")
+    assert (out / "x_aligned.bam.chunks" / "state.json").is_file()
+    run_wgsextract(
+        "reads", "realign", *argv, "--chunk-size", "0", "--no-preflight", "--force"
+    )
     assert not (out / "x_aligned.bam.chunks").exists()
     _view("quickcheck", str(out / "x_aligned.bam"))
 
@@ -2000,3 +2005,432 @@ def test_cli15_chunked_realign_fallback_preserves_reads_with_library_rg(
     assert header == expected_header
     assert recs == expected_recs
     assert _count_reads(aligned, ref=ont["ref"]) > 200
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("chunked", [False, True])
+def test_realign_saved_minimap2_index_matches_private_mapping(
+    tmp_path, ont, chunked, monkeypatch
+):
+    from wgsextract_cli import api
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    ref = tmp_path / "target.fa"
+    shutil.copyfile(ont["ref"], ref)
+    run_command(["samtools", "faidx", ref])
+    source = ont["bam"]
+    size = _two_chunks(source) if chunked else "0"
+
+    def mapped(folder):
+        _realign(
+            source,
+            ref,
+            folder,
+            "--chunk-size",
+            size,
+            "--format",
+            "BAM",
+            "--native-aligners",
+            "off",
+        )
+        lines = _view("view", "-h", "--no-PG", folder / "x_aligned.bam").splitlines()
+        return [line for line in lines if not line.startswith("@PG")], [
+            line for line in lines if line.startswith("@PG")
+        ]
+
+    expected, original_programs = mapped(tmp_path / "control")
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    index = Path(f"{ref}.map-ont.mmi")
+    digest = hashlib.sha256(index.read_bytes()).digest()
+    assert mapped(tmp_path / "control") == (expected, original_programs)
+    observed, programs = mapped(tmp_path / "saved")
+    assert observed == expected
+    assert f" {index} -" in "\n".join(programs)
+    assert hashlib.sha256(index.read_bytes()).digest() == digest
+    index.unlink()
+    assert mapped(tmp_path / "saved") == (observed, programs)
+
+
+@needs_tools("samtools", "minimap2")
+def test_chunked_late_index_loss_checks_disk_again(tmp_path, ont, monkeypatch):
+    from wgsextract_cli import api
+    from wgsextract_cli.commands.reads import align
+
+    target = tmp_path / "target.fa"
+    shutil.copyfile(ont["ref"], target)
+    api.ref.index(api.RefIndexParams(ref=target, aligner="minimap2", preset="map-ont"))
+    index = Path(f"{target}.map-ont.mmi")
+    mapper = align.align_minimap2
+
+    def lose_saved(job, **kwargs):
+        index.unlink()
+        usage = shutil.disk_usage(tmp_path)._replace(free=0)
+        monkeypatch.setattr(shutil, "disk_usage", lambda p: usage)
+        mapper(job, **kwargs)
+
+    monkeypatch.setattr(align, "align_minimap2", lose_saved)
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        ref=target,
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path / "out",
+        chunk_size=_two_chunks(ont["bam"]),
+        threads=1,
+        memory="64M",
+        format="BAM",
+        native_aligners="off",
+    )
+    with pytest.raises(api.CommandFailed, match="disk space.*private minimap2 index"):
+        api.reads.realign(params)
+    assert not (tmp_path / "out/x_aligned.bam").exists()
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("chunked", [False, True])
+def test_saved_ont_realign_bounds_batches_only_when_memory_is_short(
+    tmp_path, ont, monkeypatch, chunked
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core.alignment import memory
+
+    ref = tmp_path / "ref.fa"
+    shutil.copyfile(ont["ref"], ref)
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    monkeypatch.setattr(
+        memory, "windows_commit_limits", lambda: memory.WindowsCommitLimits(None)
+    )
+
+    def mapped(gib):
+        monkeypatch.setattr(memory, "available_memory", lambda: gib * GIB)
+        folder = tmp_path / str(gib)
+        api.reads.realign(
+            api.ReadsRealignParams(
+                input=Path(ont["bam"]),
+                ref=ref,
+                platform="ont",
+                aligner="minimap2",
+                outdir=folder,
+                chunk_size=_two_chunks(ont["bam"]) if chunked else "0",
+                threads=1,
+                memory="64M",
+                format="BAM",
+                native_aligners="off",
+            )
+        )
+        output = folder / "x_aligned.bam"
+        return _view("view", output), _view("view", "-H", "--no-PG", output)
+
+    expected, normal = mapped(13)
+    observed, bounded = mapped(12)
+    assert observed == expected
+    assert "-K 10M" not in normal
+    assert "-K 10M" in bounded
+
+
+@needs_tools("samtools", "minimap2")
+def test_upstream_ont_resume_keeps_small_batches_after_native_install(
+    tmp_path, ont, monkeypatch
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.commands.alignment import backends
+    from wgsextract_cli.core import chunked_alignment
+    from wgsextract_cli.core.alignment import memory
+    from wgsextract_cli.core.native_aligners import NativeAligner
+
+    ref = tmp_path / "ref.fa"
+    shutil.copyfile(ont["ref"], ref)
+    api.ref.index(api.RefIndexParams(ref=ref, aligner="minimap2", preset="map-ont"))
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        ref=ref,
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path / "out",
+        chunk_size=_two_chunks(ont["bam"]),
+        threads=1,
+        memory="64M",
+        format="BAM",
+    )
+    installed = None
+    run = chunked_alignment.run_pipeline
+    mapped = []
+
+    def interrupt(stages, **kwargs):
+        if kwargs["description"].startswith("Alignment of chunk"):
+            if mapped and not installed:
+                raise WGSExtractError("interrupted before the second chunk")
+            mapped.append(stages[2])
+        run(stages, **kwargs)
+
+    monkeypatch.setattr(memory, "available_memory", lambda: 9 * GIB)
+    monkeypatch.setattr(chunked_alignment, "run_pipeline", interrupt)
+    monkeypatch.setattr(
+        backends,
+        "find_native_aligner",
+        lambda tool, mode, **kwargs: None if mode == "off" else installed,
+    )
+    with pytest.raises(api.CommandFailed, match="interrupted before the second chunk"):
+        api.reads.realign(params)
+    installed = NativeAligner(
+        "minimap2",
+        "wgse-minimap2",
+        "wgse-minimap2",
+        "wgse-minimap2",
+        "0.4.1",
+        "2.31-r1302",
+        False,
+    )
+    api.reads.realign(params)
+    assert len(mapped) >= 2
+    assert all(cmd[0] == "minimap2" and "-K" in cmd for cmd in mapped)
+    assert all(cmd[cmd.index("-K") + 1] == "10M" for cmd in mapped)
+
+
+@needs_tools("samtools", "minimap2")
+def test_fastq_realign_loads_saved_index_with_too_little_ram_to_build(
+    tmp_path: Path, ont: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from wgsextract_cli import api
+    from wgsextract_cli.core.alignment import memory
+
+    target = tmp_path / "target.fa"
+    shutil.copyfile(ont["ref"], target)
+    reads = tmp_path / "reads.fastq"
+    reads.write_bytes(b"@one\nACGT\n+\nIIII\n")
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        r1=reads,
+        ref=target,
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path / "out",
+        threads=1,
+        memory="64M",
+        format="BAM",
+        native_aligners="off",
+    )
+    api.ref.index(api.RefIndexParams(ref=target, aligner="minimap2", preset="map-ont"))
+    # Size the tiny real index like hs38: 12 GB fits loading but not building.
+    monkeypatch.setattr(memory, "reference_bases", lambda _: 3_099_922_541)
+    monkeypatch.setattr(memory, "total_memory", lambda: 12_000_000_000)
+    monkeypatch.setattr(memory, "available_memory", lambda: 12_000_000_000)
+    report = api.reads.realign(replace(params, no_preflight=True))
+    assert report.details is not None
+    requirement = report.details["host_requirement"]
+    assert isinstance(requirement, dict)
+    assert requirement["memory_floor_bytes"] < 12_000_000_000
+    result = api.reads.realign(replace(params, restart=True))
+    index = result.provenance.params["minimap2_index"]
+    assert isinstance(index, dict) and index["path"] == f"{target}.map-ont.mmi"
+    Path(f"{target}.map-ont.mmi").unlink()
+    with pytest.raises(api.CommandFailed, match="at least .* RAM"):
+        api.reads.realign(replace(params, restart=True))
+
+
+@needs_tools("samtools", "minimap2")
+@needs_url_samtools
+def test_remote_realign_resolves_saved_index_before_memory_check(
+    tmp_path, ont, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from wgsextract_cli import api
+    from wgsextract_cli.commands.alignment import preparation as align_prep
+    from wgsextract_cli.commands.realignment import (
+        preparation as realign_prep,
+    )
+    from wgsextract_cli.commands.realignment import (
+        resources,
+    )
+
+    target = tmp_path / "target.fa"
+    shutil.copyfile(ont["ref"], target)
+    api.ref.index(api.RefIndexParams(ref=target, aligner="minimap2", preset="map-ont"))
+    for module in (align_prep, realign_prep):
+        monkeypatch.setattr(module, "resolve_reference", lambda *args: str(target))
+
+    def budget(*args, saved_index, **kwargs):
+        return SimpleNamespace(total=123456 if saved_index else 999999)
+
+    monkeypatch.setattr(resources, "estimate_mapping_memory", budget)
+    monkeypatch.setattr(
+        resources,
+        "least_mapping_memory",
+        lambda *args, **kwargs: budget(*args, **kwargs).total,
+    )
+    with _serving(ont, "bam") as (_server, _local, url):
+        params = api.ReadsRealignParams(
+            input=url,
+            platform="ont",
+            aligner="minimap2",
+            outdir=tmp_path / "out",
+            chunk_size="0",
+            threads=1,
+            memory="64M",
+            format="BAM",
+            native_aligners="off",
+        )
+        result = api.reads.realign(params)
+    assert result.details["host_requirement"]["memory_bytes"] == 123456
+    assert result.provenance.params["minimap2_index"]["path"] == f"{target}.map-ont.mmi"
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("chunked", [True, False])
+def test_legacy_workdir_survives_default_realign(tmp_path, ont, chunked):
+    from dataclasses import replace
+
+    from wgsextract_cli import api
+
+    workdir = tmp_path / "x_aligned.bam.chunks"
+    workdir.mkdir()
+    state = workdir / "state.json"
+    old = {
+        "schema": "wgsextract.chunked-alignment/3",
+        "chunks": {"0": []},
+        "merged": [],
+    }
+    state.write_text(json.dumps(old), encoding="utf-8")
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        ref=Path(ont["ref"]),
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path,
+        chunk_size=_two_chunks(ont["bam"]) if chunked else "0",
+        threads=1,
+        memory="64M",
+        format="BAM",
+        native_aligners="off",
+    )
+    with pytest.raises(
+        api.CommandFailed, match="1 completed chunk.*--force.*Rerun all steps"
+    ):
+        api.reads.realign(params)
+    assert json.loads(state.read_text(encoding="utf-8")) == old
+    api.reads.realign(replace(params, restart=True))
+    assert not workdir.exists()
+
+
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("short", [False, True])
+def test_realign_retries_damaged_saved_index_with_private_copy(
+    tmp_path, ont, monkeypatch, short
+):
+    from wgsextract_cli import api
+    from wgsextract_cli.core import chunked_alignment
+
+    target = tmp_path / "target.fa"
+    shutil.copyfile(ont["ref"], target)
+    api.ref.index(api.RefIndexParams(ref=target, aligner="minimap2", preset="map-ont"))
+    index = Path(f"{target}.map-ont.mmi")
+    run = chunked_alignment.run_pipeline
+    targets = []
+
+    def change(stages, **kwargs):
+        run(stages, **kwargs)
+        if kwargs["description"].startswith("Alignment of chunk"):
+            targets.append(Path(stages[2][-2]))
+            if len(targets) == 2:
+                from wgsextract_cli.core.alignment.memory import reference_bases
+                from wgsextract_cli.core.results import current_result
+
+                index.write_bytes(b"changed")
+                # The first chunk's group files are on disk. Leave exactly the
+                # remaining budget, including the private MMI, or one byte less.
+                work = tmp_path / "out/x_aligned.bam.chunks"
+                completed = sum(
+                    f.stat().st_size for f in work.glob("group-*/chunk-00000.bam")
+                )
+                assert completed > 0
+                [demand] = current_result().details["host_requirement"]["disk"]
+                extra = chunked_alignment.private_index_bytes(
+                    reference_bases(str(target))
+                )
+                free = demand["needed_bytes"] + extra - completed - int(short)
+                monkeypatch.setattr(
+                    shutil, "disk_usage", lambda p: _Usage(10 * free, 0, free)
+                )
+
+    monkeypatch.setattr(chunked_alignment, "run_pipeline", change)
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        ref=target,
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path / "out",
+        chunk_size=_two_chunks(ont["bam"]),
+        threads=1,
+        memory="64M",
+        format="BAM",
+        native_aligners="off",
+    )
+    if short:
+        with pytest.raises(
+            api.CommandFailed, match="disk space.*private minimap2 index"
+        ):
+            api.reads.realign(params)
+        assert targets == [index, index]
+        return
+    result = api.reads.realign(params)
+    forms = result.provenance.params["minimap2_chunk_indexes"]
+    assert forms == ["saved"] + ["private"] * (len(targets) - 2)
+    assert targets[:2] == [index, index]
+    assert len(targets) >= 3
+    assert set(targets[2:]) == {tmp_path / "out/x_aligned.bam.chunks/reference.mmi"}
+    assert index.read_bytes() == b"changed"
+
+
+@needs_tools("samtools", "minimap2")
+def test_completed_realign_journal_precedes_old_workspace(tmp_path, ont):
+    from wgsextract_cli import api
+
+    params = api.ReadsRealignParams(
+        input=Path(ont["bam"]),
+        ref=Path(ont["ref"]),
+        platform="ont",
+        aligner="minimap2",
+        outdir=tmp_path,
+        chunk_size="0",
+        threads=1,
+        memory="64M",
+        format="BAM",
+        native_aligners="off",
+    )
+    api.reads.realign(params)
+    # v0.17.2 could stop after journal completion but before cleanup.
+    work = tmp_path / "x_aligned.bam.chunks"
+    work.mkdir()
+    (work / "state.json").write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.chunked-alignment/3",
+                "done": True,
+                "chunks": {"0": []},
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = api.reads.realign(params)
+    assert result.metrics["steps_skipped"] == 2
+    assert result.metrics["steps_run"] == 0
+    assert not work.exists()
+
+
+@pytest.mark.skipif(platform.system() == "Windows", reason="bash PATH shims")
+@needs_tools("samtools", "minimap2")
+@pytest.mark.parametrize("one_pass", [True, False])
+def test_force_step_align_restarts_interrupted_chunks(
+    tmp_path, ont, killed_chunked_states, one_pass
+):
+    out = tmp_path / "out"
+    shutil.copytree(killed_chunked_states[(MAPPING, 3)], out)
+    argv = _chunked_argv(ont, out)
+    if one_pass:
+        argv.extend(["--chunk-size", "0"])
+    run_wgsextract("reads", "realign", *argv, "--no-preflight", "--force-step", "align")
+    assert not (out / "x_aligned.bam.chunks").exists()
+    _view("quickcheck", str(out / "x_aligned.bam"))
