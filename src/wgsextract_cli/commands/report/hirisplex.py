@@ -22,6 +22,7 @@ from wgsextract_cli.core.builds import (
     build_from_chr1_length,
     canonical_build,
     display_build,
+    refuse_mixed_builds,
 )
 from wgsextract_cli.core.calling_reference import validate_calling_reference
 from wgsextract_cli.core.chromosomes import (
@@ -162,6 +163,7 @@ def _microarray_calls(
 
 def _cfasta_calls(params: HirisPlexParams, path: Path) -> tuple[str, dict[str, Call]]:
     with ConsensusFastaReader(path) as reader:
+        refuse_mixed_builds(reader.known_contig_lengths, path.name)
         build = _choose_build(params, reader.build)
         sites = reader.fetch_sites(
             [

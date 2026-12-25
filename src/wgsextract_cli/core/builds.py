@@ -369,6 +369,16 @@ def has_contig_build_conflict(contig_lengths: Mapping[str, int]) -> bool:
     return contig_build_conflict(contig_lengths) is not None
 
 
+def refuse_mixed_builds(contig_lengths: Mapping[str, int], source: str) -> None:
+    """Refuse an input whose contigs point to different builds: no one build's
+    coordinates fit all of them, so ``--build`` can't settle it either."""
+    if conflict := contig_build_conflict(contig_lengths):
+        raise UsageError(
+            f"{source} has inconsistent contigs "
+            f"(they indicate both {conflict[0]} and {conflict[1]})."
+        )
+
+
 def build_from_chry_length(
     contig_lengths: Mapping[str, int],
     *,
@@ -562,12 +572,7 @@ def resolve_build(
     sig_build = _build_from_signature(sig)
 
     if sig_build is None and effective_lengths:
-        conflict = contig_build_conflict(effective_lengths)
-        if conflict is not None:
-            raise UsageError(
-                f"{subject} has inconsistent contigs "
-                f"(they indicate both {conflict[0]} and {conflict[1]})."
-            )
+        refuse_mixed_builds(effective_lengths, subject)
 
     found = sig_build or (
         (normalize_build(detected) or detected)

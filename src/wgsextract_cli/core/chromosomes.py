@@ -340,23 +340,35 @@ def different_assemblies(a: str, b: str) -> bool:
 
 def of_another_assembly(accession: str, name: str, lengths: Mapping[str, Any]) -> bool:
     """Whether the length of contig ``name`` shows that it is not the sequence
-    ``accession`` stands for. An unknown length shows nothing."""
+    ``accession`` stands for, or the other lengths that it is CHM13's chrM."""
     known = _ACCESSION_CHROMOSOMES.get(accession.upper())
-    length = lengths.get(name)
-    if known is None or not isinstance(length, int):
+    if known is None:
         return False
+    length = lengths.get(name)
     chrom = known[0]
-    if length != _ACCESSION_LENGTHS[accession.upper()]:
+    if isinstance(length, int) and length != _ACCESSION_LENGTHS[accession.upper()]:
         keys = ("MT", "M") if chrom in ("MT", "M") else (chrom,)
         return any(length in _CHROMOSOME_LENGTHS[key] for key in keys)
     # CHM13's chrM is as long as the rCRS, so its other chromosomes must tell.
     # A contig named by accession is the sequence it names.
     if chrom != "MT" or accession_chromosome(name):
         return False
-    return any(
-        lengths.get(spelling) == _CHROMOSOME_LENGTHS[other][-1]
-        for other in ("1", "Y")
+    return "t2t" in accession_builds(lengths) or any(
+        lengths.get(spelling) == sizes[-1]
+        for other, sizes in _CHROMOSOME_LENGTHS.items()
+        if other not in ("MT", "M")
         for spelling in (other, f"chr{other}")
+    )
+
+
+def rcrs_beside_chm13(a: str, b: str, build: str | None) -> bool:
+    """Whether one name is a mitochondrial accession and the other CHM13's own
+    chrM, which the build shows even when no length is declared."""
+    return (
+        build == "t2t"
+        and is_mitochondrial(a)
+        and is_mitochondrial(b)
+        and (accession_chromosome(a) is None) != (accession_chromosome(b) is None)
     )
 
 

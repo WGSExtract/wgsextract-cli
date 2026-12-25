@@ -16,6 +16,7 @@ from wgsextract_cli.core.chromosomes import (
     accession_length,
     different_assemblies,
     of_another_assembly,
+    rcrs_beside_chm13,
 )
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import chromosome_alias_key, header_attributes
@@ -183,8 +184,10 @@ def verify_common_assembly(sources: dict[str, AssemblyEvidence]) -> None:
         b_lengths = {name: contig.length for name, contig in b.items()}
         for name, target in sorted(shared.items()):
             x, y = a[name], b[target]
-            if of_another_assembly(name, target, b_lengths) or of_another_assembly(
-                target, name, a_lengths
+            if (
+                of_another_assembly(name, target, b_lengths)
+                or of_another_assembly(target, name, a_lengths)
+                or rcrs_beside_chm13(name, target, first.build or second.build)
             ):
                 raise UsageError(
                     f"Reference build mismatch between {labels}: {x.name} and "

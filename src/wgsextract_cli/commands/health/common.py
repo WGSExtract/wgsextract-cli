@@ -84,8 +84,16 @@ class Alignment:
 
     def require_standard_names(self, tool: str) -> None:
         """Refuse accession names for a tool whose own files name chr1 or 1."""
-        name = self.contig("1")
-        if accession_chromosome(name):
+        # Not the rCRS's: these tools read only the other chromosomes.
+        name = next(
+            (
+                n
+                for n in self.lengths
+                if accession_chromosome(n) not in (None, "MT", "M")
+            ),
+            None,
+        )
+        if name:
             raise WGSExtractError(
                 f"{tool} needs contigs named chr1 or 1; this input names them by "
                 f"accession ({name})."

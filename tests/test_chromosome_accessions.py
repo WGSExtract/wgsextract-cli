@@ -304,7 +304,7 @@ def test_an_accession_names_the_build_without_a_length(name, build, tmp_path):
     assert resource_ref_check._resolve_vcf_header_build(
         header, {}, source_label="VCF"
     ) == {"hg19": "GRCh37", "hg38": "GRCh38", "t2t": "T2T CHM13"}.get(build or "")
-    source = SimpleNamespace(lengths={}, contigs=[name], header=header)
+    source = SimpleNamespace(path="VCF", lengths={}, contigs=[name], header=header)
     assert lookup.header_build(source) == lookup.build_name(build)
 
 
@@ -591,3 +591,100 @@ def test_merge_refuses_a_lengthless_rcrs_beside_hg19s_chrm(monkeypatch):
     )
     with pytest.raises(UsageError, match="different reference builds"):
         merge._refuse_mixed_builds(list(headers))
+
+
+@pytest.mark.parametrize(
+    ("build", "lengths"),
+    [
+        ("hg19", {"NC_000005.9": 180915260}),
+        ("hg38", {"chr1": 248956422, "NC_000005.10": 181538259}),
+    ],
+)
+def test_tools_with_their_own_contig_names_check_every_chromosome(build, lengths):
+    aln = health_common.Alignment(
+        "a.bam", lengths, build, "chr1" in lengths, None, "a", ".", "1"
+    )
+    for refuse in (
+        lambda: health_common.illumina_genome(aln, "Cyrius"),
+        lambda: paraphase._genome(aln),
+        lambda: repeats._catalog(aln),
+    ):
+        with pytest.raises(WGSExtractError, match="by accession"):
+            refuse()
+
+
+def test_an_rcrs_accession_alone_does_not_refuse_those_tools():
+    lengths = {"chr1": 248956422, "NC_012920.1": 16569}
+    aln = health_common.Alignment("a.bam", lengths, "hg38", True, None, "a", ".", "1")
+    assert paraphase._genome(aln) == "38"
+
+
+CHM13_EVIDENCE = [
+    "##contig=<ID=NC_060925.1,length=248387328>",
+    "##contig=<ID=NC_060926.1>",
+    "##contig=<ID=chr2,length=242696752>",
+    "##reference=chm13v2.0.fa",
+]
+
+
+@pytest.mark.parametrize("evidence", CHM13_EVIDENCE)
+@pytest.mark.parametrize("chr_m", ["chrM,length=16569", "chrM"])
+@pytest.mark.parametrize("accession_first", [True, False])
+def test_chm13s_mitochondrion_never_pairs_with_the_rcrs(
+    tmp_path, evidence, chr_m, accession_first
+):
+    headers = [
+        f"##fileformat=VCFv4.2\n{evidence}\n##contig=<ID={name}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        for name in ("NC_012920.1", chr_m)
+    ]
+    if not accession_first:
+        headers.reverse()
+    with pytest.raises(UsageError):
+        verify_common_assembly(
+            {
+                label: AssemblyEvidence.from_vcf(header, label)
+                for label, header in zip("ab", headers, strict=True)
+            }
+        )
+    inputs = {}
+    for label, header in zip("ab", headers, strict=True):
+        path = tmp_path / f"{label}.vcf"
+        path.write_text(header, encoding="utf-8", newline="\n")
+        inputs[label] = Input.read(path, None, label)
+    # The build may be unverified, but not the two mitochondria mixed.
+    with pytest.raises(UsageError, match="build mismatch"):
+        verify_build(inputs, None, True)
+
+
+MIXED_BUILDS = [
+    {"chr1": HG19_CHR1, "NC_000015.10": 101991189},
+    {"NC_000014.8": 107349540, "NC_000015.10": 101991189},
+]
+
+
+@pytest.mark.parametrize("lengths", MIXED_BUILDS)
+@pytest.mark.parametrize("given", ["GRCh37", "GRCh38", None])
+def test_lookup_refuses_a_vcf_whose_contigs_name_two_builds(lengths, given):
+    source = SimpleNamespace(
+        path="x.vcf", lengths=lengths, contigs=list(lengths), header=""
+    )
+    with pytest.raises(UsageError, match="inconsistent contigs"):
+        lookup.input_build(source, given)
+
+
+@pytest.mark.parametrize("given", ["GRCh37", "GRCh38", None])
+def test_a_cfasta_whose_contigs_name_two_builds_is_refused(tmp_path, given):
+    path = tmp_path / "sample.cfa"
+    path.write_text(
+        ">NC_000014.8\nACGT\n>NC_000015.10\nACGT\n", encoding="ascii", newline="\n"
+    )
+    with pytest.raises(UsageError, match="inconsistent contigs"):
+        open_cfasta_metadata(path, None, given)
+    Path(f"{path}.fai").write_text(
+        "NC_000014.8\t4\t13\t4\t5\nNC_000015.10\t4\t32\t4\t5\n", encoding="ascii"
+    )
+    with pytest.raises(UsageError, match="inconsistent contigs"):
+        open_cfasta_metadata(path, None, given)
+    with pytest.raises(UsageError, match="inconsistent contigs"):
+        hirisplex._cfasta_calls(SimpleNamespace(build=given, min_dp=0), path)
