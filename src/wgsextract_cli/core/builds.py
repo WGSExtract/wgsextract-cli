@@ -1,9 +1,13 @@
 import hashlib
 import re
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Mapping
 
 from wgsextract_cli.core._header_parsing import sequence_lengths as _sequence_lengths
-from wgsextract_cli.core.chromosomes import accession_builds, chromosome_accessions
+from wgsextract_cli.core.chromosomes import (
+    accession_builds,
+    chromosome_accessions,
+    named_builds,
+)
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.vcf_header import attributes as _vcf_attributes
@@ -282,13 +286,17 @@ def build_from_reference_header(value: str) -> str | None:
 
 def vcf_accession_builds(header: str) -> set[str]:
     """The builds named by the accessions a VCF header's ##contig lines declare,
-    which need no lengths to identify them."""
+    which need no lengths to identify them, and by any lengths beside them."""
     prefix = "##contig=<"
-    return accession_builds(
-        _vcf_attributes(line[len(prefix) : -1]).get("ID", "").strip('"')
-        for line in header.splitlines()
-        if line.startswith(prefix) and line.endswith(">")
-    )
+    lengths = {}
+    for line in header.splitlines():
+        if line.startswith(prefix) and line.endswith(">"):
+            fields = _vcf_attributes(line[len(prefix) : -1])
+            length = fields.get("length", "").strip('"')
+            lengths[fields.get("ID", "").strip('"')] = (
+                int(length) if length.isdecimal() else 0
+            )
+    return named_builds(lengths)
 
 
 def build_from_chr1_length(contig_lengths: Mapping[str, int]) -> str | None:
@@ -300,8 +308,8 @@ def build_from_chr1_length(contig_lengths: Mapping[str, int]) -> str | None:
     return _accession_build(contig_lengths)
 
 
-def _accession_build(names: Iterable[str]) -> str | None:
-    named = accession_builds(names)
+def _accession_build(contig_lengths: Mapping[str, int]) -> str | None:
+    named = named_builds(contig_lengths)
     return named.pop() if len(named) == 1 else None
 
 
@@ -357,7 +365,7 @@ def contig_build_conflict(contig_lengths: Mapping[str, int]) -> tuple[str, str] 
     chry_build = next(iter(y_builds), None)
     if chr1_build is not None and chry_build is not None and chr1_build != chry_build:
         return chr1_build, chry_build
-    named = accession_builds(contig_lengths) | c1_builds | y_builds
+    named = named_builds(contig_lengths) | c1_builds | y_builds
     if len(named) > 1:
         first, second = sorted(named)[:2]
         return first, second
@@ -377,6 +385,13 @@ def refuse_mixed_builds(contig_lengths: Mapping[str, int], source: str) -> None:
             f"{source} has inconsistent contigs "
             f"(they indicate both {conflict[0]} and {conflict[1]})."
         )
+
+
+def refuse_mixed_accessions(contig_lengths: Mapping[str, int], source: str) -> None:
+    """``refuse_mixed_builds`` where an accession is among the names. Ordinary
+    names may mix lengths: CHM13v11Y, a library reference, has GRCh38's chrY."""
+    if accession_builds(contig_lengths):
+        refuse_mixed_builds(contig_lengths, source)
 
 
 def build_from_chry_length(

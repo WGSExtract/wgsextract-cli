@@ -19,7 +19,7 @@ from wgsextract_cli.core import variant_confidence as vc
 from wgsextract_cli.core.builds import (
     build_from_chr1_length,
     build_from_reference_header,
-    refuse_mixed_builds,
+    refuse_mixed_accessions,
 )
 from wgsextract_cli.core.chromosomes import accession_builds
 from wgsextract_cli.core.raw.reader import is_cfasta_path
@@ -71,8 +71,8 @@ class Request:
 
 def header_build(source: genotypes.VcfSource) -> str | None:
     """The build a VCF's header shows: chr1's length, else its contigs'
-    accessions, else ##reference. Contigs of two builds are refused."""
-    refuse_mixed_builds(
+    accessions, else ##reference. Accessions of two builds are refused."""
+    refuse_mixed_accessions(
         dict.fromkeys(source.contigs, 0) | source.lengths, str(source.path)
     )
     detected = build_name(build_from_chr1_length(source.lengths))

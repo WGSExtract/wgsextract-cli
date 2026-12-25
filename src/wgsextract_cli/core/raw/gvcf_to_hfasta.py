@@ -23,6 +23,7 @@ from typing import IO
 
 from wgsextract_cli.core.chromosomes import (
     CHM13_MITOCHONDRION,
+    accession_chromosome,
     different_assemblies,
     of_another_assembly,
 )
@@ -30,7 +31,9 @@ from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
+    get_bam_header,
     match_chromosome_name,
+    other_mitochondrion,
     vcf_index_chromosomes,
 )
 
@@ -450,6 +453,10 @@ def gvcf_to_haploid_fasta(
         vcf_contig is None
         or different_assemblies(ref_contig, other)
         or of_another_assembly(other, ref_contig, ref_lengths)
+        or (
+            accession_chromosome(ref_contig)
+            and other_mitochondrion(get_bam_header(vcf_path), other, ref_contig)
+        )
     ):
         raise WGSExtractError(
             f"Reference mismatch: the VCF's {other} isn't known to be the "

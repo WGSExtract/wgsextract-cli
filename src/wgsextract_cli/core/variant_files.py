@@ -19,6 +19,9 @@ from wgsextract_cli.core.chromosomes import (
     accession_builds,
     accession_chromosome,
     different_assemblies,
+    is_mitochondrial,
+    of_another_assembly,
+    rcrs_beside_chm13,
 )
 from wgsextract_cli.core.chromosomes import (
     chromosome_accessions as chromosome_accessions,
@@ -418,6 +421,24 @@ def check_vcf_build(
     check_header_build(get_bam_header(vcf_path), lengths, against)
 
 
+def other_mitochondrion(header: str, name: str, accession: str) -> bool:
+    """Whether a VCF's header shows that its ordinary contig ``name`` is not the
+    mitochondrion a reference names by ``accession``."""
+    if (
+        not is_mitochondrial(accession)
+        or not accession_chromosome(accession)
+        or accession_chromosome(name)
+    ):
+        return False
+    from wgsextract_cli.core.vcf_headers import AssemblyEvidence
+
+    evidence = AssemblyEvidence.from_vcf(header, "VCF")
+    lengths = {contig.name: contig.length for contig in evidence.contigs}
+    return of_another_assembly(accession, name, lengths) or rcrs_beside_chm13(
+        accession, name, evidence.build
+    )
+
+
 def check_header_build(
     header: str,
     lengths: Mapping[str, int],
@@ -438,7 +459,8 @@ def check_header_build(
 
     def target(name: str) -> str | None:
         if renames is None:
-            return match_chromosome_name(name, list(lengths))
+            names = list(lengths) if accession_chromosome(name) else lengths
+            return match_chromosome_name(name, names)
         return name if name in lengths else renames.get(name)
 
     mismatched = [
@@ -479,15 +501,24 @@ def check_header_build(
         (
             name
             for name in mitochondria
-            if (other := target(name)) and not accession_chromosome(other)
+            if (other := target(name))
+            and not accession_chromosome(other)
+            and (expected == {"t2t"} or of_another_assembly(name, other, lengths))
         ),
         None,
     )
-    if expected == {"t2t"} and chr_m:
+    if chr_m:
         raise WGSExtractError(
             f"The VCF was called against a different reference than {against}: "
             f"{chr_m} is not CHM13's mitochondrion."
         )
+    for name in {*contigs, *(renames or ())}:
+        other = target(name)
+        if other and other_mitochondrion(header, name, other):
+            raise WGSExtractError(
+                f"The VCF was called against a different reference than {against}: "
+                f"its {name} is not {other}."
+            )
     if expected and not named <= expected:
         raise WGSExtractError(
             f"The VCF was called against a different reference than {against}: "

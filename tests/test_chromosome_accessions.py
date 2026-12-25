@@ -1,5 +1,6 @@
 """RefSeq and GenBank names stand for the chromosome of one assembly."""
 
+import io
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,6 +36,7 @@ from wgsextract_cli.core.errors import UsageError, WGSExtractError
 from wgsextract_cli.core.genotype_qc import TARGETS
 from wgsextract_cli.core.lookup.cfasta_lookup import open_cfasta_metadata
 from wgsextract_cli.core.mygenomes import facts
+from wgsextract_cli.core.raw import gvcf_to_hfasta
 from wgsextract_cli.core.raw.reader import ConsensusFastaReader
 from wgsextract_cli.core.reference_evidence import ploidy_zero
 from wgsextract_cli.core.region_selection import resolved_region
@@ -660,6 +662,7 @@ def test_chm13s_mitochondrion_never_pairs_with_the_rcrs(
 MIXED_BUILDS = [
     {"chr1": HG19_CHR1, "NC_000015.10": 101991189},
     {"NC_000014.8": 107349540, "NC_000015.10": 101991189},
+    {"chr2": 243199373, "NC_000015.10": 101991189},
 ]
 
 
@@ -671,6 +674,25 @@ def test_lookup_refuses_a_vcf_whose_contigs_name_two_builds(lengths, given):
     )
     with pytest.raises(UsageError, match="inconsistent contigs"):
         lookup.input_build(source, given)
+
+
+@pytest.mark.parametrize("given", ["CHM13v2.0", None])
+def test_lookup_accepts_chm13_with_the_grch38_y(tmp_path, given):
+    # The library's CHM13v11Y: ordinary names, chr1 of CHM13 and chrY of GRCh38.
+    lengths = {"chr1": 248387328, "chrY": 57227415}
+    source = SimpleNamespace(
+        path="x.vcf", lengths=lengths, contigs=list(lengths), header=""
+    )
+    assert lookup.input_build(source, given) == "CHM13v2.0"
+    path = tmp_path / "sample.cfa"
+    path.write_text(">chr1\nACGT\n>chrY\nACGT\n", encoding="ascii", newline="\n")
+    Path(f"{path}.fai").write_text(
+        "chr1\t248387328\t6\t4\t5\nchrY\t57227415\t17\t4\t5\n", encoding="ascii"
+    )
+    assert open_cfasta_metadata(path, None, given)[2] == "CHM13v2.0"
+    if given:
+        params = SimpleNamespace(build=given, min_dp=0)
+        assert hirisplex._cfasta_calls(params, path)[0] == "t2t"
 
 
 @pytest.mark.parametrize("given", ["GRCh37", "GRCh38", None])
@@ -688,3 +710,68 @@ def test_a_cfasta_whose_contigs_name_two_builds_is_refused(tmp_path, given):
         open_cfasta_metadata(path, None, given)
     with pytest.raises(UsageError, match="inconsistent contigs"):
         hirisplex._cfasta_calls(SimpleNamespace(build=given, min_dp=0), path)
+
+
+RCRS_IN_CHM13 = {"chr1": CHM13_CHR1, "NC_012920.1": 16569}
+
+
+def _header(lengths, extra=""):
+    return f"##fileformat=VCFv4.2\n{extra}" + "".join(
+        f"##contig=<ID={name}{f',length={length}' if length else ''}>\n"
+        for name, length in lengths.items()
+    )
+
+
+def test_an_ordinary_chrm_does_not_match_the_rcrs_in_a_chm13_reference():
+    # It may be CHM13's own, so it is left out as if the names were unrelated.
+    assert match_chromosome_name("chrM", RCRS_IN_CHM13) is None
+    assert chromosome_rename_mapping(["chrM"], RCRS_IN_CHM13) == []
+    assert match_chromosome_name("NC_012920.1", RCRS_IN_CHM13) == "NC_012920.1"
+    grch38 = {"chr1": 248956422, "NC_012920.1": 16569}
+    assert match_chromosome_name("chrM", grch38) == "NC_012920.1"
+    assert chromosome_rename_mapping(["chrM"], grch38) == [("chrM", "NC_012920.1")]
+
+
+OTHER_CHRM_HEADERS = [
+    _header({"chr1": CHM13_CHR1, "chrM": 16569}),
+    _header({"chr2": 242696752, "chrM": None}),
+    _header({"chrM": None}, "##reference=file:///ref/chm13v2.0.fa\n"),
+    _header({"chrM": 16571}),
+]
+
+
+@pytest.mark.parametrize("header", OTHER_CHRM_HEADERS)
+def test_another_chrm_is_refused_for_a_reference_naming_the_rcrs(
+    header, tmp_path, monkeypatch
+):
+    with pytest.raises(WGSExtractError, match="different reference"):
+        check_header_build(header, {"NC_012920.1": 16569}, "--ref")
+    vcf = tmp_path / "x.vcf"
+    columns = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    vcf.write_text(header + columns, encoding="utf-8", newline="\n")
+    for lengths in ({"NC_012920.1": 16569}, RCRS_IN_CHM13):
+        monkeypatch.setattr(
+            gvcf_to_hfasta, "reference_contig_lengths", lambda _, found=lengths: found
+        )
+        monkeypatch.setattr(gvcf_to_hfasta, "detect_format_tags", lambda _: set())
+        monkeypatch.setattr(gvcf_to_hfasta, "vcf_index_chromosomes", lambda _: ["chrM"])
+        with pytest.raises(WGSExtractError, match="Reference mismatch"):
+            gvcf_to_hfasta.gvcf_to_haploid_fasta(
+                str(vcf), "ref.fa", io.StringIO(), target="mt"
+            )
+
+
+def test_the_rcrs_chrm_is_accepted_for_a_reference_naming_the_rcrs():
+    header = _header({"chr1": 248956422, "chrM": 16569})
+    check_header_build(header, {"NC_012920.1": 16569}, "--ref")
+
+
+@pytest.mark.parametrize("length", [None, 16569])
+def test_the_rcrs_is_refused_for_chm13_known_only_by_chr2(length):
+    with pytest.raises(WGSExtractError, match="CHM13's mitochondrion"):
+        check_header_build(
+            _header({"NC_012920.1": length}),
+            {"chr2": 242696752, "chrM": 16569},
+            "--ref",
+            renames={"NC_012920.1": "chrM"},
+        )

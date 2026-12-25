@@ -19,9 +19,9 @@ from wgsextract_cli.core.builds import (
     build_from_reference_header,
 )
 from wgsextract_cli.core.chromosomes import (
-    accession_builds,
     accession_chromosome,
     different_assemblies,
+    named_builds,
     of_another_assembly,
     rcrs_beside_chm13,
 )
@@ -97,7 +97,10 @@ class Input:
             option=f"--sample {label}=SAMPLE",
         )
         contigs, lengths = vcf_header_chromosomes(header), sequence_lengths(header)
-        detected = {build_from_chr1_length(lengths), *accession_builds(contigs)}
+        detected = {
+            build_from_chr1_length(lengths),
+            *named_builds(dict.fromkeys(contigs, 0) | lengths),
+        }
         for line in header.splitlines():
             key, _, value = line.partition("=")
             if key == "##reference":

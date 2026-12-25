@@ -236,6 +236,34 @@ def accession_builds(names: Iterable[str]) -> set[str]:
     return {build for name in names if (build := _ACCESSION_BUILDS.get(name.upper()))}
 
 
+def named_builds(lengths: Mapping[str, Any]) -> set[str]:
+    """The builds shown by names that include an accession: the accessions' own,
+    and those of the lengths beside them. Empty without an accession, as a
+    reference with ordinary names may mix builds (CHM13v11Y has GRCh38's chrY)."""
+    builds = accession_builds(lengths)
+    return builds | _length_builds(lengths) if builds else builds
+
+
+def _length_builds(lengths: Mapping[str, Any]) -> set[str]:
+    """The builds the lengths of nuclear chromosomes belong to."""
+    return {
+        build
+        for name, length in lengths.items()
+        if (chrom := strip_chr_prefix(name)) not in ("MT", "M")
+        for build, known in zip(
+            ("hg19", "hg38", "t2t"), _CHROMOSOME_LENGTHS.get(chrom, ()), strict=False
+        )
+        if length == known
+    }
+
+
+def _has_chm13_nuclear(names: Collection[str]) -> bool:
+    """Whether any nuclear chromosome is CHM13's, by accession or length."""
+    return "t2t" in accession_builds(names) or (
+        isinstance(names, Mapping) and "t2t" in _length_builds(names)
+    )
+
+
 def chromosome_accessions(chrom: str) -> tuple[str, ...]:
     """Every accession of a chromosome given by its standard name."""
     bare = strip_chr_prefix(chrom, ignore_case=True).upper()
@@ -353,12 +381,7 @@ def of_another_assembly(accession: str, name: str, lengths: Mapping[str, Any]) -
     # A contig named by accession is the sequence it names.
     if chrom != "MT" or accession_chromosome(name):
         return False
-    return "t2t" in accession_builds(lengths) or any(
-        lengths.get(spelling) == sizes[-1]
-        for other, sizes in _CHROMOSOME_LENGTHS.items()
-        if other not in ("MT", "M")
-        for spelling in (other, f"chr{other}")
-    )
+    return _has_chm13_nuclear(lengths)
 
 
 def rcrs_beside_chm13(a: str, b: str, build: str | None) -> bool:
@@ -381,6 +404,9 @@ def match_chromosome_name(
     lengths, or ``length`` gives the target's, a contig whose length belongs to
     another assembly does not match. A caller that reports such a mismatch
     itself passes the names alone.
+
+    Nor does an ordinary chrM match a mitochondrial accession beside CHM13's
+    chromosomes: it may be CHM13's own, which is as long.
     """
     names = available if isinstance(available, Collection) else set(available)
     accession = accession_chromosome(target)
@@ -396,7 +422,7 @@ def match_chromosome_name(
     # Checked only once the ordinary names miss: this runs once per record.
     if accession:
         return None
-    return next(
+    match = next(
         (
             a
             for a in chromosome_accessions(target)
@@ -404,6 +430,9 @@ def match_chromosome_name(
         ),
         None,
     )
+    if match and is_mitochondrial(match) and _has_chm13_nuclear(names):
+        return None
+    return match
 
 
 def _all_names(chrom: str) -> tuple[str, ...]:
@@ -431,6 +460,7 @@ def chromosome_rename_mapping(
         target_chroms if isinstance(target_chroms, Mapping) else {}
     )
     targets = set(target_chroms)
+    chm13 = _has_chm13_nuclear(known_lengths or target_chroms)
     unclaimed = targets.difference(source_chroms)
     choices: dict[str, list[str]] = {}
     for source in source_chroms:
@@ -444,6 +474,13 @@ def chromosome_rename_mapping(
             and (
                 size is not None
                 or not of_another_assembly(source, alias, known_lengths)
+            )
+            # As in match_chromosome_name: this chrM may be CHM13's own.
+            and not (
+                chm13
+                and is_mitochondrial(alias)
+                and accession_chromosome(alias)
+                and not accession_chromosome(source)
             )
         ]
         if not aliases:
