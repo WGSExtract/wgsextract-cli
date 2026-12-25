@@ -359,7 +359,7 @@ def test_tools_download_size_uses_native_windows_architecture(
         else ""
     )
     (tmp_path / "pixi.lock").write_text(
-        "version: 7\nenvironments:\n  multiqc:\n    packages:\n"
+        "version: 7\nenvironments:\n  testenv:\n    packages:\n"
         "      win-64:\n"
         "      - conda: https://example.org/x64-1.0-0.conda\n"
         f"{arm_entry}"
@@ -372,8 +372,7 @@ def test_tools_download_size_uses_native_windows_architecture(
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(platform, "machine", lambda: process_machine)
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: native_machine)
-    monkeypatch.setattr(optional_tools, "_FALLBACK_ENV_DOWNLOAD_BYTES", {})
-    assert optional_tools._download_size_for_pixi_env("multiqc") == expected
+    assert optional_tools._download_size_for_pixi_env("testenv") == expected
 
 
 @pytest.mark.parametrize(

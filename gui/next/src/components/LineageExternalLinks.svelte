@@ -69,13 +69,13 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
     margin-block-start: var(--sp-1);
   }
   .lineage-external-links :global(.ui-button) {
-    gap: 3px;
+    gap: 2px;
     min-height: 26px;
-    padding: 3px 4px;
+    padding: 3px 3px;
     border: 1px solid var(--c-border);
     border-radius: var(--r-pill);
     background: var(--c-surface-2);

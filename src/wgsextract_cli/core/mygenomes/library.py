@@ -495,3 +495,55 @@ def _build(entry: Entry, files: list[FileView]) -> str:
         ),
     )
     return str(ranked[0].file.stats["build"]) if ranked else ""
+
+
+def resolve_entry_inputs(entry_id: str) -> tuple[str | None, list[str]]:
+    """Resolve the primary alignment and all sample VCF files for a My Genomes entry."""
+    from wgsextract_cli.core.mygenomes import catalog as mygenomes_catalog
+    from wgsextract_cli.core.mygenomes.plan import infer_typed_defaults
+
+    ent = mygenomes_catalog.entry(entry_id)
+    views = entry_files(ent)
+
+    alignment: str | None = None
+    primary = infer_typed_defaults([v.file for v in views if v.exists], ent.primary)
+    default_alignment = primary.get("alignment")
+    if default_alignment and default_alignment.is_file():
+        alignment = str(default_alignment)
+
+    vcfs: list[str] = []
+    seen_vcfs: set[str] = set()
+
+    def _maybe_add_vcf(path: Path) -> None:
+        lower = path.name.lower()
+        if lower.startswith(("significant_", "chain_annotated")):
+            return
+        if ".g.vcf" in lower or lower.endswith((".gvcf", ".gvcf.gz")):
+            return
+        key = mygenomes_catalog.path_key(path)
+        if key not in seen_vcfs and path.is_file():
+            seen_vcfs.add(key)
+            vcfs.append(str(path))
+
+    for slot in ("vcf", "vcf_snp", "vcf_indel", "vcf_cnv", "vcf_sv"):
+        if slot_path := primary.get(slot):
+            _maybe_add_vcf(slot_path)
+
+    lab_vcfs: list[Path] = []
+    other_vcfs: list[Path] = []
+    for view in views:
+        if not view.exists or view.online_only or view.file.hidden:
+            continue
+        if view.file.role == "alignment" and alignment is None:
+            alignment = str(view.file.path)
+        elif view.file.role == "vcf":
+            if view.file.origin == "lab":
+                lab_vcfs.append(view.file.path)
+            else:
+                other_vcfs.append(view.file.path)
+
+    # Prefer the sample's lab-delivered VCFs when present so old generated/subset VCFs aren't pulled in.
+    for path in lab_vcfs or other_vcfs:
+        _maybe_add_vcf(path)
+
+    return alignment, vcfs

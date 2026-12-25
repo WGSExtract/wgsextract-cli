@@ -191,7 +191,7 @@ def _workflow_args_with_entry_inputs(args: argparse.Namespace) -> argparse.Names
     if not entry_id:
         return args
     try:
-        from wgsextract_cli.commands.workflow.run import resolve_entry_inputs
+        from wgsextract_cli.core.mygenomes.library import resolve_entry_inputs
 
         alignment, vcfs = resolve_entry_inputs(str(entry_id))
     except Exception:

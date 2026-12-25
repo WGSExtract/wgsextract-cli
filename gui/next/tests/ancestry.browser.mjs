@@ -1284,7 +1284,7 @@ test(
         const yYfull = yGroup.getByRole("button", { name: "YFull", exact: true });
         const yHras = yGroup.getByRole("button", { name: "HRAS", exact: true });
         const yFtdna = yGroup.getByRole("button", { name: "FTDNA", exact: true });
-        const mtPhylotree = mtGroup.getByRole("button", { name: "PhyloTree", exact: true });
+        const mtPhylotree = mtGroup.getByRole("button", { name: "PhyloTree", exact: true }); // locator-guard: dynamic — lineage service name
         const mtHras = mtGroup.getByRole("button", { name: "HRAS", exact: true });
         const mtFtdna = mtGroup.getByRole("button", { name: "FTDNA", exact: true });
         await yYfull.waitFor();
@@ -1341,7 +1341,7 @@ test(
         await page.goto(`${url}/next/jobs/mt-res`);
         const mtSaved = page.getByRole("region", { name: "Saved mtDNA haplogroup" });
         await mtSaved.getByText("H1a+152", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
-        await clickExternal(mtSaved.getByRole("button", { name: "PhyloTree", exact: true }));
+        await clickExternal(mtSaved.getByRole("button", { name: "PhyloTree", exact: true })); // locator-guard: dynamic — lineage service name
         await clickExternal(mtSaved.getByRole("button", { name: "HRAS", exact: true }));
         assert.deepEqual(opened, [
           "https://www.phylotree.org/tree/R0.htm",
