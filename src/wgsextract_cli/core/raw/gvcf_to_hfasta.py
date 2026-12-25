@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.core.chromosomes import (
-    CHM13_MITOCHONDRION,
     accession_chromosome,
     different_assemblies,
+    is_chm13_mitochondrion,
     of_another_assembly,
 )
 from wgsextract_cli.core.results import warn
@@ -448,7 +448,7 @@ def gvcf_to_haploid_fasta(
         vcf_contig = match_chromosome_name(ref_contig, vcf_contigs)
     other = vcf_contig
     if other is None and canon_target == "mt":
-        other = next((c for c in vcf_contigs if c.upper() == CHM13_MITOCHONDRION), None)
+        other = next((c for c in vcf_contigs if is_chm13_mitochondrion(c)), None)
     if other and (
         vcf_contig is None
         or different_assemblies(ref_contig, other)

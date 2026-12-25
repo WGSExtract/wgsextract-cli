@@ -16,6 +16,7 @@ from wgsextract_cli.api._specs.call_variants import (
 from wgsextract_cli.commands.call.setup import CallerSetup
 from wgsextract_cli.commands.inspect.metrics import sample_sex
 from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.chromosomes import accession_names_enabled
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths, sequence_dictionary
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import Intervals, selected_intervals
@@ -45,6 +46,8 @@ class PloidyInterval:
 
 def _sex_contig(chrom: str) -> str | None:
     kind = ploidy_contig_kind(chrom)
+    if not accession_names_enabled() and chrom.upper().startswith(("CM", "CP")):
+        return None  # only RefSeq names have a sex without accession names
     return kind if kind in {"X", "Y", "M"} else None
 
 

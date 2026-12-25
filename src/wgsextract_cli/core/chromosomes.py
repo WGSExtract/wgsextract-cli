@@ -1,8 +1,11 @@
 """Chromosome spelling and aliases, independent of file format."""
 
+import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
+
+from wgsextract_cli.core._context_state import execution
 
 MITOCHONDRIAL_ALIASES = ("chrM", "MT", "chrMT", "M")
 _VENDOR_CHROMS = {"23": "X", "24": "Y", "25": "X", "26": "MT", "XY": "X"}
@@ -196,11 +199,12 @@ _ACCESSION_LENGTHS = {
     for name in names
 }
 
-# These lengths differ, so a header that omits one can still be checked.
-MITOCHONDRIAL_ACCESSION_LENGTHS = {
-    "NC_012920.1": 16_569,
-    "J01415.2": 16_569,
-    "NC_001807.4": 16_571,
+# The builds each mitochondrion belongs to.
+_MITOCHONDRIA: dict[str, frozenset[str]] = {
+    "NC_012920.1": frozenset({"hg19", "hg38"}),
+    "J01415.2": frozenset({"hg19", "hg38"}),
+    "NC_001807.4": frozenset({"hg19"}),
+    CHM13_MITOCHONDRION: frozenset({"t2t"}),
 }
 
 T2T_ACCESSIONS = frozenset(
@@ -216,24 +220,75 @@ T2T_ACCESSIONS = frozenset(
 )
 
 
+# Any version of a human primary chromosome's accession, known here or not.
+_PRIMARY_ACCESSION = re.compile(
+    r"(?:NC_0000(?:0[1-9]|1\d|2[0-4])|NC_0609(?:2[5-9]|3\d|4[0-8])"
+    r"|CM0006(?:6[3-9]|7\d|8[0-6])|CP0682(?:5[4-9]|6\d|7[0-7])|CP086569"
+    r"|NC_012920|J01415|NC_001807)\.\d+",
+    re.IGNORECASE,
+)
+_PRIMARY_CHROMOSOMES = frozenset((*map(str, range(1, 23)), "X", "Y", "M", "MT"))
+
+
+def accession_names_enabled() -> bool:
+    """Whether the running command may read accessions as chromosome names; see
+    ``accession_scope``. Outside a command it may."""
+    context = execution.get()
+    return context is None or context.accession_names
+
+
+def accession_names_usable(names: Iterable[str]) -> bool:
+    """Whether a file with these contigs leaves accession names usable: it has
+    none, or names every primary chromosome it holds by accession, all from one
+    build. Otherwise what a name stands for would depend on its neighbours. A
+    mitochondrial accession alone, or a version not known here, shows no build."""
+    accessions, ordinary = set(), False
+    for name in names:
+        if _PRIMARY_ACCESSION.fullmatch(name):
+            accessions.add(name.upper())
+        elif re.sub("^chr", "", name, flags=re.IGNORECASE).upper() in (
+            _PRIMARY_CHROMOSOMES
+        ):
+            ordinary = True
+    if not accessions:
+        return True
+    builds = {_ACCESSION_BUILDS.get(name) for name in accessions - _MITOCHONDRIA.keys()}
+    if ordinary or len(builds) != 1 or None in builds:
+        return False
+    return all(
+        builds <= _MITOCHONDRIA[name] for name in accessions & _MITOCHONDRIA.keys()
+    )
+
+
+def _known_accession(name: str) -> tuple[str, tuple[str, ...]] | None:
+    """The chromosome and synonyms of an accession, if the run may read it."""
+    known = _ACCESSION_CHROMOSOMES.get(name.upper())
+    return known if known and accession_names_enabled() else None
+
+
 def accession_chromosome(name: str) -> str | None:
     """The bare chromosome (1, X, MT) a RefSeq or GenBank accession names, or
     None for any other name, an unplaced contig's accession included."""
     if len(name) < 8:  # every other primary name: skip the case folding
         return None
-    known = _ACCESSION_CHROMOSOMES.get(name.upper())
+    known = _known_accession(name)
     return known[0] if known else None
 
 
 def accession_length(name: str) -> int | None:
     """The length of the primary chromosome an accession names, for a header
     that leaves it out. None for any other name."""
-    return _ACCESSION_LENGTHS.get(name.upper())
+    return _ACCESSION_LENGTHS[name.upper()] if _known_accession(name) else None
+
+
+def is_chm13_mitochondrion(name: str) -> bool:
+    return name.upper() == CHM13_MITOCHONDRION and accession_names_enabled()
 
 
 def accession_builds(names: Iterable[str]) -> set[str]:
     """The builds (hg19, hg38, t2t) whose accessions are among ``names``."""
-    return {build for name in names if (build := _ACCESSION_BUILDS.get(name.upper()))}
+    builds = {b for name in names if (b := _ACCESSION_BUILDS.get(name.upper()))}
+    return builds if accession_names_enabled() else set()
 
 
 def named_builds(lengths: Mapping[str, Any]) -> set[str]:
@@ -268,6 +323,8 @@ def chromosome_accessions(chrom: str) -> tuple[str, ...]:
     """Every accession of a chromosome given by its standard name."""
     bare = strip_chr_prefix(chrom, ignore_case=True).upper()
     keys = ("MT", "M") if bare in ("M", "MT") else (bare,)
+    if not accession_names_enabled():
+        return ()
     return tuple(
         name
         for key in keys
@@ -322,7 +379,7 @@ def chromosome_aliases(
     """
     if not chrom:
         return ()
-    if known := _ACCESSION_CHROMOSOMES.get(chrom.upper()):
+    if known := _known_accession(chrom):
         standard, names = known
         spellings = (
             ("MT", "chrMT", "chrM", "M")
@@ -362,14 +419,14 @@ def chromosome_alias_key(name: str) -> str:
 def different_assemblies(a: str, b: str) -> bool:
     """Whether two accessions name chromosomes of different assemblies, which
     ``chromosome_alias_key`` cannot tell apart."""
-    first, second = (_ACCESSION_CHROMOSOMES.get(name.upper()) for name in (a, b))
+    first, second = (_known_accession(name) for name in (a, b))
     return first is not None and second is not None and first[1] != second[1]
 
 
 def of_another_assembly(accession: str, name: str, lengths: Mapping[str, Any]) -> bool:
     """Whether the length of contig ``name`` shows that it is not the sequence
     ``accession`` stands for, or the other lengths that it is CHM13's chrM."""
-    known = _ACCESSION_CHROMOSOMES.get(accession.upper())
+    known = _known_accession(accession)
     if known is None:
         return False
     length = lengths.get(name)

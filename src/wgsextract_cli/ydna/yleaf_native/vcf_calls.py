@@ -28,7 +28,9 @@ from wgsextract_cli.core.variant_files import vcf_index_chromosomes
 
 from .markers import Call, ad_call, gt_call
 
-Y_NAMES = (*chromosome_aliases("Y"), *chromosome_accessions("Y"))
+
+def y_names() -> tuple[str, ...]:
+    return (*chromosome_aliases("Y"), *chromosome_accessions("Y"))
 
 
 def _call(fields: list[str], block: bool, quality: int) -> Call:
@@ -117,7 +119,10 @@ def query_vcf(
     sample_args = sample_file_args(work, names[index]) if len(names) > 1 else []
     source = ReferenceEvidence(
         str(path),
-        {name: max(len(reference_sequence or ""), max(positions)) for name in Y_NAMES},
+        {
+            name: max(len(reference_sequence or ""), max(positions))
+            for name in y_names()
+        },
         header_text=header,
     )
     indexed = any(Path(str(path) + suffix).is_file() for suffix in (".tbi", ".csi"))
@@ -125,7 +130,7 @@ def query_vcf(
     if indexed:
         contigs = optional_probe(vcf_index_chromosomes, path)
         if contigs:
-            regions = [name for name in contigs if name in Y_NAMES]
+            regions = [name for name in contigs if name in y_names()]
             if not regions:
                 raise WGSExtractError("Input VCF has no records on chromosome Y.")
     region_args = ["-r", ",".join(regions)] if regions else []
@@ -135,7 +140,7 @@ def query_vcf(
         *region_args,
         *sample_args,
         "-i",
-        " || ".join(f'CHROM="{name}"' for name in Y_NAMES),
+        " || ".join(f'CHROM="{name}"' for name in y_names()),
     ]
     processes: list[subprocess.Popen[str]] = []
     # --min-reads already describes haploid Y depth; do not halve it again.
@@ -260,7 +265,7 @@ def query_vcf(
                 [
                     (name, pos, pos)
                     for name in source.lengths
-                    if name in Y_NAMES
+                    if name in y_names()
                     for pos in marker_positions
                 ],
                 records=chain([first_fields], stream),

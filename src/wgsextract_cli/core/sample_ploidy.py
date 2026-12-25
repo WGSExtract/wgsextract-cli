@@ -13,7 +13,11 @@ from typing import Protocol
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.builds import ploidy_preset
-from wgsextract_cli.core.chromosomes import chromosome_aliases, strip_chr_prefix
+from wgsextract_cli.core.chromosomes import (
+    accession_names_enabled,
+    chromosome_aliases,
+    strip_chr_prefix,
+)
 from wgsextract_cli.core.par_regions import par_regions_for_x_length
 from wgsextract_cli.core.sample_types import is_sex
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -217,6 +221,8 @@ def accession_ploidy_rules(
 
 def names_by_accession(contig: str) -> bool:
     """Whether a primary chromosome is named by accession, not as chrN or N."""
+    if not accession_names_enabled():
+        return False
     kind = ploidy_contig_kind(contig)
     return len(contig) >= 8 and (kind in {"X", "Y", "M"} or kind.isdigit())
 

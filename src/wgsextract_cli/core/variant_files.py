@@ -15,9 +15,9 @@ from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_hea
 from wgsextract_cli.core.atomic_output import _pin_file
 from wgsextract_cli.core.builds import build_from_contig_lengths, vcf_accession_builds
 from wgsextract_cli.core.chromosomes import (
-    MITOCHONDRIAL_ACCESSION_LENGTHS,
     accession_builds,
     accession_chromosome,
+    accession_length,
     different_assemblies,
     is_mitochondrial,
     of_another_assembly,
@@ -453,7 +453,8 @@ def check_header_build(
     mitochondria = {
         name: length
         for name in contigs
-        if (length := MITOCHONDRIAL_ACCESSION_LENGTHS.get(name.upper()))
+        if accession_chromosome(name) in ("MT", "M")
+        and (length := accession_length(name))
     }
     declared = mitochondria | declared
 

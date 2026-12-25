@@ -131,7 +131,7 @@ CHRY_LENGTH_BUILDS = {
     57_772_954: "hg18",
 }
 
-_CHR1_NAMES = ("chr1", "1", "CHR1", *chromosome_accessions("1"))
+_CHR1_NAMES = ("chr1", "1", "CHR1")
 _CHRY_NAMES = ("chrY", "Y", "CHRY")
 _Y_ACCESSION_RE = re.compile(r"(?:NC_000024|CM000686|NC_060948|CP086569)\.\d+")
 _UNKNOWN_SIGNATURE = "0" * 32
@@ -302,7 +302,7 @@ def vcf_accession_builds(header: str) -> set[str]:
 def build_from_chr1_length(contig_lengths: Mapping[str, int]) -> str | None:
     """Identify the human assembly from the chr1 length of a sequence dictionary,
     or without chr1 from the one assembly its accessions name."""
-    for name in _CHR1_NAMES:
+    for name in (*_CHR1_NAMES, *chromosome_accessions("1")):
         if name in contig_lengths:
             return CHR1_LENGTH_BUILDS.get(contig_lengths[name])
     return _accession_build(contig_lengths)
@@ -315,7 +315,7 @@ def _accession_build(contig_lengths: Mapping[str, int]) -> str | None:
 
 def _chr1_builds(contig_lengths: Mapping[str, int]) -> set[str]:
     found: set[str] = set()
-    for name in _CHR1_NAMES:
+    for name in (*_CHR1_NAMES, *chromosome_accessions("1")):
         if name in contig_lengths and (
             build := _CHR1_ALL_LENGTH_BUILDS.get(contig_lengths[name])
         ):

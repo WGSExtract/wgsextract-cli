@@ -115,6 +115,12 @@ identifies a VCF's build when its header gives no contig lengths, and a
 `--build` or `--ref` of another build is refused. CHM13's mitochondrion
 (`CP068254.1`) is as long as the rCRS but starts at another position, so it is
 not matched to `chrM` except when making a microarray file from CHM13 data.
+
+A file must name all its chromosomes this way, from one build. If any one input
+file mixes accessions with `chr1` or `1`, mixes builds, or has only a
+mitochondrial accession, the command treats every accession as an ordinary
+contig name.
+
 Sex-chromosome ploidy follows the same names. `microarray make` refuses an
 alignment with no recognized chromosome.
 
