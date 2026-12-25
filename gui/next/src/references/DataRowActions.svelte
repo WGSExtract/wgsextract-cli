@@ -248,6 +248,7 @@
         id: managedRow.resourceId,
         label: managedRow.name,
         options: managedOptions,
+        note: managedRow.releaseKey === "4.1" ? r.gnomad41Note : managedRow.note,
       })}
     {#if !allInstalled || isUpdate}
       <div class="action-primary">

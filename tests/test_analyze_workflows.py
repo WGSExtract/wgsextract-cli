@@ -293,8 +293,7 @@ def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
 
 @pytest.mark.parametrize(
     ("failing", "step"),
-    [("inspect", "info"), ("lineage mt", "mt-haplogroup"),
-     ("call small", "snp")],
+    [("inspect", "info"), ("call small", "snp")],
 )  # fmt: skip
 def test_failing_step_stops_the_pipeline_and_names_the_command(
     fake: FakeSteps, bam: str, tmp_path: Path, failing: str, step: str

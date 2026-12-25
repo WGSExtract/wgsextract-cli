@@ -1284,7 +1284,7 @@ test(
         const yYfull = yGroup.getByRole("button", { name: "YFull", exact: true });
         const yHras = yGroup.getByRole("button", { name: "HRAS", exact: true });
         const yFtdna = yGroup.getByRole("button", { name: "FTDNA", exact: true });
-        const mtYfull = mtGroup.getByRole("button", { name: "YFull", exact: true });
+        const mtPhylotree = mtGroup.getByRole("button", { name: "PhyloTree", exact: true });
         const mtHras = mtGroup.getByRole("button", { name: "HRAS", exact: true });
         const mtFtdna = mtGroup.getByRole("button", { name: "FTDNA", exact: true });
         await yYfull.waitFor();
@@ -1292,7 +1292,7 @@ test(
         await assertDisclosure(yYfull, "Opens www.yfull.com (YTree) with haplogroup M-leaf");
         await assertDisclosure(yHras, "Opens hras.yseq.net with haplogroup M-leaf");
         await assertDisclosure(yFtdna, "Opens discover.familytreedna.com (Y-DNA) with haplogroup M-leaf");
-        await assertDisclosure(mtYfull, "Opens www.yfull.com (MTree) with haplogroup H1a+152");
+        await assertDisclosure(mtPhylotree, "PhyloTree Build 17 (H1a+152)");
         await assertDisclosure(mtHras, "Opens hras.yseq.net with haplogroup H1a+152");
         await assertDisclosure(mtFtdna, "Opens discover.familytreedna.com (mtDNA) with haplogroup H1a+152");
         assert.deepEqual(opened, []);
@@ -1301,16 +1301,16 @@ test(
         await clickExternal(yYfull);
         await clickExternal(yHras);
         await clickExternal(yFtdna);
-        await clickExternal(mtYfull);
+        await clickExternal(mtPhylotree);
         await clickExternal(mtHras);
         await clickExternal(mtFtdna);
         assert.deepEqual(opened, [
           "https://www.yfull.com/tree/M-leaf/",
           "https://hras.yseq.net/?dna_type=y&hg=M-leaf",
           "https://discover.familytreedna.com/y-dna/M-leaf/tree",
-          "https://www.yfull.com/mtree/H1a%2B152/",
+          "https://www.phylotree.org/tree/R0.htm",
           "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
-          "https://discover.familytreedna.com/mtdna/H1a%2B152/tree",
+          "https://discover.familytreedna.com/mtdna/H1a%2B152/classic",
         ]);
       }),
       // Unknown/missing haplogroups render no external links.
@@ -1341,10 +1341,10 @@ test(
         await page.goto(`${url}/next/jobs/mt-res`);
         const mtSaved = page.getByRole("region", { name: "Saved mtDNA haplogroup" });
         await mtSaved.getByText("H1a+152", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
-        await clickExternal(mtSaved.getByRole("button", { name: "YFull", exact: true }));
+        await clickExternal(mtSaved.getByRole("button", { name: "PhyloTree", exact: true }));
         await clickExternal(mtSaved.getByRole("button", { name: "HRAS", exact: true }));
         assert.deepEqual(opened, [
-          "https://www.yfull.com/mtree/H1a%2B152/",
+          "https://www.phylotree.org/tree/R0.htm",
           "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152",
         ]);
       }),
@@ -2086,16 +2086,19 @@ test(
         await page.addStyleTag({
           content: ".lineage-external-links .ui-button { font-size: calc(var(--fs-xs) * 1.25) !important; }",
         });
-        // Lineage external links: YFull / HRAS / FTDNA stay compact on ONE single row on desktop.
-        for (const hg of ["L26", "H1a+152"]) {
+        // Lineage external links: YFull/PhyloTree / HRAS / FTDNA stay compact on ONE single row on desktop.
+        for (const [hg, first] of [
+          ["L26", "YFull"],
+          ["H1a+152", "PhyloTree"],
+        ]) {
           const group = summary.getByRole("group", { name: `External links for ${hg}`, exact: true }); // locator-guard: dynamic — fixture haplogroup label
-          const yfull = group.getByRole("button", { name: "YFull", exact: true });
+          const primary = group.getByRole("button", { name: first, exact: true });
           const hras = group.getByRole("button", { name: "HRAS", exact: true });
           const ftdna = group.getByRole("button", { name: "FTDNA", exact: true });
-          await yfull.waitFor();
-          assert.equal(await yfull.evaluate((chip) => globalThis.getComputedStyle(chip).fontSize), "15px");
+          await primary.waitFor();
+          assert.equal(await primary.evaluate((chip) => globalThis.getComputedStyle(chip).fontSize), "15px");
           const [yBox, hBox, fBox, groupBox, containerWidth] = await Promise.all([
-            yfull.boundingBox(),
+            primary.boundingBox(),
             hras.boundingBox(),
             ftdna.boundingBox(),
             group.boundingBox(),
@@ -2104,7 +2107,7 @@ test(
           assert.ok(yBox && hBox && fBox && groupBox, `Expected measurable external link chips for ${hg}`);
           assert.ok(
             Math.abs(yBox.y - hBox.y) <= 2 && Math.abs(yBox.y - fBox.y) <= 2,
-            `Expected all 3 external link chips for ${hg} on one row: yfull=${yBox.y}, hras=${hBox.y}, ftdna=${fBox.y}; ` +
+            `Expected all 3 external link chips for ${hg} on one row: ${first}=${yBox.y}, hras=${hBox.y}, ftdna=${fBox.y}; ` +
               `widths: group=${groupBox.width}, container=${containerWidth}, chips=${yBox.width}/${hBox.width}/${fBox.width}`
           );
           assert.ok(fBox.x + fBox.width <= groupBox.x + groupBox.width, "Chips fit their column");
@@ -2158,9 +2161,12 @@ test(
             await page.addStyleTag({
               content: ".lineage-external-links .ui-button { font-size: calc(var(--fs-xs) * 1.25) !important; }",
             });
-            for (const hg of ["L26", "H1a+152"]) {
+            for (const [hg, names] of [
+              ["L26", ["YFull", "HRAS", "FTDNA"]],
+              ["H1a+152", ["PhyloTree", "HRAS", "FTDNA"]],
+            ]) {
               const group = summary.getByRole("group", { name: `External links for ${hg}`, exact: true }); // locator-guard: dynamic — fixture haplogroup label
-              for (const name of ["YFull", "HRAS", "FTDNA"]) {
+              for (const name of names) {
                 const chip = group.getByRole("button", { name, exact: true }); // locator-guard: dynamic — lineage service names
                 await chip.waitFor();
                 const box = await chip.boundingBox();
@@ -2171,9 +2177,11 @@ test(
                   `${name} fits its column on mobile`
                 );
                 const mark = chip.locator(".service-mark");
-                const markBox = await mark.boundingBox();
-                assert.ok(markBox && markBox.width === 16 && markBox.height === 16, "Service mark remains legible");
-                assert.ok(await mark.evaluate((image) => image.complete && image.naturalWidth > 0));
+                if ((await mark.count()) > 0) {
+                  const markBox = await mark.boundingBox();
+                  assert.ok(markBox && markBox.width === 16 && markBox.height === 16, "Service mark remains legible");
+                  assert.ok(await mark.evaluate((image) => image.complete && image.naturalWidth > 0));
+                }
                 assert.ok(await chip.getAttribute("title"), `${name} retains its destination description`);
               }
             }

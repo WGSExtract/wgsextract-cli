@@ -256,15 +256,14 @@ def infer_typed_defaults(
         path_key(f.path): classify_subtype(f.path, f.role, origin=f.origin)
         for f in usable
     }
-    chosen: dict[str, Path] = {
-        k: p for k, p in (existing or {}).items() if p.is_file()
-    }
+    chosen: dict[str, Path] = {k: p for k, p in (existing or {}).items() if p.is_file()}
 
     if "alignment" not in chosen:
         alignments = sorted(
             (f for f in usable if f.role == "alignment"),
             key=lambda f: (
-                subtypes.get(path_key(f.path), "") in ("alignment_chry", "alignment_chrm"),
+                subtypes.get(path_key(f.path), "")
+                in ("alignment_chry", "alignment_chrm"),
                 *_rank_size(f),
             ),
         )

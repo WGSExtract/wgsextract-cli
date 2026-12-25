@@ -415,7 +415,10 @@ def _genome_index_labels(fasta: Path) -> list[str]:
         found.append("FASTA")
     elif has_fai or (needs_gzi and Path(path_str + ".gzi").is_file()) or has_dict:
         found.append("FASTA (partial)")
-    if all(Path(path_str + ext).is_file() for ext in (".amb", ".ann", ".bwt", ".pac", ".sa")):
+    if all(
+        Path(path_str + ext).is_file()
+        for ext in (".amb", ".ann", ".bwt", ".pac", ".sa")
+    ):
         found.append("BWA")
     if bwa_mem2.has_index(path_str):
         found.append("BWA-MEM2")

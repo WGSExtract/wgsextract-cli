@@ -50,23 +50,23 @@ var (
 
 // ActionSpec defines an executable Classic UI action.
 type ActionSpec struct {
-	ID                    string          `json:"id"`
-	Title                 string          `json:"title,omitempty"`
-	Role                  string          `json:"role,omitempty"`
-	Quiet                 bool            `json:"quiet,omitempty"`
-	PrimaryInput          string          `json:"primaryInput,omitempty"`
-	ResultCard            bool            `json:"resultCard,omitempty"`
-	OpenOutput            []string        `json:"openOutput,omitempty"`
-	ViewerInput           string          `json:"viewerInput,omitempty"`
-	Confirm               map[string]any  `json:"confirm,omitempty"`
-	Command               *CommandSpec    `json:"command,omitempty"`
-	VisibleWhen           []ConditionSpec `json:"visibleWhen,omitempty"`
-	DisabledWhen          []ConditionSpec `json:"disabledWhen,omitempty"`
-	DisabledTooltip       string          `json:"disabledTooltip,omitempty"`
-	PrerequisiteArguments           []string        `json:"prerequisiteArguments,omitempty"`
-	AllowContinueWithoutPrerequisites bool          `json:"allowContinueWithoutPrerequisites,omitempty"`
-	Precheck              *PrecheckSpec   `json:"precheck,omitempty"`
-	ServerOperation       map[string]any  `json:"serverOperation,omitempty"`
+	ID                                string          `json:"id"`
+	Title                             string          `json:"title,omitempty"`
+	Role                              string          `json:"role,omitempty"`
+	Quiet                             bool            `json:"quiet,omitempty"`
+	PrimaryInput                      string          `json:"primaryInput,omitempty"`
+	ResultCard                        bool            `json:"resultCard,omitempty"`
+	OpenOutput                        []string        `json:"openOutput,omitempty"`
+	ViewerInput                       string          `json:"viewerInput,omitempty"`
+	Confirm                           map[string]any  `json:"confirm,omitempty"`
+	Command                           *CommandSpec    `json:"command,omitempty"`
+	VisibleWhen                       []ConditionSpec `json:"visibleWhen,omitempty"`
+	DisabledWhen                      []ConditionSpec `json:"disabledWhen,omitempty"`
+	DisabledTooltip                   string          `json:"disabledTooltip,omitempty"`
+	PrerequisiteArguments             []string        `json:"prerequisiteArguments,omitempty"`
+	AllowContinueWithoutPrerequisites bool            `json:"allowContinueWithoutPrerequisites,omitempty"`
+	Precheck                          *PrecheckSpec   `json:"precheck,omitempty"`
+	ServerOperation                   map[string]any  `json:"serverOperation,omitempty"`
 }
 
 // PrecheckSpec mirrors an action's precheck declaration.

@@ -182,7 +182,7 @@
                           ? t.status.installed
                           : t.status.missing}
                     </Status>
-                  {:else if row.kind === "annotation" || (row.kind === "managed" && row.scope === "multi")}
+                  {:else if row.kind === "annotation" || (row.kind === "managed" && (row.scope === "multi" || row.scope === "release"))}
                     {@const states = displayedBuilds}
                     {@const selectedState = activeBuild
                       ? states.find((item) => item.buildKey === activeBuild)?.state
@@ -213,7 +213,7 @@
                         {#if row.purpose}<small class="detail-line">{row.purpose}</small>{/if}
                         {#if row.viewer}<small class="detail-line">{t.viewerTag}</small>{/if}
                         {#if row.kind === "bootstrap"}<small class="detail-line">{row.detail}</small>{/if}
-                        {#if row.kind === "annotation" || (row.kind === "managed" && row.scope === "multi")}
+                        {#if row.kind === "annotation" || (row.kind === "managed" && (row.scope === "multi" || row.scope === "release"))}
                           {#each displayedBuilds as item (item.buildKey)}
                             <small class="detail-line">{item.buildLabel} · {t.status[item.state]}</small>
                           {/each}

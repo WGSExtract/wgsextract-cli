@@ -306,7 +306,9 @@ def indexes_of(path: Path) -> list[Path]:
     return found
 
 
-_CHRY_TOKEN_RE = re.compile(r"(?:^|[._-])(?:chry|yonly|y_only)(?:[._-]|$)", re.IGNORECASE)
+_CHRY_TOKEN_RE = re.compile(
+    r"(?:^|[._-])(?:chry|yonly|y_only)(?:[._-]|$)", re.IGNORECASE
+)
 _CHRM_TOKEN_RE = re.compile(
     r"(?:^|[._-])(?:chrm|chrmt|monly|m_only|mtdna)(?:[._-]|$)", re.IGNORECASE
 )
@@ -324,10 +326,26 @@ _INDEL_TOKENS = frozenset({"indel", "indels"})
 
 
 _REF_CODE_BUILD_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?:^|[._-])((?:t2t[_-]?)?hg002|thgv\d+|thgyseqp)(?:[._-]|$)", re.I), "T2T-HG002"),
-    (re.compile(r"(?:^|[._-])(t2t(?:[_-]?chm13)?|chm13(?:v[\d.]+)?|hs1)(?:[._-]|$)", re.I), "CHM13"),
-    (re.compile(r"(?:^|[._-])(grch38|hg38|hs38dh|hs38|b38)(?:[._-]|$)", re.I), "GRCh38"),
-    (re.compile(r"(?:^|[._-])(grch37|hg19|hs37d5|hs37|b37)(?:[._-]|$)", re.I), "GRCh37"),
+    (
+        re.compile(
+            r"(?:^|[._-])((?:t2t[_-]?)?hg002|thgv\d+|thgyseqp)(?:[._-]|$)", re.I
+        ),
+        "T2T-HG002",
+    ),
+    (
+        re.compile(
+            r"(?:^|[._-])(t2t(?:[_-]?chm13)?|chm13(?:v[\d.]+)?|hs1)(?:[._-]|$)", re.I
+        ),
+        "CHM13",
+    ),
+    (
+        re.compile(r"(?:^|[._-])(grch38|hg38|hs38dh|hs38|b38)(?:[._-]|$)", re.I),
+        "GRCh38",
+    ),
+    (
+        re.compile(r"(?:^|[._-])(grch37|hg19|hs37d5|hs37|b37)(?:[._-]|$)", re.I),
+        "GRCh37",
+    ),
     (re.compile(r"(?:^|[._-])(ncbi36|hg18|b36)(?:[._-]|$)", re.I), "NCBI36"),
 )
 
@@ -463,7 +481,9 @@ def _peek_vcf_subtype(path: Path) -> str:
         ):
             n_sv += 1
         else:
-            alts = [a for a in alt.split(",") if a and a != "." and not a.startswith("<")]
+            alts = [
+                a for a in alt.split(",") if a and a != "." and not a.startswith("<")
+            ]
             if alts:
                 if len(ref) == 1 and all(len(a) == 1 for a in alts):
                     n_snp += 1

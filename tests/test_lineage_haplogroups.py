@@ -1404,9 +1404,9 @@ def test_mitochondrial_tree_links_are_opt_in(tmp_path, capsys):
     assert "https://" not in capsys.readouterr().out
     _print_haplogrep_result(str(output), None, tree_links=True)
     text = capsys.readouterr().out
-    assert "https://www.yfull.com/mtree/H1c/" in text
+    assert "https://www.phylotree.org/tree/R0.htm" in text
     assert "https://hras.yseq.net/?dna_type=mt&hg=H1c" in text
-    assert "https://discover.familytreedna.com/mtdna/H1c/tree" in text
+    assert "https://discover.familytreedna.com/mtdna/H1c/classic" in text
 
 
 def test_y_haplogroup_uses_the_vcf_build(tmp_path, monkeypatch):
@@ -1681,8 +1681,8 @@ def test_mt_haplogroup_from_vcf_hands_haplogrep_only_mtdna(tmp_path, capsys, mt)
     ]
     out = capsys.readouterr().out
     assert "Haplogroup      : H1c" in out and "Quality         : 0.93" in out
-    assert ("https://www.yfull.com/mtree/H1c/" in out) is (mt == "chrM")
-    assert ("https://discover.familytreedna.com/mtdna/H1c/tree" in out) is (
+    assert ("https://www.phylotree.org/tree/R0.htm" in out) is (mt == "chrM")
+    assert ("https://discover.familytreedna.com/mtdna/H1c/classic" in out) is (
         mt == "chrM"
     )
 

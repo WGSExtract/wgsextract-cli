@@ -1,6 +1,6 @@
 ## New
 
-- `tools install bonefish` and `tools remove bonefish` now manage the pinned
+- `tools get bonefish` and `tools remove bonefish` now manage the pinned
   `bonefish` 0.5.2 binary with SHA-256 verification on Linux and Apple Silicon.
 - `data get bootstrap` pre-installs cytobands, gene maps, Ancestral Roots, and
   the combined Microarray Templates & Targets + AADR pack; Ancestral Roots and
