@@ -52,6 +52,12 @@ def phylotree_subtree_page(haplogroup: str) -> str:
         ("CZ", "M8"),
     ):
         if hg.startswith(prefix):
+            if (
+                prefix[-1].isdigit()
+                and len(hg) > len(prefix)
+                and hg[len(prefix)].isdigit()
+            ):
+                continue
             return page
     lead = hg[0]
     if lead in ("H", "V"):

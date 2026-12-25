@@ -131,6 +131,9 @@
         </button>
       {/if}
     </div>
+    {#if switchError}
+      <p role="alert">{message("app.next.switchSaveError")}</p>
+    {/if}
   {:else if canSwitchUI && !settings.remote}
     <div class="setup-next utility-actions">
       <button

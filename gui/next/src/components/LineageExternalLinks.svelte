@@ -21,11 +21,15 @@
     if (id === "yfull") return message("next.lineage.links.yfull");
     if (id === "ftdna") return message("next.lineage.links.ftdna");
     if (id === "theytree") return message("next.lineage.links.theytree");
+    if (id === "phylotree") return "PhyloTree";
+    if (id === "mitoleaf") return "mitoLEAF";
     return message("next.lineage.links.hras");
   }
 
   function linkDescription(id: LineageExternalLinkId, value: string) {
     if (id === "hras") return message("next.lineage.links.hrasTitle", { haplogroup: value });
+    if (id === "phylotree") return `PhyloTree Build 17 (${value})`;
+    if (id === "mitoleaf") return `mitoLEAF (${value})`;
     if (id === "ftdna") {
       return kind === "mt"
         ? message("next.lineage.links.ftdnaMtTitle", { haplogroup: value })

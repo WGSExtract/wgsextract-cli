@@ -344,6 +344,19 @@ func (p *ResolvedPolicy) renderLineageLinks(ids []string, templates []LineageLin
 	return out
 }
 
+func matchesSubtreePrefix(hg, prefix string) bool {
+	if !strings.HasPrefix(hg, prefix) {
+		return false
+	}
+	if len(prefix) > 0 && prefix[len(prefix)-1] >= '0' && prefix[len(prefix)-1] <= '9' && len(hg) > len(prefix) {
+		next := hg[len(prefix)]
+		if next >= '0' && next <= '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // phylotreeSubtreePage maps an mtDNA haplogroup to its PhyloTree Build 17 subtree page
 // (matching Python core/lineage_links.py:phylotree_subtree_page).
 func phylotreeSubtreePage(haplogroup string) string {
@@ -351,7 +364,7 @@ func phylotreeSubtreePage(haplogroup string) string {
 	if hg == "" {
 		return "index"
 	}
-	if strings.HasPrefix(hg, "R0") || strings.HasPrefix(hg, "HV") || strings.HasPrefix(hg, "H") || strings.HasPrefix(hg, "V") {
+	if matchesSubtreePrefix(hg, "R0") || strings.HasPrefix(hg, "HV") || strings.HasPrefix(hg, "H") || strings.HasPrefix(hg, "V") {
 		return "R0"
 	}
 	if strings.HasPrefix(hg, "JT") || strings.HasPrefix(hg, "J") || strings.HasPrefix(hg, "T") {
@@ -361,29 +374,29 @@ func phylotreeSubtreePage(haplogroup string) string {
 		return "U"
 	}
 	for _, p := range []string{"L0", "L1", "L2", "L3", "L4", "L5", "L6"} {
-		if strings.HasPrefix(hg, p) {
+		if matchesSubtreePrefix(hg, p) {
 			return p
 		}
 	}
-	if strings.HasPrefix(hg, "M7") {
+	if matchesSubtreePrefix(hg, "M7") {
 		return "M7"
 	}
-	if strings.HasPrefix(hg, "M8") || strings.HasPrefix(hg, "CZ") || strings.HasPrefix(hg, "C") || strings.HasPrefix(hg, "Z") {
+	if matchesSubtreePrefix(hg, "M8") || strings.HasPrefix(hg, "CZ") || strings.HasPrefix(hg, "C") || strings.HasPrefix(hg, "Z") {
 		return "M8"
 	}
-	if strings.HasPrefix(hg, "M9") || strings.HasPrefix(hg, "E") {
+	if matchesSubtreePrefix(hg, "M9") || strings.HasPrefix(hg, "E") {
 		return "M9"
 	}
-	if strings.HasPrefix(hg, "N1") || strings.HasPrefix(hg, "I") {
+	if matchesSubtreePrefix(hg, "N1") || strings.HasPrefix(hg, "I") {
 		return "N1"
 	}
-	if strings.HasPrefix(hg, "N2") || strings.HasPrefix(hg, "W") {
+	if matchesSubtreePrefix(hg, "N2") || strings.HasPrefix(hg, "W") {
 		return "N2"
 	}
-	if strings.HasPrefix(hg, "N9") || strings.HasPrefix(hg, "Y") {
+	if matchesSubtreePrefix(hg, "N9") || strings.HasPrefix(hg, "Y") {
 		return "N9"
 	}
-	if strings.HasPrefix(hg, "R9") || strings.HasPrefix(hg, "F") {
+	if matchesSubtreePrefix(hg, "R9") || strings.HasPrefix(hg, "F") {
 		return "R9"
 	}
 	for _, p := range []string{"A", "B", "D", "G", "X"} {

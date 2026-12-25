@@ -152,7 +152,10 @@ func sniffContigPresence(resolved, idxPath string) ContigPresence {
 	case strings.HasSuffix(lower, ".cram"):
 		return sniffAlignmentContigs(resolved, idxPath, false)
 	case strings.HasSuffix(lower, ".sam"):
-		text, _ := readSAMHeader(resolved)
+		text, complete := readSAMHeader(resolved)
+		if !complete {
+			return ContigPresence{}
+		}
 		return presenceFromContigNames(parseSAMHeaderContigNames(text))
 	case variantFileKind(resolved) != "":
 		if idxPath != "" && strings.HasSuffix(strings.ToLower(idxPath), ".tbi") {
@@ -360,7 +363,8 @@ func readCRAIActiveRefIDs(craiPath string) (map[int]struct{}, bool) {
 			return err
 		}
 		defer gz.Close()
-		scanner := bufio.NewScanner(io.LimitReader(gz, maxIndexReadBytes))
+		lr := &io.LimitedReader{R: gz, N: maxIndexReadBytes + 1}
+		scanner := bufio.NewScanner(lr)
 		for scanner.Scan() {
 			line := scanner.Text()
 			if line == "" {
@@ -378,7 +382,7 @@ func readCRAIActiveRefIDs(craiPath string) (map[int]struct{}, bool) {
 				active[refID] = struct{}{}
 			}
 		}
-		if scanner.Err() == nil {
+		if scanner.Err() == nil && lr.N > 0 {
 			ok = true
 		}
 		return nil
@@ -488,9 +492,11 @@ func readVCFHeaderContigNames(vcfPath string) ([]string, bool) {
 		}
 		scanner := bufio.NewScanner(r)
 		scanner.Buffer(make([]byte, 0, 64*1024), 512*1024)
+		headerComplete := false
 		for scanner.Scan() {
 			line := scanner.Text()
-			if !strings.HasPrefix(line, "#") {
+			if strings.HasPrefix(line, "#CHROM") || !strings.HasPrefix(line, "#") {
+				headerComplete = true
 				break
 			}
 			if !strings.HasPrefix(line, "##contig=<") {
@@ -510,7 +516,7 @@ func readVCFHeaderContigNames(vcfPath string) ([]string, bool) {
 				}
 			}
 		}
-		ok = len(names) > 0
+		ok = headerComplete && scanner.Err() == nil && len(names) > 0
 		return nil
 	})
 	return names, ok
@@ -553,11 +559,16 @@ func classifyContigGroup(raw string) contigGroup {
 	}
 	upper := strings.ToUpper(s)
 	// Handle RefSeq / GenBank accessions (GRCh37/GRCh38/CHM13).
-	if strings.HasPrefix(upper, "NC_012920") || strings.HasPrefix(upper, "J01415") || upper == "RCRS" || upper == "CRS" {
+	if strings.HasPrefix(upper, "NC_012920") || strings.HasPrefix(upper, "J01415") || strings.HasPrefix(upper, "CP068254") || upper == "RCRS" || upper == "CRS" {
 		return contigChrM
 	}
 	if strings.HasPrefix(upper, "NC_000024") || strings.HasPrefix(upper, "NC_060948") || strings.HasPrefix(upper, "CM000686") || strings.HasPrefix(upper, "CP086569") {
 		return contigChrY
+	}
+	if strings.HasPrefix(upper, "CM0006") && len(upper) >= 8 {
+		if n, err := strconv.Atoi(upper[6:8]); err == nil && n >= 63 && n <= 84 {
+			return contigAutosome
+		}
 	}
 	if strings.HasPrefix(upper, "NC_0000") && len(upper) >= 9 {
 		if n, err := strconv.Atoi(upper[7:9]); err == nil && n >= 1 && n <= 22 {
