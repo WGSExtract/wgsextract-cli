@@ -82,6 +82,15 @@
     onSelectRelease?.(next);
   }
 
+  function managedRowOptions(
+    buildKey?: string,
+    releaseKey?: GnomadRelease
+  ): Record<string, string | boolean> | undefined {
+    if (buildKey) return { build: buildKey };
+    if (releaseKey) return { release: releaseKey };
+    return undefined;
+  }
+
   const installLabel = $derived(message("next.references.installAction"));
   const verifyLabel = $derived(message("next.references.verifyAction"));
   const removeLabel = $derived(message("next.references.removeAction"));
@@ -117,13 +126,35 @@
   {/each}
 {/snippet}
 
-{#snippet multiVerifyRemove(resourceId: ResourceID, name: string, builds: DataBuildState[], present: boolean)}
+{#snippet multiVerifyRemove(
+  resourceId: ResourceID,
+  name: string,
+  builds: DataBuildState[],
+  present: boolean,
+  includeRemove = true,
+  onUpdate?: () => void
+)}
   {#if present}
     <ActionMenu label={t.actionsFor(row.name)} iconOnly>
       {#snippet children(close: () => void)}
         <div class="action-secondary">
+          {#if onUpdate}
+            <button
+              type="button"
+              role="menuitem"
+              class="action-quiet"
+              disabled={downloadBlocked}
+              aria-label={r.update(name)}
+              onclick={() => {
+                close();
+                onUpdate();
+              }}
+            >
+              {r.updateAction}
+            </button>
+          {/if}
           {@render multiVerify(resourceId, name, builds, close)}
-          {#if canRemove}
+          {#if includeRemove && canRemove}
             <ResourceAction
               menuItem
               {close}
@@ -171,6 +202,12 @@
           {isUpdate ? r.updateAction : installLabel}
         </button>
       </div>
+    {:else}
+      <div class="action-primary">
+        <button type="button" class="utility-button" disabled aria-label={`${row.name}: ${r.requiredTag}`}>
+          {r.requiredTag}
+        </button>
+      </div>
     {/if}
     {#if row.state === "installed" || row.state === "update"}
       <ActionMenu label={t.actionsFor(row.name)} iconOnly>
@@ -196,29 +233,75 @@
   {:else if row.kind === "managed"}
     {@const managedRow = row}
     {@const present = managedRow.builds.some((item) => item.state !== "missing")}
-    <div class="action-primary">
-      <button
-        type="button"
-        class="utility-button"
-        disabled={downloadBlocked}
-        aria-label={r.install(managedRow.name)}
-        onclick={() =>
-          review({
-            kind: "resource",
-            id: managedRow.resourceId,
-            label: managedRow.name,
-            options: managedRow.buildKey ? { build: managedRow.buildKey } : undefined,
-          })}
-      >
-        {installLabel}
-      </button>
-    </div>
+    {@const allInstalled =
+      managedRow.builds.length > 0 && managedRow.builds.every((item) => item.state === "installed")}
+    {@const managedOptions = managedRowOptions(managedRow.buildKey, managedRow.releaseKey)}
+    {@const managedSelection = {
+      resource: managedRow.resourceId,
+      expected: library,
+      ...(managedOptions ? { options: managedOptions } : {}),
+    }}
+    {@const reviewManaged = () =>
+      review({
+        kind: "resource",
+        id: managedRow.resourceId,
+        label: managedRow.name,
+        options: managedOptions,
+      })}
+    {#if !allInstalled}
+      <div class="action-primary">
+        <button
+          type="button"
+          class="utility-button"
+          disabled={downloadBlocked}
+          aria-label={r.install(managedRow.name)}
+          onclick={reviewManaged}
+        >
+          {installLabel}
+        </button>
+      </div>
+    {:else if canRemove}
+      <div class="action-primary">
+        <ResourceAction
+          onFeedback={showFeedback}
+          onConfirm={confirmRemoval}
+          action="remove"
+          copy={r}
+          label={managedRow.name}
+          buttonLabel={removeLabel}
+          selection={managedSelection}
+          {changed}
+        />
+      </div>
+    {/if}
     {#if managedRow.scope === "multi"}
-      {@render multiVerifyRemove(managedRow.resourceId, managedRow.name, managedRow.builds, present)}
+      {@render multiVerifyRemove(
+        managedRow.resourceId,
+        managedRow.name,
+        managedRow.builds,
+        present,
+        !allInstalled,
+        allInstalled ? reviewManaged : undefined
+      )}
     {:else if present}
       <ActionMenu label={t.actionsFor(managedRow.name)} iconOnly>
         {#snippet children(close: () => void)}
           <div class="action-secondary">
+            {#if allInstalled}
+              <button
+                type="button"
+                role="menuitem"
+                class="action-quiet"
+                disabled={downloadBlocked}
+                aria-label={r.update(managedRow.name)}
+                onclick={() => {
+                  close();
+                  reviewManaged();
+                }}
+              >
+                {r.updateAction}
+              </button>
+            {/if}
             <ResourceAction
               menuItem
               {close}
@@ -229,14 +312,10 @@
               copy={r}
               label={managedRow.name}
               buttonLabel={verifyLabel}
-              selection={{
-                resource: managedRow.resourceId,
-                expected: library,
-                options: managedRow.buildKey ? { build: managedRow.buildKey } : undefined,
-              }}
+              selection={managedSelection}
               {changed}
             />
-            {#if canRemove}
+            {#if !allInstalled && canRemove}
               <ResourceAction
                 menuItem
                 {close}
@@ -247,11 +326,7 @@
                 copy={r}
                 label={managedRow.name}
                 buttonLabel={removeLabel}
-                selection={{
-                  resource: managedRow.resourceId,
-                  expected: library,
-                  options: managedRow.buildKey ? { build: managedRow.buildKey } : undefined,
-                }}
+                selection={managedSelection}
                 {changed}
               />
             {/if}
@@ -260,6 +335,7 @@
       </ActionMenu>
     {/if}
   {:else if row.kind === "ancestry"}
+    {@const reviewAncestry = () => review({ kind: "resource", id: "ancestry", label: row.name })}
     {#if row.state === "missing"}
       <div class="action-primary">
         <button
@@ -267,15 +343,42 @@
           class="utility-button"
           disabled={downloadBlocked}
           aria-label={r.install(row.name)}
-          onclick={() => review({ kind: "resource", id: "ancestry", label: row.name })}
+          onclick={reviewAncestry}
         >
           {installLabel}
         </button>
       </div>
     {:else}
+      {#if canRemove}
+        <div class="action-primary">
+          <ResourceAction
+            onFeedback={showFeedback}
+            onConfirm={confirmRemoval}
+            action="remove"
+            copy={r}
+            label={row.name}
+            buttonLabel={removeLabel}
+            selection={{ resource: "ancestry", expected: library }}
+            {changed}
+          />
+        </div>
+      {/if}
       <ActionMenu label={t.actionsFor(row.name)} iconOnly>
         {#snippet children(close: () => void)}
           <div class="action-secondary">
+            <button
+              type="button"
+              role="menuitem"
+              class="action-quiet"
+              disabled={downloadBlocked}
+              aria-label={r.update(row.name)}
+              onclick={() => {
+                close();
+                reviewAncestry();
+              }}
+            >
+              {r.updateAction}
+            </button>
             <ResourceAction
               menuItem
               {close}
@@ -289,21 +392,6 @@
               selection={{ resource: "ancestry", expected: library }}
               {changed}
             />
-            {#if canRemove}
-              <ResourceAction
-                menuItem
-                {close}
-                onFeedback={showFeedback}
-                onConfirm={confirmRemoval}
-                action="remove"
-                variant="quiet"
-                copy={r}
-                label={row.name}
-                buttonLabel={removeLabel}
-                selection={{ resource: "ancestry", expected: library }}
-                {changed}
-              />
-            {/if}
           </div>
         {/snippet}
       </ActionMenu>
@@ -325,6 +413,15 @@
       {@const buildPresent = Boolean(buildEntry && buildEntry.state !== "missing")}
       {@const buildLabel = t.buildLabel[selectedBuild] ?? selectedBuild}
       {@const targetLabel = `${row.name} · ${buildLabel}`}
+      {@const buildSelection = { resource: resourceId, expected: library, options: { build: selectedBuild } }}
+      {@const reviewBuild = () =>
+        review({
+          kind: "resource",
+          id: resourceId,
+          label: targetLabel,
+          options: { build: selectedBuild },
+          note: row.note,
+        })}
       <div class="action-primary">
         <select
           class="inline-select"
@@ -335,27 +432,46 @@
           <option value="hg38">{t.buildLabel.hg38}</option>
           <option value="hg19">{t.buildLabel.hg19}</option>
         </select>
-        <button
-          type="button"
-          class="utility-button"
-          disabled={downloadBlocked}
-          aria-label={buildPresent ? r.update(targetLabel) : r.install(targetLabel)}
-          onclick={() =>
-            review({
-              kind: "resource",
-              id: resourceId,
-              label: targetLabel,
-              options: { build: selectedBuild },
-              note: row.note,
-            })}
-        >
-          {buildPresent ? r.updateAction : installLabel}
-        </button>
+        {#if !buildPresent}
+          <button
+            type="button"
+            class="utility-button"
+            disabled={downloadBlocked}
+            aria-label={r.install(targetLabel)}
+            onclick={reviewBuild}
+          >
+            {installLabel}
+          </button>
+        {:else if canRemove}
+          <ResourceAction
+            onFeedback={showFeedback}
+            onConfirm={confirmRemoval}
+            action="remove"
+            copy={r}
+            label={targetLabel}
+            buttonLabel={removeLabel}
+            selection={buildSelection}
+            {changed}
+          />
+        {/if}
       </div>
       {#if buildPresent}
         <ActionMenu label={t.actionsFor(row.name)} iconOnly>
           {#snippet children(close: () => void)}
             <div class="action-secondary">
+              <button
+                type="button"
+                role="menuitem"
+                class="action-quiet"
+                disabled={downloadBlocked}
+                aria-label={r.update(targetLabel)}
+                onclick={() => {
+                  close();
+                  reviewBuild();
+                }}
+              >
+                {r.updateAction}
+              </button>
               <ResourceAction
                 menuItem
                 {close}
@@ -366,24 +482,9 @@
                 copy={r}
                 label={targetLabel}
                 buttonLabel={verifyLabel}
-                selection={{ resource: resourceId, expected: library, options: { build: selectedBuild } }}
+                selection={buildSelection}
                 {changed}
               />
-              {#if canRemove}
-                <ResourceAction
-                  menuItem
-                  {close}
-                  onFeedback={showFeedback}
-                  onConfirm={confirmRemoval}
-                  action="remove"
-                  variant="quiet"
-                  copy={r}
-                  label={targetLabel}
-                  buttonLabel={removeLabel}
-                  selection={{ resource: resourceId, expected: library, options: { build: selectedBuild } }}
-                  {changed}
-                />
-              {/if}
             </div>
           {/snippet}
         </ActionMenu>
@@ -392,6 +493,15 @@
       {@const targetLabel = `${row.name} · v${selectedRelease}`}
       {@const releaseBuilds = row.releases?.[selectedRelease] ?? []}
       {@const releasePresent = releaseBuilds.some((item) => item.state !== "missing")}
+      {@const releaseSelection = { resource: resourceId, expected: library, options: { release: selectedRelease } }}
+      {@const reviewRelease = () =>
+        review({
+          kind: "resource",
+          id: resourceId,
+          label: targetLabel,
+          options: { release: selectedRelease },
+          note: selectedRelease === "4.1" ? r.gnomad41Note : row.note,
+        })}
       <div class="action-primary">
         <select
           class="inline-select"
@@ -402,63 +512,96 @@
           <option value="2.1.1">{r.gnomad211}</option>
           <option value="4.1">{r.gnomad41}</option>
         </select>
-        <button
-          type="button"
-          class="utility-button"
-          disabled={downloadBlocked}
-          aria-label={releasePresent ? r.update(targetLabel) : r.install(targetLabel)}
-          onclick={() =>
-            review({
-              kind: "resource",
-              id: resourceId,
-              label: targetLabel,
-              options: { release: selectedRelease },
-              note: selectedRelease === "4.1" ? r.gnomad41Note : row.note,
-            })}
-        >
-          {releasePresent ? r.updateAction : installLabel}
-        </button>
+        {#if !releasePresent}
+          <button
+            type="button"
+            class="utility-button"
+            disabled={downloadBlocked}
+            aria-label={r.install(targetLabel)}
+            onclick={reviewRelease}
+          >
+            {installLabel}
+          </button>
+        {:else if canRemove}
+          <ResourceAction
+            onFeedback={showFeedback}
+            onConfirm={confirmRemoval}
+            action="remove"
+            copy={r}
+            label={targetLabel}
+            buttonLabel={removeLabel}
+            selection={releaseSelection}
+            {changed}
+          />
+        {/if}
       </div>
       {#if releasePresent}
         <ActionMenu label={t.actionsFor(row.name)} iconOnly>
           {#snippet children(close: () => void)}
             <div class="action-secondary">
+              <button
+                type="button"
+                role="menuitem"
+                class="action-quiet"
+                disabled={downloadBlocked}
+                aria-label={r.update(targetLabel)}
+                onclick={() => {
+                  close();
+                  reviewRelease();
+                }}
+              >
+                {r.updateAction}
+              </button>
               {@render multiVerify(resourceId, row.name, releaseBuilds, close, selectedRelease)}
-              {#if canRemove}
-                <ResourceAction
-                  menuItem
-                  {close}
-                  onFeedback={showFeedback}
-                  onConfirm={confirmRemoval}
-                  action="remove"
-                  variant="quiet"
-                  copy={r}
-                  label={targetLabel}
-                  buttonLabel={`${removeLabel} v${selectedRelease}`}
-                  selection={{ resource: resourceId, expected: library, options: { release: selectedRelease } }}
-                  {changed}
-                />
-              {/if}
             </div>
           {/snippet}
         </ActionMenu>
       {/if}
     {:else if row.mode === "single"}
-      <div class="action-primary">
-        <button
-          type="button"
-          class="utility-button"
-          disabled={downloadBlocked}
-          aria-label={present ? r.update(row.name) : r.install(row.name)}
-          onclick={() => review({ kind: "resource", id: resourceId, label: row.name, note: row.note })}
-        >
-          {present ? r.updateAction : installLabel}
-        </button>
-      </div>
+      {@const reviewSingle = () => review({ kind: "resource", id: resourceId, label: row.name, note: row.note })}
+      {#if !present}
+        <div class="action-primary">
+          <button
+            type="button"
+            class="utility-button"
+            disabled={downloadBlocked}
+            aria-label={r.install(row.name)}
+            onclick={reviewSingle}
+          >
+            {installLabel}
+          </button>
+        </div>
+      {:else if canRemove}
+        <div class="action-primary">
+          <ResourceAction
+            onFeedback={showFeedback}
+            onConfirm={confirmRemoval}
+            action="remove"
+            copy={r}
+            label={row.name}
+            buttonLabel={removeLabel}
+            selection={{ resource: resourceId, expected: library }}
+            {changed}
+          />
+        </div>
+      {/if}
       {#if present}
         <ActionMenu label={t.actionsFor(row.name)} iconOnly>
           {#snippet children(close: () => void)}
             <div class="action-secondary">
+              <button
+                type="button"
+                role="menuitem"
+                class="action-quiet"
+                disabled={downloadBlocked}
+                aria-label={r.update(row.name)}
+                onclick={() => {
+                  close();
+                  reviewSingle();
+                }}
+              >
+                {r.updateAction}
+              </button>
               <ResourceAction
                 menuItem
                 {close}
@@ -472,38 +615,47 @@
                 selection={{ resource: resourceId, expected: library }}
                 {changed}
               />
-              {#if canRemove}
-                <ResourceAction
-                  menuItem
-                  {close}
-                  onFeedback={showFeedback}
-                  onConfirm={confirmRemoval}
-                  action="remove"
-                  variant="quiet"
-                  copy={r}
-                  label={row.name}
-                  buttonLabel={removeLabel}
-                  selection={{ resource: resourceId, expected: library }}
-                  {changed}
-                />
-              {/if}
             </div>
           {/snippet}
         </ActionMenu>
       {/if}
     {:else}
-      <div class="action-primary">
-        <button
-          type="button"
-          class="utility-button"
-          disabled={downloadBlocked}
-          aria-label={present ? r.update(row.name) : r.install(row.name)}
-          onclick={() => review({ kind: "resource", id: resourceId, label: row.name, note: row.note })}
-        >
-          {present ? r.updateAction : installLabel}
-        </button>
-      </div>
-      {@render multiVerifyRemove(resourceId, row.name, row.builds, present)}
+      {@const allInstalled = row.builds.length > 0 && row.builds.every((item) => item.state === "installed")}
+      {@const reviewMulti = () => review({ kind: "resource", id: resourceId, label: row.name, note: row.note })}
+      {#if !allInstalled}
+        <div class="action-primary">
+          <button
+            type="button"
+            class="utility-button"
+            disabled={downloadBlocked}
+            aria-label={r.install(row.name)}
+            onclick={reviewMulti}
+          >
+            {installLabel}
+          </button>
+        </div>
+      {:else if canRemove}
+        <div class="action-primary">
+          <ResourceAction
+            onFeedback={showFeedback}
+            onConfirm={confirmRemoval}
+            action="remove"
+            copy={r}
+            label={row.name}
+            buttonLabel={removeLabel}
+            selection={{ resource: resourceId, expected: library }}
+            {changed}
+          />
+        </div>
+      {/if}
+      {@render multiVerifyRemove(
+        resourceId,
+        row.name,
+        row.builds,
+        present,
+        !allInstalled,
+        allInstalled ? reviewMulti : undefined
+      )}
     {/if}
   {/if}
   {#if feedback.message}

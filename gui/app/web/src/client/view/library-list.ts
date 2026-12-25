@@ -6,6 +6,7 @@ import { escapeAttribute, escapeHTML } from "../dom.js";
 import { renderStopJob, runningJobControls } from "../job-controls.js";
 import { buildTagStyle, localizedStatus, localizedTag, renderLoadingBox, renderTooltip, tagStyle } from "../model.js";
 import { state } from "../state.js";
+import { parseTransferProgress } from "../terminal-output.js";
 import { renderActions } from "./actions.js";
 import { renderDefaultSortButton, renderSortableHeading, sortedRows } from "./library-sort.js";
 
@@ -96,23 +97,39 @@ export function filterRowsByTab(rows: RowSpec[], tab?: LibraryTabSpec): RowSpec[
     return rows.filter((row) => (row.tags ?? []).some((tag) => String(tag.id ?? "") === tab.tag));
 }
 
-export function groupLibraryRows(rows: RowSpec[], groupBy?: LibraryGroupBySpec): Array<{ key: string; rows: RowSpec[]; collapsed: boolean }> {
+export function groupLibraryRows(rows: RowSpec[], groupBy?: LibraryGroupBySpec): Array<{ key: string; rows: RowSpec[]; collapsed: boolean; grouped: boolean }> {
     if (!groupBy) {
-        return rows.map((row) => ({ key: "", rows: [row], collapsed: false }));
+        return rows.map((row) => ({ key: "", rows: [row], collapsed: false, grouped: false }));
     }
     const minCount = groupBy.minCount ?? 3;
+    const excluded = new Set(groupBy.exclude ?? []);
     const buckets = new Map<string, RowSpec[]>();
     for (const row of rows) {
         const value = String(row.values?.[groupBy.value] ?? "");
+        if (excluded.has(value)) continue;
         const list = buckets.get(value) ?? [];
         list.push(row);
         buckets.set(value, list);
     }
-    return [...buckets.entries()].map(([groupValue, items]) => ({
-        key: groupValue,
-        rows: items,
-        collapsed: items.length >= minCount,
-    }));
+    const emitted = new Set<string>();
+    const result: Array<{ key: string; rows: RowSpec[]; collapsed: boolean; grouped: boolean }> = [];
+    for (const row of rows) {
+        const value = String(row.values?.[groupBy.value] ?? "");
+        const items = excluded.has(value) ? undefined : buckets.get(value);
+        if (!items || items.length < minCount) {
+            result.push({ key: "", rows: [row], collapsed: false, grouped: false });
+            continue;
+        }
+        if (emitted.has(value)) continue;
+        emitted.add(value);
+        result.push({
+            key: value,
+            rows: items,
+            collapsed: !groupBy.alwaysExpanded,
+            grouped: true,
+        });
+    }
+    return result;
 }
 
 export function renderLibraryList(control: ControlSpec, context: CommandContext, location: ManifestLocation, invocations: ActionInvocations = new Map(), headerActions = "") {
@@ -155,33 +172,50 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
     const rowActions = control.rowActions ?? [];
     const leadingActions = rowActions.filter((action) => action.placement === "leading");
     const trailingActions = rowActions.filter((action) => action.placement !== "leading");
+    const DATA_DATASET_ID: Record<string, string> = {
+        "annotation-vcf": "microarray-targets",
+        "ancestry-reference": "ancestry",
+        "yleaf-tables": "yleaf",
+        "haplogrep-trees": "haplogrep",
+    };
     const activeRowTransfer = (row: RowSpec) => {
         const ref = String(row.values?.ref ?? "").trim();
         const code = String(row.values?.code ?? "").trim();
         const finalFile = String(row.values?.final ?? "").trim();
-        if (!ref && !code && !finalFile) return undefined;
+        const baseId = row.id.replace(/:.*$/, "");
+        const datasetToken = control.id === "reference_data" ? (DATA_DATASET_ID[baseId] ?? baseId) : "";
+        const splitBuild = String(row.values?.split_build ?? "").trim();
+        const toolToken = control.id === "tools" ? String(row.values?.tool ?? row.id ?? "").trim() : "";
+        if (!ref && !code && !finalFile && !datasetToken && !toolToken) return undefined;
+        const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const datasetRe = datasetToken
+            ? new RegExp(`\\bdata\\s+(?:get|remove|check)\\s+${escapeRe(datasetToken)}(?:\\s|$)`)
+            : undefined;
+        const toolRe = toolToken
+            ? new RegExp(`\\btools\\s+(?:install|remove)\\s+${escapeRe(toolToken)}(?:\\s|$)`)
+            : undefined;
         return state.terminalEntries.find((entry) => {
             if (entry.kind !== "command" || !runningJobControls.has(entry.id)) return false;
             const hay = `${entry.command ?? ""} ${entry.title ?? ""}`;
             if (ref && hay.includes(ref)) return true;
             if (finalFile && hay.includes(finalFile)) return true;
-            if (code && new RegExp(`(?:^|\\s)${code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s|$)`).test(hay)) return true;
+            if (code && new RegExp(`(?:^|\\s)${escapeRe(code)}(?:\\s|$)`).test(hay)) return true;
+            if (datasetRe && datasetRe.test(hay)) {
+                if (splitBuild && !new RegExp(`--build\\s+${escapeRe(splitBuild)}(?:\\s|$)`).test(hay)) return false;
+                return true;
+            }
+            if (toolRe && toolRe.test(hay)) return true;
             return false;
         });
     };
-    const transferProgressText = (text: string | undefined): string => {
-        const lines = String(text ?? "").split(/\r?\n|\r/).map((l) => l.trim()).filter(Boolean);
-        for (let i = lines.length - 1; i >= 0; i -= 1) {
-            const line = lines[i]!;
-            const pct = line.match(/(\d{1,3}(?:\.\d+)?%)/);
-            if (pct?.[1]) return pct[1];
-            if (/indexing|downloading|verifying|building/i.test(line)) {
-                return line.length > 36 ? `${line.slice(0, 35)}…` : line;
-            }
-        }
-        return "Running…";
+    const renderRowTransferProgress = (entry: { id: string; body?: string; command?: string }) => {
+        const info = parseTransferProgress(entry.body, entry.command);
+        const bar = info.pct !== null
+            ? `<span class="library-progress-track" aria-hidden="true"><span class="library-progress-fill" style="width:${info.pct.toFixed(1)}%"></span></span>`
+            : `<span class="library-progress-track indeterminate" aria-hidden="true"><span class="library-progress-fill"></span></span>`;
+        return `<div class="library-row-transfer-bar" data-transfer-entry-id="${escapeAttribute(entry.id)}" role="status">${bar}<span class="library-transfer-progress">${escapeHTML(info.label)}</span></div>`;
     };
-    const rowWithOptionsContext = (row: RowSpec): CommandContext => {
+    const effectiveRowAndContext = (row: RowSpec): { effectiveRow: RowSpec; contextForRow: CommandContext } => {
         const base = rowContext(context, row);
         const saved = state.libraryRowOptions.get(row.id) ?? {};
         const merged: ValueMap = { ...(base.rowValues ?? {}) };
@@ -191,7 +225,37 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
                 merged[opt.key] = saved[opt.key] ?? opt.default ?? opt.options[0]?.id ?? "";
             }
         }
-        return { ...base, rowValues: merged };
+        const selectedBuild = String(merged.build ?? "").trim();
+        const selectedRelease = String(merged.release ?? "").trim();
+        let effectiveStatus = row.status;
+        let effectiveValues = row.values;
+        if (selectedBuild && row.values) {
+            const buildStatus = row.values[`status_${selectedBuild}`];
+            const buildSize = row.values[`size_${selectedBuild}`];
+            if (typeof buildStatus === "string" && buildStatus) {
+                effectiveStatus = buildStatus;
+                merged.status = buildStatus;
+            }
+            if (typeof buildSize === "string" && buildSize) {
+                effectiveValues = { ...(effectiveValues ?? row.values), size: buildSize };
+                merged.size = buildSize;
+            }
+        }
+        if (selectedRelease && row.values) {
+            const relSize = row.values[`size_${selectedRelease}`];
+            if (typeof relSize === "string" && relSize) {
+                effectiveValues = { ...(effectiveValues ?? row.values), size: relSize };
+                merged.size = relSize;
+            }
+        }
+        const effectiveRow: RowSpec = effectiveStatus !== row.status || effectiveValues !== row.values
+            ? {
+                ...row,
+                ...(effectiveStatus !== undefined ? { status: effectiveStatus } : {}),
+                ...(effectiveValues !== undefined ? { values: effectiveValues } : {}),
+            }
+            : row;
+        return { effectiveRow, contextForRow: { ...base, rowValues: merged } };
     };
     const renderRowOptionControls = (actions: typeof rowActions, row: RowSpec, contextForRow: CommandContext, targetColumn?: string): string => {
         const controls: string[] = [];
@@ -211,32 +275,40 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
         }
         return controls.join("");
     };
-    const actionCell = (actions: typeof rowActions, row: RowSpec, contextForRow: CommandContext, className: string, allowTransfer: boolean) => {
-        if (allowTransfer) {
-            const running = activeRowTransfer(row);
-            if (running) {
-                const progress = transferProgressText(running.body);
-                const stopBtn = renderStopJob(running);
-                return `<td class="${className}"><div class="library-row-transfer"><span class="library-transfer-progress" role="status">${escapeHTML(progress)}</span>${stopBtn}</div></td>`;
-            }
+    const actionCell = (actions: typeof rowActions, row: RowSpec, contextForRow: CommandContext, className: string, allowTransfer: boolean, running?: ReturnType<typeof activeRowTransfer>) => {
+        if (allowTransfer && running) {
+            return `<td class="${className}"><div class="library-row-transfer">${renderStopJob(running)}</div></td>`;
         }
         const selects = allowTransfer ? renderRowOptionControls(actions, row, contextForRow) : "";
-        return `<td class="${className}"><div class="row-actions">${selects}${renderActions(actions.map((action) => actionTitledForUIMode(action, state.uiMode)), contextForRow, location, true, invocations, undefined, false, true)}</div></td>`;
+        return `<td class="${className}"><div class="row-actions">${renderActions(actions.map((action) => actionTitledForUIMode(action, state.uiMode)), contextForRow, location, true, invocations, undefined, false, true)}</div>${selects ? `<div class="library-row-select-wrap">${selects}</div>` : ""}</td>`;
     };
     const filter = state.libraryFilters.get(key) ?? "";
+    const selectedID = control.selectedField ? String(state.fieldValues[control.selectedField] ?? "").trim() : "";
     const matches = rows.filter((row) => rowMatchesFilter(rowFilterText(row, columns), filter)).length;
     const suppressTag = activeTab?.tag && activeTab.tag !== "needed" ? activeTab.tag : undefined;
-    const renderDataRow = (row: RowSpec, extraClass = "") => {
-        const contextForRow = rowWithOptionsContext(row);
-        const filterText = rowFilterText(row, columns);
-        return `<tr class="${extraClass}" data-filter-text="${escapeAttribute(filterText)}" ${rowMatchesFilter(filterText, filter) ? "" : "hidden"}>
-                      ${selectable ? checkCell(row) : ""}
-                      ${leadingActions.length ? actionCell(leadingActions, row, contextForRow, "row-actions-leading", false) : ""}
+    const renderDataRow = (row: RowSpec, extraClass = "", options: { hideSizeAndActions?: boolean; envGroup?: string } = {}) => {
+        const { effectiveRow, contextForRow } = effectiveRowAndContext(row);
+        const running = options.hideSizeAndActions ? undefined : activeRowTransfer(effectiveRow);
+        const filterText = rowFilterText(effectiveRow, columns);
+        const isSelected = Boolean(selectedID && (effectiveRow.id === selectedID || String(effectiveRow.values?.id ?? "") === selectedID));
+        const rowClass = [extraClass, isSelected ? "library-row-selected" : ""].filter(Boolean).join(" ");
+        const envAttr = options.envGroup ? ` data-env-group="${escapeAttribute(options.envGroup)}"` : "";
+        return `<tr class="${rowClass}"${isSelected ? ' aria-current="true"' : ""}${envAttr} data-filter-text="${escapeAttribute(filterText)}" ${rowMatchesFilter(filterText, filter) ? "" : "hidden"}>
+                      ${selectable ? checkCell(effectiveRow) : ""}
+                      ${leadingActions.length ? actionCell(leadingActions, effectiveRow, contextForRow, "row-actions-leading", false) : ""}
                       ${columns.map((column) => {
-                          const cellOption = renderRowOptionControls(trailingActions, row, contextForRow, column.id);
-                          return `<td>${renderRowCell(row, column, suppressTag)}${cellOption ? `<div class="library-cell-option">${cellOption}</div>` : ""}</td>`;
+                          if (options.hideSizeAndActions && column.id === "size") {
+                              return `<td><span class="library-cell-muted">—</span></td>`;
+                          }
+                          const cellOption = renderRowOptionControls(trailingActions, effectiveRow, contextForRow, column.id);
+                          const transferHtml = column.id === "name" && running ? renderRowTransferProgress(running) : "";
+                          return `<td>${renderRowCell(effectiveRow, column, suppressTag, isSelected)}${transferHtml}${cellOption ? `<div class="library-cell-option">${cellOption}</div>` : ""}</td>`;
                       }).join("")}
-                      ${trailingActions.length ? actionCell(trailingActions, row, contextForRow, "", true) : ""}
+                      ${trailingActions.length
+                          ? options.hideSizeAndActions
+                              ? `<td><span class="library-cell-muted">—</span></td>`
+                              : actionCell(trailingActions, effectiveRow, contextForRow, "", true, running)
+                          : ""}
                     </tr>`;
     };
     const tabsHtml = activeTab && control.tabs?.length
@@ -249,13 +321,40 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
           </div>`
         : "";
     const colSpanBeforeSize = Math.max(1, columns.length + (leadingActions.length ? 1 : 0) - 1);
-    const bodyHtml = control.groupBy && !filter.trim()
-        ? groupLibraryRows(rows, control.groupBy).map(({ key: groupValue, rows: groupItems, collapsed }) => {
-            if (!collapsed) {
+    const useGrouping = Boolean(control.groupBy && (!sort) && (control.groupBy.alwaysExpanded || !filter.trim()));
+    const bodyHtml = useGrouping && control.groupBy
+        ? groupLibraryRows(rows, control.groupBy).map(({ key: groupValue, rows: groupItems, collapsed, grouped }) => {
+            if (!grouped) {
                 return groupItems.map((row) => renderDataRow(row)).join("");
             }
+            if (control.groupBy?.sharedAction) {
+                const label = control.groupBy.labelFormat
+                    ? control.groupBy.labelFormat.replace("%{group}", groupValue)
+                    : displayLabel(control.groupBy.labels?.[groupValue] ?? (groupValue || "Other"));
+                const repRow = groupItems.find((r) => r.values?.action === "uninstall")
+                    ?? groupItems.find((r) => r.values?.action === "install" || r.values?.action === "install-licensed")
+                    ?? groupItems.find((r) => r.values?.action === "manual" || r.values?.action === "unavailable")
+                    ?? groupItems[0]!;
+                const { effectiveRow: repEffective, contextForRow: repContext } = effectiveRowAndContext(repRow);
+                const sharedSize = String(repEffective.values?.size ?? groupItems.map((r) => r.values?.size).find((s) => typeof s === "string" && s.trim()) ?? "");
+                const groupRunning = groupItems.map(activeRowTransfer).find(Boolean);
+                const anyVisible = groupItems.some((item) => rowMatchesFilter(rowFilterText(item, columns), filter));
+                const groupHeader = `<tr class="library-group-row library-env-group" data-env-group-header="${escapeAttribute(groupValue)}"${anyVisible ? "" : " hidden"}>
+                    ${selectable ? "<td></td>" : ""}
+                    <td colspan="${colSpanBeforeSize}" class="library-group-cell">
+                      <div class="library-env-group-heading">
+                        <span class="library-env-group-title">${escapeHTML(label)}</span>
+                        <span class="pill secondary">${groupItems.length}</span>
+                      </div>
+                      ${groupRunning ? renderRowTransferProgress(groupRunning) : ""}
+                    </td>
+                    <td class="library-group-size">${escapeHTML(sharedSize)}</td>
+                    ${trailingActions.length ? actionCell(trailingActions, repEffective, repContext, "", true, groupRunning) : ""}
+                  </tr>`;
+                return groupHeader + groupItems.map((row) => renderDataRow(row, "library-group-member library-env-member", { hideSizeAndActions: true, envGroup: groupValue })).join("");
+            }
             const expandKey = `${key}:${activeTab?.id ?? "all"}:${groupValue}`;
-            const expanded = state.libraryExpandedGroups.has(expandKey);
+            const expanded = !collapsed || state.libraryExpandedGroups.has(expandKey);
             const label = displayLabel(control.groupBy?.labels?.[groupValue] ?? (groupValue || "Other"));
             const groupValues = selectable ? groupItems.map(rowValue).filter(Boolean) : [];
             const allGroupChecked = groupValues.length > 0 && groupValues.every((v) => checked.has(v));
@@ -356,7 +455,7 @@ export function rowFilterText(row: RowSpec, columns: RowColumnSpec[]): string {
     ].map((part) => String(part ?? "")).join(" ").toLowerCase();
 }
 
-export function renderRowCell(row: RowSpec, column: RowColumnSpec, suppressTag?: string) {
+export function renderRowCell(row: RowSpec, column: RowColumnSpec, suppressTag?: string, isSelected = false) {
     const value = column.id === "name" ? row.title ?? row.values?.[column.id] ?? row.id : column.id === "status" ? localizedStatus(row.status ?? row.values?.status ?? "") : row.values?.[column.id] ?? "";
     const valueTooltip = typeof column.valueTooltip === "string" ? String(row.values?.[column.valueTooltip] ?? "").trim() : "";
     const hover = valueTooltip ? ` tabindex="0" data-tooltip="${escapeAttribute(valueTooltip)}"` : "";
@@ -366,16 +465,38 @@ export function renderRowCell(row: RowSpec, column: RowColumnSpec, suppressTag?:
     }
     const tags = column.id === "name"
         ? [
+            isSelected ? `<span class="pill primary library-selected-pill">✓ Selected</span>` : "",
             row.status ? `<span class="pill ${tagStyle(row.status)}">${escapeHTML(localizedStatus(row.status))}</span>` : "",
             ...(row.tags ?? [])
                 .filter((tag) => !suppressTag || String(tag.id ?? "") !== suppressTag)
                 .map((tag) => `<span class="pill ${escapeAttribute(tag.style ?? "secondary")}">${escapeHTML(localizedTag(tag))}</span>`),
         ].join("")
         : "";
-    const tooltip = column.id === "name" ? row.tooltip?.trim() : valueTooltip;
-    const label = tooltip
-        ? `<span class="row-name-tooltip" tabindex="0" data-tooltip="${escapeAttribute(tooltip)}">${escapeHTML(value)}</span>`
+    const rawTooltip = column.id === "name" ? row.tooltip?.trim() : valueTooltip;
+    const isExpandableDetails = Boolean(
+        column.id === "name"
+        && rawTooltip
+        && /\n(?:Source|Organization|License):/i.test(rawTooltip),
+    );
+    const label = rawTooltip && !isExpandableDetails
+        ? `<span class="row-name-tooltip" tabindex="0" data-tooltip="${escapeAttribute(rawTooltip)}">${escapeHTML(value)}</span>`
         : escapeHTML(value);
+    const detailsHtml = isExpandableDetails && rawTooltip
+        ? `<details class="library-row-details"><summary>Details</summary><div class="library-row-details-body">${rawTooltip
+            .split(/\n+/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((line) => {
+                const match = line.match(/^(Source|Organization|License):\s*(.*)$/i);
+                return match
+                    ? `<small class="library-detail-line"><strong>${escapeHTML(match[1])}:</strong> ${escapeHTML(match[2])}</small>`
+                    : `<small class="library-detail-line">${escapeHTML(line)}</small>`;
+            })
+            .join("")}</div></details>`
+        : "";
     const detail = typeof column.detail === "string" ? String(row.values?.[column.detail] ?? "").trim() : "";
-    return `<div>${label}${detail ? `<div class="cell-detail">${escapeHTML(detail)}</div>` : ""}${tags ? `<div class="pill-row">${tags}</div>` : ""}</div>`;
+    const sublineHtml = isExpandableDetails
+        ? `<div class="library-row-subline">${detailsHtml}${tags ? `<span class="pill-row">${tags}</span>` : ""}</div>`
+        : `${tags ? `<div class="pill-row">${tags}</div>` : ""}`;
+    return `<div>${label}${detail ? `<div class="cell-detail">${escapeHTML(detail)}</div>` : ""}${sublineHtml}</div>`;
 }

@@ -231,11 +231,7 @@ export function referenceIndexes(row?: LocalGenome) {
   const hasGzi = !needsGzi || Boolean(row.gziIndex);
   const hasDict = Boolean(row.dictionary);
   const fastaLabel =
-    hasFai && hasGzi && hasDict
-      ? "FASTA"
-      : hasFai || (needsGzi && row.gziIndex) || hasDict
-        ? "FASTA (partial)"
-        : "";
+    hasFai && hasGzi && hasDict ? "FASTA" : hasFai || (needsGzi && row.gziIndex) || hasDict ? "FASTA (partial)" : "";
   return (
     [
       fastaLabel,

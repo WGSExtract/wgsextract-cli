@@ -141,13 +141,16 @@ export async function runAction(
     const noticeRun = { key: actionNoticeKey(reference, context) };
     latestNoticeRuns.set(noticeRun.key, noticeRun);
     state.actionResultNotices.delete(noticeRun.key);
+    const inlineTransfer = reference.controlID === "tools"
+        || reference.controlID === "reference_data"
+        || reference.controlID === "reference_genomes";
     await streamCommand(
         action,
         context,
         "/api/run/stream",
         { action: reference, context, ...(options.forceRerun ? { force: true } : {}) },
         noticeRun,
-        { bundleToken: bundle },
+        { bundleToken: bundle, ...(inlineTransfer ? { silentReveal: true } : {}) },
     );
 }
 
@@ -209,7 +212,7 @@ export async function streamCommand(
     endpoint: string,
     body: Record<string, unknown>,
     noticeRun: NoticeRun | null = null,
-    options: { onOutput?: (text: string) => void; signal?: AbortSignal; bundleToken?: BundleToken } = {},
+    options: { onOutput?: (text: string) => void; signal?: AbortSignal; bundleToken?: BundleToken; silentReveal?: boolean } = {},
 ): Promise<number | null> {
     const bundle = options.bundleToken ?? captureBundleToken();
     if (!isBundleTokenCurrent(bundle)) {
@@ -223,7 +226,11 @@ export async function streamCommand(
         action.title,
         actionTerminalBody(action.title, context, action),
         command,
-        { ...(primaryFile ? { primaryFile } : {}), waitingForStream: true });
+        {
+            ...(primaryFile ? { primaryFile } : {}),
+            waitingForStream: true,
+            ...(options.silentReveal ? { silentReveal: true } : {}),
+        });
     const controller = new AbortController();
     const forwardAbort = () => controller.abort();
     if (options.signal?.aborted) {

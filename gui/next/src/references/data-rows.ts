@@ -23,6 +23,7 @@ type RowMeta = {
   license: string;
   version: string;
   diskBytes?: number;
+  buildDiskBytes?: Partial<Record<"hg38" | "hg19", number>>;
   estimatedSize: string;
   estimatedBytes?: number;
   note?: string;
@@ -48,8 +49,9 @@ export type DataRow = RowMeta &
         name: string;
         displayName?: string;
         build: string;
-        scope: "build" | "shared" | "multi";
+        scope: "build" | "shared" | "multi" | "release";
         buildKey?: string;
+        releaseKey?: GnomadRelease;
         builds: DataBuildState[];
         scopeNote?: string;
         viewer: boolean;
@@ -79,7 +81,7 @@ export type DataRow = RowMeta &
     | {
         kind: "annotation";
         id: string;
-        resourceId?: AnnotationResourceID;
+        resourceId?: ResourceID;
         mode?: AnnotationActionMode;
         installedRelease?: GnomadRelease;
         releases?: Record<GnomadRelease, DataBuildState[]>;
@@ -256,53 +258,78 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
       });
     };
 
-    const pushPerBuild = (id: ResourceID, name: string, viewer: boolean) => {
-      const meta = datasetMetadata(id);
-      for (const buildKey of ["hg38", "hg19"] as const) {
-        const buildLabel = t.buildLabel[buildKey] ?? buildKey;
-        const buildState = resourceState(id, buildKey);
-        const rowId = `${id}-${buildKey}`;
-        // Build-specific transfers (dbsnp, cytobands) lack explicit build metadata on Job,
-        // so keep them in the ReferenceTransfers fallback list rather than mis-attaching to both rows.
-        rows.push({
-          kind: "managed",
-          id: rowId,
-          resourceId: id,
-          name: `${name} · ${buildLabel}`,
-          displayName: name,
-          build: buildLabel,
-          scope: "build",
-          buildKey,
-          builds: [{ buildKey, buildLabel, state: buildState }],
-          viewer,
-          state: buildState,
-          ...meta,
-          diskBytes: sizes[rowId],
-        });
+    const pushSplitOrCombinedBuild = (
+      id: ResourceID,
+      name: string,
+      viewer: boolean,
+      builds: DataBuildState[],
+      meta: ReturnType<typeof datasetMetadata>,
+      activeJob?: Job,
+      rowIdPrefix = ""
+    ) => {
+      const hg38 = builds.find((b) => b.buildKey === "hg38");
+      const hg19 = builds.find((b) => b.buildKey === "hg19");
+      const hg38Present = Boolean(hg38 && hg38.state !== "missing");
+      const hg19Present = Boolean(hg19 && hg19.state !== "missing");
+      if (hg38 && hg19 && hg38Present !== hg19Present) {
+        const singleEst = meta.estimatedSize.replace(/\s*\/\s*build\b/i, "");
+        for (const item of [hg38, hg19]) {
+          const buildKey = item.buildKey;
+          const rowId = `${rowIdPrefix}${id}-${buildKey}`;
+          rows.push({
+            kind: "managed",
+            id: rowId,
+            resourceId: id,
+            name: `${name} · ${item.buildLabel}`,
+            displayName: `${name} · ${item.buildLabel}`,
+            build: item.buildLabel,
+            scope: "build",
+            buildKey,
+            builds: [item],
+            viewer,
+            state: item.state,
+            ...meta,
+            estimatedSize: singleEst,
+            diskBytes: sizes[`${id}-${buildKey}`],
+          });
+        }
+        return;
       }
+      const totalDisk = (sizes[`${id}-hg38`] ?? 0) + (sizes[`${id}-hg19`] ?? 0);
+      rows.push({
+        kind: "annotation",
+        id: `${rowIdPrefix}${id}`,
+        resourceId: id,
+        mode: "build-select",
+        name,
+        build: builds.map((item) => item.buildLabel).join(" / ") || "—",
+        builds,
+        viewer,
+        state: activeJob ? "downloading" : combinedResourceState(builds.map((item) => item.state)),
+        activeJob,
+        ...meta,
+        diskBytes: totalDisk > 0 ? totalDisk : sizes[id],
+        buildDiskBytes: {
+          hg38: sizes[`${id}-hg38`],
+          hg19: sizes[`${id}-hg19`],
+        },
+      });
     };
 
-    pushMulti("gene-map", r.geneMap, true, r.sameScope);
-    pushPerBuild("dbsnp", r.dbsnp, true);
-    pushPerBuild("cytobands", r.cytobands, true);
+    const dbsnpBuilds: DataBuildState[] = (["hg19", "hg38"] as const).map((buildKey) => ({
+      buildKey,
+      buildLabel: t.buildLabel[buildKey] ?? buildKey,
+      state: resourceState("dbsnp", buildKey),
+    }));
+    pushSplitOrCombinedBuild(
+      "dbsnp",
+      r.dbsnp,
+      true,
+      dbsnpBuilds,
+      datasetMetadata("dbsnp"),
+      activeDataJob(jobs, "dbsnp")
+    );
     pushMulti("microarray-targets", r.microarray, false, r.sameScope);
-
-    const aadrState = resourceState("aadr", "shared");
-    const aadrJob = activeDataJob(jobs, "aadr");
-    rows.push({
-      kind: "managed",
-      id: "aadr",
-      resourceId: "aadr",
-      name: r.aadr,
-      build: r.shared,
-      scope: "shared",
-      builds: [{ buildKey: "shared", buildLabel: r.shared, state: aadrState }],
-      viewer: false,
-      state: aadrJob ? "downloading" : aadrState,
-      activeJob: aadrJob,
-      ...datasetMetadata("aadr"),
-      diskBytes: sizes.aadr,
-    });
 
     pushMulti("ybrowse", r.ybrowse, false, r.ybrowseScope);
   }
@@ -353,6 +380,71 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
       resourceId === "gnomad" ? (installedRelease === "4.1" ? "4.1" : "2.1.1") : undefined;
     const meta = datasetMetadata(resource, defaultRelease ? { release: defaultRelease } : undefined);
     const version = installedRelease ? r.versionPair(`v${installedRelease}`, meta.version) : meta.version;
+
+    // Split build-select annotations when one build is installed and the other is missing.
+    if (resourceId && mode === "build-select") {
+      const hg38 = builds.find((b) => b.buildKey === "hg38");
+      const hg19 = builds.find((b) => b.buildKey === "hg19");
+      const hg38Present = Boolean(hg38 && hg38.state !== "missing");
+      const hg19Present = Boolean(hg19 && hg19.state !== "missing");
+      if (hg38 && hg19 && hg38Present !== hg19Present) {
+        const singleEst = meta.estimatedSize.replace(/\s*\/\s*build\b/i, "");
+        for (const item of [hg38, hg19]) {
+          rows.push({
+            kind: "managed",
+            id: `annotation-${resource}-${item.buildKey}`,
+            resourceId,
+            name: `${t.labels[resource] ?? resource} · ${item.buildLabel}`,
+            displayName: `${t.labels[resource] ?? resource} · ${item.buildLabel}`,
+            build: item.buildLabel,
+            scope: "build",
+            buildKey: item.buildKey,
+            builds: [item],
+            viewer: viewerAnnotations.has(resource),
+            state: item.state,
+            ...meta,
+            version,
+            estimatedSize: singleEst,
+            diskBytes: sizes[`${resource}-${item.buildKey}`],
+          });
+        }
+        continue;
+      }
+    }
+
+    // Split gnomAD when one release (v2.1.1 vs v4.1) is installed and the other is missing.
+    if (resourceId === "gnomad" && releases) {
+      const r211 = releases["2.1.1"] ?? [];
+      const r41 = releases["4.1"] ?? [];
+      const r211Present = r211.some((b) => b.state !== "missing");
+      const r41Present = r41.some((b) => b.state !== "missing");
+      if (r211Present !== r41Present) {
+        for (const rel of ["2.1.1", "4.1"] as const) {
+          const relBuilds = releases[rel] ?? [];
+          const relPresent = relBuilds.some((b) => b.state !== "missing");
+          const relMeta = datasetMetadata("gnomad", { release: rel });
+          rows.push({
+            kind: "managed",
+            id: `annotation-gnomad-${rel}`,
+            resourceId: "gnomad",
+            name: `${t.labels.gnomad ?? "gnomAD"} · v${rel}`,
+            displayName: `${t.labels.gnomad ?? "gnomAD"} · v${rel}`,
+            build: relBuilds.map((item) => item.buildLabel).join(" / ") || "—",
+            scope: "release",
+            releaseKey: rel,
+            builds: relBuilds,
+            viewer: true,
+            state: relPresent ? combinedResourceState(relBuilds.map((b) => b.state)) : "missing",
+            ...relMeta,
+            version: `v${rel}`,
+            estimatedSize: rel === "4.1" ? "~900 GB" : "~155 GB",
+            diskBytes: relPresent ? sizes.gnomad : undefined,
+          });
+        }
+        continue;
+      }
+    }
+
     rows.push({
       kind: "annotation",
       id: `annotation-${resource}`,
@@ -369,6 +461,13 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
       ...meta,
       version,
       diskBytes: sizes[resource],
+      buildDiskBytes:
+        mode === "build-select"
+          ? {
+              hg38: sizes[`${resource}-hg38`],
+              hg19: sizes[`${resource}-hg19`],
+            }
+          : undefined,
     });
   }
 

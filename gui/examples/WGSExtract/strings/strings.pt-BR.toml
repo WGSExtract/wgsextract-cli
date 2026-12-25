@@ -475,7 +475,7 @@
 "actions.library.genome-management.ref-download.title" = "Baixar"  # i18n-source-hash:a479c9c3
 "actions.library.genome-management.ref-download.tooltip" = "Baixe genomas de referência padrão curados (GRCh37, GRCh38 ou T2T CHM13 / HG002 / PR1)."  # i18n-source-hash:2d739923
 "actions.library.genome-management.ref-index.title" = "Indexar"  # i18n-source-hash:c2df9b93
-"actions.library.genome-management.ref-index.tooltip" = "Indexe uma referência FASTA para que ela possa ser usada para alinhamento e chamada de variantes."  # i18n-source-hash:8a06b633
+"actions.library.genome-management.ref-index.tooltip" = "Criar o índice de alinhamento para o alinhador selecionado (BWA ou BWA-MEM2) para que esta referência possa ser usada para alinhamento."  # i18n-source-hash:864c52fb
 "actions.library.genome-management.ref-verify.title" = "Verificar"  # i18n-source-hash:dda6ac27
 "actions.library.genome-management.ref-verify.tooltip" = "Verifique um genoma de referência e seus arquivos complementares quanto a corrupção ou índices ausentes."  # i18n-source-hash:6695c9b4
 "actions.library.genome-management.ref-count-ns.title" = "Count-Ns"  # i18n-ignore i18n-source-hash:e3d42142
@@ -1521,7 +1521,7 @@
 "pages.vcf.header" = "VCF / gVCF: Analisar & relatar"  # i18n-source-hash:b0581187
 "pages.raw.title" = "Analisar & relatar"  # i18n-source-hash:69aaefca
 "pages.raw.summary" = "Arquivos RAW de genotipagem de chips de microarranjo e FASTAs de consenso contêm dados de genótipo totalmente processados e qualificados. Use esta página para analisar e relatar esses arquivos."  # i18n-source-hash:a957c27a
-"pages.raw.header" = "RAW / cFASTA: Analisar & relatar"
+"pages.raw.header" = "RAW / cFASTA: Analisar & relatar"  # i18n-source-hash:f36ecdbd
 "pages.extract-fastq.title" = "Extrair & transformar"  # i18n-source-hash:6201136f
 "pages.extract-fastq.summary" = "Arquivos FASTQ contêm leituras brutas do sequenciador antes do alinhamento. Use esta página para mesclar ou dividir arquivos FASTQ, alinhá-los a um genoma de referência, convertê-los em um BAM não alinhado ou fazer o basecalling do sinal Nanopore POD5 em leituras."  # i18n-source-hash:69ef90eb
 "pages.extract-fastq.header" = "FASTQ: Extrair & transformar"  # i18n-source-hash:59f3131b
@@ -1531,7 +1531,7 @@
 "pages.extract-vcf.header" = "VCF / gVCF: Extrair & transformar"  # i18n-source-hash:1d3576a5
 "pages.extract-raw.title" = "Extrair & transformar"  # i18n-source-hash:6201136f
 "pages.extract-raw.summary" = "Arquivos RAW de genotipagem de chips de microarranjo e FASTAs de consenso contêm dados de genótipo totalmente processados e qualificados. Use esta página para extrair e transformar esses arquivos."  # i18n-source-hash:3381cdaf
-"pages.extract-raw.header" = "RAW / cFASTA: Extrair & transformar"
+"pages.extract-raw.header" = "RAW / cFASTA: Extrair & transformar"  # i18n-source-hash:e4043c3a
 "sidebar.groups.explore" = "Explorar"  # i18n-source-hash:b965ae66
 "sections.vcf.vcf-inputs.title" = "Entradas"  # i18n-source-hash:bbcf64a3
 

@@ -212,8 +212,12 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
         },
         "dbsnp": dbsnp.dbsnp_status(reflib),
         "annotationVcf": {
-            "installed": bool(annotation_file),
-            "file": annotation_file,
+            "installed": bool(annotation_file)
+            or (
+                Path(reflib, "microarray", "raw_file_templates").is_dir()
+                and Path(reflib, "microarray", "all_sites").is_dir()
+            ),
+            "file": annotation_file or str(Path(reflib, "microarray")),
             "argument": annotation_argument,
             "ready": bool(annotation_argument),
         },
@@ -339,15 +343,37 @@ def _haplogrep_status(reflib: str) -> dict[str, Any]:
     }
 
 
+# Microarray templates & all-sites VCFs (~285 MB compressed inside the v1 archive)
+# are shown and managed as their own removable row; Bootstrap reports only the
+# required core (liftOver chains, exome BEDs, N-counts, cytobands, gene maps).
+_MICROARRAY_ARCHIVE_BYTES = 285_000_000
+
+
+def _bootstrap_download_bytes() -> int | None:
+    from wgsextract_cli.core.cytobands import CYTOBAND_SIZES
+    from wgsextract_cli.core.gene_map import GENE_MAP_URLS
+
+    catalog = mirror_catalog()
+    base = catalog.get(BOOTSTRAP_URL, {}).get("upstream_size_at_audit")
+    if not isinstance(base, int) or base <= 0:
+        return base
+    core_base = max(base - _MICROARRAY_ARCHIVE_BYTES, 0)
+    cytobands = sum(CYTOBAND_SIZES.values())
+    gene_maps = sum(
+        int(catalog.get(url, {}).get("upstream_size_at_audit") or 0)
+        for url in GENE_MAP_URLS.values()
+    )
+    return core_base + cytobands + gene_maps
+
+
 def _bootstrap_status(reflib: str) -> dict[str, Any]:
     installed = bootstrap_has_support_assets(reflib)
     version = bootstrap_installed_version(reflib) if installed else None
-    release = mirror_catalog().get(BOOTSTRAP_URL, {})
     return {
         "installed": installed,
         "installedVersion": version,
         "availableVersion": BOOTSTRAP_VERSION,
-        "downloadBytes": release.get("upstream_size_at_audit"),
+        "downloadBytes": _bootstrap_download_bytes(),
         "updateAvailable": version is not None
         and tuple(map(int, version.split(".")))
         < tuple(map(int, BOOTSTRAP_VERSION.split("."))),

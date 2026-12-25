@@ -100,6 +100,14 @@ export interface LibraryGroupBySpec {
     labels?: Record<string, string>;
     /** Optional numeric row value key (bytes) summed for the group summary size. */
     sizeValue?: string;
+    /** Always show group members expanded under the group header instead of collapsing. */
+    alwaysExpanded?: boolean;
+    /** Group values that are never grouped (e.g. ["", "default", "jartools"]). */
+    exclude?: string[];
+    /** Hoist a single shared action button and shared size onto the group header row. */
+    sharedAction?: boolean;
+    /** Optional label format for group headers, e.g. "%{group} environment". */
+    labelFormat?: string;
 }
 
 export interface SectionDialogSpec {
@@ -138,6 +146,8 @@ export interface ControlSpec {
     tabsVisibleWhen?: ConditionSpec[];
     /** libraryList: auto-collapse groups of rows sharing a value when count >= minCount. */
     groupBy?: LibraryGroupBySpec;
+    /** libraryList: field ID holding the currently selected row's ID, highlighted in the table. */
+    selectedField?: string;
     [key: string]: unknown;
 }
 

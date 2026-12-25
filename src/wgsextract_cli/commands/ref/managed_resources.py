@@ -132,6 +132,19 @@ def _dir_file_bytes(folder: Path) -> int:
     return total
 
 
+def _recursive_dir_bytes(folder: Path) -> int:
+    if not read_scope.may_follow(folder) or not folder.is_dir():
+        return 0
+    total = 0
+    try:
+        for entry in folder.rglob("*"):
+            if entry.is_file() and not entry.is_symlink():
+                total += _file_bytes(entry)
+    except OSError:
+        return total
+    return total
+
+
 def _ybrowse_inventory_version(root: Path) -> tuple[str | None, bool]:
     """Return the local version and whether its pointer is present but unreadable offline."""
     if not _file(root / "current.json"):
@@ -157,18 +170,18 @@ def resource_disk_sizes(library: str) -> dict[str, int]:
         sqlite = dbsnp.find_dbsnp_sqlite(library, build)
         record(f"dbsnp-{build}", _with_index_bytes(vcf) + _file_bytes(sqlite))
         record(f"cytobands-{build}", _file_bytes(cytoband_path(library, build)))
-    record(
-        "microarray-targets",
-        sum(
-            _with_index_bytes(Path(genome_wide_target_path(library, b))) for b in BUILDS
-        ),
-    )
-    record(
-        "aadr",
+    aadr_bytes = (
         _file_bytes(aadr_ho_1240k_path(library))
         + _file_bytes(aadr_2m_path(library))
-        + _file_bytes(aadr_legacy_2m_path(library)),
+        + _file_bytes(aadr_legacy_2m_path(library))
     )
+    microarray_bytes = _recursive_dir_bytes(Path(library, "microarray"))
+    if microarray_bytes == 0:
+        microarray_bytes = sum(
+            _with_index_bytes(Path(genome_wide_target_path(library, b))) for b in BUILDS
+        )
+    record("microarray-targets", microarray_bytes + aadr_bytes)
+    record("aadr", aadr_bytes)
     record(
         "ancestry",
         _file_bytes(ancestry_reference.path(library))
@@ -208,6 +221,10 @@ def _state(installed: bool, present: bool = False) -> str:
 
 def managed_inventory(library: str) -> dict[str, dict[str, str]]:
     states = {}
+    microarray_pack_present = (
+        Path(library, "microarray", "raw_file_templates").is_dir()
+        and Path(library, "microarray", "all_sites").is_dir()
+    )
     for build in BUILDS:
         marker_path = Path(genome_wide_target_path(library, build))
         marker = _file(marker_path)
@@ -230,7 +247,9 @@ def managed_inventory(library: str) -> dict[str, dict[str, str]]:
             ),
             "cytobands": _state(_file(cytoband_path(library, build))),
             "microarray-targets": _state(
-                marker and _file(Path(f"{marker_path}.tbi")), marker
+                microarray_pack_present
+                or (marker and _file(Path(f"{marker_path}.tbi"))),
+                marker,
             ),
         }
     for build in BUILDS:

@@ -2373,7 +2373,7 @@
 "next.data.run.reads-restore.output" = "Fichier(s) FASTQ non compressé(s) restauré(s)"  # i18n-source-hash:1230d8d8
 "next.data.run.reads-restore.summary" = "Vérifie une archive .wgfq et restaure les octets FASTQ d’origine."  # i18n-source-hash:4a472592
 "next.data.run.ref-index.action" = "Index de référence FASTA"  # i18n-source-hash:957ff90f
-"next.data.run.ref-index.lesson" = "Écrit les sidecars FASTA et l'index d'alignement à côté de la référence."  # i18n-source-hash:717d46d0
+"next.data.run.ref-index.lesson" = "Construire l’index d’alignement pour l’aligneur sélectionné (BWA ou BWA-MEM2) afin que cette référence puisse être utilisée pour l’alignement."  # i18n-source-hash:864c52fb
 "next.data.run.ref-index.output" = "Index FASTA et dictionnaire de séquences"  # i18n-source-hash:8dde58f2
 "next.data.run.repair-ftdna-bam.action" = "Réparer une copie"  # i18n-source-hash:d00d1e56
 "next.data.run.repair-ftdna-bam.lesson" = "Réparer le problème connu de fichier FamilyTreeDNA dans une nouvelle copie. Gardez l'original pour comparaison."  # i18n-source-hash:0dc8e29a
@@ -4362,7 +4362,6 @@
 "next.references.contigs" = "%{count} séquences"  # i18n-source-hash:2629afbd
 "next.references.coordinateMap" = "Un génome de référence est un ensemble nommé de séquences ADN utilisées comme une carte de coordonnées. L'alignement place le séquençage lit contre cette carte, et les variantes décrivent les différences de celle-ci."  # i18n-source-hash:e5d1b45e
 "next.references.countNs" = "Compter les bases N dans %{name}"  # i18n-source-hash:86e2cb98
-"next.references.countNsAction" = "Compter les bases N"  # i18n-source-hash:1bb3e29b
 "next.references.createFolders" = "Créer des dossiers de référence"  # i18n-source-hash:18d6d34d
 "next.references.createdFolders" = "Dossiers de référence créés. Vous pouvez maintenant examiner un téléchargement."  # i18n-source-hash:62f3077c
 "next.references.custom" = "FASTA personnalisé"  # i18n-source-hash:3dec5920

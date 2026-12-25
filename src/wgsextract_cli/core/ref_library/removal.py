@@ -295,8 +295,8 @@ def remove_dbsnp(reflib: str, builds: Iterable[str] = ("hg38", "hg19")) -> list[
 
 
 def microarray_target_paths(reflib: str) -> list[Path]:
-    """The genome-wide targets `microarray` builds (and older bootstraps
-    shipped): All_SNPs_<build>_ref.tab.gz wherever `ref status` looks."""
+    """The removable microarray templates & all-sites targets directory plus any
+    legacy All_SNPs_<build>_ref.tab.gz targets built by older releases."""
     names = [n for n in annotation_vcf_names("") if n.startswith("All_SNPs_")]
     directories = tuple(
         d
@@ -308,7 +308,11 @@ def microarray_target_paths(reflib: str) -> list[Path]:
         )
         if read_scope.may_follow(d)
     )
-    return [
+    paths: list[Path] = []
+    microarray_dir = Path(reflib, "microarray")
+    if read_scope.may_follow(microarray_dir):
+        paths.append(microarray_dir)
+    paths.extend(
         sidecar
         for directory in directories
         for name in names
@@ -317,7 +321,8 @@ def microarray_target_paths(reflib: str) -> list[Path]:
             directory / f"{name}.lock",
             directory / f"{name}.lock.guard",
         )
-    ]
+    )
+    return paths
 
 
 def vep_release_paths(

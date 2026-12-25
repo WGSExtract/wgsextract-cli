@@ -634,7 +634,10 @@ func runServe(args []string) error {
 		effectiveRefRemoval = serverBoolFromConfigDoc(effectiveDoc, "allow_reference_removal")
 	}
 
+	appVersion, appVersionDev := resolveAppVersion()
 	serverCfg := server.Config{
+		AppVersion:                 appVersion,
+		AppVersionDev:              appVersionDev,
 		DaemonVersion:              daemonBuildVersion(),
 		APIToken:                   apiToken,
 		CLIOnly:                    *cliOnly,
@@ -944,6 +947,18 @@ func resolveLocalLibraryCacheDir(registryPath, appSupportDir string, cliOnly boo
 
 // releaseVersion is set by release packagers with -ldflags -X.
 var releaseVersion string
+
+// resolveAppVersion returns the desktop application version and whether this is
+// a development build from a source checkout (without a packaged releaseVersion).
+func resolveAppVersion() (string, bool) {
+	if v := strings.TrimSpace(strings.TrimPrefix(releaseVersion, "v")); v != "" {
+		return v, false
+	}
+	if v := strings.TrimSpace(strings.TrimPrefix(os.Getenv("WGSEXTRACT_APP_VERSION"), "v")); v != "" {
+		return v, false
+	}
+	return "", true
+}
 
 var pseudoVersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+-(?:[0-9A-Za-z.-]+\.)?[0-9]{14}-[0-9a-f]+(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
 

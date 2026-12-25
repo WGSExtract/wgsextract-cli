@@ -773,13 +773,13 @@ test("#2739: buildDataRows orders multi-build pills canonically (GRCh37, GRCh38,
   const rows = buildDataRows(inventory, []);
   const byId = (id: string) => rows.find((row) => row.id === id);
 
-  const dbsnp = byId("dbsnp-hg38");
-  assert.equal(dbsnp?.kind, "managed");
-  if (dbsnp?.kind === "managed") {
-    assert.equal(dbsnp.displayName, "dbSNP common rsIDs");
-    assert.equal(dbsnp.name, "dbSNP common rsIDs · Build 38");
+  const dbsnp = byId("dbsnp");
+  assert.equal(dbsnp?.kind, "annotation");
+  if (dbsnp?.kind === "annotation") {
+    assert.equal(dbsnp.mode, "build-select");
+    assert.equal(dbsnp.build, "Build 37 / Build 38");
   }
-  assert.equal(byId("gene-map")?.build, "Build 37 / Build 38");
+  assert.equal(byId("gene-map"), undefined);
   assert.equal(byId("microarray-targets")?.build, "Build 37 / Build 38");
   assert.equal(byId("ybrowse")?.build, "Build 37 / Build 38");
   assert.equal(byId("vep")?.build, "Build 37 / Build 38");

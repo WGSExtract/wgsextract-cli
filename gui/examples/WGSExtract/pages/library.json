@@ -56,6 +56,32 @@
               "export": "items"
             }
           },
+          "tabs": [
+            {
+              "id": "all",
+              "label": "All"
+            },
+            {
+              "id": "installed",
+              "label": "Installed",
+              "statuses": [
+                "installed",
+                "update-available"
+              ]
+            },
+            {
+              "id": "not-installed",
+              "label": "Not installed",
+              "statuses": [
+                "missing"
+              ]
+            },
+            {
+              "id": "viewer",
+              "label": "Genome Viewer",
+              "tag": "viewer"
+            }
+          ],
           "columns": [
             {
               "id": "name",
@@ -90,7 +116,11 @@
               "version": "{{version}}",
               "build": "{{build}}",
               "usedFor": "{{usedFor}}",
-              "size": "{{size}}"
+              "size": "{{size}}",
+              "split_dataset": "{{split_dataset}}",
+              "split_build": "{{split_build}}",
+              "size_2.1.1": "{{size_2.1.1}}",
+              "size_4.1": "{{size_4.1}}"
             }
           },
           "rowActions": [
@@ -131,72 +161,51 @@
               }
             },
             {
-              "id": "gene-map-download",
-              "title": "actions.library.row.download",
-              "tooltip": "actions.library.databases-tools.gene-map-download.tooltip",
-              "iconName": "download",
-              "textIcon": "⬇️",
-              "visibleWhen": [
-                {
-                  "placeholder": "row.id",
-                  "equals": "gene-map"
-                },
-                {
-                  "placeholder": "row.status",
-                  "equals": "missing"
-                }
-              ],
+              "id": "bootstrap-required",
+              "title": "Required",
+              "tooltip": "Core reference files are required and cannot be removed.",
+              "disabledTooltip": "Core reference files are required and cannot be removed.",
               "command": {
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
                   "data",
-                  "get",
-                  "gene-map",
-                  "--ref",
-                  "{{ref_path}}"
+                  "check",
+                  "bootstrap"
                 ]
-              }
-            },
-            {
-              "id": "gene-map-delete",
-              "title": "actions.library.row.delete",
-              "tooltip": "actions.library.databases-tools.gene-map-delete.tooltip",
-              "role": "destructive",
-              "iconName": "delete",
-              "textIcon": "🗑️",
-              "confirm": {
-                "title": "actions.library.databases-tools.gene-map-delete.confirm.title",
-                "message": "actions.library.databases-tools.gene-map-delete.confirm.message",
-                "confirmButtonTitle": "actions.library.databases-tools.gene-map-delete.confirm.confirmButtonTitle",
-                "cancelButtonTitle": "actions.library.databases-tools.gene-map-delete.confirm.cancelButtonTitle"
               },
+              "iconName": "lock",
+              "textIcon": "🔒",
               "visibleWhen": [
                 {
                   "placeholder": "row.id",
-                  "equals": "gene-map"
+                  "equals": "bootstrap"
                 },
                 {
                   "placeholder": "row.status",
                   "equals": "installed"
                 }
               ],
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "data",
-                  "remove",
-                  "gene-map",
-                  "--ref",
-                  "{{ref_path}}"
-                ]
-              }
+              "disabledWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "bootstrap"
+                }
+              ]
             },
             {
-              "id": "dbsnp-hg38-download",
+              "id": "dbsnp-download",
               "title": "actions.library.row.download",
               "tooltip": "actions.library.databases-tools.dbsnp-hg38-download.tooltip",
               "iconName": "download",
               "textIcon": "⬇️",
+              "rowOption": {
+                "key": "build",
+                "default": "hg38",
+                "options": [
+                  { "id": "hg38", "title": "Build 38" },
+                  { "id": "hg19", "title": "Build 37" }
+                ]
+              },
               "confirm": {
                 "title": "actions.library.databases-tools.dbsnp-hg38-download.confirm.title",
                 "message": "actions.library.databases-tools.dbsnp-hg38-download.confirm.message",
@@ -206,7 +215,7 @@
               "visibleWhen": [
                 {
                   "placeholder": "row.id",
-                  "equals": "dbsnp-hg38"
+                  "equals": "dbsnp"
                 },
                 {
                   "placeholder": "row.status",
@@ -220,19 +229,27 @@
                   "get",
                   "dbsnp",
                   "--build",
-                  "hg38",
+                  "{{row.build}}",
                   "--ref",
                   "{{ref_path}}"
                 ]
               }
             },
             {
-              "id": "dbsnp-hg38-delete",
+              "id": "dbsnp-delete",
               "title": "actions.library.row.delete",
               "tooltip": "actions.library.databases-tools.dbsnp-hg38-delete.tooltip",
               "role": "destructive",
               "iconName": "delete",
               "textIcon": "🗑️",
+              "rowOption": {
+                "key": "build",
+                "default": "hg38",
+                "options": [
+                  { "id": "hg38", "title": "Build 38" },
+                  { "id": "hg19", "title": "Build 37" }
+                ]
+              },
               "confirm": {
                 "title": "actions.library.databases-tools.dbsnp-hg38-delete.confirm.title",
                 "message": "actions.library.databases-tools.dbsnp-hg38-delete.confirm.message",
@@ -242,7 +259,7 @@
               "visibleWhen": [
                 {
                   "placeholder": "row.id",
-                  "equals": "dbsnp-hg38"
+                  "equals": "dbsnp"
                 },
                 {
                   "placeholder": "row.status",
@@ -256,208 +273,7 @@
                   "remove",
                   "dbsnp",
                   "--build",
-                  "hg38",
-                  "--ref",
-                  "{{ref_path}}"
-                ]
-              }
-            },
-            {
-              "id": "dbsnp-hg19-download",
-              "title": "actions.library.row.download",
-              "tooltip": "actions.library.databases-tools.dbsnp-hg19-download.tooltip",
-              "iconName": "download",
-              "textIcon": "⬇️",
-              "confirm": {
-                "title": "actions.library.databases-tools.dbsnp-hg19-download.confirm.title",
-                "message": "actions.library.databases-tools.dbsnp-hg19-download.confirm.message",
-                "confirmButtonTitle": "actions.library.databases-tools.dbsnp-download.confirm.confirmButtonTitle",
-                "cancelButtonTitle": "actions.library.databases-tools.dbsnp-download.confirm.cancelButtonTitle"
-              },
-              "visibleWhen": [
-                {
-                  "placeholder": "row.id",
-                  "equals": "dbsnp-hg19"
-                },
-                {
-                  "placeholder": "row.status",
-                  "equals": "missing"
-                }
-              ],
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "data",
-                  "get",
-                  "dbsnp",
-                  "--build",
-                  "hg19",
-                  "--ref",
-                  "{{ref_path}}"
-                ]
-              }
-            },
-            {
-              "id": "dbsnp-hg19-delete",
-              "title": "actions.library.row.delete",
-              "tooltip": "actions.library.databases-tools.dbsnp-hg19-delete.tooltip",
-              "role": "destructive",
-              "iconName": "delete",
-              "textIcon": "🗑️",
-              "confirm": {
-                "title": "actions.library.databases-tools.dbsnp-hg19-delete.confirm.title",
-                "message": "actions.library.databases-tools.dbsnp-hg19-delete.confirm.message",
-                "confirmButtonTitle": "actions.library.databases-tools.dbsnp-delete.confirm.confirmButtonTitle",
-                "cancelButtonTitle": "actions.library.databases-tools.dbsnp-delete.confirm.cancelButtonTitle"
-              },
-              "visibleWhen": [
-                {
-                  "placeholder": "row.id",
-                  "equals": "dbsnp-hg19"
-                },
-                {
-                  "placeholder": "row.status",
-                  "equals": "installed"
-                }
-              ],
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "data",
-                  "remove",
-                  "dbsnp",
-                  "--build",
-                  "hg19",
-                  "--ref",
-                  "{{ref_path}}"
-                ]
-              }
-            },
-            {
-              "id": "cytobands-hg38-download",
-              "title": "actions.library.row.download",
-              "tooltip": "actions.library.databases-tools.cytobands-hg38-download.tooltip",
-              "iconName": "download",
-              "textIcon": "⬇️",
-              "visibleWhen": [
-                {
-                  "placeholder": "row.id",
-                  "equals": "cytobands-hg38"
-                },
-                {
-                  "placeholder": "row.status",
-                  "equals": "missing"
-                }
-              ],
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "data",
-                  "get",
-                  "cytobands",
-                  "--build",
-                  "hg38",
-                  "--ref",
-                  "{{ref_path}}"
-                ]
-              }
-            },
-            {
-              "id": "cytobands-hg38-delete",
-              "title": "actions.library.row.delete",
-              "tooltip": "actions.library.databases-tools.cytobands-hg38-delete.tooltip",
-              "role": "destructive",
-              "iconName": "delete",
-              "textIcon": "🗑️",
-              "confirm": {
-                "title": "actions.library.databases-tools.cytobands-hg38-delete.confirm.title",
-                "message": "actions.library.databases-tools.cytobands-hg38-delete.confirm.message",
-                "confirmButtonTitle": "actions.library.databases-tools.cytobands-delete.confirm.confirmButtonTitle",
-                "cancelButtonTitle": "actions.library.databases-tools.cytobands-delete.confirm.cancelButtonTitle"
-              },
-              "visibleWhen": [
-                {
-                  "placeholder": "row.id",
-                  "equals": "cytobands-hg38"
-                },
-                {
-                  "placeholder": "row.status",
-                  "equals": "installed"
-                }
-              ],
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "data",
-                  "remove",
-                  "cytobands",
-                  "--build",
-                  "hg38",
-                  "--ref",
-                  "{{ref_path}}"
-                ]
-              }
-            },
-            {
-              "id": "cytobands-hg19-download",
-              "title": "actions.library.row.download",
-              "tooltip": "actions.library.databases-tools.cytobands-hg19-download.tooltip",
-              "iconName": "download",
-              "textIcon": "⬇️",
-              "visibleWhen": [
-                {
-                  "placeholder": "row.id",
-                  "equals": "cytobands-hg19"
-                },
-                {
-                  "placeholder": "row.status",
-                  "equals": "missing"
-                }
-              ],
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "data",
-                  "get",
-                  "cytobands",
-                  "--build",
-                  "hg19",
-                  "--ref",
-                  "{{ref_path}}"
-                ]
-              }
-            },
-            {
-              "id": "cytobands-hg19-delete",
-              "title": "actions.library.row.delete",
-              "tooltip": "actions.library.databases-tools.cytobands-hg19-delete.tooltip",
-              "role": "destructive",
-              "iconName": "delete",
-              "textIcon": "🗑️",
-              "confirm": {
-                "title": "actions.library.databases-tools.cytobands-hg19-delete.confirm.title",
-                "message": "actions.library.databases-tools.cytobands-hg19-delete.confirm.message",
-                "confirmButtonTitle": "actions.library.databases-tools.cytobands-delete.confirm.confirmButtonTitle",
-                "cancelButtonTitle": "actions.library.databases-tools.cytobands-delete.confirm.cancelButtonTitle"
-              },
-              "visibleWhen": [
-                {
-                  "placeholder": "row.id",
-                  "equals": "cytobands-hg19"
-                },
-                {
-                  "placeholder": "row.status",
-                  "equals": "installed"
-                }
-              ],
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "data",
-                  "remove",
-                  "cytobands",
-                  "--build",
-                  "hg19",
+                  "{{row.build}}",
                   "--ref",
                   "{{ref_path}}"
                 ]
@@ -483,7 +299,7 @@
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
                   "data",
-                  "check",
+                  "get",
                   "microarray-targets",
                   "--ref",
                   "{{ref_path}}"
@@ -519,67 +335,6 @@
                   "data",
                   "remove",
                   "microarray-targets",
-                  "--ref",
-                  "{{ref_path}}"
-                ]
-              }
-            },
-            {
-              "id": "aadr-2m-install",
-              "title": "actions.library.row.install",
-              "tooltip": "actions.library.post-v063.aadr-2m.tooltip",
-              "iconName": "download",
-              "textIcon": "⬇️",
-              "visibleWhen": [
-                {
-                  "placeholder": "row.id",
-                  "equals": "aadr-2m"
-                },
-                {
-                  "placeholder": "row.status",
-                  "equals": "missing"
-                }
-              ],
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "data",
-                  "get",
-                  "aadr",
-                  "--ref",
-                  "{{ref_path}}"
-                ]
-              }
-            },
-            {
-              "id": "aadr-2m-delete",
-              "title": "actions.library.row.delete",
-              "tooltip": "actions.library.post-v063.aadr-2m-delete.tooltip",
-              "role": "destructive",
-              "iconName": "delete",
-              "textIcon": "🗑️",
-              "confirm": {
-                "title": "actions.library.post-v063.aadr-2m-delete.confirm.title",
-                "message": "actions.library.post-v063.aadr-2m-delete.confirm.message",
-                "confirmButtonTitle": "actions.library.post-v063.aadr-2m-delete.confirm.confirmButtonTitle",
-                "cancelButtonTitle": "actions.library.post-v063.aadr-2m-delete.confirm.cancelButtonTitle"
-              },
-              "visibleWhen": [
-                {
-                  "placeholder": "row.id",
-                  "equals": "aadr-2m"
-                },
-                {
-                  "placeholder": "row.status",
-                  "equals": "installed"
-                }
-              ],
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "data",
-                  "remove",
-                  "aadr",
                   "--ref",
                   "{{ref_path}}"
                 ]
@@ -1204,10 +959,22 @@
               "tooltip": "actions.cli.ref-gnomad.tooltip",
               "iconName": "download",
               "textIcon": "⬇️",
+              "rowOption": {
+                "key": "release",
+                "default": "2.1.1",
+                "options": [
+                  { "id": "2.1.1", "title": "v2.1.1" },
+                  { "id": "4.1", "title": "v4.1" }
+                ]
+              },
               "visibleWhen": [
                 {
                   "placeholder": "row.id",
                   "equals": "gnomad"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "missing"
                 }
               ],
               "command": {
@@ -1216,14 +983,48 @@
                   "data",
                   "get",
                   "gnomad",
+                  "--release",
+                  "{{row.release}}",
                   "--ref",
                   "{{ref_path}}"
-                ],
-                "optionalArguments": [
-                  [
-                    "--release",
-                    "{{gnomad_release}}"
-                  ]
+                ]
+              }
+            },
+            {
+              "id": "ref-gnomad-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "Remove installed gnomAD release.",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "rowOption": {
+                "key": "release",
+                "default": "2.1.1",
+                "options": [
+                  { "id": "2.1.1", "title": "v2.1.1" },
+                  { "id": "4.1", "title": "v4.1" }
+                ]
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "gnomad"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "installed"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "remove",
+                  "gnomad",
+                  "--release",
+                  "{{row.release}}",
+                  "--ref",
+                  "{{ref_path}}"
                 ]
               }
             },
@@ -1233,10 +1034,22 @@
               "tooltip": "actions.cli.ref-cadd.tooltip",
               "iconName": "download",
               "textIcon": "⬇️",
+              "rowOption": {
+                "key": "build",
+                "default": "hg38",
+                "options": [
+                  { "id": "hg38", "title": "Build 38" },
+                  { "id": "hg19", "title": "Build 37" }
+                ]
+              },
               "visibleWhen": [
                 {
                   "placeholder": "row.id",
                   "equals": "cadd"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "missing"
                 }
               ],
               "command": {
@@ -1245,14 +1058,48 @@
                   "data",
                   "get",
                   "cadd",
+                  "--build",
+                  "{{row.build}}",
                   "--ref",
                   "{{ref_path}}"
-                ],
-                "optionalArguments": [
-                  [
-                    "--build",
-                    "{{annotation_build}}"
-                  ]
+                ]
+              }
+            },
+            {
+              "id": "ref-cadd-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "Remove installed CADD build.",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "rowOption": {
+                "key": "build",
+                "default": "hg38",
+                "options": [
+                  { "id": "hg38", "title": "Build 38" },
+                  { "id": "hg19", "title": "Build 37" }
+                ]
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "cadd"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "installed"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "remove",
+                  "cadd",
+                  "--build",
+                  "{{row.build}}",
+                  "--ref",
+                  "{{ref_path}}"
                 ]
               }
             },
@@ -1262,10 +1109,22 @@
               "tooltip": "actions.cli.ref-gerp.tooltip",
               "iconName": "download",
               "textIcon": "⬇️",
+              "rowOption": {
+                "key": "build",
+                "default": "hg38",
+                "options": [
+                  { "id": "hg38", "title": "Build 38" },
+                  { "id": "hg19", "title": "Build 37" }
+                ]
+              },
               "visibleWhen": [
                 {
                   "placeholder": "row.id",
                   "equals": "gerp"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "missing"
                 }
               ],
               "command": {
@@ -1274,14 +1133,48 @@
                   "data",
                   "get",
                   "gerp",
+                  "--build",
+                  "{{row.build}}",
                   "--ref",
                   "{{ref_path}}"
-                ],
-                "optionalArguments": [
-                  [
-                    "--build",
-                    "{{annotation_build}}"
-                  ]
+                ]
+              }
+            },
+            {
+              "id": "ref-gerp-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "Remove installed GERP++ build.",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "rowOption": {
+                "key": "build",
+                "default": "hg38",
+                "options": [
+                  { "id": "hg38", "title": "Build 38" },
+                  { "id": "hg19", "title": "Build 37" }
+                ]
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "gerp"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "installed"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "remove",
+                  "gerp",
+                  "--build",
+                  "{{row.build}}",
+                  "--ref",
+                  "{{ref_path}}"
                 ]
               }
             },
@@ -1291,10 +1184,22 @@
               "tooltip": "actions.cli.ref-phylop.tooltip",
               "iconName": "download",
               "textIcon": "⬇️",
+              "rowOption": {
+                "key": "build",
+                "default": "hg38",
+                "options": [
+                  { "id": "hg38", "title": "Build 38" },
+                  { "id": "hg19", "title": "Build 37" }
+                ]
+              },
               "visibleWhen": [
                 {
                   "placeholder": "row.id",
                   "equals": "phylop"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "missing"
                 }
               ],
               "command": {
@@ -1303,14 +1208,119 @@
                   "data",
                   "get",
                   "phylop",
+                  "--build",
+                  "{{row.build}}",
                   "--ref",
                   "{{ref_path}}"
-                ],
-                "optionalArguments": [
-                  [
-                    "--build",
-                    "{{annotation_build}}"
+                ]
+              }
+            },
+            {
+              "id": "ref-phylop-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "Remove installed PhyloP build.",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "rowOption": {
+                "key": "build",
+                "default": "hg38",
+                "options": [
+                  { "id": "hg38", "title": "Build 38" },
+                  { "id": "hg19", "title": "Build 37" }
+                ]
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "phylop"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "installed"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "remove",
+                  "phylop",
+                  "--build",
+                  "{{row.build}}",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
+              "id": "ref-split-build-download",
+              "title": "actions.library.row.download",
+              "tooltip": "Download this build.",
+              "iconName": "download",
+              "textIcon": "⬇️",
+              "visibleWhen": [
+                {
+                  "placeholder": "row.split_build",
+                  "in": [
+                    "hg38",
+                    "hg19"
                   ]
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "missing"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "get",
+                  "{{row.split_dataset}}",
+                  "--build",
+                  "{{row.split_build}}",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
+              "id": "ref-split-build-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "Remove this installed build.",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "confirm": {
+                "title": "Remove installed dataset?",
+                "message": "This removes the selected build from your reference library. You can download it again later.",
+                "confirmButtonTitle": "Remove",
+                "cancelButtonTitle": "Cancel"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.split_build",
+                  "in": [
+                    "hg38",
+                    "hg19"
+                  ]
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "installed"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "data",
+                  "remove",
+                  "{{row.split_dataset}}",
+                  "--build",
+                  "{{row.split_build}}",
+                  "--ref",
+                  "{{ref_path}}"
                 ]
               }
             }

@@ -180,16 +180,23 @@
 }
 
 .library-row-select {
-  height: 26px;
-  min-height: 26px;
+  width: auto;
+  min-width: 0;
+  max-width: 100px;
+  height: 22px;
+  min-height: 22px;
   align-self: center;
   flex: 0 0 auto;
-  padding: 2px 6px;
-  font-size: 0.8rem;
+  padding: 1px 6px;
+  font-size: 0.75rem;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--panel-subtle);
   color: var(--text);
+}
+
+.library-row-select-wrap {
+  margin-top: 4px;
 }
 
 .library-cell-option {
@@ -199,10 +206,13 @@
 .library-cell-option .library-row-select {
   display: block;
   width: 100%;
+  max-width: 120px;
 }
 
 .library-list .row-actions {
   align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .library-row-transfer {
@@ -211,8 +221,43 @@
   gap: 8px;
 }
 
+.library-row-transfer-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+  max-width: 280px;
+}
+
+.library-progress-track {
+  display: block;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.library-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 180ms ease;
+}
+
+.library-progress-track.indeterminate .library-progress-fill {
+  width: 35%;
+  animation: library-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes library-progress-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
 .library-transfer-progress {
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
   color: var(--accent);
@@ -257,4 +302,117 @@
 
 .library-group-member td:nth-child(2) {
   padding-inline-start: 28px;
+}
+
+.library-env-group {
+  cursor: default;
+}
+
+.library-env-group:hover {
+  background: var(--panel-subtle);
+}
+
+.library-env-group-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.library-env-group-title {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.library-env-member td:first-child {
+  padding-inline-start: 26px;
+}
+
+.library-env-member td:nth-child(2) {
+  padding-inline-start: 10px;
+}
+
+.library-cell-muted {
+  color: var(--muted);
+}
+
+/* Highlighted active/selected row in a library list (e.g. selected MyGenomes entry). */
+.library-list tr.library-row-selected {
+  background: var(--accent-soft);
+}
+
+.library-list tr.library-row-selected td:first-child {
+  box-shadow: inset 4px 0 0 var(--accent);
+}
+
+.library-list tr.library-row-selected td:nth-child(2) {
+  font-weight: 600;
+}
+
+.library-list tr:not(.library-row-selected) .row-actions-leading .action-button.ready {
+  background: var(--button-bg);
+  color: var(--muted);
+  border-color: var(--button-border);
+}
+
+.library-list tr:not(.library-row-selected) .row-actions-leading .action-button.ready:hover {
+  background: var(--button-bg-hover);
+  color: var(--text);
+}
+
+.library-list tr.library-row-selected .row-actions-leading .action-button.ready {
+  background: var(--button-ready-bg);
+  color: var(--button-ready-text);
+  border-color: var(--button-ready-bg);
+}
+
+.library-selected-pill {
+  font-weight: 600;
+}
+
+.library-row-subline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.library-row-subline .pill-row {
+  margin-top: 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.library-row-details {
+  font-size: 0.78rem;
+}
+
+.library-row-details[open] {
+  flex: 1 0 100%;
+  order: 2;
+}
+
+.library-row-details > summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 500;
+  list-style-position: inside;
+}
+
+.library-row-details-body {
+  margin-top: 4px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.library-detail-line {
+  display: block;
+  color: var(--muted);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }

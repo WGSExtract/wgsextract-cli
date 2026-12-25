@@ -116,7 +116,6 @@
             <SortableHeader column="name" label={t.name} {sort} onSort={toggleSort} />
             <SortableHeader column="build" label={t.build} {sort} onSort={toggleSort} />
             <SortableHeader column="size" label={t.size} align="end" {sort} onSort={toggleSort} />
-            <SortableHeader column="state" label={t.state} {sort} onSort={toggleSort} />
             <th scope="col" class="actions-col">{t.action}</th>
           </tr>
         </thead>
@@ -141,6 +140,8 @@
               useType(),
               activeLocale()
             )}
+            {@const activeDiskBytes =
+              activeBuild && row.buildDiskBytes ? row.buildDiskBytes[activeBuild] : row.diskBytes}
             {@const hasDetails = Boolean(
               row.purpose ||
               row.source ||
@@ -168,55 +169,89 @@
                     </span>
                   {/if}
                 </div>
-                {#if row.purpose || hasDetails}
-                  <div class="row-subline">
-                    {#if hasDetails}
-                      <details class="row-details">
-                        <summary>{t.details}</summary>
-                        <div class="row-details-body">
-                          {#if row.purpose}<small class="detail-line">{row.purpose}</small>{/if}
-                          {#if row.viewer}<small class="detail-line">{t.viewerTag}</small>{/if}
-                          {#if row.kind === "bootstrap"}<small class="detail-line">{row.detail}</small>{/if}
-                          {#if row.kind === "annotation" || (row.kind === "managed" && row.scope === "multi")}
-                            {#each displayedBuilds as item (item.buildKey)}
-                              <small class="detail-line">{item.buildLabel} · {t.status[item.state]}</small>
-                            {/each}
-                          {/if}
-                          {#if row.kind === "vep" && row.cache.versions.length}
-                            <small class="detail-line">
-                              {row.cache.versions
-                                .map((entry) =>
-                                  row.cache.states?.[entry] ? `${entry} · ${r.state(row.cache.states[entry])}` : entry
-                                )
-                                .join(", ")}
-                            </small>
-                          {/if}
-                          {#if row.version}
-                            <small class="detail-line"><strong>{r.metaVersion}:</strong> {row.version}</small>
-                          {/if}
-                          {#if row.source}
-                            <small class="detail-line"><strong>{r.metaSource}:</strong> {row.source}</small>
-                          {/if}
-                          {#if displayedLicense}
-                            <small class="detail-line"><strong>{r.metaLicense}:</strong> {displayedLicense}</small>
-                          {/if}
-                          {#if row.diskBytes && row.estimatedSize}
-                            <small class="detail-line">
-                              <strong>{r.metaDownloadSize}:</strong>
-                              {row.estimatedSize}
-                            </small>
-                          {/if}
-                          {#if row.kind === "managed" && row.scopeNote}
-                            <small class="detail-line">{row.scopeNote}</small>
-                          {/if}
-                          {#if row.note}
-                            <small class="detail-line">{row.note}</small>
-                          {/if}
-                        </div>
-                      </details>
-                    {/if}
-                  </div>
-                {/if}
+                <div class="row-subline">
+                  {#if row.activeJob}
+                    <RowTransferProgress job={row.activeJob} name={row.name} {store} />
+                  {:else if row.kind === "bootstrap"}
+                    <Status
+                      tone={row.state === "installed" ? "ready" : row.state === "update" ? "needs_fix" : "neutral"}
+                    >
+                      {row.state === "update"
+                        ? t.updateAvailable
+                        : row.state === "installed"
+                          ? t.status.installed
+                          : t.status.missing}
+                    </Status>
+                  {:else if row.kind === "annotation" || (row.kind === "managed" && row.scope === "multi")}
+                    {@const states = displayedBuilds}
+                    {@const selectedState = activeBuild
+                      ? states.find((item) => item.buildKey === activeBuild)?.state
+                      : undefined}
+                    {@const state =
+                      selectedState ??
+                      (states.some((item) => item.state === "unindexed")
+                        ? "unindexed"
+                        : states.some((item) => item.state === "installed")
+                          ? "installed"
+                          : "missing")}
+                    {@const mixed =
+                      !selectedState && state === "installed" && states.some((item) => item.state !== "installed")}
+                    <Status tone={state === "installed" ? "ready" : state === "unindexed" ? "needs_fix" : "neutral"}>
+                      {mixed ? t.someInstalled : t.status[state]}
+                    </Status>
+                  {:else}
+                    <Status
+                      tone={row.state === "installed" ? "ready" : row.state === "unindexed" ? "needs_fix" : "neutral"}
+                    >
+                      {t.status[row.state === "installed" || row.state === "unindexed" ? row.state : "missing"]}
+                    </Status>
+                  {/if}
+                  {#if hasDetails}
+                    <details class="row-details">
+                      <summary>{t.details}</summary>
+                      <div class="row-details-body">
+                        {#if row.purpose}<small class="detail-line">{row.purpose}</small>{/if}
+                        {#if row.viewer}<small class="detail-line">{t.viewerTag}</small>{/if}
+                        {#if row.kind === "bootstrap"}<small class="detail-line">{row.detail}</small>{/if}
+                        {#if row.kind === "annotation" || (row.kind === "managed" && row.scope === "multi")}
+                          {#each displayedBuilds as item (item.buildKey)}
+                            <small class="detail-line">{item.buildLabel} · {t.status[item.state]}</small>
+                          {/each}
+                        {/if}
+                        {#if row.kind === "vep" && row.cache.versions.length}
+                          <small class="detail-line">
+                            {row.cache.versions
+                              .map((entry) =>
+                                row.cache.states?.[entry] ? `${entry} · ${r.state(row.cache.states[entry])}` : entry
+                              )
+                              .join(", ")}
+                          </small>
+                        {/if}
+                        {#if row.version}
+                          <small class="detail-line"><strong>{r.metaVersion}:</strong> {row.version}</small>
+                        {/if}
+                        {#if row.source}
+                          <small class="detail-line"><strong>{r.metaSource}:</strong> {row.source}</small>
+                        {/if}
+                        {#if displayedLicense}
+                          <small class="detail-line"><strong>{r.metaLicense}:</strong> {displayedLicense}</small>
+                        {/if}
+                        {#if row.diskBytes && row.estimatedSize}
+                          <small class="detail-line">
+                            <strong>{r.metaDownloadSize}:</strong>
+                            {row.estimatedSize}
+                          </small>
+                        {/if}
+                        {#if row.kind === "managed" && row.scopeNote}
+                          <small class="detail-line">{row.scopeNote}</small>
+                        {/if}
+                        {#if row.note}
+                          <small class="detail-line">{row.note}</small>
+                        {/if}
+                      </div>
+                    </details>
+                  {/if}
+                </div>
                 {#if restriction}
                   <UseTypeNotice restrictions={[restriction]} compact />
                 {/if}
@@ -225,46 +260,10 @@
                 <span class="build-label">{row.build.replaceAll(" / ", " · ")}</span>
               </td>
               <td class="num" data-label={t.size}>
-                {#if row.diskBytes}
-                  {referenceSize(row.diskBytes)}
+                {#if activeDiskBytes}
+                  {referenceSize(activeDiskBytes)}
                 {:else if row.estimatedSize}
                   {row.estimatedSize}
-                {/if}
-              </td>
-              <td class="state-col" class:has-transfer={Boolean(row.activeJob)} data-label={t.state}>
-                {#if row.activeJob}
-                  <RowTransferProgress job={row.activeJob} name={row.name} {store} />
-                {:else if row.kind === "bootstrap"}
-                  <Status tone={row.state === "installed" ? "ready" : row.state === "update" ? "needs_fix" : "neutral"}>
-                    {row.state === "update"
-                      ? t.updateAvailable
-                      : row.state === "installed"
-                        ? t.status.installed
-                        : t.status.missing}
-                  </Status>
-                {:else if row.kind === "annotation" || (row.kind === "managed" && row.scope === "multi")}
-                  {@const states = displayedBuilds}
-                  {@const selectedState = activeBuild
-                    ? states.find((item) => item.buildKey === activeBuild)?.state
-                    : undefined}
-                  {@const state =
-                    selectedState ??
-                    (states.some((item) => item.state === "unindexed")
-                      ? "unindexed"
-                      : states.some((item) => item.state === "installed")
-                        ? "installed"
-                        : "missing")}
-                  {@const mixed =
-                    !selectedState && state === "installed" && states.some((item) => item.state !== "installed")}
-                  <Status tone={state === "installed" ? "ready" : state === "unindexed" ? "needs_fix" : "neutral"}>
-                    {mixed ? t.someInstalled : t.status[state]}
-                  </Status>
-                {:else}
-                  <Status
-                    tone={row.state === "installed" ? "ready" : row.state === "unindexed" ? "needs_fix" : "neutral"}
-                  >
-                    {t.status[row.state === "installed" || row.state === "unindexed" ? row.state : "missing"]}
-                  </Status>
                 {/if}
               </td>
               <td data-actions data-empty={actionEmpty || undefined}>
@@ -384,19 +383,14 @@
   @media (min-width: 721px) {
     .build-cell,
     .num,
-    .state-col:not(.has-transfer),
     td[data-actions] {
       width: 1%;
     }
     td[data-actions] {
       min-inline-size: 4rem;
     }
-    .build-cell,
-    .state-col:not(.has-transfer) :global(.status) {
+    .build-cell {
       white-space: nowrap;
-    }
-    .state-col.has-transfer {
-      min-inline-size: 16ch;
     }
   }
   @media (max-width: 720px) {

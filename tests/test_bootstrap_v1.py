@@ -383,10 +383,9 @@ def test_2609_ref_bootstrap_repairs_a_missing_target_or_chain(
     assert downloads == []
     (library / shipped[0]).unlink()
     (targets / sites[0]).unlink()
-    assert processing.missing_shipped_resources(str(library)) == [
-        shipped[0],
-        f"microarray/all_sites/{sites[0]}",
-    ]
+    # Microarray targets are now an independently removable pack, so only
+    # missing liftOver chains trigger a bootstrap repair.
+    assert processing.missing_shipped_resources(str(library)) == [shipped[0]]
     assert processing.download_bootstrap(str(library))
     assert len(downloads) == 1
     assert (library / shipped[0]).read_bytes() == b"restored"

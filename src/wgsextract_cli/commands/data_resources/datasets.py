@@ -458,6 +458,66 @@ def run_gerp(params: _DataOp, *, delete: bool = False) -> None:
     )
 
 
+def _install_bootstrap_companions(reflib: str) -> None:
+    """Install lightweight starter companions bundled with ``data get bootstrap``.
+
+    Installs UCSC cytobands (hg38, hg19), RefSeq gene maps (hg38, hg19), and the
+    Ancestral Roots reference pack (HGDP+1KG) when not already present locally.
+    Individual network/offline failures log a warning rather than aborting an
+    otherwise complete bootstrap so offline setups and tests remain resilient.
+    """
+    from wgsextract_cli.core.cytobands import cytoband_path, install_cytobands
+    from wgsextract_cli.core.gene_map import are_gene_maps_installed
+    from wgsextract_cli.core.network_policy import DownloadRequired
+
+    cancel = cancel_event()
+    lib_path = Path(reflib)
+
+    for build in ("hg38", "hg19"):
+        if cancel and cancel.is_set():
+            return
+        if cytoband_path(lib_path, build).is_file():
+            continue
+        try:
+            install_cytobands(lib_path, build, download=True, cancel_event=cancel)
+        except (DownloadRequired, WGSExtractError, OSError) as exc:
+            logging.warning(
+                "Could not install bootstrap cytobands (%s): %s", build, exc
+            )
+
+    if cancel and cancel.is_set():
+        return
+    if not are_gene_maps_installed(reflib):
+        try:
+            if not download_gene_maps(reflib):
+                logging.warning("Could not install bootstrap gene maps.")
+        except (DownloadRequired, WGSExtractError, OSError) as exc:
+            logging.warning("Could not install bootstrap gene maps: %s", exc)
+
+    if cancel and cancel.is_set():
+        return
+    if not ancestry_reference.installed(reflib):
+        try:
+            ancestry_reference.install(reflib, cancel=cancel)
+            ancestry_reference.install_regions(reflib, cancel=cancel)
+            ancestry_reference.install_painting(reflib, cancel=cancel)
+            library_removal.remove(ancestry_reference.obsolete_paths(reflib))
+        except (DownloadRequired, WGSExtractError, OSError) as exc:
+            logging.warning(
+                "Could not install bootstrap Ancestral Roots reference: %s", exc
+            )
+
+    if cancel and cancel.is_set():
+        return
+    from wgsextract_cli.core.aadr_resources import aadr_2m_path, aadr_ho_1240k_path
+
+    if not (aadr_ho_1240k_path(reflib).is_file() and aadr_2m_path(reflib).is_file()):
+        try:
+            install_aadr_panels(reflib)
+        except (DownloadRequired, WGSExtractError, OSError) as exc:
+            logging.warning("Could not install bootstrap AADR panels: %s", exc)
+
+
 def run_bootstrap(params: DataGetParams) -> None:
     from wgsextract_cli.core.config import save_config
     from wgsextract_cli.core.execution_context import current
@@ -470,8 +530,9 @@ def run_bootstrap(params: DataGetParams) -> None:
     before = file_snapshot(reflib)
     if not download_bootstrap(reflib, cancel_event=cancel_event()):
         raise WGSExtractError("Reference library bootstrap failed.")
-    # The bootstrap carries every liftOver chain. The AADR 2M panel is not part
-    # of it: its server is slow, so it is an explicit 'data get aadr'.
+    # Also install lightweight starter companions (cytobands, gene maps, and
+    # Ancestral Roots reference). The AADR 2M panel stays an explicit 'data get aadr'.
+    _install_bootstrap_companions(reflib)
     record_changed_files(reflib, before, "reference_resource")
     current_result().set_manifest_stem(Path(reflib, "bootstrap"))
     if should_save_reflib:
@@ -483,13 +544,29 @@ def run_bootstrap(params: DataGetParams) -> None:
 
 
 def run_microarray_targets(params: _DataOp, *, delete: bool = False) -> None:
+    from wgsextract_cli.core.aadr_resources import aadr_2m_path, aadr_ho_1240k_path
     from wgsextract_cli.core.microarray.all_sites import all_sites_target
+    from wgsextract_cli.core.ref_library.processing import install_microarray_pack
 
     reflib = _library(params.ref)
     if delete:
-        # Bootstrap v1 ships the targets; only ones older releases built go.
-        _delete("microarray targets", library_removal.microarray_target_paths(reflib))
+        _delete(
+            "microarray templates, targets, and AADR panels",
+            [
+                *library_removal.microarray_target_paths(reflib),
+                *library_removal.aadr_paths(reflib),
+            ],
+            [Path(reflib, "aadr")],
+        )
         return
+    templates_dir = Path(reflib, "microarray", "raw_file_templates")
+    all_sites_dir = Path(reflib, "microarray", "all_sites")
+    if not (templates_dir.is_dir() and all_sites_dir.is_dir()):
+        if not install_microarray_pack(reflib, cancel_event=cancel_event()):
+            raise WGSExtractError("Could not install microarray templates and targets.")
+    if not (aadr_ho_1240k_path(reflib).is_file() and aadr_2m_path(reflib).is_file()):
+        for installed in install_aadr_panels(reflib):
+            current_result().add_output(installed, "reference_resource")
     for build in ("GRCh37", "GRCh38", "CHM13v2"):
         for prefixed in (True, False):
             target = all_sites_target(reflib, build, None, prefixed=prefixed)

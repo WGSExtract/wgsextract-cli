@@ -20,6 +20,11 @@ export function bindLibraryEvents(root: HTMLElement) {
             row.hidden = !rowMatchesFilter(row.dataset.filterText ?? "", target.value);
             shown += row.hidden ? 0 : 1;
         }
+        for (const header of table?.querySelectorAll<HTMLTableRowElement>("tr[data-env-group-header]") ?? []) {
+            const group = header.dataset.envGroupHeader ?? "";
+            const members = table?.querySelectorAll<HTMLTableRowElement>(`tr[data-env-group="${CSS.escape(group)}"]`) ?? [];
+            header.hidden = ![...members].some((m) => !m.hidden);
+        }
         const none = table?.querySelector<HTMLElement>("[data-library-no-matches]");
         if (none) none.hidden = shown > 0;
     });

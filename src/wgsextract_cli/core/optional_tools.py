@@ -220,10 +220,27 @@ def _pixi_host_platform() -> str | None:
     return managed_binaries.host_platform()
 
 
+# Approximate fallback download sizes for Pixi environments whose packages are
+# direct-URL .conda releases (which lack `size:` metadata in pixi.lock on some
+# platforms) or platform-specific environments.
+_FALLBACK_ENV_DOWNLOAD_BYTES: dict[str, int] = {
+    "vep-rs": 5_000_000,
+    "fastvep": 2_000_000,
+    "deepvariant": 1_880_000_000,
+}
+
+
 def _download_size_for_pixi_env(env: str | None) -> str | None:
     if not env:
         return None
     size_bytes = locked_environment_download_bytes(env, _pixi_host_platform())
+    if not size_bytes:
+        for plat in ("linux-64", "linux-64-cuda", "linux-aarch64", "win-64", "osx-64"):
+            size_bytes = locked_environment_download_bytes(env, plat)
+            if size_bytes:
+                break
+    if not size_bytes:
+        size_bytes = _FALLBACK_ENV_DOWNLOAD_BYTES.get(env)
     return _format_download_size(size_bytes) if size_bytes else None
 
 
@@ -318,6 +335,11 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
             )
         ):
             size_env = "default"
+    download_size = (
+        "Included"
+        if size_env == "default" or (group == "mandatory" and status == INSTALLED)
+        else _download_size_for_pixi_env(size_env)
+    )
     return row | {
         "group": group,
         "status": status,
@@ -326,7 +348,7 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
         "can_install": can_install,
         "can_uninstall": can_uninstall,
         "preinstalled": preinstalled,
-        "download_size": _download_size_for_pixi_env(size_env),
+        "download_size": download_size,
         "note": note,
     }
 

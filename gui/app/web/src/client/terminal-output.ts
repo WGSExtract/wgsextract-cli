@@ -66,26 +66,85 @@ export function discardPendingTerminalOutput() {
     pendingOutput.clear();
 }
 
+/** Extracts the latest percentage or stage label from a running transfer/install/remove command's output. */
+export function parseTransferProgress(text: string | undefined, command?: string): { label: string; pct: number | null } {
+    const lines = String(text ?? "").split(/\r?\n|\r/).map((l) => l.trim()).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+        const line = lines[i]!;
+        const pctMatch = line.match(/(\d{1,3}(?:\.\d+)?)%/);
+        if (pctMatch?.[1]) {
+            const pct = Math.max(0, Math.min(100, Number(pctMatch[1])));
+            const detail = line.match(/\(([^)]+)\)/)?.[1];
+            return { label: detail ? `${pctMatch[1]}% · ${detail}` : `${pctMatch[1]}%`, pct };
+        }
+        if (/indexing|downloading|verifying|building|extracting|processing|installing|removing|uninstalling|resolving|unpacking|fetching|checking|deleting|cleaning/i.test(line)) {
+            const clean = line.replace(/^\[[^\]]+\]\s*\S*:\s*/, "");
+            return { label: clean.length > 48 ? `${clean.slice(0, 47)}…` : clean, pct: null };
+        }
+    }
+    const cmd = String(command ?? "");
+    if (/\b(?:remove|delete|uninstall)\b/i.test(cmd)) return { label: "Removing…", pct: null };
+    if (/\btools\s+install\b/i.test(cmd)) return { label: "Installing…", pct: null };
+    if (/\b(?:get|download)\b/i.test(cmd)) return { label: "Downloading…", pct: null };
+    return { label: "Running…", pct: null };
+}
+
 function flushTerminalOutput() {
     flushScheduled = false;
-    const log = globalThis.document?.querySelector<HTMLElement>(".terminal-log");
-    const text = log?.dataset.terminalLogId ? pendingOutput.get(log.dataset.terminalLogId) : undefined;
-    pendingOutput.clear();
-    const pre = log?.querySelector("pre");
-    const tail = pre?.querySelector(".terminal-tail");
-    if (!log || !pre || !tail || !text) {
+    const doc = globalThis.document;
+    if (!doc) {
+        pendingOutput.clear();
         return;
     }
-    const pinnedToBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
+    const log = doc.querySelector<HTMLElement>(".terminal-log");
+    const terminalText = log?.dataset.terminalLogId ? pendingOutput.get(log.dataset.terminalLogId) : undefined;
+    const updatedIDs = new Set(pendingOutput.keys());
+    pendingOutput.clear();
+    if (log && terminalText) {
+        const pre = log.querySelector<HTMLElement>("pre");
+        if (pre) {
+            appendToLogElement(log, pre, terminalText);
+        }
+    }
+    for (const bar of doc.querySelectorAll<HTMLElement>("[data-transfer-entry-id]")) {
+        const id = bar.dataset.transferEntryId;
+        if (!id || !updatedIDs.has(id)) continue;
+        const entry = findTerminalEntry(id);
+        if (!entry) continue;
+        const info = parseTransferProgress(entry.body, entry.command);
+        const track = bar.querySelector<HTMLElement>(".library-progress-track");
+        const fill = bar.querySelector<HTMLElement>(".library-progress-fill");
+        const label = bar.querySelector<HTMLElement>(".library-transfer-progress");
+        if (track && fill) {
+            if (info.pct !== null) {
+                track.classList.remove("indeterminate");
+                fill.style.width = `${info.pct.toFixed(1)}%`;
+            } else {
+                track.classList.add("indeterminate");
+                fill.style.width = "";
+            }
+        }
+        if (label) {
+            label.textContent = info.label;
+        }
+    }
+}
+
+function appendToLogElement(scrollContainer: HTMLElement, pre: HTMLElement, text: string) {
+    const tail = pre.querySelector<HTMLElement>(".terminal-tail");
+    if (!tail) {
+        return;
+    }
+    const pinnedToBottom = scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight < 24;
     const combined = (tail.textContent ?? "") + text;
     const lineEnd = combined.lastIndexOf("\n") + 1;
     if (lineEnd > 0) {
         tail.before(terminalSpan("terminal-chunk", combined.slice(0, lineEnd)));
     }
-    setTerminalContent(tail as HTMLElement, combined.slice(lineEnd));
+    setTerminalContent(tail, combined.slice(lineEnd));
     trimRenderedScrollback(pre, text.length);
     if (pinnedToBottom) {
-        log.scrollTop = log.scrollHeight;
+        scrollContainer.scrollTop = scrollContainer.scrollHeight;
     }
 }
 

@@ -410,9 +410,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.deepEqual(refDataTable.dataSource.arguments, ["--json", "ref", "status"]);
   assert.deepEqual(refDataTable.dataSource.optionalArguments, [["--ref", "{{ref_path}}"], ["--mygenomes-library", "{{mygenomes_library}}"]]);
   assert.deepEqual(refDataTable.dataSource.transform, { module: "transforms/reference-data.mjs", export: "items" });
-  assert.ok(refDataTable.rowActions.find((action) => action.id === "annotation-vcf-download"));
-  assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-hg38-download"));
-  assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-hg19-download"));
+  assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "spliceai-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "alphamissense-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "pharmgkb-download"));

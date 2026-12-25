@@ -2373,7 +2373,7 @@
 "next.data.run.reads-restore.output" = "Arquivo(s) FASTQ sem compressão restaurado(s)"  # i18n-source-hash:1230d8d8
 "next.data.run.reads-restore.summary" = "Verifica um arquivo .wgfq e restaura os bytes FASTQ originais."  # i18n-source-hash:4a472592
 "next.data.run.ref-index.action" = "Referência do índice FASTA"  # i18n-source-hash:957ff90f
-"next.data.run.ref-index.lesson" = "Escreve os sidecars FASTA e o índice de alinhamento ao lado da referência."  # i18n-source-hash:717d46d0
+"next.data.run.ref-index.lesson" = "Criar o índice de alinhamento para o alinhador selecionado (BWA ou BWA-MEM2) para que esta referência possa ser usada para alinhamento."  # i18n-source-hash:864c52fb
 "next.data.run.ref-index.output" = "Índices FASTA e dicionário de sequências"  # i18n-source-hash:8dde58f2
 "next.data.run.repair-ftdna-bam.action" = "Reparar uma cópia"  # i18n-source-hash:d00d1e56
 "next.data.run.repair-ftdna-bam.lesson" = "Reparar o problema conhecido do arquivo FamilyTreeDNA em uma nova cópia. Mantenha o original para comparação."  # i18n-source-hash:0dc8e29a
@@ -4362,7 +4362,6 @@
 "next.references.contigs" = "%{count} sequências"  # i18n-source-hash:2629afbd
 "next.references.coordinateMap" = "Um genoma de referência é um conjunto chamado de sequências DNA usadas como um mapa de coordenadas. Alinhamento coloca o sequenciamento lido contra esse mapa, e variantes descrevem diferenças dele. Uma referência não é uma pessoa ideal ou “normal”."  # i18n-source-hash:e5d1b45e
 "next.references.countNs" = "Contar bases N em %{name}"  # i18n-source-hash:86e2cb98
-"next.references.countNsAction" = "Contar bases N"  # i18n-source-hash:1bb3e29b
 "next.references.createFolders" = "Criar pastas de referência"  # i18n-source-hash:18d6d34d
 "next.references.createdFolders" = "Pastas de referência criadas. Você agora pode rever um download."  # i18n-source-hash:62f3077c
 "next.references.custom" = "FASTA personalizado"  # i18n-source-hash:3dec5920

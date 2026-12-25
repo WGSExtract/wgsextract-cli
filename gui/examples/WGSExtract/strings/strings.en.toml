@@ -503,7 +503,7 @@
 "actions.library.genome-management.ref-download.title" = "Download"
 "actions.library.genome-management.ref-download.tooltip" = "Download curated standard reference genomes (GRCh37, GRCh38, or T2T CHM13 / HG002 / PR1)."
 "actions.library.genome-management.ref-index.title" = "Index"
-"actions.library.genome-management.ref-index.tooltip" = "Index a FASTA reference so it can be used for alignment and variant calling."
+"actions.library.genome-management.ref-index.tooltip" = "Build the aligner index for the selected aligner (BWA or BWA-MEM2) so this reference can be used for alignment."
 "actions.library.genome-management.ref-verify.title" = "Verify"
 "actions.library.genome-management.ref-verify.tooltip" = "Verify a reference genome and its companion files for corruption or missing indexes."
 "actions.library.genome-management.ref-count-ns.title" = "Count-Ns"

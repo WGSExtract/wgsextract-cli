@@ -54,6 +54,7 @@
           "id": "mygenomes_entries",
           "label": "controls.mygenomes.mygenomes_entries.label",
           "kind": "libraryList",
+          "selectedField": "mygenomes_entry",
           "tooltip": "controls.mygenomes.mygenomes_entries.tooltip",
           "dataSource": {
             "path": "scripts/run-wgsextract.sh",

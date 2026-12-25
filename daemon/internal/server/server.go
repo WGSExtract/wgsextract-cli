@@ -112,6 +112,7 @@ type Config struct {
 	AppSettingsFilePath string
 	// Component versions are optional local metadata reported by /api/next/settings.
 	AppVersion    string
+	AppVersionDev bool
 	CLIVersion    string
 	DaemonVersion string
 	// OpenerLauncher overrides OS process launching for detached open/reveal routes (useful in tests).

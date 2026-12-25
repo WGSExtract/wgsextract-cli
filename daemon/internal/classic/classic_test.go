@@ -463,8 +463,8 @@ func TestReferenceDataTransformParityAndConfinement(t *testing.T) {
 		t.Fatalf("ReferenceDataItems: %v", err)
 	}
 	items := res["items"].([]map[string]any)
-	if len(items) != 20 {
-		t.Fatalf("expected 20 ref data rows, got %d", len(items))
+	if len(items) != 16 {
+		t.Fatalf("expected 16 ref data rows, got %d", len(items))
 	}
 	byID := make(map[string]map[string]any, len(items))
 	seenMissing := false
@@ -484,17 +484,8 @@ func TestReferenceDataTransformParityAndConfinement(t *testing.T) {
 	if byID["bootstrap"]["status"] != "update-available" || byID["bootstrap"]["values"].(map[string]any)["version"] != "v0.0.1 / v1.2.3" || byID["bootstrap"]["values"].(map[string]any)["size"] != "5.0 MiB" {
 		t.Fatalf("unexpected bootstrap row: %+v", byID["bootstrap"])
 	}
-	if byID["gene-map"]["values"].(map[string]any)["size"] != "4.0 KB" {
-		t.Fatalf("unexpected gene-map size: %+v", byID["gene-map"]["values"])
-	}
 	if byID["dbsnp-hg38"]["values"].(map[string]any)["size"] != "3.5 KB" {
 		t.Fatalf("unexpected dbsnp-hg38 size: %+v", byID["dbsnp-hg38"]["values"])
-	}
-	if byID["cytobands-hg38"]["status"] != "installed" {
-		t.Fatalf("expected cytobands-hg38 installed")
-	}
-	if byID["cytobands-hg19"]["status"] != "missing" {
-		t.Fatalf("symlink escaping refRoot must NOT mark cytobands-hg19 installed")
 	}
 	if byID["clinvar"]["advancedOnly"] != true {
 		t.Fatalf("expected clinvar advancedOnly=true")

@@ -42,6 +42,13 @@ MANAGED_BINARY_EXECUTABLES: MappingProxyType[str, MappingProxyType[str, str]] = 
                     "win-arm64": "release/rgatk.exe",
                 }
             ),
+            "bonefish": MappingProxyType(
+                {
+                    "linux-64": "release/bonefish",
+                    "linux-aarch64": "release/bonefish",
+                    "osx-arm64": "release/bonefish",
+                }
+            ),
         }
     )
 )

@@ -2373,7 +2373,7 @@
 "next.data.run.reads-restore.output" = "Wiederhergestellte unkomprimierte FASTQ-Datei(en)"  # i18n-source-hash:1230d8d8
 "next.data.run.reads-restore.summary" = "Prüft ein .wgfq-Archiv und stellt die ursprünglichen FASTQ-Bytes wieder her."  # i18n-source-hash:4a472592
 "next.data.run.ref-index.action" = "Indexreferenz FASTA"  # i18n-source-hash:957ff90f
-"next.data.run.ref-index.lesson" = "Schreibt die FASTA Sidecars und den Aligner Index neben die Referenz."  # i18n-source-hash:717d46d0
+"next.data.run.ref-index.lesson" = "Erstellen Sie den Aligner-Index für den ausgewählten Aligner (BWA oder BWA-MEM2), damit diese Referenz für das Alignment verwendet werden kann."  # i18n-source-hash:864c52fb
 "next.data.run.ref-index.output" = "FASTA-Indizes und Sequenzwörterbuch"  # i18n-source-hash:8dde58f2
 "next.data.run.repair-ftdna-bam.action" = "Reparieren einer Kopie"  # i18n-source-hash:d00d1e56
 "next.data.run.repair-ftdna-bam.lesson" = "Reparieren Sie das bekannte FamilyTreeDNA-Dateiproblem in einer neuen Kopie."  # i18n-source-hash:0dc8e29a
@@ -4362,7 +4362,6 @@
 "next.references.contigs" = "%{count} Sequenzen"  # i18n-source-hash:2629afbd
 "next.references.coordinateMap" = "Ein Referenzgenom ist ein benannter Satz von DNA-Sequenzen, die als Koordinatenkarte verwendet werden. Die Ausrichtung ordnet Sequenzierungslesungen gegen diese Karte, und Varianten beschreiben Unterschiede zu ihr. Eine Referenz ist keine ideale oder \"normale\" Person."  # i18n-source-hash:e5d1b45e
 "next.references.countNs" = "N-Basen zählen: %{name}"  # i18n-source-hash:86e2cb98
-"next.references.countNsAction" = "N-Basen zählen"  # i18n-source-hash:1bb3e29b
 "next.references.createFolders" = "Erstellen von Referenzordnern"  # i18n-source-hash:18d6d34d
 "next.references.createdFolders" = "Referenzordner erstellt. Sie können jetzt einen Download überprüfen."  # i18n-source-hash:62f3077c
 "next.references.custom" = "Benutzerdefinierte FASTA"  # i18n-source-hash:3dec5920
