@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -18,15 +17,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from wgsextract_cli import __version__
-from wgsextract_cli.core import online_only
-from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core import data_catalog
 
 MANIFEST = Path(__file__).parents[1] / "assets" / "prebuilt_indexes.json"
-DATA_CATALOG_FILENAME = ".data-catalog.json"
-_MAX_CATALOG_BYTES = 4 * 1024 * 1024
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,34 +115,6 @@ def _infer_compression_format(url: str, declared: object) -> str | None:
     return None
 
 
-def _parse_app_version(raw: object) -> tuple[int, ...] | None:
-    if not isinstance(raw, str):
-        return None
-    match = _VERSION_RE.fullmatch(raw.strip())
-    if not match:
-        return None
-    return tuple(int(part) for part in match.group(1).split("."))
-
-
-def _app_version_compatible(
-    entry: Mapping[str, Any], *, app_version: str = __version__
-) -> bool:
-    current = _parse_app_version(app_version)
-    if current is None:
-        return True
-    min_ver = entry.get("min_app_version")
-    if min_ver is not None:
-        parsed_min = _parse_app_version(min_ver)
-        if parsed_min is None or current < parsed_min:
-            return False
-    max_ver = entry.get("max_app_version")
-    if max_ver is not None:
-        parsed_max = _parse_app_version(max_ver)
-        if parsed_max is None or current > parsed_max:
-            return False
-    return True
-
-
 def _parse_sidecar_pin(
     raw: Mapping[str, Any],
     *,
@@ -236,27 +202,6 @@ def _load_manifest(manifest: Path) -> dict[str, Any]:
     return data
 
 
-def _read_cached_data_catalog(reflib_dir: str | Path | None) -> dict[str, Any] | None:
-    """Read a locally cached ``data-catalog.json`` (#3020) if valid and regular."""
-    if not reflib_dir:
-        return None
-    candidate = Path(reflib_dir) / DATA_CATALOG_FILENAME
-    try:
-        with online_only.local_reads_only():
-            if not online_only.may_read(candidate):
-                return None
-            info = candidate.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_CATALOG_BYTES:
-                return None
-            with online_only.reference_read(candidate):
-                data = json.loads(candidate.read_text(encoding="utf-8"))
-    except (OSError, ValueError, OnlineOnlyError):
-        return None
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
-        return None
-    return data
-
-
 def clear_cache() -> None:
     """Clear the cached local prebuilt-index manifest."""
     _load_manifest.cache_clear()
@@ -329,7 +274,7 @@ def lookup_genome_sidecars(
                 return pin
 
     # 2. Cached remote data-catalog.json (#3020) when present and compatible.
-    remote = _read_cached_data_catalog(reflib_dir)
+    remote = data_catalog.load_cached_catalog(reflib_dir)
     if remote is not None:
         genomes = remote.get("genomes")
         if isinstance(genomes, list):
@@ -338,7 +283,7 @@ def lookup_genome_sidecars(
                     isinstance(row, Mapping)
                     and row.get("source") == "GitHub"
                     and _valid_sha256(row.get("sha256")) == normalized_sha
-                    and _app_version_compatible(row)
+                    and data_catalog.is_app_compatible(row)
                     and isinstance(row.get("sidecars"), Mapping)
                 ):
                     pin = _parse_sidecar_pin(
@@ -353,7 +298,7 @@ def lookup_genome_sidecars(
         packs = remote.get("data_packs")
         if isinstance(packs, Mapping) and final:
             pack = packs.get(f"genome-sidecars-{final}")
-            if isinstance(pack, Mapping) and _app_version_compatible(pack):
+            if isinstance(pack, Mapping) and data_catalog.is_app_compatible(pack):
                 pin = _parse_sidecar_pin(
                     pack,
                     fasta_sha256=normalized_sha,
@@ -392,12 +337,12 @@ def lookup_dbsnp_sqlite(
         return None
 
     # 1. Cached remote data-catalog.json (#3020) pack `dbsnp-sqlite-<build>`.
-    remote = _read_cached_data_catalog(reflib_dir)
+    remote = data_catalog.load_cached_catalog(reflib_dir)
     if remote is not None:
         packs = remote.get("data_packs")
         if isinstance(packs, Mapping):
             pack = packs.get(f"dbsnp-sqlite-{build}")
-            if isinstance(pack, Mapping) and _app_version_compatible(pack):
+            if isinstance(pack, Mapping) and data_catalog.is_app_compatible(pack):
                 pin = _parse_dbsnp_pin(
                     build,
                     pack,

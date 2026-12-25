@@ -182,6 +182,14 @@ def test_prebuilt_catalog_lookup_respects_source_pins_and_data_catalog_cache(
             {
                 "schema_version": 1,
                 "data_packs": {
+                    "genome-sidecars-hs38.fa.gz": {
+                        "version": "1",
+                        "min_app_version": "0.1.0",
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-2/hs38.fa.gz.sidecars.tar.gz",
+                        "sha256": remote_sidecar_sha,
+                        "fasta_sha256": fasta_sha,
+                        "size": 111_111,
+                    },
                     "dbsnp-sqlite-hg38": {
                         "version": "157",
                         "min_app_version": "0.1.0",
@@ -198,21 +206,7 @@ def test_prebuilt_catalog_lookup_respects_source_pins_and_data_catalog_cache(
                         "vcf_sha256": vcf_sha,
                     },
                 },
-                "genomes": [
-                    {
-                        "code": "hs38",
-                        "source": "GitHub",
-                        "final": "hs38.fa.gz",
-                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38.fa.gz",
-                        "sha256": fasta_sha,
-                        "min_app_version": "0.1.0",
-                        "sidecars": {
-                            "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-2/hs38.fa.gz.sidecars.tar.gz",
-                            "sha256": remote_sidecar_sha,
-                            "size": 111_111,
-                        },
-                    }
-                ],
+                "genomes": [],
             }
         ),
         encoding="utf-8",
@@ -1139,7 +1133,11 @@ def test_prebuilt_catalog_ignores_malformed_urls_and_cloud_placeholders(
         encoding="utf-8",
     )
     sidecar_pin = prebuilt_indexes.lookup_genome_sidecars(
-        source="GitHub", fasta_sha256=fasta_sha, final="hs38.fa.gz", reflib_dir=reflib
+        source="GitHub",
+        fasta_sha256=fasta_sha,
+        final="hs38.fa.gz",
+        genome_data={"sidecars": {"url": "https://[broken", "sha256": "2" * 64}},
+        reflib_dir=reflib,
     )
     assert sidecar_pin is not None and sidecar_pin.sha256 == bundled_sidecar_sha
     db_pin = prebuilt_indexes.lookup_dbsnp_sqlite(
@@ -1148,6 +1146,7 @@ def test_prebuilt_catalog_ignores_malformed_urls_and_cloud_placeholders(
     assert db_pin is not None and db_pin.sha256 == bundled_sqlite_sha
 
     # Cloud-placeholder .data-catalog.json must not be read/hydrated during offline lookup.
+    data_catalog.clear_catalog_caches()
     catalog_file.write_text(
         json.dumps(
             {
@@ -1167,7 +1166,7 @@ def test_prebuilt_catalog_ignores_malformed_urls_and_cloud_placeholders(
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        online_only, "may_read", lambda path: Path(path) != catalog_file
+        online_only, "is_cloud_offline_path", lambda path: Path(path) == catalog_file
     )
     fallback_db = prebuilt_indexes.lookup_dbsnp_sqlite(
         "hg38", vcf_sha256=vcf_sha, release="157", reflib_dir=reflib
@@ -1179,25 +1178,21 @@ def test_public_download_plan_returns_none_when_sidecar_size_is_unknown(
     tmp_path: Path,
 ) -> None:
     hs38_sha = "3006daf69d79db2ec6796937975015986f2114d1da145e5a838304945fe34d57"
+    data_catalog.clear_catalog_caches()
     (tmp_path / ".data-catalog.json").write_text(
         json.dumps(
             {
                 "schema_version": 1,
-                "data_packs": {},
-                "genomes": [
-                    {
-                        "code": "hs38",
-                        "source": "GitHub",
-                        "final": "hs38.fa.gz",
-                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0/hs38.fa.gz",
-                        "sha256": hs38_sha,
+                "data_packs": {
+                    "genome-sidecars-hs38.fa.gz": {
+                        "version": "1",
                         "min_app_version": "0.1.0",
-                        "sidecars": {
-                            "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-99/hs38.fa.gz.sidecars.tar.gz",
-                            "sha256": "e" * 64,
-                        },
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-99/hs38.fa.gz.sidecars.tar.gz",
+                        "sha256": "e" * 64,
+                        "fasta_sha256": hs38_sha,
                     }
-                ],
+                },
+                "genomes": [],
             }
         ),
         encoding="utf-8",
@@ -1528,3 +1523,100 @@ def test_validate_sidecars_rejects_fai_with_shifted_offset_or_bad_geometry(
     assert not Path(f"{target_fasta}.fai").exists()
     assert not Path(f"{target_fasta}.gzi").exists()
     assert not Path(reference_dict_path(target_fasta)).exists()
+
+
+def test_prebuilt_lookup_uses_state_catalog_fallback_and_zero_padded_app_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli import __version__
+
+    fasta_sha = "a" * 64
+    state_sidecar_sha = "b" * 64
+    lib_sidecar_sha = "c" * 64
+    vcf_sha = "d" * 64
+    state_sqlite_sha = "e" * 64
+    _set_manifest(
+        monkeypatch,
+        tmp_path,
+        {"schema_version": 1, "genome_sidecars": {}, "dbsnp_sqlite": {}},
+    )
+    data_catalog.clear_catalog_caches()
+
+    app_data = tmp_path / "app_data"
+    state_file = app_data / "state" / data_catalog.STATE_CACHE_FILENAME
+    state_file.parent.mkdir(parents=True)
+    monkeypatch.setattr(data_catalog, "app_data_root", lambda: app_data)
+
+    # Zero-padded version (e.g. "0.17.2.0" for current "0.17.2") must be accepted.
+    padded_min = f"{__version__.split('-')[0].split('+')[0]}.0"
+    state_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "data_packs": {
+                    "genome-sidecars-hs38.fa.gz": {
+                        "version": "1",
+                        "min_app_version": padded_min,
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-state/hs38.fa.gz.sidecars.tar.gz",
+                        "sha256": state_sidecar_sha,
+                        "fasta_sha256": fasta_sha,
+                        "size": 222_222,
+                    },
+                    "dbsnp-sqlite-hg38": {
+                        "version": "157",
+                        "min_app_version": padded_min,
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/dbsnp-157-state/dbsnp_common_hg38.rsid.sqlite.zst",
+                        "sha256": state_sqlite_sha,
+                        "vcf_sha256": vcf_sha,
+                        "size": 333_333,
+                    },
+                },
+                "genomes": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Both reflib_dir=None and a library lacking .data-catalog.json fall back to app state.
+    empty_lib = tmp_path / "empty_lib"
+    empty_lib.mkdir()
+    for reflib in (None, empty_lib):
+        sc_pin = prebuilt_indexes.lookup_genome_sidecars(
+            source="GitHub",
+            fasta_sha256=fasta_sha,
+            final="hs38.fa.gz",
+            reflib_dir=reflib,
+        )
+        assert sc_pin is not None and sc_pin.sha256 == state_sidecar_sha
+        db_pin = prebuilt_indexes.lookup_dbsnp_sqlite(
+            "hg38", vcf_sha256=vcf_sha, release="157", reflib_dir=reflib
+        )
+        assert db_pin is not None and db_pin.sha256 == state_sqlite_sha
+
+    # Library .data-catalog.json takes precedence over app-state catalog when present.
+    (empty_lib / data_catalog.CACHE_FILENAME).write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "data_packs": {
+                    "genome-sidecars-hs38.fa.gz": {
+                        "version": "1",
+                        "min_app_version": padded_min,
+                        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-sidecars-lib/hs38.fa.gz.sidecars.tar.gz",
+                        "sha256": lib_sidecar_sha,
+                        "fasta_sha256": fasta_sha,
+                        "size": 444_444,
+                    }
+                },
+                "genomes": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    lib_pin = prebuilt_indexes.lookup_genome_sidecars(
+        source="GitHub",
+        fasta_sha256=fasta_sha,
+        final="hs38.fa.gz",
+        reflib_dir=empty_lib,
+    )
+    assert lib_pin is not None and lib_pin.sha256 == lib_sidecar_sha
