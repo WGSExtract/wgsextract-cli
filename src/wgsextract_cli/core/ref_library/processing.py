@@ -956,13 +956,23 @@ def microarray_pack_installed(reflib_dir: str) -> bool:
     root = Path(reflib_dir, "microarray")
     templates_dir = root / "raw_file_templates"
     all_sites_dir = root / "all_sites"
+    marker = root / _MICROARRAY_PACK_MARKER
+    if not (
+        read_scope.may_follow(reflib_dir)
+        and read_scope.may_follow(root)
+        and read_scope.may_follow(templates_dir)
+        and read_scope.may_follow(all_sites_dir)
+    ):
+        return False
     if not (templates_dir.is_dir() and all_sites_dir.is_dir()):
         return False
-    if (root / _MICROARRAY_PACK_MARKER).is_file():
+    if read_scope.may_follow(marker) and marker.is_file():
         return True
     # Existing installs prior to the marker file are valid when both subtrees contain files.
-    has_template = any(templates_dir.rglob("*.csv"))
-    has_site = any(all_sites_dir.glob("*.tbi")) or any(all_sites_dir.glob("*.tab.gz"))
+    has_template = any(read_scope.may_follow(p) for p in templates_dir.rglob("*.csv"))
+    has_site = any(
+        read_scope.may_follow(p) for p in all_sites_dir.glob("*.tbi")
+    ) or any(read_scope.may_follow(p) for p in all_sites_dir.glob("*.tab.gz"))
     return has_template and has_site
 
 
