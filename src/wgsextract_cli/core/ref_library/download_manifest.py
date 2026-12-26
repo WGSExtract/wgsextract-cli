@@ -58,16 +58,14 @@ class _Digest:
     resources: ExitStack
 
     def unchanged(self, key: DigestCacheKey, reliable: bool, *, reuse: bool) -> bool:
+        """Raises OSError if the watch failed, so cannot tell."""
         if self.key != key:
             return False
         if self.dirty is None:
             return reliable
         if reuse and not can_reuse_watched(key[0], key[1], key[2]):
             return False
-        try:
-            return not self.dirty()
-        except OSError:
-            return False
+        return not self.dirty()
 
 
 _DIGEST_CACHE: OrderedDict[str, _Digest] = OrderedDict()
@@ -198,15 +196,21 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_after_fork)
 
 
-def cached_file_sha256(dest: Path, cancel: CancelEvent | None) -> str:
-    """Return ``dest``'s SHA-256, reusing a stat-validated in-memory entry."""
+def cached_file_sha256(
+    dest: Path, cancel: CancelEvent | None, *, watched_only: bool = False
+) -> str:
+    """Return ``dest``'s SHA-256, reusing a stat-validated in-memory entry.
+
+    ``watched_only`` reuses only entries whose watch also rules out mapped
+    writes. File times alone can miss those, even on a reliable filesystem.
+    """
     with reference_read(dest):
         lock = _HASH_LOCKS[hash(dest.resolve()) % len(_HASH_LOCKS)]
     while not lock.acquire(timeout=0.1):
         if cancel is not None and cancel.is_set():
             raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
     try:
-        return _verify_snapshot(dest, cancel)
+        return _verify_snapshot(dest, cancel, watched_only)
     finally:
         lock.release()
 
@@ -226,8 +230,11 @@ def _remember(entry: _Digest) -> None:
             _DIGEST_CACHE.popitem(last=False)[1].resources.close()
 
 
-def _verify_snapshot(dest: Path, cancel: CancelEvent | None) -> str:
-    for _ in range(_MAX_UNSTABLE_HASH_RETRIES + 1):
+def _verify_snapshot(dest: Path, cancel: CancelEvent | None, watched_only: bool) -> str:
+    changes = 0
+    # Cleared when a watch fails, to verify once more without one.
+    watch = True
+    while changes <= _MAX_UNSTABLE_HASH_RETRIES:
         if cancel is not None and cancel.is_set():
             raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
         with ExitStack() as resources:
@@ -240,13 +247,17 @@ def _verify_snapshot(dest: Path, cancel: CancelEvent | None) -> str:
                     with _DIGEST_CACHE_LOCK:
                         cached = _DIGEST_CACHE.pop(key[0], None)
                         if cached is not None:
-                            if cached.unchanged(key, reliable, reuse=True):
+                            try:
+                                same = cached.unchanged(key, reliable, reuse=True)
+                            except OSError:
+                                same = watch = False
+                            if same and (cached.dirty is not None or not watched_only):
                                 _DIGEST_CACHE[key[0]] = cached
                                 return cached.sha256
                             cached.resources.close()
                     dirty = (
                         None
-                        if reliable
+                        if reliable or not watch
                         else watch_writes(
                             Path(key[0]), resources, device=key[1], inode=key[2]
                         )
@@ -256,6 +267,7 @@ def _verify_snapshot(dest: Path, cancel: CancelEvent | None) -> str:
             try:
                 actual, _ = file_digest(dest, cancel, inode=inode)
             except _FileReplaced:
+                changes += 1
                 continue
             with reference_read(dest):
                 if key is None:
@@ -266,13 +278,21 @@ def _verify_snapshot(dest: Path, cancel: CancelEvent | None) -> str:
                         and after_stat.st_ctime_ns == before_stat.st_ctime_ns
                     ):
                         return actual
+                    changes += 1
                     continue
                 if digest_cache_key(dest) != key:
+                    changes += 1
                     continue
                 if dirty is None and not reliable:
                     return actual
                 entry = _Digest(key, actual, dirty, resources)
-                if not entry.unchanged(key, reliable, reuse=False):
+                try:
+                    same = entry.unchanged(key, reliable, reuse=False)
+                except OSError:
+                    watch = False
+                    continue
+                if not same:
+                    changes += 1
                     continue
                 _remember(entry)
                 return actual

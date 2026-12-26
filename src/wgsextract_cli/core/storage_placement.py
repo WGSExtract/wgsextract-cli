@@ -139,9 +139,42 @@ _LOCAL_NOTIFICATIONS = _LOCAL_CHANGE_TIMES | {"exfat", "hfs", "msdos", "vfat"}
 
 def local_write_notifications(path: Path) -> bool:
     """Local watches cannot observe a write made on a remote server."""
-    # macOS watches rely on exFAT's file times; see download_watch.
-    known = {"exfat"} if sys.platform == "darwin" else _LOCAL_NOTIFICATIONS
-    return _filesystem(PurePosixPath(path), _mount_types()) in known
+    return _filesystem(PurePosixPath(path), _mount_types()) in _LOCAL_NOTIFICATIONS
+
+
+def macos_local_filesystem(fd: int) -> str | None:
+    """The filesystem type of an open file, or None if it is remote or unknown.
+
+    Matching its path against the mount list would miss other spellings of the
+    mount point: macOS volumes usually ignore case.
+    """
+    if sys.platform != "darwin":
+        return None
+    import ctypes
+
+    class StatFs(ctypes.Structure):
+        # struct statfs with 64-bit inodes, from <sys/mount.h>
+        _fields_ = [
+            ("block_sizes", ctypes.c_uint32 * 2),
+            ("counts", ctypes.c_uint64 * 5),
+            ("fsid", ctypes.c_int32 * 2),
+            ("owner", ctypes.c_uint32),
+            ("type", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32),
+            ("subtype", ctypes.c_uint32),
+            ("type_name", ctypes.c_char * 16),
+            ("mount_names", ctypes.c_char * 2048),
+            ("reserved", ctypes.c_uint32 * 8),
+        ]
+
+    libc = ctypes.CDLL(None)
+    # Intel Macs keep the older layout under the plain name.
+    fstatfs = getattr(libc, "fstatfs$INODE64", None) or libc.fstatfs
+    fstatfs.argtypes = [ctypes.c_int, ctypes.POINTER(StatFs)]
+    info = StatFs()
+    if fstatfs(fd, ctypes.byref(info)) or not info.flags & 0x1000:  # MNT_LOCAL
+        return None
+    return bytes(info.type_name).decode("ascii", "replace")
 
 
 def reliable_change_times(paths: Iterable[Path]) -> bool:
@@ -182,6 +215,18 @@ def reliable_change_times(paths: Iterable[Path]) -> bool:
                     return False
         except OSError:
             return False
+        return True
+    if sys.platform == "darwin":
+        for path in paths:
+            try:
+                fd = os.open(path, os.O_EVTONLY | os.O_NONBLOCK)
+            except OSError:
+                return False
+            try:
+                if macos_local_filesystem(fd) not in _LOCAL_CHANGE_TIMES:
+                    return False
+            finally:
+                os.close(fd)
         return True
     mounts = _mount_types()
     return all(

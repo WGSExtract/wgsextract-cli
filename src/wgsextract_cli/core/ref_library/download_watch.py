@@ -15,6 +15,10 @@ from pathlib import Path
 from wgsextract_cli.core import storage_placement
 
 
+class WatchTargetChanged(OSError):
+    """The path no longer names the file being watched."""
+
+
 @contextmanager
 def _watch_target(path: Path | str, device: int, inode: int) -> Iterator[int]:
     if sys.platform != "linux" and sys.platform != "darwin":
@@ -26,7 +30,7 @@ def _watch_target(path: Path | str, device: int, inode: int) -> Iterator[int]:
             device,
             inode,
         ):
-            raise OSError("Download identity changed")
+            raise WatchTargetChanged("Download identity changed")
         yield fd
     finally:
         os.close(fd)
@@ -57,7 +61,11 @@ def can_reuse_watched(path: str, device: int, inode: int) -> bool:
 def watch_writes(
     path: Path, resources: ExitStack, *, device: int, inode: int
 ) -> Callable[[], bool] | None:
-    """Return a dirty check. Any event, including queue overflow, means rehash."""
+    """Return a dirty check. Any event, including queue overflow, means rehash.
+
+    The check raises OSError if the watch itself fails, which says nothing about
+    the file.
+    """
     if sys.platform == "darwin":
         return _watch_macos_writes(path, resources, device, inode)
     if sys.platform != "linux" or not storage_placement.local_write_notifications(path):
@@ -129,11 +137,7 @@ def _watch_macos_writes(
     path: Path, resources: ExitStack, device: int, inode: int
 ) -> Callable[[], bool] | None:
     # Darwin 25 is macOS 26, the oldest release this is tested on.
-    if (
-        sys.platform != "darwin"
-        or int(os.uname().release.split(".")[0]) < 25
-        or not storage_placement.local_write_notifications(path)
-    ):
+    if sys.platform != "darwin" or int(os.uname().release.split(".")[0]) < 25:
         return None
 
     def flushed_state() -> tuple[int, ...]:
@@ -155,6 +159,8 @@ def _watch_macos_writes(
         # An event-only descriptor lets the user eject the drive.
         watched = os.open(path, os.O_EVTONLY | os.O_NOFOLLOW)
         resources.callback(os.close, watched)
+        if storage_placement.macos_local_filesystem(watched) != "exfat":
+            return None
         queue = select.kqueue()
         resources.callback(queue.close)
         events = select.kevent(
@@ -178,9 +184,13 @@ def _watch_macos_writes(
         return None
 
     def dirty() -> bool:
+        try:
+            current = flushed_state()
+        except (FileNotFoundError, WatchTargetChanged):
+            return True
         # Poll last: an event reveals a write whose time was then restored.
         return (
-            flushed_state() != before
+            current != before
             or file_state(watched) != before
             or bool(queue.control([], 1, 0))
         )

@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import mmap
 import os
 import random
+import sys
 from pathlib import Path
 
 import pytest
@@ -657,7 +659,7 @@ def test_weak_mount_full_checks_once_per_run(reference, monkeypatch, caplog):
         return digest(path, *args)
 
     monkeypatch.setattr(mmi, "file_digest", observed)
-    monkeypatch.setattr(mmi, "cached_file_sha256", lambda p, c: observed(p, c)[0])
+    monkeypatch.setattr(mmi, "cached_file_sha256", lambda p, c, **_: observed(p, c)[0])
     with caplog.at_level("INFO"):
         for _ in range(2):
             saved = mmi.select_index(str(reference), "map-ont")
@@ -668,13 +670,31 @@ def test_weak_mount_full_checks_once_per_run(reference, monkeypatch, caplog):
     assert "Verifying minimap2 index" in caplog.text
 
 
-def test_index_check_shares_the_reference_digest_until_forced(reference, monkeypatch):
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX write watches")
+def test_index_check_shares_a_watched_reference_digest_until_forced(
+    reference, monkeypatch, request
+):
+    import shutil
+
+    from wgsextract_cli.core import storage_placement
     from wgsextract_cli.core.alignment import minimap2_index as mmi
     from wgsextract_cli.core.ref_library import download_manifest
 
     build(reference)
-    monkeypatch.setattr(mmi, "reliable_change_times", lambda paths: False)
-    monkeypatch.setattr(download_manifest, "reliable_change_times", lambda paths: True)
+    if sys.platform == "darwin":
+        if int(os.uname().release.split(".")[0]) < 25:
+            pytest.skip("checksums are reused on exFAT from macOS 26")
+        drive = request.getfixturevalue("exfat_volume")
+        for suffix in ("", ".fai", ".map-ont.mmi", ".map-ont.mmi.json"):
+            shutil.copyfile(f"{reference}{suffix}", drive / f"{reference.name}{suffix}")
+        reference = drive / reference.name
+        os.utime(reference, (1_700_000_000, 1_700_000_000))
+    else:
+        monkeypatch.setattr(
+            storage_placement, "local_write_notifications", lambda _: True
+        )
+        for module in (mmi, download_manifest):
+            monkeypatch.setattr(module, "reliable_change_times", lambda _: False)
     download_manifest.clear_digest_cache()
     digest = mmi.file_digest
     checks = []
@@ -690,6 +710,28 @@ def test_index_check_shares_the_reference_digest_until_forced(reference, monkeyp
     assert checks.count(reference) == 1
     assert saved.current(str(reference), force=True)
     assert checks.count(reference) == 2
+
+
+def test_index_check_rejects_a_mapped_write_that_file_times_miss(
+    reference, monkeypatch, caplog
+):
+    """A page that is already dirty can change again without a new file time."""
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+    from wgsextract_cli.core.ref_library import download_manifest
+
+    build(reference)
+    # As when the index, but not the FASTA, is on a drive with coarse times.
+    monkeypatch.setattr(mmi, "reliable_change_times", lambda _: False)
+    monkeypatch.setattr(download_manifest, "reliable_change_times", lambda _: True)
+    with reference.open("r+b") as stream:
+        mapping = mmap.mmap(stream.fileno(), 0)
+    with mapping:
+        mapping[-2] = mapping[-2]
+        download_manifest.clear_digest_cache()
+        download_manifest.cached_file_sha256(reference, None)
+        mapping[-2] = ord("A") if mapping[-2] != ord("A") else ord("C")
+        assert mmi.select_index(str(reference), "map-ont") is None
+    assert "reference checksum changed" in caplog.text
 
 
 def test_index_without_modification_time_falls_back(reference, monkeypatch, caplog):

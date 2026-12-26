@@ -135,7 +135,7 @@ def _digest(path: Path, *, shared: bool = False) -> str:
     """``shared`` may reuse this run's digest of bytes proven unchanged since."""
     try:
         if shared:
-            return cached_file_sha256(path, cancel_event())
+            return cached_file_sha256(path, cancel_event(), watched_only=True)
         return file_digest(path, cancel_event())[0]
     except DownloadCancelled:
         checkpoint()
@@ -404,7 +404,7 @@ def _load(
         )
     _inspect(index, preset, read_fai_lengths(ref), size, full=full)
     if full:
-        # Opening the reference usually hashed it already.
+        # Opening a reference on a watched drive usually hashed it already.
         if _digest(ref, shared=not force) != reference_digest:
             raise ValueError("reference checksum changed")
         if _digest(index) != index_digest:

@@ -593,6 +593,12 @@ def test_coarse_time_digest_rejects_a_second_mapped_write(
             download_manifest.verify_if_recorded(fasta)
 
 
+reuses_on_exfat = pytest.mark.skipif(
+    sys.platform == "darwin" and int(os.uname().release.split(".")[0]) < 25,
+    reason="checksums are reused on exFAT from macOS 26",
+)
+
+
 @pytest.fixture
 def exfat_download(
     exfat_volume: Path, monkeypatch: pytest.MonkeyPatch
@@ -611,6 +617,7 @@ def exfat_download(
     return fasta, digest
 
 
+@reuses_on_exfat
 def test_exfat_digest_is_shared_until_a_restored_time_rewrite(
     exfat_download: tuple[Path, Mock],
 ) -> None:
@@ -635,6 +642,7 @@ def test_exfat_digest_is_shared_until_a_restored_time_rewrite(
         download_manifest.verify_if_recorded(fasta)
 
 
+@reuses_on_exfat
 @pytest.mark.parametrize("written_back", [False, True], ids=["live", "times-restored"])
 def test_exfat_digest_rejects_another_programs_mapped_write(
     exfat_download: tuple[Path, Mock], written_back: bool
@@ -678,6 +686,7 @@ sys.stdin.readline()
             process.kill()
 
 
+@reuses_on_exfat
 def test_exfat_mapped_write_changes_file_times_once_flushed(
     exfat_download: tuple[Path, Mock],
 ) -> None:
@@ -710,6 +719,7 @@ def test_exfat_digest_rejects_a_folder_swap(
         download_manifest.verify_if_recorded(library / "hg38.fa")
 
 
+@reuses_on_exfat
 @pytest.mark.parametrize(
     ("age_ns", "whole_second", "hashes"),
     [(10**9, True, 2), (3 * 10**9, True, 1), (-(10**9), False, 2)],
@@ -732,7 +742,14 @@ def test_exfat_digest_needs_a_time_that_a_write_must_change(
     assert digest.call_count == hashes
 
 
-def test_exfat_digest_is_not_kept_on_untested_macos(
+def _rewrite_and_restore_times(file: Path, content: bytes) -> None:
+    before = file.stat()
+    with file.open("r+b") as stream:
+        stream.write(content)
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def test_exfat_digest_is_not_kept_on_unreuses_on_exfat(
     exfat_download: tuple[Path, Mock], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fasta, digest = exfat_download
@@ -740,19 +757,74 @@ def test_exfat_digest_is_not_kept_on_untested_macos(
     assert download_manifest.verify_if_recorded(fasta)
     assert download_manifest.verify_if_recorded(fasta)
     assert digest.call_count == 2
+    _rewrite_and_restore_times(fasta, b">chr1\nTTTT\n")
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(fasta)
+
+
+def test_exfat_mount_is_recognized_in_another_case(
+    exfat_download: tuple[Path, Mock], exfat_mount: Path
+) -> None:
+    """macOS finds /volumes/usb, but its mount list says /Volumes/USB."""
+    fasta, _ = exfat_download
+    respelled = exfat_mount.with_name("MOUNT") / fasta.relative_to(exfat_mount)
+    if not respelled.exists():
+        pytest.skip("the test folder's volume is case-sensitive")
+    stamp = 1_700_000_000 * 10**9 + 500_000_000
+    os.utime(respelled, ns=(stamp, stamp))
+    assert not storage_placement.reliable_change_times([respelled])
+    assert download_manifest.verify_if_recorded(respelled)
+    _rewrite_and_restore_times(respelled, b">chr1\nTTTT\n")
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(respelled)
+
+
+def test_exfat_watch_setup_failure_rehashes(
+    exfat_download: tuple[Path, Mock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta, digest = exfat_download
+    monkeypatch.setattr(
+        download_watch, "_flush_mapped_writes", Mock(side_effect=OSError("I/O"))
+    )
+    assert download_manifest.verify_if_recorded(fasta)
+    assert download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == 2
+
+
+@pytest.mark.parametrize("polls_before_failure", [0, 1], ids=["after-hash", "reuse"])
+def test_failed_watch_is_not_reported_as_a_changed_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, polls_before_failure: int
+) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    download_manifest.clear_digest_cache()
+    polls = Mock(side_effect=[False] * polls_before_failure + [OSError("I/O")] * 9)
+    watch = Mock(return_value=polls)
+    monkeypatch.setattr(download_manifest, "watch_writes", watch)
+    monkeypatch.setattr(download_manifest, "can_reuse_watched", lambda *_: True)
+    monkeypatch.setattr(download_manifest, "reliable_change_times", lambda _: False)
+    digest = Mock(wraps=download_manifest.file_digest)
+    monkeypatch.setattr(download_manifest, "file_digest", digest)
+
+    for _ in range(polls_before_failure):
+        assert download_manifest.verify_if_recorded(fasta)
+    assert download_manifest.verify_if_recorded(fasta)
+    # One watched hash, then one fresh hash that is not kept.
+    assert (digest.call_count, watch.call_count) == (2, 1)
+    assert str(fasta.resolve()) not in download_manifest._DIGEST_CACHE
+
+    fasta.write_bytes(b">chr1\nTTTT\n")
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(fasta)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS vnode notifications")
-@pytest.mark.parametrize("filesystem", ["msdos", "smbfs"])
+@pytest.mark.parametrize("filesystem", ["msdos", None])
 def test_macos_rehashes_downloads_on_fat_and_network_drives(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filesystem: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filesystem: str | None
 ) -> None:
     fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
-    listing = f"/dev/disk1 on / ({filesystem}, local)\n"
     monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *args, **kw: subprocess.CompletedProcess(args, 0, listing),
+        storage_placement, "macos_local_filesystem", lambda _fd: filesystem
     )
     monkeypatch.setattr(
         download_manifest,
@@ -781,6 +853,7 @@ def test_unobservable_writes_require_a_new_digest(
     assert digest.call_count == 2
 
 
+@reuses_on_exfat
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX fork")
 def test_coarse_time_digest_does_not_survive_fork(
     tmp_path: Path, request: pytest.FixtureRequest
