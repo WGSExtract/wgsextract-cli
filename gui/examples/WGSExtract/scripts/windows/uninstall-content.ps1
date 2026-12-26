@@ -145,6 +145,15 @@ function Get-SetupChildKind($Child, [string]$Kind, [string]$InstallRoot) {
         }
         "cliTmp" {
             if (-not $dir -and $name -eq ".managed-help-cache" -and $Child.Length -eq 0) { return "file" }
+            if (-not $dir -and $name -eq ".wgse-windows-install.json") {
+                # windows_install_layout.ps1 records the checkout root. Never
+                # use its cache or environment paths as deletion instructions.
+                try {
+                    $layout = [IO.File]::ReadAllText($Child.FullName) | ConvertFrom-Json
+                    if ($layout.root -is [string] -and $layout.root.TrimEnd('\', '/') -ieq $Child.Directory.Parent.FullName -and
+                        $layout.cache -is [string] -and $layout.envs -is [string] -and $layout.ownedCache -is [bool]) { return "file" }
+                } catch { return $null }
+            }
             if ($dir -and $name -eq "cache") { return "cliCache" }
         }
         "cliCache" { if ($dir -and $name -eq "cli") { return "helpCache" } }

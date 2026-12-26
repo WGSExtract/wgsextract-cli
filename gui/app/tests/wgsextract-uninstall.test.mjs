@@ -319,6 +319,7 @@ function checkedApp(t) {
   const state = path.join(app, "state");
   for (const dir of [help, envs, state]) mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(app, "tmp", ".managed-help-cache"), "");
+  writeFileSync(path.join(app, "tmp", ".wgse-windows-install.json"), JSON.stringify({ root: app, cache: "cache", envs: "envs", ownedCache: false }));
   writeFileSync(path.join(help, "help-index.json"), JSON.stringify({ key, index: { schema: "wgsextract.help-index/1" } }));
   writeFileSync(path.join(state, "last-run.json"), JSON.stringify({ schema: "wgsextract.last-run/1", result: { command: "tools check" } }));
   writeFileSync(path.join(state, "command-migration.json"), JSON.stringify({ schema: "wgsextract.command-migration/1" }));
@@ -347,7 +348,7 @@ test("uninstall checks local Pixi manifests and keeps unrecognized state, help a
   mkdirSync(linked);
   symlinkSync(linked, path.join(envs, "gatk"), "junction");
   const personal = [path.join(envs, "README.txt"), path.join(state, "last-run.json"), path.join(help, "help-index.json"),
-    path.join(linked, "notes.txt"), path.join(app, "tmp", "notes.txt")];
+    path.join(linked, "notes.txt"), path.join(app, "tmp", "notes.txt"), path.join(app, "tmp", ".wgse-windows-install.json")];
   for (const file of personal) writeFileSync(file, "mine");
   const result = uninstall([]);
   assert.equal(result.status, 10, result.stdout + result.stderr);
@@ -361,6 +362,11 @@ test("uninstall stops the installed CLI before deleting its detached Python file
   const result = uninstall(items, { PYTHON_FILE: locked }, `
     function Get-CimInstance {
       [pscustomobject]@{ ProcessId = 12345; CommandLine = "python installed_cli.py launch $(Split-Path $env:TEST_MANIFEST)/app/.pixi/wgsextract-activation.json" }
+      $python = Join-Path (Split-Path $env:PYTHON_FILE) "python.exe"
+      $helper = "python.exe -m wgsextract_cli.server.plan_helper --serve"
+      [pscustomobject]@{ ProcessId = 12346; ExecutablePath = $python; CommandLine = $helper }
+      [pscustomobject]@{ ProcessId = 12347; ExecutablePath = $python; CommandLine = "python.exe my-script.py" }
+      [pscustomobject]@{ ProcessId = 12348; ExecutablePath = (Join-Path $env:USERPROFILE "python.exe"); CommandLine = $helper }
     }
     function Stop-Process {
       param($Id, [switch]$Force)
@@ -371,6 +377,8 @@ test("uninstall stops the installed CLI before deleting its detached Python file
   `);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /stopped before removal: 12345/);
+  assert.match(result.stdout, /stopped before removal: 12346/);
+  assert.doesNotMatch(result.stdout, /12347|12348/);
   assert.ok(!existsSync(base));
 });
 

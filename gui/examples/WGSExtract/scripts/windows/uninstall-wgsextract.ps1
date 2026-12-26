@@ -45,6 +45,19 @@ function Write-RemovalError([string]$Message, $ErrorRecord) {
     }
 }
 
+# The daemon's persistent preflight worker runs Python directly from the
+# detached environment. Its command line doesn't mention the app checkout.
+function Test-DetachedPreflightWorker($Process, [string]$RuntimePath) {
+    if (-not $Process.ExecutablePath -or
+        $Process.CommandLine -notmatch '\s-m\s+wgsextract_cli\.server\.plan_helper\s+--serve\s*$') { return $false }
+    $python = [IO.FileInfo]::new($Process.ExecutablePath)
+    $prefix = $python.Directory
+    if ($python.Name -ne "python.exe" -or $prefix.Name -ne "default" -or
+        $prefix.Parent.Name -ne "envs" -or -not $prefix.Parent.Parent.Parent -or
+        (Get-RecordedFolderKind $prefix.Parent.Parent.Parent.FullName) -ne "envs") { return $false }
+    return Test-AppEnvironment $prefix.FullName $RuntimePath
+}
+
 function Stop-RuntimeProcesses {
     param([Parameter(Mandatory = $true)][string]$RuntimePath)
 
@@ -52,11 +65,13 @@ function Stop-RuntimeProcesses {
     $processes = @(Get-CimInstance Win32_Process | Where-Object {
         $_.ProcessId -ne $PID -and $_.CommandLine -and (
             $_.CommandLine -like "*$RuntimePath*" -or
-            $_.CommandLine -like "*$escapedRuntime*"
+            $_.CommandLine -like "*$escapedRuntime*" -or
+            (Test-DetachedPreflightWorker $_ $RuntimePath)
         )
     })
     foreach ($process in $processes) {
-        Write-Host "Stopping WGS Extract runtime process $($process.Name) (PID $($process.ProcessId))."
+        $name = if ($process.CommandLine -match 'wgsextract_cli\.server\.plan_helper') { "preflight worker" } else { $process.Name }
+        Write-Host "Stopping WGS Extract runtime process $name (PID $($process.ProcessId))."
         Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
     }
     if ($processes.Count -gt 0) {
