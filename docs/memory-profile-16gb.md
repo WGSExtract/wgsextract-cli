@@ -55,9 +55,9 @@ whole reference, another 2.89 GiB here.
 For calling we supplied the same autosomal `--region` in both runs. There
 are no X or Y reads for sex inference. An explicit region uses one stream.
 On indexed whole genomes [bcftools](variants.md#bcftools-calling-and-consensus)
-can run contigs in parallel: allow 1 GiB per active worker plus 256 MiB.
-Four workers budget 4.25 GiB; eight already budget 8.25 GiB. Use
-`--no-parallel` or `-t 1` if needed. The earlier [35× M1 run](apple-silicon-16gb.md)
+can run contigs in parallel. The table used a flat 1 GiB per worker; the
+budget now [follows contig size](#bcftools-workers-and-contig-size), and
+calling runs as many workers as fit the available RAM. The earlier [35× M1 run](apple-silicon-16gb.md)
 peaked at 0.514 GiB for SNPs in 27.04 min and 0.305 GiB for indels in
 31.16 min (largest process). We compared ordered records without headers
 across settings and hosts: all 521,904 sorted alignments, 2,877 SNPs and
@@ -75,6 +75,60 @@ records on sequences missing from hs38 and no sample records. All 2,879
 annotated VCF records matched across hosts and settings. We ran
 `report make --input` on the slice with `--results` pointing at the run
 folders. A report with more completed analyses can use more memory.
+
+## bcftools workers and contig size
+
+**With 8–10 GiB free:** eight workers budget 3.7 GiB on hs38. Calling starts
+fewer workers when less is free, down to one stream. The calls are the same.
+
+On 2026-12-26 we measured `bcftools mpileup | bcftools call` on ARM Linux
+with bcftools 1.25 and the full hs38 FASTA. The input was a 1% slice of
+the public [HG002 NovaSeq 30× BAM](https://storage.googleapis.com/brain-genomics-public/research/sequencing/grch38/bam/novaseq/wgs_pcr_free/30x/HG002.novaseq.pcr-free.30x.dedup.grch38.bam):
+1.2 Mb of each autosome and chrX, 1 Mb of chrY, all of chrM, and four 100 kb
+windows in satellite repeats. It has 11,278,690 records. We removed the
+ALT contigs that hs38 lacks, and reads with mates on them. For ONT we called
+1 Mb of the [chr20:10–15 Mb slice](data/ont_hg002_manifest.json) at about 54×.
+
+`mpileup` keeps the whole sequence of its contig in RAM, one byte per base.
+The rest of the pipeline adds little, even in the satellite windows. We sampled the
+proportional set size (PSS) of the process tree every 50 ms, which counts
+shared pages once but can miss short peaks.
+
+| One pipeline | Sequence (MiB) | Peak PSS (MiB) | Beyond the sequence (MiB) |
+| --- | ---: | ---: | ---: |
+| chr1, SNPs or indels, with or without BAQ | 237 | 286–289 | 49–52 |
+| chr2 | 231 | 280–281 | 49–50 |
+| chr7 | 152 | 201–203 | 49–51 |
+| chr20 | 61 | 111–113 | 50–52 |
+| chr21 | 45 | 95–96 | 51 |
+| chrM | <1 | 50–51 | 50–51 |
+| chr1, chr2 and chr3 in one stream | 468 for the largest two | 519 | 51 |
+| chr20, ONT, with or without BAQ | 61 | 196–199 | 135–138 |
+| chr1, microarray markers | 237 | 292 | 55 |
+
+One stream keeps the previous contig too. The budget is 256 MiB per worker
+plus the sequences of the largest contigs that can run together (always at
+least two), plus 256 MiB for the CLI. The margin covers mimalloc, which used
+[up to 54 MiB more per process](hardware.md#bcftools-with-mimalloc), and other long reads.
+Without a reference index the budget stays at 1 GiB per worker.
+
+We then ran `call small` on the slice with `-t 8` under Linux memory caps:
+
+| Version and cap | Workers | Budget (GiB) | Peak PSS (GiB) | SNP wall (s) | Indel wall (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before, 2.4 GiB | 8 | 8.25, warned | 1.92 | 17.0 | 15.4 |
+| Now, 4 GiB | 8 | 3.69 | 1.93 | 15.0 | 13.7 |
+| Now, 2.4 GiB | 4 | 2.07 | 1.09 | 20.4 | 19.6 |
+| Before, 1.2 GiB | 8 | 8.25, warned | Killed, out of memory | – | – |
+| Now, 1.2 GiB | 1 | 0.96 | 0.55 | 57.1 | not run |
+
+Peaks are for SNPs. All completed runs, and one-thread controls, wrote the
+same 44,613 SNP or 8,676 indel records. The gVCF's 250,244 records also
+matched between eight and four workers. These are single runs on a shared
+computer. Memory follows contig size and not the number of reads, and the
+earlier 35× whole-genome run (0.514 GiB in its largest process) agrees with
+the one-stream row, but we have not repeated a whole genome with parallel
+workers.
 
 ## CPU alignment in stages on ARM Linux
 

@@ -14,6 +14,8 @@ to `--threads` workers when threads exceed 1. Sex/ploidy resolve once, and
 outputs concatenate in reference-index order before indexing.
 `--no-parallel`, `--threads 1`, explicit `--region`, unindexed inputs,
 multi-sample inputs or a different input/reference contig order use one stream.
+When RAM is short, calling runs fewer contigs at once, or one stream, and
+says so. The calls are the same.
 
 bcftools subsamples sites deeper than 255 bases with a per-process random
 stream. SNP calling finds deep stretches in worker pileups, recalls them
