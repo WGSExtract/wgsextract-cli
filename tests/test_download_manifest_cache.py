@@ -68,10 +68,13 @@ def test_reference_library_caches_tofu_fasta_hash_and_invalidates_on_edit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     download_manifest.clear_digest_cache()
+    monkeypatch.setattr(storage_placement, "local_write_notifications", lambda _: True)
     reflib = tmp_path / "reflib"
     fasta, manifest = _write_fasta_and_manifest(
         reflib / "genomes", "hg38.fa", b">chr1\nACGTACGT\n"
     )
+    # Windows cannot rule out open writable mappings.
+    unchanged_reads = [fasta] if sys.platform == "win32" else []
 
     calls: list[Path] = []
     real_file_digest = download_manifest.file_digest
@@ -92,54 +95,60 @@ def test_reference_library_caches_tofu_fasta_hash_and_invalidates_on_edit(
     assert calls == [fasta]
     assert any(w.code == "download_trust_on_first_use" for w in first_result.warnings)
 
-    # Second ReferenceLibrary construction hits cache (0 extra reads) and still warns.
+    # A second construction still warns, even on a cache hit.
+    calls.clear()
     second_result = CommandResult("test")
     with collecting(second_result):
         lib2 = ReferenceLibrary(str(reflib), None)
     assert lib2.fasta == str(fasta)
-    assert calls == [fasta]
+    assert calls == unchanged_reads
     assert any(w.code == "download_trust_on_first_use" for w in second_result.warnings)
 
     # Modifying content (different size) invalidates cache and detects corruption.
+    calls.clear()
     fasta.write_bytes(b">chr1\nACGTACGTAAAA\n")
     with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
         ReferenceLibrary(str(reflib), None)
-    assert len(calls) == 2
+    assert calls == [fasta]
 
-    # Restoring original bytes via atomic rename (new inode) re-hashes once, then caches.
+    # Restoring original bytes via atomic rename (new inode) requires a new hash.
+    calls.clear()
     staged = fasta.with_name("hg38.fa.new")
     staged.write_bytes(b">chr1\nACGTACGT\n")
     os.replace(staged, fasta)
     lib3 = ReferenceLibrary(str(reflib), None)
     assert lib3.fasta == str(fasta)
-    assert len(calls) == 3
+    assert calls == [fasta]
 
+    calls.clear()
     lib4 = ReferenceLibrary(str(reflib), None)
     assert lib4.fasta == str(fasta)
-    assert len(calls) == 3
+    assert calls == unchanged_reads
 
     # Same-size overwrite with shifted mtime invalidates cache and detects corruption.
+    calls.clear()
     st_before = fasta.stat()
     fasta.write_bytes(b">chr1\nTTTTTTTT\n")
     os.utime(fasta, ns=(st_before.st_atime_ns, st_before.st_mtime_ns + 2_000_000_000))
     with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
         ReferenceLibrary(str(reflib), None)
-    assert len(calls) == 4
+    assert calls == [fasta]
 
     # Manifest change is still checked even when the FASTA digest is cached.
+    calls.clear()
     fasta.write_bytes(b">chr1\nACGTACGT\n")
     ReferenceLibrary(str(reflib), None)
-    assert len(calls) == 5
+    assert calls == [fasta]
+    calls.clear()
     record = json.loads(manifest.read_text(encoding="utf-8"))
     record["sha256"] = "0" * 64
     manifest.write_text(json.dumps(record), encoding="utf-8")
     with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
         ReferenceLibrary(str(reflib), None)
-    # Digest came from cache; mismatch was still detected immediately.
-    assert len(calls) == 5
+    assert calls == unchanged_reads
 
 
-def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_invalidates_on_change_time(
+def test_digest_cache_bypasses_missing_identity_and_windows_even_with_change_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     download_manifest.clear_digest_cache()
@@ -211,9 +220,7 @@ def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_inval
         assert download_manifest.verify_if_recorded(fasta) is True
         assert digest_calls == 2
 
-    # 3. On Windows with ChangeTime available, cache hits when unchanged and
-    #    invalidates immediately when ChangeTime changes (even if size, mtime,
-    #    inode and st_ctime_ns are unchanged after an in-place overwrite).
+    # 3. Even a valid Windows ChangeTime can stay the same after a mapped write.
     download_manifest.clear_digest_cache()
     digest_calls = 0
     fake_change_time = 1000
@@ -224,18 +231,17 @@ def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_inval
 
         assert download_manifest.verify_if_recorded(fasta) is True
         assert download_manifest.verify_if_recorded(fasta) is True
-        assert digest_calls == 1
+        assert digest_calls == 2
 
         # In-place same-size edit with restored mtime; simulate Windows where
-        # st_ctime_ns (creation time) stays constant while ChangeTime advances.
+        # st_ctime_ns (creation time) and ChangeTime both stay constant.
         before = real_stat(fasta)
         with fasta.open("r+b") as fh:
             fh.seek(0)
             fh.write(b">chr1\nTTTTTTTT\n")
         os.utime(fasta, ns=(before.st_atime_ns, before.st_mtime_ns))
 
-        # Freeze stat's st_ctime_ns to creation time (like Windows) so only
-        # ChangeTime distinguishes the in-place overwrite.
+        # Freeze stat's st_ctime_ns to creation time (like Windows).
         def win_creation_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
             st = real_stat(path, *args, **kwargs)
             if Path(path).resolve() == fasta.resolve():
@@ -244,11 +250,9 @@ def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_inval
 
         patch.setattr(download_manifest.os, "stat", win_creation_stat)
         patch.setattr(download_manifest.os, "fstat", lambda _fd: before)
-        fake_change_time = 2000
-
         with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
             download_manifest.verify_if_recorded(fasta)
-        assert digest_calls == 2
+        assert digest_calls == 3
 
 
 def test_file_digest_and_verify_detect_file_replacement_mid_hash(
@@ -573,6 +577,37 @@ def test_native_exfat_download_verification(
     assert digest.call_count == 2
 
 
+@pytest.mark.parametrize("close_writer", [False, True], ids=["live", "closed"])
+def test_verify_if_recorded_rejects_a_write_through_an_existing_mapping(
+    tmp_path: Path, close_writer: bool
+) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    with fasta.open("r+b") as stream:
+        mapping = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_WRITE)
+    with mapping:
+        # Dirty the page before hashing. Linux may timestamp only the first write.
+        mapping[6] = ord("A")
+        assert download_manifest.verify_if_recorded(fasta)
+        mapping[6] = ord("T")
+        if close_writer:
+            mapping.close()
+        with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+            download_manifest.verify_if_recorded(fasta)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS mapped write flush")
+def test_failing_flush_prevents_reuse_of_a_cached_checksum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    digest = Mock(wraps=download_manifest.file_digest)
+    monkeypatch.setattr(download_manifest, "file_digest", digest)
+    assert download_manifest.verify_if_recorded(fasta)
+    monkeypatch.setattr(os, "fsync", Mock(side_effect=OSError("I/O")))
+    assert download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == 2
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux file leases")
 def test_coarse_time_digest_rejects_a_second_mapped_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -783,9 +818,7 @@ def test_exfat_watch_setup_failure_rehashes(
     exfat_download: tuple[Path, Mock], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fasta, digest = exfat_download
-    monkeypatch.setattr(
-        download_watch, "_flush_mapped_writes", Mock(side_effect=OSError("I/O"))
-    )
+    monkeypatch.setattr(os, "fsync", Mock(side_effect=OSError("I/O")))
     assert download_manifest.verify_if_recorded(fasta)
     assert download_manifest.verify_if_recorded(fasta)
     assert digest.call_count == 2
