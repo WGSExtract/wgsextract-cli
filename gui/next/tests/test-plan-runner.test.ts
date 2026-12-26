@@ -112,6 +112,41 @@ test("all 4 shipped scenario plans validate against the declarative schema and u
   assert.ok(aadrPlan.steps.some((step) => step.op === "microarray/make"));
 });
 
+/** Resolves the `{{workspace}}`, `{{outDir}}` and `{{input.*}}` templates a shipped plan's task step submits. */
+function shippedTaskParams(planId: string, stepId: string): Record<string, unknown> {
+  const { plan } = loadPlanFile(path.join(SHIPPED_PLANS_DIR, `${planId}.json`), { allowedRoot: SHIPPED_PLANS_DIR });
+  const step = plan.steps.find((item) => item.id === stepId);
+  assert.ok(step?.params, `${planId} must declare params for ${stepId}`);
+  const { values } = resolvePlanInputs(plan, {}, { workspace: "/workspace", outDir: "/workspace/out" });
+  return Object.fromEntries(
+    Object.entries(step.params).map(([key, value]) => [
+      key,
+      typeof value === "string"
+        ? value.replace(/\{\{input\.([\w.-]+)\}\}/g, (_match, name: string) => values[name] ?? "")
+        : value,
+    ])
+  );
+}
+
+test("the offline plan's MultiQC steps scan the folder its FastQC step writes to", () => {
+  const fastqcOut = shippedTaskParams("post-v063-mini-opt-in", "fastqc-for-aggregation").outdir;
+  // Without an output folder the CLI writes beside the FASTQ, where MultiQC does not look.
+  assert.equal(typeof fastqcOut, "string");
+  for (const stepId of ["offline-multiqc", "offline-multiqc-explicit-replace"]) {
+    const scanned = String(shippedTaskParams("post-v063-mini-opt-in", stepId).input);
+    const relative = path.posix.relative(scanned, String(fastqcOut));
+    assert.ok(!relative.startsWith(".."), `${stepId} scans ${scanned}, but FastQC writes to ${String(fastqcOut)}`);
+  }
+});
+
+test("the hg19 plan calls variants where the mini reference has a known ploidy", () => {
+  // The rebased mini reference has no confirmed build, so whole-reference calling refuses to choose a ploidy.
+  const planId = "fresh-install-default-hg19-test-genome";
+  const all = shippedTaskParams(planId, "call-variants");
+  assert.deepEqual([all.region, all.ploidy], ["20", "2"]);
+  assert.equal(shippedTaskParams(planId, "call-small-gatk").region, "20");
+});
+
 test("requiresNetwork defaults to false when omitted and promotes to true if any step requires network", () => {
   const defaultPlan = validatePlan(minimalValidPlan());
   assert.equal(defaultPlan.requiresNetwork, false);
