@@ -1243,9 +1243,9 @@ test("#2181: reads/convert clears r1/r2 when switching between uBAM input and FA
   );
 });
 
-test("#2161: both segment comparison samples select VCF sources only", () => {
-  assert.deepEqual(sourceFormats("qc/segments", "input"), ["VCF"]);
-  assert.deepEqual(sourceFormats("qc/segments", "input2"), ["VCF"]);
+test("#2161: both segment comparison samples select VCF or microarray sources", () => {
+  assert.deepEqual(sourceFormats("qc/segments", "input"), ["VCF", "RAW", "KIT"]);
+  assert.deepEqual(sourceFormats("qc/segments", "input2"), ["VCF", "RAW", "KIT"]);
 });
 
 test("#3074: listing and removing dense suffix-array files never offers a whole genome", () => {

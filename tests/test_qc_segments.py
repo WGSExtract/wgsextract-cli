@@ -376,7 +376,10 @@ def test_filled_inputs_mask_unresolved_present_records(
         calls_b: dict[tuple[str, int], tuple[str, str]],
         lengths: dict[str, int],
         settings: qc.QcSegmentsParams,
+        *,
+        varying_only: bool,
     ) -> tuple[list[Block], list[Segment]]:
+        assert not varying_only
         assert ("1", 10000) not in calls_a
         if "\tG\tA\t" in changed_row:
             assert ("1", 10000) not in calls_b

@@ -195,15 +195,18 @@ test("#2165: lineage/y engine help describes scoring, not a VEP cache", (t) => {
   assert.match(fieldHelp("engine", "annotate/vep") ?? "", /cache/i);
 });
 
-test("#2161: segment comparison labels its second input as a single-sample VCF in every locale", (t) => {
+test("#2161: segment comparison labels its second input as a VCF or microarray file in every locale", (t) => {
   const expected = {
-    en: "Second single-sample VCF",
-    de: "Zweite Einzelproben-VCF",
-    fr: "Deuxième VCF à échantillon unique",
-    "pt-BR": "Segundo VCF de amostra única",
+    en: "Second VCF or microarray file",
+    de: "Zweite VCF- oder Microarray-Datei",
+    fr: "Second fichier VCF ou microarray",
+    "pt-BR": "Segundo arquivo VCF ou de microarray",
   };
   withLocales(t, (locale) => {
     assert.equal(fieldLabel("input2", "qc/segments"), expected[locale]);
     assert.notEqual(fieldLabel("input2", "qc/segments"), fieldLabel("input2", "microarray/compare"));
+    // The shared help describes cFASTA comparison.
+    assert.ok(hasFieldLabel("min_cm", "qc/segments"), locale);
+    assert.doesNotMatch(fieldHelp("min_cm", "qc/segments") ?? "", /cFASTA/, locale);
   });
 });
