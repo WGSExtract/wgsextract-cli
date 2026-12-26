@@ -56,7 +56,11 @@ def reads_differently(paths: Iterable[Path]) -> bool:
     otherwise than a run of its own would."""
     if execution_context.current().accession_names:
         return False
-    return any(_names_by_accession(list(contig_names(path))) for path in paths)
+    return any(
+        _names_by_accession(list(contig_names(path)))
+        for path in paths
+        if _readable(path)
+    )
 
 
 def _names_by_accession(names: list[str]) -> bool:

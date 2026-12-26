@@ -33,7 +33,7 @@ from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
     get_bam_header,
     match_chromosome_name,
-    other_mitochondrion,
+    not_the_accession,
     vcf_index_chromosomes,
 )
 
@@ -455,7 +455,7 @@ def gvcf_to_haploid_fasta(
         or of_another_assembly(other, ref_contig, ref_lengths)
         or (
             accession_chromosome(ref_contig)
-            and other_mitochondrion(get_bam_header(vcf_path), other, ref_contig)
+            and not_the_accession(get_bam_header(vcf_path), other, ref_contig)
         )
     ):
         raise WGSExtractError(

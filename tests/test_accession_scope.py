@@ -9,8 +9,12 @@ import pytest
 
 from wgsextract_cli.commands.vcf import caller_ploidy
 from wgsextract_cli.core import chromosomes as c
-from wgsextract_cli.core import execution_context
-from wgsextract_cli.core.accession_scope import accession_scope, contig_names
+from wgsextract_cli.core import execution_context, read_scope
+from wgsextract_cli.core.accession_scope import (
+    accession_scope,
+    contig_names,
+    reads_differently,
+)
 from wgsextract_cli.core.variant_files import check_header_build
 
 GRCH38 = ["NC_000001.11", "NC_000023.11", "NC_012920.1"]
@@ -279,6 +283,19 @@ def test_a_step_is_not_resumed_when_its_input_is_read_differently(tmp_path):
     # The last run knows of its input only from the step, as with a file list.
     runs = [reran(a) for a in (both, both, alone, alone, {"extra": mixed})]
     assert runs == [True, False, True, False, True]
+
+
+def test_a_step_reads_names_only_with_permission(tmp_path, monkeypatch):
+    vcf = _vcf(tmp_path / "a.vcf", GRCH38)
+    with execution_context.bound(accession_names=False):
+        assert reads_differently([vcf])
+        with monkeypatch.context() as patch:
+            patch.setattr(read_scope, "may_follow", lambda _: False)
+            assert not reads_differently([vcf])
+        monkeypatch.setattr(
+            execution_context, "is_unapproved_online_only", lambda _: True
+        )
+        assert not reads_differently([vcf])
 
 
 def test_a_damaged_index_does_not_hide_the_declared_names(tmp_path):

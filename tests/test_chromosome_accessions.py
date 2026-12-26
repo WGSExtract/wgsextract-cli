@@ -22,6 +22,7 @@ from wgsextract_cli.core import (
     pgs_inputs,
     sample_workspace,
     sex_inference,
+    variant_files,
 )
 from wgsextract_cli.core.alignment.metadata import vcf_metadata_build_hint
 from wgsextract_cli.core.alignment.metrics import infer_sex_call, is_primary_contig
@@ -775,3 +776,45 @@ def test_the_rcrs_is_refused_for_chm13_known_only_by_chr2(length):
             "--ref",
             renames={"NC_012920.1": "chrM"},
         )
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        _header({"chrY": None}, "##assembly=GRCh37\n"),
+        _header({"chrY": None}, "##reference=file:///ref/GRCh37.fa\n"),
+        _header({"Y": None}, "##contig=<ID=1,assembly=GRCh37>\n"),
+        _header({"chr1": 249250621, "chrY": None}),
+        _header({"chrY": 59373566}),
+    ],
+)
+def test_a_vcf_of_another_build_is_refused_for_an_accession(
+    header, tmp_path, monkeypatch
+):
+    """Its ordinary chrY has no length, but the header still shows the build."""
+    for name in ("NC_000024.10", "CM000686.2"):
+        with pytest.raises(WGSExtractError, match="different reference"):
+            check_header_build(header, {name: 57227415}, "--ref")
+    vcf = tmp_path / "x.vcf"
+    columns = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    vcf.write_text(header + columns, encoding="utf-8", newline="\n")
+    monkeypatch.setattr(variant_files, "vcf_index_chromosomes", lambda _: [])
+    with pytest.raises(WGSExtractError, match="Reference build mismatch"):
+        variant_files.normalize_vcf_chromosomes(vcf, ["NC_000024.10"], tmp_path)
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        _header({"chrY": None}),
+        _header({"chrY": None}, "##assembly=GRCh38\n"),
+        # The contig's own length outweighs a leftover ##reference line.
+        _header({"chrY": 57227415}, "##reference=file:///ref/GRCh37.fa\n"),
+    ],
+)
+def test_a_vcf_of_the_same_or_an_unknown_build_is_accepted_for_an_accession(header):
+    check_header_build(header, {"NC_000024.10": 57227415}, "--ref")
+    # A reference with ordinary names may mix builds, so it isn't judged by name.
+    check_header_build(
+        _header({"chrY": None}, "##assembly=GRCh37\n"), {"chrY": 57227415}, "--ref"
+    )
