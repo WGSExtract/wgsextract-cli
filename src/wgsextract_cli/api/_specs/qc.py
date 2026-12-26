@@ -337,32 +337,55 @@ class QcContaminationParams(Params):
 
 @dataclass(frozen=True, kw_only=True)
 class QcSegmentsParams(Params):
-    """Compare two single-sample VCFs on a named local autosomal SNP panel.
+    """Find shared autosomal segments in two single-sample VCFs or microarray files.
 
-    Writes segments.tsv, blocks.tsv.gz and summary.json in a separate run
-    folder. Lengths are physical Mb, not genetic-map cM.
+    A VCF needs a named local SNP panel; two microarray files are compared at
+    the markers they share. Writes segments.tsv, blocks.tsv.gz and summary.json
+    in a separate run folder. Lengths are physical Mb with a linear cM
+    estimate, not genetic-map cM.
     """
 
     COMMAND = "qc segments"
 
-    input: Path = input_param("First single-sample VCF (same confirmed build).")
-    input2: Path = param(help="Second single-sample VCF.", path="file")
-    sites: Path = param(
-        help="Named local SNP sites VCF with build contig lengths.", path="file"
+    input: Path = input_param(
+        "First single-sample VCF or microarray file (same confirmed build)."
+    )
+    input2: Path = param(
+        help="Second single-sample VCF or microarray file.", path="file"
+    )
+    sites: Path | None = param(
+        None,
+        help="Named local SNP sites VCF with build contig lengths; required when an input is a VCF.",
+        path="file",
     )
     outdir: Path | None = outdir_param()
     min_snps: int = param(
         100, help="Minimum jointly called SNPs per segment (100).", minimum=1
     )
-    min_mb: float = param(
-        6.0, help="Minimum physical segment length in Mb (6).", minimum=0.000001
+    min_mb: float | None = param(
+        None,
+        help="Minimum physical segment length in Mb (6, or none with --min-cm).",
+        minimum=0.000001,
     )
-    block_size: int = param(100000, help="Block width in bases (100000).", minimum=1)
-    max_gap: int = param(
-        500000, help="Maximum gap between called sites in bases (500000).", minimum=1
+    min_cm: float | None = param(
+        None,
+        help="Minimum estimated segment length in cM, spread evenly along each chromosome.",
+        minimum=0.000001,
     )
-    hard_match_snps: int = param(
-        100, help="Matching SNPs needed for a hard shared block (100).", minimum=1
+    block_size: int | None = param(
+        None,
+        help="Block width in bases (100000; with a microarray file, sized to the shared markers).",
+        minimum=1,
+    )
+    max_gap: int | None = param(
+        None,
+        help="Maximum gap between called sites in bases (500000, or the block width if larger).",
+        minimum=1,
+    )
+    hard_match_snps: int | None = param(
+        None,
+        help="Matching SNPs needed for a hard shared block (100; with a microarray file, 30 that vary within the pair).",
+        minimum=1,
     )
     hard_mismatch_snps: int = param(
         2, help="Opposite homozygotes needed for a hard unshared block (2).", minimum=1
@@ -379,7 +402,7 @@ class QcSegmentsParams(Params):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if self.max_gap < self.block_size:
+        if self.max_gap is not None and self.max_gap < (self.block_size or 100_000):
             raise UsageError("--max-gap must be at least --block-size.")
         if self.hard_mismatch_rate > 1:
             raise UsageError("--hard-mismatch-rate must be at most 1.")

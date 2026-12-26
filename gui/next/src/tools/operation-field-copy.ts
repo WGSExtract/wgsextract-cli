@@ -331,7 +331,8 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     bin_size: ["next.data.field.bin-size", "next.data.field.cnv-bin-size-help"],
   },
   "qc/segments": {
-    input2: ["next.data.recipe.second-single-sample-vcf"],
+    input2: ["next.data.recipe.second-vcf-or-microarray-file"],
+    min_cm: ["next.data.field.min-cm"],
   },
   ...Object.fromEntries(
     ["health/panel/audit", "vcf/site-evidence"].map((op) => [
