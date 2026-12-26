@@ -51,6 +51,7 @@ from wgsextract_cli.core.atomic_output import (
     atomic_outputs_enabled,
     safe_output,
 )
+from wgsextract_cli.core.bgzf import has_bgzf_eof
 from wgsextract_cli.core.chunked_alignment import ChunkedAlignment
 from wgsextract_cli.core.command_messages.align import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -367,6 +368,11 @@ def _sort_and_mark_ultima(
                 )
             else:
                 run_command(mark)
+            if fmt != "CRAM" and not has_bgzf_eof(staged):
+                raise WGSExtractError(
+                    f"{gatk_tool} MarkDuplicates wrote an incomplete BAM: its BGZF "
+                    "end-of-file block is missing. Output was not published."
+                )
             Path(sorted_bam).unlink(missing_ok=True)
             if fmt == "CRAM" and not stream:
                 run_pipeline(

@@ -1,6 +1,6 @@
 ## Fixes
 
-- Aligning Ultima reads to CRAM with `rgatk`, or on Windows, now fails if the
-  temporary duplicate-marked BAM is cut short. It could report success for a CRAM
+- Aligning Ultima reads now fails if the BAM that GATK or `rgatk` writes is cut
+  short. It could report success for a BAM, or with `rgatk` or on Windows a CRAM,
   with reads missing
-  ([#3099, incomplete CRAM](https://github.com/WGSExtract/wgsextract-cli/issues/3099)).
+  ([#3099, incomplete alignments](https://github.com/WGSExtract/wgsextract-cli/issues/3099)).

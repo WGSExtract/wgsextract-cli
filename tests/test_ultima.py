@@ -51,6 +51,7 @@ def test_flow_markduplicates_windows_argv_uses_native_local_paths(monkeypatch):
     monkeypatch.setattr(paths, "sys", Namespace(platform="win32"))
     monkeypatch.setattr(backends, "get_tool_path", lambda _: "gatk")
     monkeypatch.setattr(backends, "run_pipeline", lambda *_a, **_k: None)
+    monkeypatch.setattr(backends, "has_bgzf_eof", lambda _: True)
     for module in (backends, alignment_output):
         monkeypatch.setattr(module, "run_command", lambda cmd: commands.append(cmd))
     monkeypatch.setattr(alignment_output, "run_sam_index", lambda *_a, **_k: None)
@@ -72,7 +73,7 @@ def test_flow_markduplicates_windows_argv_uses_native_local_paths(monkeypatch):
 
 @pytest.fixture
 def mark_flow_cram(tmp_path, monkeypatch):
-    """Sort and flow-mark a few Ultima duplicates into out/s_aligned.cram."""
+    """Sort and flow-mark a few Ultima duplicates into out/s_aligned.{cram,bam}."""
     from tests.htslib_helpers import write_fasta
     from wgsextract_cli.core import gatk_engines
     from wgsextract_cli.core.atomic_output import atomic_output_mode
@@ -97,13 +98,11 @@ def mark_flow_cram(tmp_path, monkeypatch):
     outdir.mkdir(exist_ok=True)
     work.mkdir()
     setup = align._AlignSetup("2", "16M", str(outdir), str(ref), "s", "reads.fq")
-    out = outdir / "s_aligned.cram"
 
-    def run(*, atomic: bool) -> Path:
+    def run(*, atomic: bool, fmt: str = "CRAM") -> Path:
+        out = outdir / f"s_aligned.{fmt.lower()}"
         with atomic_output_mode(atomic):
-            align._sort_and_mark_ultima(
-                [["cat", sam]], str(out), setup, "CRAM", str(work)
-            )
+            align._sort_and_mark_ultima([["cat", sam]], str(out), setup, fmt, str(work))
         return out
 
     return run
@@ -251,6 +250,34 @@ def test_3099_marked_bam_cut_short_publishes_nothing(
     assert {path: path.read_bytes() for path in outdir.iterdir()} == (
         previous_flow_outputs if atomic else {}
     )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake GATK is a script")
+@needs_tools("samtools")
+@pytest.mark.parametrize("atomic", [True, False])
+@pytest.mark.parametrize("dropped_blocks", [2, 1, 0])
+def test_3099_bam_output_cut_short_publishes_nothing(
+    tmp_path, mark_flow_cram, fake_gatk, dropped_blocks, atomic
+):
+    """GATK writes the output BAM itself; samtools index only warns if it's cut."""
+    fake_gatk(dropped_blocks=dropped_blocks)
+    outdir = tmp_path / "out"
+    previous = {
+        outdir / "s_aligned.bam": b"previous BAM",
+        outdir / "s_aligned.bam.bai": b"previous index",
+        outdir / "s_duplicate_metrics.txt": b"previous metrics",
+    }
+    for path, content in previous.items():
+        path.write_bytes(content)
+    if dropped_blocks:
+        with pytest.raises(WGSExtractError, match="end-of-file block"):
+            mark_flow_cram(atomic=atomic, fmt="BAM")
+        assert {path: path.read_bytes() for path in outdir.iterdir()} == (
+            previous if atomic else {}
+        )
+    else:
+        mark_flow_cram(atomic=atomic, fmt="BAM")
+        assert all(path.read_bytes() != old for path, old in previous.items())
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/fd")
