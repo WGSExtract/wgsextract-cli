@@ -23,6 +23,7 @@ from scripts._ci_select_constants import (
     _GLOBAL_BOOL_FLAGS,
     _GLOBAL_VALUE_FLAGS,
     _SAFE_PARSER_NON_BUILDER_EXPORTS,
+    APP_PACKAGE,
     APP_PREFIX,
     CHILD_COMMAND,
     CLI_HELPERS,
@@ -755,6 +756,37 @@ def _extract_groups_from_elts(
     return None
 
 
+def _literal_resource_anchors(
+    local: str,
+    parents: dict[ast.AST, ast.AST],
+    shadowed: set[str],
+    by_name: dict[str, list[ast.Name]],
+) -> set[str] | None:
+    """Return the application packages named in ``files("...")`` calls.
+
+    ``files`` imports its anchor, so a computed anchor, or any use other than a
+    direct call with one literal, could load any command: return None.
+    """
+    if local in shadowed:
+        return None
+    anchors: set[str] = set()
+    for use in by_name.get(local, ()):
+        call = parents.get(use)
+        if not (
+            isinstance(use.ctx, ast.Load)
+            and isinstance(call, ast.Call)
+            and call.func is use
+            and len(call.args) == 1
+            and not call.keywords
+            and isinstance(call.args[0], ast.Constant)
+            and isinstance(anchor := call.args[0].value, str)
+            and (anchor == APP_PACKAGE or anchor.startswith(APP_PREFIX))
+        ):
+            return None
+        anchors.add(anchor)
+    return anchors
+
+
 def _scan_cli_groups(
     name: str,
     package: str,
@@ -822,6 +854,7 @@ def _scan_cli_groups_inner(
     if dynamic_names:
         return None
     all_dyn_names = builtin_names | {"import_module", "__import__"}
+    resource_anchors: set[str] = set()
     for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -832,12 +865,19 @@ def _scan_cli_groups_inner(
                 node.module == "importlib"
                 or (node.module is not None and node.module.startswith("importlib."))
             ):
-                # files() imports only its anchor package, which runs no command;
-                # a CLI module named as the anchor is still rejected below.
-                if node.module != "importlib.resources" or any(
-                    alias.name not in {"files", "as_file"} for alias in node.names
-                ):
+                if node.module != "importlib.resources":
                     return None
+                for alias in node.names:
+                    if alias.name == "as_file":
+                        continue
+                    if alias.name != "files":
+                        return None
+                    anchors = _literal_resource_anchors(
+                        alias.asname or alias.name, parents, shadowed, by_name
+                    )
+                    if anchors is None:
+                        return None
+                    resource_anchors.update(anchors)
         elif isinstance(node, ast.Name) and node.id in all_dyn_names:
             return None
         elif isinstance(node, ast.Attribute) and node.attr in {
@@ -848,7 +888,8 @@ def _scan_cli_groups_inner(
 
     bound_funcs: dict[str, str] = {}
     bound_mods: dict[str, str] = {}
-    verified_boundaries: set[str] = set()
+    # ImportGraph also checks that each resource anchor is a known module.
+    verified_boundaries: set[str] = set(resource_anchors)
     touched_boundary = False
     has_boundary_string = False
 

@@ -210,7 +210,11 @@ class ImportGraph:
             # fail closed to ALL groups (None), never zero!
             actual_boundaries = self.edges_no_registry.get(mod, set()) & CLI_BOUNDARY
             verified_boundaries = set(scan.get("verified_cli_boundaries") or ())
-            if actual_boundaries - verified_boundaries:
+            if (
+                actual_boundaries - verified_boundaries
+                # The rest are importlib.resources anchors, which must exist.
+                or verified_boundaries - CLI_BOUNDARY - self.files.keys()
+            ):
                 self.module_cli_groups[mod] = None
                 continue
             # If any ancestor conftest.py overrides pytest's `monkeypatch` fixture
@@ -292,6 +296,31 @@ class ImportGraph:
                     existing = self.module_cli_groups[other_mod]
                     assert existing is not None
                     self.module_cli_groups[other_mod] = existing | extra
+        # A module's own scan can't see calls to an importlib.resources.files
+        # it re-exports, so whoever uses that name selects every group.
+        for mod, scan in self.scans.items():
+            if scan is None:
+                continue
+            resource_names = {
+                entry[1]
+                for entry in scan.get("module_exports", ())
+                if entry[0] == "from"
+                and entry[2] == "importlib.resources"
+                and entry[3] == "files"
+            }
+            if not resource_names:
+                continue
+            for other_mod, attrs in external_uses.get(mod, {}).items():
+                if (
+                    attrs is None
+                    or attrs & resource_names
+                    or any(
+                        a.startswith("__") and a not in _INERT_MODULE_DUNDERS
+                        for a in attrs
+                    )
+                ):
+                    self.module_cli_groups[other_mod] = None
+                    self.extra_cli_callers.add(other_mod)
 
     def _parse(self, file: Path) -> ast.Module:
         if self._parse_fn is not None:

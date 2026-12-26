@@ -3522,10 +3522,24 @@ def test_2606_annotation_chain_starts_only_annotate_commands() -> None:
     ("statement", "selected"),
     [
         ("from importlib.resources import files", False),
+        ('from importlib.resources import files; files("wgsextract_cli")', False),
+        (
+            "from importlib.resources import as_file, files as f; "
+            'f("wgsextract_cli.commands")',
+            False,
+        ),
         ("from importlib.resources import files, import_module", True),
         ("from importlib import resources", True),
         ("import importlib.resources", True),
         ('from importlib.resources import files; files("wgsextract_cli.main")', True),
+        # files() imports its anchor, so a computed one can load any command.
+        ("from importlib.resources import files; files(path)", True),
+        ("from importlib.resources import files; files()", True),
+        ("from importlib.resources import files; files(*path)", True),
+        ('from importlib.resources import files; files(anchor="wgsextract_cli")', True),
+        ("from importlib.resources import files; load = files", True),
+        ('from importlib.resources import files; files("tests.other")', True),
+        ('from importlib.resources import files; files("wgsextract_cli.gone")', True),
     ],
 )
 def test_2606_package_data_readers_keep_the_command_group(
@@ -3535,15 +3549,67 @@ def test_2606_package_data_readers_keep_the_command_group(
         tmp_path,
         {
             "tests/test_data.py": (
-                f"{statement}\n"
+                f'path = "wgsextract_cli"\n{statement}\n'
                 "from tests.cli_helpers import run_wgsextract\n"
                 'def test(): run_wgsextract("reads")\n'
-            )
+            ),
+            "src/wgsextract_cli/__init__.py": "",
+            "src/wgsextract_cli/commands/__init__.py": "",
         },
     )
     assert select_tests([f"{app}/commands/vcf.py"], repository=root) == (
         ["tests/test_data.py"] if selected else []
     )
+
+
+def test_2606_computed_package_data_anchor_selects_the_command_it_imports(
+    tmp_path: Path,
+) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_data.py": (
+                "from importlib.resources import files\n"
+                "from tests.cli_helpers import parse_wgsextract\n"
+                "def test():\n"
+                '    group = "vcf"\n'
+                '    files(f"wgsextract_cli.cli.registration.{group}")\n'
+                '    parse_wgsextract("reads", "sort")\n'
+            )
+        },
+    )
+    for group in ("reads", "vcf"):
+        assert select_tests(
+            [f"{app}/cli/registration/{group}.py"], repository=root
+        ) == ["tests/test_data.py"]
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        "from tests.data_helper import files\nfiles(path)",
+        "from tests import data_helper\ndata_helper.files(path)",
+        "from tests.data_helper import *\nfiles(path)",
+        'from tests import data_helper\ngetattr(data_helper, "files")(path)',
+    ],
+)
+def test_2606_reexported_package_data_reader_selects_every_group(
+    tmp_path: Path, use: str
+) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/data_helper.py": (
+                "from importlib.resources import files\n"
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def read(): run_wgsextract("reads")\n'
+            ),
+            "tests/test_data.py": f"path = input()\n{use}\n",
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_data.py"
+    ]
 
 
 @pytest.mark.parametrize(
