@@ -55,7 +55,10 @@ export async function continuePendingPrerequisites() {
     if (!pending) {
         return;
     }
-    if (pending.action.allowContinueWithoutPrerequisites) {
+    const canContinueWithoutInstalling =
+        Boolean(pending.action.allowContinueWithoutPrerequisites)
+        && pending.missing.every((item) => item.kind !== "reference" && item.kind !== "tool");
+    if (canContinueWithoutInstalling) {
         await runAction(pending.action, pending.context, pending.reference, {
             prerequisitesChecked: true,
             ...(pending.skipExistingCheck ? { skipExistingCheck: true } : {}),

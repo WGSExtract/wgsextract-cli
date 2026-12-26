@@ -1017,12 +1017,22 @@ def microarray_pack_installed(reflib_dir: str) -> bool:
         return False
     if read_scope.may_follow(marker) and marker.is_file():
         return True
-    # Existing installs prior to the marker file are valid when both subtrees contain files.
+    # Legacy installs prior to the marker file are valid only when templates and
+    # the complete required GRCh37/GRCh38 target + tabix index set are present.
     has_template = any(read_scope.may_follow(p) for p in templates_dir.rglob("*.csv"))
-    has_site = any(
-        read_scope.may_follow(p) for p in all_sites_dir.glob("*.tbi")
-    ) or any(read_scope.may_follow(p) for p in all_sites_dir.glob("*.tab.gz"))
-    return has_template and has_site
+    if not has_template:
+        return False
+    required_targets = (
+        all_sites_dir / "All_SNPs_hg19_ref.tab.gz",
+        all_sites_dir / "All_SNPs_hg38_ref.tab.gz",
+    )
+    return all(
+        read_scope.may_follow(t)
+        and t.is_file()
+        and read_scope.may_follow(Path(f"{t}.tbi"))
+        and Path(f"{t}.tbi").is_file()
+        for t in required_targets
+    )
 
 
 def install_microarray_pack(

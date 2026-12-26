@@ -1013,6 +1013,12 @@
               "role": "destructive",
               "iconName": "delete",
               "textIcon": "🗑️",
+              "confirm": {
+                "title": "Remove installed gnomAD release?",
+                "message": "This removes the selected gnomAD release (v{{row.release}}) from your reference library. You can download it again later.",
+                "confirmButtonTitle": "Remove",
+                "cancelButtonTitle": "Cancel"
+              },
               "rowOption": {
                 "key": "release",
                 "default": "2.1.1",
@@ -1088,6 +1094,12 @@
               "role": "destructive",
               "iconName": "delete",
               "textIcon": "🗑️",
+              "confirm": {
+                "title": "Remove installed CADD build?",
+                "message": "This removes the selected CADD build ({{row.build}}) from your reference library. You can download it again later.",
+                "confirmButtonTitle": "Remove",
+                "cancelButtonTitle": "Cancel"
+              },
               "rowOption": {
                 "key": "build",
                 "default": "hg38",
@@ -1163,6 +1175,12 @@
               "role": "destructive",
               "iconName": "delete",
               "textIcon": "🗑️",
+              "confirm": {
+                "title": "Remove installed GERP++ build?",
+                "message": "This removes the selected GERP++ build ({{row.build}}) from your reference library. You can download it again later.",
+                "confirmButtonTitle": "Remove",
+                "cancelButtonTitle": "Cancel"
+              },
               "rowOption": {
                 "key": "build",
                 "default": "hg38",
@@ -1238,6 +1256,12 @@
               "role": "destructive",
               "iconName": "delete",
               "textIcon": "🗑️",
+              "confirm": {
+                "title": "Remove installed PhyloP build?",
+                "message": "This removes the selected PhyloP build ({{row.build}}) from your reference library. You can download it again later.",
+                "confirmButtonTitle": "Remove",
+                "cancelButtonTitle": "Cancel"
+              },
               "rowOption": {
                 "key": "build",
                 "default": "hg38",

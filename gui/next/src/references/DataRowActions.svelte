@@ -338,17 +338,16 @@
     {/if}
   {:else if row.kind === "ancestry"}
     {@const reviewAncestry = () => review({ kind: "resource", id: "ancestry", label: row.name })}
-    {@const isUpdate = row.state === "update"}
-    {#if row.state === "missing" || isUpdate}
+    {#if row.state === "missing"}
       <div class="action-primary">
         <button
           type="button"
           class="utility-button"
           disabled={downloadBlocked}
-          aria-label={isUpdate ? r.update(row.name) : r.install(row.name)}
+          aria-label={r.install(row.name)}
           onclick={reviewAncestry}
         >
-          {isUpdate ? r.updateAction : installLabel}
+          {installLabel}
         </button>
       </div>
     {:else if canRemove}

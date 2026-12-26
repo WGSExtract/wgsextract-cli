@@ -554,13 +554,10 @@ def run_microarray_targets(params: _DataOp, *, delete: bool = False) -> None:
     reflib = _library(params.ref)
     if delete:
         _delete(
-            "microarray templates, targets, and AADR panels",
-            [
-                *library_removal.microarray_target_paths(reflib),
-                *library_removal.aadr_paths(reflib),
-            ],
-            [Path(reflib, "aadr")],
+            "microarray templates and targets",
+            library_removal.microarray_target_paths(reflib),
         )
+        run_aadr(params, delete=True)
         return
     if not microarray_pack_installed(reflib):
         if not install_microarray_pack(reflib, cancel_event=cancel_event()):

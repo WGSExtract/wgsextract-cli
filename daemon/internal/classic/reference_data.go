@@ -443,7 +443,7 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 		buildRefDataRow(refDataRowSpec{
 			id:             "annotation-vcf",
 			name:           "Microarray Templates & Targets",
-			installed:      isTruthy(asMap(details["annotationVcf"])["installed"]),
+			installed:      isTruthy(asMap(details["annotationVcf"])["installed"]) && (details["aadr"] == nil || isTruthy(asMap(details["aadr"])["installed"])),
 			version:        "Chip templates, targets & AADR v66.p1",
 			build:          "37 / 38 / T2T",
 			usedFor:        "Microarray RAW export, AADR (HO/1240K/2M), & VCF annotation (pre-installed; removable)",

@@ -18,7 +18,8 @@ export function renderPrerequisitesDialog(): string {
     return renderPrerequisitesModal(
         pending.missing,
         pending.stillMissing,
-        Boolean(pending.action.allowContinueWithoutPrerequisites),
+        Boolean(pending.action.allowContinueWithoutPrerequisites)
+            && pending.missing.every((item) => item.kind !== "reference" && item.kind !== "tool"),
     );
 }
 

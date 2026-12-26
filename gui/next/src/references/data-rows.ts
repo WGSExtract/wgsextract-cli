@@ -354,7 +354,32 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
         diskBytes: sizes["dbsnp-t2t"],
       });
     }
-    pushMulti("microarray-targets", r.microarray, false, r.sameScope);
+    const aadrState = managed.shared?.aadr;
+    const microarrayBuilds: DataBuildState[] = [
+      ...(["hg19", "hg38"] as const).map((buildKey) => ({
+        buildKey,
+        buildLabel: t.buildLabel[buildKey] ?? buildKey,
+        state: resourceState("microarray-targets", buildKey),
+      })),
+      ...(aadrState ? [{ buildKey: "aadr", buildLabel: r.aadr, state: aadrState }] : []),
+    ];
+    const microarrayJob = activeDataJob(jobs, "microarray-targets");
+    const microarrayMeta = datasetMetadata("microarray-targets");
+    rows.push({
+      kind: "managed",
+      id: "microarray-targets",
+      resourceId: "microarray-targets",
+      name: r.microarray,
+      build: `${t.buildLabel.hg19} / ${t.buildLabel.hg38}`,
+      scope: "multi",
+      builds: microarrayBuilds,
+      scopeNote: r.sameScope,
+      viewer: false,
+      state: microarrayJob ? "downloading" : combinedResourceState(microarrayBuilds.map((item) => item.state)),
+      activeJob: microarrayJob,
+      ...microarrayMeta,
+      diskBytes: sizes["microarray-targets"],
+    });
 
     pushMulti("ybrowse", r.ybrowse, false, r.ybrowseScope);
   }

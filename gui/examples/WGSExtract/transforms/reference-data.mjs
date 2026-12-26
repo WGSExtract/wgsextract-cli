@@ -236,7 +236,7 @@ export async function items(document) {
         row({
             id: "annotation-vcf",
             name: "Microarray Templates & Targets",
-            installed: Boolean(details.annotationVcf?.installed),
+            installed: Boolean(details.annotationVcf?.installed) && (details.aadr === undefined || Boolean(details.aadr?.installed)),
             updateAvailable: details.annotationVcf?.updateAvailable === true || details.aadr?.updateAvailable === true,
             version: "Chip templates, targets & AADR v66.p1",
             build: "37 / 38 / T2T",
