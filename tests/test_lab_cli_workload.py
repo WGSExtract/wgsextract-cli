@@ -12,7 +12,9 @@ from pathlib import Path
 import pytest
 
 from scripts.installlab.oracle import EXPECTED_FAILURES, WORKLOAD_STEPS
-from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
+from tests.bootstrap_fixtures import (
+    fake_bootstrap_downloads as fake_bootstrap_downloads,
+)
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.microarray.outputs import template_search_roots
@@ -119,7 +121,7 @@ def test_workload_y_declares_the_rebased_fixture_build(workload):
 
 
 def test_workload_bootstrap_makes_vendor_templates_discoverable(
-    workload, monkeypatch, fake_aadr_download
+    workload, monkeypatch, fake_bootstrap_downloads
 ):
     tmp_path = workload.root
     parser, base = build_parser(lazy=True)

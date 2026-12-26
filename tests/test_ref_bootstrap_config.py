@@ -4,7 +4,9 @@ import sys
 import threading
 from pathlib import Path
 
-from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
+from tests.bootstrap_fixtures import (
+    fake_bootstrap_downloads as fake_bootstrap_downloads,
+)
 from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.core import config, constants
@@ -52,7 +54,7 @@ def test_1213_cancelled_bootstrap_does_not_retry(tmp_path, monkeypatch):
 
 
 def test_bootstrap_saves_reference_library_only_when_opted_in(
-    tmp_path, monkeypatch, fake_aadr_download
+    tmp_path, monkeypatch, fake_bootstrap_downloads
 ):
     config_path = tmp_path / "config.toml"
     reflib = tmp_path / "reference"
@@ -76,7 +78,7 @@ def test_bootstrap_saves_reference_library_only_when_opted_in(
 
 
 def test_bootstrap_keeps_existing_reference_library(
-    tmp_path, monkeypatch, fake_aadr_download
+    tmp_path, monkeypatch, fake_bootstrap_downloads
 ):
     config_path = tmp_path / "config.toml"
     existing_reflib = tmp_path / "existing-reference"
@@ -96,7 +98,7 @@ def test_bootstrap_keeps_existing_reference_library(
 
 
 def test_2194_bootstrap_under_server_job_never_saves_config(
-    tmp_path, monkeypatch, fake_aadr_download
+    tmp_path, monkeypatch, fake_bootstrap_downloads
 ):
     from wgsextract_cli.core import execution_context
 
@@ -118,7 +120,7 @@ def test_2194_bootstrap_under_server_job_never_saves_config(
 
 
 def test_1087_gui_bootstrap_uses_library_not_last_selected_fasta(
-    tmp_path, monkeypatch, fake_aadr_download
+    tmp_path, monkeypatch, fake_bootstrap_downloads
 ):
     workspace = tmp_path / "users"
     workspace.mkdir()

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts._ci_select_ast import (
+    _IMPORTS,
     _bound_literal_attrs,
     _call_argument,
     _dotted_chain_attrs,
@@ -19,6 +20,7 @@ from scripts._ci_select_ast import (
     _is_module_level,
     _is_non_name_rebind,
     _lazy_export_table,
+    _nodes_of,
     _runtime_nodes_and_parents,
     _top_level_defined_names,
 )
@@ -47,6 +49,10 @@ from scripts._ci_select_verifiers import (
     _is_verified_vcf_cli_helpers,
 )
 from scripts.ci_scan_cache import digest, shared_entries
+
+_SCANNED = _IMPORTS | frozenset(
+    {ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call, ast.List, ast.Tuple}
+)
 
 _SCANNER_MODULES = (
     "_ci_select_constants.py",
@@ -476,7 +482,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     dynamic_names: set[str] = {"import_module"} if name == _SCRIPT else set()
     run_names = {"run_module"} if name == _SCRIPT else set()
     lazy_names = {"command_handler"}
-    for node in nodes:
+    for node in _nodes_of(nodes, _IMPORTS):
         if (
             name == _SCRIPT
             and isinstance(node, ast.ImportFrom)
@@ -506,7 +512,7 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 if alias.name == "command_handler"
             )
     embedded_cli = False
-    for node in nodes:
+    for node in _nodes_of(nodes, _SCANNED):
         if isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call)):
             for kind, value in _embedded_ops(node, parents, names_by_id, fragments):
                 if kind in {"statement", "import", "reference"} and (
