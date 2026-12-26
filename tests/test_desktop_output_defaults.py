@@ -3,7 +3,9 @@
 import json
 import re
 import shutil
+import socket
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -26,12 +28,11 @@ BOOTSTRAP_RETURNED = "WGSE test: Windows bootstrap returned"
 
 
 def _windows_bootstrap_stage(stderr: bytes | str | None) -> str:
-    # Windows collects text again after killing the process; POSIX attaches bytes.
     if isinstance(stderr, bytes):
         stderr = stderr.decode("utf-8", errors="replace")
     lines = (stderr or "").splitlines()
     if BOOTSTRAP_RETURNED in lines:
-        return "after the bootstrap returned (process exit or output capture)"
+        return "after the bootstrap returned (PowerShell exit)"
     if BOOTSTRAP_STARTED in lines:
         return "inside the bootstrap script"
     return "before the bootstrap was entered (PowerShell startup)"
@@ -45,13 +46,13 @@ def _windows_bootstrap_stage(stderr: bytes | str | None) -> str:
         (
             b"WGSE test: Windows bootstrap started\r\n"
             b"WGSE test: Windows bootstrap returned\r\n",
-            "process exit or output capture",
+            "PowerShell exit",
         ),
         ("WGSE test: Windows bootstrap started\n", "inside the bootstrap script"),
         (
             "WGSE test: Windows bootstrap started\n"
             "WGSE test: Windows bootstrap returned\n",
-            "process exit or output capture",
+            "PowerShell exit",
         ),
     ],
 )
@@ -59,6 +60,56 @@ def test_2801_bootstrap_timeout_reports_last_completed_stage(
     stderr: bytes | str | None, stage: str
 ) -> None:
     assert stage in _windows_bootstrap_stage(stderr)
+
+
+def _run_windows_bootstrap(
+    command: list[str], tmp_path: Path, *, timeout: float = 90
+) -> subprocess.CompletedProcess[str]:
+    out_path = tmp_path / "bootstrap.stdout"
+    err_path = tmp_path / "bootstrap.stderr"
+    try:
+        # Wait for PowerShell itself, not for EOF from every inherited handle.
+        with out_path.open("wb") as stdout, err_path.open("wb") as stderr:
+            result = subprocess.run(
+                command, stdout=stdout, stderr=stderr, timeout=timeout, check=False
+            )
+    except subprocess.TimeoutExpired as exc:
+        exc.output = out_path.read_bytes()
+        exc.stderr = err_path.read_bytes()
+        exc.add_note(f"Windows bootstrap: {_windows_bootstrap_stage(exc.stderr)}.")
+        exc.add_note(f"stdout: {exc.stdout!r}\nstderr: {exc.stderr!r}")
+        raise
+    bootstrap = subprocess.CompletedProcess(
+        command,
+        result.returncode,
+        out_path.read_text(encoding="utf-8"),
+        err_path.read_text(encoding="utf-8"),
+    )
+    bootstrap.check_returncode()
+    return bootstrap
+
+
+def test_2801_bootstrap_does_not_wait_for_inherited_output_handles(
+    tmp_path: Path,
+) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as gate:
+        gate.settimeout(30)
+        hold = (
+            "import socket\n"
+            f"with socket.create_connection({gate.getsockname()!r}, timeout=30) as gate:\n"
+            "    gate.recv(1)\n"
+        )
+        launcher = (
+            "import subprocess, sys\n"
+            f"subprocess.Popen([sys.executable, '-S', '-c', {hold!r}], "
+            "stdout=sys.stdout, stderr=sys.stderr)\n"
+            "print('bootstrap output')\n"
+        )
+        bootstrap = _run_windows_bootstrap(
+            [sys.executable, "-S", "-c", launcher], tmp_path, timeout=15
+        )
+        with gate.accept()[0]:
+            assert bootstrap.stdout == "bootstrap output\n"
 
 
 def test_desktop_does_not_inject_workspace_output_defaults():
@@ -135,20 +186,16 @@ def test_first_run_output_settings_keep_the_unset_sentinel(
     monkeypatch.setenv("WGSEXTRACT_GUI_CONFIG_PATH", str(config))
     monkeypatch.setenv("WGSEXTRACT_GUI_USERS_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("WGSEXTRACT_GUI_BUNDLE_WORKSPACE", str(tmp_path / "app"))
-    try:
+    if platform == "posix":
         bootstrap = subprocess.run(
             command,
             check=True,
             capture_output=True,
             encoding="utf-8",
-            timeout=90 if platform == "windows" else 30,
+            timeout=30,
         )
-    except subprocess.TimeoutExpired as exc:
-        if platform == "windows":
-            exc.add_note(f"Windows bootstrap: {_windows_bootstrap_stage(exc.stderr)}.")
-            exc.add_note(f"stdout: {exc.stdout!r}\nstderr: {exc.stderr!r}")
-        raise
-    if platform == "windows":
+    else:
+        bootstrap = _run_windows_bootstrap(command, tmp_path)
         lines = bootstrap.stderr.splitlines()
         assert BOOTSTRAP_STARTED in lines
         assert BOOTSTRAP_RETURNED in lines
