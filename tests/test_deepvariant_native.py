@@ -775,6 +775,76 @@ def test_linux_without_weights_set_keeps_googles_image_719(linux_native, monkeyp
     }
 
 
+@pytest.fixture
+def arm64_native(linux_native, arm64):
+    """Linux ARM64 with the CPU-only wgse-deepvariant on PATH, its weights, and
+    the native Docker image too."""
+    arm64.deepvariant.set_native_version("0.4.2", "CPU only")
+    return arm64
+
+
+def _backend(dv, **options):
+    params = VcfDeepvariantParams(input=Path(dv.sample.bam), **options)
+    items = deepvariant_items(params, dv.sample.ref)
+    (backend,) = [item for item in items if item.kind == "backend"]
+    return backend
+
+
+def test_3021_linux_arm64_prefers_the_installed_native_build(arm64_native):
+    dv = arm64_native
+    call(dv, "--reference-evidence", "gvcf")
+    assert dv.docker.runs() == []
+    assert dv.deepvariant.stages() == STAGES
+    inference = native_inference(dv)
+    assert (inference["inference_backend"], inference["cpu_threads"]) == ("cpu", "4")
+    assert vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
+    backend = _backend(dv)
+    assert (backend.name, backend.status, backend.version) == (
+        "wgse-deepvariant",
+        RUNNABLE,
+        "0.4.2",
+    )
+
+
+@pytest.mark.parametrize("reason", ["off", "no weights", "not installed"])
+def test_3021_linux_arm64_falls_back_to_the_image(arm64_native, monkeypatch, reason):
+    dv = arm64_native
+    if reason == "off":
+        monkeypatch.setitem(deepvariant.settings, "deepvariant_native", "off")
+    elif reason == "no weights":
+        monkeypatch.setitem(deepvariant.settings, "deepvariant_weights", None)
+    else:
+        for tool in dv.deepvariant.native_bin.iterdir():
+            tool.unlink()
+        clear_tool_caches()
+    call(dv)
+    assert dv.deepvariant.runs("wgse-deepvariant run") == []
+    assert {r["image"] for r in dv.docker.runs()} == {deepvariant.DEFAULT_ARM64_IMAGE}
+    assert _backend(dv).name == "DeepVariant native ARM64 image"
+
+
+def test_3021_linux_arm64_refuses_an_older_native_build(arm64_native):
+    arm64_native.deepvariant.set_native_version("0.4.1", "CPU only")
+    with pytest.raises(WGSExtractError, match="0.4.1 is too old; 0.4.2") as error:
+        call(arm64_native)
+    assert "README.md#linux-arm64-cpu-package" in str(error.value)
+    assert "pixi install -e deepvariant" not in str(error.value)
+    assert arm64_native.deepvariant.stages() == []
+    assert arm64_native.docker.runs() == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [["--model-type", "ONT_R104"], ["--wes"], ["--checkpoint", "custom.ckpt"]],
+    ids=["ont", "wes", "checkpoint"],
+)
+def test_3021_linux_arm64_native_build_adds_no_models(arm64_native, options):
+    with pytest.raises(WGSExtractError, match="not qualified on ARM64"):
+        call(arm64_native, *options)
+    assert arm64_native.deepvariant.stages() == []
+    assert arm64_native.docker.runs() == []
+
+
 def test_linux_refuses_the_apple_silicon_only_wgse_deepvariant_719(linux_native):
     linux_native.deepvariant.set_native_version("0.1.0")
     with pytest.raises(WGSExtractError, match="0.1.0 is too old"):

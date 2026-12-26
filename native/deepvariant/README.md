@@ -554,10 +554,22 @@ pixi exec -c "file://$PWD/out/conda" -c conda-forge -c bioconda \
   -- bash -c 'bash native/deepvariant/tests/smoke.sh "$(command -v wgse-deepvariant)" out/weights out/smoke-arm64'
 ```
 
-The [ARM64 recipe](../../packaging/arm64/onnxruntime/README.md) builds a
-private ONNX Runtime library with KleidiAI. The CLI and Docker defaults are
-unchanged. A direct CMake build still uses the ORT supplied by the caller.
+To call with it from WGS Extract, put it on `PATH`:
 
+```bash
+pixi global install -c "file://$PWD/out/conda" -c conda-forge -c bioconda \
+  'wgse-deepvariant==0.4.2=linuxaarch64_cpu_wgse_0'
+```
+
+Then set `deepvariant_weights` in `config.toml` to the weights folder.
+`call small --caller deepvariant` uses the package (0.4.2 or later) for the WGS
+model from then on; `deepvariant_native = "off"` goes back to the
+[Docker image](../../docs/deepvariant-arm64.md#docker-image). The CLI refuses
+ONT reads on Linux ARM64, though the package can run that model.
+
+The [ARM64 recipe](../../packaging/arm64/onnxruntime/README.md) builds a
+private ONNX Runtime library with KleidiAI. A direct CMake build still uses the
+ORT supplied by the caller.
 
 ## Installing
 

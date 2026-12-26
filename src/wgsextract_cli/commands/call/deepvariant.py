@@ -452,7 +452,8 @@ def _native_model(path: str, model_type: str, checkpoint: str | None) -> bool:
     """Whether wgse-deepvariant at ``path`` calls with this model here. On a
     Mac or Windows, where Google's image can't run, the others are refused; on
     Linux they run in the image (or Parabricks) as before, as do models the
-    installed build predates."""
+    installed build predates. The Linux ARM64 image refuses the same models as
+    the native build."""
     if not checkpoint and model_type in native_deepvariant.models():
         return native_deepvariant.qualified(path, model_type)
     if native_deepvariant.native_only():
