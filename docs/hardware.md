@@ -213,15 +213,13 @@ See [measured memory and time](memory-profile-16gb.md#compact-bwa-mem3).
 
 ### bwa-mem3 on Linux
 
-[bwa-mem3](https://github.com/fg-labs/bwa-mem3) writes bwa's exact
-records with `--compat=bwa-mem` and bwa-mem2's with `--compat=bwa-mem2`, from
-bwa-mem2's index without its `.0123` file, several times faster. Bioconda's
-build needs a newer htslib than the default environment's samtools, so it has
-its own environment; install it with `pixi install --locked -e bwa-mem3` (Linux
-and macOS). On Linux, when it is installed and the reference has bwa-mem2's
-index, `reads align` and `reads realign` run it in place of bwa, under the same
-memory rules as `wgse-bwa-mem3` on
-a Mac ([Apple Silicon](#apple-silicon-metal)): its pipeline must
+[bwa-mem3](https://github.com/fg-labs/bwa-mem3) writes bwa's records with
+`--compat=bwa-mem`, from bwa-mem2's index without its `.0123` file, several
+times faster. Bioconda's 0.19.0 build has its own environment; install it
+with `pixi install --locked -e bwa-mem3` (Linux and macOS). On Linux, when it
+is installed and the reference has bwa-mem2's index, `reads align` and
+`reads realign` run it in place of bwa, under the same memory rules as
+`wgse-bwa-mem3` on a Mac ([Apple Silicon](#apple-silicon-metal)): its pipeline must
 fit the RAM available, so on 16 GB computers bwa usually runs. It doesn't run in
 bwa-mem2's place because it can misplace reads near the start of the first
 reference sequence; `wgse-bwa-mem3` 0.4.2 or later does. Ultima reads keep
@@ -245,9 +243,10 @@ Peak memory was 14.7 GiB with bwa-mem3, against 6.6 GiB with bwa and 18.7 GiB
 with bwa-mem2. The `Linux bwa-mem3 parity` workflow checks Bioconda's build
 against bwa's and bwa-mem2's records on GitHub's x86-64 and ARM64 runners.
 
-Bioconda's x86-64 bwa-mem3 0.16.0 crashes at startup (in its bundled
+Bioconda's older x86-64 bwa-mem3 0.16.0 can crash at startup (in its bundled
 allocator) on glibc 2.44, as on current Arch Linux; it ran on Ubuntu 24.04's
-glibc 2.39 (#727). The CLI's version check catches that: standing in, it warns
+glibc 2.39 (#727). Upstream 0.19.0 includes an allocator fix. The CLI's
+version check still catches unusable builds: standing in, it warns
 (`native_aligner_unusable`, naming the crash and the computer's glibc) and bwa
 or bwa-mem2 aligns; `--aligner bwa-mem3` and `--fast` stop before aligning
 with an error that says so.

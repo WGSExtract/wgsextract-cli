@@ -41,7 +41,7 @@ environments:
     - url: https://conda.anaconda.org/bioconda/
     packages:
       linux-64:
-      - conda: https://conda.anaconda.org/bioconda/linux-64/bwa-mem3-0.16.0-h8d53bd0_0.conda
+      - conda: https://conda.anaconda.org/bioconda/linux-64/bwa-mem3-0.19.0-h8d53bd0_0.conda
       - conda: https://conda.anaconda.org/bioconda/linux-64/htslib-1.25-ha79157c_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-8_kmp_llvm.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/bzip2-1.0.8-hda65f42_10.conda
@@ -69,7 +69,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       linux-aarch64:
-      - conda: https://conda.anaconda.org/bioconda/linux-aarch64/bwa-mem3-0.16.0-h9200417_0.conda
+      - conda: https://conda.anaconda.org/bioconda/linux-aarch64/bwa-mem3-0.19.0-h9200417_0.conda
       - conda: https://conda.anaconda.org/bioconda/linux-aarch64/htslib-1.25-h190289e_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/_openmp_mutex-4.5-8_kmp_llvm.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/bzip2-1.0.8-h4777abc_10.conda
@@ -97,7 +97,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/zstd-1.6.0-hb4c5c4e_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       osx-64:
-      - conda: https://conda.anaconda.org/bioconda/osx-64/bwa-mem3-0.16.0-hd2f016f_0.conda
+      - conda: https://conda.anaconda.org/bioconda/osx-64/bwa-mem3-0.19.0-hd2f016f_0.conda
       - conda: https://conda.anaconda.org/bioconda/osx-64/htslib-1.25-h73339c1_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/bzip2-1.0.8-h374f1ed_10.conda
@@ -116,12 +116,12 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/libssh2-1.11.1-h1139c78_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/libzlib-1.3.2-ha1762fc_4.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/llvm-openmp-23.1.7-h6158462_0.conda
-      - conda: https://conda.anaconda.org/conda-forge/osx-64/mimalloc-3.6.1-h484783a_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-64/mimalloc-3.7.2-hf13e644_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/ncurses-6.6-hcc0dc9a_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/openssl-4.1.1-hcf23c39_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstd-1.6.0-h7710f1d_0.conda
       osx-arm64:
-      - conda: https://conda.anaconda.org/bioconda/osx-arm64/bwa-mem3-0.16.0-he4003fd_0.conda
+      - conda: https://conda.anaconda.org/bioconda/osx-arm64/bwa-mem3-0.19.0-he4003fd_0.conda
       - conda: https://conda.anaconda.org/bioconda/osx-arm64/htslib-1.25-hd3c6ec9_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/bzip2-1.0.8-h4e30115_10.conda
@@ -140,7 +140,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libssh2-1.11.1-h71ff832_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/libzlib-1.3.2-hd9a3630_4.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/llvm-openmp-23.1.7-ha11b98b_0.conda
-      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/mimalloc-3.6.1-ha89b795_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/mimalloc-3.7.2-hea3bae8_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/ncurses-6.6-he64c551_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/openssl-4.1.1-hbc83236_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.6.0-hc9dc16f_0.conda
@@ -11132,9 +11132,9 @@ packages:
     - bwa-mem2 >=2.3,<3.0a0
   size: 3139099
   timestamp: 1751493038078
-- conda: https://conda.anaconda.org/bioconda/linux-64/bwa-mem3-0.16.0-h8d53bd0_0.conda
-  sha256: 27f8517c7fd4a01f233c804cbcb93905fbe65eadee94b07a12c4db91d1d5bb5c
-  md5: 06ad30c15183aed3f027c85bf4cb62b2
+- conda: https://conda.anaconda.org/bioconda/linux-64/bwa-mem3-0.19.0-h8d53bd0_0.conda
+  sha256: 64a2de61a44a4a2d4b27230dc97875f5557be036fac1fd0df0091a5d9d17e58a
+  md5: bbb972f3f1b91a2b1648da54de547888
   depends:
   - __glibc >=2.17,<3.0.a0
   - _openmp_mutex * *_llvm
@@ -11143,17 +11143,17 @@ packages:
   - htslib >=1.25,<1.26.0a0
   - libgcc >=15
   - libsais >=2.10.4,<3
-  - libsais >=2.12.0,<3.0a0
+  - libsais >=2.12.2,<3.0a0
   - libstdcxx >=15
   - libzlib >=1.3.2,<2.0a0
-  - llvm-openmp >=23.1.4
+  - llvm-openmp >=23.1.7
   license: MIT AND Apache-2.0 AND Zlib
   license_family: MIT
   run_exports:
     weak:
-    - bwa-mem3 >=0.16.0,<1.0a0
-  size: 2306287
-  timestamp: 1793601053589
+    - bwa-mem3 >=0.19.0,<1.0a0
+  size: 4046115
+  timestamp: 1797292954391
 - conda: https://conda.anaconda.org/bioconda/linux-64/clair3-2.0.5-py311hbc58adc_0.conda
   sha256: ea6004647d1ea8edc5125efe35424114e750d09ef0d9e180f867a58c2c0c110d
   md5: 176fdecd814b8e41443da873f93200e7
@@ -12684,9 +12684,9 @@ packages:
     - bwa-mem2 >=2.3,<3.0a0
   size: 654383
   timestamp: 1751492771129
-- conda: https://conda.anaconda.org/bioconda/linux-aarch64/bwa-mem3-0.16.0-h9200417_0.conda
-  sha256: 249fb5b1b65813e35beb9c961ff6415b6e8ad0edb3c92d78a568435f022b7ed5
-  md5: 8472e56ac58ed4814a34233ff000f9f2
+- conda: https://conda.anaconda.org/bioconda/linux-aarch64/bwa-mem3-0.19.0-h9200417_0.conda
+  sha256: ebc3d57b9d831f96fe11c98f1e2bd05577488e7c7e55357f1b99e567127a346e
+  md5: 8cd9e9bc4ee6a125f686530b05a67266
   depends:
   - _openmp_mutex * *_llvm
   - _openmp_mutex >=4.5
@@ -12694,17 +12694,17 @@ packages:
   - htslib >=1.25,<1.26.0a0
   - libgcc >=15
   - libsais >=2.10.4,<3
-  - libsais >=2.12.0,<3.0a0
+  - libsais >=2.12.2,<3.0a0
   - libstdcxx >=15
   - libzlib >=1.3.2,<2.0a0
-  - llvm-openmp >=23.1.4
+  - llvm-openmp >=23.1.7
   license: MIT AND Apache-2.0 AND Zlib
   license_family: MIT
   run_exports:
     weak:
-    - bwa-mem3 >=0.16.0,<1.0a0
-  size: 2236965
-  timestamp: 1793600705175
+    - bwa-mem3 >=0.19.0,<1.0a0
+  size: 3516328
+  timestamp: 1797292606840
 - conda: https://conda.anaconda.org/bioconda/linux-aarch64/clair3-2.0.6-py311hd08e9f5_0.conda
   sha256: b17627991753673cb943dced07862ba0ca50978919c8cfd9868861c8d614c46c
   md5: 16976d68bc796953849c07b289dcaf09
@@ -15269,9 +15269,9 @@ packages:
     - bwa-mem2 >=2.3,<3.0a0
   size: 728883
   timestamp: 1751493746148
-- conda: https://conda.anaconda.org/bioconda/osx-64/bwa-mem3-0.16.0-hd2f016f_0.conda
-  sha256: 2474877d4b216aa2ecf895536ae01fb5e3512b8f2610b9cf1606306b299b7825
-  md5: 3a87c57425ca9945c397092a28ef57e9
+- conda: https://conda.anaconda.org/bioconda/osx-64/bwa-mem3-0.19.0-hd2f016f_0.conda
+  sha256: 5f81b0a46c3b742bb5ede625c980c2657d4c60585c4fc7b56de37a091e4a16f0
+  md5: c5e9a48e73f10a1be655ca87ea6177e8
   depends:
   - __osx >=10.13
   - htslib >=1.21,<2
@@ -15282,14 +15282,14 @@ packages:
   - libzlib >=1.3.2,<2.0a0
   - llvm-openmp >=19.1.7
   - mimalloc >=3.3,<4
-  - mimalloc >=3.6.1,<3.6.2.0a0
+  - mimalloc >=3.7.2,<3.7.3.0a0
   license: MIT AND Apache-2.0 AND Zlib
   license_family: MIT
   run_exports:
     weak:
-    - bwa-mem3 >=0.16.0,<1.0a0
-  size: 766195
-  timestamp: 1793602279077
+    - bwa-mem3 >=0.19.0,<1.0a0
+  size: 1258013
+  timestamp: 1797293815823
 - conda: https://conda.anaconda.org/bioconda/osx-64/clustalo-1.2.4-h5eaf441_10.conda
   sha256: 91e4a8abb0f95da4b30d7c72437efa03eaaa4b590f9697c167aca056387005a7
   md5: 78d846c2ab32e37b6ee89913b64a2147
@@ -16573,9 +16573,9 @@ packages:
     - bwa-mem2 >=2.3,<3.0a0
   size: 161852
   timestamp: 1751494176422
-- conda: https://conda.anaconda.org/bioconda/osx-arm64/bwa-mem3-0.16.0-he4003fd_0.conda
-  sha256: b7130d3d191d4ddd0abc436916dc6ecb46b42e884388d36d96eb9cb5dd74cab9
-  md5: 76bbf07353f544408afafc3e2a8690b1
+- conda: https://conda.anaconda.org/bioconda/osx-arm64/bwa-mem3-0.19.0-he4003fd_0.conda
+  sha256: 9659ab5e936c1ea1e2ca075bd834045721492b1ac894f7f08313bfe446bd095d
+  md5: 40976b3703d18363cd53fac047f38c80
   depends:
   - __osx >=11.0
   - htslib >=1.21,<2
@@ -16586,14 +16586,14 @@ packages:
   - libzlib >=1.3.2,<2.0a0
   - llvm-openmp >=19.1.7
   - mimalloc >=3.3,<4
-  - mimalloc >=3.6.1,<3.6.2.0a0
+  - mimalloc >=3.7.2,<3.7.3.0a0
   license: MIT AND Apache-2.0 AND Zlib
   license_family: MIT
   run_exports:
     weak:
-    - bwa-mem3 >=0.16.0,<1.0a0
-  size: 583436
-  timestamp: 1793600485630
+    - bwa-mem3 >=0.19.0,<1.0a0
+  size: 877055
+  timestamp: 1797292543860
 - conda: https://conda.anaconda.org/bioconda/osx-arm64/clair3-2.0.5-py311h9aa1f4a_0.conda
   sha256: f8259c9ca8fda181214eda908f68ffc2c98bc938c9c2fa158659e29fc221e24c
   md5: b31f42bda35f232e19e4b1ea708d5095
@@ -36408,19 +36408,19 @@ packages:
   run_exports: {}
   size: 7794883
   timestamp: 1734120826087
-- conda: https://conda.anaconda.org/conda-forge/osx-64/mimalloc-3.6.1-h484783a_0.conda
-  sha256: ed18ac1813d9a26664aa6250bb5e43541407971fc4c8b10b667d60f9c43b4407
-  md5: 49b3a0a4b6d08f2841cabcd73b523a80
+- conda: https://conda.anaconda.org/conda-forge/osx-64/mimalloc-3.7.2-hf13e644_0.conda
+  sha256: 650f618541e5181376eb2dd8e7cbd8fc3fa73549cc4f781c549445ee6f3a1d19
+  md5: a1ea860491762d58a2d657630aec7381
   depends:
   - __osx >=11.0
-  - libcxx >=21
+  - libcxx >=22
   license: MIT
   license_family: MIT
   run_exports:
     weak:
-    - mimalloc >=3.6.1,<3.6.2.0a0
-  size: 158972
-  timestamp: 1793487489188
+    - mimalloc >=3.7.2,<3.7.3.0a0
+  size: 184681
+  timestamp: 1796138792783
 - conda: https://conda.anaconda.org/conda-forge/osx-64/mpfr-4.2.2-ha50206a_1.conda
   sha256: eeda17302e3f010866b64dcbcaa0b0ee6e2986c3b63534c34654911017949db7
   md5: 2802f4931f5e087cc2b5b7e443acb121
@@ -41248,19 +41248,19 @@ packages:
   run_exports: {}
   size: 7794869
   timestamp: 1734120591452
-- conda: https://conda.anaconda.org/conda-forge/osx-arm64/mimalloc-3.6.1-ha89b795_0.conda
-  sha256: a78ee58b4c01f63e96e0d346ef55cc76594a4e538e6f7e2793a616da82b24c2b
-  md5: bb0b1658291ff3280ca144e55a2d9e99
+- conda: https://conda.anaconda.org/conda-forge/osx-arm64/mimalloc-3.7.2-hea3bae8_0.conda
+  sha256: 88fc720621a1c634fa627295d5bc0b623c7b4fa5ac7246fc45ec7e648cb5e62b
+  md5: 2aadb84ca39e180404306d6a7b056c23
   depends:
-  - libcxx >=21
   - __osx >=11.0
+  - libcxx >=22
   license: MIT
   license_family: MIT
   run_exports:
     weak:
-    - mimalloc >=3.6.1,<3.6.2.0a0
-  size: 147719
-  timestamp: 1793487383751
+    - mimalloc >=3.7.2,<3.7.3.0a0
+  size: 169800
+  timestamp: 1796138656139
 - conda: https://conda.anaconda.org/conda-forge/osx-arm64/mpc-1.4.1-h071a35a_0.conda
   sha256: ccb7580b72883bd897d1f529c0c183e2aca25d75d354bebfb02cf224814dca77
   md5: f06264c9b5814a261bb3c8903f48cb66
@@ -44631,67 +44631,56 @@ packages:
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/bcftools-1.25-wgse_2.conda
   subdir: win-64
   sha256: 8b6377e652a81fb0acc4290b41056cfc37c3b5902d5eb93c0bace80604b1e186
-  channel: null
   license: MIT
   timestamp: 1798093171373
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/bwa-0.7.19-wgse_4.conda
   subdir: win-64
   sha256: 6829b4addb198334f373b09328e513210692659f784749f9480b76e778a885f0
-  channel: null
   license: GPL-3.0-only
   timestamp: 1798093171386
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/bwa-mem2-2.3-wgse_4.conda
   subdir: win-64
   sha256: f63a6e875bcba40a8df3ec621cc9935373ff28aa6a8cb8cb7a81720f6904e1a9
-  channel: null
   license: MIT
   timestamp: 1798093171389
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/fastp-1.4.0-wgse_2.conda
   subdir: win-64
   sha256: f2e5f585cd8a5c59d50bf89d91bcca5bdb2f75bb32c854cc30f78f7faed89b9e
-  channel: null
   license: MIT
   timestamp: 1798093171392
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/gkl-0.8.11-wgse_1.conda
   subdir: win-64
   sha256: 2e4bc3ceb6f6b929de9a8555a209524770bb49c42da4be27f86c25e6c676842c
-  channel: null
   license: MIT AND BSD-3-Clause AND (GPL-3.0-or-later WITH GCC-exception-3.1)
   timestamp: 1798093171395
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/htslib-1.25-wgse_2.conda
   subdir: win-64
   sha256: 2819ded3dcac9232295f662011f92257cdbde87c3c3fb7c8de8a0b257aaee1be
-  channel: null
   license: MIT
   timestamp: 1798093171398
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/minimap2-2.31-wgse_2.conda
   subdir: win-64
   sha256: 95e70c9c24d11c0413fd2b4e74d8b549b065283ec998bc042523f2702fbd4448
-  channel: null
   license: MIT
   timestamp: 1798093171401
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/samblaster-0.1.26-wgse_3.conda
   subdir: win-64
   sha256: db6fbd787998914223515d641bf7b6221da26484259abcfedd964f07ffd289b7
-  channel: null
   license: MIT
   timestamp: 1798093171404
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/samtools-1.24-wgse_6.conda
   subdir: win-64
   sha256: 4f7ac90ecafc579377a35c8043393042cd490e80e6040d7d77b65ee0872e146f
-  channel: null
   license: MIT
   timestamp: 1798093171407
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/wgse-bwa-0.14.2-win64_wgse_1.conda
   subdir: win-64
   sha256: 66f96d045bd52f6ae6e67f4c0df1e1d03a99eb40ad956745f35ef4cbabfa37b9
-  channel: null
   license: GPL-3.0-or-later AND Zlib
   timestamp: 1798093082599
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/wgse-minimap2-0.4.1-win64_wgse_1.conda
   subdir: win-64
   sha256: 1616cdbaf7bdd58b7f1c373a84ad1f428ad576f870bdbc2f16bd65d392b11c2c
-  channel: null
   license: GPL-3.0-or-later AND MIT AND Zlib
   timestamp: 1798093080615
 - pypi: ./

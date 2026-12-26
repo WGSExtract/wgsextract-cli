@@ -1079,7 +1079,8 @@ terms. Clair3 and samtools are handled separately. Evidence is under
 `out/3075b/`; the comparisons used base `8b752b648`. Saved GATK VCF bodies
 and MEM3 differences were independently rechecked on 2026-12-24
 (`recovery-fields.log`). These limited input comparisons do not establish
-whole-genome or all-platform equivalence.
+whole-genome or all-platform equivalence. See the December 26 follow-up
+below for the subsequent Bioconda MEM3 update.
 
 **GATK 4.7.0.0: equivalent tested records, incomplete platform support.**
 Java 17 ran the locked 4.6.2.0 jar and upstream 4.7.0.0 jar on Linux x64
@@ -1189,6 +1190,32 @@ adoption needs the complete old/new public panel, changed names/paths/support/QC
 and saved-result read/resume checks. Keep the existing CC BY 4.0 tree and
 separate CC BY-SA positions terms; no publication or relabelling of stored
 reports is approved by this qualification.
+
+#### SOTA-3 Bioconda MEM3 update (2026-12-26)
+
+Pixi locks the published Bioconda `bwa-mem3` 0.19.0 on all four Unix
+platforms. This changes neither the separately built `wgse-bwa-mem3`
+pin nor which builds can stand in for BWA-MEM2. Both Bioconda releases
+failed the same reference-start assertion on Apple Silicon (`read5`:
+POS 1, MAPQ 0, NM 77). The CLI still does not route BWA-MEM2 jobs to
+those builds.
+
+On Apple Silicon, 0.16.0 and 0.19.0 wrote identical SAM output except
+`@PG` in default, `--compat=bwa-mem`, `--compat=bwa-mem2` and `--fast`
+modes. The inputs were 220 synthetic pairs with an ALT contig and the
+public HG002 chr20 benchmark (228,844 records in either compatibility
+mode; 228,632 with `--fast`). On the synthetic fixture, the two builds
+also agreed with ALT interpretation disabled. Both compatibility hashes
+for HG002 matched `native/bench/expected.tsv`, both on chr20 and on the
+500,000-pair chr1–3 benchmark. The runs used the existing BWA-MEM2 index
+format, `-t 2` and `-K 10000000`; evidence is under `out/3075/`.
+
+This extends the December 24 Linux x64 comparison. Run the existing
+Linux x64 and ARM64 `Linux bwa-mem3 parity` workflow on this lock before
+adoption. The Intel macOS builds both reported their version under
+Rosetta, but mapping requires an AVX2-capable host. The 0.19 release
+changes methylation MAPQ when `--meth` is used; WGS Extract does not
+select that mode or use the new index layouts.
 
 **SOTA-4. Qualification benchmarks.** M. Validation cites GIAB v4.2.1 only
 (`docs/hardware.md:832-848`). Add the GIAB X/Y benchmark, which tests the
