@@ -136,10 +136,11 @@ these hold, and with bwa otherwise:
 - the estimated alignment pipeline fits in the RAM available now.
 
 Auto never downloads or builds the index. When the index is missing but would
-fit, the CLI logs a hint; when the index is there but doesn't fit, it logs the
-estimated need and uses bwa. `--aligner bwa` or `--aligner bwa-mem2` chooses
-explicitly; `--aligner bwa-mem2` fails when it can't run in this computer's
-memory rather than falling back.
+fit, and upstream bwa would align, the CLI logs a hint. It doesn't when
+`wgse-bwa` would align: that is about as fast or faster, and keeps bwa's records. When
+the index is there but doesn't fit, it logs the estimated need and uses bwa.
+`--aligner bwa` or `--aligner bwa-mem2` chooses explicitly; `--aligner bwa-mem2`
+fails when it can't run in this computer's memory rather than falling back.
 
 | | bwa | bwa-mem2 |
 | :--- | :--- | :--- |
