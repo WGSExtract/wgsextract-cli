@@ -1214,7 +1214,13 @@ also applies.
 - Ultima pipelines using GATK flow duplicate marking pass
   `duplicate_marking="gatk-flow"`. Their temporary budget includes retained
   sorted/marked BAMs: up to two BAMs (200 bytes/read) for CRAM output, rather
-  than assuming only sort spill and final CRAM coexist.
+  than assuming only sort spill and final CRAM coexist. On macOS and Linux,
+  Java GATK now streams its marked reads into the CRAM encoder, so no marked BAM
+  is written. On a 2 Mb slice of 234× public HG008 Ultima reads (1.6M reads, four
+  threads), peak disk fell from 727 to 516 MB, bytes written from 1,104 to
+  699 MB and wall time from 42 to 29 s; peak RSS rose from 2.45 to 2.61 GB. The
+  two-BAM budget stays: `rgatk` and Windows still write the marked BAM, and the
+  streamed peak has not been measured on a whole genome.
 - bcftools compressed VCF output allows **1.6 bytes per inferred read for SNPs**
   and **0.4 for indels**, at least 64 KiB. Without a supplied read count, BAM
   and CRAM bytes are normalized using the existing 80/12 bytes-per-read

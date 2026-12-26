@@ -43,6 +43,8 @@ _BWA_FATAL_STDERR = (
 )
 _MINIMAP2_ALIGNERS = frozenset({"minimap2", "wgse-minimap2"})
 _MINIMAP2_FATAL_STDERR = (b"query files have different number of records",)
+# htslib's warning, on a stream too, for BAM without the block that ends it.
+_CUT_SHORT_STDERR = (b"EOF marker is absent",)
 _CMD_PREFIXES = (b"[main] CMD:", b"[M::main] CMD:")
 
 
@@ -115,7 +117,11 @@ def wait_for_pipeline(
     description: str,
     *,
     fail_fast: bool,
+    require_full_stream: bool = False,
 ) -> PipelineStatus:
+    """Wait for every stage, or with ``fail_fast`` until shortly after a failure.
+
+    An upstream closed pipe is a failure only with ``require_full_stream``."""
     batches: list[int | None] = [None] * len(procs)
     batch = 0
     failure_deadline: float | None = None
@@ -145,7 +151,8 @@ def wait_for_pipeline(
             break
         timeout = 0.05
         if fail_fast and any(
-            code not in (0, None) and (index == len(procs) - 1 or not is_sigpipe(code))
+            code not in (0, None)
+            and (require_full_stream or index == len(procs) - 1 or not is_sigpipe(code))
             for index, code in enumerate(codes)
         ):
             # A producer can close stdout before its exit status is available.
@@ -208,8 +215,14 @@ def check_pipeline(
     commands: Sequence[Sequence[str]],
     streams: Sequence[IO[bytes]],
     description: str,
+    *,
+    require_full_stream: bool = False,
 ) -> None:
-    """Keep distinct failures, putting likely closed-pipe consequences last."""
+    """Keep distinct failures, putting likely closed-pipe consequences last.
+
+    With ``require_full_stream`` no stage may stop reading early, so a closed
+    pipe is a failure even when every later stage succeeded. So is a BAM stream
+    without its end marker, which samtools only warns about."""
     codes = status.codes
     tails = [
         _stderr_tail(stream) if code is not None else ""
@@ -231,9 +244,10 @@ def check_pipeline(
         name = " ".join([Path(args[0]).name, *args[1:2]]) if args else "?"
         later = codes[index + 1 :]
         if code == 0:
-            if diagnostic := _find_fatal_stderr(
-                streams[index], _fatal_stderr_patterns(args)
-            ):
+            patterns = _fatal_stderr_patterns(args)
+            if require_full_stream and index:
+                patterns += _CUT_SHORT_STDERR
+            if diagnostic := _find_fatal_stderr(streams[index], patterns):
                 failures.append(
                     _StageFailure(
                         False,
@@ -249,7 +263,7 @@ def check_pipeline(
             is_sigpipe(code)
             and later
             and (
-                all(other == 0 for other in later)
+                (not require_full_stream and all(other == 0 for other in later))
                 or any(
                     other not in (0, None) and not is_sigpipe(other) for other in later
                 )

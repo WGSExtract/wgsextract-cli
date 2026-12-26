@@ -540,6 +540,15 @@ def popen(
     return process
 
 
+# The path by which a stage run with ``first_writes_to_stdin`` opens its output.
+STDIN_PIPE_PATH = "/dev/fd/0"
+
+
+def can_write_to_stdin_pipe() -> bool:
+    """Whether tools here can open ``STDIN_PIPE_PATH`` (not on Windows)."""
+    return os.name == "posix" and os.path.isdir("/dev/fd")
+
+
 def _running(proc: subprocess.Popen[bytes]) -> bool:
     return proc.poll() is None
 
@@ -559,6 +568,7 @@ def run_pipeline(
     keep_stderr: Mapping[int, PathInput] | None = None,
     fail_fast: bool = False,
     cwd: PathInput | None = None,
+    first_writes_to_stdin: bool = False,
 ) -> None:
     """
     Run commands connected stdout-to-stdin, wait for every stage, and raise
@@ -575,14 +585,22 @@ def run_pipeline(
     which the heartbeat shows until a stage reports its read count.
     ``keep_stderr`` maps a stage's index to a file that receives its whole
     stderr and is kept, for callers that read a tool's report.
+    ``first_writes_to_stdin`` gives the first stage the pipe's write end as its
+    stdin, for a tool that prints text to stdout but can write its data to
+    ``STDIN_PIPE_PATH``; its stdout then goes to its stderr file. The next stage
+    must read everything, so even a closed pipe in the first stage is a failure,
+    and so is BAM data that samtools reports as lacking its end marker.
     """
     if not stages:
         raise ValueError("run_pipeline requires at least one stage")
+    if first_writes_to_stdin and (len(stages) < 2 or stdin is not None):
+        raise ValueError("first_writes_to_stdin needs a next stage and no stdin")
 
     kept = {index: os.fspath(path) for index, path in (keep_stderr or {}).items()}
     procs: list[subprocess.Popen[bytes]] = []
     pipeline_step = contextlib.ExitStack()
     stderr_files: list[IO[bytes]] = []
+    stdin_pipe: IO[bytes] | None = None
     readers: list[tuple[IO[bytes], bool]] = []
     partials: list[bytes] = []
     monitor: Heartbeat | None = None
@@ -640,6 +658,7 @@ def run_pipeline(
     try:
         upstream: ProcessStream = stdin
         for index, stage in enumerate(stages):
+            to_stdin = first_writes_to_stdin and index == 0
             if cancel_event and cancel_event.is_set():
                 raise WGSExtractError(f"{description} cancelled")
             is_last = index == len(stages) - 1
@@ -670,20 +689,34 @@ def run_pipeline(
                     )
                 )
                 partials.append(b"")
-            proc = popen(
-                stage,
-                stdin=upstream,
-                stdout=stdout if is_last else subprocess.PIPE,
-                stderr=err_file,
-                env=env,
-                cwd=cwd,
-            )
-            # Close our copy of the previous stage's stdout so it sees SIGPIPE
+            if to_stdin:
+                read_fd, write_fd = os.pipe()
+                stdin_pipe = open(read_fd, "rb", buffering=0)
+                upstream = write_fd
+            try:
+                proc = popen(
+                    stage,
+                    stdin=upstream,
+                    stdout=err_file
+                    if to_stdin
+                    else stdout
+                    if is_last
+                    else subprocess.PIPE,
+                    stderr=err_file,
+                    env=env,
+                    cwd=cwd,
+                )
+            finally:
+                if to_stdin:
+                    os.close(write_fd)
+            # Close our copy of the previous stage's output so it sees SIGPIPE
             # if this stage exits early.
             if procs and procs[-1].stdout:
                 procs[-1].stdout.close()
+            if stdin_pipe and not to_stdin:
+                stdin_pipe.close()
             procs.append(proc)
-            upstream = proc.stdout
+            upstream = stdin_pipe if to_stdin else proc.stdout
 
         pipeline_step.enter_context(
             live_status.step(
@@ -719,13 +752,21 @@ def run_pipeline(
             )
             monitor.__enter__()
         status = wait_for_pipeline(
-            procs, cancel_event, description, fail_fast=fail_fast
+            procs,
+            cancel_event,
+            description,
+            fail_fast=fail_fast,
+            require_full_stream=first_writes_to_stdin,
         )
         if monitor:
             monitor.__exit__()
             monitor = None
         check_pipeline(
-            status, [_caller_args(stage) for stage in stages], stderr_files, description
+            status,
+            [_caller_args(stage) for stage in stages],
+            stderr_files,
+            description,
+            require_full_stream=first_writes_to_stdin,
         )
         failed = False
     finally:
@@ -733,6 +774,8 @@ def run_pipeline(
             terminate_trees(procs)
         for proc in procs:
             close_pipes(proc)
+        if stdin_pipe:
+            stdin_pipe.close()
         if monitor:
             monitor.__exit__()
         pipeline_step.close()
