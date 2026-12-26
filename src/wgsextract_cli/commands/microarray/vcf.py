@@ -15,6 +15,7 @@ from threading import Event
 from typing import Any, TextIO
 
 from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
+from wgsextract_cli.commands.call.contig_calling import fitting_workers
 from wgsextract_cli.commands.microarray.combined import (
     _command_lines,
     _fasta_chromosomes,
@@ -35,6 +36,7 @@ from wgsextract_cli.core.imputed_vcf import (
 )
 from wgsextract_cli.core.microarray.quality import quality_policy
 from wgsextract_cli.core.progress import ContigProgress
+from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.resource_policy import (
     bcftools_thread_args,
     split_pipeline_threads,
@@ -898,7 +900,11 @@ def _prepare_microarray_vcf(
             raise WGSExtractError(f"Microarray VCF extraction failed: {e}") from e
 
     elif contigs := _parallel_contigs(params, threads, ref_vcf_tab, input_chroms):
-        workers = min(int(threads), len(contigs))
+        lengths = header_contig_lengths(get_bam_header(str(params.input), ref_fasta))
+        workers = fitting_workers(
+            {chrom: lengths.get(chrom, 0) for chrom in contigs},
+            min(int(threads), len(contigs)),
+        )
         logging.info(
             f"Calling {len(contigs)} chromosomes in parallel with {workers} workers..."
         )

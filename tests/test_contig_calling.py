@@ -30,7 +30,7 @@ from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 
-pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "reference_memory_capacity")
 
 _PYSAM_UNSET = object()
 _PYSAM: Any = _PYSAM_UNSET
@@ -370,6 +370,44 @@ def test_more_than_one_thread_calls_contigs_in_parallel_unless_turned_off(
     assert bool([event for event in events if event.stage == "contig"]) == (
         parallel is None
     )
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("available_mib", "expected"),
+    [(800, "with 2 workers."), (300, None)],
+)
+def test_short_ram_calls_fewer_contigs_at_once_with_the_same_calls(
+    multicontig_sample: tuple[str, str],
+    tmp_path: Path,
+    ram: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+    available_mib: int,
+    expected: str | None,
+) -> None:
+    caplog.set_level(logging.INFO)
+    bam, ref = multicontig_sample
+
+    def call(name: str) -> list[str]:
+        params = api.CallSmallParams(
+            input=Path(bam), ref=Path(ref), outdir=tmp_path / name, threads=3,
+            ploidy="GRCh38", reference_evidence="gvcf",
+        )  # fmt: skip
+        api.call.small(params)
+        return [_read_vcf_body(path) for path in sorted(params.outdir.glob("*.vcf.gz"))]
+
+    roomy = call("roomy")
+    assert "at a time instead of" not in caplog.text
+    caplog.clear()
+    ram(16 * 1024**3, available_mib * 1024**2)
+    short = call("short")
+
+    assert len(short) == 2 and short == roomy
+    assert caplog.text.count("at a time instead of 3 to fit") == 1
+    if expected:
+        assert expected in caplog.text
+    else:
+        assert "workers." not in caplog.text
 
 
 def _ensure_two_sample_template(tmp_path_factory: pytest.TempPathFactory) -> Path:

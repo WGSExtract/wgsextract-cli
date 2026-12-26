@@ -131,6 +131,7 @@ def write_gvcf(
     sex_args: list[str],
     prior_args: list[str],
     contigs: Mapping[str, int],
+    workers: int | None = None,
     baq: bool = False,
     environment: Mapping[str, str] | None = None,
     original_paths: Mapping[str, str] | None = None,
@@ -139,6 +140,7 @@ def write_gvcf(
 ) -> str:
     """Write and publish ``<base>_snp.indel.g.vcf.gz`` (+ .tbi) in ``outdir``,
     both as result outputs with the provenance as the gVCF's metrics.
+    ``workers`` runs fewer contigs at once than ``threads``.
     Compute intervals and provenance from ``ref``, not the tool's working copy."""
     from ._naming import vcf_output_name
 
@@ -200,7 +202,7 @@ def write_gvcf(
         # Longest contigs first, so a large one late in the order doesn't run alone.
         order = sorted(range(len(jobs)), key=lambda i: -contigs.get(jobs[i][0], 0))
         with ContextThreadPoolExecutor(
-            max_workers=max(1, min(int(threads), len(jobs)))
+            max_workers=max(1, min(workers or int(threads), len(jobs)))
         ) as pool:
             futures = [pool.submit(partial(call, index)) for index in order]
             try:
