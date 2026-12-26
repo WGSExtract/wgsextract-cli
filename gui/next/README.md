@@ -153,6 +153,8 @@ analysis needs separate parent VCFs (`trio_mother` and `trio_father`). Use a
 disposable benchmark copy for the index-removal step. The plan also submits
 custom-region extraction and the DELLY, FreeBayes and GATK jobs. It does not
 replay every Classic action or check the contents of scientific outputs.
+The mini reference has no confirmed genome build, so `call/all` and GATK run on
+`vcf_region` (chromosome 20 by default); the plan sets ploidy 2 for `call/all`.
 Real-server/CLI qualification remains open in #2205. A mock pass does not
 validate scientific outputs.
 
