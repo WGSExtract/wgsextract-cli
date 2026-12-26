@@ -284,7 +284,7 @@ def record(
         workspace is None
         or file is None
         or not _recording.get()
-        or not execution_context.current().store_measurements
+        or not execution_context.current().share_measurements
     ):
         return False
     recorded = workspace._record(

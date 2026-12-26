@@ -65,8 +65,9 @@ class ExecutionContext:
     server_job: bool = False
     read_only: bool = False
     accession_names: bool = True  # NC_000001.11 may stand for chr1 (accession_scope)
-    # Off when another input's names change how this run reads a file.
-    store_measurements: bool = True
+    # Off when another input's names change how this run reads a file: it neither
+    # stores what it measures nor reuses what other runs stored.
+    share_measurements: bool = True
     cli_run: bool = False
     # Exact file approvals from server admission or the CLI's per-run flag.
     approved_online_only: frozenset[str] = frozenset()

@@ -39,7 +39,7 @@ def accession_scope(
         map(accession_names_usable, named)
     )
     # Such a file alone would be read by its accessions, so what this run
-    # measures in it must not be stored for later runs.
+    # measures in it must not be stored for other runs, nor theirs reused.
     misread = not allowed and any(
         accession_names_usable(names) and any(map(is_primary_accession, names))
         for names in named
@@ -47,7 +47,7 @@ def accession_scope(
     context = execution_context.current()
     return execution_context.bound(
         accession_names=allowed,
-        store_measurements=context.store_measurements and not misread,
+        share_measurements=context.share_measurements and not misread,
     )
 
 

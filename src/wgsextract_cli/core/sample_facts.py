@@ -107,6 +107,8 @@ FACTS: dict[str, FactSpec] = {
         ),
     )
 }
+# Facts whose measurement depends on which contigs are read as chromosomes.
+NAME_DEPENDENT_FACTS = frozenset({"sex", "build", "mean_coverage", "target_depths"})
 OVERRIDABLE = tuple(name for name, spec in FACTS.items() if spec.overridable)
 # Facts of the person rather than of one file: overridden folder-wide in a
 # genome folder, which holds one person's files.

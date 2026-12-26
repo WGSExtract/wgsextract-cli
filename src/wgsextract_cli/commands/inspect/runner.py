@@ -96,9 +96,13 @@ def _load_cache(path: str, signature: dict[str, int | str] | None) -> dict[str, 
 
     Caches written before input signatures were recorded are treated as stale.
     """
-    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core import execution_context, read_scope
 
-    if signature is None or not read_scope.may_follow(path):
+    if (
+        signature is None
+        or not read_scope.may_follow(path)
+        or not execution_context.current().share_measurements
+    ):
         return {}
     try:
         with open(path, encoding="utf-8") as f:
@@ -125,7 +129,7 @@ def _save_cache(path: str, data: dict[str, Any]) -> bool:
     from wgsextract_cli.core import execution_context, read_scope
     from wgsextract_cli.core.results import MANIFESTS_DIR
 
-    if not execution_context.current().store_measurements:
+    if not execution_context.current().share_measurements:
         logging.debug(f"Not writing metrics cache {path}: names of mixed inputs")
         return False
     if not read_scope.may_follow(path):

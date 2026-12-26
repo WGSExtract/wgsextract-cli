@@ -210,7 +210,7 @@ def test_an_index_can_show_contigs_the_header_leaves_out(tmp_path, suffix):
 
 
 def test_a_mixed_input_does_not_leave_its_reading_of_another_file_behind(tmp_path):
-    from wgsextract_cli.commands.inspect.runner import _save_cache
+    from wgsextract_cli.commands.inspect.runner import _load_cache, _save_cache
     from wgsextract_cli.core import sample_workspace
     from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 
@@ -231,5 +231,48 @@ def test_a_mixed_input_does_not_leave_its_reading_of_another_file_behind(tmp_pat
     with accession_scope({"input": mixed}):  # a step of a run that is off
         assert stored({"input": uniform}) == (False, False)
     assert stored({"input": uniform}) == (True, True)
+    # Nor does it reuse what a run that read the accessions stored.
+    signature = {"size": 1}
+    cache = tmp_path / "cache.json"
+    cache.write_text('{"input_signature": {"size": 1}}', encoding="utf-8")
+    workspace = sample_workspace.workspace_for(uniform)
+    assert workspace is not None
+    for arguments, reused in (
+        ({"input": uniform}, True),
+        ({"input": uniform, "ref": mixed}, False),
+    ):
+        with accession_scope(arguments):
+            detected = sample_workspace.resolve("sex", uniform, lambda: ("Male", None))
+            assert detected == ("Unknown" if reused else "Male")
+            assert bool(_load_cache(str(cache), signature)) is reused
+    workspace.set_overrides({"sex": "Female"}, uniform)
+    with accession_scope({"input": uniform, "ref": mixed}):
+        assert sample_workspace.resolve("sex", uniform, lambda: ("Male", None)) == (
+            "Female"
+        )
     # A mixed file is read the same way in every run, so its results may be kept.
     assert stored({"input": mixed})[1]
+
+
+def test_a_step_is_not_resumed_when_its_input_is_read_differently(tmp_path):
+    from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
+
+    uniform = _vcf(tmp_path / "a.vcf", GRCH38)
+    mixed = _fasta(tmp_path / "ref.fa", ["chr1", "NC_012920.1"])
+    output = tmp_path / "out.txt"
+    step = Step("count", inputs={"input": uniform}, outputs=[output], params={})
+
+    def reran(arguments) -> bool:
+        with (
+            accession_scope(arguments),
+            StepJournal(tmp_path / "steps.json", "test", ResumePolicy()) as journal,
+        ):
+            decision = journal.decide(step)
+            if decision.run:
+                with journal.running(decision):
+                    output.write_text("done", encoding="utf-8")
+            return decision.run
+
+    both = {"input": uniform, "extra": mixed}
+    runs = [reran(a) for a in (both, both, {"input": uniform}, {"input": uniform})]
+    assert runs == [True, False, True, False]
