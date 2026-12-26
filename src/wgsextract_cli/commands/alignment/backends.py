@@ -369,7 +369,11 @@ def _sort_and_mark_ultima(
                 run_command(mark)
             Path(sorted_bam).unlink(missing_ok=True)
             if fmt == "CRAM" and not stream:
-                run_command([*encode, str(Path(tmp, "marked.bam"))])
+                run_pipeline(
+                    [[*encode, str(Path(tmp, "marked.bam"))]],
+                    description="CRAM encoding",
+                    require_full_stream=True,
+                )
             if exact_reads is not None:
                 check_primary_reads(
                     staged, exact_reads, setup.ref, threads=setup.threads

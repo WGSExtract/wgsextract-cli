@@ -225,6 +225,34 @@ def test_1125_failed_flow_stream_publishes_nothing(
     )
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake GATK is a script")
+@needs_tools("samtools")
+@pytest.mark.parametrize("atomic", [True, False])
+@pytest.mark.parametrize("is_rgatk", [True, False], ids=["rgatk", "no-stdin-pipe"])
+def test_3099_marked_bam_cut_short_publishes_nothing(
+    tmp_path,
+    monkeypatch,
+    mark_flow_cram,
+    fake_gatk,
+    previous_flow_outputs,
+    is_rgatk,
+    atomic,
+):
+    """The temporary BAM ends early between two BGZF blocks, but GATK succeeds."""
+    from wgsextract_cli.core import gatk_engines
+
+    fake_gatk(dropped_blocks=2)
+    monkeypatch.setattr(gatk_engines, "resolve_gatk_tool", lambda: ("gatk", is_rgatk))
+    monkeypatch.setattr(backends, "can_write_to_stdin_pipe", lambda: is_rgatk)
+    with pytest.raises(WGSExtractError, match="EOF marker is absent"):
+        mark_flow_cram(atomic=atomic)
+    assert (tmp_path / "work" / "marked.bam").exists()
+    outdir = next(iter(previous_flow_outputs)).parent
+    assert {path: path.read_bytes() for path in outdir.iterdir()} == (
+        previous_flow_outputs if atomic else {}
+    )
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/fd")
 @needs_tools("samtools")
 @pytest.mark.parametrize("fail_on", [None, "s_aligned.cram", "s_duplicate_metrics.txt"])
