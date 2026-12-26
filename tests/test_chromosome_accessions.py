@@ -596,6 +596,17 @@ def test_merge_refuses_a_lengthless_rcrs_beside_hg19s_chrm(monkeypatch):
         merge._refuse_mixed_builds(list(headers))
 
 
+@pytest.mark.parametrize("names", [("chrY", "NC_000024.10"), ("CM000686.2", "Y")])
+def test_merge_refuses_a_lengthless_contig_beside_its_accession(names, monkeypatch):
+    headers = {name: _header({name: None}) for name in names}
+    monkeypatch.setattr(
+        merge, "run_command", lambda cmd, **_: SimpleNamespace(stdout=headers[cmd[-1]])
+    )
+    with pytest.raises(UsageError, match="names it"):
+        merge._refuse_mixed_builds(list(names))
+    merge._refuse_mixed_builds([names[0], names[0]])
+
+
 @pytest.mark.parametrize(
     ("build", "lengths"),
     [

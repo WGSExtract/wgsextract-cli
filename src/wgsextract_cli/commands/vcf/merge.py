@@ -11,14 +11,18 @@ from wgsextract_cli.api.vcf_specs.files import VcfMergeParams
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core._header_parsing import sequence_lengths
 from wgsextract_cli.core.atomic_output import safe_output
-from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.chromosomes import accession_chromosome, strip_chr_prefix
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import absolute_path, same_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
-from wgsextract_cli.core.variant_files import ensure_vcf_indexed, verify_paths_exist
+from wgsextract_cli.core.variant_files import (
+    ensure_vcf_indexed,
+    vcf_header_chromosomes,
+    verify_paths_exist,
+)
 from wgsextract_cli.core.variant_sample import indexed_vcf_copy
 from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
 
@@ -122,13 +126,10 @@ def merge_vcfs(
     return renamed
 
 
-def _contig_lengths(vcf: str) -> dict[str, int]:
-    """The header's ``##contig`` lengths, by name. A contig without one is left
-    out unless its name is an accession, whose length is known."""
-    header = run_command(
+def _header(vcf: str) -> str:
+    return run_command(
         ["bcftools", "view", "-h", "--no-version", vcf], capture_output=True
     ).stdout
-    return sequence_lengths(header)
 
 
 def _contig_key(contig: str) -> str:
@@ -144,8 +145,12 @@ def _refuse_mixed_builds(vcfs: list[str]) -> None:
     so their positions don't agree. Refuse one chromosome named two ways too
     (``1`` and ``chr1``): the merge would hold it as two contigs."""
     seen: dict[str, tuple[str, int, str]] = {}
+    declared: dict[str, dict[str, str]] = {}
     for vcf in vcfs:
-        for contig, length in _contig_lengths(vcf).items():
+        header = _header(vcf)
+        for contig in vcf_header_chromosomes(header):
+            declared.setdefault(_contig_key(contig), {}).setdefault(contig, vcf)
+        for contig, length in sequence_lengths(header).items():
             name, first_length, first_vcf = seen.setdefault(
                 _contig_key(contig), (contig, length, vcf)
             )
@@ -156,11 +161,20 @@ def _refuse_mixed_builds(vcfs: list[str]) -> None:
                     f"{length:,} and {first_length:,} bp long."
                 )
             if name != contig:
-                raise UsageError(
-                    f"{Path(vcf).name} names {name} {contig!r} and "
-                    f"{Path(first_vcf).name} names it {name!r}: give one the "
-                    "reference's contig names (vcf repair --ref) first."
-                )
+                raise _named_two_ways(name, first_vcf, contig, vcf)
+    # An accession and an ordinary name, though the latter has no length.
+    for names in declared.values():
+        if len(names) > 1 and any(map(accession_chromosome, names)):
+            (name, first_vcf), (contig, vcf), *_ = names.items()
+            raise _named_two_ways(name, first_vcf, contig, vcf)
+
+
+def _named_two_ways(name: str, first_vcf: str, contig: str, vcf: str) -> UsageError:
+    return UsageError(
+        f"{Path(vcf).name} names {name} {contig!r} and "
+        f"{Path(first_vcf).name} names it {name!r}: give one the "
+        "reference's contig names (vcf repair --ref) first."
+    )
 
 
 def _index_of(vcf: str) -> str:
