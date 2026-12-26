@@ -106,6 +106,65 @@ def test_765_rejects_duplicate_sessions_and_does_not_report_unmetered_aiu(
     assert "overlapping sessions" in capsys.readouterr().err
 
 
+def test_765_weekly_summary_keeps_call_coverage_per_collection(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    start, end = "2026-03-07T00:00:00-08:00", "2026-03-10T00:00:00-07:00"
+    zone = "America/Los_Angeles"
+    collected = tmp_path / "collected.db"
+    store(
+        collected,
+        [("active", "WGSExtract/wgsextract-cli", None, start)],
+        [
+            ("active", "2026-03-08T07:59:59Z", "user", None, 1, 2, 0),
+            ("active", "2026-03-09T07:00:00Z", "user", None, 1, 2, 0),
+            ("active", end, "user", None, 1, 2, 0),
+        ],
+    )
+    empty = tmp_path / "empty.db"
+    store(empty, [], [])
+    collections = []
+    for db in (collected, empty):
+        assert (
+            main(
+                [
+                    "collect",
+                    "--store",
+                    str(db),
+                    "--start",
+                    start,
+                    "--end",
+                    end,
+                    "--calendar-zone",
+                    zone,
+                ]
+            )
+            == 0
+        )
+        path = db.with_suffix(".json")
+        path.write_text(capsys.readouterr().out, encoding="utf-8")
+        collections.append(str(path))
+    legacy = tmp_path / "legacy.json"
+    payload = json.loads(empty.with_suffix(".json").read_text(encoding="utf-8"))
+    del payload["call_coverage"]
+    legacy.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert main(["summarize", "--merges", "2", *collections, str(legacy)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["call_coverage_by_collection"] == [
+        {
+            "calendar_zone": zone,
+            "calls_by_date": {"2026-03-07": 1, "2026-03-08": 0, "2026-03-09": 1},
+        },
+        {
+            "calendar_zone": zone,
+            "calls_by_date": {"2026-03-07": 0, "2026-03-08": 0, "2026-03-09": 0},
+        },
+        None,
+    ]
+    assert result["roles"]["all"]["tokens_per_merge"] == 3
+
+
 @pytest.mark.parametrize(
     ("prompt", "output", "expected_rate"),
     [(10, None, None), (None, 10, None), (10, 0, 18)],
