@@ -1,6 +1,8 @@
 package library
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -44,5 +46,68 @@ func TestGeneratedOriginNeedsTheCompleteFileID(t *testing.T) {
 		if got := origin(tc.catalogued, tc.stamp); got != tc.want {
 			t.Errorf("%s: origin %q, want %q", name, got, tc.want)
 		}
+	}
+}
+
+// Another file that could own an index keeps it unless its complete ID proves
+// it's being deleted too. ReFS may repeat a 64-bit index (#2995).
+func TestSharedIndexIsKeptForAFileWithTheSame64BitID(t *testing.T) {
+	const reusedIndex = "36893488147419103239" // 2<<64|7
+	for name, tc := range map[string]struct {
+		stamp       func(*FileStamp)
+		wantDeleted bool
+	}{
+		"another file with the same 64-bit index": {func(s *FileStamp) { s.Ino128 = reusedIndex }, false},
+		"a file whose complete ID can't be read":  {func(s *FileStamp) { s.Ino128, s.Ino128Unavailable = "", true }, false},
+		"another name for the deleted file":       {func(*FileStamp) {}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := realTempDir(t)
+			bam, bcf, csi := filepath.Join(root, "sample.bam"), filepath.Join(root, "sample.bcf"), filepath.Join(root, "sample.csi")
+			writeFile(t, bam, []byte("made by a job"))
+			writeFile(t, csi, []byte("index"))
+			// A hard link gives both files one 64-bit index; the stamp then decides
+			// whether their complete IDs differ.
+			if err := os.Link(bam, bcf); err != nil {
+				t.Fatal(err)
+			}
+			verified, err := VerifyRegularFileInRoots(bam, []string{root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stamp := verified.Stamp
+			tc.stamp(&stamp)
+			file := LibraryFile{ID: "bam", Name: "sample.bam", Origin: OriginGenerated}
+			locations, stamps := map[string]string{"bam": bam}, map[string]FileStamp{"bam": stamp}
+
+			items, _ := removableOutputsPlan([]LibraryFile{file}, locations, stamps, []string{root}, nil, nil)
+			if len(items) != 1 || (len(items[0].Indexes) == 1) != tc.wantDeleted {
+				t.Errorf("plan %+v, want the index in it: %v", items, tc.wantDeleted)
+			}
+			if _, err := deleteVerifiedOutputsLocked([]string{"bam"}, map[string]LibraryFile{"bam": file},
+				locations, stamps, []string{root}, nil, nil, true, true, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(csi); errors.Is(err, os.ErrNotExist) != tc.wantDeleted {
+				t.Errorf("index after deletion: %v, want deleted: %v", err, tc.wantDeleted)
+			}
+		})
+	}
+}
+
+func TestIndexWithAnOwners64BitIDStillHasAnOwner(t *testing.T) {
+	root := realTempDir(t)
+	bcf, csi := filepath.Join(root, "sample.bcf"), filepath.Join(root, "sample.csi")
+	writeFile(t, bcf, []byte("variants"))
+	if err := os.Link(bcf, csi); err != nil {
+		t.Fatal(err)
+	}
+	index, err := VerifyRegularFileInRoots(csi, []string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index.Stamp.Ino128 = "36893488147419103239" // 2<<64|7
+	if !hasOtherDiskOwner(index, nil, nil, make(dirOwnerCache)) {
+		t.Error("the index's owner was mistaken for the index itself")
 	}
 }
