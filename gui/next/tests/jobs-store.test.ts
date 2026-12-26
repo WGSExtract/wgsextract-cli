@@ -212,6 +212,59 @@ test("#2785: a global SSE removal drops a job another window removed without res
   assert.deepEqual(store.snapshot, [], "the removed job leaves the window");
 });
 
+test("#2785: each global stream connection reconciles once, even when it replays finished jobs", async (t) => {
+  const { createJobsStore } = await loadCompiledJobsStore();
+  const timers = installFakeTimers(t);
+  const finished = (["succeeded", "failed", "cancelled"] as const).map((status, index) => ({
+    id: `done-${index}`,
+    op: "qc/coverage",
+    status,
+    created: "2026-12-26T00:00:00Z",
+  }));
+  type StreamAttempt = {
+    update: (event: GlobalStreamUpdate) => void;
+    onOpen?: () => void;
+    reject: (error: Error) => void;
+  };
+  const attempts: StreamAttempt[] = [];
+  const server = { jobs: [...finished, { ...finished[0], id: "removed" } as Job], lists: 0 };
+  const store = createJobsStore(
+    makeFakeApi({
+      list: () => {
+        server.lists += 1;
+        return Promise.resolve([...server.jobs]);
+      },
+      followGlobal: (_signal, update, onOpen) =>
+        new Promise((_resolve, reject) => {
+          attempts.push({ update, onOpen, reject });
+        }),
+    })
+  );
+  t.after(() => store.dispose());
+
+  store.start();
+  await timers.flushMicrotasks();
+  assert.equal(store.jobs.has("removed"), true);
+
+  // Removed after the snapshot was read but before the stream subscribed, so no event reports it.
+  server.jobs = finished;
+  attempts[0]?.onOpen?.();
+  await timers.flushMicrotasks();
+  assert.equal(store.jobs.has("removed"), false, "a removal missed between the snapshot and the stream must clear");
+
+  attempts[0]?.reject(new Error("stream reset"));
+  await timers.flushMicrotasks();
+  assert.equal(timers.fireByDelay(STREAM_RETRY_BASE_MS), true);
+  await timers.flushMicrotasks();
+  const listsBeforeReconnect = server.lists;
+  attempts[1]?.onOpen?.();
+  for (const { id, status } of finished) {
+    attempts[1]?.update({ type: "status", jobId: id, status });
+    await timers.flushMicrotasks();
+  }
+  assert.equal(server.lists - listsBeforeReconnect, 1, "replaying finished jobs must not list again for each one");
+});
+
 test("#2785: waitForJob retries transient final fetch failures with bounded backoff and rejects persistent/4xx errors", async (t) => {
   const { createJobsStore } = await loadCompiledJobsStore();
   const timers = installFakeTimers(t);
