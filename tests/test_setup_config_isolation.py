@@ -121,12 +121,7 @@ def run_setup(
 def assert_clean(tmp_path: Path, config: Path) -> None:
     written = Path((tmp_path / "writer-config.txt").read_text())
     assert written.is_relative_to(tmp_path / "runtime/tmp")
-    assert written.parts[-4:] == (
-        "installer-config",
-        "theontho",
-        "wgsextract",
-        "config.toml",
-    )
+    assert written.match("installer-config/theontho/wgsextract/config.toml")
     assert json.loads((tmp_path / "observed.json").read_text()) == str(config)
     assert not list((tmp_path / "runtime/tmp").glob("install.*"))
     assert not (tmp_path / "runtime/.setup-transaction.json").exists()

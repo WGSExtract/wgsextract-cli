@@ -23,7 +23,9 @@ from scripts._ci_select_constants import (
     _GLOBAL_BOOL_FLAGS,
     _GLOBAL_VALUE_FLAGS,
     _SAFE_PARSER_NON_BUILDER_EXPORTS,
+    APP_PACKAGE,
     APP_PREFIX,
+    CHILD_COMMAND,
     CLI_HELPERS,
     CLI_MAIN,
     CLI_PARSER,
@@ -190,7 +192,7 @@ def _extract_argv_group(elts: Sequence[ast.AST]) -> str | None:
         if token in _GLOBAL_BOOL_FLAGS:
             idx += 1
             continue
-        if token in {"--version", "-V"} and idx == 0 and len(elts) == 1:
+        if token in {"--version", "-V"} and idx == len(elts) - 1:
             return ""
         if token.startswith("-"):
             return None
@@ -754,6 +756,37 @@ def _extract_groups_from_elts(
     return None
 
 
+def _literal_resource_anchors(
+    local: str,
+    parents: dict[ast.AST, ast.AST],
+    shadowed: set[str],
+    by_name: dict[str, list[ast.Name]],
+) -> set[str] | None:
+    """Return the application packages named in ``files("...")`` calls.
+
+    ``files`` imports its anchor, so a computed anchor, or any use other than a
+    direct call with one literal, could load any command: return None.
+    """
+    if local in shadowed:
+        return None
+    anchors: set[str] = set()
+    for use in by_name.get(local, ()):
+        call = parents.get(use)
+        if not (
+            isinstance(use.ctx, ast.Load)
+            and isinstance(call, ast.Call)
+            and call.func is use
+            and len(call.args) == 1
+            and not call.keywords
+            and isinstance(call.args[0], ast.Constant)
+            and isinstance(anchor := call.args[0].value, str)
+            and (anchor == APP_PACKAGE or anchor.startswith(APP_PREFIX))
+        ):
+            return None
+        anchors.add(anchor)
+    return anchors
+
+
 def _scan_cli_groups(
     name: str,
     package: str,
@@ -821,6 +854,7 @@ def _scan_cli_groups_inner(
     if dynamic_names:
         return None
     all_dyn_names = builtin_names | {"import_module", "__import__"}
+    resource_anchors: set[str] = set()
     for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -831,7 +865,19 @@ def _scan_cli_groups_inner(
                 node.module == "importlib"
                 or (node.module is not None and node.module.startswith("importlib."))
             ):
-                return None
+                if node.module != "importlib.resources":
+                    return None
+                for alias in node.names:
+                    if alias.name == "as_file":
+                        continue
+                    if alias.name != "files":
+                        return None
+                    anchors = _literal_resource_anchors(
+                        alias.asname or alias.name, parents, shadowed, by_name
+                    )
+                    if anchors is None:
+                        return None
+                    resource_anchors.update(anchors)
         elif isinstance(node, ast.Name) and node.id in all_dyn_names:
             return None
         elif isinstance(node, ast.Attribute) and node.attr in {
@@ -842,7 +888,8 @@ def _scan_cli_groups_inner(
 
     bound_funcs: dict[str, str] = {}
     bound_mods: dict[str, str] = {}
-    verified_boundaries: set[str] = set()
+    # ImportGraph also checks that each resource anchor is a known module.
+    verified_boundaries: set[str] = set(resource_anchors)
     touched_boundary = False
     has_boundary_string = False
 
@@ -906,7 +953,7 @@ def _scan_cli_groups_inner(
         if isinstance(node, ast.Import):
             for alias in node.names:
                 target = CLI_HELPERS if alias.name == "cli_helpers" else alias.name
-                if target in _CLI_ALWAYS_ALL_BOUNDARY:
+                if target in _CLI_ALWAYS_ALL_BOUNDARY or target == CHILD_COMMAND:
                     return None
                 if target in {
                     CLI_HELPERS,
@@ -945,8 +992,16 @@ def _scan_cli_groups_inner(
                 return None
             for alias in node.names:
                 full = f"{prefix}.{alias.name}" if prefix else alias.name
-                if full in _CLI_ALWAYS_ALL_BOUNDARY:
+                if full in _CLI_ALWAYS_ALL_BOUNDARY or full == CHILD_COMMAND:
                     return None
+                if prefix == CHILD_COMMAND:
+                    touched_boundary = True
+                    verified_boundaries.add(prefix)
+                    if alias.name != "run_child_command" or not bind_func(
+                        alias.asname or alias.name, "run_child_command"
+                    ):
+                        return None
+                    continue
                 if prefix in {
                     CLI_HELPERS,
                     CLI_MAIN,
@@ -1570,6 +1625,11 @@ def _scan_cli_groups_inner(
             return _extract_groups_from_elts(
                 elts, parents, safe_argv_loads, pytest_aliases
             )
+        if kind == "run_child_command":
+            # The helper runs the command itself, so its later arguments can't
+            # change which group the first one names.
+            group = _extract_argv_group(call.args[:1])
+            return None if group is None else {group} - {""}
         if kind == "get_cli_command":
             return verify_get_cli_command_use(call)
         if kind == "build_parser":
@@ -1770,6 +1830,12 @@ def _scan_cli_groups_inner(
             if hits_always:
                 return None
             if val == CLI_PARSER or val.startswith(CLI_PARSER + "."):
+                return None
+            if val == f"{CHILD_COMMAND}.run_command":
+                # A test replacing the runner behind the helper starts nothing.
+                touched_boundary = True
+                verified_boundaries.add(CHILD_COMMAND)
+            elif val == CHILD_COMMAND or val.startswith(CHILD_COMMAND + "."):
                 return None
             if val == CLI_MAIN or val.startswith(CLI_MAIN + "."):
                 touched_boundary = True

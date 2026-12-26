@@ -522,9 +522,7 @@ def test_info_chip_cli(cached_cli):
         ancestry_alleles=True,
         filename="AncestryDNA.txt",
     )
-    rc, stdout, stderr = cached_cli(
-        ["microarray", "identify", "--input", str(export), "--json"]
-    )
+    rc, stdout, stderr = cached_cli(["identify", "--input", str(export), "--json"])
     assert rc == 0, stderr
     manifest = json.loads(stdout)
     assert manifest["schema"] == "wgsextract.result/1"
@@ -699,7 +697,6 @@ def test_info_chip_detailed_writes_card_and_html_with_reference_rates(
 
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "identify",
             "--input",
             str(raw_file),
@@ -745,7 +742,7 @@ def test_info_chip_detailed_writes_card_and_html_with_reference_rates(
     assert "50.000%" in card_text
 
     # --detailed with --list still requires --input.
-    bad_rc, _, bad_err = cached_cli(["microarray", "identify", "--detailed", "--list"])
+    bad_rc, _, bad_err = cached_cli(["identify", "--detailed", "--list"])
     assert bad_rc == 2
     assert "--input required with --detailed" in bad_err
 
@@ -766,7 +763,6 @@ def test_info_chip_detailed_combined_with_list(tmp_path, cached_cli):
     outdir = tmp_path / "out_both"
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "identify",
             "--input",
             str(raw),
@@ -802,7 +798,6 @@ def test_info_chip_detailed_combined_with_list(tmp_path, cached_cli):
     # 2. Human text mode emits both detailed summary and known-chip catalogue.
     rc_txt, stdout_txt, stderr_txt = cached_cli(
         [
-            "microarray",
             "identify",
             "--input",
             str(raw),
@@ -821,7 +816,6 @@ def test_info_chip_detailed_combined_with_list(tmp_path, cached_cli):
     no_html_dir = tmp_path / "out_no_html"
     rc_nh, stdout_nh, stderr_nh = cached_cli(
         [
-            "microarray",
             "identify",
             "--input",
             str(raw),
@@ -859,7 +853,6 @@ def test_info_chip_detailed_fasta_fallback_and_ancestry_format(tmp_path, cached_
     )
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "identify",
             "--input",
             str(raw),
@@ -962,7 +955,6 @@ def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path, cached
     male_file.write_text("\n".join(male_lines) + "\n", encoding="utf-8")
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "identify",
             "--input",
             str(male_file),
@@ -997,7 +989,6 @@ def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path, cached
     card_dir = tmp_path / "card_only_out"
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "identify",
             "--input",
             str(female_file),
@@ -1024,9 +1015,7 @@ def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path, cached
     # Corrupt gzip returns a clean CLI failure (exit 1), not an unhandled crash.
     bad_gz = tmp_path / "corrupt.txt.gz"
     bad_gz.write_bytes(b"\x1f\x8b\x08\x00not_valid_gzip_payload")
-    bad_rc, _, _ = cached_cli(
-        ["microarray", "identify", "--input", str(bad_gz), "--detailed"]
-    )
+    bad_rc, _, _ = cached_cli(["identify", "--input", str(bad_gz), "--detailed"])
     assert bad_rc == 1
 
 
@@ -1051,7 +1040,6 @@ def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(
     )
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "identify",
             "--input",
             str(raw),
@@ -1082,7 +1070,6 @@ def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path, cache
     )
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "identify",
             "--input",
             str(par_only),
@@ -1112,7 +1099,6 @@ def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path, cache
     )
     rc2, stdout2, stderr2 = cached_cli(
         [
-            "microarray",
             "identify",
             "--input",
             str(chm13_raw),

@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from tests.cli_helpers import parse_wgsextract
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_htslib
 from tests.prepared_data import cacheable_tool
@@ -443,42 +444,23 @@ def test_1969_cli_uncalled_n_accepted_and_removed_flags_rejected(
     tmp_path: Path,
 ) -> None:
     """#1969: CLI accepts --uncalled n and rejects removed --mask-ref-n / --uncalled dot."""
-    from wgsextract_cli.cli.parser import build_parser
-
-    parser, _ = build_parser(lazy=True)
-    parsed = parser.parse_args(
-        [
-            "consensus",
-            "cfasta",
-            "--input",
-            str(tmp_path / "in.g.vcf.gz"),
-            "--ref",
-            str(tmp_path / "ref.fa"),
-            "--uncalled",
-            "n",
-        ]
+    parsed, _ = parse_wgsextract(
+        "consensus",
+        "cfasta",
+        "--input",
+        str(tmp_path / "in.g.vcf.gz"),
+        "--ref",
+        str(tmp_path / "ref.fa"),
+        "--uncalled",
+        "n",
     )
     assert parsed.uncalled == "n"
     for bad_args in (
-        [
-            "consensus",
-            "cfasta",
-            "--input",
-            "in.g.vcf.gz",
-            "--ref",
-            "ref.fa",
-            "--mask-ref-n",
-        ],
-        [
-            "consensus",
-            "cfasta",
-            "--input",
-            "in.g.vcf.gz",
-            "--ref",
-            "ref.fa",
-            "--uncalled",
-            "dot",
-        ],
+        ("--mask-ref-n",),
+        ("--uncalled", "dot"),
     ):
         with pytest.raises(SystemExit):
-            parser.parse_args(bad_args)
+            parse_wgsextract(
+                "consensus", "cfasta", "--input", "in.g.vcf.gz", "--ref", "ref.fa",
+                *bad_args,
+            )  # fmt: skip

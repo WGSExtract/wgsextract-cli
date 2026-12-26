@@ -83,7 +83,6 @@ def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path, cached_c
     outdir = tmp_path / "out"
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "compare",
             "--input",
             str(ancestry),
@@ -185,7 +184,6 @@ def test_microarray_compare_omits_inline_mismatches_at_100_or_more(
     outdir = tmp_path / "out_many"
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "compare",
             "--input",
             str(f1),
@@ -241,7 +239,6 @@ def test_microarray_compare_build_mismatch_sex_mismatch_and_duplicates(
     outdir = tmp_path / "out_diff"
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "compare",
             "--input",
             str(f37),
@@ -296,7 +293,6 @@ def test_microarray_compare_female_diploid_x_and_mixed_indel(tmp_path, cached_cl
     outdir = tmp_path / "out_f"
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "compare",
             "--input",
             str(f1),
@@ -455,7 +451,6 @@ def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(
     outdir_dup = tmp_path / "out_dup"
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "compare",
             "--input",
             str(dup1),
@@ -478,7 +473,6 @@ def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(
     # Re-running with --no-html retires the stale HTML file.
     rc, _, stderr = cached_cli(
         [
-            "microarray",
             "compare",
             "--input",
             str(dup1),
@@ -508,7 +502,6 @@ def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(
     outdir_par = tmp_path / "out_hg18"
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "compare",
             "--input",
             str(hg18),
@@ -539,7 +532,6 @@ def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(
     outdir_mix = tmp_path / "out_mix"
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "compare",
             "--input",
             str(mix1),
@@ -566,7 +558,6 @@ def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(
     outdir_self = tmp_path / "out_self"
     rc, stdout, stderr = cached_cli(
         [
-            "microarray",
             "compare",
             "--input",
             str(dup2),

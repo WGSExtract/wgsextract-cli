@@ -1166,6 +1166,16 @@ live in `tests/test_server_queries.py`. Other paths with declared readers
   `.git-blame-ignore-revs`, `justfile`): the tests that read them. The
   developer setup workflow (`dev_setup.yml`) covers `justfile` and pre-commit.
 
+A test or module that runs the CLI depends on the command groups it names, not
+on every command, when the selector can read the group (#2606). Write the group
+as a literal first argument, as in `run_wgsextract("reads", *args)`; a group
+held in a variable selects the tests for all commands. Production code that
+starts one group in a child process calls
+`run_child_command("annotate", args)` in `core/child_command.py`. That helper
+builds and runs the command itself, so later changes to `args` can't start
+another group. The selector checks its exact source and falls back to all
+commands if it changes; update `_is_verified_child_command` with it.
+
 On ready PRs a broad fallback means the fast tier
 plus known affected tests; diagnostic and local certification selection can
 still request the full suite. Eager package

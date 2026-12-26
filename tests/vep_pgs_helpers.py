@@ -52,6 +52,11 @@ try:
 except ImportError:
     _pysam = None
 
+
+def has_pysam() -> bool:
+    return _pysam is not None
+
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _REAL_SPAWN = process_registry.ProcessRegistry.spawn
 

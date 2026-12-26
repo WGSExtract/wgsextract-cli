@@ -159,8 +159,6 @@ def _run_samtools_pysam_query(
 
 
 def _install_fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_cached_build_parser(monkeypatch)
-
     if _pysam is None:
         return
     # Pre-resolve before installing any ProcessRegistry.spawn hook so tool
@@ -238,13 +236,14 @@ def _install_fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
     _install_fast_microarray_runtime(monkeypatch)
 
 
 def _run_in_process_cli(args: list[str]) -> None:
     """Invoke the CLI entrypoint in-process and require exit code 0."""
     code, stdout, stderr = run_cli_in_process(args)
-    assert code == 0, f"CLI exited with {code} for {args}:\n{stdout}{stderr}"
+    assert code == 0, f"CLI exited with {code}:\n{stdout}{stderr}"
 
 
 def _rebase_sidecar(
@@ -384,8 +383,8 @@ def run(
     )
     outdir = tmp_path / "out"
 
-    def cli(*args: str) -> None:
-        _run_in_process_cli(["--config", str(config), *args])
+    def library_cli(*args: str) -> None:
+        _run_in_process_cli(["--config", str(config), "library", *args])
 
     def seed() -> Path:
         shutil.copytree(base / "out", outdir)
@@ -398,20 +397,24 @@ def run(
         return outdir
 
     def microarray(*args: str, formats: str = "23andme_v3") -> Path:
-        cli(
-            "microarray",
-            "make",
-            "--formats",
-            formats,
-            "--input",
-            bam,
-            "--ref",
-            str(fasta),
-            "--ref-vcf-tab",
-            target,
-            "--outdir",
-            str(outdir),
-            *args,
+        _run_in_process_cli(
+            [
+                "--config",
+                str(config),
+                "microarray",
+                "make",
+                "--formats",
+                formats,
+                "--input",
+                bam,
+                "--ref",
+                str(fasta),
+                "--ref-vcf-tab",
+                target,
+                "--outdir",
+                str(outdir),
+                *args,
+            ]
         )
         return outdir
 
@@ -419,7 +422,7 @@ def run(
     microarray.library = library  # type: ignore[attr-defined]
     microarray.bam = bam  # type: ignore[attr-defined]
     microarray.config = config  # type: ignore[attr-defined]
-    microarray.cli = cli  # type: ignore[attr-defined]
+    microarray.library_cli = library_cli  # type: ignore[attr-defined]
     microarray.seed = seed  # type: ignore[attr-defined]
     return microarray
 
@@ -505,7 +508,7 @@ def test_issue_1043_changed_template_regenerates_affected_outputs(
 
 def test_issue_1043_changed_declared_sex_invalidates_reuse(run: Any) -> None:
     outdir = run.seed()
-    run.cli("library", "facts", "set", "--input", run.bam, "--sex", "Male")
+    run.library_cli("facts", "set", "--input", run.bam, "--sex", "Male")
     run()
     assert not _reused(outdir)[KIT]
     assert not _reused(outdir)[V3]

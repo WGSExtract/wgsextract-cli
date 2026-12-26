@@ -11,7 +11,7 @@ import pytest
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
 from tests.fakes.in_process_cli import run_cli_in_process
 from wgsextract_cli import api
-from wgsextract_cli.commands.sign import _manifest_name, _read_manifest
+from wgsextract_cli.commands.sign import NAMESPACE, _manifest_name, _read_manifest
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 pytestmark = pytest.mark.skipif(
@@ -199,7 +199,7 @@ def test_1358_verify_skips_openssh_that_hangs_above_8kib(
         signer = working / "ssh-keygen.exe"
         key: Path = request.getfixturevalue("ssh_key")
         subprocess.run(
-            [signer, "-Y", "sign", "-n", "wgsextract", "-f", key, manifest],
+            [signer, "-Y", "sign", "-n", NAMESPACE, "-f", key, manifest],
             check=True,
             timeout=10,
         )

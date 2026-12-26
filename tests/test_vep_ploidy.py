@@ -406,9 +406,6 @@ def _vep_ploidy_runtime(
     tmp_path_factory: pytest.TempPathFactory,
     reuse_tool_versions: None,
 ) -> dict[Path, tuple[Path, str]]:
-    from tests.vcf_pipeline_helpers import install_cached_build_parser
-
-    install_cached_build_parser(monkeypatch)
     samtools_expected = _resolve_pinned_tool("samtools")
     bcftools_expected = _resolve_pinned_tool("bcftools")
     tabix_expected = _resolve_pinned_tool("tabix")
@@ -491,9 +488,11 @@ def fake_vep(
     _vep_ploidy_runtime: dict[Path, tuple[Path, str]],
 ) -> Any:
     """Install a lightweight fake `vep` / `vep-rs` with in-process dispatch."""
+    from tests.vcf_pipeline_helpers import install_cached_build_parser
     from wgsextract_cli.api import _platform_support
     from wgsextract_cli.core.config import settings
 
+    install_cached_build_parser(monkeypatch)
     monkeypatch.setitem(settings, "vep_engine", "ensembl")
     monkeypatch.setattr(_platform_support, "sys", SimpleNamespace(platform="linux"))
     for assembly in ("GRCh38", "GRCh37"):

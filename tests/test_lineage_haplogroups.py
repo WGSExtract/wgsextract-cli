@@ -1449,14 +1449,15 @@ def test_y_build_override_cannot_infer_against_an_incompatible_fasta(
         ),
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n',
     )
-    args = ["lineage", "y", "--input", vcf, "--build", "hg38"]
-    args += ["--ref", str(reference)]
+    args = ["--input", vcf, "--build", "hg38", "--ref", str(reference)]
     if mismatch:
         with pytest.raises(WGSExtractError, match="selected reference FASTA is hg19"):
-            run_wgsextract(*args)
+            run_wgsextract("lineage", "y", *args)
         assert not (tmp_path / "yleaf").exists()
     else:
-        run_wgsextract(*args, *(["--no-ref-inference"] if no_inference else []))
+        if no_inference:
+            args.append("--no-ref-inference")
+        run_wgsextract("lineage", "y", *args)
         assert "R1b1" in capsys.readouterr().out
 
 

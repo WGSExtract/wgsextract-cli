@@ -16,10 +16,9 @@ import tomli_w
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
 from tests.tool_version_cache import install_tool_version_cache
-from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core.errors import CodedError
 
 if sys.version_info >= (3, 11):
@@ -45,15 +44,7 @@ _VERIFIED_SCHEMA_DIGESTS: set[str] = set()
 def _fast_panel_spec_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-    cached_lazy_parser()
-    orig_build_parser = cli_parser.build_parser
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if lazy:
-            return cached_lazy_parser()
-        return orig_build_parser(lazy=False)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 def _validate_schema(document: object, schema: dict[str, Any]) -> None:

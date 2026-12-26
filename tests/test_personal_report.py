@@ -14,7 +14,8 @@ import shutil as shutil
 import socket as socket
 import subprocess as subprocess
 import sys as sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from contextlib import redirect_stdout as redirect_stdout
 from dataclasses import dataclass as dataclass
 from dataclasses import field as field
@@ -370,14 +371,17 @@ def sample(tmp_path: Path) -> Path:
     return folder
 
 
+@contextmanager
+def _cached_parser() -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as mp:
+        install_cached_build_parser(mp)
+        yield
+
+
 def _cli(*argv: str) -> tuple[int, str]:
     out = io.StringIO()
     code = 0
-    with (
-        redirect_stdout(out),
-        pytest.MonkeyPatch.context() as mp,
-    ):
-        install_cached_build_parser(mp)
+    with redirect_stdout(out), _cached_parser():
         try:
             main(list(argv))
         except SystemExit as e:

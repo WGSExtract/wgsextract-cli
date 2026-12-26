@@ -38,6 +38,7 @@ LAZY_LOADER = APP_PREFIX + "cli._lazy"
 COMMAND_REGISTRY = APP_PREFIX + "commands.registry"
 REGISTRATION_PREFIX = APP_PREFIX + "cli.registration."
 HELP_INDEX = APP_PREFIX + "cli.help_index"
+CHILD_COMMAND = APP_PREFIX + "core.child_command"
 CLI_HELPERS = "tests.cli_helpers"
 IN_PROCESS_CLI = "tests.fakes.in_process_cli"
 VCF_CLI_HELPERS = "tests._vcf_cli_helpers"
@@ -51,6 +52,7 @@ CLI_BOUNDARY = frozenset(
         CLI_DUNDER_MAIN,
         CLI_HELP,
         HELP_INDEX,
+        CHILD_COMMAND,
         CLI_HELPERS,
         IN_PROCESS_CLI,
         VCF_CLI_HELPERS,

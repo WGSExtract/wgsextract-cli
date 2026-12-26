@@ -57,11 +57,13 @@ def test_854_regional_cram_coverage_never_scans_other_contigs(
     cram, reference = regional_cram
     caplog.set_level(logging.DEBUG)
     result = CommandResult(command="qc coverage")
-    args = ["qc", "coverage"]
+    args = []
     if mode == "quick":
         args.append("--quick")
     with collecting(result):
         run_wgsextract(
+            "qc",
+            "coverage",
             *args,
             "--input",
             str(cram),
@@ -99,10 +101,12 @@ def test_854_regional_cram_coverage_never_scans_other_contigs(
 @pytest.mark.parametrize("mode", ["exact", "quick"])
 def test_854_regional_coverage_csv_has_no_prose(regional_cram, tmp_path, capsys, mode):
     cram, reference = regional_cram
-    args = ["qc", "coverage", "--csv"]
+    args = ["--csv"]
     if mode == "quick":
         args.append("--quick")
     run_wgsextract(
+        "qc",
+        "coverage",
         *args,
         "--input",
         str(cram),

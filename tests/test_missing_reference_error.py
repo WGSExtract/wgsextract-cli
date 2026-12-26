@@ -5,7 +5,7 @@ import shlex
 
 import pytest
 
-from wgsextract_cli.cli.parser import build_parser, parse_args
+from tests.cli_helpers import parse_wgsextract
 from wgsextract_cli.core import runtime
 from wgsextract_cli.core.ref_library.needs import missing_reference_error
 from wgsextract_cli.core.results import CommandResult, fail_from_exception
@@ -51,14 +51,15 @@ def test_missing_reference_error_install_hint_preserves_library(
     if code == "<CODE>":
         listing = re.search(r"`(wgsextract ref list .*?)`, install", message)
         assert listing is not None, message
-        assert split(listing.group(1)) == [
-            "wgsextract", "ref", "list", "--ref", destination
-        ]  # fmt: skip
-    words = split(match.group(1))
-    assert words == ["wgsextract", "ref", "get", code, "--ref", destination]
+        program, *listed = split(listing.group(1))
+        assert program == "wgsextract"
+        assert listed == ["ref", "list", "--ref", destination]
+    program, *words = split(match.group(1))
+    assert program == "wgsextract"
+    assert words == ["ref", "get", code, "--ref", destination]
     # A fallback's placeholder must be replaced with a catalog code by the user.
-    words[3] = "hs37d5"
-    args, _ = parse_args(*build_parser(lazy=True), words[1:])
+    words[2] = "hs37d5"
+    args, _ = parse_wgsextract("ref", *words[1:])
     assert args._command == "ref get"
     assert args.ref == destination
 
