@@ -2013,30 +2013,33 @@ func TestInterleavingNativeJobSubmitRejectsWorkspaceSwapDuringPreflight(t *testi
 // the #2232 restart/admission contract with zero sleeps:
 //  1. applyAllowedRoots waits for an in-flight result reader on ws.generation before Stop.
 //  2. Canceling ctx while a result reader is held defers restart without calling Stop.
-//  3. A native job submission queued behind ws.admissionGate during restart wakes up to
-//     409 workspace_changed and never admits against the old generation.
+//  3. Native submissions queued during restart get 409 workspace_changed before
+//     preflight or a lookup against the old job history.
 func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmission(t *testing.T) {
-	newRestartTestServer := func(t *testing.T, onStop func(context.Context) error, resultHandler http.HandlerFunc, nativeWorker ...func(jobs.WorkerRequest, io.Reader, io.Writer, <-chan struct{}) int) (*Server, *jobs.Manager, string, *httptest.Server) {
+	newRestartTestServer := func(t *testing.T, onStop func(context.Context) error, resultHandler http.HandlerFunc, nativeWorker ...func(jobs.WorkerRequest, io.Reader, io.Writer, <-chan struct{}) int) (*Server, *jobs.Manager, string) {
 		t.Helper()
 		tmp := t.TempDir()
 		cfgPath := filepath.Join(tmp, "config.toml")
 		if err := os.WriteFile(cfgPath, []byte("[server]\nallowed_paths = []\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		fakeUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			if r.URL.Path == "/v1/jobs/job-1" && resultHandler != nil {
-				resultHandler(w, r)
-				return
-			}
-			if strings.HasPrefix(r.URL.Path, "/v1/ops/") && resultHandler != nil {
-				_, _ = w.Write([]byte(`{"id":"job-1"}`)) // Reference reads submit, then read job-1.
-				return
-			}
-			_, _ = w.Write([]byte(`{"jobs":[]}`))
-		}))
-		t.Cleanup(fakeUp.Close)
-		upURL, _ := url.Parse(fakeUp.URL)
+		upURL, _ := url.Parse("http://127.0.0.1:1") // In-memory transport inside synctest.
+		if resultHandler != nil {
+			fakeUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/v1/jobs/job-1" {
+					resultHandler(w, r)
+					return
+				}
+				if strings.HasPrefix(r.URL.Path, "/v1/ops/") {
+					_, _ = w.Write([]byte(`{"id":"job-1"}`)) // Reference reads submit, then read job-1.
+					return
+				}
+				_, _ = w.Write([]byte(`{"jobs":[]}`))
+			}))
+			t.Cleanup(fakeUp.Close)
+			upURL, _ = url.Parse(fakeUp.URL)
+		}
 
 		mgr, err := jobs.NewManager(testManagerOptions(t, jobs.ManagerOptions{
 			StateDir: filepath.Join(tmp, "jobs"),
@@ -2084,7 +2087,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = srv.Close() })
-		return srv, mgr, cfgPath, fakeUp
+		return srv, mgr, cfgPath
 	}
 
 	t.Run("drains-result-reader-before-restart", func(t *testing.T) {
@@ -2120,7 +2123,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 						return 0
 					})
 				}
-				srv, mgr, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
+				srv, mgr, cfgPath := newRestartTestServer(t, func(context.Context) error {
 					stopCalled.Store(true)
 					return nil
 				}, func(w http.ResponseWriter, r *http.Request) {
@@ -2249,7 +2252,7 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 		releaseReader := func() { releaseOnce.Do(func() { close(releaseResult) }) }
 		defer releaseReader()
 		var stopCalled atomic.Bool
-		srv, _, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
+		srv, _, cfgPath := newRestartTestServer(t, func(context.Context) error {
 			stopCalled.Store(true)
 			return nil
 		}, func(w http.ResponseWriter, r *http.Request) {
@@ -2381,43 +2384,64 @@ func TestInterleavingApplyAllowedRootsWaitsForResultReaderAndRejectsQueuedAdmiss
 	})
 
 	t.Run("queued-native-submit-gets-409-after-restart", func(t *testing.T) {
-		inStop := make(chan struct{})
-		releaseStop := make(chan struct{})
-		srv, mgr, cfgPath, _ := newRestartTestServer(t, func(context.Context) error {
-			close(inStop)
-			<-releaseStop
-			return nil
-		}, nil)
+		synctest.Test(t, func(t *testing.T) {
+			srv, mgr, cfgPath := newRestartTestServer(t, func(context.Context) error { return nil }, nil)
+			// Hold the idle check: restart owns admission, but the captured generation is still current.
+			checking, resume := make(chan struct{}), make(chan struct{})
+			srv.upstreamClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				close(checking)
+				<-resume
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"jobs":[]}`)), Request: r}, nil
+			})}
+			ws := srv.snapshotWorkspace()
+			restartDone := make(chan string, 1)
+			go func() { restartDone <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath) }()
+			select {
+			case <-checking:
+			case got := <-restartDone:
+				t.Fatalf("restart returned %q before checking for active jobs", got)
+			}
 
-		ws := srv.snapshotWorkspace()
-		restartDone := make(chan string, 1)
-		go func() {
-			restartDone <- srv.applyAllowedRoots(context.Background(), ws.generation, cfgPath)
-		}()
-		<-inStop
-
-		// Submit a native op while applyAllowedRoots holds ws.admissionGate and has swapped gen1 -> gen2.
-		subRec := httptest.NewRecorder()
-		subDone := make(chan struct{})
-		go func() {
-			defer close(subDone)
-			req := desktopJSONRequest(context.Background(), http.MethodPost, "/v1/ops/info/ping", []byte(`{}`), nil)
-			// Snapshot gen1 directly via handleNativeV1RunOp to force queuing on gen1's admissionGate.
-			srv.handleNativeV1RunOp(subRec, req, ws, mgr, srv.cfg.PreflightEvaluator)
-		}()
-
-		// Release restart -> releases gen1's admissionGate; queued submit must see stale generation -> 409.
-		close(releaseStop)
-		if got := <-restartDone; got != "applied" {
-			t.Fatalf("expected applyAllowedRoots=applied, got %q", got)
-		}
-		<-subDone
-		if subRec.Code != http.StatusConflict || !strings.Contains(subRec.Body.String(), "workspace_changed") {
-			t.Fatalf("expected queued stale-generation submit to fail with 409 workspace_changed, got %d %s", subRec.Code, subRec.Body.String())
-		}
-		if got := len(mgr.Summaries("")); got != 0 {
-			t.Fatalf("queued stale-generation submit must admit 0 jobs, got %d", got)
-		}
+			// A second generation check after preflight can mask a stale call with the same 409.
+			pf := &stubPreflightEvaluator{prepare: func(context.Context, jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
+				t.Error("queued operation reached preflight in the old workspace")
+				return nil, context.Canceled
+			}}
+			wf := &stubWorkflowPreflight{batchFn: func(context.Context, map[string]any, bool, string, jobs.PreflightContext) (*jobs.PreparedAnalysisBatch, error) {
+				t.Error("queued batch reached preflight in the old workspace")
+				return nil, context.Canceled
+			}}
+			var requests sync.WaitGroup
+			queue := func(path, body string, submit func(http.ResponseWriter, *http.Request)) {
+				requests.Go(func() {
+					rec := httptest.NewRecorder()
+					submit(rec, desktopJSONRequest(context.Background(), http.MethodPost, path, []byte(body), nil))
+					if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "workspace_changed") {
+						t.Errorf("%s: want 409 workspace_changed, got %d %s", path, rec.Code, rec.Body.String())
+					}
+				})
+			}
+			queue("/v1/ops/info/ping", `{}`, func(w http.ResponseWriter, r *http.Request) {
+				srv.handleNativeV1RunOp(w, r, ws, mgr, pf)
+			})
+			batch := `{"op":"lineage/y","jobs":[{"id":"11111111-1111-4111-8111-111111111111","params":{"input":"sample.bam","outdir":"out"}}]}`
+			queue("/v1/jobs/analysis-batch", batch, func(w http.ResponseWriter, r *http.Request) {
+				srv.handleNativeAnalysisBatch(w, r, ws, mgr, wf, true)
+			})
+			// A lookup before checking the generation would return unknown_job instead.
+			queue("/v1/jobs/job-1/alternate-output?check=1", `{"outdir":"out"}`, func(w http.ResponseWriter, r *http.Request) {
+				srv.handleNativeAlternateOutput(w, r, ws, mgr, wf, "job-1", true)
+			})
+			synctest.Wait() // All three handlers are blocked on the old admission gate.
+			close(resume)
+			requests.Wait()
+			if got := <-restartDone; got != "applied" {
+				t.Fatalf("expected applyAllowedRoots=applied, got %q", got)
+			}
+			if got := len(mgr.Summaries("")); got != 0 {
+				t.Fatalf("queued stale-generation submissions admitted %d jobs", got)
+			}
+		})
 	})
 }
 
