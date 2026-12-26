@@ -10,7 +10,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import Sequence
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import NotRequired, TypedDict
 from urllib.parse import urlencode
@@ -81,7 +81,7 @@ def collect(
         raise ValueError("end must be later than start")
     start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
     try:
-        zone = timezone.utc if calendar_zone == "UTC" else ZoneInfo(calendar_zone)
+        zone = UTC if calendar_zone == "UTC" else ZoneInfo(calendar_zone)
     except ZoneInfoNotFoundError as exc:
         raise ValueError(f"time zone data not found for {calendar_zone!r}") from exc
     first_date = start.astimezone(zone).date()

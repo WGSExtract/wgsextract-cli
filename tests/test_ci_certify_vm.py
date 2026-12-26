@@ -46,7 +46,12 @@ def note(*words):
     with open(state / "calls", "a") as calls:
         calls.write(" ".join(words) + "\\n")
 def boot():
+    (state / "booted").touch()
     while not (state / "stopped").exists():
+        time.sleep(0.02)
+def await_boot():
+    # A busy machine can start this process before the one that boots the guest.
+    while not (state / "booted").exists():
         time.sleep(0.02)
 """
 COORDINATOR = """
@@ -84,6 +89,7 @@ if "shutdown" in command:
         sys.exit("sudo: a password is required")
     (state / "stopped").touch()
     sys.exit(255)
+await_boot()
 note("ready")
 """
 
@@ -283,10 +289,11 @@ if "shutdown" in sys.argv[-1]:
     if requests == 3:
         (state / "stopped").touch()
     sys.exit(0 if requests == 1 else 91)
+await_boot()
 """,
     )
     monkeypatch.setenv("PATH", fakes.environment["PATH"])
-    monkeypatch.setattr(ci_certify_vm, "SHUTDOWN_RETRY", 0.1)
+    monkeypatch.setattr(ci_certify_vm, "SHUTDOWN_RETRY", 0.5)
     guest = ci_certify_vm.load_guest("guest", fakes.config)
 
     status = ci_certify_vm.Session(guest, fakes.state / "vm.log").run(

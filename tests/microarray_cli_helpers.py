@@ -16,7 +16,7 @@ def _run_microarray(args: list[str]) -> tuple[int, str, str]:
 def cached_cli(
     packaged_templates: Context,
 ) -> Callable[[list[str]], tuple[int, str, str]]:
-    """Run ``wgsextract microarray`` with the given arguments."""
+    """Run the microarray subcommand that the arguments name."""
 
     def run(args: list[str]) -> tuple[int, str, str]:
         return packaged_templates.copy().run(_run_microarray, args)

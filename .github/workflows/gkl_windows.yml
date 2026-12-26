@@ -1,4 +1,7 @@
 name: GKL native Windows
+# The release gate reuses a passed run only if this title says it built the
+# shipped package, not the Windows Tools profile.
+run-name: "${{ inputs.windows_tools_profile && 'GKL native Windows: Windows Tools profile' || github.event_name == 'workflow_dispatch' && 'GKL native Windows: shipped package' || '' }}"
 
 on:
   workflow_dispatch:
