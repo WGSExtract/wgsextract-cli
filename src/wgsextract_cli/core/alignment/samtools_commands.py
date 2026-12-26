@@ -107,6 +107,7 @@ _MIB = 1024**2
 # samtools sort mallocs all of -@ × -m when it starts, and the kernel refuses
 # an allocation beyond RAM plus swap, however few reads arrive (#781).
 SORT_RAM_FRACTION = 0.5
+SORT_OVERHEAD_BYTES = 256 * _MIB
 # The least an input-filled buffer is lowered to: buffers this small only hold
 # inputs smaller than they are.
 _MIN_SORT_MIB = 16
@@ -268,13 +269,19 @@ def regular_files_bytes(paths: Iterable[PathInput]) -> int | None:
 
 
 def sort_memory(
-    threads: str, memory: str, *, input_bytes: int | None = None, log: bool = True
+    threads: str,
+    memory: str,
+    *,
+    input_bytes: int | None = None,
+    available_bytes: int | None = None,
+    log: bool = True,
 ) -> str:
     """The per-thread memory (-m) to give samtools sort for a
     ``memory`` budget: no more than ``input_bytes`` of read files can fill
     (but at least 16M), and with -@ × -m at most SORT_RAM_FRACTION of
-    effective RAM, leaving room for other pipeline allocations. ``memory``
-    itself is returned when it is no larger; ``log`` says when it is lowered."""
+    effective RAM. When ``available_bytes`` is supplied, also leave room
+    in available RAM for other pipeline allocations. ``log`` says when
+    ``memory`` is lowered."""
     count = max(1, int(threads))
     amount, unit = parse_memory(memory)
     requested = amount * (1024 if unit == "G" else 1)
@@ -292,6 +299,14 @@ def sort_memory(
         if filled < chosen:
             chosen = filled
             reason = f"{input_bytes / 1e6:.1f} MB of reads fill at most {fill / _MIB:.0f} MiB"
+    if available_bytes is not None:
+        # Buffers are not the whole working set; leave room for the decoder,
+        # writer and allocations that grow with the buffers.
+        buffers = max(0, available_bytes - SORT_OVERHEAD_BYTES)
+        fitting = max(1, int(buffers * SORT_RAM_FRACTION) // count // _MIB)
+        if fitting < chosen:
+            chosen = fitting
+            reason = f"{available_bytes / 1024**3:.2f} GiB of RAM available"
     if chosen >= requested:
         return memory
     if log:
@@ -304,6 +319,28 @@ def sort_memory(
             reason,
         )
     return f"{chosen}M"
+
+
+def coordinate_sort_memory(
+    threads: str,
+    memory: str,
+    *,
+    memory_arg: str | None,
+    input_bytes: int | None,
+    log: bool = True,
+) -> str:
+    """Fit the standalone coordinate sort to RAM available now only in auto mode."""
+    available = None
+    if memory_arg is None or memory_arg.strip().lower() == "auto":
+        from wgsextract_cli.core.alignment.memory import available_memory
+
+        try:
+            available = available_memory()
+        except (OSError, ValueError):
+            pass
+    return sort_memory(
+        threads, memory, input_bytes=input_bytes, available_bytes=available, log=log
+    )
 
 
 def _use_sambamba() -> bool:
