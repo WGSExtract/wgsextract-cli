@@ -903,13 +903,13 @@
     gap: 0 28px;
   }
   @container main (min-width: 950px) {
-    .person-body.with-tasks {
-      grid-template-columns: minmax(0, 1fr) 300px;
+    .person-body.with-tasks:has(> :global(.person-task-panel)) {
+      grid-template-columns: minmax(0, 1fr) var(--person-task-width, 300px);
     }
   }
   @container main (min-width: 1200px) {
-    .person-body.with-tasks {
-      grid-template-columns: minmax(0, 1fr) 352px;
+    .person-body {
+      --person-task-width: 352px;
     }
   }
   .person-empty {

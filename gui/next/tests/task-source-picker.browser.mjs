@@ -140,10 +140,19 @@ test(
     const search = dialog.getByRole("searchbox", {
       name: "Filter by person, file name, format or reference build",
     });
+    const person = dialog.getByRole("region", { name: "Byron", exact: true }); // locator-guard: dynamic — fixture person name
+    const selected = person.getByRole("button", { name: /byron\.cram/, pressed: true });
+    const current = person.getByText("Current", { exact: true });
     for (const theme of ["light", "dark"]) {
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 900 });
+        await selected.waitFor();
+        assert.equal(await current.count(), 0, "The selected file is already marked in its row");
+        await search.fill("byron_calls");
+        await current.waitFor();
+        assert.equal(await selected.count(), 0, "Keep the current person marked when filtering out the file");
+        await search.fill("");
         await search.focus();
         const styles = await search.evaluate((input) => {
           const box = input.parentElement;
