@@ -1,0 +1,27 @@
+# Test tools for the Windows ARM64 suite, at the versions pixi.lock gives `dev`.
+# Left out: MultiQC and pyarrow (no Windows ARM64 wheels), actionlint, and
+# pre-commit and uv, whose distlib launchers are x86 and would fail the PE audit.
+# Regenerate with:
+#   uv pip compile packaging/windows-arm64/python313-dev-wheels.in \
+#     --python-platform aarch64-pc-windows-msvc --python-version 3.13 \
+#     --only-binary :all: --generate-hashes --no-annotate \
+#     --custom-compile-command "see python313-dev-wheels.in" \
+#     --output-file packaging/windows-arm64/python313-dev-wheels.txt
+cryptography==51.0.1
+hatchling
+hypothesis==6.170.35
+jsonschema==4.26.0
+markdown-it-py==4.3.0
+mcp==2.3.0
+mypy==2.4.1
+pydantic-core==2.50.5
+pytest==9.2.0
+pytest-cov==7.1.0
+pytest-xdist==3.8.0
+pywin32==312
+pyyaml==6.0.3
+ruff==0.17.6
+tomli==2.5.0
+types-pyyaml==6.0.12.20261206
+zizmor==1.33.1
+zstandard==0.25.0

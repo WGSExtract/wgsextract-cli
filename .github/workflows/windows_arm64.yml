@@ -7,6 +7,10 @@ on:
         description: Run only the native Windows x64 public VCF control
         type: boolean
         default: false
+      full_suite:
+        description: Run the full CLI test suite, building packages only if no run has published the current ones
+        type: boolean
+        default: false
   schedule:
     # Cache entries unused for seven days are evicted; keep this job binary-only.
     - cron: "23 3 * * 1,4"
@@ -36,6 +40,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows-arm64-qualification-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}${{ github.event.pull_request.draft && github.event.action != 'converted_to_draft' && '-draft' || '' }}
@@ -64,17 +69,26 @@ jobs:
     timeout-minutes: 5
     outputs:
       build_packages: ${{ steps.diff.outputs.build_packages }}
+      packages: ${{ steps.diff.outputs.packages }}
+      packages_run: ${{ steps.diff.outputs.packages_run }}
     steps:
       - name: Checkout code
-        if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
       - name: Route Windows ARM64 qualification
         id: diff
+        env:
+          FULL_SUITE: ${{ inputs.full_suite }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [ "$FULL_SUITE" = true ]; then
+            python3 scripts/ci_windows_arm64.py packages --repository "$GITHUB_REPOSITORY" --github-output "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 scripts/ci_windows_arm64.py packages --github-output "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git rev-parse --verify --quiet HEAD^1 >/dev/null; then
             printf 'build_packages=true\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
@@ -82,7 +96,7 @@ jobs:
           python3 scripts/ci_changes.py --windows-arm64 --base HEAD^1 --head HEAD --output "$GITHUB_OUTPUT"
   # Runs once beside the package matrix, which would only repeat the same tests.
   native-tests:
-    if: github.event_name != 'schedule' && github.event.pull_request.draft != true && (github.event_name != 'workflow_dispatch' || !inputs.calling_control_only)
+    if: github.event_name != 'schedule' && github.event.pull_request.draft != true && (github.event_name != 'workflow_dispatch' || !inputs.calling_control_only) && !inputs.full_suite
     name: Native Windows ARM64 tests
     runs-on: windows-11-arm
     timeout-minutes: 15
@@ -119,7 +133,7 @@ jobs:
           if-no-files-found: error
   qualify:
     needs: changes
-    if: github.event_name != 'schedule' && github.event.pull_request.draft != true && (github.event_name != 'workflow_dispatch' || !inputs.calling_control_only) && (github.event_name != 'pull_request' || needs.changes.outputs.build_packages == 'true')
+    if: needs.changes.outputs.build_packages == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 60
     strategy:
@@ -183,7 +197,7 @@ jobs:
 
   pipeline:
     needs: [changes, qualify]
-    if: always() && !cancelled() && github.event_name != 'schedule' && github.event.pull_request.draft != true && (github.event_name != 'workflow_dispatch' || !inputs.calling_control_only) && (github.event_name != 'pull_request' || needs.changes.outputs.build_packages == 'true') && needs.qualify.result != 'skipped'
+    if: always() && !cancelled() && needs.qualify.result != 'skipped'
     runs-on: windows-11-arm
     timeout-minutes: 15
     steps:
@@ -268,3 +282,22 @@ jobs:
           name: windows-arm64-pipeline-qualification
           path: out/integration/
           if-no-files-found: error
+      # Named after its inputs, so the full suite reuses it until they change.
+      - name: Publish the qualified package set
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.changes.outputs.packages }}
+          path: out/integration/candidate-packages.zip
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  full-suite:
+    needs: [changes, pipeline]
+    if: >-
+      !cancelled() && inputs.full_suite && needs.changes.result == 'success' &&
+      (needs.changes.outputs.packages_run != '' || needs.pipeline.result == 'success')
+    uses: ./.github/workflows/windows_arm64_tests.yml
+    with:
+      packages: ${{ needs.changes.outputs.packages }}
+      packages-run: ${{ needs.changes.outputs.packages_run || github.run_id }}
