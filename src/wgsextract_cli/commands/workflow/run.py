@@ -91,6 +91,13 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
             input_file = None
         if not vcf_inputs and entry_vcfs:
             vcf_inputs = entry_vcfs
+        if entry_alignment or entry_vcfs or job.input_from_config:
+            job = replace(
+                job,
+                input=input_file,
+                vcf_inputs=tuple(vcf_inputs) if vcf_inputs else None,
+                input_from_config=False,
+            )
         if entry_alignment or entry_vcfs:
             _print(
                 f"Using My Genomes entry '{job.entry}': "

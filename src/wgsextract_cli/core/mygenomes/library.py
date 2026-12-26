@@ -540,7 +540,9 @@ def resolve_entry_inputs(entry_id: str) -> tuple[str | None, list[str]]:
             if view.file.origin == "lab":
                 lab_vcfs.append(view.file.path)
             else:
-                other_vcfs.append(view.file.path)
+                sub = classify_subtype(view.file.path, "vcf", origin=view.file.origin)
+                if sub not in {"vcf_chry", "vcf_chrm"}:
+                    other_vcfs.append(view.file.path)
 
     # Prefer the sample's lab-delivered VCFs when present so generated subsets aren't
     # pulled alongside a lab VCF; explicit user primary overrides above are always kept.

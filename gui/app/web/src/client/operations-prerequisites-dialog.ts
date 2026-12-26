@@ -57,7 +57,7 @@ export async function continuePendingPrerequisites() {
     }
     const canContinueWithoutInstalling =
         Boolean(pending.action.allowContinueWithoutPrerequisites)
-        && pending.missing.every((item) => item.kind !== "reference" && item.kind !== "tool");
+        && pending.missing.every((item) => item.kind === "annotation");
     if (canContinueWithoutInstalling) {
         await runAction(pending.action, pending.context, pending.reference, {
             prerequisitesChecked: true,

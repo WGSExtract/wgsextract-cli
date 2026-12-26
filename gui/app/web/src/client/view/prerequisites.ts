@@ -19,7 +19,7 @@ export function renderPrerequisitesDialog(): string {
         pending.missing,
         pending.stillMissing,
         Boolean(pending.action.allowContinueWithoutPrerequisites)
-            && pending.missing.every((item) => item.kind !== "reference" && item.kind !== "tool"),
+            && pending.missing.every((item) => item.kind === "annotation"),
     );
 }
 
