@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import ci_bugfix_red_green as bugfix_mod
 from scripts.ci_bugfix_go import (
     GoCases,
     changed_go_cases,
@@ -19,7 +20,11 @@ from scripts.ci_bugfix_go import (
 )
 from scripts.ci_bugfix_red_green import main as bugfix_main
 from scripts.ci_bugfix_red_green import verify_red_green
-from scripts.ci_bugfix_verdict import evaluate_red_green
+from scripts.ci_bugfix_verdict import (
+    RedGreenVerdict,
+    VerdictClass,
+    evaluate_red_green,
+)
 
 CI_POLICY = True
 
@@ -233,6 +238,19 @@ def test_3047_go_test_without_its_own_failure_supplies_no_red(tmp_path: Path) ->
     bodies = {
         "panic": ('\tgo func() { panic("background") }()\n\tselect {}', ""),
         "exit": ("\tos.Exit(1)", '\t"os"\n'),
+        "own_panic": ('\tpanic("own")', ""),
+        # Go reports the subtest and its parent as failed before the panic.
+        "subtest_panic": (
+            '\tt.Run("case", func(t *testing.T) { panic("nested") })',
+            "",
+        ),
+        # Parallel tests can print between a failure and its panic, so nothing
+        # that failed in a crashed binary counts.
+        "failure_then_panic": (
+            '\tt.Run("first", func(t *testing.T) { t.Error("real") })\n'
+            '\tt.Run("second", func(t *testing.T) { panic("later") })',
+            "",
+        ),
         "skip": ('\tt.Skip("here")', ""),
         "hang": ("\ttime.Sleep(time.Hour)", '\t"time"\n'),
     }
@@ -257,11 +275,17 @@ def test_3047_go_test_without_its_own_failure_supplies_no_red(tmp_path: Path) ->
     assert not any(run.failed or run.passed for run in runs.values())
     assert runs["hang"].timed_out
     assert runs["skip"].skipped == {("skip", "TestBug")}
-    for name in ("panic", "exit"):
+    for name in runs.keys() - {"skip", "hang"}:
+        subtests = ("case", "first", "second")
         verdict = evaluate_red_green(
             replace(
                 runs[name],
-                passed=frozenset({(name, "TestBug")}),
+                passed=frozenset(
+                    {
+                        (name, "TestBug"),
+                        *((name, "TestBug", "", subtest) for subtest in subtests),
+                    }
+                ),
                 collection_errors=(),
                 exit_code=0,
             ),
@@ -271,6 +295,63 @@ def test_3047_go_test_without_its_own_failure_supplies_no_red(tmp_path: Path) ->
         )
         assert (verdict.classification, verdict.passed) == ("parent-error", False)
     assert "panic: background" in runs["panic"].collection_errors[0][2]
+    assert "panic: nested" in runs["subtest_panic"].collection_errors[0][2]
+
+
+def test_3047_go_red_never_excuses_a_crashed_python_parent_run(tmp_path: Path) -> None:
+    demo = "src/demo.py"
+    repo, base = _repo(tmp_path, {demo: "CRASH = True\n"})
+    head = _commit(
+        repo,
+        {
+            demo: "CRASH = False\n",
+            f"{CALC}/calc.go": FIX,
+            f"{CALC}/bug_test.go": _new_test(ASSERT_SUM),
+            "tests/test_new.py": (
+                "import os\n\nimport demo\n\n\n"
+                "def test_new():\n    if demo.CRASH:\n        os._exit(3)\n"
+            ),
+        },
+    )
+
+    verdict = verify_red_green(repo=repo, base=base, head=head, bug_issues=[1])
+
+    assert (verdict.classification, verdict.passed) == ("parent-error", False), verdict
+
+
+@pytest.mark.parametrize(
+    ("classification", "go_runs"),
+    [
+        ("no-tests", True),
+        ("green-green", True),
+        ("green-green-skipped", True),
+        ("no-head-passes", True),
+        ("parent-skipped", True),
+        ("red-green-collection", True),
+        ("parent-timeout", False),
+        ("parent-error", False),
+        ("head-failed", False),
+    ],
+)
+def test_3047_go_fallback_needs_an_ordinary_unproven_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    classification: VerdictClass,
+    go_runs: bool,
+) -> None:
+    repo, base = _repo(tmp_path, {})
+    head = _commit(repo, {f"{CALC}/bug_test.go": _new_test(ASSERT_SUM)})
+    unproven = RedGreenVerdict("fail", classification, "first", targets=("tests/x",))
+    proven = RedGreenVerdict("pass", "red-green", "go")
+    monkeypatch.setattr(
+        bugfix_mod, "_run_python_and_gui_verification", lambda **_: unproven
+    )
+    monkeypatch.setattr(bugfix_mod, "_run_go_verification", lambda **_: proven)
+
+    verdict = verify_red_green(repo=repo, base=base, head=head, bug_issues=[1])
+
+    assert verdict.passed is go_runs
+    assert verdict.classification == ("red-green" if go_runs else classification)
 
 
 def test_3047_go_cases_follow_changed_shared_declarations(tmp_path: Path) -> None:

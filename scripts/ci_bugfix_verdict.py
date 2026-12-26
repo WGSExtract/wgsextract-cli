@@ -23,8 +23,8 @@ CaseKey = tuple[str, ...]
 TEST_DIR_NAMES = frozenset({"tests", "test", "__tests__"})
 TEST_FILE_SUFFIXES = (".test.mjs", ".test.js", ".test.ts", ".spec.ts", ".spec.js")
 STDERR_TAIL_LINES = 5
-# A Go test binary died before this test reported a result.
-GO_STOPPED = "test binary stopped before this test finished"
+# A Go test binary died, so none of its failures are evidence.
+GO_STOPPED = "test binary stopped before its tests finished"
 PYTEST_IMPORT_ERROR_RE = re.compile(
     r'^(?:failed on (?:setup|teardown) with ")?'
     r'(?:ImportError|ModuleNotFoundError)(?=:|"$|$)'

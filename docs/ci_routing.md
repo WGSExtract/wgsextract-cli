@@ -357,17 +357,18 @@ it.
     Desktop app and New UI unit replay use the head's Node runtime flags on
     both sides, from the normal runners' `gui/app/scripts/node-test-runtime.json`.
   - **Go daemon (`daemon/**/*_test.go`, #3047):** runs only when the Python and
-    GUI tests haven't already given a red, and never after one of them fails on
-    head. `scripts/ci_bugfix_go_cases.go` picks the added or edited `Test…`
+    GUI tests ran normally without giving a red. It never runs after one of them
+    fails on head, or after their parent run crashes or times out. `scripts/ci_bugfix_go_cases.go` picks the added or edited `Test…`
     functions by comparing tokens, so comments, formatting, renames and moves
     within a package don't count. Editing or removing an existing helper, type,
     variable or constant selects every test in that file. Each package runs with
     `go test -json` in disposable head and parent worktrees. `testdata/` and the
     test-only `daemon/internal/testhome` package are replayed with the tests, so
     a change in them can't pass for the fix. A red needs a test, or its failing
-    subtest, that reported its own failure on the parent and passes on head. A
-    build error, a timeout, `os.Exit` or a panic in another goroutine doesn't
-    count. A test that calls a name the fix adds stops its whole package from
+    subtest, that failed on the parent and passes on head, in a test binary that
+    ran to the end. If a build error, a timeout, `os.Exit` or any panic stops the
+    binary, no failure in that package counts. To prove a panic fix, recover the
+    panic in the test and report it with `t.Fatal`. A test that calls a name the fix adds stops its whole package from
     building on the parent, so test through an existing function. Files that
     don't build on Linux (for example `_windows_test.go`) can't supply a red.
   After running the selected tests on head, the job overlays head's `tests/`,

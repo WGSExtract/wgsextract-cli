@@ -67,6 +67,7 @@ from scripts.ci_bugfix_verdict import (  # noqa: E402
     RECOVERY_HINT,
     RedGreenVerdict,
     ReplayRunResult,
+    VerdictClass,
     combine_test_runs,
     evaluate_red_green,
     no_supported_tests_verdict,
@@ -84,6 +85,19 @@ MAX_HELPER_MODULES = 5
 PARALLEL_MIN_FILES = 4
 MAX_PARALLEL_WORKERS = 4
 DEFAULT_TIMEOUT_SECONDS = 120.0
+# Go tests can add the missing proof when the Python and GUI tests ran normally but
+# didn't reproduce the bug. They never excuse a failure on head, a crashed or
+# unreadable parent run, or a parent timeout.
+GO_FALLBACK_CLASSES: frozenset[VerdictClass] = frozenset(
+    {
+        "no-tests",
+        "no-head-passes",
+        "green-green",
+        "green-green-skipped",
+        "parent-skipped",
+        "red-green-collection",
+    }
+)
 BROWSER_TIMEOUT_PER_FILE_SECONDS = 90.0
 MAX_BROWSER_TIMEOUT_SECONDS = 420.0
 # Assertion reds in other modules must still run when one module fails to import.
@@ -1517,11 +1531,8 @@ def _run_verification_with_head(
         timeout=timeout,
         bug_issues=bug_issues,
     )
-    # Go tests are extra evidence. They never excuse a test that fails on head.
-    if (
-        verdict.passed
-        or verdict.classification == "head-failed"
-        or not select_go_test_files(changed_go_entries(repo, parent_sha, head_sha))
+    if verdict.classification not in GO_FALLBACK_CLASSES or not select_go_test_files(
+        changed_go_entries(repo, parent_sha, head_sha)
     ):
         return verdict
     go_verdict = _run_go_verification(

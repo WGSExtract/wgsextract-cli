@@ -159,13 +159,15 @@ def parse_go_report(
 ) -> ReplayRunResult:
     """Read one package's `go test -json` output.
 
-    Only a test that reported its own failure can supply a red. A build error, a
-    timeout, or a binary that died before the test finished (`os.Exit`, or a panic
-    in another goroutine) proves nothing about an assertion.
+    Only a test binary that ran to the end can supply a red. Go reports a test as
+    failed before it prints that test's panic, and names a parent or parallel test
+    in the panic's own output, so a failure can't be told apart from a crash in a
+    binary that stopped early (a panic, `os.Exit` or a timeout).
     """
     results: dict[str, set[CaseKey]] = {"pass": set(), "fail": set(), "skip": set()}
-    running: set[str] = set()
-    started = False
+    # Tests that failed or never finished.
+    unproven: set[str] = set()
+    started = finished = False
     output: list[str] = []
     for line in stdout.splitlines():
         try:
@@ -183,12 +185,15 @@ def parse_go_report(
                 timed_out = True
         test = event.get("Test")
         if not test:
+            # The testing package prints this once every test has finished.
+            finished = finished or text in ("PASS\n", "FAIL\n")
             continue
         started = True
         if action == "run":
-            running.add(test)
+            unproven.add(test)
         elif action in results:
-            running.discard(test)
+            if action != "fail":
+                unproven.discard(test)
             results[action].add(_case_key(package, test))
     # A parent test fails with its subtest. Keep the subtest, so the same subtest
     # must pass on head.
@@ -199,18 +204,18 @@ def parse_go_report(
             other != case and other[: len(case)] == case for other in results["fail"]
         )
     }
+    if exit_code and not finished:
+        failed = set()
     text = "\n".join(output)
     errors: list[tuple[str, str, str]] = []
-    if exit_code and not timed_out:
+    if exit_code and not finished and not timed_out:
         reason = next(
             (line for line in output if line.startswith(("panic: ", "fatal error: "))),
             f"exit {exit_code}",
         )
-        # A panic in one test also stops the others; only blame it for those
-        # that never finished.
         errors = [
             (package, _format_go_test(test), f"{GO_STOPPED}: {reason}")
-            for test in sorted(running)
+            for test in sorted(unproven)
         ]
         if not started:
             detail = " | ".join((f"{text}\n{stderr}").split("\n")).strip(" |")
