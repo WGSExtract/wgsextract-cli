@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.prebuilt_indexes import DbsnpSqlitePin, lookup_dbsnp_sqlite
 from wgsextract_cli.core.ref_library.layout import download_dirs, download_path
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -96,3 +97,17 @@ def dbsnp_sqlite_copies(reflib: str | Path, build: str) -> list[Path]:
 
 def find_dbsnp_sqlite(reflib: str | Path, build: str) -> Path | None:
     return next(iter(dbsnp_sqlite_copies(reflib, build)), None)
+
+
+def dbsnp_sqlite_pin(
+    build: str, *, reflib: str | Path | None = None
+) -> DbsnpSqlitePin | None:
+    """Return the pinned prebuilt SQLite index matching ``build`` and its VCF pin."""
+    build = _require_build(build)
+    _, vcf_sha256 = DBSNP_SOURCES[build]
+    return lookup_dbsnp_sqlite(
+        build,
+        vcf_sha256=vcf_sha256,
+        release=DBSNP_RELEASE,
+        reflib_dir=reflib,
+    )

@@ -31,12 +31,14 @@ from wgsextract_cli.core import (
     mini_genome,
     pgs_reference,
     pharmgkb,
+    prebuilt_indexes,
 )
 from wgsextract_cli.core.ref_library.catalog import (
     FALLBACK_GENOMES,
     PET_GENOMES,
     PINNED_GENOME_SIZES,
     get_available_genomes,
+    library_mirrors,
 )
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.server.analysis_downloads import analysis_transfer_size
@@ -94,13 +96,23 @@ def test_ref_library_download_plan_reports_exact_pinned_size_offline(
     expected_bytes: int,
 ) -> None:
     """Multi-mirror catalog genomes disclose the pinned GitHub mirror byte size
-    offline without probing upstream alternative mirrors."""
+    (plus any pinned prebuilt sidecar bundle) offline without probing upstream."""
     guard = PathGuard([tmp_path])
     params = RefGetParams(genome=code, ref=tmp_path)
+    primary = library_mirrors(code)[0]
+    sidecar_pin = prebuilt_indexes.lookup_genome_sidecars(
+        source=primary.get("source"),
+        fasta_sha256=primary.get("sha256"),
+        final=str(primary.get("final") or ""),
+        fasta_url=str(primary.get("url") or ""),
+    )
+    expected_total = expected_bytes + (
+        sidecar_pin.size if sidecar_pin and sidecar_pin.size else 0
+    )
 
     plan = public_download_plan(params, guard)
-    assert plan["download_bytes"] == expected_bytes
-    assert estimate_downloads(params, guard, set(), installer=True) == expected_bytes
+    assert plan["download_bytes"] == expected_total
+    assert estimate_downloads(params, guard, set(), installer=True) == expected_total
     assert not blocked_network
 
 
@@ -144,20 +156,27 @@ def test_pinned_reference_resources_report_offline_download_sizes(
 ) -> None:
     guard = PathGuard([tmp_path])
 
+    def _dbsnp_sqlite_bytes(build: str) -> int:
+        pin = dbsnp_paths.dbsnp_sqlite_pin(build)
+        return pin.size if pin and pin.size else 0
+
     exact_cases: list[tuple[Params, int]] = [
         (
             DataGetParams(dataset="dbsnp", ref=tmp_path),
-            sum(dbsnp_paths.DBSNP_SIZES.values()),
+            sum(dbsnp_paths.DBSNP_SIZES.values())
+            + sum(_dbsnp_sqlite_bytes(b) for b in dbsnp_paths.DBSNP_BUILDS),
         ),
         (
             DataGetParams(dataset="dbsnp", build="hg38", ref=tmp_path),
             dbsnp_paths.DBSNP_SIZES[dbsnp_paths.DBSNP_SOURCES["hg38"][0]]
-            + dbsnp_paths.DBSNP_SIZES[f"{dbsnp_paths.DBSNP_SOURCES['hg38'][0]}.tbi"],
+            + dbsnp_paths.DBSNP_SIZES[f"{dbsnp_paths.DBSNP_SOURCES['hg38'][0]}.tbi"]
+            + _dbsnp_sqlite_bytes("hg38"),
         ),
         (
             DataGetParams(dataset="dbsnp", build="hg19", ref=tmp_path),
             dbsnp_paths.DBSNP_SIZES[dbsnp_paths.DBSNP_SOURCES["hg19"][0]]
-            + dbsnp_paths.DBSNP_SIZES[f"{dbsnp_paths.DBSNP_SOURCES['hg19'][0]}.tbi"],
+            + dbsnp_paths.DBSNP_SIZES[f"{dbsnp_paths.DBSNP_SOURCES['hg19'][0]}.tbi"]
+            + _dbsnp_sqlite_bytes("hg19"),
         ),
         (
             DataGetParams(dataset="cytobands", build="hg38", ref=tmp_path),
