@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -52,7 +52,7 @@ function fixture(t) {
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   }
-  return { root, runtime, identity, manifest, local, pixi, msys, uninstall, setup };
+  return { root, runtime, identity, manifest, local, pixi, msys, uninstall, setup, run };
 }
 
 test("an existing Documents folder used as the Pixi base is not owned by Setup", { skip: !shell }, (t) => {
@@ -221,6 +221,20 @@ test("bytecode created after Setup in a recognized Python package is disposable"
   assert.ok(!existsSync(base));
 });
 
+test("interrupted CPython bytecode writes are distinguished from personal files", { skip: !shell }, (t) => {
+  const { pkg, items, uninstall } = installedPython(t);
+  const cache = path.join(pkg, "__pycache__");
+  mkdirSync(cache);
+  const pending = path.join(cache, "lib.cpython-313.pyc.1514887820464");
+  const personal = path.join(cache, "notes.cpython-313.pyc.1514887820465");
+  writeFileSync(pending, Buffer.from([0xf3, 0x0d, 0x0d, 0x0a, ...new Uint8Array(12)]));
+  writeFileSync(personal, "not bytecode");
+  const result = uninstall(items);
+  assert.equal(result.status, 10, result.stdout + result.stderr);
+  assert.equal(readFileSync(personal, "utf8"), "not bytecode");
+  assert.ok(!existsSync(pending), result.stdout);
+});
+
 test("bytecode cleanup leaves personal files and unrelated Python trees intact", { skip: !shell }, (t) => {
   const { base, pkg, items, uninstall } = installedPython(t);
   const cache = path.join(pkg, "__pycache__");
@@ -299,11 +313,215 @@ test("legacy app folder recognition does not authorize personal files", { skip: 
   rmSync(identity);
   const app = path.join(runtime, "app");
   mkdirSync(app);
-  for (const file of ["install_windows.bat", "pixi.toml", "personal.txt"]) writeFileSync(path.join(app, file), file);
+  for (const file of ["install_windows.bat", "pixi.toml", "wgsextract.cmd", "personal.txt"]) writeFileSync(path.join(app, file), file);
   const result = uninstall([]);
   assert.ok(existsSync(path.join(app, "personal.txt")), "deleted personal data in app");
-  assert.ok(!existsSync(path.join(app, "install_windows.bat")));
+  assert.ok(!existsSync(path.join(app, "wgsextract.cmd")));
   assert.equal(result.status, 10, result.stdout);
+});
+
+function checkedApp(t) {
+  const fixtureData = fixture(t);
+  const { runtime, setup } = fixtureData;
+  const app = path.join(runtime, "app");
+  mkdirSync(app);
+  for (const name of ["install_windows.bat", "pixi.toml"]) writeFileSync(path.join(app, name), name);
+  setup('Write-SetupFileInventory (Join-Path (Split-Path $env:TEST_MANIFEST) "app") $id');
+  const key = `0.18.0-${"a".repeat(64)}`;
+  const help = path.join(app, "tmp", "cache", "cli", key);
+  const envs = path.join(app, ".pixi", "envs");
+  const state = path.join(app, "state");
+  for (const dir of [help, envs, state]) mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(app, "tmp", ".managed-help-cache"), "");
+  writeFileSync(path.join(app, "tmp", ".wgse-windows-install.json"), JSON.stringify({ root: app, cache: "cache", envs: "envs", ownedCache: false }));
+  writeFileSync(path.join(help, "help-index.json"), JSON.stringify({ key, index: { schema: "wgsextract.help-index/1" } }));
+  writeFileSync(path.join(state, "last-run.json"), JSON.stringify({ schema: "wgsextract.last-run/1", result: { command: "tools check" } }));
+  writeFileSync(path.join(state, "command-migration.json"), JSON.stringify({ schema: "wgsextract.command-migration/1" }));
+  writeFileSync(path.join(state, "command-migration.json.guard"), "");
+  writeFileSync(path.join(envs, "README.txt"),
+    "Environments are stored in a custom detached-environments directory: C:\\Local\\WGSExtractPixi\\envs\\wgsextract-cli-123\\envs.\n" +
+    "Symlinks are not supported on this platform so they will not be reachable from the default ('.pixi/envs') directory.");
+  return { ...fixtureData, app, envs, state, help };
+}
+
+test("uninstall removes the files produced by Windows Setup's CLI checks and detached Pixi", { skip: !shell }, (t) => {
+  const { runtime, uninstall } = checkedApp(t);
+  const result = uninstall([]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(runtime));
+});
+
+test("uninstall retains the checkout and help markers until a retry can finish", { skip: !shell }, (t) => {
+  const { runtime, app, help, uninstall } = checkedApp(t);
+  const blocker = path.join(help, "notes.txt");
+  writeFileSync(blocker, "keep");
+  const first = uninstall([]);
+  assert.equal(first.status, 10, first.stdout + first.stderr);
+  for (const name of ["install_windows.bat", "pixi.toml", "tmp/.managed-help-cache"]) {
+    assert.ok(existsSync(path.join(app, name)), `lost ${name} before retry`);
+  }
+  unlinkSync(blocker);
+  const retry = uninstall([]);
+  assert.equal(retry.status, 0, retry.stdout + retry.stderr);
+  assert.ok(!existsSync(runtime));
+});
+
+test("a locked checkout identifier leaves both identifiers available on retry", { skip: !shell }, (t) => {
+  const { app, runtime, uninstall } = checkedApp(t);
+  const identifiers = ["install_windows.bat", "pixi.toml"].map((name) => path.join(app, name));
+  for (const locked of identifiers) {
+    const first = uninstall([], { LOCKED_IDENTIFIER: locked }, `
+      $ErrorActionPreference = "Stop"
+      function Start-Sleep {}
+      $handle = [IO.File]::Open($env:LOCKED_IDENTIFIER, "Open", "Read", "None")
+      try { & $env:UNINSTALL_SCRIPT } finally { $handle.Dispose() }
+      exit $LASTEXITCODE
+    `);
+    assert.equal(first.status, 10, first.stdout + first.stderr);
+    for (const file of identifiers) assert.ok(existsSync(file), `lost ${file} while ${locked} was open`);
+  }
+  const retry = uninstall([]);
+  assert.equal(retry.status, 0, retry.stdout + retry.stderr);
+  assert.ok(!existsSync(runtime));
+});
+
+test("uninstall checks local Pixi manifests and keeps unrecognized state, help and linked files", { skip: !shell }, (t) => {
+  const { root, app, envs, state, help, uninstall } = checkedApp(t);
+  for (const [name, project] of [["default", app], ["foreign", root]]) {
+    const meta = path.join(envs, name, "conda-meta");
+    mkdirSync(meta, { recursive: true });
+    writeFileSync(path.join(meta, "pixi"), JSON.stringify({ manifest_path: path.join(project, "pixi.toml") }));
+  }
+  const linked = path.join(root, "external");
+  mkdirSync(linked);
+  symlinkSync(linked, path.join(envs, "gatk"), "junction");
+  const personal = [path.join(envs, "README.txt"), path.join(state, "last-run.json"), path.join(help, "help-index.json"),
+    path.join(linked, "notes.txt"), path.join(app, "tmp", "notes.txt"), path.join(app, "tmp", ".wgse-windows-install.json")];
+  for (const file of personal) writeFileSync(file, "mine");
+  const result = uninstall([]);
+  assert.equal(result.status, 10, result.stdout + result.stderr);
+  for (const file of personal) assert.equal(readFileSync(file, "utf8"), "mine");
+  assert.ok(existsSync(path.join(envs, "foreign", "conda-meta", "pixi")));
+  assert.ok(!existsSync(path.join(envs, "default")), result.stdout);
+});
+
+test("uninstall stops the installed CLI before deleting its detached Python files", { skip: !shell }, (t) => {
+  const { base, locked, items, uninstall } = installedPython(t);
+  const result = uninstall(items, { PYTHON_FILE: locked }, `
+    function Get-CimInstance {
+      $python = Join-Path (Split-Path $env:PYTHON_FILE) "python.exe"
+      $runtime = Split-Path $env:TEST_MANIFEST
+      [pscustomobject]@{ ProcessId = 12345; ExecutablePath = $python; CommandLine = "python installed_cli.py launch $runtime/app/.pixi/wgsextract-activation.json" }
+      $helper = "python.exe -m wgsextract_cli.server.plan_helper --serve"
+      [pscustomobject]@{ ProcessId = 12346; ExecutablePath = $python; CommandLine = $helper }
+      [pscustomobject]@{ ProcessId = 12347; ExecutablePath = $python; CommandLine = "python.exe my-script.py" }
+      [pscustomobject]@{ ProcessId = 12348; ExecutablePath = (Join-Path $env:USERPROFILE "python.exe"); CommandLine = $helper }
+      [pscustomobject]@{ ProcessId = 12349; ExecutablePath = $python; CommandLine = "python $runtime-dev/app/x.py" }
+      [pscustomobject]@{ ProcessId = 12350; ExecutablePath = (Join-Path $env:USERPROFILE "notepad.exe"); CommandLine = "notepad $runtime/app/state/notes.txt" }
+      [pscustomobject]@{ ProcessId = 12351; ExecutablePath = (Join-Path $env:USERPROFILE "python.exe"); CommandLine = "python $runtime/app/x.py" }
+      [pscustomobject]@{ ProcessId = 12352; ExecutablePath = (Join-Path $env:PIXI_HOME "bin/pixi.exe"); CommandLine = "pixi run --manifest-path $runtime/app/pixi.toml wgsextract" }
+    }
+    function Get-Process { [pscustomobject]@{ ModuleName = "pyexpat.pyd" } }
+    function Stop-Process {
+      param($Id, [switch]$Force)
+      if (Test-Path -LiteralPath $env:PYTHON_FILE) { Write-Host "stopped before removal: $Id" }
+    }
+    function Start-Sleep {}
+    & $env:UNINSTALL_SCRIPT; exit $LASTEXITCODE
+  `);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /stopped before removal: 12345/);
+  assert.match(result.stdout, /stopped before removal: 12346/);
+  assert.match(result.stdout, /stopped before removal: 12352/);
+  assert.doesNotMatch(result.stdout, /12347|12348|12349|12350|12351/);
+  assert.ok(!existsSync(base));
+});
+
+function upgradeFrom014(t, privateFolderOccupied = false) {
+  const { root, runtime, identity, manifest, local, pixi, run } = fixture(t);
+  rmSync(identity);
+  const base = path.join(local, "WGSExtractPixi");
+  const bin = path.join(pixi, "bin");
+  const source = path.join(root, "archive", "source");
+  for (const dir of [bin, path.join(base, "cache"), path.join(base, "envs"), source]) mkdirSync(dir, { recursive: true });
+  const existing = [path.join(bin, "pixi.exe"), path.join(base, "cache", "notes.txt"), path.join(base, "envs", "notes.txt")];
+  if (privateFolderOccupied) {
+    mkdirSync(path.join(base, "cli-envs"));
+    existing.push(path.join(base, "cli-envs", "notes.txt"));
+  }
+  for (const file of existing) writeFileSync(file, "shared");
+  const workspace = path.join(root, "workspace");
+  const legacy = path.join(workspace, "runtime", "wgsextract-cli");
+  for (const dir of [runtime, legacy]) mkdirSync(path.join(dir, "app"), { recursive: true });
+  function oldProject(name, owner) {
+    const project = path.join(base, "envs", name);
+    const env = path.join(project, "envs", "default");
+    const meta = path.join(env, "conda-meta");
+    mkdirSync(meta, { recursive: true });
+    writeFileSync(path.join(meta, "pixi"), JSON.stringify({ manifest_path: path.join(owner, "app", "pixi.toml") }));
+    writeFileSync(path.join(meta, "python-3.13-win_0.json"), JSON.stringify({
+      name: "python", version: "3.13", build: "win_0", files: ["python.exe"],
+    }));
+    writeFileSync(path.join(env, "python.exe"), "old");
+    return project;
+  }
+  const previous = oldProject("previous", runtime);
+  const moved = oldProject("moved", legacy);
+  const foreign = oldProject("foreign", root);
+  const mixed = oldProject("mixed", runtime);
+  const personal = path.join(mixed, "envs", "default", "personal.txt");
+  writeFileSync(personal, "mine");
+  const outside = oldProject("outside", runtime);
+  const target = path.join(root, "outside");
+  renameSync(outside, target);
+  symlinkSync(target, outside, "junction");
+  writeFileSync(manifest, JSON.stringify({ format: 1, items: [
+    { type: "directory", path: pixi, ownedBy: "install_windows.bat" },
+    { type: "userPathEntry", path: bin, ownedBy: "install_windows.bat" },
+    { type: "directory", path: base, ownedBy: "setup-wgsextract-pixi.ps1" },
+  ] }));
+  for (const name of ["install_windows.bat", "pixi.toml"]) writeFileSync(path.join(source, name), name);
+  const fakePixi = path.join(root, "pixi.ps1");
+  writeFileSync(fakePixi, "exit 1\n");
+  const result = run(`
+    $ErrorActionPreference = "Stop"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $env:USERPROFILE "archive"), $env:WGSEXTRACT_ARCHIVE_URL)
+    function Invoke-FixtureInstaller {
+      if ($env:PREVIOUS_PROJECT -and -not [IO.Directory]::Exists($env:PREVIOUS_PROJECT)) { throw "Removed previous project before commit" }
+      $meta = Join-Path $env:PIXI_PROJECT_ENVIRONMENT_DIR "wgsextract-cli-123/envs/default/conda-meta"
+      [IO.Directory]::CreateDirectory($meta) | Out-Null
+      $record = @{ manifest_path = (Join-Path $PWD "pixi.toml") } | ConvertTo-Json
+      [IO.File]::WriteAllText((Join-Path $meta "pixi"), $record)
+      [IO.File]::WriteAllText((Join-Path $env:USERPROFILE "installed-path"), $meta)
+      $global:LASTEXITCODE = 0
+    }
+    $env:ComSpec = "Invoke-FixtureInstaller"
+    & (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "setup-wgsextract-pixi.ps1")
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & $env:UNINSTALL_SCRIPT; exit $LASTEXITCODE
+  `, { PIXI: fakePixi, WGSEXTRACT_ARCHIVE_URL: path.join(root, "source.zip"), WGSEXTRACT_INSTALL_DIR: runtime,
+    WGSEXTRACT_GUI_APP_DATA: root, WGSEXTRACT_GUI_BUNDLE_WORKSPACE: workspace, PREVIOUS_PROJECT: privateFolderOccupied ? "" : previous });
+  for (const file of existing) assert.equal(readFileSync(file, "utf8"), "shared");
+  return { result, runtime, root, previous, moved, foreign, target, personal };
+}
+
+test("Setup stops before installing into an unowned envs or cli-envs folder", { skip: !shell }, (t) => {
+  const { result, root, previous } = upgradeFrom014(t, true);
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stderr.replace(/\s+/g, " "), /private.*cli-envs/i);
+  assert.ok(!existsSync(path.join(root, "installed-path")), "ran the installer in shared storage");
+  assert.equal(readFileSync(path.join(previous, "envs", "default", "python.exe"), "utf8"), "old");
+});
+
+test("Setup over 0.14 removes its new environment without claiming the older Pixi installation", { skip: !shell }, (t) => {
+  const { result, runtime, root, previous, moved, foreign, target, personal } = upgradeFrom014(t);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(runtime));
+  assert.ok(!existsSync(readFileSync(path.join(root, "installed-path"), "utf8")));
+  for (const project of [previous, moved]) assert.ok(!existsSync(project), `left ${project}: ${result.stdout}`);
+  for (const project of [foreign, target]) assert.equal(readFileSync(path.join(project, "envs", "default", "python.exe"), "utf8"), "old");
+  assert.equal(readFileSync(personal, "utf8"), "mine");
 });
 
 test("new app and Pixi inventories preserve files added after Setup, even after a rerun", { skip: !shell }, (t) => {
@@ -716,6 +934,7 @@ test("Setup's Pixi PATH and MSYS2 entries match only their own roots", { skip: !
     $ErrorActionPreference = "Stop"
     . (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "wgsextract-msys2.ps1")
     . (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "install-ownership.ps1")
+    . (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "setup-transaction.ps1")
     . (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "uninstall-content.ps1")
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:UNINSTALL_SCRIPT, [ref]$null, [ref]$null)
     foreach ($node in $ast.EndBlock.Statements) {
