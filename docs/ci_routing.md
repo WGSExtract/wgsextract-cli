@@ -2089,6 +2089,10 @@ Release verification installs its immutable tag's environment without caching;
 an unpublished old tag can predate today's local CI helper actions, so Pixi
 comes from the run's own commit before the tag is checked out.
 
+In `windows_arm64.yml`, `native-tests` runs the shared Python tests once per run,
+including package rebuilds and manual qualification. The `qualify` matrix only builds
+and checks its own recipe; until #2292 each of its 16 jobs repeated those tests.
+
 The desktop app's workflows and the Copilot setup install its toolchain through
 `.github/actions/setup-gui`: Node and `npm ci`, and on request Rust, Tauri's
 Linux libraries or the CLI's Python dependencies. It holds CI's only Node pin;
