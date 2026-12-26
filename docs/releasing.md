@@ -374,11 +374,13 @@ never become the latest release:
   Keep that one out of the default environment: it can change automatic selection.
   Qualify and pin each tool separately. Start with `wgse-bwa` only, after its
   full-genome comparison passes. Leave `wgse-bwa-mem3` and `wgse-minimap2`
-  out until each has passed its own comparison. Pin the published `.conda`
-  URL and release SHA-256 digest beside `wgse-mimalloc` in `pixi.toml`. Check
-  that only the corresponding `osx-arm64` entries change in `pixi.lock`, then
-  test `pixi install --locked` in an empty prefix and repeat offline with a
-  populated cache. Do not use local build digests for release assets.
+  out until each has passed its own comparison. Pin the published package with
+  `python packaging/macos-aligners/pin.py macos-aligners-N wgse-bwa`, then run
+  `pixi lock`. Check that only the corresponding `osx-arm64` entries change in
+  `pixi.lock`, then test `pixi install --locked` in an empty prefix and repeat
+  offline with a populated cache. To try packages before publishing them, give
+  `pin.py` the folder of `.conda` files and `--manifest` with a copy of
+  `pixi.toml`. It won't pin local files in the repository's own manifest.
   Each package carries its own version,
   printed by `--version`: bump its `WGSE_*_VERSION` in the corresponding
   `native/<aligner>/CMakeLists.txt` and, where present, its conda recipe when

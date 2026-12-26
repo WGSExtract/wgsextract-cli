@@ -129,7 +129,8 @@ def short_read_aligner(
             f"{needed / 1024**3:.1f} GiB of available RAM. Use --aligner bwa "
             "or lower --memory."
         )
-    elif fits:
+    elif fits and find_native_aligner("bwa", native_aligners, probe=True) is None:
+        # wgse-bwa is about as fast or faster, and keeps bwa's records.
         logging.info(
             "bwa-mem2 would align this about a third faster; "
             f"`wgsextract ref index --aligner bwa-mem2 --ref {ref}` sets it up."

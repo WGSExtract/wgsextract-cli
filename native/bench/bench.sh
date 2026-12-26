@@ -482,11 +482,11 @@ row() {
                 r["real_s"], r["user_s"], r["sys_s"],
                 sprintf("%.0f", r["max_rss_bytes"] / 1048576), ("peak_footprint_bytes" in r) ? sprintf("%.0f", r["peak_footprint_bytes"] / 1048576) : "-",
                 r["page_faults"] + 0, ("pageins" in r) ? r["pageins"] : "-", swap + 0, sprintf("%.0f", (vm1["Swapouts"] - vm0["Swapouts"]) * page / 1048576),
-                compressor + 0, pressure == "" ? "-" : pressure + 0, sampled ? free_min : "-", gpu + 0, fallback + 0, failed + 0, interruptions + 0,
+                compressor + 0, (pressure == "" ? "-" : pressure + 0), (sampled ? free_min : "-"), gpu + 0, fallback + 0, failed + 0, interruptions + 0,
                 jetsam, hash, expected, status, note, ("load1" in p) ? p["load1"] : load_avg,
                 ("status" in p) ? p["status"] : "-", f(p["idle_cpu_w"]), f(p["idle_gpu_w"]), f(p["idle_package_w"]),
                 f(p["cpu_wh"]), f(p["gpu_wh"]), f(p["package_wh"]), f(p["net_cpu_wh"]), f(p["net_gpu_wh"]), f(p["net_package_wh"]),
-                linux ? "psi" : "level" }
+                (linux ? "psi" : "level") }
         function f(value) { return value == "" ? "-" : value }
     ' "$runstat" "$dir/vm_before.txt" "$dir/vm_after.txt" "$dir/samples.tsv" "$dir/stderr.txt" "$power_file"
 }
