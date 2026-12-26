@@ -6,6 +6,8 @@ and change nothing, so MCP offers them without ``--allow-jobs``.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["sqlite3"]
+
 import csv
 import errno
 import gzip

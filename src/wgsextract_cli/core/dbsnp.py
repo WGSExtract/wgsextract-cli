@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = ["sqlite3"]
+
 import contextlib
 import gzip
 import hashlib

@@ -1,3 +1,5 @@
+__lazy_modules__ = ["psutil"]
+
 import os
 import platform
 import subprocess

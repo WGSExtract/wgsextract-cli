@@ -11,6 +11,8 @@ ordinary short-read 2 GiB allowance. These are estimates, not an allocation
 or a hard limit.
 """
 
+__lazy_modules__ = ["psutil"]
+
 import ctypes
 import logging
 import math

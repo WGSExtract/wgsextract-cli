@@ -1,6 +1,8 @@
 """Prepare indexed or single-sample VCF working copies without a full-cohort
 intermediate."""
 
+__lazy_modules__ = ["sqlite3"]
+
 import gzip
 import logging
 import re

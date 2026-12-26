@@ -5,6 +5,8 @@ a visible NVIDIA GPU, Docker's NVIDIA runtime and the image, and says what's
 missing.
 """
 
+__lazy_modules__ = ["psutil"]
+
 import logging
 import subprocess
 import sys

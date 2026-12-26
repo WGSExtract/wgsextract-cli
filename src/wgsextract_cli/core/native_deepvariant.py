@@ -15,6 +15,8 @@ Windows they are converted on the user's computer (deepvariant_weights.py).
 
 from __future__ import annotations
 
+__lazy_modules__ = ["psutil"]
+
 import hashlib
 import logging
 import os
