@@ -85,14 +85,15 @@ On 2026-12-26 we measured `bcftools mpileup | bcftools call` on ARM Linux
 with bcftools 1.25 and the full hs38 FASTA. The input was a 1% slice of
 the public [HG002 NovaSeq 30× BAM](https://storage.googleapis.com/brain-genomics-public/research/sequencing/grch38/bam/novaseq/wgs_pcr_free/30x/HG002.novaseq.pcr-free.30x.dedup.grch38.bam):
 1.2 Mb of each autosome and chrX, 1 Mb of chrY, all of chrM, and four 100 kb
-windows in satellite repeats. It has 11,278,690 records. We removed the
+windows in satellite repeats. The chr16 window is in a reference gap and has
+no reads. The slice has 11,278,690 records. We removed the
 ALT contigs that hs38 lacks, and reads with mates on them. For ONT we called
 1 Mb of the [chr20:10–15 Mb slice](data/ont_hg002_manifest.json) at about 54×.
 
 `mpileup` keeps the whole sequence of its contig in RAM, one byte per base.
-The rest of the pipeline adds little, even in the satellite windows. We sampled the
-proportional set size (PSS) of the process tree every 50 ms, which counts
-shared pages once but can miss short peaks.
+The rest of the pipeline adds little, even in the satellite windows. We
+sampled the proportional set size (PSS) of the process tree every 50 ms,
+which counts shared pages once but can miss short peaks.
 
 | One pipeline | Sequence (MiB) | Peak PSS (MiB) | Beyond the sequence (MiB) |
 | --- | ---: | ---: | ---: |
