@@ -1,3 +1,13 @@
+function Open-CheckoutIdentifier([string]$Path) {
+    # Windows PowerShell can request DELETE access up front. Newer .NET lacks
+    # that constructor; sharing only deletion still excludes readers and writers.
+    if ($PSVersionTable.PSEdition -eq "Desktop") {
+        $rights = [Security.AccessControl.FileSystemRights]"ReadData, Delete"
+        return [IO.FileStream]::new($Path, [IO.FileMode]::Open, $rights, [IO.FileShare]::Delete, 4096, [IO.FileOptions]::None)
+    }
+    return [IO.File]::Open($Path, "Open", "Read", "Delete")
+}
+
 # Windows PowerShell's recursive removal can enter a junction. Inspect each
 # child instead. This path-based check cannot prevent another process from
 # replacing a directory between the attribute check and enumeration.
@@ -89,10 +99,18 @@ function Remove-InstallTree {
     }
     if ($empty -and -not $KeepManifest -and -not $KeepDirectory) {
         $Directory.Attributes = "Normal"
-        if ($inventoryFile) { $inventoryFile.Delete() }
-        foreach ($identifier in $identifiers) {
-            if ($identifier.IsReadOnly) { $identifier.IsReadOnly = $false }
-            $identifier.Delete()
+        $handles = @()
+        try {
+            # Neither checkout identifier alone proves ownership. Reserve both
+            # before deleting either and keep the handles until both are gone.
+            foreach ($identifier in $identifiers) {
+                if ($identifier.IsReadOnly) { $identifier.IsReadOnly = $false }
+                if ($Kind -eq "appSource") { $handles += Open-CheckoutIdentifier $identifier.FullName }
+            }
+            if ($inventoryFile) { $inventoryFile.Delete() }
+            foreach ($identifier in $identifiers) { $identifier.Delete() }
+        } finally {
+            foreach ($handle in $handles) { $handle.Dispose() }
         }
         if ($marker) { $marker.Delete() }
         $Directory.Delete()

@@ -366,6 +366,25 @@ test("uninstall retains the checkout and help markers until a retry can finish",
   assert.ok(!existsSync(runtime));
 });
 
+test("a locked checkout identifier leaves both identifiers available on retry", { skip: !shell }, (t) => {
+  const { app, runtime, uninstall } = checkedApp(t);
+  const identifiers = ["install_windows.bat", "pixi.toml"].map((name) => path.join(app, name));
+  for (const locked of identifiers) {
+    const first = uninstall([], { LOCKED_IDENTIFIER: locked }, `
+      $ErrorActionPreference = "Stop"
+      function Start-Sleep {}
+      $handle = [IO.File]::Open($env:LOCKED_IDENTIFIER, "Open", "Read", "None")
+      try { & $env:UNINSTALL_SCRIPT } finally { $handle.Dispose() }
+      exit $LASTEXITCODE
+    `);
+    assert.equal(first.status, 10, first.stdout + first.stderr);
+    for (const file of identifiers) assert.ok(existsSync(file), `lost ${file} while ${locked} was open`);
+  }
+  const retry = uninstall([]);
+  assert.equal(retry.status, 0, retry.stdout + retry.stderr);
+  assert.ok(!existsSync(runtime));
+});
+
 test("uninstall checks local Pixi manifests and keeps unrecognized state, help and linked files", { skip: !shell }, (t) => {
   const { root, app, envs, state, help, uninstall } = checkedApp(t);
   for (const [name, project] of [["default", app], ["foreign", root]]) {
@@ -418,7 +437,7 @@ test("uninstall stops the installed CLI before deleting its detached Python file
   assert.ok(!existsSync(base));
 });
 
-test("Setup over 0.14 removes its new environment without claiming the older Pixi installation", { skip: !shell }, (t) => {
+function upgradeFrom014(t, privateFolderOccupied = false) {
   const { root, runtime, identity, manifest, local, pixi, run } = fixture(t);
   rmSync(identity);
   const base = path.join(local, "WGSExtractPixi");
@@ -426,6 +445,10 @@ test("Setup over 0.14 removes its new environment without claiming the older Pix
   const source = path.join(root, "archive", "source");
   for (const dir of [bin, path.join(base, "cache"), path.join(base, "envs"), source]) mkdirSync(dir, { recursive: true });
   const existing = [path.join(bin, "pixi.exe"), path.join(base, "cache", "notes.txt"), path.join(base, "envs", "notes.txt")];
+  if (privateFolderOccupied) {
+    mkdirSync(path.join(base, "cli-envs"));
+    existing.push(path.join(base, "cli-envs", "notes.txt"));
+  }
   for (const file of existing) writeFileSync(file, "shared");
   const workspace = path.join(root, "workspace");
   const legacy = path.join(workspace, "runtime", "wgsextract-cli");
@@ -465,7 +488,7 @@ test("Setup over 0.14 removes its new environment without claiming the older Pix
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $env:USERPROFILE "archive"), $env:WGSEXTRACT_ARCHIVE_URL)
     function Invoke-FixtureInstaller {
-      if (-not [IO.Directory]::Exists($env:PREVIOUS_PROJECT)) { throw "Removed previous project before commit" }
+      if ($env:PREVIOUS_PROJECT -and -not [IO.Directory]::Exists($env:PREVIOUS_PROJECT)) { throw "Removed previous project before commit" }
       $meta = Join-Path $env:PIXI_PROJECT_ENVIRONMENT_DIR "wgsextract-cli-123/envs/default/conda-meta"
       [IO.Directory]::CreateDirectory($meta) | Out-Null
       $record = @{ manifest_path = (Join-Path $PWD "pixi.toml") } | ConvertTo-Json
@@ -478,8 +501,21 @@ test("Setup over 0.14 removes its new environment without claiming the older Pix
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $env:UNINSTALL_SCRIPT; exit $LASTEXITCODE
   `, { PIXI: fakePixi, WGSEXTRACT_ARCHIVE_URL: path.join(root, "source.zip"), WGSEXTRACT_INSTALL_DIR: runtime,
-    WGSEXTRACT_GUI_APP_DATA: root, WGSEXTRACT_GUI_BUNDLE_WORKSPACE: workspace, PREVIOUS_PROJECT: previous });
+    WGSEXTRACT_GUI_APP_DATA: root, WGSEXTRACT_GUI_BUNDLE_WORKSPACE: workspace, PREVIOUS_PROJECT: privateFolderOccupied ? "" : previous });
   for (const file of existing) assert.equal(readFileSync(file, "utf8"), "shared");
+  return { result, runtime, root, previous, moved, foreign, target, personal };
+}
+
+test("Setup stops before installing into an unowned envs or cli-envs folder", { skip: !shell }, (t) => {
+  const { result, root, previous } = upgradeFrom014(t, true);
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stderr.replace(/\s+/g, " "), /private.*cli-envs/i);
+  assert.ok(!existsSync(path.join(root, "installed-path")), "ran the installer in shared storage");
+  assert.equal(readFileSync(path.join(previous, "envs", "default", "python.exe"), "utf8"), "old");
+});
+
+test("Setup over 0.14 removes its new environment without claiming the older Pixi installation", { skip: !shell }, (t) => {
+  const { result, runtime, root, previous, moved, foreign, target, personal } = upgradeFrom014(t);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.ok(!existsSync(runtime));
   assert.ok(!existsSync(readFileSync(path.join(root, "installed-path"), "utf8")));

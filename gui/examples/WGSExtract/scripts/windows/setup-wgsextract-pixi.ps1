@@ -362,10 +362,11 @@ try {
     # the old one. Pixi records this location in the project's config.toml.
     if (-not (Test-SetupDirectoryOwner $pixiEnvsDirNew $installId)) {
         $privateEnvs = Join-Path $pixiBaseDir "cli-envs"
-        if (New-SetupDirectory $privateEnvs $installId $createdPixiDirs) {
-            $pixiEnvsDirNew = $privateEnvs
-            $ownedPixiDirs += $privateEnvs
+        if (-not (New-SetupDirectory $privateEnvs $installId $createdPixiDirs)) {
+            throw "Setup needs a private Pixi folder. Neither envs nor cli-envs in $pixiBaseDir belongs to this installation. Choose a different Pixi base folder and run Setup again."
         }
+        $pixiEnvsDirNew = $privateEnvs
+        $ownedPixiDirs += $privateEnvs
     }
     $ownPixiHome = -not $pixiPreInstalled -and (New-SetupDirectory $pixiHomeBefore $installId)
     $pixiConfig = Join-Path $pixiHomeBefore "config.toml"
