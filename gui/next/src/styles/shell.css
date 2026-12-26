@@ -302,7 +302,7 @@ main {
 .page:has(> .person-heading) {
   --page-top: var(--sp-4);
 }
-.page:has(.person-body.with-tasks) {
+.page:has(.person-body.with-tasks > .person-task-panel) {
   --page-width: 1240px;
 }
 h1 {

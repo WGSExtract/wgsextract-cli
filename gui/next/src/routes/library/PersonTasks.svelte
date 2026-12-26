@@ -95,7 +95,7 @@
   </div>
 {/snippet}
 
-<aside class="person-section">
+<aside class="person-section" class:person-task-panel={hasPrimaryRows || showYUnavailable}>
   {#if hasPrimaryRows}
     <div class="person-section-head">
       <h2>
