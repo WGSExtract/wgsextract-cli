@@ -198,7 +198,7 @@ logs when it does. To compare runs, pin the aligner with `--aligner bwa` (or
 ### Compact bwa-mem3
 
 On Linux x86-64 with AVX2, Linux ARM64 and Apple silicon, you can
-[build the optional CPU mapper](../native/bwa-mem3/compact/README.md)
+[build or package the optional CPU mapper](../native/bwa-mem3/compact/README.md)
 and put `wgse-bwa-mem3-compact` on `PATH`. It isn't in the default install.
 Keep the standard stride-8 bwa-mem3 or bwa-mem2 index.
 
@@ -1183,10 +1183,9 @@ complementary truth sets:
 | Benchmark | Reference(s) | What it qualifies |
 | --- | --- | --- |
 | **GIAB HG002 v4.2.1** | GRCh37, GRCh38 | Autosomal small-variant baseline (SNPs and indels) and caller parity across CPU/GPU/native backends. |
-| **GIAB HG002 X/Y (v1.0)** | GRCh37, GRCh38 | Sex-chromosome calling directly: PAR1/PAR2 diploid boundaries and haploid non-PAR chrX/chrY ploidy handling ([caller ploidy](caller-ploidy.md)). |
-| **T2T-HG002 Q100 (v1.1)** | T2T-CHM13v2.0, GRCh38 | Challenging/repetitive regions, T2T-CHM13v2.0 small-variant accuracy, and structural variant calling beyond v4.2.1 confident regions. |
+| **GIAB HG002 X/Y (v1.0)** | GRCh38 | Sex-chromosome calling directly: PAR1/PAR2 diploid boundaries and haploid non-PAR chrX/chrY ploidy handling ([caller ploidy](caller-ploidy.md)). |
+| **GIAB HG002 v5.0q (T2T-HG002 Q100 v1.1 assembly)** | T2T-CHM13v2.0, GRCh38 | Small-variant accuracy in challenging regions beyond the v4.2.1 confident regions. GIAB publishes a separate SV benchmark. |
 
-When re-baselining a caller or native build, record the exact truth-set
-version, reference model, and per-region precision/recall (autosomes, chrX
-PAR/non-PAR, chrY) in the qualification notes alongside wall time and peak
-RSS.
+Use the [HG002 qualification driver](giab-qualification.md) to fetch the
+matching truth and reference and record precision, recall and F1 by region
+and ploidy, alongside wall time and peak RSS.

@@ -88,34 +88,17 @@ test("reference-data transform maps installed and missing resources with sizes, 
   // Storage used excludes the configured referenceGenomeLibrary and jartools folders.
   assert.deepEqual(payload.facts, [{ label: "Storage used", value: "9.5 KB" }]);
   assert.equal(byId.get("bootstrap").status, "installed");
-  assert.equal(byId.get("bootstrap").tags[0].id, "required");
-  assert.equal(byId.get("gene-map").status, "installed");
-  assert.equal(byId.get("gene-map").values.build, "37 / 38");
-  assert.equal(byId.get("gene-map").values.size, "4.0 KB");
-  assert.equal(byId.get("dbsnp-hg38").status, "installed");
-  assert.equal(byId.get("dbsnp-hg38").title, "dbSNP Common rsIDs (GRCh38)");
-  assert.equal(byId.get("dbsnp-hg38").values.build, "38");
-  assert.equal(byId.get("dbsnp-hg38").values.version, "157 (~44M variants)");
-  assert.equal(byId.get("dbsnp-hg38").values.size, "3.5 KB");
-  assert.equal(byId.get("dbsnp-hg19").status, "missing");
-  assert.equal(byId.get("dbsnp-hg19").title, "dbSNP Common rsIDs (GRCh37)");
-  assert.equal(byId.get("dbsnp-hg19").values.build, "37");
-  assert.equal(byId.get("dbsnp-hg19").values.size, "~450 MB");
-  assert.equal(byId.get("dbsnp-t2t").status, "update-available");
-  assert.equal(byId.get("dbsnp-t2t").values.version, "151 / 157");
-  assert.equal(byId.get("cytobands-hg38").status, "installed");
-  assert.equal(byId.get("cytobands-hg38").title, "Cytobands (GRCh38)");
-  assert.equal(byId.get("cytobands-hg38").values.build, "38");
-  assert.equal(byId.get("cytobands-hg19").status, "missing");
-  assert.equal(byId.get("cytobands-hg19").title, "Cytobands (GRCh37)");
-  assert.equal(byId.get("cytobands-hg19").values.build, "37");
+  assert.equal(byId.get("dbsnp").status, "update-available");
+  assert.equal(byId.get("dbsnp").title, "dbSNP Common rsIDs");
+  assert.equal(byId.get("dbsnp").values.build, "37 / 38 / T2T");
+  assert.equal(byId.get("dbsnp").values.version, "b157 (~43M SNPs)");
+  assert.equal(byId.get("dbsnp").values.size, "3.5 KB");
   assert.equal(byId.get("vep").status, "installed");
   assert.equal(byId.get("vep").values.version, "116_GRCh38");
   assert.equal(byId.get("spliceai").status, "missing");
   assert.equal(byId.get("spliceai").values.size, "~1.4 GB");
   assert.equal(byId.get("clinvar").advancedOnly, true);
-  assert.equal(byId.get("dbsnp-hg38").advancedOnly, undefined);
-  assert.equal(byId.get("dbsnp-hg19").advancedOnly, undefined);
+  assert.equal(byId.get("dbsnp").advancedOnly, undefined);
 });
 
 test("Reference Data rows list installed resources first, then missing ones, each alphabetical", async () => {
@@ -131,7 +114,7 @@ test("Reference Data rows list installed resources first, then missing ones, eac
   const alphabetical = (titles) => [...titles].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
 
   assert.deepEqual(rows.map((row) => row.title), [...installed, ...missing]);
-  assert.deepEqual(installed, ["Gene Map", "PharmGKB Annotations", "REVEL"]);
+  assert.deepEqual(installed, ["PharmGKB Annotations", "REVEL"]);
   assert.deepEqual(missing, alphabetical(missing));
   assert.ok(missing.includes("Library Bootstrap"));
 });
@@ -142,6 +125,7 @@ test("reference-data transform surfaces remote catalog update-available flags on
       referenceLibrary: { path: path.resolve("../out") },
       bootstrap: { installed: true, installedVersion: "1.0.3", availableVersion: "1.0.4", updateAvailable: true },
       geneMap: { installed: true, availableVersion: "2099-01-01", updateAvailable: true },
+      annotationVcf: { installed: true },
       aadr: { installed: true, installedVersion: "v66.p1", availableVersion: "v66.p2", updateAvailable: true },
       ancestry: { installed: true, installedVersion: "1", availableVersion: "2", updateAvailable: true },
       dbsnp: {
@@ -154,12 +138,8 @@ test("reference-data transform surfaces remote catalog update-available flags on
   });
   const byId = new Map(payload.items.map((row) => [row.id, row]));
   assert.equal(byId.get("bootstrap").status, "update-available");
-  assert.equal(byId.get("gene-map").status, "update-available");
-  assert.equal(byId.get("aadr-2m").status, "update-available");
-  assert.equal(byId.get("aadr-2m").values.version, "v66.p1 / v66.p2");
+  assert.equal(byId.get("annotation-vcf").status, "update-available");
   assert.equal(byId.get("ancestry-reference").status, "update-available");
   assert.equal(byId.get("ancestry-reference").values.version, "1 / 2");
-  assert.equal(byId.get("dbsnp-hg38").status, "update-available");
-  assert.equal(byId.get("dbsnp-hg38").values.version, "157 / 158");
   assert.equal(byId.get("clinvar").status, "update-available");
 });

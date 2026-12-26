@@ -37,6 +37,9 @@ test("the Reference Genomes table shows each catalog row with its model tag and 
     ]);
     assert.deepEqual(rows[0].values, {
         name: "hs37d5 (Dante)",
+        indexes: "None",
+        size: "",
+        needed_by: "",
         tag: "1K37g",
         source: "GitHub",
         code: "hs37d5",
@@ -48,7 +51,7 @@ test("the Reference Genomes table shows each catalog row with its model tag and 
     assert.deepEqual(rows[0].tags, [{ id: "recommended", title: "Recommended", style: "primary" }]);
     assert.deepEqual(rows[2].tags, []);
     assert.deepEqual(rows.map((row) => row.values.tag), ["1K37g", "1K37g", "hg38h", "T2T HG002", "Dog"]);
-    assert.equal("size" in rows[0].values, false);
+    assert.equal(rows[0].values.size, "");
     // Rows after YSEQ's THGySeqp are for Advanced mode only.
     assert.deepEqual(rows.map((row) => row.advancedOnly === true), [false, false, false, false, true]);
 });
@@ -72,7 +75,7 @@ test("every Reference Genomes and Reference Data row has source, organization, a
     }
     const { items: refDataItems } = await import("../../examples/WGSExtract/transforms/reference-data.mjs");
     const refRows = (await refDataItems({ details: { referenceLibrary: { path: "/tmp/ref" } } })).items;
-    assert.ok(refRows.length >= 19);
+    assert.ok(refRows.length >= 15);
     for (const row of refRows) {
         assert.match(row.tooltip, /Source: https?:\/\//, `${row.id} tooltip missing Source URL`);
         assert.match(row.tooltip, /Organization: .+/, `${row.id} tooltip missing Organization`);

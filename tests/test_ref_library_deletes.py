@@ -175,12 +175,16 @@ def test_bootstrap_skips_aadr_and_its_install_and_delete_toggle(
         "wgsextract_cli.core.reference_processing.download_bootstrap", bootstrap
     )
     api.data.get(api.DataGetParams(dataset="bootstrap", ref=reflib))
-    # The AADR 2M server is slow: the panel is an optional Reference Data
-    # download, not part of the bootstrap. Its chain is in the archive (#2609),
-    # never fetched on its own.
-    assert not (reflib / AADR).exists()
-    assert not (reflib / AADR_HO).exists()
+    # Bootstrap pre-installs AADR companion panels while keeping them removable.
+    assert (reflib / AADR).read_bytes() == fake_aadr_download
+    assert (reflib / AADR_HO).is_file()
     assert not list(reflib.glob("*.chain*"))
+    values = _values(reflib)
+    assert values["library.aadrInstalled"] == "true"
+    assert values["library.isBootstrapped"] == "true"
+
+    run_wgsextract("data", "remove", "aadr", "--ref", str(reflib))
+    assert not (reflib / "aadr").exists()
     values = _values(reflib)
     assert values["library.aadrInstalled"] == "false"
     assert values["library.isBootstrapped"] == "true"
@@ -189,12 +193,6 @@ def test_bootstrap_skips_aadr_and_its_install_and_delete_toggle(
     assert (reflib / AADR).read_bytes() == fake_aadr_download
     assert (reflib / AADR_HO).is_file()
     assert _values(reflib)["library.aadrInstalled"] == "true"
-
-    run_wgsextract("data", "remove", "aadr", "--ref", str(reflib))
-    assert not (reflib / "aadr").exists()
-    values = _values(reflib)
-    assert values["library.aadrInstalled"] == "false"
-    assert values["library.isBootstrapped"] == "true"
 
 
 @pytest.mark.parametrize("verb", ["get", "remove"])
@@ -236,10 +234,8 @@ def test_microarray_targets_delete_removes_them_and_their_leftovers(tmp_path):
 
     run_wgsextract("data", "remove", "microarray-targets", "--ref", str(reflib))
 
-    assert sorted(p.name for p in (reflib / "microarray").iterdir()) == [
-        "raw_file_templates"
-    ]
-    assert not legacy.exists() and kept.is_file()
+    assert not (reflib / "microarray").exists()
+    assert not legacy.exists() and not kept.exists()
     assert _values(reflib)["library.annotationVcfInstalled"] == "false"
 
 

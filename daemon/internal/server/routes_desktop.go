@@ -776,8 +776,15 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 				"allowUpdateChecks": false,
 			},
 		}
-		if s.cfg.AppVersion != "" {
-			payload["appVersion"] = s.cfg.AppVersion
+		appVersion := s.cfg.AppVersion
+		if appVersion == "" && s.cfg.AppVersionDev && manifest != nil && manifest.Version != "" {
+			appVersion = manifest.Version
+		}
+		if appVersion != "" {
+			payload["appVersion"] = appVersion
+			if s.cfg.AppVersionDev {
+				payload["appVersionDev"] = true
+			}
 		}
 		if manifest != nil && manifest.Version != "" {
 			payload["bundleVersion"] = manifest.Version
@@ -891,8 +898,15 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 	if freeBytes, ok := freeDiskBytes(workspace); ok {
 		payload["workspaceFreeBytes"] = freeBytes
 	}
-	if s.cfg.AppVersion != "" {
-		payload["appVersion"] = s.cfg.AppVersion
+	appVersion := s.cfg.AppVersion
+	if appVersion == "" && s.cfg.AppVersionDev && manifest != nil && manifest.Version != "" {
+		appVersion = manifest.Version
+	}
+	if appVersion != "" {
+		payload["appVersion"] = appVersion
+		if s.cfg.AppVersionDev {
+			payload["appVersionDev"] = true
+		}
 	}
 	if autoRunSetupEnabled() {
 		payload["autoRunSetup"] = true

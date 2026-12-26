@@ -107,7 +107,7 @@ test("all 4 shipped scenario plans validate against the declarative schema and u
   assert.equal(install?.op, "data/get");
   assert.deepEqual(install?.actions.find((action) => action.type === "review-consent")?.request?.body, {
     kind: "resource",
-    id: "aadr",
+    id: "microarray-targets",
   });
   assert.ok(aadrPlan.steps.some((step) => step.op === "microarray/make"));
 });
@@ -1960,30 +1960,26 @@ test("executeBrowserStep checks each verify-hg19 click against its own ref/check
     });
   };
   const verify = { file: "hg19.fa.gz", action: "verify" };
-  const countNs = { file: "hg19.fa.gz", action: "count-ns" };
+  const wrongAction = { file: "hg19.fa.gz", action: "index" };
 
   await assert.rejects(
-    checks([
-      { file: "WRONG.fa.gz", action: "verify" },
-      { file: "WRONG.fa.gz", action: "verify" },
-    ]).run(step),
+    checks([{ file: "WRONG.fa.gz", action: "verify" }]).run(step),
     /POST \/api\/next\/references\/check request does not match this action: field "file" differs/
   );
-  await assert.rejects(checks([verify, verify]).run(step), /field "action" differs/);
-  await assert.rejects(checks([countNs, verify]).run(step), /field "action" differs/);
+  await assert.rejects(checks([wrongAction]).run(step), /field "action" differs/);
   await assertRejectsWithoutValue(
-    checks([verify, countNs], { file: "WRONG.fa.gz", action: "verify" }).run(step),
+    checks([verify], { file: "WRONG.fa.gz", action: "verify" }).run(step),
     /sent 1 job request\(s\) that no action verified: POST \/api\/next\/references\/check$/,
     "WRONG.fa.gz"
   );
 
-  const correct = checks([verify, countNs]);
+  const correct = checks([verify]);
   assert.deepEqual(await correct.run(step), [{ op: "ref/check", status: "succeeded" }]);
   assert.equal(
     correct.logs.filter(
       (line) => line === "Verified 1 POST /api/next/references/check request(s) match all 2 expected fields"
     ).length,
-    2
+    1
   );
 });
 

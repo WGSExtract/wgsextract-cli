@@ -35,7 +35,7 @@
       "op": "ref/status",
       "assertions": [
         { "type": "heading", "name": "Reference data" },
-        { "type": "text", "text": "AADR v66.p1 SNP panels (HO, 1240K, 2M)" },
+        { "type": "text", "text": "Microarray targets" },
         { "type": "no-horizontal-overflow" }
       ],
       "timeoutMs": 45000
@@ -50,16 +50,19 @@
       "requiresNetwork": true,
       "consent": {
         "kind": "download",
-        "label": "AADR v66.p1 SNP panels (HO, 1240K, 2M)",
-        "resource": "aadr"
+        "label": "Microarray targets",
+        "resource": "microarray-targets"
       },
       "actions": [
         {
           "type": "review-consent",
-          "triggerName": "Install AADR v66.p1 SNP panels (HO, 1240K, 2M)…",
-          "dialogName": "Download AADR v66.p1 SNP panels (HO, 1240K, 2M)?",
+          "triggerName": "Install Microarray targets…",
+          "dialogName": "Download Microarray targets?",
           "confirmName": "Allow and download",
-          "request": { "path": "/api/next/references/download", "body": { "kind": "resource", "id": "aadr" } }
+          "request": {
+            "path": "/api/next/references/download",
+            "body": { "kind": "resource", "id": "microarray-targets" }
+          }
         }
       ],
       "assertions": [

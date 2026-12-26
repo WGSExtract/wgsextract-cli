@@ -56,6 +56,7 @@
   <button
     type="button"
     class="file-overflow-danger"
+    title={message("next.shell.unlistFileTooltip")}
     aria-label={text.unlistNamed(file.name, sourceFolder(file))}
     onclick={() => onAct(() => unlist(file))}
   >

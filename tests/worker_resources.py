@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from scripts.ci_worker_lease import leased_test_memory as leased_test_memory
-from wgsextract_cli.core.alignment.memory import available_memory
+from wgsextract_cli.core.alignment.memory import available_memory, windows_commit_limits
 
 GIB = 1024**3
 # Full runs: a worker holds about 0.6 GiB, 0.9 GiB in its largest tests; two
@@ -19,5 +19,7 @@ def memory_worker_limit(available: int) -> int:
 
 
 def available_test_memory() -> int:
-    """Use reclaimable physical RAM and any tighter Linux cgroup v2 allowance."""
-    return available_memory()
+    """Use reclaimable RAM, capped by Linux cgroups or shared Windows commit."""
+    commit = windows_commit_limits()
+    caps = (limit for limit in (commit.system, commit.job) if limit is not None)
+    return min([available_memory(), *caps])

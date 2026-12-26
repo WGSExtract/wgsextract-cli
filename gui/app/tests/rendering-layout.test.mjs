@@ -184,9 +184,9 @@ test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis ha
     const mtHtml = renderActions(visibleActions(mtSection.actions, mode), {}, { pageID: "info-bam", sectionID: mtSection.id });
     const admHtml = renderActions(visibleActions(admSection.actions, mode), {}, { pageID: "info-bam", sectionID: admSection.id });
     const formats = renderActions(visibleActions(microarray.actions, mode), {}, { pageID: "dna-test-files", sectionID: microarray.id });
-    assert.match(admHtml, /class="action-button primary[^"]*" data-action-id="run-admixture"/);
-    assert.match(yHtml, /class="action-button secondary[^"]*" data-action-id="run-yleaf"/);
-    assert.match(mtHtml, /class="action-button secondary[^"]*" data-action-id="run-haplogrep"/);
+    assert.match(admHtml, /class="action-button ready[^"]*" data-action-id="run-admixture"/);
+    assert.match(yHtml, /class="action-button ready[^"]*" data-action-id="run-yleaf"/);
+    assert.match(mtHtml, /class="action-button ready[^"]*" data-action-id="run-haplogrep"/);
     assert.ok(admHtml.includes(`<span>${admixture}</span>`));
     assert.ok(yHtml.includes(`<span>${y}</span>`));
     assert.ok(mtHtml.includes(`<span>${mt}</span>`));
@@ -219,7 +219,7 @@ test("#1984 DNA-test files shows only the chosen input and keeps the output over
   assert.doesNotMatch(renderSection(refinements, page), /data-field-id="microarray_sample"/);
 });
 
-test("#1974: the primary Example Datasets button follows the requested download", async () => {
+test("#1974: the Example Datasets download button follows the requested download", async () => {
   const { renderActions } = await clientView();
   const manifest = await loadWgsExtractManifest();
   const section = manifest.pages.find(({ id }) => id === "datasets").sections.find(({ id }) => id === "example-datasets");
@@ -233,8 +233,51 @@ test("#1974: the primary Example Datasets button follows the requested download"
       fieldValues: { example_tag: tag },
       checkedOptions: { example_all: all ? "--all" : "" },
     }, { pageID: "datasets", sectionID: section.id });
-    const primary = [...html.matchAll(/class="action-button primary[^"]*" data-action-id="([^"]+)"/g)];
-    assert.deepEqual(primary.map(([, id]) => id), [expected]);
+    const download = [...html.matchAll(/class="action-button ready[^"]*" data-action-id="(example-download[^"]*)"/g)];
+    assert.deepEqual(download.map(([, id]) => id), [expected]);
+  }
+});
+
+test("4-state action buttons reflect already-run and contig-unavailable status", async () => {
+  const { state, renderActions } = await clientView();
+  const manifest = await loadWgsExtractManifest();
+  state.manifest = manifest;
+  const prevRoot = state.bundleRootPath;
+  state.bundleRootPath = "/tmp/bundle";
+  try {
+  const origins = manifest.pages.find(({ id }) => id === "origins");
+  const admixSection = origins.sections.find((s) => s.actions?.some(({ id }) => id === "run-admixture"));
+  const admixAction = admixSection.actions.find(({ id }) => id === "run-admixture");
+  const ctx = {
+    fieldValues: { admixture_input_source: "bam_path", bam_path: "/data/sample.bam" },
+    checkedOptions: {},
+    bundleRootPath: "/tmp/bundle",
+  };
+  const owner = { pageID: "origins", sectionID: admixSection.id };
+  const ctxKey = JSON.stringify({
+    fieldValues: ctx.fieldValues,
+    checkedOptions: {},
+    configValues: undefined,
+    rowValues: undefined,
+    bundleRootPath: "/tmp/bundle",
+  });
+  const cacheKey = `${ctxKey}::origins/${admixSection.id}/run-admixture`;
+
+  // Already run: green class + checkmark badge, wait estimate suppressed
+  state.actionStatuses.set(cacheKey, { alreadyRun: true });
+  const doneHtml = renderActions([admixAction], ctx, owner);
+  assert.match(doneHtml, /class="action-button already-run[^"]*" data-action-id="run-admixture"/);
+  assert.match(doneHtml, /class="action-done-badge"/);
+  assert.doesNotMatch(doneHtml, /class="action-estimate"/);
+
+  // Unavailable due to missing contigs: disabled + tooltip reason
+  state.actionStatuses.set(cacheKey, { unavailableReason: "Selected file does not contain autosomal chromosomes (chr1–chr22)." });
+  const unavailHtml = renderActions([admixAction], ctx, owner);
+  assert.match(unavailHtml, /data-action-id="run-admixture"[\s\S]*disabled>/);
+  assert.match(unavailHtml, /autosomal chromosomes/);
+  state.actionStatuses.delete(cacheKey);
+  } finally {
+    state.bundleRootPath = prevRoot;
   }
 });
 

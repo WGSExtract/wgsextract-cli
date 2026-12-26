@@ -866,7 +866,7 @@ describe("file-detail-page", { concurrency: 2 }, () => {
             await actionMenu.click();
           }
           assert.equal(await page.getByRole("button", { name: "Show in folder" }).count(), 0);
-          assert.equal(await page.getByRole("button", { name: /^Unlist/ }).count(), 0);
+          assert.equal(await page.getByRole("button", { name: /^Remove .* from Genome/ }).count(), 0);
           assert.equal(await page.getByRole("button", { name: "Move to another person…" }).count(), 0);
           assert.equal(await page.getByRole("button", { name: "Mark as generated" }).count(), 0);
           assert.equal(await page.getByRole("button", { name: "Mark as lab original" }).count(), 0);

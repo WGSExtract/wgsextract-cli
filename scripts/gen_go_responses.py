@@ -93,7 +93,51 @@ SERVER = {
         "JobHistoryRemoved",
         "LibrarySuggestionEvidence",
         "LibrarySuggestion",
+        "LibraryDeepScan",
+        "LibraryImportResult",
     )
+}
+
+# See the exclusions in docs/development/go-response-models.md.
+NON_RESPONSES = {
+    "LibraryBatchVisibility",
+    "LibraryConfirmation",
+    "LibraryFileMove",
+    "LibraryFileOriginUpdate",
+    "LibraryImportDecision",
+    "LibraryImportRequest",
+    "LibraryOriginUpdate",
+    "LibraryPersonCreate",
+    "LibraryPersonRemove",
+    "LibraryPersonUpdate",
+    "LibraryPrimaryUpdate",
+    "LibraryRegistrationIds",
+    "LibraryScanRequest",
+    "LibraryVisibility",
+}
+PENDING_MODELS = {
+    "Diagnostic",
+    "DownloadRerun",
+    "Estimate",
+    "LibraryImportItem",
+    "LibraryQuickScan",
+    "LibraryScanFile",
+    "LibraryScanLimited",
+    "LibraryScanProgress",
+    "LibraryScanProposal",
+    "LibraryScanResult",
+    "OfflineRerun",
+    "PublicDownloadTarget",
+    "RepairTarget",
+    "VariantPage",
+}
+
+# The interactive coverage bridge and per-file receipts share schema definitions
+# but have different established field order and optional-value semantics.
+COVERAGE_OUTCOME_MODELS = {
+    "CoverageSummary": "CoverageOutcomeSummary",
+    "CoverageChromosome": "CoverageOutcomeChromosome",
+    "LibrarySex": "CoverageOutcomeSexEvidence",
 }
 
 # Map-backed response writers used encoding/json's alphabetical key order.
@@ -113,6 +157,8 @@ ALPHABETICAL_MODELS = {
     ("server", "Error"),
     ("server", "LibrarySuggestionEvidence"),
     ("server", "LibrarySuggestion"),
+    ("server", "LibraryDeepScan"),
+    ("server", "LibraryImportResult"),
 }
 # Suggestion validation decodes JSON numbers as float64. Keep that representation
 # even for integer-valued fields, preserving large values and negative zero.
@@ -159,6 +205,7 @@ INT64_FIELDS = {
 # Pointer representation preserves explicit null or optional zero/false values.
 POINTER_FIELDS = {
     ("CoverageOutcome", "bands_unavailable"),
+    ("CoverageOutcome", "summary"),
     ("OperationDescription", "destructive"),
     ("OperationDescription", "destructive_allowed"),
     ("BrowseEntry", "size_bytes"),
@@ -352,9 +399,15 @@ def go_type(schema: dict[str, Any], names: dict[str, str]) -> str:
 
 
 def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
-    selected = {name: defs[name] for name in sorted(names)}
+    outcome_models = (
+        COVERAGE_OUTCOME_MODELS
+        if package == "jobs" and "CoverageOutcome" in names
+        else {}
+    )
+    selected = {name: defs[name] for name in names.keys() | outcome_models.keys()}
     external = EXTERNAL_REFERENCES.get(package, {})
     references = external | names
+    outcome_references = references | outcome_models
     external_packages = {reference.split(".", 1)[0] for reference in external.values()}
     digest = hashlib.sha256(json.dumps(selected, sort_keys=True).encode()).hexdigest()
     lines = [
@@ -367,7 +420,7 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
     ]
     import_at = len(lines)
     imports: set[str] = set()
-    for name, go_name in names.items():
+    for name, go_name in (*names.items(), *outcome_models.items()):
         definition = defs[name]
         if definition.get("type") != "object" or "properties" not in definition:
             raise ValueError(f"Expected response object: {name}")
@@ -381,7 +434,8 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                 preferred.index(key) if key in preferred else len(preferred)
             ),
         )
-        if (package, name) in ALPHABETICAL_MODELS:
+        outcome_nested = go_name in outcome_models.values()
+        if (package, name) in ALPHABETICAL_MODELS or outcome_nested:
             ordered_keys = sorted(properties)
         for key in ordered_keys:
             prop = properties[key]
@@ -400,13 +454,42 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                     raise ValueError("Expected DiskEstimate integer components")
                 typ = "map[string]float64"
             elif package == "jobs" and name == "CoverageOutcome" and key == "summary":
-                # Native core structs use receipt field order and omit empty region.
-                # Keep the outcome's alphabetical order and explicit empty values.
                 if prop != {"$ref": "#/$defs/CoverageSummary"}:
                     raise ValueError("Expected CoverageOutcome summary reference")
-                typ = "map[string]any"
+                typ = go_type(prop, outcome_references)
+            elif (
+                package == "server"
+                and name == "LibraryDeepScan"
+                and key
+                in {
+                    "plan",
+                    "progress",
+                }
+            ):
+                # The streaming protocol preserves unknown nested keys. A
+                # present but empty plan is distinct from an absent plan.
+                ref = {"plan": "LibraryScanResult", "progress": "LibraryScanProgress"}[
+                    key
+                ]
+                if prop != {"$ref": f"#/$defs/{ref}"}:
+                    raise ValueError(f"Expected LibraryDeepScan {key} reference")
+                typ = "*map[string]any" if key == "plan" else "map[string]any"
+            elif (
+                package == "server"
+                and name == "LibraryImportResult"
+                and key == "imported"
+            ):
+                # The helper is decoded as an object, not as a validated item list.
+                if prop != {
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/LibraryImportItem"},
+                }:
+                    raise ValueError("Expected LibraryImportResult item reference")
+                typ = "any"
             else:
-                typ = go_type(prop, references)
+                typ = go_type(
+                    prop, outcome_references if outcome_nested else references
+                )
             if key in INT64_FIELDS and typ in {"int", "*int"}:
                 typ = typ.replace("int", "int64")
             if key == "kind" and name in {
@@ -439,6 +522,7 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                 if (
                     "$ref" in prop
                     or typ == "float64"
+                    or outcome_nested
                     or key in {"bytes_done", "bytes_total"}
                     or (name, key) in POINTER_FIELDS
                 ):
@@ -487,6 +571,14 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
 def artifacts(root: Path | None = None) -> dict[Path, str]:
     root = root or ROOT
     defs = json.loads((root / SCHEMA).read_text(encoding="utf-8"))["$defs"]
+    generated = JOBS.keys() | LIBRARY.keys() | SERVER.keys()
+    skipped = NON_RESPONSES | PENDING_MODELS
+    if overlap := (generated & skipped) | (NON_RESPONSES & PENDING_MODELS):
+        raise ValueError(f"Go response definitions classified twice: {sorted(overlap)}")
+    if unknown := defs.keys() - generated - skipped:
+        raise ValueError(f"Unclassified Go response definitions: {sorted(unknown)}")
+    if missing := (generated | skipped) - defs.keys():
+        raise ValueError(f"Missing Go response definitions: {sorted(missing)}")
     return {
         root / "daemon/internal/jobs/responses_generated.go": render(
             defs, JOBS, "jobs"
@@ -509,13 +601,14 @@ def main() -> None:
         if args.check:
             actual = path.read_text(encoding="utf-8") if path.exists() else ""
             if actual != expected:
-                stale.append(path.relative_to(ROOT).as_posix())
+                relative = path.relative_to(ROOT).as_posix()
+                stale.append(relative)
                 print(
                     "".join(
                         difflib.unified_diff(
                             actual.splitlines(True),
                             expected.splitlines(True),
-                            fromfile=str(path),
+                            fromfile=relative,
                             tofile="generated",
                         )
                     )

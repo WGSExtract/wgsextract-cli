@@ -229,6 +229,10 @@ PACKAGED_ASSET_READERS: dict[str, tuple[str, ...]] = {
         "scripts/check_remote_resources.py",
         "scripts/mirror_download_resources.py",
     ),
+    "src/wgsextract_cli/assets/prebuilt_indexes.json": (
+        "src/wgsextract_cli/core/prebuilt_indexes.py",
+        "scripts/build_prebuilt_indexes.py",
+    ),
     "src/wgsextract_cli/ydna/yleaf_native/trees.json": (
         "src/wgsextract_cli/ydna/yleaf_native/trees.py",
         "scripts/build_y_polarity.py",

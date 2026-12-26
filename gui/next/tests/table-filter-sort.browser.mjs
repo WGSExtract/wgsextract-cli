@@ -405,7 +405,7 @@ describe("table-filter-sort", { concurrency: SUITE_CONCURRENCY }, () => {
           const dataSizeHeader = dataTable.getByRole("columnheader", { name: "Size" });
           await dataSizeHeader.getByRole("button", { name: "Size", exact: true }).click();
           assert.equal(await dataSizeHeader.getAttribute("aria-sort"), "ascending");
-          assert.match((await dataNames())[0], /Cytobands/);
+          assert.match((await dataNames())[0], /Microarray targets/);
           await dataSizeHeader.getByRole("button", { name: "Size", exact: true }).click();
           assert.equal(await dataSizeHeader.getAttribute("aria-sort"), "descending");
           assert.equal((await dataNames())[0], "VEP cache");

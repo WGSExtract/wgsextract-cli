@@ -14,7 +14,7 @@ import (
 
 var refDataProvenance = map[string]Provenance{
 	"bootstrap": {
-		Summary:      "Core reference support files: liftover chains, microarray chip templates, and N-count tables.",
+		Summary:      "Required core reference support files: liftover chains, exome BEDs, N-count tables, cytobands, and gene maps.",
 		Source:       "https://github.com/WGSExtract/wgsextract-cli",
 		Organization: "WGS Extract (compiling Ensembl and T2T liftOver chains and vendor chip templates)",
 		License:      "Mixed component terms: Ensembl chains have no restrictions on use and the T2T chains are CC0; vendor templates remain subject to their original sources.",
@@ -24,6 +24,12 @@ var refDataProvenance = map[string]Provenance{
 		Source:       "https://www.ncbi.nlm.nih.gov/refseq/ (via https://genome.ucsc.edu/)",
 		Organization: "NCBI / UCSC Genomics Institute",
 		License:      "Public domain / unrestricted data use (NCBI molecular data & UCSC database terms); credit NCBI RefSeq and UCSC.",
+	},
+	"dbsnp": {
+		Summary:      "NCBI dbSNP b151 common human SNPs (~37M rsIDs per build) plus offline SQLite rsID lookup index.",
+		Source:       "https://www.ncbi.nlm.nih.gov/snp/",
+		Organization: "National Center for Biotechnology Information (NCBI / NIH)",
+		License:      "Public domain (US government work); free for any use with attribution to NCBI dbSNP.",
 	},
 	"dbsnp-hg38": {
 		Summary:      "Common human rsIDs from NCBI dbSNP 157 for GRCh38 (~44M variants), with a SQLite index for offline rsID search.",
@@ -161,6 +167,7 @@ type refDataRowSpec struct {
 	installedBytes  int64
 	tooltip         string
 	advancedOnly    bool
+	extraValues     map[string]any
 }
 
 func buildRefDataRow(spec refDataRowSpec) map[string]any {
@@ -184,19 +191,23 @@ func buildRefDataRow(spec refDataRowSpec) map[string]any {
 	if tags == nil {
 		tags = []map[string]any{}
 	}
+	values := map[string]any{
+		"name":    spec.name,
+		"version": spec.version,
+		"build":   spec.build,
+		"usedFor": spec.usedFor,
+		"size":    sizeVal,
+	}
+	for k, v := range spec.extraValues {
+		values[k] = v
+	}
 	row := map[string]any{
 		"id":      spec.id,
 		"title":   spec.name,
 		"status":  status,
 		"tags":    tags,
 		"tooltip": referenceDataTooltip(spec.id, spec.tooltip),
-		"values": map[string]any{
-			"name":    spec.name,
-			"version": spec.version,
-			"build":   spec.build,
-			"usedFor": spec.usedFor,
-			"size":    sizeVal,
-		},
+		"values":  values,
 	}
 	if spec.advancedOnly {
 		row["advancedOnly"] = true
@@ -289,90 +300,156 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 		bootstrapSize = formatFixed(dlBytes/(1024*1024), 1) + " MiB"
 	}
 
-	cytoHG38Bytes := confinedCytobandBytes(confinedRef, "hg38")
-	cytoHG19Bytes := confinedCytobandBytes(confinedRef, "hg19")
+	dbsnpHG38 := asMap(dbsnp["hg38"])
+	dbsnpHG19 := asMap(dbsnp["hg19"])
+	dbsnpT2T := asMap(dbsnp["t2t"])
+	dbsnpFiles := func(m map[string]any) int64 {
+		vcf := asString(m["vcf"])
+		tbi := ""
+		if vcf != "" {
+			tbi = vcf + ".tbi"
+		}
+		return sumFilePaths([]string{vcf, tbi, asString(m["rsidIndex"])})
+	}
 
 	vepVersionStr := "v116"
 	if len(vepVersions) > 0 {
 		vepVersionStr = strings.Join(vepVersions, ", ")
 	}
 
-	rows := []map[string]any{
-		buildRefDataRow(refDataRowSpec{
-			id:              "bootstrap",
-			name:            "Library Bootstrap",
-			installed:       bootstrapInstalled,
-			updateAvailable: bootstrap["updateAvailable"] == true,
-			tags:            []map[string]any{makeTag("required", "Required", "primary")},
-			version:         bootstrapVersion,
-			build:           "All",
-			usedFor:         "Liftover chains, chip templates, N-counts",
-			downloadSize:    bootstrapSize,
-			tooltip:         "Core reference support files: liftover chains, microarray chip templates, and N-count tables.",
-		}),
-		buildRefDataRow(refDataRowSpec{
-			id:             "gene-map",
-			name:           "Gene Map",
-			installed:      isTruthy(asMap(details["geneMap"])["installed"]),
-			tags:           []map[string]any{makeTag("viewer", "Viewer", "secondary")},
-			version:        "RefSeq",
-			build:          "37 / 38",
-			usedFor:        "Gene filtering & IGV gene spans/search",
-			downloadSize:   "~2 MB",
-			installedBytes: findNamedBytes(confinedRef, []string{"genes_hg19.tsv", "genes_hg38.tsv"}),
-			tooltip:        "Lightweight RefSeq gene-to-coordinate maps (GRCh37 and GRCh38) used by VCF/BAM gene filters and the Genome Viewer.",
-		}),
-		dbsnpRow(asMap(dbsnp["hg38"]), "hg38", "GRCh38", "38", "~44M", "~460 MB"),
-		dbsnpRow(asMap(dbsnp["hg19"]), "hg19", "GRCh37", "37", "~43M", "~450 MB"),
-		dbsnpRow(asMap(dbsnp["t2t"]), "t2t", "T2T-CHM13", "T2T", "~42M", "~430 MB"),
-		buildRefDataRow(refDataRowSpec{
-			id:             "cytobands-hg38",
-			name:           "Cytobands (GRCh38)",
-			installed:      cytoHG38Bytes > 0,
-			tags:           []map[string]any{makeTag("viewer", "Viewer", "secondary")},
-			version:        "UCSC",
-			build:          "38",
-			usedFor:        "IGV chromosome ideogram (GRCh38)",
-			downloadSize:   "~40 KB",
-			installedBytes: cytoHG38Bytes,
-			tooltip:        "UCSC GRCh38 chromosome banding table for the Genome Viewer ideogram.",
-		}),
-		buildRefDataRow(refDataRowSpec{
-			id:             "cytobands-hg19",
-			name:           "Cytobands (GRCh37)",
-			installed:      cytoHG19Bytes > 0,
-			tags:           []map[string]any{makeTag("viewer", "Viewer", "secondary")},
-			version:        "UCSC",
-			build:          "37",
-			usedFor:        "IGV chromosome ideogram (GRCh37)",
-			downloadSize:   "~40 KB",
-			installedBytes: cytoHG19Bytes,
-			tooltip:        "UCSC GRCh37 chromosome banding table for the Genome Viewer ideogram.",
-		}),
-		buildRefDataRow(refDataRowSpec{
-			id:           "annotation-vcf",
-			name:         "Annotation VCFs (Microarray)",
-			installed:    isTruthy(asMap(details["annotationVcf"])["installed"]),
-			version:      "Chip targets",
-			build:        "37 / 38",
-			usedFor:      "Microarray export & general VCF annotation",
-			downloadSize: "~25 MB (built)",
-			installedBytes: findNamedBytes(confinedRef, []string{
-				"All_SNPs_hg19_ref.tab.gz", "All_SNPs_hg19_ref.tab.gz.tbi",
-				"All_SNPs_hg38_ref.tab.gz", "All_SNPs_hg38_ref.tab.gz.tbi",
+	dbsnpHG38Installed := isTruthy(dbsnpHG38["installed"])
+	dbsnpHG19Installed := isTruthy(dbsnpHG19["installed"])
+	dbsnpT2TInstalled := isTruthy(dbsnpT2T["installed"])
+	dbsnpHG38Bytes := dbsnpFiles(dbsnpHG38)
+	dbsnpHG19Bytes := dbsnpFiles(dbsnpHG19)
+	dbsnpT2TBytes := dbsnpFiles(dbsnpT2T)
+	dbsnpSizeFor := func(installed bool, b int64, fallback string) string {
+		if installed {
+			if formatted := FormatDiskBytes(float64(b), false); formatted != "" {
+				return formatted
+			}
+		}
+		return fallback
+	}
+	dbsnpStatusFor := func(m map[string]any, installed bool) string {
+		if installed {
+			if m["updateAvailable"] == true {
+				return "update-available"
+			}
+			return "installed"
+		}
+		return "missing"
+	}
+	dbsnpVersionFor := func(m map[string]any, count string) string {
+		avail := asString(m["availableRelease"])
+		if avail == "" {
+			avail = "b157"
+		}
+		inst := asString(m["installedRelease"])
+		if m["updateAvailable"] == true && inst != "" && inst != avail {
+			return inst + " / " + avail
+		}
+		if inst != "" {
+			return inst + " (" + count + ")"
+		}
+		return avail + " (" + count + ")"
+	}
+	dbsnpHG38Update := dbsnpHG38Installed && dbsnpHG38["updateAvailable"] == true
+	dbsnpHG19Update := dbsnpHG19Installed && dbsnpHG19["updateAvailable"] == true
+	dbsnpT2TUpdate := dbsnpT2TInstalled && dbsnpT2T["updateAvailable"] == true
+
+	var rows []map[string]any
+	rows = append(rows, buildRefDataRow(refDataRowSpec{
+		id:              "bootstrap",
+		name:            "Library Bootstrap",
+		installed:       bootstrapInstalled,
+		updateAvailable: bootstrap["updateAvailable"] == true,
+		version:         bootstrapVersion,
+		build:           "All",
+		usedFor:         "Liftover chains, exome BEDs, N-counts, cytobands, gene maps",
+		downloadSize:    bootstrapSize,
+		tooltip:         "Required core reference support files: liftover chains, exome BEDs, N-count tables, cytobands, and gene maps.",
+	}))
+	dbsnpAllSame := dbsnpHG38Installed == dbsnpHG19Installed && dbsnpHG19Installed == dbsnpT2TInstalled
+	if !dbsnpAllSame {
+		rows = append(rows,
+			buildRefDataRow(refDataRowSpec{
+				id:              "dbsnp-hg38",
+				name:            "dbSNP Common rsIDs (Build 38)",
+				installed:       dbsnpHG38Installed,
+				updateAvailable: dbsnpHG38Update,
+				tags:            []map[string]any{makeTag("viewer", "Viewer", "secondary")},
+				version:         dbsnpVersionFor(dbsnpHG38, "~44M SNPs"),
+				build:           "38",
+				usedFor:         "IGV dbSNP track & offline rsID search (GRCh38)",
+				downloadSize:    "~460 MB",
+				installedBytes:  dbsnpHG38Bytes,
+				tooltip:         "NCBI dbSNP b157 GRCh38 common human SNPs (~44M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
+				extraValues:     map[string]any{"split_dataset": "dbsnp", "split_build": "hg38"},
 			}),
-			tooltip: "Genome-wide GRCh37 and GRCh38 SNP target files built from the bootstrap chip templates.",
-		}),
+			buildRefDataRow(refDataRowSpec{
+				id:              "dbsnp-hg19",
+				name:            "dbSNP Common rsIDs (Build 37)",
+				installed:       dbsnpHG19Installed,
+				updateAvailable: dbsnpHG19Update,
+				tags:            []map[string]any{makeTag("viewer", "Viewer", "secondary")},
+				version:         dbsnpVersionFor(dbsnpHG19, "~43M SNPs"),
+				build:           "37",
+				usedFor:         "IGV dbSNP track & offline rsID search (GRCh37)",
+				downloadSize:    "~450 MB",
+				installedBytes:  dbsnpHG19Bytes,
+				tooltip:         "NCBI dbSNP b157 GRCh37 common human SNPs (~43M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
+				extraValues:     map[string]any{"split_dataset": "dbsnp", "split_build": "hg19"},
+			}),
+			buildRefDataRow(refDataRowSpec{
+				id:              "dbsnp-t2t",
+				name:            "dbSNP Common rsIDs (T2T)",
+				installed:       dbsnpT2TInstalled,
+				updateAvailable: dbsnpT2TUpdate,
+				tags:            []map[string]any{makeTag("viewer", "Viewer", "secondary")},
+				version:         dbsnpVersionFor(dbsnpT2T, "~42M SNPs"),
+				build:           "T2T",
+				usedFor:         "IGV dbSNP track & offline rsID search (T2T-CHM13)",
+				downloadSize:    "~430 MB",
+				installedBytes:  dbsnpT2TBytes,
+				tooltip:         "NCBI dbSNP b157 T2T-CHM13 common human SNPs (~42M rsIDs) plus offline SQLite lookup index for the Genome Viewer.",
+				extraValues:     map[string]any{"split_dataset": "dbsnp", "split_build": "t2t"},
+			}),
+		)
+	} else {
+		rows = append(rows, buildRefDataRow(refDataRowSpec{
+			id:              "dbsnp",
+			name:            "dbSNP Common rsIDs",
+			installed:       dbsnpHG38Installed && dbsnpHG19Installed && dbsnpT2TInstalled,
+			updateAvailable: dbsnpHG38Update || dbsnpHG19Update || dbsnpT2TUpdate,
+			tags:            []map[string]any{makeTag("viewer", "Viewer", "secondary")},
+			version:         dbsnpVersionFor(dbsnpHG38, "~43M SNPs"),
+			build:           "37 / 38 / T2T",
+			usedFor:         "IGV dbSNP track & offline rsID search",
+			downloadSize:    "~450 MB / build",
+			installedBytes:  dbsnpHG38Bytes + dbsnpHG19Bytes + dbsnpT2TBytes,
+			tooltip:         "NCBI dbSNP b157 common human SNPs (~43M rsIDs per build) plus offline SQLite lookup index for the Genome Viewer.",
+			extraValues: map[string]any{
+				"status_hg38": dbsnpStatusFor(dbsnpHG38, dbsnpHG38Installed),
+				"status_hg19": dbsnpStatusFor(dbsnpHG19, dbsnpHG19Installed),
+				"status_t2t":  dbsnpStatusFor(dbsnpT2T, dbsnpT2TInstalled),
+				"size_hg38":   dbsnpSizeFor(dbsnpHG38Installed, dbsnpHG38Bytes, "~460 MB"),
+				"size_hg19":   dbsnpSizeFor(dbsnpHG19Installed, dbsnpHG19Bytes, "~450 MB"),
+				"size_t2t":    dbsnpSizeFor(dbsnpT2TInstalled, dbsnpT2TBytes, "~430 MB"),
+			},
+		}))
+	}
+	rows = append(rows,
 		buildRefDataRow(refDataRowSpec{
-			id:             "aadr-2m",
-			name:           "AADR SNP Panels (HO, 1240K, 2M)",
-			installed:      isTruthy(asMap(details["aadr"])["installed"]),
-			version:        "v66.p1 (HO, 1240K, 2M)",
+			id:             "annotation-vcf",
+			name:           "Microarray Templates & Targets",
+			installed:      isTruthy(asMap(details["annotationVcf"])["installed"]) && (details["aadr"] == nil || isTruthy(asMap(details["aadr"])["installed"])),
+			version:        "Chip templates, targets & AADR v66.p1",
 			build:          "37 / 38 / T2T",
-			usedFor:        "Ancient DNA / AADR microarray export",
-			downloadSize:   "~38 MB",
-			installedBytes: sumAadrBytes(asMap(details["aadr"])),
-			tooltip:        "Hash-pinned CC0 AADR v66.p1 SNP marker panels (HO, 1240K, and 2M).",
+			usedFor:        "Microarray RAW export, AADR (HO/1240K/2M), & VCF annotation (pre-installed; removable)",
+			downloadSize:   "~315 MB",
+			installedBytes: RecursiveDirectoryBytes(filepath.Join(refRoot, "microarray"), nil) + sumAadrBytes(asMap(details["aadr"])),
+			tooltip:        "Vendor microarray chip templates, genome-wide SNP targets, and AADR ancient DNA panels (HO, 1240K, 2M); pre-installed with bootstrap and removable to save ~570 MB.",
 		}),
 		buildRefDataRow(refDataRowSpec{
 			id:             "ancestry-reference",
@@ -442,11 +519,11 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 		// Advanced annotation resources
 		buildAnnotationRow("clinvar", "ClinVar", asMap(annotations["clinvar"]), "Latest (NCBI)", "37 / 38", "Clinical significance & IGV track", "~200 MB"),
 		buildAnnotationRow("revel", "REVEL", asMap(annotations["revel"]), "v1.3", "37 / 38", "Missense pathogenicity scores", "~2.5 GB"),
-		buildAnnotationRow("gnomad", "gnomAD", asMap(annotations["gnomad"]), "v2.1.1 / v4.1", "37 / 38", "Population allele frequencies & IGV track", "~10 GB (v2.1.1)"),
-		buildAnnotationRow("cadd", "CADD", asMap(annotations["cadd"]), "v1.7", "37 / 38", "Whole-genome deleteriousness scores", "~85 GB / build"),
-		buildAnnotationRow("gerp", "GERP++", asMap(annotations["gerp"]), "RS (bigWig)", "37 / 38", "Evolutionary conservation & IGV track", "~10 GB / build"),
-		buildAnnotationRow("phylop", "PhyloP", asMap(annotations["phylop"]), "100-way (bigWig)", "37 / 38", "Evolutionary conservation & IGV track", "~10 GB / build"),
-	}
+	)
+	rows = append(rows, buildGnomadRows(asMap(annotations["gnomad"]), asMap(details["gnomadReleases"]))...)
+	rows = append(rows, buildAnnotationRows("cadd", "CADD", asMap(annotations["cadd"]), "v1.7", "37 / 38", "Whole-genome deleteriousness scores", "~85 GB / build")...)
+	rows = append(rows, buildAnnotationRows("gerp", "GERP++", asMap(annotations["gerp"]), "RS (bigWig)", "37 / 38", "Evolutionary conservation & IGV track", "~10 GB / build")...)
+	rows = append(rows, buildAnnotationRows("phylop", "PhyloP", asMap(annotations["phylop"]), "100-way (bigWig)", "37 / 38", "Evolutionary conservation & IGV track", "~10 GB / build")...)
 
 	sort.SliceStable(rows, func(i, j int) bool {
 		mi := 0
@@ -482,23 +559,103 @@ func ReferenceDataItems(doc map[string]any) (map[string]any, error) {
 	}, nil
 }
 
+func buildAnnotationRows(id, name string, buildsMap map[string]any, version, build, usedFor, downloadSize string) []map[string]any {
+	var tags []map[string]any
+	if id == "clinvar" || id == "gnomad" || id == "gerp" || id == "phylop" {
+		tags = []map[string]any{makeTag("viewer", "Viewer", "secondary")}
+	}
+	if id == "cadd" || id == "gerp" || id == "phylop" {
+		hg38 := asMap(buildsMap["hg38"])
+		hg19 := asMap(buildsMap["hg19"])
+		hg38Installed := hg38 != nil && isTruthy(hg38["installed"])
+		hg19Installed := hg19 != nil && isTruthy(hg19["installed"])
+		if hg38Installed != hg19Installed {
+			singleSize := strings.TrimSpace(strings.ReplaceAll(downloadSize, "/ build", ""))
+			hg38Bytes := int64(0)
+			if hg38 != nil {
+				hg38Bytes = sumWithIndex(asString(hg38["file"]))
+			}
+			hg19Bytes := int64(0)
+			if hg19 != nil {
+				hg19Bytes = sumWithIndex(asString(hg19["file"]))
+			}
+			return []map[string]any{
+				buildRefDataRow(refDataRowSpec{
+					id:             id + "-hg38",
+					name:           name + " (Build 38)",
+					installed:      hg38Installed,
+					tags:           tags,
+					version:        version,
+					build:          "38",
+					usedFor:        usedFor,
+					downloadSize:   singleSize,
+					installedBytes: hg38Bytes,
+					tooltip:        referenceDataTooltip(id, name+" ("+version+") — "+usedFor+"."),
+					advancedOnly:   true,
+					extraValues:    map[string]any{"split_dataset": id, "split_build": "hg38"},
+				}),
+				buildRefDataRow(refDataRowSpec{
+					id:             id + "-hg19",
+					name:           name + " (Build 37)",
+					installed:      hg19Installed,
+					tags:           tags,
+					version:        version,
+					build:          "37",
+					usedFor:        usedFor,
+					downloadSize:   singleSize,
+					installedBytes: hg19Bytes,
+					tooltip:        referenceDataTooltip(id, name+" ("+version+") — "+usedFor+"."),
+					advancedOnly:   true,
+					extraValues:    map[string]any{"split_dataset": id, "split_build": "hg19"},
+				}),
+			}
+		}
+	}
+	return []map[string]any{buildAnnotationRow(id, name, buildsMap, version, build, usedFor, downloadSize)}
+}
+
 func buildAnnotationRow(id, name string, buildsMap map[string]any, version, build, usedFor, downloadSize string) map[string]any {
 	installed := false
 	var bytes int64
-	for _, rawEntry := range buildsMap {
-		entry := asMap(rawEntry)
-		if entry == nil {
-			continue
+	extra := map[string]any{}
+	for _, b := range []string{"hg38", "hg19"} {
+		entry := asMap(buildsMap[b])
+		bInstalled := entry != nil && isTruthy(entry["installed"])
+		bBytes := int64(0)
+		if entry != nil {
+			bBytes = sumWithIndex(asString(entry["file"]))
 		}
-		if isTruthy(entry["installed"]) {
+		if bInstalled {
 			installed = true
 		}
-		bytes += sumWithIndex(asString(entry["file"]))
+		bytes += bBytes
+		if id == "cadd" || id == "gerp" || id == "phylop" {
+			if bInstalled {
+				extra["status_"+b] = "installed"
+				if formatted := FormatDiskBytes(float64(bBytes), false); formatted != "" {
+					extra["size_"+b] = formatted
+				} else {
+					extra["size_"+b] = downloadSize
+				}
+			} else {
+				extra["status_"+b] = "missing"
+				extra["size_"+b] = downloadSize
+			}
+		}
+	}
+	if id == "gnomad" {
+		extra["size_2.1.1"] = "~155 GB"
+		extra["size_4.1"] = "~900 GB"
+	}
+	var tags []map[string]any
+	if id == "clinvar" || id == "gnomad" || id == "gerp" || id == "phylop" {
+		tags = []map[string]any{makeTag("viewer", "Viewer", "secondary")}
 	}
 	return buildRefDataRow(refDataRowSpec{
 		id:             id,
 		name:           name,
 		installed:      installed,
+		tags:           tags,
 		version:        version,
 		build:          build,
 		usedFor:        usedFor,
@@ -506,7 +663,42 @@ func buildAnnotationRow(id, name string, buildsMap map[string]any, version, buil
 		installedBytes: bytes,
 		tooltip:        name + " (" + version + ") — " + usedFor + ".",
 		advancedOnly:   true,
+		extraValues:    extra,
 	})
+}
+
+func buildGnomadRows(buildsMap map[string]any, releasesMap map[string]any) []map[string]any {
+	row := buildAnnotationRow("gnomad", "gnomAD", buildsMap, "v2.1.1 / v4.1", "37 / 38", "Population allele frequencies & IGV track", "~155 GB / ~900 GB")
+	values := asMap(row["values"])
+	if values == nil {
+		values = map[string]any{}
+		row["values"] = values
+	}
+	relInstalled := func(rel string) bool {
+		relBuilds := asMap(releasesMap[rel])
+		for _, b := range []string{"hg38", "hg19"} {
+			if isTruthy(asMap(relBuilds[b])["installed"]) {
+				return true
+			}
+		}
+		return false
+	}
+	r211 := relInstalled("2.1.1")
+	r41 := relInstalled("4.1")
+	if !r211 && !r41 && row["status"] == "installed" {
+		r211 = true
+	}
+	if r211 {
+		values["status_2.1.1"] = "installed"
+	} else {
+		values["status_2.1.1"] = "missing"
+	}
+	if r41 {
+		values["status_4.1"] = "installed"
+	} else {
+		values["status_4.1"] = "missing"
+	}
+	return []map[string]any{row}
 }
 
 func confinedRegularFileBytes(root *confined.Reader, relPath string) int64 {

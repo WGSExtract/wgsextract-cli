@@ -47,7 +47,11 @@ def run_pgs(params: HealthPgsParams) -> None:
     outdir = (params.outdir or params.input.parent).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
     scorings = _scoring_files(params, outdir)
-    confident = pgs.ConfidentBed(params.confident_bed) if params.confident_bed else None
+    confident = (
+        pgs.ConfidentBed(params.confident_bed, params.build)
+        if params.confident_bed
+        else None
+    )
     result = current_result()
     result.add_input(params.input, "vcf")
     for scoring in scorings:

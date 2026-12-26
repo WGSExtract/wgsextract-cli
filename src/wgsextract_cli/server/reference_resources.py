@@ -82,19 +82,25 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
         from wgsextract_cli.core.dbsnp import (
             DBSNP_BUILDS,
             DBSNP_SOURCES,
+            dbsnp_sqlite_path,
+            dbsnp_sqlite_pin,
             dbsnp_vcf_path,
         )
 
+        dbsnp_library = get_params.library()
         files = []
         for build in (get_params.build,) if get_params.build else DBSNP_BUILDS:
             source, _ = DBSNP_SOURCES[build]
-            destination = dbsnp_vcf_path(get_params.library(), build)
+            destination = dbsnp_vcf_path(dbsnp_library, build)
             files.extend(
                 [
                     (source, destination),
                     (f"{source}.tbi", Path(f"{destination}.tbi")),
                 ]
             )
+            sqlite_pin = dbsnp_sqlite_pin(build, reflib=dbsnp_library)
+            if sqlite_pin is not None:
+                files.append((sqlite_pin.url, dbsnp_sqlite_path(dbsnp_library, build)))
         return files
     if ds == "cytobands":
         from wgsextract_cli.core.cytobands import CYTOBAND_SOURCES, cytoband_path
@@ -453,6 +459,25 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
                     return None
                 total_mt += size
             return total_mt or None
+        if ds == "dbsnp":
+            from wgsextract_cli.core.dbsnp_paths import DBSNP_BUILDS, dbsnp_sqlite_pin
+
+            library = get_params.library()
+            extra_sizes: dict[str, int] = {}
+            for build in (get_params.build,) if get_params.build else DBSNP_BUILDS:
+                pin = dbsnp_sqlite_pin(build, reflib=library)
+                if pin is not None and pin.size is not None:
+                    extra_sizes[pin.url] = pin.size
+            candidates_dbsnp: dict[Path, set[str]] = {}
+            for source, target in files:
+                candidates_dbsnp.setdefault(target, set()).add(source)
+            total_dbsnp = 0
+            for urls in candidates_dbsnp.values():
+                size = transfer_bytes(urls, extra_sizes)
+                if size is None:
+                    return None
+                total_dbsnp += size
+            return total_dbsnp if 0 < total_dbsnp <= MAX_SAFE_INT else None
     # Count candidate mirrors for the same local download only once.
     candidates: dict[Path, set[str]] = {}
     for source, target in files:

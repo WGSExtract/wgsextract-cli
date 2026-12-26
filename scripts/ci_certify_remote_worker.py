@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 
 if __package__ in {None, ""}:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    # Keep the checkout behind the standard library under isolated Python.
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from scripts.ci_certifications import (  # noqa: E402
     MACOS_PR_LAYERS,
@@ -101,7 +102,9 @@ def execute(
             setup_selected=setup_checks(head.paths),
         )
     )
-    outcome = run_layer_result(name, commands, sha, workers, stream_output=True)
+    outcome = run_layer_result(
+        name, commands, sha, workers, stream_output=True, clean_pytest_env=True
+    )
     verify_checkout(sha, platform)
     return outcome.pytest_count, outcome.duration_s
 

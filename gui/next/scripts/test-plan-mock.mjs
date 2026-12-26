@@ -407,8 +407,8 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
         genomes: localGenomes,
         annotations: {},
         managedResources: {
-          hg19: { "microarray-targets": "installed" },
-          hg38: { "microarray-targets": "installed" },
+          hg19: { "microarray-targets": state.aadrInstalled ? "installed" : "missing" },
+          hg38: { "microarray-targets": state.aadrInstalled ? "installed" : "missing" },
           shared: { aadr: state.aadrInstalled ? "installed" : "missing" },
         },
         bootstrap: { installed: true, installedVersion: "1.0" },
@@ -571,7 +571,7 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
     const op = referenceDownloadOp(payload);
     if (op === "library/examples/get") {
       state.testGenomeInstalled = true;
-    } else if (op === "data/get" && targetId === "aadr") {
+    } else if (op === "data/get" && (targetId === "aadr" || targetId === "microarray-targets")) {
       state.aadrInstalled = true;
     } else if (op === "ref/get") {
       state.installedGenomes.add(targetId);

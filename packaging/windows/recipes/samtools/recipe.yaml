@@ -1,28 +1,28 @@
 context:
   pins: ${{ load_from_file("../../upstream.yaml") }}
-  version: ${{ pins.hts_124.version }}
+  version: ${{ pins.hts_125.version }}
 
 package:
   name: samtools
   version: ${{ version }}
 
 source:
-  - url: ${{ pins.hts_124.samtools.url }}
-    sha256: ${{ pins.hts_124.samtools.sha256 }}
+  - url: ${{ pins.hts_125.samtools.url }}
+    sha256: ${{ pins.hts_125.samtools.sha256 }}
     patches:
     # merge -r and split name read groups and files after the file name, found
     # after the last '/' only: on Windows that was the whole path.
       - patches/0001-windows-path-separators.patch
-      - patches/0002-bounded-cram-stop-copy.patch
-      - patches/0003-vector-bam-sequence-packing.patch
-      - patches/0004-reuse-cram-buffers.patch
-      - patches/0005-cram-reference-paths.patch
+      - ../bcftools/patches/1.25/0001-bounded-cram-stop-copy.patch
+      - ../bcftools/patches/1.25/0002-vector-bam-sequence-packing.patch
+      - ../bcftools/patches/1.25/0003-reuse-cram-buffers.patch
+      - ../bcftools/patches/1.25/0005-cram-reference-paths.patch
   - url: ${{ pins.mimalloc.url }}
     sha256: ${{ pins.mimalloc.sha256 }}
     target_directory: mimalloc
 
 build:
-  number: 6
+  number: 1
   string: wgse_${{ build_number }}
   script:
     # MSYS2 UCRT64 builds it (see ../env.sh); MSYS2_ROOT says where it is.

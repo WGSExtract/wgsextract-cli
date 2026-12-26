@@ -21,12 +21,15 @@ WORKSPACE_OUTPUT = re.compile(
     r"[^;\n]*(?:workspace|mygenomes)",
     re.IGNORECASE,
 )
-BOOTSTRAP_STARTED = b"WGSE test: Windows bootstrap started"
-BOOTSTRAP_RETURNED = b"WGSE test: Windows bootstrap returned"
+BOOTSTRAP_STARTED = "WGSE test: Windows bootstrap started"
+BOOTSTRAP_RETURNED = "WGSE test: Windows bootstrap returned"
 
 
-def _windows_bootstrap_stage(stderr: bytes | None) -> str:
-    lines = (stderr or b"").splitlines()
+def _windows_bootstrap_stage(stderr: bytes | str | None) -> str:
+    # Windows collects text again after killing the process; POSIX attaches bytes.
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    lines = (stderr or "").splitlines()
     if BOOTSTRAP_RETURNED in lines:
         return "after the bootstrap returned (process exit or output capture)"
     if BOOTSTRAP_STARTED in lines:
@@ -38,15 +41,22 @@ def _windows_bootstrap_stage(stderr: bytes | None) -> str:
     ("stderr", "stage"),
     [
         (None, "PowerShell startup"),
-        (BOOTSTRAP_STARTED + b"\r\n", "inside the bootstrap script"),
+        (b"WGSE test: Windows bootstrap started\r\n", "inside the bootstrap script"),
         (
-            BOOTSTRAP_STARTED + b"\r\n" + BOOTSTRAP_RETURNED + b"\r\n",
+            b"WGSE test: Windows bootstrap started\r\n"
+            b"WGSE test: Windows bootstrap returned\r\n",
+            "process exit or output capture",
+        ),
+        ("WGSE test: Windows bootstrap started\n", "inside the bootstrap script"),
+        (
+            "WGSE test: Windows bootstrap started\n"
+            "WGSE test: Windows bootstrap returned\n",
             "process exit or output capture",
         ),
     ],
 )
 def test_2801_bootstrap_timeout_reports_last_completed_stage(
-    stderr: bytes | None, stage: str
+    stderr: bytes | str | None, stage: str
 ) -> None:
     assert stage in _windows_bootstrap_stage(stderr)
 
@@ -107,9 +117,9 @@ def test_first_run_output_settings_keep_the_unset_sentinel(
         driver = tmp_path / "trace-bootstrap.ps1"
         driver.write_text(
             "$ErrorActionPreference = 'Stop'\n"
-            f"[Console]::Error.WriteLine('{BOOTSTRAP_STARTED.decode('ascii')}')\n"
+            f"[Console]::Error.WriteLine('{BOOTSTRAP_STARTED}')\n"
             "& $args[0]\n"
-            f"[Console]::Error.WriteLine('{BOOTSTRAP_RETURNED.decode('ascii')}')\n",
+            f"[Console]::Error.WriteLine('{BOOTSTRAP_RETURNED}')\n",
             encoding="ascii",
         )
         command = [
@@ -139,11 +149,9 @@ def test_first_run_output_settings_keep_the_unset_sentinel(
             exc.add_note(f"stdout: {exc.stdout!r}\nstderr: {exc.stderr!r}")
         raise
     if platform == "windows":
-        started = BOOTSTRAP_STARTED.decode("ascii")
-        returned = BOOTSTRAP_RETURNED.decode("ascii")
         lines = bootstrap.stderr.splitlines()
-        assert started in lines
-        assert returned in lines
+        assert BOOTSTRAP_STARTED in lines
+        assert BOOTSTRAP_RETURNED in lines
     generated = json.loads(bootstrap.stdout)
     assert Path(generated["path"]) == config
     config.write_text(generated["contents"], encoding="utf-8")

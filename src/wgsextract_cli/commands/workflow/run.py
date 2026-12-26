@@ -75,7 +75,7 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
     thresholds_from(job)  # reject crossed thresholds from config before any work
 
     batch_sample = job.batch_sample
-    has_inputs = job.input or job.vcf_inputs or batch_sample
+    has_inputs = job.input or job.vcf_inputs or job.entry or batch_sample
     batch_file = job.batch or (None if has_inputs else settings.get("batch_file_path"))
     if batch_file:
         run_batch_comprehensive(job, batch_file)
@@ -83,11 +83,32 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
 
     input_file = job.input
     vcf_inputs = list(job.vcf_inputs or ())
+    if job.entry and not batch_sample:
+        entry_alignment, entry_vcfs = _resolve_entry_inputs(job.entry)
+        if (not input_file or job.input_from_config) and entry_alignment:
+            input_file = entry_alignment
+        elif job.input_from_config:
+            input_file = None
+        if not vcf_inputs and entry_vcfs:
+            vcf_inputs = entry_vcfs
+        if entry_alignment or entry_vcfs or job.input_from_config:
+            job = replace(
+                job,
+                input=input_file,
+                vcf_inputs=tuple(vcf_inputs) if vcf_inputs else None,
+                input_from_config=False,
+            )
+        if entry_alignment or entry_vcfs:
+            _print(
+                f"Using My Genomes entry '{job.entry}': "
+                f"alignment={Path(input_file).name if input_file else 'none'}, "
+                f"VCFs={len(vcf_inputs)}"
+            )
     # CLI alignment and VCF defaults can be configured together, but a selected
     # alignment (including --genome) must never borrow VCFs from that config.
     configured_vcfs = (
         settings.get("vcf_input_paths")
-        if not (vcf_inputs or batch_sample)
+        if not (vcf_inputs or batch_sample or job.entry)
         and (not input_file or job.input_from_config)
         else None
     )
@@ -152,6 +173,18 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
             vcfs_analyzed=len(results),
             significant_variants=sum(r["count"] for r in results),
         )
+
+
+def resolve_entry_inputs(entry_id: str) -> tuple[str | None, list[str]]:
+    """Resolve the primary alignment and all sample VCF files for a My Genomes entry."""
+    from wgsextract_cli.core.mygenomes.library import (
+        resolve_entry_inputs as _core_resolve_entry_inputs,
+    )
+
+    return _core_resolve_entry_inputs(entry_id)
+
+
+_resolve_entry_inputs = resolve_entry_inputs
 
 
 def _bind_vcf_samples(vcfs: Sequence[str], requested: str | None) -> dict[str, str]:

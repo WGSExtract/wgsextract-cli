@@ -86,13 +86,16 @@ tests:
       source:
         - native/tests/smoke.sh
         - native/tests/seeded_random.sh
+        - native/tests/test_mem2_contig_start.py
     requirements:
       run:
         - gawk
+        - python
     script:
       # Indexes and aligns a synthetic genome on the CPU, and on the GPU too when the build
       # machine has one.
       - bash native/tests/smoke.sh "$(command -v wgse-bwa-mem3)" smoke metal
+      - python native/tests/test_mem2_contig_start.py wgse-bwa-mem3 contig-start --compat=bwa-mem2
 
 about:
   homepage: https://github.com/WGSExtract/wgsextract-cli/tree/main/native

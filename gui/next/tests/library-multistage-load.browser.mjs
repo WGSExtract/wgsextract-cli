@@ -353,12 +353,12 @@ test(
 
     // Unlist alice.cram -> POST visibility succeeds, post-edit GET /v1/library returns 500.
     await page.getByLabel("Actions for alice.cram").click(); // locator-guard: dynamic — fixture filename
-    await page.getByRole("button", { name: /^Unlist alice\.cram/ }).click(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("button", { name: /^Remove alice\.cram from Genome/ }).click(); // locator-guard: dynamic — fixture filename
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: "Unlist file", exact: true }).click();
+    await dialog.getByRole("button", { name: "Remove from Genome", exact: true }).click();
 
     // BOTH the edit receipt + Undo button AND the separate refresh-error alert MUST stay visible!
-    const editStatus = page.getByRole("status").filter({ hasText: "File unlisted. The file was not touched." });
+    const editStatus = page.getByRole("status").filter({ hasText: "Removed from Genome. The file stays on disk." });
     await editStatus.waitFor();
     await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
     const refreshAlert = page.getByRole("alert").filter({ hasText: "Couldn’t load the library." });

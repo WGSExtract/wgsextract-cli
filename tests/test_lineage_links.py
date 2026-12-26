@@ -13,6 +13,7 @@ from wgsextract_cli.core.lineage_links import (
     normalize_haplogroup,
     sanitize_haplogroup_text,
     tree_links,
+    tree_links_for,
 )
 
 
@@ -34,17 +35,36 @@ def test_2171_tree_links_builds_yfull_and_hras_urls_with_encoding() -> None:
     assert y_links["HRAS"] == "https://hras.yseq.net/?dna_type=y&hg=J-ZS241"
 
     mt_links = dict(tree_links(" K1a1b1a ", mitochondrial=True))
-    assert mt_links["YFull mtDNA"] == "https://www.yfull.com/mtree/K1a1b1a/"
+    assert "YFull mtDNA" not in mt_links
+    assert mt_links["PhyloTree"] == "https://www.phylotree.org/tree/U.htm"
     assert mt_links["HRAS mtDNA"] == "https://hras.yseq.net/?dna_type=mt&hg=K1a1b1a"
+    assert (
+        mt_links["FTDNA mtDNA"]
+        == "https://discover.familytreedna.com/mtdna/K1a1b1a/classic"
+    )
 
     encoded_mt = dict(tree_links("H1a+152", mitochondrial=True))
-    assert encoded_mt["YFull mtDNA"] == "https://www.yfull.com/mtree/H1a%2B152/"
+    assert "YFull mtDNA" not in encoded_mt
+    assert encoded_mt["PhyloTree"] == "https://www.phylotree.org/tree/R0.htm"
     assert encoded_mt["HRAS mtDNA"] == "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152"
+    assert (
+        encoded_mt["FTDNA mtDNA"]
+        == "https://discover.familytreedna.com/mtdna/H1a%2B152/classic"
+    )
 
     apostrophe_mt = dict(tree_links("L3b'f", mitochondrial=True))
-    assert apostrophe_mt["YFull mtDNA"] == "https://www.yfull.com/mtree/L3b%27f/"
+    assert "YFull mtDNA" not in apostrophe_mt
+    assert apostrophe_mt["PhyloTree"] == "https://www.phylotree.org/tree/L3.htm"
     assert (
         apostrophe_mt["HRAS mtDNA"] == "https://hras.yseq.net/?dna_type=mt&hg=L3b%27f"
+    )
+
+    mitoleaf_links = dict(
+        tree_links_for("mitoleaf-rcrs", "K1a1b1a", mitochondrial=True)
+    )
+    assert (
+        mitoleaf_links["mitoLEAF"]
+        == "https://forensicgenomics.github.io/mitoLeaf/nodeInfo.html?nodeId=K1a1b1a"
     )
 
 
@@ -126,8 +146,13 @@ def test_2171_personal_report_html_includes_yfull_and_hras_links(
     assert y_urls["YFull"] == "https://www.yfull.com/tree/M-leaf/"
     assert y_urls["HRAS"] == "https://hras.yseq.net/?dna_type=y&hg=M-leaf"
     assert y_urls["FTDNA"] == "https://discover.familytreedna.com/y-dna/M-leaf/tree"
-    assert mt_urls["YFull mtDNA"] == "https://www.yfull.com/mtree/H1a%2B152/"
+    assert "YFull mtDNA" not in mt_urls
+    assert mt_urls["PhyloTree"] == "https://www.phylotree.org/tree/R0.htm"
     assert mt_urls["HRAS mtDNA"] == "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152"
+    assert (
+        mt_urls["FTDNA mtDNA"]
+        == "https://discover.familytreedna.com/mtdna/H1a%2B152/classic"
+    )
 
     html_text = pr.render_html(report)
     assert '<meta name="referrer" content="no-referrer">' in html_text
@@ -141,8 +166,8 @@ def test_2171_personal_report_html_includes_yfull_and_hras_links(
         'rel="noopener noreferrer">HRAS</a>'
     ) in html_text
     assert (
-        '<a href="https://www.yfull.com/mtree/H1a%2B152/" target="_blank" '
-        'rel="noopener noreferrer">YFull mtDNA</a>'
+        '<a href="https://www.phylotree.org/tree/R0.htm" target="_blank" '
+        'rel="noopener noreferrer">PhyloTree</a>'
     ) in html_text
     assert (
         '<a href="https://hras.yseq.net/?dna_type=mt&amp;hg=H1a%2B152" target="_blank" '

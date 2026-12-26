@@ -1254,7 +1254,6 @@ def test_2642_streamed_realignment_allocates_unified_thread_budget(tmp_path):
                     "512M",
                     fmt="BAM",
                     reference=str(tmp_path / "ref.fa"),
-                    sam_input=True,
                     write_index=True,
                     input_bytes=1024,
                     total_threads=True,

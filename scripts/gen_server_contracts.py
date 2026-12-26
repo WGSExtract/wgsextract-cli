@@ -67,7 +67,7 @@ def main() -> None:
         if args.check:
             actual = path.read_text(encoding="utf-8") if path.exists() else ""
             if actual != text:
-                stale.append(str(path.relative_to(ROOT)))
+                stale.append(path.relative_to(ROOT).as_posix())
                 sys.stderr.write(contract_diff(path, actual, text))
         else:
             path.parent.mkdir(parents=True, exist_ok=True)

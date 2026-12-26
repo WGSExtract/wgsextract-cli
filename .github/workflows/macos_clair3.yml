@@ -56,7 +56,7 @@ jobs:
           source: native/clair3 and packaging/wgse-clair3
           artifacts: macos-clair3
           description: |
-            Clair3 2.0.5 caller code with opt-in Apple Silicon MPS inference.
+            Clair3 2.0.6 caller code with opt-in Apple Silicon MPS inference.
             Preserves CPU streaming and high-depth scaling, including gVCF.
             BSD-3-Clause upstream code and GPL-3.0-or-later WGSE integration.
             Both licences retained; no model weights are redistributed.

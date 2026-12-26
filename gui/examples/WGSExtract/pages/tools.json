@@ -28,6 +28,38 @@
               "export": "items"
             }
           },
+          "tabs": [
+            {
+              "id": "all",
+              "label": "All"
+            },
+            {
+              "id": "installed",
+              "label": "Installed",
+              "statuses": [
+                "installed"
+              ]
+            },
+            {
+              "id": "missing",
+              "label": "Missing",
+              "statuses": [
+                "missing"
+              ]
+            }
+          ],
+          "groupBy": {
+            "value": "environment",
+            "minCount": 2,
+            "alwaysExpanded": true,
+            "exclude": [
+              "",
+              "default",
+              "jartools"
+            ],
+            "sharedAction": true,
+            "labelFormat": "%{group} environment"
+          },
           "columns": [
             {
               "id": "name",

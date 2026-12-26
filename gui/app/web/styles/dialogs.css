@@ -170,3 +170,48 @@
   justify-content: flex-end;
   gap: 10px;
 }
+
+.section-modal {
+  width: min(520px, calc(100vw - 32px));
+  max-height: 86vh;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
+}
+
+.section-modal-wide {
+  width: min(820px, calc(100vw - 32px));
+}
+
+.section-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.section-modal-header p {
+  margin-top: 4px;
+  font-size: 0.88rem;
+}
+
+.section-modal-close {
+  flex: none;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.section-modal-body {
+  display: grid;
+  gap: 14px;
+  overflow: auto;
+  min-height: 0;
+}
+
+.section-modal-body .card.subsection {
+  margin-top: 0;
+  border-style: solid;
+  border-radius: 8px;
+}

@@ -88,12 +88,10 @@ def test_first_use_writes_the_config_with_placeholders(library):
     assert args.outdir is None
     assert args.genome_dir == str(genome)
     lines = (genome / GENOME_CONFIG_NAME).read_text(encoding="utf-8").splitlines()
-    assert lines[4:] == [
-        'alignment = "crams/ken.cram"',
-        '# vcf = "relative/path/to/file"',
-        '# fastq_r1 = "relative/path/to/file"',
-        '# fastq_r2 = "relative/path/to/file"',
-    ]
+    assert lines[4] == 'alignment = "crams/ken.cram"'
+    assert '# vcf = "relative/path/to/file"' in lines[5:]
+    assert '# fastq_r1 = "relative/path/to/file"' in lines[5:]
+    assert '# fastq_r2 = "relative/path/to/file"' in lines[5:]
 
 
 def test_an_unchanged_config_is_not_rewritten(library):

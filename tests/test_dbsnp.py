@@ -603,14 +603,21 @@ def test_dbsnp_update_never_changes_a_linked_library(
 def test_dbsnp_covers_t2t_by_default(tmp_path: Path) -> None:
     from wgsextract_cli.api.data import DataGetParams
     from wgsextract_cli.commands.ref.managed_resources import managed_inventory
+    from wgsextract_cli.core.dbsnp_paths import DBSNP_BUILDS, dbsnp_sqlite_pin
     from wgsextract_cli.server.reference_resources import resource_download_files
 
     files = resource_download_files(DataGetParams(dataset="dbsnp", ref=tmp_path))
     names = [path.name for _, path in files if path.suffix == ".gz"]
     assert names == [f"dbsnp_common_{b}.vcf.gz" for b in ("hg38", "hg19", "t2t")]
-    assert {url for url, _ in files} == set(DBSNP_SIZES)
+    expected_urls = set(DBSNP_SIZES) | {
+        pin.url
+        for build in DBSNP_BUILDS
+        if (pin := dbsnp_sqlite_pin(build)) is not None
+    }
+    assert {url for url, _ in files} == expected_urls
     one = DataGetParams(dataset="dbsnp", ref=tmp_path, build="t2t")
-    assert len(resource_download_files(one)) == 2
+    expected_t2t_count = 3 if dbsnp_sqlite_pin("t2t") is not None else 2
+    assert len(resource_download_files(one)) == expected_t2t_count
     assert managed_inventory(str(tmp_path))["t2t"] == {"dbsnp": "missing"}
 
 

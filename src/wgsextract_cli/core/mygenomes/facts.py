@@ -20,6 +20,7 @@ from wgsextract_cli.core.builds import (
     build_from_contig_lengths,
     build_from_reference_header,
     has_contig_build_conflict,
+    vcf_accession_builds,
 )
 from wgsextract_cli.core.mygenomes.files import (
     Role,
@@ -57,7 +58,10 @@ def _header_build(header: str) -> str | None:
         return None
     if build := build_from_contig_lengths(lengths) or _mt_only_build(lengths):
         return build
-    # A VCF may name its contigs without lengths; its reference line may say.
+    # A VCF may name its contigs without lengths; an accession still says.
+    if named := vcf_accession_builds(header):
+        return next(iter(named)) if len(named) == 1 else None
+    # Otherwise its reference line may.
     reference = _REFERENCE_LINE.search(header)
     return build_from_reference_header(reference.group(1)) if reference else None
 

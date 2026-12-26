@@ -565,7 +565,10 @@ export async function uploadPersonPhoto(personId: string, file: File, signal: Ab
     signal,
     timeoutMs: null,
   }).catch((error: unknown) => {
-    if (error instanceof DesktopApiError) throw new LibraryError(error.status, error.code);
+    if (error instanceof DesktopApiError) {
+      if (error.code === "photo_saved_not_selected") invalidatePersonPhoto(personId);
+      throw new LibraryError(error.status, error.code);
+    }
     throw error;
   });
   invalidatePersonPhoto(personId);

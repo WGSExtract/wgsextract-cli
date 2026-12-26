@@ -3,6 +3,11 @@ import re
 from collections.abc import Collection, Mapping
 
 from wgsextract_cli.core._header_parsing import sequence_lengths as _sequence_lengths
+from wgsextract_cli.core.chromosomes import (
+    accession_builds,
+    chromosome_accessions,
+    named_builds,
+)
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.vcf_header import attributes as _vcf_attributes
@@ -279,17 +284,38 @@ def build_from_reference_header(value: str) -> str | None:
     return build_from_path(reference_header_name(value))
 
 
+def vcf_accession_builds(header: str) -> set[str]:
+    """The builds named by the accessions a VCF header's ##contig lines declare,
+    which need no lengths to identify them, and by any lengths beside them."""
+    prefix = "##contig=<"
+    lengths = {}
+    for line in header.splitlines():
+        if line.startswith(prefix) and line.endswith(">"):
+            fields = _vcf_attributes(line[len(prefix) : -1])
+            length = fields.get("length", "").strip('"')
+            lengths[fields.get("ID", "").strip('"')] = (
+                int(length) if length.isdecimal() else 0
+            )
+    return named_builds(lengths)
+
+
 def build_from_chr1_length(contig_lengths: Mapping[str, int]) -> str | None:
-    """Identify the human assembly from the chr1 length of a sequence dictionary."""
-    for name in _CHR1_NAMES:
+    """Identify the human assembly from the chr1 length of a sequence dictionary,
+    or without chr1 from the one assembly its accessions name."""
+    for name in (*_CHR1_NAMES, *chromosome_accessions("1")):
         if name in contig_lengths:
             return CHR1_LENGTH_BUILDS.get(contig_lengths[name])
-    return None
+    return _accession_build(contig_lengths)
+
+
+def _accession_build(contig_lengths: Mapping[str, int]) -> str | None:
+    named = named_builds(contig_lengths)
+    return named.pop() if len(named) == 1 else None
 
 
 def _chr1_builds(contig_lengths: Mapping[str, int]) -> set[str]:
     found: set[str] = set()
-    for name in _CHR1_NAMES:
+    for name in (*_CHR1_NAMES, *chromosome_accessions("1")):
         if name in contig_lengths and (
             build := _CHR1_ALL_LENGTH_BUILDS.get(contig_lengths[name])
         ):
@@ -325,7 +351,8 @@ def _chry_builds(
 
 
 def contig_build_conflict(contig_lengths: Mapping[str, int]) -> tuple[str, str] | None:
-    """Return ``(first_build, second_build)`` when chr1/chrY (or alias spellings) disagree, else None."""
+    """Return ``(first_build, second_build)`` when chr1, chrY (or alias
+    spellings) and the contigs' accessions disagree, else None."""
     c1_builds = _chr1_builds(contig_lengths)
     if len(c1_builds) > 1:
         first, second = sorted(c1_builds)[:2]
@@ -338,12 +365,33 @@ def contig_build_conflict(contig_lengths: Mapping[str, int]) -> tuple[str, str] 
     chry_build = next(iter(y_builds), None)
     if chr1_build is not None and chry_build is not None and chr1_build != chry_build:
         return chr1_build, chry_build
+    named = named_builds(contig_lengths) | c1_builds | y_builds
+    if len(named) > 1:
+        first, second = sorted(named)[:2]
+        return first, second
     return None
 
 
 def has_contig_build_conflict(contig_lengths: Mapping[str, int]) -> bool:
-    """Whether chr1 and chrY lengths in ``contig_lengths`` point to different builds."""
+    """Whether the contigs in ``contig_lengths`` point to different builds."""
     return contig_build_conflict(contig_lengths) is not None
+
+
+def refuse_mixed_builds(contig_lengths: Mapping[str, int], source: str) -> None:
+    """Refuse an input whose contigs point to different builds: no one build's
+    coordinates fit all of them, so ``--build`` can't settle it either."""
+    if conflict := contig_build_conflict(contig_lengths):
+        raise UsageError(
+            f"{source} has inconsistent contigs "
+            f"(they indicate both {conflict[0]} and {conflict[1]})."
+        )
+
+
+def refuse_mixed_accessions(contig_lengths: Mapping[str, int], source: str) -> None:
+    """``refuse_mixed_builds`` where an accession is among the names. Ordinary
+    names may mix lengths: CHM13v11Y, a library reference, has GRCh38's chrY."""
+    if accession_builds(contig_lengths):
+        refuse_mixed_builds(contig_lengths, source)
 
 
 def build_from_chry_length(
@@ -371,7 +419,8 @@ def build_from_contig_lengths(
     allowed: Collection[str] | None = None,
     include_hg18: bool = True,
 ) -> str | None:
-    """Identify the assembly from chr1 / chrY contig lengths, requiring agreement when both exist."""
+    """Identify the assembly from chr1 / chrY contig lengths, requiring agreement
+    when both exist, or without either from the contigs' accessions."""
     if not contig_lengths:
         return None
     if contig_build_conflict(contig_lengths) is not None:
@@ -379,7 +428,7 @@ def build_from_contig_lengths(
     chr1_build = _chr1_build_all(contig_lengths)
     y_builds = _chry_builds(contig_lengths)
     chry_build = next(iter(y_builds), None) if len(y_builds) == 1 else None
-    build = chr1_build or chry_build
+    build = chr1_build or chry_build or _accession_build(contig_lengths)
     if build is None:
         return None
     if not include_hg18 and build == "hg18":
@@ -416,6 +465,9 @@ def build_from_header_metadata(header: str) -> str | None:
     """Recognise a single unambiguous build from BAM/CRAM @SQ AS/UR or VCF header metadata."""
     if not header:
         return None
+    # An accession is exact; the text below may only name a file or folder.
+    if named := vcf_accession_builds(header):
+        return next(iter(named)) if len(named) == 1 else None
     found: set[str] = set()
     for line in header.splitlines():
         if line.startswith("@SQ"):
@@ -535,12 +587,7 @@ def resolve_build(
     sig_build = _build_from_signature(sig)
 
     if sig_build is None and effective_lengths:
-        conflict = contig_build_conflict(effective_lengths)
-        if conflict is not None:
-            raise UsageError(
-                f"{subject} has inconsistent contig lengths "
-                f"(chr1 indicates {conflict[0]}, chrY indicates {conflict[1]})."
-            )
+        refuse_mixed_builds(effective_lengths, subject)
 
     found = sig_build or (
         (normalize_build(detected) or detected)

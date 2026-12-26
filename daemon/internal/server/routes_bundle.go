@@ -428,8 +428,15 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info req
 	if stateWarning != "" {
 		payload["stateWarning"] = stateWarning
 	}
-	if s.cfg.AppVersion != "" {
-		payload["appVersion"] = s.cfg.AppVersion
+	appVersion := s.cfg.AppVersion
+	if appVersion == "" && s.cfg.AppVersionDev && snap.manifest != nil && snap.manifest.Version != "" {
+		appVersion = snap.manifest.Version
+	}
+	if appVersion != "" {
+		payload["appVersion"] = appVersion
+		if s.cfg.AppVersionDev {
+			payload["appVersionDev"] = true
+		}
 	}
 	if autoRunSetupEnabled() {
 		payload["autoRunSetup"] = true

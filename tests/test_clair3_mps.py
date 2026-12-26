@@ -29,6 +29,7 @@ from wgsextract_cli.commands.call import clair3
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+from wgsextract_cli.core.errors import MissingDependencyError
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 try:
@@ -335,6 +336,21 @@ def test_1101_mps_refuses_before_work_when_device_or_patch_missing(
     assert message in result.error.message
     assert not list(out.glob("*.vcf.gz"))
     assert not mps_clair3.caller.runs()
+
+
+def test_3075_mps_accepts_the_clair3_2_0_6_package(mps_clair3):
+    """The staged 0.2.0 package reports Clair3 2.0.6; unknown versions stay refused."""
+    probe = json.loads(mps_clair3.state.read_text(encoding="utf-8"))
+    probe.update(version="0.2.0", clair3_version="2.0.6")
+    mps_clair3.state.write_text(json.dumps(probe), encoding="utf-8")
+    setup = clair3.verify_mps()
+    assert setup.version == "2.0.6 (wgse-clair3 0.2.0, MPS)"
+    assert setup.upstream_version == (2, 0, 6)
+
+    probe["clair3_version"] = "2.0.7"
+    mps_clair3.state.write_text(json.dumps(probe), encoding="utf-8")
+    with pytest.raises(MissingDependencyError, match="WGSE-built wgse-clair3"):
+        clair3.verify_mps()
 
 
 @pytest.mark.skipif(

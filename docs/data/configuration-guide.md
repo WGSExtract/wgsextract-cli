@@ -107,7 +107,7 @@ overrides.
 ## Temporary files and atomic outputs
 
 Set `temp_directory = "/data/scratch"` or pass `--tmp-dir DIRECTORY` for
-samtools/sambamba sort spills, GATK temp files and realign staging.
+samtools sort spills, GATK temp files and realign staging.
 It must exist and be writable. Each run owns a workspace, normally removed
 on success/failure; final files stay in `--outdir`. If realign fails after
 extracting FASTQs, it retains the workspace and prints `--r1`/`--r2` reuse

@@ -4355,10 +4355,12 @@ func (s *Service) attachDesktopSelections(
 			}
 			return
 		}
-		f.Selection = &LibrarySelection{
-			Root:        PathID(rootPath),
-			Path:        relSlash,
-			FileVersion: ComputeFileVersion(fullPath, expectedStamp, fp),
+		if version := ComputeFileVersion(fullPath, expectedStamp, fp); version != "" {
+			f.Selection = &LibrarySelection{
+				Root:        PathID(rootPath),
+				Path:        relSlash,
+				FileVersion: version,
+			}
 		}
 	}
 

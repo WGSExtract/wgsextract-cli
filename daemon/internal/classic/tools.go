@@ -68,19 +68,19 @@ var (
 		"bgzip":   withSummary("Block-level gzip compressor (BGZF) required for indexed BAM/VCF/BED files.", provHTSLib),
 		"htsfile": withSummary("Identifies SAM/BAM/CRAM/VCF/BCF and compression formats.", provHTSLib),
 		"bwa": {
-			Summary:      "Burrows-Wheeler Aligner (BWA-MEM) for short-read DNA alignment.",
+			Summary:      "Burrows-Wheeler Aligner (BWA-MEM) for short-read DNA alignment. Very memory efficient; under 10 GB on a 20-core processor.",
 			Source:       "https://github.com/lh3/bwa",
 			Organization: "Heng Li (Dana-Farber Cancer Institute / Harvard Medical School)",
 			License:      "GPL-3.0 (open source; free to use; redistributed modifications must stay GPL-3.0).",
 		},
 		"bwa-mem2": {
-			Summary:      "SIMD-accelerated successor to BWA-MEM producing identical alignments faster.",
+			Summary:      "SIMD-accelerated successor to BWA-MEM producing identical alignments faster. Requires large amounts of RAM (40 GB or more for a 30x WGS).",
 			Source:       "https://github.com/bwa-mem2/bwa-mem2",
 			Organization: "Intel Labs & Heng Li",
 			License:      "MIT (permissive open source; free for personal, academic, and commercial use).",
 		},
 		"bwa-mem3": {
-			Summary:      "High-performance BWA-MEM3 short-read aligner compatible with bwa-mem2 indexes.",
+			Summary:      "High-performance BWA-MEM3 short-read aligner compatible with bwa-mem2 indexes. New, experimental, buggy, early release.",
 			Source:       "https://github.com/fg-labs/bwa-mem3",
 			Organization: "Fulcrum Genomics (fg-labs)",
 			License:      "MIT (permissive open source; free for personal, academic, and commercial use).",
@@ -95,6 +95,12 @@ var (
 			Summary:      "Versatile aligner for PacBio HiFi, Oxford Nanopore long reads, and assemblies.",
 			Source:       "https://github.com/lh3/minimap2",
 			Organization: "Heng Li (Dana-Farber Cancer Institute / Harvard Medical School)",
+			License:      "MIT (permissive open source; free for personal, academic, and commercial use).",
+		},
+		"bonefish": {
+			Summary:      "Open-source, Rust-based long-read sequence aligner designed as a fast, drop-in replacement for minimap2.",
+			Source:       "https://github.com/DylanCosto/bonefish",
+			Organization: "Dylan Costo",
 			License:      "MIT (permissive open source; free for personal, academic, and commercial use).",
 		},
 		"pbmm2": {
@@ -289,6 +295,36 @@ var (
 			Source:       "https://github.com/dbmi-bgm/granite",
 			Organization: "Department of Biomedical Informatics (DBMI), Harvard Medical School",
 			License:      "MIT (permissive open source; free for personal, academic, and commercial use).",
+		},
+		"cnvpytor": {
+			Summary:      "Read-depth copy-number variant (CNV) caller for short-read WGS BAM/CRAM files, detecting large deletions and duplications.",
+			Source:       "https://github.com/abyzovlab/CNVpytor",
+			Organization: "Abyzov Lab (Mayo Clinic)",
+			License:      "MIT (permissive open source; free for personal, academic, and commercial use).",
+		},
+		"spectre": {
+			Summary:      "Long-read copy-number variant (CNV) caller using binned read-depth coverage from mosdepth for PacBio and Nanopore genomes.",
+			Source:       "https://github.com/fritzsedlazeck/Spectre",
+			Organization: "Sedlazeck Lab (Baylor College of Medicine)",
+			License:      "MIT (permissive open source; free for personal, academic, and commercial use).",
+		},
+		"mosdepth": {
+			Summary:      "Fast read-depth coverage calculator for BAM/CRAM alignments, generating binned depth tracks used by long-read CNV calling (Spectre).",
+			Source:       "https://github.com/brentp/mosdepth",
+			Organization: "Brent Pedersen (Quinlan Lab, University of Utah)",
+			License:      "MIT (permissive open source; free for personal, academic, and commercial use).",
+		},
+		"rgatk": {
+			Summary:      "Fast, Java-free Rust replacement for GATK/Picard (MarkDuplicates, HaplotypeCaller, GenotypeGVCFs) used for alignment and short-read variant calling.",
+			Source:       "https://github.com/teepean/rgatk",
+			Organization: "teepean",
+			License:      "GPL-3.0-or-later (open source; free to use; redistributed modifications must stay GPL-3.0).",
+		},
+		"paraphase": {
+			Summary:      "PacBio HiFi haplotype-based caller for medically relevant segmental duplications and paralogous genes (e.g., SMN1/SMN2, CYP2D6, PMS2).",
+			Source:       "https://github.com/PacificBiosciences/paraphase",
+			Organization: "Pacific Biosciences (PacBio)",
+			License:      "BSD-3-Clause-Clear (permissive open source with no implicit patent grant).",
 		},
 	}
 

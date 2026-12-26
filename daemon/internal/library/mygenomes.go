@@ -1510,12 +1510,15 @@ func computeBrowseFingerprintWithBuffer(parentFD *os.File, name string, buf []by
 	return out, stamp, nil
 }
 
-// ComputeFileVersion computes the exact file_version hash matching library_browse.py:_file_version().
+// ComputeFileVersion hashes the browsed file's path, stamp and fingerprint.
 func ComputeFileVersion(fullPath string, stamp FileStamp, browseFingerprint string) string {
-	t := stamp.PythonTuple()
+	t, ok := stamp.versionIdentityTuple()
+	if !ok {
+		return ""
+	}
 	h := sha256.New()
 	h.Write([]byte(fullPath))
-	fmt.Fprintf(h, ":(%d, %d, %d, %d, %d):%s", t[0], t[1], t[2], t[3], t[4], browseFingerprint)
+	fmt.Fprintf(h, ":(%s, %s, %s, %s, %s):%s", t[0], t[1], t[2], t[3], t[4], browseFingerprint)
 	return hex.EncodeToString(h.Sum(nil))
 }
 

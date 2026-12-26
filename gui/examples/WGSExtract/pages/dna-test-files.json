@@ -376,6 +376,7 @@
         {
           "id": "microarray-generate",
           "role": "primary",
+          "estimatedDurationMinutes": 20,
           "title": "actions.microarray.microarray-formats.microarray-generate.title",
           "tooltip": "actions.microarray.microarray-formats.microarray-generate.tooltip",
           "disabledTooltip": "actions.microarray.microarray-formats.microarray-generate.disabledTooltip",

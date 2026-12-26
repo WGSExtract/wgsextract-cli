@@ -10,7 +10,8 @@ import { preferredOutput, resultCardOutput, resultNotice, type ResultDocument } 
 import { actionOutcome, jobPrimaryFile } from "../../../shared/job-history.js";
 import { openResultCard, openGenomeViewer } from "./feature-modules.js";
 import { actionNoticeKey } from "./result-view.js";
-import { runSetFieldsAction } from "./field-selection.js";
+import { runSetFieldsAction, setFieldValues } from "./field-selection.js";
+import { interpolate } from "../../../shared/rendering.js";
 import { checkExistingOutput, holdBackAlreadyRun } from "./operations-already-run.js";
 import { clearFileStateCache, clearStorageSummaryCache } from "./operations-data.js";
 import { invalidateAfterAction } from "./list-cache.js";
@@ -140,13 +141,16 @@ export async function runAction(
     const noticeRun = { key: actionNoticeKey(reference, context) };
     latestNoticeRuns.set(noticeRun.key, noticeRun);
     state.actionResultNotices.delete(noticeRun.key);
+    const inlineTransfer = reference.controlID === "tools"
+        || reference.controlID === "reference_data"
+        || reference.controlID === "reference_genomes";
     await streamCommand(
         action,
         context,
         "/api/run/stream",
         { action: reference, context, ...(options.forceRerun ? { force: true } : {}) },
         noticeRun,
-        { bundleToken: bundle },
+        { bundleToken: bundle, ...(inlineTransfer ? { silentReveal: true } : {}) },
     );
 }
 
@@ -170,6 +174,10 @@ async function runQuietly(action: ActionSpec, context: CommandContext, reference
             { label: "Action stream", bundleGeneration: bundle.bundleGeneration },
         );
         const finished = run.result;
+        if (isBundleTokenCurrent(bundle) && finished && finished.exitCode === 0 && action.afterSuccessSetFields) {
+            const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
+            await setFieldValues(values, bundle);
+        }
         if (isBundleTokenCurrent(bundle) && finished && finished.exitCode !== 0) {
             const id = appendTerminal("error", action.title, [output.trimEnd(), `exit ${finished.exitCode}`].filter(Boolean).join("\n"), finished.command);
             const tab = findTerminalEntry(id);
@@ -204,7 +212,7 @@ export async function streamCommand(
     endpoint: string,
     body: Record<string, unknown>,
     noticeRun: NoticeRun | null = null,
-    options: { onOutput?: (text: string) => void; signal?: AbortSignal; bundleToken?: BundleToken } = {},
+    options: { onOutput?: (text: string) => void; signal?: AbortSignal; bundleToken?: BundleToken; silentReveal?: boolean } = {},
 ): Promise<number | null> {
     const bundle = options.bundleToken ?? captureBundleToken();
     if (!isBundleTokenCurrent(bundle)) {
@@ -218,7 +226,11 @@ export async function streamCommand(
         action.title,
         actionTerminalBody(action.title, context, action),
         command,
-        { ...(primaryFile ? { primaryFile } : {}), waitingForStream: true });
+        {
+            ...(primaryFile ? { primaryFile } : {}),
+            waitingForStream: true,
+            ...(options.silentReveal ? { silentReveal: true } : {}),
+        });
     const controller = new AbortController();
     const forwardAbort = () => controller.abort();
     if (options.signal?.aborted) {
@@ -264,6 +276,10 @@ export async function streamCommand(
                 },
             },
         );
+        if (isBundleTokenCurrent(bundle) && exitCode === 0 && action.afterSuccessSetFields) {
+            const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
+            await setFieldValues(values, bundle);
+        }
         return exitCode;
     }
     catch (error) {
@@ -272,7 +288,11 @@ export async function streamCommand(
         }
         const existing = findTerminalEntry(runningID);
         if (existing?.kind !== "command") {
-            return exitCode;
+            if (isBundleTokenCurrent(bundle) && exitCode === 0 && action.afterSuccessSetFields) {
+            const values = Object.fromEntries(Object.entries(action.afterSuccessSetFields).map(([id, value]) => [id, interpolate(value, context).trim()]));
+            await setFieldValues(values, bundle);
+        }
+        return exitCode;
         }
         const unconfirmedID = existing.serverJobID ?? existing.pendingJobID;
         if (unconfirmedID !== undefined) {

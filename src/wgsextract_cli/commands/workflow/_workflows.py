@@ -606,18 +606,24 @@ def run_bam_chain(
         try:
             run_step(journal, step, subcommand_action(command, job))
         except WGSExtractError:
-            if name != "y-haplogroup":
-                raise
             from wgsextract_cli.api._runtime import checkpoint
 
-            checkpoint()  # a cancel that killed Yleaf is no Y haplogroup failure
-            # Too few chrY reads (low coverage) mustn't cost the variant
-            # calls; the step isn't journalled, so a rerun retries it.
-            warn(
-                "y_haplogroup_failed",
-                "No Y haplogroup could be called (see above); continuing "
-                "the analysis without it.",
-                step=name,
-            )
+            checkpoint()  # a cancel that killed the tool is not a step failure
+            if name == "mt-haplogroup":
+                warn(
+                    "mt_haplogroup_failed",
+                    "No mtDNA haplogroup could be called (see above); continuing "
+                    "the analysis without it.",
+                    step=name,
+                )
+            else:
+                # Too few chrY reads (low coverage) mustn't cost the variant
+                # calls; the step isn't journalled, so a rerun retries it.
+                warn(
+                    "y_haplogroup_failed",
+                    "No Y haplogroup could be called (see above); continuing "
+                    "the analysis without it.",
+                    step=name,
+                )
 
     return gender

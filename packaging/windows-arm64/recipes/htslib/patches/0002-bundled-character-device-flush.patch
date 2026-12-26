@@ -1,5 +1,5 @@
---- a/htslib-1.24/hfile.c
-+++ b/htslib-1.24/hfile.c
+--- a/htslib-1.25/hfile.c
++++ b/htslib-1.25/hfile.c
 @@ -614,6 +614,13 @@
  #elif defined(HAVE_FSYNC)
          hFILE_fd *fp = (hFILE_fd *) fpv;

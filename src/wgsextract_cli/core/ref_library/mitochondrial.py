@@ -44,10 +44,14 @@ def header_md5(header: str, contig: str) -> str | None:
 
 def fasta_mito(fasta: str, chr_m: str) -> str | None:
     """The FASTA's mitochondrial sequence under any of its names, or None."""
-    from wgsextract_cli.core.chromosomes import chromosome_aliases
+    from wgsextract_cli.core.chromosomes import (
+        chromosome_accessions,
+        chromosome_aliases,
+    )
 
+    names = (chr_m, *chromosome_aliases(chr_m), *chromosome_accessions(chr_m))
     failure = None
-    for name in dict.fromkeys((chr_m, *chromosome_aliases(chr_m))):
+    for name in dict.fromkeys(names):
         try:
             with checking(f"the {name} sequence", fasta):
                 result = run_command(
@@ -63,9 +67,7 @@ def fasta_mito(fasta: str, chr_m: str) -> str | None:
 
         # An indexed FASTA may genuinely lack all mitochondrial aliases.
         lengths = read_fai_lengths(fasta)
-        if not lengths or any(
-            name in lengths for name in (chr_m, *chromosome_aliases(chr_m))
-        ):
+        if not lengths or any(name in lengths for name in names):
             raise failure
     return None
 

@@ -14,9 +14,16 @@ type FieldInput = HTMLInputElement | HTMLSelectElement;
 
 /** The values of a selectable list's rows shown: the keyword filter hides the others without a render. */
 function shownRowValues(table: Element | null): string[] {
-    return [...(table?.querySelectorAll<HTMLInputElement>("input[data-library-select]") ?? [])]
+    const direct = [...(table?.querySelectorAll<HTMLInputElement>("input[data-library-select]") ?? [])]
         .filter((box) => !box.closest("tr")?.hidden)
         .map((box) => box.value);
+    const collapsed = [...(table?.querySelectorAll<HTMLInputElement>("input[data-library-select-group]") ?? [])]
+        .filter((box) => {
+            const tr = box.closest("tr");
+            return tr && !tr.hidden && tr.getAttribute("aria-expanded") === "false";
+        })
+        .flatMap((box) => splitPathList(box.dataset.groupValues ?? ""));
+    return [...new Set([...direct, ...collapsed])];
 }
 
 export function bindFieldEvents(root: HTMLElement) {
@@ -71,6 +78,17 @@ export function bindFieldEvents(root: HTMLElement) {
             const field = requiredDataset(input, "librarySelectAll");
             const selected = new Set(splitPathList(state.fieldValues[field]));
             for (const value of shownRowValues(input.closest("table"))) {
+                input.checked ? selected.add(value) : selected.delete(value);
+            }
+            await setFieldValues({ [field]: [...selected].join("\n") }, bundle);
+        },
+        "input[data-library-select-group]": async (input) => {
+            if (!(input instanceof HTMLInputElement)) return;
+            const bundle = captureBundleToken();
+            if (!isBundleTokenCurrent(bundle)) return;
+            const field = requiredDataset(input, "librarySelectGroup");
+            const selected = new Set(splitPathList(state.fieldValues[field]));
+            for (const value of splitPathList(input.dataset.groupValues ?? "")) {
                 input.checked ? selected.add(value) : selected.delete(value);
             }
             await setFieldValues({ [field]: [...selected].join("\n") }, bundle);

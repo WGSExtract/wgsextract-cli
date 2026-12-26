@@ -264,9 +264,9 @@ type CoverageBands struct {
 
 // CoverageOutcome is the CoverageOutcome response schema definition.
 type CoverageOutcome struct {
-	Bands            *CoverageBands `json:"bands,omitempty"`
-	BandsUnavailable *bool          `json:"bands_unavailable,omitempty"`
-	Summary          map[string]any `json:"summary"`
+	Bands            *CoverageBands          `json:"bands,omitempty"`
+	BandsUnavailable *bool                   `json:"bands_unavailable,omitempty"`
+	Summary          *CoverageOutcomeSummary `json:"summary"`
 }
 
 // JobView is the Job response schema definition.
@@ -305,4 +305,36 @@ type SexEvidence struct {
 	Method     string `json:"method"`
 	Confidence string `json:"confidence"`
 	Declared   bool   `json:"declared"`
+}
+
+// CoverageOutcomeSummary is the CoverageSummary response schema definition.
+type CoverageOutcomeSummary struct {
+	BreadthMethod *string                     `json:"breadth_method,omitempty"`
+	Chromosomes   []CoverageOutcomeChromosome `json:"chromosomes"`
+	DepthMethod   *string                     `json:"depth_method,omitempty"`
+	JobID         string                      `json:"job_id"`
+	MappedPct     *float64                    `json:"mapped_pct,omitempty"`
+	MeanDepth     *float64                    `json:"mean_depth,omitempty"`
+	NGapsExcluded *bool                       `json:"n_gaps_excluded,omitempty"`
+	Paired        *bool                       `json:"paired,omitempty"`
+	ReadLength    *float64                    `json:"read_length,omitempty"`
+	Region        *string                     `json:"region,omitempty"`
+	Sampled       bool                        `json:"sampled"`
+	Scope         string                      `json:"scope"`
+	SexEvidence   *CoverageOutcomeSexEvidence `json:"sex_evidence,omitempty"`
+}
+
+// CoverageOutcomeChromosome is the CoverageChromosome response schema definition.
+type CoverageOutcomeChromosome struct {
+	BreadthPct *float64 `json:"breadth_pct,omitempty"`
+	Depth      *float64 `json:"depth,omitempty"`
+	Name       string   `json:"name"`
+}
+
+// CoverageOutcomeSexEvidence is the LibrarySex response schema definition.
+type CoverageOutcomeSexEvidence struct {
+	Confidence string `json:"confidence"`
+	Declared   bool   `json:"declared"`
+	Method     string `json:"method"`
+	Value      string `json:"value"`
 }

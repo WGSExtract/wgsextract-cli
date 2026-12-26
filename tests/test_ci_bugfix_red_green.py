@@ -2829,6 +2829,34 @@ def test_2290_fixture_repo_rejects_import_error_on_parent_and_accepts_helper_ove
     assert overlay_verdict.classification == "red-green", overlay_verdict.summary
 
 
+def test_3047_fixture_repo_uncommitted_overlay_never_supplies_red(
+    tmp_path: Path,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": "def add(a: int, b: int) -> int:\n    return a + b\n",
+            "tests/test_calc.py": None,
+            "tests/test_checkout.py": (
+                "import subprocess\n\n"
+                "def test_checkout_matches_its_commit():\n"
+                "    status = subprocess.check_output(\n"
+                "        ['git', 'status', '--porcelain', '--', 'tests'], text=True\n"
+                "    )\n"
+                "    assert status == ''\n"
+            ),
+        },
+    )
+    head = _commit(repo, "fix add but only test the checkout")
+
+    verdict = verify_red_green(
+        repo=repo, base=base, head=head, python_executable=sys.executable
+    )
+
+    assert (verdict.outcome, verdict.classification) == ("fail", "green-green")
+
+
 def test_2290_fixture_repo_unions_helper_consumers_with_changed_tests(
     tmp_path: Path,
 ) -> None:

@@ -108,7 +108,7 @@ def main() -> None:
                 difflib.unified_diff(
                     actual.splitlines(keepends=True),
                     text.splitlines(keepends=True),
-                    fromfile=str(OUTPUT.relative_to(ROOT)),
+                    fromfile=OUTPUT.relative_to(ROOT).as_posix(),
                     tofile="generated report schema",
                 )
             )

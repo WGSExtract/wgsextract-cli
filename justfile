@@ -41,9 +41,9 @@ run *args:
 help:
     pixi run wgsextract --help
 
-# Regenerate the committed references and schemas
-regen:
-    pixi run python scripts/regen.py
+# Regenerate the committed references and schemas (or check them with --check)
+regen *args:
+    pixi run python scripts/regen.py {{args}}
 
 # After resolving source conflicts, regenerate and stage generated references
 regen-resolve:

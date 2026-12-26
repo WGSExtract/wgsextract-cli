@@ -179,7 +179,7 @@ time.sleep(30)
 
 			type scanRes struct {
 				cancelled bool
-				err       map[string]string
+				err       *ErrorDetail
 			}
 			doneCh := make(chan scanRes, 1)
 			go func() {
@@ -314,7 +314,7 @@ time.sleep(30)
 
 	type scanRes struct {
 		cancelled bool
-		err       map[string]string
+		err       *ErrorDetail
 	}
 	doneCh := make(chan scanRes, 1)
 	go func() {
@@ -382,7 +382,7 @@ time.sleep(30)
 		type scanRes struct {
 			plan      map[string]any
 			cancelled bool
-			err       map[string]string
+			err       *ErrorDetail
 		}
 		doneCh := make(chan scanRes, 1)
 		go func() {
@@ -399,7 +399,7 @@ time.sleep(30)
 			if res.cancelled || res.plan != nil {
 				t.Fatalf("expected error (cancelled=false, plan=nil) on stdin write failure, got cancelled=%v plan=%v", res.cancelled, res.plan)
 			}
-			if res.err == nil || res.err["code"] != "internal" {
+			if res.err == nil || res.err.Code != "internal" {
 				t.Fatalf("expected internal error payload on stdin write failure, got %+v", res.err)
 			}
 		case <-time.After(5 * time.Second):
@@ -443,7 +443,7 @@ os.close(1)
 		if plan != nil {
 			t.Fatalf("expected plan rejected when stdin write failed despite done event, got plan=%+v", plan)
 		}
-		if errPayload == nil || errPayload["code"] != "internal" {
+		if errPayload == nil || errPayload.Code != "internal" {
 			t.Fatalf("expected internal error payload when stdin write failed despite done event, got %+v", errPayload)
 		}
 	})

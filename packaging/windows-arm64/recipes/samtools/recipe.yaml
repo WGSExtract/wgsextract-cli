@@ -1,5 +1,5 @@
 context:
-  upstream: ${{ load_from_file("../../../windows/upstream.yaml").hts_124 }}
+  upstream: ${{ load_from_file("../../../windows/upstream.yaml").hts_125 }}
   version: ${{ upstream.version }}
 
 package:
@@ -11,16 +11,16 @@ source:
   sha256: ${{ upstream.samtools.sha256 }}
   patches:
     - ../../../windows/recipes/samtools/patches/0001-windows-path-separators.patch
-    - ../../../windows/recipes/samtools/patches/0002-bounded-cram-stop-copy.patch
-    - ../../../windows/recipes/samtools/patches/0003-vector-bam-sequence-packing.patch
-    - ../../../windows/recipes/samtools/patches/0004-reuse-cram-buffers.patch
+    - ../../../windows/recipes/bcftools/patches/1.25/0001-bounded-cram-stop-copy.patch
+    - ../../../windows/recipes/bcftools/patches/1.25/0002-vector-bam-sequence-packing.patch
+    - ../../../windows/recipes/bcftools/patches/1.25/0003-reuse-cram-buffers.patch
     - patches/0001-reheader-stdout-ownership.patch
     - patches/0002-cat-stdout-ownership.patch
     - ../htslib/patches/0002-bundled-character-device-flush.patch
-    - ../../../windows/recipes/samtools/patches/0005-cram-reference-paths.patch
+    - ../../../windows/recipes/bcftools/patches/1.25/0005-cram-reference-paths.patch
 
 build:
-  number: 6
+  number: 1
   string: wgse_arm64_${{ build_number }}
   script:
     content:

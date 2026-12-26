@@ -243,3 +243,12 @@ def assert_native_windows_python() -> None:
             "Native Windows ARM64 requires an ARM64 Python interpreter; "
             "Prism-emulated Python is not supported"
         ) from error
+
+
+def native_windows_python_machine() -> int:
+    """Return the common Windows host and Python PE machine, or refuse emulation."""
+    host = windows_native_machine()
+    image = pe_machine(Path(sys.executable))
+    if host != image:
+        raise ValueError(f"Python PE machine {image:04X} does not match Windows host")
+    return image

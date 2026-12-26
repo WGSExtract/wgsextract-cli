@@ -42,10 +42,25 @@ out/compact-prefix/bin/wgse-bwa-mem3-compact version
 
 Only `wgse-bwa-mem3-compact` is installed. Put its `bin` directory on
 `PATH` for the CLI. The version must start with `0.16.0-compact`.
-For offline packaging, `packaging/wgse-bwa-mem3/build.sh --compact`
-uses the recipe's source directories, plus the pinned `mem3_neon`
-archive unpacked as `neon` on ARM. It needs Git at build time and no
-CUDA toolchain. The stock recipe does not enable this option.
+
+The [Compact bwa-mem3 packages workflow](../../../.github/workflows/compact_bwa_mem3.yml)
+stages separate Conda packages for `linux-64`, `linux-aarch64` and
+`osx-arm64`. It does not publish releases or change the default Pixi
+environments. To build locally on one of those platforms, run from the
+repository root:
+
+```sh
+pixi exec --spec rattler-build==0.77.0 -- rattler-build build \
+  --recipe-dir packaging/wgse-bwa-mem3-compact \
+  -m packaging/wgse-bwa-mem3-compact/variants.yaml \
+  --output-dir out/conda
+```
+
+After fetching the pinned sources, the recipe builds without network
+access or a CUDA toolchain. It runs the record comparison before
+packaging and checks the installed executable afterwards. The package
+provides `wgse-bwa-mem3-compact` on `PATH` in the environment where you
+install it; it does not replace the stock executable.
 
 Use stock `index`, then `mem --compat=bwa-mem` with identical thread
 counts and `-K` for both binaries. The scalar build tests the fallback

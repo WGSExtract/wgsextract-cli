@@ -87,7 +87,17 @@
       {
         "id": "ftdna",
         "label": "FTDNA mtDNA",
-        "url_template": "https://discover.familytreedna.com/mtdna/{haplogroup}/tree"
+        "url_template": "https://discover.familytreedna.com/mtdna/{haplogroup}/classic"
+      },
+      {
+        "id": "phylotree",
+        "label": "PhyloTree",
+        "url_template": "https://www.phylotree.org/tree/{haplogroup}.htm"
+      },
+      {
+        "id": "mitoleaf",
+        "label": "mitoLEAF",
+        "url_template": "https://forensicgenomics.github.io/mitoLeaf/nodeInfo.html?nodeId={haplogroup}"
       },
       {
         "id": "theytree",
@@ -96,9 +106,12 @@
       }
     ],
     "tree_link_ids_mt": {
-      "default": ["yfull", "hras", "ftdna"],
+      "default": ["phylotree", "hras", "ftdna"],
+      "mitoleaf-rcrs": ["mitoleaf"],
       "mitotree-rcrs": ["ftdna"],
-      "phylotree": ["yfull", "hras"],
+      "phylotree": ["phylotree", "hras"],
+      "phylotree-fu-rcrs": ["phylotree", "hras"],
+      "phylotree-rcrs": ["phylotree", "hras"],
       "theytree": ["theytree"],
       "yfull-mtree-rcrs": ["yfull"]
     },

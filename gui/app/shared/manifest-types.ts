@@ -51,6 +51,8 @@ export interface RowColumnSpec {
     detail?: string;
     /** A row value shown when the pointer rests on the cell's value (a build's full name over its short label). */
     valueTooltip?: string;
+    /** When true, the column is hidden by default and can be toggled on via the table toolbar. */
+    optional?: boolean;
     [key: string]: unknown;
 }
 
@@ -80,6 +82,41 @@ export interface RowTemplateSpec {
     [key: string]: unknown;
 }
 
+export interface LibraryTabSpec {
+    id: string;
+    label: string;
+    /** Show only rows carrying this tag id; omit for an "All" tab. */
+    tag?: string;
+    /** Show only rows whose status is in this list (e.g. ["installed", "unindexed"]). */
+    statuses?: string[];
+}
+
+export interface LibraryGroupBySpec {
+    /** Row value key to group by (e.g. "role"). */
+    value: string;
+    /** Minimum rows in a group before collapsing into a summary row (default 3). */
+    minCount?: number;
+    /** Display labels for group values (localized via the string table). */
+    labels?: Record<string, string>;
+    /** Optional numeric row value key (bytes) summed for the group summary size. */
+    sizeValue?: string;
+    /** Always show group members expanded under the group header instead of collapsing. */
+    alwaysExpanded?: boolean;
+    /** Group values that are never grouped (e.g. ["", "default", "jartools"]). */
+    exclude?: string[];
+    /** Hoist a single shared action button and shared size onto the group header row. */
+    sharedAction?: boolean;
+    /** Optional label format for group headers, e.g. "%{group} environment". */
+    labelFormat?: string;
+}
+
+export interface SectionDialogSpec {
+    /** Field values applied when the dialog is closed via Close, Esc, or backdrop click. */
+    closeFields?: Record<string, string>;
+    /** Dialog width preset. */
+    width?: "narrow" | "wide";
+}
+
 export interface ControlSpec {
     id: string;
     kind: string;
@@ -103,6 +140,14 @@ export interface ControlSpec {
     dataSource?: LooseRecord;
     /** libraryList: a checkbox on each row; the checked rows' `value` values, one per line, fill the hidden `field`. */
     selectable?: LibrarySelectionSpec;
+    /** libraryList: filter tabs shown above the table (e.g. Lab Originals / Generated / All). */
+    tabs?: LibraryTabSpec[];
+    /** libraryList: show `tabs` only when all conditions match. */
+    tabsVisibleWhen?: ConditionSpec[];
+    /** libraryList: auto-collapse groups of rows sharing a value when count >= minCount. */
+    groupBy?: LibraryGroupBySpec;
+    /** libraryList: field ID holding the currently selected row's ID, highlighted in the table. */
+    selectedField?: string;
     [key: string]: unknown;
 }
 
@@ -158,10 +203,21 @@ export interface ActionSpec {
     viewerInput?: string;
     /** Sets these fields (field id to a value that may use placeholders such as `{{row.path}}`) instead of running a command. */
     setFields?: Record<string, string>;
+    /** Sets these fields after the action's command succeeds with exit code 0 (e.g. to close a dialog). */
+    afterSuccessSetFields?: Record<string, string>;
     /** With `setFields`: the page to show afterwards. */
     openPage?: string;
     /** Optional 1-based button row inside the section's actions area. */
     row?: number;
+    /** When true, clicking Continue in the missing-prerequisites dialog runs the action without downloading missing reference data. */
+    allowContinueWithoutPrerequisites?: boolean;
+    /** Optional per-row inline selector rendered beside this row action or below a named column cell (injects `row.<key>`). */
+    rowOption?: {
+        key: string;
+        column?: string;
+        default?: string;
+        options: Array<{ id: string; title: string }>;
+    };
     precheck?: LooseRecord;
     confirm?: ConfirmationSpec;
     /** A section's main action is `primary`; actions otherwise default to secondary styling. */
@@ -188,6 +244,8 @@ export interface ActionSpec {
     /** A section action: shown right after this control (the field it acts on) instead of below all the controls. */
     afterControl?: string;
     inControlHeader?: string;
+    /** A section action: shown in the section's header bar instead of below its controls. */
+    inSectionHeader?: boolean;
     [key: string]: unknown;
 }
 
@@ -238,6 +296,8 @@ export interface PageSection {
     visibleWhen?: ConditionSpec[];
     /** Starts closed, showing only its title, until the user opens it. */
     collapsed?: boolean;
+    /** Renders this section (and its continuing subsections) inside a modal dialog when visible. */
+    dialog?: SectionDialogSpec;
     [key: string]: unknown;
 }
 

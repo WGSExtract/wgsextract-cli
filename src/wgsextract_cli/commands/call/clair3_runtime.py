@@ -64,7 +64,11 @@ class MpsSetup:
 
     version: str
     launcher: str
-    upstream_version: tuple[int, ...] = (2, 0, 5)
+    upstream_version: tuple[int, ...]
+
+
+# The published package has 2.0.5; the 0.2.0 recipe has 2.0.6.
+MPS_UPSTREAM_VERSIONS = {"2.0.5": (2, 0, 5), "2.0.6": (2, 0, 6)}
 
 
 def verify_mps() -> MpsSetup:
@@ -87,10 +91,12 @@ def verify_mps() -> MpsSetup:
         raise MissingDependencyError(
             f"Couldn't check Clair3's MPS build. {missing}"
         ) from error
-    if not isinstance(probe, dict) or (
-        probe.get("package") != MPS_CLAIR3
+    upstream = probe.get("clair3_version") if isinstance(probe, dict) else None
+    if (
+        not isinstance(upstream, str)
+        or upstream not in MPS_UPSTREAM_VERSIONS
+        or probe.get("package") != MPS_CLAIR3
         or probe.get("streaming_mps") != 1
-        or probe.get("clair3_version") != "2.0.5"
     ):
         raise MissingDependencyError(missing)
     if probe.get("mps_available") is not True:
@@ -100,6 +106,7 @@ def verify_mps() -> MpsSetup:
             "Run without --gpu for the CPU."
         )
     return MpsSetup(
-        f"2.0.5 (wgse-clair3 {probe.get('version')}, MPS)",
+        f"{upstream} (wgse-clair3 {probe.get('version')}, MPS)",
         launcher,
+        MPS_UPSTREAM_VERSIONS[upstream],
     )

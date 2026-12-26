@@ -125,6 +125,8 @@ def _index_reference(ref: str, aligner: str, params: RefIndexParams) -> None:
         with atomic_output(out_dict, retire_indexes=False) as staged_dict:
             run_command(["samtools", "dict", ref, "-o", staged_dict])
 
+        _ensure_custom_n_counts(ref)
+
         if aligner == "minimap2":
             from wgsextract_cli.core.alignment.minimap2_index import build_index
 
@@ -146,6 +148,25 @@ def _index_reference(ref: str, aligner: str, params: RefIndexParams) -> None:
         ref_dir, before, "reference_index", prefix=prefix, recursive=False
     )
     current_result().set_reference(ref)
+
+
+def _ensure_custom_n_counts(ref: str) -> None:
+    """For custom / non-catalog reference genomes not in the shipped N-count table,
+    write <ref>_ncnt.csv and <ref>_nbin.csv alongside .fai and .dict during indexing."""
+    from wgsextract_cli.core.ref_library import ncount_table
+
+    ncnt_path, nbin_path = n_count_paths(ref)
+    if Path(ncnt_path).is_file() and Path(nbin_path).is_file():
+        return
+    table = ncount_table.load_table([str(Path(ref).parent)])
+    if any(entry.reference == Path(ref).name for entry in table):
+        return
+    logging.info(LOG_MESSAGES["analyzing_ns"].format(path=ref))
+    totals = write_n_count_files(ref, ncnt_path, nbin_path)
+    logging.info(
+        f"Counted Ns for custom reference {Path(ref).name}: "
+        f"{totals.n_count:,} N across {totals.sequences} sequences."
+    )
 
 
 def _run_count_ns(params: RefCheckParams) -> None:
@@ -380,6 +401,62 @@ def _annotation_resources(reflib_dir: str) -> dict[str, dict[str, bool]]:
     }
 
 
+def _genome_index_labels(fasta: Path) -> list[str]:
+    """Short labels for the index sets currently present beside a reference FASTA."""
+    if not fasta.is_file():
+        return []
+    path_str = str(fasta)
+    found: list[str] = []
+    has_fai = Path(path_str + ".fai").is_file()
+    needs_gzi = path_str.endswith(".gz")
+    has_gzi = (not needs_gzi) or Path(path_str + ".gzi").is_file()
+    has_dict = Path(reference_dict_path(path_str)).is_file()
+    if has_fai and has_gzi and has_dict:
+        found.append("FASTA")
+    elif has_fai or (needs_gzi and Path(path_str + ".gzi").is_file()) or has_dict:
+        found.append("FASTA (partial)")
+    if all(
+        Path(path_str + ext).is_file()
+        for ext in (".amb", ".ann", ".bwt", ".pac", ".sa")
+    ):
+        found.append("BWA")
+    if bwa_mem2.has_index(path_str):
+        found.append("BWA-MEM2")
+    elif bwa_mem2.has_bwa_mem3_index(path_str):
+        found.append("BWA-MEM3")
+    return found
+
+
+def _library_needed_genomes() -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Return ``(by_file_lower, by_build_lower)`` mapping to My Genomes sample names."""
+    by_file: dict[str, list[str]] = {}
+    by_build: dict[str, list[str]] = {}
+    try:
+        from wgsextract_cli.core.mygenomes.library import entries, entry_files
+
+        for ent in entries():
+            if ent.kind != "genome":
+                continue
+            label = ent.name or ent.id
+            for view in entry_files(ent):
+                if not view.exists or view.file.role != "alignment":
+                    continue
+                stats = view.file.stats or {}
+                ref_name = str(stats.get("ref") or "").strip().lower()
+                if ref_name:
+                    names = by_file.setdefault(Path(ref_name).name, [])
+                    if label not in names:
+                        names.append(label)
+                build = str(stats.get("build") or "").strip().lower()
+                if build:
+                    names = by_build.setdefault(build, [])
+                    if label not in names:
+                        names.append(label)
+    except Exception:
+        pass
+    return by_file, by_build
+
+
 def run_list(params: RefListParams) -> None:
     """The catalog's genomes with their state in the library, and its
     annotation data, as ``details`` and the CLI's table."""
@@ -399,6 +476,9 @@ def run_list(params: RefListParams) -> None:
         if reflib_dir
         else {}
     )
+    needed_by_file, needed_by_build = (
+        _library_needed_genomes() if reflib_dir else ({}, {})
+    )
     genomes = []
     vep_labels: list[str | None] = []
     for g in catalog:
@@ -410,6 +490,17 @@ def run_list(params: RefListParams) -> None:
         size_bytes = genome_bytes(g["final"], reflib_dir)
         terms = g.get("terms")
         vep_labels.append(_vep_cache(g, reflib_dir) if reflib_dir else None)
+        indexes = (
+            _genome_index_labels(genomes_dir / g["final"])
+            if reflib_dir and status in ("installed", "unindexed")
+            else []
+        )
+        build_str = _catalog_build(g)
+        needed_names = list(needed_by_file.get(g["final"].lower(), ()))
+        if not needed_names and g.get("code"):
+            needed_names = list(needed_by_file.get(str(g["code"]).lower(), ()))
+        if not needed_names and "(Rec)" in str(g.get("label") or "") and build_str:
+            needed_names = list(needed_by_build.get(build_str.lower(), ()))
         genomes.append(
             {
                 "code": g["code"],
@@ -421,8 +512,10 @@ def run_list(params: RefListParams) -> None:
                 "terms": dict(terms) if terms is not None else None,
                 "description": g.get("description") or "",
                 "sn_count": g.get("sn_count"),
-                "build": _catalog_build(g),
+                "build": build_str,
                 "status": status,
+                "indexes": indexes,
+                "needed_by": needed_names,
                 "size_bytes": size_bytes,
                 "size": format_bytes(size_bytes) if size_bytes else "",
                 "removal_token": genome_removal_token(

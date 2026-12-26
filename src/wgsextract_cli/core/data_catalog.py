@@ -89,8 +89,14 @@ _PACK_KEYS = frozenset(
         "attribution",
         "reason",
         "parts",
+        "fasta_sha256",
+        "vcf_sha256",
+        "format",
+        "uncompressed_sha256",
+        "uncompressed_size",
     }
 )
+_PREBUILT_PACK_FORMATS = frozenset({"zst", "gz"})
 _PART_KEYS = frozenset({"url", "size", "sha256"})
 _GENOME_KEYS = frozenset(
     {
@@ -403,6 +409,20 @@ def _validate_data_pack(pack_id: object, raw: object) -> tuple[str, dict[str, An
         )
     if "parts" in raw:
         entry["parts"] = _validate_parts(raw["parts"], label, size)
+    for sha_field in ("fasta_sha256", "vcf_sha256", "uncompressed_sha256"):
+        if sha_field in raw:
+            entry[sha_field] = _require_sha256(raw[sha_field], f"{label}.{sha_field}")
+    if "format" in raw:
+        fmt = _require_nonempty_str(raw["format"], f"{label}.format")
+        if fmt not in _PREBUILT_PACK_FORMATS:
+            allowed = ", ".join(sorted(_PREBUILT_PACK_FORMATS))
+            raise ValueError(f"{label}.format must be one of {allowed}.")
+        entry["format"] = fmt
+    if "uncompressed_size" in raw:
+        uncompressed_size = raw["uncompressed_size"]
+        if not _is_int(uncompressed_size) or uncompressed_size < 1:
+            raise ValueError(f"{label}.uncompressed_size must be a positive integer.")
+        entry["uncompressed_size"] = uncompressed_size
     return pack_id, entry
 
 

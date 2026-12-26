@@ -827,6 +827,11 @@ func (s *Service) resolveGenomeSelectionWith(
 			selErr = errFileChanged()
 			return nil
 		}
+		version := ComputeFileVersion(fullPath, actualStamp, fp)
+		if version == "" {
+			selErr = errPathNotAllowed("The drive did not provide a file ID for this file.")
+			return nil
+		}
 
 		sel = &GenomeSelection{
 			Root:        root,
@@ -834,7 +839,7 @@ func (s *Service) resolveGenomeSelectionWith(
 			Kind:        insp.Kind,
 			Stamp:       actualStamp,
 			Fingerprint: fp,
-			FileVersion: ComputeFileVersion(fullPath, actualStamp, fp),
+			FileVersion: version,
 		}
 		return nil
 	})

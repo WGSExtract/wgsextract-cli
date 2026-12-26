@@ -28,13 +28,11 @@ BOOTSTRAP_MARKER_PREFIX = ".bootstrap-"
 LEGACY_BOOTSTRAP_SENTINELS = (
     "chm13v2-grch38.chain",
     "hg19-chm13v2.chain",
-    "microarray/raw_file_templates/head/MyHeritage_V2.csv",
     "xgen_plus_spikein.GRCh38num.bed",
 )
 BOOTSTRAP_SUPPORT_SENTINELS = (
     "chm13v2-grch38.chain.gz",
     "hg19-chm13v2.chain.gz",
-    "microarray/raw_file_templates/head/MyHeritage_V2.csv",
     "xgen_plus_spikein.GRCh38num.bed",
 )
 PLOIDY_FILENAMES = ("ploidy_hg19.txt", "ploidy_hg38.txt")

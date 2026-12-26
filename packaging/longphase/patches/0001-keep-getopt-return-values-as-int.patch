@@ -1,0 +1,15 @@
+--- a/Phasing.cpp
++++ b/Phasing.cpp
+@@ -146 +146 @@
+-    for (char c; (c = getopt_long(argc, argv, shortopts, longopts, NULL)) != -1;)
++    for (int c; (c = getopt_long(argc, argv, shortopts, longopts, NULL)) != -1;)
+--- a/Haplotag.cpp
++++ b/Haplotag.cpp
+@@ -87 +87 @@
+-    for (char c; (c = getopt_long(argc, argv, shortopts, longopts, NULL)) != -1;)
++    for (int c; (c = getopt_long(argc, argv, shortopts, longopts, NULL)) != -1;)
+--- a/ModCall.cpp
++++ b/ModCall.cpp
+@@ -84 +84 @@
+-    for (char c; (c = getopt_long(argc, argv, shortopts, longopts, NULL)) != -1;)
++    for (int c; (c = getopt_long(argc, argv, shortopts, longopts, NULL)) != -1;)

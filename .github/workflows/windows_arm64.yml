@@ -101,6 +101,8 @@ jobs:
       - name: Install test dependencies
         shell: pwsh
         run: |
+          python -I packaging/windows-arm64/check_python.py
+          if ($LASTEXITCODE) { throw "Native Python architecture check failed" }
           python -m pip install -e . pytest tomli zstandard==0.25.0
           if ($LASTEXITCODE) { throw "Native test dependency installation failed" }
       - name: Native Windows ARM64 Python tests
@@ -139,6 +141,8 @@ jobs:
       - name: Install test dependencies
         shell: pwsh
         run: |
+          python -I packaging/windows-arm64/check_python.py
+          if ($LASTEXITCODE) { throw "Native Python architecture check failed" }
           python -m pip install -e . pytest zstandard==0.25.0
           if ($LASTEXITCODE) { throw "Native test dependency installation failed" }
       - name: Fail-fast and PE validation tests
@@ -203,6 +207,8 @@ jobs:
       - name: Install build-time integration dependencies
         shell: pwsh
         run: |
+          python -I packaging/windows-arm64/check_python.py
+          if ($LASTEXITCODE) { throw "Native Python architecture check failed" }
           New-Item -ItemType Directory -Force -Path out/integration | Out-Null
           python -m pip install -e . pytest tomli zstandard==0.25.0
           if ($LASTEXITCODE) { throw "Integration dependency installation failed" }

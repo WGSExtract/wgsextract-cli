@@ -422,6 +422,7 @@ def _run_command(
 
 
 def _run_handler(args: argparse.Namespace) -> None:
+    from wgsextract_cli.core.accession_scope import accession_scope
     from wgsextract_cli.core.atomic_output import atomic_output_mode
     from wgsextract_cli.core.working_copies import working_copy_options
 
@@ -440,6 +441,7 @@ def _run_handler(args: argparse.Namespace) -> None:
             working_copy_max_size=getattr(args, "working_copy_max_size", None),
             working_copy_idle_hours=getattr(args, "working_copy_idle_hours", None),
         ),
+        accession_scope(vars(args)),
     ):
         from wgsextract_cli.core.temp_directory import run_temporary_directory
 

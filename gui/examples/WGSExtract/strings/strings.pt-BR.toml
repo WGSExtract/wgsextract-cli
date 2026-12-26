@@ -146,7 +146,7 @@
 "actions.microarray.microarray-formats.microarray-generate.title" = "Gerar"  # i18n-source-hash:fc45f9b7
 "actions.microarray.microarray-formats.microarray-generate.tooltip" = "Simule arquivos de microarray de consumidores a partir de dados WGS para formatos como 23andMe, AncestryDNA e FTDNA."  # i18n-source-hash:d241faa5
 "actions.microarray.microarray-formats.microarray-generate.disabledTooltip" = "Selecione o arquivo de dados BAM ou CRAM, não seu índice .bai ou .crai."  # i18n-source-hash:2d5c2c4d
-"sections.ancestry.haplogroup-analysis.title" = "Análise de haplogrupos"  # i18n-source-hash:0c5dd003
+"sections.ancestry.haplogroup-analysis.title" = "Haplogrupo paterno (Y)"  # i18n-source-hash:4ea85058
 "sections.ancestry.haplogroup-analysis-mt.title" = "Haplogrupo materno (DNAmt)"  # i18n-source-hash:145db2e7
 "sections.ancestry.y-str.title" = "Contagens de repetições Y-STR"  # i18n-source-hash:7fb45a33
 "controls.ancestry.ancestry-inputs.bam_path.label" = "BAM/CRAM"  # i18n-ignore i18n-source-hash:9516dd2d
@@ -340,7 +340,7 @@
 "sections.mygenomes.library.summary" = "Uma entrada por pessoa testada. Selecione uma para preencher seus arquivos em todas as páginas; abra Microarray Singlets para quem tem apenas resultados de microarray."  # i18n-source-hash:dc175bab
 "controls.mygenomes.mygenomes_entry.label" = "Entrada selecionada de Meus genomas"  # i18n-source-hash:466702b1
 "controls.mygenomes.mygenomes_entry_name.label" = "Nome da entrada selecionada"  # i18n-source-hash:fb5df8ae
-"controls.mygenomes.mygenomes_view.label" = "Entrada de Meus genomas exibida"  # i18n-source-hash:7943816e
+"controls.mygenomes.mygenomes_view.label" = "Genoma exibido em Meus Genomas"  # i18n-source-hash:fb227298
 "controls.mygenomes.mygenomes_entry_files_selected.label" = "Arquivos marcados de Meus genomas"  # i18n-source-hash:7ac7a343
 "controls.mygenomes.mygenomes_entries.label" = "Meus genomas"  # i18n-source-hash:9a77a24c
 "controls.mygenomes.mygenomes_entries.tooltip" = "Os arquivos, o espaço em disco e o build de referência de cada entrada, e os tipos de resultado que ela tem: FASTQ, BAM/CRAM, VCF, RAW de microarray e FASTA."  # i18n-source-hash:d8d6f6e5
@@ -352,7 +352,7 @@
 "columns.mygenomes.entries.files.title" = "Arquivos"  # i18n-source-hash:6ce6c512
 "columns.mygenomes.entries.size.title" = "Tamanho"  # i18n-source-hash:b7152342
 "actions.mygenomes.mygenomes-select.title" = "Selecionar"  # i18n-source-hash:85982229
-"actions.mygenomes.mygenomes-select.tooltip" = "Trabalhar nesta entrada: seus arquivos preenchem os campos de todas as páginas, e seu nome aparece acima de Básico / Avançado."  # i18n-source-hash:d50b0ae0
+"actions.mygenomes.mygenomes-select.tooltip" = "Usar este genoma nas ferramentas: seus arquivos padrão preenchem os campos de entrada de cada página e seu nome aparece acima de Básico / Avançado."  # i18n-source-hash:8ad3268f
 "actions.mygenomes.mygenomes-open-singlets.title" = "Abrir"  # i18n-source-hash:cf9b7706
 "actions.mygenomes.mygenomes-open-singlets.tooltip" = "Listar todos os arquivos de dados brutos dos Microarray Singlets, um por linha."  # i18n-source-hash:430b4f37
 "actions.mygenomes.mygenomes-remove-entry.confirm.title" = "Remover {{row.title}}?"  # i18n-source-hash:d26d6cf8
@@ -367,8 +367,8 @@
 "actions.mygenomes.mygenomes-remove-entry-outputs.confirm.cancelButtonTitle" = "Cancelar"  # i18n-source-hash:77dfd213
 "actions.mygenomes.mygenomes-remove-entry-outputs.title" = "Remover e excluir saídas"  # i18n-source-hash:9aca67a6
 "actions.mygenomes.mygenomes-remove-entry-outputs.tooltip" = "Remover esta entrada e excluir os arquivos que o WGS Extract criou para ela. Seus arquivos de laboratório não são excluídos."  # i18n-source-hash:1c5d6ce2
-"sections.mygenomes.entry.title" = "Conteúdo da entrada da biblioteca"  # i18n-source-hash:a940fd81
-"sections.mygenomes.entry.summary" = "Primeiro os arquivos originais do laboratório, depois o que o WGS Extract criou a partir deles. Os arquivos padrão são os que Selecionar preenche."  # i18n-source-hash:8bb34992
+"sections.mygenomes.entry.title" = "Arquivos do genoma"  # i18n-source-hash:42760904
+"sections.mygenomes.entry.summary" = "Originais do laboratório e arquivos gerados para este genoma. Os arquivos padrão são preenchidos por Selecionar."  # i18n-source-hash:43d652e3
 "controls.mygenomes.mygenomes_entry_files_heading.label" = "Arquivos atuais da entrada da biblioteca"  # i18n-source-hash:68c69b55
 "controls.mygenomes.mygenomes_entry_files.label" = "Arquivos"  # i18n-source-hash:6ce6c512
 "controls.mygenomes.mygenomes_entry_files.tooltip" = "Arquivos catalogados para esta entrada. Remover um apenas deixa de listá-lo; nada é excluído. Como palavra-chave, use qualquer parte de um nome, uma extensão de arquivo ou uma etiqueta como \"ausente\"."  # i18n-source-hash:db543e3f
@@ -385,8 +385,8 @@
 "actions.mygenomes.mygenomes-select-singlet.tooltip" = "Trabalhar nesta pessoa: o arquivo preenche os campos de microarray, e o nome aparece acima de Básico / Avançado."  # i18n-source-hash:798d300f
 "actions.mygenomes.mygenomes-set-default.title" = "Usar como padrão"  # i18n-source-hash:1f023f71
 "actions.mygenomes.mygenomes-set-default.tooltip" = "Tornar este o arquivo padrão do seu tipo para a entrada, o que Selecionar e --genome usam."  # i18n-source-hash:4c474fed
-"actions.mygenomes.mygenomes-remove-files.title" = "Remover"  # i18n-source-hash:e963907d
-"actions.mygenomes.mygenomes-remove-files.tooltip" = "Deixar de listar os arquivos marcados na entrada. Nada é excluído."  # i18n-source-hash:574242d9
+"actions.mygenomes.mygenomes-remove-files.title" = "Remover do genoma"  # i18n-source-hash:b4fc34a6
+"actions.mygenomes.mygenomes-remove-files.tooltip" = "Remove os arquivos marcados apenas deste genoma. Os arquivos permanecem no disco."  # i18n-source-hash:cb2f22fc
 "actions.mygenomes.mygenomes-mark-generated.title" = "Marcar como gerados"  # i18n-source-hash:74d58ebf
 "actions.mygenomes.mygenomes-mark-generated.tooltip" = "Marcar os arquivos marcados como feitos a partir dos arquivos do laboratório, não como originais do laboratório."  # i18n-source-hash:eb5a7ef4
 "actions.mygenomes.mygenomes-mark-lab.title" = "Marcar como laboratório"  # i18n-source-hash:04db0b9e
@@ -408,8 +408,8 @@
 "actions.mygenomes.mygenomes-add-file.tooltip" = "Adicionar o arquivo escolhido a esta entrada."  # i18n-source-hash:ec7dad73
 "actions.mygenomes.mygenomes-save-entry.title" = "Atualizar"  # i18n-source-hash:fb91e24f
 "actions.mygenomes.mygenomes-save-entry.tooltip" = "Salvar o novo nome, o sexo e a data do primeiro teste."  # i18n-source-hash:f0211cc5
-"actions.mygenomes.mygenomes-close-entry.title" = "Fechar"  # i18n-source-hash:bbfa773e
-"actions.mygenomes.mygenomes-close-entry.tooltip" = "Ocultar os arquivos desta entrada."  # i18n-source-hash:4366f28d
+"actions.mygenomes.mygenomes-close-entry.title" = "Todos os genomas"  # i18n-source-hash:d102aaf0
+"actions.mygenomes.mygenomes-close-entry.tooltip" = "Voltar para a lista de todos os genomas."  # i18n-source-hash:408f72f0
 "sections.mygenomes.add.title" = "Adicionar entrada à biblioteca"  # i18n-source-hash:d551c140
 "sections.mygenomes.add.summary" = "Escolha uma pasta de resultados de laboratório: o WGS Extract propõe uma entrada por pessoa, agrupada pelos IDs de amostra do laboratório e por pasta, e os dados brutos de microarray pelo nome da pessoa. Nada é adicionado até você clicar em Adicionar. Os arquivos do laboratório continuam onde estão."  # i18n-source-hash:57c0ec79
 "controls.mygenomes.mygenomes_scan_path.label" = "Pasta da biblioteca"  # i18n-source-hash:cb530352
@@ -475,7 +475,7 @@
 "actions.library.genome-management.ref-download.title" = "Baixar"  # i18n-source-hash:a479c9c3
 "actions.library.genome-management.ref-download.tooltip" = "Baixe genomas de referência padrão curados (GRCh37, GRCh38 ou T2T CHM13 / HG002 / PR1)."  # i18n-source-hash:2d739923
 "actions.library.genome-management.ref-index.title" = "Indexar"  # i18n-source-hash:c2df9b93
-"actions.library.genome-management.ref-index.tooltip" = "Indexe uma referência FASTA para que ela possa ser usada para alinhamento e chamada de variantes."  # i18n-source-hash:8a06b633
+"actions.library.genome-management.ref-index.tooltip" = "Criar o índice de alinhamento para o alinhador selecionado (BWA ou BWA-MEM2) para que esta referência possa ser usada para alinhamento."  # i18n-source-hash:864c52fb
 "actions.library.genome-management.ref-verify.title" = "Verificar"  # i18n-source-hash:dda6ac27
 "actions.library.genome-management.ref-verify.tooltip" = "Verifique um genoma de referência e seus arquivos complementares quanto a corrupção ou índices ausentes."  # i18n-source-hash:6695c9b4
 "actions.library.genome-management.ref-count-ns.title" = "Count-Ns"  # i18n-ignore i18n-source-hash:e3d42142
@@ -560,10 +560,10 @@
 "actions.library.databases-tools.dbsnp-t2t-delete.confirm.message" = "Remove o VCF de rsIDs comuns do dbSNP T2T-CHM13, índice tabix e banco SQLite de busca de rsIDs offline dos dados de referência selecionados. Pode ser baixado novamente depois."  # i18n-source-hash:f8b999d7
 "actions.library.databases-tools.annotation-vcf-download.title" = "Instalar VCFs de anotação"  # i18n-source-hash:b5a5b0af
 "actions.library.databases-tools.annotation-vcf-download.tooltip" = "Crie, a partir dos modelos de chip do bootstrap, os arquivos de alvos SNP de genoma completo GRCh37 e GRCh38 usados pela ação geral Anotar e pelo Microarray. Isso leva alguns minutos."  # i18n-source-hash:3c543268
-"actions.library.databases-tools.annotation-vcf-delete.title" = "Excluir VCFs de anotação"  # i18n-source-hash:9de33507
-"actions.library.databases-tools.annotation-vcf-delete.tooltip" = "Exclua os arquivos de alvos SNP de genoma completo GRCh37 e GRCh38 dos dados de referência."  # i18n-source-hash:b97963a0
-"actions.library.databases-tools.annotation-vcf-delete.confirm.title" = "Excluir os VCFs de anotação?"  # i18n-source-hash:c3ab574e
-"actions.library.databases-tools.annotation-vcf-delete.confirm.message" = "Isto remove os arquivos de alvos SNP de genoma completo (All_SNPs_*_ref.tab.gz) dos dados de referência selecionados. Eles podem ser recriados mais tarde, e o Microarray recria sozinho um arquivo ausente."  # i18n-source-hash:efdec510
+"actions.library.databases-tools.annotation-vcf-delete.title" = "Excluir modelos e alvos de Microarray"  # i18n-source-hash:f3bc027a
+"actions.library.databases-tools.annotation-vcf-delete.tooltip" = "Exclua os modelos de chip de microarray, alvos SNP de genoma completo e painéis AADR dos dados de referência."  # i18n-source-hash:d3c9e0b3
+"actions.library.databases-tools.annotation-vcf-delete.confirm.title" = "Excluir modelos, alvos de microarray e painéis AADR?"  # i18n-source-hash:793ae5f0
+"actions.library.databases-tools.annotation-vcf-delete.confirm.message" = "Isto remove os modelos de chip de microarray, alvos SNP de genoma completo (microarray/) e painéis AADR (aadr/) dos dados de referência selecionados. Restaure-os depois baixando novamente com 'wgsextract data get microarray-targets'."  # i18n-source-hash:d71291cf
 "actions.library.databases-tools.annotation-vcf-delete.confirm.confirmButtonTitle" = "Excluir"  # i18n-source-hash:f6fdbe48
 "actions.library.databases-tools.annotation-vcf-delete.confirm.cancelButtonTitle" = "Cancelar"  # i18n-source-hash:77dfd213
 "actions.library.databases-tools.spliceai-download.title" = "Instalar SpliceAI"  # i18n-source-hash:93d5eb59
@@ -1364,6 +1364,9 @@
 "controls.cli.haplogrep_tree.label" = "Árvore do Haplogrep"  # i18n-source-hash:936f6b37
 "controls.cli.haplogrep_tree.tooltip" = "Padrão: PhyloTree 17 Forensic Update. mitotree-rcrs é o FTDNA Mitotree (só uso não comercial)."  # i18n-source-hash:ede1ab0b
 "options.cli.value.phylotree-fu-rcrs.title" = "phylotree-fu"  # i18n-ignore
+"options.cli.value.phylotree-fu-rcrs.tooltip" = "PhyloTree - Atualização Forense para rCRS"  # i18n-source-hash:670b8996
+"options.cli.value.mitoleaf-rcrs.title" = "mitoLEAF"  # i18n-ignore #b59fbe9d
+"options.cli.value.mitoleaf-rcrs.tooltip" = "Árvore de DNAmt humano mitoLEAF v1.6 para rCRS (licença MIT; https://forensicgenomics.github.io/mitoLeaf/)."  # i18n-source-hash:9f5aaec8
 "options.cli.value.phylotree-rcrs.title" = "phylotree"  # i18n-ignore
 "options.cli.value.mitotree-rcrs.title" = "FTDNA Mitotree"  # i18n-ignore
 "controls.cli.haplogrep_contamination.label" = "Verificar contaminação de DNAmt com haplocheck"  # i18n-source-hash:3e38c656
@@ -1524,7 +1527,7 @@
 "pages.vcf.header" = "VCF / gVCF: Analisar & relatar"  # i18n-source-hash:b0581187
 "pages.raw.title" = "Analisar & relatar"  # i18n-source-hash:69aaefca
 "pages.raw.summary" = "Arquivos RAW de genotipagem de chips de microarranjo e FASTAs de consenso contêm dados de genótipo totalmente processados e qualificados. Use esta página para analisar e relatar esses arquivos."  # i18n-source-hash:a957c27a
-"pages.raw.header" = "RAW: Analisar & relatar"  # i18n-source-hash:8eff80b9
+"pages.raw.header" = "RAW / cFASTA: Analisar & relatar"  # i18n-source-hash:f36ecdbd
 "pages.extract-fastq.title" = "Extrair & transformar"  # i18n-source-hash:6201136f
 "pages.extract-fastq.summary" = "Arquivos FASTQ contêm leituras brutas do sequenciador antes do alinhamento. Use esta página para mesclar ou dividir arquivos FASTQ, alinhá-los a um genoma de referência, convertê-los em um BAM não alinhado ou fazer o basecalling do sinal Nanopore POD5 em leituras."  # i18n-source-hash:69ef90eb
 "pages.extract-fastq.header" = "FASTQ: Extrair & transformar"  # i18n-source-hash:59f3131b
@@ -1534,7 +1537,7 @@
 "pages.extract-vcf.header" = "VCF / gVCF: Extrair & transformar"  # i18n-source-hash:1d3576a5
 "pages.extract-raw.title" = "Extrair & transformar"  # i18n-source-hash:6201136f
 "pages.extract-raw.summary" = "Arquivos RAW de genotipagem de chips de microarranjo e FASTAs de consenso contêm dados de genótipo totalmente processados e qualificados. Use esta página para extrair e transformar esses arquivos."  # i18n-source-hash:3381cdaf
-"pages.extract-raw.header" = "RAW: Extrair & transformar"  # i18n-source-hash:38a84835
+"pages.extract-raw.header" = "RAW / cFASTA: Extrair & transformar"  # i18n-source-hash:e4043c3a
 "sidebar.groups.explore" = "Explorar"  # i18n-source-hash:b965ae66
 "sections.vcf.vcf-inputs.title" = "Entradas"  # i18n-source-hash:bbcf64a3
 
@@ -1619,10 +1622,10 @@
 "controls.admixture.bootstrap.label" = "Réplicas de bootstrap"  # i18n-source-hash:0dfea926
 "controls.admixture.bootstrap.tooltip" = "Réplicas para os intervalos de 95% (padrão 100). 0 omite os intervalos e é mais rápido."  # i18n-source-hash:a96cd238
 "sections.admixture.calculator.title" = "Ancestral Roots (uma calculadora de mistura)"  # i18n-source-hash:9617823a
-"sections.admixture.calculator.subtitle" = "Partes de mistura de referência em K=7 (continental) e K=12 (subcontinental), das amostras HGDP + 1000 Genomes do gnomAD."  # i18n-source-hash:9622ceae
+"sections.admixture.calculator.subtitle" = "Proporções de mistura de referência em K=7 (continental) e K=12 (subcontinental) de HGDP + 1000 Genomes no gnomAD. Usa cromossomos autossômicos (chr1–chr22), que devem estar presentes no arquivo de entrada."  # i18n-source-hash:06977f07
 "actions.admixture.run.title" = "Encontrar suas Ancestral Roots"  # i18n-source-hash:1fa4c551
 "actions.admixture.run.advancedTitle" = "Executar o Ancestral Roots"  # i18n-source-hash:b2f10a43
-"actions.admixture.run.tooltip" = "Ancestral Roots, uma calculadora de mistura: estima que parte do seu genoma corresponde melhor a cada um de 7 componentes de referência continentais e 12 subcontinentais, com intervalos de 95% (wgsextract ancestry admixture). Os componentes foram aprendidos com o modelo do ADMIXTURE a partir de 3.129 amostras do HGDP e do 1000 Genomes de 80 populações; suas partes são ajustadas em cerca de 187.000 SNPs. É o método das calculadoras de mistura do GEDmatch, mas com outra referência, então os números diferem dos delas. São partes de mistura de referência, não uma etnia. O resultado abre como um cartão; a tabela é salva como <nome>.ancestry.tsv."  # i18n-source-hash:a9908914
+"actions.admixture.run.tooltip" = "Ancestral Roots, uma calculadora de mistura: estima que parte do seu genoma corresponde melhor a cada um de 7 componentes de referência continentais e 12 subcontinentais, com intervalos de 95% (wgsextract ancestry admixture). Os componentes foram aprendidos com o modelo do ADMIXTURE a partir de 3.129 amostras do HGDP e do 1000 Genomes de 80 populações; suas partes são ajustadas em cerca de 187.000 SNPs. É o método das calculadoras de mistura do GEDmatch, mas com outra referência, então os números diferem dos delas. São partes de mistura de referência, não uma etnia. O resultado abre como um cartão; a tabela é salva como <nome>.ancestry.tsv."  # i18n-source-hash:28e47f4c
 "actions.admixture.run.disabledTooltip" = "Escolha o próprio BAM/CRAM ou VCF, não o seu índice."  # i18n-source-hash:4454f263
 "actions.library.ancestry-reference-install.tooltip" = "Baixar e verificar a referência do Ancestral Roots (HGDP + 1000 Genomes) fixada por checksum (cerca de 16 MB, CC0, do release do GitHub deste projeto) nos dados de referência. O Ancestral Roots precisa dela, e os escores poligênicos a usam para seus percentis ajustados por ancestralidade."  # i18n-source-hash:1de8f424
 "actions.library.ancestry-reference-delete.tooltip" = "Excluir a referência do Ancestral Roots instalada dos dados de referência."  # i18n-source-hash:fcb6c441
@@ -1695,3 +1698,30 @@
 "actions.library.haplogrep-trees-delete.confirm.message" = "Isso remove todas as árvores mitocondriais do Haplogrep 3 dos dados de referência selecionados. A determinação de haplogrupo mtDNA precisará delas novamente até que sejam reinstaladas."  # i18n-source-hash:e6d5a969
 "actions.library.haplogrep-trees-delete.confirm.confirmButtonTitle" = "Excluir"  # i18n-source-hash:f6fdbe48
 "actions.library.haplogrep-trees-delete.confirm.cancelButtonTitle" = "Cancelar"  # i18n-source-hash:77dfd213
+"controls.mygenomes.mygenomes_dialog.label" = "Diálogo de Meus Genomas"  # i18n-source-hash:c77514d9
+"controls.mygenomes.mygenomes_edit_id.label" = "Genoma em edição em Meus Genomas"  # i18n-source-hash:e592a6c2
+"actions.mygenomes.mygenomes-open-entry.title" = "Gerenciar arquivos"  # i18n-source-hash:56cc6f0b
+"actions.mygenomes.mygenomes-open-entry.tooltip" = "Inspecionar e organizar os arquivos deste genoma."  # i18n-source-hash:151ac5fe
+"actions.mygenomes.mygenomes-edit-entry.title" = "Editar"  # i18n-source-hash:5301648d
+"actions.mygenomes.mygenomes-edit-entry.tooltip" = "Editar o nome, sexo e data do primeiro teste deste genoma."  # i18n-source-hash:bcbf8ce2
+"actions.mygenomes.mygenomes-open-add.title" = "Adicionar pasta…"  # i18n-source-hash:44376f5a
+"actions.mygenomes.mygenomes-open-add.tooltip" = "Analisar uma pasta para adicionar genomas ou criar um genoma vazio."  # i18n-source-hash:7d82d0b5
+"actions.mygenomes.mygenomes-open-test.title" = "Genomas de teste…"  # i18n-source-hash:d0930ccd
+"actions.mygenomes.mygenomes-open-test.tooltip" = "Baixar ou remover genomas de teste e de exemplo."  # i18n-source-hash:0eb6b176
+"actions.mygenomes.mygenomes-open-library-path.title" = "Pasta da biblioteca…"  # i18n-source-hash:76b2996c
+"actions.mygenomes.mygenomes-open-library-path.tooltip" = "Ver ou alterar o local da pasta da biblioteca Meus Genomas."  # i18n-source-hash:a9417d89
+"actions.mygenomes.mygenomes-open-add-file.title" = "Adicionar arquivo…"  # i18n-source-hash:5ba8ae11
+"actions.mygenomes.mygenomes-open-add-file.tooltip" = "Adicionar um arquivo individual a este genoma."  # i18n-source-hash:c489651d
+"sections.mygenomes.edit.title" = "Editar genoma"  # i18n-source-hash:6a8eb6f9
+"sections.mygenomes.edit.summary" = "Atualize o nome, o sexo ou a data do primeiro teste deste genoma."  # i18n-source-hash:d1d3d151
+"sections.mygenomes.add-file.title" = "Adicionar arquivo ao genoma"  # i18n-source-hash:a7f508e2
+"sections.mygenomes.add-file.summary" = "Anexe um arquivo que a análise da pasta não incluiu."  # i18n-source-hash:23c657e7
+"tabs.mygenomes.files.lab" = "Originais do laboratório"  # i18n-source-hash:dfddab5e
+"tabs.mygenomes.files.generated" = "Gerados"  # i18n-source-hash:8eefdd52
+"tabs.mygenomes.files.all" = "Todos os arquivos"  # i18n-source-hash:af3d09ab
+"groups.mygenomes.files.alignment" = "Alinhamentos (BAM/CRAM)"  # i18n-source-hash:4bce8a8e
+"groups.mygenomes.files.fastq" = "Leituras brutas (FASTQ)"  # i18n-source-hash:23e24940
+"groups.mygenomes.files.vcf" = "Variantes (VCF)"  # i18n-source-hash:4d1425b3
+"groups.mygenomes.files.microarray" = "Microarray (RAW)"  # i18n-ignore
+"groups.mygenomes.files.fasta" = "Consenso (FASTA)"  # i18n-source-hash:2a02c2ea
+"groups.mygenomes.files.other" = "Relatórios e outros"  # i18n-source-hash:8aa27bce

@@ -1,7 +1,7 @@
 [workspace]
 requires-pixi = ">=0.82.0"
 name = "wgsextract-cli"
-version = "0.17.2"
+version = "0.18.0"
 description = "A modern, standalone Command-Line Interface for WGS Extract."
 authors = ["WGS Extract Contributors"]
 channels = ["conda-forge", "bioconda"]
@@ -93,8 +93,8 @@ pybigwig = ">=0.3.24,<0.4"
 
 [feature.bio-tools.target.linux-64.dependencies]
 wget = ">=1.25,<2"
-# Only Linux uses sambamba (macOS sorts with samtools); its osx-arm64 build
-# segfaults even on --version.
+# Used for BAM indexing and conversion; the osx-arm64 build segfaults
+# even on --version.
 sambamba = ">=1.0.1,<2"
 
 [feature.bio-tools.target.osx.dependencies]

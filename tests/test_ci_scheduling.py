@@ -11,12 +11,34 @@ from scripts.ci_impact_results import file_results
 from scripts.ci_shard_receipt import combine
 from scripts.ci_test_shards import Shard, artifact_durations, plan, suite_files
 from scripts.ci_test_tiers import shared_fake_data
+from tests import worker_resources
+from wgsextract_cli.core.alignment.memory import WindowsCommitLimits
 
 CI_POLICY = True
 
 pytest_plugins = ["pytester"]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("system_gib", [12, None], ids=["known-system", "job-only"])
+def test_2952_windows_job_headroom_limits_automatic_workers(
+    monkeypatch: pytest.MonkeyPatch,
+    system_gib: int | None,
+) -> None:
+    gib = 1024**3
+    monkeypatch.setattr(worker_resources, "available_memory", lambda: 10 * gib)
+    monkeypatch.setattr(
+        worker_resources,
+        "windows_commit_limits",
+        lambda: WindowsCommitLimits(
+            system=system_gib * gib if system_gib is not None else None,
+            job=3 * gib,
+            process=gib,
+        ),
+    )
+    available = worker_resources.available_test_memory()
+    assert worker_resources.memory_worker_limit(available) == 2
 
 
 @pytest.fixture

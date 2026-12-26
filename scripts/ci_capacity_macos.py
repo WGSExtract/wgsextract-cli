@@ -364,6 +364,7 @@ PENDING_MAC = {
     AREA: pending_area,
     "aligner_bench.yml": pending_aligner,
     "cli_smoke.yml": pending_cli_smoke,
+    "compact_bwa_mem3.yml": unexpanded(1),
     "fastvep.yml": pending_release_package,
     "glimpse2.yml": pending_glimpse2,
     "gui-distribution.yml": unexpanded(2),

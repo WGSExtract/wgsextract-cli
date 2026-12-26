@@ -28,8 +28,10 @@ from wgsextract_cli.core.mygenomes.files import (
     Origin,
     classify,
     classify_stream,
+    classify_subtype,
     generated_origin,
     indexes_of,
+    infer_build_from_name,
     is_hidden,
     is_index,
     needs_contents,
@@ -302,10 +304,18 @@ class FileView:
 
     def to_json(self) -> dict[str, Any]:
         f = self.file
+        subtype = classify_subtype(
+            f.path, f.role, origin=f.origin, peek=self.exists and not self.online_only
+        )
+        stats = dict(f.stats)
+        if not stats.get("build"):
+            if inferred := infer_build_from_name(f.path.name):
+                stats["build"] = inferred
         shown: dict[str, Any] = {
             "path": str(f.path),
             "name": f.path.name,
             "role": f.role,
+            "subtype": subtype,
             "origin": f.origin,
             "size": f.size,
             "exists": self.exists,
@@ -313,7 +323,7 @@ class FileView:
             "user_added": f.user,
             "archive": f.archive,
             "indexes": [str(p) for p in self.indexes],
-            "stats": f.stats,
+            "stats": stats,
         }
         if self.online_only:
             shown["online_only"] = True
@@ -410,7 +420,9 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
     size = sum(v.file.size or 0 for v in present) + sum(
         p.stat().st_size for v in present for p in v.indexes
     )
-    primary = entry.primary
+    from wgsextract_cli.core.mygenomes.plan import infer_typed_defaults
+
+    primary = infer_typed_defaults([v.file for v in present], entry.primary)
     photo = detect_person_photo(entry.folder, person_name=entry.name)
     return {
         "id": entry.id,
@@ -483,3 +495,65 @@ def _build(entry: Entry, files: list[FileView]) -> str:
         ),
     )
     return str(ranked[0].file.stats["build"]) if ranked else ""
+
+
+def resolve_entry_inputs(entry_id: str) -> tuple[str | None, list[str]]:
+    """Resolve the primary alignment and all sample VCF files for a My Genomes entry."""
+    from wgsextract_cli.core.mygenomes import catalog as mygenomes_catalog
+    from wgsextract_cli.core.mygenomes.plan import infer_typed_defaults
+
+    ent = mygenomes_catalog.entry(entry_id)
+    views = entry_files(ent)
+
+    alignment: str | None = None
+    primary = infer_typed_defaults([v.file for v in views if v.exists], ent.primary)
+    default_alignment = primary.get("alignment")
+    if default_alignment and default_alignment.is_file():
+        alignment = str(default_alignment)
+
+    vcfs: list[str] = []
+    seen_vcfs: set[str] = set()
+
+    def _maybe_add_vcf(path: Path) -> None:
+        lower = path.name.lower()
+        if lower.startswith(("significant_", "chain_annotated")):
+            return
+        if ".g.vcf" in lower or lower.endswith((".gvcf", ".gvcf.gz")):
+            return
+        key = mygenomes_catalog.path_key(path)
+        if key not in seen_vcfs and path.is_file():
+            seen_vcfs.add(key)
+            vcfs.append(str(path))
+
+    for slot in ("vcf", "vcf_snp", "vcf_indel", "vcf_cnv", "vcf_sv"):
+        if slot_path := ent.primary.get(slot):
+            _maybe_add_vcf(slot_path)
+
+    lab_vcfs: list[Path] = []
+    other_vcfs: list[Path] = []
+    for view in views:
+        if not view.exists or view.online_only or view.file.hidden:
+            continue
+        if view.file.role == "alignment" and alignment is None:
+            alignment = str(view.file.path)
+        elif view.file.role == "vcf":
+            if view.file.origin == "lab":
+                lab_vcfs.append(view.file.path)
+            else:
+                sub = classify_subtype(view.file.path, "vcf", origin=view.file.origin)
+                if sub not in {"vcf_chry", "vcf_chrm"}:
+                    other_vcfs.append(view.file.path)
+
+    # Prefer the sample's lab-delivered VCFs when present so generated subsets aren't
+    # pulled alongside a lab VCF; explicit user primary overrides above are always kept.
+    preferred_vcfs = lab_vcfs or other_vcfs
+    if preferred_vcfs:
+        preferred_keys = {mygenomes_catalog.path_key(p) for p in preferred_vcfs}
+        for slot in ("vcf", "vcf_snp", "vcf_indel", "vcf_cnv", "vcf_sv"):
+            slot_path = primary.get(slot)
+            if slot_path and mygenomes_catalog.path_key(slot_path) in preferred_keys:
+                _maybe_add_vcf(slot_path)
+        for path in preferred_vcfs:
+            _maybe_add_vcf(path)
+
+    return alignment, vcfs

@@ -48,7 +48,7 @@ if ! command -v uv >/dev/null 2>&1; then
     tools_changed=true
 fi
 if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
-    version=24.15.0
+    version=24.24.0
     archive="node-v$version-$os-$arch.tar.gz"
     curl -fsSL "https://nodejs.org/dist/v$version/$archive" -o "tmp/dev-setup/$archive"
     curl -fsSL "https://nodejs.org/dist/v$version/SHASUMS256.txt" -o tmp/dev-setup/SHASUMS256.txt

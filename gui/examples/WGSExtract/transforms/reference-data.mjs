@@ -9,7 +9,7 @@ import { formatProvenanceTooltip } from "./tooltip-format.mjs";
 
 const PROVENANCE = {
     bootstrap: {
-        summary: "Core reference support files: liftover chains, microarray chip templates, and N-count tables.",
+        summary: "Required core reference support files: liftover chains, exome BEDs, N-count tables, cytobands, and gene maps.",
         source: "https://github.com/WGSExtract/wgsextract-cli",
         organization: "WGS Extract (compiling Ensembl and T2T liftOver chains and vendor chip templates)",
         license: "Mixed component terms: Ensembl chains have no restrictions on use and the T2T chains are CC0; vendor templates remain subject to their original sources.",
@@ -19,6 +19,12 @@ const PROVENANCE = {
         source: "https://www.ncbi.nlm.nih.gov/refseq/ (via https://genome.ucsc.edu/)",
         organization: "NCBI / UCSC Genomics Institute",
         license: "Public domain / unrestricted data use (NCBI molecular data & UCSC database terms); credit NCBI RefSeq and UCSC.",
+    },
+    dbsnp: {
+        summary: "Common human rsIDs from NCBI dbSNP 157 (~43M variants per build), with a SQLite index for offline rsID search.",
+        source: "https://github.com/WGSExtract/wgsextract-cli/releases/tag/dbsnp-157-common-1",
+        organization: "National Center for Biotechnology Information (NCBI / NIH); subset built by WGS Extract",
+        license: "Public domain (US government work); free for any use with attribution to NCBI dbSNP.",
     },
     "dbsnp-hg38": {
         summary: "Common human rsIDs from NCBI dbSNP 157 for GRCh38 (~44M variants), with a SQLite index for offline rsID search.",
@@ -180,85 +186,68 @@ export async function items(document) {
             name: "Library Bootstrap",
             installed: Boolean(bootstrap.installed),
             updateAvailable: bootstrap.updateAvailable === true,
-            tags: [{ id: "required", title: "Required", style: "primary" }],
             version: bootstrapVersion,
             build: "All",
-            usedFor: "Liftover chains, chip templates, N-counts",
+            usedFor: "Liftover chains, exome BEDs, N-counts, cytobands, gene maps",
             downloadSize: Number.isFinite(bootstrap.downloadBytes) && bootstrap.downloadBytes > 0
                 ? `${(bootstrap.downloadBytes / (1024 ** 2)).toFixed(1)} MiB`
                 : "—",
-            tooltip: "Core reference support files: liftover chains, microarray chip templates, and N-count tables.",
+            tooltip: "Required core reference support files: liftover chains, exome BEDs, N-count tables, cytobands, and gene maps.",
         }),
         row({
-            id: "gene-map",
-            name: "Gene Map",
-            installed: Boolean(details.geneMap?.installed),
-            updateAvailable: details.geneMap?.updateAvailable === true,
+            id: "dbsnp",
+            name: "dbSNP Common rsIDs",
+            installed: Boolean(dbsnp.hg38?.installed || dbsnp.hg19?.installed || dbsnp.t2t?.installed),
+            updateAvailable: Boolean(
+                (dbsnp.hg38?.installed && dbsnp.hg38?.updateAvailable === true)
+                || (dbsnp.hg19?.installed && dbsnp.hg19?.updateAvailable === true)
+                || (dbsnp.t2t?.installed && dbsnp.t2t?.updateAvailable === true),
+            ),
             tags: [{ id: "viewer", title: "Viewer", style: "secondary" }],
-            version: details.geneMap?.availableVersion ?? "RefSeq",
-            build: "37 / 38",
-            usedFor: "Gene filtering & IGV gene spans/search",
-            downloadSize: "~2 MB",
-            installedBytes: findNamedBytes(refRoot, ["genes_hg19.tsv", "genes_hg38.tsv"]),
-            tooltip: "Lightweight RefSeq gene-to-coordinate maps (GRCh37 and GRCh38) used by VCF/BAM gene filters and the Genome Viewer.",
-        }),
-        dbsnpRow(dbsnp.hg38, "hg38", "GRCh38", "38", "~44M", "~460 MB"),
-        dbsnpRow(dbsnp.hg19, "hg19", "GRCh37", "37", "~43M", "~450 MB"),
-        dbsnpRow(dbsnp.t2t, "t2t", "T2T-CHM13", "T2T", "~42M", "~430 MB"),
-        row({
-            id: "cytobands-hg38",
-            name: "Cytobands (GRCh38)",
-            installed: Boolean(cytobandFile(refRoot, "hg38")),
-            tags: [{ id: "viewer", title: "Viewer", style: "secondary" }],
-            version: "UCSC",
-            build: "38",
-            usedFor: "IGV chromosome ideogram (GRCh38)",
-            downloadSize: "~40 KB",
-            installedBytes: sumPaths([cytobandFile(refRoot, "hg38")]),
-            tooltip: "UCSC GRCh38 chromosome banding table for the Genome Viewer ideogram.",
-        }),
-        row({
-            id: "cytobands-hg19",
-            name: "Cytobands (GRCh37)",
-            installed: Boolean(cytobandFile(refRoot, "hg19")),
-            tags: [{ id: "viewer", title: "Viewer", style: "secondary" }],
-            version: "UCSC",
-            build: "37",
-            usedFor: "IGV chromosome ideogram (GRCh37)",
-            downloadSize: "~40 KB",
-            installedBytes: sumPaths([cytobandFile(refRoot, "hg19")]),
-            tooltip: "UCSC GRCh37 chromosome banding table for the Genome Viewer ideogram.",
+            version: dbsnp.hg38?.updateAvailable === true && dbsnp.hg38?.installedRelease
+                ? `${dbsnp.hg38.installedRelease} / ${dbsnp.hg38.availableRelease || "b157"}`
+                : dbsnp.hg38?.installedRelease
+                    ? `${dbsnp.hg38.installedRelease} (~43M SNPs)`
+                    : "b157 (~43M SNPs)",
+            build: "37 / 38 / T2T",
+            usedFor: "IGV dbSNP track & offline rsID search",
+            downloadSize: "~450 MB / build",
+            installedBytes: sumPaths([
+                dbsnp.hg38?.vcf, dbsnp.hg38?.vcf ? `${dbsnp.hg38.vcf}.tbi` : "", dbsnp.hg38?.rsidIndex,
+                dbsnp.hg19?.vcf, dbsnp.hg19?.vcf ? `${dbsnp.hg19.vcf}.tbi` : "", dbsnp.hg19?.rsidIndex,
+                dbsnp.t2t?.vcf, dbsnp.t2t?.vcf ? `${dbsnp.t2t.vcf}.tbi` : "", dbsnp.t2t?.rsidIndex,
+            ]),
+            extraValues: {
+                status_hg38: dbsnp.hg38?.installed ? (dbsnp.hg38?.updateAvailable === true ? "update-available" : "installed") : "missing",
+                status_hg19: dbsnp.hg19?.installed ? (dbsnp.hg19?.updateAvailable === true ? "update-available" : "installed") : "missing",
+                status_t2t: dbsnp.t2t?.installed ? (dbsnp.t2t?.updateAvailable === true ? "update-available" : "installed") : "missing",
+                size_hg38: dbsnp.hg38?.installed
+                    ? (formatDiskBytes(sumPaths([dbsnp.hg38?.vcf, dbsnp.hg38?.vcf ? `${dbsnp.hg38.vcf}.tbi` : "", dbsnp.hg38?.rsidIndex])) || "~450 MB")
+                    : "~450 MB",
+                size_hg19: dbsnp.hg19?.installed
+                    ? (formatDiskBytes(sumPaths([dbsnp.hg19?.vcf, dbsnp.hg19?.vcf ? `${dbsnp.hg19.vcf}.tbi` : "", dbsnp.hg19?.rsidIndex])) || "~450 MB")
+                    : "~450 MB",
+                size_t2t: dbsnp.t2t?.installed
+                    ? (formatDiskBytes(sumPaths([dbsnp.t2t?.vcf, dbsnp.t2t?.vcf ? `${dbsnp.t2t.vcf}.tbi` : "", dbsnp.t2t?.rsidIndex])) || "~450 MB")
+                    : "~450 MB",
+            },
+            tooltip: "NCBI dbSNP b157 common human SNPs (~43M rsIDs per build) plus offline SQLite lookup index for the Genome Viewer.",
         }),
         row({
             id: "annotation-vcf",
-            name: "Annotation VCFs (Microarray)",
-            installed: Boolean(details.annotationVcf?.installed),
-            updateAvailable: details.annotationVcf?.updateAvailable === true,
-            version: details.annotationVcf?.availableVersion ?? "Chip targets",
-            build: "37 / 38",
-            usedFor: "Microarray export & general VCF annotation",
-            downloadSize: "~25 MB (built)",
-            installedBytes: findNamedBytes(refRoot, [
-                "All_SNPs_hg19_ref.tab.gz", "All_SNPs_hg19_ref.tab.gz.tbi",
-                "All_SNPs_hg38_ref.tab.gz", "All_SNPs_hg38_ref.tab.gz.tbi",
-            ]),
-            tooltip: "Genome-wide GRCh37 and GRCh38 SNP target files built from the bootstrap chip templates.",
-        }),
-        row({
-            id: "aadr-2m",
-            name: "AADR SNP Panels (HO, 1240K, 2M)",
-            installed: Boolean(details.aadr?.installed),
-            updateAvailable: details.aadr?.updateAvailable === true,
-            version: packVersion(details.aadr, "v66.p1 (HO, 1240K, 2M)"),
+            name: "Microarray Templates & Targets",
+            installed: Boolean(details.annotationVcf?.installed) && (details.aadr === undefined || Boolean(details.aadr?.installed)),
+            updateAvailable: details.annotationVcf?.updateAvailable === true || details.aadr?.updateAvailable === true,
+            version: "Chip templates, targets & AADR v66.p1",
             build: "37 / 38 / T2T",
-            usedFor: "Ancient DNA / AADR microarray export",
-            downloadSize: "~38 MB",
-            installedBytes: sumPaths(
+            usedFor: "Microarray RAW export, AADR (HO/1240K/2M), & VCF annotation (pre-installed; removable)",
+            downloadSize: "~315 MB",
+            installedBytes: (refRoot ? recursiveDirectoryBytes(path.join(refRoot, "microarray")) : 0) + sumPaths(
                 Array.isArray(details.aadr?.files) && details.aadr.files.length > 0
                     ? details.aadr.files
                     : [details.aadr?.file],
             ),
-            tooltip: "Hash-pinned CC0 AADR v66.p1 SNP marker panels (HO, 1240K, and 2M).",
+            tooltip: "Vendor microarray chip templates, genome-wide SNP targets, and AADR ancient DNA panels (HO, 1240K, 2M); pre-installed with bootstrap and removable to save ~570 MB.",
         }),
         row({
             id: "ancestry-reference",
@@ -358,7 +347,7 @@ export async function items(document) {
         // Advanced annotation resources
         annotationRow("clinvar", "ClinVar", annotations.clinvar, "Latest (NCBI)", "37 / 38", "Clinical significance & IGV track", "~200 MB"),
         annotationRow("revel", "REVEL", annotations.revel, "v1.3", "37 / 38", "Missense pathogenicity scores", "~2.5 GB"),
-        annotationRow("gnomad", "gnomAD", annotations.gnomad, "v2.1.1 / v4.1", "37 / 38", "Population allele frequencies & IGV track", "~10 GB (v2.1.1)"),
+        annotationRow("gnomad", "gnomAD", annotations.gnomad, "v2.1.1 / v4.1", "37 / 38", "Population allele frequencies & IGV track", "~155 GB / ~900 GB", details.gnomadReleases),
         annotationRow("cadd", "CADD", annotations.cadd, "v1.7", "37 / 38", "Whole-genome deleteriousness scores", "~85 GB / build"),
         annotationRow("gerp", "GERP++", annotations.gerp, "RS (bigWig)", "37 / 38", "Evolutionary conservation & IGV track", "~10 GB / build"),
         annotationRow("phylop", "PhyloP", annotations.phylop, "100-way (bigWig)", "37 / 38", "Evolutionary conservation & IGV track", "~10 GB / build"),
@@ -382,11 +371,30 @@ function packVersion(entry, fallback) {
     return fallback;
 }
 
-function annotationRow(id, name, buildsMap, version, build, usedFor, downloadSize) {
+function annotationRow(id, name, buildsMap, version, build, usedFor, downloadSize, gnomadReleases) {
     const entries = Object.values(buildsMap ?? {});
     const installed = entries.some((entry) => entry?.installed);
     const updateAvailable = entries.some((entry) => entry?.installed && entry?.updateAvailable === true);
     const bytes = entries.reduce((sum, entry) => sum + sumWithIndex(entry?.file), 0);
+    const extraValues = {};
+    if (id === "cadd" || id === "gerp" || id === "phylop") {
+        for (const b of ["hg38", "hg19"]) {
+            const entry = buildsMap?.[b];
+            const bInstalled = Boolean(entry?.installed);
+            extraValues[`status_${b}`] = bInstalled ? "installed" : "missing";
+            const bBytes = bInstalled ? sumWithIndex(entry?.file) : 0;
+            extraValues[`size_${b}`] = bInstalled ? (formatDiskBytes(bBytes) || downloadSize) : downloadSize;
+        }
+    }
+    if (id === "gnomad") {
+        extraValues["size_2.1.1"] = "~155 GB";
+        extraValues["size_4.1"] = "~900 GB";
+        const relInstalled = (rel) => ["hg38", "hg19"].some((b) => Boolean(gnomadReleases?.[rel]?.[b]?.installed));
+        const r211 = relInstalled("2.1.1") || (!relInstalled("4.1") && installed);
+        const r41 = relInstalled("4.1");
+        extraValues["status_2.1.1"] = r211 ? "installed" : "missing";
+        extraValues["status_4.1"] = r41 ? "installed" : "missing";
+    }
     return row({
         id,
         name,
@@ -397,6 +405,7 @@ function annotationRow(id, name, buildsMap, version, build, usedFor, downloadSiz
         usedFor,
         downloadSize,
         installedBytes: bytes,
+        extraValues,
         tooltip: referenceDataTooltip(id, `${name} (${version}) — ${usedFor}.`),
         advancedOnly: true,
     });
@@ -419,7 +428,7 @@ function dbsnpRow(entry, build, name, shortBuild, count, downloadSize) {
     });
 }
 
-function row({ id, name, installed, updateAvailable = false, tags = [], version, build, usedFor, downloadSize, installedBytes = 0, tooltip = "", advancedOnly = false }) {
+function row({ id, name, installed, updateAvailable = false, tags = [], version, build, usedFor, downloadSize, installedBytes = 0, tooltip = "", advancedOnly = false, extraValues = {} }) {
     const diskSize = installed ? formatDiskBytes(installedBytes) : "";
     return {
         id,
@@ -433,6 +442,7 @@ function row({ id, name, installed, updateAvailable = false, tags = [], version,
             build,
             usedFor,
             size: diskSize || downloadSize,
+            ...extraValues,
         },
         ...(advancedOnly ? { advancedOnly: true } : {}),
     };

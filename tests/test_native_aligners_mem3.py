@@ -127,6 +127,7 @@ def _install_wgse_bwa_mem2(bindir, version):
     return _install_build(bindir, "bwa-mem2", capabilities=caps, real="bwa")
 
 
+@pytest.mark.usefixtures("reference_memory_capacity")
 @pytest.mark.parametrize("arch", ["AMD64", "ARM64"])
 def test_windows_mem3_uses_installed_cpu_mapper(tmp_path, mem3_bin, monkeypatch, arch):
     reads = _mem3_reads(tmp_path)
@@ -146,6 +147,7 @@ def test_windows_mem3_uses_installed_cpu_mapper(tmp_path, mem3_bin, monkeypatch,
     assert result.metrics["bwa_mem3_mode"] == "compat=bwa-mem2"
 
 
+@pytest.mark.usefixtures("reference_memory_capacity")
 def test_windows_mem3_without_avx2_falls_back_to_mem2(tmp_path, mem3_bin, monkeypatch):
     reads = _mem3_reads(tmp_path)
     for name in ("wgse-bwa-mem3", "wgse-bwa-mem3-compact"):

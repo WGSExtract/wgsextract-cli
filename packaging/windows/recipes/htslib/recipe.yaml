@@ -12,7 +12,6 @@ source:
   patches:
     - patches/0001-bounded-cram-stop-copy.patch
     - patches/0002-vector-bam-sequence-packing.patch
-    # Windows ARM64 still uses the htslib 1.24 inflate path.
     - patches/1.25/0003-reuse-cram-buffers.patch
     - patches/0004-cram-reference-paths.patch
 

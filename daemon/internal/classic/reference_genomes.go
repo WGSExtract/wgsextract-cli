@@ -329,7 +329,8 @@ func ReferenceGenomesItems(doc map[string]any) (map[string]any, error) {
 		}
 		prov.Summary = summary
 
-		tags := make([]map[string]any, 0, 2)
+		status := asString(genome["status"])
+		tags := make([]map[string]any, 0, 5)
 		if strings.Contains(label, "(Rec)") {
 			tags = append(tags, makeTag("recommended", "Recommended", "primary"))
 		}
@@ -340,20 +341,58 @@ func ReferenceGenomesItems(doc map[string]any) (map[string]any, error) {
 				tags = append(tags, makeTag("y-par-unmasked", "Y PAR unmasked", "warning"))
 			}
 		}
+		if strings.HasSuffix(source, "-Alt") {
+			tags = append(tags, makeTag("alt-site", "Alt site", "secondary"))
+		}
+
+		var neededNames []string
+		for _, n := range asSlice(genome["needed_by"]) {
+			if s := strings.TrimSpace(asScalarString(n)); s != "" {
+				neededNames = append(neededNames, s)
+			}
+		}
+		neededByStr := strings.Join(neededNames, ", ")
+		if len(neededNames) > 0 {
+			style := "success"
+			if status == "missing" || status == "incomplete" {
+				style = "warning"
+			}
+			tags = append(tags, makeTag("needed", "Needed: "+neededByStr, style))
+		}
+
+		var indexNames []string
+		for _, idx := range asSlice(genome["indexes"]) {
+			if s := strings.TrimSpace(asScalarString(idx)); s != "" {
+				indexNames = append(indexNames, s)
+			}
+		}
+		indexesStr := strings.Join(indexNames, " · ")
+		if indexesStr == "" && (status == "installed" || status == "unindexed") {
+			indexesStr = "None"
+		}
 
 		sn := ""
 		if genome["sn_count"] != nil {
 			sn = asScalarString(genome["sn_count"])
 		}
+		sizeStr := asString(genome["size"])
+		if sizeStr == "" {
+			if rb := asFloat64(genome["remote_bytes"]); rb > 0 {
+				sizeStr = FormatDiskBytes(rb, false)
+			}
+		}
 
 		row := map[string]any{
 			"id":      code + "-" + source + "-" + file,
 			"title":   name,
-			"status":  asString(genome["status"]),
+			"status":  status,
 			"tags":    tags,
 			"tooltip": FormatProvenanceTooltip(prov),
 			"values": map[string]any{
 				"name":        name,
+				"indexes":     indexesStr,
+				"size":        sizeStr,
+				"needed_by":   neededByStr,
 				"tag":         tag,
 				"source":      source,
 				"code":        code,

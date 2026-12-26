@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { LibraryError } from "../src/library-edit.ts";
 import { readLibrary, type PersonAvatar } from "../src/library.ts";
 import {
   acquirePersonPhoto,
@@ -11,6 +12,7 @@ import {
   photoEndpoint,
   retainPersonPhoto,
   syncPersonPhotoCache,
+  uploadPersonPhoto,
 } from "../src/person-photo.ts";
 import { expectFulfilled, exploreSchedules } from "./schedule.ts";
 
@@ -955,4 +957,28 @@ test("#2191: racing readLibrary snapshots never let a slower stale snapshot over
     };
   });
   assert.ok(schedules > 1);
+});
+
+test("#2995: a saved but unselected upload invalidates the cached photo and preserves its code", async (t) => {
+  const personId = "saved-not-selected";
+  t.after(() => invalidatePersonPhoto(personId));
+  stubPhotoEnv(t, (_input, init) => {
+    if (init?.method === "POST") {
+      return Promise.resolve(
+        Response.json(
+          { error: { code: "photo_saved_not_selected", message: "Saved but not selected" } },
+          { status: 409 }
+        )
+      );
+    }
+    return Promise.resolve(new Response(new Blob(["photo"], { type: "image/png" })));
+  });
+  const signal = new AbortController().signal;
+  await loadPersonPhoto(personId, sampleAvatar, false, signal);
+  assert.ok(cachedPersonPhoto(personId, sampleAvatar));
+  await assert.rejects(
+    uploadPersonPhoto(personId, new File(["photo"], "portrait.png", { type: "image/png" }), signal),
+    (error: unknown) => error instanceof LibraryError && error.code === "photo_saved_not_selected"
+  );
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar), undefined);
 });

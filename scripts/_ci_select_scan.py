@@ -87,7 +87,9 @@ _IMPORT_STATEMENT = re.compile(
     r"|(?:from|import)[ \t]+[^;\n]*)"
 )
 _IMPORT_FORMAT = re.compile(
-    r"%(?:\(\w+\))?[rs]|\{[\w.:!\[\]]*\}|\$(?:[a-zA-Z_]\w*|\{\w+\})"
+    r"%(?:\(\w+\))?[#0 +\-]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlL]?[diouxXeEfFgGcrsa]"
+    r"|\{(?:[\w.:!\[\]<>^=+\-, #%]|\{[\w.:!\[\]]*\})*\}"
+    r"|\$(?:[a-zA-Z_]\w*|\{\w+\})"
 )
 
 
@@ -349,7 +351,11 @@ def _scan_script_text(node: ast.AST, text: str) -> FileScan | None:
             try:
                 tree.body.extend(ast.parse(_IMPORT_FORMAT.sub(_HOLE, statement)).body)
             except (SyntaxError, ValueError):
-                if re.fullmatch(r"import\s+", statement):
+                # The module name is missing or uses a placeholder we cannot parse.
+                # JavaScript's `import { name }` has a space inside the brace.
+                if re.fullmatch(r"import\s+", statement) or re.match(
+                    r"(?:from|import)\s+(?!\d)[\w.]*(?:[%$]|\{(?!\s))", statement
+                ):
                     unsafe = True
     if not tree.body and not unsafe:
         return None
@@ -357,6 +363,86 @@ def _scan_script_text(node: ast.AST, text: str) -> FileScan | None:
     if unsafe:
         scan["ops"].append(["unsafe", ""])
     return scan
+
+
+def _joined_argv(node: ast.BinOp) -> list[ast.expr]:
+    argv: list[ast.expr] = []
+    pending: list[ast.expr] = [node]
+    sequence_type: type[ast.List] | type[ast.Tuple] | None = None
+    while pending:
+        part = pending.pop()
+        if isinstance(part, ast.BinOp) and isinstance(part.op, ast.Add):
+            pending.extend((part.right, part.left))
+        elif isinstance(part, (ast.List, ast.Tuple)):
+            if sequence_type is not None and type(part) is not sequence_type:
+                return []
+            sequence_type = type(part)
+            argv.extend(part.elts)
+        else:
+            return []
+    return argv
+
+
+def _computed_python_module(argv: list[ast.expr]) -> bool:
+    if len(argv) < 2:
+        return False
+    executable = argv[0]
+    if not (
+        isinstance(executable, ast.Attribute)
+        and executable.attr == "executable"
+        and isinstance(executable.value, ast.Name)
+        and executable.value.id == "sys"
+    ):
+        return False
+    arguments = iter(argv[1:])
+    opaque = False
+    for argument in arguments:
+        formatted = False
+        if isinstance(argument, ast.JoinedStr):
+            formatted = True
+            opaque = True
+            if argument.values:
+                argument = argument.values[0]
+        if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str)):
+            if formatted:
+                return True
+            opaque = True
+            continue
+        flag = argument.value
+        if formatted and not flag:
+            return True
+        if flag.startswith("--"):
+            if not formatted and flag == "--check-hash-based-pycs":
+                next(arguments, None)
+            continue
+        if not flag.startswith("-") or (flag == "-" and not formatted):
+            # This may be the value of an option held in a variable.
+            if opaque:
+                continue
+            return False
+        # Short options can be combined, as in -Im. These four take the rest
+        # of the argument, or the next one, as their value.
+        option = re.search(r"[cmWX]", flag)
+        if formatted:
+            # Interpolation can supply either -m or its attached target.
+            if option is None or option[0] == "m":
+                return True
+            continue
+        if option is None:
+            continue
+        if option[0] == "c":
+            return False
+        if option.end() < len(flag):
+            if option[0] == "m":
+                return False
+            continue
+        target = next(arguments, None)
+        if option[0] == "m":
+            # A list ending in -m gets its target from code outside the list.
+            return not (
+                isinstance(target, ast.Constant) and isinstance(target.value, str)
+            )
+    return False
 
 
 def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
@@ -511,25 +597,23 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 and isinstance(parents.get(node), (ast.List, ast.Tuple))
             ):
                 add("reference", CLI_MAIN)
-        elif isinstance(node, (ast.List, ast.Tuple)) and len(node.elts) >= 3:
-            executable, flag, module_target = node.elts[:3]
-            if (
-                isinstance(executable, ast.Attribute)
-                and executable.attr == "executable"
-                and isinstance(executable.value, ast.Name)
-                and executable.value.id == "sys"
-                and isinstance(flag, ast.Constant)
-                and flag.value == "-m"
-                and not (
-                    isinstance(module_target, ast.Constant)
-                    and isinstance(module_target.value, str)
-                )
-            ):
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            if _computed_python_module(node.elts):
+                add("unsafe")
+        elif isinstance(node, ast.BinOp):
+            if _computed_python_module(_joined_argv(node)):
                 add("unsafe")
         elif isinstance(node, ast.Call):
             if node is authorized_lazy_call:
                 continue
             func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr == "create_subprocess_exec"
+                or isinstance(func, ast.Name)
+                and func.id == "create_subprocess_exec"
+            ) and _computed_python_module(node.args):
+                add("unsafe")
             if name == _SCRIPT and (
                 isinstance(func, ast.Name)
                 and func.id in run_names

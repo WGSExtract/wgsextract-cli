@@ -494,10 +494,12 @@ the Lab User account, and turns off automatic Windows Update installs so a run
 isn't rebooted halfway. Windows' firewall rule for SSH is opened on the Public profile (QEMU's NAT is an
 unidentified, Public network, as on a user's PC). Defender stays on. Nothing WGS
 Extract needs is in the base image; Lab User has logged in once (over SSH), so
-the baseline isn't Windows' first-logon setup. On a Mac the VM is ARM64, so
-Pixi installs the win-64 environments under Windows' x64 emulation, as on a
-Snapdragon laptop; on an x64 host they run natively,
-as on most PCs.
+the baseline isn't Windows' first-logon setup. On an Apple Silicon Mac the VM
+is ARM64, as on a Snapdragon laptop. Windows ARM64 needs native CLI and desktop
+builds; x64 emulation is not an accepted substitute. The Windows installer
+currently refuses ARM64 because native support is not yet qualified (see
+[Windows ARM64](windows.md#windows-arm64)). On an x64 host the win-64
+environments run natively, as on most PCs.
 
 ### On GitHub's Windows runners
 

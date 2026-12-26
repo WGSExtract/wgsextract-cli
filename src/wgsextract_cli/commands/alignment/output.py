@@ -226,7 +226,6 @@ def run_streamed_alignment(
                 memory,
                 fmt=fmt,
                 reference=ref,
-                sam_input=True,
                 write_index=True,
                 input_bytes=input_bytes,
                 total_threads=sort_total_threads,

@@ -78,8 +78,8 @@ test("the library lists each entry with the kinds of file it holds, then the Mic
     assert.deepEqual([singlets.values.kind, singlets.values.testers], ["singlets", "2"]);
     // Removing an entry with outputs in its folder says it deletes them; the singlets open, never get selected.
     assert.deepEqual(offered("mygenomes_entries", rows), {
-        AB12345: ["mygenomes-select", "mygenomes-remove-entry-outputs"],
-        CD67890: ["mygenomes-select", "mygenomes-remove-entry"],
+        AB12345: ["mygenomes-select", "mygenomes-open-entry", "mygenomes-edit-entry", "mygenomes-remove-entry-outputs"],
+        CD67890: ["mygenomes-select", "mygenomes-open-entry", "mygenomes-edit-entry", "mygenomes-remove-entry"],
         "Microarray Singlets": ["mygenomes-open-singlets"],
     });
 });
@@ -127,11 +127,18 @@ test("an entry's files show lab originals and defaults, and singlets name their 
     assert.deepEqual(kinds, ["CRAM", "CRAM", "SAM", "BAM", "VCF", "Report", "Report", "Report", "Report", "Report", "Report", ""]);
     // What `info` measured for a file is shown with it.
     assert.deepEqual([rows[0].values.depth, rows[0].values.reads, rows[1].values.depth], ["31.5x", "702.3 M", ""]);
-    assert.deepEqual(facts.map((fact) => fact.label), ["Entry", "Sample ID", "Build", "Files", "Folder"]);
-    // "Hide generated files", beside the keyword filter, starts unchecked and hides the generated rows when checked.
-    const hide = control("mygenomes_entry_files").hideRows;
-    assert.deepEqual([hide.tags, hide.checked], [["generated"], false]);
-    assert.deepEqual(rows.filter((row) => !row.tags.some((t) => hide.tags.includes(t.id))).map((row) => row.title), ["AB12345.bam"]);
+    assert.deepEqual(facts.map((fact) => fact.label), ["Genome", "Sample ID", "Build", "Files", "Folder"]);
+    // Lab Originals / Generated / All tabs split origin cleanly; auto-grouping collapses 3+ of a role.
+    const filesControl = control("mygenomes_entry_files");
+    assert.deepEqual(filesControl.tabs.map((tab) => [tab.id, tab.tag ?? null]), [
+        ["lab", "lab"],
+        ["generated", "generated"],
+        ["all", null],
+    ]);
+    assert.deepEqual(filesControl.groupBy.value, "role");
+    assert.equal(filesControl.groupBy.minCount, 3);
+    assert.equal(filesControl.groupBy.sizeValue, "size_bytes");
+    assert.equal(rows[0].values.size_bytes, "800");
     assert.deepEqual(offered("mygenomes_entry_files", rows), {
         "/lab/AB12345.bam": ["mygenomes-set-default"],
         "/lib/AB12345/AB12345_chrY.vcf": ["mygenomes-set-default"],
@@ -141,25 +148,27 @@ test("an entry's files show lab originals and defaults, and singlets name their 
         id: "Microarray Singlets", kind: "singlets", testers: ["Ann Smith"],
         file_list: [{ path: "/micro/23andMe_Ann_Smith.txt", role: "microarray", origin: "lab", tester: "Ann Smith", entry: "Ann Smith", size: 10 }],
     }));
-    assert.deepEqual(singlets.facts, [{ label: "Entry", value: "Microarray Singlets" }, { label: "Testers", value: "1" }]);
+    assert.deepEqual(singlets.facts, [{ label: "Genome", value: "Microarray Singlets" }, { label: "Testers", value: "1" }]);
     assert.deepEqual(offered("mygenomes_entry_files", singlets.rows)["/micro/23andMe_Ann_Smith.txt"],
         ["mygenomes-select-singlet"]);
 });
 
-test("checked entry files are removed or marked together by the buttons below the list", () => {
-    // Owner request: a checkbox left of each file, and Remove, Mark Generated, Mark Lab and Close below the list.
+test("checked genome files show contextual Remove from Genome, Mark Generated, and Mark Lab actions", () => {
     const { selectable } = control("mygenomes_entry_files");
     assert.deepEqual(selectable, { field: "mygenomes_entry_files_selected", value: "path" });
     const entry = page.sections.find((found) => found.id === "mygenomes-entry");
-    const section = { ...entry, actions: entry.actions.filter((action) => !action.afterControl) };
-    assert.deepEqual(section.actions.map((action) => action.id),
-        ["mygenomes-remove-files", "mygenomes-mark-generated", "mygenomes-mark-lab", "mygenomes-close-entry"]);
+    const bulkActions = entry.actions.filter((action) => !action.inSectionHeader);
+    assert.deepEqual(bulkActions.map((action) => action.id),
+        ["mygenomes-remove-files", "mygenomes-mark-generated", "mygenomes-mark-lab"]);
+    const headerActions = entry.actions.filter((action) => action.inSectionHeader);
+    assert.deepEqual(headerActions.map((action) => action.id),
+        ["mygenomes-close-entry", "mygenomes-edit-current", "mygenomes-open-add-file"]);
     const context = (checked) => ({
         fieldValues: { mygenomes_view: "AB12345", mygenomes_entry_files_selected: checked.join("\n"), mygenomes_library: "/lib" },
         checkedOptions: {}, configValues: {}, rowValues: {},
     });
     const command = (id, checked) => {
-        const { executable, arguments: args } = renderedCommand(section.actions.find((action) => action.id === id).command, context(checked));
+        const { executable, arguments: args } = renderedCommand(bulkActions.find((action) => action.id === id).command, context(checked));
         return [path.basename(executable), ...args];
     };
     const two = ["/lab/AB12345.bam", "/lib/AB12345/AB12345_chrY.vcf"];
@@ -167,35 +176,36 @@ test("checked entry files are removed or marked together by the buttons below th
         ["run-wgsextract.sh", "library", "remove", "AB12345", "--file", ...two, "--mygenomes-library", "/lib"]);
     assert.deepEqual(command("mygenomes-mark-generated", two).slice(1, -2), ["library", "set", "AB12345", "--generated", ...two]);
     assert.deepEqual(command("mygenomes-mark-lab", two).slice(1, -2), ["library", "set", "AB12345", "--lab", ...two]);
-    // Nothing checked: the buttons are off, and a run anyway ends in a bare --file the CLI refuses,
-    // never `library remove AB12345`, which would remove the whole entry.
-    for (const action of section.actions.slice(0, 3)) {
+    // Nothing checked: the bulk actions stay hidden and disabled, never running bare `library remove AB12345`.
+    for (const action of bulkActions) {
+        assert.equal(isActionVisible(action, context([])), false, action.id);
         assert.ok(disabledReason(action, context([])), action.id);
+        assert.equal(isActionVisible(action, context(two)), true, action.id);
     }
     assert.deepEqual(command("mygenomes-remove-files", []).slice(1, 5), ["library", "remove", "AB12345", "--file"]);
-    // Opening another entry, or closing this one, unchecks the files.
-    for (const action of [...control("mygenomes_entries").rowActions, ...section.actions]) {
+    // Opening another genome, or returning to All Genomes, clears the checked files.
+    for (const action of [...control("mygenomes_entries").rowActions, ...entry.actions]) {
         if (action.setFields && "mygenomes_view" in action.setFields) {
             assert.equal(action.setFields.mygenomes_entry_files_selected, "", action.id);
         }
     }
 });
 
-test("the entry's details start the Library Entry Content pane, each button beside the fields it saves", () => {
-    // Owner request: no separate Entry Details pane; name, sex and first tested with Update, then Add a File
-    // with Add File, then a heading over the entry's current files.
-    assert.equal(page.sections.some((found) => found.id === "mygenomes-entry-details"), false);
-    const entry = page.sections.find((found) => found.id === "mygenomes-entry");
-    assert.deepEqual(entry.controls.map((found) => found.id),
-        ["mygenomes_set_name", "mygenomes_set_sex", "mygenomes_set_first_tested", "mygenomes_add_file", "mygenomes_entry_files_heading", "mygenomes_entry_files"]);
-    assert.deepEqual(entry.actions.filter((action) => action.afterControl).map((action) => [action.id, action.afterControl]),
-        [["mygenomes-save-entry", "mygenomes_set_first_tested"], ["mygenomes-add-file", "mygenomes_add_file"]]);
-    assert.equal(entry.controls.find((found) => found.id === "mygenomes_entry_files_heading").kind, "heading");
-    // The Microarray Singlets have no details to change: the fields and their buttons hide there.
+test("drill-in view and popup dialogs keep Edit Genome, Add File, Add Folder, Library Folder, and Test Genomes out of the main scroll", () => {
+    const librarySection = page.sections.find((found) => found.id === "mygenomes-library");
+    const entrySection = page.sections.find((found) => found.id === "mygenomes-entry");
+    assert.deepEqual(librarySection.visibleWhen, [{ placeholder: "mygenomes_view", exists: false }]);
+    assert.deepEqual(entrySection.visibleWhen, [{ placeholder: "mygenomes_view", exists: true }]);
+    for (const id of ["mygenomes-edit", "mygenomes-add-file-dialog", "mygenomes-add", "dataset-paths", "test-dataset"]) {
+        const dialogSection = page.sections.find((found) => found.id === id);
+        assert.ok(dialogSection?.dialog, `${id} should render in a dialog`);
+        assert.ok(dialogSection.dialog.closeFields && "mygenomes_dialog" in dialogSection.dialog.closeFields, id);
+    }
     const singlets = { fieldValues: { mygenomes_view: "Microarray Singlets" }, checkedOptions: {}, configValues: {}, rowValues: {} };
     const genome = { ...singlets, fieldValues: { mygenomes_view: "AB12345" } };
-    for (const item of [...entry.controls.slice(0, 4), ...entry.actions.filter((action) => action.afterControl)]) {
-        assert.deepEqual([isActionVisible(item, genome), isActionVisible(item, singlets)], [true, false], item.id);
+    for (const id of ["mygenomes-edit-current", "mygenomes-open-add-file"]) {
+        const action = entrySection.actions.find((found) => found.id === id);
+        assert.deepEqual([isActionVisible(action, genome), isActionVisible(action, singlets)], [true, false], id);
     }
 });
 

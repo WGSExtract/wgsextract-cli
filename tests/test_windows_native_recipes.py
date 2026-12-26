@@ -9,9 +9,9 @@ import pytest
 import yaml
 
 PACKAGING = Path(__file__).resolve().parents[1] / "packaging"
-# A dotted name, or one read from another file, as the ARM64 recipes use them.
+# A dotted name, or a full or selected value loaded from another file.
 _EXPRESSION = re.compile(
-    r"""\$\{\{\s*(?:load_from_file\("(?P<file>[^"]+)"\))?(?P<names>\.?\w+(?:\.\w+)*)\s*\}\}"""
+    r"""\$\{\{\s*(?:(?:load_from_file\("(?P<file>[^"]+)"\))(?P<keys>(?:\.\w+)*)|(?P<names>\w+(?:\.\w+)*))\s*\}\}"""
 )
 
 
@@ -40,12 +40,10 @@ def test_3005_cram_path_patch_is_applied_to_each_windows_htslib(directory):
         if patch.endswith("-cram-reference-paths.patch")
     ]
     assert len(patches) == 1, f"{directory} must patch its own HTSlib copy"
-    target = {
-        "windows/recipes/samtools": "htslib-1.24/",
-        "windows/recipes/bcftools": "htslib-1.25/",
-        "windows-arm64/recipes/samtools": "htslib-1.24/",
-        "windows-arm64/recipes/bcftools": "htslib-1.24/",
-    }.get(directory, "")
+    target = ""
+    if recipe.parent.name in {"samtools", "bcftools"}:
+        _, (version, _) = _recipe_build(recipe)
+        target = f"htslib-{version}/"
     assert f"+++ b/{target}cram/cram_io.c" in patches[0].read_text(encoding="utf-8")
 
 
@@ -69,8 +67,9 @@ def _recipe_build(recipe: Path) -> tuple[str, list[str]]:
         found: Any = context
         if file := match["file"]:
             found = yaml.safe_load((recipe.parent / file).read_text(encoding="utf-8"))
-        for name in match["names"].strip(".").split("."):
-            found = found[name]
+        if names := match["keys"] or match["names"]:
+            for name in names.lstrip(".").split("."):
+                found = found[name]
         return found
 
     def render(template: str) -> Any:
@@ -109,8 +108,8 @@ def test_windows_arm64_candidate_pins_match_the_recipe_builds() -> None:
     [
         (
             "windows/upstream.yaml",
-            'hts_124:\n  version: "',
-            'hts_124:\n  version: "9.',
+            'hts_125:\n  version: "',
+            'hts_125:\n  version: "9.',
             {"bcftools", "htslib", "samtools"},
         ),
         (

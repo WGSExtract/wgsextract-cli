@@ -34,7 +34,24 @@ ALIGNMENT_SUFFIXES = (".cram", ".bam")
 VCF_SUFFIXES = (".vcf.gz", ".vcf.bgz", ".vcf")
 FASTQ_SUFFIXES = (".fastq.gz", ".fq.gz", ".fastq", ".fq")
 GENOME_CONFIG_NAME = "genome-config.toml"
-GENOME_CONFIG_KEYS = ("alignment", "vcf", "fastq_r1", "fastq_r2")
+GENOME_CONFIG_KEYS = (
+    "alignment",
+    "alignment_chry",
+    "alignment_chrm",
+    "vcf",
+    "vcf_snp",
+    "vcf_indel",
+    "vcf_cnv",
+    "vcf_sv",
+    "vcf_chry",
+    "vcf_chrm",
+    "vcf_chry_annotated",
+    "fasta_mtdna",
+    "fasta_cfasta",
+    "microarray",
+    "fastq_r1",
+    "fastq_r2",
+)
 _FASTQ_EXT_RE = re.compile(r"\.(?:fastq|fq)(?:\.gz)?$", re.IGNORECASE)
 # Mate markers are whole name tokens (split on . _ -): an explicit R1/read2 token
 # anywhere (sample_R1_val_1, sample_R2.trimmed), else a trailing bare 1/2,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -100,6 +101,53 @@ def run_step(
                 env["PATH"] = line + os.pathsep + env["PATH"]
 
 
+def prepare_gui_tools(workflow: str, root: Path, env: dict[str, str]) -> None:
+    path = env["PATH"]
+    if workflow == "gui-rust":
+        cargo = Path(env.get("CARGO_HOME", Path.home() / ".cargo")) / "bin"
+        rustup = shutil.which("rustup", path=f"{cargo}{os.pathsep}{path}")
+        if not rustup:
+            raise ValueError("Tauri requires rustup with the cargo and rustc proxies")
+        rustup_dir = Path(rustup).parent
+        # Rustup installs its proxies as hard links or symlinks to itself.
+        for name in ("cargo", "rustc"):
+            proxy = rustup_dir / name
+            if not proxy.is_file() or not proxy.samefile(rustup):
+                raise ValueError(f"Tauri requires rustup proxies; expected {proxy}")
+        env.update(
+            PATH=f"{rustup_dir}{os.pathsep}{path}",
+            RUSTUP_TOOLCHAIN="stable",
+            CARGO_BUILD_JOBS=env.get("COMPUTE_LEASE_CORES", "2"),
+        )
+    elif workflow == "gui-ci":
+        # Pixi can put a newer Node ahead of the worker's hosted-version tools.
+        for directory in path.split(os.pathsep):
+            node = shutil.which("node", path=directory)
+            if node and shutil.which("npm", path=directory):
+                version = subprocess.check_output(
+                    [node, "--version"], env=env, text=True, timeout=10
+                )
+                if version.startswith("v24."):
+                    env["PATH"] = f"{directory}{os.pathsep}{path}"
+                    return
+        raise ValueError(
+            "GUI tests require Node 24 and npm together on the worker PATH"
+        )
+    elif workflow == "gui-dev-setup":
+        # The workflow keeps only go's directory on a fresh user's PATH.
+        # Homebrew and Pixi also put Node, Cargo or uv there.
+        isolated = root.parent / "setup-go"
+        isolated.mkdir()
+        for name in ("CARGO_HOME", "RUSTUP_HOME"):
+            env.pop(name, None)
+        for name in ("go", "gofmt"):
+            tool = shutil.which(name, path=path)
+            if not tool:
+                raise ValueError(f"GUI setup requires {name} on the worker PATH")
+            (isolated / name).symlink_to(Path(tool).resolve())
+        env.update(PATH=f"{isolated}{os.pathsep}{path}", SHELL="/bin/zsh")
+
+
 def run_steps(root: Path, workflow: str) -> str:
     source = root / ".github/workflows" / f"{workflow}.yml"
     spec = yaml.safe_load(source.read_text(encoding="utf-8"))
@@ -110,12 +158,6 @@ def run_steps(root: Path, workflow: str) -> str:
         if key.startswith(("PIXI_PROJECT_", "GH_", "GITHUB_")):
             del env[key]
     env.update(CI="true", GITHUB_WORKSPACE=str(root), GITHUB_EVENT_NAME="pull_request")
-    if workflow == "gui-rust":
-        env.update(
-            PATH=f"{Path.home()}/.cargo/bin:{env['PATH']}",
-            RUSTUP_TOOLCHAIN="stable",
-            CARGO_BUILD_JOBS=os.environ.get("COMPUTE_LEASE_CORES", "2"),
-        )
     if workflow == "dev_setup":
         home = root.parent / "home"
         home.mkdir()
@@ -138,6 +180,8 @@ def run_steps(root: Path, workflow: str) -> str:
                 artifacts[path.relative_to(root).as_posix()] = digest(path)
             continue
         if action:
+            if action == "./.github/actions/setup-gui":
+                prepare_gui_tools(workflow, root, env)
             commands = setup_commands(action, options)
             cwd = root
         else:

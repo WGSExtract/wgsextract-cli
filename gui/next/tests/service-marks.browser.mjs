@@ -46,7 +46,7 @@ test(
         await page.emulateMedia({ colorScheme: theme });
         for (const kind of ["y", "mt"]) {
           await page.goto(`${url}/next/jobs/${kind}-res`);
-          await page.getByRole("button", { name: "YFull", exact: true }).waitFor();
+          await page.getByRole("button", { name: "HRAS", exact: true }).waitFor();
           await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
           await assertMainFits(page);
           const group = page.locator(".lineage-external-links");
@@ -55,11 +55,18 @@ test(
           await group.screenshot({
             path: fileURLToPath(new URL(`review-service-${kind}-${theme}-${width}.png`, output)),
           });
-          for (const [service, label] of [
-            ["yfull", "YFull"],
-            ["hras", "HRAS"],
-            ["ftdna", "FTDNA"],
-          ]) {
+          const expectedMarks =
+            kind === "y"
+              ? [
+                  ["yfull", "YFull"],
+                  ["hras", "HRAS"],
+                  ["ftdna", "FTDNA"],
+                ]
+              : [
+                  ["hras", "HRAS"],
+                  ["ftdna", "FTDNA"],
+                ];
+          for (const [service, label] of expectedMarks) {
             const button = group.getByRole("button", { name: label, exact: true });
             const mark = button.locator(`img[data-service-mark="${service}"]`);
             assert.equal(await mark.count(), 1);

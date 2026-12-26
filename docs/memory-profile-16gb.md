@@ -252,8 +252,12 @@ the full-batch mapping estimates above.
 The [optional CPU build](hardware.md#compact-bwa-mem3) reads the same
 index. The CLI budgets half the `.bwt.2bit.64` size plus the whole `.pac`
 and keeps the stock allowances for mapping, sorting and duplicate marking.
-The duplicate table grows with the number of read pairs. A 5M-pair test
-doesn't establish that a 30× genome fits.
+The duplicate table grows with the number of read pairs. For example,
+given 300 million 151 bp pairs, hs38, two mapper and sort threads, and
+256 MiB per sort thread, the CLI estimates 17.29 GiB for compact versus
+21.98 GiB for stock. Both include 5.31 GiB for samblaster. These are
+planning estimates, not measured peaks. The aligner-only tests below
+do not establish that the 30× BAM pipeline fits on a 16 GB computer.
 
 These are **aligner-only** measurements from the prototype on hs38,
 5M public HG002 pairs, `mem --compat=bwa-mem -K 100000000`. All completed
@@ -269,6 +273,21 @@ runs matched all 10,062,598 ordered SAM records, excluding only `@PG`.
 The ARM runs had an 8.5 GiB memory cap and no swap. Stock was stopped
 after about an hour. The x86 runs shared a busy host in different sessions;
 they don't establish a speed penalty on an idle machine.
+
+A later Linux x86-64 comparison used two interleaved pairs under a
+single exclusive 14 GiB lease, with four threads and the same hs38
+index, 5M read pairs and mapper options. All four runs matched the
+same ordered SAM records. Median peak RSS fell from 12.18 to 7.20 GiB.
+Median wall time rose from 200.7 to 230.9 s. Compact took 3% and 26%
+longer in the two pairs. The lease excluded other scheduled jobs,
+but the host still had background load and some swap activity.
+
+On a 16 GiB Apple M6, we also ran three interleaved pairs with four
+threads on chr20 (114,120 HG002 pairs). Median wall time was 1.613 s
+for stock and 1.696 s for compact; median peak RSS was 946 and 846 MiB,
+respectively. All six runs matched all 228,844 ordered SAM records,
+excluding `@PG`. The host was shared and this test used a small index,
+so those timings do not predict the cost on whole hs38.
 
 ## Other callers and annotation
 
@@ -362,3 +381,38 @@ Adding 15% to the default committed peak and rounding up gives
 `reads realign` use `-K 10M` for single-end ONT reads with a verified
 saved index and upstream minimap2. The realignment admission floor
 stays unchanged.
+
+## Saved ONT index on Apple silicon: chr20 sizing slice
+
+On 2026-12-24 the Mac mini ran minimap2 2.31-r1302 and samtools 1.25
+on 1,348 primary reads (26.0 million bases) sampled from the pinned
+HG002 `hg002_ont_r1041_chr20_part1.cram`. Both batch sizes used the same
+saved, single-part `map-ont` index of **chr20 only**. We checked the
+chr20 sequence length and MD5 against the CRAM header. The mapper ran
+with two threads, soft clipping and tags copied from FASTQ comments.
+Decoding and sorting ran separately. The coordinator reserved 2 GiB;
+macOS did not enforce a memory cap.
+
+| Step | Peak RSS (MiB) | Wall (s) |
+|---|---:|---:|
+| Decode the selected reads | 5 | 0.17 |
+| Load the index without reads | 369 | 0.31–0.34 |
+| Map, default 500M batch | 1,145–1,253 | 11.59–11.62 |
+| Map, `-K 10M` | 1,802–1,804 | 11.74–11.80 |
+| Sort each SAM with `-m 1M` | 85–94 | 1.98–2.02 |
+
+The default mapped the reads in one batch; `-K 10M` used three and
+peaked higher in both run orders. Mapper output and coordinate-sorted
+BAMs decoded to the same ordered SAM records apart from `@PG`. All
+2,300 records retained MM and ML. Global swap counters did not move
+during any comparison.
+
+With one mapper thread on the same input, default peaked at 925 MiB
+in 21.57 s and `-K 10M` peaked at 1,010 MiB in 20.00 s. Both
+unsorted and sorted records still matched the two-thread runs.
+
+The slice did not fill a 500M batch or load the whole hs38 index.
+Neither the Mac mini nor the Windows ARM64 host could admit the 8 or
+10 GiB leases for the whole-reference trial. These results do not
+establish that smaller batches save memory on ARM with whole hs38.
+The batch cutoff and realignment admission floor remain unchanged.

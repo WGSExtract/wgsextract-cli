@@ -320,7 +320,7 @@ func (p *ResolvedPolicy) NormalizeHaplogroup(raw string) (string, bool) {
 	return trimmed, true
 }
 
-func (p *ResolvedPolicy) renderLineageLinks(ids []string, templates []LineageLinkTemplate, encoded string) []LineageExternalLink {
+func (p *ResolvedPolicy) renderLineageLinks(ids []string, templates []LineageLinkTemplate, cleaned, encoded string) []LineageExternalLink {
 	byID := make(map[string]LineageLinkTemplate, len(templates))
 	for _, tpl := range templates {
 		byID[tpl.ID] = tpl
@@ -331,16 +331,92 @@ func (p *ResolvedPolicy) renderLineageLinks(ids []string, templates []LineageLin
 		if !ok {
 			continue
 		}
+		target := encoded
+		if tpl.ID == "phylotree" {
+			target = EncodeHaplogroup(phylotreeSubtreePage(cleaned))
+		}
 		out = append(out, LineageExternalLink{
 			ID:    tpl.ID,
 			Label: tpl.Label,
-			Href:  strings.ReplaceAll(tpl.URLTemplate, "{haplogroup}", encoded),
+			Href:  strings.ReplaceAll(tpl.URLTemplate, "{haplogroup}", target),
 		})
 	}
 	return out
 }
 
-// LineageExternalLinks builds canonical YFull, HRAS, and FTDNA links for a haplogroup,
+func matchesSubtreePrefix(hg, prefix string) bool {
+	if !strings.HasPrefix(hg, prefix) {
+		return false
+	}
+	if len(prefix) > 0 && prefix[len(prefix)-1] >= '0' && prefix[len(prefix)-1] <= '9' && len(hg) > len(prefix) {
+		next := hg[len(prefix)]
+		if next >= '0' && next <= '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// phylotreeSubtreePage maps an mtDNA haplogroup to its PhyloTree Build 17 subtree page
+// (matching Python core/lineage_links.py:phylotree_subtree_page).
+func phylotreeSubtreePage(haplogroup string) string {
+	hg := strings.ToUpper(strings.TrimSpace(haplogroup))
+	if hg == "" {
+		return "index"
+	}
+	if matchesSubtreePrefix(hg, "R0") || strings.HasPrefix(hg, "HV") || strings.HasPrefix(hg, "H") || strings.HasPrefix(hg, "V") {
+		return "R0"
+	}
+	if strings.HasPrefix(hg, "JT") || strings.HasPrefix(hg, "J") || strings.HasPrefix(hg, "T") {
+		return "JT"
+	}
+	if strings.HasPrefix(hg, "UK") || strings.HasPrefix(hg, "U") || strings.HasPrefix(hg, "K") {
+		return "U"
+	}
+	for _, p := range []string{"L0", "L1", "L2", "L3", "L4", "L5", "L6"} {
+		if matchesSubtreePrefix(hg, p) {
+			return p
+		}
+	}
+	if matchesSubtreePrefix(hg, "M7") {
+		return "M7"
+	}
+	if matchesSubtreePrefix(hg, "M8") || strings.HasPrefix(hg, "CZ") || strings.HasPrefix(hg, "C") || strings.HasPrefix(hg, "Z") {
+		return "M8"
+	}
+	if matchesSubtreePrefix(hg, "M9") || strings.HasPrefix(hg, "E") {
+		return "M9"
+	}
+	if matchesSubtreePrefix(hg, "N1") || strings.HasPrefix(hg, "I") {
+		return "N1"
+	}
+	if matchesSubtreePrefix(hg, "N2") || strings.HasPrefix(hg, "W") {
+		return "N2"
+	}
+	if matchesSubtreePrefix(hg, "N9") || strings.HasPrefix(hg, "Y") {
+		return "N9"
+	}
+	if matchesSubtreePrefix(hg, "R9") || strings.HasPrefix(hg, "F") {
+		return "R9"
+	}
+	for _, p := range []string{"A", "B", "D", "G", "X"} {
+		if strings.HasPrefix(hg, p) {
+			return p
+		}
+	}
+	if strings.HasPrefix(hg, "M") || strings.HasPrefix(hg, "Q") {
+		return "M"
+	}
+	if strings.HasPrefix(hg, "N") || strings.HasPrefix(hg, "O") || strings.HasPrefix(hg, "S") {
+		return "N"
+	}
+	if strings.HasPrefix(hg, "R") || strings.HasPrefix(hg, "P") {
+		return "R"
+	}
+	return "index"
+}
+
+// LineageExternalLinks builds canonical PhyloTree, YFull, HRAS, mitoLEAF, and FTDNA links for a haplogroup,
 // matching Python core/lineage_links.py and gui/app/shared/lineage-links.ts.
 func (p *ResolvedPolicy) LineageExternalLinks(kind LineageKind, haplogroup string) []LineageExternalLink {
 	cleaned, ok := p.NormalizeHaplogroup(haplogroup)
@@ -350,9 +426,9 @@ func (p *ResolvedPolicy) LineageExternalLinks(kind LineageKind, haplogroup strin
 	encoded := EncodeHaplogroup(cleaned)
 	ll := p.NetworkLinks.LineageLinks
 	if kind == LineageKindMt {
-		return p.renderLineageLinks(ll.TreeLinkIDsMt["default"], ll.MtTemplates, encoded)
+		return p.renderLineageLinks(ll.TreeLinkIDsMt["default"], ll.MtTemplates, cleaned, encoded)
 	}
-	return p.renderLineageLinks(ll.TreeLinkIDsY["default"], ll.YTemplates, encoded)
+	return p.renderLineageLinks(ll.TreeLinkIDsY["default"], ll.YTemplates, cleaned, encoded)
 }
 
 // LineageExternalLinksForTree builds public tree links scoped to a specific calling tree_id.
@@ -372,13 +448,13 @@ func (p *ResolvedPolicy) LineageExternalLinksForTree(kind LineageKind, treeID, h
 				ids = ll.TreeLinkIDsMt["default"]
 			}
 		}
-		return p.renderLineageLinks(ids, ll.MtTemplates, encoded)
+		return p.renderLineageLinks(ids, ll.MtTemplates, cleaned, encoded)
 	}
 	ids, found := ll.TreeLinkIDsY[treeID]
 	if !found {
 		ids = ll.TreeLinkIDsY["default"]
 	}
-	return p.renderLineageLinks(ids, ll.YTemplates, encoded)
+	return p.renderLineageLinks(ids, ll.YTemplates, cleaned, encoded)
 }
 
 // LineageLinkURL accepts only canonical policy-configured YFull, HRAS, or FTDNA haplogroup URLs.

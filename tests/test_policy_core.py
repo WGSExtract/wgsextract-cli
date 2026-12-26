@@ -429,6 +429,8 @@ def test_owner_approved_canonical_defaults_and_cascade() -> None:
         "yfull",
         "hras",
         "ftdna",
+        "phylotree",
+        "mitoleaf",
         "theytree",
     ]
 

@@ -231,6 +231,21 @@ export async function items(document) {
         if (typeof genome.source === "string" && genome.source.endsWith("-Alt")) {
             tags.push({ id: "alt-site", title: "Alt site", style: "secondary" });
         }
+        const neededNames = Array.isArray(genome.needed_by) ? genome.needed_by.map(String).filter(Boolean) : [];
+        const neededByStr = neededNames.join(", ");
+        if (neededNames.length) {
+            tags.push({
+                id: "needed",
+                title: `Needed: ${neededByStr}`,
+                style: genome.status === "missing" || genome.status === "incomplete" ? "warning" : "success",
+            });
+        }
+        const indexNames = Array.isArray(genome.indexes) ? genome.indexes.map(String).filter(Boolean) : [];
+        const indexesStr = indexNames.length
+            ? indexNames.join(" · ")
+            : (genome.status === "installed" || genome.status === "unindexed" ? "None" : "");
+        const sizeStr = genome.size
+            || (Number(genome.remote_bytes) > 0 ? formatDiskBytes(Number(genome.remote_bytes), { showZero: false }) : "");
         const row = {
             id: `${genome.code}-${genome.source}-${genome.file}`,
             title: name,
@@ -242,6 +257,9 @@ export async function items(document) {
             }),
             values: {
                 name,
+                indexes: indexesStr,
+                size: sizeStr,
+                needed_by: neededByStr,
                 tag,
                 source: genome.source,
                 code: genome.code,

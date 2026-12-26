@@ -178,9 +178,9 @@ func TestLineageLinksParityWithPythonAndGUI(t *testing.T) {
 
 	mtLinks := resolved.LineageExternalLinks(LineageKindMt, "H1a+152")
 	wantMt := []LineageExternalLink{
-		{ID: "yfull", Label: "YFull mtDNA", Href: "https://www.yfull.com/mtree/H1a%2B152/"},
+		{ID: "phylotree", Label: "PhyloTree", Href: "https://www.phylotree.org/tree/R0.htm"},
 		{ID: "hras", Label: "HRAS mtDNA", Href: "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152"},
-		{ID: "ftdna", Label: "FTDNA mtDNA", Href: "https://discover.familytreedna.com/mtdna/H1a%2B152/tree"},
+		{ID: "ftdna", Label: "FTDNA mtDNA", Href: "https://discover.familytreedna.com/mtdna/H1a%2B152/classic"},
 	}
 	if len(mtLinks) != len(wantMt) {
 		t.Fatalf("len(mtLinks) = %d, want %d", len(mtLinks), len(wantMt))
@@ -195,8 +195,13 @@ func TestLineageLinksParityWithPythonAndGUI(t *testing.T) {
 	}
 
 	// Tree-specific links match Python tree_links_for.
-	if ftdnaOnly := resolved.LineageExternalLinksForTree(LineageKindMt, "mitotree-rcrs", "H1a"); len(ftdnaOnly) != 1 || ftdnaOnly[0].ID != "ftdna" {
-		t.Fatalf("mitotree-rcrs links = %+v, want single ftdna link", ftdnaOnly)
+	if ftdnaOnly := resolved.LineageExternalLinksForTree(LineageKindMt, "mitotree-rcrs", "H1a"); len(ftdnaOnly) != 1 || ftdnaOnly[0].ID != "ftdna" || !strings.HasSuffix(ftdnaOnly[0].Href, "/classic") {
+		t.Fatalf("mitotree-rcrs links = %+v, want single ftdna /classic link", ftdnaOnly)
+	}
+	if mlOnly := resolved.LineageExternalLinksForTree(LineageKindMt, "mitoleaf-rcrs", "H1a"); len(mlOnly) != 1 || mlOnly[0].ID != "mitoleaf" {
+		t.Fatalf("mitoleaf-rcrs links = %+v, want single mitoleaf link", mlOnly)
+	} else if u, ok := resolved.AllowedExternalURL(mlOnly[0].Href); !ok || u.String() != mlOnly[0].Href {
+		t.Fatalf("AllowedExternalURL rejected mitoleaf link %q", mlOnly[0].Href)
 	}
 	if isoggOnly := resolved.LineageExternalLinksForTree(LineageKindY, "isogg", "R-M269"); len(isoggOnly) != 1 || isoggOnly[0].ID != "hras" {
 		t.Fatalf("isogg links = %+v, want single hras link", isoggOnly)

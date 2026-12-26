@@ -74,7 +74,8 @@ OPTIONAL_TOOLS = [
 
 # Optional tools users install themselves (no Pixi environment): how to.
 INSTALL_HINTS = {
-    "bonefish": "Install bonefish 0.5.2 or later from "
+    "bonefish": "Install with 'wgsextract tools get bonefish' (Linux x64/ARM64 "
+    "and Apple Silicon Macs), or download bonefish 0.5.2 or later from "
     "https://github.com/DylanCosto/bonefish/releases/tag/v0.5.2 and put it on PATH, "
     "or use --aligner minimap2.",
     "plink2": "Download PLINK 2 for your system from "
@@ -173,7 +174,8 @@ _GLIMPSE2 = "GLIMPSE2 is built for x64 computers and for Linux and macOS on ARM6
 # available on <computer>" in `tools list` and the GUI's Tools page.
 UNAVAILABLE_WHY = {
     "bwa-mem3": f"{_BIOCONDA_ONLY}; bwa-mem2 aligns instead",
-    "sambamba": "WGS Extract packages it for Linux x64 only; samtools sorts instead",
+    "sambamba": "WGS Extract packages it for Linux x64 only; "
+    "samtools handles BAM indexing and conversion elsewhere",
     "bonefish": "it has no native Windows release; run it under WSL, or align "
     "with minimap2",
     "cyrius": "the Cyrius Pixi environment does not provide it for this platform",

@@ -37,37 +37,40 @@
 .page-tabs {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
   margin-top: 12px;
-  padding: 3px;
+  padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--panel-subtle);
 }
 
 .page-tab {
   appearance: none;
-  border: 0;
+  border: 1px solid var(--tab-border);
   border-radius: 6px;
   padding: 6px 14px;
-  background: transparent;
-  color: var(--muted);
+  background: var(--tab-bg);
+  color: var(--tab-text);
   font: inherit;
   font-size: 0.9rem;
   font-weight: 550;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .page-tab:hover {
   color: var(--text);
-  background: var(--accent-soft);
+  background: var(--tab-bg-hover);
+  border-color: var(--separator);
 }
 
 .page-tab.active {
-  background: var(--panel);
-  color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 1px var(--border);
+  background: var(--tab-active-bg);
+  border-color: var(--tab-active-border);
+  color: var(--tab-active-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
 }
 
 .page-header p,
@@ -99,6 +102,7 @@
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel);
+  box-shadow: var(--card-shadow);
   padding: var(--space-3) var(--space-4) var(--space-4);
 }
 
@@ -117,6 +121,27 @@
 /* Cards a page renders above its manifest sections (Setup, Standard Options) keep the sections' spacing. */
 .page-panel article > .card {
   margin-bottom: var(--space-4);
+}
+
+.section-header-with-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.section-header-text {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.section-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 
 .certification-directory {

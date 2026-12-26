@@ -155,6 +155,17 @@ function localizeControl(control: ControlSpec, table: StringMap): ControlSpec {
         ...(control.hideRows && typeof control.hideRows === "object"
             ? { hideRows: localizeFields(control.hideRows as Record<string, unknown>, table, ["label", "tooltip"]) }
             : {}),
+        ...(Array.isArray(control.tabs)
+            ? { tabs: control.tabs.map((tab) => localizeFields(tab, table, ["label"])) }
+            : {}),
+        ...(control.groupBy && typeof control.groupBy === "object"
+            ? {
+                groupBy: {
+                    ...control.groupBy,
+                    ...(control.groupBy.labels ? { labels: mapValues(control.groupBy.labels, (value) => localizedText(String(value), table)) } : {}),
+                },
+            }
+            : {}),
         settings: (control.settings ?? []).map((setting) => localizeSetting(setting, table)),
         ...(Array.isArray(control.footnotes)
             ? { footnotes: (control.footnotes as Record<string, unknown>[]).map((note) => localizeFields(note, table, ["text"])) }

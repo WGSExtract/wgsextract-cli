@@ -4,6 +4,7 @@ import bisect
 import gzip
 import struct
 from collections import OrderedDict
+from collections.abc import Iterable
 from pathlib import Path
 
 from wgsextract_cli.core.builds import (
@@ -11,16 +12,26 @@ from wgsextract_cli.core.builds import (
     canonical_build,
     display_build,
 )
-from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.chromosomes import accession_builds, strip_chr_prefix
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 
 def check_build(lengths: dict[str, int], build: str, source: str) -> None:
+    check_accessions(lengths, build, source)
     observed = build_from_chr1_length(lengths)
     if observed is not None and observed != canonical_build(build):
         raise UsageError(
             f"{source} contig lengths disagree with --build: "
             f"chromosome 1 indicates {display_build(observed)}, not {build}."
+        )
+
+
+def check_accessions(names: Iterable[str], build: str, source: str) -> None:
+    """Refuse accessions of another build, which are read by chromosome alone."""
+    if wrong := accession_builds(names) - {canonical_build(build)}:
+        raise UsageError(
+            f"{source} contig names disagree with --build: their accessions are "
+            f"{display_build(min(wrong))}, not {build}."
         )
 
 
@@ -35,9 +46,11 @@ class Reference:
         index = Path(str(path) + ".fai")
         if not index.is_file():
             raise UsageError("--ref needs an existing samtools .fai index.")
+        names = []
         self.entries: dict[str, tuple[int, int, int, int]] = {}
         for line in index.read_text(encoding="utf-8").splitlines():
             fields = line.split("\t")
+            names.append(fields[0])
             length, offset, bases, width = map(int, fields[1:5])
             self.entries[strip_chr_prefix(fields[0])] = (length, offset, bases, width)
         if build is not None:
@@ -46,6 +59,7 @@ class Reference:
                 build,
                 "Reference FASTA",
             )
+            check_accessions(names, build, "Reference FASTA")
         self.compressed = path.suffix in (".gz", ".bgz")
         self.offsets = [0]
         self.compressed_offsets = [0]

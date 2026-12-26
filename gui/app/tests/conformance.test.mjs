@@ -109,7 +109,7 @@ test("WGSExtract release conformance rejects unsupported features without blocki
   assert.doesNotThrow(() => assertWgsExtractReleaseCompatible("v0.7.0", pages));
 });
 
-test("WGSExtract v0.17.2 controls start unset and platform-limited sections hide on Windows", async () => {
+test("WGSExtract v0.18.0 controls start unset and platform-limited sections hide on Windows", async () => {
   const bundle = await loadReadOnlyWgsExtractBundle();
   const pages = bundle.manifest.pages;
   const sections = pages.flatMap((page) => page.sections ?? []);
@@ -123,11 +123,11 @@ test("WGSExtract v0.17.2 controls start unset and platform-limited sections hide
   }
   const yTree = controls.find((candidate) => candidate.id === "yleaf_tree");
   assert.equal(yTree.kind, "checkboxGroup");
-  assert.deepEqual(yTree.options.filter((option) => option.selected).map((option) => option.id), ["yfull"]);
+  assert.deepEqual(yTree.options.filter((option) => option.selected).map((option) => option.id), ["yfull", "ftdna", "isogg"]);
   assert.match(yTree.options.find((option) => option.id === "ftdna")?.tooltip ?? "", /non-commercial/i);
   const mitoTree = controls.find((candidate) => candidate.id === "haplogrep_tree");
   assert.equal(mitoTree.kind, "checkboxGroup");
-  assert.deepEqual(mitoTree.options.filter((option) => option.selected).map((option) => option.id), ["yfull-mtree-rcrs", "phylotree-fu-rcrs"]);
+  assert.deepEqual(mitoTree.options.filter((option) => option.selected).map((option) => option.id), ["phylotree-fu-rcrs", "phylotree-rcrs", "mitotree-rcrs", "mitoleaf-rcrs", "yfull-mtree-rcrs"]);
   assert.match(mitoTree.options.find((option) => option.id === "mitotree-rcrs")?.tooltip ?? "", /non-commercial/i);
   assert.ok(controls.find((control) => control.id === "deepvariant_model").options.some((option) => option.id === "ONT_R104"));
 
@@ -391,13 +391,11 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const myGenomesControl = datasetPaths.controls.find((control) => control.id === "mygenomes_library");
   assert.equal(myGenomesControl.label, "My Genomes Library Path");
   assert.equal(myGenomesControl.kind, "path");
-  const referenceGenomePaths = genomesPage.sections.find((section) => section.id === "reference-genome-paths");
-  // Library Paths show in Basic, on all three library pages.
-  for (const section of [libraryPaths, datasetPaths, referenceGenomePaths]) {
+  // Library Paths show in Basic on Reference Data and My Genomes (Reference Genomes uses Settings).
+  for (const section of [libraryPaths, datasetPaths]) {
     assert.equal(section.advancedOnly, undefined, section.id);
   }
-  assert.equal(referenceGenomePaths.controls[0].id, "reference_genome_library");
-  assert.equal(referenceGenomePaths.controls[0].label, "Reference Genomes Library Path");
+  assert.equal(genomesPage.sections.find((section) => section.id === "reference-genome-paths"), undefined);
   const genomeTable = genomesPage.sections.find((section) => section.id === "genome-management").controls[0];
   assert.deepEqual(genomeTable.dataSource.transform, { module: "transforms/reference-genomes.mjs", export: "items" });
 
@@ -410,10 +408,8 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.deepEqual(refDataTable.dataSource.arguments, ["--json", "ref", "status"]);
   assert.deepEqual(refDataTable.dataSource.optionalArguments, [["--ref", "{{ref_path}}"], ["--mygenomes-library", "{{mygenomes_library}}"]]);
   assert.deepEqual(refDataTable.dataSource.transform, { module: "transforms/reference-data.mjs", export: "items" });
+  assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "annotation-vcf-download"));
-  assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-hg38-download"));
-  assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-hg19-download"));
-  assert.ok(refDataTable.rowActions.find((action) => action.id === "dbsnp-t2t-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "spliceai-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "alphamissense-download"));
   assert.ok(refDataTable.rowActions.find((action) => action.id === "pharmgkb-download"));
@@ -439,7 +435,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
 
   const installStep = bundle.manifest.setup.steps.find((step) => step.id === "install-wgsextract");
   assert.equal(installStep.toolName, "WGS Extract CLI");
-  assert.equal(installStep.toolVersion, "v0.17.2");
+  assert.equal(installStep.toolVersion, "v0.18.0");
   assert.equal(installStep.toolVersionFile, "scripts/wgsextract-release-tag.txt");
   assert.equal(bundle.manifest.setup.initialInstallSizeGB, 6);
 

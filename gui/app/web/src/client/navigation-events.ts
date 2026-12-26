@@ -79,11 +79,14 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
                 scheduleRender();
             }
         },
-        "[data-expand-all-sections]": async () => {
+        "[data-expand-all-sections]": async (button) => {
             const bundle = captureBundleToken();
             if (!isBundleTokenCurrent(bundle)) return;
-            const expanded = Object.fromEntries([...root.querySelectorAll<HTMLElement>("[data-section-toggle]")]
-                .map((button) => [requiredDataset(button, "sectionToggle"), true]));
+            const toggles = [...root.querySelectorAll<HTMLElement>("[data-section-toggle]")];
+            const shouldExpand = button.dataset.expandAllMode !== "collapse"
+                && toggles.some((toggle) => toggle.getAttribute("aria-expanded") !== "true");
+            const expanded = Object.fromEntries(toggles
+                .map((toggle) => [requiredDataset(toggle, "sectionToggle"), shouldExpand]));
             const save = persistSectionExpansion(expanded, bundle);
             scheduleRender();
             await save;
