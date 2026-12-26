@@ -674,7 +674,14 @@ func (s *Server) initialManifestBootstrapValues(
 		for _, page := range manifest.Pages {
 			for _, section := range page.Sections {
 				for _, ctrl := range section.Controls {
-					if ctrl.Kind == "configEditor" && ctrl.ConfigFile != nil && ctrl.ConfigFile.Path != "" {
+					if ctrl.Kind != "configEditor" {
+						continue
+					}
+					// Classic looks values up by editor and setting ID, not by config.toml key.
+					for _, setting := range ctrl.Settings {
+						configValues[ctrl.ID+"."+setting.ID] = settingDefault(setting)
+					}
+					if ctrl.ConfigFile != nil && ctrl.ConfigFile.Path != "" {
 						reqPath := ""
 						if savedConfigPaths != nil {
 							if sp, ok := savedConfigPaths[ctrl.ID].(string); ok {
@@ -692,14 +699,8 @@ func (s *Server) initialManifestBootstrapValues(
 								configWarnings = append(configWarnings, "Could not read settings file "+filepath.Base(target)+": "+rerr.Error())
 							} else {
 								for _, setting := range ctrl.Settings {
-									key := setting.Key
-									if key == "" {
-										key = setting.ID
-									}
-									if val, exists := doc[key]; exists {
-										configValues[key] = val
-									} else if setting.Value != nil {
-										configValues[key] = setting.Value
+									if val, exists := doc[configSettingKey(setting)]; exists {
+										configValues[ctrl.ID+"."+setting.ID] = val
 									}
 								}
 							}
@@ -715,6 +716,7 @@ func (s *Server) initialManifestBootstrapValues(
 			fieldValues[k] = v
 		}
 	}
+	applySettingsToFields(manifest, configValues, fieldValues)
 	if savedCO, ok := bundleState["checkedOptions"].(map[string]any); ok {
 		for k, v := range savedCO {
 			switch arr := v.(type) {
@@ -732,4 +734,49 @@ func (s *Server) initialManifestBootstrapValues(
 		}
 	}
 	return configFilePaths, configValues, fieldValues, checkedOptions, configWarnings
+}
+
+func configSettingKey(setting runner.ConfigSetting) string {
+	if setting.Key != "" {
+		return setting.Key
+	}
+	return setting.ID
+}
+
+func settingDefault(setting runner.ConfigSetting) any {
+	if setting.Value != nil {
+		return setting.Value
+	}
+	return ""
+}
+
+// applySettingsToFields fills page fields that repeat a setting, such as the library folder on Reference
+// Genomes. The settings file wins over a value saved in the page state.
+func applySettingsToFields(manifest *runner.BundleManifest, configValues, fieldValues map[string]any) {
+	if manifest == nil {
+		return
+	}
+	fields := make(map[string]struct{})
+	var editors []runner.ControlSpec
+	for _, page := range manifest.Pages {
+		for _, section := range page.Sections {
+			for _, ctrl := range section.Controls {
+				switch ctrl.Kind {
+				case "text", "path", "dropdown", "toggle", "hidden":
+					fields[ctrl.ID] = struct{}{}
+				case "configEditor":
+					editors = append(editors, ctrl)
+				}
+			}
+		}
+	}
+	for _, editor := range editors {
+		for _, setting := range editor.Settings {
+			for _, id := range []string{configSettingKey(setting), setting.ID} {
+				if _, ok := fields[id]; ok {
+					fieldValues[id] = configValues[editor.ID+"."+setting.ID]
+				}
+			}
+		}
+	}
 }
