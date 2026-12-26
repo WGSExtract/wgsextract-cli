@@ -12,8 +12,9 @@ from collections.abc import Sequence
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from scripts.ci_github import GhApiError, gh_api_bytes, gh_api_object
 
@@ -32,11 +33,17 @@ class Accounting(TypedDict):
     prompt_histogram: dict[int | str, int]
 
 
+class CallCoverage(TypedDict):
+    calendar_zone: str
+    calls_by_date: dict[str, int]
+
+
 class Collection(TypedDict):
     start_utc: str
     end_utc_exclusive: str
     session_hashes: list[str]
     roles: dict[str, Accounting]
+    call_coverage: NotRequired[CallCoverage]
 
 
 def _belongs(repo: str | None, cwd: str | None) -> bool:
@@ -66,11 +73,23 @@ def _timestamp(value: str) -> datetime:
     return result.astimezone(timezone.utc)
 
 
-def collect(store: Path, start: datetime, end: datetime) -> Collection:
+def collect(
+    store: Path, start: datetime, end: datetime, calendar_zone: str = "UTC"
+) -> Collection:
     """Collect a half-open interval of call-level metadata from one read-only store."""
     if end <= start:
         raise ValueError("end must be later than start")
     start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    try:
+        zone = timezone.utc if calendar_zone == "UTC" else ZoneInfo(calendar_zone)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"time zone data not found for {calendar_zone!r}") from exc
+    first_date = start.astimezone(zone).date()
+    last_date = (end - timedelta(microseconds=1)).astimezone(zone).date()
+    calls_by_date = {
+        (first_date + timedelta(days=offset)).isoformat(): 0
+        for offset in range((last_date - first_date).days + 1)
+    }
     # Use coarse indexed bounds, then compare actual timestamps across precisions.
     first_day = start.date().isoformat()
     after_last_day = (end.date() + timedelta(days=1)).isoformat()
@@ -92,8 +111,10 @@ def collect(store: Path, start: datetime, end: datetime) -> Collection:
                    WHERE session_id = ? AND created_at >= ? AND created_at < ?""",
                 (sid, first_day, after_last_day),
             ):
-                if not start <= _timestamp(stamp) < end:
+                at = _timestamp(stamp)
+                if not start <= at < end:
                     continue
+                calls_by_date[at.astimezone(zone).date().isoformat()] += 1
                 hashes.add(hashlib.sha256(sid.encode()).hexdigest()[:20])
                 role = "subagent" if initiator == "sub-agent" or parent else "root"
                 for group in (roles["all"], roles[role]):
@@ -111,6 +132,10 @@ def collect(store: Path, start: datetime, end: datetime) -> Collection:
         "end_utc_exclusive": end.isoformat(),
         "session_hashes": sorted(hashes),
         "roles": roles,
+        "call_coverage": {
+            "calendar_zone": calendar_zone,
+            "calls_by_date": calls_by_date,
+        },
     }
 
 
@@ -208,6 +233,7 @@ def summarize(
         "start_utc": start,
         "end_utc_exclusive": end,
         "repo_merges": merges,
+        "call_coverage_by_collection": [host.get("call_coverage") for host in hosts],
         "roles": roles,
     }
 
@@ -227,6 +253,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     collector.add_argument(
         "--end", required=True, help="exclusive timestamp with UTC offset"
     )
+    collector.add_argument(
+        "--calendar-zone",
+        default="UTC",
+        help="time zone for daily call counts, e.g. America/Los_Angeles (default: UTC)",
+    )
     summary = commands.add_parser(
         "summarize",
         help="pool host metadata and fetch the merge count from GitHub by default",
@@ -240,7 +271,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         result = (
-            collect(args.store, _timestamp(args.start), _timestamp(args.end))
+            collect(
+                args.store,
+                _timestamp(args.start),
+                _timestamp(args.end),
+                args.calendar_zone,
+            )
             if args.command == "collect"
             else summarize(
                 [

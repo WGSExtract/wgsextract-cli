@@ -1032,15 +1032,19 @@ Keep each change small and state how you'll verify it. Most problems show up whe
 
 Run the collector on each host for the same half-open interval. Use local-week
 boundaries with the UTC offset at each endpoint (which can differ across a
-daylight-saving change). Keep the output in the ignored `out/` directory:
+daylight-saving change). Set `--calendar-zone` to the week's time zone for
+the daily counts; it does not change the collection bounds. Keep the output
+in the ignored `out/` directory:
 
 ```sh
 mkdir -p out/efficiency
 python -m scripts.agent_workflow_usage collect \
   --start 2026-11-16T00:00:00-08:00 --end 2026-11-23T00:00:00-08:00 \
+  --calendar-zone America/Los_Angeles \
   > out/efficiency/host-a.json
 python -m scripts.agent_workflow_usage summarize \
-  out/efficiency/host-a.json out/efficiency/host-b.json
+  out/efficiency/host-a.json out/efficiency/host-b.json \
+  > out/efficiency/week-summary.json
 ```
 
 `summarize` uses `gh` to ask GitHub for **all** repository PRs merged in the
@@ -1051,8 +1055,13 @@ pass `--merges` with a previously verified count for those exact bounds.
 not prompts or transcripts. Tokens include cached prompt plus output; root
 and subagent are role proxies. The token total sums the available counts.
 The token rate is `null` if any call in that role lacks a prompt or output
-count; the summary reports both missing counts. Record missing hosts or days
-rather than treating missing records as zero activity.
+count; the summary reports both missing counts. `call_coverage_by_collection`
+lists daily counts in input file order (`null` for older files without daily
+counts). Zero means no retained repository calls were found, not that the
+host was idle; a nonzero count does not prove the records for that day are
+complete. Check those counts and record any missing hosts or days before
+comparing weeks. Pooled rates describe the retained calls, not activity from
+hosts or days without records.
 
 #### Operational metrics for the same Pacific week
 
