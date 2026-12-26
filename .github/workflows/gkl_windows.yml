@@ -2,6 +2,11 @@ name: GKL native Windows
 
 on:
   workflow_dispatch:
+    inputs:
+      windows_tools_profile:
+        description: Use the Windows Tools build flags and compiler cache for GKL only.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,16 +28,33 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libgomp
+          install: ${{ !inputs.windows_tools_profile && 'make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libgomp' || '' }}
+      - name: Install Windows Tools build packages
+        if: inputs.windows_tools_profile
+        shell: msys2 {0}
+        run: |
+          set -eo pipefail
+          grep -v '^#' packaging/windows/msys2-packages.txt | xargs pacman -S --needed --noconfirm --noprogressbar
+          pacman -S --needed --noconfirm --noprogressbar mingw-w64-ucrt-x86_64-ccache
       - uses: ./.github/actions/setup-pixi
         with:
           install: "false"
+      - uses: ./.github/actions/compiler-cache
+        if: inputs.windows_tools_profile
+        with:
+          scope: windows-tools
+          recipe: ${{ hashFiles('packaging/windows/**', 'native/bwa/**', '.github/workflows/windows_tools.yml') }}
+          compiler: ${{ steps.msys2.outputs.msys2-location }}/ucrt64/bin/gcc.exe
+          executable: ${{ steps.msys2.outputs.msys2-location }}/ucrt64/bin/ccache.exe
       - name: Build static JNI kernels
         shell: pwsh
         env:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+          WINDOWS_TOOLS_PROFILE: ${{ inputs.windows_tools_profile }}
         run: |
-          pixi exec --spec rattler-build==0.77.0 rattler-build build `
+          $flags = @()
+          if ($env:WINDOWS_TOOLS_PROFILE -eq 'true') { $flags = @('--experimental', '--no-build-id') }
+          pixi exec --spec rattler-build==0.77.0 rattler-build build @flags `
             --recipe-dir packaging/windows/recipes/gkl `
             --output-dir out/conda --target-platform win-64
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
