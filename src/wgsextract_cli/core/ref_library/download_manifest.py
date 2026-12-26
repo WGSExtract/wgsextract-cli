@@ -198,7 +198,7 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_after_fork)
 
 
-def _cached_file_sha256(dest: Path, cancel: CancelEvent | None) -> str:
+def cached_file_sha256(dest: Path, cancel: CancelEvent | None) -> str:
     """Return ``dest``'s SHA-256, reusing a stat-validated in-memory entry."""
     with reference_read(dest):
         lock = _HASH_LOCKS[hash(dest.resolve()) % len(_HASH_LOCKS)]
@@ -512,7 +512,7 @@ def verify_if_recorded(
     if not read_scope.may_follow(dest):
         raise WGSExtractError(f"{dest} is outside the allowed folders.")
     actual = (
-        _cached_file_sha256(dest, current().cancel)
+        cached_file_sha256(dest, current().cancel)
         if actual_sha256 is None
         else actual_sha256
     )

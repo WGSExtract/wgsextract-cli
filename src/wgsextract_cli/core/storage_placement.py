@@ -139,7 +139,9 @@ _LOCAL_NOTIFICATIONS = _LOCAL_CHANGE_TIMES | {"exfat", "hfs", "msdos", "vfat"}
 
 def local_write_notifications(path: Path) -> bool:
     """Local watches cannot observe a write made on a remote server."""
-    return _filesystem(PurePosixPath(path), _mount_types()) in _LOCAL_NOTIFICATIONS
+    # macOS watches rely on exFAT's file times; see download_watch.
+    known = {"exfat"} if sys.platform == "darwin" else _LOCAL_NOTIFICATIONS
+    return _filesystem(PurePosixPath(path), _mount_types()) in known
 
 
 def reliable_change_times(paths: Iterable[Path]) -> bool:

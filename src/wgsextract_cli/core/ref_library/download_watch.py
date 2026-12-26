@@ -1,11 +1,13 @@
 """Watch a local download whose timestamps can miss a rewrite."""
 
 import ctypes
+import mmap
 import os
 import select
 import signal
 import stat
 import sys
+import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -15,8 +17,8 @@ from wgsextract_cli.core import storage_placement
 
 @contextmanager
 def _watch_target(path: Path | str, device: int, inode: int) -> Iterator[int]:
-    if sys.platform != "linux":
-        raise OSError("Download write watches require Linux")
+    if sys.platform != "linux" and sys.platform != "darwin":
+        raise OSError("Download write watches require Linux or macOS")
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     try:
         info = os.fstat(fd)
@@ -33,8 +35,11 @@ def _watch_target(path: Path | str, device: int, inode: int) -> Iterator[int]:
 def can_reuse_watched(path: str, device: int, inode: int) -> bool:
     """Probe for writable handles (including mappings), then let the caller
     poll the watch for writes or writer closes since hashing began."""
+    if sys.platform == "darwin":
+        # Leases need an Apple entitlement. The macOS watch checks for mapped
+        # writes itself.
+        return True
     if sys.platform != "linux":
-        # macOS vnode notifications alone miss writes through live mappings.
         return False
     import fcntl
 
@@ -53,6 +58,8 @@ def watch_writes(
     path: Path, resources: ExitStack, *, device: int, inode: int
 ) -> Callable[[], bool] | None:
     """Return a dirty check. Any event, including queue overflow, means rehash."""
+    if sys.platform == "darwin":
+        return _watch_macos_writes(path, resources, device, inode)
     if sys.platform != "linux" or not storage_placement.local_write_notifications(path):
         return None
     try:
@@ -74,3 +81,108 @@ def watch_writes(
             return lambda: bool(poll.poll(0))
     except (AttributeError, OSError):
         return None
+
+
+def _flush_mapped_writes(fd: int, size: int) -> None:
+    """Make writes through any process's mapping of ``fd`` update its times.
+
+    macOS sends no event for such a write until its page is written back.
+    msync writes back every process's dirty pages but skips pages already being
+    written; fsync waits for those.
+    """
+    if sys.platform == "darwin" and size:
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.mmap.restype = ctypes.c_void_p
+        libc.mmap.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int64,
+        ]
+        libc.msync.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+        libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        # Python's mmap.flush() does nothing for a read-only mapping.
+        address = libc.mmap(None, size, mmap.PROT_READ, mmap.MAP_SHARED, fd, 0)
+        if address == ctypes.c_void_p(-1).value:
+            raise OSError(ctypes.get_errno(), "Cannot map download")
+        try:
+            if libc.msync(address, size, 0x10):  # MS_SYNC
+                raise OSError(ctypes.get_errno(), "Cannot sync download")
+        finally:
+            libc.munmap(address, size)
+    os.fsync(fd)
+
+
+def _times_settled(mtime_ns: int) -> bool:
+    """Whether any write from now on must give the file a different time.
+
+    exFAT keeps times in 10 ms steps, or 2 s steps where the driver omits the
+    finer field.
+    """
+    step = 2 * 10**9 if mtime_ns % 10**9 == 0 else 20_000_000
+    return time.time_ns() - mtime_ns > step
+
+
+def _watch_macos_writes(
+    path: Path, resources: ExitStack, device: int, inode: int
+) -> Callable[[], bool] | None:
+    # Darwin 25 is macOS 26, the oldest release this is tested on.
+    if (
+        sys.platform != "darwin"
+        or int(os.uname().release.split(".")[0]) < 25
+        or not storage_placement.local_write_notifications(path)
+    ):
+        return None
+
+    def flushed_state() -> tuple[int, ...]:
+        with _watch_target(path, device, inode) as fd:
+            _flush_mapped_writes(fd, os.fstat(fd).st_size)
+            return file_state(fd)
+
+    def file_state(fd: int) -> tuple[int, ...]:
+        info = os.fstat(fd)
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+
+    try:
+        # An event-only descriptor lets the user eject the drive.
+        watched = os.open(path, os.O_EVTONLY | os.O_NOFOLLOW)
+        resources.callback(os.close, watched)
+        queue = select.kqueue()
+        resources.callback(queue.close)
+        events = select.kevent(
+            watched,
+            select.KQ_FILTER_VNODE,
+            select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+            select.KQ_NOTE_WRITE
+            | select.KQ_NOTE_EXTEND
+            | select.KQ_NOTE_ATTRIB
+            | select.KQ_NOTE_DELETE
+            | select.KQ_NOTE_RENAME
+            | select.KQ_NOTE_REVOKE,
+        )
+        queue.control([events], 0)
+        before = flushed_state()
+        if file_state(watched) != before or not _times_settled(before[3]):
+            return None
+        # Hashing has not started, so it reads whatever these events describe.
+        queue.control([], 1, 0)
+    except OSError:
+        return None
+
+    def dirty() -> bool:
+        # Poll last: an event reveals a write whose time was then restored.
+        return (
+            flushed_state() != before
+            or file_state(watched) != before
+            or bool(queue.control([], 1, 0))
+        )
+
+    return dirty

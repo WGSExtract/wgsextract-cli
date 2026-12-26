@@ -657,6 +657,7 @@ def test_weak_mount_full_checks_once_per_run(reference, monkeypatch, caplog):
         return digest(path, *args)
 
     monkeypatch.setattr(mmi, "file_digest", observed)
+    monkeypatch.setattr(mmi, "cached_file_sha256", lambda p, c: observed(p, c)[0])
     with caplog.at_level("INFO"):
         for _ in range(2):
             saved = mmi.select_index(str(reference), "map-ont")
@@ -665,6 +666,30 @@ def test_weak_mount_full_checks_once_per_run(reference, monkeypatch, caplog):
                 saved.require_current(str(reference))
     assert checks == [reference, index, reference, index]
     assert "Verifying minimap2 index" in caplog.text
+
+
+def test_index_check_shares_the_reference_digest_until_forced(reference, monkeypatch):
+    from wgsextract_cli.core.alignment import minimap2_index as mmi
+    from wgsextract_cli.core.ref_library import download_manifest
+
+    build(reference)
+    monkeypatch.setattr(mmi, "reliable_change_times", lambda paths: False)
+    monkeypatch.setattr(download_manifest, "reliable_change_times", lambda paths: True)
+    download_manifest.clear_digest_cache()
+    digest = mmi.file_digest
+    checks = []
+
+    def observed(path, *args, **kwargs):
+        checks.append(path)
+        return digest(path, *args, **kwargs)
+
+    monkeypatch.setattr(mmi, "file_digest", observed)
+    monkeypatch.setattr(download_manifest, "file_digest", observed)
+    download_manifest.cached_file_sha256(reference, None)
+    saved = mmi.select_index(str(reference), "map-ont")
+    assert checks.count(reference) == 1
+    assert saved.current(str(reference), force=True)
+    assert checks.count(reference) == 2
 
 
 def test_index_without_modification_time_falls_back(reference, monkeypatch, caplog):
