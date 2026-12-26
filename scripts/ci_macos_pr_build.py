@@ -26,8 +26,10 @@ def expand(value: str) -> str:
     return value
 
 
-def setup_commands(action: str, options: dict[str, str]) -> list[str]:
-    if action in {"actions/checkout", "./.github/actions/rust-cache"}:
+def setup_commands(action: str, options: dict[str, str | bool]) -> list[str]:
+    if action == "./.github/actions/rust-cache":
+        return []
+    if action == "actions/checkout" and options == {"persist-credentials": False}:
         return []
     if action == "./.github/actions/setup-pixi":
         if options == {"install": "false"}:
@@ -101,6 +103,24 @@ def run_step(
                 env["PATH"] = line + os.pathsep + env["PATH"]
 
 
+def rustup_proxies(rustup: Path) -> Path:
+    # Rustup installs its proxies as hard links or symlinks to itself. Homebrew
+    # keeps them in its keg, behind shell wrappers and the separate rust formula.
+    keg = rustup.resolve().parent.parent / "libexec/bin"
+    for directory in (rustup.parent, keg):
+        installed = directory / "rustup"
+        if all(
+            (proxy := directory / name).is_file()
+            and installed.is_file()
+            and proxy.samefile(installed)
+            for name in ("cargo", "rustc")
+        ):
+            return directory
+    raise ValueError(
+        f"Tauri requires rustup proxies; expected cargo and rustc in {rustup.parent}"
+    )
+
+
 def prepare_gui_tools(workflow: str, root: Path, env: dict[str, str]) -> None:
     path = env["PATH"]
     if workflow == "gui-rust":
@@ -108,12 +128,7 @@ def prepare_gui_tools(workflow: str, root: Path, env: dict[str, str]) -> None:
         rustup = shutil.which("rustup", path=f"{cargo}{os.pathsep}{path}")
         if not rustup:
             raise ValueError("Tauri requires rustup with the cargo and rustc proxies")
-        rustup_dir = Path(rustup).parent
-        # Rustup installs its proxies as hard links or symlinks to itself.
-        for name in ("cargo", "rustc"):
-            proxy = rustup_dir / name
-            if not proxy.is_file() or not proxy.samefile(rustup):
-                raise ValueError(f"Tauri requires rustup proxies; expected {proxy}")
+        rustup_dir = rustup_proxies(Path(rustup))
         env.update(
             PATH=f"{rustup_dir}{os.pathsep}{path}",
             RUSTUP_TOOLCHAIN="stable",
@@ -215,7 +230,13 @@ def run_build(sha: str, workflow: str) -> str:
     # No ignored outputs from an earlier layer; dev setup may install Git hooks.
     with tempfile.TemporaryDirectory(dir=output) as work:
         root = Path(work) / "repo"
-        git("clone", "--quiet", "--no-checkout", "--local", ".", str(root))
+        # As actions/checkout: one commit and no tags. A release tag from the
+        # worker's repository makes the app build and test as a release.
+        git("init", "--quiet", str(root))
+        git(
+            *("-C", str(root), "fetch", "--quiet", "--depth=1", "--no-tags"),
+            *(git("rev-parse", "--show-toplevel"), sha),
+        )
         git("-C", str(root), "checkout", "--quiet", "--detach", sha)
         evidence = run_steps(root, workflow)
         if git("-C", str(root), "rev-parse", "HEAD") != sha:

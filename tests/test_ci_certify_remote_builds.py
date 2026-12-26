@@ -95,6 +95,37 @@ def test_mac_build_publishes_only_bound_evidence(
     assert locks == ["lock", "unlock"]
 
 
+@pytest.mark.parametrize("moved_pr", [False, True])
+def test_refused_build_leaves_the_other_requested_builds_certifiable(
+    remote_pr: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    moved_pr: bool,
+) -> None:
+    # The worker answers for mimalloc only, so glimpse2 fails its layer binding.
+    statuses, locks = transport(
+        monkeypatch,
+        remote_pr,
+        layer="macos/mimalloc/build",
+        result_extra={"artifact": "ac" * 32},
+        moved_pr=moved_pr,
+    )
+    message = "HEAD is not the pushed" if moved_pr else "not certified: glimpse2$"
+    with pytest.raises(ValueError, match=message):
+        certify_builds(remote_pr, ["glimpse2", "mimalloc"])
+    refused = [
+        ("local-ci/macos/glimpse2/build-arm64", "pending"),
+        ("local-ci/macos/glimpse2/build-arm64", "error"),
+    ]
+    certified = [
+        ("local-ci/macos/mimalloc/build", "pending"),
+        ("local-ci/macos/mimalloc/build", "success"),
+    ]
+    assert [(s["context"], s["state"]) for s in statuses] == (
+        refused if moved_pr else refused + certified
+    )
+    assert locks == ["lock", "unlock"]
+
+
 @pytest.mark.parametrize(
     "changed",
     [
