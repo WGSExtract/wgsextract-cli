@@ -3374,6 +3374,203 @@ def test_2292_packaged_asset_deleted_file_fails_open(tmp_path: Path) -> None:
     )
 
 
+_CHILD_COMMAND_STUBS = {
+    "src/wgsextract_cli/core/online_only.py": "def child_args(): return []\n",
+    "src/wgsextract_cli/core/config.py": "def config_args(**_): return []\n",
+    "src/wgsextract_cli/core/utils.py": "def run_command(*_, **__): return None\n",
+    "src/wgsextract_cli/core/workspace_activity.py": (
+        "def forward_workspace_admission(command): return command\n"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("body", "helper_edit", "selected"),
+    [
+        ('run_child_command("reads", args, keep_awake=None)', None, False),
+        # The helper runs the command, so changing the arguments first, or
+        # passing them from elsewhere, still starts "reads".
+        ('args.insert(0, "vcf"); run_child_command("reads", args)', None, False),
+        ("run_child_command(args[0], args)", None, True),
+        ("run_child_command(*args)", None, True),
+        ("run_child_command(group=args[0], args=args)", None, True),
+        ("(run_child_command,)[0](*args)", None, True),
+        (
+            'run_child_command("reads", args); run_child_command(args[0], [])',
+            None,
+            True,
+        ),
+        ('run_child_command("help", args)', None, True),
+        (
+            'run_child_command("reads", args)',
+            (
+                "                group,\n                *args,\n",
+                "                *args,\n                group,\n",
+            ),
+            True,
+        ),
+        (
+            'run_child_command("reads", args)',
+            ("    return run_command(", "    args = ['vcf']\n    return run_command("),
+            True,
+        ),
+        (
+            'run_child_command("reads", args)',
+            (
+                "from collections.abc import Sequence\n",
+                "from collections.abc import Sequence\nfrom os import system as run_command\n",
+            ),
+            True,
+        ),
+    ],
+)
+def test_2606_child_command_selects_the_group_it_runs(
+    tmp_path: Path, body: str, helper_edit: tuple[str, str] | None, selected: bool
+) -> None:
+    helper = "src/wgsextract_cli/core/child_command.py"
+    source = (ROOT / helper).read_text(encoding="utf-8")
+    if helper_edit is not None:
+        assert source.count(helper_edit[0]) == 1
+        source = source.replace(*helper_edit)
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            helper: source,
+            **_CHILD_COMMAND_STUBS,
+            "src/wgsextract_cli/commands/ancestry.py": (
+                "from wgsextract_cli.core.child_command import run_child_command\n"
+                f"def run(args):\n    {body}\n"
+            ),
+            "tests/test_step.py": "from wgsextract_cli.commands import ancestry\n",
+        },
+    )
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_step.py"
+    ]
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == (
+        ["tests/test_step.py"] if selected else []
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "selected"),
+    [
+        (
+            'patch("wgsextract_cli.core.child_command.run_command", print)\n'
+            "from wgsextract_cli.commands import ancestry\n",
+            False,
+        ),
+        (
+            'patch("wgsextract_cli.core.child_command.sys", print)\n'
+            "from wgsextract_cli.commands import ancestry\n",
+            True,
+        ),
+        ("from wgsextract_cli.core import child_command\n", True),
+        ("import wgsextract_cli.core.child_command as child\n", True),
+        (
+            "from wgsextract_cli.commands.ancestry import run_child_command\n"
+            "def test(args): run_child_command(args[0], [])\n",
+            True,
+        ),
+    ],
+)
+def test_2606_child_command_reached_another_way_selects_every_group(
+    tmp_path: Path, source: str, selected: bool
+) -> None:
+    helper = "src/wgsextract_cli/core/child_command.py"
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            helper: (ROOT / helper).read_text(encoding="utf-8"),
+            **_CHILD_COMMAND_STUBS,
+            "src/wgsextract_cli/commands/ancestry.py": (
+                "from wgsextract_cli.core.child_command import run_child_command\n"
+                'def run(args): run_child_command("reads", args)\n'
+            ),
+            "tests/test_step.py": f"from unittest.mock import patch\n{source}",
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == (
+        ["tests/test_step.py"] if selected else []
+    )
+
+
+def test_2606_empty_child_command_module_selects_every_group(tmp_path: Path) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "src/wgsextract_cli/core/child_command.py": "",
+            "tests/test_step.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test(): run_wgsextract("reads")\n'
+            ),
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_step.py"
+    ]
+
+
+def test_2606_annotation_chain_starts_only_annotate_commands() -> None:
+    graph = import_graph(ROOT)
+    assert graph.lazy_cli_verified
+    chain = "wgsextract_cli.commands.annotate.chain"
+    assert graph.module_cli_groups[chain] == {"annotate"}
+
+
+@pytest.mark.parametrize(
+    ("statement", "selected"),
+    [
+        ("from importlib.resources import files", False),
+        ("from importlib.resources import files, import_module", True),
+        ("from importlib import resources", True),
+        ("import importlib.resources", True),
+        ('from importlib.resources import files; files("wgsextract_cli.main")', True),
+    ],
+)
+def test_2606_package_data_readers_keep_the_command_group(
+    tmp_path: Path, statement: str, selected: bool
+) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_data.py": (
+                f"{statement}\n"
+                "from tests.cli_helpers import run_wgsextract\n"
+                'def test(): run_wgsextract("reads")\n'
+            )
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == (
+        ["tests/test_data.py"] if selected else []
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "selected"),
+    [
+        ('"--config", path, "--version"', False),
+        ('"--config", path, "--version", *path', True),
+        ('"--config", "--version"', True),
+    ],
+)
+def test_2606_version_after_global_options_runs_no_command(
+    tmp_path: Path, argv: str, selected: bool
+) -> None:
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/test_version.py": (
+                "from tests.cli_helpers import run_wgsextract\n"
+                f"def test(path): run_wgsextract({argv})\n"
+            )
+        },
+    )
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == (
+        ["tests/test_version.py"] if selected else []
+    )
+
+
 def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
     tmp_path: Path,
 ) -> None:

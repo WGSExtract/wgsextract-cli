@@ -18,7 +18,6 @@ from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_tools
 from tests.reference_fixture_helpers import reference_for_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.commands.annotate import chain as chain_mod
 from wgsextract_cli.core import process_registry, utils
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.workspace_activity import WORKSPACE_LEASE_ARGUMENT
@@ -134,7 +133,9 @@ def _in_process_chain_cadd(
             kwargs["env"] = dict(os.environ)
         return real_run_command(command, **kwargs)
 
-    monkeypatch.setattr(chain_mod, "run_command", _chain_run_command)
+    monkeypatch.setattr(
+        "wgsextract_cli.core.child_command.run_command", _chain_run_command
+    )
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
 
 

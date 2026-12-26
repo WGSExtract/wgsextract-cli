@@ -24,6 +24,7 @@ from scripts._ci_select_constants import (
     _GLOBAL_VALUE_FLAGS,
     _SAFE_PARSER_NON_BUILDER_EXPORTS,
     APP_PREFIX,
+    CHILD_COMMAND,
     CLI_HELPERS,
     CLI_MAIN,
     CLI_PARSER,
@@ -190,7 +191,7 @@ def _extract_argv_group(elts: Sequence[ast.AST]) -> str | None:
         if token in _GLOBAL_BOOL_FLAGS:
             idx += 1
             continue
-        if token in {"--version", "-V"} and idx == 0 and len(elts) == 1:
+        if token in {"--version", "-V"} and idx == len(elts) - 1:
             return ""
         if token.startswith("-"):
             return None
@@ -831,7 +832,12 @@ def _scan_cli_groups_inner(
                 node.module == "importlib"
                 or (node.module is not None and node.module.startswith("importlib."))
             ):
-                return None
+                # files() imports only its anchor package, which runs no command;
+                # a CLI module named as the anchor is still rejected below.
+                if node.module != "importlib.resources" or any(
+                    alias.name not in {"files", "as_file"} for alias in node.names
+                ):
+                    return None
         elif isinstance(node, ast.Name) and node.id in all_dyn_names:
             return None
         elif isinstance(node, ast.Attribute) and node.attr in {
@@ -906,7 +912,7 @@ def _scan_cli_groups_inner(
         if isinstance(node, ast.Import):
             for alias in node.names:
                 target = CLI_HELPERS if alias.name == "cli_helpers" else alias.name
-                if target in _CLI_ALWAYS_ALL_BOUNDARY:
+                if target in _CLI_ALWAYS_ALL_BOUNDARY or target == CHILD_COMMAND:
                     return None
                 if target in {
                     CLI_HELPERS,
@@ -945,8 +951,16 @@ def _scan_cli_groups_inner(
                 return None
             for alias in node.names:
                 full = f"{prefix}.{alias.name}" if prefix else alias.name
-                if full in _CLI_ALWAYS_ALL_BOUNDARY:
+                if full in _CLI_ALWAYS_ALL_BOUNDARY or full == CHILD_COMMAND:
                     return None
+                if prefix == CHILD_COMMAND:
+                    touched_boundary = True
+                    verified_boundaries.add(prefix)
+                    if alias.name != "run_child_command" or not bind_func(
+                        alias.asname or alias.name, "run_child_command"
+                    ):
+                        return None
+                    continue
                 if prefix in {
                     CLI_HELPERS,
                     CLI_MAIN,
@@ -1570,6 +1584,11 @@ def _scan_cli_groups_inner(
             return _extract_groups_from_elts(
                 elts, parents, safe_argv_loads, pytest_aliases
             )
+        if kind == "run_child_command":
+            # The helper runs the command itself, so its later arguments can't
+            # change which group the first one names.
+            group = _extract_argv_group(call.args[:1])
+            return None if group is None else {group} - {""}
         if kind == "get_cli_command":
             return verify_get_cli_command_use(call)
         if kind == "build_parser":
@@ -1770,6 +1789,12 @@ def _scan_cli_groups_inner(
             if hits_always:
                 return None
             if val == CLI_PARSER or val.startswith(CLI_PARSER + "."):
+                return None
+            if val == f"{CHILD_COMMAND}.run_command":
+                # A test replacing the runner behind the helper starts nothing.
+                touched_boundary = True
+                verified_boundaries.add(CHILD_COMMAND)
+            elif val == CHILD_COMMAND or val.startswith(CHILD_COMMAND + "."):
                 return None
             if val == CLI_MAIN or val.startswith(CLI_MAIN + "."):
                 touched_boundary = True

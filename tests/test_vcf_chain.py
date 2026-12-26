@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +34,6 @@ from tests.vcf_pipeline_helpers import (
     install_cached_build_parser,
     run_cli_in_process,
 )
-from wgsextract_cli.commands.annotate import chain as chain_mod
 from wgsextract_cli.commands.tools.needs import check_command
 from wgsextract_cli.core import stop
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -85,7 +85,7 @@ def _chain_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(autouse=True)
 def _in_process_chain_children(
     monkeypatch: pytest.MonkeyPatch, _chain_xdg_cache: Path
-) -> None:
+) -> Callable[..., Any]:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_chain_xdg_cache))
     install_tool_version_cache(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
@@ -105,7 +105,10 @@ def _in_process_chain_children(
             return subprocess.CompletedProcess(command, code, out, err)
         return run_command(command, **kwargs)
 
-    monkeypatch.setattr(chain_mod, "run_command", run_step_command)
+    monkeypatch.setattr(
+        "wgsextract_cli.core.child_command.run_command", run_step_command
+    )
+    return run_step_command
 
 
 def _run_chain_cli(args: list[str]) -> tuple[int, str, str]:
@@ -784,14 +787,14 @@ def test_1887_partial_publish_cannot_replace_the_failed_track(
 
 
 def test_in_process_nested_main_preserves_parent_stop_checkpoints(
-    tmp_path: Path,
+    tmp_path: Path, _in_process_chain_children: Callable[..., Any]
 ) -> None:
     config = tmp_path / "config.toml"
     config.write_text(state_directory_setting(tmp_path), encoding="utf-8")
     assert not stop.checkpoints_enabled()
     with stop.signal_handlers():
         assert stop.checkpoints_enabled()
-        result = chain_mod.run_command(
+        result = _in_process_chain_children(
             [
                 sys.executable,
                 "-m",
