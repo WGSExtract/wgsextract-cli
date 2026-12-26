@@ -77,6 +77,8 @@ class WorkflowRunParams(Params):
         None,
         help="My Genomes library entry ID whose alignment and VCF files serve "
         "as default inputs.",
+        # Entry paths are resolved in cmd_comprehensive, not checked by a server's path guard.
+        local_only=True,
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("the working folder for a batch")
