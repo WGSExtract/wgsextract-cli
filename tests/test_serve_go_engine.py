@@ -22,6 +22,7 @@ import pytest
 
 from tests.cli_helpers import get_cli_command
 from tests.home_isolation import isolated_home_env, state_directory_setting
+from tests.server_contract_validation import validate
 from wgsextract_cli.cli import parser
 from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core.file_lock import build_lock
@@ -1158,7 +1159,8 @@ def test_serve_engine_go_library_scan_import_and_suggest_e2e(
             body={"path": str(intake)},
         )
         assert st == 200, quick
-        assert "scan_id" in quick and "fingerprints" not in quick
+        validate(quick, "LibraryQuickScan")
+        assert "fingerprints" not in quick
         [proposal] = quick["entries"]
         assert proposal["files"][0]["name"] == "alice.vcf"
 
@@ -1185,6 +1187,7 @@ def test_serve_engine_go_library_scan_import_and_suggest_e2e(
                 break
             time.sleep(0.01)
         assert deep_view["state"] == "done", deep_view
+        validate(deep_view, "LibraryDeepScan")
         [deep_prop] = deep_view["plan"]["entries"]
 
         st, imported = _http_request(
@@ -1205,6 +1208,7 @@ def test_serve_engine_go_library_scan_import_and_suggest_e2e(
             },
         )
         assert st == 200, imported
+        validate(imported, "LibraryImportResult")
         assert imported["imported"]
         assert any(mygenomes.rglob("genome-config.toml"))
 

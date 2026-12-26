@@ -814,3 +814,67 @@ def test_disk_estimate_closure_and_dynamic_components() -> None:
     }
     with pytest.raises(ValueError, match="integer components"):
         gen_go_responses.render(defs, gen_go_responses.JOBS, "jobs")
+
+
+def test_library_scan_models_are_closed_and_keep_map_representation() -> None:
+    from scripts import gen_go_responses
+    from tests.server_contract_validation import _response_validator
+
+    defs = schema_defs()
+    file = {
+        "id": 0,
+        "path": "",
+        "name": "",
+        "role": "",
+        "origin": "lab",
+        "size": 0,
+        "folder": "",
+        "include": False,
+    }
+    proposal = {
+        "key": "",
+        "kind": "genome",
+        "name": "",
+        "sample_id": "",
+        "folder": "",
+        "include": False,
+        "lab_count": 0,
+        "generated_count": 0,
+        "files": [file],
+    }
+    result = {
+        "schema": "",
+        "scanned": [],
+        "layout": "auto",
+        "origin_mode": "auto",
+        "depth": "quick",
+        "entries": [proposal],
+        "singlets": [],
+    }
+    for name, valid in {
+        "LibraryScanFile": file,
+        "LibraryScanProposal": proposal,
+        "LibraryScanLimited": {"reason": "depth", "limit": 0},
+        "LibraryScanResult": result,
+        "LibraryQuickScan": {**result, "scan_id": "a" * 32},
+        "LibraryScanProgress": {"folders": 0, "entries": 0, "files": 0},
+        "LibraryImportItem": {"id": "", "name": "", "created": False, "added": []},
+    }.items():
+        validator = _response_validator(name)
+        validator.validate(valid)
+        assert not validator.is_valid({**valid, "extra": True}), name
+
+    # Optional members are pointers, so explicit false and empty values survive.
+    rendered = gen_go_responses.render(defs, gen_go_responses.JOBS, "jobs")
+    models = {
+        name: " ".join(
+            rendered.split(f"type {name} struct {{", 1)[1].split("}")[0].split()
+        )
+        for name in ("LibraryScanFile", "LibraryScanProposal")
+    }
+    assert "OnlineOnly *bool" in models["LibraryScanFile"]
+    assert "Size float64" in models["LibraryScanFile"]
+    assert "ExistingPersonID *string" in models["LibraryScanProposal"]
+    server = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
+    assert "*jobs.LibraryScanResult" in server
+    assert "[]jobs.LibraryImportItem" in server

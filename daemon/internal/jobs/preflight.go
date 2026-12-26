@@ -367,8 +367,8 @@ type LibraryScanRequest struct {
 
 // LibraryScanQuickResult is returned by RunLibraryScanQuick.
 type LibraryScanQuickResult struct {
-	Plan     map[string]any `json:"plan"`
-	Progress map[string]any `json:"progress"`
+	Plan     *LibraryScanPlan
+	Progress LibraryScanProgress
 }
 
 // LibraryImportRequest carries inputs for applying a reviewed scan plan via plan_helper.py.
@@ -385,7 +385,7 @@ type LibraryImportRequest struct {
 type LibraryScanEvaluator interface {
 	LibraryScanQuick(ctx context.Context, req LibraryScanRequest) (*LibraryScanQuickResult, error)
 	LibraryScanValidate(ctx context.Context, req LibraryScanRequest) error
-	LibraryImport(ctx context.Context, req LibraryImportRequest) (map[string]any, error)
+	LibraryImport(ctx context.Context, req LibraryImportRequest) ([]LibraryImportItem, error)
 }
 
 // RunLibraryScanQuick invokes LibraryScanQuick on eval (honoring LimitPreflightEvaluator).
@@ -441,7 +441,7 @@ func RunLibraryScanValidate(ctx context.Context, eval PreflightEvaluator, req Li
 }
 
 // RunLibraryImport invokes LibraryImport on eval (honoring LimitPreflightEvaluator).
-func RunLibraryImport(ctx context.Context, eval PreflightEvaluator, req LibraryImportRequest) (map[string]any, bool, error) {
+func RunLibraryImport(ctx context.Context, eval PreflightEvaluator, req LibraryImportRequest) ([]LibraryImportItem, bool, error) {
 	if eval == nil {
 		return nil, false, nil
 	}
@@ -2144,11 +2144,20 @@ func (e *PythonPreflightEvaluator) LibraryScanQuick(ctx context.Context, req Lib
 	if err != nil {
 		return nil, err
 	}
-	var out LibraryScanQuickResult
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid library scan response from preflight."}
+	invalid := &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid library scan response from preflight."}
+	fields, err := scanObject(raw)
+	if err != nil {
+		return nil, invalid
 	}
-	return &out, nil
+	plan, err := DecodeLibraryScanPlan(fields["plan"])
+	if err != nil {
+		return nil, invalid
+	}
+	progress, err := DecodeLibraryScanProgress(fields["progress"])
+	if err != nil {
+		return nil, invalid
+	}
+	return &LibraryScanQuickResult{Plan: plan, Progress: *progress}, nil
 }
 
 // LibraryScanValidate synchronously validates a deep scan's path and options before starting background work.
@@ -2170,7 +2179,7 @@ func (e *PythonPreflightEvaluator) LibraryScanValidate(ctx context.Context, req 
 // LibraryImport delegates validated scan-plan import to plan_helper.py.
 // Uses --library-import so retained imports up to 50,000 files are not blocked by
 // the 4 MiB default preflight stdin cap.
-func (e *PythonPreflightEvaluator) LibraryImport(ctx context.Context, req LibraryImportRequest) (map[string]any, error) {
+func (e *PythonPreflightEvaluator) LibraryImport(ctx context.Context, req LibraryImportRequest) ([]LibraryImportItem, error) {
 	payload := map[string]any{
 		"action":           preflightActionLibraryImport,
 		"plan":             req.Plan,
@@ -2188,11 +2197,16 @@ func (e *PythonPreflightEvaluator) LibraryImport(ctx context.Context, req Librar
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid library import response from preflight."}
+	invalid := &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid library import response from preflight."}
+	fields, err := scanObject(raw)
+	if err != nil {
+		return nil, invalid
 	}
-	return out, nil
+	imported, err := decodeLibraryImportItems(fields["imported"])
+	if err != nil {
+		return nil, invalid
+	}
+	return imported, nil
 }
 
 type invokeOptions struct {
