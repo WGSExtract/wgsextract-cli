@@ -1323,7 +1323,10 @@ On top of the selection, `scripts/ci_test_cache.py` (#915, Bazel-style test
 result cache) skips a PR's test files whose **exact dependency hash** already
 passed. A test file's hash covers:
 
-- every tracked file whose change would make `select_tests` pick it (its
+- every tracked non-Python file, hashed once for all tests. This includes
+  Markdown such as `docs/installation.md` and files read through paths a
+  test builds at runtime, even when the selector cannot identify the reader;
+- every tracked Python file whose change would make `select_tests` pick it (its
   import closure, conftest dependencies and declared file inputs, evaluated
   one file at a time with the selector itself);
 - every file whose change makes the selector fall back to `all` (`pixi.lock`,

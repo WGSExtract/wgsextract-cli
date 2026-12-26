@@ -1,10 +1,9 @@
 """Per-test-file result cache keyed on dependency hashes (#915, test result cache).
 
-A test file's hash covers exactly the tracked files whose change would make
-``select_tests`` pick it, plus every file whose change makes the selector fall
-back to the full suite, plus the CI execution context. So two checkouts with
-the same hash differ only in files the selector would not run that test for;
-skipping on an exact hash match is never less safe than #914's selection.
+Each test hash covers all tracked non-Python files, its selector-linked Python
+dependencies, files that select the full suite and the CI execution context.
+Data reads can bypass the selector, for example when a test builds a path at
+runtime or reads Markdown that normally runs only the docs checks.
 Manifests only list hashes that passed. A lookup is exact set membership, so
 restoring an older or unrelated manifest can cause a re-run, never a false skip.
 """
@@ -112,16 +111,15 @@ def fingerprint(job: str, *, repository: Path = ROOT) -> Fingerprint:
     """Hash everything each collected test file depends on."""
     root = repository.resolve()
     files = tracked_files(root)
-    shared: set[str] = {
-        path
-        for path in files
-        if any(
-            path == prefix or prefix.endswith("/") and path.startswith(prefix)
-            for prefix in EXECUTION_INPUTS
-        )
-    }
+    shared: set[str] = set()
     dependencies: defaultdict[str, set[str]] = defaultdict(set)
     for path in files:
+        if not path.endswith(".py") or any(
+            path == prefix or prefix.endswith("/") and path.startswith(prefix)
+            for prefix in EXECUTION_INPUTS
+        ):
+            shared.add(path)
+            continue
         selection = select_tests([path], repository=root)
         if selection == "all":
             shared.add(path)
