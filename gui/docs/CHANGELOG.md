@@ -5,6 +5,411 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 
+## [0.18.0] - 2026-12-26
+
+### Added
+- Translated segment comparison operation and field labels in English, German,
+  French and Brazilian Portuguese, including the second single-sample VCF input.
+- The mtDNA haplogroup tool has a "Closest published mitogenomes" option, with
+  labels in English, German, French and Brazilian Portuguese.
+- Added `hFASTA` (`.hfna` / `.hfna.gz` / `.hfna.bgz`) recognition across the
+  Go daemon library scanner and New UI, including tinted `hFASTA` file pills,
+  storage breakdown categorization, File Detail inspection card with unread
+  (N) base counts, and Person/Library file summaries
+  ([#2779, hFASTA format for mtDNA and chrY](https://github.com/WGSExtract/wgsextract-cli/issues/2779)).
+- New UI Learn lessons include an interactive read-support illustration. Adjust
+  reference and alternate read counts to compare illustrative genotypes, with
+  keyboard controls and text descriptions.
+- Compare whole-genome, exome and low-pass sequencing in an interactive
+  depth-versus-breadth illustration, with text descriptions of target depth
+  and genome-wide breadth.
+- Added a 2-row reference-aligned cFASTA track (`.cfa`, `.cfa.gz`, `.bfa`, `.bfa.gz`)
+  with purple insertion markers and click popups to the built-in IGV Genome Viewer,
+  plus active My Genomes library entry preselection in Classic UI
+  ([#2883, Make cFASTA work Part 1](https://github.com/WGSExtract/wgsextract-cli/issues/2883)).
+- Added **Allowed Folders** management to Classic UI Settings, direct folder selection
+  with automatic root allowance, and an **Allow access only** option in both UIs
+  ([#2883, Make cFASTA work Part 1](https://github.com/WGSExtract/wgsextract-cli/issues/2883)).
+- Added **Repair Delly VCF** and optional merged VCF filename to Classic UI
+  **VCF Management**, and added gVCF support to the **yFull** pane
+  ([#2883, Make cFASTA work Part 1](https://github.com/WGSExtract/wgsextract-cli/issues/2883)).
+- Open attached report screenshots full size from their thumbnail or filename, with previous and next controls.
+- Report issue in the sidebar now opens a panel over the current page, with a screen capture started before it opens and an editable page route in the description. The full-page report remains available from its direct link and desktop menu.
+- Coverage results, person coverage cards and alignment file pages now share a
+  sequencing details panel. It shows saved sequencer estimates, read length and
+  layout, insert size, read segments, gigabases, reference N bases, depth,
+  coverage, duplicate marking and quality binning when available. Sex estimates
+  appear on results and file pages; the person page keeps its existing sex card.
+  Missing values stay hidden; displaying these details does not run file analysis.
+- Add an **Ideogram** toggle button after **Snapshot** in the IGV Genome Viewer,
+  render an unbanded chromosome overview bar even when cytobands are absent, and
+  show cytoband hover tooltips when cytobands are installed and the ideogram is
+  visible ([#2940](https://github.com/WGSExtract/wgsextract-cli/pull/2940)).
+- Add a track toggle bar above the IGV canvas to show or hide individual tracks
+  in place and a **+ Add track** modal to append BAM, CRAM, VCF/gVCF, cFASTA,
+  BED, bedGraph, or bigWig tracks live from available local libraries
+  ([#2940](https://github.com/WGSExtract/wgsextract-cli/pull/2940)).
+- The reference genome list shows the presets of saved minimap2 indexes
+  beside the other indexes for each genome.
+- When indexing a reference with minimap2 in Tools, choose the same
+  long-read preset you use for alignment.
+- Classic and Next Reference Data now surface `Update available` for outdated
+  installed data packs when a compatible newer entry is cached from
+  `data-catalog.json`, Reference Genomes displays newly cataloged assemblies,
+  and the opt-in startup update check refreshes the local catalog cache
+  ([#3020, remote data catalog](https://github.com/WGSExtract/wgsextract-cli/issues/3020)).
+
+### Changed
+- Bump the bundled WGSExtract CLI installer target to `v0.18.0` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.18.0)).
+- Updated Reference Data views, downloads, job labels, guided tasks, and daemon
+  routes to use the consolidated `data` operations (`data/list`, `data/status`,
+  `data/get`, `data/check`, `data/remove`, `data/recheck`) for managed datasets
+  and VEP caches ([#2181](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
+- In development builds, the yellow bar shows the age of the code and the
+  time since the server was deployed. Hover over either to see the date
+  and time. If annotations aren’t set up, the bar links to setup instructions.
+- Added **TheYtree** to the Classic and Next Y-DNA tree pickers, added inline
+  Y-DNA and mtDNA tree checklists in the Next UI, added TheYtree external
+  links (`/tree/<clade>` and `/en/mtintro/<haplogroup>`) on lineage result
+  cards, renamed MitoTree labels to **FTDNA Mitotree**, made **YFull MTree**
+  optional and first in the mtDNA checkbox row, and grouped Advanced Y-DNA
+  options in Classic UI behind a top radio selector with tree checkboxes right
+  above the Run button
+  ([#2772, TheYtree Y and mtDNA support](https://github.com/WGSExtract/wgsextract-cli/issues/2772)).
+- File-type icons now distinguish aligned BAM/CRAM reads, unaligned FASTQ reads,
+  consensus cFASTA, haploid hFASTA consensus, and sparse microarray genotypes.
+- Opening or downloading a file from the library no longer requires checking
+  every other genome file when the library’s folder and catalog information
+  is unchanged ([#2784, library file checks](https://github.com/WGSExtract/wgsextract-cli/issues/2784)).
+- The desktop app does less work when loading long job histories.
+- In the New UI, open job logs now fetch just the new text as a job runs.
+  Log updates pause while the window is hidden and resume when you return.
+  The job itself keeps running
+  ([#2785, job updates](https://github.com/WGSExtract/wgsextract-cli/issues/2785)).
+- More New UI messages, including job output status and task guidance, now use
+  the selected language.
+- Opening the New UI's Library no longer loads code for the About dialog or
+  Library editor. Their code loads when needed and is reused on later openings
+  without adding loading panels to the page. If a dialog fails to load, opening
+  it again retries; the Library also shows a message when its editor cannot open
+  ([#2785, desktop performance audit](https://github.com/WGSExtract/wgsextract-cli/issues/2785)).
+- Library starts without loading the batch and fix review dialogs. They load
+  when opened.
+- In the New UI, the microarray and HIrisPlex-S export pages follow job
+  updates through the app's one shared connection instead of separate checks
+  ([#2785, job updates](https://github.com/WGSExtract/wgsextract-cli/issues/2785)).
+- The desktop app and command line now share one website. Find downloads,
+  installation steps, file guides and interactive Learn lessons in one place.
+  Existing links still work.
+- Consolidated Classic UI file comparison into a single **Compare two files** section
+  accepting RAW and/or cFASTA files
+  ([#2883, Make cFASTA work Part 1](https://github.com/WGSExtract/wgsextract-cli/issues/2883)).
+- Reordered Variant Calling columns to `SNP`, `InDel`, `CNV`, `SV` with column heading
+  tooltips in both UIs, moved **Merge VCFs** before Repair, and placed Repair actions
+  on an Advanced-only second row
+  ([#2883, Make cFASTA work Part 1](https://github.com/WGSExtract/wgsextract-cli/issues/2883)).
+- The New UI top bar now scrolls with the page instead of remaining above the content.
+- Male and female sample-sex values now include matching decorative icons on person pages and in sex evidence and family tables.
+- In the Learn lesson on variants, the static genotype figure is now two small
+  interactive diagrams: choose the allele on each chromosome copy to see the
+  VCF genotype, and switch between an SNV, an insertion and a deletion to see
+  the alignment shift and the matching VCF record. Both work by touch and
+  keyboard on phones and desktops.
+- Start batch analysis from **Tasks → Run for several people…**, rather than
+  the Library home page. Choose the analysis and people, then review the same
+  files, estimates and prerequisites before running. Older links to the Library
+  batch picker open Tasks instead.
+- The Library toolbar now includes **New person** alongside its other controls.
+  Storage by file type appears below the toolbar.
+- About shows one WGS Extract release version and the GPL-3.0-or-later and MIT
+  licence information, with licence texts and notices available offline.
+  Component versions and the computer name are in collapsed Version details.
+- Show one clear-search action in the Library source picker, without a second button when no files match or a browser-native clear icon beside it.
+- Show checking, starting and readiness status once in full tool forms, while keeping disabled action labels readable. Stopped jobs no longer repeat the stop message.
+- Show one source-selection prompt for lineage, and omit the ancestry interval column when the result reports no intervals.
+- Installed programs shows one **Check again** button and, when a check fails,
+  one **Open setup** link beside the error. In the remote sidebar, **Sign out**
+  changes to **Try again** after a failure instead of adding a second button.
+  On phones, choose **Default order** to reset a table's sorting. Settings and
+  Learn no longer repeat nearby labels and instructions.
+- Removed repeated file-selection actions, FASTQ guidance, microarray file facts,
+  starting labels, tool explanations, reference-data links and saved-conversion
+  headings from the New UI. Calculation progress, measured results and lesson
+  links remain available.
+
+- Removed the extra Reference data link when the AADR panel already offers it.
+- Guided microarray tasks show the average-depth caveat in an info tooltip next to the source instead of a separate paragraph.
+- Guided tasks use **Change person or file** without a second **Change source** disclosure. **Use a different file** remains beside it, and assigned-file choices remain available when the library picker is unavailable.
+- Guided task explanations and related tools open from compact, labelled help buttons. The upload and privacy notice stays visible outside help popovers. Info icons beside the depth figure have full touch targets on phones and touch screens. Saved results, saved conversions and reference-evidence tables remain in their existing disclosures.
+- Coverage charts show the chromosome-measurement note in an info tooltip instead of a visible caption on person and file pages, job results and tool results. The figure description remains available to screen readers.
+- Person-page sequencing details are collapsed until requested, while size, mean depth and the chromosome chart stay visible. File pages and job results keep the full panel.
+- The person page ancestry card shows its note about reference populations in an info tooltip next to the heading instead of a Details disclosure. The wording is unchanged, and the heading reserves the tooltip button's height while saved results load.
+- Added locally bundled YFull and FamilyTreeDNA marks and a simple Y monogram for HRAS beside external haplogroup links, including mtDNA tree links.
+- Removed repeated log controls, previous-attempt links, status and finish times
+  from job cards, job results and receipts. Coverage results show shared N-gap handling once,
+  while keeping separate explanations when handling differs or is unknown.
+- Removed duplicate Add files, storage totals, repair and calculation-options actions from the New UI Library, person and file pages. A person whose generated files are hidden now has a filtered-empty message and a Show generated files action.
+- Moved the installed reference-data note into a keyboard-accessible info tooltip
+  beside the format controls, with a compact **Reference data** link. Missing
+  microarray target data still has a visible warning and **Reference data** link.
+- Example datasets now share the reference inventory width, with download controls above the table and a message when no examples are listed.
+- Task groups and Ancestry and lineage use the shared section spacing. Reference footnotes align with the inventory instead of sitting in separate padded panels.
+- An empty program inventory now says that no programs are listed, rather than suggesting a filter hid them.
+- Learn uses the app's heading sizes, gutters and spacing while keeping its reading column. Setup and demo settings use consistent headings, and Installed programs keeps its return-to-task action beside the title.
+- Unavailable people and files, missing task-list people and changed file assignments use the shared empty or notice states.
+- Moved person settings (name and details, photo, sample sex, and Remove from library…) into a **⋯** menu at the top right of a person’s page.
+- Removed the duplicate Sex evidence by file disclosure from person headings.
+- Added icons to every task on the Tasks page, matching the person page’s quick tasks.
+- Follow an active realignment from the progress banner on the person page.
+  The reference lesson and links to completed results are still available.
+- Reference data rows now keep descriptions and per-build details in Details, with maintenance actions in a row menu. The View menu groups datasets, library folders and paths.
+- Reference genomes now show the major build and exact model on separate lines, with index details in Details and maintenance actions in a row menu.
+- Task pages show the person's avatar once, next to the selected source when
+  the page has a source picker.
+- On alignment file pages, sequencer, platform and read layout now appear under
+  Coverage rather than File details & origin. Reference remains in the file
+  header instead of being repeated in those cards. Sampled yield and duplicate
+  percentages are marked as estimates.
+- Classic reuses the daemon's parsed settings when loading configuration,
+  resolving output folders and checking disk use. Saved settings and external
+  file edits are still picked up on the next read.
+- Classic tables, such as Tools, no longer check the files behind rows whose
+  buttons don't need them, so long lists load with fewer background requests.
+- Classic Settings waits until you select **Check disk use** before measuring
+  storage. After that, it updates the totals when needed. Select
+  **Refresh disk use** to check again immediately.
+- A collapsed Classic section loads its status only when you open it, unless
+  the status decides whether the section is shown.
+- Classic pauses setup elapsed-time and development-build age display timers
+  while its window is hidden. The displays catch up when you return; setup,
+  progress messages, completion and saved results continue in the background.
+- Classic shows the first lines of a completed job’s log while the rest is still loading.
+- Classic keeps the previous My Genomes list visible while it reloads after an action. Row actions return when the new list is ready.
+- Classic keeps its Tools, Reference Data, Reference Genomes and My Genomes
+  inventories and disk-use totals when you change run preferences such as
+  keeping the computer awake. Folder changes and explicit reloads still refresh
+  them.
+- Classic checks your installed programs once for the Tools page and the
+  variant-caller choices on Extract, and reuses that check until a program,
+  setup or a setting changes. Returning to these pages is faster.
+- Classic loads the gene page, Genome Viewer and result cards when opened instead
+  of at startup. When switching between the gene page and Genome Viewer while
+  they load, only the latest selection opens.
+- **Classic UI & Next UI parity (References & Tools)**:
+  - Reference Data in both UIs now uses a per-row build selector for dbSNP
+    (GRCh38, GRCh37, T2T), splits multi-build/release datasets when install
+    states differ, and replaces installed rows' Install buttons with Remove
+    (with Required shown for core Library Bootstrap).
+  - Classic UI Reference Genomes, Reference Data, and Tools now show live
+    inline row progress bars with Stop buttons without expanding the bottom
+    terminal pane, grouped multi-tool Pixi environments on Tools, expandable
+    provenance details, and toggleable optional columns.
+  - Classic UI My Genomes now highlights the selected genome library entry with
+    a tinted row, accent bar, `Selected` badge, and filled select button.
+  - Updated Classic UI and desktop icons to match the Next UI logo.
+- The Gene page now labels haploid read-coverage summaries when `lookup gene`
+  applies a haploid callable-depth threshold
+  ([#2930, haploid-aware gene callable depth](https://github.com/WGSExtract/wgsextract-cli/issues/2930)).
+- Reference data now offers common rsIDs from dbSNP 157, including a set for
+  T2T-CHM13. If you have the dbSNP 151 files, they keep working and show that
+  an update is available
+  ([#2939, dbSNP 157 common rsIDs](https://github.com/WGSExtract/wgsextract-cli/pull/2939)).
+- Move the four resource status pills inline to the right of the IGV viewer
+  status line, shorten the navigation help text, and keep the toolbar locus box
+  updated continuously while panning or zooming
+  ([#2940](https://github.com/WGSExtract/wgsextract-cli/pull/2940)).
+- Desktop unit tests choose their default parallel worker count from available memory and CPU cores, including Linux container limits. `--test-concurrency` remains an explicit override. Browser-test worker counts and timeouts are unchanged.
+- **Dense suffix-array files** have their own actions under **Sort and index**:
+  one lists a reference's files and one removes them. They used to be options of
+  **Index reference FASTA**
+  ([#3074](https://github.com/WGSExtract/wgsextract-cli/issues/3074)).
+- In Classic, **Download Example Datasets** without a tag still downloads the
+  small starter set. Saved jobs keep working with the renamed commands.
+- If a newer version of the app has already updated your data, this one opens a
+  window that says so instead of closing. **Check for Updates** and
+  **Uninstall** still work from its menu.
+
+### Removed
+- Removed the entire summary line below the person’s name in the New UI: relationship, first-tested date, file count and file types. The first-tested date remains in the edit dialog, which is available only in editable sessions.
+- Removed the redundant recommended-formats note from the microarray format
+  matrix. Use **Select recommended** to see and select the recommended formats.
+
+### Fixed
+- Desktop labels now distinguish site evidence inputs and optional microarray-to-VCF
+  build conversion. New operation names, mitoLEAF reference data and the extended
+  Y-STR panel have translated labels in English, German, French and Brazilian Portuguese.
+- The Y-DNA Tools form labels both scoring engines and explains independent
+  Clade Finder-style scoring without claiming parity with YSEQ's tool
+  ([#2165](https://github.com/WGSExtract/wgsextract-cli/issues/2165)).
+- Ancestral Roots no longer shifts down when saved results load with wider desktop
+  fonts. Long component names shorten with an ellipsis; their full names remain
+  available on hover and percentages stay visible.
+- On the Person page, Lineage, Ancestral Roots and microarray results now
+  reserve space while loading so the content below them stays in place.
+- Batch review shows job counts and items that need a decision in the selected
+  app language.
+- More New UI requests now stop waiting when the app does not respond and
+  recognize an expired sign-in. Library, photo, viewer, and settings requests
+  use the same error handling without changing offline defaults.
+- The New UI pauses checks for conversion, verification, folder-scan, download
+  and repair progress, result and library metadata refreshes, disk space updates
+  and the development-build clock while the window is hidden. Returning to the
+  window refreshes these views, including when a previous check is still finishing.
+  Pending library metadata and disk space updates share one disk read on return.
+- A background library update no longer causes a successful refresh while adding
+  files to be reported as failed.
+- Glossary terms and their tooltips in the New UI now show readable text on
+  first opening pages outside Learn, without needing to visit Learn first.
+- In the New UI Library, a running job that reports progress for only its
+  current step shows a moving bar instead of an out-of-date percentage and
+  time estimate ([#2785, job updates](https://github.com/WGSExtract/wgsextract-cli/issues/2785)).
+- Missing annotation data or a missing VEP cache now shows public-data or reference advice in the app instead of a generic failure.
+- Runtime setup with an explicit `latest` CLI version now selects a published
+  CLI release even when GitHub's Latest link points to a reference-data release.
+- Tools now labels the CNVpytor and Spectre choices and copy-number options,
+  including the optional SNV variant file and the long-read Spectre setting.
+- The French variant file label now identifies a file rather than a folder.
+  Bin-size help explains that it applies only to CNVpytor, defaults to 10,000
+  bases and requires a positive multiple of 100.
+- Restricted IGV vertical auto-expansion to BAM/CRAM alignment tracks, preserved
+  Classic UI session jobs and tabs across UI switches, fixed Generate cFASTA default
+  dropdown hydration, and moved the Library Entry Close button onto the Files header
+  ([#2883, Make cFASTA work Part 1](https://github.com/WGSExtract/wgsextract-cli/issues/2883)).
+- Review fix no longer shows **Sort and index** for a VCF whose sorted copy name is already taken. When both copy names are taken, it asks you to move or rename those files instead ([#2888](https://github.com/WGSExtract/wgsextract-cli/issues/2888)).
+- Tasks hides batch analysis when the Library has no people to select. Returning
+  to an older batch-picker link with Back reopens the picker.
+- The New UI shows translated names for every K7 and K12 Ancestral Roots
+  component, preserving hyphens, parentheses and lowercase connecting words.
+- Coverage chart tooltips include their hover area in the tooltip's accessibility
+  semantics, while keeping mouse, keyboard and touch controls working.
+- After **Sort and index**, the Library recognizes `X_sorted.vcf.gz` as the usable copy of `X.vcf` instead of reporting that its copy names are taken. It checks that both files belong to the same person and are unchanged. This check covers files up to 3 MiB each ([#2896](https://github.com/WGSExtract/wgsextract-cli/issues/2896)).
+- Size avatar initials by letter count with a readable minimum across Jobs, people, the library and other app views, including photo fallbacks. Avatars smaller than 26 px show only the first initial, with the full name still beside them. Larger avatars keep two initials; names with Chinese, Japanese or Korean initials use one initial.
+- Kept person-page lineage links on one row on desktop with wider system fonts,
+  without shrinking the service marks or mobile touch targets.
+- Program licence review now spans the full inventory row, with the install
+  action beside its terms instead of squeezed into the actions column.
+- The library source picker search now displays as one field with a single focus indicator, including in guided tasks.
+- The source picker search keeps the 16px minimum text size on narrow screens and touch devices.
+- Aligned the Genome viewer landing page with the reference inventories, grouped
+  its file-opening choices and kept the open viewer full width.
+- Settings now shows when installed programs were last checked and the most recent
+  result, including checks made from Setup or Installed programs. The result
+  survives reloads and restarts without running another check.
+- Restored the app release version display under `WGS Extract` in the sidebar
+  header and browser title in `wgsextractd`.
+- Elevated command output now keeps Unicode characters intact when Windows uses
+  a legacy console encoding.
+- Library folders reached through a link now explain why they cannot be read and
+  which folder to choose instead. Missing and unreadable folders are reported
+  separately from empty folders. Links are still not followed.
+- Cancelling a job on macOS no longer reports a timeout when the app can't find the system's `ps` tool ([#2958, cancelling jobs](https://github.com/WGSExtract/wgsextract-cli/issues/2958)).
+- The classic Tools table leaves the version blank when an installed tool does
+  not report one, instead of displaying `Unknown` or the older `Available` marker
+  ([#2969, tool version text](https://github.com/WGSExtract/wgsextract-cli/issues/2969)).
+- Browser-fake unit tests no longer pick up Node 25's native Web Storage implementation in their child processes.
+- The app now checks that Python and PowerShell can start, rather than choosing
+  a Windows Store shortcut that cannot run them.
+- If a selected app folder is a link, the app shows the real folder path to open
+  instead. It still checks that files stay within the selected folder.
+- After a workspace move, quitting the app stops setup and releases the moved
+  job files. Jobs stopped during shutdown appear as interrupted in job history
+  when you reopen the app.
+- Opening a job log keeps its edge visible when the surrounding scroll container
+  sits at a fractional pixel position.
+- The Library explains when people or files are missing from an incomplete list. Local folder-scanning users can go straight to the allowed-folders setting; access-only and remote users get advice that applies to them. Empty searches remain announced, useful file-readiness reasons remain visible, and Add files reports when an added file is not listed, including the paths omitted after scanning and importing a folder.
+- On ReFS drives, including Dev Drives, the app now recognises its own sorted
+  copies and saved file checks.
+- Starting the app from an activated Pixi environment no longer makes setup
+  or the app use that environment instead of the app’s own tools.
+- Replacing a person photo now removes older uploaded photos on ReFS even when
+  they share the same older Windows file index. Files whose identity cannot be
+  verified stay in place and are reported in the app log. If the saved photo
+  cannot be selected, the app explains this and refreshes the Library
+  ([#2995, ReFS file identities](https://github.com/WGSExtract/wgsextract-cli/issues/2995)).
+- On ReFS drives, including Dev Drives, saved reports, variant tables and
+  coverage results open again instead of saying that the file changed, and
+  the library shows sex checks that already finished. Results saved by earlier
+  versions work too
+  ([#2995, ReFS file identities](https://github.com/WGSExtract/wgsextract-cli/issues/2995)).
+- Saved result readers now check the recorded fingerprint when one is available,
+  even if a replacement file has the same length and date
+  ([#2995, ReFS file identities](https://github.com/WGSExtract/wgsextract-cli/issues/2995)).
+- On ReFS drives, Library folder scans and disk usage checks
+  distinguish files that share the same older Windows file index
+  ([#2995, ReFS file identities](https://github.com/WGSExtract/wgsextract-cli/issues/2995)).
+- On ReFS drives, person-photo cache tags, per-file Library cache versions and
+  tokens for adding browsed files use the complete Windows file ID. This does
+  not change the whole-Library version or deletion confirmations.
+- When a drive does not provide a file ID needed to verify a photo or folder,
+  the daemon reports the missing ID. Writes at the top of FAT32 and exFAT drives
+  still work when Windows can verify the volume instead
+  ([#2995, Windows file identities](https://github.com/WGSExtract/wgsextract-cli/issues/2995)).
+- Add file and Move file now check who owns a file even when the Library
+  lists only the first 2,000 files. An unreadable catalog for someone else
+  no longer blocks the change. If an edit fails and the app can’t restore
+  a catalog, it names the affected catalogs and explains how to retry.
+- On Windows, uninstalling WGS Extract now clears the saved install location for
+  that copy.
+- After you submit a VCF sort and index job from Add files, its receipt keeps the
+  correct label and job link when the Library refreshes.
+- Setup now installs the intended analysis tools even when other Python tools are
+  already active. If an earlier installation selected the wrong tools, the app
+  offers a link to Setup to repair them. Setup keeps the previous selection until
+  the replacement is ready and reports what it replaced.
+- Developer-selected Python installations and source checkouts are unchanged.
+- When the desktop app can't start, it now saves the kind of error in
+  `startup-error.log` in its log folder, without file paths or access tokens.
+  On Windows the log also says when the app was started without an interactive
+  desktop, such as from a service or a remote command session.
+- The Windows app no longer stays running unseen when it fails to start before its
+  window opens, and its local server is stopped before it exits.
+- Windows Setup no longer saves and restores your CLI settings while installing
+  tools. Older installers now write their temporary defaults in Setup's own
+  folder, so stopping Setup cannot leave your settings changed or overwrite
+  changes you make afterwards.
+- In the New UI, Library repair links keep the selected person and file. Sort & index
+  opens Sort VCF for variant files and alignment sorting for BAM and CRAM files.
+  Repair links from Add files, failed jobs, batch results and person calculations also
+  keep the file and its person selected. VCF repair hints select the Library source
+  even when the form offers both input fields.
+- After an app update, the New UI now shows when the analysis tools need updating, with a link to Setup on every page outside Setup. The notice clears after Setup finishes, including in other open windows. Offline, it explains that Setup needs network access and that your library and saved results remain available.
+- Downloads that need the updated analysis tools now ask you to run Setup instead of failing with an unknown command.
+- Downloading the starter reference files on their own asks for Setup if the installed tools are too old.
+- On macOS, moving the pointer over a chromosome coverage bar shows its tooltip
+  again after the bar scrolls out of view and back.
+- If an interrupted edit leaves a file in two catalogs, refresh the Library
+  and choose Move file. You can now select the person already shown as the
+  owner to remove the file from the other catalog, even if the Library
+  shows only part of the file list.
+- On the Viewer page, **Choose remote server config.toml** now works while the
+  app is still checking the saved server. A click during that check used to do
+  nothing.
+- In the macOS app, opening a section such as Network from Setup moves keyboard and screen reader focus to its
+  heading, and the page no longer takes focus away from a field you are using.
+- The New UI's reference index form no longer sends a minimap2 preset after
+  you switch to Dense suffix array or select another aligner.
+- Checking installed programs no longer changes the size or spacing of unrelated text on the Settings and Setup pages.
+- In Classic, Connect stays disabled while the viewer checks the saved remote server, even if a local Library request finishes during the check.
+- On Windows ARM64, the genome viewer no longer runs x64 builds of `samtools`,
+  `bcftools` or `tabix` when it chooses where to open a file. With an older
+  WGS Extract CLI, which can't check them, it asks you to run Setup
+  ([#3066, tool launches that skipped the check](https://github.com/WGSExtract/wgsextract-cli/issues/3066)).
+- Uninstalling the app no longer deletes files through symbolic links or
+  Windows junctions. The uninstaller reports folders it could not remove.
+  On Windows, the uninstaller removes recognized Setup files and lists
+  what it kept. Shared Pixi installations, personal files and MSYS2 home
+  folders no longer prevent removal of the application or deletion of
+  workspace data you chose to remove.
+- A locked file no longer prevents a later uninstall from recognizing a
+  Pixi environment. Windows removes Python bytecode from recognized
+  packages. If Setup cannot record all installed files, it warns and continues.
+- Uninstalling after an update runs the updated app's cleanup steps, even if
+  you never opened it. It used to run the older version's copy, which could
+  delete whole folders that also held your own files.
+- Uninstalling, and opening the app's own folders, works on Windows Server 2019
+  and Windows 10 version 1809. These versions refused every drive-letter path
+  as if it were a link. Real links and junctions are still refused.
+
 ## [0.17.2] - 2026-12-18
 
 0.17.2 is the first published 0.17 release. It includes all changes documented

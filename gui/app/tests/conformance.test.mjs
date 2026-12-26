@@ -109,7 +109,7 @@ test("WGSExtract release conformance rejects unsupported features without blocki
   assert.doesNotThrow(() => assertWgsExtractReleaseCompatible("v0.7.0", pages));
 });
 
-test("WGSExtract v0.17.2 controls start unset and platform-limited sections hide on Windows", async () => {
+test("WGSExtract v0.18.0 controls start unset and platform-limited sections hide on Windows", async () => {
   const bundle = await loadReadOnlyWgsExtractBundle();
   const pages = bundle.manifest.pages;
   const sections = pages.flatMap((page) => page.sections ?? []);
@@ -435,7 +435,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
 
   const installStep = bundle.manifest.setup.steps.find((step) => step.id === "install-wgsextract");
   assert.equal(installStep.toolName, "WGS Extract CLI");
-  assert.equal(installStep.toolVersion, "v0.17.2");
+  assert.equal(installStep.toolVersion, "v0.18.0");
   assert.equal(installStep.toolVersionFile, "scripts/wgsextract-release-tag.txt");
   assert.equal(bundle.manifest.setup.initialInstallSizeGB, 6);
 
