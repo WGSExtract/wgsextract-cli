@@ -53,7 +53,11 @@ function Invoke-LegacyUninstallResidue {
             foreach ($part in @("app\.pixi", "bin", "tmp")) {
                 New-Item -ItemType Directory -Force -Path (Join-Path $runtimeRoot $part) | Out-Null
             }
-            Write-Utf8File -LiteralPath (Join-Path $runtimeRoot "app\.pixi\config.toml") -Value "# qualification runtime"
+            # The uninstall steps remove an app folder only when it has the CLI's installer and Pixi project,
+            # as Setup's checkout does; anything else is kept as unknown.
+            foreach ($name in @("app\.pixi\config.toml", "app\pixi.toml", "app\install_windows.bat")) {
+                Write-Utf8File -LiteralPath (Join-Path $runtimeRoot $name) -Value "# qualification runtime"
+            }
         }
         Write-Utf8File -LiteralPath (Join-Path $bundleWorkspace ".bundle-workspace") -Value "GUI for CLI bundle workspace`n"
         New-Item -ItemType Directory -Path $legacyAppData | Out-Null
