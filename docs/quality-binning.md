@@ -8,8 +8,8 @@ with full-resolution scores. Binning is never applied by another command.
 Use it when storage matters more than retaining every quality value, particularly
 for full-resolution MGI/DNBSEQ reads. Do not assume that variant calls or other
 quality-dependent analyses will be identical. Qualify your own workflow before
-replacing its working inputs; this command does not establish clinical accuracy
-or variant-calling concordance.
+replacing its working inputs; this command does not establish clinical accuracy.
+See the [measured effect on variant calls](#measured-effect-on-variant-calls).
 
 ```sh
 wgsextract reads bin-quality --input sample.bam
@@ -164,6 +164,31 @@ wgsextract reads bin-quality --input sample.bam --bins "0-0=0,1-1=1,2-9=6,10-19=
 N-base qualities remain unchanged with custom mappings too. A custom mapping
 may retain many levels or save no space; choose it to match the analysis you
 have qualified, not just to make the smallest file.
+
+## Measured effect on variant calls
+
+We binned public GIAB HG002 DNBSEQ-G400 reads (chr20, about 30x, 40 quality
+levels) and called variants with the default bcftools caller. RTG Tools
+`vcfeval` compared the calls with GIAB v4.2.1 inside its confident regions,
+matching genotypes and allowing for different ways to write the same variant.
+
+| BAM | Size saved | Missed SNVs | False SNVs, all calls | False SNVs, QUAL ≥ 30 | SNV F1, all calls | SNV F1, QUAL ≥ 30 | Indel F1, all calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | — | 987 | 2,743 | 673 | 97.42% | 98.55% | 82.91% |
+| `illumina8` | 34.5% | 986 | 2,879 | 670 | 97.33% | 98.55% | 82.83% |
+| `rta3` | 54.1% | 1,001 | 3,457 | 675 | 96.93% | 98.53% | 82.78% |
+
+Binning mostly added false SNVs with a low QUAL score (median about 5). `rta3`
+added about five times as many as `illumina8`. If you call variants from a
+binned file, filter on QUAL or keep the original reads. This is one sample, one
+chromosome and one caller; other callers can respond differently.
+
+On the same data, only the quality values changed: read order, names,
+sequences, flags, positions, CIGARs, mates and tags matched for all 13 million
+records. A 5-million-pair FASTQ sample from the same instrument shrank by 29.6%
+with `illumina8`. Peak memory was about 0.1 GB for the largest process. At the
+measured speed, a whole 30x genome takes about 3 hours and needs roughly
+150 GB for the input and output together.
 
 ## Preflight and outputs
 
