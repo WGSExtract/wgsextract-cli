@@ -1257,15 +1257,16 @@ if mode == "oversized":
     sys.stdout.write('{"event":"done","blob":"' + ("x" * (17 * 1024 * 1024)) + '"}\n')
     sys.stdout.flush()
     sys.stdin.read()
-elif mode in ("incomplete", "wrong-type"):
+elif mode in ("incomplete", "wrong-type", "missing-index", "null-index"):
     meta = {"schema":"s","scanned":[],"layout":"auto","origin_mode":"auto","depth":"deep"}
     proposal = {"key":"k1","kind":"genome","name":"Alice","sample_id":"A1","folder":"","include":True,"lab_count":1,"generated_count":0}
-    section = "entries" if mode == "incomplete" else 1
+    section = 1 if mode == "wrong-type" else "entries"
     files = [{"id":0,"path":"/a/0.vcf"}] if mode == "incomplete" else []
+    index = {} if mode == "missing-index" else {"index": None if mode == "null-index" else 0}
     for event in (
         {"event":"plan_meta","meta":meta},
         {"event":"plan_proposal","section":"entries","proposal":proposal},
-        {"event":"plan_files","section":section,"index":0,"files":files,"fingerprints":{}},
+        {"event":"plan_files","section":section,**index,"files":files,"fingerprints":{}},
         {"event":"done","progress":{"folders":2,"entries":5,"files":2}},
     ):
         sys.stdout.write(json.dumps(event) + "\n")
@@ -1302,12 +1303,12 @@ else:
 		t.Fatalf("unexpected progress: %v", *prog)
 	}
 
-	for _, mode := range []string{"incomplete", "wrong-type"} {
+	for _, mode := range []string{"incomplete", "wrong-type", "missing-index", "null-index"} {
 		plan, _, cancelled, errPayload := runDeepScanSubprocess(
 			context.Background(), py, jobs.LibraryScanRequest{Path: mode}, make(chan struct{}), nil,
 		)
 		if plan != nil || cancelled || errPayload == nil || errPayload.Message != "The scan failed." {
-			t.Fatalf("%s plan event: plan=%v cancelled=%v err=%v", mode, plan, cancelled, errPayload)
+			t.Errorf("%s plan event: plan=%v cancelled=%v err=%v", mode, plan, cancelled, errPayload)
 		}
 	}
 

@@ -969,8 +969,10 @@ scan:
 				planErr = streamedPlan.AddProposal(msg.Section, msg.Proposal)
 			}
 		case "plan_files":
-			if streamedPlan != nil {
-				planErr = streamedPlan.AddFiles(msg.Section, msg.Index, msg.Files, msg.Fingerprints)
+			if msg.Index == nil {
+				planErr = errors.New("scan plan files name no proposal")
+			} else if streamedPlan != nil {
+				planErr = streamedPlan.AddFiles(msg.Section, *msg.Index, msg.Files, msg.Fingerprints)
 			}
 		case "done":
 			if msg.Plan != nil {
@@ -1042,7 +1044,7 @@ type deepScanEvent struct {
 	Meta         json.RawMessage `json:"meta"`
 	Section      string          `json:"section"`
 	Proposal     json.RawMessage `json:"proposal"`
-	Index        int             `json:"index"`
+	Index        *int            `json:"index"`
 	Files        json.RawMessage `json:"files"`
 	Fingerprints json.RawMessage `json:"fingerprints"`
 	Plan         json.RawMessage `json:"plan"`

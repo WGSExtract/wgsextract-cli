@@ -128,7 +128,7 @@ type FileIdentity struct {
 }
 
 // partialID is a file's 64-bit index. Another file on a ReFS volume may share
-// it, so outside delete.go a match only ever protects a file.
+// it, so a match only ever protects a file.
 type partialID struct {
 	dev uint64
 	ino uint64

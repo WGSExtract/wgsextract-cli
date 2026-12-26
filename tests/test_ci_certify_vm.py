@@ -8,12 +8,14 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from scripts import ci_certify_vm
+from scripts.safe_kill import safe_killpg
 from tests.fake_tool_launchers import python_tool
 
 CI_POLICY = True
@@ -212,6 +214,45 @@ def test_2817_termination_stops_the_command_then_the_guest(fakes: Fakes) -> None
 
     after_use = fakes.calls()[fakes.calls().index("use") + 1 :]
     assert after_use == ["cleanup", "shutdown sync; sudo -n shutdown -h now"]
+
+
+@posix_only
+@pytest.mark.parametrize("stubborn", [True, False], ids=["ignores", "cleans-up"])
+def test_2817_stopping_a_group_covers_a_worker_that_outlives_its_wrapper(
+    tmp_path: Path, stubborn: bool
+) -> None:
+    ready, cleaned = tmp_path / "ready", tmp_path / "cleaned"
+    worker = (
+        "import pathlib, signal, sys, time\n"
+        "def finish(*_):\n"
+        f"    time.sleep(0.5)\n    pathlib.Path({str(cleaned)!r}).touch()\n"
+        "    sys.exit()\n"
+        f"signal.signal(signal.SIGTERM, {'signal.SIG_IGN' if stubborn else 'finish'})\n"
+        f"pathlib.Path({str(ready)!r}).touch()\n"
+        "time.sleep(60)\n"
+    )
+    wrapper = (
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', {worker!r}])\n"
+        "time.sleep(60)\n"
+    )
+    process = subprocess.Popen([sys.executable, "-c", wrapper], start_new_session=True)
+    try:
+        deadline = time.monotonic() + 30
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert ready.exists()
+
+        ci_certify_vm.Session.end_group(process, 2 if stubborn else 30)
+
+        assert process.returncode == -signal.SIGTERM
+        with pytest.raises(ProcessLookupError):
+            safe_killpg(process.pid, 0)
+        assert cleaned.exists() is not stubborn
+    finally:
+        with suppress(ProcessLookupError, PermissionError):
+            safe_killpg(process.pid, signal.SIGKILL)
+        process.wait()
 
 
 @posix_only
