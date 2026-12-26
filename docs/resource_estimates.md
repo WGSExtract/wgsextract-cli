@@ -1308,7 +1308,7 @@ estimator's allowance.
 
 ### Native DeepVariant
 
-`wgse-deepvariant` on Apple Silicon and Linux x86-64 has a separate
+`wgse-deepvariant` on Apple Silicon, Linux and Windows x64 has a separate
 sequential-stage model, not the TensorFlow partition model below.
 It allows a fixed base plus per-thread make_examples
 memory, batch-scaled GPU inference, and serialized whole-run records plus
@@ -1330,6 +1330,8 @@ The existing envelopes remain conservative.
 
 On Linux x86-64 (#719), call_variants peaked at **1.5 GiB host RAM** at batch
 256 on either CUDA or the CPU, also within the shared native RAM envelope.
+On Linux ARM64 it peaked at
+[1.4 GiB](memory-profile-16gb.md#deepvariant-batches-on-arm64) at batch 256.
 See the [Linux/CUDA measurements](../native/deepvariant/README.md#linux-x86-64-and-nvidia-gpus-cuda)
 for inference backend, GPU memory and qualification details.
 

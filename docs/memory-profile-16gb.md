@@ -324,8 +324,9 @@ dosages and probabilities.
 **On Linux ARM64, batch 128 gave the same calls as the default 256 with about
 40% less inference memory, on a quiet and on a busy computer.** This is the
 experimental [native CPU package](../native/deepvariant/README.md#linux-arm64-cpu-package),
-which you run directly: `call small` on Linux ARM64 uses the
-[DeepVariant image](deepvariant-arm64.md) instead. We kept every default.
+run directly. `call small` uses it when it is
+[set up](deepvariant-arm64.md#native-build-without-docker), and the
+DeepVariant image otherwise. We kept every default.
 
 On 2026-12-26 we ran a source build of native DeepVariant 0.4.2 (WGS 1.10.0,
 FP32, ONNX Runtime 1.31.0) on a 16 GB, 18-core Snapdragon laptop, with the
@@ -392,8 +393,8 @@ and 256 only, so check the calls at 128 before relying on them.
 
 The 3 GiB jobs could not cover GATK's 6 GiB
 worker budget, DeepVariant or Clair3. The
-Linux account lacked Docker access, and the development build of native
-ARM Linux DeepVariant is not a selectable engine at this revision.
+Linux account lacked Docker access, and `call small` couldn't select the
+native Linux ARM64 DeepVariant build at the time.
 ClinVar measurements do not predict VEP use. The later
 [full vep-rs comparison](vep-engines.md#building-the-full-grch38-cache-with-8-gib-free)
 used separate 8 and 10 GiB limits.
