@@ -267,6 +267,30 @@ def test_gui_tools_prefer_worker_node_24_and_rustup_over_pixi_defaults(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX setup steps")
+def test_homebrew_rustup_uses_its_keg_proxies_not_the_rust_formula(
+    tmp_path: Path,
+) -> None:
+    linked = tmp_path / "homebrew/bin"
+    keg = tmp_path / "homebrew/Cellar/rustup/1.29.3"
+    proxies = keg / "libexec/bin"
+    for directory in (linked, keg / "bin", proxies):
+        directory.mkdir(parents=True)
+    # Homebrew wraps rustup in a script and links cargo from its rust formula.
+    for tool in (keg / "bin/rustup", linked / "cargo", linked / "rustc"):
+        tool.touch(mode=0o755)
+    (linked / "rustup").symlink_to(keg / "bin/rustup")
+    (proxies / "rustup").touch(mode=0o755)
+    env = {"PATH": str(linked), "CARGO_HOME": str(tmp_path / "cargo")}
+    with pytest.raises(ValueError, match="proxies"):
+        prepare_gui_tools("gui-rust", tmp_path, env)
+    for name in ("cargo", "rustc"):
+        (proxies / name).symlink_to("rustup")
+    prepare_gui_tools("gui-rust", tmp_path, env)
+    for name in ("rustup", "cargo", "rustc"):
+        assert shutil.which(name, path=env["PATH"]) == str(proxies / name)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX setup steps")
 def test_gui_setup_exposes_only_go_and_gofmt_to_the_fresh_shell(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

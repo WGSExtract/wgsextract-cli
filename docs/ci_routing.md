@@ -861,7 +861,10 @@ pushed branch checkout, replace `just certify` above with
 outside the branch checkout and pass `--remote-config` with its path.
 
 The controller holds one host lock, posts a separate status for each build,
-then runs the selected native tests with `--prepared-only`. The native
+then runs the selected native tests with `--prepared-only`. If a build is
+refused, only its own hosted job stays: the controller goes on to the next
+build and the native tests, then exits with an error naming the builds it
+didn't certify. It stops at once if the PR's head or base moved. The native
 `local-ci/macos-arm64` status links to the exact base and head comparison
 that selected those tests. A changed base, a missing link or a report with
 no executed tests leaves the native lane hosted. A build status cannot
@@ -872,7 +875,8 @@ Use a registered alias instead of the platform to select one Mac. Set its
 The worker needs `agent-coord`, Pixi, Python 3.11+ and Xcode command line
 tools. Supply rustup and its `cargo` and `rustc` proxies together in
 `$CARGO_HOME/bin` (default `~/.cargo/bin`) or one directory on the worker's
-SSH `PATH`. Put Node 24 and npm together in a directory on
+SSH `PATH`. Homebrew's `rustup` also works, even when `cargo` on the `PATH`
+comes from its separate `rust` formula. Put Node 24 and npm together in a directory on
 that `PATH`; the runner looks past newer Node versions in Pixi. Supply Go
 matching `daemon/go.mod` and gofmt. GUI setup exposes only those two tools
 from their installation to the fresh shell, even when Go shares a directory

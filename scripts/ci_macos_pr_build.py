@@ -101,6 +101,24 @@ def run_step(
                 env["PATH"] = line + os.pathsep + env["PATH"]
 
 
+def rustup_proxies(rustup: Path) -> Path:
+    # Rustup installs its proxies as hard links or symlinks to itself. Homebrew
+    # keeps them in its keg, behind shell wrappers and the separate rust formula.
+    keg = rustup.resolve().parent.parent / "libexec/bin"
+    for directory in (rustup.parent, keg):
+        installed = directory / "rustup"
+        if all(
+            (proxy := directory / name).is_file()
+            and installed.is_file()
+            and proxy.samefile(installed)
+            for name in ("cargo", "rustc")
+        ):
+            return directory
+    raise ValueError(
+        f"Tauri requires rustup proxies; expected cargo and rustc in {rustup.parent}"
+    )
+
+
 def prepare_gui_tools(workflow: str, root: Path, env: dict[str, str]) -> None:
     path = env["PATH"]
     if workflow == "gui-rust":
@@ -108,12 +126,7 @@ def prepare_gui_tools(workflow: str, root: Path, env: dict[str, str]) -> None:
         rustup = shutil.which("rustup", path=f"{cargo}{os.pathsep}{path}")
         if not rustup:
             raise ValueError("Tauri requires rustup with the cargo and rustc proxies")
-        rustup_dir = Path(rustup).parent
-        # Rustup installs its proxies as hard links or symlinks to itself.
-        for name in ("cargo", "rustc"):
-            proxy = rustup_dir / name
-            if not proxy.is_file() or not proxy.samefile(rustup):
-                raise ValueError(f"Tauri requires rustup proxies; expected {proxy}")
+        rustup_dir = rustup_proxies(Path(rustup))
         env.update(
             PATH=f"{rustup_dir}{os.pathsep}{path}",
             RUSTUP_TOOLCHAIN="stable",
