@@ -39,6 +39,32 @@ pairs with two threads, median time for 1 Mb of ONT reads fell from 31.86 to
 without a gVCF were unchanged. Each worker briefly needs 1.1–1.7 GB of memory,
 mostly for the GPU, so more threads need more memory in either build.
 
+The 0.2.0 candidate was checked the same way on a 32 GB M1 Pro, with public
+HG002 reads and real MPS inference. The comparison copy of the package differed
+only in calling the likelihood function directly instead of through the cache.
+Every VCF and gVCF record and header line matched, apart from the recorded
+command line:
+
+| Reads | Region | Mean depth | gVCF records |
+| --- | --- | ---: | ---: |
+| ONT CRAM | chr20:10.0–11.0 Mb | 55× | 34,205 |
+| ONT, subsampled | chr20:10.0–10.3 Mb | 10× | 39,222 |
+| ONT, each read repeated four times | chr20:10.0–10.1 Mb | 239× | 1,412 |
+| ONT, haploid calling | chrX:20.0–20.3 Mb, chrY:7.0–7.2 Mb | 24× | 98,260 |
+| HiFi | chr20:10.0–10.5 Mb | 54× | 3,410 |
+
+`call small --caller clair3 --gpu --reference-evidence gvcf` also gave identical
+records with and without the cache, for the ONT CRAM and for male chrX and chrY
+calls that included a pseudoautosomal region (diploid) and the rest (haploid).
+
+In three alternating runs of the 1 Mb ONT slice with two threads, median time
+was 39.3 s with the cache, 62.5 s without it and 66.6 s for the published
+build. CPU time was 35.3, 58.7 and 58.0 s. Other work was running on the Mac.
+Against the published build, that slice had the same variants and genotypes;
+five records differed in DP, AD and AF only, from Clair3 2.0.6's
+[allele-count fix](../../docs/ont.md#clair3-optional), as did one record in the
+pseudoautosomal calls. The other slices matched.
+
 The device check and WGS Extract gVCF provenance identify both the upstream
 Clair3 and the installed `wgse-clair3` versions.
 
