@@ -319,6 +319,17 @@ use GPL-3.0-or-later with the GCC runtime exception; the sidecar and conda
 package preserve their notices. MSYS2's GCC16 makes `libgomp` a separate
 optional build package, explicitly listed in the build toolchain.
 
+To investigate a hosted GKL build failure without rebuilding the other tools,
+dispatch the GKL workflow with the Windows Tools build profile:
+
+```sh
+gh workflow run gkl_windows.yml --ref <branch> -f windows_tools_profile=true
+```
+
+This uses the Windows Tools MSYS2 packages, compiler cache and rattler-build
+flags for the GKL recipe alone. The JNI and HaplotypeCaller checks still run.
+Leave the profile off for the standard release preflight.
+
 ### Tool release
 
 The [Windows Tools](../../.github/workflows/windows_tools.yml) workflow
