@@ -34,11 +34,10 @@ openjdk = "17.*"
 [feature.gatk.dependencies]
 python = "3.10.*"
 openjdk = "17.*"
-gatk4 = ">=4.6.2.0,<5"
+# The PairHMM sidecars implement the GKL 0.8.11 JNI ABI bundled with GATK 4.6.2.0.
+gatk4 = "==4.6.2.0"
 
 [feature.gatk.target.win-64.dependencies]
-# The sidecar implements GKL 0.8.11's JNI ABI bundled with this GATK version.
-gatk4 = "==4.6.2.0"
 # gatk-windows-tools-begin
 gkl = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-17/gkl-0.8.11-wgse_1.conda", sha256 = "2e4bc3ceb6f6b929de9a8555a209524770bb49c42da4be27f86c25e6c676842c" }
 # gatk-windows-tools-end

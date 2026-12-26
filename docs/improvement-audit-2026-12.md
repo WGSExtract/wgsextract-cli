@@ -1123,10 +1123,8 @@ CRAM ingestion and each affected native route on small and realistic inputs.
 Version checks in `core/native_pairhmm.py`, `core/pixi_tools.py` and the
 sidecar build scripts must not simply be relaxed to accept the new jar.
 
-Follow-up: cap the non-Windows `gatk4` range before a lock refresh can
-adopt 4.7 without this qualification. `pixi.toml` allows `>=4.6.2.0,<5`;
-only Windows pins `==4.6.2.0`. Elsewhere, retaining 4.6.2.0 depends on
-`pixi.lock`. This documentation change leaves both files unchanged.
+`pixi.toml` pins `gatk4` to `==4.6.2.0` on all platforms so a lock refresh
+cannot adopt 4.7 before that qualification. The locked packages are unchanged.
 
 **MEM3 0.19.0: still lacks the reference-start correction.** These runs
 used Linux x64 only, cached or extracted Bioconda binaries, and a local
