@@ -26,6 +26,12 @@ instance, hap.py 0.3.15 with RTG Tools 3.13 can run in an offline container.
 The script accepts paths to the installed executables (or to a wrapper) via
 `--happy` and `--rtg`.
 
+hap.py has no Linux ARM64 or Apple silicon build. On those hosts, add
+`--comparator vcfeval` to run RTG Tools directly; only RTG Tools (Java) needs
+installing. RTG reads its memory limit from `RTG_MEM`, for example `RTG_MEM=3G`.
+Compare callers with the same comparator: the two count indels slightly
+differently (see [Comparators](#comparators)).
+
 Choose a shared writable cache outside worktrees. `fetch` is the only
 qualification step that downloads files; it verifies the checksum of each
 download before use. The [qualification manifest][manifest] pins exact URLs
@@ -99,6 +105,23 @@ ploidy in the assessed regions. Homozygous diploid encodings such as `1/1`
 in a haploid region get their own count; heterozygous non-PAR calls are
 unexpected. Use this audit alongside the allele comparison: hap.py can expand
 haploid X genotypes during preprocessing.
+
+### Comparators
+
+`--comparator vcfeval` writes `slice/vcfeval.metrics.tsv` with the same columns
+and rows as the hap.py table, and `vcfeval-status.json` with the raw counts.
+Read it with these differences in mind:
+
+- It counts VCF records as each caller wrote them; hap.py first splits and
+  left-aligns them. A record is an indel when a called allele changes length,
+  so MNPs count as SNPs.
+- Each record belongs to the region holding its POS. `QUERY.UNK` in a region
+  row counts calls outside the confident bases; hap.py's region rows cover
+  confident bases only. Neither affects precision, recall or F1.
+- `FP.gt` counts false positives that share an allele with the truth but have
+  the wrong genotype, such as `0/1` in a haploid region. `1` and `1/1` match.
+- vcfeval skips variants with an allele longer than 1,000 bp. Confident ones
+  appear as `SKIPPED` in `vcfeval-status.json` and are left out of recall.
 
 For a full run, first record a passing, representative sizing slice
 with the same benchmark, caller and comparator. Give the `run` command

@@ -2,6 +2,8 @@
 
 import csv
 import hashlib
+import shutil
+import subprocess
 import sys
 import tomllib
 from dataclasses import replace
@@ -100,3 +102,161 @@ def test_report_uses_pass_totals_and_keeps_undefined_metrics(tmp_path: Path) -> 
         ("chrY_nonPAR", "40", "0.0", ""),
         ("chrY_nonPAR", "40", "", "0.0"),
     ]
+
+
+@pytest.mark.skipif(
+    not (shutil.which("bcftools") and shutil.which("samtools")),
+    reason="bcftools and samtools required",
+)
+@pytest.mark.parametrize(("ref", "accepted"), [("Y", True), ("G", False)])
+def test_score_accepts_iupac_truth_ref_but_not_a_mismatch(
+    tmp_path: Path, ref: str, accepted: bool
+) -> None:
+    from scripts.giab_qualification import CONFIG, Asset, load_benchmark, score
+
+    def asset(name: str, text: str | None = None) -> Asset:
+        path = tmp_path / name
+        if text is not None:
+            path.write_text(text, encoding="utf-8")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        return Asset(f"https://example.invalid/{name}", digest)
+
+    # Like GRCh38 chrX:222582, where the reference base and the truth REF are both Y.
+    fasta = asset("sample.fa", ">chrX\nACGTYACGTACGTACGTACG\n")
+    subprocess.run(["samtools", "faidx", tmp_path / "sample.fa"], check=True)
+    vcf = (
+        "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=20>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n"
+        f"chrX\t5\t.\t{ref}\tC\t.\t.\t.\tGT\t1\n"
+        "chrX\t10\t.\tA\tT\t.\t.\t.\tGT\t1\n"
+    )
+    (tmp_path / "plain.vcf").write_text(vcf, encoding="utf-8")
+    truth = tmp_path / "truth.vcf.gz"
+    subprocess.run(
+        ["bcftools", "view", "-Oz", "-o", truth, tmp_path / "plain.vcf"], check=True
+    )
+    subprocess.run(["bcftools", "index", "-t", truth], check=True)
+    query = tmp_path / "query.vcf.gz"
+    subprocess.run(
+        ["bcftools", "view", "-t", "chrX:10", "-Oz", "-o", query, truth], check=True
+    )
+    subprocess.run(["bcftools", "index", "-t", query], check=True)
+    happy = tmp_path / "hap.py"
+    happy.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "prefix = sys.argv[sys.argv.index('-o') + 1]\n"
+        "open(prefix + '.extended.csv', 'w').write(\n"
+        "    'Type,Subtype,Subset,Filter,Genotype,QQ,TRUTH.TOTAL,QUERY.TOTAL,QUERY.UNK\\n'\n"
+        "    'SNP,*,*,PASS,*,*,1,1,0\\n')\n",
+        encoding="utf-8",
+    )
+    happy.chmod(0o755)
+    whole = asset("whole.bed", "chrX\t0\t20\n")
+    config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
+    benchmark = replace(
+        load_benchmark(config, "xy-grch38"),
+        reference=Asset("https://example.invalid/sample.fa.gz", ""),
+        fasta_sha256=fasta.digest,
+        fai_sha256=asset("sample.fa.fai").digest,
+        vcf=asset("truth.vcf.gz"),
+        index=asset("truth.vcf.gz.tbi"),
+        bed=whole,
+        tracks={
+            name: whole if name in {"chrX_nonPAR", "difficult"} else asset("no.bed", "")
+            for name in (
+                "chrX_PAR",
+                "chrX_nonPAR",
+                "chrY_nonPAR",
+                "difficult",
+                "not_difficult",
+            )
+        },
+    )
+    plan = {
+        "cache": str(tmp_path),
+        "query": str(query),
+        "regions": ["chrX:1-20"],
+        "comparator": "hap.py",
+        "happy": str(happy),
+        "rtg": None,
+        "threads": 1,
+    }
+    out = tmp_path / "out"
+    out.mkdir()
+    if accepted:
+        score(benchmark, plan, out)
+        assert (out / "happy.metrics.tsv").is_file()
+    else:
+        with pytest.raises(subprocess.CalledProcessError, match="norm"):
+            score(benchmark, plan, out)
+
+
+@pytest.mark.skipif(not shutil.which("bcftools"), reason="bcftools required")
+def test_vcfeval_tally_places_records_by_ploidy_region_and_type(tmp_path: Path) -> None:
+    from scripts.giab_qualification import tally, vcfeval_rows
+
+    header = (
+        "##fileformat=VCFv4.2\n"
+        '##FILTER=<ID=LowQual,Description="low">\n'
+        "##contig=<ID=chrX,length=5000>\n"
+        '##INFO=<ID=BASE,Number=1,Type=String,Description="status">\n'
+        '##INFO=<ID=CALL,Number=1,Type=String,Description="status">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n"
+    )
+
+    def vcf(name: str, field: str, rows: list[tuple[int, str, str, str, str]]) -> Path:
+        path = tmp_path / name
+        path.write_text(
+            header
+            + "".join(
+                f"chrX\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t{field}={status}\tGT\t{gt}\n"
+                for pos, ref, alt, status, gt in rows
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    truth_vcf = vcf(
+        "truth.vcf",
+        "BASE",
+        [
+            (100, "A", "C", "TP", "0|1"),
+            (101, "A", "AT", "FN", "1"),
+            (150, "A", "C", "FN_CA", "1"),
+            (160, "A", "ATTT", "IGN", "1"),
+            (900, "A", "ATTT", "IGN", "1"),
+        ],
+    )
+    query_vcf = vcf(
+        "query.vcf",
+        "CALL",
+        [
+            (100, "A", "C,AT", "TP", "0/1"),
+            (120, "A", "C,AT", "FP", "2"),
+            (150, "A", "C", "FP_CA", "0/1"),
+            (170, "A", "C", "IGN", "0/0"),
+            (900, "A", "C", "OUT", "1"),
+        ],
+    )
+    # Position 100 is the last PAR base and 101 the first haploid one.
+    strata = {"chrX_PAR": {"chrX": [(0, 100)]}, "chrX_nonPAR": {"chrX": [(100, 5000)]}}
+    confidence = {"chrX": [(0, 200)]}
+    truth = tally(truth_vcf, "BASE", strata, confidence)
+    query = tally(query_vcf, "CALL", strata, confidence)
+
+    assert truth["*/INDEL"] == {"FN": 1, "SKIPPED": 1}
+    rows = {
+        (row["Subset"], row["Type"]): row
+        for row in vcfeval_rows(truth, query, ["*", *strata])
+    }
+    haploid = rows["chrX_nonPAR", "SNP"]
+    assert (haploid["TRUTH.FN"], haploid["QUERY.FP"], haploid["FP.gt"]) == (1, 1, 1)
+    assert (haploid["QUERY.TOTAL"], haploid["QUERY.UNK"]) == (2, 1)
+    assert haploid["METRIC.F1_Score"] == "0.000000"
+    assert rows["chrX_nonPAR", "INDEL"]["QUERY.FP"] == 1
+    assert rows["chrX_PAR", "SNP"]["METRIC.F1_Score"] == "1.000000"
+    assert rows["chrX_PAR", "INDEL"]["METRIC.Precision"] == ""
+    assert rows["*", "SNP"]["METRIC.Recall"] == "0.500000"
