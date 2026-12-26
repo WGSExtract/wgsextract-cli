@@ -71,21 +71,17 @@ A verified retail ISO is not automatically compatible. If that contract is not
 established, let the lab build its default UUP media. The virtio ISO is reused
 only if its SHA-256 matches the lab pin. There is no local-ISO command-line flag.
 
-On macOS, similarly wrap `prepare macos`, `run macos`, and
-`run macos --gui-repo gui --dmg out/artifacts/app.dmg`. Add the **same shared
-coordinator lock**, for example `--lock wgsextract-macos-vms`, to every macOS
-Lab prepare/run and persistent certification VM launcher. Apple's license
-allows at most two concurrent macOS VMs per Mac; serializing these operations
-with one lock keeps them within that limit. The lab does not take this
-coordinator lock itself. A persistent guest must hold it until fully stopped,
-not just until its launcher returns.
-
-For a retained guest, request shutdown inside macOS with
-`sync; sudo -n shutdown -h now` (where noninteractive sudo is configured) and
-wait for Tart to report it stopped before releasing the lock. `tart stop` can lose writes made just
-before it; do not treat it as proof that setup receipts, reference links or
-cleanup acknowledgements reached disk. Keep any forced-stop warning in the
-run evidence and verify persistence after reboot.
+On macOS, run `prepare macos`, `run macos` and
+`run macos --gui-repo gui --dmg out/artifacts/app.dmg` directly. Each starts
+itself under a four-core, 12 GB `agent-coord` lease holding the
+`wgsextract-macos-vms` lock; inside a lease you already hold, it adds the lock
+to that lease and stops if the lock is busy. Without `agent-coord`, it prints a
+reminder to run one macOS VM job at a time. Apple's license allows at most two
+concurrent macOS VMs per Mac, so the lab also refuses to start while two Tart
+VMs are running. Persistent certification guests hold the same lock until they
+have stopped when started with
+[`scripts/ci_certify_vm.py`](ci_routing.md#persistent-windows-and-macos-guests).
+Hold the lock yourself around any other command that boots a macOS VM.
 
 ### Compare with hosted Install Lab
 
