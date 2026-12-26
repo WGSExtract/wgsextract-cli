@@ -319,6 +319,75 @@ least one chunk running. On an earlier chr20 test, four concurrent chunks
 used 5.8 GB in 277 s; one used 2.6 GB in 958 s with identical genotypes,
 dosages and probabilities.
 
+### DeepVariant batches on ARM64
+
+**On Linux ARM64, batch 128 gave the same calls as the default 256 with about
+40% less inference memory, on a quiet and on a busy computer.** This is the
+experimental [native CPU package](../native/deepvariant/README.md#linux-arm64-cpu-package),
+which you run directly: `call small` on Linux ARM64 uses the
+[DeepVariant image](deepvariant-arm64.md) instead. We kept every default.
+
+On 2026-12-26 we ran a source build of native DeepVariant 0.4.2 (WGS 1.10.0,
+FP32, ONNX Runtime 1.31.0) on a 16 GB, 18-core Snapdragon laptop, with the
+case-study BAM and hs38 reference used above. DeepVariant had four threads
+on four fixed cores. For the busy runs, four other processes on those same
+cores kept copying 1 GiB of memory, so DeepVariant got about half of each
+core. Other work was running elsewhere on the laptop. DeepVariant and
+the load shared a **4 GiB** cgroup limit without swap.
+
+Chr20:10,000,001–11,000,000, median of three alternating runs:
+
+| Batch | Inference peak RSS (MiB), quiet / busy | Pipeline wall time (s), quiet / busy | Busy cgroup peak (MiB) |
+| ---: | ---: | ---: | ---: |
+| 256 (default) | 1,366 / 1,363 | 7.3 / 19.7 | 2,553 |
+| 128 | 828 / 829 | 7.2 / 21.8 | 2,025 |
+| 64 | 503 / 509 | 7.4 / 20.8 | 1,705 |
+
+All of chr20, busy, one run per batch. Both batches used the same
+`make_examples` output, because the batch only changes inference:
+
+| Stage | Batch 256: peak RSS (MiB), wall (s) | Batch 128: peak RSS (MiB), wall (s) |
+| --- | ---: | ---: |
+| `make_examples` (shared) | 191, 626 | 191, 626 |
+| `call_variants` | 1,440, 1,736 | 806, 1,823 |
+| `postprocess_variants` | 805, 15 | 801, 12 |
+| Cgroup peak, load and file cache included | 2,747 | 2,223 |
+
+We compared every VCF and gVCF record in order, all columns, excluding
+headers. All 18 slice runs matched (2,457 VCF and 23,777 gVCF records), as
+did both chr20 runs (210,390 and 1,743,980). They also match 0.4.1, which
+gave identical chr20 records at 256, 128 and 64 in earlier quiet runs. A
+copy with one changed QUAL failed the comparison, as it should.
+
+On the slice, differences in wall time between batches were smaller than
+those between repeats. For chr20, inference at batch 128 took 5% longer than
+at 256 in this busy run, but 11% less in the earlier quiet one, so we
+can't say which is faster. Going down to 64 saves little there:
+`postprocess_variants` peaks as high as inference does at 128. The runs
+finished under 4 GiB, so they also fit under 8 or 10 GiB. They don't cover
+a whole genome, where postprocessing needs more memory.
+
+On a 16 GiB Apple Silicon Mac, we ran native DeepVariant 0.4.1 (WGS
+1.10.0, Metal FP32, three shards) on the same 1 Mb. All VCF and gVCF
+records matched the default batch, in order, excluding headers.
+
+| Batch | Peak process-tree RSS (KiB) | Pipeline wall time (s) |
+| ---: | ---: | ---: |
+| 512 (default) | 1,465,184 | 4.408 |
+| 256 | 1,013,712 | 3.700 |
+| 128 | 747,792 | 3.522 |
+
+This slice produced only 478 inference examples, fewer than one full
+default batch. Sampling RSS once a second can miss brief peaks and excludes
+some Metal allocations. These single runs cannot establish whole-chromosome
+memory use or speed on a Mac.
+
+**The Linux ARM64 image** runs a different inference engine (TensorFlow) and
+needs much more memory. At batch 128 the estimate is 6.75 GiB including the
+driver, but four `make_examples` shards budget 9 GiB. With 8 GiB free, start
+with `--batch-size 128 -t 3`. The image's calls have been compared at 1024
+and 256 only, so check the calls at 128 before relying on them.
+
 ## What still needs testing
 
 The 3 GiB jobs could not cover GATK's 6 GiB
