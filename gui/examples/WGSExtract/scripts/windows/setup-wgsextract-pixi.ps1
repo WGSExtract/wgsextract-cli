@@ -35,6 +35,31 @@ $binDir = Join-Path $installDir "bin"
 . (Join-Path $scriptDir "setup-transaction.ps1")
 $msys2Root = Get-WGSExtractMsys2Root
 
+function Remove-SupersededPixiProjects([string]$EnvsDir, [string]$Runtime) {
+    if (-not (Test-LocalSetupPath $EnvsDir)) { return }
+    . (Join-Path $scriptDir "uninstall-content.ps1")
+    . (Join-Path $scriptDir "uninstall-inventory.ps1")
+    . (Join-Path $scriptDir "uninstall-tree.ps1")
+    # Upgrade cleanup is best effort. Use the same package records and
+    # no-follow walk as uninstall, without adopting the shared parent.
+    function Write-Incomplete([string]$Message) { Write-Warning $Message }
+    function Resolve-InstallPath([string]$Path) {
+        try { Assert-UnlinkedSetupPath $Path; return $Path } catch { return $null }
+    }
+    try {
+        foreach ($project in Get-AppPixiProjects $EnvsDir (Join-Path $Runtime "app")) {
+            try {
+                Assert-UnlinkedSetupPath $project.FullName
+                $null = Remove-InstallTree $project "project" $Runtime
+            } catch {
+                Write-Warning "Could not remove the Pixi project in $($project.FullName): $_"
+            }
+        }
+    } catch {
+        Write-Warning "Could not check the Pixi projects in ${EnvsDir}: $_"
+    }
+}
+
 function Test-MsysInstall {
     param([Parameter(Mandatory = $true)][string]$Root)
     return (Test-Path -LiteralPath (Join-Path $Root "usr\bin\pacman.exe") -PathType Leaf) -and
@@ -328,9 +353,21 @@ try {
     # uninstaller removes them.
     $pixiBaseDir = if ($env:WGSEXTRACT_PIXI_BASE_DIR) { $env:WGSEXTRACT_PIXI_BASE_DIR } else { Join-Path $env:LOCALAPPDATA "WGSExtractPixi" }
     $pixiCacheDirNew = Join-Path $pixiBaseDir "cache"
-    $pixiEnvsDirNew = Join-Path $pixiBaseDir "envs"
+    $originalEnvsDir = Join-Path $pixiBaseDir "envs"
+    $pixiEnvsDirNew = $originalEnvsDir
     $createdPixiDirs = [Collections.Generic.List[string]]::new()
     $ownedPixiDirs = @(Initialize-SetupPixiDirectories $pixiBaseDir $installId $createdPixiDirs)
+    # A pre-marker installation (including 0.14) can share its envs folder.
+    # Put the new environments in a separate, marked folder, never inventory
+    # the old one. Pixi records this location in the project's config.toml.
+    if (-not (Test-SetupDirectoryOwner $pixiEnvsDirNew $installId)) {
+        $privateEnvs = Join-Path $pixiBaseDir "cli-envs"
+        if (-not (New-SetupDirectory $privateEnvs $installId $createdPixiDirs)) {
+            throw "Setup needs a private Pixi folder. Neither envs nor cli-envs in $pixiBaseDir belongs to this installation. Choose a different Pixi base folder and run Setup again."
+        }
+        $pixiEnvsDirNew = $privateEnvs
+        $ownedPixiDirs += $privateEnvs
+    }
     $ownPixiHome = -not $pixiPreInstalled -and (New-SetupDirectory $pixiHomeBefore $installId)
     $pixiConfig = Join-Path $pixiHomeBefore "config.toml"
     $hadPixiConfig = Test-Path -LiteralPath $pixiConfig
@@ -480,8 +517,14 @@ try {
     $previousManifests = @($manifestPath)
     if ($movesLegacyRuntime) { $previousManifests += Join-Path $legacyRuntime "install-manifest.json" }
     foreach ($previousManifest in $previousManifests | Where-Object { Test-Path -LiteralPath $_ }) {
-        $previous = @((Get-Content -LiteralPath $previousManifest -Raw -Encoding UTF8 | ConvertFrom-Json).items)
-        foreach ($item in $previous) {
+        $previous = Get-Content -LiteralPath $previousManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($item in $previous.items) {
+            # Legacy Setup also recorded existing Pixi folders. They are shared
+            # prerequisites, not items this new install can promise to remove.
+            if (-not $previous.installId -and (
+                ($item.type -eq "userPathEntry" -and $item.path -eq (Join-Path $pixiHomeBefore "bin")) -or
+                ($item.type -eq "directory" -and $item.path -in $pixiHomeBefore, $pixiBaseDir, $pixiCacheDirNew, (Join-Path $pixiBaseDir "envs"))
+            )) { continue }
             $key = "$($item.type)|$($item.path)|$($item.root)"
             if (-not ($manifestItems | Where-Object { "$($_.type)|$($_.path)|$($_.root)" -eq $key })) {
                 $copy = @{}
@@ -520,19 +563,16 @@ try {
         Save-AppSetupTransaction $journal $transaction
     }
 
+    # Do not touch the previous environment until the new one has committed.
+    if ($pixiEnvsDirNew -ne $originalEnvsDir) {
+        Remove-SupersededPixiProjects $originalEnvsDir $installDir
+    }
     # The runtime an earlier version installed in the workspace is unused now; what it recorded is in the
     # new manifest. Its Pixi environments were never in it (they are in $pixiBaseDir).
     if ($movesLegacyRuntime -and (Test-Path -LiteralPath $legacyRuntime)) {
         Write-Host "Removing the runtime an earlier version installed in the workspace: $legacyRuntime"
-        # Its Pixi environment is in $pixiEnvsDirNew, recorded as installed for its pixi.toml; this
-        # runtime's has a new one there.
-        foreach ($project in Get-AppPixiProjects $pixiEnvsDirNew (Join-Path $legacyRuntime "app")) {
-            try {
-                Remove-Item -LiteralPath $project.FullName -Recurse -Force -ErrorAction Stop
-            } catch {
-                Write-Warning "Could not check or remove the Pixi environment in $($project.FullName): $($_.Exception.Message)"
-            }
-        }
+        Remove-SupersededPixiProjects $originalEnvsDir $legacyRuntime
+        if ($pixiEnvsDirNew -ne $originalEnvsDir) { Remove-SupersededPixiProjects $pixiEnvsDirNew $legacyRuntime }
         try {
             Remove-Item -LiteralPath $legacyRuntime -Recurse -Force -ErrorAction Stop
             $legacyParent = Split-Path -Parent $legacyRuntime

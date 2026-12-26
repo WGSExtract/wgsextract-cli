@@ -896,6 +896,9 @@ function Invoke-UninstallValidation {
             }
             [void]$logBuilder.AppendLine($line)
             $event = $line | ConvertFrom-Json
+            if ($event.type -eq "output" -and $event.text -match 'Stopping WGS Extract runtime process [\w. ]+ \(PID \d+\)\.') {
+                Write-Host "  [uninstall] $($Matches[0])"
+            }
             if ($event.type -eq "complete") {
                 $complete = $event.result
             }

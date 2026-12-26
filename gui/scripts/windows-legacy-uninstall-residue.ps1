@@ -53,7 +53,11 @@ function Invoke-LegacyUninstallResidue {
             foreach ($part in @("app\.pixi", "bin", "tmp")) {
                 New-Item -ItemType Directory -Force -Path (Join-Path $runtimeRoot $part) | Out-Null
             }
-            Write-Utf8File -LiteralPath (Join-Path $runtimeRoot "app\.pixi\config.toml") -Value "# qualification runtime"
+            # The uninstall steps remove an app folder only when it has the CLI's installer and Pixi project,
+            # as Setup's checkout does; anything else is kept as unknown.
+            foreach ($name in @("app\.pixi\config.toml", "app\pixi.toml", "app\install_windows.bat")) {
+                Write-Utf8File -LiteralPath (Join-Path $runtimeRoot $name) -Value "# qualification runtime"
+            }
         }
         Write-Utf8File -LiteralPath (Join-Path $bundleWorkspace ".bundle-workspace") -Value "GUI for CLI bundle workspace`n"
         New-Item -ItemType Directory -Path $legacyAppData | Out-Null
@@ -83,7 +87,21 @@ function Invoke-LegacyUninstallResidue {
 
     Invoke-Stage -Name "uninstall-and-check-legacy-residue" -ScriptBlock {
         Assert-Exists -Paths @((Join-Path $InstallDirectory "uninstall.exe"))
-        Invoke-Uninstaller -Scope "CurrentUser" -Directory $InstallDirectory
+        # A process still exiting after install can make NSIS fail its running-app
+        # check before the hook starts. Never kill it or retry a failed uninstall.
+        Wait-WindowsProcessCleanup -GetProcesses {
+            Get-CimInstance Win32_Process -Filter "Name = 'wgsextract-gui.exe'" |
+                Where-Object { $_.ExecutablePath -eq $target } |
+                Select-Object ProcessId, ParentProcessId, Name, @{ Name = "CommandLine"; Expression = { $_.ExecutablePath } }
+        } -TimeoutSeconds $ShutdownTimeoutSeconds
+        # The uninstaller's hook passes this to wgsextractd, which records what it kept and why.
+        $env:WGSEXTRACT_GUI_UNINSTALL_RESULT_FILE = $UninstallSummary
+        try {
+            Invoke-Uninstaller -Scope "CurrentUser" -Directory $InstallDirectory
+        }
+        finally {
+            Remove-Item Env:WGSEXTRACT_GUI_UNINSTALL_RESULT_FILE -ErrorAction SilentlyContinue
+        }
         # A failed uninstall must remain visible; no cleanup runs before or after these assertions.
         Assert-Exists -Paths @($workspaceMarker)
         if ([IO.File]::ReadAllText($workspaceMarker) -cne $workspaceMarkerText) { throw "Users workspace marker changed." }
