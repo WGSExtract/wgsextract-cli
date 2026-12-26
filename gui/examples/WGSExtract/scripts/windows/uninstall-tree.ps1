@@ -29,7 +29,9 @@ function Remove-InstallTree {
             Assert-UnlinkedSetupPath $Directory.FullName
         }
     } catch {
-        if ($_.Exception.GetBaseException() -isnot [IO.IOException] -and
+        # A replacement is not retryable. Let ordinary Windows I/O failures
+        # reach Remove-TreeWithRetry so a worker can release a locked folder.
+        if ($_.Exception.GetBaseException() -isnot [IO.InvalidDataException] -and
             $_.Exception.GetType() -ne [Management.Automation.RuntimeException]) { throw }
         Write-Incomplete "Kept $($Directory.FullName): $_"
         return $false

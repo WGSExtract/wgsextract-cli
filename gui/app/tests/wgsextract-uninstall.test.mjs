@@ -212,6 +212,19 @@ test("locked package files leave the environment recognizable on retry", { skip:
   assert.ok(!existsSync(base));
 });
 
+test("a reader sharing deletion does not strand a detached Pixi project", { skip: process.platform !== "win32" || !shell }, (t) => {
+  const { base, locked, items, uninstall } = installedPython(t);
+  const result = uninstall(items, { PACKAGE_FILE: locked }, `
+    $ErrorActionPreference = "Stop"
+    function Start-Sleep {}
+    $reader = [IO.File]::Open($env:PACKAGE_FILE, "Open", "Read", "ReadWrite, Delete")
+    try { & $env:UNINSTALL_SCRIPT } finally { $reader.Dispose() }
+    exit $LASTEXITCODE
+  `);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(base), "a project without its ownership record cannot be retried");
+});
+
 test("bytecode created after Setup in a recognized Python package is disposable", { skip: !shell }, (t) => {
   const { base, pkg, items, uninstall } = installedPython(t);
   mkdirSync(path.join(pkg, "__pycache__"));
@@ -784,6 +797,20 @@ public static class JunctionLock {
   $held = [JunctionLock]::CreateFile($env:LINK, 1, 3, [IntPtr]::Zero, 3, 0x02200000, [IntPtr]::Zero)
   if ($held.IsInvalid) { throw "Could not lock the junction" }
 `;
+
+test("uninstall retries a recognized folder after a temporary Windows lock", { skip: process.platform !== "win32" || !shell }, (t) => {
+  const { runtime, uninstall } = fixture(t);
+  const bin = path.join(runtime, "bin");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "wgsextract.cmd"), "installed");
+  const result = uninstall([], { LINK: bin }, `${holdJunction}
+    function Start-Sleep { $held.Dispose() }
+    try { & $env:UNINSTALL_SCRIPT } finally { $held.Dispose() }
+    exit $LASTEXITCODE
+  `);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(runtime));
+});
 
 test("a locked junction leaves both uninstallers retryable without touching its target", { skip: process.platform !== "win32" || !shell }, (t) => {
   const { root, local, runtime, manifest, uninstall, run } = fixture(t);

@@ -40,6 +40,7 @@ public sealed class WgsUninstallEntry : IDisposable {
     const uint ReadAttributes = 0x80, ListDirectory = 1, DeleteAccess = 0x10000;
     const uint OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000;
     const int FileAttributeTagInfo = 9, FileDispositionInfo = 4, FileDispositionInfoEx = 21;
+    const uint DeleteEntry = 1, PosixSemantics = 2, IgnoreReadOnly = 0x10;
     readonly SafeFileHandle file;
     readonly string path;
     WgsUninstallEntry ancestor;
@@ -67,9 +68,9 @@ public sealed class WgsUninstallEntry : IDisposable {
 
     static void Check(TagInfo info, string path, bool directory) {
         if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
-            throw new IOException(path + ": " + ReparseKind(info.Tag));
+            throw new InvalidDataException(path + ": " + ReparseKind(info.Tag));
         if (((info.Attributes & FileAttributes.Directory) != 0) != directory)
-            throw new IOException(path + ": file type changed");
+            throw new InvalidDataException(path + ": file type changed");
     }
 
     public static WgsUninstallEntry OpenRoot(string path, bool remove) {
@@ -139,12 +140,21 @@ public sealed class WgsUninstallEntry : IDisposable {
     public void Delete(bool directory) {
         TagInfo info = Inspect();
         Check(info, path, directory);
-        // Ignore read-only on this unlink only. Clearing the attribute by
-        // name would also change other hard links to a cached package file.
+        // Unlink on close even if a search handle still has the entry open.
+        // Otherwise its parent can remain nonempty after the Pixi record is
+        // gone, leaving nothing to identify the project on the next attempt.
         bool readOnly = (info.Attributes & FileAttributes.ReadOnly) != 0;
-        uint flags = readOnly ? 0x11u : 1u;
-        if (!SetFileInformationByHandle(file, readOnly ? FileDispositionInfoEx : FileDispositionInfo, ref flags, 4))
-            throw Failure(path, Marshal.GetLastWin32Error());
+        uint flags = DeleteEntry | PosixSemantics | (readOnly ? IgnoreReadOnly : 0);
+        if (SetFileInformationByHandle(file, FileDispositionInfoEx, ref flags, 4)) return;
+        int code = Marshal.GetLastWin32Error();
+        // Older Windows and non-NTFS volumes may lack the extended flags.
+        // Never clear attributes shared by hard links or reopen by path.
+        if (!readOnly && (code == 1 || code == 50 || code == 87)) {
+            flags = DeleteEntry;
+            if (SetFileInformationByHandle(file, FileDispositionInfo, ref flags, 4)) return;
+            code = Marshal.GetLastWin32Error();
+        }
+        throw Failure(path, code);
     }
 
     public void RemoveFile(string name) {

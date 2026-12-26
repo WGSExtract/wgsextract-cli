@@ -39,7 +39,7 @@ function Write-Failed([string]$Message) {
 # Any other error means the cleanup itself broke.
 function Write-RemovalError([string]$Message, $ErrorRecord) {
     $cause = $ErrorRecord.Exception.GetBaseException()
-    if ($cause -is [IO.IOException] -or $cause -is [UnauthorizedAccessException]) {
+    if ($cause -is [IO.IOException] -or $cause -is [IO.InvalidDataException] -or $cause -is [UnauthorizedAccessException]) {
         Write-Incomplete "${Message}: $ErrorRecord"
     } else {
         Write-Failed "${Message}: $ErrorRecord"
@@ -481,7 +481,7 @@ foreach ($runtime in $runtimes) {
             } else {
                 [IO.Directory]::Delete($parent)
             }
-        } catch [IO.IOException], [UnauthorizedAccessException] {
+        } catch [IO.IOException], [IO.InvalidDataException], [UnauthorizedAccessException] {
             Write-Incomplete "Kept ${parent}: $_"
         }
     }

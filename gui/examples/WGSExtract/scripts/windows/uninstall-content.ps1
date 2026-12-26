@@ -32,7 +32,9 @@ function Test-AppEnvironment([string]$Path, [string]$InstallRoot) {
 function Test-AppProject([string]$Path, [string]$InstallRoot) {
     $envs = Resolve-InstallPath -Path (Join-Path $Path "envs")
     if (-not $envs -or -not [IO.Directory]::Exists($envs)) { return $false }
-    foreach ($envDir in ([IO.DirectoryInfo]::new($envs)).EnumerateDirectories()) {
+    # Finish the search before returning the first match. Windows PowerShell
+    # can otherwise keep the search handle open while we remove this project.
+    foreach ($envDir in ([IO.DirectoryInfo]::new($envs)).GetDirectories()) {
         if ($envDir.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
         if (Test-AppEnvironment $envDir.FullName $InstallRoot) { return $true }
     }
