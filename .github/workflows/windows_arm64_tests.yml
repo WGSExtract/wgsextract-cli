@@ -1,0 +1,116 @@
+name: Windows ARM64 CLI test suite
+
+# The CLI suite on native Windows ARM64, with packages that windows_arm64.yml
+# built and qualified. It never falls back to the win-64 packages.
+on:
+  workflow_call:
+    inputs:
+      packages:
+        description: Artifact holding the qualified package set.
+        type: string
+        required: true
+      packages-run:
+        description: Workflow run that published it.
+        type: string
+        required: true
+      tests:
+        description: JSON test files, or all.
+        type: string
+        default: all
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    # On main, split the suite by its file durations on Windows x64.
+    uses: ./.github/workflows/nightly_guard.yml
+    with:
+      shard-os: windows
+  test:
+    needs: plan
+    if: ${{ !cancelled() }}
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.tests == 'all' && needs.plan.outputs.matrix || '[{"label":"all"}]') }}
+    runs-on: windows-11-arm
+    timeout-minutes: 54
+    env:
+      PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
+      ENVIRONMENT: out/windows-arm64/environment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13.17"
+          architecture: arm64
+      - name: Set up wgsextractd
+        uses: ./.github/actions/setup-wgsextractd
+        with:
+          require-go: "true"
+      - name: Set up Node
+        uses: ./.github/actions/setup-gui
+        with:
+          npm-install: node-only
+          go: "false"
+      - name: Set up native Pixi
+        uses: ./.github/actions/setup-pixi
+        with:
+          install: "false"
+      - name: Download the qualified packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.packages }}
+          run-id: ${{ inputs.packages-run }}
+          github-token: ${{ github.token }}
+          path: out/windows-arm64/download
+      - name: Install and audit the native test environment
+        shell: pwsh
+        env:
+          PACKAGES_RUN: ${{ inputs.packages-run }}
+        run: |
+          python -I packaging/windows-arm64/check_python.py
+          if ($LASTEXITCODE) { throw "Native Python architecture check failed" }
+          python packaging/windows-arm64/stage_candidate.py `
+            --artifact out/windows-arm64/download/candidate-packages.zip `
+            --output out/windows-arm64/packages --qualification-run $env:PACKAGES_RUN
+          if ($LASTEXITCODE) { throw "Staging the qualified packages failed" }
+          & packaging/windows-arm64/install_candidate.ps1 `
+            -Packages out/windows-arm64/packages -Source . -Destination $env:ENVIRONMENT
+          $prefix = (Resolve-Path "$env:ENVIRONMENT/.pixi/envs/default").Path
+          & "$prefix\python.exe" -m pip install --no-deps --only-binary :all: --require-hashes `
+            -r packaging/windows-arm64/python313-dev-wheels.txt
+          if ($LASTEXITCODE) { throw "Installing the test tools failed" }
+          & scripts/audit_windows_arm64.ps1 -Prefix $prefix -Report out/windows-arm64/architecture.json
+      - name: Run tests
+        shell: pwsh
+        env:
+          TEST_SELECTION: ${{ matrix.selection || inputs.tests }}
+        run: |
+          pixi run --manifest-path "$env:ENVIRONMENT/pixi.toml" --locked `
+            python scripts/ci_windows_arm64.py run
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Record outcomes, skips and architectures
+        if: ${{ !cancelled() && hashFiles('out/pytest.xml') != '' }}
+        shell: pwsh
+        run: |
+          python scripts/ci_windows_arm64.py receipt --junit out/pytest.xml `
+            --architecture out/windows-arm64/architecture.json `
+            --output out/windows-arm64-receipt.json --summary $env:GITHUB_STEP_SUMMARY
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Publish test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-windows-arm64-${{ matrix.label }}
+          overwrite: true
+          path: |
+            out/pytest.xml
+            out/windows-arm64-receipt.json
+            out/windows-arm64/architecture.json
+            out/windows-arm64/packages/manifest.json
