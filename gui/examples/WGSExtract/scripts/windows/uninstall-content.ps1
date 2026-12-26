@@ -144,7 +144,6 @@ function Get-SetupChildKind($Child, [string]$Kind, [string]$InstallRoot) {
             if (-not $dir -and $name -eq "command-migration.json.guard" -and $Child.Length -eq 0) { return "file" }
         }
         "cliTmp" {
-            if (-not $dir -and $name -eq ".managed-help-cache" -and $Child.Length -eq 0) { return "file" }
             if (-not $dir -and $name -eq ".wgse-windows-install.json") {
                 # windows_install_layout.ps1 records the checkout root. Never
                 # use its cache or environment paths as deletion instructions.

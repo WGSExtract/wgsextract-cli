@@ -144,16 +144,30 @@ function Test-PixiManifestPath {
         [string]::Equals($parts[3], $Manifest.Substring($local.Length), $ignoreCase)
 }
 
+function Assert-UnlinkedSetupPath([string]$FullPath) {
+    # Check each parent before even probing the next child.
+    $current = [IO.Path]::GetPathRoot($FullPath)
+    foreach ($part in $FullPath.Substring($current.Length).Split([IO.Path]::DirectorySeparatorChar)) {
+        $current = [IO.Path]::Combine($current, $part)
+        if ([IO.File]::GetAttributes($current) -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Reparse point: $current"
+        }
+    }
+}
+
 function Get-AppPixiProjects {
     param([string]$EnvsDir, [string]$AppDir)
 
     $manifest = [IO.Path]::GetFullPath((Join-Path $AppDir "pixi.toml"))
-    foreach ($project in Get-ChildItem -LiteralPath $EnvsDir -Directory -Force -ErrorAction SilentlyContinue) {
-        $record = Join-Path $project.FullName "envs\default\conda-meta\pixi"
-        if (-not (Test-Path -LiteralPath $record -PathType Leaf)) { continue }
+    $root = [IO.Path]::GetFullPath($EnvsDir)
+    try { Assert-UnlinkedSetupPath $root } catch { return }
+    foreach ($project in ([IO.DirectoryInfo]::new($root)).EnumerateDirectories()) {
+        if ($project.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        $record = [IO.Path]::Combine($project.FullName, "envs", "default", "conda-meta", "pixi")
         try {
-            $installedFor = (Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json).manifest_path
-            if ($installedFor -and (Test-PixiManifestPath $installedFor $manifest)) {
+            Assert-UnlinkedSetupPath $record
+            $installedFor = ([IO.File]::ReadAllText($record) | ConvertFrom-Json).manifest_path
+            if ($installedFor -is [string] -and [IO.Path]::IsPathRooted($installedFor) -and (Test-PixiManifestPath $installedFor $manifest)) {
                 $project
             }
         } catch {
