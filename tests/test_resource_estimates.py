@@ -135,6 +135,32 @@ def test_arm_deepvariant_inference_floor_survives_fewer_shards_and_small_regions
     assert mitigated.resources[0].status == "OK"
 
 
+@pytest.mark.parametrize(
+    ("batch", "shards", "fits"),
+    [
+        (256, "3", False),
+        (128, "3", True),
+        (128, "4", False),
+        (64, "4", False),
+    ],
+)
+def test_3043_arm_deepvariant_batch_and_shards_both_bound_an_8_gib_run(
+    source, tmp_path, monkeypatch, batch, shards, fits
+):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(host_platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 8 * GIB)
+    estimate = resources.estimate_resources(
+        "deepvariant",
+        input_paths=[str(source)],
+        output_dir=str(tmp_path),
+        region="chr20:1-1000",
+        threads=shards,
+        inference_batch_size=batch,
+    )
+    assert (estimate.resources[0].status == "OK") is fits
+
+
 # hs38DH: GRCh38's primary contigs, then 3,341 alt/decoy/HLA contigs (one here).
 HS38_PRIMARY = {
     "chr1": 248956422, "chr2": 242193529, "chr3": 198295559, "chr4": 190214555,
