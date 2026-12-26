@@ -403,7 +403,7 @@ def _ref_length_for(
 ) -> int | None:
     if not ref_lengths:
         return None
-    matched = match_chromosome_name(raw_chrom, list(ref_lengths))
+    matched = match_chromosome_name(raw_chrom, ref_lengths)
     return ref_lengths[matched] if matched is not None else None
 
 
@@ -616,7 +616,6 @@ def extract_cfasta_pgx_gvcf(
             build_fasta_indexes(ref_p)
 
     ref_lengths = reference_contig_lengths(str(ref_p))
-    ref_contig_list = list(ref_lengths)
     segments: list[tuple[str, int, int, bool | None]] = []
     with open(regions_bed, encoding="utf-8") as fh:
         for line in fh:
@@ -665,7 +664,7 @@ def extract_cfasta_pgx_gvcf(
             raw_gvcf = work / f"reg_{idx}.g.vcf"
             if withhold_segment:
                 withheld_chrx = True
-                ref_chrom = match_chromosome_name(chrom, ref_contig_list)
+                ref_chrom = match_chromosome_name(chrom, ref_lengths)
                 if ref_chrom is None or seg_start1 > ref_lengths[ref_chrom]:
                     continue
                 eff_end1 = min(seg_end1, ref_lengths[ref_chrom])

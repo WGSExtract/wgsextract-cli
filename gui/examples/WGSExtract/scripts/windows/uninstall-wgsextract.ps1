@@ -6,6 +6,7 @@ $scriptDir = Split-Path -Parent $PSCommandPath
 . (Join-Path $scriptDir "setup-transaction.ps1")
 . (Join-Path $scriptDir "uninstall-content.ps1")
 . (Join-Path $scriptDir "uninstall-inventory.ps1")
+. (Join-Path $scriptDir "uninstall-tree.ps1")
 $scriptsRoot = Split-Path -Parent $scriptDir
 $bundleRoot = if ($env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE) {
     $env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE
@@ -45,17 +46,46 @@ function Write-RemovalError([string]$Message, $ErrorRecord) {
     }
 }
 
+# The daemon's persistent preflight worker runs Python directly from the
+# detached environment. Its command line doesn't mention the app checkout.
+function Test-RuntimeProcess($Process, [string]$RuntimePath) {
+    if (-not $Process.ExecutablePath -or -not $Process.CommandLine) { return $false }
+    try { $exe = [IO.FileInfo]::new($Process.ExecutablePath) } catch { return $false }
+    $command = $Process.CommandLine.Replace('\\', '\').Replace('\', '/')
+    $runtime = $RuntimePath.Replace('\', '/').TrimEnd('/') + '/'
+    $inside = $command.IndexOf($runtime, [StringComparison]::OrdinalIgnoreCase) -ge 0
+    if ($inside -and $exe.Name -eq "pixi.exe") {
+        $manifest = [regex]::Escape("${runtime}app/pixi.toml")
+        return $command -match '^(?:"[^"]+"|\S+)\s+(run|shell-hook)\s' -and
+            $command -match ('\s--manifest-path(?:\s+|=)"?' + $manifest + '"?(?:\s|$)')
+    }
+    if ($exe.Name -notin "python.exe", "wgsextract.exe") { return $false }
+    if ($inside -and $exe.FullName.Replace('\', '/').StartsWith($runtime, [StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
+    if (-not $inside -and ($exe.Name -ne "python.exe" -or
+        $command -notmatch '^(?:"[^"]+"|\S+)\s+-m\s+wgsextract_cli\.server\.plan_helper\s+--serve\s*$')) { return $false }
+    $prefix = $exe.Directory
+    if ($prefix.Name -ne "default" -or
+        $prefix.Parent.Name -ne "envs" -or -not $prefix.Parent.Parent.Parent -or
+        (Get-RecordedFolderKind $prefix.Parent.Parent.Parent.FullName) -ne "envs") { return $false }
+    return Test-AppEnvironment $prefix.FullName $RuntimePath
+}
+
 function Stop-RuntimeProcesses {
     param([Parameter(Mandatory = $true)][string]$RuntimePath)
 
-    $escapedRuntime = $RuntimePath.Replace("\", "\\")
     $processes = @(Get-CimInstance Win32_Process | Where-Object {
-        $_.ProcessId -ne $PID -and $_.CommandLine -and (
-            $_.CommandLine -like "*$RuntimePath*" -or
-            $_.CommandLine -like "*$escapedRuntime*"
-        )
+        $_.ProcessId -ne $PID -and (Test-RuntimeProcess $_ $RuntimePath)
     })
     foreach ($process in $processes) {
+        $name = $process.Name
+        if ($process.CommandLine -match 'wgsextract_cli\.server\.plan_helper') {
+            $name = "preflight worker"
+            $modules = @(Get-Process -Id $process.ProcessId -Module -ErrorAction SilentlyContinue)
+            if ($modules | Where-Object { $_.ModuleName -eq "pyexpat.pyd" }) { $name += " using pyexpat.pyd" }
+        }
+        Write-Host "Stopping WGS Extract runtime process $name (PID $($process.ProcessId))."
         Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
     }
     if ($processes.Count -gt 0) {
@@ -78,6 +108,7 @@ function Test-SetupItemPath {
                 $base
                 [IO.Path]::Combine($base, "cache")
                 [IO.Path]::Combine($base, "envs")
+                [IO.Path]::Combine($base, "cli-envs")
             }
         }
         "userPathEntry" { Join-Path $pixiHome "bin" }
@@ -164,15 +195,7 @@ function Resolve-InstallPath {
                 throw "Outside the install folder and not a Setup location for $ItemType."
             }
         }
-        # Resolve from the top down. Resolve-Path alone does not detect junctions
-        # in parent folders. Do not even probe a child through a reparse point.
-        $current = [IO.Path]::GetPathRoot($full)
-        foreach ($part in $full.Substring($current.Length).Split($separator)) {
-            $current = [IO.Path]::Combine($current, $part)
-            if ([IO.File]::GetAttributes($current) -band [IO.FileAttributes]::ReparsePoint) {
-                throw "Reparse point: $current"
-            }
-        }
+        Assert-UnlinkedSetupPath $full
     } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
         # PATH is processed before the Pixi home. A retry can find both gone.
         if ($ItemType -ne "userPathEntry" -or -not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($full))) { return $null }
@@ -199,99 +222,6 @@ function Resolve-InstallPath {
     return $full
 }
 
-# Windows PowerShell's recursive removal can enter a junction. Inspect each
-# child instead. This path-based check cannot prevent another process from
-# replacing a directory between the attribute check and enumeration.
-function Remove-InstallTree {
-    param([IO.DirectoryInfo]$Directory, [string]$Kind, [string]$InstallRoot,
-        [string]$InstallId, $InstalledFiles, $Snapshot, [switch]$KeepManifest, [switch]$KeepDirectory,
-        [switch]$PythonPackage)
-
-    $empty = $true
-    $marker = $null
-    $inventoryFile = $null
-    $condaMeta = $null
-    $pixiRecord = $null
-    $environment = $Kind -eq "condaEnv"
-    $metadata = $Kind -eq "condaMeta"
-    if ($Kind -in "condaEnv", "condaPackage", "appSource") { $PythonPackage = $true }
-    if ([IO.File]::Exists([IO.Path]::Combine($Directory.FullName, ".wgsextract-owner")) -and
-        -not (Test-SetupDirectoryOwner $Directory.FullName $InstallId)) {
-        Write-Incomplete "Kept $($Directory.FullName): the ownership marker does not match."
-        return $false
-    }
-    switch ($Kind) {
-        { $_ -in "cache", "envs" } {
-            if ($InstallId -and (Test-SetupDirectoryOwner $Directory.FullName $InstallId)) {
-                $Snapshot = Get-SetupFileInventory $Directory.FullName $InstallId
-            }
-        }
-        "appSource" { $InstalledFiles = Get-AppSourceFiles $Directory.FullName; $Kind = "indexed" }
-        "condaPackage" { $InstalledFiles = Get-CondaPackageFiles $Directory.FullName; $Kind = "indexed" }
-        "condaEnv" { $InstalledFiles = Get-CondaEnvironmentFiles $Directory.FullName; $Kind = "indexed" }
-        "condaMeta" { $Kind = "indexed" }
-    }
-    foreach ($child in $Directory.EnumerateFileSystemInfos()) {
-        if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            Write-Incomplete "Skipping reparse point. Kept $($child.FullName)"
-            $empty = $false
-            continue
-        } elseif ($KeepManifest -and $child.Name -in "install-manifest.json", ".wgsextract-install-id") {
-            continue
-        } elseif ($environment -and $child -is [IO.DirectoryInfo] -and $child.Name -eq "conda-meta") {
-            # Retrying a locked package needs both its file lists and the Pixi
-            # record that ties this environment to the app's manifest.
-            $condaMeta = $child
-            continue
-        } elseif ($metadata -and $child -is [IO.FileInfo] -and $child.Name -eq "pixi") {
-            $pixiRecord = $child
-            continue
-        } elseif ($child -is [IO.FileInfo] -and $child.Name -ieq ".wgsextract-owner") {
-            # Keep the proof of ownership if any sibling has to stay.
-            $marker = $child
-            continue
-        }
-        $childKind = if ($PythonPackage -and $child -is [IO.DirectoryInfo] -and $child.Name -eq "__pycache__") {
-            "bytecode"
-        } elseif ($PythonPackage -and $child -is [IO.FileInfo] -and $child.Extension -eq ".pyc") {
-            "file"
-        } elseif ($Kind -eq "indexed") {
-            if ($InstalledFiles.Contains($child.FullName)) { "indexed" }
-        } else { Get-SetupChildKind $child $Kind $InstallRoot }
-        # Setup's initial inventory supplements the live package records.
-        # It must not replace recognition of new caches or foreign environments.
-        if (-not $childKind -and $null -ne $Snapshot -and $Snapshot.Contains($child.FullName) -and
-            -not ($Kind -in "envs", "projectEnvs" -and $child -is [IO.DirectoryInfo])) {
-            $childKind = "snapshot"
-        }
-        if (-not $childKind) {
-            Write-Incomplete "Kept $($child.FullName): not identified as Setup content."
-            $empty = $false
-        } elseif ($child -is [IO.DirectoryInfo]) {
-            if (-not (Remove-InstallTree $child $childKind $InstallRoot $InstallId $InstalledFiles $Snapshot -PythonPackage:$PythonPackage)) { $empty = $false }
-        } elseif ($child.Name -eq ".wgsextract-installed-files") {
-            $inventoryFile = $child
-        } else {
-            if ($child.IsReadOnly) { $child.IsReadOnly = $false }
-            $child.Delete()
-        }
-    }
-    if ($empty -and $condaMeta) {
-        $empty = Remove-InstallTree $condaMeta "condaMeta" $InstallRoot $InstallId $InstalledFiles $Snapshot
-    }
-    if ($empty -and -not $KeepManifest -and -not $KeepDirectory) {
-        $Directory.Attributes = "Normal"
-        if ($pixiRecord) {
-            if ($pixiRecord.IsReadOnly) { $pixiRecord.IsReadOnly = $false }
-            $pixiRecord.Delete()
-        }
-        if ($inventoryFile) { $inventoryFile.Delete() }
-        if ($marker) { $marker.Delete() }
-        $Directory.Delete()
-    }
-    return $empty
-}
-
 function Remove-TreeWithRetry {
     param([Parameter(Mandatory = $true)][string]$LiteralPath,
         [Parameter(Mandatory = $true)][string]$Kind, [string]$InstallRoot,
@@ -308,7 +238,7 @@ function Remove-TreeWithRetry {
             return Remove-InstallTree ([IO.DirectoryInfo]::new($resolved)) $Kind $InstallRoot $InstallId $InstalledFiles `
                 -KeepManifest:$KeepManifest -KeepDirectory:$KeepDirectory
         } catch {
-            if ($Kind -eq "runtime") { Stop-RuntimeProcesses -RuntimePath $LiteralPath }
+            if ($InstallRoot) { Stop-RuntimeProcesses -RuntimePath $InstallRoot }
             if ($attempt -eq 8) {
                 throw
             }
@@ -449,6 +379,10 @@ function Invoke-ManifestItems {
     $legacy = -not $manifest.PSObject.Properties["installId"] -and
         -not (Test-Path -LiteralPath (Join-Path $installRoot ".wgsextract-install-id"))
     if ($installId -cne $manifest.installId) { $installId = $null }
+    # The app launches installed_cli.py with the runtime's activation file, but
+    # Python loads its DLLs from the detached Pixi tree removed in this loop.
+    try { Stop-RuntimeProcesses -RuntimePath $installRoot }
+    catch { Write-Failed "Could not stop processes for ${installRoot}: $_"; return }
     foreach ($item in $manifest.items) {
         if ($item.type -notin "directory", "directoryIfEmpty", "userPathEntry", "msys2Install", "msys2Package") {
             Write-Failed "Unknown install-manifest item type '$($item.type)'; skipping."
@@ -521,7 +455,7 @@ foreach ($runtime in $runtimes) {
     if (Resolve-InstallPath -Path $runtime) {
         try {
             Stop-RuntimeProcesses -RuntimePath $runtime
-            $null = Remove-TreeWithRetry -LiteralPath $runtime -Kind runtime -KeepManifest
+            $null = Remove-TreeWithRetry -LiteralPath $runtime -Kind runtime -InstallRoot $runtime -KeepManifest
         } catch {
             Write-RemovalError "Kept $runtime" $_
         }
@@ -530,7 +464,7 @@ foreach ($runtime in $runtimes) {
 foreach ($runtime in $runtimes) {
     if ($script:incomplete) { break }
     try {
-        if ((Resolve-InstallPath -Path $runtime) -and (Remove-TreeWithRetry -LiteralPath $runtime -Kind runtime)) {
+        if ((Resolve-InstallPath -Path $runtime) -and (Remove-TreeWithRetry -LiteralPath $runtime -Kind runtime -InstallRoot $runtime)) {
             Write-Output "Removed WGS Extract runtime: $runtime"
         }
     } catch {

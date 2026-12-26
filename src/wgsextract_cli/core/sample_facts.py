@@ -60,7 +60,8 @@ FACTS: dict[str, FactSpec] = {
         # 7: quick inspection adds evidence sources without changing alignment calls.
         # 8: reference-filled cFASTA ([uncalled=ref]) is not used to infer sex (#2633).
         # 9: microarray calls use shared non-PAR X and Y call-rate rules (#2915).
-        FactSpec("sex", "Declared sex or observed sex-chromosome evidence.", SEXES, 9),
+        # 10: accession-named X and Y are measured, not left Unknown (#2944).
+        FactSpec("sex", "Declared sex or observed sex-chromosome evidence.", SEXES, 10),
         # 5: FASTQ read names ending in /1 or /2 match sequencer patterns (#2740).
         FactSpec(
             "platform",
@@ -85,11 +86,12 @@ FACTS: dict[str, FactSpec] = {
         FactSpec("mean_coverage", "Mean mapped read depth over the genome.", None, 2),
         # Version 3: multi-reference CRAM containers are sampled on the contigs
         # their index lists (#339).
+        # Version 4: accession-named chromosomes are counted, not 0x (#2944).
         FactSpec(
             "target_depths",
             "Mean mapped depth of the autosomes, chrX, chrY and mtDNA.",
             None,
-            3,
+            4,
         ),
         FactSpec(
             "contamination",
@@ -105,6 +107,8 @@ FACTS: dict[str, FactSpec] = {
         ),
     )
 }
+# Facts whose measurement depends on which contigs are read as chromosomes.
+NAME_DEPENDENT_FACTS = frozenset({"sex", "build", "mean_coverage", "target_depths"})
 OVERRIDABLE = tuple(name for name, spec in FACTS.items() if spec.overridable)
 # Facts of the person rather than of one file: overridden folder-wide in a
 # genome folder, which holds one person's files.

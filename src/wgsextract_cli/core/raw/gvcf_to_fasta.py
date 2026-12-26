@@ -716,7 +716,7 @@ def gvcf_to_consensus_fasta(
         raw_contig, start1, end1 = parse_region_spec(
             region, known_contigs=set(ref_lengths)
         )
-        contig = match_chromosome_name(raw_contig, list(ref_lengths)) or raw_contig
+        contig = match_chromosome_name(raw_contig, ref_lengths) or raw_contig
         if end1 is not None:
             span = f"{start1}-{end1}"
             norm_region = f"{contig}:{span}"
@@ -729,14 +729,20 @@ def gvcf_to_consensus_fasta(
             norm_region = contig
         header_name, ref_bytes = fetch_reference_region(ref_path, norm_region)
         region_start0 = start1 - 1
-        vcf_contig = match_chromosome_name(contig, vcf_contigs)
+        vcf_contig = match_chromosome_name(
+            contig, vcf_contigs, length=ref_lengths.get(contig)
+        )
         vcf_region = format_bcftools_region(vcf_contig, span) if vcf_contig else None
         records = (
             query_vcf_records(vcf_path, sample, format_tags, region=vcf_region)
             if vcf_region
             else iter(())
         )
-        mask_map = read_mask_bed(mask_bed, [contig]) if mask_bed else {}
+        mask_map = (
+            read_mask_bed(mask_bed, {contig: ref_lengths.get(contig)})
+            if mask_bed
+            else {}
+        )
         buf, ins_map = _apply_records_to_contig(
             contig,
             ref_bytes,
@@ -769,11 +775,11 @@ def gvcf_to_consensus_fasta(
             with indexed_fasta_read(ref_path):
                 build_fasta_indexes(ref_path)
         with reference_read(fai_path):
-            ref_contigs = [
-                line.split("\t", 1)[0]
+            ref_contigs = {
+                fields[0]: int(fields[1])
                 for line in fai_path.read_text(encoding="utf-8").splitlines()
-                if line.strip()
-            ]
+                if (fields := line.split("\t"))[0].strip()
+            }
         ref_to_vcf: dict[str, str] = {}
         skipped_vcf: list[str] = []
         for vc in vcf_contigs:
