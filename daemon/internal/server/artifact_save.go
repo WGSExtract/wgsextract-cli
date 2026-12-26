@@ -201,6 +201,11 @@ func verifyBrowserFolderCanonical(folder string) *auth.HTTPError {
 	return nil
 }
 
+// isSavedPartial reports whether meta is certainly the file this save created.
+func isSavedPartial(meta confined.FileMeta, partial FileIdentity) bool {
+	return meta.IsRegular && meta.SameObject(partial.meta())
+}
+
 // saveArtifactStream copies src to a partial temp file in destination's directory and
 // atomically publishes it.
 func saveArtifactStream(ctx context.Context, destination string, src io.Reader, browser bool) *auth.HTTPError {
@@ -240,7 +245,7 @@ func saveArtifactStream(ctx context.Context, destination string, src io.Reader, 
 		if merr != nil {
 			return false
 		}
-		return meta.IsRegular && meta.Dev == partialID.Dev && meta.Ino == partialID.Ino
+		return isSavedPartial(meta, partialID)
 	}
 
 	cleanupPartial := func() {

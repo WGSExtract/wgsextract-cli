@@ -257,7 +257,7 @@ func protectedIndexKeys(retainedPaths []string, prot *catalogProtectionIndex) ma
 
 type diskOwnerRef struct {
 	key string
-	id  FileIdentity
+	id  partialID
 }
 
 type dirOwnerCache map[string]map[string][]diskOwnerRef // dirPath -> sidecarKey -> owners (nil value means unreadable)
@@ -295,7 +295,7 @@ func dirSidecarOwners(root string, dirParts []string, dirPath string, cache dirO
 				}
 				owner = diskOwnerRef{
 					key: PathKey(sibling),
-					id:  FileIdentity{Dev: meta.Dev, Ino: meta.Ino},
+					id:  partialID{dev: meta.Dev, ino: meta.Ino},
 				}
 			}
 			for _, cand := range cands {
@@ -318,7 +318,7 @@ func dirSidecarOwners(root string, dirParts []string, dirPath string, cache dirO
 func hasOtherDiskOwner(
 	cand VerifiedFile,
 	deletingKeys map[string]struct{},
-	deletingIDs map[FileIdentity]struct{},
+	deletingIDs map[partialID]struct{},
 	cache dirOwnerCache,
 ) bool {
 	ownersBySidecar, ok := dirSidecarOwners(cand.Root, cand.Parts[:len(cand.Parts)-1], filepath.Dir(cand.Path), cache)
@@ -326,7 +326,7 @@ func hasOtherDiskOwner(
 		return true // Fail closed if directory cannot be inspected.
 	}
 	candKey := PathKey(cand.Path)
-	candID := fileIdentityFromStamp(cand.Stamp)
+	candID := fileIdentityFromStamp(cand.Stamp).partial()
 	owners := ownersBySidecar[candKey]
 	for _, owner := range owners {
 		if owner.key == candKey || (candID.Valid() && owner.id.Valid() && owner.id == candID) {
@@ -351,9 +351,9 @@ func verifiedIndexes(
 	filePath string,
 	normRoots []string,
 	protectedKeys map[string]struct{},
-	protectedIDs map[FileIdentity]struct{},
+	protectedIDs map[partialID]struct{},
 	deletingKeys map[string]struct{},
-	deletingIDs map[FileIdentity]struct{},
+	deletingIDs map[partialID]struct{},
 	regOrigins map[string]Origin,
 	prot *catalogProtectionIndex,
 	cache dirOwnerCache,
@@ -369,7 +369,7 @@ func verifiedIndexes(
 		}
 		vfID := fileIdentityFromStamp(vf.Stamp)
 		if vfID.Valid() {
-			if _, isProt := protectedIDs[vfID]; isProt {
+			if _, isProt := protectedIDs[vfID.partial()]; isProt {
 				continue
 			}
 		}
@@ -408,11 +408,11 @@ func removableOutputsPlan(
 	}
 	retained := make([]string, 0, len(locations))
 	deletingKeys := make(map[string]struct{}, len(genIDs))
-	deletingIDs := make(map[FileIdentity]struct{}, len(genIDs))
-	protectedIDs := make(map[FileIdentity]struct{}, len(locations))
+	deletingIDs := make(map[partialID]struct{}, len(genIDs))
+	protectedIDs := make(map[partialID]struct{}, len(locations))
 	for fid, loc := range locations {
 		st, hasSt := stamps[fid]
-		id := fileIdentityFromStamp(st)
+		id := fileIdentityFromStamp(st).partial()
 		if _, isGen := genIDs[fid]; isGen {
 			deletingKeys[PathKey(loc)] = struct{}{}
 			if hasSt && id.Valid() {
@@ -683,11 +683,11 @@ func deleteVerifiedOutputsLocked(
 	}
 	retained := make([]string, 0, len(locations))
 	deletingKeys := make(map[string]struct{}, len(fileIDs))
-	deletingIDs := make(map[FileIdentity]struct{}, len(fileIDs))
-	protectedIDs := make(map[FileIdentity]struct{}, len(locations))
+	deletingIDs := make(map[partialID]struct{}, len(fileIDs))
+	protectedIDs := make(map[partialID]struct{}, len(locations))
 	for fid, loc := range locations {
 		st, hasSt := stamps[fid]
-		id := fileIdentityFromStamp(st)
+		id := fileIdentityFromStamp(st).partial()
 		if _, deleting := deleteSet[fid]; deleting {
 			deletingKeys[PathKey(loc)] = struct{}{}
 			if hasSt && id.Valid() {

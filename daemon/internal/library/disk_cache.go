@@ -181,12 +181,12 @@ func (s *Service) cacheDirConfig() (string, []string, bool) {
 	return cacheDir, protected, true
 }
 
-// protectedRootSpec captures both existing protected roots (verified via os.SameFile) and
+// protectedRootSpec captures both existing protected roots (verified by file identity) and
 // initially non-existent protected roots (including dangling symlinks resolved through their
 // target projection), failing closed via uncertain when containment cannot be established.
 type protectedRootSpec struct {
-	existingInfo    os.FileInfo
-	ancestorInfo    os.FileInfo
+	existing        *confined.FileMeta
+	ancestor        *confined.FileMeta
 	pendingSegments []string
 	canonicalPath   string
 	uncertain       bool
@@ -281,10 +281,14 @@ func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
 		}
 		var revPending []string
 		cur := expandedR
-		var foundFI os.FileInfo
+		var found *confined.FileMeta
+		var statErr error
 		for {
-			if fi, serr := os.Stat(cur); serr == nil {
-				foundFI = fi
+			if _, serr := os.Stat(cur); serr == nil {
+				var meta confined.FileMeta
+				if meta, statErr = confined.StatPath(cur, true); statErr == nil {
+					found = &meta
+				}
 				break
 			}
 			parent := filepath.Dir(cur)
@@ -294,7 +298,11 @@ func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
 			revPending = append(revPending, filepath.Base(cur))
 			cur = parent
 		}
-		if foundFI == nil {
+		if statErr != nil {
+			specs = append(specs, protectedRootSpec{uncertain: true})
+			continue
+		}
+		if found == nil {
 			specs = append(specs, protectedRootSpec{canonicalPath: expandedR})
 			continue
 		}
@@ -304,7 +312,7 @@ func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
 		}
 		if len(revPending) == 0 {
 			specs = append(specs, protectedRootSpec{
-				existingInfo:  foundFI,
+				existing:      found,
 				canonicalPath: canonCur,
 			})
 			continue
@@ -315,7 +323,7 @@ func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
 		}
 		canonParts := append([]string{canonCur}, pending...)
 		specs = append(specs, protectedRootSpec{
-			ancestorInfo:    foundFI,
+			ancestor:        found,
 			pendingSegments: pending,
 			canonicalPath:   filepath.Clean(filepath.Join(canonParts...)),
 		})
@@ -327,7 +335,7 @@ func handleMatchesAnySpec(dirFD *os.File, curPath string, specs []protectedRootS
 	if len(specs) == 0 {
 		return false
 	}
-	fi, err := dirFD.Stat()
+	meta, err := confined.FileHandleMeta(dirFD)
 	if err != nil {
 		// Fail closed if handle identity cannot be verified.
 		return true
@@ -337,7 +345,7 @@ func handleMatchesAnySpec(dirFD *os.File, curPath string, specs []protectedRootS
 		if spec.uncertain {
 			return true
 		}
-		if spec.existingInfo != nil && os.SameFile(fi, spec.existingInfo) {
+		if spec.existing != nil && meta.MayBeSameObject(*spec.existing) {
 			return true
 		}
 		if spec.canonicalPath != "" && isPathWithinRoot(cleanCur, spec.canonicalPath) {
@@ -354,7 +362,7 @@ func prospectiveChildBlocked(parentFD *os.File, parentPath, childSeg string, spe
 	if len(specs) == 0 {
 		return false
 	}
-	parentFI, err := parentFD.Stat()
+	parentMeta, err := confined.FileHandleMeta(parentFD)
 	if err != nil {
 		return true
 	}
@@ -363,14 +371,14 @@ func prospectiveChildBlocked(parentFD *os.File, parentPath, childSeg string, spe
 		if spec.uncertain {
 			return true
 		}
-		if spec.existingInfo != nil && os.SameFile(parentFI, spec.existingInfo) {
+		if spec.existing != nil && parentMeta.MayBeSameObject(*spec.existing) {
 			return true
 		}
 		if spec.canonicalPath != "" && isPathWithinRoot(prospective, spec.canonicalPath) {
 			return true
 		}
-		if spec.ancestorInfo != nil && len(spec.pendingSegments) == 1 &&
-			os.SameFile(parentFI, spec.ancestorInfo) &&
+		if spec.ancestor != nil && len(spec.pendingSegments) == 1 &&
+			parentMeta.MayBeSameObject(*spec.ancestor) &&
 			PathKey(childSeg) == PathKey(spec.pendingSegments[0]) {
 			return true
 		}
