@@ -6,6 +6,7 @@ import csv
 import gzip
 import os
 import random
+import re
 import shutil
 import struct
 import subprocess
@@ -26,9 +27,11 @@ from tests.server_helpers import work as work
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
+from wgsextract_cli.api._runtime import CommandFailed
 from wgsextract_cli.commands.inspect import InspectParams
 from wgsextract_cli.commands.report import hirisplex as export
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.chromosomes import accession_builds, chromosome_accessions
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.hirisplex_panel import PANEL, Marker
 from wgsextract_cli.core.microarray import raw_parse
@@ -246,6 +249,50 @@ def test_vcf_exports_all_41_on_each_assembly(tmp_path, build):
         else plain
     )
     assert _rows(_run(source, tmp_path, sample="personal-name")) == DOSAGES
+
+
+def _accession_vcf(path, build, *, declared):
+    """A VCF named by ``build``'s RefSeq accessions, without contig lengths."""
+    names = {
+        chrom: next(
+            name
+            for name in chromosome_accessions(chrom)
+            if accession_builds([name]) == {build}
+        )
+        for chrom in {"1", *(m.chrom for m in PANEL)}
+    }
+    lines = []
+    for line in _vcf(path, build, joint=False).read_text("ascii").splitlines():
+        if line.startswith("##contig="):
+            if not declared:
+                continue
+            chrom = re.split("[,>]", line.removeprefix("##contig=<ID=chr"))[0]
+            line = f"##contig=<ID={names[chrom]}>"
+        elif not line.startswith("#"):
+            chrom, _, rest = line.partition("\t")
+            line = f"{names[chrom.removeprefix('chr')]}\t{rest}"
+        lines.append(line)
+    path.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
+    return path
+
+
+@needs_htslib
+@pytest.mark.parametrize("declared", [True, False])
+@pytest.mark.parametrize("indexed", [True, False])
+def test_vcf_accessions_are_never_read_at_another_builds_positions(
+    tmp_path, declared, indexed
+):
+    source = _accession_vcf(tmp_path / "sample.vcf", "hg38", declared=declared)
+    if indexed:
+        source = Path(bgzip_index_fast(source, tmp_path / "sample.vcf.gz"))
+    assert _rows(_run(source, tmp_path / "right", build="GRCh38")) == DOSAGES
+    if declared or indexed:
+        with pytest.raises(CommandFailed, match="conflicts with input assembly GRCh38"):
+            _run(source, tmp_path / "wrong", build="GRCh37")
+    else:
+        # Nothing names the build before the records are read.
+        wrong = _run(source, tmp_path / "wrong", build="GRCh37")
+        assert set(_rows(wrong)) == {"NA"}
 
 
 @needs_htslib

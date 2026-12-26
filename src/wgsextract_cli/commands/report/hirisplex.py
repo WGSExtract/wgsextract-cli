@@ -22,9 +22,12 @@ from wgsextract_cli.core.builds import (
     build_from_chr1_length,
     canonical_build,
     display_build,
+    refuse_mixed_accessions,
 )
 from wgsextract_cli.core.calling_reference import validate_calling_reference
 from wgsextract_cli.core.chromosomes import (
+    accession_builds,
+    chromosome_accessions,
     chromosome_aliases,
     match_chromosome_name,
     strip_chr_prefix,
@@ -160,6 +163,7 @@ def _microarray_calls(
 
 def _cfasta_calls(params: HirisPlexParams, path: Path) -> tuple[str, dict[str, Call]]:
     with ConsensusFastaReader(path) as reader:
+        refuse_mixed_accessions(reader.known_contig_lengths, path.name)
         build = _choose_build(params, reader.build)
         sites = reader.fetch_sites(
             [
@@ -214,8 +218,16 @@ def _write_targets(
     intervals: list[tuple[str, int, int]] = []
     for marker in PANEL:
         pos = marker.position(build)
+        names = (
+            *chromosome_aliases(marker.chrom),
+            *chromosome_accessions(marker.chrom),
+        )
+        # Another build's accession is another sequence: these positions don't
+        # apply to it.
         candidates = [
-            name for name in chromosome_aliases(marker.chrom) if name in order
+            name
+            for name in names
+            if name in order and accession_builds([name]) <= {build}
         ]
         if not all_aliases:
             candidates = candidates[:1]
@@ -419,16 +431,27 @@ def _vcf_calls(
     verify_dependencies(["bcftools"])
     header = run_command(["bcftools", "view", "-h", path], capture_output=True).stdout
     evidence = AssemblyEvidence.from_vcf(header, "Input VCF")
-    build = _choose_build(params, evidence.build)
+    indexed_contigs = _indexed_contigs(path)
+    # The header need not declare the contigs its records use.
+    named = accession_builds(indexed_contigs)
+    build = _choose_build(
+        params, evidence.build or (named.pop() if len(named) == 1 else None)
+    )
     names = header_samples(header)
     sample = names[vcf_sample_index(names, params.sample, path=path)]
     current_result().add_metrics(vcf_multisample=len(names) > 1)
-    indexed_contigs = _indexed_contigs(path)
     targets = work / "targets.tsv"
     # An unindexed header can be partial. Probe both spellings rather than
     # returning early, so the shared subsetter can detect and repair it.
     panel_contigs = sorted(
-        {name for m in PANEL for name in chromosome_aliases(m.chrom)}
+        {
+            name
+            for m in PANEL
+            for name in (
+                *chromosome_aliases(m.chrom),
+                *chromosome_accessions(m.chrom),
+            )
+        }
     )
     if indexed_contigs and not _write_targets(targets, build, indexed_contigs):
         return build, {}

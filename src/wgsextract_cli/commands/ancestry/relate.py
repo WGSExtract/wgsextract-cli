@@ -268,7 +268,7 @@ def _sites_for(item: Input, reflib: str) -> Path:
             "(no chr1 of a known length); pass --sites with a matching sites VCF."
         )
     resource = somalier_resources.SITES.get((build, "chr1" in lengths))
-    if resource is None:
+    if resource is None or not {"chr1", "1"} & lengths.keys():
         raise WGSExtractError(
             f"somalier has no {build} sites file for contigs named like those "
             f"of {item.path}; pass --sites with a matching sites VCF."

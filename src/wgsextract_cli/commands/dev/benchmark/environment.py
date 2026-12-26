@@ -49,7 +49,7 @@ from wgsextract_cli.core.process_registry import launch_program
 from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
 from wgsextract_cli.core.runtime_discovery import find_runtime
 from wgsextract_cli.core.utils import WGSExtractError
-from wgsextract_cli.core.variant_files import chromosome_aliases
+from wgsextract_cli.core.variant_files import match_chromosome_name
 
 
 def _real_dataset_zip_path(job: BenchmarkJob, outdir: Path) -> Path:
@@ -127,7 +127,7 @@ def _normalize_region_for_ref(region: str | None, ref_path: Path) -> str | None:
     contigs = {contig for contig, _length in _read_fai(fai_path)}
 
     def rename(chrom: str) -> str:
-        return next((a for a in chromosome_aliases(chrom) if a in contigs), chrom)
+        return match_chromosome_name(chrom, contigs) or chrom
 
     return _rename_region_contig(region, rename)
 

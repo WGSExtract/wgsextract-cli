@@ -434,7 +434,11 @@ def _trio_from_alignments(
     params: VcfTrioParams, alignments: list[str], outdir: str, modes: list[str]
 ) -> None:
     from wgsextract_cli.commands.inspect.metrics import sample_sex
-    from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_dependent_ploidy
+    from wgsextract_cli.core.sample_ploidy import (
+        accession_ploidy_args,
+        ploidy_args,
+        sex_dependent_ploidy,
+    )
     from wgsextract_cli.core.utils import get_resource_threads
 
     verify_dependencies(["bcftools", "tabix", "samtools"])
@@ -494,15 +498,16 @@ def _trio_from_alignments(
     for alignment in alignments:
         warn_about_alignment(alignment, lib.fasta)
     threads = int(get_resource_threads(params.threads))
-    joint = joint_trio_vcf(
-        alignments,
-        [proband_sex, "F", "M"],
-        lib.fasta,
-        ploidy,
-        str(Path(outdir, "trio_joint.vcf.gz")),
-        region,
-        threads,
-    )
+    with accession_ploidy_args(ploidy, called[0], outdir) as named_ploidy:
+        joint = joint_trio_vcf(
+            alignments,
+            [proband_sex, "F", "M"],
+            lib.fasta,
+            named_ploidy or ploidy,
+            str(Path(outdir, "trio_joint.vcf.gz")),
+            region,
+            threads,
+        )
     logging.info(f"Joint trio genotypes: {joint}")
     current_result().set_reference(lib.fasta, lib.build)
     current_result().add_output(joint, "trio_joint")

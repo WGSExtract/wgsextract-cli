@@ -7,12 +7,28 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
 from wgsextract_cli.core.atomic_output import _pin_file
+from wgsextract_cli.core.builds import build_from_contig_lengths, vcf_accession_builds
+from wgsextract_cli.core.chromosomes import (
+    accession_builds,
+    accession_chromosome,
+    accession_length,
+    different_assemblies,
+    is_mitochondrial,
+    of_another_assembly,
+    rcrs_beside_chm13,
+)
+from wgsextract_cli.core.chromosomes import (
+    chromosome_accessions as chromosome_accessions,
+)
+from wgsextract_cli.core.chromosomes import (
+    chromosome_alias_key as chromosome_alias_key,
+)
 from wgsextract_cli.core.chromosomes import (
     chromosome_aliases as chromosome_aliases,
 )
@@ -412,6 +428,28 @@ def check_vcf_build(
     check_header_build(get_bam_header(vcf_path), lengths, against)
 
 
+def not_the_accession(header: str, name: str, accession: str) -> bool:
+    """Whether a VCF's header shows that its ordinary contig ``name`` is not the
+    sequence a reference names by ``accession``."""
+    if not accession_chromosome(accession) or accession_chromosome(name):
+        return False
+    nuclear = not is_mitochondrial(accession)
+    # A nuclear contig's own length says more than the file's build.
+    if nuclear and (declared := header_contig_lengths(header)).get(name):
+        return of_another_assembly(accession, name, declared)
+    from wgsextract_cli.core.vcf_headers import AssemblyEvidence
+
+    evidence = AssemblyEvidence.from_vcf(header, "VCF")
+    if nuclear:
+        return bool(evidence.build) and evidence.build not in accession_builds(
+            [accession]
+        )
+    lengths = {contig.name: contig.length for contig in evidence.contigs}
+    return of_another_assembly(accession, name, lengths) or rcrs_beside_chm13(
+        accession, name, evidence.build
+    )
+
+
 def check_header_build(
     header: str,
     lengths: Mapping[str, int],
@@ -422,10 +460,19 @@ def check_header_build(
     """Fail when a VCF header's ##contig lengths show a build other than
     ``against``'s."""
     declared = header_contig_lengths(header)
+    contigs = vcf_header_chromosomes(header)
+    mitochondria = {
+        name: length
+        for name in contigs
+        if accession_chromosome(name) in ("MT", "M")
+        and (length := accession_length(name))
+    }
+    declared = mitochondria | declared
 
     def target(name: str) -> str | None:
         if renames is None:
-            return match_chromosome_name(name, lengths)
+            names = list(lengths) if accession_chromosome(name) else lengths
+            return match_chromosome_name(name, names)
         return name if name in lengths else renames.get(name)
 
     mismatched = [
@@ -433,12 +480,62 @@ def check_header_build(
         for name, length in declared.items()
         if (other := target(name)) and lengths[other] != length
     ]
+    # Accessions of two assemblies never match, so no length above compared them.
+    accessions = {
+        chromosome_alias_key(name): name
+        for name in lengths
+        if accession_chromosome(name)
+    }
+    mismatched += [
+        f"{name} ({length:,}) vs {other} ({lengths[other]:,})"
+        for name, length in declared.items()
+        if accessions
+        and accession_chromosome(name)
+        and target(name) is None
+        and (other := accessions.get(chromosome_alias_key(name)))
+        and different_assemblies(name, other)
+    ]
     if mismatched:
         raise WGSExtractError(
             f"The VCF was called against a different reference than {against}; "
             f"contig lengths differ (VCF vs {against}): "
             + ", ".join(mismatched[:5])
             + (f" and {len(mismatched) - 5} more" if len(mismatched) > 5 else "")
+        )
+    # Without lengths, an accession still names its build.
+    expected = accession_builds(lengths)
+    if not expected and (build := build_from_contig_lengths(lengths)):
+        expected = {build}
+    named = vcf_accession_builds(header)
+    # CHM13's own chrM is as long as the rCRS, but another sequence.
+    # A reference that names its own by accession says which it has.
+    chr_m = next(
+        (
+            name
+            for name in mitochondria
+            if (other := target(name))
+            and not accession_chromosome(other)
+            and (expected == {"t2t"} or of_another_assembly(name, other, lengths))
+        ),
+        None,
+    )
+    if chr_m:
+        raise WGSExtractError(
+            f"The VCF was called against a different reference than {against}: "
+            f"{chr_m} is not CHM13's mitochondrion."
+        )
+    for name in {*contigs, *(renames or ())}:
+        other = target(name)
+        if other and not_the_accession(header, name, other):
+            raise WGSExtractError(
+                f"The VCF was called against a different reference than {against}: "
+                f"its {name} is not {other}."
+            )
+    if expected and not named <= expected:
+        raise WGSExtractError(
+            f"The VCF was called against a different reference than {against}: "
+            f"its contig accessions are {', '.join(sorted(named))}, not "
+            f"{', '.join(sorted(expected))}."
         )
 
 
@@ -516,7 +613,7 @@ def vcf_chromosomes(vcf_path: PathInput) -> list[str]:
 
 def normalize_vcf_chromosomes(
     vcf_path: PathInput | None,
-    target_chroms: Sequence[str],
+    target_chroms: Collection[str],
     workdir: PathInput | None = None,
 ) -> str:
     """
@@ -534,9 +631,15 @@ def normalize_vcf_chromosomes(
     if not v_chroms:
         logging.warning(f"Chromosome normalization skipped for {vcf_path}.")
         return vcf_path
-    return rename_vcf_chromosomes(
-        vcf_path, chromosome_rename_mapping(v_chroms, target_chroms), workdir
-    )
+    mapping = chromosome_rename_mapping(v_chroms, target_chroms)
+    if any(accession_chromosome(target) for _, target in mapping):
+        header = get_bam_header(vcf_path)
+        for name, target in mapping:
+            if not_the_accession(header, name, target):
+                raise WGSExtractError(
+                    f"Reference build mismatch: {name} in {vcf_path} is not {target}."
+                )
+    return rename_vcf_chromosomes(vcf_path, mapping, workdir)
 
 
 def rename_vcf_chromosomes(

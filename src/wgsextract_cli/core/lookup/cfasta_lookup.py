@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from wgsextract_cli.core import variant_confidence as vc
+from wgsextract_cli.core.builds import build_from_chr1_length, refuse_mixed_accessions
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.raw._io import InsertionContig
 from wgsextract_cli.core.raw.consensus_codes import (
@@ -42,10 +43,9 @@ def open_cfasta_metadata(
             lengths = dict(reader.contig_lengths)
         else:
             lengths = {h.name: len(seq) for h, seq, _ins in reader.iter_contigs()}
+        refuse_mixed_accessions(lengths, str(path))
         detected = build_name(reader.build) if reader.build else None
         if detected is None and lengths:
-            from wgsextract_cli.core.builds import build_from_chr1_length
-
             detected = build_name(build_from_chr1_length(lengths))
     stated = build_name(given_build) if given_build else None
     if given_build and stated is None:

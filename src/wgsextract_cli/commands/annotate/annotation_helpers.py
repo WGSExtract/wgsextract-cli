@@ -16,6 +16,7 @@ from wgsextract_cli.commands.call.setup import record_variants
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input
 from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
+from wgsextract_cli.core.chromosomes import chromosome_rename_mapping
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import bcftools_at_least
@@ -58,6 +59,7 @@ from wgsextract_cli.core.variant_files import (
     ensure_vcf_indexed,
     is_vcf_path,
     normalize_vcf_chromosomes,
+    rename_vcf_chromosomes,
     vcf_chromosomes,
     vcf_index_chromosomes,
     vcf_text_path,
@@ -552,9 +554,10 @@ def annotate_vcf(
             if vcf_chromosomes(annotated) != original_chromosomes:
                 # Back to the input's contig names (chr1 vs 1), so a chain of
                 # annotations keeps them whatever each resource uses.
-                annotated = normalize_vcf_chromosomes(
-                    annotated, original_chromosomes, work
+                back = chromosome_rename_mapping(
+                    vcf_chromosomes(annotated), original_chromosomes
                 )
+                annotated = rename_vcf_chromosomes(annotated, back, work)
             # Renamed into place only once complete (work is beside ann_out).
             _move_into_place(annotated, ann_out)
             ensure_vcf_indexed(ann_out)
