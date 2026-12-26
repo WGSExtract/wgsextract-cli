@@ -361,6 +361,54 @@ respectively. All six runs matched all 228,844 ordered SAM records,
 excluding `@PG`. The host was shared and this test used a small index,
 so those timings do not predict the cost on whole hs38.
 
+### Compact pipeline through BAM and index
+
+On Linux ARM64 we ran both the staged and direct alignment workers at
+`e6d110003`, with compact bwa-mem3 0.16.0 in both paths. We used the public
+[benchmark inputs](https://github.com/WGSExtract/wgsextract-cli/blob/e6d110003bd1c7388a5ed40271f5147393eeee57/native/bench/data.tsv),
+four mapper and sort threads, `--compat=bwa-mem -K 100000000` and 64 MiB
+per sort thread. We checked the compressed inputs and the four index files
+against the published SHA-256 pins. All cgroups disabled swap. We invoked
+the workers directly to measure the same pipelines independently of the
+CLI's memory selection.
+
+On full hs38, both paths finished on the first 50,000 pairs under exact
+8 and 10 GiB cgroup limits, with no cap hits, OOM kills or swap. The host
+also admitted a 200,000-pair run at 7 GiB. It did not admit the 200,000- or
+5-million-pair inputs for the requested limits during this test.
+
+Each cell gives peak RSS in MiB, then wall time in seconds. Tree RSS sums
+the worker and its children every 50 ms. Tool spans report the first to
+last sample and overlap during marking and sorting. Totals include checkpoint
+checks and publishing the BAM and index, not decoding for comparison. These
+are single runs on a shared host.
+
+| Step | 50k pairs, 8 GiB | 50k pairs, 10 GiB | 200k pairs, 7 GiB |
+| --- | ---: | ---: | ---: |
+| Map and write raw BAM (tree) | 5,594 / 7.26 | 5,589 / 6.94 | 6,180 / 9.85 |
+| Decode, mark duplicates and sort chunks (tree) | 152 / 0.54 | 152 / 0.56 | 148 / 1.62 |
+| Samblaster (tool span) | 5.3 / 0.34 | 5.7 / 0.33 | 8.8 / 1.41 |
+| Samtools chunk sort (tool span) | 46.2 / 0.23 | 45.8 / 0.28 | 46.2 / 1.30 |
+| Merge chunks, encode BAM and write index (tree) | 126 / 0.34 | 122 / 0.31 | 135 / 0.82 |
+| Staged total (tree) | 5,594 / 8.24 | 5,589 / 7.88 | 6,180 / 12.35 |
+| Direct total (tree) | 5,641 / 7.69 | 5,627 / 7.41 | 6,345 / 11.35 |
+
+Peak cgroup memory, including file cache, was 6,648 and 6,549 MiB across
+the 8 and 10 GiB comparisons. The 7 GiB run reached its cap during mapping
+but did not swap or hit OOM. Output and scratch space peaked at 21 MiB staged
+and 12 MiB direct for 50k pairs, and at 79 and 39 MiB for 200k pairs.
+Ordered decoded SAM checksums, excluding only `@PG`, matched the direct
+path: all 100,597 records and 4,288 duplicate flags for 50k pairs, and
+402,466 records and 20,606 duplicate flags for 200k pairs. In an earlier
+4 GiB chr1–3 smoke test, a restart after saving the raw checkpoint skipped
+mapping and matched all 1,000,963 records from the uninterrupted paths.
+
+The CLI budgets 9.46 GiB staged for both slices and 9.46–9.47 GiB direct.
+The staged estimate takes the higher of the mapping estimate and the
+1.06–1.07 GiB mark-and-sort estimate. Mapping set the measured peak but did
+not fill a 100-million-base batch. These tests do not justify lowering the
+full-batch allowance or establish 30× fit.
+
 ## Other callers and annotation
 
 These are also earlier measurements. Changing callers, engines or
