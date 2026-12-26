@@ -526,9 +526,11 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     ybrowse_grch37 = _ybrowse_status(reflib, "hg19")
     gene_map = {"installed": are_gene_maps_installed(reflib)}
     dbsnp_state = dbsnp.dbsnp_status(reflib)
+    from wgsextract_cli.core.ref_library.processing import microarray_pack_installed
+
     annotation_vcf_state = {
-        "installed": bool(annotation_file),
-        "file": annotation_file,
+        "installed": bool(annotation_file) or microarray_pack_installed(reflib),
+        "file": annotation_file or str(Path(reflib, "microarray")),
         "argument": annotation_argument,
         "ready": bool(annotation_argument),
     }
@@ -834,6 +836,22 @@ def _haplogrep_status(reflib: str) -> dict[str, Any]:
     }
 
 
+def _bootstrap_download_bytes() -> int | None:
+    from wgsextract_cli.core.cytobands import CYTOBAND_SIZES
+    from wgsextract_cli.core.gene_map import GENE_MAP_URLS
+
+    catalog = mirror_catalog()
+    base = catalog.get(BOOTSTRAP_URL, {}).get("upstream_size_at_audit")
+    if not isinstance(base, int) or base <= 0:
+        return base
+    cytobands = sum(CYTOBAND_SIZES.values())
+    gene_maps = sum(
+        int(catalog.get(url, {}).get("upstream_size_at_audit") or 0)
+        for url in GENE_MAP_URLS.values()
+    )
+    return base + cytobands + gene_maps
+
+
 def _bootstrap_status(
     reflib: str,
     *,
@@ -842,8 +860,7 @@ def _bootstrap_status(
 ) -> dict[str, Any]:
     installed = bootstrap_has_support_assets(reflib)
     version = bootstrap_installed_version(reflib) if installed else None
-    release = mirror_catalog().get(BOOTSTRAP_URL, {})
-    bundled_bytes = release.get("upstream_size_at_audit")
+    bundled_bytes = _bootstrap_download_bytes()
     eligible_packs: dict[str, dict[str, Any]] = {}
     if packs and "bootstrap" in packs:
         remote_ver = packs["bootstrap"].get("version")

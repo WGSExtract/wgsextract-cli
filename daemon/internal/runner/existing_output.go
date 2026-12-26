@@ -231,6 +231,22 @@ func FindExistingOutput(
 	if err != nil {
 		return none, "", err
 	}
+	return findExistingOutputResolved(ctx, manifest, action, resolvedCtx, bundleRoot, opts)
+}
+
+func findExistingOutputResolved(
+	ctx context.Context,
+	manifest *BundleManifest,
+	action ActionSpec,
+	resolvedCtx CommandContext,
+	bundleRoot string,
+	opts ExistingOutputOptions,
+) (ExistingOutputResult, string, error) {
+	none := ExistingOutputResult{Kind: "none"}
+	spec := ResultDocumentSpecFor(manifest, action)
+	if spec == nil || action.Command == nil || action.ViewerInput != "" || action.Confirm != nil || action.Role == "destructive" {
+		return none, "", nil
+	}
 	rendered := RenderedCommand(*action.Command, resolvedCtx)
 	args := rendered.Arguments
 	if len(args) == 0 || !isEligibleExistingArgs(args, action) {
@@ -977,6 +993,21 @@ func normalizeExistingValue(v, bundleRoot string) string {
 
 func listExistingManifestFiles(realOutdir string) []string {
 	folders := []string{filepath.Join(realOutdir, "manifests"), realOutdir}
+	// Some tools write outputs and their manifests into a dedicated subdirectory
+	// under outdir (e.g. outdir/yleaf/manifests/, outdir/ystr/manifests/).
+	if topEntries, err := os.ReadDir(realOutdir); err == nil {
+		for _, e := range topEntries {
+			if !e.IsDir() || e.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			name := e.Name()
+			if name == "manifests" || strings.HasPrefix(name, ".") {
+				continue
+			}
+			sub := filepath.Join(realOutdir, name)
+			folders = append(folders, filepath.Join(sub, "manifests"), sub)
+		}
+	}
 	var out []string
 	for _, folder := range folders {
 		entries, err := os.ReadDir(folder)

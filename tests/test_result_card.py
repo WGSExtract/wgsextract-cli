@@ -718,13 +718,13 @@ def test_lineage_cards_include_public_tree_links():
     mt_result = results.CommandResult(command="lineage mt", status="ok")
     mt_result.add_metrics(haplogroup="H1a+152")
     mt_html = result_card.render_card(mt_result)
-    assert 'data-lineage-link href="https://www.yfull.com/mtree/H1a%2B152/"' in mt_html
+    assert 'data-lineage-link href="https://www.phylotree.org/tree/R0.htm"' in mt_html
     assert (
         'data-lineage-link href="https://hras.yseq.net/?dna_type=mt&amp;hg=H1a%2B152"'
         in mt_html
     )
     assert (
-        'data-lineage-link href="https://discover.familytreedna.com/mtdna/H1a%2B152/tree"'
+        'data-lineage-link href="https://discover.familytreedna.com/mtdna/H1a%2B152/classic"'
         in mt_html
     )
 

@@ -55,7 +55,7 @@ export function createModalFocusBinder(selector: string, primarySelector: string
                 return;
             }
             event.preventDefault();
-            const controls = [...dialog.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)")];
+            const controls = [...dialog.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled)")];
             const active = controls.findIndex((control) => control === globalThis.document?.activeElement);
             const next = event.shiftKey
                 ? (active <= 0 ? controls.length - 1 : active - 1)

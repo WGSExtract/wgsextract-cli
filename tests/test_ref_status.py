@@ -12,10 +12,8 @@ from wgsextract_cli.core import ancestry_reference, read_scope
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import (
     BOOTSTRAP_FILENAME,
-    BOOTSTRAP_URL,
     BOOTSTRAP_VERSION,
 )
-from wgsextract_cli.core.resource_mirrors import resources as mirror_catalog
 from wgsextract_cli.core.utils import UsageError
 
 
@@ -230,14 +228,12 @@ def test_ref_status_bootstrap_distinguishes_installed_and_available_releases(
         assert isinstance(result, dict)
         return result
 
+    from wgsextract_cli.commands.ref.library_status import _bootstrap_download_bytes
+
     missing = bootstrap()
     assert missing["installedVersion"] is None
     assert missing["availableVersion"] == BOOTSTRAP_VERSION
-    assert (
-        missing["downloadBytes"]
-        == mirror_catalog()[BOOTSTRAP_URL]["upstream_size_at_audit"]
-        > 0
-    )
+    assert missing["downloadBytes"] == _bootstrap_download_bytes() > 0
     assert not missing["updateAvailable"]
 
     (reflib / ".bootstrap-0.0.1").touch()

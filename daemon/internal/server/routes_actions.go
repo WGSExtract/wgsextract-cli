@@ -825,6 +825,41 @@ func (s *Server) handleExistingOutput(w http.ResponseWriter, r *http.Request, in
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) handleActionStatus(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
+	if !s.requireDesktopRoute(w, r, info) {
+		return
+	}
+	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	var body struct {
+		Actions []runner.ActionReference `json:"actions"`
+		Context any                      `json:"context"`
+	}
+	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	snap, herr := s.snapshotBundleForRequest(r.Context(), r)
+	if herr != nil {
+		writeHTTPError(w, herr, false)
+		return
+	}
+	cmdCtx := s.parseCommandContextFromBody(body.Context, snap.manifest, snap.bundleRoot)
+	cfgOutdir, cfgFile := s.loadConfiguredOutputDir(snap.manifest, snap.bundleRoot)
+	statuses, err := runner.EvaluateActionStatuses(r.Context(), snap.manifest, snap.dynamicActions, body.Actions, cmdCtx, snap.bundleRoot, runner.ExistingOutputOptions{
+		ConfiguredOutputDir: cfgOutdir,
+		ConfigFilePath:      cfgFile,
+		IsOnlineOnlyPath:    s.cfg.IsOnlineOnlyPath,
+	})
+	if err != nil {
+		writeHTTPError(w, err, false)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"statuses": statuses})
+}
+
 func (s *Server) loadConfiguredOutputDir(manifest *runner.BundleManifest, bundleRoot string) (outDir string, configFile string) {
 	wsDir := s.activeWorkspaceDir()
 	ctrl, err := runner.FindConfigEditorControl(manifest, "wgs_settings")

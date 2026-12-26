@@ -102,6 +102,21 @@ def _rgatk(
     )
 
 
+_BONEFISH_RELEASES = "https://github.com/DylanCosto/bonefish/releases/download/v0.5.2/"
+
+
+def _bonefish(pixi_platform: str, target: str, sha256: str, size: str) -> ManagedBinary:
+    return ManagedBinary(
+        version="0.5.2",
+        url=f"{_BONEFISH_RELEASES}bonefish-v0.5.2-{target}.tar.gz",
+        sha256=sha256,
+        size_label=size,
+        unpack=f"bonefish-v0.5.2-{target}/",
+        executable=MANAGED_BINARY_EXECUTABLES["bonefish"][pixi_platform],
+        large=False,
+    )
+
+
 # By tool, then by Pixi platform.
 # - PLINK 2 has no Bioconda win-64 build; its author publishes versioned
 #   Windows builds (GPL-3). The generic x86-64 build, not AVX2, runs on any
@@ -193,6 +208,26 @@ MANAGED_BINARIES: dict[str, dict[str, ManagedBinary]] = {
             "zip",
             "8880bda46a7d0b7237cdafccdf7ee1c26ad8c0e12bdb9d0f511023e7b15a6c27",
             "~8.4 MB",
+        ),
+    },
+    "bonefish": {
+        "linux-64": _bonefish(
+            "linux-64",
+            "linux-x86_64",
+            "c20ff0b846d0bacd91362ff2b2d66fb3668cd01fab0bc1c00e2c025ab7b97bab",
+            "~1.9 MB",
+        ),
+        "linux-aarch64": _bonefish(
+            "linux-aarch64",
+            "linux-arm64",
+            "521df37a1e0dc0d93b4955ccc07e811363f51366f66b76be1e73c04a61af06dd",
+            "~1.5 MB",
+        ),
+        "osx-arm64": _bonefish(
+            "osx-arm64",
+            "macos-arm64",
+            "0c911e7ce0772743d4cdfaf56b03a0f0d6e7619373fbe51f0d0472a4f08d0d13",
+            "~1.4 MB",
         ),
     },
 }

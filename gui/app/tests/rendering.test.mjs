@@ -545,7 +545,7 @@ test("#1791: an icon-only action exposes its localized title without adding visi
     invocations,
   );
 
-  assert.match(html, /action-button primary compact icon-only/);
+  assert.match(html, /action-button ready compact icon-only/);
   assert.match(html, /aria-label="Supprimer &quot;ce fichier&quot;"/);
   const key = html.match(/data-action-key="([^"]+)"/)?.[1];
   assert.deepEqual(invocations.get(key)?.reference, {
@@ -746,8 +746,8 @@ test("renders genome build values as colorful library table pills", async () => 
     { id: "ybrowse", title: "yBrowse Y-SNPs", status: "installed", tooltip: "Source: https://ybrowse.org/\nLicense: CC BY-SA" },
     { id: "name", title: "Resource" },
   );
-  assert.match(namedWithTooltip, /class="row-name-tooltip" tabindex="0" data-tooltip="Source: https:\/\/ybrowse\.org\/&#10;|Source: https:\/\/ybrowse\.org\//);
-  assert.match(namedWithTooltip, />yBrowse Y-SNPs<\/span>/);
+  assert.match(namedWithTooltip, /class="library-row-details".*<strong>Source:<\/strong> https:\/\/ybrowse\.org\//);
+  assert.match(namedWithTooltip, /<div>yBrowse Y-SNPs/);
   const namedWithoutTooltip = renderRowCell(
     { id: "plain", title: "Plain Item" },
     { id: "name", title: "Resource" },

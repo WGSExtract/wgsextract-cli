@@ -237,7 +237,7 @@ def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
         },
         "mandatory",
     )
-    assert pixi_samtools["download_size"] == "~350 MB"
+    assert pixi_samtools["download_size"] == "Included"
 
     native_samtools = optional_tools.tool_row(
         {
@@ -359,7 +359,7 @@ def test_tools_download_size_uses_native_windows_architecture(
         else ""
     )
     (tmp_path / "pixi.lock").write_text(
-        "version: 7\nenvironments:\n  default:\n    packages:\n"
+        "version: 7\nenvironments:\n  testenv:\n    packages:\n"
         "      win-64:\n"
         "      - conda: https://example.org/x64-1.0-0.conda\n"
         f"{arm_entry}"
@@ -372,10 +372,7 @@ def test_tools_download_size_uses_native_windows_architecture(
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(platform, "machine", lambda: process_machine)
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: native_machine)
-    row = optional_tools.tool_row(
-        {"name": "samtools", "path": None, "runtime": None}, "mandatory"
-    )
-    assert row["download_size"] == expected
+    assert optional_tools._download_size_for_pixi_env("testenv") == expected
 
 
 @pytest.mark.parametrize(

@@ -163,7 +163,7 @@ export function terminalTextDirection() {
     return state.manifest?.terminalTextDirection === "rtl" ? "rtl" : "ltr";
 }
 /** Opens a terminal tab. A "command" tab is a job: it is timestamped and listed on the Jobs tab. */
-export function appendTerminal(kind: string, title: unknown, body = "", command = "", details: Pick<TerminalEntry, "primaryFile" | "waitingForStream"> = {}): string {
+export function appendTerminal(kind: string, title: unknown, body = "", command = "", details: Pick<TerminalEntry, "primaryFile" | "waitingForStream"> & { silentReveal?: boolean } = {}): string {
     ensureMainTerminal();
     if (kind === "config") {
         const main = state.terminalEntries[0];
@@ -174,10 +174,13 @@ export function appendTerminal(kind: string, title: unknown, body = "", command 
         state.activeTerminalIndex = 0;
         return "main";
     }
+    const { silentReveal, ...entryDetails } = details;
     const id = crypto.randomUUID();
-    const entry: TerminalEntry = { id, kind, title: String(title ?? ""), body, command, ...details };
+    const entry: TerminalEntry = { id, kind, title: String(title ?? ""), body, command, ...entryDetails };
     if (kind === "command") {
-        revealFirstBasicJob();
+        if (!silentReveal) {
+            revealFirstBasicJob();
+        }
         entry.startedAt = Date.now();
         const history = [...state.jobHistory, entry];
         // Trim older finished jobs without losing reopenable logs or recovery IDs.
@@ -188,7 +191,9 @@ export function appendTerminal(kind: string, title: unknown, body = "", command 
     }
     const [main, ...rest] = state.terminalEntries;
     state.terminalEntries = main ? [main, ...capTabs([...rest, entry])] : [entry];
-    state.activeTerminalIndex = Math.max(0, state.terminalEntries.length - 1);
+    if (!silentReveal) {
+        state.activeTerminalIndex = Math.max(0, state.terminalEntries.length - 1);
+    }
     return id;
 }
 /**

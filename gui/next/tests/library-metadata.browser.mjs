@@ -467,9 +467,9 @@ test(
     // Select two files and batch-unlist with confirmation.
     await bamRow.getByLabel("Select alice_realigned.bam").check();
     await vcfRow.getByLabel("Select alice_calls.vcf.gz").check();
-    await page.getByRole("button", { name: "Unlist 2 files…" }).click();
+    await page.getByRole("button", { name: "Remove 2 files from Genome…" }).click();
     const batchDialog = page.getByRole("dialog");
-    await batchDialog.getByRole("heading", { name: "Unlist 2 files from the library?" }).waitFor();
+    await batchDialog.getByRole("heading", { name: "Remove 2 files from Genome?" }).waitFor();
     await batchDialog
       .getByText(
         "As a safety precaution so irreplaceable genome and sequencing files are never deleted from disk by mistake, WGS Extract only hides the selected files from this person and your Library and leaves the files on disk untouched. You can restore them later from Unlisted files.",
@@ -483,9 +483,9 @@ test(
       )
       .waitFor();
     await batchDialog.getByRole("button", { name: "Cancel" }).click();
-    await page.getByRole("button", { name: "Unlist 2 files…" }).click();
-    await batchDialog.getByRole("button", { name: "Unlist files" }).click();
-    await page.getByText("Unlisted 2 files.").waitFor();
+    await page.getByRole("button", { name: "Remove 2 files from Genome…" }).click();
+    await batchDialog.getByRole("button", { name: "Remove from Genome" }).click();
+    await page.getByText("Removed 2 files from Genome.").waitFor();
     await page.locator(".source-files > li").filter({ hasText: "alice_realigned.bam" }).waitFor({ state: "detached" });
     await page.locator(".source-files > li").filter({ hasText: "alice_calls.vcf.gz" }).waitFor({ state: "detached" });
 
@@ -866,7 +866,7 @@ test(
     await rawRow.getByLabel(`Actions for ${rawName}`, { exact: true }).click();
     await rawRow.getByRole("button", { name: "Show in folder", exact: true }).waitFor();
     await rawRow.getByRole("button", { name: "Mark as generated", exact: true }).waitFor();
-    await rawRow.getByRole("button", { name: /^Unlist/ }).waitFor();
+    await rawRow.getByRole("button", { name: /^Remove .* from Genome/ }).waitFor();
     await page.keyboard.press("Escape");
   }
 );
@@ -950,9 +950,11 @@ test(
     for (const filename of ["alice.cram", "fallback_only.vcf.gz"]) {
       const row = lanPage.locator(".source-files > li").filter({ hasText: filename });
       await row.getByLabel(`Actions for ${filename}`).click();
-      await row.getByRole("button", { name: new RegExp(`^Unlist ${filename.replaceAll(".", "\\.")}`) }).click();
+      await row
+        .getByRole("button", { name: new RegExp(`^Remove ${filename.replaceAll(".", "\\.")} from Genome`) })
+        .click();
       const dialog = lanPage.getByRole("dialog");
-      await dialog.getByRole("heading", { name: "Unlist this file?", exact: true }).waitFor();
+      await dialog.getByRole("heading", { name: "Remove this file from Genome?", exact: true }).waitFor();
       await dialog
         .getByText(
           "To delete this file yourself and free disk space, remove it manually in your file manager (Finder, File Explorer, or your system file manager).",
@@ -972,9 +974,9 @@ test(
     const vcfRow = lanPage.locator(".source-files > li").filter({ hasText: "fallback_only.vcf.gz" });
     await cramRow.getByLabel("Select alice.cram").check();
     await vcfRow.getByLabel("Select fallback_only.vcf.gz").check();
-    await lanPage.getByRole("button", { name: "Unlist 2 files…" }).click();
+    await lanPage.getByRole("button", { name: "Remove 2 files from Genome…" }).click();
     const batchDialog = lanPage.getByRole("dialog");
-    await batchDialog.getByRole("heading", { name: "Unlist 2 files from the library?" }).waitFor();
+    await batchDialog.getByRole("heading", { name: "Remove 2 files from Genome?" }).waitFor();
     await batchDialog
       .getByText(
         "To delete these files yourself and free disk space, remove them manually in your file manager (Finder, File Explorer, or your system file manager).",
@@ -1003,7 +1005,7 @@ test(
     await remotePage.locator(".source-files").getByText("alice.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await remotePage.locator(".source-files").getByText("fallback_only.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     assert.equal(await remotePage.getByRole("checkbox", { name: /^Select / }).count(), 0);
-    assert.equal(await remotePage.getByRole("button", { name: /^Unlist/ }).count(), 0);
+    assert.equal(await remotePage.getByRole("button", { name: /^Remove .* from Genome/ }).count(), 0);
     assert.equal(await remotePage.getByRole("button", { name: "Show in folder", exact: true }).count(), 0);
     const remoteBodyText = (await remotePage.locator("main").textContent()) ?? "";
     assert.equal(remoteBodyText.includes(secretLocation), false, "Remote session must not leak location path");

@@ -74,7 +74,8 @@ OPTIONAL_TOOLS = [
 
 # Optional tools users install themselves (no Pixi environment): how to.
 INSTALL_HINTS = {
-    "bonefish": "Install bonefish 0.5.2 or later from "
+    "bonefish": "Install with 'wgsextract tools get bonefish' (Linux x64/ARM64 "
+    "and Apple Silicon Macs), or download bonefish 0.5.2 or later from "
     "https://github.com/DylanCosto/bonefish/releases/tag/v0.5.2 and put it on PATH, "
     "or use --aligner minimap2.",
     "plink2": "Download PLINK 2 for your system from "

@@ -72,9 +72,9 @@ def test_lineage_links_match_central_policy_with_yfull_hras_ftdna_parity() -> No
 
     mt_links = lineage_links.tree_links("H1a+152", mitochondrial=True)
     assert mt_links == [
-        ("YFull mtDNA", "https://www.yfull.com/mtree/H1a%2B152/"),
+        ("PhyloTree", "https://www.phylotree.org/tree/R0.htm"),
         ("HRAS mtDNA", "https://hras.yseq.net/?dna_type=mt&hg=H1a%2B152"),
-        ("FTDNA mtDNA", "https://discover.familytreedna.com/mtdna/H1a%2B152/tree"),
+        ("FTDNA mtDNA", "https://discover.familytreedna.com/mtdna/H1a%2B152/classic"),
     ]
 
     assert lineage_links.tree_links_for("ftdna", "R-M269") == [
@@ -88,13 +88,13 @@ def test_lineage_links_match_central_policy_with_yfull_hras_ftdna_parity() -> No
         ("HRAS", "https://hras.yseq.net/?dna_type=y&hg=R-M269"),
     ]
     assert lineage_links.tree_links_for("mitotree-rcrs", "H1a", mitochondrial=True) == [
-        ("FTDNA mtDNA", "https://discover.familytreedna.com/mtdna/H1a/tree"),
+        ("FTDNA mtDNA", "https://discover.familytreedna.com/mtdna/H1a/classic"),
     ]
     assert lineage_links.tree_links_for(
         "yfull-mtree-rcrs", "H1a", mitochondrial=True
     ) == [("YFull mtDNA", "https://www.yfull.com/mtree/H1a/")]
     assert lineage_links.tree_links_for("phylotree", "H1a", mitochondrial=True) == [
-        ("YFull mtDNA", "https://www.yfull.com/mtree/H1a/"),
+        ("PhyloTree", "https://www.phylotree.org/tree/R0.htm"),
         ("HRAS mtDNA", "https://hras.yseq.net/?dna_type=mt&hg=H1a"),
     ]
 

@@ -513,7 +513,7 @@ class Settings:
     haplogrep_tree: str | None = setting(
         None,
         "Haplogrep 3 tree for mtDNA haplogroups: phylotree-fu-rcrs "
-        "(default), phylotree-rcrs, mitotree-rcrs, yfull-mtree-rcrs "
+        "(default), phylotree-rcrs, mitotree-rcrs, mitoleaf-rcrs, yfull-mtree-rcrs "
         "(YFull, also called on every run) or a [mt_trees] id",
     )
     # Each tree's own fields are checked when the tree is used.

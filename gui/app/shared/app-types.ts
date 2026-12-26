@@ -230,6 +230,16 @@ export interface FileStateResponse {
     values?: ValueMap;
 }
 
+export interface ActionStatus {
+    alreadyRun?: boolean;
+    finishedAt?: string;
+    unavailableReason?: string;
+}
+
+export interface ActionStatusResponse {
+    statuses?: Record<string, ActionStatus>;
+}
+
 export interface TerminalStatus {
     severity?: string;
     symbol?: string;
@@ -391,10 +401,20 @@ export interface WebUIState {
     libraryHideRows: Map<string, boolean>;
     /** Each table's column sort, until Default Sort clears it. */
     librarySorts: Map<string, LibrarySort>;
+    /** Per-table optional columns explicitly toggled visible by the user. */
+    libraryVisibleColumns: Map<string, Set<string>>;
+    /** Per-row inline option selections (e.g. aligner choice for a reference genome row). */
+    libraryRowOptions: Map<string, Record<string, string>>;
+    /** Active tab id for a tabbed library list, by "control:<id>". */
+    libraryTabs: Map<string, string>;
+    /** Expanded auto-grouped row keys in a grouped library list. */
+    libraryExpandedGroups: Set<string>;
     /** The Settings page's Setup steps: shown (true), hidden (false), or null to hide them once setup has run. */
     setupExpanded: boolean | null;
     fileStateValues: Map<string, ValueMap>;
     loadingFileStates: Set<string>;
+    actionStatuses: Map<string, ActionStatus>;
+    loadingActionStatuses: Set<string>;
     actionPrechecks: Map<string, PrecheckResult>;
     actionPrecheckErrors: Map<string, string>;
     /** What the last run of an action (by actionReferenceKey) asks the user to fix. */

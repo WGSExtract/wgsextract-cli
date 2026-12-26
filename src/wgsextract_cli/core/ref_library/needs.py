@@ -149,11 +149,15 @@ class MissingReference:
 def missing_references(args: argparse.Namespace) -> list[MissingReference]:
     """What the parsed command line ``args`` needs and the library lacks."""
     command = str(getattr(args, "_command", "") or "")
+    if command == "workflow run":
+        args = _workflow_args_with_entry_inputs(args)
     needs = (
         optional_probe(genome_need, command, args),
         optional_probe(annotation_need, command, args),
     )
     missing = [need.missing for need in needs if need and need.missing]
+    if command == "workflow run":
+        missing.extend(_workflow_annotation_needs(args))
     if command == "annotate chain" and not getattr(args, "continue_on_error", False):
         names = {
             item.strip().lower()
@@ -171,7 +175,64 @@ def missing_references(args: argparse.Namespace) -> list[MissingReference]:
     missing.extend(mitoleaf_need(command, args))
     if models := gene_models_need(command, args):
         missing.append(models)
-    return missing
+    seen: set[tuple[str, str]] = set()
+    unique: list[MissingReference] = []
+    for item in missing:
+        key = (item.kind, item.id)
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return unique
+
+
+def _workflow_args_with_entry_inputs(args: argparse.Namespace) -> argparse.Namespace:
+    """Resolve --entry alignment/VCFs onto a shallow copy of args for prerequisite checks."""
+    entry_id = getattr(args, "entry", None)
+    if not entry_id:
+        return args
+    try:
+        from wgsextract_cli.core.mygenomes.library import resolve_entry_inputs
+
+        alignment, vcfs = resolve_entry_inputs(str(entry_id))
+    except Exception:
+        return args
+    if not alignment and not vcfs:
+        return args
+    ns = argparse.Namespace(**vars(args))
+    if (
+        not getattr(ns, "input", None) or getattr(ns, "input_from_config", False)
+    ) and alignment:
+        ns.input = alignment
+    elif getattr(ns, "input_from_config", False):
+        ns.input = None
+    if not getattr(ns, "vcf_inputs", None) and vcfs:
+        ns.vcf_inputs = tuple(vcfs)
+    return ns
+
+
+def _workflow_annotation_needs(args: argparse.Namespace) -> list[MissingReference]:
+    """Missing annotation datasets that ``workflow run`` uses for VCF annotation."""
+    has_vcfs = bool(getattr(args, "vcf_inputs", None))
+    has_input = bool(getattr(args, "input", None))
+    skip_calling = bool(getattr(args, "skip_calling", False))
+    if not has_vcfs and (not has_input or skip_calling):
+        return []
+    from wgsextract_cli.core.vcf_input import vcf_workflow_annotations
+
+    # Pick a representative input path so annotation_need can detect the sample's build.
+    sample_args = argparse.Namespace(**vars(args))
+    if not getattr(sample_args, "vcf_input", None):
+        vcfs = getattr(args, "vcf_inputs", None) or ()
+        sample_args.vcf_input = vcfs[0] if vcfs else getattr(args, "input", None)
+    out: list[MissingReference] = []
+    for ann in vcf_workflow_annotations("snp-indel"):
+        cmd = f"annotate {ann}"
+        if cmd not in ANNOTATION_COMMANDS:
+            continue
+        need = annotation_need(cmd, sample_args)
+        if need and need.missing:
+            out.append(need.missing)
+    return out
 
 
 @dataclass(frozen=True)
@@ -727,7 +788,8 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
     by ``wgsextract data get yleaf``, when the library lacks them and
     ``--download`` is not set."""
     if (
-        command != "lineage y"
+        command not in ("lineage y", "workflow run")
+        or (command == "workflow run" and not getattr(args, "input", None))
         or getattr(args, "download", False)
         or getattr(args, "tree_file", None)
     ):
@@ -828,7 +890,8 @@ def haplogrep_need(command: str, args: argparse.Namespace) -> list[MissingRefere
     ``wgsextract data get haplogrep``, when the library lacks them and
     ``--download`` is not set."""
     if (
-        command != "lineage mt"
+        command not in ("lineage mt", "workflow run")
+        or (command == "workflow run" and not getattr(args, "input", None))
         or getattr(args, "download", False)
         or getattr(args, "tree_file", None) is not None
     ):

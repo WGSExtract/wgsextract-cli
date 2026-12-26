@@ -997,6 +997,114 @@ def download_bootstrap(
         return False
 
 
+_MICROARRAY_PACK_MARKER = ".pack-complete"
+
+
+def microarray_pack_installed(reflib_dir: str) -> bool:
+    """Return True when the microarray templates and all-sites pack is completely installed."""
+    root = Path(reflib_dir, "microarray")
+    templates_dir = root / "raw_file_templates"
+    all_sites_dir = root / "all_sites"
+    marker = root / _MICROARRAY_PACK_MARKER
+    if not (
+        read_scope.may_follow(reflib_dir)
+        and read_scope.may_follow(root)
+        and read_scope.may_follow(templates_dir)
+        and read_scope.may_follow(all_sites_dir)
+    ):
+        return False
+    if not (templates_dir.is_dir() and all_sites_dir.is_dir()):
+        return False
+    if read_scope.may_follow(marker) and marker.is_file():
+        return True
+    # Legacy installs prior to the marker file are valid only when templates and
+    # the complete required GRCh37/GRCh38 target + tabix index set are present.
+    has_template = any(read_scope.may_follow(p) for p in templates_dir.rglob("*.csv"))
+    if not has_template:
+        return False
+    required_targets = (
+        all_sites_dir / "All_SNPs_hg19_ref.tab.gz",
+        all_sites_dir / "All_SNPs_hg38_ref.tab.gz",
+    )
+    return all(
+        read_scope.may_follow(t)
+        and t.is_file()
+        and read_scope.may_follow(Path(f"{t}.tbi"))
+        and Path(f"{t}.tbi").is_file()
+        for t in required_targets
+    )
+
+
+def install_microarray_pack(
+    reflib_dir: str,
+    cancel_event: CancelEvent | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> bool:
+    """Download and extract only the ``microarray/`` subtree from the bootstrap archive."""
+    from wgsextract_cli.core.constants import (
+        BOOTSTRAP_FILENAME,
+        BOOTSTRAP_SHA256,
+        BOOTSTRAP_URL,
+    )
+
+    require_bootstrap_scope(reflib_dir)
+    Path(reflib_dir).mkdir(parents=True, exist_ok=True)
+    dest_path = str(Path(reflib_dir, BOOTSTRAP_FILENAME))
+    reuse = Path(dest_path).is_file() and verify_download_sha256(
+        dest_path, BOOTSTRAP_SHA256
+    )
+    if not reuse and not _download_bootstrap_archive(
+        BOOTSTRAP_URL, dest_path, BOOTSTRAP_SHA256, progress_callback, cancel_event
+    ):
+        return False
+    if cancel_event and cancel_event.is_set():
+        return False
+    logging.info("Extracting microarray templates and targets to %s...", reflib_dir)
+    try:
+        with tarfile.open(dest_path, "r:*") as tar:
+            root = Path(reflib_dir).resolve()
+            for member in tar.getmembers():
+                if cancel_event and cancel_event.is_set():
+                    return False
+                rel = member.name.lstrip("./")
+                if rel.startswith("reference/"):
+                    rel = rel[len("reference/") :]
+                if not (rel == "microarray" or rel.startswith("microarray/")):
+                    continue
+                if member.issym() or member.islnk() or ".." in Path(rel).parts:
+                    continue
+                if _has_symlink_ancestor_or_self(root, PurePosixPath(rel)):
+                    continue
+                raw_target = root / rel
+                target = raw_target.resolve()
+                if not target.is_relative_to(root) or raw_target.is_symlink():
+                    continue
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                elif member.isfile():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    extracted = tar.extractfile(member)
+                    if extracted is not None:
+                        with extracted, target.open("wb") as out:
+                            shutil.copyfileobj(extracted, out)
+        marker_rel = PurePosixPath("microarray", _MICROARRAY_PACK_MARKER)
+        marker = root / marker_rel
+        if _has_symlink_ancestor_or_self(root, marker_rel):
+            raise WGSExtractError(f"Refusing to write marker through symlink: {marker}")
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        resolved_marker = marker.resolve()
+        if not resolved_marker.is_relative_to(root) or marker.is_symlink():
+            raise WGSExtractError(f"Marker path escapes reference library: {marker}")
+        marker.write_text("complete\n", encoding="utf-8", newline="\n")
+        Path(dest_path).unlink(missing_ok=True)
+        manifest_path(Path(dest_path)).unlink(missing_ok=True)
+        logging.info("Microarray templates and targets installed.")
+        return True
+    except (OSError, tarfile.TarError, WGSExtractError) as exc:
+        logging.error("Failed to extract microarray pack: %s", exc)
+        return False
+
+
 def _download_bootstrap_archive(
     url: str,
     dest_path: str,
@@ -1162,8 +1270,9 @@ def _bootstrap_has_leftover_archive(root: Path) -> bool:
 
 
 def missing_shipped_resources(reflib_dir: str) -> list[str]:
-    """The liftOver chains and all-sites microarray targets the installed
-    bootstrap's manifest lists that ``reflib_dir`` lacks (#2609)."""
+    """The liftOver chains the installed bootstrap's manifest lists that
+    ``reflib_dir`` lacks (#2609). Microarray templates/targets are managed as a
+    separate removable pack."""
     root = Path(reflib_dir)
     manifest = root / "bootstrap_manifest.json"
     if not (read_scope.may_follow(manifest) and manifest.is_file()):
@@ -1177,10 +1286,7 @@ def missing_shipped_resources(reflib_dir: str) -> list[str]:
     missing = []
     for name in shipped:
         relative = name.removeprefix("reference/")
-        if not (
-            relative.startswith("microarray/all_sites/")
-            or ("/" not in relative and ".chain" in relative)
-        ):
+        if not ("/" not in relative and ".chain" in relative):
             continue
         path = root / relative
         if read_scope.may_follow(path) and not path.is_file():

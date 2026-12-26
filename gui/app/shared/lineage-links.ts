@@ -9,7 +9,7 @@ import { defaultPolicy, type LineageLinkTemplate } from "./policy.js";
  */
 
 export type LineageKind = "y" | "mt";
-export type LineageExternalLinkId = "yfull" | "hras" | "ftdna" | "theytree";
+export type LineageExternalLinkId = "yfull" | "hras" | "ftdna" | "phylotree" | "mitoleaf" | "theytree";
 export type LineageExternalLink = { id: LineageExternalLinkId; href: string; haplogroup: string };
 
 const lineagePolicy = defaultPolicy().network_links.lineage_links;
@@ -32,7 +32,7 @@ const mtTemplatesById: ReadonlyMap<string, LineageLinkTemplate> = new Map(
     lineagePolicy.mt_templates.map((tpl) => [tpl.id, tpl]),
 );
 
-const ALLOWED_LINK_ID_SET: ReadonlySet<string> = new Set<LineageExternalLinkId>(["yfull", "hras", "ftdna", "theytree"]);
+const ALLOWED_LINK_ID_SET: ReadonlySet<string> = new Set<LineageExternalLinkId>(["yfull", "hras", "ftdna", "phylotree", "mitoleaf", "theytree"]);
 
 function isLineageExternalLinkId(id: string): id is LineageExternalLinkId {
     return ALLOWED_LINK_ID_SET.has(id);
@@ -175,6 +175,41 @@ function theytreeCallHaplogroup(
     return undefined;
 }
 
+const PHYLOTREE_PREFIXES: ReadonlyArray<readonly [string, string]> = [
+    ["L0", "L0"], ["L1", "L1"], ["L2", "L2"], ["L3", "L3"], ["L4", "L4"], ["L5", "L5"], ["L6", "L6"],
+    ["M7", "M7"], ["M8", "M8"], ["M9", "M9"], ["N1", "N1"], ["N2", "N2"], ["N9", "N9"],
+    ["R0", "R0"], ["R9", "R9"], ["HV", "R0"], ["JT", "JT"], ["CZ", "M8"],
+];
+
+/** Map an mtDNA haplogroup to its PhyloTree Build 17 subtree page (matching Python & Go). */
+export function phylotreeSubtreePage(haplogroup: string): string {
+    const hg = haplogroup.trim().toUpperCase();
+    if (!hg) return "index";
+    for (const [prefix, page] of PHYLOTREE_PREFIXES) {
+        if (hg.startsWith(prefix)) {
+            const last = prefix[prefix.length - 1] ?? "";
+            const next = hg[prefix.length] ?? "";
+            if (last >= "0" && last <= "9" && next >= "0" && next <= "9") continue;
+            return page;
+        }
+    }
+    const lead = hg[0] ?? "";
+    if (lead === "H" || lead === "V") return "R0";
+    if (lead === "J" || lead === "T") return "JT";
+    if (lead === "U" || lead === "K") return "U";
+    if (lead === "C" || lead === "Z") return "M8";
+    if (lead === "E") return "M9";
+    if (lead === "I") return "N1";
+    if (lead === "W") return "N2";
+    if (lead === "Y") return "N9";
+    if (lead === "F") return "R9";
+    if (lead === "M" || lead === "Q") return "M";
+    if (lead === "N" || lead === "O" || lead === "S") return "N";
+    if (lead === "R" || lead === "P") return "R";
+    if (lead === "A" || lead === "B" || lead === "D" || lead === "G" || lead === "X") return lead;
+    return "index";
+}
+
 /** Build YFull, HRAS, FTDNA, or tree-specific (e.g. TheYtree) links containing only the URL-encoded haplogroup name. */
 export function lineageExternalLinks(
     kind: LineageKind,
@@ -201,7 +236,8 @@ export function lineageExternalLinks(
         if (!isLineageExternalLinkId(id)) continue;
         const tpl = templates.get(id);
         if (!tpl) continue;
-        links.push({ id, href: tpl.url_template.replace("{haplogroup}", encoded), haplogroup: cleaned });
+        const target = id === "phylotree" ? encodeHaplogroup(phylotreeSubtreePage(cleaned)) : encoded;
+        links.push({ id, href: tpl.url_template.replace("{haplogroup}", target), haplogroup: cleaned });
     }
     return links;
 }

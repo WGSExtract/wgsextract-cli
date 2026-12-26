@@ -4,7 +4,7 @@ import { controlWithID, errorMessage } from "./model.js";
 import { captureBundleToken, isBundleTokenCurrent } from "./operations-state.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
-import type { ActionReference, ActionSpec, CommandContext, DataSourceError, DataSourcePayload, FileStateResponse, ManifestLocation, PrecheckResult, StorageSummaryResponse } from "../../../shared/types.js";
+import type { ActionReference, ActionSpec, ActionStatus, ActionStatusResponse, CommandContext, DataSourceError, DataSourcePayload, FileStateResponse, ManifestLocation, PrecheckResult, StorageSummaryResponse } from "../../../shared/types.js";
 
 const precheckLabelKeys = [
     "actionPrecheckDiskSpaceTitle",
@@ -94,6 +94,7 @@ export function clearDataSourceCache() {
     state.dataSourceErrors.clear();
     state.loadingDataSources.clear();
     clearStorageSummaryCache();
+    clearActionStatusCache();
 }
 
 /** Drops cached results, errors and loads so the selected sources load again. Read-only previews can retain their last result. */
@@ -276,6 +277,109 @@ export function clearFileStateCache() {
     fileStateGeneration += 1;
     state.fileStateValues.clear();
     state.loadingFileStates.clear();
+    clearActionStatusCache();
+}
+
+let actionStatusGeneration = 0;
+interface PendingActionStatusBatch {
+    context: CommandContext;
+    refs: Map<string, ActionReference>;
+}
+let pendingActionStatusBatches: Map<string, PendingActionStatusBatch> | undefined;
+
+export function clearActionStatusCache() {
+    actionStatusGeneration += 1;
+    state.actionStatuses.clear();
+    state.loadingActionStatuses.clear();
+}
+
+export function beginActionStatusRender() {
+    pendingActionStatusBatches = new Map();
+}
+
+export function actionStatusRefKey(reference: ActionReference): string {
+    return `${reference.pageID}/${reference.sectionID}/${reference.actionID}`;
+}
+
+function actionStatusContextKey(context: CommandContext): string {
+    return JSON.stringify({
+        fieldValues: context.fieldValues,
+        checkedOptions: checkedOptionsForContext(context.checkedOptions ?? {}),
+        configValues: context.configValues,
+        rowValues: context.rowValues,
+        bundleRootPath: context.bundleRootPath,
+    });
+}
+
+export function lookupActionStatus(reference: ActionReference, context: CommandContext): ActionStatus | undefined {
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle) || !reference.pageID || !reference.sectionID || !reference.actionID) {
+        return undefined;
+    }
+    const ctxKey = actionStatusContextKey(context);
+    const refKey = actionStatusRefKey(reference);
+    const cacheKey = `${ctxKey}::${refKey}`;
+    const cached = state.actionStatuses.get(cacheKey);
+    if (cached !== undefined) {
+        return cached;
+    }
+    if (!state.loadingActionStatuses.has(cacheKey) && pendingActionStatusBatches) {
+        let batch = pendingActionStatusBatches.get(ctxKey);
+        if (!batch) {
+            batch = { context, refs: new Map() };
+            pendingActionStatusBatches.set(ctxKey, batch);
+        }
+        batch.refs.set(refKey, reference);
+    }
+    return undefined;
+}
+
+export function endActionStatusRender() {
+    const batches = pendingActionStatusBatches;
+    pendingActionStatusBatches = undefined;
+    if (!batches || batches.size === 0) {
+        return;
+    }
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
+    const generation = actionStatusGeneration;
+    const current = () => isBundleTokenCurrent(bundle) && generation === actionStatusGeneration;
+    for (const [ctxKey, batch] of batches) {
+        const refs = [...batch.refs.values()];
+        if (refs.length === 0) continue;
+        const keys = refs.map((ref) => `${ctxKey}::${actionStatusRefKey(ref)}`);
+        for (const k of keys) {
+            state.loadingActionStatuses.add(k);
+        }
+        api<ActionStatusResponse>("/api/action-status", {
+            method: "POST",
+            bundleGeneration: bundle.bundleGeneration,
+            body: { actions: refs, context: batch.context },
+        })
+            .then((response) => {
+                if (!current()) return;
+                const statuses = response.statuses ?? {};
+                for (const ref of refs) {
+                    const rk = actionStatusRefKey(ref);
+                    state.actionStatuses.set(`${ctxKey}::${rk}`, statuses[rk] ?? { alreadyRun: false });
+                }
+            })
+            .catch(() => {
+                if (!current()) return;
+                for (const k of keys) {
+                    state.actionStatuses.set(k, { alreadyRun: false });
+                }
+            })
+            .finally(() => {
+                if (!current()) return;
+                for (const k of keys) {
+                    state.loadingActionStatuses.delete(k);
+                }
+                scheduleRender();
+            });
+    }
 }
 
 export function contextWithFileState(context: CommandContext): CommandContext {

@@ -127,14 +127,45 @@
   font-weight: 550;
 }
 
+.action-button.ready:not(:disabled),
 .action-button.primary:not(:disabled) {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--button-primary-text);
+  background: var(--button-ready-bg);
+  border-color: var(--button-ready-bg);
+  color: var(--button-ready-text);
 }
 
+.action-button.ready:hover:not(:disabled),
 .action-button.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 90%, white);
+  background: var(--button-ready-bg-hover);
+  border-color: var(--button-ready-bg-hover);
+}
+
+.action-button.already-run:not(:disabled) {
+  background: var(--button-done-bg);
+  border-color: var(--button-done-border);
+  color: var(--button-done-text);
+}
+
+.action-button.already-run:hover:not(:disabled) {
+  background: var(--button-done-bg-hover);
+}
+
+.action-button:disabled {
+  background: var(--button-disabled-bg);
+  border-color: var(--button-disabled-border);
+  color: var(--button-disabled-text);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.action-done-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78em;
+  font-weight: 700;
+  color: var(--success);
+  margin-left: 2px;
 }
 
 .action-button.danger {

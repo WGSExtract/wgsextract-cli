@@ -153,6 +153,7 @@
           "id": "analyze-comprehensive",
           "role": "primary",
           "resultCard": true,
+          "allowContinueWithoutPrerequisites": true,
           "title": "actions.cli.analyze-comprehensive.title",
           "tooltip": "actions.cli.analyze-comprehensive.tooltip",
           "advancedOnly": true,
@@ -160,11 +161,17 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "workflow",
-              "run",
-              "--input",
-              "{{bam_path}}"
+              "run"
             ],
             "optionalArguments": [
+              [
+                "--entry",
+                "{{mygenomes_entry}}"
+              ],
+              [
+                "--input",
+                "{{bam_path}}"
+              ],
               [
                 "--ref",
                 "{{ref_path}}"

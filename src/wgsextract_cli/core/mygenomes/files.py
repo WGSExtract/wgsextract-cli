@@ -304,3 +304,229 @@ def indexes_of(path: Path) -> list[Path]:
             if candidate != path and candidate not in found and candidate.is_file():
                 found.append(candidate)
     return found
+
+
+_CHRY_TOKEN_RE = re.compile(
+    r"(?:^|[._-])(?:chry|yonly|y_only)(?:[._-]|$)", re.IGNORECASE
+)
+_CHRM_TOKEN_RE = re.compile(
+    r"(?:^|[._-])(?:chrm|chrmt|monly|m_only|mtdna)(?:[._-]|$)", re.IGNORECASE
+)
+_YMT_TOKEN_RE = re.compile(r"(?:^|[._-])(?:ymt|chrymt|y_mt)(?:[._-]|$)", re.IGNORECASE)
+_ANNOTATED_TOKEN_RE = re.compile(r"(?:^|[._-])annot(?:ated)?(?:[._-]|$)", re.IGNORECASE)
+_MICROARRAY_GENERATED_RE = re.compile(
+    r"_(CombinedKit|AllSNPs|All_SNPs|23andMe_V\d+|Ancestry(?:DNA)?_V\d+|"
+    r"FTDNA_V\d+|MyHeritage_V\d+|LDNA_V\d+|LivingDNA_V\d+|WGSEv\d+)",
+    re.IGNORECASE,
+)
+_SV_TOKENS = frozenset({"sv", "svs", "pbsv", "sniffles", "delly", "manta"})
+_CNV_TOKENS = frozenset({"cnv", "cnvs"})
+_SNP_TOKENS = frozenset({"snp", "snps", "snv", "snvs"})
+_INDEL_TOKENS = frozenset({"indel", "indels"})
+
+
+_REF_CODE_BUILD_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"(?:^|[._-])((?:t2t[_-]?)?hg002|thgv\d+|thgyseqp)(?:[._-]|$)", re.I
+        ),
+        "T2T-HG002",
+    ),
+    (
+        re.compile(
+            r"(?:^|[._-])(t2t(?:[_-]?chm13)?|chm13(?:v[\d.]+)?|hs1)(?:[._-]|$)", re.I
+        ),
+        "CHM13",
+    ),
+    (
+        re.compile(r"(?:^|[._-])(grch38|hg38|hs38dh|hs38|b38)(?:[._-]|$)", re.I),
+        "GRCh38",
+    ),
+    (
+        re.compile(r"(?:^|[._-])(grch37|hg19|hs37d5|hs37|b37)(?:[._-]|$)", re.I),
+        "GRCh37",
+    ),
+    (re.compile(r"(?:^|[._-])(ncbi36|hg18|b36)(?:[._-]|$)", re.I), "NCBI36"),
+)
+
+
+def infer_build_from_name(name: str) -> str:
+    """Infer major reference build from standard WGSE reference code tokens in a filename."""
+    for pat, build in _REF_CODE_BUILD_PATTERNS:
+        if pat.search(name):
+            return build
+    return ""
+
+
+def classify_subtype(
+    path: Path,
+    role: str,
+    *,
+    origin: str = "lab",
+    peek: bool = True,
+) -> str:
+    """Return a fine-grained subtype for a My Genomes file using filename cues
+    and, for ambiguous local VCFs, a fast bounded header/record peek.
+
+    Possible return values:
+    - VCF: ``vcf_chry_annotated``, ``vcf_chry``, ``vcf_chrm``, ``vcf_cnv``,
+      ``vcf_sv``, ``vcf_snp``, ``vcf_indel``, ``vcf_gvcf``, or ``""`` (general).
+    - Alignment: ``alignment_chry``, ``alignment_chrm``, or ``""`` (general).
+    - FASTA: ``fasta_mtdna``, ``fasta_cfasta``, ``fasta_hfasta``, or ``""``.
+    - Microarray: ``microarray_generated`` or ``""`` (lab original).
+    """
+    name = path.name
+    lower = name.lower()
+
+    if role == "microarray":
+        if origin == "generated" or _MICROARRAY_GENERATED_RE.search(name):
+            return "microarray_generated"
+        return ""
+
+    if role == "fasta":
+        if lower.endswith((".cfa", ".cfa.gz", ".cfa.bgz")):
+            return "fasta_cfasta"
+        if lower.endswith((".hfna", ".hfna.gz", ".hfna.bgz")):
+            return "fasta_hfasta"
+        if _CHRM_TOKEN_RE.search(name) or "rcrs" in lower:
+            return "fasta_mtdna"
+        return ""
+
+    if role == "alignment":
+        if not _YMT_TOKEN_RE.search(name):
+            if _CHRY_TOKEN_RE.search(name):
+                return "alignment_chry"
+            if _CHRM_TOKEN_RE.search(name):
+                return "alignment_chrm"
+        return ""
+
+    if role != "vcf":
+        return ""
+
+    if ".g.vcf" in lower or lower.endswith((".gvcf", ".gvcf.gz")):
+        return "vcf_gvcf"
+
+    # v4/v5 region-specific & chrY_annotated VCF naming
+    if not _YMT_TOKEN_RE.search(name):
+        if _CHRY_TOKEN_RE.search(name):
+            if _ANNOTATED_TOKEN_RE.search(name):
+                return "vcf_chry_annotated"
+            return "vcf_chry"
+        if _CHRM_TOKEN_RE.search(name):
+            return "vcf_chrm"
+
+    tokens = set(re.split(r"[^a-z0-9]+", lower))
+    has_cnv = bool(tokens & _CNV_TOKENS)
+    has_sv = bool(tokens & _SV_TOKENS)
+    has_snp = bool(tokens & _SNP_TOKENS)
+    has_indel = bool(tokens & _INDEL_TOKENS)
+
+    if has_cnv and not has_sv:
+        return "vcf_cnv"
+    if has_sv and not has_cnv:
+        return "vcf_sv"
+    if has_snp and not has_indel:
+        return "vcf_snp"
+    if has_indel and not has_snp:
+        return "vcf_indel"
+    if has_snp and has_indel:
+        return ""
+
+    if peek and not lower.endswith(".bcf"):
+        return _peek_vcf_subtype(path)
+    return ""
+
+
+def _read_bounded_vcf(path: Path, limit: int = 262_144) -> tuple[str, bool]:
+    """Read up to ``limit`` decoded bytes of a plain or gzipped VCF and report
+    whether the entire file was read (``complete``)."""
+    if is_cloud_offline_path(path):
+        return "", False
+    try:
+        with path.open("rb") as stream:
+            head = stream.read(2)
+            stream.seek(0)
+            if head == b"\x1f\x8b":
+                with gzip.GzipFile(fileobj=stream, mode="rb") as unzipped:
+                    raw = unzipped.read(limit + 1)
+            else:
+                raw = stream.read(limit + 1)
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as error:
+        if isinstance(error, OSError) and dataless_read_refused(error):
+            raise
+        return "", False
+    complete = len(raw) <= limit
+    return raw[:limit].decode("utf-8", errors="ignore"), complete
+
+
+def _peek_vcf_subtype(path: Path) -> str:
+    """Quick bounded peek into a local VCF to distinguish gVCF files, or
+    SNP-only, InDel-only, CNV-only, SV-only, chrY-only, or chrM-only files
+    when the entire VCF fits within the bounded read."""
+    if not path.is_file() or is_cloud_offline_path(path) or not may_read(path):
+        return ""
+    prefix, complete = _read_bounded_vcf(path)
+    if not prefix:
+        return ""
+
+    chroms: set[str] = set()
+    n_records = 0
+    n_snp = 0
+    n_indel = 0
+    n_cnv = 0
+    n_sv = 0
+    is_gvcf = False
+
+    for line in prefix.splitlines():
+        if not line:
+            continue
+        if line.startswith("##"):
+            if "ALT=<ID=NON_REF" in line or "GVCFBlock" in line:
+                is_gvcf = True
+            continue
+        if line.startswith("#"):
+            continue
+        parts = line.split("\t", 8)
+        if len(parts) < 8:
+            continue
+        chrom, _pos, _vid, ref, alt, _qual, _flt, info = parts[:8]
+        n_records += 1
+        chrom_norm = chrom.upper().removeprefix("CHR")
+        chroms.add(chrom_norm)
+
+        alt_upper = alt.upper()
+        if "<NON_REF>" in alt_upper or "<*>" in alt_upper:
+            is_gvcf = True
+        if "SVTYPE=CNV" in info or "<CNV>" in alt_upper:
+            n_cnv += 1
+        elif "SVTYPE=" in info or any(
+            sym in alt_upper for sym in ("<DEL>", "<DUP>", "<INV>", "<INS>", "<BND>")
+        ):
+            n_sv += 1
+        else:
+            alts = [
+                a for a in alt.split(",") if a and a != "." and not a.startswith("<")
+            ]
+            if alts:
+                if len(ref) == 1 and all(len(a) == 1 for a in alts):
+                    n_snp += 1
+                elif any(len(a) != len(ref) for a in alts):
+                    n_indel += 1
+
+    if is_gvcf:
+        return "vcf_gvcf"
+    if not complete or n_records < 3:
+        return ""
+    if chroms == {"Y"}:
+        return "vcf_chry"
+    if chroms <= {"M", "MT"}:
+        return "vcf_chrm"
+    if n_cnv == n_records:
+        return "vcf_cnv"
+    if n_sv == n_records:
+        return "vcf_sv"
+    if n_snp == n_records:
+        return "vcf_snp"
+    if n_indel == n_records:
+        return "vcf_indel"
+    return ""

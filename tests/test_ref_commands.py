@@ -547,6 +547,8 @@ def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
         "n_counts": True,
         "y_par_masked": None,
         "vep_cache": True,
+        "indexes": ["FASTA (partial)"],
+        "needed_by": [],
     }
     # #825: a partial download's bytes count, so the GUI can show progress.
     assert by_code["hs37d5"]["size_bytes"] == 1

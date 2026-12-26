@@ -277,11 +277,11 @@ test(
                 assert.ok((await files.boundingBox()).y < (await tasks.boundingBox()).y);
                 const actions = main
                   .getByRole("group")
-                  .filter({ hasText: "Unlist…" })
+                  .filter({ hasText: "Remove from Genome…" })
                   .getByLabel("Actions for fixture.cram", { exact: true });
                 await assertTapTarget(actions);
                 await actions.tap();
-                await assertTapTarget(main.getByRole("button", { name: /^Unlist fixture\.cram/ }));
+                await assertTapTarget(main.getByRole("button", { name: /^Remove fixture\.cram from Genome/ }));
                 await page.keyboard.press("Escape");
               }
               if (hash.startsWith("task/check/")) {
@@ -3927,7 +3927,7 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   const row = page.getByRole("listitem").getByText("fixture.cram"); // locator-guard: dynamic — fixture filename
   const openUnlist = async () => {
     await page.getByLabel("Actions for fixture.cram").click();
-    await page.getByRole("button", { name: "Unlist fixture.cram (sample)", exact: true }).click();
+    await page.getByRole("button", { name: "Remove fixture.cram from Genome (sample)", exact: true }).click();
   };
   const dialog = page.getByRole("dialog");
   await page.route(`**/api/next/files/library/${fileId}/reveal`, (route) =>
@@ -3960,7 +3960,7 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   await row.waitFor();
   for (const undo of [true, false]) {
     await openUnlist();
-    await dialog.getByRole("button", { name: "Unlist file", exact: true }).click();
+    await dialog.getByRole("button", { name: "Remove from Genome", exact: true }).click();
     await row.waitFor({ state: "hidden" });
     if (undo) {
       await page.getByRole("button", { name: "Undo", exact: true }).click();

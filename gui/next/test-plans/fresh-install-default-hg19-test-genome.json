@@ -114,7 +114,7 @@
     },
     {
       "id": "verify-hg19",
-      "title": "Verify installed hg19 reference and count N bases",
+      "title": "Verify installed hg19 reference",
       "kind": "reference-action",
       "route": "/next/references/genomes?genome=hg19",
       "op": "ref/check",
@@ -128,16 +128,6 @@
           "request": {
             "path": "/api/next/references/check",
             "body": { "file": "hg19.fa.gz", "action": "verify" }
-          }
-        },
-        { "type": "click", "role": "button", "name": "Actions for hg19" },
-        {
-          "type": "click",
-          "role": "menuitem",
-          "name": "Count N bases in hg19",
-          "request": {
-            "path": "/api/next/references/check",
-            "body": { "file": "hg19.fa.gz", "action": "count-ns" }
           }
         }
       ],

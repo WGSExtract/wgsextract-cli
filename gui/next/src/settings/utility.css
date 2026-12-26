@@ -427,6 +427,14 @@
   background: var(--c-danger-soft);
   color: var(--c-danger);
 }
+.utility-button.action-danger {
+  color: var(--c-danger);
+}
+.utility-button.action-danger:not(:disabled):hover {
+  background: var(--c-danger-soft);
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+}
 .refresh-slot {
   display: flex;
   flex-direction: column;

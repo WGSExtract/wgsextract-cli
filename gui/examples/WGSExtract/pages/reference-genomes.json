@@ -5,21 +5,6 @@
   "sidebarPlacement": "bottom",
   "sections": [
     {
-      "id": "reference-genome-paths",
-      "collapsible": false,
-      "title": "sections.library.library-paths.title",
-      "controls": [
-        {
-          "id": "reference_genome_library",
-          "label": "controls.reference-genomes.reference-genome-paths.reference_genome_library.label",
-          "kind": "path",
-          "tooltip": "controls.reference-genomes.reference-genome-paths.reference_genome_library.tooltip"
-        }
-      ],
-      "iconName": "bundle-folder",
-      "textIcon": "📁"
-    },
-    {
       "id": "genome-management",
       "title": "sections.library.genome-management.title",
       "controls": [
@@ -47,6 +32,33 @@
               "export": "items"
             }
           },
+          "tabs": [
+            {
+              "id": "all",
+              "label": "All"
+            },
+            {
+              "id": "installed",
+              "label": "Installed",
+              "statuses": [
+                "installed",
+                "unindexed"
+              ]
+            },
+            {
+              "id": "needed",
+              "label": "Needed",
+              "tag": "needed"
+            },
+            {
+              "id": "not-installed",
+              "label": "Not installed",
+              "statuses": [
+                "missing",
+                "incomplete"
+              ]
+            }
+          ],
           "columns": [
             {
               "id": "name",
@@ -54,19 +66,31 @@
             },
             {
               "id": "code",
-              "title": "columns.library.genome-management.reference_genomes.code.title"
+              "title": "columns.library.genome-management.reference_genomes.code.title",
+              "optional": true
             },
             {
               "id": "tag",
-              "title": "columns.library.genome-management.reference_genomes.tag.title"
+              "title": "columns.library.genome-management.reference_genomes.tag.title",
+              "optional": true
             },
             {
               "id": "source",
-              "title": "columns.library.genome-management.reference_genomes.source.title"
+              "title": "columns.library.genome-management.reference_genomes.source.title",
+              "optional": true
             },
             {
               "id": "sn",
-              "title": "columns.library.genome-management.reference_genomes.sn.title"
+              "title": "columns.library.genome-management.reference_genomes.sn.title",
+              "optional": true
+            },
+            {
+              "id": "indexes",
+              "title": "Indexes"
+            },
+            {
+              "id": "size",
+              "title": "Size"
             }
           ],
           "hideRows": {
@@ -100,91 +124,6 @@
                 {
                   "placeholder": "row.status",
                   "equals": "missing"
-                }
-              ]
-            },
-            {
-              "id": "ref-index",
-              "primaryInput": "row.ref",
-              "title": "actions.library.genome-management.ref-index.title",
-              "tooltip": "actions.library.genome-management.ref-index.tooltip",
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "ref",
-                  "index",
-                  "--ref",
-                  "{{row.ref}}"
-                ],
-                "optionalArguments": [
-                  [
-                    "--aligner",
-                    "{{ref_index_aligner}}"
-                  ]
-                ]
-              },
-              "iconName": "index-reference",
-              "textIcon": "🔎",
-              "iconOnly": true,
-              "visibleWhen": [
-                {
-                  "placeholder": "row.status",
-                  "equals": "unindexed"
-                }
-              ]
-            },
-            {
-              "id": "ref-verify",
-              "primaryInput": "row.ref",
-              "title": "actions.library.genome-management.ref-verify.title",
-              "tooltip": "actions.library.genome-management.ref-verify.tooltip",
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "ref",
-                  "check",
-                  "--ref",
-                  "{{row.ref}}"
-                ]
-              },
-              "iconName": "verify-reference",
-              "textIcon": "✓",
-              "iconOnly": true,
-              "visibleWhen": [
-                {
-                  "placeholder": "row.status",
-                  "in": [
-                    "installed",
-                    "unindexed"
-                  ]
-                }
-              ]
-            },
-            {
-              "id": "ref-count-ns",
-              "primaryInput": "row.ref",
-              "title": "actions.library.genome-management.ref-count-ns.title",
-              "tooltip": "actions.library.genome-management.ref-count-ns.tooltip",
-              "command": {
-                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-                "arguments": [
-                  "ref",
-                  "check",
-                  "--count-ns",
-                  "--ref",
-                  "{{row.ref}}"
-                ]
-              },
-              "iconName": "number-sequence",
-              "textIcon": "#",
-              "iconOnly": true,
-              "visibleWhen": [
-                {
-                  "placeholder": "row.status",
-                  "in": [
-                    "installed",
-                    "unindexed"
-                  ]
                 }
               ]
             },
@@ -229,6 +168,75 @@
               ]
             },
             {
+              "id": "ref-index",
+              "primaryInput": "row.ref",
+              "title": "actions.library.genome-management.ref-index.title",
+              "tooltip": "actions.library.genome-management.ref-index.tooltip",
+              "rowOption": {
+                "key": "aligner",
+                "column": "indexes",
+                "default": "bwa",
+                "options": [
+                  { "id": "bwa", "title": "BWA" },
+                  { "id": "bwa-mem2", "title": "BWA-MEM2" }
+                ]
+              },
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "ref",
+                  "index",
+                  "--ref",
+                  "{{row.ref}}"
+                ],
+                "optionalArguments": [
+                  [
+                    "--aligner",
+                    "{{row.aligner}}"
+                  ]
+                ]
+              },
+              "iconName": "index-reference",
+              "textIcon": "🔎",
+              "iconOnly": true,
+              "visibleWhen": [
+                {
+                  "placeholder": "row.status",
+                  "in": [
+                    "installed",
+                    "unindexed"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "ref-verify",
+              "primaryInput": "row.ref",
+              "title": "actions.library.genome-management.ref-verify.title",
+              "tooltip": "actions.library.genome-management.ref-verify.tooltip",
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "ref",
+                  "check",
+                  "--ref",
+                  "{{row.ref}}"
+                ]
+              },
+              "iconName": "verify-reference",
+              "textIcon": "✓",
+              "iconOnly": true,
+              "visibleWhen": [
+                {
+                  "placeholder": "row.status",
+                  "in": [
+                    "installed",
+                    "unindexed"
+                  ]
+                }
+              ]
+            },
+            {
               "id": "ref-resume",
               "title": "actions.library.genome-management.ref-resume.title",
               "tooltip": "actions.library.genome-management.ref-resume.tooltip",
@@ -259,6 +267,9 @@
             "status": "{{status}}",
             "values": {
               "name": "{{name}}",
+              "indexes": "{{indexes}}",
+              "size": "{{size}}",
+              "needed_by": "{{needed_by}}",
               "tag": "{{tag}}",
               "source": "{{source}}",
               "code": "{{code}}",
@@ -274,27 +285,6 @@
               }
             ]
           }
-        },
-        {
-          "id": "ref_index_aligner",
-          "label": "controls.cli.ref_index_aligner.label",
-          "kind": "dropdown",
-          "options": [
-            {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
-              "id": "bwa",
-              "title": "options.cli.value.bwa.title"
-            },
-            {
-              "id": "bwa-mem2",
-              "title": "options.cli.value.bwa-mem2.title"
-            }
-          ],
-          "tooltip": "controls.cli.ref_index_aligner.tooltip",
-          "advancedOnly": true
         }
       ],
       "iconName": "reference-genome",

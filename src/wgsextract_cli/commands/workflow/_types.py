@@ -9,6 +9,7 @@ class AnalyzeJob:
     """One run or batch member, with paths as strings."""
 
     input: str | None = None
+    entry: str | None = None
     vcf_inputs: tuple[str, ...] | None = None
     sample: str | None = None
     sample_bindings: dict[str, str] = field(default_factory=dict)

@@ -43,7 +43,7 @@ const CATALOG: Record<string, StaticMeta> = {
     policyLicenseId: "dbsnp",
     source: "NCBI / NIH (ncbi.nlm.nih.gov/snp)",
     version: "157",
-    estimatedSize: "~450 MB",
+    estimatedSize: "~450 MB / build",
     estimatedBytes: 450_000_000,
   },
   cytobands: {

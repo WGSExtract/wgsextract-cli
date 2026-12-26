@@ -332,13 +332,13 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
     );
 
     // Build labels retain canonical coordinate order without a badge for each build.
-    for (const rowPattern of [/Gene maps/, /Microarray targets/, /VEP cache/, /ClinVar/, /gnomAD allele frequencies/]) {
+    for (const rowPattern of [/Microarray targets/, /VEP cache/, /ClinVar/, /gnomAD allele frequencies · v2\.1\.1/]) {
       const row = dataTable.getByRole("row", { name: rowPattern });
       assert.equal(await row.locator("td.build-cell .build-label").innerText(), "Build 37 · Build 38");
     }
 
     // 3. Size cells right-aligned + tabular-nums, vertical-align: top, and Action primary+secondary rows right-aligned.
-    const gnomadRow = dataTable.getByRole("row", { name: /gnomAD allele frequencies/ });
+    const gnomadRow = dataTable.getByRole("row", { name: /gnomAD allele frequencies · v2\.1\.1/ });
     const gnomadMetrics = await gnomadRow.evaluate((tr) => {
       const sizeCell = tr.querySelector("td.num");
       const actionCell = tr.querySelector("td[data-actions]");

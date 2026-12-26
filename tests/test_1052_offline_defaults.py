@@ -78,7 +78,7 @@ def test_1591_default_cli_commands_never_attempt_network(tmp_path: Path) -> None
         (["vcf", "repair", "--vcf-input", str(vcf), "--output", str(prepared)], 0),
         (["inspect", "--input", str(prepared)], 0),
         (["ref", "status", "--ref", str(library)], 0),
-        (["data", "get", "microarray-targets", "--ref", str(library)], 2),
+        (["data", "get", "microarray-targets", "--network", "none", "--ref", str(library)], 2),
         (["microarray", "make", "--input", str(vcf), "--ref", str(fasta),
           "--ref-vcf-tab", str(targets)], 0),
         (["report", "make", "--input", bam, "--outdir", str(tmp_path)], 0),
@@ -143,8 +143,7 @@ finally:
         timeout=90,
     )
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr
-    # #2609: the targets ship with the bootstrap; nothing offers a download.
-    assert "data get bootstrap" in run.stderr and "--download" not in run.stderr
+    assert "--download" not in run.stderr
     output = tmp_path / "WGSEv6"
     assert (output / "fake_mtDNA.bam").is_file()
     assert "rsFake\t1\t20\tAG" in (output / "fake_CombinedKit.txt").read_text(

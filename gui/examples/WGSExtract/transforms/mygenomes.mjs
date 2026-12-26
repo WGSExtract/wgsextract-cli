@@ -157,13 +157,59 @@ export function entries(document) {
  * `library show`: a row per file, lab originals first. For the Microarray
  * Singlets, each row names its tester's entry, which Select picks.
  */
+const SUBTYPE_KIND_LABELS = {
+    vcf_snp: "SNP VCF",
+    vcf_indel: "InDel VCF",
+    vcf_cnv: "CNV VCF",
+    vcf_sv: "SV VCF",
+    vcf_gvcf: "gVCF",
+    vcf_chry: "chrY VCF",
+    vcf_chrm: "chrM VCF",
+    vcf_chry_annotated: "chrY Ann. VCF",
+    fasta_mtdna: "mtDNA FASTA",
+    fasta_cfasta: "cFASTA",
+    fasta_hfasta: "hFASTA",
+    microarray_generated: "Generated RAW",
+};
+
+const PRIMARY_SLOT_LABELS = {
+    alignment: "Default",
+    alignment_chry: "Default chrY",
+    alignment_chrm: "Default chrM",
+    vcf: "Default",
+    vcf_snp: "Default SNP",
+    vcf_indel: "Default InDel",
+    vcf_cnv: "Default CNV",
+    vcf_sv: "Default SV",
+    vcf_chry: "Default chrY",
+    vcf_chrm: "Default chrM",
+    vcf_chry_annotated: "Default chrY ann.",
+    fasta_mtdna: "Default mtDNA",
+    fasta_cfasta: "Default cFASTA",
+    microarray: "Default RAW",
+    fastq_r1: "Default",
+    fastq_r2: "Default",
+};
+
 export function files(document) {
     const shown = details(document, "show");
-    const primary = new Set(Object.values(shown.primary ?? {}).map(String));
+    const primarySlotsByPath = new Map();
+    for (const [slot, value] of Object.entries(shown.primary ?? {})) {
+        const key = String(value);
+        if (key) {
+            primarySlotsByPath.set(key, [...(primarySlotsByPath.get(key) ?? []), slot]);
+        }
+    }
     const rows = (shown.file_list ?? []).map((file) => {
+        const slots = primarySlotsByPath.get(file.path) ?? [];
+        const defaultLabel = slots.map((s) => PRIMARY_SLOT_LABELS[s]).find((l) => l && l !== "Default") ?? "Default";
+        const kindLabel = SUBTYPE_KIND_LABELS[file.subtype]
+            ?? (file.subtype === "alignment_chry" ? `chrY ${fileKind(file)}`
+                : file.subtype === "alignment_chrm" ? `chrM ${fileKind(file)}`
+                    : fileKind(file));
         const tags = [
             file.origin === "lab" ? tag("lab", "Lab original", "success") : tag("generated", "Generated"),
-            ...(primary.has(file.path) ? [tag("default", "Default", "primary")] : []),
+            ...(slots.length ? [tag("default", defaultLabel, "primary")] : []),
             ...(file.online_only ? [tag("online_only", "Online only", "warning")] : []),
             ...(file.exists === false ? [tag("missing", "Missing", "warning")] : []),
             ...(file.archive ? [tag("zipped", "Zipped")] : []),
@@ -176,7 +222,7 @@ export function files(document) {
             values: {
                 path: file.path,
                 role: file.role,
-                kind: fileKind(file),
+                kind: kindLabel,
                 tester: file.tester ?? "",
                 entry: file.entry ?? shown.id ?? "",
                 build: majorBuild(file.stats?.build).label,
@@ -185,6 +231,7 @@ export function files(document) {
                 reads: file.stats?.reads_m ? `${file.stats.reads_m} M` : "",
                 vendor: file.stats?.vendor ?? "",
                 size: formatSize(file.size),
+                size_bytes: String(Number(file.size) || 0),
                 folder: String(file.path ?? "").slice(0, -fileName(file.path).length - 1),
             },
         };
@@ -201,8 +248,8 @@ function buildFact(build) {
 /** What the files table is of, shown above it (labels in English, as the Tools page's are). */
 function entryFacts(shown) {
     const facts = shown.kind === "singlets"
-        ? [["Entry", shown.id], ["Testers", String((shown.testers ?? []).length)]]
-        : [["Entry", shown.name], ["Sample ID", shown.sample_id], ["Sex", shown.sex], ["Build", buildFact(shown.build)],
+        ? [["Genome", shown.id], ["Testers", String((shown.testers ?? []).length)]]
+        : [["Genome", shown.name], ["Sample ID", shown.sample_id], ["Sex", shown.sex], ["Build", buildFact(shown.build)],
             ["Files", `${shown.files ?? 0}, ${formatSize(shown.size)}`], ["Folder", shown.folder]];
     return facts.filter(([, value]) => value).map(([label, value]) => ({ label, value: String(value) }));
 }

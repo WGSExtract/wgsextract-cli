@@ -336,6 +336,7 @@
                               role="menuitem"
                               disabled={checkDisabled}
                               aria-label={t.index(row.name)}
+                              title={message("next.references.indexTooltip")}
                               onclick={() => {
                                 close();
                                 check(row.file, "index", aligners[row.file] ?? "bwa");
@@ -354,18 +355,6 @@
                               }}
                             >
                               {message("next.references.verifyAction")}
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              disabled={checkDisabled}
-                              aria-label={t.countNs(row.name)}
-                              onclick={() => {
-                                close();
-                                check(row.file, "count-ns");
-                              }}
-                            >
-                              {message("next.references.countNsAction")}
                             </button>
                           {/if}
                           {#if canRemoveRow && row.catalog}

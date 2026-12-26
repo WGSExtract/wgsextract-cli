@@ -1,7 +1,7 @@
 import { allControls, contextValue, disabledReason, displayCommand, isActionVisible, isPrecheckReady, missingPlaceholders } from "../../../../shared/rendering.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { formatLabel, renderIcon, renderInlineError, renderLoadingInline } from "../model.js";
-import { actionPrecheckKey, contextWithFileStateFor, ensureActionPrecheck } from "../operations.js";
+import { actionPrecheckKey, contextWithFileStateFor, ensureActionPrecheck, lookupActionStatus } from "../operations.js";
 import { actionNoticeKey, renderResultNotice } from "../result-view.js";
 import { state } from "../state.js";
 import { renderCertificationBadge } from "./certification-badge.js";
@@ -87,6 +87,7 @@ export function renderActions(
         showsPrecheck: boolean;
         tooltipText: string;
         roleClass: string;
+        alreadyRun: boolean;
       };
   const prepared: PreparedAction[] = shown.map((action) => {
     const select = checkSelection(action);
@@ -105,14 +106,20 @@ export function renderActions(
     const precheck = shouldRunPrecheck ? ensureActionPrecheck(precheckKey, reference, resolvedContext) : null;
     const isLoadingPrecheck = precheckKey ? state.loadingActionPrechecks.has(precheckKey) : false;
     const precheckWarning = precheck?.severity === "warning" ? precheck.message : undefined;
+    const actionStatus = action.command && !action.viewerInput && action.role !== "destructive" && missing.length === 0 && !disabled
+      ? lookupActionStatus(reference, resolvedContext)
+      : undefined;
+    const contigUnavailable = actionStatus?.unavailableReason?.trim() || undefined;
     // An action's own disabledWhen says best why it is off ("Check files in the list first"), over the inputs it lacks.
     const isMissingStatus = missing.length > 0 && !disabled;
     const disabledText = isMissingStatus
       ? formatLabel(state.labels.actionMissingInputsFormat, { inputs: missing.map(actionPlaceholderLabel).join(", ") })
-      : disabled ?? precheckWarning;
+      : disabled ?? contigUnavailable ?? precheckWarning;
+    const alreadyRun = Boolean(actionStatus?.alreadyRun && !disabledText && !isLoadingPrecheck && action.role !== "destructive");
     const command = action.command ? displayCommand(action.command, resolvedContext) : "";
-    const tooltipText = actionTooltipText(action.tooltip ?? command, disabledText ?? (isLoadingPrecheck ? state.labels.refreshingTitle : ""));
-    const roleClass = action.role === "destructive" ? "danger" : action.role === "primary" ? "primary" : "secondary";
+    const statusHint = disabledText ?? (isLoadingPrecheck ? state.labels.refreshingTitle : alreadyRun ? "Already run — up-to-date output exists." : "");
+    const tooltipText = actionTooltipText(action.tooltip ?? command, statusHint);
+    const roleClass = action.role === "destructive" ? "danger" : alreadyRun ? "already-run" : "ready";
     const showsPrecheck = Boolean(precheck?.message);
     const precheckHTML = [
       showsPrecheck && precheck ? renderPrecheckBanner(precheck) : isLoadingPrecheck ? renderLoadingInline(state.labels.refreshingTitle) : "",
@@ -135,6 +142,7 @@ export function renderActions(
       showsPrecheck,
       tooltipText,
       roleClass,
+      alreadyRun,
     };
   });
 
@@ -154,7 +162,7 @@ export function renderActions(
       if (entry.kind === "select") {
         return entry.html;
       }
-      const { action, reference, disabledText, isMissingStatus, precheck, isLoadingPrecheck, precheckHTML, showsPrecheck, tooltipText, roleClass } = entry;
+      const { action, reference, disabledText, isMissingStatus, precheck, isLoadingPrecheck, precheckHTML, showsPrecheck, tooltipText, roleClass, alreadyRun } = entry;
       const noticeKey = actionNoticeKey(reference, resolvedContext);
       const key = invocations.size.toString(36);
       invocations.set(key, { action, reference, context: resolvedContext });
@@ -184,13 +192,14 @@ export function renderActions(
             ${disabledText || isLoadingPrecheck ? "disabled" : ""}>
             <span class="action-icon" aria-hidden="true">${renderIcon(action.iconName, action.textIcon, "▶")}</span>
             ${action.iconOnly ? "" : `<span>${escapeHTML(action.title)}</span>`}
+            ${alreadyRun && !action.iconOnly ? `<span class="action-done-badge" aria-hidden="true">✓</span>` : ""}
           </button>
           ${(companions.get(action) ?? []).join("")}
           </span>
           ${status ? `<span id="${statusID}"${showStatus ? ' class="action-status"' : " hidden"}>${escapeHTML(status)}</span>` : ""}
           ${badge ? `<span id="${badgeID}" hidden>${escapeHTML(badge.description)}</span>` : ""}
           ${badge?.html ?? ""}
-          ${actionEstimate(action)}
+          ${alreadyRun ? "" : actionEstimate(action)}
           ${renderResultNotice(state.actionResultNotices.get(noticeKey))}
         </span>
       `;

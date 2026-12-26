@@ -225,15 +225,20 @@ export function namedReference(row?: CatalogGenome) {
 }
 
 export function referenceIndexes(row?: LocalGenome) {
+  if (!row) return t.noIndexes;
+  const needsGzi = row.name.toLowerCase().endsWith(".gz");
+  const hasFai = Boolean(row.faiIndex);
+  const hasGzi = !needsGzi || Boolean(row.gziIndex);
+  const hasDict = Boolean(row.dictionary);
+  const fastaLabel =
+    hasFai && hasGzi && hasDict ? "FASTA" : hasFai || (needsGzi && row.gziIndex) || hasDict ? "FASTA (partial)" : "";
   return (
     [
-      row?.faiIndex && "FASTA (.fai)",
-      row?.gziIndex && "BGZF (.gzi)",
-      row?.dictionary && "Dictionary",
-      row?.bwaIndex && "bwa",
-      row?.bwaMem2Index && "bwa-mem2",
-      row?.bwaMem3Index && "bwa-mem3",
-      ...(row?.minimap2Indexes ?? []).map((preset) => `minimap2 ${preset}`),
+      fastaLabel,
+      row.bwaIndex && "BWA",
+      row.bwaMem2Index && "BWA-MEM2",
+      !row.bwaMem2Index && row.bwaMem3Index && "BWA-MEM3",
+      ...(row.minimap2Indexes ?? []).map((preset) => `minimap2 ${preset}`),
     ]
       .filter(Boolean)
       .join(" · ") || t.noIndexes

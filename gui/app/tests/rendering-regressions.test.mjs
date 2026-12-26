@@ -119,7 +119,7 @@ test("WGSExtract Header shows the BAM/CRAM header in a result card (v4's Header 
 });
 
 test("WGSExtract Run Yleaf sends only native y-haplogroup flags (#538)", () => {
-  assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y", "--input", "sample.bam", "--tree-links", "--tree", "yfull"]);
+  assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y", "--input", "sample.bam", "--tree-links", "--tree", "ftdna,isogg,yfull"]);
   assert.deepEqual(wgsCommand("info-bam", "run-yleaf", {}, {
     yleaf_tree: ["yfull", "ftdna"], yleaf_ancient: ["--ancient"], yleaf_no_ref_inference: ["--no-ref-inference"],
   }).slice(4), ["--tree-links", "--tree", "ftdna,yfull", "--ancient", "--no-ref-inference"]);
@@ -163,10 +163,10 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
       ...(section.actions ?? []),
       ...(section.controls ?? []).flatMap((control) => control.rowActions ?? []),
     ]);
-    const aadrArgs = libraryActions
-      .filter((action) => action.command.arguments.includes("aadr"))
+    const microarrayArgs = libraryActions
+      .filter((action) => action.command.arguments.includes("microarray-targets"))
       .map((action) => action.command.arguments.slice(0, 3));
-    assert.deepEqual(aadrArgs, [["data", "get", "aadr"], ["data", "remove", "aadr"]]);
+    assert.deepEqual(microarrayArgs, [["data", "get", "microarray-targets"], ["data", "remove", "microarray-targets"]]);
     assert.ok(!wgsCommand("dna-test-files", "microarray-generate").includes("aadr_2m"));
   });
   assert.deepEqual(args.slice(4), [
@@ -331,7 +331,7 @@ test("WGSExtract FastQC runs on R1, adds R2 when chosen and merges with MultiQC 
 });
 
 test("WGSExtract Run Haplogrep uses the Haplogrep installed with the CLI and default trees", () => {
-  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep"), ["lineage", "mt", "--input", "sample.bam", "--tree-links", "--tree", "phylotree-fu-rcrs,yfull-mtree-rcrs"]);
+  assert.deepEqual(wgsCommand("info-bam", "run-haplogrep"), ["lineage", "mt", "--input", "sample.bam", "--tree-links", "--tree", "mitoleaf-rcrs,mitotree-rcrs,phylotree-fu-rcrs,phylotree-rcrs,yfull-mtree-rcrs"]);
 });
 
 test("WGSExtract Realign re-aligns the BAM/CRAM chosen in Inputs", () => {
@@ -444,7 +444,7 @@ test("WGSExtract Library install buttons become confirmed deletes once installed
   const rowActions = refDataTable.rowActions;
   const rowMatch = (action, placeholder) => (action.visibleWhen ?? []).find((rule) => rule.placeholder === placeholder)?.equals;
   const statusMatch = (action, status) => (action.visibleWhen ?? []).some((rule) => rule.placeholder === "row.status" && (rule.equals === status || rule.in?.includes(status)));
-  const deletableRows = ["gene-map", "dbsnp-hg38", "dbsnp-hg19", "dbsnp-t2t", "cytobands-hg38", "cytobands-hg19", "annotation-vcf", "aadr-2m", "ancestry-reference", "yleaf-tables", "haplogrep-trees", "ybrowse", "vep", "spliceai", "alphamissense", "pharmgkb"];
+  const deletableRows = ["dbsnp", "annotation-vcf", "ancestry-reference", "yleaf-tables", "haplogrep-trees", "ybrowse", "vep", "spliceai", "alphamissense", "pharmgkb"];
   for (const rowID of deletableRows) {
     const install = rowActions.find((action) => rowMatch(action, "row.id") === rowID && statusMatch(action, "missing"));
     assert.ok(install, `${rowID} has an install/download row action`);
@@ -455,11 +455,9 @@ test("WGSExtract Library install buttons become confirmed deletes once installed
     assert.ok(dataset && !dataset.startsWith("-"), `${install.id} names a dataset`);
     assert.deepEqual(remove.command.arguments.slice(0, 3), ["data", "remove", dataset], `${remove.id} removes the same dataset`);
   }
-  // An outdated dbSNP release can be updated or deleted.
-  for (const build of ["hg38", "hg19", "t2t"]) {
-    const outdated = rowActions.filter((action) => rowMatch(action, "row.id") === `dbsnp-${build}` && statusMatch(action, "update-available"));
-    assert.deepEqual(outdated.map((action) => action.id), [`dbsnp-${build}-download`, `dbsnp-${build}-delete`]);
-  }
+  // An outdated dbSNP release can be updated or deleted via its build selector.
+  const outdated = rowActions.filter((action) => rowMatch(action, "row.id") === "dbsnp" && statusMatch(action, "update-available"));
+  assert.deepEqual(outdated.map((action) => action.id), ["dbsnp-download", "dbsnp-delete"]);
   // Required bootstrap has no delete button once installed.
   assert.equal(rowActions.some((action) => rowMatch(action, "row.id") === "bootstrap" && action.role === "destructive"), false);
   // Test dataset on Datasets page still toggles between install and confirmed delete.

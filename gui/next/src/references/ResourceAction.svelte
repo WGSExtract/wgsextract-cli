@@ -92,7 +92,13 @@
 </script>
 
 <button
-  class={variant === "quiet" ? (action === "remove" ? "action-quiet action-danger" : "action-quiet") : "utility-button"}
+  class={variant === "quiet"
+    ? action === "remove"
+      ? "action-quiet action-danger"
+      : "action-quiet"
+    : action === "remove"
+      ? "utility-button action-danger"
+      : "utility-button"}
   class:file-overflow-danger={menuItem && action === "remove"}
   role={menuItem ? "menuitem" : undefined}
   type="button"
