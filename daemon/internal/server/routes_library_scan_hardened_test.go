@@ -144,7 +144,7 @@ with open(os.environ["WGSE_TEST_ENV_OBS"], "w", encoding="utf-8") as fh:
     json.dump({"leaked": leaked, "path": os.environ.get("PATH", ""), "argv": sys.argv[1:]}, fh)
 sys.stdout.write(json.dumps({
     "event": "done",
-    "plan": {"schema": "wgsextract.mygenomes-plan/1", "entries": [], "singlets": []},
+    "plan": {"schema": "wgsextract.mygenomes-plan/1", "scanned": [], "layout": "auto", "origin_mode": "auto", "depth": "deep", "entries": [], "singlets": []},
     "progress": {"folders": 1, "entries": 0, "files": 0},
 }) + "\n")
 sys.stdout.flush()

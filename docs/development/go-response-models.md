@@ -30,6 +30,8 @@ names match unless shown):
 - `ReferenceDownload`, `JobEvent`, `JobSummary`, `JobDetail`, `JobHistoryUsage`
 - `Job` → `JobView`, `OperationSummary`, `OperationDescription`, `Capabilities`
 - `CoverageChromosome`, `CoverageSummary`, `LibrarySex` → `SexEvidence`
+- `LibraryScanFile`, `LibraryScanProposal`, `LibraryScanLimited`,
+  `LibraryScanResult`, `LibraryScanProgress`, `LibraryImportItem`
 - `CoverageBandRow`, `CoverageBands`, `CoverageOutcome`, with separate
   `CoverageOutcomeSummary`, `CoverageOutcomeChromosome` and
   `CoverageOutcomeSexEvidence` types for the interactive bridge. These use the
@@ -102,17 +104,6 @@ Raw-byte snapshots compare the previous map writer and the generated writer.
 This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
-- The native deep-scan status envelope, `LibraryDeepScan`, uses the generated
-  model and the generated `ErrorDetail`. It retains the old map writer's key
-  order, along with open plan and progress objects from the scan helper.
-  Retained fingerprints stay private. The import writer uses the generated
-  `LibraryImportResult` envelope. Its `imported` member still uses the helper's
-  decoded value, including null for a missing member. The snapshot version
-  still comes from Go, not the helper. Quick scan and open scan/import
-  payloads await migration.
-- Remaining Library definitions: `LibraryQuickScan`, `LibraryScanResult`,
-  `LibraryScanFile`, `LibraryScanProposal`, `LibraryScanLimited`,
-  `LibraryScanProgress` and `LibraryImportItem`.
 - `Estimate`, `Diagnostic`, `PublicDownloadTarget`, `RepairTarget`,
   `OfflineRerun`, `DownloadRerun` and `VariantPage` remain in their existing
   writers. See the open-shape notes and Estimate audit below.
@@ -156,10 +147,8 @@ existing struct order. Photo storage and discovery are unchanged.
 
 ### Remaining open-shape preflight responses
 
-Object-only decoding still applies to `Estimate`, `LibraryImport` and variant
-lookup (`RunLookupQuery`). Quick
-scan decoding uses a struct with map-valued plan/progress; deep scan messages also
-retain arbitrary map properties. These families need a shape decision before
+Object-only decoding still applies to `Estimate` and variant lookup
+(`RunLookupQuery`). These families need a shape decision before
 migration, not a runtime map fallback or an encode/decode/encode adapter. Rerun
 GET returns the unvalidated description map; internal rerun-plan parsing is not a
 validator for that public reply. Source-filtered and Next job lists use distinct
@@ -581,3 +570,52 @@ from both the Python helper and native HTTP replies; producer tests exercise
 merged components, unknown costs and partial estimates. This is a partial
 #2839 delivery; Diagnostic, PublicDownloadTarget, Estimate and rerun contracts
 still await their separate owner decisions.
+
+
+### Folder scan and import audit (#2839, Q49)
+
+`jobs.LibraryScanFile`, `LibraryScanProposal`, `LibraryScanLimited`,
+`LibraryScanResult`, `LibraryScanProgress` and `LibraryImportItem` are generated
+from closed definitions. The server's `LibraryQuickScan` (also closed),
+`LibraryDeepScan` and `LibraryImportResult` envelopes reference them.
+
+**Producers.** `library_scan_helper._build_scan_runner` and `_enrich_proposal`
+build every plan, proposal and file with exactly the schema's fields, plus the
+private `fingerprints` map. `core/mygenomes/walk.py` supplies `limited`, the
+skipped-link count and the three progress counts. `core/mygenomes/plan.py:apply_plan`
+builds the four fields of each imported item. The quick reply, the streamed deep
+plan and the import reply all use these functions. `plan_helper.py` forwards
+them without additions.
+
+**Readers.** `gui/next/src/library-edit.ts` declares the plan, proposal, file,
+limit, progress and import types, and `FolderScanImport.svelte` reads them. These
+declarations are identical in v0.16.0 to v0.18.0; v0.15.0 declares a subset.
+The one declared field outside the schema, `merge_into_person_id`, is
+set by the New UI itself and never sent by the server. The v0.15.0
+`scan-model.ts` types belong to its separate `/v1/library/folder-scan` route.
+The v0.15.0 and v0.16.0 desktop proxies forward the body unread. `library add` and `library scan` use
+the core plan, not these HTTP responses.
+
+**Decision:** close the seven definitions. The bridge and the deep-scan stream
+now refuse missing, null, wrongly typed and unknown fields, unknown literals,
+fractions and values below a schema minimum. The scan and import helpers ship
+with the Go server, so no shipped helper output is refused. Compatibility
+changes, all for replies no shipped helper sends:
+
+- A quick scan without a plan or progress is an error; it used to return an
+  incomplete reply, or null progress when cancelled.
+- A malformed plan event fails a deep scan with "The scan failed."; it used to
+  be skipped, leaving files or proposals out of the plan.
+- An import reply without a valid item list is an error; it used to return the
+  value unchecked. The import has already been saved at that point.
+
+`preflight_library_scan.go` decodes by the generated struct tags: a field
+without `omitempty` is required and other fields are unknown. Literals and
+minimums are listed there, and a test compares them with the schema.
+Numbers stay float64, and optional members are pointers, so every schema-valid
+reply keeps the former map writer's bytes. Fingerprints stay outside the public
+types in `LibraryScanPlan`. Import requests, including a legacy inline
+`plan`, are still maps because they are requests, not responses.
+
+Decoding and writing a plan of 50,000 files takes about twice as long as with
+maps (0.32 s instead of 0.17 s in one benchmark), once per scan.

@@ -1820,7 +1820,7 @@ func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *tes
 		}
 	}
 
-	view1, herr := st.StartDeep(1, "v1", func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, *ErrorDetail) {
+	view1, herr := st.StartDeep(1, "v1", func(cancelCh <-chan struct{}, _ func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
 		enter()
 		defer activeRunners.Add(-1)
 		close(scan1Entered)
@@ -1836,13 +1836,13 @@ func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *tes
 	<-scan1Entered
 
 	// StartDeep #2 cancels #1 and must NOT invoke runner #2 until runner #1 exits.
-	view2, herr := st.StartDeep(1, "v2", func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, *ErrorDetail) {
+	view2, herr := st.StartDeep(1, "v2", func(cancelCh <-chan struct{}, _ func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
 		enter()
 		defer activeRunners.Add(-1)
 		close(scan2Entered)
 		select {
 		case <-releaseScan2:
-			return map[string]any{"entries": []any{}}, map[string]any{"files": 1}, false, nil
+			return &jobs.LibraryScanPlan{}, &jobs.LibraryScanProgress{Files: 1}, false, nil
 		case <-cancelCh:
 			return nil, nil, true, nil
 		}
@@ -1879,7 +1879,7 @@ func TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization(t *tes
 	}()
 	<-closeDone
 
-	if _, err := st.StartDeep(1, "v3", func(<-chan struct{}, func(map[string]any)) (map[string]any, map[string]any, bool, *ErrorDetail) {
+	if _, err := st.StartDeep(1, "v3", func(<-chan struct{}, func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
 		return nil, nil, false, nil
 	}); err == nil || err.Status != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 stopping after Close, got %v", err)

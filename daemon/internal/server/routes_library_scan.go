@@ -62,8 +62,8 @@ type retainedQuickScan struct {
 	id         string
 	generation uint64
 	version    string
-	plan       map[string]any
-	progress   map[string]any
+	plan       *jobs.LibraryScanPlan
+	progress   jobs.LibraryScanProgress
 	expiresAt  time.Time
 }
 
@@ -72,8 +72,8 @@ type activeDeepScan struct {
 	generation uint64
 	version    string
 	state      string // running | done | cancelled | failed
-	plan       map[string]any
-	progress   map[string]any
+	plan       *jobs.LibraryScanPlan
+	progress   jobs.LibraryScanProgress
 	errPayload *ErrorDetail
 	expiresAt  time.Time
 	cancelCh   chan struct{}
@@ -97,32 +97,31 @@ func (d *activeDeepScan) isCancelled() bool {
 }
 
 func (d *activeDeepScan) viewLocked() *LibraryDeepScan {
-	prog := d.progress
-	if prog == nil {
-		prog = map[string]any{"folders": 0, "entries": 0, "files": 0}
-	}
 	shown := &LibraryDeepScan{
 		ScanID:   d.id,
 		State:    d.state,
-		Progress: prog,
+		Progress: d.progress,
 		Error:    d.errPayload,
 	}
 	if d.plan != nil {
-		plan := publicScanPlan(d.plan)
-		shown.Plan = &plan
+		shown.Plan = &d.plan.LibraryScanResult
 	}
 	return shown
 }
 
-func publicScanPlan(plan map[string]any) map[string]any {
-	out := make(map[string]any, len(plan))
-	for k, v := range plan {
-		if k == "fingerprints" {
-			continue
-		}
-		out[k] = v
+func quickScanResponse(id string, plan *jobs.LibraryScanPlan) *LibraryQuickScan {
+	return &LibraryQuickScan{
+		ScanID:       id,
+		Schema:       plan.Schema,
+		Scanned:      plan.Scanned,
+		Layout:       plan.Layout,
+		OriginMode:   plan.OriginMode,
+		Depth:        plan.Depth,
+		Entries:      plan.Entries,
+		Singlets:     plan.Singlets,
+		Limited:      plan.Limited,
+		SkippedLinks: plan.SkippedLinks,
 	}
-	return out
 }
 
 func newScanHexID() string {
@@ -155,7 +154,7 @@ func (st *libraryScanStore) expireLocked() {
 	}
 }
 
-func (st *libraryScanStore) RetainQuick(generation uint64, plan, progress map[string]any, version string) (map[string]any, *auth.HTTPError) {
+func (st *libraryScanStore) RetainQuick(generation uint64, plan *jobs.LibraryScanPlan, progress jobs.LibraryScanProgress, version string) (*LibraryQuickScan, *auth.HTTPError) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.closing {
@@ -171,12 +170,10 @@ func (st *libraryScanStore) RetainQuick(generation uint64, plan, progress map[st
 		expiresAt:  st.now().Add(libraryScanPlanTTL),
 	}
 	st.quick = q
-	res := publicScanPlan(plan)
-	res["scan_id"] = q.id
-	return res, nil
+	return quickScanResponse(q.id, plan), nil
 }
 
-type deepScanRunner func(cancelCh <-chan struct{}, onProgress func(map[string]any)) (plan map[string]any, progress map[string]any, cancelled bool, errPayload *ErrorDetail)
+type deepScanRunner func(cancelCh <-chan struct{}, onProgress func(jobs.LibraryScanProgress)) (plan *jobs.LibraryScanPlan, progress *jobs.LibraryScanProgress, cancelled bool, errPayload *ErrorDetail)
 
 func (st *libraryScanStore) StartDeep(generation uint64, version string, run deepScanRunner) (*LibraryDeepScan, *auth.HTTPError) {
 	st.mu.Lock()
@@ -195,7 +192,6 @@ func (st *libraryScanStore) StartDeep(generation uint64, version string, run dee
 		generation: generation,
 		version:    version,
 		state:      "running",
-		progress:   map[string]any{"folders": 0, "entries": 0, "files": 0},
 		cancelCh:   make(chan struct{}),
 		doneCh:     make(chan struct{}),
 	}
@@ -216,14 +212,14 @@ func (st *libraryScanStore) StartDeep(generation uint64, version string, run dee
 			st.mu.Unlock()
 			return
 		}
-		plan, progress, cancelled, errPayload := run(scan.cancelCh, func(p map[string]any) {
+		plan, progress, cancelled, errPayload := run(scan.cancelCh, func(p jobs.LibraryScanProgress) {
 			st.mu.Lock()
 			scan.progress = p
 			st.mu.Unlock()
 		})
 		st.mu.Lock()
 		if progress != nil {
-			scan.progress = progress
+			scan.progress = *progress
 		}
 		switch {
 		case cancelled || scan.isCancelled():
@@ -273,7 +269,7 @@ func (st *libraryScanStore) Cancel(generation uint64, scanID string) (*LibraryDe
 	return st.deep.viewLocked(), nil
 }
 
-func (st *libraryScanStore) Plan(generation uint64, scanID string) (string, map[string]any, *auth.HTTPError) {
+func (st *libraryScanStore) Plan(generation uint64, scanID string) (string, *jobs.LibraryScanPlan, *auth.HTTPError) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.expireLocked()
@@ -756,7 +752,7 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 	pyEval := jobs.UnwrapPythonPreflight(s.preflight)
 	if pyEval == nil {
 		// In unit tests with a fake LibraryScanEvaluator (no real Python), run synchronously in background via LibraryScanQuick.
-		view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, _ func(map[string]any)) (map[string]any, map[string]any, bool, *ErrorDetail) {
+		view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, _ func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
 			runCtx, cancel := context.WithCancel(ws.ctx)
 			defer cancel()
 			go func() {
@@ -777,7 +773,7 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 				}
 				return nil, nil, false, &ErrorDetail{Code: "internal", Message: "The scan failed."}
 			}
-			return res.Plan, res.Progress, false, nil
+			return res.Plan, &res.Progress, false, nil
 		})
 		if sherr != nil {
 			writeHTTPError(w, sherr, true)
@@ -793,7 +789,7 @@ func (s *Server) handleNativeLibraryScan(w http.ResponseWriter, r *http.Request,
 		writeJobsError(w, runtimeErr, true)
 		return
 	}
-	view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, onProgress func(map[string]any)) (map[string]any, map[string]any, bool, *ErrorDetail) {
+	view, sherr := s.libraryScans.StartDeep(ws.generation, version, func(cancelCh <-chan struct{}, onProgress func(jobs.LibraryScanProgress)) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
 		return runDeepScanSubprocessWithRuntime(ws.ctx, pyExec, pyEnv, pyCwd, scanReq, cancelCh, onProgress)
 	})
 	if sherr != nil {
@@ -809,8 +805,8 @@ func runDeepScanSubprocess(
 	pyExec string,
 	scanReq jobs.LibraryScanRequest,
 	cancelCh <-chan struct{},
-	onProgress func(map[string]any),
-) (map[string]any, map[string]any, bool, *ErrorDetail) {
+	onProgress func(jobs.LibraryScanProgress),
+) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
 	return runDeepScanSubprocessWithRuntime(parentCtx, pyExec, nil, "", scanReq, cancelCh, onProgress)
 }
 
@@ -821,8 +817,8 @@ func runDeepScanSubprocessWithRuntime(
 	pyCwd string,
 	scanReq jobs.LibraryScanRequest,
 	cancelCh <-chan struct{},
-	onProgress func(map[string]any),
-) (map[string]any, map[string]any, bool, *ErrorDetail) {
+	onProgress func(jobs.LibraryScanProgress),
+) (*jobs.LibraryScanPlan, *jobs.LibraryScanProgress, bool, *ErrorDetail) {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
@@ -926,9 +922,9 @@ func runDeepScanSubprocessWithRuntime(
 	}()
 
 	var (
-		finalPlan     map[string]any
-		streamedPlan  map[string]any
-		finalProgress map[string]any
+		finalPlan     *jobs.LibraryScanPlan
+		streamedPlan  *jobs.LibraryScanPlan
+		finalProgress *jobs.LibraryScanProgress
 		wasCancelled  bool
 		errPayload    *ErrorDetail
 		gotTerminal   bool
@@ -936,69 +932,50 @@ func runDeepScanSubprocessWithRuntime(
 
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64<<10), maxDeepScanLineBytes)
+scan:
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
 			continue
 		}
-		var msg map[string]any
-		if err := json.Unmarshal(line, &msg); err != nil || msg == nil {
+		var msg deepScanEvent
+		if err := json.Unmarshal(line, &msg); err != nil {
+			var typeErr *json.UnmarshalTypeError
+			if errors.As(err, &typeErr) && typeErr.Field != "" {
+				gotTerminal = false
+				break scan
+			}
 			continue
 		}
-		if prog, ok := msg["progress"].(map[string]any); ok && prog != nil {
-			finalProgress = prog
+		if msg.Progress != nil {
+			progress, err := jobs.DecodeLibraryScanProgress(msg.Progress)
+			if err != nil {
+				gotTerminal = false
+				break scan
+			}
+			finalProgress = progress
 			if onProgress != nil {
-				onProgress(prog)
+				onProgress(*progress)
 			}
 		}
-		switch ev, _ := msg["event"].(string); ev {
+		// A plan event that doesn't match the response schema fails the scan
+		// instead of returning a plan with proposals or files missing.
+		var planErr error
+		switch msg.Event {
 		case "plan_meta":
-			if meta, ok := msg["meta"].(map[string]any); ok && meta != nil {
-				streamedPlan = make(map[string]any, len(meta)+3)
-				for k, v := range meta {
-					streamedPlan[k] = v
-				}
-				streamedPlan["entries"] = []any{}
-				streamedPlan["singlets"] = []any{}
-				streamedPlan["fingerprints"] = map[string]any{}
-			}
+			streamedPlan, planErr = jobs.DecodeLibraryScanMeta(msg.Meta)
 		case "plan_proposal":
-			section, _ := msg["section"].(string)
-			prop, okProp := msg["proposal"].(map[string]any)
-			if streamedPlan != nil && (section == "entries" || section == "singlets") && okProp && prop != nil {
-				if _, hasFiles := prop["files"]; !hasFiles {
-					prop["files"] = []any{}
-				}
-				list, _ := streamedPlan[section].([]any)
-				streamedPlan[section] = append(list, prop)
+			if streamedPlan != nil {
+				planErr = streamedPlan.AddProposal(msg.Section, msg.Proposal)
 			}
 		case "plan_files":
-			section, _ := msg["section"].(string)
-			idx, okIdx := jsonIntValue(msg["index"])
-			filesChunk, _ := msg["files"].([]any)
-			if streamedPlan != nil && (section == "entries" || section == "singlets") && okIdx {
-				list, _ := streamedPlan[section].([]any)
-				if idx >= 0 && idx < len(list) {
-					if prop, ok := list[idx].(map[string]any); ok && prop != nil {
-						cur, _ := prop["files"].([]any)
-						prop["files"] = append(cur, filesChunk...)
-					}
-				}
-				if fpChunk, ok := msg["fingerprints"].(map[string]any); ok && len(fpChunk) > 0 {
-					fps, _ := streamedPlan["fingerprints"].(map[string]any)
-					if fps == nil {
-						fps = map[string]any{}
-						streamedPlan["fingerprints"] = fps
-					}
-					for k, v := range fpChunk {
-						fps[k] = v
-					}
-				}
+			if streamedPlan != nil {
+				planErr = streamedPlan.AddFiles(msg.Section, msg.Index, msg.Files, msg.Fingerprints)
 			}
 		case "done":
-			if plan, ok := msg["plan"].(map[string]any); ok && plan != nil {
-				finalPlan = plan
-				gotTerminal = true
+			if msg.Plan != nil {
+				finalPlan, planErr = jobs.DecodeLibraryScanPlan(msg.Plan)
+				gotTerminal = planErr == nil
 			} else if streamedPlan != nil {
 				finalPlan = streamedPlan
 				gotTerminal = true
@@ -1008,19 +985,11 @@ func runDeepScanSubprocessWithRuntime(
 			gotTerminal = true
 		case "error":
 			gotTerminal = true
-			if eobj, ok := msg["error"].(map[string]any); ok {
-				code, _ := eobj["code"].(string)
-				message, _ := eobj["message"].(string)
-				if code == "" {
-					code = "internal"
-				}
-				if message == "" {
-					message = "The scan failed."
-				}
-				errPayload = &ErrorDetail{Code: code, Message: message}
-			} else {
-				errPayload = &ErrorDetail{Code: "internal", Message: "The scan failed."}
-			}
+			errPayload = deepScanEventError(msg.Error)
+		}
+		if planErr != nil {
+			gotTerminal = false
+			break scan
 		}
 	}
 
@@ -1066,6 +1035,33 @@ func runDeepScanSubprocessWithRuntime(
 	return finalPlan, finalProgress, wasCancelled, errPayload
 }
 
+// deepScanEvent is one line of the scan helper's output.
+type deepScanEvent struct {
+	Event        string          `json:"event"`
+	Progress     json.RawMessage `json:"progress"`
+	Meta         json.RawMessage `json:"meta"`
+	Section      string          `json:"section"`
+	Proposal     json.RawMessage `json:"proposal"`
+	Index        int             `json:"index"`
+	Files        json.RawMessage `json:"files"`
+	Fingerprints json.RawMessage `json:"fingerprints"`
+	Plan         json.RawMessage `json:"plan"`
+	Error        json.RawMessage `json:"error"`
+}
+
+func deepScanEventError(raw json.RawMessage) *ErrorDetail {
+	var fields map[string]any
+	_ = json.Unmarshal(raw, &fields)
+	detail := &ErrorDetail{Code: "internal", Message: "The scan failed."}
+	if code, _ := fields["code"].(string); code != "" {
+		detail.Code = code
+	}
+	if message, _ := fields["message"].(string); message != "" {
+		detail.Message = message
+	}
+	return detail
+}
+
 func (s *Server) handleNativeLibraryScanStatus(w http.ResponseWriter, r *http.Request, ws workspaceSnapshot, scanID string) {
 	if hasRequestBody(r) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Code: "bad_length", Message: "This route does not accept a request body."}, true)
@@ -1102,48 +1098,29 @@ func (s *Server) handleNativeLibraryScanCancel(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, view)
 }
 
-func buildDecidedImportPlan(retained map[string]any, rawDecisions any) (map[string]any, *auth.HTTPError) {
+func buildDecidedImportPlan(retained *jobs.LibraryScanPlan, rawDecisions any) (map[string]any, *auth.HTTPError) {
 	decisions, ok := rawDecisions.([]any)
 	if !ok {
 		return nil, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Expected a list of decisions."}
 	}
 	type proposalRef struct {
-		section string
-		item    map[string]any
+		section  string
+		sampleID string
 	}
 	proposals := make(map[string]proposalRef)
-	filesByID := make(map[int]map[string]any)
-	for _, section := range []string{"entries", "singlets"} {
-		items, _ := retained[section].([]any)
-		for _, rawItem := range items {
-			item, ok := rawItem.(map[string]any)
-			if !ok {
-				continue
-			}
-			key, _ := item["key"].(string)
-			proposals[key] = proposalRef{section: section, item: item}
-			rawFiles, _ := item["files"].([]any)
-			for _, rf := range rawFiles {
-				fmap, ok := rf.(map[string]any)
-				if !ok {
-					continue
-				}
-				if fid, ok := jsonIntValue(fmap["id"]); ok {
-					filesByID[fid] = fmap
+	pathsByID := make(map[int]string)
+	addProposals := func(section string, items []jobs.LibraryScanProposal) {
+		for _, item := range items {
+			proposals[item.Key] = proposalRef{section: section, sampleID: item.SampleID}
+			for _, file := range item.Files {
+				if fid, ok := jsonIntValue(file.ID); ok {
+					pathsByID[fid] = file.Path
 				}
 			}
 		}
 	}
-	fingerprints := make(map[int]string)
-	if rawFP, ok := retained["fingerprints"].(map[string]any); ok {
-		for k, v := range rawFP {
-			if id, err := strconv.Atoi(k); err == nil {
-				if fpStr, ok := v.(string); ok {
-					fingerprints[id] = fpStr
-				}
-			}
-		}
-	}
+	addProposals("entries", retained.Entries)
+	addProposals("singlets", retained.Singlets)
 
 	decided := map[string]any{
 		"schema":   libraryPlanSchema,
@@ -1207,7 +1184,7 @@ func buildDecidedImportPlan(retained map[string]any, rawDecisions any) (map[stri
 				if !ok {
 					return nil, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Unknown or repeated file ID in decisions."}
 				}
-				fmap, exists := filesByID[fid]
+				path, exists := pathsByID[fid]
 				if !exists {
 					return nil, &auth.HTTPError{Status: http.StatusBadRequest, Code: "usage", Message: "Unknown or repeated file ID in decisions."}
 				}
@@ -1219,10 +1196,10 @@ func buildDecidedImportPlan(retained map[string]any, rawDecisions any) (map[stri
 				}
 				usedIDs[fid] = struct{}{}
 				entry := map[string]any{
-					"path":   fmap["path"],
+					"path":   path,
 					"origin": origin,
 				}
-				if fp, ok := fingerprints[fid]; ok {
+				if fp, ok := retained.Fingerprints[strconv.Itoa(fid)]; ok {
 					entry["fingerprint"] = fp
 				}
 				listed = append(listed, entry)
@@ -1233,7 +1210,7 @@ func buildDecidedImportPlan(retained map[string]any, rawDecisions any) (map[stri
 		}
 		decided[pref.section] = append(decided[pref.section].([]any), map[string]any{
 			"name":                 name,
-			"sample_id":            pref.item["sample_id"],
+			"sample_id":            pref.sampleID,
 			"merge_into_person_id": personID,
 			"files":                listed,
 		})
@@ -1343,7 +1320,7 @@ func (s *Server) handleNativeLibraryImport(w http.ResponseWriter, r *http.Reques
 	}
 
 	var (
-		importRes  map[string]any
+		imported   []jobs.LibraryImportItem
 		importHerr *auth.HTTPError
 		importJerr error
 	)
@@ -1419,7 +1396,7 @@ func (s *Server) handleNativeLibraryImport(w http.ResponseWriter, r *http.Reques
 			importJerr = err
 			return err
 		}
-		importRes = res
+		imported = res
 		if retained {
 			s.libraryScans.Release(ws.generation, scanID)
 		}
@@ -1448,7 +1425,7 @@ func (s *Server) handleNativeLibraryImport(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, LibraryImportResult{
 		Version:  freshVersion,
-		Imported: importRes["imported"],
+		Imported: imported,
 	})
 }
 

@@ -66,6 +66,9 @@ func diskEstimateInteger(raw json.RawMessage) (float64, bool) {
 	if string(raw) == "null" || json.Unmarshal(raw, &number) != nil {
 		return 0, false
 	}
+	if !strings.ContainsAny(string(raw), ".eE") {
+		return number, true
+	}
 	if number == 0 {
 		// Nonzero fractions can underflow; avoid constructing enormous rationals.
 		mantissa := strings.SplitN(strings.ToLower(string(raw)), "e", 2)[0]

@@ -380,7 +380,7 @@ time.sleep(30)
 		t.Setenv("PYTHONPATH", modRoot)
 
 		type scanRes struct {
-			plan      map[string]any
+			plan      *jobs.LibraryScanPlan
 			cancelled bool
 			err       *ErrorDetail
 		}
@@ -422,7 +422,7 @@ time.sleep(30)
 		planHelperScript := `import json, os, sys
 sys.stdout.write(json.dumps({
     "event": "done",
-    "plan": {"schema": "wgsextract.mygenomes-plan/1", "entries": [], "singlets": []},
+    "plan": {"schema": "wgsextract.mygenomes-plan/1", "scanned": [], "layout": "auto", "origin_mode": "auto", "depth": "deep", "entries": [], "singlets": []},
     "progress": {"folders": 7, "entries": 3, "files": 9},
 }) + "\n")
 sys.stdout.flush()
@@ -437,7 +437,7 @@ os.close(1)
 		if cancelled {
 			t.Fatalf("expected error (cancelled=false) when stdin write failed before done, got cancelled=true")
 		}
-		if prog == nil || prog["folders"] != float64(7) || prog["entries"] != float64(3) || prog["files"] != float64(9) {
+		if prog == nil || *prog != (jobs.LibraryScanProgress{Folders: 7, Entries: 3, Files: 9}) {
 			t.Fatalf("expected returned progress from terminal done event, got prog=%+v", prog)
 		}
 		if plan != nil {

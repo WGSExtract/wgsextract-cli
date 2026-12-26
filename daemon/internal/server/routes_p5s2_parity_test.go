@@ -34,9 +34,9 @@ type stubParityPreflight struct {
 	scanQuickRes    *jobs.LibraryScanQuickResult
 	scanValidateErr error
 	importCalls     []jobs.LibraryImportRequest
-	importRes       map[string]any
+	importRes       []jobs.LibraryImportItem
 	importErr       error
-	importFn        func(ctx context.Context, req jobs.LibraryImportRequest) (map[string]any, error)
+	importFn        func(ctx context.Context, req jobs.LibraryImportRequest) ([]jobs.LibraryImportItem, error)
 
 	prepareFn func(req jobs.PrepareRequest) (*jobs.PreparedSubmission, error)
 }
@@ -97,7 +97,7 @@ func (s *stubParityPreflight) LibraryScanValidate(_ context.Context, _ jobs.Libr
 	return s.scanValidateErr
 }
 
-func (s *stubParityPreflight) LibraryImport(ctx context.Context, req jobs.LibraryImportRequest) (map[string]any, error) {
+func (s *stubParityPreflight) LibraryImport(ctx context.Context, req jobs.LibraryImportRequest) ([]jobs.LibraryImportItem, error) {
 	s.mu.Lock()
 	s.importCalls = append(s.importCalls, req)
 	res := s.importRes
@@ -611,6 +611,20 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 	}
 }
 
+// libraryScanPlan decodes a helper plan the way the preflight bridge does.
+func libraryScanPlan(t *testing.T, plan map[string]any) *jobs.LibraryScanPlan {
+	t.Helper()
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := jobs.DecodeLibraryScanPlan(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decoded
+}
+
 func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 	t.Parallel()
 	root := realServerTempDir(t)
@@ -623,7 +637,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 
 	stub := &stubParityPreflight{
 		scanQuickRes: &jobs.LibraryScanQuickResult{
-			Plan: map[string]any{
+			Plan: libraryScanPlan(t, map[string]any{
 				"schema":      libraryPlanSchema,
 				"scanned":     []string{intake},
 				"layout":      "auto",
@@ -637,17 +651,18 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 						"sample_id": "ALICE",
 						"folder":    intake,
 						"include":   true,
+						"lab_count": 1, "generated_count": 0,
 						"files": []any{
-							map[string]any{"id": 0, "path": vcfPath, "name": "alice.vcf", "role": "vcf", "origin": "lab", "include": true},
+							map[string]any{"id": 0, "path": vcfPath, "name": "alice.vcf", "role": "vcf", "origin": "lab", "include": true, "size": 21, "folder": ""},
 						},
 					},
 				},
 				"singlets":     []any{},
 				"fingerprints": map[string]any{"0": "fp-secret-0"},
-			},
-			Progress: map[string]any{"folders": 1, "entries": 1, "files": 1},
+			}),
+			Progress: jobs.LibraryScanProgress{Folders: 1, Entries: 1, Files: 1},
 		},
-		importRes: map[string]any{"imported": 1},
+		importRes: []jobs.LibraryImportItem{{ID: "p1", Name: "Alice", Created: true, Added: []string{vcfPath}}},
 	}
 
 	_, ts, remoteSpec, _, lib := startParityTestServer(t, stub, &recordingWorkerSpawner{}, []string{root}, root, nil, false, false)
@@ -709,7 +724,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 			map[string]any{"key": "k1", "name": "Alice", "lab": []int{0}},
 		},
 	}, desktopHdr)
-	if st != http.StatusOK || imported["imported"] != float64(1) {
+	if items, _ := imported["imported"].([]any); st != http.StatusOK || len(items) != 1 {
 		t.Fatalf("valid import: got %d %v", st, imported)
 	}
 	stub.mu.Lock()
@@ -1089,10 +1104,10 @@ func TestLibraryImportSerializedWithRootRevocationAndMutations(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	stub := &stubParityPreflight{
-		importFn: func(_ context.Context, _ jobs.LibraryImportRequest) (map[string]any, error) {
+		importFn: func(_ context.Context, _ jobs.LibraryImportRequest) ([]jobs.LibraryImportItem, error) {
 			close(entered)
 			<-release
-			return map[string]any{"imported": []any{}}, nil
+			return []jobs.LibraryImportItem{}, nil
 		},
 	}
 
@@ -1153,7 +1168,7 @@ func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 
 	stub := &stubParityPreflight{
 		scanQuickRes: &jobs.LibraryScanQuickResult{
-			Plan: map[string]any{
+			Plan: libraryScanPlan(t, map[string]any{
 				"schema":       libraryPlanSchema,
 				"scanned":      []string{intake},
 				"layout":       "auto",
@@ -1162,10 +1177,10 @@ func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
 				"entries":      []any{},
 				"singlets":     []any{},
 				"fingerprints": map[string]any{},
-			},
-			Progress: map[string]any{"folders": 1, "entries": 1, "files": 1},
+			}),
+			Progress: jobs.LibraryScanProgress{Folders: 1, Entries: 1, Files: 1},
 		},
-		importRes: map[string]any{"imported": []any{}},
+		importRes: []jobs.LibraryImportItem{},
 	}
 
 	srv, ts, _, _, _ := startParityTestServer(t, stub, &recordingWorkerSpawner{}, []string{root}, root, nil, false, false)
@@ -1242,12 +1257,25 @@ if mode == "oversized":
     sys.stdout.write('{"event":"done","blob":"' + ("x" * (17 * 1024 * 1024)) + '"}\n')
     sys.stdout.flush()
     sys.stdin.read()
+elif mode in ("incomplete", "wrong-type"):
+    meta = {"schema":"s","scanned":[],"layout":"auto","origin_mode":"auto","depth":"deep"}
+    proposal = {"key":"k1","kind":"genome","name":"Alice","sample_id":"A1","folder":"","include":True,"lab_count":1,"generated_count":0}
+    section = "entries" if mode == "incomplete" else 1
+    files = [{"id":0,"path":"/a/0.vcf"}] if mode == "incomplete" else []
+    for event in (
+        {"event":"plan_meta","meta":meta},
+        {"event":"plan_proposal","section":"entries","proposal":proposal},
+        {"event":"plan_files","section":section,"index":0,"files":files,"fingerprints":{}},
+        {"event":"done","progress":{"folders":2,"entries":5,"files":2}},
+    ):
+        sys.stdout.write(json.dumps(event) + "\n")
+    sys.stdout.flush()
 else:
     sys.stdout.write(json.dumps({"event":"progress","progress":{"folders":2,"entries":5,"files":3}}) + "\n")
     sys.stdout.write(json.dumps({"event":"plan_meta","meta":{"schema":"wgsextract.mygenomes-plan/1","scanned":[mode],"layout":"auto","origin_mode":"auto","depth":"deep"}}) + "\n")
-    sys.stdout.write(json.dumps({"event":"plan_proposal","section":"entries","proposal":{"key":"k1","kind":"genome","name":"Alice","sample_id":"A1","folder":mode,"include":True,"files":[]}}) + "\n")
-    sys.stdout.write(json.dumps({"event":"plan_files","section":"entries","index":0,"files":[{"id":0,"path":"/a/0.vcf","name":"0.vcf"}],"fingerprints":{"0":"fp0"}}) + "\n")
-    sys.stdout.write(json.dumps({"event":"plan_files","section":"entries","index":0,"files":[{"id":1,"path":"/a/1.vcf","name":"1.vcf"}],"fingerprints":{"1":"fp1"}}) + "\n")
+    sys.stdout.write(json.dumps({"event":"plan_proposal","section":"entries","proposal":{"key":"k1","kind":"genome","name":"Alice","sample_id":"A1","folder":mode,"include":True,"lab_count":2,"generated_count":0,"files":[]}}) + "\n")
+    sys.stdout.write(json.dumps({"event":"plan_files","section":"entries","index":0,"files":[{"id":0,"path":"/a/0.vcf","name":"0.vcf","role":"vcf","origin":"lab","size":1,"folder":"","include":True}],"fingerprints":{"0":"fp0"}}) + "\n")
+    sys.stdout.write(json.dumps({"event":"plan_files","section":"entries","index":0,"files":[{"id":1,"path":"/a/1.vcf","name":"1.vcf","role":"vcf","origin":"lab","size":1,"folder":"","include":True}],"fingerprints":{"1":"fp1"}}) + "\n")
     sys.stdout.write(json.dumps({"event":"done","progress":{"folders":2,"entries":5,"files":2}}) + "\n")
     sys.stdout.flush()
 `
@@ -1263,17 +1291,24 @@ else:
 	if cancelled || errPayload != nil || plan == nil {
 		t.Fatalf("chunked deep scan failed: plan=%v prog=%v cancelled=%v err=%v", plan, prog, cancelled, errPayload)
 	}
-	entries, _ := plan["entries"].([]any)
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 entry, got %v", entries)
+	if len(plan.Entries) != 1 {
+		t.Fatalf("expected 1 entry, got %v", plan.Entries)
 	}
-	files, _ := entries[0].(map[string]any)["files"].([]any)
-	fps, _ := plan["fingerprints"].(map[string]any)
-	if len(files) != 2 || fps["0"] != "fp0" || fps["1"] != "fp1" {
+	files, fps := plan.Entries[0].Files, plan.Fingerprints
+	if len(files) != 2 || files[1].Path != "/a/1.vcf" || fps["0"] != "fp0" || fps["1"] != "fp1" {
 		t.Fatalf("chunked files/fingerprints mismatch: files=%v fps=%v", files, fps)
 	}
-	if prog["folders"] != float64(2) || prog["entries"] != float64(5) || prog["files"] != float64(2) {
-		t.Fatalf("unexpected progress: %v", prog)
+	if *prog != (jobs.LibraryScanProgress{Folders: 2, Entries: 5, Files: 2}) {
+		t.Fatalf("unexpected progress: %v", *prog)
+	}
+
+	for _, mode := range []string{"incomplete", "wrong-type"} {
+		plan, _, cancelled, errPayload := runDeepScanSubprocess(
+			context.Background(), py, jobs.LibraryScanRequest{Path: mode}, make(chan struct{}), nil,
+		)
+		if plan != nil || cancelled || errPayload == nil || errPayload.Message != "The scan failed." {
+			t.Fatalf("%s plan event: plan=%v cancelled=%v err=%v", mode, plan, cancelled, errPayload)
+		}
 	}
 
 	doneCh := make(chan *ErrorDetail, 1)
