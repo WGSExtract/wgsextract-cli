@@ -28,7 +28,7 @@ modules.
   [PR #2765](https://github.com/WGSExtract/wgsextract-cli/pull/2765),
   [PR #2781](https://github.com/WGSExtract/wgsextract-cli/pull/2781),
   [PR #2788](https://github.com/WGSExtract/wgsextract-cli/pull/2788)).
-- [Data group phase notes](release-notes/unreleased/2181-data-group.md) record
+- [v0.18.0 data group phase notes](release-notes/v0.18.0.md#changed) record
   dataset verbs and VEP cache management
   ([PR #2815](https://github.com/WGSExtract/wgsextract-cli/pull/2815)).
 - The owner's later approved mappings supersede the draft: regional extraction
@@ -41,7 +41,7 @@ modules.
   become `--build` and `--release` for that check. Ordinary `ref status` remains
   genome status; inert resource build/release options are discarded from saved
   status requests, as described in the
-  [status-option migration notes](release-notes/unreleased/2181-status-resource-options.md).
+  [status-option migration notes](release-notes/v0.18.0.md#changed).
 - For resource rows, choose `get`, `check` or `remove` according to the former
   download/install, verification or delete action. These verbs do not imply
   that every dataset supports every action; `data <verb> --help` documents
@@ -129,17 +129,17 @@ historical: this table resolves intermediate names to the current invocation.
 | `vcf merge` | `vcf merge` | Original | Unchanged | Unchanged. |
 | `vcf variantqc` | `qc vcf --engine variantqc` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `vcf granite-qc` | `qc vcf --engine granite` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
-| `vep download` | `data get vep` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `vep verify` | `data check vep` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `vep delete` | `data remove vep` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `vep download` | `data get vep` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `vep verify` | `data check vep` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `vep delete` | `data remove vep` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
 | `vep run` | `annotate vep` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `report` | `report make` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
-| `ref aadr` | `data get aadr; data check aadr; data remove aadr` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref ybrowse` | `data get ybrowse; data check ybrowse; data remove ybrowse` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref somalier` | `data get somalier; data check somalier; data remove somalier` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref ancestry` | `data get ancestry; data check ancestry; data remove ancestry` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref gnomad-sv` | `data get gnomad-sv; data check gnomad-sv; data remove gnomad-sv` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref imputation` | `data get imputation; data check imputation; data remove imputation` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref aadr` | `data get aadr; data check aadr; data remove aadr` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref ybrowse` | `data get ybrowse; data check ybrowse; data remove ybrowse` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref somalier` | `data get somalier; data check somalier; data remove somalier` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref ancestry` | `data get ancestry; data check ancestry; data remove ancestry` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref gnomad-sv` | `data get gnomad-sv; data check gnomad-sv; data remove gnomad-sv` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref imputation` | `data get imputation; data check imputation; data remove imputation` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
 | `ref download` | `ref get --url URL` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `ref index` | `ref index` | Original | Unchanged | Unchanged. |
 | `ref clair3-onnx` | `tools model clair3-onnx` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
@@ -148,26 +148,26 @@ historical: this table resolves intermediate names to the current invocation.
 | `ref verify` | `ref check` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `ref library` | `ref list; ref get; ref remove` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | Choose the verb matching the former list/get/delete action. |
 | `ref status` | `ref status` | Original | Unchanged | Ordinary genome status is unchanged. Dataset verification uses `data check DATASET`; see the status-option reconciliation above. |
-| `ref recheck` | `data recheck` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Rechecks annotation and analysis datasets. |
+| `ref recheck` | `data recheck` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Rechecks annotation and analysis datasets. |
 | `ref test-genome` | `library examples list --test-genome` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | The 0.17.0 name was a flag of `library examples`; use `get` or `remove` for its install and delete modes. |
 | `ref needs` | `tools needs` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
-| `ref gene-map` | `data get gene-map; data check gene-map; data remove gene-map` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref cytobands` | `data get cytobands; data check cytobands; data remove cytobands` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref regulatory` | `data get regulatory; data check regulatory; data remove regulatory` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref gtex` | `data get gtex; data check gtex` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref clinvar` | `data get clinvar; data check clinvar; data remove clinvar` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref dbsnp` | `data get dbsnp; data check dbsnp; data remove dbsnp` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref revel` | `data get revel; data check revel; data remove revel` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref phylop` | `data get phylop; data check phylop; data remove phylop` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref gnomad` | `data get gnomad; data check gnomad; data remove gnomad` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref spliceai` | `data get spliceai; data check spliceai; data remove spliceai` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref alphamissense` | `data get alphamissense; data check alphamissense; data remove alphamissense` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref pharmgkb` | `data get pharmgkb; data check pharmgkb; data remove pharmgkb` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref cadd` | `data get cadd; data check cadd; data remove cadd` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref gerp` | `data get gerp; data check gerp; data remove gerp` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref bootstrap` | `data get bootstrap` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref acmg-data` | `data get acmg-data; data check acmg-data; data remove acmg-data` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
-| `ref microarray-targets` | `data check microarray-targets; data remove microarray-targets` | Original | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref gene-map` | `data get gene-map; data check gene-map; data remove gene-map` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref cytobands` | `data get cytobands; data check cytobands; data remove cytobands` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref regulatory` | `data get regulatory; data check regulatory; data remove regulatory` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref gtex` | `data get gtex; data check gtex` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref clinvar` | `data get clinvar; data check clinvar; data remove clinvar` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref dbsnp` | `data get dbsnp; data check dbsnp; data remove dbsnp` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref revel` | `data get revel; data check revel; data remove revel` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref phylop` | `data get phylop; data check phylop; data remove phylop` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref gnomad` | `data get gnomad; data check gnomad; data remove gnomad` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref spliceai` | `data get spliceai; data check spliceai; data remove spliceai` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref alphamissense` | `data get alphamissense; data check alphamissense; data remove alphamissense` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref pharmgkb` | `data get pharmgkb; data check pharmgkb; data remove pharmgkb` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref cadd` | `data get cadd; data check cadd; data remove cadd` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref gerp` | `data get gerp; data check gerp; data remove gerp` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref bootstrap` | `data get bootstrap` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref acmg-data` | `data get acmg-data; data check acmg-data; data remove acmg-data` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref microarray-targets` | `data check microarray-targets; data remove microarray-targets` | Original | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
 | `deps check` | `tools check` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `deps list` | `tools list` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `deps ready` | `tools ready` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
@@ -235,7 +235,7 @@ historical: this table resolves intermediate names to the current invocation.
 | `fastq restore` | `reads restore` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
 | `fastq merge` | `reads merge` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `fastq split` | `reads split` | Original | [0.15.0](release-notes/v0.15.0.md#changed) |  |
-| `raw to-fasta` | `consensus cfasta` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | The 0.17.0 name was consensus dfasta; the [cFASTA notes](release-notes/unreleased/2883-cfasta-part-1.md) record the current name. |
+| `raw to-fasta` | `consensus cfasta` | Original | [0.17.0](release-notes/v0.17.0.md#changed) | The 0.17.0 name was consensus dfasta; the [v0.18.0 cFASTA notes](release-notes/v0.18.0.md#changed) record the current name. |
 | `raw from-fasta` | `consensus to-gvcf` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `cohort summarize` | `cohort summarize` | Original | Unchanged | Unchanged. |
 | `cohort export-beacon` | `cohort export-beacon` | Original | Unchanged | Unchanged. |
@@ -264,17 +264,17 @@ historical: this table resolves intermediate names to the current invocation.
 | `report-delta` | `report diff` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `benchmark` | `dev benchmark` | Original | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `serve` | `serve` | Original | Unchanged | Unchanged. |
-| `consensus dfasta` | `consensus cfasta` | Later | [cFASTA](release-notes/unreleased/2883-cfasta-part-1.md) | Renamed from diploid FASTA to consensus FASTA. |
+| `consensus dfasta` | `consensus cfasta` | Later | [0.18.0](release-notes/v0.18.0.md#changed) | Renamed from diploid FASTA to consensus FASTA. |
 | `extract hirisplex-s` | `report hirisplex-s` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `mygenomes migrate` | `library migrate` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `raw compare` | `consensus compare` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `raw info` | `inspect` | Later | [0.17.0](release-notes/v0.17.0.md#changed) | Input format is detected by inspect. |
 | `raw phase` | `consensus phase` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
-| `ref haplogrep` | `data get haplogrep; data check haplogrep; data remove haplogrep` | Later | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref haplogrep` | `data get haplogrep; data check haplogrep; data remove haplogrep` | Later | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
 | `ref library-delete` | `ref remove` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
 | `ref library-list` | `ref list` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
-| `ref yleaf` | `data get yleaf; data check yleaf; data remove yleaf` | Later | [Data](release-notes/unreleased/2181-data-group.md) | Choose the verb matching the former action; only supported actions are listed. |
+| `ref yleaf` | `data get yleaf; data check yleaf; data remove yleaf` | Later | [0.18.0](release-notes/v0.18.0.md#changed) | Choose the verb matching the former action; only supported actions are listed. |
 | `sample detect-sex` | `library facts detect-sex` | Later | [0.17.0](release-notes/v0.17.0.md#changed) |  |
-| `library examples` | `library examples list` | Later | [Get and remove](release-notes/unreleased/3074-command-spellings.md) | Use `library examples get` for `--download` and `library examples remove` for `--test-genome --delete`. |
-| `library facts` | `library facts show` | Later | [Get and remove](release-notes/unreleased/3074-command-spellings.md) |  |
-| `tools install` | `tools get` | Later | [Get and remove](release-notes/unreleased/3074-command-spellings.md) |  |
+| `library examples` | `library examples list` | Later | [0.18.0](release-notes/v0.18.0.md#changed) | Use `library examples get` for `--download` and `library examples remove` for `--test-genome --delete`. |
+| `library facts` | `library facts show` | Later | [0.18.0](release-notes/v0.18.0.md#changed) |  |
+| `tools install` | `tools get` | Later | [0.18.0](release-notes/v0.18.0.md#changed) |  |
