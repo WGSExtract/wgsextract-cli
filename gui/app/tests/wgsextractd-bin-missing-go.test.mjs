@@ -217,6 +217,16 @@ test("resolveGoExecutable finds Windows Pixi dev Go candidates and prepares PATH
     assert.equal("GOROOT" in fromBin.env, false);
     assert.equal(fromBin.env.Path, `${path.dirname(binGo)};C:\\Tools`);
 
+    const goroot = path.join(dir, ".pixi", "envs", "dev", "go");
+    mkdirSync(path.join(goroot, "src"), { recursive: true });
+    const withGoroot = resolveGoExecutable(env, {
+      platform: "win32",
+      repoRoot: dir,
+      goModPath: missingGoMod,
+    });
+    assert.equal(withGoroot.command, binGo);
+    assert.equal(withGoroot.env.GOROOT, goroot);
+
     const libraryBinGo = path.join(dir, ".pixi", "envs", "dev", "Library", "bin", "go.exe");
     mkdirSync(path.dirname(libraryBinGo), { recursive: true });
     writeFileSync(libraryBinGo, "stub", "utf8");
@@ -234,6 +244,42 @@ test("resolveGoExecutable finds Windows Pixi dev Go candidates and prepares PATH
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test(
+  "resolveGoExecutable probes Pixi dev Go with Pixi's GOROOT",
+  { skip: process.platform === "win32" },
+  () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "wgsextractd-pixi-goroot-"));
+    try {
+      const pixiEnv = path.join(dir, ".pixi", "envs", "dev");
+      const pixiGo = path.join(pixiEnv, "bin", "go");
+      const goroot = path.join(pixiEnv, "go");
+      mkdirSync(path.join(goroot, "src"), { recursive: true });
+      // Like conda-forge's trimmed Go, fail every command without the right GOROOT.
+      writeBrokenStub(
+        pixiGo,
+        `[ "$GOROOT" = "${goroot}" ] || { echo "go: cannot find GOROOT directory" >&2; exit 2; }
+echo "go version go1.27.5 linux/amd64"`,
+      );
+      const goMod = path.join(dir, "go.mod");
+      writeFileSync(goMod, "module example.com/daemon\n\ngo 1.27.0\n", "utf8");
+
+      for (const extra of [{}, { GOROOT: "/stale/goroot" }]) {
+        const resolved = resolveGoExecutable(
+          envWithPath(path.join(dir, "empty-path"), extra),
+          { repoRoot: dir, goModPath: goMod },
+        );
+        assert.ok(resolved, "Pixi's Go should pass the version probe");
+        assert.equal(resolved.command, pixiGo);
+        assert.equal(resolved.version, "1.27.5");
+        assert.equal(resolved.tooOld, false);
+        assert.equal(resolved.env.GOROOT, goroot);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 test(
   "resolveGoExecutable and buildWgsextractd fall back to Pixi dev Go when PATH lacks Go or has an older Go",
