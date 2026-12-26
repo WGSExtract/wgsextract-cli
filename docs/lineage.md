@@ -106,14 +106,14 @@ for how the report reads them.
   standard alignments map reads onto a linear `chrM` reference without a
   shifted-reference pass. Reads spanning the 16,569→1 junction can fail to
   align or drop in mapping quality, lowering depth and heteroplasmy
-  sensitivity within ~300 bp of positions 1 and 16,569. When median depth in
-  those flanks falls below half the interior median depth (with interior
-  depth ≥100×), `lineage mt` emits an `mt_circular_junction_low_depth`
-  warning. This median pools both flanks, so a dip on one side or at just a
-  few positions can go unflagged. Use the per-position depth in the raw table
-  to check a site near either end. The personal report uses local depth:
-  no call at a site with fewer than 100 reads is not evidence that the
-  variant is absent.
+  sensitivity within ~300 bp of positions 1 and 16,569. When the median depth
+  of the 300 bp at either end falls below half the median between them (with
+  that median ≥100×), `lineage mt` emits an `mt_circular_junction_low_depth`
+  warning that names the end. A dip at just a few positions can still go
+  unflagged. Use the per-position depth in the raw table to check a site near
+  either end. `mt_junction_median_depth` pools both ends. The personal report
+  uses local depth: no call at a site with fewer than 100 reads is not
+  evidence that the variant is absent.
 
 ### Closest published mitogenomes
 
