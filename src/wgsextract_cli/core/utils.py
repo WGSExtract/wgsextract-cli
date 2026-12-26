@@ -569,6 +569,7 @@ def run_pipeline(
     fail_fast: bool = False,
     cwd: PathInput | None = None,
     first_writes_to_stdin: bool = False,
+    require_full_stream: bool = False,
 ) -> None:
     """
     Run commands connected stdout-to-stdin, wait for every stage, and raise
@@ -587,14 +588,16 @@ def run_pipeline(
     stderr and is kept, for callers that read a tool's report.
     ``first_writes_to_stdin`` gives the first stage the pipe's write end as its
     stdin, for a tool that prints text to stdout but can write its data to
-    ``STDIN_PIPE_PATH``; its stdout then goes to its stderr file. The next stage
-    must read everything, so even a closed pipe in the first stage is a failure,
-    and so is BAM data that samtools reports as lacking its end marker.
+    ``STDIN_PIPE_PATH``; its stdout then goes to its stderr file. It implies
+    ``require_full_stream``: every stage must read all its input, so even a closed
+    pipe is a failure, and so is BAM data, piped or in a file, that samtools
+    reports as lacking its end marker.
     """
     if not stages:
         raise ValueError("run_pipeline requires at least one stage")
     if first_writes_to_stdin and (len(stages) < 2 or stdin is not None):
         raise ValueError("first_writes_to_stdin needs a next stage and no stdin")
+    require_full_stream = require_full_stream or first_writes_to_stdin
 
     kept = {index: os.fspath(path) for index, path in (keep_stderr or {}).items()}
     procs: list[subprocess.Popen[bytes]] = []
@@ -756,7 +759,7 @@ def run_pipeline(
             cancel_event,
             description,
             fail_fast=fail_fast,
-            require_full_stream=first_writes_to_stdin,
+            require_full_stream=require_full_stream,
         )
         if monitor:
             monitor.__exit__()
@@ -766,7 +769,7 @@ def run_pipeline(
             [_caller_args(stage) for stage in stages],
             stderr_files,
             description,
-            require_full_stream=first_writes_to_stdin,
+            require_full_stream=require_full_stream,
         )
         failed = False
     finally:

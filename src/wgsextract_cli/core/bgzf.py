@@ -26,6 +26,7 @@ from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import (
+    PathInput,
     dataless_read_refused,
     is_reparse_link,
     same_stat_file,
@@ -156,6 +157,19 @@ def _rewind_fd(stream: BinaryIO) -> None:
     os.lseek(stream.fileno(), 0, os.SEEK_SET)
 
 
+def _ends_with_eof_block(stream: BinaryIO) -> bool:
+    if stream.seek(0, io.SEEK_END) < len(_BGZF_EOF_MARKER):
+        return False
+    stream.seek(-len(_BGZF_EOF_MARKER), io.SEEK_END)
+    return stream.read(len(_BGZF_EOF_MARKER)) == _BGZF_EOF_MARKER
+
+
+def has_bgzf_eof(path: PathInput) -> bool:
+    """Whether ``path`` ends with BGZF's end-of-file block, so wasn't cut short."""
+    with open(path, "rb") as stream:
+        return _ends_with_eof_block(stream)
+
+
 def _check_bgzf_stream_intact(
     stream: BinaryIO, cancel_event: CancelEvent | None
 ) -> bool:
@@ -163,11 +177,7 @@ def _check_bgzf_stream_intact(
         stream.seek(0)
         if not is_bgzf_stream(stream):
             return False
-        stream.seek(0, io.SEEK_END)
-        if stream.tell() < len(_BGZF_EOF_MARKER):
-            return False
-        stream.seek(-len(_BGZF_EOF_MARKER), io.SEEK_END)
-        if stream.read(len(_BGZF_EOF_MARKER)) != _BGZF_EOF_MARKER:
+        if not _ends_with_eof_block(stream):
             return False
         if cancel_event and cancel_event.is_set():
             return False

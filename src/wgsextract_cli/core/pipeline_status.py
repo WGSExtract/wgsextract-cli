@@ -43,7 +43,7 @@ _BWA_FATAL_STDERR = (
 )
 _MINIMAP2_ALIGNERS = frozenset({"minimap2", "wgse-minimap2"})
 _MINIMAP2_FATAL_STDERR = (b"query files have different number of records",)
-# htslib's warning, on a stream too, for BAM without the block that ends it.
+# htslib's warning, for a file or a stream, for BAM without its last block.
 _CUT_SHORT_STDERR = (b"EOF marker is absent",)
 _CMD_PREFIXES = (b"[main] CMD:", b"[M::main] CMD:")
 
@@ -221,7 +221,7 @@ def check_pipeline(
     """Keep distinct failures, putting likely closed-pipe consequences last.
 
     With ``require_full_stream`` no stage may stop reading early, so a closed
-    pipe is a failure even when every later stage succeeded. So is a BAM stream
+    pipe is a failure even when every later stage succeeded. So is BAM input
     without its end marker, which samtools only warns about."""
     codes = status.codes
     tails = [
@@ -245,7 +245,7 @@ def check_pipeline(
         later = codes[index + 1 :]
         if code == 0:
             patterns = _fatal_stderr_patterns(args)
-            if require_full_stream and index:
+            if require_full_stream:
                 patterns += _CUT_SHORT_STDERR
             if diagnostic := _find_fatal_stderr(streams[index], patterns):
                 failures.append(
