@@ -12,7 +12,6 @@ from scripts.ci_shard_receipt import combine
 from scripts.ci_test_shards import Shard, artifact_durations, plan, suite_files
 from scripts.ci_test_tiers import shared_fake_data
 from tests import worker_resources
-from tests.conftest import SESSION_GUARD_FAILED
 from wgsextract_cli.core.alignment.memory import WindowsCommitLimits
 
 CI_POLICY = True
@@ -562,16 +561,16 @@ real_dataset = smoke.real_dataset
     ("scenario", "expected_ret", "expected_entry"),
     [
         ("clean", pytest.ExitCode.OK, None),
-        ("new_file", SESSION_GUARD_FAILED, "leaked.json"),
-        ("modified_file", SESSION_GUARD_FAILED, "existing.json"),
-        ("created_from_missing", SESSION_GUARD_FAILED, "fresh.json"),
+        ("new_file", pytest.ExitCode.TESTS_FAILED, "leaked.json"),
+        ("modified_file", pytest.ExitCode.TESTS_FAILED, "existing.json"),
+        ("created_from_missing", pytest.ExitCode.TESTS_FAILED, "fresh.json"),
     ],
 )
 def test_2308_checkout_state_guard_catches_leaks_even_when_state_exists(
     pytester: pytest.Pytester,
     monkeypatch: pytest.MonkeyPatch,
     scenario: str,
-    expected_ret: int,
+    expected_ret: pytest.ExitCode,
     expected_entry: str | None,
 ) -> None:
     import tests.conftest as root_conftest
@@ -691,7 +690,7 @@ def test_leak(request):
     )
     stdout = result.stdout.str()
     if leaks:
-        assert result.ret == SESSION_GUARD_FAILED
+        assert result.ret == pytest.ExitCode.TESTS_FAILED
         assert stdout.count("point state_directory at tmp_path") == 1
         assert "nested/leaked.json" in stdout
     else:
@@ -834,7 +833,7 @@ root_conftest._CHECKOUT_STATE = Path({str(state_dir)!r})
         leak_result = pytester.runpytest_inprocess(
             "--basetemp", str(pytester.path / "out" / "pytest-leak")
         )
-        assert leak_result.ret == SESSION_GUARD_FAILED
+        assert leak_result.ret == pytest.ExitCode.TESTS_FAILED
         leak_stdout = leak_result.stdout.str()
         failure_line = next(
             line

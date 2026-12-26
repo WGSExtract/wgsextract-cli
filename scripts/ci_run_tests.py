@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
-import re
 import shlex
 import subprocess
 import sys
@@ -117,30 +116,6 @@ def verified_passed_tests(junit: Path, candidates: list[str]) -> list[str]:
         for path, result in results.items()
         if result["passed"] and not (result["failed"] or result["skipped"])
     )
-
-
-# A crashed xdist worker can lose tests of files that show no failure, and a
-# session fixture's teardown error names the last file, not the one at fault.
-_UNATTRIBUTED_FAILURES = ("crashed while running", "failed on teardown with")
-
-
-def _failures_name_their_files(options: list[str], junit: Path) -> bool:
-    """Whether a pytest session that exited 1 failed only in the files it reports.
-
-    Interruptions, collection errors and tests/conftest.py's session guards exit
-    with other codes. Stop-early options don't, but leave tests unrun.
-    """
-    if any(
-        option.startswith(("--exitfirst", "--maxfail", "--stepwise", "--sw"))
-        or re.fullmatch(r"-[a-z]*x[a-z]*", option)
-        for option in options
-    ):
-        return False
-    try:
-        report = junit.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return False
-    return not any(message in report for message in _UNATTRIBUTED_FAILURES)
 
 
 def _pytest_junit_path(options: list[str]) -> Path | None:
@@ -268,12 +243,6 @@ def main() -> None:
         "(defaults to --junitxml in pytest args or out/pytest.xml).",
     )
     parser.add_argument(
-        "--cache-record-failed-run",
-        action="store_true",
-        help="Also record the JUnit-verified passing files of a run in which "
-        "other files failed, unless the failure may belong to another file.",
-    )
-    parser.add_argument(
         "--record-executed",
         type=Path,
         nargs=2,
@@ -361,12 +330,7 @@ def main() -> None:
     )
     # A sparse selection may contain no tests in this tier/hash shard.
     passed = result.returncode == 0 or result.returncode == 5 and targets is not None
-    partial = (
-        args.cache_record_failed_run
-        and result.returncode == 1
-        and _failures_name_their_files(options, cache_junit)
-    )
-    if (passed or partial) and current is not None:
+    if passed and current is not None:
         ran = targets
         if ran is None:
             ran = (
@@ -374,7 +338,7 @@ def main() -> None:
                 or []
             )
         if args.cache_record:
-            if result.returncode in {0, 1}:
+            if result.returncode == 0:
                 record_passes(
                     args.cache_record,
                     ran,

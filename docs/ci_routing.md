@@ -1351,16 +1351,9 @@ Each `os_tests.yml` matrix job keeps one manifest of passed hashes:
 
 A lookup is exact set membership, so a stale, corrupt, evicted or missing
 manifest can only re-run tests, never skip one whose inputs changed. A run
-records when pytest exits successfully (or finds nothing to collect in a
-sparse partition). A PR lane that ran to the end with some failing tests (exit
-status 1) also records its other files, so the next push or a rerun of the failed
-job doesn't repeat them (#2292). A file still counts only if JUnit shows at least
-one pass and no failure, error or skip. Cancelled, interrupted and
-collection-error runs record nothing. Neither do failed runs on main, nor PR runs
-where the fault may lie in a file that shows no failure: a crashed pytest worker, a
-teardown error, a leak found by `tests/conftest.py`'s session guards (exit status 20)
-or an option that stops pytest early.
-A cache entry is saved only when it learned new hashes. Manifests keep 14 days, 4,000 hashes
+records only when pytest exits successfully (or finds nothing to collect in a
+sparse partition); failed or cancelled runs record nothing. A cache entry is
+saved only when it learned new hashes. Manifests keep 14 days, 4,000 hashes
 and eight trees' names (tens of KB each), so they cannot crowd out Pixi caches.
 
 **Security.** GitHub scopes caches by ref: a PR run writes only to
