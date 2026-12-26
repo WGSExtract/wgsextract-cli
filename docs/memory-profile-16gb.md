@@ -379,8 +379,9 @@ The SAM checksums excluded only `@PG`.
 Adding 15% to the default committed peak and rounding up gives
 **13 GiB**. Below that much available RAM or Windows commit headroom, `reads align` and
 `reads realign` use `-K 10M` for single-end ONT reads with a verified
-saved index and upstream minimap2. The realignment admission floor
-stays unchanged.
+saved index and upstream minimap2. They now also pass `--cap-kalloc 100M`
+([Linux ARM64 measurements](#saved-ont-index-on-linux-arm64-batches-and-thread-buffers)).
+The realignment admission floor stays unchanged.
 
 ## Saved ONT index on Apple silicon: chr20 sizing slice
 
@@ -416,3 +417,68 @@ Neither the Mac mini nor the Windows ARM64 host could admit the 8 or
 10 GiB leases for the whole-reference trial. These results do not
 establish that smaller batches save memory on ARM with whole hs38.
 The batch cutoff and realignment admission floor remain unchanged.
+
+## Saved ONT index on Linux ARM64: batches and thread buffers
+
+On 2026-12-26 a shared 16 GB Linux ARM64 laptop ran minimap2 2.31-r1302
+with saved, single-part `map-ont` indexes of **parts of hs38**: chr20
+alone (64 million bases) and chr1–3 with chr20 (754 million). Each job had
+a cgroup memory limit of 3–4.5 GiB and no swap. The table gives minimap2's
+own peak RSS; decoding and sorting did not run at the same time.
+
+We used three sets of public HG002 reads from the release above:
+
+- **Slice:** the 13,714 reads (280 million bases) of chr20:10–15 Mb.
+- **Full batches:** the 53,164 reads (1.05 billion bases) used for the
+  cutoff.
+- **Long tail:** the 3,000 longest of the 91,257 reads in
+  `hg002_ont_r1041_chr20_part1.cram`: 61–733 kb, 242 million bases.
+
+Peak RSS in MiB (a range covers repeated runs):
+
+| Reads and index | Threads | Default | `--cap-kalloc 100M` | `-K 10M` | Both |
+|---|---:|---:|---:|---:|---:|
+| Index only, chr20 | 4 | 364 | – | – | – |
+| Slice, chr20 | 4 | 2,310–2,379 | 1,607–1,622 | 1,157–1,171 | 1,128–1,167 |
+| Slice, chr20 | 2 | 1,732–1,733 | – | 970–973 | – |
+| Full batches, chr20 | 4 | 4,030 | 3,193 | 1,284 | 1,229 |
+| Long tail, chr20 | 4 | – | 2,096 | 2,678–2,822 | 1,812–2,068 |
+| Long tail, chr20 | 1 | – | – | 1,339 | 1,137 |
+| Index only, chr1–3 and chr20 | 4 | 3,442 | – | – | – |
+| Slice, chr1–3 and chr20 | 4 | – | – | 4,195 | 4,134 |
+| Slice, chr1–3 and chr20 | 1 | – | – | – | 3,947 |
+
+Every run on the same reads and index wrote the same SAM byte for byte
+apart from `@PG`: 18,236 records for the slice, 68,977 for full batches and
+16,856 for the long tail on chr20, and 17,626 for the slice on the larger
+index. All records kept MM and ML. We did not run the default settings on
+the long tail or the larger index.
+
+- **Smaller batches save the most.** On full batches `-K 10M` cut the
+  peak by 2.7 GiB. Both runs took 116 s. The higher peak seen on the Mac mini
+  did not recur.
+- **Very long reads need the second option.** minimap2 keeps up to
+  500 MB of buffers per thread after a long read; `--cap-kalloc 100M`
+  releases them sooner. On the long tail at four threads the median peak of
+  five runs fell from 2,759 to 2,052 MiB. Wall times overlapped: 96–111 s
+  without it and 97–110 s with it.
+- **Mapping memory did not grow with the index.** Above the loaded index,
+  the slice at `-K 10M` took 793 MiB on chr20 and 753 MiB on the larger index.
+- **Index memory does not scale with reference length.** The larger index
+  is 2.08 GB on disk but took 3.4 GiB to load, so these runs cannot replace
+  a load measurement of whole hs38.
+
+Adding the long tail's extra memory to the 7.69 GiB hs38 load on Windows
+gives an **estimate** for the mapper alone:
+
+| Threads | `-K 10M` | With `--cap-kalloc 100M` |
+|---:|---:|---:|
+| 4 | 10.0–10.1 GiB | 9.1–9.4 GiB |
+| 1 | 8.6 GiB | 8.4 GiB |
+
+By that estimate, reads this long do not fit whole hs38 in 8 GiB at any
+tested setting: the index alone leaves about 0.3 GiB. A 10 GiB limit leaves
+little room for decoding and sorting beside four mapper threads. Whole hs38
+under 8 and 10 GiB limits on Linux ARM64 is still unmeasured, because the
+laptop could not reserve 8 GiB beside its other work. The memory estimates
+and admission floor stay unchanged.
