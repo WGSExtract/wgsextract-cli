@@ -321,6 +321,46 @@ def test_1746_last_stage_sigpipe_does_not_leave_upstream_alive(tmp_path):
                     safe_kill_pid(int(raw), signal.SIGKILL)
 
 
+_WRITES_TO_STDIN = (
+    "import sys\n"
+    "print('Tool returned:')\n"
+    "with open(sys.argv[1], 'wb') as out: out.write(b'data' * 100_000)\n"
+    "sys.exit(int(sys.argv[2]))"
+)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/fd")
+def test_1125_first_stage_data_on_stdin_excludes_its_stdout(tmp_path):
+    out = tmp_path / "out"
+    with out.open("wb") as handle:
+        run_pipeline(
+            [[PY, "-c", _WRITES_TO_STDIN, utils.STDIN_PIPE_PATH, "0"], ["cat"]],
+            stdout=handle,
+            first_writes_to_stdin=True,
+        )
+    assert out.read_bytes() == b"data" * 100_000
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/fd")
+@pytest.mark.parametrize(
+    ("first", "last", "failed"),
+    [
+        # A partial stream looks complete to the consumer, which succeeds.
+        ([PY, "-c", _WRITES_TO_STDIN, utils.STDIN_PIPE_PATH, "3"], ["cat"], 3),
+        # Even a closed pipe (128 + SIGPIPE), since the consumer reads everything.
+        ([PY, "-c", _WRITES_TO_STDIN, utils.STDIN_PIPE_PATH, "141"], ["cat"], 141),
+        # The consumer's failure stops a first stage that hasn't written yet.
+        (["sleep", "60"], [PY, "-c", "raise SystemExit(4)"], 4),
+    ],
+)
+def test_1125_first_stage_data_on_stdin_reports_every_failure(first, last, failed):
+    with open(os.devnull, "wb") as devnull, pytest.raises(PipelineError) as caught:
+        run_pipeline(
+            [first, last], stdout=devnull, fail_fast=True, first_writes_to_stdin=True
+        )
+    assert [code for _, code in caught.value.failed_stages] == [failed]
+
+
 def test_run_pipeline_requires_a_stage():
     with pytest.raises(ValueError):
         run_pipeline([])

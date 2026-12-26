@@ -67,8 +67,10 @@ from wgsextract_cli.core.resource_estimates import (
 from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
+    STDIN_PIPE_PATH,
     UsageError,
     WGSExtractError,
+    can_write_to_stdin_pipe,
     run_command,
     run_pipeline,
 )
@@ -286,7 +288,14 @@ def _sort_and_mark_ultima(
             index.unlink(missing_ok=True)
     with cleanup_files(on_failure=partial, preserve_outputs=atomic_outputs_enabled()):
         with safe_output(out_path) as staged:
-            marked = staged if fmt == "BAM" else str(Path(tmp, "marked.bam"))
+            # rgatk renames a temporary file into place, so it can't write to a pipe.
+            stream = fmt == "CRAM" and not is_rgatk and can_write_to_stdin_pipe()
+            if stream:
+                marked = STDIN_PIPE_PATH
+            elif fmt == "CRAM":
+                marked = java_local_path(str(Path(tmp, "marked.bam")))
+            else:
+                marked = java_local_path(staged)
             run_pipeline(
                 [*stages, sort],
                 description="Alignment",
@@ -296,43 +305,52 @@ def _sort_and_mark_ultima(
             logging.info(
                 f"Marking duplicates in flow mode ({gatk_tool} MarkDuplicates)..."
             )
-            run_command(
-                [
-                    *gatk_invocation(gatk_tool),
-                    "MarkDuplicates",
-                    "-I",
-                    java_local_path(sorted_bam),
-                    "-O",
-                    java_local_path(marked),
-                    "-M",
-                    java_local_path(metrics),
-                    "--TMP_DIR",
-                    java_local_path(tmp),
-                    "--VALIDATION_STRINGENCY",
-                    "SILENT",
-                    *rgatk_thread_args(setup.threads, is_rgatk=is_rgatk),
-                ]
-                + ULTIMA_DUPLICATE_ARGS
-            )
-            Path(sorted_bam).unlink(missing_ok=True)
+            mark = [
+                *gatk_invocation(gatk_tool),
+                "MarkDuplicates",
+                "-I",
+                java_local_path(sorted_bam),
+                "-O",
+                marked,
+                "-M",
+                java_local_path(metrics),
+                "--TMP_DIR",
+                java_local_path(tmp),
+                "--VALIDATION_STRINGENCY",
+                "SILENT",
+                *rgatk_thread_args(setup.threads, is_rgatk=is_rgatk),
+                *ULTIMA_DUPLICATE_ARGS,
+            ]
+            encode = [
+                "samtools",
+                "view",
+                "-C",
+                "--write-index",
+                "-@",
+                setup.compression_threads or setup.threads,
+                "-T",
+                setup.ref,
+                *output_profile_options(output_profile),
+                "-o",
+                indexed_output(staged),
+            ]
             if fmt == "CRAM":
                 refuse_output_aliases(
                     [written_index(staged)], [staged], input_indexes=False
                 )
-                run_command(
-                    [
-                        "samtools",
-                        "view",
-                        "-C",
-                        "--write-index",
-                        "-@",
-                        setup.compression_threads or setup.threads,
-                        "-T",
-                        setup.ref,
-                    ]
-                    + output_profile_options(output_profile)
-                    + ["-o", indexed_output(staged), marked]
+            if stream:
+                run_pipeline(
+                    [[*mark, "--COMPRESSION_LEVEL", "0"], [*encode, "-"]],
+                    description="Duplicate marking",
+                    heartbeat=True,
+                    fail_fast=True,
+                    first_writes_to_stdin=True,
                 )
+            else:
+                run_command(mark)
+            Path(sorted_bam).unlink(missing_ok=True)
+            if fmt == "CRAM" and not stream:
+                run_command([*encode, str(Path(tmp, "marked.bam"))])
             if exact_reads is not None:
                 check_primary_reads(
                     staged, exact_reads, setup.ref, threads=setup.threads

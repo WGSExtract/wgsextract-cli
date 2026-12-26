@@ -1,8 +1,10 @@
 """Ultima Genomics reads: detection, flow-tag orientation and the tooling chosen."""
 
 import dataclasses
+import os
 import platform
 import subprocess
+import sys
 from argparse import Namespace
 from pathlib import Path
 
@@ -65,6 +67,124 @@ def test_flow_markduplicates_windows_argv_uses_native_local_paths(monkeypatch):
         "--TMP_DIR": r"R:\Sort temp",
     }.items():
         assert command[command.index(flag) + 1] == expected
+
+
+@pytest.fixture
+def mark_flow_cram(tmp_path, monkeypatch):
+    """Sort and flow-mark a few Ultima duplicates into out/s_aligned.cram."""
+    from tests.htslib_helpers import write_fasta
+    from wgsextract_cli.core import gatk_engines
+    from wgsextract_cli.core.atomic_output import atomic_output_mode
+
+    monkeypatch.setattr(backends, "require_native_tool", lambda _: None)
+    monkeypatch.setattr(gatk_engines, "resolve_gatk_tool", lambda: ("gatk", False))
+    genome = _GENOME * 4
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": genome})
+    records = [
+        f"r{i}\t{16 * (i % 2)}\tchr1\t{start + 1}\t60\t100M\t*\t0\t0"
+        f"\t{genome[start : start + 100]}\t{chr(53 + i % 9) * 100}"
+        f"\ttp:B:c,{','.join(['1', '-1'] * 50)}\tt0:Z:{'5' * 100}\ttm:Z:A\tRG:Z:Z0138"
+        for i in range(80)
+        for start in [i // 4 * 10]
+    ]
+    sam = tmp_path / "aligned.sam"
+    sam.write_text(
+        "\n".join([f"@SQ\tSN:chr1\tLN:{len(genome)}", _RG, *records]) + "\n",
+        encoding="utf-8",
+    )
+    outdir, work = tmp_path / "out", tmp_path / "work"
+    outdir.mkdir()
+    work.mkdir()
+    setup = align._AlignSetup("2", "16M", str(outdir), str(ref), "s", "reads.fq")
+    out = outdir / "s_aligned.cram"
+
+    def run(*, atomic: bool) -> Path:
+        with atomic_output_mode(atomic):
+            align._sort_and_mark_ultima(
+                [["cat", sam]], str(out), setup, "CRAM", str(work)
+            )
+        return out
+
+    return run
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/fd")
+@needs_tools("gatk", "samtools")
+def test_1125_streamed_flow_duplicates_match_the_marked_bam_path(
+    tmp_path, monkeypatch, mark_flow_cram
+):
+    def decoded(out: Path) -> tuple[list[str], list[str], list[str], list[str]]:
+        def view(*args: object) -> list[str]:
+            command = ["samtools", "view", "-T", tmp_path / "ref.fa", *args]
+            return subprocess.run(
+                command, capture_output=True, check=True, text=True
+            ).stdout.splitlines()
+
+        metrics = (out.parent / "s_duplicate_metrics.txt").read_text(encoding="utf-8")
+        return (
+            [line for line in view("-H", out) if not line.startswith("@PG")],
+            view(out),
+            view(out, "chr1:150-160"),
+            [line for line in metrics.splitlines() if not line.startswith("#")],
+        )
+
+    marked = tmp_path / "work" / "marked.bam"
+    streamed = decoded(mark_flow_cram(atomic=True))
+    assert not marked.exists()
+    monkeypatch.setattr(backends, "can_write_to_stdin_pipe", lambda: False)
+    assert decoded(mark_flow_cram(atomic=True)) == streamed
+    assert marked.exists()
+    flags = [int(line.split("\t")[1]) for line in streamed[1]]
+    assert len(flags) == 80 and any(flag & 1024 for flag in flags)
+
+
+_FAKE_GATK = """\
+import subprocess, sys
+args = sys.argv[1:]
+source, out = (args[args.index(flag) + 1] for flag in ("-I", "-O"))
+data = subprocess.run(["samtools", "view", "-b", source], stdout=-1, check=True).stdout
+with open(out, "wb") as stream:
+    stream.write(data)
+print("Tool returned:\\n0")
+sys.exit({code})
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/fd")
+@needs_tools("samtools")
+@pytest.mark.parametrize("atomic", [True, False])
+@pytest.mark.parametrize(
+    ("code", "break_encoder", "failed"),
+    [(3, False, r"gatk MarkDuplicates \(exit 3\)"), (0, True, "samtools view")],
+)
+def test_1125_failed_flow_stream_publishes_no_cram(
+    tmp_path, monkeypatch, mark_flow_cram, atomic, code, break_encoder, failed
+):
+    """GATK fails after writing a whole BAM, or the encoder fails."""
+    fake = tmp_path / "bin" / "gatk"
+    fake.parent.mkdir()
+    fake.write_text(
+        f"#!{sys.executable}\n{_FAKE_GATK.format(code=code)}", encoding="utf-8"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake.parent), prepend=os.pathsep)
+    monkeypatch.setattr(backends, "get_tool_path", lambda _: str(fake))
+    if break_encoder:
+        monkeypatch.setattr(
+            backends, "output_profile_options", lambda _: ["--output-fmt-option", "x=y"]
+        )
+    out = tmp_path / "out" / "s_aligned.cram"
+    index = Path(f"{out}.crai")
+    out.write_bytes(b"previous CRAM")
+    index.write_bytes(b"previous index")
+    with pytest.raises(WGSExtractError, match=failed):
+        mark_flow_cram(atomic=atomic)
+    if atomic:
+        assert out.read_bytes() == b"previous CRAM"
+        assert index.read_bytes() == b"previous index"
+        assert set(out.parent.iterdir()) == {out, index}
+    else:
+        assert not list(out.parent.iterdir())
 
 
 def _record(flag: int, name: str = "038266_1-Z0138-0510185343") -> str:
