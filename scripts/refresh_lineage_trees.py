@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Stage an offline lineage tree refresh from reviewed, local inputs."""
+"""Stage a lineage tree refresh offline or fetch verified releases with --online."""
 
 from __future__ import annotations
 
@@ -13,12 +13,15 @@ import sys
 import tarfile
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import defaultdict
 from datetime import date
+from http.client import HTTPException
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from scripts.build_yfull_tree import (
     MAX_MARKER_DROP_PERCENT,
+    ROOT_KEY,
     marker_counts,
     previous_counts,
     release_tag,
@@ -31,6 +34,13 @@ from scripts.check_lineage_trees import (
     mt_asset_url,
     read_pins,
     version_key,
+)
+from scripts.lineage_refresh_inputs import (
+    check_digest,
+    download,
+    fetch_mt,
+    fetch_y,
+    verify,
 )
 from scripts.maintainer_files import sha256_file
 
@@ -51,9 +61,12 @@ def file_pin(path: Path) -> dict[str, Any]:
     return {"sha256": sha256_file(path), "size": path.stat().st_size}
 
 
-def verify(path: Path, sha256: str) -> None:
-    if sha256_file(path) != sha256:
-        raise ValueError(f"{path}: SHA-256 does not match the pin")
+def branch_signatures(groups: Groups) -> dict[tuple[str, ...], list[str]]:
+    by_signature: dict[tuple[str, ...], list[str]] = defaultdict(list)
+    for name, signature in groups.items():
+        if len(signature) > 1:
+            by_signature[signature].append(name)
+    return dict(by_signature)
 
 
 def describe_changes(before: Groups, after: Groups) -> dict[str, Any]:
@@ -64,9 +77,18 @@ def describe_changes(before: Groups, after: Groups) -> dict[str, Any]:
             name for name in before.keys() & after.keys() if before[name] != after[name]
         ),
     }
+    old_signatures, new_signatures = branch_signatures(before), branch_signatures(after)
+    renames = []
+    for signature in old_signatures.keys() & new_signatures.keys():
+        old, new = old_signatures[signature], new_signatures[signature]
+        if len(old) == len(new) == 1 and old[0] not in after and new[0] not in before:
+            renames.append({"from": old[0], "to": new[0]})
+    renames.sort(key=lambda pair: (pair["from"], pair["to"]))
     return {
         "before": len(before),
         "after": len(after),
+        "delta": len(after) - len(before),
+        "possible_renames": {"count": len(renames), "examples": renames[:20]},
         **{
             kind: {"count": len(names), "examples": names[:20]}
             for kind, names in changes.items()
@@ -74,17 +96,28 @@ def describe_changes(before: Groups, after: Groups) -> dict[str, Any]:
     }
 
 
-def y_groups(path: Path) -> Groups:
+def y_groups(path: Path, positions: Path) -> Groups:
     with tarfile.open(path, "r:gz") as archive:
         member = archive.extractfile("tree.json")
         if member is None:
             raise ValueError(f"{path}: missing YTree JSON")
         with member:
             tree: dict[str, list[str]] = json.load(member)
-    parents = {
-        child: (parent,) for parent, children in tree.items() for child in children
+    parents = {child: parent for parent, children in tree.items() for child in children}
+    markers: dict[str, set[str]] = defaultdict(set)
+    with tarfile.open(positions, "r:gz") as archive:
+        rows = archive.extractfile("hg38/new_positions.txt")
+        if rows is None:
+            raise ValueError(f"{positions}: missing GRCh38 marker positions")
+        with rows:
+            for row in rows:
+                _, _, branch, pos, _, ancestral, derived = row.decode().split()
+                markers[branch].add(f"{pos}:{ancestral}>{derived}")
+    return {
+        name: (parents.get(name, ""), *sorted(markers[name]))
+        for name in tree
+        if name != ROOT_KEY
     }
-    return {name: parents.get(name, ()) for name in tree}
 
 
 def mt_groups(archive: zipfile.ZipFile) -> Groups:
@@ -99,7 +132,13 @@ def mt_groups(archive: zipfile.ZipFile) -> Groups:
             raise ValueError(f"Duplicate mtDNA haplogroup: {name}")
         groups[name] = (
             parent,
-            *sorted(poly.text or "" for poly in node.findall("details/poly")),
+            *sorted(
+                {
+                    poly.text.strip()
+                    for poly in node.findall("details/poly")
+                    if poly.text and poly.text.strip()
+                }
+            ),
         )
         stack.extend((child, name) for child in node.findall("haplogroup"))
     if not groups:
@@ -166,6 +205,7 @@ def inventory(folder: Path) -> dict[str, Any]:
 def stage_y(args: argparse.Namespace, out: Path, pin: dict[str, Any]) -> dict[str, Any]:
     verify(args.previous, pin["modules"]["tree"]["sha256"])
     positions_sha = pin["modules"]["positions"]["sha256"]
+    old_counts = previous_counts(args.previous_positions, positions_sha)
     build = [
         sys.executable,
         "-m",
@@ -203,12 +243,19 @@ def stage_y(args: argparse.Namespace, out: Path, pin: dict[str, Any]) -> dict[st
     shutil.rmtree(rebuilt)
     entry = {**pin, **read_pins(primary / "trees_entry.json")}
     changes = describe_changes(
-        y_groups(args.previous), y_groups(primary / f"yfull-tree-{args.version}.tar.gz")
+        y_groups(args.previous, args.previous_positions),
+        y_groups(
+            primary / f"yfull-tree-{args.version}.tar.gz",
+            primary / f"yfull-ybrowse-positions-{args.version}.tar.gz",
+        ),
     )
-    old_counts = previous_counts(args.previous_positions, positions_sha)
     info = read_pins(
         primary / f"yfull-ybrowse-positions-{args.version}.build_info.json"
     )
+    if args.online:
+        check_digest(
+            info["positions"]["sha256"], args.ybrowse_sha256, "Built YBrowse snapshot"
+        )
     new_counts = marker_counts(info)
     deltas = {
         kind: {
@@ -268,6 +315,41 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
     )
 
 
+def fetch_inputs(args: argparse.Namespace, pin: dict[str, Any]) -> dict[str, Any]:
+    folder = args.output / "inputs"
+    folder.mkdir()
+    if args.tree == "yfull":
+        verify(args.ybrowse, args.ybrowse_sha256)
+        if not args.ybrowse.stat().st_size:
+            raise ValueError("YBrowse snapshot is empty")
+        args.ytree, licence = fetch_y(
+            folder,
+            args.version,
+            args.ytree_revision,
+            args.ytree_sha256,
+            args.license_sha256,
+        )
+        tree, positions = (pin["modules"][key] for key in ("tree", "positions"))
+        args.previous = download(
+            tree["url"], folder / "previous-tree.tar.gz", tree["sha256"]
+        )
+        args.previous_positions = download(
+            positions["url"], folder / "previous-positions.tar.gz", positions["sha256"]
+        )
+        return {
+            "licence": licence,
+            "ytree_revision": args.ytree_revision,
+            "ytree_sha256": args.ytree_sha256,
+            "ybrowse_sha256": args.ybrowse_sha256,
+        }
+
+    args.archive, args.sha256, licence = fetch_mt(
+        folder, args.tree, args.version, args.license_sha256
+    )
+    args.previous = download(pin["url"], folder / "previous.zip", pin["sha256"])
+    return {"licence": licence, "release_sha256": args.sha256}
+
+
 def stage(
     args: argparse.Namespace,
     *,
@@ -297,6 +379,7 @@ def stage(
             "Use a new release number; do not overwrite the shipped release"
         )
     args.output.mkdir(parents=True)
+    evidence = fetch_inputs(args, pin) if args.online else None
     result = stage_y(args, args.output, pin) if y else stage_mt(args, args.output, pin)
     entry = result.pop("entry")
     if y:
@@ -309,52 +392,93 @@ def stage(
             "tree": args.tree,
             "pinned": pin["version"],
             "candidate": args.version,
+            **({"upstream": evidence} if evidence is not None else {}),
             **result,
         },
     )
 
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="tree", required=True)
     for tree in ("yfull", *MT_RELEASES):
         command = commands.add_parser(tree)
         command.add_argument("--version", required=True)
-        command.add_argument(
-            "--previous", required=True, type=Path, help="Shipped archive"
-        )
+        command.add_argument("--previous", type=Path, help="Shipped archive (offline)")
         command.add_argument(
             "--output", required=True, type=Path, help="New staging directory"
         )
+        command.add_argument(
+            "--online", action="store_true", help="Fetch public release inputs"
+        )
+        command.add_argument(
+            "--license-sha256", help="SHA-256 of the reviewed upstream licence (online)"
+        )
         if tree == "yfull":
             for name in Y_INPUTS:
-                command.add_argument(f"--{name}", required=True, type=Path)
+                command.add_argument(f"--{name}", required=name != "ytree", type=Path)
             command.add_argument("--ybrowse-date", required=True)
             command.add_argument("--release", type=int, default=1)
-            command.add_argument("--previous-positions", required=True, type=Path)
+            command.add_argument("--previous-positions", type=Path)
+            command.add_argument(
+                "--ytree-revision",
+                help="Reviewed commit that introduced the YTree ZIP (online)",
+            )
+            command.add_argument(
+                "--ytree-sha256", help="SHA-256 of the committed YTree ZIP (online)"
+            )
+            command.add_argument(
+                "--ybrowse-sha256",
+                help="SHA-256 of the reviewed local YBrowse CSV (online)",
+            )
             command.add_argument(
                 "--max-marker-drop-percent", type=float, default=MAX_MARKER_DROP_PERCENT
             )
         else:
             command.add_argument(
-                "--archive", required=True, type=Path, help="Unmodified upstream ZIP"
+                "--archive", type=Path, help="Unmodified upstream ZIP (offline)"
             )
             command.add_argument(
-                "--sha256", required=True, help="Published upstream SHA-256"
+                "--sha256", help="Published upstream SHA-256 (offline)"
             )
+    args = parser.parse_args(argv)
+    online = ["license-sha256"]
+    offline = ["previous"]
+    if args.tree == "yfull":
+        online.extend(("ytree-revision", "ytree-sha256", "ybrowse-sha256"))
+        offline.extend(("ytree", "previous-positions"))
+    else:
+        offline.extend(("archive", "sha256"))
+    required, unused = (online, offline) if args.online else (offline, online)
+    for flag in required:
+        if getattr(args, flag.replace("-", "_")) is None:
+            parser.error(
+                f"--{flag} is required {'with' if args.online else 'without'} --online"
+            )
+    for flag in unused:
+        if getattr(args, flag.replace("-", "_")) is not None:
+            parser.error(
+                f"--{flag} cannot be used {'with' if args.online else 'without'} --online"
+            )
+    return args
+
+
+def main() -> None:
+    args = parse_args()
     try:
-        stage(parser.parse_args())
+        stage(args)
     except (
         OSError,
+        HTTPException,
         ValueError,
         KeyError,
         StopIteration,
         ET.ParseError,
         tarfile.TarError,
         zipfile.BadZipFile,
-        subprocess.CalledProcessError,
+        subprocess.SubprocessError,
     ) as exc:
-        parser.exit(1, f"Could not stage refresh: {exc}\n")
+        raise SystemExit(f"Could not stage refresh: {exc}") from None
 
 
 if __name__ == "__main__":

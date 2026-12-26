@@ -78,21 +78,17 @@ def mt_asset_url(tree: str, version: str) -> str:
     return f"https://github.com/{repo}/releases/download/{prefix}{version}/{tree}-{version}.zip"
 
 
-def upstream(tree: str) -> tuple[str, str, str | None]:
-    """Return version, source URL and (for mtDNA) GitHub's published digest."""
-    if tree == "yfull":
-        head = json.loads(github(f"{YTREE_REPO}/commits?per_page=1"))[0]["sha"]
-        version = (
-            github(f"{YTREE_REPO}/contents/current_version.txt?ref={head}", raw=True)
-            .decode()
-            .strip()
-        )
-        version_key(version)
-        return version, f"https://github.com/{YTREE_REPO}/tree/{head}", None
+def mt_release(tree: str, version: str | None = None) -> tuple[str, str, str]:
+    """Return the version, asset URL and published SHA-256 of a Haplogrep ZIP."""
     repo, prefix = MT_RELEASES[tree]
-    release = json.loads(github(f"{repo}/releases/latest"))
+    if version is None:
+        endpoint = "latest"
+    else:
+        version_key(version)
+        endpoint = f"tags/{prefix}{version}"
+    release = json.loads(github(f"{repo}/releases/{endpoint}"))
     tag = release["tag_name"]
-    if not tag.startswith(prefix):
+    if not tag.startswith(prefix) or (version is not None and tag != prefix + version):
         raise ValueError(f"Unexpected {tree} release tag: {tag}")
     version = tag.removeprefix(prefix)
     url = mt_asset_url(tree, version)
@@ -105,6 +101,20 @@ def upstream(tree: str) -> tuple[str, str, str | None]:
     if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError(f"No SHA-256 published for {url}")
     return version, url, digest.removeprefix("sha256:")
+
+
+def upstream(tree: str) -> tuple[str, str, str | None]:
+    """Return version, source URL and (for mtDNA) GitHub's published digest."""
+    if tree == "yfull":
+        head = json.loads(github(f"{YTREE_REPO}/commits?per_page=1"))[0]["sha"]
+        version = (
+            github(f"{YTREE_REPO}/contents/current_version.txt?ref={head}", raw=True)
+            .decode()
+            .strip()
+        )
+        version_key(version)
+        return version, f"https://github.com/{YTREE_REPO}/tree/{head}", None
+    return mt_release(tree)
 
 
 def check(*, online: bool, y_pins: Path = Y_PINS, mt_pins: Path = MT_PINS) -> int:
