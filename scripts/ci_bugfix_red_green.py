@@ -35,6 +35,16 @@ from pathlib import Path, PurePosixPath
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.ci_bugfix_go import (  # noqa: E402
+    GO_ROOT,
+    GoTestDiff,
+    changed_go_cases,
+    is_go_test_entry,
+    is_go_test_file,
+    prepare_go,
+    run_go_tests,
+    select_go_test_files,
+)
 from scripts.ci_bugfix_gui import (  # noqa: E402
     GUI_TEST_ROOTS,
     GuiTestDiff,
@@ -130,10 +140,9 @@ def _is_test_entry(rel_path: str) -> bool:
     )
 
 
-def changed_tests_entries(
-    repo: Path, parent_sha: str, head_sha: str
+def _changed_entries(
+    repo: Path, parent_sha: str, head_sha: str, roots: Sequence[str]
 ) -> list[tuple[str, str]]:
-    """Return changed files under the Python and GUI test directories."""
     raw = git_bytes(
         "diff",
         "--name-status",
@@ -142,21 +151,39 @@ def changed_tests_entries(
         parent_sha,
         head_sha,
         "--",
-        "tests",
-        *(str(root) for root in GUI_TEST_ROOTS),
+        *roots,
         cwd=repo,
     )
     if not raw:
         return []
     fields = raw.decode("utf-8").rstrip("\0").split("\0")
-    entries: list[tuple[str, str]] = []
-    for status, rel_path in zip(fields[::2], fields[1::2], strict=True):
+    return list(zip(fields[::2], fields[1::2], strict=True))
+
+
+def changed_tests_entries(
+    repo: Path, parent_sha: str, head_sha: str
+) -> list[tuple[str, str]]:
+    """Return changed files under the Python and GUI test directories."""
+    entries = _changed_entries(
+        repo, parent_sha, head_sha, ["tests", *(str(root) for root in GUI_TEST_ROOTS)]
+    )
+    for _status, rel_path in entries:
         if not _is_test_entry(rel_path):
             raise ValueError(
                 f"Unexpected path outside replay test directories: {rel_path}"
             )
-        entries.append((status, rel_path))
     return entries
+
+
+def changed_go_entries(
+    repo: Path, parent_sha: str, head_sha: str
+) -> list[tuple[str, str]]:
+    """Return changed Go daemon test files, test data and test support packages."""
+    return [
+        (status, path)
+        for status, path in _changed_entries(repo, parent_sha, head_sha, [str(GO_ROOT)])
+        if is_go_test_entry(path)
+    ]
 
 
 def _diff_changed_lines(
@@ -633,7 +660,7 @@ def overlay_test_changes(
 ) -> None:
     """Replay head's test additions, modifications and deletions on the parent."""
     for status, rel_path in entries:
-        if not _is_test_entry(rel_path):
+        if not (_is_test_entry(rel_path) or is_go_test_entry(rel_path)):
             raise ValueError(
                 f"Refusing to overlay path outside replay test directories: {rel_path}"
             )
@@ -1391,7 +1418,130 @@ def gui_timeout_seconds(timeout: float, gui_targets: Sequence[str]) -> float:
     )
 
 
+def _go_test_diffs(
+    repo: Path, parent_sha: str, head_sha: str, entries: Sequence[tuple[str, str]]
+) -> list[GoTestDiff]:
+    def source(commit: str, path: str) -> str:
+        return git_bytes("show", f"{commit}:{path}", cwd=repo).decode(
+            "utf-8", errors="replace"
+        )
+
+    return [
+        GoTestDiff(
+            file=path,
+            before="" if status == "A" else source(parent_sha, path),
+            after=None if status == "D" else source(head_sha, path),
+        )
+        for status, path in entries
+        if is_go_test_file(path)
+    ]
+
+
+def _run_go_verification(
+    *,
+    repo: Path,
+    parent_sha: str,
+    head_sha: str,
+    tmp: Path,
+    timeout: float,
+    bug_issues: Sequence[int],
+) -> RedGreenVerdict:
+    go_entries = changed_go_entries(repo, parent_sha, head_sha)
+    with detached_worktree(repo, parent_sha, tmp / "parent-go") as parent_tree:
+        # Pick the cases with the trusted parent's module before head code runs.
+        cases = changed_go_cases(
+            parent_tree, _go_test_diffs(repo, parent_sha, head_sha, go_entries)
+        )
+        targets = [
+            f"{GO_ROOT}/{package}::{test}"
+            for package, tests in cases.packages.items()
+            for test in tests
+        ]
+        if not targets:
+            detail = (
+                f"changed Go tests don't build on this runner ({', '.join(cases.excluded[:3])})"
+                if cases.excluded
+                else "no Go test function was added or edited"
+            )
+            return RedGreenVerdict(
+                outcome="fail",
+                classification="no-tests",
+                summary=f"PR closes {issues_phrase(bug_issues)}, but {detail}.",
+            )
+        with detached_worktree(repo, head_sha, tmp / "head-go") as head_tree:
+            prepare_go(head_tree, cases)
+            head_run = combine_test_runs(
+                run_go_tests(head_tree, "head", cases, timeout)
+            )
+        parent_run: ReplayRunResult | None = None
+        if head_run.passed_cleanly:
+            overlay_test_changes(
+                repo,
+                parent_tree,
+                head_sha,
+                [*changed_tests_entries(repo, parent_sha, head_sha), *go_entries],
+            )
+            prepare_go(parent_tree, cases)
+            parent_run = combine_test_runs(
+                run_go_tests(parent_tree, "parent", cases, timeout)
+            )
+    return evaluate_red_green(
+        head_run,
+        parent_run,
+        targets=targets,
+        parent_sha=parent_sha,
+        bug_issues=bug_issues,
+    )
+
+
 def _run_verification_with_head(
+    *,
+    plan: _OverlayPlan,
+    repo: Path,
+    head_tree: Path,
+    parent_sha: str,
+    head_sha: str,
+    tmp: Path,
+    python_executable: str,
+    timeout: float,
+    bug_issues: Sequence[int],
+) -> RedGreenVerdict:
+    verdict = _run_python_and_gui_verification(
+        plan=plan,
+        repo=repo,
+        head_tree=head_tree,
+        parent_sha=parent_sha,
+        head_sha=head_sha,
+        tmp=tmp,
+        python_executable=python_executable,
+        timeout=timeout,
+        bug_issues=bug_issues,
+    )
+    # Go tests are extra evidence. They never excuse a test that fails on head.
+    if (
+        verdict.passed
+        or verdict.classification == "head-failed"
+        or not select_go_test_files(changed_go_entries(repo, parent_sha, head_sha))
+    ):
+        return verdict
+    go_verdict = _run_go_verification(
+        repo=repo,
+        parent_sha=parent_sha,
+        head_sha=head_sha,
+        tmp=tmp,
+        timeout=timeout,
+        bug_issues=bug_issues,
+    )
+    if go_verdict.passed or not verdict.targets:
+        return go_verdict
+    return replace(
+        go_verdict if go_verdict.classification == "head-failed" else verdict,
+        summary=f"{verdict.summary} Go tests: {go_verdict.summary}",
+        targets=(*verdict.targets, *go_verdict.targets),
+    )
+
+
+def _run_python_and_gui_verification(
     *,
     plan: _OverlayPlan,
     repo: Path,
@@ -1675,7 +1825,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             for note in plan.notes:
                 print(note)
-            if failure is not None:
+            go_targets = select_go_test_files(
+                changed_go_entries(repo, parent_sha, head_sha)
+            )
+            if failure is not None and not go_targets:
                 return _report_verdict(failure, args.summary)
             # Keep the preflight CLI usable with workflows on either side of rollout.
             if output := os.environ.get("GITHUB_OUTPUT"):
@@ -1694,8 +1847,10 @@ def main(argv: list[str] | None = None) -> int:
                         "browser": str(
                             any(path.endswith(".browser.mjs") for path in targets)
                         ).lower(),
+                        "go": str(bool(go_targets)).lower(),
                     },
                 )
+            targets = [*targets, *go_targets]
             print(f"Selected {len(targets)} changed test target(s):")
             for target in targets:
                 print(f"  - {target}")

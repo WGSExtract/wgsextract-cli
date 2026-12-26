@@ -1,0 +1,343 @@
+"""Fixture-repo tests for the Go side of the bugfix red->green check (#3047)."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from scripts.ci_bugfix_go import (
+    GoCases,
+    changed_go_cases,
+    is_go_test_entry,
+    is_go_test_file,
+    prepare_go,
+    run_go_tests,
+)
+from scripts.ci_bugfix_red_green import main as bugfix_main
+from scripts.ci_bugfix_red_green import verify_red_green
+from scripts.ci_bugfix_verdict import evaluate_red_green
+
+CI_POLICY = True
+
+pytestmark = pytest.mark.skipif(not shutil.which("go"), reason="requires Go")
+
+# Sandbox paths, not inputs in the checkout used by test selection.
+CALC = "/".join(("daemon", "internal", "calc"))
+OTHER = "/".join(("daemon", "internal", "other"))
+SUPPORT = "/".join(("daemon", "internal", "testhome"))
+BUG = "package calc\n\nfunc Add(a, b int) int { return a - b }\n"
+FIX = "package calc\n\nfunc Add(a, b int) int { return a + b }\n"
+OLD_TEST = """package calc
+
+import "testing"
+
+func TestZero(t *testing.T) {
+	if Add(5, 0) != 5 {
+		t.Fatal("zero")
+	}
+}
+
+func TestKnownBroken(t *testing.T) {
+	if Add(1, 1) != 2 && Broken {
+		t.Fatal("one")
+	}
+}
+
+const Broken = true
+"""
+
+
+def _new_test(body: str, *, name: str = "TestBug", imports: str = "") -> str:
+    return (
+        f'package calc\n\nimport (\n\t"testing"\n{imports})\n\n'
+        f"func {name}(t *testing.T) {{\n{body}\n}}\n"
+    )
+
+
+ASSERT_SUM = '\tif Add(2, 3) != 5 {\n\t\tt.Fatal("sum")\n\t}'
+
+
+def _commit(repo: Path, files: dict[str, str | None]) -> str:
+    for rel, content in files.items():
+        target = repo / rel
+        if content is None:
+            target.unlink()
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8", newline="\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    identity = ["-c", "user.name=CI Test", "-c", "user.email=ci@example.invalid"]
+    settings = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    subprocess.run(
+        ["git", *identity, *settings, "commit", "-qm", "change"], cwd=repo, check=True
+    )
+    return subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+    ).strip()
+
+
+def _repo(tmp_path: Path, files: dict[str, str | None]) -> tuple[Path, str]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    base = _commit(
+        repo,
+        {
+            "daemon/go.mod": "module example.invalid/daemon\n\ngo 1.21\n",
+            f"{CALC}/calc.go": BUG,
+            f"{CALC}/calc_test.go": OLD_TEST,
+            **files,
+        },
+    )
+    return repo, base
+
+
+def test_3047_go_test_that_reproduces_the_bug_is_red_green(tmp_path: Path) -> None:
+    repo, base = _repo(tmp_path, {})
+    head = _commit(
+        repo,
+        {
+            f"{CALC}/calc.go": FIX,
+            f"{CALC}/calc_test.go": OLD_TEST.replace(
+                "Add(5, 0) != 5", "Add(5, 1) != 6"
+            ),
+            f"{CALC}/bug_test.go": _new_test(
+                '\tt.Run("same", func(t *testing.T) { _ = Add(1, 0) })\n'
+                '\tt.Run("two parts", func(t *testing.T) {\n'
+                f"{ASSERT_SUM}\n\t}})"
+            ),
+            # Neither a package that can't build on the parent nor a Python test
+            # that passes there hides the real reds.
+            f"{OTHER}/other.go": "package other\n\nconst New = 1\n",
+            f"{OTHER}/other_test.go": (
+                'package other\n\nimport "testing"\n\n'
+                "func TestNew(t *testing.T) { _ = New }\n"
+            ),
+            "tests/test_new.py": "def test_new():\n    assert True\n",
+        },
+    )
+
+    verdict = verify_red_green(repo=repo, base=base, head=head, bug_issues=[1])
+
+    assert (verdict.classification, verdict.passed) == ("red-green", True), verdict
+    assert verdict.red_tests == (
+        "internal/calc::TestBug :: two_parts",
+        "internal/calc::TestZero",
+    )
+    listed = subprocess.check_output(["git", "worktree", "list"], cwd=repo, text=True)
+    assert len(listed.splitlines()) == 1
+
+
+@pytest.mark.parametrize(
+    ("files", "classification", "detail"),
+    [
+        pytest.param(
+            {
+                f"{CALC}/bug_test.go": _new_test("\t_ = Add(2, 3)"),
+                # New test data and test-only packages are replayed too, so a
+                # difference in them can't pass for the fix.
+                f"{CALC}/testdata/want.txt": "ok",
+                f"{CALC}/data_test.go": _new_test(
+                    '\tif _, err := os.ReadFile("testdata/want.txt"); err != nil {\n'
+                    "\t\tt.Fatal(err)\n\t}",
+                    name="TestData",
+                    imports='\t"os"\n',
+                ),
+                f"{SUPPORT}/home.go": "package testhome\n\nconst Ready = true\n",
+                f"{CALC}/support_test.go": _new_test(
+                    '\tif !testhome.Ready {\n\t\tt.Fatal("harness")\n\t}',
+                    name="TestSupport",
+                    imports='\t"example.invalid/daemon/internal/testhome"\n',
+                ),
+            },
+            "green-green",
+            "all 3 changed test(s) that passed on HEAD also passed on the parent",
+            id="does-not-reproduce",
+        ),
+        pytest.param(
+            {
+                f"{CALC}/calc.go": FIX + "\nconst Added = 1\n",
+                f"{CALC}/bug_test.go": _new_test(f"\t_ = Added\n{ASSERT_SUM}"),
+            },
+            "red-green-collection",
+            "undefined: Added",
+            id="needs-a-new-name",
+        ),
+        pytest.param(
+            {
+                # The only subtest that fails on the parent never runs on head.
+                f"{CALC}/bug_test.go": _new_test(
+                    '\tt.Run("case", func(t *testing.T) {\n'
+                    '\t\tif Add(2, 3) == 5 {\n\t\t\tt.Skip("head")\n\t\t}\n'
+                    '\t\tt.Fatal("parent")\n\t})'
+                )
+            },
+            "green-green-skipped",
+            "skipped",
+            id="failing-subtest-skipped-on-head",
+        ),
+        pytest.param(
+            {
+                # Already failed on the parent; only its name and layout changed.
+                f"{CALC}/calc_test.go": OLD_TEST.replace(
+                    "func TestKnownBroken(t *testing.T) {\n",
+                    "// Renamed.\nfunc TestRenamed(t *testing.T) {\n\n\t// Comment.\n",
+                )
+            },
+            "no-tests",
+            "no Go test function was added or edited",
+            id="renamed-and-reformatted",
+        ),
+        pytest.param(
+            {f"{CALC}/bug_test.go": "//go:build never\n\n" + _new_test(ASSERT_SUM)},
+            "no-tests",
+            "don't build on this runner",
+            id="other-platform",
+        ),
+        pytest.param(
+            {f"{CALC}/bug_test.go": _new_test('\tt.Fatal("always")')},
+            "head-failed",
+            "TestBug",
+            id="fails-on-head",
+        ),
+        pytest.param(
+            {
+                f"{CALC}/bug_test.go": _new_test(ASSERT_SUM),
+                "tests/test_new.py": "def test_new():\n    assert False\n",
+            },
+            "head-failed",
+            "test_new",
+            id="go-red-does-not-excuse-python-head-failure",
+        ),
+    ],
+)
+def test_3047_go_change_without_a_reproducing_failure_is_rejected(
+    tmp_path: Path, files: dict[str, str | None], classification: str, detail: str
+) -> None:
+    repo, base = _repo(
+        tmp_path, {f"{SUPPORT}/home.go": "package testhome\n\nconst Ready = false\n"}
+    )
+    head = _commit(repo, {f"{CALC}/calc.go": FIX, **files})
+
+    verdict = verify_red_green(repo=repo, base=base, head=head, bug_issues=[1])
+
+    assert (verdict.classification, verdict.passed) == (classification, False), verdict
+    assert detail in verdict.summary
+
+
+def test_3047_go_test_without_its_own_failure_supplies_no_red(tmp_path: Path) -> None:
+    bodies = {
+        "panic": ('\tgo func() { panic("background") }()\n\tselect {}', ""),
+        "exit": ("\tos.Exit(1)", '\t"os"\n'),
+        "skip": ('\tt.Skip("here")', ""),
+        "hang": ("\ttime.Sleep(time.Hour)", '\t"time"\n'),
+    }
+    (tmp_path / "daemon").mkdir()
+    (tmp_path / "daemon/go.mod").write_text("module example.invalid/daemon\n")
+    for name, (body, imports) in bodies.items():
+        package = tmp_path / "daemon" / name
+        package.mkdir()
+        (package / "bug_test.go").write_text(_new_test(body, imports=imports))
+    prepare_go(tmp_path, GoCases(dict.fromkeys(bodies, ("TestBug",))))
+
+    runs = {
+        name: run_go_tests(
+            tmp_path,
+            "parent",
+            GoCases({name: ("TestBug",)}),
+            timeout=5 if name == "hang" else 60,
+        )[0]
+        for name in bodies
+    }
+
+    assert not any(run.failed or run.passed for run in runs.values())
+    assert runs["hang"].timed_out
+    assert runs["skip"].skipped == {("skip", "TestBug")}
+    for name in ("panic", "exit"):
+        verdict = evaluate_red_green(
+            replace(
+                runs[name],
+                passed=frozenset({(name, "TestBug")}),
+                collection_errors=(),
+                exit_code=0,
+            ),
+            runs[name],
+            targets=[name],
+            parent_sha="0" * 40,
+        )
+        assert (verdict.classification, verdict.passed) == ("parent-error", False)
+    assert "panic: background" in runs["panic"].collection_errors[0][2]
+
+
+def test_3047_go_cases_follow_changed_shared_declarations(tmp_path: Path) -> None:
+    (tmp_path / "daemon").mkdir()
+    (tmp_path / "daemon/go.mod").write_text("module example.invalid/daemon\n")
+    path = f"{CALC}/calc_test.go"
+
+    def selected(before: str, after: str, *extra: tuple[str, str, str]) -> set[str]:
+        changes = [(path, before, after), *extra]
+        cases = changed_go_cases(
+            tmp_path,
+            [{"file": f, "before": b, "after": a} for f, b, a in changes],
+        )
+        return {test for tests in cases.packages.values() for test in tests}
+
+    added = "\nfunc TestAdded(t *testing.T) {}\n"
+    both = {"TestZero", "TestKnownBroken"}
+    # A changed value or a package-wide hook can affect every test in the file.
+    assert selected(OLD_TEST, OLD_TEST.replace("Broken = true", "Broken = false")) == (
+        both
+    )
+    assert selected(OLD_TEST, OLD_TEST + "\nfunc init() { panic(1) }\n") == both
+    # A new helper can't affect a test that doesn't call it.
+    helper = OLD_TEST + "\nfunc helper() {}\n" + added
+    assert selected(OLD_TEST, helper) == {"TestAdded"}
+    # A test moved to another file of the same package isn't new.
+    moved = "func TestZero" + OLD_TEST.split("func TestZero")[1].split("\n}\n")[0]
+    remaining = OLD_TEST.replace(moved + "\n}\n", "")
+    target = f'package calc\n\nimport "testing"\n\n{moved}\n}}\n'
+    assert selected(OLD_TEST, remaining, (f"{CALC}/moved_test.go", "", target)) == set()
+
+
+def test_3047_preflight_selects_go_tests_and_requests_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo, base = _repo(tmp_path, {})
+    head = _commit(repo, {f"{CALC}/bug_test.go": _new_test(ASSERT_SUM)})
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    command = ["preflight", "--repo", str(repo), "--base", base, "--head", head]
+
+    assert bugfix_main([*command, "--bug-issues", "[1]"]) == 0
+
+    assert f"  - {CALC}/bug_test.go\n" in capsys.readouterr().out
+    assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
+        "python": "false",
+        "gui": "false",
+        "app": "false",
+        "browser": "false",
+        "go": "true",
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "test_file", "replayed"),
+    [
+        (f"{CALC}/calc_test.go", True, True),
+        (f"{CALC}/testdata/case/x_test.go", False, True),
+        (f"{CALC}/testdata/want.json", False, True),
+        (f"{SUPPORT}/home.go", False, True),
+        (f"{CALC}/calc.go", False, False),
+        (f"{CALC}/_calc_test.go", False, False),
+        ("daemon/../x_test.go", False, False),
+        ("elsewhere/testdata/x_test.go", False, False),
+    ],
+)
+def test_3047_only_go_test_code_and_data_is_replayed(
+    path: str, test_file: bool, replayed: bool
+) -> None:
+    assert (is_go_test_file(path), is_go_test_entry(path)) == (test_file, replayed)

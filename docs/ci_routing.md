@@ -207,7 +207,7 @@ individual PR's overrun.
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
 | App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
-| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; changed Python or New UI test targets must pass on head and at least one must fail on the parent | ~1 warm for Python replay; longer when New UI install/Chromium runs; no replay on drafts, exemptions or groups |
+| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; changed Python, New UI, desktop app or Go daemon test targets must pass on head and at least one must fail on the parent | ~1 warm for Python replay; longer when New UI install/Chromium runs; no replay on drafts, exemptions or groups |
 
 The `.github/**` lint lane also runs locked, offline zizmor; justify audit-specific inline ignores with a reason, and keep shared exceptions in `.github/zizmor.yml`.
 
@@ -288,8 +288,9 @@ contributor's branch.
 
 Ready PRs closing a `bug`-labelled issue in this repository must add or change a
 supported test (pytest under `tests/`, a New UI unit/browser test directly
-under `gui/next/tests/`, or a desktop app `*.test.mjs` test directly under
-`gui/app/tests/`) that **fails** on the parent and **passes** on the PR
+under `gui/next/tests/`, a desktop app `*.test.mjs` test directly under
+`gui/app/tests/`, or a Go daemon `Test…` function in `daemon/**/*_test.go`) that
+**fails** on the parent and **passes** on the PR
 head, or have an owner-approved exemption. This hosted check contributes to both
 `ready-gate` and `required`. A head-only writer certificate cannot substitute for
 it.
@@ -312,10 +313,10 @@ it.
   New UI targets (`*.test.*` and `*.browser.mjs`) directly under
   `gui/next/tests/`, and changed desktop app targets (`*.test.mjs`, matching
   `gui/app/scripts/run-node-tests.mjs`) directly under `gui/app/tests/` (up to
-  50 targets per suite), so CI skips Pixi setup for New UI-only fixes, enables
-  Pixi for Python or `gui/app` targets (because `gui/app` builds generate
-  server transport contracts with CLI Python), skips Node/GUI setup for
-  Python-only fixes, and restores the Chromium cache only when a
+  50 targets per suite) and Go daemon `*_test.go` files, so CI skips Pixi setup for New UI-only fixes, enables
+  Pixi for Python, `gui/app` or Go targets (because `gui/app` builds generate
+  server transport contracts with CLI Python, and Go daemon tests start the
+  CLI), skips Node/GUI and Go setup for Python-only fixes, and restores the Chromium cache only when a
   `.browser.mjs` file changes.
   - **Python (`tests/`):** AST diff hunks map changes to pytest targets.
     Executable module-level changes can select a whole module; imports,
@@ -355,12 +356,28 @@ it.
     `--test-name-pattern`, and isolates `LOCALAPPDATA`/`XDG_DATA_HOME`.
     Desktop app and New UI unit replay use the head's Node runtime flags on
     both sides, from the normal runners' `gui/app/scripts/node-test-runtime.json`.
+  - **Go daemon (`daemon/**/*_test.go`, #3047):** runs only when the Python and
+    GUI tests haven't already given a red, and never after one of them fails on
+    head. `scripts/ci_bugfix_go_cases.go` picks the added or edited `Test…`
+    functions by comparing tokens, so comments, formatting, renames and moves
+    within a package don't count. Editing or removing an existing helper, type,
+    variable or constant selects every test in that file. Each package runs with
+    `go test -json` in disposable head and parent worktrees. `testdata/` and the
+    test-only `daemon/internal/testhome` package are replayed with the tests, so
+    a change in them can't pass for the fix. A red needs a test, or its failing
+    subtest, that reported its own failure on the parent and passes on head. A
+    build error, a timeout, `os.Exit` or a panic in another goroutine doesn't
+    count. A test that calls a name the fix adds stops its whole package from
+    building on the parent, so test through an existing function. Files that
+    don't build on Linux (for example `_windows_test.go`) can't supply a red.
   After running the selected tests on head, the job overlays head's `tests/`,
   `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree,
   commits them there so that a test comparing its checkout with `HEAD` sees a
   clean tree on both sides, and reruns the same targets, with a shared 120 s test budget per side (across
   Python, New UI unit, desktop app and New UI browser invocations; dependency
-  setup has a separate 180 s timeout per command) and a 15-minute job timeout.
+  setup has a separate 180 s timeout per command). Go daemon tests have their
+  own 120 s per side, after a compile step under the setup timeout. The job
+  times out after 20 minutes.
   Policy code comes from the merge commit's base when it supports the required
   interface. The PR copy only bootstraps the rollout from the advisory base.
 - **Verdict:** `red-green` requires a passing head run and a matching test
@@ -371,12 +388,12 @@ it.
   declarations (such as dynamically named top-level tests, `describe`/`it`
   wrappers, or edits outside static top-level `test(...)` calls) do not pass.
   When a fix only edits an unresolved test shape or an unsupported test suite
-  (for example Go daemon, Rust/Tauri or Windows installer tests), add a
-  qualifying Python, New UI or `gui/app/tests/*.test.mjs` regression test or
-  request an exemption. Test-only, docs-only and native-only fixes with no
+  (for example Rust/Tauri, native C, `gui/tools/tests/` or Windows installer
+  tests), add a qualifying Python, New UI, `gui/app/tests/*.test.mjs` or Go
+  daemon regression test or request an exemption. Test-only, docs-only and native-only fixes with no
   qualifying regression test, as well as timeouts and infrastructure errors
   without qualifying evidence, also block readiness.
-- **Exemption:** for an unsupported test harness (such as Go daemon, Rust/Tauri
+- **Exemption:** for an unsupported test harness (such as Rust/Tauri
   or native-only fixes), unresolved dynamic tests that cannot be written as a
   supported regression case, unsupported-runner or otherwise untestable fixes,
   put `No-regression-test: <reason>` in the PR body and have the
