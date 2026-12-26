@@ -331,6 +331,16 @@ try {
     $pixiEnvsDirNew = Join-Path $pixiBaseDir "envs"
     $createdPixiDirs = [Collections.Generic.List[string]]::new()
     $ownedPixiDirs = @(Initialize-SetupPixiDirectories $pixiBaseDir $installId $createdPixiDirs)
+    # A pre-marker installation (including 0.14) can share its envs folder.
+    # Put the new environments in a separate, marked folder, never inventory
+    # the old one. Pixi records this location in the project's config.toml.
+    if (-not (Test-SetupDirectoryOwner $pixiEnvsDirNew $installId)) {
+        $privateEnvs = Join-Path $pixiBaseDir "cli-envs"
+        if (New-SetupDirectory $privateEnvs $installId $createdPixiDirs) {
+            $pixiEnvsDirNew = $privateEnvs
+            $ownedPixiDirs += $privateEnvs
+        }
+    }
     $ownPixiHome = -not $pixiPreInstalled -and (New-SetupDirectory $pixiHomeBefore $installId)
     $pixiConfig = Join-Path $pixiHomeBefore "config.toml"
     $hadPixiConfig = Test-Path -LiteralPath $pixiConfig
@@ -480,8 +490,14 @@ try {
     $previousManifests = @($manifestPath)
     if ($movesLegacyRuntime) { $previousManifests += Join-Path $legacyRuntime "install-manifest.json" }
     foreach ($previousManifest in $previousManifests | Where-Object { Test-Path -LiteralPath $_ }) {
-        $previous = @((Get-Content -LiteralPath $previousManifest -Raw -Encoding UTF8 | ConvertFrom-Json).items)
-        foreach ($item in $previous) {
+        $previous = Get-Content -LiteralPath $previousManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($item in $previous.items) {
+            # Legacy Setup also recorded existing Pixi folders. They are shared
+            # prerequisites, not items this new install can promise to remove.
+            if (-not $previous.installId -and (
+                ($item.type -eq "userPathEntry" -and $item.path -eq (Join-Path $pixiHomeBefore "bin")) -or
+                ($item.type -eq "directory" -and $item.path -in $pixiHomeBefore, $pixiBaseDir, $pixiCacheDirNew, (Join-Path $pixiBaseDir "envs"))
+            )) { continue }
             $key = "$($item.type)|$($item.path)|$($item.root)"
             if (-not ($manifestItems | Where-Object { "$($_.type)|$($_.path)|$($_.root)" -eq $key })) {
                 $copy = @{}

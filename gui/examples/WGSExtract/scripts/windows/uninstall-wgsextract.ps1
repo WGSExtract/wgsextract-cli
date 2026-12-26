@@ -79,6 +79,7 @@ function Test-SetupItemPath {
                 $base
                 [IO.Path]::Combine($base, "cache")
                 [IO.Path]::Combine($base, "envs")
+                [IO.Path]::Combine($base, "cli-envs")
             }
         }
         "userPathEntry" { Join-Path $pixiHome "bin" }

@@ -52,7 +52,7 @@ function fixture(t) {
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   }
-  return { root, runtime, identity, manifest, local, pixi, msys, uninstall, setup };
+  return { root, runtime, identity, manifest, local, pixi, msys, uninstall, setup, run };
 }
 
 test("an existing Documents folder used as the Pixi base is not owned by Setup", { skip: !shell }, (t) => {
@@ -372,6 +372,45 @@ test("uninstall stops the installed CLI before deleting its detached Python file
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /stopped before removal: 12345/);
   assert.ok(!existsSync(base));
+});
+
+test("Setup over 0.14 removes its new environment without claiming the older Pixi installation", { skip: !shell }, (t) => {
+  const { root, runtime, identity, manifest, local, pixi, run } = fixture(t);
+  rmSync(identity);
+  const base = path.join(local, "WGSExtractPixi");
+  const bin = path.join(pixi, "bin");
+  const source = path.join(root, "archive", "source");
+  for (const dir of [bin, path.join(base, "cache"), path.join(base, "envs"), source]) mkdirSync(dir, { recursive: true });
+  const existing = [path.join(bin, "pixi.exe"), path.join(base, "cache", "notes.txt"), path.join(base, "envs", "notes.txt")];
+  for (const file of existing) writeFileSync(file, "shared");
+  writeFileSync(manifest, JSON.stringify({ format: 1, items: [
+    { type: "directory", path: pixi, ownedBy: "install_windows.bat" },
+    { type: "userPathEntry", path: bin, ownedBy: "install_windows.bat" },
+    { type: "directory", path: base, ownedBy: "setup-wgsextract-pixi.ps1" },
+  ] }));
+  for (const name of ["install_windows.bat", "pixi.toml"]) writeFileSync(path.join(source, name), name);
+  const fakePixi = path.join(root, "pixi.ps1");
+  writeFileSync(fakePixi, "exit 1\n");
+  const result = run(`
+    $ErrorActionPreference = "Stop"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $env:USERPROFILE "archive"), $env:WGSEXTRACT_ARCHIVE_URL)
+    function Invoke-FixtureInstaller {
+      $meta = Join-Path $env:PIXI_PROJECT_ENVIRONMENT_DIR "wgsextract-cli-123/envs/default/conda-meta"
+      [IO.Directory]::CreateDirectory($meta) | Out-Null
+      $record = @{ manifest_path = (Join-Path $PWD "pixi.toml") } | ConvertTo-Json
+      [IO.File]::WriteAllText((Join-Path $meta "pixi"), $record)
+      [IO.File]::WriteAllText((Join-Path $env:USERPROFILE "installed-path"), $meta)
+      $global:LASTEXITCODE = 0
+    }
+    $env:ComSpec = "Invoke-FixtureInstaller"
+    & (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "setup-wgsextract-pixi.ps1")
+    & $env:UNINSTALL_SCRIPT; exit $LASTEXITCODE
+  `, { PIXI: fakePixi, WGSEXTRACT_ARCHIVE_URL: path.join(root, "source.zip"), WGSEXTRACT_INSTALL_DIR: runtime });
+  for (const file of existing) assert.equal(readFileSync(file, "utf8"), "shared");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(runtime));
+  assert.ok(!existsSync(readFileSync(path.join(root, "installed-path"), "utf8")));
 });
 
 test("new app and Pixi inventories preserve files added after Setup, even after a rerun", { skip: !shell }, (t) => {

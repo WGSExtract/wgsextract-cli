@@ -9,6 +9,7 @@ function Get-RecordedFolderKind([string]$Path) {
     if ($base) {
         $base = [IO.Path]::GetFullPath($base).TrimEnd($sep)
         if ($Path.Equals($base, [StringComparison]::Ordinal)) { return "pixiBase" }
+        if ($Path.Equals([IO.Path]::Combine($base, "cli-envs"), [StringComparison]::Ordinal)) { return "envs" }
         foreach ($name in "cache", "envs") {
             if ($Path.Equals([IO.Path]::Combine($base, $name), [StringComparison]::Ordinal)) { return $name }
         }
