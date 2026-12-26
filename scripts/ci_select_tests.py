@@ -331,6 +331,7 @@ def ci_path(
             "scripts/check_test_locators.py",
             "scripts/test_smells.py",
             "scripts/ci_test_budget_baseline.json",
+            "scripts/ci_bugfix_go_cases.go",
             "scripts/ci_bugfix_node_cases.mjs",
             "scripts/ci_bugfix_node_reporter.mjs",
         }
