@@ -1469,6 +1469,11 @@
 "next.data.field.regions-help" = "Autossomos ou intervalos opcionais separados por vírgula, como chr20 ou chr15:20000000-30000000. Deixe em branco para todos os autossomos."  # i18n-source-hash:9854fd6b
 "next.data.field.regulatory-bed" = "BED regulatório a importar"  # i18n-source-hash:72a0c34d
 "next.data.field.regulatory-bed-help" = "Um BED SCREEN v4 do GRCh38 ordenado, com seis colunas, opcionalmente compactado com gzip."  # i18n-source-hash:96a14e10
+"next.data.field.relate-segment-block-size-help" = "Um painel de marcação esparso precisa de blocos mais largos que o padrão de 100.000 bases."  # i18n-source-hash:ff3b8753
+"next.data.field.relate-segment-sites" = "Painel de marcação para segmentos compartilhados"  # i18n-source-hash:682c9b6e
+"next.data.field.relate-segment-sites-help" = "Escolha um VCF local de sítios SNP no mesmo build dos VCFs, de preferência com frequências alélicas."  # i18n-source-hash:e47ede81
+"next.data.field.relate-segments" = "Segmentos compartilhados para cada par"  # i18n-source-hash:4e3ca9cc
+"next.data.field.relate-segments-help" = "Também lista os trechos de DNA que cada par compartilha. Lê apenas VCFs e precisa de um painel de marcação para segmentos compartilhados."  # i18n-source-hash:cb2bd575
 "next.data.field.release" = "Versão do conjunto de dados"  # i18n-source-hash:ed27cc23
 "next.data.field.remote-sizes" = "Consultar tamanhos de download"  # i18n-source-hash:ae89df29
 "next.data.field.remove-outputs" = "Excluir também saídas geradas"  # i18n-source-hash:20d31ade

@@ -76,7 +76,7 @@ are generated from their sources.
 | [Lookup](lookup.md) | Check a genotype, its evidence and report findings at an rsID, locus or gene |
 | [Recheck and delta](recheck-and-delta.md) | Check for newer ClinVar releases; see what changed between reports |
 | [Contamination](contamination.md) | Screen for another person's DNA |
-| [Relatedness](relate.md) | Check sex, relatedness and continental ancestry |
+| [Relatedness](relate.md) | Check sex, relatedness and continental ancestry; list the segments each pair shares |
 | [Shared autosomal segments](qc-segments.md) | Compare two VCFs or microarray files; lengths in Mb with a linear cM estimate |
 | [Ancestral Roots](ancestry.md) | Estimate HGDP+1KG reference mixture shares (an Admixture calculator) |
 | [Runs of homozygosity](roh.md) | Find ROH with population frequencies; review isodisomy flags |

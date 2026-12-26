@@ -1469,6 +1469,11 @@
 "next.data.field.regions-help" = "Autosomes ou intervalles facultatifs séparés par des virgules, comme chr20 ou chr15:20000000-30000000. Laissez vide pour tous les autosomes."  # i18n-source-hash:9854fd6b
 "next.data.field.regulatory-bed" = "BED réglementaire à importer"  # i18n-source-hash:72a0c34d
 "next.data.field.regulatory-bed-help" = "Un BED SCREEN v4 GRCh38 trié à six colonnes, éventuellement compressé avec gzip."  # i18n-source-hash:96a14e10
+"next.data.field.relate-segment-block-size-help" = "Un panneau de marquage peu dense nécessite des blocs plus larges que la valeur par défaut de 100 000 bases."  # i18n-source-hash:ff3b8753
+"next.data.field.relate-segment-sites" = "Panneau de marquage pour les segments partagés"  # i18n-source-hash:682c9b6e
+"next.data.field.relate-segment-sites-help" = "Choisissez un VCF local de sites SNP sur le même build que les VCF, de préférence avec les fréquences alléliques."  # i18n-source-hash:e47ede81
+"next.data.field.relate-segments" = "Segments partagés pour chaque paire"  # i18n-source-hash:4e3ca9cc
+"next.data.field.relate-segments-help" = "Liste aussi les portions d’ADN que chaque paire partage. Lit uniquement des VCF et nécessite un panneau de marquage pour les segments partagés."  # i18n-source-hash:cb2bd575
 "next.data.field.release" = "Version du jeu de données"  # i18n-source-hash:ed27cc23
 "next.data.field.remote-sizes" = "Consulter les tailles de téléchargement"  # i18n-source-hash:ae89df29
 "next.data.field.remove-outputs" = "Supprimer aussi les sorties générées"  # i18n-source-hash:20d31ade

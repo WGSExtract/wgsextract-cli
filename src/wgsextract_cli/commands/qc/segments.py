@@ -11,8 +11,12 @@ import gzip
 import json
 import math
 import tempfile
+from collections import defaultdict
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
+from operator import attrgetter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
@@ -43,12 +47,17 @@ from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
+if TYPE_CHECKING:
+    import numpy as np
+
 DEFAULT_MIN_MB = 6.0
 DEFAULT_MAX_GAP = 500_000
 DEFAULT_HARD_MATCH_SNPS = 100
 # Of SNPs that vary within the pair. Tuned on GIAB pairs at the markers of four
 # microarray combinations (docs/qc-segments.md).
 RAW_HARD_MATCH_SNPS = 30
+# How two people's calls compare at one site.
+UNKNOWN, FULL, UNINFORMATIVE, HALF, MISMATCH = range(5)
 
 
 @dataclass
@@ -196,6 +205,120 @@ def _finish_segment(
     run.clear()
 
 
+def match_code(
+    a: tuple[str, str] | None, b: tuple[str, str] | None, *, varying_only: bool = False
+) -> int:
+    if a is None or b is None:
+        return UNKNOWN
+    if sorted(a) == sorted(b):
+        return UNINFORMATIVE if varying_only and not varies(a, b) else FULL
+    return HALF if set(a) & set(b) else MISMATCH
+
+
+class SiteLayout:
+    """The compared sites by chromosome, reusable for every pair compared there."""
+
+    def __init__(self, sites: list[_relate_vcf.Site]) -> None:
+        import numpy as np
+
+        indices: dict[str, list[int]] = defaultdict(list)
+        for i, site in enumerate(sites):
+            indices[site.contig].append(i)
+        self.size = len(sites)
+        self.chromosomes = {
+            name: (np.array(rows), np.array([sites[i].pos for i in rows]))
+            for name, rows in indices.items()
+        }
+
+
+def _count_blocks(
+    chromosome: str,
+    positions: np.ndarray,
+    matches: np.ndarray,
+    length: int,
+    block_size: int,
+) -> list[Block]:
+    import numpy as np
+
+    bins = (positions - 1) // block_size
+    first = np.flatnonzero(np.diff(bins, prepend=-1))
+    counts = [
+        np.add.reduceat((matches == code).astype(np.int64), first).tolist()
+        for code in range(5)
+    ]
+    called = matches != UNKNOWN
+    first_called = np.minimum.reduceat(np.where(called, positions, length + 1), first)
+    last_called = np.maximum.reduceat(np.where(called, positions, 0), first)
+    return [
+        Block(
+            chromosome,
+            start,
+            min(start + block_size - 1, length),
+            full=full + uninformative,
+            half=half,
+            mismatch=mismatch,
+            unknown=unknown,
+            first_called=begin if last else 0,
+            last_called=last,
+            uninformative=uninformative,
+        )
+        for start, unknown, full, uninformative, half, mismatch, begin, last in zip(
+            (bins[first] * block_size + 1).tolist(),
+            *counts,
+            first_called.tolist(),
+            last_called.tolist(),
+            strict=True,
+        )
+    ]
+
+
+def compare_matches(
+    layout: SiteLayout,
+    matches: np.ndarray,
+    lengths: dict[str, int],
+    params: QcSegmentsParams,
+) -> tuple[list[Block], list[Segment]]:
+    """Blocks and segments from one ``match_code`` per site of the layout."""
+    params = effective_thresholds(params)
+    assert params.block_size is not None and params.max_gap is not None
+    blocks: list[Block] = []
+    segments: list[Segment] = []
+    for chromosome, (indices, positions) in layout.chromosomes.items():
+        length = lengths[chromosome]
+        groups: list[list[Block]] = [[]]
+        previous_called = 0
+        # --max-gap is at least one block, so a gap never falls inside a block.
+        for block in _count_blocks(
+            chromosome, positions, matches[indices], length, params.block_size
+        ):
+            if block.called:
+                if (
+                    previous_called
+                    and block.first_called - previous_called > params.max_gap
+                ):
+                    groups.append([])
+                previous_called = block.last_called
+            groups[-1].append(block)
+        for group in groups:
+            assign_blocks(group, params)
+            blocks.extend(group)
+            run: list[Block] = []
+
+            for block in group:
+                if block.state == "unshared":
+                    _finish_segment(run, segments, length, params)
+                elif block.state == "shared":
+                    if (
+                        run
+                        and block.first_called - run[-1].last_called > params.max_gap
+                    ):
+                        _finish_segment(run, segments, length, params)
+                    run.append(block)
+            _finish_segment(run, segments, length, params)
+        checkpoint()
+    return blocks, segments
+
+
 def compare_sites(
     sites: list[_relate_vcf.Site],
     calls_a: Calls,
@@ -207,82 +330,28 @@ def compare_sites(
 ) -> tuple[list[Block], list[Segment]]:
     """Blocks and segments; with ``varying_only``, only SNPs that show both
     alleles within the pair are evidence, though all are counted."""
-    params = effective_thresholds(params)
-    assert params.block_size is not None and params.max_gap is not None
-    blocks: list[Block] = []
-    segments: list[Segment] = []
-    for chromosome in dict.fromkeys(s.contig for s in sites):
-        groups: list[list[Block]] = [[]]
-        previous_called = 0
-        for site in (s for s in sites if s.contig == chromosome):
-            key = (site.contig, site.pos)
-            a, b = calls_a.get(key), calls_b.get(key)
-            called = a is not None and b is not None
-            start = (site.pos - 1) // params.block_size * params.block_size + 1
-            if (
-                called
-                and previous_called
-                and site.pos - previous_called > params.max_gap
-            ):
-                # Unknown sites in this bin belong with the new called site;
-                # emitting it in both groups would duplicate its coordinates.
-                trailing = groups[-1]
-                moved = (
-                    [trailing.pop()] if trailing and trailing[-1].start == start else []
-                )
-                groups.append(moved)
-            group = groups[-1]
-            if not group or group[-1].start != start:
-                group.append(
-                    Block(
-                        chromosome,
-                        start,
-                        min(start + params.block_size - 1, lengths[chromosome]),
-                    )
-                )
-            block = group[-1]
-            if a is None or b is None:
-                block.unknown += 1
-                continue
-            previous_called = site.pos
-            block.first_called = block.first_called or site.pos
-            block.last_called = site.pos
-            if sorted(a) == sorted(b):
-                block.full += 1
-                if varying_only and not varies(a, b):
-                    block.uninformative += 1
-            elif set(a) & set(b):
-                block.half += 1
-            else:
-                block.mismatch += 1
-        for group in groups:
-            assign_blocks(group, params)
-            blocks.extend(group)
-            run: list[Block] = []
+    import numpy as np
 
-            for block in group:
-                if block.state == "unshared":
-                    _finish_segment(run, segments, lengths[chromosome], params)
-                elif block.state == "shared":
-                    if (
-                        run
-                        and block.first_called - run[-1].last_called > params.max_gap
-                    ):
-                        _finish_segment(run, segments, lengths[chromosome], params)
-                    run.append(block)
-            _finish_segment(run, segments, lengths[chromosome], params)
-        checkpoint()
-    return blocks, segments
+    keys = ((s.contig, s.pos) for s in sites)
+    matches = np.fromiter(
+        (
+            match_code(calls_a.get(k), calls_b.get(k), varying_only=varying_only)
+            for k in keys
+        ),
+        dtype=np.uint8,
+        count=len(sites),
+    )
+    return compare_matches(SiteLayout(sites), matches, lengths, params)
 
 
-def read_calls(path: Path) -> Calls:
+def read_calls(path: Path, sample: int = 0) -> Calls:
     calls: Calls = {}
     with gzip.open(path, "rt", encoding="utf-8") as source:
         for line in source:
             if line.startswith("#"):
                 continue
             cells = line.rstrip().split("\t")
-            gt = cells[9].split(":")[0].replace("|", "/").split("/")
+            gt = cells[9 + sample].split(":")[0].replace("|", "/").split("/")
             if len(gt) != 2 or any(g not in ("0", "1") for g in gt):
                 continue
             alleles = (cells[3], cells[4])
@@ -290,20 +359,38 @@ def read_calls(path: Path) -> Calls:
     return calls
 
 
-def _validate_inputs(paths: list[Path]) -> tuple[list[str], dict[str, int]]:
-    headers = [get_bam_header(str(p)) for p in paths]
+def confirmed_lengths(headers: list[str], panel_option: str) -> dict[str, int]:
+    """The last header's contig lengths, once every header is on one build."""
     lengths = [header_contig_lengths(h) for h in headers]
     builds = [canonical_build(build_from_chr1_length(n)) for n in lengths]
     if None in builds or len(set(builds)) != 1:
         raise UsageError(
-            "Every VCF input and --sites need the same confirmed reference build (chr1 length); no build conversion is performed."
+            f"Every VCF input and {panel_option} need the same confirmed reference build (chr1 length); no build conversion is performed."
         )
-    panel_lengths = lengths[-1]
+    return lengths[-1]
+
+
+def _validate_inputs(paths: list[Path]) -> tuple[list[str], dict[str, int]]:
+    headers = [get_bam_header(str(p)) for p in paths]
+    panel_lengths = confirmed_lengths(headers, "--sites")
     for p, h in zip(paths[:-1], headers[:-1], strict=True):
         row = next((line for line in h.splitlines() if line.startswith("#CHROM")), "")
         if len(row.split("\t")) != 10:
             raise UsageError(f"{p}: qc segments requires one sample per VCF.")
     return headers, panel_lengths
+
+
+def check_contigs(
+    header: str,
+    contigs: set[str],
+    lengths: dict[str, int],
+    panel_option: str = "--sites",
+) -> None:
+    input_lengths = header_contig_lengths(header)
+    if any(input_lengths.get(c) != lengths[c] for c in contigs):
+        raise UsageError(
+            f"VCF and {panel_option} contig names and lengths must agree at panel sites; use a matching local SNP panel."
+        )
 
 
 @dataclass
@@ -319,7 +406,9 @@ class Comparison:
     unresolved_alleles: int = 0
 
 
-def _panel_sites(path: Path, lengths: dict[str, int]) -> list[_relate_vcf.Site]:
+def panel_sites(
+    path: Path, lengths: dict[str, int], option: str = "--sites"
+) -> list[_relate_vcf.Site]:
     sites = _relate_vcf.read_sites(str(path))
     seen = set()
     for s in sites:
@@ -336,13 +425,85 @@ def _panel_sites(path: Path, lengths: dict[str, int]) -> list[_relate_vcf.Site]:
             or key in seen
         ):
             raise UsageError(
-                "--sites must contain unique biallelic autosomal SNPs within its declared contig lengths."
+                f"{option} must contain unique biallelic autosomal SNPs within its declared contig lengths."
             )
         seen.add(key)
     if not sites:
-        raise UsageError("--sites contains no SNPs.")
+        raise UsageError(f"{option} contains no SNPs.")
     sites.sort(key=lambda s: (int(chromosome_name(s.contig, prefixed=False)), s.pos))
     return sites
+
+
+def unusable_reason(coverage: _relate_vcf.Coverage) -> str | None:
+    """Why this sample's absent records can't be compared, if they can't."""
+    if not coverage.variants_only or coverage.filled:
+        return None
+    return (
+        "variants-only input did not pass the whole-genome checks. "
+        "Absent sites cannot be treated as reference. Use an all-sites VCF "
+        "or a variants-only VCF with an AF panel."
+    )
+
+
+def vcf_calls(
+    path: Path,
+    header: str,
+    sites: list[_relate_vcf.Site],
+    canonical: str,
+    prepared: Path,
+    samples: int,
+) -> tuple[Iterator[Calls], set[tuple[str, int]]]:
+    """Each sample's calls in turn from the VCF ``_relate_vcf.prepare`` wrote,
+    and the panel sites whose REF disagrees with the input's."""
+    # Preparation may infer reference only at absent records. Present
+    # but unresolved/non-diploid records must never inherit that call.
+    ref_disagreements: set[tuple[str, int]] = set()
+    unresolved: list[set[tuple[str, int]]] = [set() for _ in range(samples)]
+    panel = {(s.contig, s.pos): s for s in sites}
+    for line in _relate_vcf._query(str(path), header, canonical).splitlines():
+        fields = line.split("\t")
+        key = (fields[0], int(fields[1]))
+        site = panel.get(key)
+        if site is None:
+            continue
+        if fields[2].upper() != site.ref:
+            ref_disagreements.add(key)
+        alleles = [fields[2].upper(), *fields[3].upper().split(",")]
+        untrusted = (
+            fields[4] not in (".", "PASS", "RefCall") or fields[2].upper() != site.ref
+        )
+        for i, keys in enumerate(unresolved):
+            gt = fields[5 + 3 * i].replace("|", "/").split("/")
+            if (
+                untrusted
+                or len(gt) != 2
+                or any(
+                    not g.isdigit()
+                    or int(g) >= len(alleles)
+                    or alleles[int(g)] not in (site.ref, site.alt)
+                    for g in gt
+                )
+            ):
+                keys.add(key)
+
+    def each() -> Iterator[Calls]:
+        for i, keys in enumerate(unresolved):
+            calls = read_calls(prepared, i)
+            for key in keys:
+                calls.pop(key, None)
+            yield calls
+
+    return each(), ref_disagreements
+
+
+def vcf_facts(path: Path, coverage: _relate_vcf.Coverage) -> dict[str, object]:
+    return {
+        "input": str(path),
+        "type": "vcf",
+        "filled": coverage.filled,
+        "variants_only": coverage.variants_only,
+        "ratio": coverage.ratio,
+    }
 
 
 def _vcf_calls(
@@ -364,50 +525,12 @@ def _vcf_calls(
         [name.split("\t")[9]],
         command="qc segments",
     )
-    if coverage.variants_only and not coverage.filled:
-        raise UsageError(
-            f"{path}: variants-only input did not pass the whole-genome checks. "
-            "Absent sites cannot be treated as reference. Use an all-sites VCF "
-            "or a variants-only VCF with an AF panel."
-        )
-    calls = read_calls(Path(vcf))
-    # Preparation may infer reference only at absent records. Present
-    # but unresolved/non-diploid records must never inherit that call.
-    ref_disagreements: set[tuple[str, int]] = set()
-    panel = {(s.contig, s.pos): s for s in sites}
-    for line in _relate_vcf._query(str(path), header, canonical).splitlines():
-        fields = line.split("\t")
-        key = (fields[0], int(fields[1]))
-        site = panel.get(key)
-        if site is None:
-            continue
-        if fields[2].upper() != site.ref:
-            ref_disagreements.add(key)
-        gt = fields[5].replace("|", "/").split("/")
-        alleles = [fields[2].upper(), *fields[3].upper().split(",")]
-        if (
-            fields[4] not in (".", "PASS", "RefCall")
-            or len(gt) != 2
-            or any(
-                not g.isdigit()
-                or int(g) >= len(alleles)
-                or alleles[int(g)] not in (site.ref, site.alt)
-                for g in gt
-            )
-            or fields[2].upper() != site.ref
-        ):
-            calls.pop(key, None)
-    return (
-        calls,
-        ref_disagreements,
-        {
-            "input": str(path),
-            "type": "vcf",
-            "filled": coverage.filled,
-            "variants_only": coverage.variants_only,
-            "ratio": coverage.ratio,
-        },
+    if reason := unusable_reason(coverage):
+        raise UsageError(f"{path}: {reason}")
+    (calls,), ref_disagreements = vcf_calls(
+        path, header, sites, canonical, Path(vcf), 1
     )
+    return calls, ref_disagreements, vcf_facts(path, coverage)
 
 
 def _raw_facts(raw: RawCalls) -> dict[str, object]:
@@ -452,13 +575,10 @@ def _compare_on_panel(
                 f"{raw.path} uses {raw.build}, but --sites uses {build}. "
                 "Convert the microarray file first with microarray liftover."
             )
-    sites = _panel_sites(panel, lengths)
+    sites = panel_sites(panel, lengths)
+    contigs = {s.contig for s in sites}
     for header in headers[:-1]:
-        input_lengths = header_contig_lengths(header)
-        if any(input_lengths.get(s.contig) != lengths[s.contig] for s in sites):
-            raise UsageError(
-                "VCF and --sites contig names and lengths must agree at panel sites; use a matching local SNP panel."
-            )
+        check_contigs(header, contigs, lengths)
     prepared: list[Calls] = []
     facts: list[dict[str, object]] = []
     ref_disagreements: set[tuple[str, int]] = set()
@@ -504,6 +624,128 @@ def _compare_on_panel(
         len(ref_disagreements),
         unresolved,
     )
+
+
+def _physical_analogues(
+    chromosomes: list[str],
+    blocks: list[Block],
+    segments: list[Segment],
+    lengths: dict[str, int],
+) -> dict[str, float | None]:
+    """Each chromosome's length times the retained share of its classified span."""
+    classified: dict[str, int] = defaultdict(int)
+    matching: dict[str, int] = defaultdict(int)
+    remaining: dict[str, list[Segment]] = defaultdict(list)
+    for segment in reversed(segments):
+        remaining[segment.chromosome].append(segment)
+    # Blocks and segments are both in order, and segments are disjoint.
+    for block in blocks:
+        if not block.called:
+            continue
+        span = block.end - block.start + 1
+        classified[block.chromosome] += span
+        ahead = remaining[block.chromosome]
+        while ahead and ahead[-1].end < block.start:
+            ahead.pop()
+        if ahead and ahead[-1].start <= block.start and block.end <= ahead[-1].end:
+            matching[block.chromosome] += span
+    return {
+        c: lengths[c] / 1e6 * matching[c] / classified[c] if classified[c] else None
+        for c in chromosomes
+    }
+
+
+@dataclass(frozen=True)
+class SavedSegments:
+    """One pair's three result files and headline figures."""
+
+    table: Path
+    segments: int
+    total_mb: float
+    total_cm: float
+    largest_cm: float
+
+
+def save_comparison(
+    outdir: Path,
+    blocks: list[Block],
+    segments: list[Segment],
+    *,
+    layout: SiteLayout,
+    lengths: dict[str, int],
+    params: QcSegmentsParams,
+    block_size_source: str,
+    facts: Mapping[str, object],
+    pair: Mapping[str, str] | None = None,
+) -> SavedSegments:
+    """Write segments.tsv, blocks.tsv.gz and summary.json into ``outdir`` and
+    list them as outputs; ``pair`` names the two samples in their metrics."""
+    result = current_result()
+    table = outdir / "segments.tsv"
+    with table.open("w", encoding="utf-8", newline="") as dest:
+        writer = csv.writer(dest, delimiter="\t")
+        writer.writerow(Segment.__dataclass_fields__)
+        writer.writerows(map(attrgetter(*Segment.__dataclass_fields__), segments))
+    block_table = outdir / "blocks.tsv.gz"
+    with gzip.open(block_table, "wt", encoding="utf-8", newline="") as dest:
+        writer = csv.writer(dest, delimiter="\t")
+        writer.writerow(Block.__dataclass_fields__)
+        writer.writerows(map(attrgetter(*Block.__dataclass_fields__), blocks))
+    analogues = _physical_analogues(list(layout.chromosomes), blocks, segments, lengths)
+    saved = SavedSegments(
+        table,
+        len(segments),
+        sum(s.length_mb for s in segments),
+        sum(s.length_cm for s in segments),
+        max((s.length_cm for s in segments), default=0.0),
+    )
+    summary = {
+        "segment_total_mb": saved.total_mb,
+        "segment_total_cm": saved.total_cm,
+        "cm_model": "linear",
+        "segments": len(segments),
+        "compared_sites": layout.size,
+        "full_matches": sum(b.full for b in blocks),
+        "half_matches": sum(b.half for b in blocks),
+        "mismatches": sum(b.mismatch for b in blocks),
+        "uninformative_matches": sum(b.uninformative for b in blocks),
+        "unknown_sites": sum(b.unknown for b in blocks),
+        "chromato_style": {
+            "label": "physical-length analogue (not cM; not Chromato output)",
+            "per_chromosome_mb": analogues,
+            "total_mb": sum(v for v in analogues.values() if v is not None)
+            if any(v is not None for v in analogues.values())
+            else None,
+        },
+        "thresholds": {
+            k: v
+            for k, v in asdict(params).items()
+            if k.endswith(("snps", "rate"))
+            or k in ("min_mb", "min_cm", "block_size", "max_gap")
+        },
+        "block_size_source": block_size_source,
+        **facts,
+    }
+    summary_path = outdir / "summary.json"
+    summary_path.write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    names = dict(pair or {})
+    result.add_output(
+        table,
+        "segments",
+        metrics={
+            **names,
+            "rows": len(segments),
+            "total_mb": saved.total_mb,
+            "total_cm": saved.total_cm,
+        },
+    )
+    result.add_output(
+        block_table, "segment_blocks", metrics={**names, "rows": len(blocks)}
+    )
+    result.add_output(summary_path, "segments_summary", metrics=names)
+    return saved
 
 
 def run_segments(params: QcSegmentsParams) -> None:
@@ -565,81 +807,29 @@ def run_segments(params: QcSegmentsParams) -> None:
     )
     outdir = Path(tempfile.mkdtemp(prefix="segments_", dir=base))
     result.set_manifest_stem(outdir / "segments")
-    table = outdir / "segments.tsv"
-    with table.open("w", encoding="utf-8", newline="") as dest:
-        writer = csv.writer(dest, delimiter="\t")
-        writer.writerow(Segment.__dataclass_fields__)
-        writer.writerows(asdict(s).values() for s in segments)
-    block_table = outdir / "blocks.tsv.gz"
-    with gzip.open(block_table, "wt", encoding="utf-8", newline="") as dest:
-        writer = csv.writer(dest, delimiter="\t")
-        writer.writerow(Block.__dataclass_fields__)
-        writer.writerows(asdict(b).values() for b in blocks)
-    analogues = {}
-    for c in dict.fromkeys(s.contig for s in sites):
-        classified = sum(
-            b.end - b.start + 1 for b in blocks if b.chromosome == c and b.called
-        )
-        matching = sum(
-            b.end - b.start + 1
-            for b in blocks
-            if b.chromosome == c
-            and b.called
-            and any(
-                s.chromosome == c and s.start <= b.start and b.end <= s.end
-                for s in segments
-            )
-        )
-        analogues[c] = lengths[c] / 1e6 * matching / classified if classified else None
-    segment_total_mb = sum(s.length_mb for s in segments)
-    segment_total_cm = sum(s.length_cm for s in segments)
-    summary = {
-        "segment_total_mb": segment_total_mb,
-        "segment_total_cm": segment_total_cm,
-        "cm_model": "linear",
-        "segments": len(segments),
-        "compared_sites": len(sites),
-        "full_matches": sum(b.full for b in blocks),
-        "half_matches": sum(b.half for b in blocks),
-        "mismatches": sum(b.mismatch for b in blocks),
-        "uninformative_matches": sum(b.uninformative for b in blocks),
-        "unknown_sites": sum(b.unknown for b in blocks),
-        "chromato_style": {
-            "label": "physical-length analogue (not cM; not Chromato output)",
-            "per_chromosome_mb": analogues,
-            "total_mb": sum(v for v in analogues.values() if v is not None)
-            if any(v is not None for v in analogues.values())
-            else None,
+    saved = save_comparison(
+        outdir,
+        blocks,
+        segments,
+        layout=SiteLayout(sites),
+        lengths=lengths,
+        params=params,
+        block_size_source="shared marker density" if chosen_from_markers else "setting",
+        facts={
+            "sites": str(params.sites) if params.sites else None,
+            "inputs": compared.inputs,
+            "panel_ref_disagreement_sites": compared.ref_disagreements,
+            "unresolved_allele_sites": compared.unresolved_alleles,
         },
-        "thresholds": {
-            k: v
-            for k, v in asdict(params).items()
-            if k.endswith(("snps", "rate"))
-            or k in ("min_mb", "min_cm", "block_size", "max_gap")
-        },
-        "block_size_source": "shared marker density"
-        if chosen_from_markers
-        else "setting",
-        "sites": str(params.sites) if params.sites else None,
-        "inputs": compared.inputs,
-        "panel_ref_disagreement_sites": compared.ref_disagreements,
-        "unresolved_allele_sites": compared.unresolved_alleles,
-    }
-    summary_path = outdir / "summary.json"
-    summary_path.write_text(
-        json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
-    result.add_output(table, "segments", metrics={"rows": len(segments)})
-    result.add_output(block_table, "segment_blocks", metrics={"rows": len(blocks)})
-    result.add_output(summary_path, "segments_summary")
     result.add_metrics(
-        segment_total_mb=segment_total_mb,
-        segment_total_cm=segment_total_cm,
-        segments=len(segments),
+        segment_total_mb=saved.total_mb,
+        segment_total_cm=saved.total_cm,
+        segments=saved.segments,
     )
     human_output(
-        f"{len(segments)} shared segments; segment total {segment_total_mb:.3f} Mb "
-        f"(about {segment_total_cm:.1f} cM, linear estimate)."
+        f"{saved.segments} shared segments; segment total {saved.total_mb:.3f} Mb "
+        f"(about {saved.total_cm:.1f} cM, linear estimate)."
     )
     if chosen_from_markers:
         human_output(

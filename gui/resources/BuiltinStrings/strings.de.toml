@@ -1469,6 +1469,11 @@
 "next.data.field.regions-help" = "Optionale kommagetrennte Autosomen oder Intervalle, z. B. chr20 oder chr15:20000000-30000000. Leer lassen für alle Autosomen."  # i18n-source-hash:9854fd6b
 "next.data.field.regulatory-bed" = "Zu importierendes regulatorisches BED"  # i18n-source-hash:72a0c34d
 "next.data.field.regulatory-bed-help" = "Ein sortiertes, sechsspaltiges GRCh38-SCREEN-v4-BED, optional gzip-komprimiert."  # i18n-source-hash:96a14e10
+"next.data.field.relate-segment-block-size-help" = "Eine Markierungstafel mit wenigen Positionen benötigt breitere Blöcke als den Standardwert von 100.000 Basen."  # i18n-source-hash:ff3b8753
+"next.data.field.relate-segment-sites" = "Markierungstafel für gemeinsame Segmente"  # i18n-source-hash:682c9b6e
+"next.data.field.relate-segment-sites-help" = "Wählen Sie eine lokale VCF mit SNP-Positionen auf demselben Build wie die VCFs, am besten mit Allelfrequenzen."  # i18n-source-hash:e47ede81
+"next.data.field.relate-segments" = "Gemeinsame Segmente für jedes Paar"  # i18n-source-hash:4e3ca9cc
+"next.data.field.relate-segments-help" = "Listet auch die DNA-Abschnitte auf, die jedes Paar gemeinsam hat. Liest nur VCFs und benötigt eine Markierungstafel für gemeinsame Segmente."  # i18n-source-hash:cb2bd575
 "next.data.field.release" = "Datensatz-Version"  # i18n-source-hash:ed27cc23
 "next.data.field.remote-sizes" = "Downloadgrößen abfragen"  # i18n-source-hash:ae89df29
 "next.data.field.remove-outputs" = "Erzeugte Ausgaben ebenfalls löschen"  # i18n-source-hash:20d31ade
