@@ -975,10 +975,75 @@ checks rather than provisioning or retrying for that head. Use
 A persistent native VM can be a registered SSH host just like a physical
 machine; it is **not** an Install Lab clean-install guest. Keep its checkout,
 prepared inputs and SSH identity separate from disposable Lab clones. Start
-and stop it through a private launcher holding a host resource lease for its
-whole lifetime. On macOS, share the
-[Install Lab VM lock](install_testing.md#local-vms-on-owned-hosts) and use guest
-shutdown before releasing it: `tart stop` can lose recent writes, including
+and stop it with `scripts/ci_certify_vm.py`, run on the machine that hosts the
+VM. It holds a resource lease and a VM lock until the guest has stopped, waits
+for SSH, runs your command, then shuts the guest down from inside.
+
+Add the guest to the private file that lists its `[[certification.hosts]]`
+entry. Nothing about a machine belongs in the repository:
+
+```toml
+[[certification.vms]]            # a macOS guest in Tart
+alias = "mac-host"               # the same alias as its certification host
+driver = "tart"
+vm = "my-certification-vm"
+cores = 4
+mem = "24G"                      # host lease; larger than the guest's RAM
+
+[[certification.vms]]            # any other guest, such as Windows under KVM
+alias = "windows-host"
+driver = "command"
+start = ["/path/to/start-guest"]
+lock = "windows-vm"              # shared with anyone else who uses this VM
+cores = 8
+mem = "20G"
+```
+
+```sh
+python scripts/ci_certify_vm.py check mac-host --remote-config /path/to/config.toml
+python scripts/ci_certify_vm.py run mac-host --remote-config /path/to/config.toml --dry-run
+python scripts/ci_certify_vm.py run mac-host --remote-config /path/to/config.toml -- \
+  just certify --remote mac-host --remote-config /path/to/config.toml \
+  --platform-only --prepared-only
+```
+
+`check` never starts the guest. It exits 0 when the guest could start now, 75
+when the host is busy, and 1 when the setup needs a fix, such as a Tart guest
+too small for its certification lease. `run` without a command holds the guest
+for setup work until Ctrl-C or SIGTERM. Otherwise `run` returns the command's
+exit status, or 3 if the command passed but the guest had to be stopped by
+force. The guest's boot output is in `out/certify/vm/<alias>.log`.
+
+The launcher installs and changes nothing on the host. Its owner does this once:
+
+- Install `agent-coord`, OpenSSH and, for Tart guests, Tart. Create the guest.
+- Give the SSH alias a key login that needs no prompt, and record the guest's
+  host key. Tart can give a guest a new address, so look it up on each
+  connection. Keep the `&&`: without an address, `nc` would connect to the Mac
+  itself.
+
+  ```text
+  Host mac-host
+    User admin
+    HostKeyAlias mac-host
+    ProxyCommand sh -c 'ip=$(tart ip my-certification-vm) && exec nc "$ip" 22'
+  ```
+
+- On macOS and Linux guests, let the SSH user shut down without a password. A
+  macOS sudoers rule is `admin ALL=(root) NOPASSWD: /sbin/shutdown -h now`; on
+  Linux allow `systemctl poweroff`. Windows needs an account that may run
+  `shutdown /s`.
+- Give a Tart guest room for its certification lease (14 GB by default on macOS),
+  its coordinator's reserve and macOS itself. While it is stopped, run for
+  example `tart set my-certification-vm --memory 20480`, or set a smaller `mem`
+  on its `[[certification.hosts]]` entry.
+- For the `command` driver, `start` must run the VM in the foreground until it
+  shuts down. Don't use QEMU's `-daemonize`; end a wrapper script with
+  `exec qemu-system-x86_64 ...`.
+
+All macOS guests share the
+[Install Lab VM lock](install_testing.md#local-vms-on-owned-hosts). The guest is
+shut down from inside because `tart stop` can lose recent writes, including
 setup receipts and remote cleanup acknowledgements.
 
 Size the host lease above the guest's assigned RAM to cover QEMU/Tart overhead
