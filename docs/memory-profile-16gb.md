@@ -255,9 +255,26 @@ and keeps the stock allowances for mapping, sorting and duplicate marking.
 The duplicate table grows with the number of read pairs. For example,
 given 300 million 151 bp pairs, hs38, two mapper and sort threads, and
 256 MiB per sort thread, the CLI estimates 17.29 GiB for compact versus
-21.98 GiB for stock. Both include 5.31 GiB for samblaster. These are
-planning estimates, not measured peaks. The aligner-only tests below
-do not establish that the 30× BAM pipeline fits on a 16 GB computer.
+21.98 GiB for stock. Both include 5.31 GiB for samblaster. Mapping first,
+then marking duplicates and sorting, lowers the compact estimate to
+11.67 GiB, set by mapping. The CLI does this when only that plan fits.
+These are planning estimates, not measured peaks. A 30× genome therefore
+needs about 12 GiB free; with 8–10 GiB free the CLI still doesn't choose
+compact. The mapping estimate allows 2.7 GiB of extra memory that grows with
+the read count, taken from a direct BWA run. Whether compact mapping needs it
+hasn't been measured on a 30× genome.
+
+We ran `reads align` this way on Linux ARM64 and compared it with stock
+bwa-mem3 piped straight into samblaster and `samtools sort`. Each lease had
+a hard memory cap and no swap. All ordered records, tags and duplicate flags
+matched. Tree RSS is the peak for all processes together, sampled every 50 ms.
+
+| Input, mapper threads | Memory cap | Compact in stages: tree RSS, wall | Stock direct: tree RSS, wall | Records |
+| --- | --- | --- | --- | --- |
+| chr1–3, 8 | 5.66 GiB | 2.49 GiB, 12.8 s | 3.79 GiB, 12.2 s | 1,000,963 |
+| chr20, 4 | 5 GiB | 0.84 GiB, 5.4 s | 0.99 GiB, 3.6 s | 228,844 |
+
+These are single runs on a shared host, so the times are only a rough guide.
 
 These are **aligner-only** measurements from the prototype on hs38,
 5M public HG002 pairs, `mem --compat=bwa-mem -K 100000000`. All completed

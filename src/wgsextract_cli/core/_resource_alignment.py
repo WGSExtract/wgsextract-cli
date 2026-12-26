@@ -222,7 +222,7 @@ def estimate_alignment(
                 for phase in staged_phases[1:]:
                     phase.append((path, "retired_fastqs", -Path(path).stat().st_size))
         notes.append(
-            "Staged Metal peaks are per phase, not concurrent sums: alignment "
+            "Staged alignment peaks are per phase, not concurrent sums: alignment "
             "has no samblaster/sort; compressed marked parts replace the raw BAM "
             "before final merge. Generated FASTQs retire after alignment unless kept. "
             f"Disk allows {raw_bytes_per_read}/115 bytes per short input read for "

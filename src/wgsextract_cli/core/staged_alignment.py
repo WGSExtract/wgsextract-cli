@@ -39,6 +39,7 @@ from wgsextract_cli.core.atomic_output import recover_atomic_output
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.native_aligners import COMPACT_MEM3
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pipeline_status import wait_for_pipeline
 from wgsextract_cli.core.process_registry import (
@@ -172,6 +173,17 @@ def workspace_path(out_path: str) -> Path:
         parent = parent.parent
     key = hashlib.sha256(str(Path(out_path).resolve()).encode()).hexdigest()[:16]
     return parent / f".{Path(out_path).name}.staged-{key}"
+
+
+def compact_checkpoint_memory(workspace: Path) -> str | None:
+    """The sort memory saved with an unfinished compact bwa-mem3 mapping."""
+    try:
+        saved = json.loads((workspace / "alignment.json").read_text(encoding="utf-8"))
+        if saved["mapper"] == COMPACT_MEM3:
+            return str(saved["contract"]["memory"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
 
 
 def _private_directory(path: Path) -> None:
@@ -353,6 +365,8 @@ def run_staged_alignment(
     """Keep validated stages on failure. Use Path operands for command input files."""
     workspace = workspace_path(out_path)
     _private_directory(workspace)
+    mapper = Path(str(commands[-1][0])).name if commands else ""
+    backend = "CPU" if mapper == COMPACT_MEM3 else "Metal"
     amount, unit = parse_memory(memory)
     size = int(amount * (GIB if unit == "G" else 1024**2))
     chunks = chunk_records or max(
@@ -449,7 +463,7 @@ def run_staged_alignment(
                                 "-",
                             ],
                         ],
-                        description="Staged Metal alignment",
+                        description=f"Staged {backend} alignment",
                         cancel_event=cancel,
                         stderr_dir=workspace,
                         heartbeat=True,
@@ -463,6 +477,7 @@ def run_staged_alignment(
                         state,
                         {
                             "contract": contract,
+                            "mapper": mapper,
                             "output": _identity(raw),
                             "discarded_reads": discarded,
                         },
@@ -534,7 +549,7 @@ def run_staged_alignment(
                 heartbeat=True,
             )
             current_result().add_metrics(
-                alignment_mode="staged_metal",
+                alignment_mode=f"staged_{backend.lower()}",
                 staged_alignment_checkpoint="compressed_bam",
                 staged_alignment_chunk_records=chunks,
                 staged_alignment_compression_level=3,

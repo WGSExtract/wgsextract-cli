@@ -33,6 +33,10 @@ from wgsextract_cli.core.resource_policy import (
     stage_thread_plan,
 )
 from wgsextract_cli.core.results import current_result
+from wgsextract_cli.core.staged_alignment import (
+    compact_checkpoint_memory,
+    workspace_path,
+)
 from wgsextract_cli.core.steps import Decision, Step, StepJournal
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.variant_files import (
@@ -373,6 +377,8 @@ def _run_steps(
         and any(Path(path).is_file() for path in (r1_path, r2_path) if path)
     )
     bwa = selected_aligner in align_cmd.BWA_ALIGNERS
+    if bwa:
+        job.compact_checkpoint = compact_checkpoint_memory(workspace_path(out_path))
     minimap2 = selected_aligner == "minimap2"
     streaming = (
         need_extract
@@ -776,7 +782,7 @@ def _run_steps(
             try:
                 Path(path).unlink(
                     missing_ok=current_result().metrics.get("alignment_mode")
-                    == "staged_metal"
+                    in {"staged_metal", "staged_cpu"}
                 )
             except OSError as exc:
                 logging.warning("Could not remove %s: %s", path, exc)
