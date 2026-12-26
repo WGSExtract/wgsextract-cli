@@ -155,8 +155,8 @@
       const missing = error instanceof RequestError && error.status === 404 && error.code === "unknown_job";
       retryFor = missing ? id : "";
       recoveryMessage = missing
-        ? "No job was found with this ID. A retry uses the original settings and won’t start a duplicate."
-        : "Couldn’t check the submission. Try again.";
+        ? message("next.ui.guided.convertRun.no-job-was-found")
+        : message("next.ui.guided.convertRun.couldn-t-check-the-submission");
     } finally {
       checkingSubmission = false;
     }

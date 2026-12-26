@@ -59,8 +59,8 @@ const MISSING_JOB_MAX_RETRIES = 5;
 const MISSING_JOB_RETRY_BASE_MS = 250;
 const MISSING_JOB_RETRY_MAX_MS = 2_000;
 
-function abortError(signal: AbortSignal, fallbackMessage = "Aborted"): Error {
-  return signal.reason instanceof Error ? signal.reason : new DOMException(fallbackMessage, "AbortError");
+function abortError(signal: AbortSignal, fallbackMessage?: string): Error {
+  return signal.reason instanceof Error ? signal.reason : new DOMException(fallbackMessage ?? "Aborted", "AbortError");
 }
 
 function isNonRetryableFetchError(error: unknown): boolean {

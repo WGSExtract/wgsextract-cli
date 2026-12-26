@@ -9,7 +9,7 @@
   let {
     file,
     person,
-    label = "Made from",
+    label = message("next.context.madeFrom"),
     caveat,
   }: {
     file: GenomeFile;

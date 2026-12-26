@@ -290,7 +290,7 @@ function checklistFieldError(
     !list.values.length &&
     (field.required || !hasAlternativeValue(schema, field.name, drafts))
   ) {
-    return "Choose at least one.";
+    return message("next.recipe.chooseOne");
   }
   if (op === "microarray/make" && field.name === "formats") {
     return microarrayResourceError(list.values, {
@@ -331,7 +331,7 @@ export function recipeErrors(
     }
   }
   if (op === "health/acmg" && Object.hasOwn(schema.properties, "research_acmg") && drafts.research_acmg !== true)
-    errors.research_acmg = "Confirm research-only use before checking inputs.";
+    errors.research_acmg = message("next.recipe.confirmResearch");
   if (
     drafts.pgs_ids &&
     !validPgsIds(

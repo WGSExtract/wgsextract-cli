@@ -44,7 +44,8 @@
       else if (query.size) section = await readArtifact<Report>(id, kind, query, scope.signal, remote());
       else report = await readArtifact<Report>(id, kind, query, scope.signal, remote());
     } catch (e) {
-      if (!scope.signal.aborted) error = e instanceof ApiError ? e.message : "Could not read the saved artifact.";
+      if (!scope.signal.aborted)
+        error = e instanceof ApiError ? e.message : message("next.ui.tools.artifactReader.could-not-read");
     } finally {
       loading = false;
     }
@@ -76,9 +77,13 @@
       return formatValue(value.message);
     }
     if (key === "unassessed_variant_classes" && value && typeof value === "object") {
-      return `Not assessed even where callable: ${Object.values(value).map(formatValue).join(" ")}`;
+      return message("next.ui.tools.artifactReader.not-assessed-classes", {
+        classes: Object.values(value).map(formatValue).join(" "),
+      });
     }
-    return key === "error" ? `Failed: ${formatValue(value)}` : formatValue(value);
+    return key === "error"
+      ? message("next.ui.tools.artifactReader.failed-value", { value: formatValue(value) })
+      : formatValue(value);
   }
 </script>
 
