@@ -11,7 +11,8 @@ import logging
 import os
 import subprocess
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -33,6 +34,7 @@ from wgsextract_cli.core.alignment.profiles import (
     output_profile_options,
 )
 from wgsextract_cli.core.alignment.publication import (
+    publish_alignment,
     refuse_output_aliases,
     retired_alignment_indexes,
 )
@@ -218,6 +220,23 @@ def align_ultima(
     record_alignment(out_path, tool, setup.ref)
 
 
+@contextmanager
+def _staged_with_metrics(out_path: str, metrics: str) -> Iterator[tuple[str, str]]:
+    """Where to write the alignment and its duplicate metrics: with atomic
+    outputs, a staging directory whose files are published together."""
+    if not atomic_outputs_enabled():
+        yield out_path, metrics
+        return
+    final = Path(out_path)
+    with tempfile.TemporaryDirectory(
+        dir=final.parent, prefix=".wgse_alignment_"
+    ) as work:
+        staged = Path(work, f"alignment{final.suffix}")
+        staged_metrics = Path(work, "duplicate_metrics.txt")
+        yield str(staged), str(staged_metrics)
+        publish_alignment(staged, final, companions={staged_metrics: Path(metrics)})
+
+
 def _sort_and_mark_ultima(
     stages: list[Sequence[object]],
     out_path: str,
@@ -282,12 +301,12 @@ def _sort_and_mark_ultima(
     )
     if before_write is not None:
         before_write()
-    partial = [out_path, out_path + ".bai", out_path + ".crai"]
+    partial = [out_path, out_path + ".bai", out_path + ".crai", metrics]
     if not atomic_outputs_enabled():
         for index in retired_alignment_indexes(Path(out_path)):
             index.unlink(missing_ok=True)
     with cleanup_files(on_failure=partial, preserve_outputs=atomic_outputs_enabled()):
-        with safe_output(out_path) as staged:
+        with _staged_with_metrics(out_path, metrics) as (staged, staged_metrics):
             # rgatk renames a temporary file into place, so it can't write to a pipe.
             stream = fmt == "CRAM" and not is_rgatk and can_write_to_stdin_pipe()
             if stream:
@@ -313,7 +332,7 @@ def _sort_and_mark_ultima(
                 "-O",
                 marked,
                 "-M",
-                java_local_path(metrics),
+                java_local_path(staged_metrics),
                 "--TMP_DIR",
                 java_local_path(tmp),
                 "--VALIDATION_STRINGENCY",

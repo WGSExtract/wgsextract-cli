@@ -588,7 +588,8 @@ def run_pipeline(
     ``first_writes_to_stdin`` gives the first stage the pipe's write end as its
     stdin, for a tool that prints text to stdout but can write its data to
     ``STDIN_PIPE_PATH``; its stdout then goes to its stderr file. The next stage
-    must read everything, so even a closed pipe in the first stage is a failure.
+    must read everything, so even a closed pipe in the first stage is a failure,
+    and so is BAM data that samtools reports as lacking its end marker.
     """
     if not stages:
         raise ValueError("run_pipeline requires at least one stage")
@@ -751,7 +752,11 @@ def run_pipeline(
             )
             monitor.__enter__()
         status = wait_for_pipeline(
-            procs, cancel_event, description, fail_fast=fail_fast
+            procs,
+            cancel_event,
+            description,
+            fail_fast=fail_fast,
+            require_full_stream=first_writes_to_stdin,
         )
         if monitor:
             monitor.__exit__()

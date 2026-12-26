@@ -7,7 +7,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from threading import Event
+from threading import Event, Timer
 
 import pytest
 
@@ -359,6 +359,32 @@ def test_1125_first_stage_data_on_stdin_reports_every_failure(first, last, faile
             [first, last], stdout=devnull, fail_fast=True, first_writes_to_stdin=True
         )
     assert [code for _, code in caught.value.failed_stages] == [failed]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/fd")
+def test_1125_closed_pipe_stops_a_consumer_that_hangs():
+    """The consumer closes its input, then never exits."""
+    first = (
+        "import signal, sys\n"
+        "signal.signal(signal.SIGPIPE, signal.SIG_DFL)\n"
+        "with open(sys.argv[1], 'wb') as out:\n"
+        "    while True: out.write(b'data' * 100_000)"
+    )
+    last = "import os, time; os.close(0); time.sleep(60)"
+    hung = Event()
+    timer = Timer(15, hung.set)
+    timer.start()
+    try:
+        with pytest.raises(PipelineError) as caught:
+            run_pipeline(
+                [[PY, "-c", first, utils.STDIN_PIPE_PATH], [PY, "-c", last]],
+                cancel_event=hung,
+                fail_fast=True,
+                first_writes_to_stdin=True,
+            )
+    finally:
+        timer.cancel()
+    assert [code for _, code in caught.value.failed_stages] == [-signal.SIGPIPE]
 
 
 def test_run_pipeline_requires_a_stage():

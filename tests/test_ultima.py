@@ -6,6 +6,7 @@ import platform
 import subprocess
 import sys
 from argparse import Namespace
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -93,7 +94,7 @@ def mark_flow_cram(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     outdir, work = tmp_path / "out", tmp_path / "work"
-    outdir.mkdir()
+    outdir.mkdir(exist_ok=True)
     work.mkdir()
     setup = align._AlignSetup("2", "16M", str(outdir), str(ref), "s", "reads.fq")
     out = outdir / "s_aligned.cram"
@@ -141,50 +142,121 @@ def test_1125_streamed_flow_duplicates_match_the_marked_bam_path(
 _FAKE_GATK = """\
 import subprocess, sys
 args = sys.argv[1:]
-source, out = (args[args.index(flag) + 1] for flag in ("-I", "-O"))
+source, out, metrics = (args[args.index(flag) + 1] for flag in ("-I", "-O", "-M"))
+with open(metrics, "w") as stream:
+    stream.write("new metrics")
 data = subprocess.run(["samtools", "view", "-b", source], stdout=-1, check=True).stdout
+blocks = []
+while data:
+    size = int.from_bytes(data[16:18], "little") + 1
+    blocks.append(data[:size])
+    data = data[size:]
 with open(out, "wb") as stream:
-    stream.write(data)
+    stream.write(b"".join(blocks[: len(blocks) - {dropped_blocks}]))
 print("Tool returned:\\n0")
 sys.exit({code})
 """
+
+
+@pytest.fixture
+def fake_gatk(tmp_path, monkeypatch):
+    """Install a GATK that writes metrics and unmarked reads, then exits."""
+
+    def install(*, code: int = 0, dropped_blocks: int = 0) -> None:
+        fake = tmp_path / "bin" / "gatk"
+        fake.parent.mkdir()
+        script = _FAKE_GATK.format(code=code, dropped_blocks=dropped_blocks)
+        fake.write_text(f"#!{sys.executable}\n{script}", encoding="utf-8")
+        fake.chmod(0o755)
+        monkeypatch.setenv("PATH", str(fake.parent), prepend=os.pathsep)
+        monkeypatch.setattr(backends, "get_tool_path", lambda _: str(fake))
+
+    return install
+
+
+@pytest.fixture
+def previous_flow_outputs(tmp_path) -> dict[Path, bytes]:
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    previous = {
+        out / "s_aligned.cram": b"previous CRAM",
+        out / "s_aligned.cram.crai": b"previous index",
+        out / "s_duplicate_metrics.txt": b"previous metrics",
+    }
+    for path, content in previous.items():
+        path.write_bytes(content)
+    return previous
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/fd")
 @needs_tools("samtools")
 @pytest.mark.parametrize("atomic", [True, False])
 @pytest.mark.parametrize(
-    ("code", "break_encoder", "failed"),
-    [(3, False, r"gatk MarkDuplicates \(exit 3\)"), (0, True, "samtools view")],
+    ("gatk", "break_encoder", "failed"),
+    [
+        ({"code": 3}, False, r"gatk MarkDuplicates \(exit 3\)"),
+        ({}, True, "samtools view"),
+        # GATK succeeds, but its BAM ends early between two BGZF blocks.
+        ({"dropped_blocks": 2}, False, "EOF marker is absent"),
+        ({"dropped_blocks": 1}, False, "EOF marker is absent"),
+    ],
+    ids=["gatk-fails", "encoder-fails", "reads-missing", "end-missing"],
 )
-def test_1125_failed_flow_stream_publishes_no_cram(
-    tmp_path, monkeypatch, mark_flow_cram, atomic, code, break_encoder, failed
+def test_1125_failed_flow_stream_publishes_nothing(
+    monkeypatch,
+    mark_flow_cram,
+    fake_gatk,
+    previous_flow_outputs,
+    atomic,
+    gatk,
+    break_encoder,
+    failed,
 ):
-    """GATK fails after writing a whole BAM, or the encoder fails."""
-    fake = tmp_path / "bin" / "gatk"
-    fake.parent.mkdir()
-    fake.write_text(
-        f"#!{sys.executable}\n{_FAKE_GATK.format(code=code)}", encoding="utf-8"
-    )
-    fake.chmod(0o755)
-    monkeypatch.setenv("PATH", str(fake.parent), prepend=os.pathsep)
-    monkeypatch.setattr(backends, "get_tool_path", lambda _: str(fake))
+    fake_gatk(**gatk)
     if break_encoder:
         monkeypatch.setattr(
             backends, "output_profile_options", lambda _: ["--output-fmt-option", "x=y"]
         )
-    out = tmp_path / "out" / "s_aligned.cram"
-    index = Path(f"{out}.crai")
-    out.write_bytes(b"previous CRAM")
-    index.write_bytes(b"previous index")
     with pytest.raises(WGSExtractError, match=failed):
         mark_flow_cram(atomic=atomic)
-    if atomic:
-        assert out.read_bytes() == b"previous CRAM"
-        assert index.read_bytes() == b"previous index"
-        assert set(out.parent.iterdir()) == {out, index}
+    outdir = next(iter(previous_flow_outputs)).parent
+    assert {path: path.read_bytes() for path in outdir.iterdir()} == (
+        previous_flow_outputs if atomic else {}
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/fd")
+@needs_tools("samtools")
+@pytest.mark.parametrize("fail_on", [None, "s_aligned.cram", "s_duplicate_metrics.txt"])
+def test_1125_flow_cram_and_metrics_are_published_together(
+    monkeypatch, mark_flow_cram, fake_gatk, previous_flow_outputs, fail_on
+):
+    """An interrupted rename leaves the previous CRAM, index and metrics."""
+    fake_gatk()
+
+    def interrupt(rename):
+        def renamed(source, target):
+            result = rename(source, target)
+            if (
+                Path(target).name == fail_on
+                and Path(target).read_bytes() != (previous_flow_outputs[Path(target)])
+            ):
+                raise KeyboardInterrupt
+            return result
+
+        return renamed
+
+    monkeypatch.setattr(os, "replace", interrupt(os.replace))
+    monkeypatch.setattr(Path, "replace", interrupt(Path.replace))
+    with pytest.raises(KeyboardInterrupt) if fail_on else nullcontext():
+        mark_flow_cram(atomic=True)
+    contents = {path: path.read_bytes() for path in previous_flow_outputs}
+    if fail_on:
+        assert contents == previous_flow_outputs
     else:
-        assert not list(out.parent.iterdir())
+        cram, _, metrics = contents
+        assert contents[cram].startswith(b"CRAM")
+        assert contents[metrics] == b"new metrics"
 
 
 def _record(flag: int, name: str = "038266_1-Z0138-0510185343") -> str:
