@@ -1,5 +1,6 @@
 // Humanised labels for API schema fields not already mapped in recipe-copy.ts.
 export const extraFieldLabels: Readonly<Record<string, string>> = {
+  cm_model: "next.data.field.segments-cm-model",
   block_size: "next.data.field.segments-block-size",
   max_gap: "next.data.field.segments-max-gap",
   min_snps: "next.data.field.segments-min-snps",

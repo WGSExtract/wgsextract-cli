@@ -30,6 +30,7 @@ _VEP = ("--vep-cache-version", "--vcf-type", "--add-chr", "--vep-args")
 
 ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
     "qc segments": (
+        "--cm-model",
         "--block-size",
         "--max-gap",
         "--hard-match-snps",

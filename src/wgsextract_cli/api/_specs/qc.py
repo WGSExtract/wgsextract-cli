@@ -341,8 +341,8 @@ class QcSegmentsParams(Params):
 
     A VCF needs a named local SNP panel; two microarray files are compared at
     the markers they share. Writes segments.tsv, blocks.tsv.gz and summary.json
-    in a separate run folder. Lengths are physical Mb with a linear cM
-    estimate, not genetic-map cM.
+    in a separate run folder. Lengths are physical Mb, and cM on a bundled
+    sex-averaged genetic map.
     """
 
     COMMAND = "qc segments"
@@ -369,8 +369,13 @@ class QcSegmentsParams(Params):
     )
     min_cm: float | None = param(
         None,
-        help="Minimum estimated segment length in cM, spread evenly along each chromosome.",
+        help="Minimum estimated segment length in cM.",
         minimum=0.000001,
+    )
+    cm_model: str | None = param(
+        None,
+        help="How to estimate cM: map (bundled genetic map; the default for GRCh37, GRCh38 and T2T) or linear (spread evenly along each chromosome; the default for other builds).",
+        choices=("map", "linear"),
     )
     block_size: int | None = param(
         None,

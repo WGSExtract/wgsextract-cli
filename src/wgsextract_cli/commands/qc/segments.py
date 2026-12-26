@@ -11,6 +11,7 @@ import gzip
 import json
 import math
 import tempfile
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -34,6 +35,8 @@ from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.chromosomes import autosome_lengths, chromosome_name
 from wgsextract_cli.core.dependency_checks import verify_dependencies
+from wgsextract_cli.core.genetic_map import SOURCE as GENETIC_MAP_SOURCE
+from wgsextract_cli.core.genetic_map import bundled_genetic_map
 from wgsextract_cli.core.output_location import default_output_directory
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.raw.segment_match import GeneticMapConverter
@@ -49,6 +52,9 @@ DEFAULT_HARD_MATCH_SNPS = 100
 # Of SNPs that vary within the pair. Tuned on GIAB pairs at the markers of four
 # microarray combinations (docs/qc-segments.md).
 RAW_HARD_MATCH_SNPS = 30
+
+# The cM length of a chromosome's 1-based inclusive interval.
+LengthCm = Callable[[str, int, int], float]
 
 
 @dataclass
@@ -104,12 +110,35 @@ def effective_thresholds(
     )
 
 
-def _linear_cm(chromosome: str, start: int, end: int, length: int) -> float:
-    """The chromosome's genetic length spread evenly over its bases."""
+def linear_length_cm(lengths: dict[str, int]) -> LengthCm:
+    """Each chromosome's genetic length spread evenly over its bases."""
     converter = GeneticMapConverter()
-    return converter.bp_to_cm(chromosome, end, length) - converter.bp_to_cm(
-        chromosome, start - 1, length
-    )
+
+    def length_cm(chromosome: str, start: int, end: int) -> float:
+        length = lengths[chromosome]
+        return converter.bp_to_cm(chromosome, end, length) - converter.bp_to_cm(
+            chromosome, start - 1, length
+        )
+
+    return length_cm
+
+
+def choose_cm_model(
+    requested: str | None, sites: list[_relate_vcf.Site], lengths: dict[str, int]
+) -> tuple[str, LengthCm]:
+    """The requested model, or the genetic map where one covers the build."""
+    if requested != "linear":
+        build = canonical_build(build_from_chr1_length(lengths))
+        genetic_map = bundled_genetic_map(build)
+        compared = {chromosome_name(s.contig, prefixed=False) for s in sites}
+        if genetic_map and compared <= genetic_map.chromosomes.keys():
+            return "map", genetic_map.length_cm
+        if requested == "map":
+            raise UsageError(
+                f"No genetic map is bundled for build {build}. "
+                "Use --cm-model linear for an even-rate estimate."
+            )
+    return "linear", linear_length_cm(lengths)
 
 
 def _log_likelihood(block: Block, rate: float) -> float:
@@ -164,7 +193,7 @@ def assign_blocks(blocks: list[Block], params: QcSegmentsParams) -> None:
 def _finish_segment(
     run: list[Block],
     segments: list[Segment],
-    chromosome_length: int,
+    length_cm_of: LengthCm,
     params: QcSegmentsParams,
 ) -> None:
     if not run:
@@ -173,9 +202,7 @@ def _finish_segment(
     half = sum(b.half for b in run)
     mismatch = sum(b.mismatch for b in run)
     length = (run[-1].end - run[0].start + 1) / 1e6
-    length_cm = _linear_cm(
-        run[0].chromosome, run[0].start, run[-1].end, chromosome_length
-    )
+    length_cm = length_cm_of(run[0].chromosome, run[0].start, run[-1].end)
     if (
         full + half + mismatch >= params.min_snps
         and length >= (params.min_mb or 0)
@@ -204,10 +231,13 @@ def compare_sites(
     params: QcSegmentsParams,
     *,
     varying_only: bool = False,
+    length_cm_of: LengthCm | None = None,
 ) -> tuple[list[Block], list[Segment]]:
     """Blocks and segments; with ``varying_only``, only SNPs that show both
-    alleles within the pair are evidence, though all are counted."""
+    alleles within the pair are evidence, though all are counted. cM are
+    linear without ``length_cm_of``."""
     params = effective_thresholds(params)
+    length_cm_of = length_cm_of or linear_length_cm(lengths)
     assert params.block_size is not None and params.max_gap is not None
     blocks: list[Block] = []
     segments: list[Segment] = []
@@ -262,15 +292,15 @@ def compare_sites(
 
             for block in group:
                 if block.state == "unshared":
-                    _finish_segment(run, segments, lengths[chromosome], params)
+                    _finish_segment(run, segments, length_cm_of, params)
                 elif block.state == "shared":
                     if (
                         run
                         and block.first_called - run[-1].last_called > params.max_gap
                     ):
-                        _finish_segment(run, segments, lengths[chromosome], params)
+                        _finish_segment(run, segments, length_cm_of, params)
                     run.append(block)
-            _finish_segment(run, segments, lengths[chromosome], params)
+            _finish_segment(run, segments, length_cm_of, params)
         checkpoint()
     return blocks, segments
 
@@ -555,6 +585,7 @@ def run_segments(params: QcSegmentsParams) -> None:
         )
     params = effective_thresholds(params, microarray=any(microarray))
     sites, lengths = compared.sites, compared.lengths
+    cm_model, length_cm_of = choose_cm_model(params.cm_model, sites, lengths)
     blocks, segments = compare_sites(
         sites,
         compared.calls_a,
@@ -562,6 +593,7 @@ def run_segments(params: QcSegmentsParams) -> None:
         lengths,
         params,
         varying_only=any(microarray),
+        length_cm_of=length_cm_of,
     )
     outdir = Path(tempfile.mkdtemp(prefix="segments_", dir=base))
     result.set_manifest_stem(outdir / "segments")
@@ -596,7 +628,8 @@ def run_segments(params: QcSegmentsParams) -> None:
     summary = {
         "segment_total_mb": segment_total_mb,
         "segment_total_cm": segment_total_cm,
-        "cm_model": "linear",
+        "cm_model": cm_model,
+        "genetic_map": GENETIC_MAP_SOURCE if cm_model == "map" else None,
         "segments": len(segments),
         "compared_sites": len(sites),
         "full_matches": sum(b.full for b in blocks),
@@ -639,8 +672,14 @@ def run_segments(params: QcSegmentsParams) -> None:
     )
     human_output(
         f"{len(segments)} shared segments; segment total {segment_total_mb:.3f} Mb "
-        f"(about {segment_total_cm:.1f} cM, linear estimate)."
+        f"(about {segment_total_cm:.1f} cM, "
+        f"{'genetic map' if cm_model == 'map' else 'linear estimate'})."
     )
+    if cm_model == "linear" and params.cm_model is None:
+        human_output(
+            "No genetic map is bundled for this build, so cM are spread evenly "
+            "along each chromosome."
+        )
     if chosen_from_markers:
         human_output(
             f"Compared {len(sites)} sites in {params.block_size} base blocks, "

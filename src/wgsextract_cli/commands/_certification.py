@@ -522,7 +522,7 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         "qc segments": tested(
             "2026-12-26",
             "test_qc_segments_raw.py",
-            "VCF and microarray comparisons checked on synthetic pairs and GIAB genotypes at microarray markers; linear cM estimate only, no Chromato parity.",
+            "VCF and microarray comparisons checked on synthetic pairs and GIAB genotypes at microarray markers; cM from a bundled genetic map, autosomes only, no Chromato parity.",
         ),
         "qc coverage": tested(
             "2026-11-25",

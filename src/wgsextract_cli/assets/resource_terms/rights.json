@@ -232,6 +232,15 @@
     },
     {
       "catalog": "release",
+      "entries": ["wheel/decode-genetic-map"],
+      "source_url": "https://doi.org/10.5281/zenodo.14025565",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "Pálsson et al., Complete human recombination maps, Nature 639:700-707 (2025), data release v1.0.0, deCODE genetics; crossover rates from Halldórsson et al., Science 363:eaau1043 (2019).",
+      "restrictions": "Attribution, licence link and indication of changes. The licence is the Zenodo record's; the linked GitHub repository has no licence file and the article is CC BY-NC-ND 4.0."
+    },
+    {
+      "catalog": "release",
       "entries": ["wheel/imprinted-dmrs-grch38"],
       "source_url": "https://doi.org/10.1186/s13148-022-01358-9",
       "license": "CC-BY-4.0",

@@ -14,6 +14,8 @@ import pytest
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli.api import qc
 from wgsextract_cli.api._runtime import CommandFailed
+from wgsextract_cli.commands.qc import segments
+from wgsextract_cli.core.genetic_map import GeneticMap, parse_genetic_map
 from wgsextract_cli.main import main
 
 HEADER_23ANDME = (
@@ -110,10 +112,11 @@ def test_planted_segments_are_recovered_exactly(tmp_path: Path) -> None:
     assert int(half["half"]) > 0
     assert int(full["half"]) == int(full["mismatch"]) == 0
     assert summary["segment_total_mb"] == 20.0
-    # Each chromosome's genetic length (286.28 and 268.84 cM) spread evenly
-    # over its GRCh37 bases.
-    assert float(half["length_cm"]) == pytest.approx(286.28 * 12e6 / 249_250_621)
-    assert float(full["length_cm"]) == pytest.approx(268.84 * 8e6 / 243_199_373)
+    # deCODE's mean of the maternal and paternal rates over these windows,
+    # against 13.78 and 8.84 cM at an even rate.
+    assert summary["cm_model"] == "map"
+    assert float(half["length_cm"]) == pytest.approx(24.04, abs=0.01)
+    assert float(full["length_cm"]) == pytest.approx(9.78, abs=0.01)
     assert summary["segment_total_cm"] == pytest.approx(
         float(half["length_cm"]) + float(full["length_cm"])
     )
@@ -171,7 +174,7 @@ def marker_run(genotype: str) -> Genotypes:
 
 
 def small_run(
-    tmp_path: Path, a: Path, b: Path, **settings: float | Path | None
+    tmp_path: Path, a: Path, b: Path, **settings: float | str | Path | None
 ) -> tuple[dict[str, Any], list[dict[str, str]]]:
     defaults: dict[str, Any] = {"min_snps": 4, "min_mb": 0.2, "hard_match_snps": 2}
     outdir = tmp_path / "out"
@@ -207,20 +210,75 @@ def test_uncertain_microarray_calls_are_unknown(tmp_path: Path) -> None:
     assert summary["mismatches"] == 0
 
 
-@pytest.mark.parametrize("min_cm,found", [(1.1, 1), (1.2, 0)])
-def test_min_cm_replaces_the_default_length(
-    tmp_path: Path, min_cm: float, found: int
+def use_genetic_map(monkeypatch: pytest.MonkeyPatch, text: str | None) -> None:
+    def load(build: str | None) -> GeneticMap | None:
+        return None if text is None else parse_genetic_map(text, str(build))
+
+    monkeypatch.setattr(segments, "bundled_genetic_map", load)
+
+
+# Nothing before 0.2 Mb, 6 cM over the next 0.6 Mb, then a slow stretch.
+SMALL_MAP = """\
+# comment
+chromosome\tposition\tcm
+1\t200000\t1.5
+1\t800000\t7.5
+1\t2000000\t8.1
+"""
+
+
+@pytest.mark.parametrize(
+    "cm_model,length_cm,min_cm,found",
+    [
+        # 6 cM, then 0.2 Mb at 0.5 cM/Mb.
+        (None, 6.1, 6.0, 1),
+        ("map", 6.1, 6.2, 0),
+        # Chromosome 1's 286.28 cM spread evenly over its GRCh37 bases.
+        ("linear", 286.28e6 / 249_250_621, 1.1, 1),
+        ("linear", 286.28e6 / 249_250_621, 1.2, 0),
+    ],
+)
+def test_min_cm_uses_the_chosen_model_and_replaces_the_default_length(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cm_model: str | None,
+    length_cm: float,
+    min_cm: float,
+    found: int,
 ) -> None:
-    # 1 Mb of chromosome 1 is about 1.15 cM, far below the default 6 Mb.
+    use_genetic_map(monkeypatch, SMALL_MAP)
     summary, rows = small_run(
         tmp_path,
         write_23andme(tmp_path / "a.txt", marker_run("AG")),
         write_23andme(tmp_path / "b.txt", marker_run("AA")),
         min_mb=None,
         min_cm=min_cm,
+        cm_model=cm_model,
     )
     assert len(rows) == found
+    if rows:
+        # The first 1 Mb of chromosome 1, far below the default 6 Mb.
+        assert float(rows[0]["length_cm"]) == pytest.approx(length_cm)
+    assert summary["cm_model"] == (cm_model or "map")
+    assert (summary["genetic_map"] is None) == (cm_model == "linear")
     assert summary["thresholds"]["min_mb"] is None
+
+
+@pytest.mark.parametrize(
+    "text", [None, SMALL_MAP.replace("\n1\t", "\n2\t")], ids=["no map", "partial"]
+)
+def test_linear_cm_when_no_map_covers_the_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str | None
+) -> None:
+    use_genetic_map(monkeypatch, text)
+    a = write_23andme(tmp_path / "a.txt", marker_run("AG"))
+    b = write_23andme(tmp_path / "b.txt", marker_run("AA"))
+    summary, (row,) = small_run(tmp_path, a, b)
+    assert summary["cm_model"] == "linear"
+    assert summary["genetic_map"] is None
+    assert float(row["length_cm"]) == pytest.approx(286.28e6 / 249_250_621)
+    with pytest.raises(CommandFailed, match="No genetic map is bundled for build hg19"):
+        small_run(tmp_path, a, b, cm_model="map")
 
 
 def write_vcf(path: Path, genotype: str | None, ref: str = "A", alt: str = "G") -> Path:

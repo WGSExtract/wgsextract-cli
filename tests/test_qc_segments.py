@@ -17,6 +17,7 @@ from wgsextract_cli.commands.ancestry import _relate_vcf
 from wgsextract_cli.commands.qc import segments as segments_command
 from wgsextract_cli.commands.qc.segments import (
     Block,
+    LengthCm,
     Segment,
     assign_blocks,
     compare_sites,
@@ -378,6 +379,7 @@ def test_filled_inputs_mask_unresolved_present_records(
         settings: qc.QcSegmentsParams,
         *,
         varying_only: bool,
+        length_cm_of: LengthCm,
     ) -> tuple[list[Block], list[Segment]]:
         assert not varying_only
         assert ("1", 10000) not in calls_a

@@ -1031,6 +1031,8 @@
 "next.data.choice.cat" = "Katze"  # i18n-source-hash:cebe54c7
 "next.data.choice.ccs" = "PacBio HiFi (CCS)"  # i18n-ignore
 "next.data.choice.clade-finder-scoring" = "Clade Finder-style scoring (independent implementation; formula documented here; not a parity claim with YSEQ's tool)"  # i18n-ignore
+"next.data.choice.cm-even-rate" = "Gleichmäßig über jedes Chromosom"  # i18n-source-hash:619fea0a
+"next.data.choice.cm-genetic-map" = "Genetische Karte"  # i18n-source-hash:bc99a711
 "next.data.choice.cnvpytor" = "CNVpytor"  # i18n-ignore
 "next.data.choice.concordance" = "Konkordanz"  # i18n-source-hash:cac0151d
 "next.data.choice.corrected" = "Vorwärtsstrang (korrigiert)"  # i18n-source-hash:11d3bccd
@@ -1499,6 +1501,7 @@
 "next.data.field.save-answers" = "Versionsantwort-Datei speichern"  # i18n-source-hash:5bc093e4
 "next.data.field.seed" = "Zufalls-Startwert"  # i18n-source-hash:e83bff08
 "next.data.field.segments-block-size" = "Blockbreite in Basen"  # i18n-source-hash:9f06fe5d
+"next.data.field.segments-cm-model" = "Methode zur cM-Schätzung"  # i18n-source-hash:3cda93f2
 "next.data.field.segments-hard-match-snps" = "Übereinstimmungen für einen festen gemeinsamen Block"  # i18n-source-hash:e223b8a5
 "next.data.field.segments-hard-mismatch-rate" = "Fehlpaarungsanteil eines festen nicht gemeinsamen Blocks"  # i18n-source-hash:430cd105
 "next.data.field.segments-hard-mismatch-snps" = "Gegensätzliche Homozygote für einen festen nicht gemeinsamen Block"  # i18n-source-hash:1bbd7d4f

@@ -284,6 +284,12 @@ const contextualChoiceLabels: Readonly<Record<string, Readonly<Record<string, Re
       "clade-finder": "next.data.choice.clade-finder-scoring",
     },
   },
+  "qc/segments": {
+    cm_model: {
+      map: "next.data.choice.cm-genetic-map",
+      linear: "next.data.choice.cm-even-rate",
+    },
+  },
   "qc/vcf": {
     engine: {
       bcftools: "next.data.choice.bcftools-stats",

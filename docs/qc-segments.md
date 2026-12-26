@@ -99,11 +99,45 @@ cannot extend its endpoints or bypass the maximum called-site gap.
 
 ## Lengths in cM
 
-`length_cm` spreads each chromosome's sex-averaged genetic length evenly over
-its bases (`cm_model` is `linear`). Real recombination is uneven, so a
-segment's true length can differ noticeably, most of all near chromosome ends
-and centromeres. Treat it as an estimate, and don't compare it closely with a
-testing company's figure. Genetic maps are follow-up work in
+`--cm-model` chooses how `length_cm` is estimated. `summary.json` records the
+choice in `cm_model` and the map's source in `genetic_map`.
+
+| Model | cM estimate | Used by default for |
+| --- | --- | --- |
+| `map` | A genetic map bundled with WGS Extract | GRCh37, GRCh38 and T2T-CHM13v2.0 |
+| `linear` | Each chromosome's genetic length spread evenly over its bases | Builds without a bundled map, such as build 36 VCFs; the command says so |
+
+Recombination is uneven: high near most chromosome ends, low around
+centromeres. The map accounts for that, so the same number of megabases can be
+worth several times more cM in one place than another. `--cm-model map` stops
+with an error if no map covers the build, instead of falling back.
+
+The map averages the maternal and paternal crossover rates that deCODE genetics
+measured in Icelandic families
+([Halldórsson et al. 2019](https://doi.org/10.1126/science.aau1043)), as released
+with [Pálsson et al. 2025](https://doi.org/10.1038/s41586-024-08450-5) on
+[Zenodo](https://doi.org/10.5281/zenodo.14025565) under CC BY 4.0. It totals
+about 3,460 cM over the autosomes. Its limits:
+
+- Rates are averages over 1 Mb windows, so hot spots within a window are
+  smoothed out. This matters most for segments of a few Mb.
+- It is measured on GRCh38. The GRCh37 and CHM13 versions are lifted from it;
+  each inversion or unaligned stretch is crossed at an even rate.
+- Up to 0.5 Mb at the end of a chromosome can lack a rate, and adds 0 cM.
+- Testing companies use their own maps and segment rules, so their totals
+  differ. Men and women also recombine at different rates.
+
+On the GIAB files [described below](#with-a-microarray-file), written at 23andMe v4
+and AncestryDNA v2 markers, a parent and child share about 3,445 cM with the map
+and 3,275 cM with the even rate. The 10 Mb that HG006 and HG007 match on
+chromosome 3 is 4.4 cM with the map and 11.3 cM without. Over random 10 Mb
+stretches of GRCh38, the map's median difference from
+[GLIMPSE's map](https://github.com/odelaneau/GLIMPSE) is 0.6 cM, against 3.0 cM
+for the even rate.
+
+The [asset's README](../src/wgsextract_cli/assets/genetic_map/README.md) lists
+every change made to the source. X chromosome segments, separate fully identical
+totals and relationship ranges are follow-up work in
 [#2162, genetic-map cM](https://github.com/WGSExtract/wgsextract-cli/issues/2162).
 
 Segments are kept by physical length unless you give `--min-cm`, which then
@@ -118,7 +152,8 @@ listed by `qc segments --help-all`.
 | --- | --- | --- |
 | `--min-snps` | 100 | Chromato's described default; require jointly called SNPs as well as length. |
 | `--min-mb` | 6; none with `--min-cm` | Added here as a physical minimum; does not mean Chromato's 6 cM. |
-| `--min-cm` | none | Minimum linear cM estimate. |
+| `--min-cm` | none | Minimum estimated cM under the chosen model. |
+| `--cm-model` | `map`, or `linear` without a bundled map | See [Lengths in cM](#lengths-in-cm). |
 | `--block-size` | 100000 bases; set from marker density with a microarray file | Chromato's described default comparison scale. |
 | `--max-gap` | 500000 bases, or the block size if larger | Added here to avoid joining long uncalled stretches. |
 | `--hard-match-snps` | 100; 30 that vary within the pair with a microarray file | Chromato's described default matching evidence for an anchor. |
@@ -182,7 +217,7 @@ or earlier comparisons. Standard `--json` and `--result-card` options apply.
   first/last jointly called site, assigned state and uninformative matches.
   Empty panel blocks are not emitted. Unknown-only blocks remain visible.
 - `summary.json`: the exact sums of segment rows in `segment_total_mb` and
-  `segment_total_cm`, call totals over the compared sites, each VCF's `filled`,
+  `segment_total_cm`, the cM model, call totals over the compared sites, each VCF's `filled`,
   `variants_only` and `ratio`, each microarray file's build and its evidence,
   uninformative match, panel REF disagreement and unresolved allele counts,
   the block size used, threshold settings and a separately labelled figure.

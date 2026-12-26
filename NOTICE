@@ -182,6 +182,14 @@ Copyright The Author(s) 2022, CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/). The BED header gives the
 coordinate source and describes the row selection and coordinate conversion.
 
+The genetic map in assets/genetic_map is adapted from deCODE genetics' crossover
+rates in the data release of Palsson et al., Complete human recombination maps,
+Nature 639, 700-707 (2025), https://doi.org/10.5281/zenodo.14025565, CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). The rates come from Halldorsson
+et al., Science 363, eaau1043 (2019). They were averaged over both sexes, summed
+to cumulative centimorgans and lifted to GRCh37 and T2T-CHM13v2.0 with the
+Ensembl and T2T consortium chains; the folder's README.md lists every change.
+
 Extended Y-STR subset
 ---------------------
 The opt-in extended Y-STR additions derive from HipSTR-references at commit

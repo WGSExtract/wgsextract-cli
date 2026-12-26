@@ -4,7 +4,7 @@ from . import _VCF_IN, CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
     "qc segments": _h(
-        "segments.tsv, blocks.tsv.gz and summary.json in a separate run folder; lengths in Mb with a linear cM estimate.",
+        "segments.tsv, blocks.tsv.gz and summary.json in a separate run folder; lengths in Mb and genetic-map cM.",
         "wgsextract qc segments --input a_23andMe.txt --input2 b_AncestryDNA.zip",
         "wgsextract qc segments --input a.vcf.gz --input2 b.vcf.gz --sites panel.vcf.gz",
         "wgsextract qc segments --input a_23andMe.txt --input2 b.vcf.gz --sites panel.vcf.gz --min-cm 7",
