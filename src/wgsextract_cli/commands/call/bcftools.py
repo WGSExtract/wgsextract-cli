@@ -10,6 +10,7 @@ from wgsextract_cli.commands.call.contig_calling import (
     call_small_variants,
     calling_contigs,
     calling_jobs,
+    fitting_workers,
     populated_contigs,
 )
 from wgsextract_cli.commands.call.setup import record_variants, setup_caller
@@ -113,6 +114,11 @@ def run_small_variants(
     contigs = calling_contigs(input_file, ref, threads, region, parallel)
     # One bcftools stream uses one core however many threads were given (#583).
     _, workers = calling_jobs(contigs, threads)
+    fitting = fitting_workers(contigs, workers)
+    memory_workers = fitting if fitting < workers else None
+    workers = fitting
+    if memory_workers == 1:
+        contigs, workers = {}, 0
 
     from wgsextract_cli.commands.vcf._naming import vcf_output_name
 
@@ -182,7 +188,7 @@ def run_small_variants(
             output_dir=outdir,
             temp_dir=scratch_parent(outdir),
             reference=ref,
-            threads=threads,
+            threads=str(workers or 1) if contigs else threads,
             reads=(
                 indexed_read_count(input_file, threads)
                 if Path(input_file).suffix.lower() == ".bam"
@@ -224,7 +230,12 @@ def run_small_variants(
     gvcf = params.reference_evidence == "gvcf"
     gvcf_contigs = populated_contigs(input_file, ref) if gvcf and not region else {}
     access: AccessPattern
-    if (variants and workers > 1) or (int(threads) > 1 and len(gvcf_contigs) > 1):
+    gvcf_workers = min(int(threads), len(gvcf_contigs))
+    if memory_workers is None:
+        gvcf_workers = fitting_workers(gvcf_contigs, gvcf_workers)
+    else:
+        gvcf_workers = min(gvcf_workers, memory_workers)
+    if (variants and workers > 1) or gvcf_workers > 1:
         access = "concurrent-regions"
     elif multi_pass or (variants and gvcf):
         access = "multi-pass"
@@ -301,6 +312,7 @@ def run_small_variants(
                     indels=indels,
                     baq=bool(params.baq),
                     contigs=contigs,
+                    workers=workers,
                     environment=environment,
                     tool_ref=tool_ref,
                 )
@@ -334,6 +346,7 @@ def run_small_variants(
                 environment=environment,
                 original_paths=originals,
                 contigs=gvcf_contigs,
+                workers=gvcf_workers,
                 tool_ref=tool_ref,
                 source_path=input_file,
             )

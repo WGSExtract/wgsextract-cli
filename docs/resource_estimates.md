@@ -1280,11 +1280,15 @@ also applies.
   and the other two to caller staging, combined when they share a filesystem.
   GenotypeGVCFs runs after HaplotypeCaller, within its memory.
 - Sort RAM is threads × `--memory` plus 25% and 256 MiB overhead; conversion
-  allows 64 MiB per codec thread plus 256 MiB overhead. bcftools allows 1 GiB per
-  active contig worker plus 256 MiB. With more than one thread, contigs
+  allows 64 MiB per codec thread plus 256 MiB overhead. bcftools allows
+  256 MiB per active contig worker plus the sequences of the largest contigs
+  that can be open together, plus 256 MiB
+  ([measurements](memory-profile-16gb.md#bcftools-workers-and-contig-size)).
+  Without a reference index it allows 1 GiB per worker. With more than one thread, contigs
   are called in parallel workers by default (`--no-parallel`, `parallel=False`
-  in the API, calls them in one stream), capped by reference contig count and
-  one worker for an explicit region. GATK uses a **6 GiB
+  in the API, calls them in one stream), capped by reference contig count,
+  the RAM available when calling starts, and one worker for an explicit
+  region. GATK uses a **6 GiB
   heuristic per worker**, not a claim about its Java heap limit. The opt-in
   `call small --caller gatk --scatter` flow-mode path selects at most `--threads` workers and
   one worker per 6 GiB of currently available physical RAM, then supplies that
@@ -1298,13 +1302,12 @@ also applies.
 
 The [Linux allocator comparison](hardware.md#bcftools-with-mimalloc)
 ([#966, bcftools allocator measurements](https://github.com/WGSExtract/wgsextract-cli/issues/966))
-does not change these budgets. On a 1.560% HG002 30× coordinate slice with
+set part of the margin in this budget. On a 1.560% HG002 30× coordinate slice with
 two workers, largest-child peak RSS was 284/286 MiB for SNP/indel calling
 with glibc, versus 318/340 MiB with mimalloc. Across the slice and whole
 fake-genome runs, sampled concurrent pipeline RSS stayed below 0.91 GiB
 and sampled temporary-plus-output disk below 8.6 MiB. These are small-input
-observations, not whole-genome bounds or grounds for reducing the conservative
-1-GiB-per-worker allowance. Neither caller reached the 5% median speedup
+observations, not whole-genome bounds. Neither caller reached the 5% median speedup
 gate; Linux retains the system allocator.
 
 The [native CUDA PairHMM measurement](hardware.md#experimental-native-cuda-pairhmm-for-gatk)

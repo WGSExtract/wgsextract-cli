@@ -648,6 +648,47 @@ def test_disk_fallback_grows_with_input_bytes_for_the_same_reference(tmp_path, s
     assert large.resources[0].estimated_bytes == small.resources[0].estimated_bytes
 
 
+_HS38_AUTOSOMES = (
+    248956422, 242193529, 198295559, 190214555, 181538259, 170805979, 159345973,
+    145138636, 138394717, 133797422, 135086622, 133275309, 114364328, 107043718,
+    101991189, 90338345, 83257441, 80373285, 58617616, 64444167, 46709983, 50818468,
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("available_gib", "status", "fits"),
+    [(8, "OK", 8), (3, "OK", 6), (0.5, "LOW", 1)],
+)
+def test_bcftools_ram_follows_contig_size_and_fits_the_ram_available(
+    tmp_path, source, available_gib, status, fits
+):
+    reference = tmp_path / "hs38.fa"
+    contigs = {f"chr{i}": size for i, size in enumerate(_HS38_AUTOSOMES, 1)}
+    Path(f"{reference}.fai").write_text(
+        "".join(f"{name}\t{size}\t0\t60\t61\n" for name, size in contigs.items()),
+        encoding="utf-8",
+    )
+    estimate = resources.estimate_resources(
+        "snp",
+        input_paths=[str(source)],
+        output_dir=str(tmp_path),
+        reference=str(reference),
+        threads="8",
+        parallel=True,
+        available_ram=int(available_gib * GIB),
+    )
+    memory = estimate.resources[0]
+    assert memory.status == status
+    # Measured for #2976: each worker's sequence plus up to 138 MiB.
+    measured = sum(_HS38_AUTOSOMES[:fits]) + fits * 138 * 1024**2
+    assert memory.components["callers"] >= measured
+    # One stream crosses from chr1 into chr2 with both sequences loaded.
+    assert memory.components["callers"] >= sum(_HS38_AUTOSOMES[:2]) + 51 * 1024**2
+    if fits > 1:
+        allowance = sum(_HS38_AUTOSOMES[:fits]) + fits * GIB // 4
+        assert memory.components["callers"] == allowance
+
+
 def test_variant_worker_memory_and_regional_gatk_conversion(tmp_path, source):
     reference = tmp_path / "ref.fa"
     reference.write_text(">chr1\nA\n", encoding="utf-8")
@@ -659,11 +700,13 @@ def test_variant_worker_memory_and_regional_gatk_conversion(tmp_path, source):
         "threads": "6",
     }
     serial = resources.estimate_resources("snp", **options)
-    full = resources.estimate_resources("snp", **options, parallel=True)
+    full = resources.estimate_resources(
+        "snp", **options, parallel=True, available_ram=GIB
+    )
     region = resources.estimate_resources("indel", **options, region="chr1:1-10")
-    assert full.resources[0].components["callers"] == 2 * GIB
-    assert serial.resources[0].components["callers"] == GIB
-    assert region.resources[0].components["callers"] == GIB
+    assert full.resources[0].components["callers"] == GIB // 2 + 20
+    assert serial.resources[0].components["callers"] == GIB // 4 + 20
+    assert region.resources[0].components["callers"] == GIB // 4 + 20
     gatk = resources.estimate_resources("gatk", **options, region="chr1:1-10")
     assert gatk.resources[1].components["regional_bam"] > 0
     assert any("whole input" in note for note in gatk.notes)

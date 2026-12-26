@@ -207,6 +207,7 @@ def estimate_resources(
             region=region,
             parallel=parallel,
             bcftools_contigs=bcftools_contigs,
+            available_memory=available_memory,
             alignment_header=alignment_header,
             disk_reads=disk_reads,
             reference_evidence=reference_evidence,
