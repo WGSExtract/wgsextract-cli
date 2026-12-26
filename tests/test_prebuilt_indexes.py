@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import random
+import re
 import struct
 import subprocess
 import tarfile
@@ -1262,7 +1263,7 @@ def test_publish_preserves_existing_release_asset_checksums_in_sha256sums(
 
 @needs_htslib
 def test_validate_sidecars_rejects_gzi_with_wrong_uncompressed_offset(
-    tmp_path: Path,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     fasta = tmp_path / "multi.fa.gz"
     _make_bgzf_fasta(fasta, large=True)
@@ -1312,9 +1313,9 @@ def test_validate_sidecars_rejects_gzi_with_wrong_uncompressed_offset(
     target_fasta.write_bytes(fasta.read_bytes())
     fasta_sha = hashlib.sha256(target_fasta.read_bytes()).hexdigest()
 
-    with serving({f"/{tampered_bundle.name}": bundle_bytes}) as server:
+    with serving(files={tampered_bundle.name: bundle_bytes}) as server:
         pin = prebuilt_indexes.SidecarBundlePin(
-            url=f"{server.url}/{tampered_bundle.name}",
+            url=server.url_for(tampered_bundle.name),
             sha256=bundle_sha,
             fasta_sha256=fasta_sha,
             final=target_fasta.name,
@@ -1325,6 +1326,7 @@ def test_validate_sidecars_rejects_gzi_with_wrong_uncompressed_offset(
                 str(target_fasta), pin, downloader=rp.download_file
             )
 
+    assert re.search(r"\.gzi entry 0 mismatch", caplog.text), caplog.text
     assert not Path(f"{target_fasta}.fai").exists()
     assert not Path(f"{target_fasta}.gzi").exists()
     assert not Path(reference_dict_path(target_fasta)).exists()
@@ -1440,7 +1442,7 @@ def test_build_prebuilt_indexes_data_catalog_fragment_validates_with_data_catalo
 
 @needs_htslib
 def test_validate_sidecars_rejects_fai_with_shifted_offset_or_bad_geometry(
-    tmp_path: Path,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     fasta = tmp_path / "geom.fa.gz"
     _make_bgzf_fasta(fasta, large=True)
@@ -1507,9 +1509,9 @@ def test_validate_sidecars_rejects_fai_with_shifted_offset_or_bad_geometry(
     target_fasta.write_bytes(fasta.read_bytes())
     fasta_sha = hashlib.sha256(target_fasta.read_bytes()).hexdigest()
 
-    with serving({f"/{shifted_bundle.name}": bundle_bytes}) as server:
+    with serving(files={shifted_bundle.name: bundle_bytes}) as server:
         pin = prebuilt_indexes.SidecarBundlePin(
-            url=f"{server.url}/{shifted_bundle.name}",
+            url=server.url_for(shifted_bundle.name),
             sha256=bundle_sha,
             fasta_sha256=fasta_sha,
             final=target_fasta.name,
@@ -1520,6 +1522,7 @@ def test_validate_sidecars_rejects_fai_with_shifted_offset_or_bad_geometry(
                 str(target_fasta), pin, downloader=rp.download_file
             )
 
+    assert re.search(r"FASTA header", caplog.text), caplog.text
     assert not Path(f"{target_fasta}.fai").exists()
     assert not Path(f"{target_fasta}.gzi").exists()
     assert not Path(reference_dict_path(target_fasta)).exists()
@@ -1653,7 +1656,9 @@ def test_prebuilt_lookup_uses_state_catalog_fallback_and_zero_padded_app_version
 
 
 @needs_htslib
-def test_validate_sidecars_rejects_reordered_dict_contigs(tmp_path: Path) -> None:
+def test_validate_sidecars_rejects_reordered_dict_contigs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     fasta = tmp_path / "order.fa.gz"
     _make_bgzf_fasta(fasta, large=True)
     samtools = get_tool_path("samtools") or "samtools"
@@ -1694,9 +1699,9 @@ def test_validate_sidecars_rejects_reordered_dict_contigs(tmp_path: Path) -> Non
     target_fasta.write_bytes(fasta.read_bytes())
     fasta_sha = hashlib.sha256(target_fasta.read_bytes()).hexdigest()
 
-    with serving({f"/{reordered_bundle.name}": bundle_bytes}) as server:
+    with serving(files={reordered_bundle.name: bundle_bytes}) as server:
         pin = prebuilt_indexes.SidecarBundlePin(
-            url=f"{server.url}/{reordered_bundle.name}",
+            url=server.url_for(reordered_bundle.name),
             sha256=bundle_sha,
             fasta_sha256=fasta_sha,
             final=target_fasta.name,
@@ -1707,6 +1712,7 @@ def test_validate_sidecars_rejects_reordered_dict_contigs(tmp_path: Path) -> Non
                 str(target_fasta), pin, downloader=rp.download_file
             )
 
+    assert re.search(r"\.dict sidecar contigs do not match", caplog.text), caplog.text
     assert not Path(f"{target_fasta}.fai").exists()
     assert not Path(f"{target_fasta}.gzi").exists()
     assert not Path(reference_dict_path(target_fasta)).exists()
