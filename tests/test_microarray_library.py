@@ -191,6 +191,10 @@ def test_microarray_calls_the_chip_markers_on_the_bootstrap_target(
     # Real subprocess contract: proves config loading and kit output across a process boundary.
     library = tmp_path / "reference"
     shutil.copytree(_library_inputs.bootstrapped, library)
+    # The old target builder required a Build 36 chain even for this GRCh37 kit.
+    (library / "microarray/raw_file_templates/body/FTDNA_V1_Affy.csv").write_text(
+        "rs9001,1,4000\n", encoding="utf-8"
+    )
     fasta = library / "genomes" / "hg19.fa"
     outdir = tmp_path / "out"
 
