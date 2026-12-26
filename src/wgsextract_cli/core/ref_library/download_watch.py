@@ -123,6 +123,13 @@ def _flush_mapped_writes(fd: int, size: int) -> None:
     os.fsync(fd)
 
 
+def flush_mapped_writes(path: Path | str, device: int, inode: int) -> os.stat_result:
+    """Return macOS file times after writing back dirty pages of this inode."""
+    with _watch_target(path, device, inode) as fd:
+        _flush_mapped_writes(fd, os.fstat(fd).st_size)
+        return os.fstat(fd)
+
+
 def _times_settled(mtime_ns: int) -> bool:
     """Whether any write from now on must give the file a different time.
 
@@ -140,13 +147,7 @@ def _watch_macos_writes(
     if sys.platform != "darwin" or int(os.uname().release.split(".")[0]) < 25:
         return None
 
-    def flushed_state() -> tuple[int, ...]:
-        with _watch_target(path, device, inode) as fd:
-            _flush_mapped_writes(fd, os.fstat(fd).st_size)
-            return file_state(fd)
-
-    def file_state(fd: int) -> tuple[int, ...]:
-        info = os.fstat(fd)
+    def file_state(info: os.stat_result) -> tuple[int, ...]:
         return (
             info.st_dev,
             info.st_ino,
@@ -175,8 +176,8 @@ def _watch_macos_writes(
             | select.KQ_NOTE_REVOKE,
         )
         queue.control([events], 0)
-        before = flushed_state()
-        if file_state(watched) != before or not _times_settled(before[3]):
+        before = file_state(flush_mapped_writes(path, device, inode))
+        if file_state(os.fstat(watched)) != before or not _times_settled(before[3]):
             return None
         # Hashing has not started, so it reads whatever these events describe.
         queue.control([], 1, 0)
@@ -185,13 +186,13 @@ def _watch_macos_writes(
 
     def dirty() -> bool:
         try:
-            current = flushed_state()
+            current = file_state(flush_mapped_writes(path, device, inode))
         except (FileNotFoundError, WatchTargetChanged):
             return True
         # Poll last: an event reveals a write whose time was then restored.
         return (
             current != before
-            or file_state(watched) != before
+            or file_state(os.fstat(watched)) != before
             or bool(queue.control([], 1, 0))
         )
 

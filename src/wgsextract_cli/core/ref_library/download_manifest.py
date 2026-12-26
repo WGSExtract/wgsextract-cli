@@ -34,6 +34,7 @@ from wgsextract_cli.core.paths import (
 )
 from wgsextract_cli.core.ref_library.download_watch import (
     can_reuse_watched,
+    flush_mapped_writes,
     watch_writes,
 )
 from wgsextract_cli.core.results import warn
@@ -167,14 +168,26 @@ def digest_cache_key(path: Path) -> DigestCacheKey | None:
     )
 
 
-def _digest_reusable(key: DigestCacheKey) -> bool:
-    """Whether the key must change when the file does, so its digest may be kept.
-
-    FAT, network and unknown file systems can keep one time for seconds, and
-    ext4 with small inodes keeps whole seconds only.
-    """
-    return _change_time_ns(key[6]) % 10**9 != 0 and reliable_change_times(
-        [Path(key[0])]
+def _verification_snapshot(path: Path) -> tuple[DigestCacheKey | None, bool]:
+    """Return the key and whether its times can be used without a watch."""
+    # Linux timestamps can miss a second write to an already dirty page, even
+    # after unmapping. Require both the writer lease probe and the close watch.
+    # Windows ChangeTime alone cannot rule out mapped writes either.
+    if sys.platform != "darwin" or not reliable_change_times([path]):
+        return digest_cache_key(path), False
+    try:
+        resolved = str(path.resolve())
+        before = os.stat(resolved)
+        if not stat.S_ISREG(before.st_mode) or is_cloud_offline(before):
+            return None, False
+        flushed = flush_mapped_writes(resolved, before.st_dev, before.st_ino)
+    except OSError:
+        return None, False
+    key = digest_cache_key(path)
+    return key, (
+        key is not None
+        and key[:3] == (resolved, flushed.st_dev, flushed.st_ino)
+        and key[6] % 10**9 != 0
     )
 
 
@@ -199,10 +212,10 @@ if hasattr(os, "register_at_fork"):
 def cached_file_sha256(
     dest: Path, cancel: CancelEvent | None, *, watched_only: bool = False
 ) -> str:
-    """Return ``dest``'s SHA-256, reusing a stat-validated in-memory entry.
+    """Return ``dest``'s SHA-256, reusing an entry only after checking for writes.
 
-    ``watched_only`` reuses only entries whose watch also rules out mapped
-    writes. File times alone can miss those, even on a reliable filesystem.
+    ``watched_only`` requires a write watch even when macOS can flush mapped
+    writes and check the resulting file times.
     """
     with reference_read(dest):
         lock = _HASH_LOCKS[hash(dest.resolve()) % len(_HASH_LOCKS)]
@@ -239,11 +252,10 @@ def _verify_snapshot(dest: Path, cancel: CancelEvent | None, watched_only: bool)
             raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
         with ExitStack() as resources:
             with reference_read(dest):
-                key = digest_cache_key(dest)
+                key, reliable = _verification_snapshot(dest)
                 if key is None:
                     before_stat = _try_stat(dest)
                 else:
-                    reliable = _digest_reusable(key)
                     with _DIGEST_CACHE_LOCK:
                         cached = _DIGEST_CACHE.pop(key[0], None)
                         if cached is not None:
@@ -280,7 +292,7 @@ def _verify_snapshot(dest: Path, cancel: CancelEvent | None, watched_only: bool)
                         return actual
                     changes += 1
                     continue
-                if digest_cache_key(dest) != key:
+                if _verification_snapshot(dest) != (key, reliable):
                     changes += 1
                     continue
                 if dirty is None and not reliable:
