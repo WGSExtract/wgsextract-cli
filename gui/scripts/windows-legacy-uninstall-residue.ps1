@@ -83,7 +83,14 @@ function Invoke-LegacyUninstallResidue {
 
     Invoke-Stage -Name "uninstall-and-check-legacy-residue" -ScriptBlock {
         Assert-Exists -Paths @((Join-Path $InstallDirectory "uninstall.exe"))
-        Invoke-Uninstaller -Scope "CurrentUser" -Directory $InstallDirectory
+        # The uninstaller's hook passes this to wgsextractd, which records what it kept and why.
+        $env:WGSEXTRACT_GUI_UNINSTALL_RESULT_FILE = $UninstallSummary
+        try {
+            Invoke-Uninstaller -Scope "CurrentUser" -Directory $InstallDirectory
+        }
+        finally {
+            Remove-Item Env:WGSEXTRACT_GUI_UNINSTALL_RESULT_FILE -ErrorAction SilentlyContinue
+        }
         # A failed uninstall must remain visible; no cleanup runs before or after these assertions.
         Assert-Exists -Paths @($workspaceMarker)
         if ([IO.File]::ReadAllText($workspaceMarker) -cne $workspaceMarkerText) { throw "Users workspace marker changed." }
