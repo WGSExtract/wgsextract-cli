@@ -1210,12 +1210,23 @@ for HG002 matched `native/bench/expected.tsv`, both on chr20 and on the
 500,000-pair chr1–3 benchmark. The runs used the existing BWA-MEM2 index
 format, `-t 2` and `-K 10000000`; evidence is under `out/3075/`.
 
-This extends the December 24 Linux x64 comparison. Run the existing
-Linux x64 and ARM64 `Linux bwa-mem3 parity` workflow on this lock before
-adoption. The Intel macOS builds both reported their version under
-Rosetta, but mapping requires an AVX2-capable host. The 0.19 release
-changes methylation MAPQ when `--meth` is used; WGS Extract does not
-select that mode or use the new index layouts.
+Native Linux ARM64 (glibc 2.43) also matched the Apple Silicon SAM hashes
+for every synthetic ALT test and the full chr20 fixture. On chr1–3
+(500,000 HG002 pairs), the two Linux builds matched 1,000,963 ordered
+records in each compatibility mode and default mode, and 999,887 in
+`--fast` mode, excluding `@PG`. The non-fast hashes matched the fixture
+oracles. Both builds again failed the same reference-start assertion;
+the routing gate is unchanged. The chr1–3 run peaked at 2.68 GiB
+resident memory. The hs38 index alone is 9.38 GiB on disk, too large
+for the host's available memory budget.
+
+The December 24 Linux x64 comparison used single-end chrM reads. Full
+paired-data parity on x64 and ARM64 (hs38, 5 million HG002 pairs) remains
+for the existing `Linux bwa-mem3 parity` workflow; x64 startup on glibc
+2.44 has not been verified here. The Intel macOS builds both reported
+their version under Rosetta, but mapping requires an AVX2-capable host.
+The 0.19 release changes methylation MAPQ when `--meth` is used; WGS
+Extract does not select that mode or use the new index layouts.
 
 **SOTA-4. Qualification benchmarks.** M. Validation cites GIAB v4.2.1 only
 (`docs/hardware.md:832-848`). Add the GIAB X/Y benchmark, which tests the
