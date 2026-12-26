@@ -471,9 +471,14 @@ class StepJournal:
         return item
 
     def _key(self, step: Step, tools: Mapping[str, str | None]) -> str:
+        from wgsextract_cli.core.accession_scope import reads_differently
+
+        workflow = self.workflow
         # Another input's names can change how a step reads its own files.
-        shared = execution_context.current().share_measurements
-        workflow = self.workflow if shared else f"{self.workflow} without accessions"
+        if not execution_context.current().share_measurements or reads_differently(
+            Path(path) for path in step.inputs.values() if path is not None
+        ):
+            workflow += " without accessions"
         return step_key(
             workflow, step.name, step.version, _json_mapping(step.params), tools
         )

@@ -12,6 +12,7 @@ import gzip
 import logging
 import re
 import struct
+import zlib
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -33,22 +34,33 @@ def accession_scope(
     arguments: Mapping[str, object],
 ) -> AbstractContextManager[object]:
     """Run a command with accession names on only if all the files among its
-    ``arguments`` allow it. A nested command can only turn them off."""
+    ``arguments`` allow it, and the command that started it, if any."""
     named = [n for n in (list(contig_names(p)) for p in _files(arguments)) if n]
-    allowed = execution_context.current().accession_names and all(
-        map(accession_names_usable, named)
+    context = execution_context.current()
+    allowed = (
+        context.accession_names
+        and not arguments.get("_no_accession_names")
+        and all(map(accession_names_usable, named))
     )
     # Such a file alone would be read by its accessions, so what this run
     # measures in it must not be stored for other runs, nor theirs reused.
-    misread = not allowed and any(
-        accession_names_usable(names) and any(map(is_primary_accession, names))
-        for names in named
-    )
-    context = execution_context.current()
+    misread = not allowed and any(map(_names_by_accession, named))
     return execution_context.bound(
         accession_names=allowed,
         share_measurements=context.share_measurements and not misread,
     )
+
+
+def reads_differently(paths: Iterable[Path]) -> bool:
+    """Whether this run, with accession names off, reads any of these files
+    otherwise than a run of its own would."""
+    if execution_context.current().accession_names:
+        return False
+    return any(_names_by_accession(list(contig_names(path))) for path in paths)
+
+
+def _names_by_accession(names: list[str]) -> bool:
+    return accession_names_usable(names) and any(map(is_primary_accession, names))
 
 
 def _files(arguments: Mapping[str, object]) -> Iterator[Path]:
@@ -126,7 +138,10 @@ def _contig_names(path: Path) -> Iterable[str]:
         kind = "bcf" if name.endswith(".bcf") else "vcf"
         declared = vcf_header_chromosomes(read_header(path, kind) or "")
         # The header need not declare every contig its records use.
-        return [*declared, *_indexed_names(path)]
+        try:
+            return [*declared, *_indexed_names(path)]
+        except (EOFError, OSError, ValueError, struct.error, zlib.error):
+            return declared  # a damaged index doesn't hide what the header says
     return ()
 
 

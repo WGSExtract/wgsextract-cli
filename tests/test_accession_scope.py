@@ -35,6 +35,7 @@ GRCH38 = ["NC_000001.11", "NC_000023.11", "NC_012920.1"]
         (["NC_000001.11", "NC_001807.4"], False),
         (["NC_000001.11", "CP068254.1"], False),
         (["NC_012920.1"], False),
+        (["chr1", "CP086568.1"], False),  # HG002's chrX
     ],
 )
 def test_a_file_uses_accessions_throughout_or_not_at_all(names, usable):
@@ -274,5 +275,39 @@ def test_a_step_is_not_resumed_when_its_input_is_read_differently(tmp_path):
             return decision.run
 
     both = {"input": uniform, "extra": mixed}
-    runs = [reran(a) for a in (both, both, {"input": uniform}, {"input": uniform})]
-    assert runs == [True, False, True, False]
+    alone = {"input": uniform}
+    # The last run knows of its input only from the step, as with a file list.
+    runs = [reran(a) for a in (both, both, alone, alone, {"extra": mixed})]
+    assert runs == [True, False, True, False, True]
+
+
+def test_a_damaged_index_does_not_hide_the_declared_names(tmp_path):
+    vcf = _vcf(tmp_path / "a.vcf.gz", ["chr1", "NC_012920.1"])
+    good = _tbi(["chr1"])
+    for damaged in (b"", b"garbage", good[:20], gzip.compress(b"TBI\1")):
+        Path(f"{vcf}.tbi").write_bytes(damaged)
+        assert list(contig_names(vcf)) == ["chr1", "NC_012920.1"]
+
+
+def test_child_commands_inherit_the_decision(tmp_path):
+    from wgsextract_cli.cli.dispatch import _run_handler
+    from wgsextract_cli.cli.parser import build_parser
+    from wgsextract_cli.core.config import config_args
+
+    uniform = _vcf(tmp_path / "a.vcf", GRCH38)
+    mixed = _fasta(tmp_path / "ref.fa", ["chr1", "NC_012920.1"])
+    seen = []
+    for extra in ({}, {"ref": mixed}):
+        with accession_scope({"input": uniform, **extra}):
+            inherited = config_args()
+        args = build_parser()[0].parse_args(
+            [*inherited, "vcf", "index", "--vcf-input", str(uniform)]
+        )
+        args.func = lambda _args: seen.append(
+            (
+                c.accession_names_enabled(),
+                execution_context.current().share_measurements,
+            )
+        )
+        _run_handler(args)
+    assert seen == [(True, True), (False, False)]

@@ -719,11 +719,18 @@ def add_shared_arguments(
         help="Allow downloading this exact online-only reference file for this run (repeatable).",
     )
     # Internal flags let workflows and the desktop app read result documents
-    # without changing stdout, link child runs and carry server read scope.
+    # without changing stdout, link child runs, and carry server read scope
+    # and a parent run's refusal to read accessions as chromosomes.
     add("--result-file", dest="_result_file", metavar="PATH", help=argparse.SUPPRESS)
     add("--parent-run", dest="_parent_run", metavar="ID", help=argparse.SUPPRESS)
     add("--root-run", dest="_root_run", metavar="ID", help=argparse.SUPPRESS)
     add("--run-step", dest="_run_step", metavar="STEP", help=argparse.SUPPRESS)
+    add(
+        "--no-accession-names",
+        dest="_no_accession_names",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
     add("--read-scope", dest="_read_scope", metavar="JSON", help=argparse.SUPPRESS)
     add(
         "--parent-pid",

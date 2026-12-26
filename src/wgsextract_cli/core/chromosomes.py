@@ -223,7 +223,7 @@ T2T_ACCESSIONS = frozenset(
 # Any version of a human primary chromosome's accession, known here or not.
 _PRIMARY_ACCESSION = re.compile(
     r"(?:NC_0000(?:0[1-9]|1\d|2[0-4])|NC_0609(?:2[5-9]|3\d|4[0-8])"
-    r"|CM0006(?:6[3-9]|7\d|8[0-6])|CP0682(?:5[4-9]|6\d|7[0-7])|CP086569"
+    r"|CM0006(?:6[3-9]|7\d|8[0-6])|CP0682(?:5[4-9]|6\d|7[0-7])|CP08656[89]"
     r"|NC_012920|J01415|NC_001807)\.\d+",
     re.IGNORECASE,
 )
