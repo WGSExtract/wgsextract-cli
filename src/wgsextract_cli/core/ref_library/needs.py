@@ -801,6 +801,8 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
         canonical_build,
     )
     from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.input_kinds import detect_input_kind
+    from wgsextract_cli.core.microarray.revisions import file_declared_build
     from wgsextract_cli.core.ref_library.assets import (
         fasta_index_build,
         resolve_reference_library,
@@ -830,14 +832,17 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
                 is_cfasta_path,
             )
 
+            microarray = detect_input_kind(input_path) == "microarray"
             header = (
                 ""
-                if is_cfasta_path(input_path)
+                if microarray or is_cfasta_path(input_path)
                 else optional_probe(get_bam_header, input_path) or ""
             )
             lengths = sequence_lengths(header) if header else {}
             if lengths:
                 build = canonical_build(build_from_chr1_length(lengths))
+            if microarray:
+                build = canonical_build(file_declared_build(Path(input_path)))
             if build not in trees.BUILDS and is_vcf_path(input_path):
                 build = canonical_build(get_vcf_build(input_path, header=header))
             if build not in trees.BUILDS and is_cfasta_path(input_path):

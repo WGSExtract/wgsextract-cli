@@ -187,6 +187,8 @@ test("#2165: lineage/y engine help describes scoring, not a VEP cache", (t) => {
   withLocales(t, (locale) => {
     assert.ok(hasFieldLabel("engine", "lineage/y"), locale);
     assert.doesNotMatch(fieldHelp("engine", "lineage/y") ?? "", /VEP|cache/i, locale);
+    assert.ok(hasFieldLabel("cross_check", "lineage/y"), locale);
+    assert.match(fieldHelp("cross_check", "lineage/y") ?? "", /Yleaf/, locale);
   });
   setLocale("en");
   assert.match(fieldLabel("engine", "lineage/y"), /Y-DNA scoring engine/);
