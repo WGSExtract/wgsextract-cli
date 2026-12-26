@@ -158,8 +158,8 @@ class LineageYParams(DownloadParams):
     )
     engine: str = param(
         "yleaf",
-        help="Scoring engine (default: yleaf). clade-finder: terminal positives minus "
-        "all path negatives; independent Clade Finder-style scoring, not YSEQ parity.",
+        help="Scoring engine (default: yleaf). clade-finder: positives minus "
+        "negatives from root to clade; independent Clade Finder-style scoring, not YSEQ parity.",
         choices=("yleaf", "clade-finder"),
     )
     min_reads: int = param(

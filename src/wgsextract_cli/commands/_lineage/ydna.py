@@ -316,8 +316,14 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
                 ", ".join(candidate["haplogroup"] for candidate in entry["candidates"])
                 or "none"
             )
+            within = (
+                f"; all within {entry['common_ancestor']}"
+                if entry["status"] == "tie"
+                else ""
+            )
             human_output(
-                f"{entry['id']}: {entry['status']}; score={entry['score']}; candidates={names}"
+                f"{entry['id']}: {entry['status']}; score={entry['score']}; "
+                f"candidates={names}{within}"
             )
         human_output(f"Report: {prediction}")
         if tree_links:

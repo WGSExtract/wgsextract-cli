@@ -142,7 +142,8 @@ in an older result, treat them as unknown, not zero.
 
 With `lineage y --engine clade-finder`, `details` contains the
 `clade_finder.json` report: `tree_calls[].status`, `score` and `candidates`
-record each tree's result, including every tied candidate. Only a uniquely
+record each tree's result, including every tied candidate, and
+`common_ancestor` the deepest clade they share. Only a uniquely
 called primary tree emits `metrics.haplogroup`; this engine emits no Yleaf
 QC or marker-count metrics. Ties and no-positive-evidence results still
 succeed, without a haplogroup metric. The report also records the evidence

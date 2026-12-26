@@ -1565,7 +1565,7 @@
 "next.data.field.y-private-build-help" = "For a VCF whose header has no chrY length: GRCh38 or T2T."
 "next.data.field.y-private-input-help" = "Choose an indexed BAM or CRAM, a consensus FASTA, or a VCF/BCF with allele-depth (AD) values."
 "next.data.field.y-scoring-engine" = "Y-DNA scoring engine"
-"next.data.field.y-scoring-engine-help" = "Yleaf is the default. Clade Finder-style scoring uses terminal positives minus all path negatives; missing calls count as zero, ties are retained, and the minimum Yleaf score does not apply. See the formula in the lineage documentation; not a parity claim with YSEQ's tool."
+"next.data.field.y-scoring-engine-help" = "Yleaf is the default. Clade Finder-style scoring counts positive minus negative markers from the root to each clade; missing calls count as zero, ties are retained, and the minimum Yleaf score does not apply. See the formula in the lineage documentation; not a parity claim with YSEQ's tool."
 "next.data.field.ystr-min-mapq-help" = "Applies to single-copy markers."
 "next.data.field.ystr-panel" = "Y-STR marker panel"
 "next.data.field.ystr-panel-help" = "FamilyTreeDNA Y-12 to Y-111, PowerPlex Y23, Yfiler Plus, or all markers."

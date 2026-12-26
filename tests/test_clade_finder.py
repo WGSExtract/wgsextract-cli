@@ -39,7 +39,7 @@ def evidence(counts):
 
 def test_clear_terminal_clade(small_tree):
     candidates = rank(small_tree, evidence({"R": (1, 0), "R1": (2, 0), "C": (0, 1)}))
-    assert [(item.haplogroup, item.score) for item in candidates] == [("R1", 2)]
+    assert [(item.haplogroup, item.score) for item in candidates] == [("R1", 3)]
     assert [
         (branch.haplogroup, branch.positives, branch.negatives)
         for branch in candidates[0].path
@@ -61,9 +61,36 @@ def test_terminal_negative_reduces_score_and_is_reported(small_tree):
     assert candidates[0].path[-1].negatives == 1
 
 
-def test_ancestor_positives_do_not_add_to_terminal_score(small_tree):
-    candidates = rank(small_tree, evidence({"R": (1, 0), "R1": (2, 0)}))
-    assert [(item.haplogroup, item.score) for item in candidates] == [("R1", 2)]
+def test_ancestor_with_most_markers_does_not_outrank_deeper_clade(small_tree):
+    # As in real data: hundreds of known SNPs at an old branch, one at the tip.
+    candidates = rank(small_tree, evidence({"R": (400, 20), "R1": (1, 0)}))
+    assert [(item.haplogroup, item.score) for item in candidates] == [("R1", 381)]
+
+
+def test_path_follows_every_parent_a_tree_lists(tmp_path):
+    # The FTDNA tree's shape: J under its real parent and an empty backbone copy.
+    path = tmp_path / "tree.json"
+    path.write_text(
+        json.dumps(
+            {
+                Tree.ROOT_KEY: ["CF-P143", "CF"],
+                "CF-P143": ["IJ"],
+                "IJ": ["J"],
+                "CF": ["J"],
+                "J": [],
+            }
+        )
+    )
+    calls = evidence({"CF-P143": (30, 1), "IJ": (4, 0), "J": (2, 0)})
+    (candidate,) = rank(Tree(path), calls)
+    assert (candidate.haplogroup, candidate.score) == ("J", 35)
+    assert [item.haplogroup for item in candidate.path] == [
+        Tree.ROOT_KEY,
+        "CF",
+        "CF-P143",
+        "IJ",
+        "J",
+    ]
 
 
 def test_missing_calls_do_not_extend_to_untested_clades(small_tree):
@@ -81,6 +108,7 @@ def test_ties_keep_all_maxima_without_single_winner(small_tree):
     assert result["haplogroup"] == "NA"
     assert result["score"] == 1
     assert [item["haplogroup"] for item in result["candidates"]] == ["R1", "R2"]
+    assert result["common_ancestor"] == "R"
     assert result["candidates"][0]["off_path_positives"] == ["R2"]
 
 
@@ -90,8 +118,16 @@ def test_no_positive_evidence_has_no_candidate(small_tree, counts):
         "haplogroup": "NA",
         "status": "no_positive_evidence",
         "score": None,
+        "common_ancestor": None,
         "candidates": [],
     }
+
+
+def test_evenly_contradicted_child_ties_with_its_parent(small_tree):
+    result = prediction(small_tree, evidence({"R": (3, 0), "R1": (1, 1)}))
+    assert result["status"] == "tie"
+    assert [item["haplogroup"] for item in result["candidates"]] == ["R", "R1"]
+    assert result["common_ancestor"] == "R"
 
 
 def test_negative_score_is_not_a_qc_threshold(small_tree):
@@ -104,7 +140,7 @@ def test_negative_score_is_not_a_qc_threshold(small_tree):
     [
         ({"R1": (0, 1), "R2": (0, 1)}, "all_children_negative"),
         ({"R1": (0, 1)}, "partial_or_conflicting_child_evidence"),
-        ({"R1": (1, 1), "R2": (0, 1)}, "partial_or_conflicting_child_evidence"),
+        ({"R1": (1, 2), "R2": (0, 1)}, "partial_or_conflicting_child_evidence"),
     ],
 )
 def test_immediate_child_stop_reasons(small_tree, children, reason):
@@ -158,17 +194,11 @@ def test_analyze_engines_share_evidence_and_leave_default_bytes_unchanged(
         "Clade Finder-style scoring (independent implementation; formula documented here; "
         "not a parity claim with YSEQ's tool)"
     )
-    assert report["formula"] == "terminal_positives - path_negatives"
+    assert report["formula"] == "path_positives - path_negatives"
     assert [entry["id"] for entry in report["tree_calls"]] == ["yfull", "ftdna"]
-    assert report["tree_calls"][0]["status"] == "tie"
-    assert report["tree_calls"][0]["haplogroup"] == "NA"
-    assert report["tree_calls"][0]["score"] == 1
-    assert [item["haplogroup"] for item in report["tree_calls"][0]["candidates"]] == [
-        "R",
-        "R1",
-        "R1b",
-        "R1b1",
-    ]
+    assert report["tree_calls"][0]["status"] == "called"
+    assert report["tree_calls"][0]["haplogroup"] == "R1b1"
+    assert report["tree_calls"][0]["score"] == 4
     assert not (clade / "hg_prediction.hg").exists()
     result = CommandResult(command="lineage y")
     with collecting(result):

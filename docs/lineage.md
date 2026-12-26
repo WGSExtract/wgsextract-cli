@@ -207,15 +207,20 @@ its output is unchanged. No new download or sample upload is needed.
 For each clade with at least one positive (derived) SNP call, walk from the
 root to that clade and compute:
 
-`score = terminal positive SNP count - negative SNP count on the entire path`
+`score = positive SNP count - negative SNP count, both over the entire path`
 
-The negative count includes ancestral calls at the terminal clade itself.
-Ancestor positives do not add to the score. Missing calls count as zero,
+Both counts include the clade itself. Version 0.18.0 counted positives at the
+clade alone, which favoured the ancestor with the most known SNPs: it placed
+HG002, a haplogroup J sample, at A0-T. The report's `formula` field
+(`path_positives - path_negatives`, previously `terminal_positives -
+path_negatives`) tells the two apart. Where a tree lists a clade under two
+parents, as the FTDNA tree does for its major groups, the path covers both. Missing calls count as zero,
 including absent sites under `--assume-reference`; untested descendants are
 not candidates. The same native evidence filtering
 excludes approximate placements and recurrent positions. Scores can be zero
 or negative; all maximum-scoring candidates are retained, sorted by name.
-A tie is reported as a tie with no single haplogroup, not broken by tree depth.
+A tie is reported as a tie with no single haplogroup, not broken by tree depth;
+`common_ancestor` names the deepest clade all candidates belong to.
 No positive evidence produces an empty candidate list.
 
 Unlike Yleaf's deepest-passing-node selection, this engine has no QC1/QC2/QC3

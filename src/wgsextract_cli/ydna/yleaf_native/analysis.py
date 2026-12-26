@@ -322,7 +322,7 @@ def _clade_finder_report(
             {
                 "algorithm": "clade-finder",
                 "citation": CLADE_CREDIT,
-                "formula": "terminal_positives - path_negatives",
+                "formula": "path_positives - path_negatives",
                 "build": build,
                 "min_reads": min_reads,
                 "base_quality": quality,
