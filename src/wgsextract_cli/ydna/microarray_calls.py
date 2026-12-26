@@ -22,6 +22,7 @@ from wgsextract_cli.core.microarray.raw_vcf_export import (
     checked_sites,
     checked_source_build,
 )
+from wgsextract_cli.core.microarray.revisions import header_builds
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .yleaf_native.markers import Call, Marker
@@ -51,7 +52,8 @@ class MicroarrayYCalls:
     positions: dict[str, int]
 
     def for_markers(self, markers: Iterable[Marker]) -> "MicroarrayYCalls":
-        """Mask positions where a strand error would look like the other state."""
+        """Mask one tree's positions where a strand error would look like the
+        other state. Other trees may read the same site unambiguously."""
         calls = dict(self.calls)
         for marker in markers:
             if (
@@ -62,14 +64,15 @@ class MicroarrayYCalls:
                 calls[marker.pos] = Call("NA", 0, 0, STRAND_AMBIGUOUS)
         return replace(self, calls=calls)
 
+    @property
+    def strand_ambiguous_markers(self) -> int:
+        return sum(call.description == STRAND_AMBIGUOUS for call in self.calls.values())
+
     def record(self) -> dict[str, object]:
         return {
             "format": self.format,
             "build_evidence": self.build_evidence,
             "y_positions": self.positions,
-            "strand_ambiguous_markers": sum(
-                call.description == STRAND_AMBIGUOUS for call in self.calls.values()
-            ),
         }
 
 
@@ -80,6 +83,8 @@ def read_microarray_y(
     try:
         source, evidence = checked_source_build(raw, build, template_roots)
     except UsageError as error:
+        if len(header_builds(raw.header)) > 1:
+            raise
         if build:
             raise UsageError(
                 f"--build {build} conflicts with the build {raw.filename} establishes."

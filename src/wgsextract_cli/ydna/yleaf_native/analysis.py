@@ -50,7 +50,6 @@ from .markers import (
 )
 from .predict import (
     PREDICTION_HEADER,
-    Haplotypes,
     Predictor,
     link_markers,
     prediction_marker_counts,
@@ -274,8 +273,7 @@ def _tree_call_record(
 def _clade_finder_report(
     output: Path,
     selected: YleafTree,
-    haplotypes: Haplotypes,
-    extra_loaded: list[tuple[YleafTree, list[Marker]]],
+    loaded: list[tuple[YleafTree, list[Marker]]],
     calls: dict[int, Call],
     *,
     build: str,
@@ -284,7 +282,6 @@ def _clade_finder_report(
     polarity: dict[str, Any] | None,
     min_reads: int,
     majority: int,
-    report_absence: bool,
     quality: int,
     ancient: bool,
     reference_inference: bool,
@@ -292,33 +289,34 @@ def _clade_finder_report(
     microarray: "MicroarrayYCalls | None" = None,
 ) -> Path:
     from wgsextract_cli.ydna.clade_finder import CREDIT as CLADE_CREDIT
+    from wgsextract_cli.ydna.clade_finder import linked_evidence
     from wgsextract_cli.ydna.clade_finder import prediction as clade_prediction
 
     # Assumed reference calls remain in the native evidence tables for Yleaf
     # compatibility, but missing sites contribute zero to this independent score.
     calls = {pos: call for pos, call in calls.items() if not call.assumed_reference}
     tree_calls = []
-    for index, (tree, markers) in enumerate([(selected, []), *extra_loaded]):
+    for tree, markers in loaded:
         native_tree = Tree(tree.tree_file)
-        evidence = haplotypes
-        if index:
-            passing, _ = match_markers(
-                markers,
-                calls,
-                min_reads=min_reads,
-                majority=majority,
-                report_absence=report_absence,
-            )
-            ordered = order_markers(native_tree, passing)
-            evidence = link_markers(
-                (str(o.marker.pos), o.marker.name, o.marker.haplogroup, o.state)
-                for o in ordered
-            )
+        masked = microarray.for_markers(markers) if microarray else None
+        passing, _ = match_markers(
+            markers,
+            masked.calls if masked else calls,
+            min_reads=min_reads,
+            majority=majority,
+        )
         tree_calls.append(
             {
                 **tree.provenance(),
                 "tree_sha256": file_sha256(tree.tree_file),
-                **clade_prediction(native_tree, evidence),
+                **clade_prediction(
+                    native_tree, linked_evidence(native_tree, markers, passing)
+                ),
+                **(
+                    {"strand_ambiguous_markers": masked.strand_ambiguous_markers}
+                    if masked
+                    else {}
+                ),
             }
         )
     report = output / "clade_finder.json"
@@ -548,10 +546,7 @@ def analyze(
                             )
                 total_reads = "VCF"
             elif microarray:
-                microarray = microarray.for_markers(
-                    [*markers, *(m for _, extra in extra_loaded for m in extra)]
-                )
-                calls = microarray.calls
+                calls = microarray.for_markers(markers).calls
                 total_reads = "microarray"
                 marker_depths = {}
             elif is_cfasta:
@@ -610,12 +605,7 @@ def analyze(
             _clade_finder_report(
                 output,
                 selected,
-                link_markers(
-                    (str(o.marker.pos), o.marker.name, o.marker.haplogroup, o.state)
-                    for o in ordered
-                    if not o.call.assumed_reference
-                ),
-                extra_loaded,
+                [(selected, markers), *extra_loaded],
                 calls,
                 build=build,
                 marker_file=marker_file,
@@ -623,7 +613,6 @@ def analyze(
                 polarity=polarity,
                 min_reads=min_reads,
                 majority=majority,
-                report_absence=is_vcf or is_cfasta,
                 quality=quality,
                 ancient=ancient,
                 reference_inference=is_vcf and not no_ref_inference,

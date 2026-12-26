@@ -8,10 +8,12 @@ This follows the documented Clade Finder method, not YSEQ code or data;
 it makes no parity claim with YSEQ's tool. See docs/lineage.md.
 """
 
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from .yleaf_native.predict import Haplotypes
+from .yleaf_native.markers import Marker, Observation
+from .yleaf_native.predict import Haplotypes, link_markers
 from .yleaf_native.tree import Tree
 
 CREDIT = (
@@ -37,6 +39,28 @@ class Candidate:
     off_path_positives: list[str]
     child_evidence: list[BranchEvidence]
     stop_reason: str
+
+
+def linked_evidence(
+    tree: Tree, markers: Iterable[Marker], observations: Iterable[Observation]
+) -> Haplotypes:
+    """Evidence by clade, without any position the panel gives to several clades.
+
+    Yleaf looks for recurrent positions among markers that match the observed
+    allele, so one with a different derived allele per clade looks unique. With
+    few calls that single match could decide the result.
+    """
+    clade_at: dict[int, str] = {}
+    recurrent: set[int] = set()
+    for marker in markers:
+        if marker.haplogroup in tree.node_mapping and marker.haplogroup[-1] != "~":
+            if clade_at.setdefault(marker.pos, marker.haplogroup) != marker.haplogroup:
+                recurrent.add(marker.pos)
+    return link_markers(
+        (str(o.marker.pos), o.marker.name, o.marker.haplogroup, o.state)
+        for o in observations
+        if o.marker.pos not in recurrent and o.marker.haplogroup in tree.node_mapping
+    )
 
 
 class Lineages:

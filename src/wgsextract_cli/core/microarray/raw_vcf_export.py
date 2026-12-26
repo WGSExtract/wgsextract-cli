@@ -43,6 +43,7 @@ from wgsextract_cli.core.microarray.ref_bases import (
     load_ref_bases,
     ref_bases_asset_path,
 )
+from wgsextract_cli.core.microarray.revisions import header_builds
 from wgsextract_cli.core.microarray.templates import (
     _resolve_templates_for_format,
     get_template_format,
@@ -77,6 +78,13 @@ def checked_source_build(
     best = raw.detection.best
     exact = best is not None and best.match == "exact" and not raw.detection.ambiguous
     detected = build_key(best.revision.build) if exact and best else None
+    named = header_builds(raw.header)
+    if not detected and len(named) > 1:
+        raise UsageError(
+            f"The header of {raw.filename} names more than one genome build "
+            f"({', '.join(sorted(named))}), and its coordinates match no known chip "
+            "version exactly. Use the file as the vendor exported it."
+        )
     if explicit and (detected or declared) and explicit != (detected or declared):
         raise UsageError("--source-build conflicts with the microarray build evidence.")
     selected = detected or explicit or declared

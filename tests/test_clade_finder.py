@@ -410,7 +410,6 @@ def test_cli_microarray_file_uses_clade_finder(tmp_path, native_tables):
         "format": "23andMe",
         "build_evidence": "file header",
         "y_positions": {"total": 6, "called": 6},
-        "strand_ambiguous_markers": 0,
     }
     # A microarray file has no reads, so read thresholds don't describe it.
     assert (report["min_reads"], report["base_quality"], report["base_majority"]) == (
@@ -459,7 +458,7 @@ def test_strand_ambiguous_markers_are_masked(tmp_path):
     )
     assert masked.calls[100].description == STRAND_AMBIGUOUS
     assert (masked.calls[110].base, masked.calls[110].description) == ("A", "")
-    assert masked.record()["strand_ambiguous_markers"] == 1
+    assert masked.strand_ambiguous_markers == 1
 
 
 @pytest.mark.parametrize(
@@ -475,6 +474,14 @@ def test_strand_ambiguous_markers_are_masked(tmp_path):
             UsageError,
             "forward-strand genotypes",
         ),
+        (HEADER + "# build 38\n", None, (), UsageError, "more than one genome build"),
+        (
+            HEADER + "# Genome build: GRCh38\n",
+            None,
+            ("--build", "hg19"),
+            UsageError,
+            "more than one genome build",
+        ),
         (HEADER, {100: "--"}, (), WGSExtractError, "no Y-chromosome markers"),
         (HEADER, None, ("--engine", "yleaf"), UsageError, "sequencing data"),
         (HEADER, None, ("--cross-check",), UsageError, "sequencing data"),
@@ -486,6 +493,112 @@ def test_microarray_refusals(
     source = microarray(tmp_path / "kit.txt", calls, header=header)
     with pytest.raises(error, match=match):
         lineage_y(source, tmp_path / "results", *args)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "forward"),
+    [
+        ("#strand: reverse", False),
+        ("#Strand:Reverse", False),
+        ("##  strand  =  minus", False),
+        ("# strand: -", False),
+        ("# strand: forward\n# strand: reverse", False),
+        ("# strand: forward\n# Genotypes are on the reverse strand.", False),
+        ("# Genotypes are on the negative strand.", False),
+        ("#strand:  Forward", True),
+        ("# strand: plus", True),
+    ],
+)
+def test_strand_declarations_outrank_the_vendor(tmp_path, declaration, forward):
+    source = microarray(tmp_path / "kit.txt", header=f"{HEADER}{declaration}\n")
+    if forward:
+        assert read_microarray_y(source).positions["called"] == 6
+    else:
+        with pytest.raises(UsageError, match="forward-strand genotypes"):
+            read_microarray_y(source)
+
+
+def write_tree(folder, name, tree, markers):
+    from wgsextract_cli.ydna.yleaf_native.custom_trees import file_tree
+
+    path = folder / f"{name}.json"
+    path.write_text(json.dumps(tree))
+    panel = folder / f"{name}.txt"
+    panel.write_text(
+        "".join(
+            f"Y\tM{pos}-{hg}\t{hg}\t{pos}\t{anc}->{der}\t{anc}\t{der}\n"
+            for hg, pos, anc, der in markers
+        )
+    )
+    return file_tree(path, panel, "hg19")
+
+
+@pytest.mark.parametrize("genotype", ["G", "C"])
+def test_position_shared_by_clades_with_different_alleles_is_not_scored(
+    tmp_path, genotype
+):
+    # Whichever allele is seen matches one clade only, but the site is recurrent.
+    tree = write_tree(
+        tmp_path,
+        "tree",
+        {Tree.ROOT_KEY: ["R", "C"], "R": [], "C": []},
+        [("R", 130, "A", "G"), ("C", 130, "A", "C")],
+    )
+    source = microarray(tmp_path / "kit.txt", {130: genotype})
+    report = json.loads(
+        analysis.analyze(
+            source,
+            tmp_path / "kit",
+            build="hg19",
+            tree=tree,
+            extra_trees=(tree,),
+            engine="clade-finder",
+            microarray=read_microarray_y(source),
+        ).read_text()
+    )
+    assert [entry["status"] for entry in report["tree_calls"]] == [
+        "no_positive_evidence",
+        "no_positive_evidence",
+    ]
+
+    # Yleaf's own call keeps upstream's behaviour.
+    sequence = tmp_path / "sample.cfa"
+    sequence.write_text(">chrY\n" + "N" * 129 + genotype + "\n")
+    output = tmp_path / "yleaf"
+    analysis.analyze(sequence, output, build="hg19", tree=tree, cross_check=True)
+    (agreed,) = json.loads((output / "run.json").read_text())["engine_agreement"]
+    assert agreed["yleaf"] == {"G": "R", "C": "C"}[genotype]
+    assert agreed["status"] == "not_compared"
+
+
+def test_secondary_tree_does_not_mask_the_primary_trees_calls(tmp_path):
+    nodes = {Tree.ROOT_KEY: ["R"], "R": []}
+    primary = write_tree(tmp_path, "primary", nodes, [("R", 100, "A", "G")])
+    # C/G can't reveal a strand error, so only this tree must ignore the site.
+    secondary = write_tree(tmp_path, "secondary", nodes, [("R", 100, "C", "G")])
+    source = microarray(tmp_path / "kit.txt", {100: "G"})
+
+    def calls(*extra):
+        path = analysis.analyze(
+            source,
+            tmp_path / f"out{len(extra)}",
+            build="hg19",
+            tree=primary,
+            extra_trees=extra,
+            engine="clade-finder",
+            microarray=read_microarray_y(source),
+        )
+        return json.loads(path.read_text())["tree_calls"]
+
+    (alone,) = calls()
+    first, second = calls(secondary)
+    assert alone["haplogroup"] == "R"
+    assert first == alone
+    assert second["status"] == "no_positive_evidence"
+    assert (first["strand_ambiguous_markers"], second["strand_ambiguous_markers"]) == (
+        0,
+        1,
+    )
 
 
 def test_microarray_without_a_stated_build_accepts_an_explicit_one(

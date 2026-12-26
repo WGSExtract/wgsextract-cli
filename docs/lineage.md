@@ -220,8 +220,10 @@ HG002, a haplogroup J sample, at A0-T. The report's `formula` field
 path_negatives`) tells the two apart. Where a tree lists a clade under two
 parents, as the FTDNA tree does for its major groups, the path covers both.
 Missing calls count as zero, including absent sites under
-`--assume-reference`; untested descendants are not candidates. The same native evidence filtering
-excludes approximate placements and recurrent positions. Scores can be zero
+`--assume-reference`; untested descendants are not candidates. As in Yleaf, approximate placements and recurrent positions are
+left out. This engine is stricter about the second: it drops every position the
+tree's marker panel gives to more than one clade, even when each clade has its
+own derived allele and only one matches the sample. Scores can be zero
 or negative; all maximum-scoring candidates are retained, sorted by name.
 A tie is reported as a tie with no single haplogroup, not broken by tree depth;
 `common_ancestor` names the deepest clade all candidates belong to.
@@ -256,11 +258,15 @@ and `--cross-check` are refused.
 
 - **Build:** the file must establish it, by its header or by matching a known
   chip version's coordinates. Otherwise pass `--build` from the vendor's
-  documentation. The build is never guessed. Convert a Build 36 file first with
+  documentation. The build is never guessed. A header that names more than one
+  build is refused, with or without `--build`, unless the coordinates match a
+  known chip version exactly. Convert a Build 36 file first with
   `microarray liftover`.
-- **Strand:** the file must report forward-strand genotypes. A/T and C/G
-  markers are left out even then: a strand error there would swap positive and
-  negative without a trace.
+- **Strand:** the file must report forward-strand genotypes. Any header
+  statement of another strand refuses it, whatever the vendor and even beside a
+  forward one. A/T and C/G markers are left out even then: a strand error there
+  would swap positive and negative without a trace. Each tree leaves out only
+  its own such markers (`strand_ambiguous_markers`).
 - **Unknown calls:** no-calls, heterozygous Y genotypes, insertion/deletion
   codes, probes that disagree and probes whose position conflicts with the chip
   version count as neither positive nor negative. The `.fmf` table gives the
@@ -279,9 +285,9 @@ path.
 
 #### Cross-checking Yleaf
 
-`--cross-check` scores the same tree, markers and calls a second way and
-records whether the two engines agree. Yleaf's result stays the main one. The
-second report is `yleaf/clade_finder.json`; `details.engine_agreement` has one
+`--cross-check` scores the same tree and calls a second way, leaving out
+recurrent positions as described above, and records whether the two engines
+agree. Yleaf's result stays the main one. The second report is `yleaf/clade_finder.json`; `details.engine_agreement` has one
 entry per tree, and `metrics.engine_agreement` the main tree's status:
 
 | Status | Meaning |

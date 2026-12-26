@@ -62,10 +62,14 @@ FORWARD_STRAND_VENDORS = frozenset(
 )
 _FORWARD_STRAND_CUE = re.compile(r"\b(?:plus|forward(?:\s*\(\+\))?)\s+strand\b", re.I)
 _NON_FORWARD_STRAND_CUE = re.compile(
-    r"\b(?:minus|reverse(?:\s*\(-\))?)\s+strand\b"
+    r"\b(?:minus|negative|bottom|reverse(?:\s*\(-\))?)[-\s]+strand\b"
     r"|\b(?:not|non)[-\s]+(?:on\s+(?:the\s+)?)?(?:plus|forward)\b",
     re.I,
 )
+_STRAND_DIRECTIVE = re.compile(
+    r"^#+\s*(?:genotype\s+)?strand(?:\s+orientation)?\s*[:=](.*)$", re.I
+)
+_FORWARD_STRAND_VALUES = frozenset({"forward", "plus", "+", "forward (+)", "plus (+)"})
 X_PAR_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
     "hg18": PAR_REGIONS["NCBI36"].x_pars,
     "hg19": PAR_REGIONS["GRCh37"].x_pars,
@@ -355,22 +359,22 @@ def normalize_strand_for_ref(
 def is_forward_strand_raw(parsed: ParsedRawFile) -> bool:
     """Return True when a parsed microarray file reports forward-strand calls.
 
-    An explicit ``# strand:`` header directive takes precedence. Otherwise,
-    comment text stating a reverse/minus strand disqualifies the file, while
-    recognized forward-strand commercial vendors (from header cues or a
-    confident chip-revision match) and explicit forward/plus strand headers
-    confirm forward-strand orientation.
+    Any header statement of another strand disqualifies the file, even beside a
+    forward one: a ``# strand:`` directive, however it is spaced, or comment
+    text. Otherwise a forward directive, a recognized forward-strand commercial
+    vendor (from header cues or a confident chip-revision match) or a
+    forward/plus strand comment confirms forward-strand orientation.
     """
-    explicit = {
-        line.lower().partition(":")[2].strip()
-        for line in parsed.header
-        if line.lower().startswith("# strand:")
-    }
-    if explicit:
-        return explicit == {"forward"}
     comments = "\n".join(line for line in parsed.header if line.startswith("#"))
     if _NON_FORWARD_STRAND_CUE.search(comments):
         return False
+    explicit = {
+        " ".join(match[1].lower().split()).rstrip(".")
+        for line in parsed.header
+        if (match := _STRAND_DIRECTIVE.match(line))
+    }
+    if explicit:
+        return explicit <= _FORWARD_STRAND_VALUES
     if parsed.export.vendor in FORWARD_STRAND_VENDORS:
         return True
     best = parsed.detection.best
