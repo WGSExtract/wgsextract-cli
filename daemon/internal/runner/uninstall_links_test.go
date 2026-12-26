@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
 func TestRunBundleUninstallPartialStep(t *testing.T) {
@@ -156,9 +158,33 @@ func TestRunBundleUninstallLinkedWorkspaceParent(t *testing.T) {
 	}
 }
 
-type cloudDirectoryInfo struct{ os.FileInfo }
+type irregularInfo struct{ os.FileInfo }
 
-func (i cloudDirectoryInfo) Mode() os.FileMode { return i.FileInfo.Mode() | os.ModeIrregular }
+func (i irregularInfo) Mode() os.FileMode { return i.FileInfo.Mode() | os.ModeIrregular }
+
+func TestRemoveExceptUnknownReparseFile(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "placeholder")
+	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	cleanup := uninstallCleanup{target: root, reparse: confined.StatChildNoFollow, lstat: func(parent *os.Root, name string) (os.FileInfo, error) {
+		info, err := parent.Lstat(name)
+		return irregularInfo{info}, err
+	}}
+	kept, err := cleanup.removeEntry(parent, "placeholder", nil)
+	if err != nil || !kept || len(cleanup.retained) != 1 || cleanup.retained[0].path != file {
+		t.Fatalf("unknown reparse point not retained: kept=%v retained=%v err=%v", kept, cleanup.retained, err)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {
+		t.Fatalf("removed an unrecognized placeholder: %q, %v", data, err)
+	}
+}
 
 func TestRemoveExceptCloudPlaceholder(t *testing.T) {
 	root := t.TempDir()
@@ -175,9 +201,11 @@ func TestRemoveExceptCloudPlaceholder(t *testing.T) {
 	cleanup := uninstallCleanup{target: bundle, lstat: func(parent *os.Root, name string) (os.FileInfo, error) {
 		info, err := parent.Lstat(name)
 		if name == "cloud" && err == nil {
-			return cloudDirectoryInfo{info}, nil
+			return irregularInfo{info}, nil
 		}
 		return info, err
+	}, reparse: func(*os.File, string) (confined.FileMeta, error) {
+		return confined.FileMeta{IsCloudPlaceholder: true, IsDir: true}, nil
 	}}
 	kept, err := cleanup.removeEntry(parent, "bundle", nil)
 	if err != nil || !kept || len(cleanup.retained) != 1 || cleanup.retained[0].path != cloud ||

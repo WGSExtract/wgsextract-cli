@@ -1,20 +1,51 @@
-function Open-CheckoutIdentifier([string]$Path) {
-    # Windows PowerShell can request DELETE access up front. Newer .NET lacks
-    # that constructor; sharing only deletion still excludes readers and writers.
-    if ($PSVersionTable.PSEdition -eq "Desktop") {
-        $rights = [Security.AccessControl.FileSystemRights]"ReadData, Delete"
-        return [IO.FileStream]::new($Path, [IO.FileMode]::Open, $rights, [IO.FileShare]::Delete, 4096, [IO.FileOptions]::None)
-    }
-    return [IO.File]::Open($Path, "Open", "Read", "Delete")
+if ([IO.Path]::DirectorySeparatorChar -eq "\") {
+    . (Join-Path $PSScriptRoot "uninstall-handles.ps1")
 }
 
-# Windows PowerShell's recursive removal can enter a junction. Inspect each
-# child instead. This path-based check cannot prevent another process from
-# replacing a directory between the attribute check and enumeration.
+function Remove-InstallFile($Entry, [IO.FileInfo]$File) {
+    if ($Entry) {
+        $Entry.RemoveFile($File.Name)
+    } else {
+        Assert-UnlinkedSetupPath $File.FullName
+        if ($File.IsReadOnly) { $File.IsReadOnly = $false }
+        $File.Delete()
+    }
+}
+
 function Remove-InstallTree {
     param([IO.DirectoryInfo]$Directory, [string]$Kind, [string]$InstallRoot,
         [string]$InstallId, $InstalledFiles, $Snapshot, [switch]$KeepManifest, [switch]$KeepDirectory,
-        [switch]$PythonPackage)
+        [switch]$PythonPackage, $ParentEntry)
+
+    $entry = $null
+    try {
+        # DirectoryInfo can still contain the attributes cached during the
+        # parent's enumeration, even when its name now denotes a junction.
+        if ($ParentEntry) {
+            $entry = $ParentEntry.OpenChild($Directory.Name, $true, $true)
+        } elseif ([IO.Path]::DirectorySeparatorChar -eq "\") {
+            $entry = [WgsUninstallEntry]::OpenRoot($Directory.FullName, -not ($KeepManifest -or $KeepDirectory))
+        } else {
+            Assert-UnlinkedSetupPath $Directory.FullName
+        }
+    } catch {
+        if ($_.Exception.GetBaseException() -isnot [IO.IOException] -and
+            $_.Exception.GetType() -ne [Management.Automation.RuntimeException]) { throw }
+        Write-Incomplete "Kept $($Directory.FullName): $_"
+        return $false
+    }
+    try {
+        return Remove-InstallChildren $Directory $Kind $InstallRoot $InstallId $InstalledFiles $Snapshot `
+            -KeepManifest:$KeepManifest -KeepDirectory:$KeepDirectory -PythonPackage:$PythonPackage -Entry $entry
+    } finally {
+        if ($entry) { $entry.Dispose() }
+    }
+}
+
+function Remove-InstallChildren {
+    param([IO.DirectoryInfo]$Directory, [string]$Kind, [string]$InstallRoot,
+        [string]$InstallId, $InstalledFiles, $Snapshot, [switch]$KeepManifest, [switch]$KeepDirectory,
+        [switch]$PythonPackage, $Entry)
 
     $empty = $true
     $marker = $null
@@ -43,7 +74,11 @@ function Remove-InstallTree {
     }
     foreach ($child in $Directory.EnumerateFileSystemInfos()) {
         if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            Write-Incomplete "Skipping reparse point. Kept $($child.FullName)"
+            $reason = "reparse point"
+            if ($Entry) {
+                try { $reason = $Entry.DescribeReparse($child.Name) } catch [IO.IOException] { }
+            }
+            Write-Incomplete "Skipping $reason. Kept $($child.FullName)"
             $empty = $false
             continue
         } elseif ($KeepManifest -and $child.Name -in "install-manifest.json", ".wgsextract-install-id") {
@@ -86,34 +121,47 @@ function Remove-InstallTree {
             Write-Incomplete "Kept $($child.FullName): not identified as Setup content."
             $empty = $false
         } elseif ($child -is [IO.DirectoryInfo]) {
-            if (-not (Remove-InstallTree $child $childKind $InstallRoot $InstallId $InstalledFiles $Snapshot -PythonPackage:$PythonPackage)) { $empty = $false }
+            if (-not (Remove-InstallTree $child $childKind $InstallRoot $InstallId $InstalledFiles $Snapshot `
+                -PythonPackage:$PythonPackage -ParentEntry $Entry)) { $empty = $false }
         } elseif ($child.Name -eq ".wgsextract-installed-files") {
             $inventoryFile = $child
         } else {
-            if ($child.IsReadOnly) { $child.IsReadOnly = $false }
-            $child.Delete()
+            Remove-InstallFile $Entry $child
         }
     }
     if ($empty -and $condaMeta) {
-        $empty = Remove-InstallTree $condaMeta "condaMeta" $InstallRoot $InstallId $InstalledFiles $Snapshot
+        $empty = Remove-InstallTree $condaMeta "condaMeta" $InstallRoot $InstallId $InstalledFiles $Snapshot -ParentEntry $Entry
     }
     if ($empty -and -not $KeepManifest -and -not $KeepDirectory) {
-        $Directory.Attributes = "Normal"
         $handles = @()
         try {
             # Neither checkout identifier alone proves ownership. Reserve both
             # before deleting either and keep the handles until both are gone.
             foreach ($identifier in $identifiers) {
-                if ($identifier.IsReadOnly) { $identifier.IsReadOnly = $false }
-                if ($Kind -eq "appSource") { $handles += Open-CheckoutIdentifier $identifier.FullName }
+                if ($Entry) {
+                    $handles += $Entry.OpenChild($identifier.Name, $false, $true)
+                } elseif ($Kind -eq "appSource") {
+                    Assert-UnlinkedSetupPath $identifier.FullName
+                    $handles += [IO.File]::Open($identifier.FullName, "Open", "Read", "Delete")
+                }
             }
-            if ($inventoryFile) { $inventoryFile.Delete() }
-            foreach ($identifier in $identifiers) { $identifier.Delete() }
+            if ($inventoryFile) { Remove-InstallFile $Entry $inventoryFile }
+            if ($Entry) {
+                foreach ($handle in $handles) { $handle.Delete($false) }
+            } else {
+                foreach ($identifier in $identifiers) { Remove-InstallFile $null $identifier }
+            }
         } finally {
             foreach ($handle in $handles) { $handle.Dispose() }
         }
-        if ($marker) { $marker.Delete() }
-        $Directory.Delete()
+        if ($marker) { Remove-InstallFile $Entry $marker }
+        if ($Entry) {
+            $Entry.Delete($true)
+        } else {
+            Assert-UnlinkedSetupPath $Directory.FullName
+            $Directory.Attributes = "Normal"
+            $Directory.Delete()
+        }
     }
     return $empty
 }

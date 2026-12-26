@@ -473,7 +473,17 @@ foreach ($runtime in $runtimes) {
     }
     $parent = Split-Path -Parent $runtime
     if ((Resolve-InstallPath -Path $parent) -and -not (Get-ChildItem -LiteralPath $parent -Force | Select-Object -First 1)) {
-        Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue
+        # Only the optional empty wrapper remains. Never recurse if it changes.
+        try {
+            if ([IO.Path]::DirectorySeparatorChar -eq "\") {
+                $wrapper = [WgsUninstallEntry]::OpenRoot($parent, $true)
+                try { $wrapper.Delete($true) } finally { $wrapper.Dispose() }
+            } else {
+                [IO.Directory]::Delete($parent)
+            }
+        } catch [IO.IOException], [UnauthorizedAccessException] {
+            Write-Incomplete "Kept ${parent}: $_"
+        }
     }
 }
 if ($script:incomplete) {
