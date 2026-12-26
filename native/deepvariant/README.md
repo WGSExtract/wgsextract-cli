@@ -903,6 +903,16 @@ file, a reference-block shard can legitimately be empty. A shard that loses
 only complete records after writing still needs an independent record count
 to detect that loss (#3087).
 
+Patch **0024** (#3100) checks panel of normals (PON) lookups in standalone
+somatic postprocessing. A missing index or unreadable record stops the run
+and identifies the panel and region. A contig absent from an indexed panel
+still has no matches. Run with `bgzip` and `tabix` on `PATH`:
+
+```sh
+python native/deepvariant/tests/postprocess_pon_errors.py "$new" \
+  "$bin/wgse_postprocess_merge_fixture" out/pon-errors
+```
+
 ## Licences
 
 The weights archive includes Google's BSD-3-Clause DeepVariant source notice.

@@ -1,0 +1,40 @@
+Subject: [PATCH] Check somatic panel queries and reads (#3100)
+
+--- a/deepvariant/native/postprocess_main.cc
++++ b/deepvariant/native/postprocess_main.cc
+@@ -1175,6 +1175,10 @@ int RunPostprocessVariants(int argc, char** argv) {
+       auto pon_or = nucleus::VcfReader::FromFile(pon_path, pon_opts);
+       CHECK(pon_or.ok()) << "PON open failed: " << pon_path;
+       auto pon_reader = std::move(pon_or.ValueOrDie());
++      const auto& contigs = pon_reader->Header().contigs();
++      const bool has_contig = std::any_of(
++          contigs.begin(), contigs.end(),
++          [&](const auto& contig) { return contig.name() == contig_name; });
+
+       int pon_hits = 0;
+       for (auto& v : contig_variants) {
+@@ -1192,15 +1196,22 @@ int RunPostprocessVariants(int argc, char** argv) {
+         range.set_start(v.start());
+         range.set_end(v.start() + 1);
+
++        // A sparse panel may omit this contig. A missing index is an error.
++        if (pon_reader->HasIndex() && !has_contig) continue;
+         auto iter_or = pon_reader->Query(range);
+-        if (!iter_or.ok()) continue;
++        CHECK(iter_or.ok()) << "Cannot query " << pon_path << " region "
++                            << contig_name << ":" << range.start() << "-"
++                            << range.end() << ": " << iter_or.status();
+         auto iter = std::move(iter_or.ValueOrDie());
+
+         bool match = false;
+         nucleus::genomics::v1::Variant pv;
+         while (true) {
+           auto next_or = iter->Next(&pv);
+-          if (!next_or.ok() || !next_or.ValueOrDie()) break;
++          CHECK(next_or.ok()) << "Cannot read " << pon_path << " region "
++                              << contig_name << ":" << range.start() << "-"
++                              << range.end() << ": " << next_or.status();
++          if (!next_or.ValueOrDie()) break;
+           if (pv.start() != v.start()) continue;
+           if (pv.reference_bases() != v.reference_bases()) continue;
+           // Match if any of OUR alts equal any PON alt (allow multi-allelic).
