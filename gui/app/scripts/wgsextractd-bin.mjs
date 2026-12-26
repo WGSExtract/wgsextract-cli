@@ -163,8 +163,20 @@ function envWithoutGoroot(env) {
   return copy;
 }
 
+/**
+ * conda-forge's Go is built with trimmed paths and keeps its root in
+ * `<env>/go`, so running it outside an activated environment needs `GOROOT`.
+ */
+function pixiGoroot(pixiGoBinary) {
+  const prefix = path.dirname(path.dirname(pixiGoBinary));
+  return [path.join(prefix, "go"), path.join(path.dirname(prefix), "go")]
+    .find((root) => existsSync(path.join(root, "src"))) ?? null;
+}
+
 function envForPixiGo(env, pixiGoBinary, platform = os.platform()) {
   const nextEnv = envWithoutGoroot(env);
+  const goroot = pixiGoroot(pixiGoBinary);
+  if (goroot) nextEnv.GOROOT = goroot;
   const binDir = path.dirname(pixiGoBinary);
   const pathKey = findEnvKey(nextEnv, "path") ?? "PATH";
   const delimiter = platform === "win32" ? ";" : ":";
@@ -173,10 +185,9 @@ function envForPixiGo(env, pixiGoBinary, platform = os.platform()) {
   return nextEnv;
 }
 
-function probeGoVersion(goBinary, env, { clearGoroot = false } = {}) {
-  const probeEnv = clearGoroot ? envWithoutGoroot(env) : env;
+function probeGoVersion(goBinary, env) {
   const result = spawnSync(goBinary, ["version"], {
-    env: probeEnv,
+    env,
     encoding: "utf8",
     timeout: 15_000,
     windowsHide: true,
@@ -198,8 +209,8 @@ function isSameFile(left, right) {
 /**
  * Resolve a usable `go` executable: checks `env.PATH` first and automatically
  * falls back to `<repoRoot>/.pixi/envs/dev` when Go is missing from `PATH` or
- * older than `daemon/go.mod`. When using Pixi's Go, removes any inherited
- * `GOROOT` and prepends the Pixi dev bin directory to `PATH`.
+ * older than `daemon/go.mod`. When using Pixi's Go, replaces any inherited
+ * `GOROOT` with Pixi's own and prepends the Pixi dev bin directory to `PATH`.
  */
 export function resolveGoExecutable(
   env = process.env,
@@ -221,7 +232,6 @@ export function resolveGoExecutable(
       command: pathGo,
       source: "path",
       env,
-      clearGoroot: false,
     });
   }
   for (const pixiGo of pixiCandidates) {
@@ -232,7 +242,6 @@ export function resolveGoExecutable(
       command: pixiGo,
       source: "pixi-dev",
       env: envForPixiGo(env, pixiGo, platform),
-      clearGoroot: true,
     });
   }
 
@@ -253,7 +262,7 @@ export function resolveGoExecutable(
 
   let firstTooOld = null;
   for (const candidate of candidates) {
-    const info = probeGoVersion(candidate.command, env, { clearGoroot: candidate.clearGoroot });
+    const info = probeGoVersion(candidate.command, candidate.env);
     if (!info) {
       continue;
     }

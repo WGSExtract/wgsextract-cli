@@ -217,6 +217,16 @@ test("resolveGoExecutable finds Windows Pixi dev Go candidates and prepares PATH
     assert.equal("GOROOT" in fromBin.env, false);
     assert.equal(fromBin.env.Path, `${path.dirname(binGo)};C:\\Tools`);
 
+    const goroot = path.join(dir, ".pixi", "envs", "dev", "go");
+    mkdirSync(path.join(goroot, "src"), { recursive: true });
+    const withGoroot = resolveGoExecutable(env, {
+      platform: "win32",
+      repoRoot: dir,
+      goModPath: missingGoMod,
+    });
+    assert.equal(withGoroot.command, binGo);
+    assert.equal(withGoroot.env.GOROOT, goroot);
+
     const libraryBinGo = path.join(dir, ".pixi", "envs", "dev", "Library", "bin", "go.exe");
     mkdirSync(path.dirname(libraryBinGo), { recursive: true });
     writeFileSync(libraryBinGo, "stub", "utf8");
