@@ -8,7 +8,7 @@
   let {
     disabled = false,
     defaultPath,
-    label = t.allowAnotherFolder,
+    label: labelProp,
     signal,
     onAllowed,
   }: {
@@ -20,6 +20,7 @@
   } = $props();
 
   const { installed, remote, patchSettings, hasJobs } = desktopLocation();
+  const label = $derived(labelProp ?? t.allowAnotherFolder);
   const uid = $props.id();
   const titleId = `allow-folder-title-${uid}`;
   const unmount = new AbortController();
