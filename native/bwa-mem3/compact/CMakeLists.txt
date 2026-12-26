@@ -28,6 +28,10 @@ if(BUILD_TESTING)
     add_test(NAME compact_ordered_records COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/smoke.sh"
         $<TARGET_FILE:bwa-mem3-upstream> $<TARGET_FILE:wgse-bwa-mem3-compact>
         $<TARGET_FILE:compact-scalar> "${CMAKE_CURRENT_BINARY_DIR}/smoke")
+    add_test(NAME compact_contig_start COMMAND python3
+        "${PROJECT_SOURCE_DIR}/tests/test_mem2_contig_start.py"
+        $<TARGET_FILE:wgse-bwa-mem3-compact> "${CMAKE_CURRENT_BINARY_DIR}/contig-start"
+        --indexer $<TARGET_FILE:bwa-mem3-upstream> --compat=bwa-mem)
     foreach(test checkpoint samples)
         add_executable(${test}_test "${test}_test.cpp")
         target_compile_options(${test}_test PRIVATE -UNDEBUG)

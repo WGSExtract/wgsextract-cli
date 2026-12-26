@@ -28,7 +28,7 @@ from wgsextract_cli.core.windows_arm64 import pe_machine  # noqa: E402
 
 
 def check_parallel_load(stock: Path, root: Path) -> None:
-    ref, reads, offsets = _inputs(root)
+    ref, reads, expected = _inputs(root)
     # A doubled 8 MiB contig takes the checkpoints past the two-worker floor.
     with ref.open("ab") as stream:
         stream.write(b">pad\n" + (b"ACGT" * 1024 + b"\n") * 2048)
@@ -48,7 +48,8 @@ def check_parallel_load(stock: Path, root: Path) -> None:
             for r in result.stdout.decode("ascii").splitlines()
             if not r.startswith("@")
         ],
-        offsets,
+        # Native MEM3 also reports the number of alternative hits.
+        [f"{record}\tHN:i:0" for record in expected],
     )
     print("Parallel index load passed without shared descriptor fallback")
 
@@ -85,13 +86,13 @@ def qualify(build: Path, destination: Path, root: Path, arch: str) -> None:
     while len(str(long.absolute())) <= 4200:
         long /= "long-path-" + "x" * 70
     check(stock, long, compact)
-    ref, reads, offsets = _inputs(root / "contig-start")
+    ref, reads, expected = _inputs(root / "contig-start")
     subprocess.run([stock, "index", ref], check=True, timeout=90)
     for binary, mode in ((stock, "--compat=bwa-mem2"), (compact, "--compat=bwa-mem")):
         result = subprocess.check_output([binary, "mem", mode, ref, reads], timeout=90)
         _check(
             [r for r in result.decode("ascii").splitlines() if not r.startswith("@")],
-            offsets,
+            expected,
         )
     subprocess.run([stock, "re-sa", "-u", "4", ref], check=True, timeout=90)
     resampled = subprocess.check_output(
@@ -99,7 +100,7 @@ def qualify(build: Path, destination: Path, root: Path, arch: str) -> None:
     )
     _check(
         [r for r in resampled.decode("ascii").splitlines() if not r.startswith("@")],
-        offsets,
+        expected,
     )
     print(f"{arch}: stock and compact passed under a 900 MiB process cap")
 
