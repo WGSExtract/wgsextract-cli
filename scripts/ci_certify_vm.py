@@ -38,6 +38,7 @@ SHUTDOWN_RETRY = 30
 FORCE_TIMEOUT = 60
 SSH_RETRY = 2
 POLL = 0.5
+GROUP_POLL = 0.05
 UNCLEAN_STOP = 3
 BUSY = 75
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
@@ -333,18 +334,24 @@ class Session:
 
     @staticmethod
     def end_group(process: subprocess.Popen[bytes], timeout: float) -> None:
+        """Stop every process in the group; its leader may exit before the rest."""
         if sys.platform == "win32":
             return
         for number in (signal.SIGTERM, signal.SIGKILL):
-            if process.poll() is not None:
-                return
-            try:
-                safe_killpg(process.pid, number)
-                process.wait(timeout=timeout)
-            except ProcessLookupError:
-                process.wait()
-            except subprocess.TimeoutExpired:
-                continue
+            deadline = time.monotonic() + timeout
+            signalled = False
+            while time.monotonic() < deadline:
+                process.poll()  # An unreaped leader keeps its group alive.
+                try:
+                    safe_killpg(process.pid, 0 if signalled else number)
+                except ProcessLookupError:
+                    process.wait()
+                    return
+                except PermissionError:
+                    pass  # macOS says this while the last members are exiting.
+                signalled = True
+                time.sleep(GROUP_POLL)
+        say(f"WARNING: process group {process.pid} is still running")
 
 
 def plan(guest: Guest, command: Sequence[str]) -> str:
