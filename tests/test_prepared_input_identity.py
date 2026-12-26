@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from tests.cli_result import wgsextract_result
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import needs_tools, write_fasta
@@ -23,7 +24,6 @@ from tests.test_temp_directory import (
     _files_seen_under,
     _python_writes,
     _tree,
-    _wgsextract,
 )
 from tests.test_trio_vcfs import _vcf
 from tests.tool_version_cache import install_tool_version_cache
@@ -270,7 +270,7 @@ def test_1093_plain_vcf_copy_uses_owned_output_fallback_and_leaves_inputs_untouc
                     "QUAL>20", "--outdir", str(output)]  # fmt: skip
             if configured_temp:
                 argv += ["--tmp-dir", str(scratch)]
-            result = _wgsextract(capsys, *argv)
+            result = wgsextract_result(capsys, *argv)
     assert result["status"] == "ok", result["error"]
     assert _tree(lab) == before
     assert sorted(p.name for p in output.iterdir()) == [
@@ -388,7 +388,7 @@ def test_1093_region_table_keeps_original_name_provenance_and_default_outputs(
         except OSError as error:
             pytest.skip(f"Symlinks unavailable: {error}")
     original = source.read_bytes()
-    result = _wgsextract(
+    result = wgsextract_result(
         capsys, "vcf", "export", "--vcf-input", str(source), "--region", "chr1:1-20"
     )
     assert result["status"] == "ok", result["error"]
@@ -409,7 +409,7 @@ def test_1093_annotation_manifest_keeps_the_supplied_plain_resource_path(
 ):
     source = _plain_vcf(tmp_path / "lab" / "sample.vcf")
     annotation = _plain_vcf(tmp_path / "resources" / "frequencies.vcf", frequency=True)
-    result = _wgsextract(
+    result = wgsextract_result(
         capsys, "annotate", "custom", "--vcf-input", str(source),
         "--ann-vcf", str(annotation), "--cols", "INFO/AF",
         "--outdir", str(tmp_path / "out"),
@@ -447,7 +447,7 @@ def test_1093_plain_proband_keeps_adjacent_gvcf_reference_evidence(
         shutil.copy2(trio_src / name, lab / name)
     mother = str(lab / "mother.vcf.gz")
     father = str(lab / "father.vcf.gz")
-    result = _wgsextract(
+    result = wgsextract_result(
         capsys, "vcf", "trio", "--proband", str(plain),
         "--mother", mother, "--father", father, "--mode", "denovo",
         "--outdir", str(tmp_path / "out"), "--ref", str(library),
@@ -492,7 +492,7 @@ def test_1093_resource_cache_survives_run_cleanup_and_temporary_copy_identities(
     if use_tmp:
         monkeypatch.setattr(os, "replace", cross_volume)
     for cached in (False, True):
-        result = _wgsextract(
+        result = wgsextract_result(
             capsys, "annotate", "gnomad", "--vcf-input", str(source),
             "--gnomad-file", str(annotation), "--ref", str(ref),
             "--outdir", str(output), "--threads", "1", *options,

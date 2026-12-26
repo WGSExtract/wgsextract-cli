@@ -431,12 +431,12 @@ def test_reads_align_species_ignores_configured_input_path_and_keeps_tested_cert
 ):
     """P1 + P2: config.toml input_path does not conflict with --species dog|cat,
     and certification distinguishes human Validated vs pet Tested."""
+    from tests.cli_helpers import parse_wgsextract
     from wgsextract_cli.api._params import (
         from_namespace,
         output_directory_default,
         with_config_defaults,
     )
-    from wgsextract_cli.cli.parser import build_parser, parse_args
     from wgsextract_cli.commands._certification import command_certification
     from wgsextract_cli.core import config
 
@@ -451,20 +451,15 @@ def test_reads_align_species_ignores_configured_input_path_and_keeps_tested_cert
     cfg_file.write_text(f'input_path = "{cfg_input.as_posix()}"\n', encoding="utf-8")
 
     with config.scoped_config(cfg_file):
-        root, base = build_parser()
-        args, _explicit = parse_args(
-            root,
-            base,
-            [
-                "reads",
-                "align",
-                "--species",
-                "cat",
-                "--r1",
-                str(cat_fq),
-                "--ref",
-                str(cat_ref),
-            ],
+        args, _explicit = parse_wgsextract(
+            "reads",
+            "align",
+            "--species",
+            "cat",
+            "--r1",
+            str(cat_fq),
+            "--ref",
+            str(cat_ref),
         )
         assert args.input is None
         parsed = from_namespace(api.ReadsAlignParams, args)
@@ -485,21 +480,17 @@ def test_reads_align_species_ignores_configured_input_path_and_keeps_tested_cert
         )
 
         # Explicit --input on --species cat is STILL rejected.
-        args_bad, _ = parse_args(
-            root,
-            base,
-            [
-                "reads",
-                "align",
-                "--species",
-                "cat",
-                "--r1",
-                str(cat_fq),
-                "--ref",
-                str(cat_ref),
-                "--input",
-                str(cfg_input),
-            ],
+        args_bad, _ = parse_wgsextract(
+            "reads",
+            "align",
+            "--species",
+            "cat",
+            "--r1",
+            str(cat_fq),
+            "--ref",
+            str(cat_ref),
+            "--input",
+            str(cfg_input),
         )
         with pytest.raises(
             api.UsageError, match="--input does not apply to --species cat"

@@ -12,11 +12,10 @@ from urllib.response import addinfourl
 
 import pytest
 
-from tests import vep_pgs_helpers
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import bgzip_index_fast, shared_basetemp_cache
+from tests.vep_pgs_helpers import bgzip_index_fast, has_pysam, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import _managed_popen, process_registry
 from wgsextract_cli.core import utils as core_utils
@@ -124,7 +123,7 @@ def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 def _can_bgzip_index() -> bool:
-    return vep_pgs_helpers._pysam is not None or (
+    return has_pysam() or (
         bool(get_tool_path("bgzip")) and bool(get_tool_path("tabix"))
     )
 

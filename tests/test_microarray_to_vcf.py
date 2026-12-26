@@ -14,6 +14,7 @@ from typing import Any, BinaryIO
 
 import pytest
 
+from tests.cli_helpers import parse_wgsextract
 from tests.htslib_helpers import needs_htslib
 from tests.microarray_template_cache import (
     packaged_templates as packaged_templates,
@@ -541,20 +542,15 @@ def test_missing_local_chains_require_data_without_download(
 
 
 def test_to_vcf_flags_match_liftover_names(tmp_path: Path) -> None:
-    from wgsextract_cli.cli.parser import build_parser
-
-    parser, _ = build_parser()
-    args = parser.parse_args(
-        [
-            "microarray",
-            "to-vcf",
-            "--input",
-            str(tmp_path / "sample.txt"),
-            "--source-build",
-            "37",
-            "--target",
-            "38",
-        ]
+    args, _ = parse_wgsextract(
+        "microarray",
+        "to-vcf",
+        "--input",
+        str(tmp_path / "sample.txt"),
+        "--source-build",
+        "37",
+        "--target",
+        "38",
     )
     assert args.source_build == "37"
     assert args.target == "38"

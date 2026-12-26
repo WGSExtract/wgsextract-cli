@@ -904,7 +904,6 @@ def test_1442_small_cells_are_flagged_locally_and_omitted_from_exports(
     def run(dest, *options, use_config=False):
         returncode, stdout, stderr = run_cli_in_process(
             [
-                *(["--config", str(config)] if use_config else []),
                 "cohort",
                 "summarize",
                 str(manifest),
@@ -912,6 +911,7 @@ def test_1442_small_cells_are_flagged_locally_and_omitted_from_exports(
                 str(dest),
                 "--export",
                 "--json",
+                *(["--config", str(config)] if use_config else []),
                 *options,
             ]
         )

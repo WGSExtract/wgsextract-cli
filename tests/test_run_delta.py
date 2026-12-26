@@ -21,9 +21,8 @@ from tests.test_release_recheck_delta import (
     _variant_finding,
 )
 from tests.tool_version_cache import install_tool_version_cache
-from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.run_delta import compare
 
@@ -32,22 +31,11 @@ pytestmark = needs_htslib
 
 @pytest.fixture(scope="module", autouse=True)
 def _fast_run_delta_env() -> Iterator[None]:
-    mp = pytest.MonkeyPatch()
-    install_tool_version_cache(mp)
-    install_fast_htslib_queries(mp)
-    cached_lazy_parser()
-    orig_build_parser = cli_parser.build_parser
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if lazy:
-            return cached_lazy_parser()
-        return orig_build_parser(lazy=False)
-
-    mp.setattr(cli_parser, "build_parser", _build_parser)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        install_tool_version_cache(mp)
+        install_fast_htslib_queries(mp)
+        install_cached_build_parser(mp)
         yield
-    finally:
-        mp.undo()
 
 
 @pytest.fixture(scope="module")

@@ -1331,9 +1331,9 @@ def test_windows_crt_fstat_zero_dev_ino_matches_lstat_identity(
     """Windows CRT os.fstat returns st_dev=0, st_ino=0 while lstat returns NTFS IDs."""
     from wgsextract_cli.core import verify_index
 
-    main = tmp_path / "sample.bam"
+    bam = tmp_path / "sample.bam"
     index = tmp_path / "sample.bam.bai"
-    main.write_bytes(b"bam-bytes")
+    bam.write_bytes(b"bam-bytes")
     index.write_bytes(b"bai-bytes")
 
     real_fstat = os.fstat
@@ -1356,7 +1356,7 @@ def test_windows_crt_fstat_zero_dev_ino_matches_lstat_identity(
         )
 
     monkeypatch.setattr(os, "fstat", _win_crt_fstat)
-    with verify_index._pinned_pair(main, index) as (
+    with verify_index._pinned_pair(bam, index) as (
         main_fd,
         main_id,
         index_fd,
@@ -1368,7 +1368,7 @@ def test_windows_crt_fstat_zero_dev_ino_matches_lstat_identity(
         assert index_fd is not None and index_id is not None
         assert main_id.dev == 0 and main_id.ino == 0
         assert verify_index._identities_unchanged(
-            main, main_fd, main_id, index, index_fd, index_id
+            bam, main_fd, main_id, index, index_fd, index_id
         )
         # Replacing or changing the directory entry still gets caught via lstat.
         if os.name == "nt":
@@ -1387,5 +1387,5 @@ def test_windows_crt_fstat_zero_dev_ino_matches_lstat_identity(
             replacement.write_bytes(b"bai-bytes")
             replacement.replace(index)
             assert not verify_index._identities_unchanged(
-                main, main_fd, main_id, index, index_fd, index_id
+                bam, main_fd, main_id, index, index_fd, index_id
             )

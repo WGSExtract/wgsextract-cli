@@ -80,8 +80,8 @@ def _bam_read_names(bam_path: Path) -> set[str]:
 @pytest.mark.parametrize(
     "command",
     [
-        ["reads", "extract", "--region", "y", "--poz"],
-        ["reads", "region", "--target", "y", "--formats", "bam", "--poz"],
+        ("reads", "extract", "--region", "y", "--poz"),
+        ("reads", "region", "--target", "y", "--formats", "bam", "--poz"),
     ],
 )
 def test_poz_keeps_overlapping_reads_not_other_y_or_mt(

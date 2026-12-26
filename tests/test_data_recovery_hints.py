@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.cli_helpers import parse_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateGnomadSvParams
 from wgsextract_cli.api.data import DataCheckParams, DataGetParams
-from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.annotate import sv_frequency
 from wgsextract_cli.commands.annotate.annotation_helpers import require_annotation_file
 from wgsextract_cli.commands.data_resources.vep import run_vep_verify
@@ -31,7 +31,8 @@ def _parse_recovery_hint(message):
     )
     assert match is not None, message
     words = shlex.split(match.group(1))
-    args, _ = parse_args(*build_parser(lazy=True), words[1:])
+    assert words[1] == "data"
+    args, _ = parse_wgsextract("data", *words[2:])
     assert args._command == "data get"
     return args
 
@@ -272,7 +273,8 @@ def test_data_check_gnomad_sv_recovery_hint_quotes_windows_path(
     message = str(error.value)
     command = message.split("To fix this, run: ", 1)[1]
     words = _windows_command_line_split(command)
-    args, _ = parse_args(*build_parser(lazy=True), words[1:])
+    assert words[1] == "data"
+    args, _ = parse_wgsextract("data", *words[2:])
     assert args._command == "data get"
     assert args.dataset == "gnomad-sv"
     assert args.source == "lr"

@@ -20,7 +20,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
@@ -1055,12 +1054,7 @@ def test_gene_map_command_installs_and_deletes_both_builds(tmp_path, ucsc, capsy
         tmp_path / "downloads" / "genes_hg38.tsv"
     ).read_text(encoding="utf-8")
 
-    with patch.object(
-        sys,
-        "argv",
-        ["wgsextract", "data", "remove", "gene-map", "--ref", str(tmp_path)],
-    ):
-        main()
+    main(["data", "remove", "gene-map", "--ref", str(tmp_path)])
     assert "Successfully deleted Gene Maps." in capsys.readouterr().out
     assert _gene_maps(tmp_path) == []
 

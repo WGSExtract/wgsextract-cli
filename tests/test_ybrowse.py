@@ -244,21 +244,14 @@ def synthetic_y(_synthetic_y_by_name, request):
 
 @needs_htslib
 @pytest.mark.parametrize("synthetic_y", ["chrY", "Y"], indirect=True)
-@pytest.mark.parametrize(
-    "command",
-    [
-        ["call", "y", "--ybrowse"],
-        # With a FASTA too, its calls stay temporary: the yBrowse VCF is the VCF.
-        ["reads", "region", "--target", "y", "--formats", "vcf,fasta", "--ybrowse"],
-    ],
-)
+@pytest.mark.parametrize("command", ["call y", "reads region"])
 def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(
     tmp_path, synthetic_y, _installed_mini_library, monkeypatch, command
 ):
     reference, bam, name = synthetic_y
     library = tmp_path / "library"
     monkeypatch.setitem(settings, "reference_library", str(library))
-    if command == ["call", "y", "--ybrowse"] and name == "chrY":
+    if command == "call y" and name == "chrY":
         run_wgsextract(
             "data",
             "get",
@@ -271,17 +264,15 @@ def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(
     else:
         shutil.copytree(_installed_mini_library, library)
     out = tmp_path / "output"
-    run_wgsextract(
-        *command,
-        "--input",
-        bam,
-        "--ref",
-        str(reference),
-        "--outdir",
-        str(out),
-        "--threads",
-        "2",
-    )
+    options = ["--ybrowse", "--input", bam, "--ref", str(reference),
+               "--outdir", str(out), "--threads", "2"]  # fmt: skip
+    if command == "call y":
+        run_wgsextract("call", "y", *options)
+    else:
+        # With a FASTA too, its calls stay temporary: the yBrowse VCF is the VCF.
+        run_wgsextract(
+            "reads", "region", "--target", "y", "--formats", "vcf,fasta", *options
+        )
     output = out / "sample_Y_ybrowse.vcf.gz"
     header, rows = _read_vcf_gz(output)
     records = [
