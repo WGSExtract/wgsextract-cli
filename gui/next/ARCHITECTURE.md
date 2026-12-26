@@ -156,6 +156,9 @@ missing or unused entries and mismatched placeholders. Missing translations
 fall back to English at runtime. Format counts, dates and numbers with `Intl`
 using the active language. Names, paths and raw CLI diagnostics are data,
 never translation keys.
+ESLint rejects hard-coded copy in markup, user-visible attributes and script
+expressions (`scripts/eslint-localization.mjs`). Add brand names to its list. If
+nobody sees the text, disable the rule on that line and give the reason.
 
 Use labelled controls, semantic landmarks and tables, visible keyboard focus,
 text with status indicators, a skip link, and native determinate/indeterminate

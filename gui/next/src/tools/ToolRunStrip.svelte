@@ -147,7 +147,7 @@
       await load();
     } catch {
       stopping = false;
-      stopError = "Could not stop the job. Check its status and try again.";
+      stopError = message("next.ui.tools.toolRunStrip.could-not-stop");
     }
   }
 </script>

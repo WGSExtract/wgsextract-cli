@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { stageLabel, type Step } from "./details.ts";
   import { percent } from "./format.ts";
 
@@ -15,22 +16,24 @@
     value?: number;
     showTrack?: boolean;
   } = $props();
-  const labels = {
-    planned: "Planned",
-    running: "Started",
-    skipped: "Skipped",
-    succeeded: "Done",
-    failed: "Failed",
-  };
-  const stepLabels = new Map([
-    ["align", "Align reads"],
-    ["index", "Index alignment"],
-    ["sort", "Sort alignment"],
-    ["extract", "Extract reads"],
-  ]);
+  const labels = $derived({
+    planned: message("next.jobs.step.planned"),
+    running: message("next.jobs.step.running"),
+    skipped: message("next.jobs.step.skipped"),
+    succeeded: message("next.jobs.step.succeeded"),
+    failed: message("next.jobs.step.failed"),
+  });
+  const stepLabels = $derived(
+    new Map([
+      ["align", message("next.jobs.step.align")],
+      ["index", message("next.jobs.step.index")],
+      ["sort", message("next.jobs.step.sort")],
+      ["extract", message("next.jobs.step.extract")],
+    ])
+  );
 </script>
 
-<ol class="step-timeline" aria-label={`Reported steps for ${title}`} role="list">
+<ol class="step-timeline" aria-label={message("next.jobs.step.reported", { title })} role="list">
   {#each steps as step (step.name)}
     {@const label = stepLabels.get(step.name) ?? stageLabel(step.name)}
     <li data-status={step.status}>
@@ -40,7 +43,7 @@
           · {percent(value)}{/if}
       </span>
       {#if step.name === activeStep && value !== undefined}
-        <progress aria-label={`Progress for ${label}`} max="1" {value}></progress>
+        <progress aria-label={message("next.jobs.step.progress", { step: label })} max="1" {value}></progress>
       {:else if showTrack}
         <span class="step-track" aria-hidden="true"></span>
       {/if}

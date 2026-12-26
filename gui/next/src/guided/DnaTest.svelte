@@ -377,8 +377,8 @@
             value={options.strand}
             options={[
               { value: "", label: message("next.ui.guided.dnaTest.default") },
-              { value: "keep", label: "Keep" },
-              { value: "no-call", label: "Leave blank" },
+              { value: "keep", label: message("next.ui.guided.dnaTest.strand-keep") },
+              { value: "no-call", label: message("next.ui.guided.dnaTest.strand-leave-blank") },
             ] as const}
             change={(value: DnaExportOptions["strand"]) => {
               options.strand = value;

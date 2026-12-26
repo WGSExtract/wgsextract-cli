@@ -39,7 +39,7 @@
       (missing) => {
         error = missing
           ? message("next.ui.guided.convertJob.this-job-isn-t-available-here")
-          : "Couldn’t read this job’s status.";
+          : message("next.ui.guided.convertJob.couldn-t-read-the-job-status");
       }
     );
     return () => {
@@ -95,7 +95,7 @@
       : message("next.ui.guided.convertJob.read-move-job-log")}
   </button>
   {#if logError}<p role="alert">{message("next.ui.guided.convertJob.couldn-t-read-the-move-job")}</p>{/if}
-  {#if log !== undefined}<pre>{log || "The move job log is empty."}</pre>{/if}
+  {#if log !== undefined}<pre>{log || message("next.ui.guided.convertJob.the-move-job-log-is-empty")}</pre>{/if}
 {:else}
   <p>{message("next.ui.guided.convertJob.full-job-details-aren-t-available")}</p>
 {/if}

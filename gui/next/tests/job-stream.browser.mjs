@@ -86,3 +86,75 @@ test("#2785: Library tracks simultaneous jobs through one global stream", async 
   assert.equal(await page.evaluate(() => globalThis.globalJobStreams), 1);
   assert.equal(perJobStreams, 0, "Library must not open additional per-job streams");
 });
+
+test("#2785: a stream lost while hidden reopens once on return and clears jobs removed meanwhile", async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  await page.clock.install();
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell";
+    globalThis.testHidden = false;
+    globalThis.jobStreams = [];
+    Object.defineProperty(document, "hidden", { get: () => globalThis.testHidden });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (input, init) => {
+      const path = new globalThis.URL(String(input), globalThis.location.origin).pathname;
+      if (path !== "/api/next/jobs/events") return originalFetch(input, init);
+      const body = new globalThis.ReadableStream({
+        start: (controller) => void globalThis.jobStreams.push(controller),
+      });
+      return Promise.resolve(new globalThis.Response(body, { headers: { "content-type": "text/event-stream" } }));
+    };
+  });
+  const setHidden = (hidden) =>
+    page.evaluate((value) => {
+      globalThis.testHidden = value;
+      document.dispatchEvent(new globalThis.Event("visibilitychange"));
+    }, hidden);
+  const streams = () => page.evaluate(() => globalThis.jobStreams.length);
+  const job = (id, name) => ({
+    id,
+    op: "reads/align",
+    status: "succeeded",
+    created: "2026-01-01T00:00:00Z",
+    finished: "2026-01-01T01:00:00Z",
+    params: { input: `/data/${name}.bam` },
+    origin: { people: [name] },
+  });
+  let jobs = [job("kept", "Ada"), job("removed", "Grace")];
+  let lists = 0;
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+  );
+  await page.route("**/v1/library*", (route) =>
+    route.fulfill({ json: { version: "empty", people: [], unassigned: [], unlisted: [], truncated: false } })
+  );
+  await page.route("**/api/next/jobs?detail=1*", (route) => {
+    lists += 1;
+    return route.fulfill({ json: { complete: true, jobs } });
+  });
+  await page.goto(`${url}/next/jobs`);
+  const history = page.getByRole("region", { name: "History" });
+  await page.waitForFunction(() => globalThis.jobStreams.length === 1);
+  assert.equal(await history.getByRole("listitem").count(), 2);
+
+  await setHidden(true);
+  await page.evaluate(() => globalThis.jobStreams[0].error(new Error("connection lost")));
+  const hiddenLists = lists;
+  await page.clock.fastForward(120_000);
+  assert.equal(await streams(), 1, "a hidden window must not reconnect");
+  assert.equal(lists, hiddenLists, "a hidden window must not poll the job list");
+
+  jobs = jobs.slice(0, 1);
+  await setHidden(false);
+  await page.clock.fastForward(1_000);
+  await page.waitForFunction(() => globalThis.jobStreams.length === 2);
+  await history.getByRole("listitem").nth(1).waitFor({ state: "detached" });
+  assert.equal(await history.getByRole("listitem").count(), 1);
+
+  const settledLists = lists;
+  await page.clock.fastForward(20_000);
+  assert.equal(await streams(), 2, "returning must open one stream");
+  assert.equal(lists, settledLists, "a healthy stream replaces the list poll");
+});

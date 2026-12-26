@@ -22,7 +22,7 @@
     accepts,
     acceptsFile,
     hint,
-    label = "Made from",
+    label = message("next.context.madeFrom"),
     manualHref,
     regionLabel,
     unavailable,

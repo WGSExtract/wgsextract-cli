@@ -187,8 +187,8 @@
                   ? [...alignmentInputs, ...calls, ...cfastaSources][0]
                   : undefined,
             }),
-            "Find mtDNA haplogroup",
-            "Use mitochondrial DNA instead",
+            message("next.personTasks.findMt"),
+            message("next.personTasks.findMtNote"),
             "mtdna"
           )}
         {/if}

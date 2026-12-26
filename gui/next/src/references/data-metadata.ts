@@ -17,6 +17,8 @@ type StaticMeta = {
   noteKey?: string;
   source: string;
   version: string;
+  /** Localized label that replaces `version` for datasets without a release number. */
+  versionKey?: string;
   estimatedSize: string;
   estimatedBytes: number;
 };
@@ -58,7 +60,8 @@ const CATALOG: Record<string, StaticMeta> = {
     purposeKey: "next.references.meta.microarray.purpose",
     policyLicenseId: "microarray",
     source: "WGS Extract reference bootstrap",
-    version: "Chip targets",
+    version: "",
+    versionKey: "next.references.meta.versionChipTargets",
     estimatedSize: "~25 MB",
     estimatedBytes: 25_000_000,
   },
@@ -82,7 +85,8 @@ const CATALOG: Record<string, StaticMeta> = {
     purposeKey: "next.references.meta.ybrowse.purpose",
     policyLicenseId: "ybrowse",
     source: "Thomas Krahn / YSEQ (ybrowse.org)",
-    version: "GRCh38 snapshot",
+    version: "",
+    versionKey: "next.references.meta.versionGrch38Snapshot",
     estimatedSize: "~25 MB",
     estimatedBytes: 25_000_000,
   },
@@ -98,7 +102,8 @@ const CATALOG: Record<string, StaticMeta> = {
     purposeKey: "next.references.meta.clinvar.purpose",
     policyLicenseId: "clinvar",
     source: "NCBI / NIH (ncbi.nlm.nih.gov/clinvar)",
-    version: "Latest (NCBI)",
+    version: "",
+    versionKey: "next.references.meta.versionLatestNcbi",
     estimatedSize: "~403 MB",
     estimatedBytes: 403_000_000,
   },
@@ -163,7 +168,8 @@ const CATALOG: Record<string, StaticMeta> = {
     purposeKey: "next.references.meta.pharmgkb.purpose",
     policyLicenseId: "pharmgkb",
     source: "ClinPGx / PharmGKB (clinpgx.org)",
-    version: "Latest",
+    version: "",
+    versionKey: "next.references.meta.versionLatest",
     estimatedSize: "~15 MB",
     estimatedBytes: 15_000_000,
   },
@@ -197,7 +203,7 @@ export function datasetMetadata(id: string, options?: DatasetPolicyOptions): Dat
     purpose: message(entry.purposeKey),
     source: entry.source,
     license: resourceLicenseSummary(policyId, { locale: activeLocale() }),
-    version: entry.version,
+    version: entry.versionKey ? message(entry.versionKey) : entry.version,
     estimatedSize: entry.estimatedSize,
     estimatedBytes: entry.estimatedBytes,
     ...(entry.noteKey ? { note: message(entry.noteKey) } : {}),

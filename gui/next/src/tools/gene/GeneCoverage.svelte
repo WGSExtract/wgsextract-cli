@@ -69,8 +69,8 @@
       {/each}
     </svg>
     <ul class="legend">
-      {#each ["Callable", "Below", "Unknown", "Variant"] as kind (kind)}
-        <li><span class={kind.toLowerCase()}></span>{t(`legend${kind}`)}</li>
+      {#each ["legendCallable", "legendBelow", "legendUnknown", "legendVariant"] as key (key)}
+        <li><span class={key.slice("legend".length).toLowerCase()}></span>{t(key)}</li>
       {/each}
     </ul>
   </section>

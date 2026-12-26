@@ -276,3 +276,65 @@ test("#3066: an outdated CLI in the genome viewer points to Setup in every langu
     assert.ok(shown.includes(setup) && shown.includes("ARM64"), `${locale}: ${shown}`);
   }
 });
+
+test("#2785: task, export, source and form messages follow the selected language", async (t) => {
+  const { activeLocale, setLocale } = await import("../src/locale.ts");
+  const { statusText } = await import("../src/guided/convert-jobs.ts");
+  const { exportDestination } = await import("../src/guided/export-destinations.ts");
+  const { lineageOptions } = await import("../src/guided/ancestry.ts");
+  const { datasetMetadata } = await import("../src/references/data-metadata.ts");
+  const { peopleFor, sourceRule } = await import("../src/tools/multi-sources.ts");
+  const { collectParams } = await import("../src/tools/schema.ts");
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+
+  const schema = {
+    type: "object",
+    required: ["ref"],
+    properties: {
+      ref: { type: "string", format: "path" },
+      inputs: { type: "array", items: { type: "string", format: "path" } },
+    },
+  } as const;
+  const rule = sourceRule("reads/merge", schema as never);
+  assert.ok(rule);
+  const library = { people: [{ id: "ada", name: "Ada", files: [{ id: "kit", tag: "RAW", path: "/ada.txt" }] }] };
+  const read = () => ({
+    status: statusText("running"),
+    destination: exportDestination({ role: "vendor_kit", format: "ancestry_v2ab" } as never),
+    lines: lineageOptions.map(({ title }) => title),
+    version: datasetMetadata("clinvar").version,
+    reason: peopleFor(rule, library as never)[0]?.reason,
+    error: collectParams(schema as never, {}).errors.ref,
+  });
+
+  setLocale("en");
+  assert.deepEqual(read(), {
+    status: "Running",
+    destination: {
+      name: "AncestryDNA format",
+      format: "AncestryDNA v2",
+      steps: [
+        "Select this file in a third-party tool that explicitly accepts this AncestryDNA format.",
+        "This is a compatible file layout, not a way to upload results to AncestryDNA.",
+      ],
+    },
+    lines: ["Paternal line", "Maternal line"],
+    version: "Latest (NCBI)",
+    reason: "No compatible file. This tool needs a coordinate-sorted BAM or CRAM.",
+    error: "Enter reference.",
+  });
+
+  setLocale("de");
+  const german = read();
+  assert.equal(german.status, "Läuft");
+  assert.equal(german.destination?.name, "AncestryDNA-Format");
+  assert.match(german.destination?.steps?.[1] ?? "", /^Dies ist ein kompatibles Dateilayout/);
+  assert.deepEqual(german.lines, ["Väterliche Linie", "Mütterliche Linie"]);
+  assert.equal(german.version, "Neueste (NCBI)");
+  assert.equal(
+    german.reason,
+    "Keine kompatible Datei. Dieses Tool benötigt: eine nach Koordinaten sortierte BAM- oder CRAM-Datei."
+  );
+  assert.match(german.error ?? "", /^Eingabe erforderlich: [A-ZÄÖÜ]/, "German nouns keep their capital");
+});

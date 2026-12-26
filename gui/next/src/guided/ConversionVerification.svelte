@@ -151,10 +151,10 @@
         {@const label =
           (job?.stage && Object.hasOwn(copy.stages, job.stage) && copy.stages[job.stage]) ||
           (job?.status === "queued"
-            ? "Waiting to start…"
+            ? message("next.ui.guided.conversionVerification.waiting-to-start")
             : op === moveOp
-              ? "Checking before moving…"
-              : "Verifying conversion…")}
+              ? message("next.ui.guided.conversionVerification.checking-before-moving")
+              : message("next.ui.guided.conversionVerification.verifying-conversion"))}
         <p role="status">{label}</p>
         <progress
           aria-label={op === moveOp
