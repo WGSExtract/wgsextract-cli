@@ -118,6 +118,13 @@ tables or BACs require the generator's explicit `--download` option (about
 | 1000 Genomes PowerPlex Y23 typings | DYS448 and DYS481 reference counts (calibration) | Open access, IGSR data policy |
 | FamilyTreeDNA Y-111 results of 15 men, with 29 of their Big Y and 30x WGS alignments | Reference counts of 26 markers NIST does not list; the DYS434 and DYS520 FTDNA vs NIST offsets | Private results. Only per-marker offsets and counts of men are recorded; no genotype is bundled. |
 
+HipSTR's full GRCh38 catalogue (MIT) is not a drop-in replacement for the
+Y-STR_Kit windows. It has intervals at all five loci, but none gives the
+bundled tract, and it labels them only `Human_STR_*`, without DYS names. Its
+DYS650 interval is 145 bases against the bundled 68, too long for a 150-base
+read with both flanks. Replacing a window therefore needs its own core
+definition and, if the tract changes, a new check against FTDNA results.
+
 Panel membership and column order follow FamilyTreeDNA's published Y-STR
 results guide; only marker names and their order are used.
 FTDNA values that differ from NIST nomenclature are adjusted per marker
