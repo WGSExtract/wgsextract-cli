@@ -372,10 +372,18 @@ They do so only before a checkpoint exists and only when the CPU plan fits
 available RAM and disk space on every volume. Otherwise the staged plan
 and its space checks still apply. The switch keeps BWA's records.
 
+[Compact bwa-mem3](hardware.md#compact-bwa-mem3) on the CPU uses the same
+stages, disk phases and checks, but compares its estimate with the RAM
+available at the time. If disk is short, direct BWA replaces it even when
+RAM is low, as it would without compact installed. An explicit
+`--aligner bwa-mem3` keeps the staged plan.
+
 Reasons are `memory_budget_cpu`, `disk_budget_cpu`, `memory_budget_metal_staged`,
+`memory_budget_compact_staged`,
 `memory_budget_metal_low_sort` (or CUDA),
 and `prefer_gpu`; preference reasons/journal changes occur only when it
-replaces the RAM-safe plan. `alignment_mode="staged_metal"` and the checkpoint,
+replaces the RAM-safe plan. `alignment_mode="staged_metal"` (or `"staged_cpu"`
+for compact bwa-mem3) and the checkpoint,
 chunk-record, compression-level and minimum-free-byte metrics identify staging.
 On the measured 16 GiB M1 whole HG002 35x run, automatic CPU4/sort256
 reported 19.22 GiB / 10.78 GiB available and completed with identical ordered

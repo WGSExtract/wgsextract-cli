@@ -57,7 +57,10 @@ from wgsextract_cli.core.resource_estimates import (
     preflight_resources,
 )
 from wgsextract_cli.core.resource_policy import stage_thread_plan
-from wgsextract_cli.core.staged_alignment import workspace_path
+from wgsextract_cli.core.staged_alignment import (
+    compact_checkpoint_memory,
+    workspace_path,
+)
 from wgsextract_cli.core.temp_directory import (
     configured_temp_directory,
     warn_workload_storage,
@@ -301,6 +304,9 @@ def _plan_bwa(
     assert job.input_reads is not None
     reads, read_length = job.input_reads
     original = setup
+    job.compact_checkpoint = compact_checkpoint_memory(
+        workspace_path(setup.output_path(job.format))
+    )
     if mem3 is not None:
         aligner = (
             fit_mem3(
@@ -316,10 +322,12 @@ def _plan_bwa(
             )
             or mem3
         )
+        setup = setup._replace(memory=aligner.sort_memory(setup.sort_budget))
         dense_suffix_array.other_aligner(
             aligner.binary, enabled=bool(job.dense_suffix_array)
         )
-        aligner.announce()
+        if not aligner.staged:
+            aligner.announce()
     else:
         aligner, memory = short_read_command(
             job,
@@ -398,7 +406,9 @@ def _plan_bwa(
             )
             return DiskFallback(cpu, sorting, estimate(cpu, sorting))
 
-        if candidate := disk_fallback(job, staged, workspace, cpu_estimate):
+        if candidate := disk_fallback(
+            job, staged, workspace, cpu_estimate, ram_required=aligner.gpu
+        ):
             aligner = candidate.command
             setup = setup._replace(memory=candidate.sorting)
             return candidate.estimate

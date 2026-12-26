@@ -337,7 +337,8 @@ def _short_read_plan(
             read_length=read_length,
             additional_ram_bytes=additional_ram_bytes,
         )
-        return command or mem3, memory
+        command = command or mem3
+        return command, command.sort_memory(memory)
     return align_cmd.short_read_command(
         job,
         ref,
@@ -365,6 +366,7 @@ def try_direct_realign(
     input_paths: list[str],
     need_extract: bool,
     additional_ram_bytes: int,
+    ram_required: bool = True,
 ) -> DiskFallback | None:
     def cpu_estimate() -> DiskFallback | None:
         cpu, sorting = _short_read_plan(
@@ -414,7 +416,9 @@ def try_direct_realign(
         )
         return DiskFallback(cpu, sorting, direct) if _disk_fits(disk) else None
 
-    return disk_fallback(job, staged, workspace, cpu_estimate)
+    return disk_fallback(
+        job, staged, workspace, cpu_estimate, ram_required=ram_required
+    )
 
 
 class _Needs(NamedTuple):
@@ -542,6 +546,7 @@ def _report_resource_estimates(
                 input_paths=input_paths,
                 need_extract=need_extract,
                 additional_ram_bytes=additional_ram_bytes,
+                ram_required=chosen[0].gpu,
             )
             if fallback:
                 chosen[0], sorting, reported = fallback
