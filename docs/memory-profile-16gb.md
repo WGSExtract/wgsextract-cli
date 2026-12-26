@@ -76,6 +76,28 @@ annotated VCF records matched across hosts and settings. We ran
 `report make --input` on the slice with `--results` pointing at the run
 folders. A report with more completed analyses can use more memory.
 
+## Sort under memory pressure
+
+On Linux ARM64, we ran `reads sort --threads 2 --memory auto` with locked
+samtools 1.25 under a 1,536 MiB cgroup v2 cap with swap disabled. The input
+was an already coordinate-sorted 210 MiB slice of the public
+[HG002 NovaSeq 30× BAM](https://storage.googleapis.com/brain-genomics-public/research/sequencing/grch38/bam/novaseq/wgs_pcr_free/30x/HG002.novaseq.pcr-free.30x.dedup.grch38.bam):
+`chr20:30000000-40000000`, excluding secondary and supplementary records
+(`samtools view -b -F 0x900`). To simulate a busy machine, a second process
+held 1,100 MiB of anonymous memory in the same cgroup.
+
+| Budget | Memory held by second process | `-m` per thread | Sort RSS / tree RSS (MiB) | Result |
+| --- | ---: | ---: | ---: | --- |
+| Before ([`c01ce5d61`](https://github.com/WGSExtract/wgsextract-cli/commit/c01ce5d613fb6d1262a455fbe00f54c8b9cca22f)) | 1,100 MiB | 192M | ≥372 / ≥426 | Killed at the cap (exit 137) |
+| Before | 0 MiB | 192M | 445 / 489 | 10.16 s |
+| Available-RAM budget | 1,100 MiB | 34M | 167 / 213 | 11.19 s, no OOM events |
+
+The RSS values sample the sort process and the command tree every 20 ms,
+excluding the second process. The killed run reports the last observed
+peaks. Both successful runs produced the same 2,987,055 ordered records and
+headers, excluding the new `@PG` line that records the command and paths.
+This tests sorting under memory pressure, not whole-genome throughput.
+
 ## bcftools workers and contig size
 
 **With 8–10 GiB free:** eight workers budget 3.7 GiB on hs38. Calling starts

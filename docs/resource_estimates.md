@@ -488,6 +488,14 @@ least, as well as what its reads fill.
 256 MiB of overhead, and 120 bytes per estimated input record for temporary
 BAM spills. The output is budgeted separately because it can coexist with
 spill files during the merge. Sambamba is not part of this sort estimate.
+
+In auto mode, `reads sort` also leaves 256 MiB of the RAM available now
+for overhead and gives the buffers at most half of what remains, down to
+samtools' minimum of 1 MiB per thread. If that reduces the budget, the CLI
+says how much RAM is available. The sort may write more spills. A numeric
+`--memory` or `memory_limit` skips this extra adjustment; the existing
+input-size and effective-RAM bounds still apply.
+
 In [#3078](https://github.com/WGSExtract/wgsextract-cli/issues/3078), samtools
 1.25 used 3.21 GiB of spill space for 44.8 million HG002 records (77 bytes per
 record). The estimate keeps the larger allowance for other inputs.

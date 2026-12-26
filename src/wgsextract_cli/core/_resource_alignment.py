@@ -19,6 +19,7 @@ from ._resource_inputs import (
 )
 from ._resource_operation import DiskDemand, OperationEstimate
 from .alignment import memory as alignment_memory
+from .alignment.samtools_commands import SORT_OVERHEAD_BYTES
 from .ref_library.metadata_io import read_fai_lengths
 
 
@@ -347,7 +348,7 @@ def estimate_alignment(
 def estimate_sort(
     sort_memory: int, disk_reads: int | None, output_format: str
 ) -> OperationEstimate:
-    memory_components = {"sort": sort_memory, "overhead": GIB // 4}
+    memory_components = {"sort": sort_memory, "overhead": SORT_OVERHEAD_BYTES}
     output = (
         None
         if disk_reads is None

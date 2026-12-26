@@ -20,7 +20,7 @@ from wgsextract_cli.api._specs.call_variants import (
 from wgsextract_cli.api.vcf_specs.files import VcfCompressParams, VcfSortParams
 from wgsextract_cli.core._resource_inputs import _disk_space
 from wgsextract_cli.core.alignment.profiles import resolve_alignment_output
-from wgsextract_cli.core.alignment.samtools_commands import sort_memory
+from wgsextract_cli.core.alignment.samtools_commands import coordinate_sort_memory
 from wgsextract_cli.core.artifact_facts import header_lengths, read_header
 from wgsextract_cli.core.config import typed_settings
 from wgsextract_cli.core.folder_scope import is_network_path
@@ -596,9 +596,14 @@ def _single(
             region = None
     memory = "512M"  # Used only for alignment estimates with an unresolved engine.
     if operation == "sort" and path is not None:
-        _, requested = get_resource_defaults(threads, getattr(params, "memory", None))
-        memory = sort_memory(
-            str(threads), requested, input_bytes=path.stat().st_size, log=False
+        memory_arg = getattr(params, "memory", None)
+        _, requested = get_resource_defaults(threads, memory_arg)
+        memory = coordinate_sort_memory(
+            str(threads),
+            requested,
+            memory_arg=memory_arg,
+            input_bytes=path.stat().st_size,
+            log=False,
         )
     if not paths:
         return None
