@@ -199,8 +199,12 @@ def _workflow_args_with_entry_inputs(args: argparse.Namespace) -> argparse.Names
     if not alignment and not vcfs:
         return args
     ns = argparse.Namespace(**vars(args))
-    if not getattr(ns, "input", None) and alignment:
+    if (
+        not getattr(ns, "input", None) or getattr(ns, "input_from_config", False)
+    ) and alignment:
         ns.input = alignment
+    elif getattr(ns, "input_from_config", False):
+        ns.input = None
     if not getattr(ns, "vcf_inputs", None) and vcfs:
         ns.vcf_inputs = tuple(vcfs)
     return ns

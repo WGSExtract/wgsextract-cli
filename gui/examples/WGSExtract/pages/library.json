@@ -1286,7 +1286,10 @@
                 },
                 {
                   "placeholder": "row.status",
-                  "equals": "missing"
+                  "in": [
+                    "missing",
+                    "update-available"
+                  ]
                 }
               ],
               "command": {
@@ -1326,7 +1329,10 @@
                 },
                 {
                   "placeholder": "row.status",
-                  "equals": "installed"
+                  "in": [
+                    "installed",
+                    "update-available"
+                  ]
                 }
               ],
               "command": {

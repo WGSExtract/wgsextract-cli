@@ -85,8 +85,10 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
     vcf_inputs = list(job.vcf_inputs or ())
     if job.entry and not batch_sample:
         entry_alignment, entry_vcfs = _resolve_entry_inputs(job.entry)
-        if not input_file and entry_alignment:
+        if (not input_file or job.input_from_config) and entry_alignment:
             input_file = entry_alignment
+        elif job.input_from_config:
+            input_file = None
         if not vcf_inputs and entry_vcfs:
             vcf_inputs = entry_vcfs
         if entry_alignment or entry_vcfs:

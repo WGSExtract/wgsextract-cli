@@ -88,7 +88,7 @@ test("reference-data transform maps installed and missing resources with sizes, 
   // Storage used excludes the configured referenceGenomeLibrary and jartools folders.
   assert.deepEqual(payload.facts, [{ label: "Storage used", value: "9.5 KB" }]);
   assert.equal(byId.get("bootstrap").status, "installed");
-  assert.equal(byId.get("dbsnp").status, "installed");
+  assert.equal(byId.get("dbsnp").status, "update-available");
   assert.equal(byId.get("dbsnp").title, "dbSNP Common rsIDs");
   assert.equal(byId.get("dbsnp").values.build, "37 / 38 / T2T");
   assert.equal(byId.get("dbsnp").values.version, "b157 (~43M SNPs)");

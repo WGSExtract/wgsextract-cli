@@ -1018,8 +1018,14 @@ def install_microarray_pack(
                     if extracted is not None:
                         with extracted, target.open("wb") as out:
                             shutil.copyfileobj(extracted, out)
-        marker = root / "microarray" / _MICROARRAY_PACK_MARKER
+        marker_rel = PurePosixPath("microarray", _MICROARRAY_PACK_MARKER)
+        marker = root / marker_rel
+        if _has_symlink_ancestor_or_self(root, marker_rel):
+            raise WGSExtractError(f"Refusing to write marker through symlink: {marker}")
         marker.parent.mkdir(parents=True, exist_ok=True)
+        resolved_marker = marker.resolve()
+        if not resolved_marker.is_relative_to(root) or marker.is_symlink():
+            raise WGSExtractError(f"Marker path escapes reference library: {marker}")
         marker.write_text("complete\n", encoding="utf-8", newline="\n")
         Path(dest_path).unlink(missing_ok=True)
         manifest_path(Path(dest_path)).unlink(missing_ok=True)
