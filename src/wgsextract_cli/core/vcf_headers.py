@@ -9,9 +9,17 @@ from wgsextract_cli.core.builds import (
     build_from_path,
     build_from_reference_header,
     canonical_build,
+    vcf_accession_builds,
+)
+from wgsextract_cli.core.chromosomes import (
+    accession_chromosome,
+    accession_length,
+    different_assemblies,
+    of_another_assembly,
+    rcrs_beside_chm13,
 )
 from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.core.variant_files import chromosome_aliases, header_attributes
+from wgsextract_cli.core.variant_files import chromosome_alias_key, header_attributes
 
 
 def vcf_header_ids(header: str, kind: str) -> set[str]:
@@ -46,7 +54,7 @@ class AssemblyEvidence:
     @classmethod
     def from_vcf(cls, header: str, label: str) -> "AssemblyEvidence":
         contigs: list[Contig] = []
-        builds: set[str | None] = set()
+        builds: set[str | None] = set(vcf_accession_builds(header))
         for line in header.splitlines():
             key, _, value = line.partition("=")
             if key == "##reference":
@@ -60,7 +68,11 @@ class AssemblyEvidence:
                 }
                 if name := fields.get("id"):
                     length_text = fields.get("length", "")
-                    length = int(length_text) if length_text.isdecimal() else 0
+                    length = (
+                        int(length_text)
+                        if length_text.isdecimal()
+                        else accession_length(name)
+                    )
                     md5 = fields.get("md5", "").lower()
                     if md5 and not re.fullmatch(r"[a-f0-9]{32}", md5):
                         raise UsageError(f"{label}: invalid contig MD5 for {name}.")
@@ -100,17 +112,23 @@ def match_contig_names(
     def groups(names: set[str]) -> dict[str, list[str]]:
         aliases: dict[str, list[str]] = {}
         for name in names:
-            aliases.setdefault(min(chromosome_aliases(name)), []).append(name)
+            aliases.setdefault(chromosome_alias_key(name), []).append(name)
         return aliases
 
     left, right = groups(a - exact), groups(b - exact)
     for key in sorted(left.keys() & right.keys()):
         x, y = left[key], right[key]
         if len(x) == len(y) == 1:
+            if different_assemblies(x[0], y[0]):
+                continue
             result[x[0]] = y[0]
             continue
         candidates = [
-            (s, t) for s in x for t in y if _same_contig_evidence(source[s], target[t])
+            (s, t)
+            for s in x
+            for t in y
+            if not different_assemblies(s, t)
+            and _same_contig_evidence(source[s], target[t])
         ]
         unique = {
             s: t
@@ -127,6 +145,26 @@ def match_contig_names(
     return result
 
 
+def _refuse_conflicting_accessions(
+    source: dict[str, Contig], target: dict[str, Contig], *, label: str
+) -> None:
+    """Refuse accessions of two assemblies for one chromosome. Pairing leaves
+    them apart, but a third input's standard name would match both."""
+    accessions: dict[str, list[str]] = {}
+    for name in sorted(target):
+        if accession_chromosome(name):
+            accessions.setdefault(chromosome_alias_key(name), []).append(name)
+    for name in sorted(source):
+        if not accession_chromosome(name):
+            continue
+        others = accessions.get(chromosome_alias_key(name), [])
+        if others and all(different_assemblies(name, other) for other in others):
+            raise UsageError(
+                f"Reference build mismatch between {label}: {name} and {others[0]} "
+                "are the same chromosome in different assemblies."
+            )
+
+
 def verify_common_assembly(sources: dict[str, AssemblyEvidence]) -> None:
     """Reject contradictions and require affirmative evidence for each pair."""
     dictionaries = {label: item.by_name() for label, item in sources.items()}
@@ -139,10 +177,22 @@ def verify_common_assembly(sources: dict[str, AssemblyEvidence]) -> None:
                 f"{right} is {second.build}."
             )
         a, b = dictionaries[left], dictionaries[right]
+        _refuse_conflicting_accessions(a, b, label=labels)
         shared = match_contig_names(a, b, label=labels)
         unsupported = False
+        a_lengths = {name: contig.length for name, contig in a.items()}
+        b_lengths = {name: contig.length for name, contig in b.items()}
         for name, target in sorted(shared.items()):
             x, y = a[name], b[target]
+            if (
+                of_another_assembly(name, target, b_lengths)
+                or of_another_assembly(target, name, a_lengths)
+                or rcrs_beside_chm13(name, target, first.build or second.build)
+            ):
+                raise UsageError(
+                    f"Reference build mismatch between {labels}: {x.name} and "
+                    f"{y.name} are different sequences."
+                )
             lengths = x.length is not None and y.length is not None
             digests = x.md5 is not None and y.md5 is not None
             if lengths and x.length != y.length:

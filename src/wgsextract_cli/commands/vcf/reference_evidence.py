@@ -38,7 +38,7 @@ from wgsextract_cli.core.progress import ContigProgress
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import selected_intervals
 from wgsextract_cli.core.results import current_result
-from wgsextract_cli.core.sample_ploidy import sex_dependent_ploidy
+from wgsextract_cli.core.sample_ploidy import assigns_male, sex_dependent_ploidy
 from wgsextract_cli.core.space_free_paths import restore_vcf_paths
 from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -83,10 +83,9 @@ def _provenance(
     ploidy = " ".join(ploidy_args[1:2]) if ploidy_args else ""
     if "--ploidy-file" in ploidy_args:
         ploidy = Path(ploidy).name
-    # sex_args explicitly assigns male ploidy, by sample or by default.
     sex = (
         "M"
-        if sex_args
+        if assigns_male(sex_args)
         else "F"
         if sex_dependent_ploidy(list(ploidy_args), region)
         else ""

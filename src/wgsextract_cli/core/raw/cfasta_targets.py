@@ -196,7 +196,7 @@ def _collect_targets(
         known_set = set(contig_names)
         for item in comma_region_items(region, strict=True):
             raw_chrom, start1, end1 = parse_region_spec(item, known_contigs=known_set)
-            matched = match_chromosome_name(raw_chrom, contig_names)
+            matched = match_chromosome_name(raw_chrom, contig_lengths)
             if matched is None:
                 continue
             region_filters.setdefault(matched, []).append((start1, end1))
@@ -216,7 +216,7 @@ def _collect_targets(
                     continue
                 raw_c = parts[0]
                 if raw_c not in alias_cache:
-                    alias_cache[raw_c] = match_chromosome_name(raw_c, contig_names)
+                    alias_cache[raw_c] = match_chromosome_name(raw_c, contig_lengths)
                 resolved = alias_cache[raw_c]
                 if resolved is None:
                     continue

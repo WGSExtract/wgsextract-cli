@@ -151,6 +151,7 @@ def _require_pacbio_reads(aln: Alignment, header: str, work: Path) -> None:
 
 
 def _genome(aln: Alignment) -> Genome:
+    aln.require_standard_names("Paraphase")
     if any(name.lower().endswith("_alt") for name in aln.lengths):
         raise UsageError(
             "Paraphase needs reads aligned to a reference without ALT contigs."

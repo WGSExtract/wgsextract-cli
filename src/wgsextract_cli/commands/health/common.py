@@ -11,7 +11,11 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.builds import build_from_chr1_length
-from wgsextract_cli.core.chromosomes import chromosome_name, match_chromosome_name
+from wgsextract_cli.core.chromosomes import (
+    accession_chromosome,
+    chromosome_name,
+    match_chromosome_name,
+)
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.pixi_tools import pixi_env_tool
@@ -84,6 +88,23 @@ class Alignment:
     def contig(self, chrom: str) -> str:
         preferred = chromosome_name(chrom, prefixed=self.chr_prefix)
         return match_chromosome_name(preferred, self.lengths) or preferred
+
+    def require_standard_names(self, tool: str) -> None:
+        """Refuse accession names for a tool whose own files name chr1 or 1."""
+        # Not the rCRS's: these tools read only the other chromosomes.
+        name = next(
+            (
+                n
+                for n in self.lengths
+                if accession_chromosome(n) not in (None, "MT", "M")
+            ),
+            None,
+        )
+        if name:
+            raise WGSExtractError(
+                f"{tool} needs contigs named chr1 or 1; this input names them by "
+                f"accession ({name})."
+            )
 
     def alt_contigs(self, chrom: str) -> list[str]:
         """GRCh38 ALT contigs of a chromosome (e.g. chr22_KI270879v1_alt)."""
@@ -169,6 +190,7 @@ class RepeatCall:
 def illumina_genome(aln: Alignment, tool: str) -> str:
     """The -g/--genome of Illumina's Cyrius and SMNCopyNumberCaller: 38, or
     19/37 for GRCh37 with/without "chr" names."""
+    aln.require_standard_names(tool)
     if aln.build == "hg38":
         if not aln.chr_prefix:
             raise WGSExtractError(

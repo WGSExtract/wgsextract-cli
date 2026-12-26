@@ -24,7 +24,10 @@ from wgsextract_cli.core.mygenomes.facts import file_facts
 from wgsextract_cli.core.mygenomes.files import classify
 from wgsextract_cli.core.raw._io import detect_format_tags, query_vcf_records
 from wgsextract_cli.core.raw.consensus_codes import HAPLOID_FASTA_FORMAT_VERSION
-from wgsextract_cli.core.raw.gvcf_to_hfasta import cfasta_to_haploid_fasta
+from wgsextract_cli.core.raw.gvcf_to_hfasta import (
+    cfasta_to_haploid_fasta,
+    gvcf_to_haploid_fasta,
+)
 from wgsextract_cli.core.raw.reader import (
     ConsensusFastaReader,
     is_cfasta_header,
@@ -221,6 +224,34 @@ def test_consensus_hfasta_chrm_from_gvcf_with_indels_and_inspect(
     assert "Haploid Consensus FASTA (.hfna) Summary" in html_report.read_text(
         encoding="utf-8"
     )
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("target", "fasta", "vcf", "ok"),
+    [
+        ("mt", "NC_012920.1", "J01415.2", True),
+        ("mt", "NC_012920.1", "chrM", True),
+        ("mt", "NC_012920.1", "CP068254.1", False),
+        ("mt", "chrM", "CP068254.1", False),
+        ("mt", "NC_012920.1", "NC_001807.4", False),
+        ("y", "NC_000024.10", "NC_000024.9", False),
+    ],
+)
+def test_hfasta_refuses_accessions_of_two_sequences(
+    tmp_path: Path, target: str, fasta: str, vcf: str, ok: bool
+) -> None:
+    ref = _write_ref(tmp_path / "r.fa", {fasta: "GATCACAGGT"})
+    body = f"{vcf}\t1\t.\tG\t<NON_REF>\t50\tPASS\tEND=10\tGT:MIN_DP:GQ\t0/0:40:60\n"
+    gvcf = _write_gvcf(tmp_path / "s.g.vcf.gz", body, {vcf: 10})
+    out = io.StringIO()
+    if ok:
+        stats = gvcf_to_haploid_fasta(str(gvcf), str(ref), out, target=target)
+        assert stats.called_bases == 10
+        return
+    with pytest.raises(WGSExtractError, match="Reference mismatch"):
+        gvcf_to_haploid_fasta(str(gvcf), str(ref), out, target=target)
+    assert not out.getvalue()
 
 
 @needs_htslib

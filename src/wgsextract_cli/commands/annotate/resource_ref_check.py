@@ -18,8 +18,9 @@ from wgsextract_cli.core.builds import (
     T2T_PR1_ALIASES,
     canonical_build,
     reference_header_name,
+    vcf_accession_builds,
 )
-from wgsextract_cli.core.chromosomes import MITOCHONDRIAL_ALIASES, chromosome_name
+from wgsextract_cli.core.chromosomes import chromosome_name, is_mitochondrial
 from wgsextract_cli.core.cytobands import CHROMOSOME_LENGTHS
 from wgsextract_cli.core.file_probes import checking
 from wgsextract_cli.core.methylation_annotations import (
@@ -126,12 +127,13 @@ def check_contig_lengths(
 ) -> set[str]:
     incompatible_mito = set()
     for contig, length in header_contig_lengths(header).items():
-        alias = match_chromosome_name(contig, lengths)
+        alias = match_chromosome_name(contig, list(lengths))
         expected = lengths.get(alias or "")
         if expected is not None and expected != length:
             if (
                 is_resource
-                and alias in MITOCHONDRIAL_ALIASES
+                and alias is not None
+                and is_mitochondrial(alias)
                 and {length, expected} == {16569, 16571}
             ):
                 incompatible_mito.add(contig)
@@ -208,7 +210,7 @@ def check_table_build(
         name = names[row[chrom]]
         if (
             not name
-            or name in MITOCHONDRIAL_ALIASES  # hg19's chrM is another sequence
+            or is_mitochondrial(name)  # hg19's chrM is another sequence
             or not row[pos].isdigit()
             or len(row[ref]) != 1
             or len(row[alt]) != 1
@@ -396,8 +398,10 @@ def _primary_build_from_lengths(
 
 
 def _vcf_header_metadata_build(header: str, *, source_label: str) -> str | None:
-    """Major Build declared by VCF ##assembly=, ##reference=, or ##contig assembly=."""
-    found: set[str] = set()
+    """Major Build declared by VCF ##assembly=, ##reference=, or ##contig assembly=,
+    or by the accessions its contigs are named with."""
+    names = {"hg19": "GRCh37", "hg38": "GRCh38", "t2t": "T2T CHM13"}
+    found = {names[build] for build in vcf_accession_builds(header)}
     for line in header.splitlines():
         lower = line.lower()
         if lower.startswith("##assembly="):
@@ -732,7 +736,7 @@ def check_bigwig_build_concordance(
     mismatched = [
         f"{name} ({length:,} vs {bw_lengths[other]:,})"
         for name, length in query_lengths.items()
-        if (other := match_chromosome_name(name, bw_lengths))
+        if (other := match_chromosome_name(name, list(bw_lengths)))
         and bw_lengths[other] != length
     ]
     if mismatched:
@@ -782,7 +786,7 @@ def check_annotation_build_concordance(
         ref_lengths = reference_lengths(reference)
         ref_name = Path(reference).name
         for contig, length in query_lengths.items():
-            alias = match_chromosome_name(contig, ref_lengths)
+            alias = match_chromosome_name(contig, list(ref_lengths))
             expected = ref_lengths.get(alias or "")
             if expected is not None and expected != length:
                 raise UsageError(
@@ -813,7 +817,7 @@ def check_annotation_build_concordance(
         exempt_mito_contigs: set[str] = set()
         if expected_lengths and res_lengths:
             for contig, length in res_lengths.items():
-                alias = match_chromosome_name(contig, expected_lengths)
+                alias = match_chromosome_name(contig, list(expected_lengths))
                 expected = expected_lengths.get(alias or "")
                 if expected is None:
                     continue
@@ -823,7 +827,8 @@ def check_annotation_build_concordance(
                     # disagreeing chrM lengths would silently mis-annotate chrM.
                     if (
                         reference is not None
-                        and alias in MITOCHONDRIAL_ALIASES
+                        and alias is not None
+                        and is_mitochondrial(alias)
                         and {length, expected} == {16569, 16571}
                     ):
                         exempt_mito_contigs.add(contig)

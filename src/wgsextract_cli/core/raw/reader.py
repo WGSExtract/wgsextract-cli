@@ -513,14 +513,17 @@ class ConsensusFastaReader:
 
     @property
     def build(self) -> str | None:
-        lengths = self.known_contig_lengths or None
-        return infer_cfasta_build(self.metadata, lengths)
+        lengths = self.known_contig_lengths
+        if not lengths and self.header is not None:
+            # Unindexed and without LN: the name alone may be an accession.
+            lengths = {self.header.name: 0}
+        return infer_cfasta_build(self.metadata, lengths or None)
 
     def resolve_contig(self, chrom: str) -> str | None:
         """Match a chromosome name (e.g. ``1`` / ``chr1``, ``MT`` / ``chrM``)."""
         if chrom in self.main_contigs:
             return chrom
-        return match_chromosome_name(chrom, list(self.main_contigs))
+        return match_chromosome_name(chrom, self.contig_lengths)
 
     def _require_indexed(self) -> None:
         if not self.indexed:

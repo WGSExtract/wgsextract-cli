@@ -418,3 +418,36 @@ def test_2609_vcf_chrY_signature_must_match_the_references_chrY(
         else:
             with pytest.raises(WGSExtractError, match="signature mismatch: chrY"):
                 command._extract_vcf(str(vcf), "t", "o", catalogue, names, tmp_path)
+
+
+def _extract_named(tmp_path: Path, contig: str) -> list[str]:
+    """Positions extracted for a chrN FASTA from a VCF naming ``contig``."""
+    from wgsextract_cli.commands.microarray import chm13 as command
+
+    catalogue = load_chm13_catalogue(_catalogue(tmp_path))
+    names = CHM13Names({chrom: chrom for chrom in catalogue.contigs})
+    vcf, target, output = (tmp_path / n for n in ("in.vcf", "sites.tsv", "out.vcf.gz"))
+    vcf.write_text(
+        f"##fileformat=VCFv4.2\n##contig=<ID={contig}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        f"{contig}\t100\t.\tA\tG\t50\tPASS\t.\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    target.write_text("chr1\t100\nchrM\t100\n", encoding="utf-8", newline="\n")
+    command._extract_vcf(str(vcf), str(target), str(output), catalogue, names, tmp_path)
+    with gzip.open(output, "rt", encoding="utf-8") as lines:
+        return [x.split("\t")[1] for x in lines if not x.startswith("#")]
+
+
+@needs_tools("bcftools")
+@pytest.mark.parametrize("contig", ["1", "NC_060925.1", "CP068277.2", "CP068254.1"])
+def test_native_vcf_calls_are_kept_under_any_chm13_name(tmp_path, contig):
+    assert _extract_named(tmp_path, contig) == ["100"]
+
+
+@needs_tools("bcftools")
+@pytest.mark.parametrize("contig", ["NC_000001.11", "NC_012920.1"])
+def test_native_vcf_refuses_another_assemblys_accession(tmp_path, contig):
+    with pytest.raises(WGSExtractError, match="signature mismatch"):
+        _extract_named(tmp_path, contig)

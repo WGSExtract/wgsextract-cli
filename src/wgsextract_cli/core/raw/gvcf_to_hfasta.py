@@ -21,11 +21,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO
 
+from wgsextract_cli.core.chromosomes import (
+    accession_chromosome,
+    different_assemblies,
+    is_chm13_mitochondrion,
+    of_another_assembly,
+)
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
+    get_bam_header,
     match_chromosome_name,
+    not_the_accession,
     vcf_index_chromosomes,
 )
 
@@ -438,6 +446,22 @@ def gvcf_to_haploid_fasta(
     vcf_contig = resolve_haploid_target_contig(canon_target, vcf_contigs)
     if vcf_contig is None:
         vcf_contig = match_chromosome_name(ref_contig, vcf_contigs)
+    other = vcf_contig
+    if other is None and canon_target == "mt":
+        other = next((c for c in vcf_contigs if is_chm13_mitochondrion(c)), None)
+    if other and (
+        vcf_contig is None
+        or different_assemblies(ref_contig, other)
+        or of_another_assembly(other, ref_contig, ref_lengths)
+        or (
+            accession_chromosome(ref_contig)
+            and not_the_accession(get_bam_header(vcf_path), other, ref_contig)
+        )
+    ):
+        raise WGSExtractError(
+            f"Reference mismatch: the VCF's {other} isn't known to be the "
+            f"same sequence as {ref_contig} in reference FASTA {Path(ref_path).name}."
+        )
 
     header_name, ref_bytes = fetch_reference_region(ref_path, ref_contig)
     records = (
@@ -450,7 +474,7 @@ def gvcf_to_haploid_fasta(
         if vcf_contig
         else iter(())
     )
-    mask_map = read_mask_bed(mask_bed, [ref_contig]) if mask_bed else {}
+    mask_map = read_mask_bed(mask_bed, ref_lengths) if mask_bed else {}
     buf, ins_map = _apply_haploid_records(
         ref_bytes,
         records,
@@ -660,7 +684,7 @@ def cfasta_to_haploid_fasta(
         buf[idx] = ord(base_ch)
 
     if mask_bed:
-        mask_map = read_mask_bed(mask_bed, [contig_name])
+        mask_map = read_mask_bed(mask_bed, {contig_name: length})
         mask_intervals = mask_map.get(contig_name)
         if mask_intervals:
             for start0, end0 in mask_intervals:

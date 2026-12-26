@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+from wgsextract_cli.core.chromosomes import accession_length
 from wgsextract_cli.core.vcf_header import attributes
 
 _VCF_CONTIG_PREFIX = "##contig=<"
@@ -62,7 +63,11 @@ def header_sequences(header: str) -> list[dict[str, str]]:
 
 
 def sequence_lengths(header: str) -> dict[str, int]:
-    """Contig lengths from BAM/CRAM @SQ lines, else from VCF ##contig lines."""
+    """Contig lengths from BAM/CRAM @SQ lines, else from VCF ##contig lines.
+
+    A VCF may leave lengths out. An accession names one sequence, so its length
+    is known anyway, and checks against another assembly still work.
+    """
     lengths: dict[str, int] = {}
     for line in header.splitlines():
         if not line.startswith("@SQ"):
@@ -80,6 +85,8 @@ def sequence_lengths(header: str) -> dict[str, int]:
             name, length = metadata.get("ID"), metadata.get("length", "")
             if name and length.isdecimal():
                 lengths[name] = int(length)
+            elif name and (known := accession_length(name.strip('"'))):
+                lengths[name] = known
     return lengths
 
 

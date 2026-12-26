@@ -461,6 +461,7 @@ def _run(
     and, with ``card``, where its result card goes."""
     from wgsextract_cli.api._platform_support import verify_platform_support
     from wgsextract_cli.commands._certification import record_certification
+    from wgsextract_cli.core.accession_scope import accession_scope
     from wgsextract_cli.core.atomic_output import atomic_output_mode
     from wgsextract_cli.core.config import (
         ensure_settings_loaded,
@@ -537,6 +538,7 @@ def _run(
                         compression_threads=getattr(params, "threads", None),
                     ),
                     _conversion_scope(params, result),
+                    accession_scope(vars(params)),
                 ):
                     impl(params)
             checkpoint()

@@ -37,6 +37,7 @@ from wgsextract_cli.core.utils import (
     run_command,
 )
 from wgsextract_cli.core.variant_files import (
+    chromosome_accessions,
     chromosome_aliases,
     ensure_vcf_indexed,
     get_vcf_chr_name,
@@ -92,7 +93,12 @@ def extract_vcf_chromosome(
     else:
         # A plain .vcf can't be indexed; stream it and accept any naming of the contig.
         chrom = target_chr
-        region_args = ["-t", ",".join(chromosome_aliases(target_chr))]
+        region_args = [
+            "-t",
+            ",".join(
+                (*chromosome_aliases(target_chr), *chromosome_accessions(target_chr))
+            ),
+        ]
     logging.info(f"Filtering VCF to {chrom}...")
     from wgsextract_cli.core.vcf_samples import sample_file_args
 
@@ -254,8 +260,8 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         if conflict := contig_build_conflict(fai_lengths):
             raise UsageError(
                 f"The selected reference FASTA {Path(lib.fasta).name} has "
-                f"inconsistent contig lengths (chr1 indicates {conflict[0]}, "
-                f"chrY indicates {conflict[1]}). Pass a consistent --ref FASTA."
+                f"inconsistent contigs (they indicate both "
+                f"{conflict[0]} and {conflict[1]}). Pass a consistent --ref FASTA."
             )
         if needs_reference:
             reference_build = build_from_contig_lengths(

@@ -42,7 +42,13 @@ from wgsextract_cli.core.resource_policy import (
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
-from wgsextract_cli.core.utils import WGSExtractError, popen, run_command, run_pipeline
+from wgsextract_cli.core.utils import (
+    UsageError,
+    WGSExtractError,
+    popen,
+    run_command,
+    run_pipeline,
+)
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
     ensure_vcf_indexed,
@@ -190,6 +196,24 @@ def _alignment_chromosomes(input_path: str, ref_fasta: str) -> list[str]:
                 chroms.append(field.removeprefix("SN:"))
                 break
     return chroms
+
+
+def _require_target_contigs(
+    ref_vcf_tab: str, input_chroms: list[str], input_path: str
+) -> None:
+    """Refuse an alignment none of whose contigs is a kit chromosome: calling
+    it would write an empty kit as if the sample had no reads there."""
+    available = set(input_chroms)
+    targets = _target_tab_chromosomes(ref_vcf_tab)
+    if not targets or any(match_chromosome_name(t, available) for t in targets):
+        return
+    raise UsageError(
+        f"None of the contigs in {input_path} ({', '.join(input_chroms[:3])}, ...) "
+        "is a chromosome the microarray kit covers. Recognized names are 1, chr1 "
+        "and the RefSeq or GenBank accessions of GRCh37, GRCh38 and "
+        "T2T-CHM13v2.0. Realign the reads to a library reference, or rename the "
+        "contigs."
+    )
 
 
 def _prepare_vcf_target_tab_for_input(
@@ -813,6 +837,8 @@ def _prepare_microarray_vcf(
             region_args = _normalize_region_args_for_input(region_args, input_chroms)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(f"Microarray target normalization failed: {e}") from e
+    if input_chroms and not is_vcf:
+        _require_target_contigs(original_ref_vcf_tab, input_chroms, str(params.input))
 
     mpileup_args = (
         []

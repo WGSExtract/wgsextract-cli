@@ -9,6 +9,7 @@ from pathlib import Path
 
 from wgsextract_cli.api.vcf_specs.files import VcfMergeParams
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
+from wgsextract_cli.core._header_parsing import sequence_lengths
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -122,26 +123,18 @@ def merge_vcfs(
 
 
 def _contig_lengths(vcf: str) -> dict[str, int]:
-    """The header's ``##contig`` lengths, by name (contigs without one left out)."""
+    """The header's ``##contig`` lengths, by name. A contig without one is left
+    out unless its name is an accession, whose length is known."""
     header = run_command(
         ["bcftools", "view", "-h", "--no-version", vcf], capture_output=True
     ).stdout
-    lengths: dict[str, int] = {}
-    for line in header.splitlines():
-        if not line.startswith("##contig=<"):
-            continue
-        fields = dict(
-            item.split("=", 1) for item in line[10:-1].split(",") if "=" in item
-        )
-        if "ID" in fields and fields.get("length", "").isdigit():
-            lengths[fields["ID"]] = int(fields["length"])
-    return lengths
+    return sequence_lengths(header)
 
 
 def _contig_key(contig: str) -> str:
     """(AI): One name for a chromosome however a build spells it, so ``1`` and
     ``chr1`` (or ``MT`` and ``chrM``) are compared as the same contig."""
-    name = strip_chr_prefix(contig.lower())
+    name = strip_chr_prefix(contig, ignore_case=True).lower()
     return "m" if name == "mt" else name
 
 

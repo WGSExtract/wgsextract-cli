@@ -20,7 +20,7 @@ from typing import IO
 
 from wgsextract_cli.commands.inspect.render import _cram_reference_opts, region_file_tag
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
-from wgsextract_cli.core.chromosomes import MITOCHONDRIAL_ALIASES, match_chromosome_name
+from wgsextract_cli.core.chromosomes import is_mitochondrial, match_chromosome_name
 from wgsextract_cli.core.results import Scalar, current_result, human_output, warn
 from wgsextract_cli.core.table_writer import Column, Value, table_path, write_table
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -410,9 +410,7 @@ def run_target_coverage(
     ]
     # Off-target depth streams the file. On-target depth does another full
     # pass only when samtools cannot read the targets through an index.
-    nuclear = {
-        c: span for c, span in assessed.items() if c not in MITOCHONDRIAL_ALIASES
-    }
+    nuclear = {c: span for c, span in assessed.items() if not is_mitochondrial(c)}
     off_bases = sum(e - s for s, e in nuclear.values()) - sum(
         e - s for c, s, e in merged if c in nuclear
     )
