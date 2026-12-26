@@ -90,6 +90,17 @@ function Get-MsysInstallFiles([string]$Root) {
     return ,$files
 }
 
+function Test-CliRecord([IO.FileInfo]$File, [string]$Schema, [string]$CacheKey) {
+    try {
+        $record = [IO.File]::ReadAllText($File.FullName) | ConvertFrom-Json
+        if ($CacheKey) {
+            if ($record.key -cne $CacheKey) { return $false }
+            $record = $record.index
+        }
+        return $record.schema -is [string] -and $record.schema -ceq $Schema
+    } catch { return $false }
+}
+
 function Get-SetupChildKind($Child, [string]$Kind, [string]$InstallRoot) {
     $name = $Child.Name
     $dir = $Child -is [IO.DirectoryInfo]
@@ -101,6 +112,45 @@ function Get-SetupChildKind($Child, [string]$Kind, [string]$InstallRoot) {
             if ($dir -and $name -eq "bin") { return "launcher" }
             if ($dir -and $name -eq "tmp") { return "staging" }
             if (-not $dir -and $name -in "install-manifest.json", ".wgsextract-install-id", ".setup.lock", ".setup-transaction.json") { return "file" }
+        }
+        # install_windows.bat runs help and tools check after the source inventory.
+        "appSource" {
+            if ($dir -and $name -eq ".pixi") { return "appPixi" }
+            if ($dir -and $name -eq "state") { return "cliState" }
+            if ($dir -and $name -eq "tmp") {
+                $marker = Resolve-InstallPath -Path (Join-Path $Child.FullName ".managed-help-cache")
+                if ($marker -and [IO.File]::Exists($marker) -and ([IO.FileInfo]::new($marker)).Length -eq 0) { return "cliTmp" }
+            }
+        }
+        "appPixi" { if ($dir -and $name -eq "envs") { return "appEnvs" } }
+        "appEnvs" {
+            if ($dir -and (Test-AppEnvironment $Child.FullName $InstallRoot)) { return "condaEnv" }
+            # On Windows Pixi 0.84.1 writes a notice instead of a symlink.
+            if (-not $dir -and $name -eq "README.txt" -and $Child.Length -lt 65536) {
+                $lines = [IO.File]::ReadAllLines($Child.FullName)
+                if ($lines.Length -eq 2 -and
+                    $lines[0] -cmatch '^Environments are stored in a custom detached-environments directory: .+\\envs\.$' -and
+                    $lines[1] -ceq "Symlinks are not supported on this platform so they will not be reachable from the default ('.pixi/envs') directory.") {
+                    return "file"
+                }
+            }
+        }
+        "cliState" {
+            if (-not $dir -and $name -in "last-run.json", "last-failed-run.json" -and
+                (Test-CliRecord $Child "wgsextract.last-run/1")) { return "file" }
+            if (-not $dir -and $name -eq "command-migration.json" -and
+                (Test-CliRecord $Child "wgsextract.command-migration/1")) { return "file" }
+            if (-not $dir -and $name -eq "command-migration.json.guard" -and $Child.Length -eq 0) { return "file" }
+        }
+        "cliTmp" {
+            if (-not $dir -and $name -eq ".managed-help-cache" -and $Child.Length -eq 0) { return "file" }
+            if ($dir -and $name -eq "cache") { return "cliCache" }
+        }
+        "cliCache" { if ($dir -and $name -eq "cli") { return "helpCache" } }
+        "helpCache" { if ($dir -and $name -cmatch '^\d+\.\d+\.\d+-[0-9a-f]{64}$') { return "helpIndex" } }
+        "helpIndex" {
+            if (-not $dir -and $name -eq "help-index.json" -and
+                (Test-CliRecord $Child "wgsextract.help-index/1" $Child.Directory.Name)) { return "file" }
         }
         "launcher" { if (-not $dir -and $name -eq "wgsextract.cmd") { return "file" } }
         "staging" { if ($dir -and $name -match '^install\.[0-9a-f]{32}$') { return "setupWork" } }

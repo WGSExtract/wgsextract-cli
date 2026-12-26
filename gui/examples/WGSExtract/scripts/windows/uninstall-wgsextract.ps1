@@ -56,6 +56,7 @@ function Stop-RuntimeProcesses {
         )
     })
     foreach ($process in $processes) {
+        Write-Host "Stopping WGS Extract runtime process $($process.Name) (PID $($process.ProcessId))."
         Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
     }
     if ($processes.Count -gt 0) {
@@ -215,6 +216,7 @@ function Remove-InstallTree {
     $environment = $Kind -eq "condaEnv"
     $metadata = $Kind -eq "condaMeta"
     if ($Kind -in "condaEnv", "condaPackage", "appSource") { $PythonPackage = $true }
+    if ($Kind -in "appPixi", "cliState", "cliTmp") { $PythonPackage = $false }
     if ([IO.File]::Exists([IO.Path]::Combine($Directory.FullName, ".wgsextract-owner")) -and
         -not (Test-SetupDirectoryOwner $Directory.FullName $InstallId)) {
         Write-Incomplete "Kept $($Directory.FullName): the ownership marker does not match."
@@ -226,7 +228,7 @@ function Remove-InstallTree {
                 $Snapshot = Get-SetupFileInventory $Directory.FullName $InstallId
             }
         }
-        "appSource" { $InstalledFiles = Get-AppSourceFiles $Directory.FullName; $Kind = "indexed" }
+        "appSource" { $InstalledFiles = Get-AppSourceFiles $Directory.FullName }
         "condaPackage" { $InstalledFiles = Get-CondaPackageFiles $Directory.FullName; $Kind = "indexed" }
         "condaEnv" { $InstalledFiles = Get-CondaEnvironmentFiles $Directory.FullName; $Kind = "indexed" }
         "condaMeta" { $Kind = "indexed" }
@@ -258,6 +260,9 @@ function Remove-InstallTree {
         } elseif ($Kind -eq "indexed") {
             if ($InstalledFiles.Contains($child.FullName)) { "indexed" }
         } else { Get-SetupChildKind $child $Kind $InstallRoot }
+        if (-not $childKind -and $Kind -in "appSource", "appPixi" -and $InstalledFiles.Contains($child.FullName)) {
+            $childKind = "indexed"
+        }
         # Setup's initial inventory supplements the live package records.
         # It must not replace recognition of new caches or foreign environments.
         if (-not $childKind -and $null -ne $Snapshot -and $Snapshot.Contains($child.FullName) -and
@@ -308,7 +313,7 @@ function Remove-TreeWithRetry {
             return Remove-InstallTree ([IO.DirectoryInfo]::new($resolved)) $Kind $InstallRoot $InstallId $InstalledFiles `
                 -KeepManifest:$KeepManifest -KeepDirectory:$KeepDirectory
         } catch {
-            if ($Kind -eq "runtime") { Stop-RuntimeProcesses -RuntimePath $LiteralPath }
+            if ($InstallRoot) { Stop-RuntimeProcesses -RuntimePath $InstallRoot }
             if ($attempt -eq 8) {
                 throw
             }
@@ -449,6 +454,10 @@ function Invoke-ManifestItems {
     $legacy = -not $manifest.PSObject.Properties["installId"] -and
         -not (Test-Path -LiteralPath (Join-Path $installRoot ".wgsextract-install-id"))
     if ($installId -cne $manifest.installId) { $installId = $null }
+    # The app launches installed_cli.py with the runtime's activation file, but
+    # Python loads its DLLs from the detached Pixi tree removed in this loop.
+    try { Stop-RuntimeProcesses -RuntimePath $installRoot }
+    catch { Write-Failed "Could not stop processes for ${installRoot}: $_"; return }
     foreach ($item in $manifest.items) {
         if ($item.type -notin "directory", "directoryIfEmpty", "userPathEntry", "msys2Install", "msys2Package") {
             Write-Failed "Unknown install-manifest item type '$($item.type)'; skipping."
@@ -521,7 +530,7 @@ foreach ($runtime in $runtimes) {
     if (Resolve-InstallPath -Path $runtime) {
         try {
             Stop-RuntimeProcesses -RuntimePath $runtime
-            $null = Remove-TreeWithRetry -LiteralPath $runtime -Kind runtime -KeepManifest
+            $null = Remove-TreeWithRetry -LiteralPath $runtime -Kind runtime -InstallRoot $runtime -KeepManifest
         } catch {
             Write-RemovalError "Kept $runtime" $_
         }
@@ -530,7 +539,7 @@ foreach ($runtime in $runtimes) {
 foreach ($runtime in $runtimes) {
     if ($script:incomplete) { break }
     try {
-        if ((Resolve-InstallPath -Path $runtime) -and (Remove-TreeWithRetry -LiteralPath $runtime -Kind runtime)) {
+        if ((Resolve-InstallPath -Path $runtime) -and (Remove-TreeWithRetry -LiteralPath $runtime -Kind runtime -InstallRoot $runtime)) {
             Write-Output "Removed WGS Extract runtime: $runtime"
         }
     } catch {

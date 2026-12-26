@@ -306,6 +306,74 @@ test("legacy app folder recognition does not authorize personal files", { skip: 
   assert.equal(result.status, 10, result.stdout);
 });
 
+function checkedApp(t) {
+  const fixtureData = fixture(t);
+  const { runtime, setup } = fixtureData;
+  const app = path.join(runtime, "app");
+  mkdirSync(app);
+  for (const name of ["install_windows.bat", "pixi.toml"]) writeFileSync(path.join(app, name), name);
+  setup('Write-SetupFileInventory (Join-Path (Split-Path $env:TEST_MANIFEST) "app") $id');
+  const key = `0.18.0-${"a".repeat(64)}`;
+  const help = path.join(app, "tmp", "cache", "cli", key);
+  const envs = path.join(app, ".pixi", "envs");
+  const state = path.join(app, "state");
+  for (const dir of [help, envs, state]) mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(app, "tmp", ".managed-help-cache"), "");
+  writeFileSync(path.join(help, "help-index.json"), JSON.stringify({ key, index: { schema: "wgsextract.help-index/1" } }));
+  writeFileSync(path.join(state, "last-run.json"), JSON.stringify({ schema: "wgsextract.last-run/1", result: { command: "tools check" } }));
+  writeFileSync(path.join(state, "command-migration.json"), JSON.stringify({ schema: "wgsextract.command-migration/1" }));
+  writeFileSync(path.join(state, "command-migration.json.guard"), "");
+  writeFileSync(path.join(envs, "README.txt"),
+    "Environments are stored in a custom detached-environments directory: C:\\Local\\WGSExtractPixi\\envs\\wgsextract-cli-123\\envs.\n" +
+    "Symlinks are not supported on this platform so they will not be reachable from the default ('.pixi/envs') directory.");
+  return { ...fixtureData, app, envs, state, help };
+}
+
+test("uninstall removes the files produced by Windows Setup's CLI checks and detached Pixi", { skip: !shell }, (t) => {
+  const { runtime, uninstall } = checkedApp(t);
+  const result = uninstall([]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(runtime));
+});
+
+test("uninstall checks local Pixi manifests and keeps unrecognized state, help and linked files", { skip: !shell }, (t) => {
+  const { root, app, envs, state, help, uninstall } = checkedApp(t);
+  for (const [name, project] of [["default", app], ["foreign", root]]) {
+    const meta = path.join(envs, name, "conda-meta");
+    mkdirSync(meta, { recursive: true });
+    writeFileSync(path.join(meta, "pixi"), JSON.stringify({ manifest_path: path.join(project, "pixi.toml") }));
+  }
+  const linked = path.join(root, "external");
+  mkdirSync(linked);
+  symlinkSync(linked, path.join(envs, "gatk"), "junction");
+  const personal = [path.join(envs, "README.txt"), path.join(state, "last-run.json"), path.join(help, "help-index.json"),
+    path.join(linked, "notes.txt"), path.join(app, "tmp", "notes.txt")];
+  for (const file of personal) writeFileSync(file, "mine");
+  const result = uninstall([]);
+  assert.equal(result.status, 10, result.stdout + result.stderr);
+  for (const file of personal) assert.equal(readFileSync(file, "utf8"), "mine");
+  assert.ok(existsSync(path.join(envs, "foreign", "conda-meta", "pixi")));
+  assert.ok(!existsSync(path.join(envs, "default")), result.stdout);
+});
+
+test("uninstall stops the installed CLI before deleting its detached Python files", { skip: !shell }, (t) => {
+  const { base, locked, items, uninstall } = installedPython(t);
+  const result = uninstall(items, { PYTHON_FILE: locked }, `
+    function Get-CimInstance {
+      [pscustomobject]@{ ProcessId = 12345; CommandLine = "python installed_cli.py launch $(Split-Path $env:TEST_MANIFEST)/app/.pixi/wgsextract-activation.json" }
+    }
+    function Stop-Process {
+      param($Id, [switch]$Force)
+      if (Test-Path -LiteralPath $env:PYTHON_FILE) { Write-Host "stopped before removal: $Id" }
+    }
+    function Start-Sleep {}
+    & $env:UNINSTALL_SCRIPT; exit $LASTEXITCODE
+  `);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /stopped before removal: 12345/);
+  assert.ok(!existsSync(base));
+});
+
 test("new app and Pixi inventories preserve files added after Setup, even after a rerun", { skip: !shell }, (t) => {
   const { runtime, local, setup, uninstall } = fixture(t);
   const base = path.join(local, "WGSExtractPixi");
