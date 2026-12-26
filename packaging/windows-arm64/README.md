@@ -164,6 +164,13 @@ TLS verification nor downloads/imports arbitrary CA certificates. After this
 preflight, the selected 11 native CLI tests and all three aligner truth/thread
 gates passed on the fresh guest.
 
+To run the CLI test suite in this environment, add the test tools with
+`python -m pip install --no-deps --only-binary :all: --require-hashes -r
+packaging/windows-arm64/python313-dev-wheels.txt`. They are hash-pinned at the
+versions `pixi.lock` gives the `dev` environment, where a Windows ARM64 wheel
+exists; `python313-dev-wheels.in` lists what is left out. CI does this daily
+([native suite](../../docs/ci_routing.md)).
+
 The free public `windows-11-arm` GitHub runner is available and has 4 cores and
 16 GiB RAM. Its tools are not all native: inspect the actual installed Python,
 Pixi, compilers and every application artifact rather than relying on the label.
