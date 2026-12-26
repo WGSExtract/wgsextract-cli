@@ -25,6 +25,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.genotype_qc import CHR_Y, warn_low_depth
+from wgsextract_cli.core.input_kinds import detect_input_kind
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.raw.reader import ConsensusFastaReader, is_cfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
@@ -126,36 +127,10 @@ def extract_vcf_chromosome(
 _YLEAF_BUILDS = ("hg19", "hg38", "t2t")
 
 
-def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> None:
-    """``lineage y``; ``tree_links`` prints tree links (CLI only)."""
-    from wgsextract_cli.ydna.yleaf_native.analysis import CREDIT, analyze
-    from wgsextract_cli.ydna.yleaf_native.custom_trees import check_tree_id, file_tree
-    from wgsextract_cli.ydna.yleaf_native.trees import (
-        DEFAULT_TREE,
-        YleafTree,
-        tree_label,
-    )
+def _selected_trees(params: LineageYParams) -> list[str]:
+    from wgsextract_cli.ydna.yleaf_native.custom_trees import check_tree_id
+    from wgsextract_cli.ydna.yleaf_native.trees import DEFAULT_TREE
 
-    input_file = str(params.input)
-    outdir_arg = str(params.outdir) if params.outdir else None
-    verify_paths_exist({"--input": input_file})
-
-    input_lower = input_file.lower()
-    is_vcf = is_vcf_path(input_file)
-    is_cfasta = is_cfasta_path(input_file)
-    if not is_vcf and not is_cfasta and not input_lower.endswith((".bam", ".cram")):
-        raise WGSExtractError(
-            "Native Yleaf accepts BAM, CRAM, cFASTA, or single-sample VCF/BCF. "
-            "Align FASTQ with `wgsextract reads align` first."
-        )
-    lib = resolve_y_lineage_reference(params.input, params.ref)
-    check_y_lineage(
-        params.input,
-        ref=lib.fasta,
-        force=params.force,
-        outdir=params.outdir,
-        sample=params.sample,
-    )
     if params.tree_file and not params.pos_file:
         raise WGSExtractError(
             "--tree-file needs --pos-file, the marker table for that tree."
@@ -183,15 +158,155 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     if not params.tree_file:
         for tid in tree_ids:
             check_tree_id(tid)
+    return tree_ids
+
+
+def _report_clade_finder(prediction: Path, *, tree_links: bool) -> None:
+    from wgsextract_cli.ydna.clade_finder import CREDIT as CLADE_CREDIT
+
+    report = json.loads(prediction.read_text(encoding="utf-8"))
+    result = current_result()
+    result.add_output(prediction, "haplogroup_report")
+    result.set_details(report)
+    primary = report["tree_calls"][0]
+    if primary["status"] == "called":
+        result.add_metrics(haplogroup=primary["haplogroup"])
+    human_output(CLADE_CREDIT)
+    if microarray := report.get("microarray"):
+        positions = microarray["y_positions"]
+        human_output(
+            f"{microarray['format']}; build {report['build']} "
+            f"({microarray['build_evidence']}); {positions['called']:,} of "
+            f"{positions['total']:,} chrY positions usable"
+        )
+    for entry in report["tree_calls"]:
+        names = (
+            ", ".join(candidate["haplogroup"] for candidate in entry["candidates"])
+            or "none"
+        )
+        within = (
+            f"; all within {entry['common_ancestor']}"
+            if entry["status"] == "tie"
+            else ""
+        )
+        human_output(
+            f"{entry['id']}: {entry['status']}; score={entry['score']}; "
+            f"candidates={names}{within}"
+        )
+        if entry["alternatives"]:
+            human_output(
+                "  best on another branch: "
+                + ", ".join(
+                    f"{item['haplogroup']} (score={item['score']})"
+                    for item in entry["alternatives"]
+                )
+            )
+    human_output(f"Report: {prediction}")
+    if tree_links:
+        from wgsextract_cli.core.lineage_links import candidate_link_target
+
+        from .links import print_tree_links
+
+        for entry in report["tree_calls"]:
+            for candidate in entry["candidates"]:
+                print_tree_links(
+                    candidate_link_target(candidate, tree_id=entry["id"]),
+                    tree_id=entry["id"],
+                )
+
+
+def _run_microarray(params: LineageYParams, *, tree_links: bool) -> None:
+    """Score a microarray file's chrY calls; needs no reference FASTA or tools."""
+    from wgsextract_cli.commands.microarray.compare import _template_roots
+    from wgsextract_cli.core.ref_library.resolver import library_roots
+    from wgsextract_cli.ydna.microarray_calls import read_microarray_y
+    from wgsextract_cli.ydna.yleaf_native.analysis import analyze
+    from wgsextract_cli.ydna.yleaf_native.custom_trees import file_tree
+
+    if params.engine == "yleaf" or params.cross_check:
+        raise UsageError(
+            "Yleaf needs sequencing data, so --engine yleaf and --cross-check do "
+            "not apply to a microarray file."
+        )
+    check_y_lineage(params.input, ref=None, force=params.force, outdir=params.outdir)
+    tree_ids = _selected_trees(params)
+    ref = str(params.ref) if params.ref else None
+    calls = read_microarray_y(
+        params.input, build=params.build, template_roots=_template_roots(ref)
+    )
+    outdir = absolute_path(params.outdir or params.input.absolute().parent)
+    library = library_roots(ref).root
+    prediction = analyze(
+        params.input,
+        Path(outdir) / "clade_finder",
+        build=calls.build,
+        tree=(
+            file_tree(params.tree_file, params.pos_file, calls.build)
+            if params.tree_file and params.pos_file
+            else tree_ids[0]
+        ),
+        extra_trees=[] if params.tree_file else tree_ids[1:],
+        library=Path(library) if library else None,
+        pos_file=params.pos_file,
+        ancient=params.ancient,
+        assume_reference=params.assume_reference,
+        vcf_sample=params.sample,
+        engine="clade-finder",
+        microarray=calls,
+    )
+    _report_clade_finder(prediction, tree_links=tree_links)
+
+
+def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> None:
+    """``lineage y``; ``tree_links`` prints tree links (CLI only)."""
+    from wgsextract_cli.ydna.yleaf_native.analysis import CREDIT, analyze
+    from wgsextract_cli.ydna.yleaf_native.custom_trees import file_tree
+    from wgsextract_cli.ydna.yleaf_native.trees import YleafTree, tree_label
+
+    input_file = str(params.input)
+    outdir_arg = str(params.outdir) if params.outdir else None
+    verify_paths_exist({"--input": input_file})
+
+    input_lower = input_file.lower()
+    is_vcf = is_vcf_path(input_file)
+    is_cfasta = is_cfasta_path(input_file)
+    if (
+        not is_vcf
+        and not is_cfasta
+        and not input_lower.endswith((".bam", ".cram"))
+        and detect_input_kind(input_file) == "microarray"
+    ):
+        _run_microarray(params, tree_links=tree_links)
+        return
+    if not is_vcf and not is_cfasta and not input_lower.endswith((".bam", ".cram")):
+        raise WGSExtractError(
+            "Y haplogroups need BAM, CRAM, cFASTA, single-sample VCF/BCF, or a "
+            "microarray file. Align FASTQ with `wgsextract reads align` first."
+        )
+    engine = params.engine or "yleaf"
+    if params.cross_check and engine != "yleaf":
+        raise UsageError("--cross-check compares Yleaf's result; use --engine yleaf.")
+    if params.cross_check and params.assume_reference:
+        raise UsageError(
+            "--cross-check needs measured calls; it cannot be combined with "
+            "--assume-reference."
+        )
+    lib = resolve_y_lineage_reference(params.input, params.ref)
+    check_y_lineage(
+        params.input,
+        ref=lib.fasta,
+        force=params.force,
+        outdir=params.outdir,
+        sample=params.sample,
+    )
+    tree_ids = _selected_trees(params)
     tools = [] if is_cfasta else (["samtools", "bcftools"] if is_vcf else ["samtools"])
     if tools:
         verify_dependencies(tools)
         log_dependency_info(tools)
 
     outdir = str(absolute_path(outdir_arg or str(Path(input_file).absolute().parent)))
-    yleaf_outdir = str(
-        Path(outdir, "yleaf" if params.engine == "yleaf" else "clade_finder")
-    )
+    yleaf_outdir = str(Path(outdir, "yleaf" if engine == "yleaf" else "clade_finder"))
     logging.debug(f"Input file: {str(absolute_path(input_file))}")
     logging.debug(f"Output directory: {yleaf_outdir}")
 
@@ -296,47 +411,13 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         no_ref_inference=params.no_ref_inference,
         assume_reference=params.assume_reference,
         vcf_sample=params.sample,
-        **({"engine": params.engine} if params.engine != "yleaf" else {}),
+        engine=engine,
+        cross_check=params.cross_check,
     )
 
-    if params.engine == "clade-finder":
-        from wgsextract_cli.ydna.clade_finder import CREDIT as CLADE_CREDIT
-
-        report = json.loads(prediction.read_text(encoding="utf-8"))
-        result = current_result()
-        result.set_reference(lib.fasta, lib.build)
-        result.add_output(prediction, "haplogroup_report")
-        result.set_details(report)
-        primary = report["tree_calls"][0]
-        if primary["status"] == "called":
-            result.add_metrics(haplogroup=primary["haplogroup"])
-        human_output(CLADE_CREDIT)
-        for entry in report["tree_calls"]:
-            names = (
-                ", ".join(candidate["haplogroup"] for candidate in entry["candidates"])
-                or "none"
-            )
-            within = (
-                f"; all within {entry['common_ancestor']}"
-                if entry["status"] == "tie"
-                else ""
-            )
-            human_output(
-                f"{entry['id']}: {entry['status']}; score={entry['score']}; "
-                f"candidates={names}{within}"
-            )
-        human_output(f"Report: {prediction}")
-        if tree_links:
-            from wgsextract_cli.core.lineage_links import candidate_link_target
-
-            from .links import print_tree_links
-
-            for entry in report["tree_calls"]:
-                for candidate in entry["candidates"]:
-                    print_tree_links(
-                        candidate_link_target(candidate, tree_id=entry["id"]),
-                        tree_id=entry["id"],
-                    )
+    if engine == "clade-finder":
+        current_result().set_reference(lib.fasta, lib.build)
+        _report_clade_finder(prediction, tree_links=tree_links)
         return
 
     try:
@@ -396,6 +477,12 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     result = current_result()
     result.set_reference(lib.fasta, lib.build)
     result.add_output(reported_path, "haplogroup_report")
+    agreement = run.get("engine_agreement")
+    if agreement:
+        result.add_output(
+            Path(yleaf_outdir) / "clade_finder.json", "haplogroup_cross_check"
+        )
+        result.add_metrics(engine_agreement=agreement[0]["status"])
     result.set_details(
         {
             "build": yleaf_build,
@@ -407,6 +494,7 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             "tables": version,
             "predictions": rows,
             **({"tree_calls": tree_calls} if tree_calls else {}),
+            **({"engine_agreement": agreement} if agreement else {}),
         }
     )
     if called is not None:
@@ -446,6 +534,14 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             marker_note = f" ({marker})" if marker and marker != "NA" else ""
             score_note = f" [QC {score}]" if score and score != "NA" else ""
             human_output(f"  {label}: {hg}{marker_note}{score_note}")
+    for entry in agreement or []:
+        names = (
+            ", ".join(item["haplogroup"] for item in entry["clade_finder"]) or "none"
+        )
+        human_output(
+            f"Cross-check ({entry['id']}): {entry['status']}; "
+            f"Clade Finder-style candidates={names}"
+        )
     if tree_links:
         from wgsextract_cli.core.lineage_links import link_target
 

@@ -257,6 +257,22 @@ def declared_raw_build(header: str) -> str | None:
     return _first(_BUILD_CUES, header)
 
 
+def file_declared_build(path: Path) -> str | None:
+    """The assembly a raw-data file's header states; None if absent or unreadable."""
+    try:
+        lines = decode_text(read_raw_bytes(path)).splitlines()
+    except (
+        OSError,
+        EOFError,
+        UnicodeDecodeError,
+        zlib.error,
+        zipfile.BadZipFile,
+        WGSExtractError,
+    ):
+        return None
+    return declared_raw_build("\n".join(line for line in lines if line[:1] == "#"))
+
+
 def read_raw_export(path: str | Path) -> RawExport:
     """Parse a raw-data export (plain, gzip or single-file ZIP) without genotypes."""
     path = Path(path)

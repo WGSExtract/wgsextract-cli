@@ -260,6 +260,17 @@ def _sites(raw: ParsedRawFile, source: str) -> list[ExportSite]:
     return sites
 
 
+def checked_sites(
+    raw: ParsedRawFile, source: str, evidence: str, roots: Sequence[str]
+) -> tuple[list[ExportSite], str]:
+    """Forward-strand sites, one per position, after the template-coordinate
+    checks, and the build evidence with those checks added."""
+    check = check_template_coordinates(raw, source, roots)
+    sites = _sites(raw, source)
+    apply_template_conflicts(sites, check)
+    return sites, check.evidence(evidence)
+
+
 def _lift(
     sites: list[ExportSite], source: str, target: str, ref: str | None
 ) -> list[str]:
@@ -334,10 +345,7 @@ def export_raw_vcf(
     target = build_key(target) or source
     if target not in BUILD_NAMES:
         raise UsageError("Unsupported --target.")
-    template_check = check_template_coordinates(raw, source, template_roots)
-    evidence = template_check.evidence(evidence)
-    sites = _sites(raw, source)
-    apply_template_conflicts(sites, template_check)
+    sites, evidence = checked_sites(raw, source, evidence, template_roots)
     chains = _lift(sites, source, target, ref)
     fasta = find_local_fasta_for_build(target, ref)
     if (

@@ -1243,6 +1243,15 @@ test("#2181: reads/convert clears r1/r2 when switching between uBAM input and FA
   );
 });
 
+test("#2165: Y haplogroup accepts microarray files, other Y tools don't", () => {
+  assert.deepEqual(
+    ["RAW", "KIT", "VCF", "BAM"].map((tag) => sourceFormats("lineage/y", "input").includes(tag)),
+    [true, true, true, true]
+  );
+  assert.ok(!sourceFormats("lineage/y-private", "input").includes("RAW"));
+  assert.ok(!sourceFormats("lineage/y-str", "input").includes("RAW"));
+});
+
 test("#2161: both segment comparison samples select VCF sources only", () => {
   assert.deepEqual(sourceFormats("qc/segments", "input"), ["VCF"]);
   assert.deepEqual(sourceFormats("qc/segments", "input2"), ["VCF"]);

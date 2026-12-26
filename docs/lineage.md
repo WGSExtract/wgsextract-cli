@@ -190,10 +190,14 @@ come from very few markers. The manifest also reports Yleaf's three component
 scores and combined `qc_score`. In older manifests, missing evidence fields
 mean unknown, not zero.
 
-### Opt-in Clade Finder-style scoring
+### Clade Finder-style scoring
 
 ```sh
+# Microarray file: the default engine
+wgsextract lineage y --input sample_23andMe.txt
+# Sequencing data: instead of Yleaf, or as a check on it
 wgsextract lineage y --input sample.cram --engine clade-finder
+wgsextract lineage y --input sample.cram --cross-check
 ```
 
 This is **Clade Finder-style scoring (independent implementation; formula
@@ -201,8 +205,8 @@ documented here; not a parity claim with YSEQ's tool)**. It follows the
 method described for [Clade Finder](https://github.com/hprovyn/clade-finder)
 by Hunter Provyn / YSEQ, with no copied Clade Finder or YSEQ code or data.
 It uses exactly the selected native Yleaf tree, marker panel, evidence QC,
-reference inference and sample selection. The default remains `--engine yleaf`;
-its output is unchanged. No new download or sample upload is needed.
+reference inference and sample selection. Sequencing data keeps `--engine yleaf`
+as its default. No new download or sample upload is needed.
 
 For each clade with at least one positive (derived) SNP call, walk from the
 root to that clade and compute:
@@ -214,13 +218,16 @@ clade alone, which favoured the ancestor with the most known SNPs: it placed
 HG002, a haplogroup J sample, at A0-T. The report's `formula` field
 (`path_positives - path_negatives`, previously `terminal_positives -
 path_negatives`) tells the two apart. Where a tree lists a clade under two
-parents, as the FTDNA tree does for its major groups, the path covers both. Missing calls count as zero,
-including absent sites under `--assume-reference`; untested descendants are
-not candidates. The same native evidence filtering
+parents, as the FTDNA tree does for its major groups, the path covers both.
+Missing calls count as zero, including absent sites under
+`--assume-reference`; untested descendants are not candidates. The same native evidence filtering
 excludes approximate placements and recurrent positions. Scores can be zero
 or negative; all maximum-scoring candidates are retained, sorted by name.
 A tie is reported as a tie with no single haplogroup, not broken by tree depth;
 `common_ancestor` names the deepest clade all candidates belong to.
+`alternatives` lists the best-scoring clade on any other branch. Its score
+includes the ancestors it shares with the result, so judge it by the gap: a
+small one means the placement is uncertain.
 No positive evidence produces an empty candidate list.
 
 Unlike Yleaf's deepest-passing-node selection, this engine has no QC1/QC2/QC3
@@ -234,13 +241,61 @@ negative, no immediate children were tested, or child evidence is partial or
 conflicting. These descriptions do not implement Clade Finder's separate
 basal check and do not establish that all descendants were tested.
 
-This first version accepts the same BAM/CRAM, cFASTA and VCF/BCF inputs as
-native Yleaf; microarray RAW ingestion and automatic dual-engine agreement
-are not included. There is no reference-tool parity or accuracy claim.
+There is no reference-tool parity or accuracy claim.
 Anything requiring YSEQ's actual code or data, including product-panel
 recommendations, remains outside this implementation under
 [#2172 (YSEQ-dependent work)](https://github.com/WGSExtract/wgsextract-cli/issues/2172).
 See [NOTICE](../NOTICE) for method attribution.
+
+#### Microarray files
+
+`lineage y` reads chrY calls from a microarray file as the vendor exported it
+(text, CSV, gzip or ZIP). It needs the Y tree data but no reference genome,
+samtools or bcftools. Yleaf's checks expect far denser data, so `--engine yleaf`
+and `--cross-check` are refused.
+
+- **Build:** the file must establish it, by its header or by matching a known
+  chip version's coordinates. Otherwise pass `--build` from the vendor's
+  documentation. The build is never guessed. Convert a Build 36 file first with
+  `microarray liftover`.
+- **Strand:** the file must report forward-strand genotypes. A/T and C/G
+  markers are left out even then: a strand error there would swap positive and
+  negative without a trace.
+- **Unknown calls:** no-calls, heterozygous Y genotypes, insertion/deletion
+  codes, probes that disagree and probes whose position conflicts with the chip
+  version count as neither positive nor negative. The `.fmf` table gives the
+  reason for each. `details.microarray` counts them, along with the format and
+  build evidence.
+- **Read thresholds:** `--min-reads`, `--base-quality` and `--base-majority` do
+  not apply, and the report records them as null.
+
+Expect a broader branch than from sequencing: a chip can only confirm branches
+its probes cover. In a check with HG002's sequenced genotypes at real probe
+positions, 23andMe v4 probes gave J-P58 and AncestryDNA v2 probes J-L818. Both
+are ancestors of J-C134621, HG002's call from sequencing. FTDNA's v4 Y probes
+overlapped few tree markers and gave only F, from one positive. Files with few
+chrY probes can give a very broad result or none; check the counts along the
+path.
+
+#### Cross-checking Yleaf
+
+`--cross-check` scores the same tree, markers and calls a second way and
+records whether the two engines agree. Yleaf's result stays the main one. The
+second report is `yleaf/clade_finder.json`; `details.engine_agreement` has one
+entry per tree, and `metrics.engine_agreement` the main tree's status:
+
+| Status | Meaning |
+| --- | --- |
+| `agree` | Both give the same clade. |
+| `compatible` | Every Clade Finder-style candidate is an ancestor or descendant of Yleaf's call. |
+| `mixed` | Tied candidates, some on another branch. |
+| `disagree` | Every candidate is on another branch. |
+| `not_compared` | One of the engines made no call. |
+
+Agreement shows that the call doesn't depend on the scoring rule. It is not
+independent evidence, since both engines use the same calls and tree. It cannot
+be combined with `--assume-reference`, which gives Yleaf calls that were never
+measured.
 
 Yleaf credits Arwin Ralf, Diego Montiel Gonzalez, Kaiyin Zhong, Manfred Kayser
 and Bram van Wersch at Erasmus MC. Cite Ralf et al.,

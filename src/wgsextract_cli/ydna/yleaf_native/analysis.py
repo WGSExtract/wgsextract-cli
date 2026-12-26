@@ -6,6 +6,7 @@
 # Modified 2026-11-05: versioned trees (trees.py) and their provenance.
 # Modified 2026-11-06: trees come from the registry, including custom trees.
 # Modified 2026-11-21: .vcf.bgz and upper-case VCF names are accepted as VCF input.
+# Modified 2026-12-26: microarray calls and the optional second-engine check.
 """Run native Yleaf analysis on a single-sample VCF or indexed BAM/CRAM."""
 
 import csv
@@ -18,7 +19,7 @@ from collections.abc import Sequence
 from contextlib import ExitStack
 from pathlib import Path
 from statistics import median
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.chromosomes import match_chromosome_name
@@ -58,6 +59,9 @@ from .predict import (
 from .tree import Tree
 from .trees import YleafTree, ensure_tree
 from .vcf_calls import query_vcf as _query_vcf
+
+if TYPE_CHECKING:
+    from wgsextract_cli.ydna.microarray_calls import MicroarrayYCalls
 
 CREDIT = (
     "Native Yleaf (Erasmus MC; Ralf et al., Mol Biol Evol 2018, "
@@ -285,6 +289,7 @@ def _clade_finder_report(
     ancient: bool,
     reference_inference: bool,
     assume_reference: bool,
+    microarray: "MicroarrayYCalls | None" = None,
 ) -> Path:
     from wgsextract_cli.ydna.clade_finder import CREDIT as CLADE_CREDIT
     from wgsextract_cli.ydna.clade_finder import prediction as clade_prediction
@@ -324,12 +329,14 @@ def _clade_finder_report(
                 "citation": CLADE_CREDIT,
                 "formula": "path_positives - path_negatives",
                 "build": build,
-                "min_reads": min_reads,
-                "base_quality": quality,
-                "base_majority": majority,
+                # A microarray file has no reads for these thresholds to test.
+                "min_reads": None if microarray else min_reads,
+                "base_quality": None if microarray else quality,
+                "base_majority": None if microarray else majority,
                 "ancient": ancient,
                 "reference_inference": reference_inference,
                 "assume_reference": assume_reference,
+                **({"microarray": microarray.record()} if microarray else {}),
                 "tree_calls": tree_calls,
                 "marker_panel": {
                     "source": panel_source,
@@ -347,6 +354,18 @@ def _clade_finder_report(
         newline="\n",
     )
     return report
+
+
+def _engine_agreement(
+    report: Path, called: list[tuple[YleafTree, Tree, str]]
+) -> list[dict[str, Any]]:
+    from wgsextract_cli.ydna.clade_finder import agreement
+
+    results = json.loads(report.read_text(encoding="utf-8"))["tree_calls"]
+    return [
+        {"id": selected.id, **agreement(tree, haplogroup, result)}
+        for (selected, tree, haplogroup), result in zip(called, results, strict=True)
+    ]
 
 
 def analyze(
@@ -368,14 +387,26 @@ def analyze(
     assume_reference: bool = False,
     vcf_sample: str | None = None,
     engine: str = "yleaf",
+    cross_check: bool = False,
+    microarray: "MicroarrayYCalls | None" = None,
 ) -> Path:
     """Write native evidence and Yleaf predictions or Clade Finder-style JSON.
+
+    ``cross_check`` keeps Yleaf's result and also writes the Clade Finder-style
+    report, with their agreement per tree in ``run.json``. ``microarray`` holds
+    the calls already read from a microarray ``input_path``.
 
     ``tree`` is a registry id (built-in or config.toml ``[y_trees]``) or an
     already resolved tree, such as a ``--tree-file`` one.
     """
     if engine not in ("yleaf", "clade-finder"):
         raise WGSExtractError(f"Unknown Y scoring engine: {engine}.")
+    if microarray and engine != "clade-finder":
+        raise WGSExtractError("Microarray files need the clade-finder engine.")
+    if cross_check and (engine != "yleaf" or assume_reference):
+        raise WGSExtractError(
+            "The engine cross-check needs the yleaf engine and measured calls."
+        )
     if (
         min_reads < 1
         or not 10 <= quality <= 40
@@ -385,8 +416,8 @@ def analyze(
         raise WGSExtractError(
             "Invalid Yleaf read/quality/majority/prediction threshold."
         )
-    is_vcf = is_vcf_path(input_path)
-    is_cfasta = is_cfasta_path(input_path)
+    is_vcf = microarray is None and is_vcf_path(input_path)
+    is_cfasta = microarray is None and is_cfasta_path(input_path)
     if vcf_sample is not None and not is_vcf:
         raise WGSExtractError("--sample requires VCF input.")
     if assume_reference and (no_ref_inference or not is_vcf):
@@ -395,12 +426,14 @@ def analyze(
             "--no-ref-inference."
         )
     if (
-        not is_vcf
+        microarray is None
+        and not is_vcf
         and not is_cfasta
         and input_path.suffix.lower() not in (".bam", ".cram")
     ):
         raise WGSExtractError(
-            "Native Yleaf accepts BAM, CRAM, cFASTA, or single-sample VCF/BCF."
+            "Y haplogroups need BAM, CRAM, cFASTA, single-sample VCF/BCF, or a "
+            "microarray file."
         )
     if (
         is_vcf and not no_ref_inference or input_path.suffix.lower() == ".cram"
@@ -413,7 +446,9 @@ def analyze(
     prediction = output / (
         "hg_prediction.hg" if engine == "yleaf" else "clade_finder.json"
     )
+    clade_report = output / "clade_finder.json"
     prediction.unlink(missing_ok=True)
+    clade_report.unlink(missing_ok=True)
     metadata = manifest()
     version = metadata["upstream"]["tag"]
     selected = (
@@ -462,6 +497,10 @@ def analyze(
         if sample.lower().endswith(suffix):
             sample = sample[: -len(suffix)]
             break
+    if microarray:
+        sample = microarray.sample
+        # One probe stands for one read, so read-count thresholds don't apply.
+        min_reads = 1
     folder = output / sample
     folder.mkdir(exist_ok=True)
     try:
@@ -508,6 +547,13 @@ def analyze(
                                 ),
                             )
                 total_reads = "VCF"
+            elif microarray:
+                microarray = microarray.for_markers(
+                    [*markers, *(m for _, extra in extra_loaded for m in extra)]
+                )
+                calls = microarray.calls
+                total_reads = "microarray"
+                marker_depths = {}
             elif is_cfasta:
                 calls, total_reads = _cfasta_calls(
                     input_path, all_positions, min_reads=min_reads
@@ -560,16 +606,15 @@ def analyze(
             encoding="utf-8",
             newline="\n",
         )
-        if engine == "clade-finder":
-            haplotypes = link_markers(
-                (str(o.marker.pos), o.marker.name, o.marker.haplogroup, o.state)
-                for o in ordered
-                if not o.call.assumed_reference
-            )
-            return _clade_finder_report(
+        if engine == "clade-finder" or cross_check:
+            _clade_finder_report(
                 output,
                 selected,
-                haplotypes,
+                link_markers(
+                    (str(o.marker.pos), o.marker.name, o.marker.haplogroup, o.state)
+                    for o in ordered
+                    if not o.call.assumed_reference
+                ),
                 extra_loaded,
                 calls,
                 build=build,
@@ -583,10 +628,14 @@ def analyze(
                 ancient=ancient,
                 reference_inference=is_vcf and not no_ref_inference,
                 assume_reference=assume_reference,
+                microarray=microarray,
             )
+        if engine == "clade-finder":
+            return prediction
         scores = predictor.predict(haplotypes, min_score)
         primary_row = prediction_row(sample, haplotypes, scores, total_reads)
         tree_calls = [_tree_call_record(selected, primary_row, report=prediction)]
+        called = [(selected, predictor.tree, scores.haplogroup)]
         for extra_tree, extra_markers in extra_loaded:
             extra_passing, _ = match_markers(
                 extra_markers,
@@ -613,6 +662,7 @@ def analyze(
             tree_calls.append(
                 _tree_call_record(extra_tree, extra_row, report=extra_prediction)
             )
+            called.append((extra_tree, extra_predictor.tree, extra_scores.haplogroup))
         with prediction.open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
             writer.writerow(PREDICTION_HEADER)
@@ -626,6 +676,11 @@ def analyze(
                     "build": build,
                     "tree": selected.provenance(),
                     "tree_calls": tree_calls,
+                    **(
+                        {"engine_agreement": _engine_agreement(clade_report, called)}
+                        if cross_check
+                        else {}
+                    ),
                     "prediction_marker_counts": prediction_marker_counts(
                         predictor.tree, haplotypes, scores.haplogroup
                     ),
@@ -654,5 +709,6 @@ def analyze(
         )
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         prediction.unlink(missing_ok=True)
+        clade_report.unlink(missing_ok=True)
         raise WGSExtractError(f"Native Yleaf analysis failed: {error}") from error
     return prediction

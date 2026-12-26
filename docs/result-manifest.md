@@ -140,10 +140,17 @@ evidence for that check. Yleaf's scores are not calibrated confidence
 estimates. The new metrics are optional in `wgsextract.result/1`: if absent
 in an older result, treat them as unknown, not zero.
 
-With `lineage y --engine clade-finder`, `details` contains the
+With `lineage y --cross-check`, `metrics.engine_agreement` and
+`details.engine_agreement` record how the Clade Finder-style result compares
+with Yleaf's on each tree, and the `haplogroup_cross_check` output is its
+report; see [the statuses](lineage.md#cross-checking-yleaf).
+
+With `lineage y --engine clade-finder`, or a microarray file, `details` contains the
 `clade_finder.json` report: `tree_calls[].status`, `score` and `candidates`
 record each tree's result, including every tied candidate, and
-`common_ancestor` the deepest clade they share. Only a uniquely
+`common_ancestor` the deepest clade they share. `alternatives` holds the best
+score on another branch. `details.microarray` describes a microarray file's
+format, build evidence and chrY call counts. Only a uniquely
 called primary tree emits `metrics.haplogroup`; this engine emits no Yleaf
 QC or marker-count metrics. Ties and no-positive-evidence results still
 succeed, without a haplogroup metric. The report also records the evidence

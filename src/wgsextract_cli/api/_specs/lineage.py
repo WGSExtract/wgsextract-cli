@@ -126,13 +126,16 @@ class LineageMtParams(DownloadParams):
 
 @dataclass(frozen=True, kw_only=True)
 class LineageYParams(DownloadParams):
-    """Predict the Y haplogroup with the bundled native Yleaf from a BAM, CRAM
-    or VCF/BCF, or opt into independent Clade Finder-style scoring.
+    """Predict the Y haplogroup with the bundled native Yleaf from a BAM, CRAM,
+    cFASTA or VCF/BCF, or with independent Clade Finder-style scoring, the
+    default for a microarray file, which must state its genome build.
     Outputs go to ``yleaf/`` or ``clade_finder/`` in the output folder."""
 
     COMMAND = "lineage y"
 
-    input: Path = input_param("BAM, CRAM, cFASTA, or VCF/BCF.", _REQUIRED)
+    input: Path = input_param(
+        "BAM, CRAM, cFASTA, VCF/BCF, or a microarray file.", _REQUIRED
+    )
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"
     )
@@ -156,11 +159,18 @@ class LineageYParams(DownloadParams):
         path="file",
         exclusive="tree",
     )
-    engine: str = param(
-        "yleaf",
-        help="Scoring engine (default: yleaf). clade-finder: positives minus "
-        "negatives from root to clade; independent Clade Finder-style scoring, not YSEQ parity.",
+    engine: str | None = param(
+        None,
+        help="Scoring engine (default: yleaf; clade-finder for microarray files). "
+        "clade-finder: positives minus negatives from root to clade; independent "
+        "Clade Finder-style scoring, not YSEQ parity.",
         choices=("yleaf", "clade-finder"),
+    )
+    cross_check: bool = param(
+        False,
+        help="Also score Yleaf's evidence with clade-finder and record whether "
+        "they agree; Yleaf's result stays the main one.",
+        action="store_true",
     )
     min_reads: int = param(
         10,
