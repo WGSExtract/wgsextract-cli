@@ -104,6 +104,40 @@ test("prepare-tauri-daemon rejects invalid --target and TAURI_TARGET values", ()
   );
 });
 
+test("#2977: Tauri builds fit Cargo jobs to the lease unless explicitly overridden", async (t) => {
+  const configHome = mkdtempSync(path.join(os.tmpdir(), "wgse-cargo-jobs-"));
+  t.after(() => rmSync(configHome, { recursive: true, force: true }));
+  const emptyHome = path.join(configHome, "empty");
+  mkdirSync(emptyHome);
+  writeFileSync(path.join(configHome, "config.toml"), "[build]\njobs = 2\n");
+  const lease = {
+    CARGO_HOME: emptyHome,
+    COMPUTE_LEASE_CORES: "18",
+    COMPUTE_LEASE_MEM: "2048",
+    TAURI_DAEMON_PREPARED_TARGET: "aarch64-unknown-linux-gnu",
+  };
+  for (const [overrides, expected] of [
+    [{}, "1"],
+    [{ CARGO_BUILD_JOBS: lease.COMPUTE_LEASE_CORES }, "1"],
+    [{ CARGO_BUILD_JOBS: "2" }, "2"],
+    [{ CARGO_HOME: configHome, CARGO_BUILD_JOBS: lease.COMPUTE_LEASE_CORES }, undefined],
+    [{ MAKEFLAGS: "--jobserver-auth=fifo:jobs" }, undefined],
+  ]) {
+    let cargoJobs;
+    await runTauriMain(["build", "--no-bundle"], "linux", {
+      arch: "arm64",
+      rustHostTriple: () => lease.TAURI_DAEMON_PREPARED_TARGET,
+      env: { ...lease, ...overrides },
+      prepareBranding: async () => {},
+      cleanupBranding: async () => {},
+      runCommand: async (_command, _args, { env }) => {
+        cargoJobs = env.CARGO_BUILD_JOBS;
+      },
+    });
+    assert.equal(cargoJobs, expected);
+  }
+});
+
 test("ARM macOS host stages x86_64 sidecar and forwards --target via CLI flag and TAURI_TARGET", async (t) => {
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "wgse-tauri-cross-"));
   t.after(() => rmSync(tempRoot, { recursive: true, force: true }));

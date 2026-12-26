@@ -407,6 +407,43 @@ Ubuntu/Windows queue smoke and Ubuntu Pixi refresh), Node unit tests 3 on Linux/
 and 2 on macOS. Browser scripts keep their existing one-worker (or two-worker
 `:fast`) settings.
 
+Native desktop builds and dev launches use the same host and lease probe as the
+desktop unit tests to choose a default for Cargo. They allow 1 GiB per build job
+plus 1 GiB of headroom. A `CARGO_BUILD_JOBS` count equal to the leased cores is
+treated as the coordinator's default and reduced if needed. A different count,
+a Cargo `build.jobs` setting, or a parent jobserver takes precedence.
+
+On an 18-core Linux ARM64 laptop with 16 GB installed, development commands ran
+in 2–5 GiB resource leases. The Linux peak below is sampled cgroup anonymous
+and shared memory, not file cache. No swap was charged to these runs.
+
+| Command | Peak memory | Wall time |
+| :--- | :--- | :--- |
+| `make -C gui setup`, tools and download caches present | 0.33 GiB | 7 s |
+| `pixi run lint` | 0.10 GiB | 5 s |
+| `pixi run typecheck`, cold mypy cache | 2.14 GiB | 12 s |
+| `pixi run test-ci`, three automatic workers | 3.21 GiB | 9 min 44 s |
+| `pixi run test-ci --ci-shard=0/2`, two automatic workers | 2.03 GiB | 9 min 12 s |
+| `pixi run test-ci --ci-shard=1/2`, two automatic workers | 2.19 GiB | 8 min 16 s |
+| `go test ./...` from `daemon/`, cold build cache | 1.38 GiB | 35 s |
+| Web UI build (`npm --prefix gui/app run build` then `build:next`) | 0.68 GiB | 9 s |
+| `make -C gui lint` | 1.66 GiB | 3 min 5 s |
+| `make -C gui test`, incomplete | 1.88 GiB | 1 min 13 s |
+| `npm --prefix gui/next run test:browser`, 735 passed | 1.04 GiB | 10 min 34 s |
+
+The full fast test selection and the two shards counted together each gave
+19,455 passes, 551 existing skips and one failure unrelated to memory. Pixi
+0.87.0 omitted the Linux ARM64 entry from the empty environment in the
+offline-launcher test's lockfile. The GUI unit command passed all 800 Next
+tests but stopped in the Classic suite: one test could not find a compiled
+module and another reached its watchdog deadline before its fixture started.
+
+The cold Rust stage of the native desktop build peaked at 2.35–2.48 GiB with
+the six jobs supplied by a 6-core, 5 GiB lease. The memory-aware default chose
+three jobs in the same lease and peaked at 1.60 GiB. The Rust stage took
+90–106 s in the six-job runs and 154 s in the three-job run. Each produced a
+native Linux ARM64 executable.
+
 Measured on a 16 GB Apple silicon Mac with 12 cores and about 9 GB available.
 Nothing was swapped out, and about 6 GB stayed available throughout:
 

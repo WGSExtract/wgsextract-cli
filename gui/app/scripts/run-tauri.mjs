@@ -6,12 +6,14 @@ import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { parse as parseToml } from "smol-toml";
 import { loadBundleMetadata } from "./bundle-metadata.mjs";
 import {
   resolveExplicitTauriTarget,
   resolveTauriDaemonTarget,
   withTauriTargetArg,
 } from "./prepare-tauri-daemon.mjs";
+import { testResources as developmentResources } from "./test-workers.mjs";
 import { watchStyles } from "./web-styles.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -70,9 +72,10 @@ export async function main(
   const appArgs = argv.indexOf("--");
   let tauriArgs = appArgs === -1 ? [...argv] : argv.slice(0, appArgs);
   const launchArgs = appArgs === -1 ? [] : argv.slice(appArgs);
+  const buildsApp = tauriArgs[0] === "build" || tauriArgs[0] === "dev";
   let explicitTarget = null;
 
-  if (tauriArgs[0] === "build" || tauriArgs[0] === "dev") {
+  if (buildsApp) {
     const targetOptions = { platform, arch, env };
     if (rustHostTriple !== undefined) {
       targetOptions.rustHostTriple = rustHostTriple;
@@ -99,9 +102,10 @@ export async function main(
   let styles;
   try {
     if (tauriArgs[0] === "dev") styles = watchStyles();
+    const childEnv = buildsApp ? await cargoBuildEnv(env, platform) : env;
     await runCommand(process.execPath, [tauriScript, ...tauriArgs, "-c", generatedConfigPath, ...launchArgs], {
       cwd: tauriDir,
-      env: tauriChildEnv(env, platform),
+      env: tauriChildEnv(childEnv, platform),
     });
   } finally {
     styles?.close();
@@ -228,6 +232,52 @@ export function tauriChildEnv(env = process.env, platform = process.platform, de
     }
   }
   return childEnv;
+}
+
+async function cargoBuildEnv(env, platform) {
+  const leasedCores = env.COMPUTE_LEASE_CORES;
+  // The coordinator seeds Cargo from leased cores, not the leased memory.
+  const leaseDefault = /^[1-9]\d*$/.test(leasedCores ?? "") && env.CARGO_BUILD_JOBS === leasedCores;
+  if (
+    (env.CARGO_BUILD_JOBS !== undefined && !leaseDefault) ||
+    [env.CARGO_MAKEFLAGS, env.MAKEFLAGS].some((flags) => /--jobserver-(?:auth|fds)=/.test(flags ?? ""))
+  ) {
+    return env;
+  }
+  const GiB = 1024 ** 3;
+  const nativeCores = os.availableParallelism();
+  const { available, cores } = developmentResources({ env, platform, cores: nativeCores });
+  const jobs = Math.max(1, Math.min(cores, Math.floor((available - GiB) / GiB)));
+  if (jobs >= nativeCores && !leasedCores) return env;
+  if (await hasConfiguredCargoJobs(env)) {
+    if (!leaseDefault) return env;
+    const childEnv = { ...env };
+    delete childEnv.CARGO_BUILD_JOBS;
+    return childEnv;
+  }
+  console.error(`Cargo build jobs: ${jobs} (automatic)`);
+  return { ...env, CARGO_BUILD_JOBS: String(jobs) };
+}
+
+async function hasConfiguredCargoJobs(env) {
+  const configDirs = [path.resolve(tauriDir, env.CARGO_HOME || path.join(os.homedir(), ".cargo"))];
+  for (let dir = tauriDir; ; dir = path.dirname(dir)) {
+    configDirs.push(path.join(dir, ".cargo"));
+    if (dir === path.dirname(dir)) break;
+  }
+  for (const dir of new Set(configDirs)) {
+    // Cargo prefers the extensionless form if both files are present.
+    for (const name of ["config", "config.toml"]) {
+      try {
+        const config = parseToml(await readFile(path.join(dir, name), "utf8"));
+        if (config.build?.jobs !== undefined) return true;
+        break;
+      } catch (error) {
+        if (error.code !== "ENOENT") return true;
+      }
+    }
+  }
+  return false;
 }
 
 function updaterEndpoints(env = process.env, devConfigOverride = {}) {
