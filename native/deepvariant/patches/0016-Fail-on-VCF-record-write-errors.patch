@@ -1,0 +1,35 @@
+Subject: [PATCH] Stop postprocessing on a failed VCF record write (#3021)
+
+A record conversion or formatting error before file I/O can leave close
+successful. Do not silently skip that record. Disk write errors are already
+remembered by htslib and rejected on close. Matches the existing merge path.
+
+--- a/deepvariant/native/postprocess_main.cc
++++ b/deepvariant/native/postprocess_main.cc
+@@ -1243,12 +1243,10 @@
+     if (gvcf_outfile.empty()) {
+       for (const auto& v : contig_variants) {
+         auto status = vcf_writer->Write(v);
+-        if (!status.ok()) {
+-          LOG(WARNING) << "Failed to write variant at "
+-                       << v.reference_name() << ":" << v.start() << " — " << status;
+-        } else {
+-          ++written;
+-        }
++        CHECK(status.ok()) << "Failed to write variant at "
++                           << v.reference_name() << ":" << v.start()
++                           << " — " << status;
++        ++written;
+       }
+     } else {
+       for (const auto& v : contig_variants) {
+@@ -1304,6 +1302,9 @@
+     LOG(INFO) << "gVCF written to " << gvcf_outfile;
+   }
+
++  if (gvcf_outfile.empty()) {
++    CHECK(vcf_writer->Close().ok()) << "Failed to close VCF output: " << outfile;
++  }
+   LOG(INFO) << "postprocess_variants done: " << written << " VCF lines"
+             << " (" << refcall << " RefCall, "
+             << nocall << " NoCall, "

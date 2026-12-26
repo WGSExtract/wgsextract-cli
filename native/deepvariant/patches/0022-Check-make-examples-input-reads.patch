@@ -1,0 +1,259 @@
+--- a/deepvariant/native/make_examples_main.cc
++++ b/deepvariant/native/make_examples_main.cc
+@@ -1282,6 +1282,13 @@
+ //
+ // If a candidate's position is not in the PON, sets ref=1.0, all alts=0.0
+ // (same as Python's fallback when population_vcf_reader is None).
++static bool HasContig(const nucleus::VcfReader& reader, const std::string& name) {
++  for (const auto& contig : reader.Header().contigs()) {
++    if (contig.name() == name) return true;
++  }
++  return false;
++}
++
+ static void FillAlleleFrequencyFromPon(
+     std::vector<DeepVariantCall>& candidates,
+     nucleus::VcfReader& pon_reader) {
+@@ -1300,14 +1307,19 @@
+     range.set_start(v.start());
+     range.set_end(v.end());
+
++    // A sparse population file may omit this contig entirely.
++    if (!HasContig(pon_reader, range.reference_name())) continue;
+     auto it_or = pon_reader.Query(range);
+-    if (!it_or.ok()) continue;
++    CHECK(it_or.ok()) << "Cannot query " << absl::GetFlag(FLAGS_population_vcfs)
++                      << " region " << absl::StrCat(range.reference_name(), ":", range.start(), "-", range.end()) << ": " << it_or.status();
+     auto it = it_or.ValueOrDie();
+
+     Variant pon_v;
+     while (true) {
+       auto next_or = it->Next(&pon_v);
+-      if (!next_or.ok() || !next_or.ValueOrDie()) break;
++      CHECK(next_or.ok()) << "Cannot read " << absl::GetFlag(FLAGS_population_vcfs)
++                          << " region " << absl::StrCat(range.reference_name(), ":", range.start(), "-", range.end()) << ": " << next_or.status();
++      if (!next_or.ValueOrDie()) break;
+       if (pon_v.reference_bases() != v.reference_bases()) continue;
+
+       // Find AF INFO field (per-allele, one value per ALT in PON entry).
+@@ -1717,19 +1729,23 @@
+       const bool realigner_enabled = absl::GetFlag(FLAGS_realigner_enabled);
+       for (int s = 0; s < n_samples; ++s) {
+         if (!ctx[s].sam_reader) continue;
++        if (!ctx[s].sam_reader->HasContig(region.reference_name())) {
++          LOG(WARNING) << "No alignment contig " << region.reference_name()
++                       << " in " << opts.sample_options(s).reads_filenames(0)
++                       << "; skipping region";
++          continue;
++        }
+         auto reads_or = ctx[s].sam_reader->Query(region);
+-        if (!reads_or.ok()) {
+-          LOG(WARNING) << "Query failed for " << ctx[s].role << " "
+-                       << region.reference_name() << ":" << region.start()
+-                       << "-" << region.end() << " — " << reads_or.status();
+-          continue;
+-        }
++        CHECK(reads_or.ok()) << "Cannot query " << opts.sample_options(s).reads_filenames(0)
++                             << " region " << absl::StrCat(region.reference_name(), ":", region.start(), "-", region.end()) << ": " << reads_or.status();
+         auto& reads_iter = reads_or.ValueOrDie();
+         std::vector<nucleus::genomics::v1::Read> raw_reads;
+         nucleus::genomics::v1::Read tmp_read;
+         while (true) {
+           auto next = reads_iter->Next(&tmp_read);
+-          if (!next.ok() || !next.ValueOrDie()) break;
++          CHECK(next.ok()) << "Cannot read " << opts.sample_options(s).reads_filenames(0)
++                           << " region " << absl::StrCat(region.reference_name(), ":", region.start(), "-", region.end()) << ": " << next.status();
++          if (!next.ValueOrDie()) break;
+           raw_reads.push_back(tmp_read);
+         }
+         reads_iter->Release().IgnoreError();
+@@ -2131,13 +2147,16 @@
+
+     // Query reads.
+     DV_SIGNPOST_INTERVAL_BEGIN(BamQuery, region_str.c_str());
++    if (!sam_reader->HasContig(region.reference_name())) {
++      LOG(WARNING) << "No alignment contig " << region.reference_name()
++                   << " in " << reads_path << "; skipping region " << region_str;
++      DV_SIGNPOST_INTERVAL_END(BamQuery);
++      DV_SIGNPOST_INTERVAL_END(RegionTotal);
++      continue;
++    }
+     auto reads_or = sam_reader->Query(region);
+-    if (!reads_or.ok()) {
+-      LOG(WARNING) << "Query failed for " << region.reference_name() << ":"
+-                   << region.start() << "-" << region.end()
+-                   << " — " << reads_or.status();
+-      continue;
+-    }
++    CHECK(reads_or.ok()) << "Cannot query " << reads_path
++                         << " region " << absl::StrCat(region.reference_name(), ":", region.start(), "-", region.end()) << ": " << reads_or.status();
+     auto& reads_iter = reads_or.ValueOrDie();
+
+     // Collect reads into a vector (AlleleCounter needs random access).
+@@ -2145,7 +2164,9 @@
+     nucleus::genomics::v1::Read tmp_read;
+     while (true) {
+       auto next = reads_iter->Next(&tmp_read);
+-      if (!next.ok() || !next.ValueOrDie()) break;
++      CHECK(next.ok()) << "Cannot read " << reads_path
++                       << " region " << absl::StrCat(region.reference_name(), ":", region.start(), "-", region.end()) << ": " << next.status();
++      if (!next.ValueOrDie()) break;
+       reads.push_back(tmp_read);
+     }
+     reads_iter->Release().IgnoreError();
+--- a/third_party/nucleus/io/reference.cc
++++ b/third_party/nucleus/io/reference.cc
+@@ -185,11 +185,11 @@
+ StatusOr<string> IndexedFastaReader::GetBases(const Range& range) const {
+   if (faidx_ == nullptr) {
+     return ::nucleus::FailedPrecondition(
+-        "can't read from closed IndexedFastaReader object.");
++        absl::StrCat("Cannot read ", fasta_path_, " region ", absl::StrCat(range.reference_name(), ":", range.start(), "-", range.end()), ": reader closed"));
+   }
+   if (!IsValidInterval(range))
+     return ::nucleus::InvalidArgument(
+-        absl::StrCat("Invalid interval: ", range.ShortDebugString()));
++        absl::StrCat("Cannot read ", fasta_path_, " region ", absl::StrCat(range.reference_name(), ":", range.start(), "-", range.end()), ": invalid interval"));
+
+   if (range.start() == range.end()) {
+     // We are requesting an empty string. faidx_fetch_seq does not allow this,
+@@ -231,9 +231,12 @@
+   char* bases =
+       faidx_fetch_seq(faidx_, range_to_fetch.reference_name().c_str(),
+                       range_to_fetch.start(), range_to_fetch.end() - 1, &len);
+-  if (len <= 0)
+-    return ::nucleus::InvalidArgument(
+-        absl::StrCat("Couldn't fetch bases for ", range.ShortDebugString()));
++  if (bases == nullptr || len != range_to_fetch.end() - range_to_fetch.start()) {
++    free(bases);
++    return ::nucleus::DataLoss(absl::StrCat(
++        "Cannot read ", fasta_path_, " region ", absl::StrCat(range.reference_name(), ":", range.start(), "-", range.end()),
++        ": incomplete FASTA fetch for ", absl::StrCat(range_to_fetch.reference_name(), ":", range_to_fetch.start(), "-", range_to_fetch.end())));
++  }
+   string result(bases);
+   if (!options_.keep_true_case()) {
+     absl::AsciiStrToUpper(&result);
+--- a/deepvariant/native/realigner_native.cc
++++ b/deepvariant/native/realigner_native.cc
+@@ -206,8 +206,10 @@
+   static const char* hap_dump_dir = std::getenv("DV_REALIGNER_DIAG_HAP");
+
+   for (const auto& window : windows) {
++    // Windows can extend beyond a contig end; preserve the old skip.
++    if (!ref_reader.IsValidInterval(window)) continue;
+     auto ref_or = ref_reader.GetBases(window);
+-    if (!ref_or.ok()) continue;
++    CHECK(ref_or.ok()) << ref_or.status();
+     const std::string ref_bases = ref_or.ValueOrDie();
+
+     // Filter reads overlapping the window (DeBruijnGraph filters internally
+@@ -364,13 +366,18 @@
+     suf_range.set_start(ar.region.end());
+     suf_range.set_end(ref_end);
+
++    if (!ref_reader.IsValidInterval(pre_range) ||
++        !ref_reader.IsValidInterval(win_range) ||
++        !ref_reader.IsValidInterval(suf_range)) {
++      for (int idx : ar.read_indices) out.push_back(reads[idx]);
++      continue;
++    }
+     auto ref_pre_or = ref_reader.GetBases(pre_range);
+     auto ref_win_or = ref_reader.GetBases(win_range);
+     auto ref_suf_or = ref_reader.GetBases(suf_range);
+-    if (!ref_pre_or.ok() || !ref_win_or.ok() || !ref_suf_or.ok()) {
+-      for (int idx : ar.read_indices) out.push_back(reads[idx]);
+-      continue;
+-    }
++    CHECK(ref_pre_or.ok()) << ref_pre_or.status();
++    CHECK(ref_win_or.ok()) << ref_win_or.status();
++    CHECK(ref_suf_or.ok()) << ref_suf_or.status();
+     const std::string ref_pre = ref_pre_or.ValueOrDie();
+     const std::string ref_win = ref_win_or.ValueOrDie();
+     const std::string ref_suf = ref_suf_or.ValueOrDie();
+--- a/third_party/nucleus/io/vcf_reader.cc
++++ b/third_party/nucleus/io/vcf_reader.cc
+@@ -300,7 +300,10 @@
+
+ StatusOr<bool> VcfQueryIterable::Next(Variant* out) {
+   NUCLEUS_RETURN_IF_ERROR(CheckIsAlive());
+-  if (tbx_itr_next(fp_, idx_, iter_, &str_) < 0) return false;
++  if (iter_ == nullptr) return false;  // Contig has no indexed records.
++  const int result = tbx_itr_next(fp_, idx_, iter_, &str_);
++  if (result == -1) return false;
++  if (result < -1) return ::nucleus::DataLoss("Failed to read VCF record");
+   if (vcf_parse1(&str_, header_, bcf1_) < 0) {
+     return ::nucleus::DataLoss(
+         absl::StrCat("Failed to parse VCF record: ", str_.s));
+--- a/deepvariant/native/tfrecord_equivalence.cc
++++ b/deepvariant/native/tfrecord_equivalence.cc
+@@ -1,5 +1,8 @@
+ // Compare complete protobuf values, including maps and embedded Variant bytes.
+ #include <iostream>
++#include <algorithm>
++#include <vector>
++#include "absl/strings/str_split.h"
+ #include <string>
+ #include "absl/log/check.h"
+ #include "deepvariant/native/tfrecord.h"
+@@ -19,8 +22,36 @@
+   return bytes;
+ }
+
++// Atomic region scheduling can assign a region to a different worker. Compare
++// complete canonical Examples across all shards, retaining duplicates.
++std::vector<std::string> ExampleSet(const std::string& paths) {
++  std::vector<std::string> records;
++  for (const auto path : absl::StrSplit(paths, ',')) {
++    auto reader = deepvariant::TFRecordReader::New(std::string(path));
++    CHECK(reader);
++    while (reader->GetNext()) {
++      tensorflow::Example message;
++      CHECK(message.ParseFromString(reader->record()));
++      auto* feature = &message.mutable_features()->mutable_feature()->at("variant/encoded");
++      nucleus::genomics::v1::Variant variant;
++      CHECK(variant.ParseFromString(feature->bytes_list().value(0)));
++      feature->mutable_bytes_list()->set_value(0, Canonical(variant));
++      records.push_back(Canonical(message));
++    }
++  }
++  std::sort(records.begin(), records.end());
++  return records;
++}
++
+ int main(int argc, char** argv) {
+   CHECK_EQ(argc, 4) << "MODE(example|cvo|variant) LEFT RIGHT";
++  if (std::string(argv[1]) == "example-set") {
++    const auto left = ExampleSet(argv[2]);
++    const auto right = ExampleSet(argv[3]);
++    CHECK(left == right) << "canonical Example multisets differ";
++    std::cout << left.size() << " byte-identical canonical Examples across shards\n";
++    return 0;
++  }
+   auto left = deepvariant::TFRecordReader::New(argv[2]);
+   auto right = deepvariant::TFRecordReader::New(argv[3]);
+   CHECK(left && right);
+--- a/third_party/nucleus/io/sam_reader.h
++++ b/third_party/nucleus/io/sam_reader.h
+@@ -149,6 +149,9 @@
+   StatusOr<std::shared_ptr<SamIterable>> Query(
+       const nucleus::genomics::v1::Range& region) const;
+
++  // Uses Query's htslib lookup, including @SQ AN alternative names.
++  bool HasContig(const std::string& name) const;
++
+   // Returns True if this SamReader loaded an index file.
+   bool HasIndex() const { return idx_ != nullptr; }
+
+--- a/third_party/nucleus/io/sam_reader.cc
++++ b/third_party/nucleus/io/sam_reader.cc
+@@ -1069,6 +1069,10 @@
+       MakeIterable<SamFullFileIterable>(this, fp_, header_));
+ }
+
++bool SamReader::HasContig(const std::string& name) const {
++  return bam_name2id(header_, name.c_str()) >= 0;
++}
++
+ StatusOr<std::shared_ptr<SamIterable>> SamReader::Query(
+     const Range& region) const {
+   if (fp_ == nullptr)

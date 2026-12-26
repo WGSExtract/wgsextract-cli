@@ -433,6 +433,48 @@ computer limited to four cores took 37 s for
 the type checks, 46 s for the Go tests and about 5 min for the native build, with
 similar peaks. Downloads and cold compiler caches add time.
 
+**Windows ARM64 candidate measurements (2026-12-24).** These are development
+command measurements, not installer proof or a full 16 GB qualification.
+A 16 GB Windows 11 ARM64 computer ran each command separately under an exclusive
+8-core, 5 GiB resource lease. Successful runs started with 9.0–9.6 GiB of free
+RAM; at least 7.2 GiB remained available. Tools and download caches were already
+present; GUI precheck had created the uv environment before GUI setup. This is
+not a cold setup measurement. Node 26.15.1 was native ARM64. Pixi 0.82.0 selected
+its win-64 fallback, so the type check used **x64 emulation**, not native Python.
+
+| Successful command | Peak working set | Peak private commit | Wall time | Checks completed |
+| :--- | :--- | :--- | :--- | :--- |
+| `pixi run --locked --no-install typecheck` | 2.33 GiB | 2.25 GiB | 30.2 s | All three platform checks passed (1,314 / 1,314 / 1,311 source files) |
+| GUI setup (`gui/scripts/dev_setup.ps1`) | 0.48 GiB | 0.46 GiB | 15.1 s | Dependencies installed; GitHelper HTTP smoke passed |
+| `npm --prefix gui/app run build` | 0.29 GiB | 0.30 GiB | 1.5 s | Build passed |
+| `npm --prefix gui/app run build:next` | 0.86 GiB | 0.93 GiB | 8.4 s | Build passed |
+| `npm --prefix gui/app test` | 1.01 GiB | 0.86 GiB | 31.9 s | 5 automatic workers; 557 passed, 9 skipped, 566 total |
+| `npm --prefix gui/next test` | 2.23 GiB | 2.20 GiB | 30.9 s | 5 automatic workers; 798 passed, 1 skipped, 799 total |
+| `npx playwright install chromium` from `gui/next/` | 0.41 GiB | 0.41 GiB | 9.3 s | Browser installation passed |
+| `npm --prefix gui/next run test:browser` | 2.07 GiB | 1.70 GiB | 12 min 41 s | 1 worker; 734 passed, none skipped |
+
+Windows peaks are simultaneous sums over the command's process tree, sampled
+about every 100 ms. Working set can count shared pages more than once; private
+commit is not resident RAM. Short-lived peaks can be missed. These measurements
+do not establish that no paging occurred. Test counts include the suites'
+existing skips; no exclusions, worker overrides or longer timeouts were added.
+No automatic-worker memory overcommit was observed, but the failed fast-suite
+run cannot qualify its worker count.
+
+The following commands still lack successful Windows measurements; their failed
+runs' memory and time are deliberately not reported as command requirements:
+
+| Command | Remaining gap |
+| :--- | :--- |
+| CLI setup (`scripts/dev_setup.ps1`) | Installs the win-64 fallback, then tools check rejects Prism-emulated Python on native ARM64. Smoke tests were not reached. |
+| `go test -json ./...` from `daemon/` | 814 top-level tests passed, 5 failed, 44 skipped. Failures included unsupported emulated Python, missing Python dependencies in the measurement environment, and a config-file access error on the unchanged main revision. |
+| `npm --prefix gui/app run tauri:build` | The ARM64 `ring` build could not find `clang`; the native desktop build did not finish. |
+| `pixi run --locked --no-install test-ci` | 3 automatic workers; 12,070 passed, 3,415 failed, 2,284 errors, 2,205 skipped. The unsupported emulated Python/toolchain caused widespread failures, including a mismatch between x64 Node and ARM64 TypeScript packages. Its timing was also discarded after external process activity was detected. |
+
+Native ARM64 CLI setup and a passing fast suite, a complete Go test run, the
+native desktop build, and Windows x64 remain unqualified. A normal desktop-use
+session still needs measurement; an exclusive development run is not a substitute.
+
 A pytest worker stays alive for the whole suite, so whatever a test module
 keeps stays with it. `tests/conftest.py` empties the memo functions a finished
 test module defines, its dictionaries made with `module_cache(__name__)`, and the

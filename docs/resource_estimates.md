@@ -1445,7 +1445,7 @@ workers sort bigger partitions, so a whole genome still needs about 30 GiB.
 With `--reference-evidence gvcf` each worker also writes its partition's part
 of the gVCF, streaming `make_examples`' reference records: HG002 35x chr20 as
 one partition peaked at 1.14 GiB with the gVCF and 1.14 without (#863), so the
-plan is the same. `wgse-deepvariant`'s `postprocess_variants` differs: it
+plan is the same. Before 0.4.2, `wgse-deepvariant`'s `postprocess_variants`
 keeps every contig's calls until it writes the gVCF. HG002 35x chr20 and
 chr22 together peaked at 0.94 GiB with the gVCF and 0.81 without, chr22 adding
 3.5 bytes per base beyond its serialized records; the estimate charges 5 more
@@ -1453,6 +1453,19 @@ bytes to every called base (about 20 GiB for hs38DH, against 5 GiB without
 the gVCF), 0.4 more temporary bytes per input byte for the gVCF records
 `make_examples` writes (0.26 measured), and a gVCF of 5% of the input (1.9%
 measured).
+For an already-probed native version of 0.4.2 or newer (patch 0015), the
+WGS surcharge falls from 5 to **0.5 bytes per called base**; ONT_R104
+retains 5 until measured, as do unknown and older versions. Resolved variants are spooled, but all serialized CVOs and
+the largest parsed contig still consume memory. HG002 35x GRCh38 whole-genome
+postprocess peaked at **3,990,448 KiB under a 4 GiB hard cap** in 605.3 s.
+Memory-high reclaim may have shaped both figures; neither is an uncapped
+baseline. The new estimate leaves margin: about **6.5 GiB postprocess plus
+1 GiB driver headroom**, using the existing serialized-record/largest-contig
+model plus the 0.5-byte surcharge. The largest sequential stage still wins;
+inference, worker count and ONT phase merging retain their existing bounds.
+The disk allowances are unchanged. Chr20 old/new postprocess RSS was
+877,500/824,544 KiB with byte-identical VCF/gVCF. No old/new whole-genome byte
+comparison was possible because the old run stalled in memory reclaim.
 When even that cannot fit, the refusal suggests DeepVariant 1.9+.
 4. If one worker cannot fit, it refuses before `make_examples` starts and
    gives the memory needed and available.
