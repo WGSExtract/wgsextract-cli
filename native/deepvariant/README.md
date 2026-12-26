@@ -686,8 +686,8 @@ phasing assertions, before publishing. A skipped ONT section does not pass.
 The affected-version lists in the release notes are attributed from tagged
 source, not tests of every published archive. Before these checks, ignored
 intermediate write errors could remove calls from both VCF and gVCF. The
-reference-block TFRecord reader can treat even a partial record as EOF,
-so gVCF reference blocks could also disappear silently.
+reference-block TFRecord reader also treated partial records and some
+read failures as EOF, silently dropping gVCF reference blocks.
 
 Build `wgse_postprocess_fixture`, `wgse_postprocess_merge_fixture` and
 `wgse_tfrecord_close_test` explicitly in the patched port. Let `old` be the
@@ -794,10 +794,12 @@ cut at a complete line boundary. WGS runs without read phasing do not use it.
 Build `wgse_phase_switches_test` and run:
 
 ```sh
+cc -shared -fPIC native/deepvariant/tests/fail_input_read.c -ldl \
+  -o out/fail_input_read.so
 python native/deepvariant/tests/phase_switches_errors.py \
   "$bin/wgse_phase_switches_test" "$new" \
   out/pipeline-write-errors/cvo-control.tfrecord out/smoke/reference.fa \
-  out/fail_output_write.so out/phase-switches-errors
+  out/fail_output_write.so out/fail_input_read.so out/phase-switches-errors
 ```
 
 This bounded, inference-free fixture covers open, write, buffered final-flush,
@@ -839,14 +841,16 @@ alignment contig names against the reference dictionary.
 Run this Linux release regression alongside the write-error regressions above:
 
 ```sh
-cc -shared -fPIC native/deepvariant/tests/fail_input_read.c -ldl \
-  -o out/fail_input_read.so
 python native/deepvariant/tests/make_examples_read_errors.py "$new" \
   out/smoke/reference.fa out/smoke/reads.bam "$weights" \
   out/fail_input_read.so "$(command -v samtools)" out/read-errors
 ```
 
 Run with a pre-0022 binary and `--baseline` to record old behavior. The fixture
+first runs the complete native `run` command on healthy and internally damaged
+CRAMs. The healthy control must produce 18 calls. The damaged input must stop
+before postprocessing, without creating a VCF. This tests the native command,
+not WGS Extract's separate preflight checks. The stage-level test then
 corrupts a middle BAM compression block, truncates BAM and CRAM while retaining
 their indexes, injects real `read(2)` EIO, and also retains the CRAM EOF marker
 after removing interior data. The latter passes `samtools quickcheck` but lost
@@ -875,6 +879,29 @@ without unqualified model weights. Its complete Examples are compared after
 deterministic protobuf serialization across shards, retaining duplicates;
 atomic region scheduling can change which worker writes a region. No fields
 are dropped. Full DeepTrio model qualification remains separate.
+
+Patch **0023** (#3084, #3088) checks the temporary call file and reference
+blocks during gVCF merging. It rejects missing shards, read errors, partial
+records and incorrect length or payload checksums. The merge must read back
+as many calls as postprocessing wrote, even if the temporary file ended on a
+record boundary. Postprocessing also rejects unreadable call messages instead
+of skipping them. The phase-switch test also injects a read error partway
+through a 3,000-region phased-read file. The merge must stop before creating
+switches from the partial input.
+
+Run this after the small make_examples write test, with
+both fault libraries from the commands above:
+
+```sh
+python native/deepvariant/tests/postprocess_spool_errors.py "$new" \
+  out/smoke/reference.fa out/make-examples-write-errors/small-control \
+  out/fail_output_write.so out/fail_input_read.so out/spool-errors
+```
+
+This does not change the intermediate file format. Unlike the temporary call
+file, a reference-block shard can legitimately be empty. A shard that loses
+only complete records after writing still needs an independent record count
+to detect that loss (#3087).
 
 ## Licences
 

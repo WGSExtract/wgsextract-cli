@@ -1,6 +1,6 @@
 """#3084 phase-switch writer and native readback regression.
 
-Arguments: Merger fixture, native binary, control CVO, reference, fault shim,
+Arguments: Merger fixture, native binary, control CVO, reference, write and read shims,
 new output directory. No inference. Each child is limited to 30 seconds.
 """
 
@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 def main() -> None:
-    fixture, binary, cvo, ref, shim, output = sys.argv[1:]
+    fixture, binary, cvo, ref, shim, read_shim, output = sys.argv[1:]
     root = Path(output).resolve()
     root.mkdir(parents=True, exist_ok=False)
     for name, groups in (("small", 3), ("large", 3000)):
@@ -33,10 +33,19 @@ def main() -> None:
         "large-write",
         "readback-control",
         "readback-cut",
+        "readback-large",
+        "readback-eio",
     ):
         target = root / ("absent/switches.tsv" if case == "open" else f"{case}.tsv")
-        spec = str(root / ("large@1.tsv" if case == "large-write" else "small@1.tsv"))
+        large = case in ("large-write", "readback-large", "readback-eio")
+        spec = str(root / ("large@1.tsv" if large else "small@1.tsv"))
         env = dict(os.environ)
+        if case == "readback-eio":
+            env.update(
+                LD_PRELOAD=str(Path(read_shim).resolve()),
+                WGSE_TEST_FAIL_INPUT=str(root / "large-00000-of-00001.tsv"),
+                WGSE_TEST_INPUT_OFFSET="8192",
+            )
         if case in ("write", "close", "large-write", "readback-cut"):
             env.update(
                 LD_PRELOAD=str(Path(shim).resolve()), WGSE_TEST_FAIL_OUTPUT=str(target)
@@ -67,7 +76,11 @@ def main() -> None:
                 check=False,
             )
         text = (root / f"{case}.log").read_text()
-        injections = text.count("INJECTED_ONE_") + text.count("TRUNCATED_COMPLETE_LINE")
+        injections = (
+            text.count("INJECTED_ONE_")
+            + text.count("TRUNCATED_COMPLETE_LINE")
+            + text.count("INJECTED_INPUT_EIO")
+        )
         rows = len(target.read_text().splitlines()) if target.exists() else 0
         results.append(
             {
@@ -77,9 +90,17 @@ def main() -> None:
                 "rows": rows,
             }
         )
-        if case in ("control", "readback-control"):
-            if child.returncode or rows != 3:
+        if case in ("control", "readback-control", "readback-large"):
+            if child.returncode or rows != (3000 if large else 3):
                 raise AssertionError(f"invalid phase control: {results[-1]}")
+        elif case == "readback-eio":
+            if (
+                not child.returncode
+                or not injections
+                or env["WGSE_TEST_FAIL_INPUT"] not in text
+                or target.exists()
+            ):
+                failures.append(case)
         elif child.returncode == 0 or (case != "open" and injections != 1):
             failures.append(case)
         if case == "readback-cut" and rows != 2:
