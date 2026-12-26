@@ -13,12 +13,13 @@ import pytest
 import yaml
 
 from scripts import ci_certify_remote as remote
+from scripts import ci_macos_pr_build
 from scripts.ci_certifications import (
     MACOS_CERTIFIER_INPUTS,
     MACOS_PR_JOBS,
     certifications,
 )
-from scripts.ci_macos_pr_build import prepare_gui_tools, run_steps
+from scripts.ci_macos_pr_build import prepare_gui_tools, run_build, run_steps
 from scripts.ci_select_tests import ImportGraph
 from tests import test_ci_certify
 from tests.ci_certify_helpers import build_tree
@@ -394,6 +395,50 @@ def test_gui_setup_propagates_path_and_environment_between_steps(
         encoding="utf-8",
     )
     assert run_steps(tmp_path, "gui-dev-setup") == hashlib.sha256(b"ready").hexdigest()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Apple silicon steps run on macOS hosts only"
+)
+def test_build_checkout_has_one_commit_and_no_tags_like_the_hosted_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow = tmp_path / ".github/workflows/dev_setup.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(
+        """jobs:
+  setup:
+    timeout-minutes: 1
+    steps:
+      - uses: actions/checkout@sha
+        with: {persist-credentials: false}
+      - run: |
+          test "$(git rev-list --count HEAD)" = 1
+          test -z "$(git tag)"
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    for command in (
+        ["init", "-q"],
+        ["add", "."],
+        ["commit", "-qm", "Add the job"],
+        ["commit", "--allow-empty", "-qm", "Release"],
+        ["tag", "v1.2.3"],
+    ):
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                *command,
+            ],
+            check=True,
+        )
+    monkeypatch.setattr(ci_macos_pr_build, "host_platform", lambda: "macos-arm64")
+    assert run_build(ci_macos_pr_build.git("rev-parse", "HEAD"), "dev_setup") == "-"
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="Requires Bash")

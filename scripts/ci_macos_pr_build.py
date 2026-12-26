@@ -26,8 +26,10 @@ def expand(value: str) -> str:
     return value
 
 
-def setup_commands(action: str, options: dict[str, str]) -> list[str]:
-    if action in {"actions/checkout", "./.github/actions/rust-cache"}:
+def setup_commands(action: str, options: dict[str, str | bool]) -> list[str]:
+    if action == "./.github/actions/rust-cache":
+        return []
+    if action == "actions/checkout" and options == {"persist-credentials": False}:
         return []
     if action == "./.github/actions/setup-pixi":
         if options == {"install": "false"}:
@@ -228,7 +230,13 @@ def run_build(sha: str, workflow: str) -> str:
     # No ignored outputs from an earlier layer; dev setup may install Git hooks.
     with tempfile.TemporaryDirectory(dir=output) as work:
         root = Path(work) / "repo"
-        git("clone", "--quiet", "--no-checkout", "--local", ".", str(root))
+        # As actions/checkout: one commit and no tags. A release tag from the
+        # worker's repository makes the app build and test as a release.
+        git("init", "--quiet", str(root))
+        git(
+            *("-C", str(root), "fetch", "--quiet", "--depth=1", "--no-tags"),
+            *(git("rev-parse", "--show-toplevel"), sha),
+        )
         git("-C", str(root), "checkout", "--quiet", "--detach", sha)
         evidence = run_steps(root, workflow)
         if git("-C", str(root), "rev-parse", "HEAD") != sha:

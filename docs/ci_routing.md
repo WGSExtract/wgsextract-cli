@@ -889,7 +889,8 @@ whole affected workflow** on the same SHA (`gh run rerun RUN_ID`), including
 the verifier. Rerunning only failed jobs can reuse the old routing decision.
 Wait for the replacement run and the ordinary `required` and ready checks.
 
-The worker runs the workflow's shell steps in a fresh clone, substitutes
+The worker runs the workflow's shell steps in a fresh checkout holding, like
+the hosted one, a single commit and no tags. It substitutes
 the macOS matrix values and hashes the files the job would upload. Nothing
 is released. The controller posts `local-ci/macos/<workflow>/<job>` on the
 exact head. Its description gives the first 24 characters of the SSH alias,
