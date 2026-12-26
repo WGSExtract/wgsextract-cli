@@ -704,6 +704,21 @@ def test_2292_failed_run_keeps_only_the_files_it_verified(
     assert not recorded.exists()
     run_suite(suite_repo, failed, *record, *report, keep, "--", "-x", status=1)
     assert not recorded.exists()
+    # Nor if a file that shows no failure may be the one at fault.
+    for unattributed in (
+        "def test_broken():\n"
+        "    raise SystemError(\"worker 'gw0' crashed while running 'x'\")\n",
+        "import pytest\n"
+        "@pytest.fixture(scope='session')\n"
+        "def shared():\n    yield\n    raise SystemError('leak')\n"
+        "def test_broken(shared): pass\n",
+    ):
+        broken.write_text(unattributed, encoding="utf-8")
+        run_suite(suite_repo, failed, *record, *report, keep, status=1)
+        assert not recorded.exists()
+    broken.write_text(
+        "def test_ok(): pass\ndef test_broken(): assert False\n", encoding="utf-8"
+    )
     # A collection error interrupts the session before any file is verified.
     bad = suite_repo / "tests/test_uncollectable.py"
     bad.write_text("raise RuntimeError\n", encoding="utf-8")

@@ -419,6 +419,11 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     reload_settings()
 
 
+# No test file is marked as failed for these leaks, so don't exit like a test failure:
+# ci_run_tests.py would record the leaking file as passed (#2292).
+SESSION_GUARD_FAILED = 20
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session) -> None:
     """Fail the run if a test wrote the checkout's state/ or real user config."""
@@ -447,14 +452,14 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
             shown = ", ".join(unowned_changes[:10])
             if len(unowned_changes) > 10:
                 shown += f" (+{len(unowned_changes) - 10} more)"
-            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+            session.exitstatus = SESSION_GUARD_FAILED
             print(
                 f"\nA test wrote {_CHECKOUT_STATE} ({shown}); "
                 "point state_directory at tmp_path."
             )
     config_violations = target_write_violations(_REAL_CONFIG_INITIAL_SNAPSHOT)
     if config_violations:
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        session.exitstatus = SESSION_GUARD_FAILED
         shown = ", ".join(config_violations[:10])
         if len(config_violations) > 10:
             shown += f" (+{len(config_violations) - 10} more)"
