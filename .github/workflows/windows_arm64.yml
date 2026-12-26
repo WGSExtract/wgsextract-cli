@@ -80,9 +80,9 @@ jobs:
             exit 0
           fi
           python3 scripts/ci_changes.py --windows-arm64 --base HEAD^1 --head HEAD --output "$GITHUB_OUTPUT"
+  # Runs once beside the package matrix, which would only repeat the same tests.
   native-tests:
-    needs: changes
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.changes.outputs.build_packages != 'true'
+    if: github.event_name != 'schedule' && github.event.pull_request.draft != true && (github.event_name != 'workflow_dispatch' || !inputs.calling_control_only)
     name: Native Windows ARM64 tests
     runs-on: windows-11-arm
     timeout-minutes: 15
@@ -134,23 +134,14 @@ jobs:
         with:
           python-version: "3.13.17"
           architecture: arm64
-      - uses: ./.github/actions/setup-gui
-        with:
-          npm-install: none
-          go: "true"
-      - name: Install test dependencies
+      - name: Install package build dependencies
         shell: pwsh
         run: |
           python -I packaging/windows-arm64/check_python.py
           if ($LASTEXITCODE) { throw "Native Python architecture check failed" }
-          python -m pip install -e . pytest zstandard==0.25.0
-          if ($LASTEXITCODE) { throw "Native test dependency installation failed" }
-      - name: Fail-fast and PE validation tests
-        shell: pwsh
-        run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          python -m pytest tests/test_windows_arm64.py tests/test_dependency_probes.py packaging/windows-arm64/tests/test_prepare_fastp.py packaging/windows-arm64/tests/test_prepare_setuptools.py packaging/windows-arm64/tests/test_setuptools_purl.py packaging/windows-arm64/tests/test_audit_java_archives.py --basetemp=out/pytest-arm64 --junitxml=out/windows-arm64-tests.xml
-          if ($LASTEXITCODE) { throw "ARM64 qualification tests failed" }
+          python -m pip install -e . zstandard==0.25.0
+          if ($LASTEXITCODE) { throw "Package build dependency installation failed" }
       - name: Set up native Pixi
         uses: ./.github/actions/setup-pixi
         with:
@@ -186,7 +177,6 @@ jobs:
         with:
           name: windows-arm64-qualification-${{ matrix.recipe }}
           path: |
-            out/*.xml
             out/conda/win-arm64/*.conda
             out/windows-arm64/
           if-no-files-found: error

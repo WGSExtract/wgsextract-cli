@@ -243,6 +243,8 @@ def test_2649_os_tests_wires_subprocess_coverage_and_cache_junit() -> None:
         "--cache-record out/test-cache/pr/passed.json --cache-junit out/pytest.xml"
         in pr_block
     )
+    assert "--cache-record-failed-run" in pr_block
+    assert step.count("--cache-record-failed-run") == 1
     main_block = step.split('elif [ "$REF" = refs/heads/main ]; then', 1)[1].split(
         "\n          else", 1
     )[0]
@@ -254,6 +256,32 @@ def test_2649_os_tests_wires_subprocess_coverage_and_cache_junit() -> None:
         "--cache-record out/test-cache/main/passed.json --cache-junit out/pytest.xml"
         in main_block
     )
+
+
+@pytest.mark.parametrize(
+    ("event", "tests", "expected"),
+    [
+        ("pull_request", "success", True),
+        ("pull_request", "failure", True),
+        # Cancelled lanes, earlier setup failures and red main runs save nothing.
+        ("pull_request", "cancelled", False),
+        ("pull_request", "skipped", False),
+        ("schedule", "success", True),
+        ("schedule", "failure", False),
+    ],
+)
+def test_2292_failed_pr_lanes_save_their_verified_passes(
+    event: str, tests: str, expected: bool
+) -> None:
+    step = suite_step("Save test hashes that passed")
+    condition = step.split("if: >-\n", 1)[1].split("&& hashFiles(", 1)[0]
+    values: dict[str, str | bool] = {
+        "success()": tests == "success",
+        "failure()": tests in {"failure", "skipped"},
+        "github.event_name": event,
+        "steps.regular-pytest.outcome": tests,
+    }
+    assert matches_workflow_condition(condition, values) is expected
 
 
 def test_2654_backstop_observation_receipt_and_canary_steps_fail_loudly() -> None:

@@ -292,6 +292,8 @@ jobs:
             cache+=("${main_cache[@]}")
             cache+=(--cache-read pr=out/test-cache/pr/passed.json)
             cache+=(--cache-record out/test-cache/pr/passed.json --cache-junit out/pytest.xml --summary "$GITHUB_STEP_SUMMARY")
+            # One failing file must not make the next push repeat the whole lane.
+            cache+=(--cache-record-failed-run)
           elif [ "$EVENT" = merge_group ]; then
             cache+=("${main_cache[@]}" --summary "$GITHUB_STEP_SUMMARY")
             if [ "$QUEUE_DEDUPE" = true ]; then
@@ -383,8 +385,11 @@ jobs:
           retention-days: 7
           # A rerun attempt replaces the earlier attempt's manifest.
           overwrite: true
+      # A PR lane with failing tests still saves the files it verified as passing.
       - name: Save test hashes that passed
-        if: hashFiles('out/test-cache/main*.updated', 'out/test-cache/pr.updated') != ''
+        if: >-
+          (success() || (failure() && github.event_name == 'pull_request' && steps.regular-pytest.outcome == 'failure'))
+          && hashFiles('out/test-cache/main*.updated', 'out/test-cache/pr.updated') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out/test-cache/${{ github.event_name == 'pull_request' && 'pr' || (startsWith(matrix.label, 'shard-') && format('main-{0}', matrix.label)) || 'main' }}

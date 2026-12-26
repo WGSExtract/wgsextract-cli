@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -115,6 +116,15 @@ def verified_passed_tests(junit: Path, candidates: list[str]) -> list[str]:
         path
         for path, result in results.items()
         if result["passed"] and not (result["failed"] or result["skipped"])
+    )
+
+
+def _stops_early(options: list[str]) -> bool:
+    """Whether pytest may exit 1 before it has run every collected test."""
+    return any(
+        option.startswith(("--exitfirst", "--maxfail", "--stepwise", "--sw"))
+        or re.fullmatch(r"-[a-z]*x[a-z]*", option)
+        for option in options
     )
 
 
@@ -243,6 +253,12 @@ def main() -> None:
         "(defaults to --junitxml in pytest args or out/pytest.xml).",
     )
     parser.add_argument(
+        "--cache-record-failed-run",
+        action="store_true",
+        help="Also record the JUnit-verified passing files of a run in which "
+        "other files failed. Interrupted runs still record nothing.",
+    )
+    parser.add_argument(
         "--record-executed",
         type=Path,
         nargs=2,
@@ -330,7 +346,14 @@ def main() -> None:
     )
     # A sparse selection may contain no tests in this tier/hash shard.
     passed = result.returncode == 0 or result.returncode == 5 and targets is not None
-    if passed and current is not None:
+    # Exit 1 means the whole session ran and some tests failed. Interrupted, crashed
+    # and collection-error runs exit differently and may have left files unfinished.
+    partial = (
+        args.cache_record_failed_run
+        and result.returncode == 1
+        and not _stops_early(options)
+    )
+    if (passed or partial) and current is not None:
         ran = targets
         if ran is None:
             ran = (
@@ -338,7 +361,7 @@ def main() -> None:
                 or []
             )
         if args.cache_record:
-            if result.returncode == 0:
+            if result.returncode in {0, 1}:
                 record_passes(
                     args.cache_record,
                     ran,

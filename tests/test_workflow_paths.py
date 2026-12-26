@@ -438,7 +438,23 @@ def test_2292_windows_arm64_gates_package_builds_via_changes_job() -> None:
     workflow = workflow_path.read_text(encoding="utf-8")
     assert "scripts/ci_changes.py --windows-arm64 --base HEAD^1 --head HEAD" in workflow
     assert "needs.changes.outputs.build_packages == 'true'" in workflow
-    assert "needs.changes.outputs.build_packages != 'true'" in workflow
+    # The shared pytest files run once per workflow run, never once per recipe.
+    tests_job = workflow.split("\n  native-tests:\n", 1)[1].split("\n  qualify:\n", 1)[
+        0
+    ]
+    qualify_job = workflow.split("\n  qualify:\n", 1)[1].split("\n  pipeline:\n", 1)[0]
+    assert "build_packages" not in tests_job
+    assert "needs:" not in tests_job
+    assert "pytest" not in qualify_job
+    for test in (
+        "tests/test_windows_arm64.py",
+        "tests/test_dependency_probes.py",
+        *(
+            f"packaging/windows-arm64/tests/{path.name}"
+            for path in (root / "packaging/windows-arm64/tests").glob("test_*.py")
+        ),
+    ):
+        assert test in tests_job, test
     # Every PR path pattern in windows_arm64.yml other than the two test-only
     # files must route to full package rebuilds (including windows_arm64.py,
     # copied into FastQC, and restore_pixi_hashes.py, run by install_candidate).
@@ -492,14 +508,13 @@ def test_2292_glimpse2_skips_test_imputation_pr_rebuilds_and_keeps_k_selectors_v
             )
 
 
-def test_arm64_pytest_jobs_install_native_go_before_using_fake_tools() -> None:
+def test_arm64_pytest_job_installs_native_go_before_using_fake_tools() -> None:
     workflow = (
         Path(__file__).resolve().parents[1] / ".github/workflows/windows_arm64.yml"
     ).read_text(encoding="utf-8")
-    for name in ("native-tests", "qualify"):
-        job = workflow.split(f"\n  {name}:\n", 1)[1].split("python -m pytest", 1)[0]
-        setup = job.split("uses: ./.github/actions/setup-gui", 1)[1].split(
-            "\n      -", 1
-        )[0]
-        assert 'go: "true"' in setup
-        assert "npm-install: none" in setup
+    job = workflow.split("\n  native-tests:\n", 1)[1].split("python -m pytest", 1)[0]
+    setup = job.split("uses: ./.github/actions/setup-gui", 1)[1].split("\n      -", 1)[
+        0
+    ]
+    assert 'go: "true"' in setup
+    assert "npm-install: none" in setup

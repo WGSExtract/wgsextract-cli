@@ -342,7 +342,9 @@ def suite_repo(_suite_repo_template: Path, tmp_path: Path) -> Path:
     return repo
 
 
-def run_suite(repo: Path, tmp_path: Path, *args: str) -> dict[str, Any]:
+def run_suite(
+    repo: Path, tmp_path: Path, *args: str, status: int = 0
+) -> dict[str, Any]:
     """Run the real test runner and pytest without installing a second Pixi env."""
     binary = tmp_path / "bin"
     binary.mkdir(parents=True, exist_ok=True)
@@ -376,7 +378,7 @@ def run_suite(repo: Path, tmp_path: Path, *args: str) -> dict[str, Any]:
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
         },
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == status, result.stderr
     report: dict[str, Any] = json.loads(scope.read_text(encoding="utf-8"))
     return report
 
@@ -679,6 +681,47 @@ def test_2649_cache_record_cli_excludes_skipped_and_zero_test_files(
     )
     assert not empty_manifest.exists()
     assert not (tmp_path / "empty-run.updated").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX stand-in for pixi")
+def test_2292_failed_run_keeps_only_the_files_it_verified(
+    suite_repo: Path, tmp_path: Path
+) -> None:
+    """After a fix, only the failed and unverified files run again."""
+    broken = suite_repo / "tests/test_broken.py"
+    broken.write_text(
+        "def test_ok(): pass\ndef test_broken(): assert False\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "tests/test_broken.py"], cwd=suite_repo, check=True)
+    recorded = tmp_path / "pr" / "passed.json"
+    record = ("--cache-record", str(recorded))
+    report = ("--cache-junit", str(tmp_path / "failed" / "pytest.xml"))
+    keep = "--cache-record-failed-run"
+
+    # Without the opt-in, or if pytest may have stopped early, nothing is kept.
+    failed = tmp_path / "failed"
+    run_suite(suite_repo, failed, *record, *report, status=1)
+    assert not recorded.exists()
+    run_suite(suite_repo, failed, *record, *report, keep, "--", "-x", status=1)
+    assert not recorded.exists()
+    # A collection error interrupts the session before any file is verified.
+    bad = suite_repo / "tests/test_uncollectable.py"
+    bad.write_text("raise RuntimeError\n", encoding="utf-8")
+    subprocess.run(["git", "add", str(bad)], cwd=suite_repo, check=True)
+    run_suite(suite_repo, failed, *record, *report, keep, status=2)
+    assert not recorded.exists()
+    subprocess.run(["git", "rm", "-qf", str(bad)], cwd=suite_repo, check=True)
+
+    run_suite(suite_repo, failed, *record, *report, keep, status=1)
+    broken.write_text("def test_ok(): pass\n", encoding="utf-8")
+    scope = run_suite(suite_repo, tmp_path / "fixed", "--cache-read", f"pr={recorded}")
+    verified = {"tests/test_helper_cached.py", "tests/test_helper_executed.py"}
+    assert verified <= set(scope["skipped"])
+    assert {
+        "tests/test_broken.py",
+        "tests/test_skipped.py",
+        "tests/test_empty.py",
+    } <= set(scope["ran"])
 
 
 def test_2649_module_collection_skip_does_not_reject_passing_files(
