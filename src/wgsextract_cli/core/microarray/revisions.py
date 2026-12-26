@@ -9,6 +9,8 @@ derived fingerprints are packaged, never genotypes.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["psutil"]
+
 import base64
 import contextlib
 import csv

@@ -48,11 +48,16 @@ READ_ERROR_RANGE = (1e-5, 0.05)
 _READ_ERROR_RATIO = 1.1
 
 
+# Python 3.15's dataclasses resolve a field annotation's names; the alias keeps
+# numpy unloaded.
+type _Array = np.ndarray
+
+
 @dataclass(frozen=True)
 class Projection:
-    proportions: np.ndarray  # (K,)
-    lower: np.ndarray  # (K,) 2.5th bootstrap percentile
-    upper: np.ndarray  # (K,) 97.5th
+    proportions: _Array  # (K,)
+    lower: _Array  # (K,) 2.5th bootstrap percentile
+    upper: _Array  # (K,) 97.5th
     sites: int
     log_likelihood: float
     iterations: int

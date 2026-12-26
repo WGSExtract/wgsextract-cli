@@ -97,18 +97,24 @@ def keep(
             mt_min_depth_fraction=round(summary["min_depth_fraction"], 4),
             mt_junction_median_depth=junction["junction_median_depth"],
         )
-        if (
-            junction["interior_median_depth"] >= mt.MIN_DEPTH
-            and junction["junction_depth_ratio"] < mt.JUNCTION_DEPTH_RATIO_WARN
-        ):
+        interior = junction["interior_median_depth"]
+        low = [
+            f"{position} (median {depth:.0f}x)"
+            for position, depth in (
+                (1, junction["start_median_depth"]),
+                (LENGTH, junction["end_median_depth"]),
+            )
+            if depth < mt.JUNCTION_DEPTH_RATIO_WARN * interior
+        ]
+        if low and interior >= mt.MIN_DEPTH:
             current_result().warn(
                 "mt_circular_junction_low_depth",
-                f"Mitochondrial read depth drops near positions 1 and {LENGTH} "
-                f"(median {junction['junction_median_depth']:.0f}x vs "
-                f"{junction['interior_median_depth']:.0f}x interior): linear "
-                "reference alignments lose reads spanning the circular mtDNA "
-                "junction without a shifted-reference realignment, so heteroplasmy "
-                "sensitivity near positions 1 and 16,569 is reduced.",
+                f"Mitochondrial read depth drops near position"
+                f"{'s' if len(low) > 1 else ''} {' and '.join(low)}, against "
+                f"{interior:.0f}x between the ends. Mitochondrial DNA is circular, "
+                "and reads that cross from its last position to its first can be "
+                "lost when aligned to a linear reference. Low-level variants "
+                "there may be missed.",
             )
     current_result().add_metrics(**metrics)
     sequence = optional_probe(fasta_mito, fasta, contig)

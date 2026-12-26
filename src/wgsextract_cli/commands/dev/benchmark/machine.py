@@ -1,3 +1,5 @@
+__lazy_modules__ = ["psutil"]
+
 import platform
 import sys
 from pathlib import Path

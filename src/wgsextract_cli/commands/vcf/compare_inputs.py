@@ -8,7 +8,7 @@ import re
 import subprocess
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
@@ -17,6 +17,13 @@ from wgsextract_cli.core.builds import (
     build_from_chr1_length,
     build_from_path,
     build_from_reference_header,
+)
+from wgsextract_cli.core.chromosomes import (
+    accession_chromosome,
+    different_assemblies,
+    named_builds,
+    of_another_assembly,
+    rcrs_beside_chm13,
 )
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import context_thread
@@ -35,7 +42,10 @@ from wgsextract_cli.core.utils import (
     run_pipeline,
 )
 from wgsextract_cli.core.variant_confidence import SPLIT_TAG, SYMBOLIC_REFERENCE_ALTS
-from wgsextract_cli.core.variant_files import chromosome_aliases, vcf_header_chromosomes
+from wgsextract_cli.core.variant_files import (
+    chromosome_alias_key,
+    vcf_header_chromosomes,
+)
 
 _CONTIG = re.compile(r"^##contig=<.*?\bID=([^,>]+)")
 _BASES = re.compile("[ACGTN]+", re.IGNORECASE | re.ASCII)
@@ -87,7 +97,10 @@ class Input:
             option=f"--sample {label}=SAMPLE",
         )
         contigs, lengths = vcf_header_chromosomes(header), sequence_lengths(header)
-        detected = {build_from_chr1_length(lengths)}
+        detected = {
+            build_from_chr1_length(lengths),
+            *named_builds(dict.fromkeys(contigs, 0) | lengths),
+        }
         for line in header.splitlines():
             key, _, value = line.partition("=")
             if key == "##reference":
@@ -117,7 +130,7 @@ class Input:
 
 
 def _alias_key(name: str) -> str:
-    return min(chromosome_aliases(name))
+    return chromosome_alias_key(name)
 
 
 @dataclass(frozen=True)
@@ -125,6 +138,8 @@ class Dictionary:
     names: dict[str, str]
     lengths: dict[str, int]
     build: str | None
+    # The accession seen for each chromosome, whatever name it is written under.
+    accessions: dict[str, str] = field(default_factory=dict)
 
     def mapping(self, names: list[str], *, allow_new: bool = False) -> dict[str, str]:
         mapping: dict[str, str] = {}
@@ -134,6 +149,20 @@ class Dictionary:
                 self.names.setdefault(key, name)
             if key not in self.names:
                 raise UsageError(f"Contig {name!r} is not in the comparison reference.")
+            if accession_chromosome(name):
+                seen = self.accessions.setdefault(key, name)
+                if different_assemblies(name, seen):
+                    raise UsageError(
+                        f"Reference build mismatch: {name} and {seen} are the "
+                        "same chromosome in different assemblies."
+                    )
+                if of_another_assembly(
+                    name, self.names[key], self.lengths
+                ) or rcrs_beside_chm13(name, self.names[key], self.build):
+                    raise UsageError(
+                        f"Reference build mismatch: {self.names[key]} is not the "
+                        f"sequence {name} names."
+                    )
             mapping[name] = self.names[key]
         if len(set(mapping.values())) != len(names):
             raise UsageError(
@@ -180,6 +209,15 @@ def verify_build(
     for label, source in inputs.items():
         mapping = dictionary.mapping(source.contigs, allow_new=ref is None)
         for name, target in mapping.items():
+            seen = dictionary.accessions.get(_alias_key(name))
+            if seen and (
+                of_another_assembly(seen, name, source.lengths)
+                or rcrs_beside_chm13(seen, name, build)
+            ):
+                raise UsageError(
+                    f"{label}: reference build mismatch: {name} is not the "
+                    f"sequence {seen} names."
+                )
             length = source.lengths.get(name)
             if length is not None and lengths.setdefault(target, length) != length:
                 raise UsageError(

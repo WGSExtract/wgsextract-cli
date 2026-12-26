@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.config import output_directory
 from wgsextract_cli.core.output_location import LEGACY_OUTPUT_FOLDER
 from wgsextract_cli.core.paths import absolute_path
@@ -58,6 +58,8 @@ def cached_info(
 ) -> dict[str, Any] | None:
     """`info`'s cached metrics for this very file, if a cache with `key` exists
     in the output folder's ``manifests/`` subfolder (or a legacy beside-file cache)."""
+    if not execution_context.current().share_measurements:
+        return None
     name = f"{Path(input_path).name}.wgse_info.json"
     folders = [
         folder

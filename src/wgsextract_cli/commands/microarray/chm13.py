@@ -33,7 +33,12 @@ from wgsextract_cli.core.aadr_resources import (
     require_aadr_ho_1240k,
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header
-from wgsextract_cli.core.chromosomes import aadr_chrom, chromosome_name
+from wgsextract_cli.core.chromosomes import (
+    T2T_ACCESSIONS,
+    aadr_chrom,
+    accession_chromosome,
+    chromosome_name,
+)
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genotype_qc import warn_about_genotypes
 from wgsextract_cli.core.library_cache import microarray_cache_root
@@ -216,6 +221,11 @@ def _extract_vcf(
     directory: Path,
 ) -> None:
     seen: set[str] = set()
+    renames = {
+        alias: actual
+        for chrom, actual in names.items()
+        for alias in chromosome_aliases(chrom)
+    }
     for line in _command_lines(["bcftools", "view", "-h", source], str(directory)):
         match = re.match(r"##contig=<ID=([^,>]+)", line)
         if not match:
@@ -227,6 +237,8 @@ def _extract_vcf(
         if chrom in seen:
             raise WGSExtractError("Duplicate chromosome aliases in native VCF header.")
         seen.add(chrom)
+        # The input's own spelling, which may be an accession.
+        renames[actual] = names[chrom]
         length = re.search(r"[,<]length=([0-9]+)", line)
         md5 = re.search(r"[,<](?:md5|MD5)=([0-9a-fA-F]+)", line)
         expected = catalogue.contigs[chrom].md5
@@ -238,6 +250,8 @@ def _extract_vcf(
             and int(length[1]) != catalogue.contigs[chrom].length
             or md5
             and md5[1].lower() != expected
+            or accession_chromosome(actual)
+            and actual.upper() not in T2T_ACCESSIONS
         ):
             raise WGSExtractError(f"Native VCF reference signature mismatch: {actual}")
     if not seen:
@@ -248,8 +262,7 @@ def _extract_vcf(
     rename.write_text(
         "".join(
             f"{alias}\t{actual}\n"
-            for chrom, actual in names.items()
-            for alias in chromosome_aliases(chrom)
+            for alias, actual in renames.items()
             if alias != actual
         ),
         encoding="utf-8",

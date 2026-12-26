@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, overload
 
 from wgsextract_cli import __version__
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.paths import PathInput, absolute_path
 from wgsextract_cli.core.sample_context import (
     active_workspace as active_workspace,
@@ -62,6 +62,10 @@ from wgsextract_cli.core.sample_facts import (
     FACTS as FACTS,
 )
 from wgsextract_cli.core.sample_facts import (
+    NAME_DEPENDENT_FACTS,
+    detected_fact,
+)
+from wgsextract_cli.core.sample_facts import (
     OVERRIDABLE as OVERRIDABLE,
 )
 from wgsextract_cli.core.sample_facts import (
@@ -81,9 +85,6 @@ from wgsextract_cli.core.sample_facts import (
 )
 from wgsextract_cli.core.sample_facts import (
     Source as Source,
-)
-from wgsextract_cli.core.sample_facts import (
-    detected_fact,
 )
 from wgsextract_cli.core.sample_state import WorkspaceState, table
 from wgsextract_cli.core.sample_types import (
@@ -292,6 +293,11 @@ class SampleWorkspace:
     ) -> Fact | None:
         """The fact detected from this very file (same fingerprint) by the
         current detector version."""
+        if (
+            name in NAME_DEPENDENT_FACTS
+            and not execution_context.current().share_measurements
+        ):
+            return None
         doc = doc or self._load()
         key = self.key(file)
         entry = table(doc.section("detected").get(key))

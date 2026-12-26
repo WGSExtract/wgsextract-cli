@@ -1,5 +1,7 @@
 """Write a long TSV of GRCh38 GTEx variant–gene–tissue associations."""
 
+__lazy_modules__ = ["sqlite3"]
+
 import csv
 import os
 import shutil

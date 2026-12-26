@@ -11,7 +11,11 @@ from pathlib import Path
 
 from wgsextract_cli.api.vcf_specs.files import VcfExportParams, VcfFilterParams
 from wgsextract_cli.core import panel, read_scope
-from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
+from wgsextract_cli.core.builds import (
+    build_from_chr1_length,
+    canonical_build,
+    vcf_accession_builds,
+)
 from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.ref_library.assets import (
     read_fai_lengths,
@@ -119,6 +123,7 @@ def _gene_annotations(
         if (match := _CONTIG_ASSEMBLY.search(line))
         if (build := _declared_build(match[1]))
     }
+    evidence |= vcf_accession_builds(header)
     if build := panel.build_from_contig_lengths(vcf_lengths):
         evidence.add(build)
     if not evidence or (params.explicitly_set("ref") and ref and ref.is_file()):

@@ -56,7 +56,7 @@ def reference_incompatible(
     overlapping = [
         (other, length)
         for name, length in lengths.items()
-        if (other := match_chromosome_name(name, reference_lengths)) is not None
+        if (other := match_chromosome_name(name, list(reference_lengths))) is not None
     ]
     return (allow_subset and not overlapping) or any(
         reference_lengths[other] != length for other, length in overlapping

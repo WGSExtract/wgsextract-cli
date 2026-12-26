@@ -20,6 +20,7 @@ from wgsextract_cli.core.builds import (
     build_from_contig_lengths,
     build_from_path,
     reference_header_name,
+    vcf_accession_builds,
 )
 from wgsextract_cli.core.file_probes import ProbeError, checking
 from wgsextract_cli.core.messages import LOG_MESSAGES
@@ -144,6 +145,8 @@ def get_vcf_build(
 
 def vcf_metadata_build_hint(header: str) -> str | None:
     """A build named by VCF metadata, not established by contig lengths."""
+    if named := vcf_accession_builds(header):
+        return next(iter(named)) if len(named) == 1 else None
     # Tool provenance lines contain command paths, not assembly evidence.
     metadata = "\n".join(
         reference_header_name(line.partition("=")[2])

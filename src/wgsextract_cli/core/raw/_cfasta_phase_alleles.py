@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy"]
+
 import tempfile
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -345,7 +347,8 @@ _CLASS_REPRESENTATIVES: tuple[int, ...] = (
 )
 
 
-def _build_base_class_lut() -> np.ndarray:
+@lru_cache(maxsize=1)
+def base_class_lut() -> np.ndarray:
     lut = np.zeros(256, dtype=np.uint8)
     for cls_idx, rep in enumerate(_CLASS_REPRESENTATIVES):
         if cls_idx == 0:
@@ -356,9 +359,6 @@ def _build_base_class_lut() -> np.ndarray:
     lut[ord("U")] = 4
     lut[ord("u")] = 4
     return lut
-
-
-BASE_CLASS_LUT: np.ndarray = _build_base_class_lut()
 
 
 @lru_cache(maxsize=2)

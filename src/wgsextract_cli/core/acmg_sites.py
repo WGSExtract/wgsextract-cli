@@ -20,6 +20,8 @@ date), and reused by a later run with the same sites.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy"]
+
 import hashlib
 import json
 import logging
@@ -42,7 +44,7 @@ import numpy as np
 
 from wgsextract_cli.core import acmg_data, read_scope, tabix_sites
 from wgsextract_cli.core.acmg_regions import region_tracks
-from wgsextract_cli.core.chromosomes import chromosome_name
+from wgsextract_cli.core.chromosomes import accession_chromosome, chromosome_name
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import CancelEvent, format_bytes
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
@@ -64,6 +66,8 @@ _PAD = 1
 
 
 def contig_key(name: str) -> str:
+    if accession_chromosome(name):  # fastVEP doesn't look accessions up
+        return name
     return chromosome_name(name, prefixed=False)
 
 

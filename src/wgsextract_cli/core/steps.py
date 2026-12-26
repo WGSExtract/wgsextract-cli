@@ -48,6 +48,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.operation_signals import report
 from wgsextract_cli.core.paths import PathInput, absolute_path
 from wgsextract_cli.core.step_documents import SCHEMA as SCHEMA
@@ -473,8 +474,16 @@ class StepJournal:
         return item
 
     def _key(self, step: Step, tools: Mapping[str, str | None]) -> str:
+        from wgsextract_cli.core.accession_scope import reads_differently
+
+        workflow = self.workflow
+        # Another input's names can change how a step reads its own files.
+        if not execution_context.current().share_measurements or reads_differently(
+            Path(path) for path in step.inputs.values() if path is not None
+        ):
+            workflow += " without accessions"
         return step_key(
-            self.workflow, step.name, step.version, _json_mapping(step.params), tools
+            workflow, step.name, step.version, _json_mapping(step.params), tools
         )
 
     def _record_key(

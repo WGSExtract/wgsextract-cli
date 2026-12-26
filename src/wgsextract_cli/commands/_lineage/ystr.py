@@ -125,8 +125,8 @@ def run_y_str(params: YStrParams) -> None:
         if conflict := contig_build_conflict(fai_lengths):
             raise UsageError(
                 f"The selected reference FASTA {Path(lib.fasta).name} has "
-                f"inconsistent contig lengths (chr1 indicates {conflict[0]}, "
-                f"chrY indicates {conflict[1]}). Pass a consistent --ref FASTA."
+                f"inconsistent contigs (they indicate both "
+                f"{conflict[0]} and {conflict[1]}). Pass a consistent --ref FASTA."
             )
         reference_build = build_from_contig_lengths(
             fai_lengths, allowed=("hg19", "hg38", "t2t")

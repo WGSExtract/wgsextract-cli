@@ -415,7 +415,7 @@ def y_mt_from_gvcf(
         mt_ref = match_chromosome_name("MT", ref_contigs)
         ref_to_vcf: dict[str, str] = {}
         for vc in vcf_contigs:
-            matched = match_chromosome_name(vc, ref_contigs)
+            matched = match_chromosome_name(vc, ref_lengths)
             if matched and matched not in ref_to_vcf:
                 ref_to_vcf[matched] = vc
 
