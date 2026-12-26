@@ -221,6 +221,20 @@ test("bytecode created after Setup in a recognized Python package is disposable"
   assert.ok(!existsSync(base));
 });
 
+test("interrupted CPython bytecode writes are distinguished from personal files", { skip: !shell }, (t) => {
+  const { pkg, items, uninstall } = installedPython(t);
+  const cache = path.join(pkg, "__pycache__");
+  mkdirSync(cache);
+  const pending = path.join(cache, "lib.cpython-313.pyc.1514887820464");
+  const personal = path.join(cache, "notes.cpython-313.pyc.1514887820465");
+  writeFileSync(pending, Buffer.from([0xf3, 0x0d, 0x0d, 0x0a, ...new Uint8Array(12)]));
+  writeFileSync(personal, "not bytecode");
+  const result = uninstall(items);
+  assert.equal(result.status, 10, result.stdout + result.stderr);
+  assert.equal(readFileSync(personal, "utf8"), "not bytecode");
+  assert.ok(!existsSync(pending), result.stdout);
+});
+
 test("bytecode cleanup leaves personal files and unrelated Python trees intact", { skip: !shell }, (t) => {
   const { base, pkg, items, uninstall } = installedPython(t);
   const cache = path.join(pkg, "__pycache__");
@@ -368,6 +382,7 @@ test("uninstall stops the installed CLI before deleting its detached Python file
       [pscustomobject]@{ ProcessId = 12347; ExecutablePath = $python; CommandLine = "python.exe my-script.py" }
       [pscustomobject]@{ ProcessId = 12348; ExecutablePath = (Join-Path $env:USERPROFILE "python.exe"); CommandLine = $helper }
     }
+    function Get-Process { [pscustomobject]@{ ModuleName = "pyexpat.pyd" } }
     function Stop-Process {
       param($Id, [switch]$Force)
       if (Test-Path -LiteralPath $env:PYTHON_FILE) { Write-Host "stopped before removal: $Id" }

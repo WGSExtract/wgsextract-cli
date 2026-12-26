@@ -162,6 +162,18 @@ function Get-SetupChildKind($Child, [string]$Kind, [string]$InstallRoot) {
             if (-not $dir -and $name -eq "help-index.json" -and
                 (Test-CliRecord $Child "wgsextract.help-index/1" $Child.Directory.Name)) { return "file" }
         }
+        "bytecode" {
+            # Stopping a worker can interrupt importlib._write_atomic between
+            # creating <pyc>.<id> and renaming it. Match Python 3.13's magic.
+            if (-not $dir -and $name -cmatch '^\w+\.cpython-313(?:\.opt-[12])?\.pyc\.[0-9]{1,20}$') {
+                if ($Child.Length -eq 0) { return "file" }
+                if ($Child.Length -ge 4) {
+                    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Child.FullName))
+                    try { if ($reader.ReadUInt32() -eq 0x0a0d0df3) { return "file" } }
+                    finally { $reader.Dispose() }
+                }
+            }
+        }
         "launcher" { if (-not $dir -and $name -eq "wgsextract.cmd") { return "file" } }
         "staging" { if ($dir -and $name -match '^install\.[0-9a-f]{32}$') { return "setupWork" } }
         "setupWork" { if (-not $dir -and $name -in "wgsextract-cli.zip", "install-manifest.json", "previous-manifest.json") { return "file" } }

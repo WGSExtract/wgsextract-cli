@@ -49,7 +49,7 @@ function Write-RemovalError([string]$Message, $ErrorRecord) {
 # detached environment. Its command line doesn't mention the app checkout.
 function Test-DetachedPreflightWorker($Process, [string]$RuntimePath) {
     if (-not $Process.ExecutablePath -or
-        $Process.CommandLine -notmatch '\s-m\s+wgsextract_cli\.server\.plan_helper\s+--serve\s*$') { return $false }
+        $Process.CommandLine -notmatch '^(?:"[^"]+"|\S+)\s+-m\s+wgsextract_cli\.server\.plan_helper\s+--serve\s*$') { return $false }
     $python = [IO.FileInfo]::new($Process.ExecutablePath)
     $prefix = $python.Directory
     if ($python.Name -ne "python.exe" -or $prefix.Name -ne "default" -or
@@ -70,7 +70,12 @@ function Stop-RuntimeProcesses {
         )
     })
     foreach ($process in $processes) {
-        $name = if ($process.CommandLine -match 'wgsextract_cli\.server\.plan_helper') { "preflight worker" } else { $process.Name }
+        $name = $process.Name
+        if ($process.CommandLine -match 'wgsextract_cli\.server\.plan_helper') {
+            $name = "preflight worker"
+            $modules = @(Get-Process -Id $process.ProcessId -Module -ErrorAction SilentlyContinue)
+            if ($modules | Where-Object { $_.ModuleName -eq "pyexpat.pyd" }) { $name += " using pyexpat.pyd" }
+        }
         Write-Host "Stopping WGS Extract runtime process $name (PID $($process.ProcessId))."
         Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
     }

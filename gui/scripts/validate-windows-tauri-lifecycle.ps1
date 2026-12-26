@@ -841,15 +841,6 @@ function Invoke-UninstallValidation {
 
     Add-Type -AssemblyName System.Net.Http
 
-    # Report only the PID and worker kind, never the Python arguments.
-    foreach ($process in Get-CimInstance Win32_Process -Filter "Name = 'python.exe'") {
-        $modules = @(Get-Process -Id $process.ProcessId -Module -ErrorAction SilentlyContinue)
-        if ($modules | Where-Object { $_.ModuleName -eq "pyexpat.pyd" -and $_.FileName -like "$env:LOCALAPPDATA\WGSExtractPixi\*" }) {
-            $kind = if ($process.CommandLine -match 'wgsextract_cli\.server\.plan_helper') { "preflight worker" } else { "Python" }
-            Write-Host "  [uninstall] Installed pyexpat.pyd loaded by $kind (PID $($process.ProcessId))."
-        }
-    }
-
     $client = $null
     $request = $null
     $response = $null
