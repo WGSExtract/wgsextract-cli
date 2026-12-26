@@ -46,7 +46,7 @@ def own_python():
 
 
 def shard_names(examples):
-    stem, shards, suffix = re.fullmatch(r"(.*)@(\d+)(\..*)", examples).groups()
+    stem, shards, suffix = re.fullmatch(r"(.*)@(\d+)(|\..*)", examples).groups()
     return [f"{stem}-{i:05d}-of-{int(shards):05d}{suffix}" for i in range(int(shards))]
 
 
@@ -327,6 +327,23 @@ if argv == ["--version"]:
     print(f"native port — x86_64, Linux (call_variants: ONNX Runtime 1.31.1, {state().get('wgse_backends', 'CUDA or CPU')})")
     sys.exit(0)
 command, opts = argv[0], options([a for a in argv[1:] if a != "--dry_run=true"])
+
+
+def count_path(path):
+    return os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.wgse-count")
+
+
+def write_count(path, records):
+    with open(count_path(path), "w") as out:
+        out.write(f"{records} {os.path.getsize(path)}\n")
+
+
+def require_counts(paths):
+    for path in paths:
+        if not os.path.exists(count_path(path)):
+            sys.exit(f"Missing record count file {count_path(path)} for {path}")
+
+
 log({"tool": f"wgse-deepvariant {command}", "opts": opts,
      "regions_bed": open(opts["regions"]).read() if opts.get("regions", "").endswith(".bed") else None})
 own_python()
@@ -378,9 +395,10 @@ elif command == "make_examples":
         for shard in shard_names(opts["examples"]):
             with open(shard, "w") as out:
                 json.dump({"ref": ref, "reads": reads, "regions": opts.get("regions")}, out)
-        stem, n = opts["small_model_cvo_outfile"].split("@")
-        for i in range(int(n)):
-            open(f"{stem}-{i:05d}-of-{int(n):05d}", "w").close()
+            write_count(shard, 1)
+        for shard in shard_names(opts["small_model_cvo_outfile"]):
+            open(shard, "w").close()
+            write_count(shard, 0)
 
 
     fail_here("make_examples", None, write)
@@ -389,17 +407,21 @@ elif command == "call_variants":
     shards = shard_names(opts["examples"])
     if not all(os.path.exists(s) for s in shards):
         sys.exit(f"call_variants: missing examples {opts['examples']}")
+    require_counts(shards)
 
 
     def write():
         with open(shards[0]) as source, open(opts["outfile"], "w") as out:
             out.write(source.read())
+        write_count(opts["outfile"], 1)
 
 
     fail_here("call_variants", None, write)
     write()
 elif command == "postprocess_variants":
-    with open(opts["infile"].split(",")[-1]) as source:
+    small, _, calls = opts["infile"].rpartition(",")
+    require_counts([*(shard_names(small) if small else []), calls])
+    with open(calls) as source:
         called = json.load(source)
 
 

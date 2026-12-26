@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from make_examples_write_errors import write_count
+
 
 def main() -> None:
     binary, ref, control, write_shim, read_shim, output = sys.argv[1:]
@@ -84,7 +86,10 @@ def main() -> None:
             calls = bytearray(original.read_bytes())
             calls[12] = 0  # Invalid protobuf field number in the first call.
             cvo.write_bytes(calls)
+            write_count(cvo)
         if case != "missing":
+            shard.write_bytes(blocks)
+            write_count(shard)
             shard.write_bytes(data)
         child = subprocess.run(
             [

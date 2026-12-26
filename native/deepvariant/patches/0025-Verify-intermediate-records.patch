@@ -18,9 +18,11 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
  #include "absl/strings/string_view.h"
  #include "absl/types/span.h"
  #include "re2/re2.h"
-@@ -129,25 +131,21 @@ void Merger::LoadFromFiles(absl::string_view input_path) {
+@@ -128,26 +130,23 @@ void Merger::LoadFromFiles(absl::string_view input_pat
+     std::ifstream csv_file;
      csv_file.open(filename);
      CHECK(csv_file) << "Cannot open phased reads file " << filename;
++    ::deepvariant::RequireCount(filename);
      std::string line;
 -    bool is_first_line = true;
 +    CHECK(std::getline(csv_file, line) && !csv_file.eof())
@@ -55,7 +57,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
            .region_order = region,
            .shard = shard,
            .id = id,
-@@ -155,6 +153,7 @@ void Merger::LoadFromFiles(absl::string_view input_path) {
+@@ -155,6 +154,7 @@ void Merger::LoadFromFiles(absl::string_view input_pat
      }
      CHECK(csv_file.eof() && !csv_file.bad())
          << "Cannot read phased reads file " << filename;
@@ -65,7 +67,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
  }
 --- a/deepvariant/native/CMakeLists.txt
 +++ b/deepvariant/native/CMakeLists.txt
-@@ -616,6 +616,7 @@ target_link_libraries(wgse_tfrecord_equivalence PRIVATE dv_make_examples_lib)
+@@ -616,6 +616,7 @@ add_executable(wgse_trio_merge_test EXCLUDE_FROM_ALL t
  add_executable(wgse_phase_switches_test EXCLUDE_FROM_ALL phase_switches_test.cc)
  target_link_libraries(wgse_phase_switches_test PRIVATE dv_postprocess_lib)
  add_executable(wgse_trio_merge_test EXCLUDE_FROM_ALL trio_merge_test.cc)
@@ -83,7 +85,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
  #include "deepvariant/protos/deepvariant.pb.h"
  #include "third_party/nucleus/protos/struct.pb.h"
  #include "third_party/nucleus/protos/variants.pb.h"
-@@ -112,139 +113,28 @@ namespace deepvariant {
+@@ -112,139 +113,28 @@ namespace {
 
  namespace {
 
@@ -99,7 +101,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
 +  std::string variant_encoded;
 +  std::string alt_allele_indices_encoded;
  };
-
+-
 -// Read a varint from buf starting at position i. Returns (value, new_i).
 -static uint64_t ReadVarint(const uint8_t* buf, size_t len, size_t& i) {
 -  uint64_t val = 0;
@@ -176,7 +178,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
 -    const uint8_t* feat_buf = buf + i;
 -    size_t feat_len = seg_len;
 -    i += seg_len;
--
+
 -    size_t fi = 0;
 -    while (fi < feat_len) {
 -      uint64_t ftag = ReadVarint(feat_buf, feat_len, fi);
@@ -313,7 +315,56 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
      return 1;
 --- a/deepvariant/native/cli.cc
 +++ b/deepvariant/native/cli.cc
-@@ -1531,7 +1531,7 @@ int RunAllTrio(int argc, char** argv) {
+@@ -1,4 +1,5 @@
+ #include "deepvariant/native/cli.h"
++#include "deepvariant/native/record_count.h"
+ #include "deepvariant/native/trio_cvo_merge.h"
+ #if !defined(__APPLE__)
+ #include "deepvariant/native/onnx_inference.h"
+@@ -64,6 +65,16 @@ ABSL_FLAG(std::string, small_model_path, "",
+ ABSL_FLAG(std::string, small_model_path, "",
+           "Path to small_model .mlpackage. Empty = no small-model first-pass; "
+           "every candidate goes through the big InceptionV3.");
++
++ABSL_FLAG(bool, allow_missing_record_counts, false,
++          "call_variants, postprocess_variants: accept intermediate files "
++          "that have no hidden .wgse-count file, because an older version "
++          "wrote them. Lost records at the end of such a file cannot be "
++          "detected.")
++    .OnUpdate([] {
++      deepvariant::allow_missing_record_counts =
++          absl::GetFlag(FLAGS_allow_missing_record_counts);
++    });
+
+ // Flags owned by the subcommand .cc files — declared here for use by RunAll.
+ ABSL_DECLARE_FLAG(std::string, reads);
+@@ -958,8 +969,17 @@ static void ApplySomaticModelFlags(const std::string&
+   }
+ }
+
++// A whole pipeline reads only the intermediates it has just written.
++static bool RefuseMissingCounts() {
++  if (!allow_missing_record_counts) return false;
++  LOG(ERROR) << "--allow_missing_record_counts=true is only for a separate "
++                "call_variants or postprocess_variants on older files.";
++  return true;
++}
++
+ int RunAll(int argc, char** argv) {
+   absl::ParseCommandLine(argc, argv);
++  if (RefuseMissingCounts()) return 1;
+
+   // Trio mode: --reads_parent1 set → dispatch the 3-sample pipeline.
+   if (!absl::GetFlag(FLAGS_reads_parent1).empty()) {
+@@ -1232,6 +1252,7 @@ int RunAllTrio(int argc, char** argv) {
+ // ──────────────────────────────────────────────────────────────────────
+ int RunAllTrio(int argc, char** argv) {
+   absl::ParseCommandLine(argc, argv);
++  if (RefuseMissingCounts()) return 1;
+   if (absl::GetFlag(FLAGS_dry_run)) {
+     LOG(ERROR) << "--dry_run=true is for single-sample runs only, not trio.";
+     return 1;
+@@ -1531,7 +1552,7 @@ int RunAllTrio(int argc, char** argv) {
          }
        }
        merge_inputs.push_back(p.cvo_path);
@@ -322,7 +373,15 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
          LOG(ERROR) << "Cannot merge trio CVO files into " << p.merged_cvo_path;
          return 1;
        }
-@@ -1741,19 +1741,10 @@ int RunAllSomatic(int argc, char** argv) {
+@@ -1569,6 +1590,7 @@ int RunAllSomatic(int argc, char** argv) {
+ // ──────────────────────────────────────────────────────────────────────
+ int RunAllSomatic(int argc, char** argv) {
+   absl::ParseCommandLine(argc, argv);
++  if (RefuseMissingCounts()) return 1;
+   if (absl::GetFlag(FLAGS_dry_run)) {
+     LOG(ERROR) << "--dry_run=true is for single-sample runs only, not somatic.";
+     return 1;
+@@ -1741,19 +1763,10 @@ int RunAllSomatic(int argc, char** argv) {
    // ── Stage 2.5: merge small_cvo into cvo (if SM was used). ──
    LOG(INFO) << "Somatic Stage 2.5: merge → " << merged_cvo_path;
    {
@@ -346,7 +405,15 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
        LOG(ERROR) << "Somatic: merge step failed";
        return 1;
      }
-@@ -1958,18 +1949,10 @@ int RunAllPangenome(int argc, char** argv) {
+@@ -1799,6 +1812,7 @@ int RunAllPangenome(int argc, char** argv) {
+ // ──────────────────────────────────────────────────────────────────────
+ int RunAllPangenome(int argc, char** argv) {
+   absl::ParseCommandLine(argc, argv);
++  if (RefuseMissingCounts()) return 1;
+   if (absl::GetFlag(FLAGS_dry_run)) {
+     LOG(ERROR) << "--dry_run=true is for single-sample runs only, not pangenome.";
+     return 1;
+@@ -1958,18 +1972,10 @@ int RunAllPangenome(int argc, char** argv) {
    // ── Stage 2.5: merge small_cvo into cvo. ──
    LOG(INFO) << "Pangenome Stage 2.5: merge → " << merged_cvo_path;
    {
@@ -461,7 +528,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
 
 --- /dev/null
 +++ b/deepvariant/native/record_count.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,80 @@
 +#pragma once
 +
 +#include <cstdint>
@@ -501,15 +568,37 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
 +  return out.good();
 +}
 +
-+inline void VerifyCount(const std::string& path, uint64_t actual) {
++// --allow_missing_record_counts=true (cli.cc): accept files written before counts
++// existed. Off by default, because losing the count with the last records
++// would otherwise hide the loss.
++inline bool allow_missing_record_counts = false;
++
++// Whether `path` has a count to check. A missing one is an error unless the
++// caller asked to accept older files. Readers call this before the first
++// record, so that a long stage does not run on input it will reject.
++inline bool RequireCount(const std::string& path) {
 +  const auto sidecar = CountPath(path);
 +  std::error_code ec;
-+  if (std::filesystem::symlink_status(sidecar, ec).type() ==
++  if (std::filesystem::symlink_status(sidecar, ec).type() !=
 +      std::filesystem::file_type::not_found) {
++    return true;
++  }
++  CHECK(allow_missing_record_counts)
++      << "Missing record count file " << sidecar << " for " << path
++      << ": cannot verify that no records were lost. Copy the hidden "
++         ".wgse-count files together with the data, or rerun the step that "
++         "wrote it. Only for files written before record counts existed, "
++         "pass --allow_missing_record_counts=true.";
++  return false;
++}
++
++inline void VerifyCount(const std::string& path, uint64_t actual) {
++  if (!RequireCount(path)) {
 +    LOG(WARNING) << "No record count for " << path
-+                 << "; cannot verify completeness of legacy input";
++                 << "; cannot verify completeness of older input";
 +    return;
 +  }
++  const auto sidecar = CountPath(path);
 +  std::ifstream in(sidecar, std::ios::binary);
 +  std::string expected;
 +  CHECK(std::getline(in, expected) && !in.eof() && in.peek() == EOF &&
@@ -536,7 +625,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
  #include <string>
  #include <string_view>
  #include <vector>
-@@ -79,6 +81,7 @@ std::vector<std::string> ExpandShards(const std::string& spec) {
+@@ -79,6 +81,7 @@ struct TFRecordReader::Impl {
  struct TFRecordReader::Impl {
    std::vector<std::string> paths;
    size_t current_index = 0;
@@ -567,7 +656,19 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
        got += static_cast<size_t>(r);
      }
      return got;
-@@ -130,11 +140,18 @@ std::unique_ptr<TFRecordReader> TFRecordReader::New(
+@@ -122,6 +132,11 @@ std::unique_ptr<TFRecordReader> TFRecordReader::New(
+     const std::string& path, const std::string& /*compression_type*/) {
+   auto impl = std::make_unique<Impl>(path);
+   if (impl->paths.empty() || !impl->Open(0)) return nullptr;
++  for (const auto& shard : impl->paths) {
++    // Opening a missing shard reports its own error.
++    std::error_code ec;
++    if (std::filesystem::exists(shard, ec)) RequireCount(shard);
++  }
+   auto r = std::unique_ptr<TFRecordReader>(new TFRecordReader());
+   r->impl_ = std::move(impl);
+   return r;
+@@ -130,11 +145,18 @@ bool TFRecordReader::GetNext() {
  bool TFRecordReader::GetNext() {
    if (!impl_ || !impl_->file) return false;
    while (true) {
@@ -586,7 +687,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
        record_.resize(length);
        char footer[4];
        if (impl_->Read(record_.data(), length) != length ||
-@@ -143,6 +160,11 @@ bool TFRecordReader::GetNext() {
+@@ -143,6 +165,11 @@ bool TFRecordReader::GetNext() {
                     << impl_->paths[impl_->current_index] << " at offset "
                     << offset_;
        }
@@ -598,7 +699,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
        offset_ += 12 + length + 4;
        return true;
      }
-@@ -152,7 +174,11 @@ bool TFRecordReader::GetNext() {
+@@ -152,7 +179,11 @@ bool TFRecordReader::GetNext() {
                   << offset_;
      }
      // This shard is exhausted: continue with the next one.
@@ -611,7 +712,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
      if (!impl_->Open(impl_->current_index + 1)) {
        LOG(FATAL) << "Cannot open TFRecord shard "
                   << impl_->paths[impl_->current_index];
-@@ -184,6 +210,7 @@ constexpr size_t kBufBytes = 1 << 20;  // 1 MiB write coalescing buffer
+@@ -184,6 +215,7 @@ struct TFRecordWriter::Impl {
  }
 
  struct TFRecordWriter::Impl {
@@ -619,7 +720,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
    gzFile gz = nullptr;  // gzip output; otherwise the raw fd path below.
    int fd = -1;
    std::vector<char> buf;
-@@ -299,6 +326,9 @@ TFRecordWriter::~TFRecordWriter() = default;
+@@ -299,6 +331,9 @@ std::unique_ptr<TFRecordWriter> TFRecordWriter::New(
 
  std::unique_ptr<TFRecordWriter> TFRecordWriter::New(
      const std::string& path, const std::string& compression_type) {
@@ -629,7 +730,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
    std::unique_ptr<Impl> impl;
    if (compression_type == "GZIP" || absl::EndsWith(path, ".gz")) {
      impl = std::make_unique<Impl>();
-@@ -307,6 +337,7 @@ std::unique_ptr<TFRecordWriter> TFRecordWriter::New(
+@@ -307,6 +342,7 @@ std::unique_ptr<TFRecordWriter> TFRecordWriter::New(
      impl = std::make_unique<Impl>(path);
    }
    if (!impl->ok) return nullptr;
@@ -637,7 +738,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
    auto w = std::unique_ptr<TFRecordWriter>(new TFRecordWriter());
    w->impl_ = std::move(impl);
    return w;
-@@ -322,6 +353,7 @@ bool TFRecordWriter::WriteRecord(const std::string& payload) {
+@@ -322,6 +358,7 @@ bool TFRecordWriter::WriteRecord(const std::string& pa
    if (!impl_->Append(reinterpret_cast<const char*>(&len_crc), 4)) return false;
    if (!impl_->Append(payload.data(), len)) return false;
    if (!impl_->Append(reinterpret_cast<const char*>(&data_crc), 4)) return false;
@@ -645,7 +746,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
    return true;
  }
 
-@@ -333,18 +365,18 @@ bool TFRecordWriter::Flush() {
+@@ -333,18 +370,18 @@ bool TFRecordWriter::Close() {
 
  bool TFRecordWriter::Close() {
    if (!impl_) return true;
@@ -705,6 +806,25 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
    struct Impl;
    std::unique_ptr<Impl> impl_;
  };
+--- a/deepvariant/native/tfrecord_equivalence.cc
++++ b/deepvariant/native/tfrecord_equivalence.cc
+@@ -5,6 +5,7 @@
+ #include "absl/strings/str_split.h"
+ #include <string>
+ #include "absl/log/check.h"
++#include "deepvariant/native/record_count.h"
+ #include "deepvariant/native/tfrecord.h"
+ #include "deepvariant/protos/deepvariant.pb.h"
+ #include "tensorflow/core/example/example.pb.h"
+@@ -45,6 +46,8 @@ int main(int argc, char** argv) {
+
+ int main(int argc, char** argv) {
+   CHECK_EQ(argc, 4) << "MODE(example|cvo|variant) LEFT RIGHT";
++  // Release gates compare against binaries that wrote no counts.
++  deepvariant::allow_missing_record_counts = true;
+   if (std::string(argv[1]) == "example-set") {
+     const auto left = ExampleSet(argv[2]);
+     const auto right = ExampleSet(argv[3]);
 --- a/deepvariant/native/trio_cvo_merge.h
 +++ b/deepvariant/native/trio_cvo_merge.h
 @@ -1,47 +1,22 @@
@@ -770,7 +890,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
 -#endif
 --- a/deepvariant/native/trio_merge_test.cc
 +++ b/deepvariant/native/trio_merge_test.cc
-@@ -1,6 +1,6 @@
+@@ -1,6 +1,6 @@ int main(int argc, char** argv) {
  #include "trio_cvo_merge.h"
  int main(int argc, char** argv) {
    if (argc < 3) return 64;
@@ -788,7 +908,7 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
 
  #include <cstdint>
  #include <limits>
-@@ -21,6 +22,7 @@ namespace {
+@@ -21,6 +22,7 @@ struct TFRRImpl {
  struct TFRRImpl {
    std::string path;
    gzFile file;
@@ -796,7 +916,15 @@ Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
    explicit TFRRImpl(const std::string& filename)
        : path(filename), file(gzopen(path.c_str(), "rb")) {}
    ~TFRRImpl() { if (file) gzclose(file); }
-@@ -75,12 +77,17 @@ bool TFRecordReader::GetNext() {
+@@ -59,6 +61,7 @@ std::unique_ptr<TFRecordReader> TFRecordReader::New(
+     const std::string& filename, const std::string& /*compression_type*/) {
+   auto impl = std::make_unique<TFRRImpl>(filename);
+   CHECK(impl->file) << "Cannot open TFRecord: " << filename;
++  deepvariant::RequireCount(filename);
+   auto r = std::unique_ptr<TFRecordReader>(new TFRecordReader());
+   {
+     std::lock_guard<std::mutex> lk(mu);
+@@ -75,12 +78,17 @@ bool TFRecordReader::GetNext() {
 
    uint64_t length = 0;
    if (!input.ReadField(reinterpret_cast<char*>(&length), sizeof(length),
