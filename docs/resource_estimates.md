@@ -509,13 +509,17 @@ saved index, so its estimates stay unchanged. A saved index can help on a
 16 GB computer, but it does not reduce sorting, decoding or mapping buffers.
 
 For single-end ONT reads with a verified `map-ont` index, upstream
-minimap2 uses `-K 10M` instead of its default 500 million bases per batch
-when available RAM or Windows commit headroom is below 13 GiB. The
+minimap2 uses `-K 10M --cap-kalloc 100M` when available RAM or Windows
+commit headroom is below 13 GiB. It then maps 10 million bases per batch
+instead of 500 million, and frees a thread's buffers above 100 MB after each
+read instead of keeping up to 500 MB. The alignments stay the same. The
 [hs38 measurement](memory-profile-16gb.md#saved-ont-index-on-windows-x64)
 put the default job peak at 10.91 GiB for two full batches. The threshold
 adds 15% and rounds up to the next GiB. On a smaller slice, `-K 10M`
-reduced mapper working set by 1.08 GiB at four threads. Preflight reduces
-the full-batch
+reduced mapper working set by 1.08 GiB at four threads. On
+[Linux ARM64](memory-profile-16gb.md#saved-ont-index-on-linux-arm64-batches-and-thread-buffers)
+with part of hs38, both options together saved 2.7 GiB on full batches.
+Preflight reduces the full-batch
 allowance from 2.5 to 1.5 GiB, still capped by input size. The admission
 floor, per-thread buffers, decoder and sort allowances stay unchanged.
 This setting does not apply to `wgse-minimap2`, PacBio or paired reads.

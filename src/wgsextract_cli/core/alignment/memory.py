@@ -119,7 +119,9 @@ _MINIMAP2_BATCH_BYTES = 5 * _GIB // 2
 # Saved hs38, upstream map-ont: two full 500M batches peaked at 10.91 GiB
 # committed. Add 15% and round up, covering the earlier 12.6 GiB genome peak.
 # Credit only the 1 GiB saving seen even on the smaller slice.
-ONT_BATCH_ARGS = ("-K", "10M")
+# minimap2 keeps up to 500 MB per thread after a long read; release it above
+# 100 MB. Neither option changes the records (#3040).
+ONT_BATCH_ARGS = ("-K", "10M", "--cap-kalloc", "100M")
 _ONT_DEFAULT_BUDGET = 13 * _GIB
 # gzip/BGZF stores a FASTA's bases in at least 0.2 bytes each.
 _FASTA_GZ_BASES_PER_BYTE = 5
