@@ -1,40 +1,55 @@
-"""Check the compressed suffix-array walk at the start of the reference."""
+"""Check the compressed suffix-array walk at every contig start."""
 
+import argparse
 import random
 import subprocess
 import sys
 from pathlib import Path
 
 
-def _inputs(tmp_path: Path) -> tuple[Path, Path, list[int]]:
+def _inputs(tmp_path: Path) -> tuple[Path, Path, list[str]]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     rng = random.Random(236)
-    sequence = "".join(rng.choice("ACGT") for _ in range(4000))
     reference = tmp_path / "reference.fa"
-    reference.write_text(f">chr1\n{sequence}\n", encoding="ascii", newline="\n")
     reads = tmp_path / "reads.fq"
-    # This index reaches the sentinel before a sampled row for offsets 5 and 6.
-    offsets = [0, 5, 6, 500]
-    with reads.open("w", encoding="ascii", newline="\n") as stream:
-        for start in offsets:
-            read = sequence[start : start + 100]
-            stream.write(f"@read{start}\n{read}\n+\n{'I' * 100}\n")
-    return reference, reads, offsets
+    expected = []
+    quality = "I" * 100
+    complement = str.maketrans("ACGT", "TGCA")
+    # Keep the original 4,000 bases in order: the suffix-array walk for
+    # chr1 offsets 5 and 6 reaches the sentinel before a sampled row.
+    with (
+        reference.open("w", encoding="ascii", newline="\n") as fasta,
+        reads.open("w", encoding="ascii", newline="\n") as fastq,
+    ):
+        for contig in ("chr1", "chr2", "chr3", "chr4"):
+            sequence = "".join(rng.choice("ACGT") for _ in range(1000))
+            fasta.write(f">{contig}\n{sequence}\n")
+            for start in (*range(150), 500):
+                forward = sequence[start : start + 100]
+                reverse = forward.translate(complement)[::-1]
+                for flag, read in ((0, forward), (16, reverse)):
+                    name = f"{contig}_{start + 1}_{flag}"
+                    fastq.write(f"@{name}\n{read}\n+\n{quality}\n")
+                    expected.append(
+                        f"{name}\t{flag}\t{contig}\t{start + 1}\t60\t100M\t*\t0\t0"
+                        f"\t{forward}\t{quality}\tNM:i:0\tMD:Z:100\tAS:i:100\tXS:i:0"
+                    )
+    return reference, reads, expected
 
 
-def _check(records: list[str], offsets: list[int]) -> None:
-    for start, record in zip(offsets, records, strict=True):
-        fields = record.split("\t")
-        expected = [f"read{start}", "0", "chr1", str(start + 1), "60", "100M"]
-        assert fields[:6] == expected, record
-        assert {"NM:i:0", "AS:i:100", "MD:Z:100"} <= set(fields[11:]), record
+def _check(records: list[str], expected: list[str]) -> None:
+    for record, wanted in zip(records, expected, strict=True):
+        assert record == wanted, f"Expected {wanted}\nGot {record}"
 
 
 def test_mem2_contig_start(
-    tmp_path: Path, aligner: str = "wgse-bwa-mem2", options: tuple[str, ...] = ()
+    tmp_path: Path,
+    aligner: str = "wgse-bwa-mem2",
+    options: tuple[str, ...] = (),
+    indexer: str | None = None,
 ) -> None:
-    reference, reads, offsets = _inputs(tmp_path)
-    subprocess.run([aligner, "index", reference], check=True)
+    reference, reads, expected = _inputs(tmp_path)
+    subprocess.run([indexer or aligner, "index", reference], check=True)
     result = subprocess.run(
         [aligner, "mem", *options, reference, reads],
         check=True,
@@ -42,12 +57,12 @@ def test_mem2_contig_start(
         text=True,
     )
     records = [line for line in result.stdout.splitlines() if not line.startswith("@")]
-    _check(records, offsets)
+    _check(records, expected)
 
 
 def test_mem3_standing_in_for_mem2(tmp_path: Path) -> None:
     """Run with both native builds and the Pixi dev environment on PATH."""
-    reference, reads, offsets = _inputs(tmp_path)
+    reference, reads, expected = _inputs(tmp_path)
     subprocess.run(["wgse-bwa-mem2", "index", reference], check=True)
     output = tmp_path / "aligned"
     subprocess.run(
@@ -73,15 +88,23 @@ def test_mem3_standing_in_for_mem2(tmp_path: Path) -> None:
         check=True,
     )
     (bam,) = output.glob("*_aligned.bam")
-    sam = subprocess.check_output(["samtools", "view", "-h", bam], text=True)
+    # The CLI adds a read group that a direct `mem` invocation does not.
+    sam = subprocess.check_output(
+        ["samtools", "view", "-h", "-x", "RG", bam], text=True
+    )
     assert any(
         line.startswith("@PG")
         and "wgse-bwa-mem3" in line
         and "--compat=bwa-mem2" in line
         for line in sam.splitlines()
     )
-    _check([line for line in sam.splitlines() if not line.startswith("@")], offsets)
+    _check([line for line in sam.splitlines() if not line.startswith("@")], expected)
 
 
 if __name__ == "__main__":
-    test_mem2_contig_start(Path(sys.argv[2]), sys.argv[1], tuple(sys.argv[3:]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("aligner")
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--indexer", help="Stock index builder for the compact mapper")
+    args, options = parser.parse_known_args()
+    test_mem2_contig_start(args.directory, args.aligner, tuple(options), args.indexer)
