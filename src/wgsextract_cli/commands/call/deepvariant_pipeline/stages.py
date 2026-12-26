@@ -237,6 +237,9 @@ _RESOURCE_FLAGS = re.compile(
     r'\s--(?:cpus|num_partitions|batch_size|cpu_threads)[= ]"?\d+"?'
 )
 _JOBLOG = ".make_examples.joblog"
+# wgse-deepvariant's hidden record count beside each intermediate it writes
+# (.cvo.tfrecord.wgse-count). It refuses an intermediate without one.
+_RECORD_COUNT = ".wgse-count"
 # wgse-deepvariant's selection BED, beside (not among) the stage outputs.
 _REGIONS = "regions"
 _DV_BIN = "/opt/deepvariant/bin"
@@ -445,13 +448,16 @@ def _stage_commands(plan: str) -> dict[str, list[str]]:
 
 
 def _stage_files(work: Path, claimed: set[Path]) -> list[Path]:
-    """The stage outputs in ``work`` that no earlier stage wrote."""
+    """The stage outputs in ``work`` that no earlier stage wrote, with their
+    record counts: a resume then reruns a stage whose counts are gone."""
     if not work.is_dir():
         return []
     return sorted(
         path
         for path in work.iterdir()
-        if path.is_file() and not path.name.startswith(".") and path not in claimed
+        if path.is_file()
+        and (not path.name.startswith(".") or path.name.endswith(_RECORD_COUNT))
+        and path not in claimed
     )
 
 

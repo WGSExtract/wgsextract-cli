@@ -914,13 +914,23 @@ python native/deepvariant/tests/postprocess_pon_errors.py "$new" \
 Patch **0025** (#3087) records the number of records and file size beside
 each Example, call, reference-block and phased-read shard. For example,
 `cvo.tfrecord` has a hidden `.cvo.tfrecord.wgse-count` file in the same
-directory. Keep these files together when copying or resuming a run.
+directory. Keep these files together when copying or resuming a run:
+`cp work/* dest/` skips hidden files, `cp -R work/. dest/` copies them.
 The writer clears the count before starting and writes `records bytes`
 followed by a newline only after closing the data file successfully.
 An empty count file means the write did not finish. A missing count file
-is treated as older input: the reader warns and still checks TFRecord
-framing, checksums and parsing, but cannot detect loss of whole records
-at the end. Regenerate such intermediates to get the completeness check.
+is an error before the first record is read, because the file may have lost
+whole records at the end together with its count.
+
+For intermediates written before patch 0025, rerun the stage that wrote
+them, or pass `--allow_missing_record_counts=true` to a separate `call_variants` or
+`postprocess_variants`. The reader then warns and still checks TFRecord
+framing, checksums and parsing, but cannot detect loss of whole records at
+the end, and later stages count only the records that were left. Existing
+count files are still checked. `run` and the trio, somatic and pangenome
+pipelines refuse the flag, and WGS Extract never passes it. Its resume
+journal tracks the count files, so a rerun repeats a stage whose counts are
+missing or changed.
 
 Each consumer checks the count and size at the end of each shard, without
 a second pass. `call_variants` also checks that it wrote one call per
@@ -930,9 +940,9 @@ partial results from a failed stage.
 
 Run the following on Linux after `tests/smoke.sh` with WGS and ONT weights.
 It uses copies of the smoke shards, sends all 18 WGS calls through the big
-model, then cuts files inside and between records, corrupts checksums and
-supplies invalid protobufs with valid checksums. Rerun the spool test above
-with the updated read shim.
+model, then cuts files inside and between records, also with their count
+files removed, corrupts checksums and supplies invalid protobufs with valid
+checksums. Rerun the spool test above with the updated read shim.
 
 ```sh
 python native/deepvariant/tests/intermediate_read_errors.py "$new" \

@@ -29,6 +29,16 @@ def record_count(path: Path) -> int:
     return count
 
 
+def count_path(path: Path) -> Path:
+    return path.with_name(f".{path.name}.wgse-count")
+
+
+def write_count(path: Path, records: int | None = None) -> None:
+    """Give a hand-made input the count that its writer would have (#3087)."""
+    records = record_count(path) if records is None else records
+    count_path(path).write_text(f"{records} {path.stat().st_size}\n")
+
+
 def main() -> None:
     binary, reference, reads, weights, shim, output = sys.argv[1:7]
     if sys.argv[7:] not in ([], ["--large"]):

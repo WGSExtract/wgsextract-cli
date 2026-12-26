@@ -302,6 +302,7 @@ def test_in_process_dv_cwd_bed_and_env_propagation_match_subprocess_fakes(
             json.dumps({"ref": sample.ref, "reads": sample.bam, "regions": "targets"}),
             encoding="utf-8",
         )
+        (workdir / ".cvo.tfrecord.wgse-count").touch()
         (workdir / "gvcf.tfrecord-00000-of-00001.gz").write_text("", encoding="utf-8")
 
         run_command(
@@ -427,6 +428,7 @@ def test_in_process_dv_child_failure_matches_subprocess_fakes(
             json.dumps({"ref": sample.ref, "reads": sample.bam, "regions": None}),
             encoding="utf-8",
         )
+        (workdir / ".cvo.tfrecord.wgse-count").touch()
         with pytest.raises(ToolExecutionError) as native_err:
             run_command(
                 [

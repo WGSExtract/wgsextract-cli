@@ -249,6 +249,36 @@ def test_wgse_deepvariant_resumes_after_a_failed_stage_647(mac_native):
     )
 
 
+@pytest.mark.parametrize(
+    "lost, failed, redone",
+    [
+        ("examples.tfrecord-00001-of-00004.gz", "call_variants", STAGES),
+        ("small_cvo.tfrecord-00000-of-00004", "postprocess_variants", STAGES),
+        ("cvo.tfrecord", "postprocess_variants", STAGES[1:]),
+    ],
+)
+def test_3087_a_resume_redoes_a_stage_that_lost_a_record_count(
+    mac_native, lost, failed, redone
+):
+    mac_native.deepvariant.fail(failed, write=False)
+    with pytest.raises(WGSExtractError):
+        call(mac_native)
+    work = mac_native.out / deepvariant.WORK_DIRECTORY
+    (work / f".{lost}.wgse-count").unlink()
+    rerun(mac_native)
+    assert mac_native.deepvariant.stages() == redone
+    out = mac_native.out / "s_snp.indel.deepvariant.vcf.gz"
+    assert vcf_calls(out) == mac_native.sample.calls
+
+
+def test_3087_a_run_never_accepts_its_own_files_without_record_counts(mac_native):
+    call(mac_native)
+    runs = mac_native.deepvariant.runs()
+    assert [r["tool"].split()[1] for r in runs] == ["run", *STAGES]
+    # contract: this flag is for files older than the counts, never for the CLI's own.
+    assert not any("allow_missing_record_counts" in r["opts"] for r in runs)
+
+
 def test_wgse_deepvariant_gets_a_selection_as_one_bed_of_its_intervals_647(
     mac_native,
 ):
