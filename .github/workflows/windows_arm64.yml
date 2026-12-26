@@ -15,9 +15,14 @@ on:
         description: Run the full CLI test suite, building packages only if no run has published the current ones
         type: boolean
         default: false
+      tests:
+        description: For full_suite, a JSON list of test files to run instead of all
+        type: string
+        default: all
+  # Nightly full suite. It also keeps the build tool caches, which are evicted
+  # after seven unused days; that job stays binary-only.
   schedule:
-    # Cache entries unused for seven days are evicted; keep this job binary-only.
-    - cron: "23 3 * * 1,4"
+    - cron: "3 9 * * *"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
@@ -67,7 +72,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.calling_control_only && !inputs.bwa_mem3_only
     uses: ./.github/workflows/windows_arm64_calling_control.yml
   changes:
-    if: github.event_name != 'schedule' && github.event.pull_request.draft != true && (!inputs.calling_control_only || inputs.bwa_mem3_only)
+    if: github.event.pull_request.draft != true && (!inputs.calling_control_only || inputs.bwa_mem3_only)
     name: Windows ARM64 changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -75,6 +80,7 @@ jobs:
       build_packages: ${{ steps.diff.outputs.build_packages }}
       packages: ${{ steps.diff.outputs.packages }}
       packages_run: ${{ steps.diff.outputs.packages_run }}
+      full_suite: ${{ !inputs.bwa_mem3_only && (github.event_name == 'schedule' || inputs.full_suite == true) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,7 +90,7 @@ jobs:
       - name: Route Windows ARM64 qualification
         id: diff
         env:
-          FULL_SUITE: ${{ inputs.full_suite }}
+          FULL_SUITE: ${{ !inputs.bwa_mem3_only && (github.event_name == 'schedule' || inputs.full_suite == true) }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -137,7 +143,7 @@ jobs:
           if-no-files-found: error
   qualify:
     needs: changes
-    if: needs.changes.outputs.build_packages == 'true'
+    if: github.event.pull_request.draft != true && needs.changes.outputs.build_packages == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 60
     strategy:
@@ -214,7 +220,7 @@ jobs:
 
   pipeline:
     needs: [changes, qualify]
-    if: always() && !cancelled() && !inputs.bwa_mem3_only && needs.qualify.result != 'skipped'
+    if: always() && !cancelled() && github.event.pull_request.draft != true && !inputs.bwa_mem3_only && needs.qualify.result != 'skipped'
     runs-on: windows-11-arm
     timeout-minutes: 15
     steps:
@@ -312,9 +318,11 @@ jobs:
   full-suite:
     needs: [changes, pipeline]
     if: >-
-      !cancelled() && inputs.full_suite && needs.changes.result == 'success' &&
+      !cancelled() && github.event.pull_request.draft != true &&
+      needs.changes.outputs.full_suite == 'true' &&
       (needs.changes.outputs.packages_run != '' || needs.pipeline.result == 'success')
     uses: ./.github/workflows/windows_arm64_tests.yml
     with:
       packages: ${{ needs.changes.outputs.packages }}
       packages-run: ${{ needs.changes.outputs.packages_run || github.run_id }}
+      tests: ${{ inputs.tests || 'all' }}

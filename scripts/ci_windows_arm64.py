@@ -184,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     packages.add_argument("--repository", help="Also find a run that published it.")
     packages.add_argument("--github-output", type=Path, required=True)
     run = commands.add_parser("run", help="Run the selected tests.")
-    # A shard's file list can outgrow a Windows command line once quoted.
+    # A long file list can outgrow a Windows command line once quoted.
     run.add_argument("--selection", default=os.environ.get("TEST_SELECTION") or "all")
     report = commands.add_parser("receipt", help="Record what ran and what did not.")
     for name in ("junit", "architecture", "output", "summary"):

@@ -50,6 +50,7 @@ from wgsextract_cli.core import (
     dependency_checks,
     parabricks,
     process_registry,
+    windows_arm64,
 )
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.run_log import tool_hook
@@ -609,6 +610,8 @@ def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
         pytest.fail("stream-delivery test escaped the in-process stand-in")
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", unexpected_spawn)
+    # Native Windows ARM64 refuses Docker; stream delivery doesn't depend on it.
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: None)
     enable_in_process_dv(monkeypatch, docker, force=True)
 
     for text_flag in (False, True):
