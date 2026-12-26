@@ -105,6 +105,25 @@ def test_bsd_sum_matches_reference(tmp_path, size):
         assert (int(out[0]), int(out[1])) == expected
 
 
+def test_2952_bsd_sum_works_when_windows_arm64_refuses_the_system_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.data_resources import vep as vr
+    from wgsextract_cli.core import windows_arm64
+
+    for name in ("cksum", "sum"):
+        for suffix in ("", ".exe"):
+            tool = tmp_path / f"{name}{suffix}"
+            tool.write_bytes(b"MZ not an ARM64 program")
+            tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
+    data = random.Random(2952).randbytes(3000)
+    path = tmp_path / "blob"
+    path.write_bytes(data)
+    assert vr.calculate_bsd_sum(str(path)) == _slow_bsd_sum(data)
+
+
 def test_vep_checksums_parse_three_field_lines():
     from wgsextract_cli.commands.data_resources.vep import _expected_bsd_sum
 

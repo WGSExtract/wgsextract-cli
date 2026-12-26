@@ -72,7 +72,13 @@ def _native_bsd_sum(file_path: str) -> tuple[int, int] | None:
             if res.returncode == 0:
                 fields = res.stdout.split()
                 return int(fields[0]), int(fields[1])
-        except (OSError, subprocess.SubprocessError, ValueError, IndexError) as e:
+        except (
+            WGSExtractError,  # Windows ARM64 refuses Git's x64 cksum and sum
+            OSError,
+            subprocess.SubprocessError,
+            ValueError,
+            IndexError,
+        ) as e:
             logging.debug(f"{cmd[0]} BSD checksum failed: {e}")
     return None
 

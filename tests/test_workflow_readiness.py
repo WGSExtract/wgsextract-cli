@@ -561,6 +561,7 @@ def test_1045_draft_review_request_never_executes_pr_code() -> None:
         "macos_ci.yml",
         "windows_ci.yml",
         "linux_arm64.yml",
+        "windows_arm64.yml",
     ],
 )
 def test_daily_backstop_runs_even_when_the_latest_main_sha_is_unchanged(
