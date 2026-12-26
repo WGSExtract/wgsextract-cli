@@ -48,6 +48,40 @@ def main() -> None:
     eof_cram = root / "damaged-eof.cram"
     eof_cram.write_bytes(damaged_cram.read_bytes() + cram.read_bytes()[-38:])
     shutil.copyfile(str(cram) + ".crai", str(eof_cram) + ".crai")
+    for name, source in (("healthy", cram), ("damaged", eof_cram)):
+        dest = root / f"run-{name}"
+        dest.mkdir()
+        vcf = dest / "calls.vcf"
+        with (dest / "run.log").open("wb") as log:
+            run = subprocess.run(
+                [
+                    binary,
+                    "run",
+                    "--model_type=WGS",
+                    f"--ref={ref}",
+                    f"--reads={source}",
+                    f"--checkpoint={weights}/wgs.dvw",
+                    f"--small_model_path={weights}/wgs_small_weights",
+                    f"--output_vcf={vcf}",
+                    f"--intermediate_results_dir={dest / 'inter'}",
+                    "--num_shards=2",
+                ],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=120,
+                check=False,
+            )
+        print(f"run-{name}: exit {run.returncode}", flush=True)
+        if name == "healthy":
+            run.check_returncode()
+            assert (
+                sum(not row.startswith("#") for row in vcf.read_text().splitlines())
+                == 18
+            )
+        elif not baseline:
+            assert run.returncode != 0, "native run accepted an internally damaged CRAM"
+            assert str(source) in (dest / "run.log").read_text()
+            assert not vcf.exists(), "ran postprocessing after a failed CRAM read"
     results = []
     controls: dict[int, set[str]] = {}
     for threads in (1, 2):

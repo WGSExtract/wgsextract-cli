@@ -30,7 +30,8 @@ static void report(const char* message) {
 }
 
 static int inject(int fd) {
-  if (getenv("WGSE_TEST_FAIL_CLOSE") || getenv("WGSE_TEST_TRUNCATE_BYTES") || !matches(fd) ||
+  if (getenv("WGSE_TEST_FAIL_CLOSE") || getenv("WGSE_TEST_TRUNCATE_BYTES") ||
+      getenv("WGSE_TEST_EMPTY_SPOOL") || !matches(fd) ||
       !__sync_bool_compare_and_swap(&failed, 0, 1)) return 0;
   report("INJECTED_ONE_ENOSPC_AT_OUTPUT_FD\n");
   errno = ENOSPC;
@@ -69,6 +70,10 @@ ssize_t pwrite64(int fd, const void* buffer, size_t size, off64_t offset) {
 }
 
 int close(int fd) {
+  // Simulate a successful close with no complete records left for readback.
+  if (getenv("WGSE_TEST_EMPTY_SPOOL") && matches(fd) &&
+      __sync_bool_compare_and_swap(&failed, 0, 1) && ftruncate(fd, 0) == 0)
+    report("INJECTED_ONE_EMPTY_SPOOL\n");
   int fail = getenv("WGSE_TEST_FAIL_CLOSE") && matches(fd) &&
              __sync_bool_compare_and_swap(&failed, 0, 1);
   int (*real_close)(int) = dlsym(RTLD_NEXT, "close");
