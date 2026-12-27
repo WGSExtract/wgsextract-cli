@@ -218,6 +218,7 @@ they don't run the PR test matrix.
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
 | App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
+| GUI string catalogues | GUI catalogue and translation lint, Classic and New UI tests, Linux New UI browser tests; English changes also get terminology and Pages source checks | No clean-machine GUI developer setup matrix |
 | Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; changed Python, New UI, desktop app or Go daemon test targets must pass on head and at least one must fail on the parent | ~1 warm for Python replay; longer when New UI install/Chromium runs; no replay on drafts, exemptions or groups |
 
 The `.github/**` lint lane also runs locked, offline zizmor; justify audit-specific inline ignores with a reason, and keep shared exceptions in `.github/zizmor.yml`.
@@ -1577,6 +1578,12 @@ them for the exact candidate and blocks publication on failure. There is no
 weekly or nightly run of those separate release-only suites. GUI CI and GUI developer setup still
 run on matching PRs and their existing schedule, not on pushes. See
 [Releasing](releasing.md) for the release checklist.
+
+Changes to `gui/resources/BuiltinStrings/strings.*.toml` do not trigger
+`gui-dev-setup.yml` by themselves. GUI CI still runs the locale linters and the
+Classic and New UI tests that load the catalogues. The setup matrix still runs
+when a PR also changes a bootstrap or build input, such as the catalogue loader
+or a dependency lockfile, and on its existing schedule and manual dispatch.
 
 `gui-rust.yml` runs the Tauri Rust checks on the existing Rust PR paths or by
 manual dispatch. It also contains the callable installer matrix for GUI
