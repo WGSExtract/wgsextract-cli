@@ -26,6 +26,7 @@ _SETPGROUP = 0x0002
 _SETSIGDEF = 0x0004
 _SETSID = 0x0400
 _CLOEXEC_DEFAULT = 0x4000
+_C_INT_MAX = 2**31 - 1
 
 _ForkExec = Callable[..., int]
 _original: _ForkExec | None = None
@@ -211,6 +212,9 @@ def spawn_exec(*call: Any) -> int:
         or gids is not None
         or uid is not None
         or umask >= 0
+        # ctypes would silently truncate these; let the original raise its errors.
+        or not all(0 <= fd <= _C_INT_MAX for fd in fds_to_keep)
+        or not -1 <= process_group <= _C_INT_MAX
     ):
         return _original(*call)
     try:

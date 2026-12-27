@@ -187,6 +187,25 @@ def test_start_failures_raise_what_fork_raises(
     assert spawned == forked
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param({"pass_fds": (2**32 + 3,)}, id="pass-fds"),
+        pytest.param({"process_group": 2**32}, id="process-group"),
+    ],
+)
+def test_out_of_range_values_raise_what_fork_raises(
+    both: Callable[..., tuple[Any, Any]], options: dict[str, Any]
+) -> None:
+    def check() -> tuple[type[BaseException], tuple[Any, ...]]:
+        with pytest.raises((OverflowError, ValueError)) as caught:
+            subprocess.Popen(["/usr/bin/true"], **options)
+        return type(caught.value), caught.value.args
+
+    forked, spawned = both(check, fallback=True)
+    assert spawned == forked
+
+
 def test_options_posix_spawn_lacks_still_apply(
     both: Callable[..., tuple[Any, Any]],
     monkeypatch: pytest.MonkeyPatch,
