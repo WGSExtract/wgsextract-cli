@@ -194,6 +194,16 @@ individual PR's overrun.
 
 ## PR check routing
 
+On a ready PR, the four OS test lanes and optional-tool tests wait for the
+same run's selected static checks: changed-file lint and test smells, Ubuntu
+lint and type checks, CI policy, documentation freshness and Pages checks.
+The router can skip checks that don't apply. A failure or cancellation stops
+the test lanes from starting and fails `required` through the summary jobs.
+Rerunning failed jobs also reevaluates their dependent lanes on that same SHA.
+If a static check needs a code fix, expect to see test failures only after
+fixing it. Merge groups still run Ubuntu lint and queue smoke independently;
+they don't run the PR test matrix.
+
 | PR changes | Checks selected (in addition to routing and the secret scan) | Estimated runner-minutes/push |
 |---|---|---|
 | Any draft PR | No validation; API-only review request for eligible collaborators | 0 validation minutes |

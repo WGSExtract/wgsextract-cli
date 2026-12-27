@@ -235,7 +235,7 @@ def test_802_ready_gate_fails_for_missing_routing_or_failed_selected_checks(
 
 @LINUX_BASH
 @pytest.mark.parametrize(
-    ("routing_result", "routed", "ubuntu_result", "ready"),
+    ("routing_result", "routed", "lint_result", "ready"),
     [
         ("success", "true", "success", True),
         ("success", "", "success", False),
@@ -245,11 +245,12 @@ def test_802_ready_gate_fails_for_missing_routing_or_failed_selected_checks(
     ],
 )
 def test_802_queue_required_summary_accepts_its_small_matrix_but_not_missing_routing(
-    routing_result: str, routed: str, ubuntu_result: str, ready: bool
+    routing_result: str, routed: str, lint_result: str, ready: bool
 ) -> None:
     needs = {
         "changes": {"result": routing_result},
-        "ubuntu": {"result": ubuntu_result},
+        "ubuntu-lint": {"result": lint_result},
+        "ubuntu": {"result": "skipped"},
         "gitleaks": {"result": "success"},
         "ready-gate": {"result": "skipped"},
         **{
@@ -278,7 +279,8 @@ def test_1045_queue_required_rejects_failed_or_skipped_routed_smoke(
 ) -> None:
     needs = {
         "changes": {"result": "success"},
-        "ubuntu": {"result": "success"},
+        "ubuntu-lint": {"result": "success"},
+        "ubuntu": {"result": "skipped"},
         "queue-smoke": {"result": conclusion},
         "ready-gate": {"result": "skipped"},
     }
