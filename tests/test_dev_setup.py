@@ -299,6 +299,10 @@ def test_3112_hooks_use_local_tools_or_locked_pixi_not_path(tmp_path: Path) -> N
         assert result.returncode == status, result.stderr
         return result.stdout.splitlines()
 
+    (root / "pixi.lock").write_text("lock 1\n", encoding="utf-8")
+    for name in ("dev", "lint"):
+        marker = root / f".pixi/envs/{name}/conda-meta/pixi"
+        marker.write_text("environment 1\n", encoding="utf-8")
     tool(other, "ruff", "exit 80")
     tool(other, "pixi", "printf '%s\\n' pixi \"$@\"")
     tool(dev, "python", 'exec ruff "$@"')
@@ -317,6 +321,14 @@ def test_3112_hooks_use_local_tools_or_locked_pixi_not_path(tmp_path: Path) -> N
     manifest = tomllib.loads((root / "pixi.toml").read_text(encoding="utf-8"))
     tasks = manifest["feature"]["lint"]["tasks"]
     assert run("lint", "zizmor") == shlex.split(tasks["zizmor"])
+    # Pixi checks the environment again once the lock or the environment changes.
+    for changed in (root / "pixi.lock", root / ".pixi/envs/dev/conda-meta/pixi"):
+        changed.write_text("changed\n", encoding="utf-8")
+        tool(other, "pixi", "exit 9")
+        assert run("dev", "ruff", "check", status=9) == []
+        tool(other, "pixi", "printf '%s\\n' pixi \"$@\"")
+        assert run("dev", "ruff", "check") == [*fallback, "dev", "-x", "ruff", "check"]
+        assert run("dev", "ruff", "check", status=7) == ["local", "check"]
     tool(dev, "mypy", "exit 80")
     tool(dev, "python", "printf '%s\\n' python \"$@\"")
     assert run("dev", "typecheck-platforms") == shlex.split(

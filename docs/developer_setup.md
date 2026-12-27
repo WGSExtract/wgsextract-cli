@@ -57,8 +57,10 @@ use plain `git commit`; each hook runs with that worktree's locked dev tools,
 even if the worktree that installed the hooks is gone. The launcher looks for
 Pixi on `PATH` and then in its usual per-user install directory. Individual
 checks call the tools in that worktree's `.pixi/envs/dev` directly (`lint`
-for zizmor). If a tool is missing, the check uses `pixi run --locked` with
-the same environment instead of a system copy. Do not rerun
+for zizmor). If a tool is missing, or `pixi.lock`, `pixi.toml` or the installed
+environment changed since a check last passed through Pixi, the check uses
+`pixi run --locked` with the same environment instead, which updates it first.
+It never uses a system copy. Do not rerun
 `pre-commit install` for the commit hooks: it records the installer worktree's
 Python path again.
 
