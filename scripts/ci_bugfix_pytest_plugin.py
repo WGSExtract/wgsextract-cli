@@ -45,7 +45,7 @@ class _Completion:
     def pytest_collection_finish(self, session: pytest.Session) -> None:
         self.collected.update(item.nodeid for item in session.items)
 
-    @pytest.hookimpl(optionalhook=True)
+    @pytest.hookimpl(optionalhook=True)  # type: ignore[untyped-decorator, unused-ignore]
     def pytest_xdist_node_collection_finished(self, ids: Sequence[str]) -> None:
         self.collected.update(ids)
 
@@ -96,7 +96,7 @@ def _failed_in_body(item: pytest.Item, error: BaseException) -> bool:
     )
 
 
-@pytest.hookimpl(wrapper=True)
+@pytest.hookimpl(wrapper=True)  # type: ignore[untyped-decorator, unused-ignore]
 def pytest_runtest_makereport(
     item: pytest.Item, call: pytest.CallInfo[None]
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
