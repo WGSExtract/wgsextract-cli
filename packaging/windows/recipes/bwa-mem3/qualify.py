@@ -20,7 +20,7 @@ sys.path[:0] = [
 ]
 
 from bwa_smoke import limit_child_memory  # noqa: E402
-from mem3_records import check  # noqa: E402
+from mem3_records import check, check_index_paths  # noqa: E402
 from test_mem2_contig_start import _check, _inputs  # noqa: E402
 from windows_manifest import embed, verify_binary_unchanged  # noqa: E402
 
@@ -80,13 +80,14 @@ def qualify(build: Path, destination: Path, root: Path, arch: str) -> None:
             engine = binary.with_suffix(".engine.dll")
             shutil.copyfile(build / engine.name, engine)
     limit_child_memory(900)
-    check(stock, root / "pairs", compact)
+    control = check(stock, root / "pairs", compact)
     check_parallel_load(stock, root / "parallel")
     long = root / "référence-日本"
     while len(str(long.absolute())) <= 4200:
         long /= "long-path-" + "x" * 70
-    check(stock, long, compact)
-    ref, reads, expected = _inputs(root / "contig-start")
+    check_index_paths(control, check(stock, long, compact))
+    print("All index sidecars match on short and >4,200-character Unicode paths")
+    ref, reads, expected = _inputs(long / "contig-start")
     subprocess.run([stock, "index", ref], check=True, timeout=90)
     for binary, mode in ((stock, "--compat=bwa-mem2"), (compact, "--compat=bwa-mem")):
         result = subprocess.check_output([binary, "mem", mode, ref, reads], timeout=90)

@@ -3,6 +3,10 @@ name: Windows ARM64 qualification
 on:
   workflow_dispatch:
     inputs:
+      bwa_mem3_only:
+        description: Build and test only the unpublished ARM64 bwa-mem3 candidate
+        type: boolean
+        default: false
       calling_control_only:
         description: Run only the native Windows x64 public VCF control
         type: boolean
@@ -55,10 +59,10 @@ jobs:
           install: "false"
       - uses: ./.github/actions/setup-vcpkg-arm64
   calling-control:
-    if: github.event_name == 'workflow_dispatch' && inputs.calling_control_only
+    if: github.event_name == 'workflow_dispatch' && inputs.calling_control_only && !inputs.bwa_mem3_only
     uses: ./.github/workflows/windows_arm64_calling_control.yml
   changes:
-    if: github.event_name != 'schedule' && github.event.pull_request.draft != true && (github.event_name != 'workflow_dispatch' || !inputs.calling_control_only)
+    if: github.event_name != 'schedule' && github.event.pull_request.draft != true && (!inputs.calling_control_only || inputs.bwa_mem3_only)
     name: Windows ARM64 changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -82,7 +86,7 @@ jobs:
           python3 scripts/ci_changes.py --windows-arm64 --base HEAD^1 --head HEAD --output "$GITHUB_OUTPUT"
   # Runs once beside the package matrix, which would only repeat the same tests.
   native-tests:
-    if: github.event_name != 'schedule' && github.event.pull_request.draft != true && (github.event_name != 'workflow_dispatch' || !inputs.calling_control_only)
+    if: github.event_name != 'schedule' && github.event.pull_request.draft != true && !inputs.calling_control_only && !inputs.bwa_mem3_only
     name: Native Windows ARM64 tests
     runs-on: windows-11-arm
     timeout-minutes: 15
@@ -119,13 +123,15 @@ jobs:
           if-no-files-found: error
   qualify:
     needs: changes
-    if: github.event_name != 'schedule' && github.event.pull_request.draft != true && (github.event_name != 'workflow_dispatch' || !inputs.calling_control_only) && (github.event_name != 'pull_request' || needs.changes.outputs.build_packages == 'true')
+    if: needs.changes.outputs.build_packages == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        recipe: [python-source, bwa, minimap2, bwa-mem2, bwa-mem3, htslib, samblaster, samtools, bcftools, openjdk, fastp, curl, fastqc, haplogrep3, haplocheck, setuptools]
+        recipe: >-
+          ${{ fromJSON(inputs.bwa_mem3_only && '["bwa-mem3"]' ||
+          '["python-source","bwa","minimap2","bwa-mem2","bwa-mem3","htslib","samblaster","samtools","bcftools","openjdk","fastp","curl","fastqc","haplogrep3","haplocheck","setuptools"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -162,28 +168,39 @@ jobs:
           root: scratch/vcpkg
       - name: Package native components
         shell: pwsh
+        env:
+          RECIPE: ${{ matrix.recipe }}
         run: |
           pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
-            --recipe-dir "packaging/windows-arm64/recipes/${{ matrix.recipe }}" --target-platform win-arm64 `
+            --recipe-dir "packaging/windows-arm64/recipes/$env:RECIPE" --target-platform win-arm64 `
             --output-dir out/conda
           if ($LASTEXITCODE) { throw "ARM64 recipe failed" }
-          if ("${{ matrix.recipe }}" -eq "setuptools") {
+          if ($env:RECIPE -eq "setuptools") {
             $package = (Get-ChildItem out/conda/win-arm64/setuptools-*.conda).FullName
             python packaging/windows-arm64/add_setuptools_purl.py $package $package
             if ($LASTEXITCODE) { throw "Native setuptools package identity failed" }
           }
+      - name: Record the bwa-mem3 package checksum
+        if: matrix.recipe == 'bwa-mem3'
+        shell: pwsh
+        run: |
+          $output = "out/conda/win-arm64"
+          $package = Get-Item "$output/wgse-bwa-mem3-*.conda" -ErrorAction Stop
+          $sha = (Get-FileHash $package.FullName).Hash.ToLowerInvariant()
+          "$sha  $($package.Name)`n" | Set-Content "$output/SHA256SUMS" -Encoding ascii -NoNewline
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: windows-arm64-qualification-${{ matrix.recipe }}
           path: |
             out/conda/win-arm64/*.conda
+            out/conda/win-arm64/SHA256SUMS
             out/windows-arm64/
           if-no-files-found: error
 
   pipeline:
     needs: [changes, qualify]
-    if: always() && !cancelled() && github.event_name != 'schedule' && github.event.pull_request.draft != true && (github.event_name != 'workflow_dispatch' || !inputs.calling_control_only) && (github.event_name != 'pull_request' || needs.changes.outputs.build_packages == 'true') && needs.qualify.result != 'skipped'
+    if: always() && !cancelled() && github.event_name != 'schedule' && github.event.pull_request.draft != true && !inputs.calling_control_only && !inputs.bwa_mem3_only && (github.event_name != 'pull_request' || needs.changes.outputs.build_packages == 'true') && needs.qualify.result != 'skipped'
     runs-on: windows-11-arm
     timeout-minutes: 15
     steps:

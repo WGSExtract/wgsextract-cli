@@ -240,13 +240,33 @@ without AVX. The stock mapper dispatches AVX2 or AVX-512BW kernels on x64
 and NEON kernels on ARM64.
 The Windows builds accept files and standard input, not POSIX pipes,
 network URLs or the `shm` command. The recipe runs both mappers under a
-900 MiB process limit with Unicode paths longer than 4,200 characters,
-checks reference-start coordinates, parallel loading and index replacement,
-and compares 256 ordered SAM records, including rescued mates, against
-digests verified on macOS ARM64. To repeat the comparison, run
+900 MiB process limit. It checks that the index files on Unicode paths longer
+than 4,200 characters sit beside the reference and match the short-path
+index byte for byte. It also checks reference-start coordinates and index
+replacement on the long path, parallel loading on a short path, and 256
+ordered SAM records, including rescued mates. The expected record digests
+come from macOS ARM64 bwa-mem3; the two compatibility digests also match
+BWA 0.7.19-r1273 and BWA-MEM2 2.3 on the same inputs. To repeat the
+comparison, run
 `python packaging/windows/tests/mem3_records.py /path/to/wgse-bwa-mem3 out/mem3-records`
 with the macOS CPU build of `wgse-bwa-mem3` 0.4.2. Compact supports only
 `--compat=bwa-mem`.
+
+To build and test only these candidates on hosted runners, dispatch the
+workflows against the branch under test:
+
+```sh
+gh workflow run windows_tools.yml --ref <branch> -f bwa_mem3_only=true
+gh workflow run windows_arm64.yml --ref <branch> -f bwa_mem3_only=true
+```
+
+Download `candidate-windows-bwa-mem3` (x64) or
+`windows-arm64-qualification-bwa-mem3` (ARM64) for the package and its
+`SHA256SUMS` file. From the download directory, run `shasum -a 256 -c SHA256SUMS`
+on macOS or `sha256sum -c SHA256SUMS` on Linux. The x64 artifact also includes
+the MSYS2 package versions used by the build. These are build artifacts, not
+releases or default Pixi pins. The checksums identify the packages from one
+run; they do not assert that builds on updated runner images are byte-identical.
 
 ### wgse-bwa (Windows x86-64)
 

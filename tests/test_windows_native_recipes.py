@@ -193,3 +193,28 @@ def test_3058_wgse_bwa_source_builds_apply_the_path_patch_and_gate():
     assert "0003-length-sized-index-paths.patch" in cmake
     for script in ("packaging/wgse-bwa/build.sh", "scripts/macos-build/aligners.sh"):
         assert "native_paths.py" in (root / script).read_text(encoding="utf-8")
+
+
+def test_3073_mem3_path_gate_rejects_missing_or_changed_index_sidecars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(PACKAGING / "windows" / "tests"))
+    from mem3_records import check_index_paths
+
+    short = tmp_path / "short" / "ref.fa"
+    long = tmp_path / "référence-日本" / "ref.fa"
+    for ref in (short, long):
+        ref.parent.mkdir()
+        for suffix in (".amb", ".ann", ".pac", ".bwt.2bit.64"):
+            ref.with_name(ref.name + suffix).write_bytes(suffix.encode())
+
+    check_index_paths(short, long)
+
+    index = long.with_name(long.name + ".bwt.2bit.64")
+    index.write_bytes(b"changed")
+    with pytest.raises(AssertionError, match="Different .* index bytes"):
+        check_index_paths(short, long)
+
+    index.rename(tmp_path / index.name)
+    with pytest.raises(AssertionError, match="Missing .* sidecar beside"):
+        check_index_paths(short, long)
