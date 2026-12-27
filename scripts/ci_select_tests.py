@@ -687,6 +687,29 @@ def arm64_platform_relevant(paths: list[str]) -> bool:
     return False
 
 
+# Only in-process checks over source text, workflow data and synthetic reports.
+# CI_POLICY by itself is not enough: mixed modules and new tests stay native.
+LINUX_ONLY_CI_TESTS = frozenset(
+    {
+        "tests/test_ci_cache_prune.py",
+        "tests/test_ci_codeql_scope_policy.py",
+        "tests/test_ci_efficiency_report.py",
+        "tests/test_ci_efficiency_reporting.py",
+        "tests/test_ci_embedded_scripts.py",  # parses example commands, never runs them
+        "tests/test_ci_glimpse2.py",
+        "tests/test_ci_impact_symbols.py",
+        "tests/test_ci_native_upstream.py",
+        "tests/test_ci_release_gate.py",
+        "tests/test_ci_release_gate_reuse.py",
+        "tests/test_ci_shard_receipt.py",
+        "tests/test_ci_test_budget.py",
+        "tests/test_intel_macos_release_only.py",  # workflow matrix expressions
+        "tests/test_macos_runner_policy.py",  # runner labels in YAML
+        "tests/test_workflow_readiness.py",
+    }
+)
+
+
 def os_selection(
     paths: list[str],
     selection: list[str] | str,
@@ -697,8 +720,16 @@ def os_selection(
 ) -> dict[str, list[str] | str]:
     remote = bool(REMOTE_CERTIFICATION_INPUTS.intersection(paths))
     if cli:
+        # Ready routing expands broad fallbacks before this step. Leave "all"
+        # intact for full runs, and keep Ubuntu even without a ci-policy job.
+        native = selection
+        if isinstance(selection, list) and not LINUX_ONLY_CI_TESTS.isdisjoint(
+            selection
+        ):
+            linux_only = LINUX_ONLY_CI_TESTS & ci_policy_tests(repository)
+            native = [test for test in selection if test not in linux_only]
         result: dict[str, list[str] | str] = {
-            os: selection for os in OS_WORKFLOWS if os != "arm64"
+            os: selection if os == "ubuntu" else native for os in OS_WORKFLOWS
         }
         needs_arm64 = (
             selection == "all"
@@ -706,9 +737,7 @@ def os_selection(
             or arm64_platform_relevant(paths)
             or (isinstance(selection, list) and ARM64_IMPUTATION_TEST in selection)
         )
-        if needs_arm64:
-            result["arm64"] = selection
-        else:
+        if not needs_arm64:
             result["arm64"] = (
                 [REMOTE_CERTIFICATION_TEST]
                 if remote and target_exists(REMOTE_CERTIFICATION_TEST, repository)
