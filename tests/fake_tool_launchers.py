@@ -9,10 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from wgsextract_cli.core.windows_arm64 import windows_native_machine
-
-HOST_IS_WINDOWS = os.name == "nt"
-HOST_IS_WINDOWS_ARM64 = HOST_IS_WINDOWS and windows_native_machine() == 0xAA64
+from tests.native_launcher_session import HOST_IS_WINDOWS as HOST_IS_WINDOWS
+from tests.native_launcher_session import HOST_IS_WINDOWS_ARM64 as HOST_IS_WINDOWS_ARM64
 
 
 def require_bare_name_fakes() -> None:

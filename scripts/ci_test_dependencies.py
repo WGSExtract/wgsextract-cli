@@ -167,6 +167,10 @@ DOCS_ONLY_SCRIPTS = frozenset(
     }
 )
 EXPLICIT_TEST_INPUTS = {
+    # Go resolves the launcher package's imports and module files outside its cwd.
+    "daemon/internal/winjob/**": ("tests/native_python_launcher.py",),
+    "daemon/go.mod": ("tests/native_python_launcher.py",),
+    "daemon/go.sum": ("tests/native_python_launcher.py",),
     # The driver is imported inside Python source passed to a separate process.
     "scripts/longrun.py": ("tests/test_longrun.py",),
     # Keep subprocess builders and indirect parametrized fetch calls visible.
