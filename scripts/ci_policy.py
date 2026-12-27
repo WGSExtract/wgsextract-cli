@@ -23,6 +23,7 @@ TEST_ID = re.compile(
 BAD = {"failure", "cancelled", "timed_out", "startup_failure"}
 ROUTED_MAIN = {
     "ubuntu": "ubuntu_ci.yml",
+    "ubuntu-lint": "ubuntu_ci.yml",
     "macos": "macos_ci.yml",
     "windows": "windows_ci.yml",
     "arm64": "linux_arm64.yml",

@@ -701,6 +701,8 @@ def test_1929_trusted_mac_certification_replaces_only_the_regular_hosted_lane(
             "needs.changes.outputs.macos_arm64": macos_arm64,
             "needs.changes.outputs.macos_tests": '["tests/test_table_writer.py"]',
             "needs.changes.result": "success",
+            "needs.*.result": ("success", "skipped"),
+            "cancelled()": False,
             "true": True,
         },
     )
@@ -997,6 +999,97 @@ def test_949_required_waits_for_area_gate_without_a_dependency_cycle() -> None:
     assert "EVENT_NAME: ${{ github.event_name }}" in required
 
 
+@pytest.mark.parametrize(
+    ("event", "static_result", "runs"),
+    [
+        ("pull_request", "success", True),
+        ("pull_request", "skipped", True),
+        ("pull_request", "failure", False),
+        ("pull_request", "cancelled", False),
+        ("merge_group", "success", False),
+    ],
+)
+def test_3112_selected_pr_lanes_wait_for_static_checks(
+    event: str, static_result: str, runs: bool
+) -> None:
+    jobs = _load_yaml(WORKFLOWS / "pr_ci.yml", base=False)["jobs"]
+    static = {"python-lint", "ubuntu-lint", "ci-policy", "docs", "pages"}
+    lanes = {"ubuntu", "windows", "macos", "arm64", "optional-tools"}
+    assert static | lanes <= set(jobs["ready-gate"]["needs"])
+    assert static <= set(jobs["required"]["needs"])
+    for lane in lanes:
+        job = jobs[lane]
+        assert static | {"changes"} <= set(job["needs"])
+        # Without a status function, Actions implicitly requires success()
+        # and even one path-skipped dependency suppresses the lane.
+        assert "!cancelled()" in top_level_conjuncts(job["if"])
+        condition = render_workflow_expressions(
+            "${{ " + job["if"] + " }}",
+            {
+                "github.event_name": event,
+                "github.event.pull_request.draft": False,
+                "cancelled()": False,
+                "needs.changes.result": "success",
+                "needs.*.result": ("success", static_result),
+                "needs.changes.outputs.test_certified": "false",
+                "needs.changes.outputs.macos_arm64": "false",
+                "needs.changes.outputs.linux_arm64": "false",
+                "needs.changes.outputs.windows_x64": "false",
+                "needs.changes.outputs.optional_tests": "all",
+                f"needs.changes.outputs.{lane}_tests": "all",
+                "true": True,
+            },
+        )
+        assert condition == str(runs), lane
+
+
+def test_3112_ubuntu_lint_runs_once_before_pr_tests_and_independently_on_queue() -> (
+    None
+):
+    jobs = _load_yaml(WORKFLOWS / "pr_ci.yml", base=False)["jobs"]
+    lint = jobs["ubuntu-lint"]
+    assert lint["needs"] == "changes"
+    assert lint["uses"] == jobs["ubuntu"]["uses"] == "./.github/workflows/ubuntu_ci.yml"
+    assert lint["with"]["tests"] == "[]"
+    assert (
+        jobs["ubuntu"]["with"]["tests"] == "${{ needs.changes.outputs.ubuntu_tests }}"
+    )
+    for event, tests, ci, runners, runs in (
+        ("pull_request", "all", "false", "[]", True),
+        ("pull_request", "[]", "true", "[]", True),
+        ("pull_request", "[]", "false", "[]", False),
+        ("merge_group", "[]", "false", '["ubuntu-latest"]', True),
+    ):
+        assert (
+            matches_workflow_condition(
+                lint["if"],
+                {
+                    "github.event_name": event,
+                    "github.event.pull_request.draft": False,
+                    "needs.changes.result": "success",
+                    "needs.changes.outputs.ubuntu_tests": tests,
+                    "needs.changes.outputs.ci": ci,
+                    "needs.changes.outputs.queue_runners": runners,
+                    "true": True,
+                },
+            )
+            == runs
+        )
+    ubuntu = _load_yaml(WORKFLOWS / "ubuntu_ci.yml", base=False)
+    for caller, runs in ((lint, True), (jobs["ubuntu"], False)):
+        assert (
+            matches_workflow_condition(
+                ubuntu["jobs"]["lint"]["if"].removeprefix("${{").removesuffix("}}"),
+                {
+                    "cancelled()": False,
+                    "inputs.optional-tools-only": False,
+                    "inputs.pr-tests-only": caller["with"].get("pr-tests-only", False),
+                },
+            )
+            == runs
+        )
+
+
 def test_optional_tools_run_only_for_uncertified_pull_requests() -> None:
     pr = _workflow_text(WORKFLOWS / "pr_ci.yml")
     optional_pr = pr.split("\n  optional-tools:\n", 1)[1].split("\n  ubuntu:", 1)[0]
@@ -1006,9 +1099,11 @@ def test_optional_tools_run_only_for_uncertified_pull_requests() -> None:
 
 def test_queue_smoke_cannot_invoke_the_hosted_pr_os_suites() -> None:
     pr = _workflow_text(WORKFLOWS / "pr_ci.yml")
-    for lane in ("windows", "macos", "arm64"):
-        condition = pr.split(f"\n  {lane}:\n", 1)[1].splitlines()[1]
-        assert "'pull_request'" in condition or "!= 'merge_group'" in condition
+    jobs = _load_yaml(WORKFLOWS / "pr_ci.yml", base=False)["jobs"]
+    for lane in ("ubuntu", "windows", "macos", "arm64"):
+        assert "github.event_name == 'pull_request'" in top_level_conjuncts(
+            jobs[lane]["if"]
+        )
     queue = pr.split("\n  queue-smoke:\n", 1)[1].split("\n  #", 1)[0]
     assert "fromJSON(needs.changes.outputs.queue_runners)" in queue
     assert "--collect-only" in queue

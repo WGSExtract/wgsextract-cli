@@ -109,11 +109,21 @@ def test_non_pytest_main_failure_names_job_step_error_and_commit_in_bug() -> Non
     assert api.run["head_sha"] in bug["body"]
 
 
-def test_matching_non_pytest_pr_failure_is_not_retried_as_a_flake() -> None:
+@pytest.mark.parametrize("area_lint", [False, True])
+def test_matching_non_pytest_pr_failure_is_not_retried_as_a_flake(
+    area_lint: bool,
+) -> None:
     api = ReplayGitHub()
     lint_failure(api)
     api.main = dict(api.run, id=200, head_branch="main", event="push")
     api.main_jobs = copy.deepcopy(api.jobs[1])
+    if area_lint:
+        api.run.update(
+            name="PR area checks / synchronize / ready",
+            path=".github/workflows/pr_ci.yml",
+        )
+        api.jobs[1][0]["name"] = "ubuntu-lint / lint"
+        api.main_by_workflow["ubuntu_ci.yml"] = api.main
     assert Observer(api).process(api.run, rerun_tests=True) == 2
     assert api.retried == []
 
