@@ -255,9 +255,11 @@ def test_multiqc_combines_mates_without_changing_fastqc_reports(
 
 @needs_tools("fastqc", "multiqc")
 def test_fastqc_reports_both_mates_and_merges_them_when_asked(
-    tmp_path, capsys, paired_fastqc
+    tmp_path, capsys, monkeypatch, paired_fastqc
 ):
     """#825: the app's FastQC button ran a wrapper for R2 and MultiQC."""
+    from wgsextract_cli.commands.qc import commands
+
     argv, reports, metrics = paired_fastqc
     assert metrics["total_sequences"] == 10
     assert metrics["r2_total_sequences"] == 10
@@ -266,6 +268,23 @@ def test_fastqc_reports_both_mates_and_merges_them_when_asked(
     outdir = tmp_path / "out"
     outdir.mkdir()
     (outdir / "multiqc_report.html").write_text("an earlier report", encoding="utf-8")
+    run_command = commands.run_command
+
+    def replay_fastqc(cmd, *args, **kwargs):
+        if cmd[0] != "fastqc":
+            return run_command(cmd, *args, **kwargs)
+        stage_at = cmd.index("--outdir") + 1
+        stage = Path(cmd[stage_at])
+        # Reuse the real FastQC reports generated above, but only for the reads
+        # the CLI passes to the tool on this run.
+        for read in cmd[stage_at + 1 :]:
+            stem = f"{Path(read).stem}_fastqc"
+            for extension in (".html", ".zip"):
+                name = stem + extension
+                shutil.copyfile(reports / name, stage / name)
+        return None
+
+    monkeypatch.setattr(commands, "run_command", replay_fastqc)
     main(["--json", "qc", "fastqc", *argv, "--outdir", str(outdir), "--multiqc"])
     result = json.loads(capsys.readouterr().out)
     assert sorted(o["role"] for o in result["outputs"]).count("fastqc_report_zip") == 2
