@@ -7,6 +7,7 @@ from typing import NamedTuple, cast
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_facts import header_samples, read_header
 from wgsextract_cli.core.errors import CodedError, ErrorCode
+from wgsextract_cli.core.input_kinds import detect_input_kind
 from wgsextract_cli.core.paths import is_cloud_offline, is_reparse_link
 from wgsextract_cli.core.quick_sex import (
     MULTISAMPLE_REASON,
@@ -147,6 +148,7 @@ def y_lineage_diagnostic(
     evidence, _ = file_sex(
         path,
         ref=ref,
+        raw=detect_input_kind(path) == "microarray",
         workspace=workspace,
         record=record,
         outdir=outdir,

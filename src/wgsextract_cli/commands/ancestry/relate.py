@@ -30,7 +30,7 @@ from wgsextract_cli.api._platform_support import (
 )
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
-from wgsextract_cli.commands.ancestry import _relate_vcf
+from wgsextract_cli.commands.ancestry import _relate_segments, _relate_vcf
 from wgsextract_cli.commands.ancestry._cfasta_relate import (
     cfasta_header_and_sample,
     prepare_cfasta_somalier_vcf,
@@ -132,6 +132,8 @@ class Input:
     unnamed: bool = False
     sketches: list[Path] = field(default_factory=list)
     coverage: list[_relate_vcf.Coverage] = field(default_factory=list)
+    # A VCF's calls at the sites, as prepared for its sketch.
+    prepared: str | None = None
 
 
 @dataclass
@@ -296,6 +298,7 @@ def _extract(item: Input, sites: str, ref: str | None, work: Path) -> list[Path]
         source, item.coverage = _relate_vcf.prepare(
             item.path, item.header, sites, folder, item.names
         )
+        item.prepared = source
     elif item.kind == "cfasta":
         source, item.coverage = prepare_cfasta_somalier_vcf(
             item.path, sites, folder, item.names[0]
@@ -708,20 +711,30 @@ def run_relate(params: AncestryRelateParams) -> None:
     verify_paths_exist({f"input {i}": p for i, p in enumerate(paths, start=1)})
     sites = expand_path(params.sites) if params.sites else None
     ped = expand_path(params.ped) if params.ped else None
-    verify_paths_exist({k: v for k, v in (("--sites", sites), ("--ped", ped)) if v})
+    segment_sites = expand_path(params.segment_sites) if params.segment_sites else None
+    optional = (("--sites", sites), ("--ped", ped), ("--segment-sites", segment_sites))
+    verify_paths_exist({k: v for k, v in optional if v})
     if params.ancestry and sites:
         raise UsageError(
             "--ancestry compares with 1000 Genomes sketches of somalier's own "
             "sites; it can't use --sites."
         )
     verify_dependencies([SOMALIER, "samtools", "bcftools"])
+    thresholds = params.segment_thresholds()
+    if thresholds is not None:
+        verify_dependencies(["bgzip", "tabix"])
     check_format(params.table_format)
     log_dependency_info([SOMALIER])
     items = _read_inputs(paths)
-    if params.require_pair and sum(len(item.names) for item in items) < 2:
+    if (params.require_pair or params.segments) and sum(
+        len(item.names) for item in items
+    ) < 2:
         raise UsageError("Relatedness comparison needs at least two samples.")
     threads = int(get_resource_threads(params.threads))
     ped_rows = read_pedigree(ped) if ped else None
+    panel = _relate_segments.load_panel(Path(segment_sites)) if segment_sites else None
+    # Both uses of one file read each VCF's calls there once.
+    reuse = bool(sites and segment_sites and os.path.samefile(sites, segment_sites))
     outdir = (
         Path(expand_path(params.outdir)) if params.outdir else params.default_outdir()
     )
@@ -749,6 +762,8 @@ def run_relate(params: AncestryRelateParams) -> None:
         result.add_input(path)
     result.add_input(sites, "sites")
     result.add_input(ped, "pedigree")
+    if not reuse:
+        result.add_input(segment_sites, "segment_sites")
     records = params.pedigree_records
     expected_pairs: set[frozenset[str]] = set()
     if records:
@@ -763,6 +778,11 @@ def run_relate(params: AncestryRelateParams) -> None:
             sites = _relate_vcf.canonical_sites(sites, work)
         _sketch_inputs(items, params, reflib, work, threads, sites)
         _warn_partial_vcfs(items)
+        segment_calls = (
+            _relate_segments.read_samples(items, panel, work, reuse=reuse)
+            if panel is not None
+            else {}
+        )
         published = _publish(items, outdir / "somalier")
         # Every build's sites file lists the same SNPs and allele frequencies.
         relate_sites = sites or str(
@@ -824,6 +844,14 @@ def run_relate(params: AncestryRelateParams) -> None:
         )
     uncertain = {s.name for s in samples if s.called_only}
     pairs = [_check_pair(row, uncertain) for row in pair_rows]
+    pair_names = [(p.a, p.b) for p in pairs]
+    pair_segments = (
+        _relate_segments.compare_pairs(
+            pair_names, segment_calls, panel, thresholds, outdir
+        )
+        if panel is not None and thresholds is not None
+        else None
+    )
 
     fmt = params.table_format
     metadata = provenance(paths, sorted_by="input order")
@@ -832,7 +860,14 @@ def run_relate(params: AncestryRelateParams) -> None:
     write_table(
         samples_path, SAMPLES_TABLE, map(_sample_row, samples), fmt, metadata=metadata
     )
-    write_table(pairs_path, PAIRS_TABLE, map(_pair_row, pairs), fmt, metadata=metadata)
+    pair_columns: tuple[Column, ...] = PAIRS_TABLE
+    rows = [_pair_row(pair) for pair in pairs]
+    if pair_segments is not None:
+        pair_columns += _relate_segments.SEGMENT_COLUMNS
+        rows = [
+            row + found.row() for row, found in zip(rows, pair_segments, strict=True)
+        ]
+    write_table(pairs_path, pair_columns, rows, fmt, metadata=metadata)
     related = sum(1 for p in pairs if p.relationship not in UNRELATED)
     flagged = sum(1 for p in pairs if p.flagged)
     result.add_output(samples_path, "relate_samples", metrics={"rows": len(samples)})
@@ -850,6 +885,11 @@ def run_relate(params: AncestryRelateParams) -> None:
         flagged_pairs=flagged,
     )
     _print_summary(samples, pairs)
+    if pair_segments is not None:
+        result.add_metrics(
+            segment_pairs=sum(1 for p in pair_segments if p.saved is not None)
+        )
+        _relate_segments.print_segments(pair_names, pair_segments)
 
 
 def _print_summary(samples: list[Sample], pairs: list[Pair]) -> None:

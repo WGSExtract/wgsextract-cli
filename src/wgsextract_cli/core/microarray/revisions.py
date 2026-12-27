@@ -72,6 +72,13 @@ _BUILD_CUES = (
         ),
     ),
 )
+# Broader than the cues above, to notice a header that names several builds.
+_BUILD_MENTION = re.compile(
+    r"\b(?:(?:build|GRCh|NCBI)[\s:=_-]*(?P<number>3[678])|hg(?P<ucsc>18|19|38))\b"
+    r"|(?P<t2t>\bCHM13|\bhs1\b)",
+    re.I,
+)
+_URL = re.compile(r"\bhttps?://\S+", re.I)
 _CHIP_CUES = (
     re.compile(r"array version:?\s*([A-Za-z0-9._-]+)", re.I),
     re.compile(r"##chip=\s*([A-Za-z0-9._-]+)", re.I),
@@ -257,6 +264,34 @@ def read_raw_bytes(path: Path, *, limit: int | None = None) -> bytes:
 def declared_raw_build(header: str) -> str | None:
     """Return only the assembly explicitly stated in the kit header."""
     return _first(_BUILD_CUES, header)
+
+
+def header_builds(header: Sequence[str]) -> set[str]:
+    """Every assembly the header names (hg18, hg19, hg38 or t2t), ignoring links."""
+    return {
+        "t2t"
+        if match["t2t"]
+        else f"hg{match['ucsc']}"
+        if match["ucsc"]
+        else {"36": "hg18", "37": "hg19", "38": "hg38"}[match["number"]]
+        for match in _BUILD_MENTION.finditer(_URL.sub("", "\n".join(header)))
+    }
+
+
+def file_declared_build(path: Path) -> str | None:
+    """The assembly a raw-data file's header states; None if absent or unreadable."""
+    try:
+        lines = decode_text(read_raw_bytes(path)).splitlines()
+    except (
+        OSError,
+        EOFError,
+        UnicodeDecodeError,
+        zlib.error,
+        zipfile.BadZipFile,
+        WGSExtractError,
+    ):
+        return None
+    return declared_raw_build("\n".join(line for line in lines if line[:1] == "#"))
 
 
 def read_raw_export(path: str | Path) -> RawExport:

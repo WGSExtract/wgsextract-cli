@@ -1206,6 +1206,8 @@ def _ancestry_relate_paths(params: AncestryRelateParams) -> Iterator[tuple[str, 
             yield "ref", needed[name]
     else:
         yield "sites", Path(expand_path(filled.sites))
+    if filled.segment_sites is not None:
+        yield "segment_sites", Path(expand_path(filled.segment_sites))
     ancestry = filled.ancestry
     if ancestry is None:
         ancestry = (

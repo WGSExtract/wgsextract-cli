@@ -286,6 +286,40 @@ def test_exact_fingerprint_wins_header_and_rejects_explicit_conflict(
         checked_source_build(parsed, "38", ())
 
 
+@pytest.mark.parametrize(
+    "second", ["build 38", "Genome build: 38", "hg38", "T2T-CHM13v2.0"]
+)
+def test_conflicting_header_builds_need_a_coordinate_fingerprint(
+    tmp_path: Path, second: str
+) -> None:
+    from wgsextract_cli.core.microarray.revisions import Candidate, load_catalogue
+
+    header = f"# reference human assembly build 37\n# {second}\n"
+    parsed = parse_raw_file(_raw(tmp_path, f"{header}rs1\t1\t1\tAG\n"))
+    for given in (None, "37"):
+        with pytest.raises(UsageError, match="more than one genome build"):
+            checked_source_build(parsed, given, ())
+    revision = replace(load_catalogue()[0], build="GRCh37", template=None)
+    exact = replace(
+        parsed.detection,
+        candidates=(Candidate(revision, 1.0, True, "exact"),),
+        ambiguous=False,
+    )
+    assert checked_source_build(replace(parsed, detection=exact), None, ()) == (
+        "hg19",
+        "exact coordinate fingerprint",
+    )
+
+
+def test_one_build_named_several_ways_is_not_a_conflict(tmp_path: Path) -> None:
+    header = (
+        "# reference human assembly build 37 (GRCh37, hg19)\n"
+        "# https://example.org/map_search.cgi?taxid=9606&build=36\n"
+    )
+    parsed = parse_raw_file(_raw(tmp_path, f"{header}rs1\t1\t1\tAG\n"))
+    assert checked_source_build(parsed, None, ()) == ("hg19", "file header")
+
+
 def test_small_template_overlap_does_not_claim_build_verification(
     tmp_path: Path,
 ) -> None:

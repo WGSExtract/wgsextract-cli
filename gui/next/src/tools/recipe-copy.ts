@@ -222,6 +222,9 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   svd_prefix: ["next.data.recipe.local-marker-model", "next.data.recipe.choose-a-custom-verifybamid2-resource-prefix"],
   table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-a-plain-text-tsv-or"],
   tandem_repeats: ["next.data.recipe.tandem-repeat-intervals-bed", "next.data.recipe.add-a-local-tandem-repeat-bed"],
+  segment_block_size: ["next.data.field.segments-block-size", "next.data.field.relate-segment-block-size-help"],
+  segments: ["next.data.field.relate-segments", "next.data.field.relate-segments-help"],
+  segment_sites: ["next.data.field.relate-segment-sites", "next.data.field.relate-segment-sites-help"],
   to_table: [
     "next.data.recipe.also-export-a-searchable-variant-table",
     "next.data.recipe.save-both-a-variant-table-and",

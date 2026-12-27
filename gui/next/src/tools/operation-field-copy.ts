@@ -385,6 +385,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     tree: ["next.data.recipe.reference-tree", "next.data.field.mt-tree-help"],
   },
   "lineage/y": {
+    cross_check: ["next.data.field.y-cross-check", "next.data.field.y-cross-check-help"],
     base_quality: ["next.data.field.base-quality", "next.data.field.y-base-quality-help"],
     min_reads: ["next.data.recipe.minimum-supporting-reads", "next.data.field.y-min-reads-help"],
   },
