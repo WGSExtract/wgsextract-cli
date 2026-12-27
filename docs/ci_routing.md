@@ -379,9 +379,11 @@ it.
     disposable head and parent worktrees. Everything in these folders is replayed
     with them, so changed test data can't pass for the fix. Stricter than under
     `tests/`: a red needs a failed assertion (`assert`, `self.assert…`,
-    `self.fail` or `pytest.raises`) in the test itself, in a run that reached its
-    end. Setup failures and any other exception, such as an `AttributeError` for
-    a name the fix adds, don't count. To prove a crash fix, catch the exception
+    `self.fail` or `pytest.raises`) made by the test function or a helper in its
+    folder, in a run that reached its end. Assertions in setup, teardown or
+    product code and any other exception, such as an `AttributeError` for a name
+    the fix adds, don't count, and neither does a test that also failed that way.
+    To prove a crash fix, catch the exception
     in the test and report it with `self.fail`. Python tests in other folders
     aren't replayed, because they need tools this job doesn't install.
   After running the selected tests on head, the job overlays head's `tests/`,
@@ -396,6 +398,11 @@ it.
   times out after 20 minutes.
   Policy code comes from the merge commit's base when it supports the required
   interface. The PR copy only bootstraps the rollout from the advisory base.
+- **Stopped pytest runs:** a small pytest plugin
+  (`scripts/ci_bugfix_pytest_plugin.py`) records whether every collected test
+  finished. If pytest crashes or stops early on the parent, with any exit code,
+  the check fails: results from before the stop don't count, and no other test
+  suite can replace them.
 - **Verdict:** `red-green` requires a passing head run and a matching test
   case that failed on the parent. A collection, import, hook, launch or preview
   error alone does not count, even in the matching module or file. No selected

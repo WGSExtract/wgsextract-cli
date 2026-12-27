@@ -9,7 +9,7 @@ import pytest
 
 from scripts import ci_bugfix_red_green as bugfix_mod
 from scripts.ci_bugfix_red_green import main as bugfix_main
-from scripts.ci_bugfix_red_green import verify_red_green
+from scripts.ci_bugfix_red_green import touched_nodes_in_module, verify_red_green
 from scripts.ci_bugfix_verdict import RedGreenVerdict, VerdictClass
 
 CI_POLICY = True
@@ -17,8 +17,20 @@ CI_POLICY = True
 # Sandbox paths, not inputs in the checkout used by test selection.
 TOOL = "/".join(("gui", "tools", "calc.py"))
 TESTS = "/".join(("gui", "tools", "tests"))
-BUG = "def add(a, b):\n    return a - b\n"
-FIX = "def add(a, b):\n    return a + b\n"
+BUG = """def add(a, b):
+    return a - b
+
+
+def check():
+    raise AssertionError("internal")
+"""
+FIX = """def add(a, b):
+    return a + b
+
+
+def check():
+    pass
+"""
 OLD_TEST = """import unittest
 
 from tools.calc import add
@@ -92,6 +104,169 @@ def test_3047_tool_test_that_reproduces_the_bug_is_red_green(tmp_path: Path) -> 
     assert len(listed.splitlines()) == 1
 
 
+def test_3047_assertions_made_for_the_tool_test_body_count(tmp_path: Path) -> None:
+    repo, base = _repo(tmp_path)
+    source = f"""import unittest
+from contextlib import contextmanager
+from unittest.mock import Mock, patch
+
+import pytest
+
+from tools import calc
+
+
+def check(total):
+    assert total == 5
+
+
+@contextmanager
+def checked():
+    yield
+    assert calc.add(2, 3) == 5
+
+
+class BugTests(unittest.TestCase):
+    def test_helper(self):
+        check(calc.add(2, 3))
+
+    def test_context(self):
+        with checked():
+            pass
+
+    @patch("os.getcwd")
+    def test_patched(self, _getcwd):
+        {ASSERT_SUM}
+
+    def test_mock(self):
+        seen = Mock()
+        seen(calc.add(2, 3))
+        seen.assert_called_once_with(5)
+
+    def test_subtest(self):
+        for total in (5, 6):
+            with self.subTest(total=total):
+                self.assertEqual(calc.add(total, 0), total)
+                self.assertEqual(calc.add(total, 1), total + 1)
+
+    def test_raises(self):
+        with self.assertRaises(ZeroDivisionError):
+            1 / (calc.add(2, 3) - 5)
+
+
+def test_pytest_raises():
+    with pytest.raises(ZeroDivisionError):
+        1 / (calc.add(2, 3) - 5)
+"""
+    head = _commit(repo, {TOOL: FIX, f"{TESTS}/test_bug.py": source})
+
+    verdict = verify_red_green(repo=repo, base=base, head=head, bug_issues=[1])
+
+    names = ("context", "helper", "mock", "patched", "raises", "subtest")
+    assert verdict.red_tests == (
+        "gui.tools.tests.test_bug::test_pytest_raises",
+        *(f"gui.tools.tests.test_bug.BugTests::test_{name}" for name in names),
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "stop"),
+    [
+        ("pass", "pytest.exit('stopped', returncode=2)"),
+        ("pass", "pytest.exit('stopped', returncode=1)"),
+        ("pass", "pytest.exit('stopped', returncode=0)"),
+        ("pass", "os._exit(0)"),
+        ("pass", "request.session.shouldfail = 'stopped'"),
+        # Stopped before the first test, after an ordinary import error in another file.
+        ("pytest.exit('stopped', returncode=1)", "pass"),
+    ],
+)
+def test_3047_tool_red_never_excuses_a_python_parent_run_that_stopped_early(
+    tmp_path: Path, before: str, stop: str
+) -> None:
+    repo, _ = _repo(tmp_path)
+    demo = "src/demo.py"
+    base = _commit(repo, {demo: "STOP = True\n"})
+    head = _commit(
+        repo,
+        {
+            TOOL: FIX,
+            demo: "STOP = False\nADDED = 1\n",
+            "tests/test_added.py": (
+                "from demo import ADDED\n\n\ndef test_added():\n    assert ADDED\n"
+            ),
+            f"{TESTS}/test_bug.py": _new_test(ASSERT_SUM),
+            "tests/conftest.py": (
+                "import demo\nimport pytest\n\n\n"
+                "def pytest_collection_finish():\n"
+                f"    if demo.STOP:\n        {before}\n"
+            ),
+            "tests/test_new.py": (
+                "import os\n\nimport demo\nimport pytest\n\n\n"
+                "def test_first():\n    assert os and pytest\n\n\n"
+                f"def test_second(request):\n    if demo.STOP:\n        {stop}\n\n\n"
+                "def test_third():\n    pass\n"
+            ),
+        },
+    )
+
+    verdict = verify_red_green(repo=repo, base=base, head=head, bug_issues=[1])
+
+    assert (verdict.classification, verdict.passed) == ("parent-error", False), verdict
+
+
+def test_3047_editing_a_base_class_test_replays_its_subclasses(tmp_path: Path) -> None:
+    repo, _ = _repo(tmp_path)
+    before = """import unittest
+
+from tools import calc
+
+
+class BaseCases(unittest.TestCase):
+    right = 0
+
+    def test_result(self):
+        self.assertTrue(calc)
+
+
+class AlternateCases(BaseCases):
+    right = 3
+"""
+    path = f"{TESTS}/test_cases.py"
+    base = _commit(repo, {path: before})
+    after = before.replace(
+        "assertTrue(calc)", "assertEqual(calc.add(2, self.right), 2 + self.right)"
+    )
+    head = _commit(repo, {TOOL: FIX, path: after})
+
+    verdict = verify_red_green(repo=repo, base=base, head=head, bug_issues=[1])
+
+    assert verdict.red_tests == (
+        "gui.tools.tests.test_cases.AlternateCases::test_result",
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra", "target"),
+    [
+        ("", "::Cases::test_a"),
+        ("class Other(Cases):\n    pass\n", ""),
+        ("Alias = Cases\n", ""),
+        ("def make():\n    return type('Made', (Cases,), {})\n", ""),
+    ],
+)
+def test_3047_class_used_elsewhere_in_its_module_replays_whole_module(
+    extra: str, target: str
+) -> None:
+    source = (
+        "class Cases(unittest.TestCase):\n"
+        "    def test_a(self):\n        super(Cases, self)\n\n"
+        "    def test_b(self):\n        pass\n\n\n"
+    )
+    path = "tests/test_x.py"
+
+    assert touched_nodes_in_module(path, source + extra, {3}) == [path + target]
+
+
 @pytest.mark.parametrize(
     ("files", "classification", "detail"),
     [
@@ -115,7 +290,7 @@ def test_3047_tool_test_that_reproduces_the_bug_is_red_green(tmp_path: Path) -> 
                 f"{TESTS}/test_bug.py": _new_test("self.assertEqual(calc.ADDED, 5)"),
             },
             "parent-error",
-            "no assertion failed: AttributeError",
+            "no assertion failed in the test body: AttributeError",
             id="needs-a-new-name",
         ),
         pytest.param(
@@ -137,7 +312,7 @@ def test_3047_tool_test_that_reproduces_the_bug_is_red_green(tmp_path: Path) -> 
                 )
             },
             "parent-error",
-            "no assertion failed: RuntimeError",
+            "no assertion failed in the test body: RuntimeError",
             id="crashes-instead-of-failing-an-assertion",
         ),
         pytest.param(
@@ -147,8 +322,46 @@ def test_3047_tool_test_that_reproduces_the_bug_is_red_green(tmp_path: Path) -> 
                 "        assert calc.add(2, 3) == 5\n"
             },
             "parent-error",
-            "setup",
+            "no assertion failed in the test body: failed on setup",
+            id="fails-in-class-setup",
+        ),
+        pytest.param(
+            {
+                f"{TESTS}/test_bug.py": _new_test("pass")
+                + f"\n    def setUp(self):\n        {ASSERT_SUM}\n"
+            },
+            "parent-error",
+            "no assertion failed in the test body: AssertionError",
             id="fails-in-setup",
+        ),
+        pytest.param(
+            {
+                f"{TESTS}/test_bug.py": _new_test("pass")
+                + f"\n    def tearDown(self):\n        {ASSERT_SUM}\n"
+            },
+            "parent-error",
+            "no assertion failed in the test body: AssertionError",
+            id="fails-in-teardown",
+        ),
+        pytest.param(
+            {
+                TOOL: FIX + "\n\nADDED = 5\n",
+                f"{TESTS}/test_bug.py": _new_test(
+                    "seen = []",
+                    "with self.subTest('new name'):",
+                    "    seen.append(calc.ADDED)",
+                    "self.assertEqual(seen, [5])",
+                ),
+            },
+            "parent-error",
+            "no assertion failed in the test body",
+            id="assertion-after-a-crashed-subtest",
+        ),
+        pytest.param(
+            {f"{TESTS}/test_bug.py": _new_test("calc.check()")},
+            "parent-error",
+            "no assertion failed in the test body: AssertionError: internal",
+            id="product-assertion",
         ),
         pytest.param(
             {
@@ -178,16 +391,13 @@ def test_3047_tool_test_that_reproduces_the_bug_is_red_green(tmp_path: Path) -> 
         ),
         pytest.param(
             {
-                f"{TESTS}/test_bug.py": _new_test(
-                    "with self.subTest('fails'):",
-                    f"    {ASSERT_SUM}",
-                    "if calc.add(2, 3) != 5:",
-                    "    pytest.exit('stopped')",
-                    imports="import pytest\n",
-                )
+                # The exit code is the one for an ordinary failed run.
+                f"{TESTS}/test_bug.py": _new_test(ASSERT_SUM, imports="import pytest\n")
+                + "\n\ndef test_stop():\n    if calc.add(2, 3) != 5:\n"
+                "        pytest.exit('stopped', returncode=1)\n"
             },
             "parent-error",
-            "pytest stopped early with exit 2",
+            "pytest stopped early with exit 1",
             id="stops-pytest-after-failing",
         ),
         pytest.param(
@@ -197,7 +407,7 @@ def test_3047_tool_test_that_reproduces_the_bug_is_red_green(tmp_path: Path) -> 
                 )
             },
             "parent-error",
-            "before running any test",
+            "pytest died without finishing (exit 1)",
             id="kills-the-test-process",
         ),
         pytest.param(

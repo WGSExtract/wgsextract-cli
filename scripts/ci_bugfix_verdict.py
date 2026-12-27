@@ -25,13 +25,12 @@ TEST_FILE_SUFFIXES = (".test.mjs", ".test.js", ".test.ts", ".spec.ts", ".spec.js
 STDERR_TAIL_LINES = 5
 # A Go test binary died, so none of its failures are evidence.
 GO_STOPPED = "test binary stopped before its tests finished"
-# A test raised something other than a failed assertion, for example an
-# AttributeError for a name the fix adds.
-NOT_AN_ASSERTION = "no assertion failed"
-# Pytest's crash message for `assert`, `AssertionError` (including unittest's
-# methods), `pytest.fail` and `pytest.raises`. Other exceptions start with their type,
-# and setup or teardown failures with "failed on setup with".
-PYTEST_ASSERTION_RE = re.compile(r"^(?:AssertionError(?::|\n|$)|assert |Failed: )")
+# A test failed some other way than an assertion in its own body, for example with
+# an AttributeError for a name the fix adds.
+NOT_AN_ASSERTION = "no assertion failed in the test body"
+# JUnit property from scripts/ci_bugfix_pytest_plugin.py: for each failure, whether
+# the test's own body, not its setup or product code, failed an assertion.
+BODY_ASSERTION = "bugfix-body-assertion"
 PYTEST_IMPORT_ERROR_RE = re.compile(
     r'^(?:failed on (?:setup|teardown) with ")?'
     r'(?:ImportError|ModuleNotFoundError)(?=:|"$|$)'
@@ -243,7 +242,16 @@ def parse_junit(
                 problem.tag == "error" and message == "collection failure"
             ) or PYTEST_IMPORT_ERROR_RE.match(message):
                 collection_errors.append((classname, name, message.strip()))
-            elif assertions_only and not PYTEST_ASSERTION_RE.match(message):
+            elif assertions_only and (
+                problem.tag == "error"
+                # A crash in one subtest can make a later assertion fail.
+                or {
+                    item.get("value")
+                    for item in case.iter("property")
+                    if item.get("name") == BODY_ASSERTION
+                }
+                != {"true"}
+            ):
                 collection_errors.append(
                     (classname, name, f"{NOT_AN_ASSERTION}: {message.strip()}")
                 )
@@ -423,7 +431,7 @@ def evaluate_red_green(
             outcome="fail",
             classification="parent-error",
             summary=(
-                f"A test worker crashed on the parent {parent} "
+                f"Tests crashed or stopped early on the parent {parent} "
                 f"(exit {parent_run.exit_code}): {detail}"
             ),
             targets=target_tuple,

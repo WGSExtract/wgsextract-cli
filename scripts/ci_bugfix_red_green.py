@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import symtable
 import sys
@@ -133,6 +134,7 @@ _BLOCKED_PYTEST_ENV_VARS = frozenset(
         "PYTHONSTARTUP",
     }
 )
+PYTEST_PLUGIN = Path(__file__).resolve().parent / "ci_bugfix_pytest_plugin.py"
 OID_RE = re.compile(r"^[0-9a-f]{40}$")
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -283,6 +285,19 @@ def _is_test_class(node: ast.stmt) -> TypeGuard[ast.ClassDef]:
     )
 
 
+def _used_outside(tree: ast.Module, class_node: ast.ClassDef) -> bool:
+    """Return whether anything else in the module names this class.
+
+    A subclass or an alias runs the inherited tests under another node ID.
+    """
+    own = {id(node) for node in ast.walk(class_node)}
+    return any(
+        isinstance(node, ast.Name) and node.id == class_node.name
+        for node in ast.walk(tree)
+        if id(node) not in own
+    )
+
+
 def _module_node_spans(
     rel_path: str, tree: ast.Module
 ) -> Iterator[tuple[str, set[int]]]:
@@ -291,7 +306,7 @@ def _module_node_spans(
             node, (ast.FunctionDef, ast.AsyncFunctionDef)
         ) and node.name.startswith("test_"):
             yield f"{rel_path}::{node.name}", _node_span(node)
-        elif _is_test_class(node):
+        elif _is_test_class(node) and not _used_outside(tree, node):
             class_target = f"{rel_path}::{node.name}"
             class_span = _node_span(node)
             for item in node.body:
@@ -303,7 +318,8 @@ def _module_node_spans(
                     yield f"{class_target}::{item.name}", span
             yield class_target, class_span
         elif not isinstance(node, (ast.Import, ast.ImportFrom)):
-            # Module-level helpers and fixtures can affect any test in the module.
+            # Module-level helpers, fixtures and base classes can affect any test in
+            # the module.
             yield rel_path, _node_span(node)
 
 
@@ -865,7 +881,10 @@ def _is_windows_ntstatus_crash(exit_code: int) -> bool:
 
 
 def _pytest_env(
-    tree: Path, pycache_prefix: Path, extra_paths: Sequence[Path] = ()
+    tree: Path,
+    pycache_prefix: Path,
+    plugin_dir: Path,
+    extra_paths: Sequence[Path] = (),
 ) -> dict[str, str]:
     env = dict(os.environ)
     for key in list(env):
@@ -874,7 +893,8 @@ def _pytest_env(
         ) in _BLOCKED_PYTEST_ENV_VARS:
             del env[key]
     env["PYTHONPATH"] = os.pathsep.join(
-        str(path) for path in (tree / "src", tree, tree / "tests", *extra_paths)
+        str(path)
+        for path in (plugin_dir, tree / "src", tree, tree / "tests", *extra_paths)
     )
     # A private empty pycache prefix makes Python ignore any pre-existing stale
     # in-tree `.pyc` files without mutating `<tree>/__pycache__`.
@@ -917,8 +937,9 @@ def run_pytest(
         f"--confcutdir={tree}",
         f"--basetemp={basetemp}",
         f"--junitxml={junit_path}",
+        "-p",
+        PYTEST_PLUGIN.stem,
     ]
-    command = [*base_command, *parallel_args, *extra_args, *targets]
     exit_code = -1
     timed_out = False
     stdout = ""
@@ -930,8 +951,18 @@ def run_pytest(
         dir=basetemp_resolved.parent,
         ignore_cleanup_errors=True,
     ) as pycache_dir:
+        # Import only the plugin from this checkout, never the scripts beside it.
+        plugin_dir = Path(pycache_dir) / "bugfix-plugin"
+        plugin_dir.mkdir()
+        shutil.copy(PYTEST_PLUGIN, plugin_dir)
+        completion_path = plugin_dir / "completion.json"
+        base_command.append(f"--bugfix-report={completion_path}")
+        command = [*base_command, *parallel_args, *extra_args, *targets]
         env = _pytest_env(
-            tree, Path(pycache_dir), [tree / path for path in import_paths]
+            tree,
+            Path(pycache_dir),
+            plugin_dir,
+            [tree / path for path in import_paths],
         )
         original_collection_errors: tuple[tuple[str, str, str], ...] = ()
         excluded_modules: set[str] = set()
@@ -945,6 +976,7 @@ def run_pytest(
                         break
                     attempt_timeout = remaining
                 junit_path.unlink(missing_ok=True)
+                completion_path.unlink(missing_ok=True)
                 exit_code, timed_out, stdout, stderr = _exec_pytest(
                     command, cwd=tree, env=env, timeout=attempt_timeout
                 )
@@ -976,6 +1008,7 @@ def run_pytest(
                 remaining = deadline - time.monotonic()
                 if remaining > 0:
                     junit_path.unlink(missing_ok=True)
+                    completion_path.unlink(missing_ok=True)
                     retry_prefix = _DISABLE_XDIST_ARGS if startup_error else ()
                     serial_command = [
                         *base_command,
@@ -1053,11 +1086,14 @@ def run_pytest(
                     )
                 )
             )
+        early_stop = _early_stop(completion_path, exit_code, stderr or stdout)
     runner_errors = parse_junit_runner_errors(
         junit_path,
         stdout=stdout if used_xdist and exit_code != 0 else "",
         stderr=stderr if used_xdist and exit_code != 0 else "",
     )
+    if not runner_errors and not timed_out and early_stop:
+        runner_errors = (early_stop,)
     return ReplayRunResult(
         passed=passed,
         failed=failed,
@@ -1069,6 +1105,31 @@ def run_pytest(
         stderr=stderr,
         runner_errors=runner_errors,
     )
+
+
+def _early_stop(completion_path: Path, exit_code: int, output: str) -> str | None:
+    """Describe a pytest run that ended before all of its tests finished.
+
+    An exit code can't show this: `pytest.exit` accepts any code, including the
+    ones for passed and failed runs.
+    """
+    try:
+        report = json.loads(completion_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        tail = " | ".join(line for line in output.splitlines()[-5:] if line.strip())
+        return f"pytest died without finishing (exit {exit_code}): {tail}"
+    if (
+        report["exit_code"] == exit_code
+        and not report["aborted"]
+        and (
+            # Pytest stopped by itself before the first test, for example because
+            # of import errors, which are reported separately.
+            (exit_code != 0 and not report["started"])
+            or (exit_code in (0, 1, 5) and not report["unfinished"])
+        )
+    ):
+        return None
+    return f"pytest stopped early with exit {exit_code}"
 
 
 _XDIST_MODULES = ("xdist", "xdist.plugin", "xdist.newhooks", "execnet")
@@ -1588,8 +1649,8 @@ def _run_tool_verification(
 ) -> RedGreenVerdict:
     """Replay changed Python tests from the tool test folders.
 
-    As in the Go replay, only a failed assertion in a run that reached its end
-    counts on the parent.
+    As in the Go replay, only a failed assertion in the test itself counts on the
+    parent.
     """
     entries = changed_tool_entries(repo, parent_sha, head_sha)
     test_files = set(select_tool_test_files(entries))
@@ -1637,15 +1698,6 @@ def _run_tool_verification(
                 _replayed_entries(repo, parent_sha, head_sha),
             )
             parent_run = run(parent_tree, "parent", parent=True)
-        if parent_run.failed and parent_run.exit_code != 1:
-            parent_run = replace(
-                parent_run,
-                failed=frozenset(),
-                runner_errors=(
-                    *parent_run.runner_errors,
-                    f"pytest stopped early with exit {parent_run.exit_code}",
-                ),
-            )
     return evaluate_red_green(
         head_run,
         parent_run,
