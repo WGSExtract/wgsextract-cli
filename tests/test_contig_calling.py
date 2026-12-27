@@ -25,7 +25,9 @@ from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+from wgsextract_cli.commands.call import bcftools as bcftools_caller
 from wgsextract_cli.commands.call import contig_calling
+from wgsextract_cli.commands.vcf import reference_evidence
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
@@ -408,6 +410,54 @@ def test_short_ram_calls_fewer_contigs_at_once_with_the_same_calls(
         assert expected in caplog.text
     else:
         assert "workers." not in caplog.text
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("kind", "parallel", "workers"),
+    [("one sample", False, 1), ("two samples", None, 3)],
+)
+def test_2976_preflight_budgets_the_workers_the_gvcf_pass_starts(
+    multicontig_sample: tuple[str, str],
+    two_sample_deep_patches: tuple[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    parallel: bool | None,
+    workers: int,
+) -> None:
+    """The variants are called in one stream in both cases; the gVCF has its own
+    worker count, which the RAM check must cover."""
+    bam, ref = multicontig_sample if kind == "one sample" else two_sample_deep_patches
+    budgets: list[int] = []
+    started: list[tuple[int, int]] = []
+    preflight = bcftools_caller.preflight_resources
+    write_gvcf = reference_evidence.write_gvcf
+
+    def record_budget(estimate: Callable[[], Any]) -> Any:
+        plan = preflight(estimate)
+        assert plan is not None
+        [memory] = [r for r in plan.resources if r.resource == "memory"]
+        budgets.append(memory.components["callers"])
+        return plan
+
+    def record_workers(*args: Any, **kwargs: Any) -> str:
+        started.append((kwargs["workers"], len(kwargs["contigs"])))
+        return write_gvcf(*args, **kwargs)
+
+    monkeypatch.setattr(bcftools_caller, "preflight_resources", record_budget)
+    monkeypatch.setattr(reference_evidence, "write_gvcf", record_workers)
+    api.call.small(
+        api.CallSmallParams(
+            input=Path(bam), ref=Path(ref), outdir=tmp_path / "out", threads=8,
+            parallel=parallel, ploidy="2", reference_evidence="gvcf",
+        )
+    )  # fmt: skip
+
+    [(running, contigs)] = started
+    assert contigs > 1 and running == workers
+    [budget] = budgets
+    assert workers * 256 * 1024**2 <= budget < (workers + 1) * 256 * 1024**2
 
 
 def _ensure_two_sample_template(tmp_path_factory: pytest.TempPathFactory) -> Path:

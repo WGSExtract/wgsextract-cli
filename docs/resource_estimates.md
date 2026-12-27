@@ -1296,6 +1296,8 @@ also applies.
   256 MiB per active contig worker plus the sequences of the largest contigs
   that can be open together, plus 256 MiB
   ([measurements](memory-profile-16gb.md#bcftools-workers-and-contig-size)).
+  A `--reference-evidence gvcf` pass has its own worker count; the larger of the
+  two passes sets the budget.
   Without a reference index it allows 1 GiB per worker. With more than one thread, contigs
   are called in parallel workers by default (`--no-parallel`, `parallel=False`
   in the API, calls them in one stream), capped by reference contig count,

@@ -291,6 +291,7 @@ def test_palindromic_panel_sites_are_unknown_for_microarrays(tmp_path: Path) -> 
         ("strand", "forward-strand"),
         ("beyond-end", "beyond the end of chromosome 1"),
         ("no-overlap", "share no called autosomal SNPs"),
+        ("no-overlap-set-block", "share no called autosomal SNPs"),
         ("sparse", "Too few shared SNPs"),
         ("bam", "not alignments"),
         ("vcf", "--sites is required"),
@@ -315,8 +316,10 @@ def test_microarray_pairs_that_cannot_be_compared(
         b.write_text("# strand: reverse\n" + b.read_text("utf-8"), "utf-8")
     elif problem == "beyond-end":
         write_23andme(b, {**calls, ("1", 249_250_622): "AG"})
-    elif problem == "no-overlap":
+    elif problem.startswith("no-overlap"):
         write_23andme(b, {(c, p + 1): gt for (c, p), gt in calls.items()})
+        if problem == "no-overlap-set-block":
+            settings = {"block_size": 100_000}
     elif problem == "sparse":
         write_23andme(b, calls)
         settings = {"hard_match_snps": 100}
@@ -328,4 +331,5 @@ def test_microarray_pairs_that_cannot_be_compared(
         write_vcf(b, "0/1")
     with pytest.raises(CommandFailed, match=message):
         small_run(tmp_path, a, b, **settings)
+    assert not list(tmp_path.glob("out/segments_*"))
     assert list((tmp_path / "out").glob("segments_*")) == []

@@ -154,7 +154,7 @@ holds that many heterozygous calls per person, up to 2 Mb (or `--max-gap`, if
 given). Files with too few shared markers for that are refused, because a
 report of no segments would be misleading. Lowering `--hard-match-snps` or
 setting `--block-size` accepts weaker evidence and produces more chance
-matches.
+matches. Inputs with no called SNP in common are refused at any block size.
 
 These settings were tuned on public
 [GIAB](https://www.nist.gov/programs-projects/genome-bottle) v4.2.1 GRCh37

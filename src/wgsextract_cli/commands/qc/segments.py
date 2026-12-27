@@ -28,6 +28,7 @@ from wgsextract_cli.commands.qc._segment_raw import (
     Calls,
     RawCalls,
     block_size_for,
+    check_shared_calls,
     is_microarray,
     raw_pair_sites,
     raw_panel_calls,
@@ -790,6 +791,7 @@ def run_segments(params: QcSegmentsParams) -> None:
         assert first is not None and second is not None
         compared = _compare_raw_pair(first, second)
         base.mkdir(parents=True, exist_ok=True)
+    check_shared_calls(compared.calls_a, compared.calls_b)
     chosen_from_markers = params.block_size is None and any(microarray)
     if chosen_from_markers:
         matches = effective_thresholds(params, microarray=True).hard_match_snps

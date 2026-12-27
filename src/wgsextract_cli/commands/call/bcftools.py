@@ -181,6 +181,14 @@ def run_small_variants(
             human_output(f"  Output:    {output}")
         return
     alignment_header = get_bam_header(input_file)
+    gvcf_contigs = populated_contigs(input_file, ref) if gvcf and not region else {}
+    # The gVCF keeps one process per contig, so its records don't change, but
+    # --no-parallel runs them one at a time.
+    gvcf_workers = min(int(threads) if parallel else 1, len(gvcf_contigs))
+    if memory_workers is None:
+        gvcf_workers = fitting_workers(gvcf_contigs, gvcf_workers)
+    else:
+        gvcf_workers = min(gvcf_workers, memory_workers)
     estimate = preflight_resources(
         lambda: estimate_resources(
             task,
@@ -199,6 +207,8 @@ def run_small_variants(
             bcftools_contigs=contigs,
             alignment_header=alignment_header,
             reference_evidence=gvcf,
+            gvcf_contigs=gvcf_contigs,
+            gvcf_workers=gvcf_workers,
         )
     )
     environment = bcftools_environment(params.mimalloc)
@@ -227,14 +237,7 @@ def run_small_variants(
         working_path,
     )
 
-    gvcf = params.reference_evidence == "gvcf"
-    gvcf_contigs = populated_contigs(input_file, ref) if gvcf and not region else {}
     access: AccessPattern
-    gvcf_workers = min(int(threads), len(gvcf_contigs))
-    if memory_workers is None:
-        gvcf_workers = fitting_workers(gvcf_contigs, gvcf_workers)
-    else:
-        gvcf_workers = min(gvcf_workers, memory_workers)
     if (variants and workers > 1) or gvcf_workers > 1:
         access = "concurrent-regions"
     elif multi_pass or (variants and gvcf):

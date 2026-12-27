@@ -244,6 +244,8 @@ def estimate_bcftools(
     region: str | None,
     parallel: bool,
     bcftools_contigs: dict[str, int] | None,
+    gvcf_contigs: dict[str, int] | None,
+    gvcf_workers: int,
     available_memory: int | None,
     alignment_header: str | None,
     disk_reads: int | None,
@@ -281,6 +283,9 @@ def estimate_bcftools(
         notes.append(
             "bcftools RAM allows 1 GiB per contig worker without a reference index."
         )
+    if gvcf_contigs:
+        # The gVCF pass runs after the variant pass, with its own worker count.
+        callers = max(callers, bcftools_memory(gvcf_contigs, gvcf_workers))
     memory_components = {"callers": callers, "overhead": BCFTOOLS_OVERHEAD_BYTES}
     if operation in _BCFTOOLS_VCF_BYTES_PER_READ:
         reference_header = "".join(

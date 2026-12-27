@@ -150,15 +150,20 @@ def varies(a: tuple[str, str], b: tuple[str, str]) -> bool:
     return len({*a, *b}) > 1
 
 
+def check_shared_calls(calls_a: Calls, calls_b: Calls) -> None:
+    """Refuse a pair with nothing to compare: its report of no segments would
+    look like a finding, whatever the block size."""
+    if calls_a.keys().isdisjoint(calls_b.keys()):
+        raise UsageError(
+            "The two inputs share no called autosomal SNPs, so they cannot be compared."
+        )
+
+
 def block_size_for(calls_a: Calls, calls_b: Calls, matches: int, ceiling: int) -> int:
     """The narrowest block that typically holds ``matches`` heterozygous calls
     per person. That is what is left to vary where both copies are shared, and,
     unlike the pair's varying SNPs, doesn't depend on how much they share."""
     called = calls_a.keys() & calls_b.keys()
-    if not called:
-        raise UsageError(
-            "The two inputs share no called autosomal SNPs, so they cannot be compared."
-        )
     heterozygous = [
         key for calls in (calls_a, calls_b) for key in called if len({*calls[key]}) > 1
     ]

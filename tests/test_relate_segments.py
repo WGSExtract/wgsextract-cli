@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 
 from tests.htslib_helpers import needs_htslib, needs_tools, write_fasta
@@ -353,6 +354,34 @@ def test_a_failed_pair_leaves_no_partial_results(
             list(combinations(samples, 2)), samples, panel, params, outdir
         )
     assert saved and list(outdir.iterdir()) == []
+
+
+@needs_htslib
+def test_2164_a_pair_with_no_shared_calls_is_skipped_at_any_block_size(
+    family: Path, tmp_path: Path
+) -> None:
+    panel = _relate_segments.load_panel(family / "panel.vcf")
+    first = np.zeros(len(panel.sites), dtype=np.uint8)
+    first[::2] = 1
+    second = 1 - first
+    samples = {
+        name: _relate_segments.SampleCalls(codes)
+        for name, codes in (("a", first), ("b", second))
+    }
+    params = api.QcSegmentsParams(
+        input=Path("a"),
+        input2=Path("b"),
+        sites=panel.path,
+        block_size=BLOCK,
+        min_snps=1,
+        hard_match_snps=1,
+    )
+    [pair] = _relate_segments.compare_pairs(
+        [("a", "b")], samples, panel, params, tmp_path
+    )
+    assert pair.saved is None
+    assert "only 0 panel SNPs are called in both" in pair.skipped[0]
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize(
