@@ -87,6 +87,7 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int,
     from tests.worker_resources import (
         available_test_memory,
         leased_test_memory,
+        load_worker_limit,
         memory_worker_limit,
     )
 
@@ -104,7 +105,7 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int,
         else:
             return cores
     config.stash[_AUTO_WORKERS] = True
-    return min(cores, memory_worker_limit(available))
+    return load_worker_limit(min(cores, memory_worker_limit(available)), os.environ)
 
 
 @pytest.hookimpl(optionalhook=True, tryfirst=True)

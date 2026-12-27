@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { testConcurrencyArgs, testResources, testWorkerCount } from "../scripts/test-workers.mjs";
+import { busyCpus, loadAwareCount, testConcurrencyArgs, testResources, testWorkerCount } from "../scripts/test-workers.mjs";
 
 const GiB = 1024 ** 3;
+const quiet = { env: {}, hostCpus: 64, busy: () => 0, load: () => 0 };
 
 test("#2977: laptop memory limits workers without slowing roomy CI runners", () => {
   assert.equal(testWorkerCount({ cores: 18, available: 8 * GiB }), 9);
@@ -52,7 +53,7 @@ test("#2977: an explicit concurrency wins, with a warning rather than a clamp", 
   assert.deepEqual(testConcurrencyArgs(smallerLast, resources), smallerLast);
   assert.equal(warnings.mock.callCount(), 3);
   assert.match(warnings.mock.calls[0].arguments[0], /8 explicit.*7\.00 GiB.*4\.00 GiB/);
-  assert.deepEqual(testConcurrencyArgs(["--test-name-pattern=example"], resources),
+  assert.deepEqual(testConcurrencyArgs(["--test-name-pattern=example"], resources, quiet),
     ["--test-concurrency=4", "--test-name-pattern=example"]);
 });
 
@@ -82,7 +83,7 @@ test("#2977: host MemAvailable cannot discard a native v1 container allowance", 
 
 test("#2977: the chosen count is printed once, and vm_stat is bounded", (t) => {
   const messages = t.mock.method(console, "error", () => {});
-  testConcurrencyArgs([], { cores: 4, available: 8 * GiB });
+  testConcurrencyArgs([], { cores: 4, available: 8 * GiB }, quiet);
   assert.equal(messages.mock.callCount(), 1);
   assert.match(messages.mock.calls[0].arguments[0], /Node test workers: 3 \(automatic\)/);
   testResources({ platform: "darwin", query: (command, args, options) => {
@@ -131,4 +132,44 @@ test("#2977: a resource lease bounds cores and memory where the system does not"
   assert.equal(testWorkerCount(lease("4", "2048")), 1);
   assert.deepEqual(lease("64", "65536"), { cores: 12, available: 9 * GiB });
   assert.deepEqual(lease("", "unknown"), { cores: 12, available: 9 * GiB });
+});
+
+test("#3112: automatic counts leave busy CPUs alone, but never drop below two", (t) => {
+  const messages = t.mock.method(console, "error", () => {});
+  const count = (jobs, busy, load) => loadAwareCount(jobs, "Jobs", { env: {}, hostCpus: 10, busy: () => busy, load: () => load });
+  assert.equal(count(9, 0.4, 0), 9);
+  // The load average still counts work that has just ended.
+  assert.equal(count(9, 0.4, 60), 9);
+  assert.equal(messages.mock.callCount(), 0);
+  assert.equal(count(9, 3, 12), 7);
+  assert.match(messages.mock.calls[0].arguments[0], /Jobs reduced from 9 to 7: about 3\.0 of 10 CPUs are in use, load 12\.0/);
+  // It also misses work that has just started.
+  assert.equal(count(9, 10, 0), 5);
+  assert.equal(count(9, 10, 23), 3);
+  assert.equal(count(9, 10, 277), 2);
+  assert.equal(count(1, 10, 277), 1);
+});
+
+test("#3112: leases, hosted CI and explicit counts do not look at the load", (t) => {
+  t.mock.method(console, "error", () => {});
+  const busy = () => { throw new Error("must not measure"); };
+  for (const env of [{ COMPUTE_LEASE_CORES: "8" }, { GITHUB_ACTIONS: "true" }]) {
+    assert.equal(loadAwareCount(7, "Jobs", { env, hostCpus: 10, busy }), 7);
+  }
+  assert.deepEqual(testConcurrencyArgs(["--test-concurrency=8"], { cores: 10, available: 32 * GiB }, { env: {}, hostCpus: 10, busy }),
+    ["--test-concurrency=8"]);
+});
+
+test("#3112: CPU use is measured, with the load average as a fallback", () => {
+  const sample = (idle, user) => Array.from({ length: 4 }, () => ({ times: { user, nice: 0, sys: 0, idle, irq: 0 } }));
+  const busy = (readings, load) => {
+    let waits = 0;
+    return busyCpus({ read: () => readings[Math.min(waits, readings.length - 1)], load: () => load, wait: () => { waits += 1; } });
+  };
+  assert.equal(busy([sample(100, 100), sample(125, 175)], 0), 3);
+  assert.equal(busy([sample(100, 100), sample(200, 100)], 40), 0);
+  // macOS can repeat a reading before the counters move.
+  assert.equal(busy([sample(100, 100), sample(100, 100), sample(150, 150)], 0), 2);
+  assert.equal(busy([sample(100, 100)], 1.5), 1.5);
+  assert.equal(busy([sample(100, 100)], 40), 4);
 });
