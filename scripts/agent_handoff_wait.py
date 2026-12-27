@@ -18,7 +18,9 @@ import argparse
 import re
 import shlex
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import NoReturn
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "WGSExtract/wgsextract-cli"
@@ -31,9 +33,84 @@ GITHUB = {
 }
 JOBS = ("systemd", "launchd", "pid", "pidfile", "lease", "file")
 # A dead link must end the wait; agent-wait's own timeout runs on the host.
+SSH_VALUE_OPTIONS = ("-o", "-p", "-i", "-l", "-F", "-J")
 SSH = "ssh -o BatchMode=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=4".split()
 # Non-login shells on macOS leave out the directory agent-wait installs to.
 REMOTE_PATH = 'PATH="$HOME/.local/bin:$PATH"'
+
+
+class _Grammar(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        raise ValueError(message)
+
+
+def _matching(pattern: str, expected: str) -> Callable[[str], str]:
+    def convert(text: str) -> str:
+        if not re.fullmatch(pattern, text, re.ASCII):
+            raise argparse.ArgumentTypeError(f"expected {expected}, not {text!r}")
+        return text
+
+    return convert
+
+
+def _duration(text: str) -> str:
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd]?)", text, re.ASCII)
+    seconds = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+    if not match or not 0 < float(match[1]) * seconds[match[2]] <= 30 * 86400:
+        raise argparse.ArgumentTypeError(
+            f"expected a duration up to 30d such as 90m or 2h, not {text!r}"
+        )
+    return text
+
+
+def _agent_wait_grammar() -> argparse.ArgumentParser:
+    """The options and targets that agent-wait accepts."""
+    pid = _matching(r"[1-9]\d{0,9}", "a PID")
+    targets = {
+        "run": _matching(r"[1-9]\d*", "a run number"),
+        "pr": _matching(r"[1-9]\d*|https://\S+/pull/\d+", "a PR number or URL"),
+        "systemd": _matching(r"[^\s-]\S*", "a unit"),
+        "launchd": _matching(
+            r"(?:system|(?:gui|user)/\d+)/[^/\s]+", "system/LABEL or gui/UID/LABEL"
+        ),
+        "pid": pid,
+        "pidfile": _matching(r".*\S.*", "a path"),
+        "lease": _matching(r"L[1-9]\d*", "a lease ID such as L123"),
+        "file": _matching(r".*\S.*", "a path"),
+    }
+    grammar = _Grammar(prog="agent-wait", add_help=False)
+    grammar.add_argument("--timeout", required=True, type=_duration)
+    grammar.add_argument("--interval", type=_duration)
+    grammar.add_argument("--owner-pid", type=pid)
+    grammar.add_argument("--as")
+    grammar.add_argument("--notify")
+    events = grammar.add_subparsers(dest="event", required=True)
+    for event, target in targets.items():
+        options = events.add_parser(event, add_help=False)
+        options.add_argument("target", type=target)
+        if event in ("run", "pr"):
+            options.add_argument("-R", "--repo")
+        if event == "pr":
+            mode = options.add_mutually_exclusive_group()
+            mode.add_argument("--state", choices=("OPEN", "CLOSED", "MERGED"))
+            mode.add_argument("--checks", action="store_true")
+    return grammar
+
+
+def check_watch(command: str) -> None:
+    """Raise ValueError unless this is one whole, bounded agent-wait command."""
+    words = shlex.split(command)
+    if words[:2] == ["exec", "ssh"]:
+        words = words[2:]
+        while words and words[0].startswith("-"):
+            words = words[2 if words[0] in SSH_VALUE_OPTIONS else 1 :]
+        # ssh joins what follows the host and runs it in a remote shell.
+        words = shlex.split(" ".join(words[1:]))
+        while words and re.match(r"\w+=", words[0]):
+            words.pop(0)
+    if words[:2] != ["exec", "agent-wait"]:
+        raise ValueError("it does not run `exec agent-wait`")
+    _agent_wait_grammar().parse_args(words[2:])
 
 
 def watch_command(
@@ -49,8 +126,6 @@ def watch_command(
     if kind in GITHUB:
         if host:
             raise ValueError(f"{kind} watches GitHub; leave out --host")
-        if not target.isdecimal():
-            raise ValueError(f"{kind} needs a number, not {target!r}")
         event, options = GITHUB[kind]
         return "exec " + shlex.join([*command, event, target, "-R", repo, *options])
     if kind in ("file", "pidfile"):
@@ -91,10 +166,10 @@ def problem(text: str) -> str | None:
     value = waits[0].removeprefix(WAIT).strip().strip("`")
     if value.rstrip(".").casefold() == "none":
         return None
-    if not re.match(r"exec (?:agent-wait|ssh) ", value) or not re.search(
-        r"\bagent-wait --timeout \d", value
-    ):
-        return "the wait is neither `none` nor a bounded `exec agent-wait` command"
+    try:
+        check_watch(value)
+    except ValueError as error:
+        return f"the wait is neither `none` nor a command agent-wait accepts: {error}"
     if not re.search(rf"^{re.escape(THEN)}[ \t]*\S", text, re.M):
         return f'the wait has no "{THEN}" line'
     return None
@@ -124,8 +199,6 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
         return 1 if reason else 0
     if not args.target or not (args.then or "").strip():
         parser.error("a wait needs a target and --then")
-    if not re.fullmatch(r"[1-9]\d*[smhd]", args.timeout):
-        parser.error("--timeout must be a duration such as 90m or 2h")
     try:
         command = watch_command(
             args.kind,
@@ -134,6 +207,7 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
             repo=args.repo,
             host=args.host,
         )
+        check_watch(command)
     except ValueError as error:
         parser.error(str(error))
     print(record(path, command, " ".join(args.then.split())), end="")

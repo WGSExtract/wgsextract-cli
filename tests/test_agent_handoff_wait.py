@@ -93,6 +93,9 @@ def test_remote_job_is_watched_on_its_host_not_polled_over_ssh() -> None:
         ["run", "123", "--then", "x", "--timeout", "0"],
         ["file", "out/PASS", "--host", "build-host", "--then", "x"],
         ["pid", "9", "--host", "-oProxyCommand=x", "--then", "x"],
+        ["pid", "worker", "--then", "x"],
+        ["launchd", "org.example.build", "--then", "x"],
+        ["run", "123", "--then", "x", "--timeout", "31d"],
     ],
 )
 def test_unusable_waits_are_refused(tmp_path: Path, arguments: list[str]) -> None:
@@ -124,7 +127,38 @@ def test_unusable_waits_are_refused(tmp_path: Path, arguments: list[str]) -> Non
 def test_check_rejects_a_handoff_the_supervisor_cannot_launch(
     tmp_path: Path, text: str, status: int
 ) -> None:
+    assert _check(tmp_path, text) == status
+
+
+def _check(tmp_path: Path, text: str) -> int:
     path = tmp_path / "out/45/handoff.md"
     path.parent.mkdir(parents=True)
     path.write_text(text, encoding="utf-8")
-    assert handoff.main(["check", "--issue", "45"], root=tmp_path) == status
+    return handoff.main(["check", "--issue", "45"], root=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("command", "status"),
+    [
+        ("exec agent-wait --timeout 2h", 1),
+        ("exec agent-wait --timeout 2h run", 1),
+        ("exec agent-wait --timeout 2h run RUN_ID", 1),
+        ("exec agent-wait --timeout 2h deploy 123", 1),
+        ("exec agent-wait --timeout 2h run 123 && echo done", 1),
+        ("exec agent-wait --timeout 2h pr 67 --state merged-ish", 1),
+        ("exec agent-wait --timeout 0h run 123", 1),
+        ("exec agent-wait run 123", 1),
+        ("exec agent-wait --timeout 2h file 'out/PASS", 1),
+        ("exec ssh build-host 'exec agent-wait --timeout 2h'", 1),
+        ("exec ssh build-host 'echo agent-wait --timeout 2h run 1'", 1),
+        ("exec agent-wait --timeout 90m --as watch --notify boss lease L12", 0),
+        ("exec agent-wait --timeout 1.5h pr 67 --checks", 0),
+        ("exec ssh -o BatchMode=yes me@host exec agent-wait --timeout 2h pid 9", 0),
+        (handoff.watch_command("systemd", "job.service", host="build-host"), 0),
+    ],
+)
+def test_check_reads_the_whole_watch_command(
+    tmp_path: Path, command: str, status: int
+) -> None:
+    text = f"{handoff.WAIT} `{command}`\n{handoff.THEN} go on\n"
+    assert _check(tmp_path, text) == status
