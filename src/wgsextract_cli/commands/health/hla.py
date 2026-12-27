@@ -33,6 +33,7 @@ from wgsextract_cli.core.hla_calls import two_field as two_field
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.read_scope import may_follow
 from wgsextract_cli.core.results import current_result, warn
+from wgsextract_cli.core.t1k_index import build_hla_index
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 
@@ -50,7 +51,6 @@ def _build_index(directory: str) -> None:
     from wgsextract_cli.core.network_policy import require_network
 
     require_network("IPD-IMGT/HLA T1K allele index")
-    build = env_tool("t1k-build.pl", "t1k")
     parent = str(Path(directory).parent)
     Path(parent).mkdir(parents=True, exist_ok=True)
     logging.info(
@@ -58,24 +58,10 @@ def _build_index(directory: str) -> None:
         "(downloads 45 MB, once)..."
     )
     with tempfile.TemporaryDirectory(dir=parent, prefix=".t1k_hla_") as work:
-        try:
-            run_command(
-                [*build, "-o", work, "--download", "IPD-IMGT/HLA", "--prefix", "hla"],
-                capture_output=True,
-            )
-        except subprocess.CalledProcessError as e:
-            raise WGSExtractError(
-                f"Building the T1K HLA index failed: {(e.stderr or '').strip()[-500:]}"
-            ) from e
-        release = "unknown"
-        with open(str(Path(work, "hla.dat")), encoding="utf-8") as f:
-            for line in f:
-                if "IPD-IMGT/HLA Release Version" in line:
-                    release = line.rsplit(" ", 1)[-1].strip()
-                    break
+        built_fasta, release = build_hla_index(Path(work), index_fasta=INDEX_FASTA)
         index = str(Path(work, "index"))
         Path(index).mkdir(parents=True)
-        shutil.move(str(Path(work, INDEX_FASTA)), index)
+        shutil.move(str(built_fasta), index)
         with open(
             str(Path(index, RELEASE_FILE)), "w", encoding="utf-8", newline="\n"
         ) as f:
@@ -180,9 +166,83 @@ def extract_reads(aln: Alignment, work: str) -> tuple[str, str]:
     return r1, r2
 
 
+def _run_t1k_pipeline(
+    r1: str,
+    r2: str,
+    index: str,
+    work: str,
+    threads: str,
+    *,
+    fastq_extractor: list[str],
+    genotyper: list[str],
+    analyzer: list[str],
+    debug: bool = False,
+) -> None:
+    """Run T1K's ``hla-wgs`` pipeline via its C++ binaries directly (no Perl)."""
+    prefix = str(Path(work, "t1k"))
+    candidate = f"{prefix}_candidate"
+    steps = [
+        [
+            *fastq_extractor,
+            "-t",
+            threads,
+            "-f",
+            index,
+            "-o",
+            candidate,
+            "-s",
+            "0.97",
+            "-1",
+            r1,
+            "-2",
+            r2,
+        ],
+        [
+            *genotyper,
+            "-s",
+            "0.97",
+            "-o",
+            prefix,
+            "-t",
+            threads,
+            "-f",
+            index,
+            "-1",
+            f"{candidate}_1.fq",
+            "-2",
+            f"{candidate}_2.fq",
+        ],
+        [
+            *analyzer,
+            "-s",
+            "0.97",
+            "-o",
+            prefix,
+            "-t",
+            threads,
+            "-f",
+            index,
+            "-a",
+            f"{prefix}_allele.tsv",
+            "-1",
+            f"{prefix}_aligned_1.fa",
+            "-2",
+            f"{prefix}_aligned_2.fa",
+        ],
+    ]
+    for cmd in steps:
+        try:
+            run_command(cmd, capture_output=not debug)
+        except subprocess.CalledProcessError as e:
+            detail = (e.stderr or "").strip()[-500:]
+            raise WGSExtractError(f"T1K failed (exit {e.returncode}). {detail}") from e
+
+
 def run_hla(params: HealthHlaParams, *, debug: bool = False) -> None:
     aln = open_alignment(params, purpose="health hla")
-    run_t1k = env_tool("run-t1k", "t1k")
+    fastq_extractor = env_tool("fastq-extractor", "t1k")
+    genotyper = env_tool("genotyper", "t1k")
+    analyzer = env_tool("analyzer", "t1k")
     index = hla_index(params)
 
     outputs = {
@@ -195,15 +255,17 @@ def run_hla(params: HealthHlaParams, *, debug: bool = False) -> None:
     ) as work:
         r1, r2 = extract_reads(aln, work)
         logging.info("Genotyping HLA genes with T1K...")
-        try:
-            run_command(
-                [*run_t1k, "-1", r1, "-2", r2, "-f", index, "--preset", "hla-wgs",
-                 "-t", aln.threads, "-o", "t1k", "--od", work],
-                capture_output=not debug,
-            )  # fmt: skip
-        except subprocess.CalledProcessError as e:
-            detail = (e.stderr or "").strip()[-500:]
-            raise WGSExtractError(f"T1K failed (exit {e.returncode}). {detail}") from e
+        _run_t1k_pipeline(
+            r1,
+            r2,
+            index,
+            work,
+            aln.threads,
+            fastq_extractor=fastq_extractor,
+            genotyper=genotyper,
+            analyzer=analyzer,
+            debug=debug,
+        )
         for suffix, name in outputs.items():
             source = str(Path(work, "t1k" + suffix))
             if Path(source).exists():

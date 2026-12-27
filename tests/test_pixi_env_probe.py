@@ -652,10 +652,10 @@ def test_1723_parallel_lock_fallback_runs_once_per_environment(tmp_path, monkeyp
     monkeypatch.setenv("PIXI_EXE", str(pixi))
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        first = executor.submit(pixi_tools.locked_for_platform, "run-t1k")
+        first = executor.submit(pixi_tools.locked_for_platform, "fastq-extractor")
         try:
             assert first_in_list.wait(timeout=15), "first query did not start"
-            second = executor.submit(pixi_tools.locked_for_platform, "t1k-build.pl")
+            second = executor.submit(pixi_tools.locked_for_platform, "genotyper")
             assert [first.result(timeout=15), second.result(timeout=15)] == [
                 True,
                 True,
@@ -697,7 +697,7 @@ def test_1938_cancelling_pixi_queries_is_local_to_each_caller(
         with execution_context.bound(cancel=cancel):
             if blocked_command == "info":
                 return pixi_tools.pixi_env_prefix("t1k")
-            return pixi_tools.locked_for_platform("run-t1k")
+            return pixi_tools.locked_for_platform("fastq-extractor")
 
     with ThreadPoolExecutor(max_workers=3) as executor:
         first = executor.submit(probe, owner)
