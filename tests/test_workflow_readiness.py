@@ -3,7 +3,9 @@
 import ast
 import copy
 import json
+import os
 import re
+import subprocess
 from fnmatch import fnmatchcase
 from functools import cache
 from pathlib import Path
@@ -552,6 +554,63 @@ def test_1045_draft_review_request_never_executes_pr_code() -> None:
     assert "actions/checkout" not in source
     assert "gh pr edit" in source and "--add-reviewer @copilot" in source
     assert "permissions: {}" in source
+
+
+def test_3112_only_the_collaborator_author_can_request_a_draft_review() -> None:
+    workflow = _load_yaml(WORKFLOWS / "copilot_review_collaborators.yml", base=True)
+    assert workflow["on"]["issue_comment"] == {"types": ["created"]}
+    condition = workflow["jobs"]["request-review"]["if"]
+    comment = condition.split("github.event_name == 'issue_comment'", 1)[1]
+    assert "github.event.issue.pull_request &&" in comment
+    assert "startsWith(github.event.comment.body, '/copilot-review')" in comment
+    assert "github.event.comment.user.login == github.event.issue.user.login" in comment
+    assert "github.event.comment.author_association" in comment
+    assert "||" not in comment
+    # The command is matched in the job condition; its text never reaches a shell.
+    steps = json.dumps(workflow["jobs"]["request-review"]["steps"])
+    assert "comment.body" not in steps
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the step runs in bash on Ubuntu")
+@pytest.mark.parametrize(
+    ("event_head", "reviewed", "requested"),
+    [
+        ("", "old", True),
+        ("", "new", False),
+        ("new", "old", True),
+        ("new", "new", False),
+    ],
+)
+def test_3112_review_request_skips_only_an_already_reviewed_head(
+    tmp_path: Path, event_head: str, reviewed: str, requested: bool
+) -> None:
+    workflow = _load_yaml(WORKFLOWS / "copilot_review_collaborators.yml", base=True)
+    script = workflow["jobs"]["request-review"]["steps"][0]["run"]
+    log = tmp_path / "edits"
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        f"  *pulls/7/reviews*) echo {reviewed} ;;\n"
+        "  *pulls/7*) echo new ;;\n"
+        f"  'pr edit '*) echo \"$*\" >> '{log}' ;;\n"
+        "  *) exit 1 ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    subprocess.run(
+        ["bash", "-e", "-c", script],
+        check=True,
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "GH_TOKEN": "test",
+            "GH_REPO": "o/r",
+            "PR": "7",
+            "HEAD_SHA": event_head,
+        },
+    )
+    assert log.exists() is requested
 
 
 @pytest.mark.parametrize(
