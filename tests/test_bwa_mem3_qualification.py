@@ -168,3 +168,29 @@ def test_3052_a_missing_mapper_is_reported_to_the_notified_agent(
     assert "mapper" in refusal(full_run, capsys)
     assert alerts == [("FAIL", 1)]
     assert "mapper" in (tmp_path / "full/driver.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("modes", "alone"),
+    [
+        (["mem3", "mem3-as-mem2"], "mem3, mem3-as-mem2"),
+        # The other two are compared with each other only.
+        (["mem3-as-mem2", "mem3-as-bwa", "mem3"], "mem3-as-mem2"),
+        (["mem3", "bwa"], None),
+        ([], None),
+    ],
+)
+def test_3052_every_selected_mode_is_compared(
+    full_run: list[str],
+    capsys: pytest.CaptureFixture[str],
+    modes: list[str],
+    alone: str | None,
+) -> None:
+    command = ["slice", *full_run[1:]]
+    for mode in modes:
+        command += ["--mode", mode]
+    error = refusal(command, capsys)
+    if alone is None:
+        assert "pins" in error
+    else:
+        assert f"Nothing to compare with {alone}:" in error

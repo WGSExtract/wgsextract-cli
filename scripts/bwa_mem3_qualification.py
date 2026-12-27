@@ -612,6 +612,12 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     ]
     if len(modes) < 2:
         raise ValueError("Give at least two mappers or modes to compare")
+    compared = {mode for pair in PAIRS if set(pair) <= set(modes) for mode in pair}
+    if alone := [mode for mode in modes if mode not in compared]:
+        raise ValueError(
+            f"Nothing to compare with {', '.join(alone)}: add BWA or BWA-MEM2, "
+            "or choose other modes with --mode"
+        )
     used = {MODES[mode].tool for mode in modes}
     tools = {name: tool for name, tool in tools.items() if name in used}
     if bool(args.truth_vcf) != bool(args.truth_bed and args.fasta):
@@ -728,7 +734,8 @@ def main(argv: list[str] | None = None) -> int:
             "--mode",
             action="append",
             choices=MODES,
-            help="Run only these; default: every mode of the given executables",
+            help="Run only these; default: every mode of the given executables. "
+            "Each needs another to be compared with",
         )
         sub.add_argument(
             "--batch-bases", type=int, default=100_000_000, help="Mapper -K"
