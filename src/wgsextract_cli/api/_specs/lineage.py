@@ -190,9 +190,10 @@ class LineageYParams(DownloadParams):
         "they agree; Yleaf's result stays the main one.",
         action="store_true",
     )
-    min_reads: int = param(
-        10,
-        doc="Reads needed at a marker; VCF requires AD, DP or callable-block MIN_DP.",
+    min_reads: int | None = param(
+        None,
+        doc="Reads needed at a marker (default: 10 for yleaf/clade-finder, 1 for callysnps); "
+        "VCF requires AD, DP or callable-block MIN_DP.",
     )
     base_quality: int = param(
         20, doc="Minimum read base quality; VCF also checks GQ when present."

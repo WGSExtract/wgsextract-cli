@@ -344,6 +344,11 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         raise UsageError("--sample-age and --tmrca-file require --engine callysnps.")
     if params.sample_age is not None and params.sample_age < 0:
         raise UsageError("--sample-age must be a non-negative integer (years BP).")
+    if engine == "callysnps" and params.ancient:
+        raise UsageError(
+            "--ancient drops C>T and G>A sites upfront and cannot be combined with "
+            "--engine callysnps (callYsnps retains those sites for its own aDNA damage heuristics)."
+        )
     if params.cross_check and params.assume_reference:
         raise UsageError(
             "--cross-check needs measured calls; it cannot be combined with "

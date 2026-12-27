@@ -171,12 +171,15 @@ class _ScorerState:
         upstream = self._find_upstream_derived(full_path)
         if not upstream:
             return full_path
-        idx = full_path.find(upstream + ">")
-        return full_path[idx:] if idx >= 0 else full_path
+        parts = full_path.split(">")
+        for idx in range(len(parts) - 2, -1, -1):
+            if parts[idx] == upstream:
+                return ">".join(parts[idx:])
+        return full_path
 
     def _calculate_gap_years(self, upstream_hg: str, hg: str) -> int:
-        if upstream_hg and hg:
-            return self._tmrca(upstream_hg) - self._tmrca(hg)
+        if upstream_hg and hg and upstream_hg in self.tmrca and hg in self.tmrca:
+            return self.tmrca[upstream_hg] - self.tmrca[hg]
         return 0
 
     def _find_formed_date(self, full_path: str) -> int:
@@ -239,6 +242,7 @@ class _ScorerState:
 
         if self._sample_older_than_formed(hg):
             self.scores[hg] = 0
+            self.states[hg] = "-"
             self.terminal_deriveds[hg] = 0
             return 0
 
@@ -355,9 +359,9 @@ class _ScorerState:
     def _flush_derived(self, new_path: str) -> None:
         if not self.stored_haplogroup or not self.stored_short_path:
             return
-        if self.stored_haplogroup not in new_path or self._sample_older_than_formed(
-            _haplogroup_from_path(new_path)
-        ):
+        if self.stored_haplogroup not in new_path.split(
+            ">"
+        ) or self._sample_older_than_formed(_haplogroup_from_path(new_path)):
             terminal = 1
         else:
             terminal = 0
@@ -401,7 +405,7 @@ class _ScorerState:
         top_score = 0
         by_score: dict[int, list[str]] = {}
         for hg, sc in self.scores.items():
-            if hg and sc >= top_score:
+            if hg and self.states.get(hg) == "+" and sc >= top_score:
                 if sc > top_score:
                     top_score = sc
                 by_score.setdefault(top_score, []).append(hg)
@@ -418,12 +422,10 @@ class _ScorerState:
             while cur:
                 ancestors.add(cur)
                 cur = self.upstream_derived_haplogroups.get(cur, "")
+            while common and common not in ancestors:
+                common = self.upstream_derived_haplogroups.get(common, "")
             if not common:
                 return ""
-            if common not in ancestors:
-                common = self.upstream_derived_haplogroups.get(common, "")
-                if not common:
-                    return ""
         return common
 
     def _break_ties(self) -> None:
@@ -530,7 +532,7 @@ class _ScorerState:
                 snps += 1
 
         # END block
-        self._flush_derived(old_path)
+        self._flush_derived(path if derived != 0 else "")
         if hg != "Ξ":
             adna_dmg = (
                 "True"

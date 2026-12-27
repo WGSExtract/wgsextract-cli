@@ -160,3 +160,89 @@ def test_sample_age_requires_callysnps_engine(tmp_path: Path) -> None:
             engine="yleaf",
             sample_age=4500,
         )
+
+
+def test_callysnps_rejects_ancient_flag(tmp_path: Path) -> None:
+    dummy = tmp_path / "sample.bam"
+    dummy.write_bytes(b"")
+    with pytest.raises(WGSExtractError, match="--ancient"):
+        analyze(
+            dummy,
+            tmp_path / "out",
+            build="hg38",
+            engine="callysnps",
+            ancient=True,
+        )
+
+
+def test_adapter_skips_rejected_calls_and_uses_exact_allele_depths(
+    tmp_path: Path,
+) -> None:
+    tree = _write_mini_tree(tmp_path)
+    markers = [
+        Marker("chrY", "M207", "R", 100, "G->A", "G", "A"),
+        Marker("chrY", "M269", "R-M269", 200, "A->C", "A", "C"),
+        Marker("chrY", "L23", "R-L23", 300, "T->G", "T", "G"),
+    ]
+    calls = {
+        # VCF AD=1,2 (1 ancestral G, 2 derived A -> derived_reads=2, total=3 -> "+")
+        100: Call("A", 2, 66.7, allele_depths={"G": 1, "A": 2}),
+        # Rejected VCF call with positive depth must be ignored
+        200: Call("A", 5, 100.0, description="Failed FILTER"),
+        # Third allele outside {T, G} without allele_depths must be ignored
+        300: Call("C", 4, 100.0),
+    }
+    res = prediction(tree, markers, calls, min_reads=1)
+    assert res["status"] == "called"
+    assert res["haplogroup"] == "R"
+    assert res["scored_snp_count"] == 1
+
+
+def test_age_ineligible_clades_excluded_from_results() -> None:
+    calls = [
+        SnpCall("R-YOUNG", "R>R-L51>R-YOUNG", "+", "G", "A", "G", 0, 5),
+    ]
+    tmrca = {"R": 28000, "R-L51": 5700, "R-YOUNG": 1500}
+    scored = score_haplogroups(
+        calls, tmrca=tmrca, config=ScoringConfig(sample_age=6000)
+    )
+    assert top_scoring_haplogroups(scored, top=5) == []
+
+
+def test_exact_component_matching_and_multi_level_tie_breaking() -> None:
+    # 1. Suffix collision IJ>J>J1 must not match J inside IJ
+    # 2. Sibling substring collision R-L2 vs R-L21 must keep R-L2 terminal
+    # 3. Multi-level tie R>A>A1>A2 vs R>D>D1>D2 must promote R (not A)
+    calls = [
+        SnpCall("R", "R", "+", "A", "G", "A", 0, 5),
+        SnpCall("A", "R>A", "+", "C", "A", "C", 0, 5),
+        SnpCall("A1", "R>A>A1", "+", "G", "T", "G", 0, 5),
+        SnpCall("A2", "R>A>A1>A2", "+", "T", "A", "T", 0, 5),
+        SnpCall("D", "R>D", "+", "C", "A", "C", 0, 5),
+        SnpCall("D1", "R>D>D1", "+", "G", "T", "G", 0, 5),
+        SnpCall("D2", "R>D>D1>D2", "+", "T", "A", "T", 0, 5),
+    ]
+    scored = score_haplogroups(calls)
+    top = top_scoring_haplogroups(scored, top=1)
+    assert top[0].haplogroup == "R"
+
+    # Partial TMRCA table: missing terminal age must not create a false gap penalty
+    partial_calls = [
+        SnpCall("IJ", "IJ", "+", "A", "G", "A", 0, 5),
+        SnpCall("J", "IJ>J", "+", "C", "A", "C", 0, 5),
+        SnpCall("J1", "IJ>J>J1a>J1b>J1c>J1d>J1", "+", "T", "C", "T", 0, 1),
+    ]
+    scored_partial = score_haplogroups(partial_calls, tmrca={"IJ": 40000, "J": 10000})
+    j1 = next(r for r in scored_partial if r.haplogroup == "J1")
+    assert j1.short_path == "J>J1a>J1b>J1c>J1d>J1"
+    assert j1.score == 3  # no false gap penalty when J1 is absent from partial table
+
+    # Sibling substring collision: R-L2 followed by single-SNP R-L21 at END
+    sibling_calls = [
+        SnpCall("R-L2", "R>R-L2", "+", "C", "A", "C", 0, 5),
+        SnpCall("R-L2", "R>R-L2", "-", "G", "G", "T", 5, 0),
+        SnpCall("R-L21", "R>R-L21", "+", "A", "G", "A", 0, 5),
+    ]
+    scored_sib = score_haplogroups(sibling_calls)
+    l2 = next(r for r in scored_sib if r.haplogroup == "R-L2")
+    assert l2.score == 1  # terminal split: ancestral SNP at R-L2 not subtracted

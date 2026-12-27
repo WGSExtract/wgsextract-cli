@@ -377,7 +377,6 @@ def _callysnps_report(
     from wgsextract_cli.ydna.callysnps import prediction as callysnps_prediction
 
     calls = {pos: call for pos, call in calls.items() if not call.assumed_reference}
-    effective_min_reads = 1 if min_reads == 10 else min_reads
     cfg = ScoringConfig(sample_age=sample_age or 0)
     tree_calls = []
     for tree, markers in loaded:
@@ -404,7 +403,7 @@ def _callysnps_report(
                     tmrca=tmrca,
                     tmrca_source=tmrca_source,
                     config=cfg,
-                    min_reads=effective_min_reads,
+                    min_reads=min_reads,
                 ),
             }
         )
@@ -415,7 +414,7 @@ def _callysnps_report(
                 "algorithm": "callysnps",
                 "citation": CALLYSNPS_CREDIT,
                 "build": build,
-                "min_reads": effective_min_reads,
+                "min_reads": min_reads,
                 "base_quality": quality,
                 "ancient": ancient,
                 "sample_age": sample_age,
@@ -462,7 +461,7 @@ def analyze(
     reference: Path | None = None,
     library: Path | None = None,
     pos_file: Path | None = None,
-    min_reads: int = 10,
+    min_reads: int | None = None,
     quality: int = 20,
     majority: int = 90,
     min_score: float = 0.95,
@@ -499,8 +498,16 @@ def analyze(
         )
     if sample_age is not None and sample_age < 0:
         raise WGSExtractError("--sample-age must be a non-negative integer (years BP).")
+    if engine == "callysnps" and ancient:
+        raise WGSExtractError(
+            "--ancient drops C>T and G>A sites upfront and cannot be combined with "
+            "--engine callysnps (callYsnps retains those sites for its own aDNA damage heuristics)."
+        )
+    resolved_min_reads = (
+        min_reads if min_reads is not None else (1 if engine == "callysnps" else 10)
+    )
     if (
-        min_reads < 1
+        resolved_min_reads < 1
         or not 10 <= quality <= 40
         or not 50 <= majority <= 99
         or not 0 <= min_score <= 1
@@ -508,6 +515,7 @@ def analyze(
         raise WGSExtractError(
             "Invalid Yleaf read/quality/majority/prediction threshold."
         )
+    min_reads = resolved_min_reads
     is_vcf = microarray is None and is_vcf_path(input_path)
     is_cfasta = microarray is None and is_cfasta_path(input_path)
     if vcf_sample is not None and not is_vcf:
@@ -564,7 +572,10 @@ def analyze(
         selected, build, ancient, pos_file
     )
     suggest_ancient = (
-        not ancient and pos_file is None and selected.has_distinct_ancient_panel(build)
+        engine != "callysnps"
+        and not ancient
+        and pos_file is None
+        and selected.has_distinct_ancient_panel(build)
     )
     extra_loaded: list[tuple[YleafTree, list[Marker]]] = []
     for extra in extra_trees:
