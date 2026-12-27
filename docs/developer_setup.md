@@ -1489,6 +1489,32 @@ Implementers spent 14.9 agent-hours blocked on their own waits on December
 26–27, 2026, although the rules already said to hand them over
 ([compute audit (#3112)](https://github.com/WGSExtract/wgsextract-cli/issues/3112)).
 
+#### Waits on another host
+
+Never keep an SSH session open on `sleep`, or poll a host with SSH calls in a
+loop. Start the job detached on that host, then hand over a watch that runs
+there and reports once:
+
+```sh
+ssh HOST 'cd REPO && agent-coord run --detach --unit job-45 --notify-on-fail SUPERVISOR \
+  --label "kind of job" -- sh -c "COMMAND && touch /ABSOLUTE/out/45/PASS"'
+python scripts/agent_handoff_wait.py systemd job-45.service --host HOST \
+  --issue 45 --then "if out/45/PASS exists record the numbers, else read the job log"
+```
+
+- On Linux, `systemd` ends when the unit does, but exits 0 for failed
+  `agent-coord` jobs too, because their units unload. The result file decides
+  whether the job passed. If the unit is already gone, the watch fails with
+  `systemd unit not found`.
+- On macOS, `launchd gui/UID/job-45` returns a failure if the job failed.
+- `file` with an absolute path works on both, but reports only success, so give
+  it a `--timeout` near the expected run time.
+- To wait in a lease queue on that host, use `lease ID`.
+- The watch needs `agent-wait` on the host (installed with skill-dump) and ends
+  when the connection drops. It does not support Windows hosts.
+
+`tests/test_remote_wait_guard.py` rejects tracked scripts that sleep over SSH.
+
 Detach only jobs that must outlive the session; give each a living owner, a
 result file and a failure alert.
 

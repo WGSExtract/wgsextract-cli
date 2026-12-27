@@ -27,7 +27,8 @@ _HEREDOC = re.compile(
     re.S,
 )
 _LOOP = re.compile(
-    r"(?<![\w-])(?:while|until|for)\s(?:(?!(?<![\w-])done(?![\w-])).)*(?<![\w-])done(?![\w-])",
+    r"(?<![\w-])(?:while|until|for)\s[^\n]*?(?:;|\n)\s*do\s"
+    r"(?:(?!(?<![\w-])done(?![\w-])).)*(?<![\w-])done(?![\w-])",
     re.S,
 )
 
