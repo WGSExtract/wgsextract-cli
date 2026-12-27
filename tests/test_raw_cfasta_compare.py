@@ -187,7 +187,7 @@ def test_raw_compare_cfasta_vs_microarray_both_orders(tmp_path: Path, compare) -
     assert r2.details["file2"]["file"] == cfa.name
 
 
-def test_raw_compare_accepts_two_microarray_files(tmp_path: Path) -> None:
+def test_raw_compare_accepts_two_microarray_files(tmp_path: Path, compare) -> None:
     c1 = tmp_path / "c1.txt"
     c2 = tmp_path / "c2.txt"
     c1.write_text(
@@ -198,7 +198,7 @@ def test_raw_compare_accepts_two_microarray_files(tmp_path: Path) -> None:
         "# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t100\tAA\nrs2\t1\t200\tGG\n",
         encoding="utf-8",
     )
-    res = api.consensus.compare(
+    res = compare(
         ConsensusCompareParams(input=c1, input2=c2, outdir=tmp_path / "out", html=False)
     )
     assert res.exit_code == 0
