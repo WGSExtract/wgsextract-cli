@@ -58,22 +58,42 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError, get_resource_
 _DataOp = DataGetParams | DataCheckParams | DataRemoveParams
 
 
-def run_aadr(params: _DataOp, *, delete: bool = False) -> None:
+def _remove_aadr(reflib: str, *, include_microarray: bool = False) -> None:
     from wgsextract_cli.core.aadr_resources import aadr_dir, aadr_install_lock_path
-    from wgsextract_cli.core.file_lock import exclusive_lock
+    from wgsextract_cli.core.file_lock import LockTimeoutError, exclusive_lock
 
+    name = "AADR SNP panels (HO, 1240K, 2M)"
+    pack_name = "microarray templates and targets"
+    targets = (
+        library_removal.microarray_target_paths(reflib) if include_microarray else []
+    )
+    lock_path = aadr_install_lock_path(reflib)
+    folder = aadr_dir(reflib)
+    if (
+        not folder.exists()
+        and not Path(f"{lock_path}.guard").exists()
+        and not any(path.exists() or path.is_symlink() for path in targets)
+    ):
+        # Leave an empty library untouched, including any later installer’s files.
+        if include_microarray:
+            _delete(pack_name, [])
+        _delete(name, [])
+        return
+    try:
+        with exclusive_lock(lock_path):
+            if include_microarray:
+                _delete(pack_name, targets)
+            _delete(name, library_removal.aadr_paths(reflib), [folder])
+    except LockTimeoutError as exc:
+        raise WGSExtractError(
+            "An AADR installation or removal is in progress. Try again when it finishes."
+        ) from exc
+
+
+def run_aadr(params: _DataOp, *, delete: bool = False) -> None:
     reflib = _library(params.ref)
     if delete:
-        name = "AADR SNP panels (HO, 1240K, 2M)"
-        lock_path = aadr_install_lock_path(reflib)
-        guard_path = lock_path.with_name(f"{lock_path.name}.guard")
-        folder = aadr_dir(reflib)
-        if not folder.exists() and not guard_path.exists():
-            # Do not touch files an installer might create after this check.
-            _delete(name, [])
-            return
-        with exclusive_lock(lock_path):
-            _delete(name, library_removal.aadr_paths(reflib), [folder])
+        _remove_aadr(reflib)
         return
     # The GRCh37_to_GRCh38 chain that places it on GRCh38 ships with the bootstrap.
     for installed in install_aadr_panels(reflib):
@@ -543,11 +563,7 @@ def run_microarray_targets(params: _DataOp, *, delete: bool = False) -> None:
 
     reflib = _library(params.ref)
     if delete:
-        _delete(
-            "microarray templates and targets",
-            library_removal.microarray_target_paths(reflib),
-        )
-        run_aadr(params, delete=True)
+        _remove_aadr(reflib, include_microarray=True)
         return
     if not microarray_pack_installed(reflib):
         if not install_microarray_pack(reflib, cancel_event=cancel_event()):
