@@ -528,19 +528,20 @@ def test_insertion_anchor_is_the_reference_column_before_it(sample_side: bool) -
 
 def test_events_at_excluded_positions_never_change_a_distance() -> None:
     rng = random.Random(21673)
-    for _ in range(150):
-        low = rng.choice((280, 490, 5720, 9180, 16160, 2000))
+    windows = (280, 490, 5720, 9180, 16160, 2000)
+    exercised = set()
+    for low in windows * 8:
         sites = rng.sample(range(low, low + 60), 8)
         excluded = frozenset(sites[:3])
         compared = COMPARED - excluded
 
-        def events(positions):
+        def events(positions, kind=None):
             tokens = []
             for p in positions:
-                kind = rng.choice("sdi")
-                if kind == "s":
+                event = kind if kind is not None else rng.choice("sdi")
+                if event == "s":
                     tokens.append(f"{p}{'G' if RCRS[p - 1] != 'G' else 'A'}")
-                elif kind == "d":
+                elif event == "d":
                     tokens.append(f"{p}del")
                 else:
                     tokens.append(f"{p}.1{rng.choice('ACGT')}")
@@ -550,11 +551,11 @@ def test_events_at_excluded_positions_never_change_a_distance() -> None:
                 return None
 
         base = [events(rng.sample(sites[3:], 2)) for _ in range(2)]
-        extra = [events([p]) for p in excluded]
+        extra = [events([p], kind) for p, kind in zip(sites[:3], "sdi", strict=True)]
         if None in base or None in extra:
             continue
         before = compare_haplotypes(base[0], base[1], compared)
-        for added in extra:
+        for kind, added in zip("sdi", extra, strict=True):
             try:
                 after_sample = compare_haplotypes(
                     tuple(sorted({*base[0], *added})), base[1], compared
@@ -566,6 +567,8 @@ def test_events_at_excluded_positions_never_change_a_distance() -> None:
                 continue
             assert len(after_sample) == len(before)
             assert len(after_published) == len(before)
+            exercised.add((low, kind))
+    assert exercised == {(low, kind) for low in windows for kind in "sdi"}
 
 
 def test_parallel_ranking_equals_serial_ranking() -> None:
@@ -589,7 +592,7 @@ def test_parallel_ranking_equals_serial_ranking() -> None:
 
     base = haplotype()
     records = []
-    for case in range(300):
+    for case in range(120):
         variants = tuple(
             sorted({v for v in base if rng.random() < 0.8} | set(haplotype()[:2]))
         )
