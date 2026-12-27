@@ -26,6 +26,7 @@ from tests.consent_worker import (
     recorded_worker as recorded_worker_command,
 )
 from tests.fake_tool_launchers import python_tool
+from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam, write_fasta
 from tests.online_only_helpers import (
     _forbid_reads,
@@ -161,7 +162,9 @@ def _use_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reflib: Path) 
     (its config.toml)."""
     monkeypatch.setitem(settings, "reference_library", str(reflib))
     (tmp_path / "config.toml").write_text(
-        f"reference_library = {json.dumps(str(reflib))}\n", encoding="utf-8"
+        state_directory_setting(tmp_path)
+        + f"reference_library = {json.dumps(str(reflib))}\n",
+        encoding="utf-8",
     )
 
 
@@ -2344,6 +2347,9 @@ def test_2293_health_pgs_discloses_and_guards_cached_catalog_files(
         "network": "off",
     }
     trace = tmp_path / "consent-access.json"
+    (tmp_path / "config.toml").write_text(
+        state_directory_setting(tmp_path), encoding="utf-8"
+    )
     worker = recorded_worker(trace, online_only=[meta, scoring])
     with (
         scoped_config(tmp_path / "config.toml"),

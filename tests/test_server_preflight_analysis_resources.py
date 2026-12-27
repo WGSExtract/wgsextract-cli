@@ -14,6 +14,7 @@ import pytest
 
 from tests.consent_downloads import assert_reviewed_download
 from tests.consent_worker import recorded_worker
+from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_build_vcf, write_fasta
 from tests.http_server import serving
 from tests.server_helpers import _serve
@@ -338,7 +339,9 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
     for folder in (default_lib, custom_lib, outside_lib):
         folder.mkdir(parents=True)
     get_config_path().write_text(
-        f"reference_library = {json.dumps(str(default_lib))}\n", encoding="utf-8"
+        state_directory_setting(tmp_path)
+        + f"reference_library = {json.dumps(str(default_lib))}\n",
+        encoding="utf-8",
     )
     reload_settings()
     calls = write_build_vcf(allowed / "calls.vcf", "GRCh38")
