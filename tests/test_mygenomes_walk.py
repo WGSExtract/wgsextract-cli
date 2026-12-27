@@ -139,13 +139,21 @@ def test_cancel_after_parent_listing_does_not_open_an_empty_subfolder(
     (root / "empty").mkdir(parents=True)
     cancel = threading.Event()
     real_lstat = PinnedFolder.lstat
+    real_child = PinnedFolder.child
 
     def cancel_after_lstat(folder: PinnedFolder, name: str) -> os.stat_result:
         info = real_lstat(folder, name)
         cancel.set()
         return info
 
+    def open_child(
+        folder: PinnedFolder, name: str, *, create: bool = False
+    ) -> PinnedFolder:
+        assert not cancel.is_set(), f"opened {name!r} after cancellation"
+        return real_child(folder, name, create=create)
+
     monkeypatch.setattr(PinnedFolder, "lstat", cancel_after_lstat)
+    monkeypatch.setattr(PinnedFolder, "child", open_child)
     walk = FolderWalk(DEEP_LIMITS, cancel=cancel)
     with pytest.raises(ScanCancelled):
         list(walk.walk([root]))
