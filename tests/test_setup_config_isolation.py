@@ -68,6 +68,8 @@ def prepare(tmp_path: Path, shell: str) -> tuple[list[str], dict[str, str], Path
         bundle.writestr("source/pixi.toml", '[workspace]\nversion = "0.0.0"\n')
         bundle.writestr(
             "source/install_windows.bat",
+            # On ARM64, Setup first asks the installer whether it can install there.
+            '@if "%~1"=="--dry-run" exit /b 0\r\n'
             f'@"{sys.executable}" "{writer}"\r\n@exit /b %errorlevel%\r\n',
         )
     env = {
@@ -88,8 +90,6 @@ def prepare(tmp_path: Path, shell: str) -> tuple[list[str], dict[str, str], Path
         "WRITER_CONFIG": str(tmp_path / "writer-config.txt"),
         "STOP_AT": "",
         "INSTALL_EXIT": "0",
-        # On ARM64, Setup runs the installer a second time, to ask if it supports it.
-        "PROCESSOR_ARCHITECTURE": "AMD64",
         "WGSEXTRACT_SETUP_LOCK_TIMEOUT_SECONDS": "0",
     }
     scripts = tmp_path / "scripts"
