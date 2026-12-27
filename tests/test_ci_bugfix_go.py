@@ -83,6 +83,8 @@ def go_repo_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def _share_go_build_cache(monkeypatch: pytest.MonkeyPatch, go_repo_cache: Path) -> None:
     # The per-test home would otherwise rebuild the Go standard library.
     monkeypatch.setenv("GOCACHE", str(go_repo_cache / "go-build"))
+    # The synthetic Python tests use only the replay's explicitly loaded plugin.
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
 
 
 def _repo(
@@ -279,13 +281,14 @@ def test_3047_go_test_without_its_own_failure_supplies_no_red(tmp_path: Path) ->
             tmp_path,
             "parent",
             GoCases({name: ("TestBug",)}),
-            timeout=5 if name == "hang" else 60,
+            timeout=1 if name == "hang" else 60,
         )[0]
         for name in bodies
     }
 
     assert not any(run.failed or run.passed for run in runs.values())
     assert runs["hang"].timed_out
+    assert "panic: test timed out after " in runs["hang"].stdout
     assert runs["skip"].skipped == {("skip", "TestBug")}
     for name in runs.keys() - {"skip", "hang"}:
         subtests = ("case", "first", "second")
@@ -376,31 +379,45 @@ def test_3047_go_fallback_needs_an_ordinary_unproven_result(
 def test_3047_go_cases_follow_changed_shared_declarations(tmp_path: Path) -> None:
     (tmp_path / "daemon").mkdir()
     (tmp_path / "daemon/go.mod").write_text("module example.invalid/daemon\n")
-    path = f"{CALC}/calc_test.go"
-
-    def selected(before: str, after: str, *extra: tuple[str, str, str]) -> set[str]:
-        changes = [(path, before, after), *extra]
-        cases = changed_go_cases(
-            tmp_path,
-            [{"file": f, "before": b, "after": a} for f, b, a in changes],
-        )
-        return {test for tests in cases.packages.values() for test in tests}
-
-    added = "\nfunc TestAdded(t *testing.T) {}\n"
-    both = {"TestZero", "TestKnownBroken"}
-    # A changed value or a package-wide hook can affect every test in the file.
-    assert selected(OLD_TEST, OLD_TEST.replace("Broken = true", "Broken = false")) == (
-        both
-    )
-    assert selected(OLD_TEST, OLD_TEST + "\nfunc init() { panic(1) }\n") == both
-    # A new helper can't affect a test that doesn't call it.
-    helper = OLD_TEST + "\nfunc helper() {}\n" + added
-    assert selected(OLD_TEST, helper) == {"TestAdded"}
-    # A test moved to another file of the same package isn't new.
     moved = "func TestZero" + OLD_TEST.split("func TestZero")[1].split("\n}\n")[0]
     remaining = OLD_TEST.replace(moved + "\n}\n", "")
     target = f'package calc\n\nimport "testing"\n\n{moved}\n}}\n'
-    assert selected(OLD_TEST, remaining, (f"{CALC}/moved_test.go", "", target)) == set()
+    # Independent packages share the real selector invocation without sharing
+    # declarations. The moved test stays within its own package.
+    packages = "/".join(("daemon", "internal"))
+    cases = changed_go_cases(
+        tmp_path,
+        [
+            {
+                "file": f"{packages}/constant/calc_test.go",
+                "before": OLD_TEST,
+                "after": OLD_TEST.replace("Broken = true", "Broken = false"),
+            },
+            {
+                "file": f"{packages}/hook/calc_test.go",
+                "before": OLD_TEST,
+                "after": OLD_TEST + "\nfunc init() { panic(1) }\n",
+            },
+            {
+                "file": f"{packages}/helper/calc_test.go",
+                "before": OLD_TEST,
+                "after": OLD_TEST
+                + "\nfunc helper() {}\n"
+                + "\nfunc TestAdded(t *testing.T) {}\n",
+            },
+            {
+                "file": f"{packages}/moved/calc_test.go",
+                "before": OLD_TEST,
+                "after": remaining,
+            },
+            {"file": f"{packages}/moved/moved_test.go", "before": "", "after": target},
+        ],
+    )
+    assert {package: set(tests) for package, tests in cases.packages.items()} == {
+        "internal/constant": {"TestZero", "TestKnownBroken"},
+        "internal/hook": {"TestZero", "TestKnownBroken"},
+        "internal/helper": {"TestAdded"},
+    }
 
 
 def test_3047_preflight_selects_go_tests_and_requests_go(
