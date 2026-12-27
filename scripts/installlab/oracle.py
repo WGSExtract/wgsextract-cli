@@ -51,6 +51,9 @@ WORKLOAD_STEPS = [
     "microarray",
     "align",
     "gatk",
+    "annotate",
+    "save_index",
+    "basecall",
     "must_fail",
 ]
 # Extra steps a target's scenario must have run (Windows downloads the installer
@@ -233,6 +236,7 @@ class Oracle:
             "microarray": lambda: self._microarray(dataset),
             "align": self._align,
             "gatk_precision_vs_1000g": lambda: self._gatk_precision(dataset),
+            "shared_caches": self._shared_caches,
             "update": self._update,
         }
         for name, check in checks.items():
@@ -489,6 +493,25 @@ class Oracle:
         match = re.search(r"mapped \(([\d.]+)%", flagstat)
         mapped = float(match.group(1)) if match else 0.0
         self.record("output.align", mapped >= 99.0, f"{mapped}% mapped")
+
+    def _shared_caches(self) -> None:
+        """The workload must fill the caches outside the install folder, or
+        state.uninstall_restores_baseline says nothing about them."""
+        listing = (
+            self.output("evidence", "caches.txt")
+            .read_text(encoding="utf-8")
+            .replace("\\", "/")
+        )
+        missing = [
+            area
+            for area in ("dorado-models", "installs", "normalized-resources")
+            if f"/wgsextract/{area}/" not in listing
+        ]
+        self.record(
+            "output.shared_caches",
+            not missing,
+            f"missing: {missing}" if missing else "",
+        )
 
     def _update(self) -> None:
         kept = self.log("update_kept_data").strip()

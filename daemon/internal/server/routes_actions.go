@@ -360,6 +360,11 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 	var stoppedByUser bool
 	var stopFlagMu sync.Mutex
 	var serverStopFn func()
+	wasStopped := func() bool {
+		stopFlagMu.Lock()
+		defer stopFlagMu.Unlock()
+		return stoppedByUser
+	}
 	active.setStop(func() {
 		stopFlagMu.Lock()
 		stoppedByUser = true
@@ -386,7 +391,15 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 
 	sw := newEventStreamWriterWithTimeout(w, r, s.cfg.StreamWriteTimeout)
 	sw.Start()
-	unbindCancel := sw.BindCancel(stopCtx)
+	unbindCancel := sw.bindCancel(stopCtx, func() {
+		if wasStopped() {
+			// Stop the process, not the connection. Expiring a healthy output write
+			// immediately breaks the HTTP stream before it can deliver "cancelled".
+			sw.interrupt(defaultTerminalStreamWriteTimeout)
+			return
+		}
+		sw.Interrupt()
+	})
 	defer func() {
 		unbindCancel()
 		sw.Close()
@@ -492,14 +505,11 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 				}
 			}
 		} else if runErr != nil {
-			stopFlagMu.Lock()
-			wasStopped := stoppedByUser
-			stopFlagMu.Unlock()
 			var unknownErr *jobStatusUnknownError
 			switch {
 			case errors.As(runErr, &unknownErr):
 				kind = "unknown"
-			case errors.Is(runErr, errJobCancelled), wasStopped && errors.Is(runErr, runner.ErrProcessCancelled):
+			case errors.Is(runErr, errJobCancelled), wasStopped() && errors.Is(runErr, runner.ErrProcessCancelled):
 				kind = "cancelled"
 			default:
 				kind = "error"
@@ -533,15 +543,12 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 	}
 
 	if runErr != nil {
-		stopFlagMu.Lock()
-		wasStopped := stoppedByUser
-		stopFlagMu.Unlock()
 		var unknownErr *jobStatusUnknownError
 		if errors.As(runErr, &unknownErr) {
 			_ = sw.EmitTerminal(map[string]any{"type": "status-unknown", "jobID": unknownErr.jobID})
 			return
 		}
-		if errors.Is(runErr, errJobCancelled) || (wasStopped && errors.Is(runErr, runner.ErrProcessCancelled)) {
+		if errors.Is(runErr, errJobCancelled) || (wasStopped() && errors.Is(runErr, runner.ErrProcessCancelled)) {
 			_ = sw.EmitTerminal(map[string]any{"type": "cancelled"})
 			return
 		}

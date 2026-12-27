@@ -66,22 +66,39 @@ func newEventStreamWriterWithTimeout(w http.ResponseWriter, r *http.Request, wri
 // Interrupt immediately unblocks any in-flight HTTP write by expiring the underlying
 // connection's write deadline without waiting for sw.mu.
 func (sw *eventStreamWriter) Interrupt() {
+	sw.interrupt(0)
+}
+
+func (sw *eventStreamWriter) interrupt(grace time.Duration) {
 	if sw == nil {
 		return
 	}
 	sw.interrupted.Store(true)
-	if sw.rc != nil {
-		_ = sw.rc.SetWriteDeadline(time.Now())
+	if sw.rc != nil && grace < sw.writeTimeout {
+		_ = sw.rc.SetWriteDeadline(time.Now().Add(grace))
 	}
 }
 
 // BindCancel wires ctx cancellation to sw.Interrupt and returns an unbind function.
 func (sw *eventStreamWriter) BindCancel(ctx context.Context) func() {
+	return sw.bindCancel(ctx, sw.Interrupt)
+}
+
+func (sw *eventStreamWriter) bindCancel(ctx context.Context, interrupt func()) func() {
 	if sw == nil || ctx == nil {
 		return func() {}
 	}
-	stop := context.AfterFunc(ctx, sw.Interrupt)
-	return func() { _ = stop() }
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		interrupt()
+	})
+	// A callback already in flight must not change the connection deadline after Close.
+	return sync.OnceFunc(func() {
+		if !stop() {
+			<-done
+		}
+	})
 }
 
 func (sw *eventStreamWriter) Start() {
@@ -143,11 +160,12 @@ func (sw *eventStreamWriter) emitWithTimeout(event any, timeout time.Duration, t
 	if sw.closed || sw.broken.Load() {
 		return ErrStreamBroken
 	}
-	if !terminal && sw.interrupted.Load() {
-		return ErrStreamBroken
-	}
 	if sw.rc != nil {
 		_ = sw.rc.SetWriteDeadline(time.Now().Add(timeout))
+	}
+	// Check after arming the write so we cannot overwrite an interrupt and then block.
+	if !terminal && sw.interrupted.Load() {
+		return ErrStreamBroken
 	}
 	if !sw.started {
 		sw.started = true

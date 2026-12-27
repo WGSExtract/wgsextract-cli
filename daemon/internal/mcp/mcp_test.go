@@ -105,7 +105,7 @@ type fakePreflight struct {
 	ops     []jobs.OperationSpec
 	lookups []jobs.LookupSpec
 	prepare func(ctx context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error)
-	lookup  func(ctx context.Context, name string, args map[string]any, pctx jobs.PreflightContext) (map[string]any, error)
+	lookup  func(ctx context.Context, name string, args map[string]any, pctx jobs.PreflightContext) (jobs.LookupResult, error)
 }
 
 func (f *fakePreflight) ListOperations(_ context.Context, _ jobs.PreflightContext) ([]jobs.OperationSpec, error) {
@@ -137,11 +137,11 @@ func (f *fakePreflight) PrepareSubmission(ctx context.Context, req jobs.PrepareR
 func (f *fakePreflight) ListLookups(_ context.Context, _ jobs.PreflightContext) ([]jobs.LookupSpec, error) {
 	return f.lookups, nil
 }
-func (f *fakePreflight) RunLookup(ctx context.Context, name string, args map[string]any, pctx jobs.PreflightContext) (map[string]any, error) {
+func (f *fakePreflight) RunLookup(ctx context.Context, name string, args map[string]any, pctx jobs.PreflightContext) (jobs.LookupResult, error) {
 	if f.lookup != nil {
 		return f.lookup(ctx, name, args, pctx)
 	}
-	return map[string]any{"schema": "wgsextract.result/1", "lookup": name}, nil
+	return jobs.LookupDocument{"schema": "wgsextract.result/1", "lookup": name}, nil
 }
 
 func postMCP(t *testing.T, h *Handler, sessionID string, body string) *httptest.ResponseRecorder {

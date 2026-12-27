@@ -54,6 +54,7 @@ JOBS = {
         "LibraryScanResult",
         "LibraryScanProgress",
         "LibraryImportItem",
+        "VariantPage",
     )
 } | {"Job": "JobView", "LibrarySex": "SexEvidence"}
 
@@ -129,7 +130,6 @@ PENDING_MODELS = {
     "OfflineRerun",
     "PublicDownloadTarget",
     "RepairTarget",
-    "VariantPage",
 }
 
 # The interactive coverage bridge and per-file receipts share schema definitions
@@ -157,6 +157,7 @@ ALPHABETICAL_MODELS = {
     ("jobs", "LibraryScanResult"),
     ("jobs", "LibraryScanProgress"),
     ("jobs", "LibraryImportItem"),
+    ("jobs", "VariantPage"),
     ("library", "LibraryAvatarRemoval"),
     ("server", "Index"),
     ("server", "ErrorDetail"),
@@ -248,6 +249,7 @@ POINTER_FIELDS = {
     ("JobOrigin", "total"),
     ("CoverageSummary", "n_gaps_excluded"),
     ("CoverageSummary", "paired"),
+    ("VariantPage", "disclaimer"),
 }
 INITIALISMS = {
     "id": "ID",

@@ -8,12 +8,14 @@ and `reads align --r1` takes it as Nanopore reads.
 """
 
 import logging
+import os
 import platform
 import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import IO
 
 from wgsextract_cli.api._specs.reads import (
     DORADO_MODELS,
@@ -23,6 +25,11 @@ from wgsextract_cli.api._specs.reads import (
 from wgsextract_cli.commands._extract_helpers import cleanup_files
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
+from wgsextract_cli.core.cache_records import (
+    forget_missing_entry,
+    record_cache_use,
+    using_cache_folder,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.results import current_result, human_output, warn
@@ -49,6 +56,8 @@ FAST5_HINT = (
 _DEVICE = re.compile(r"(auto|cpu|metal|cuda:(all|\d+(,\d+)*))")
 _MODEL = re.compile(rf"({'|'.join(DORADO_MODELS)})(@(v\d+(\.\d+)*|latest))?")
 _MODIFICATION = re.compile(r"[A-Za-z0-9_]+")
+# What Dorado logs, in every version since 1.0, before it downloads a model.
+_DOWNLOADING = re.compile(r" - downloading (\S+) with ")
 
 
 def resolve_dorado(explicit: str | None) -> tuple[str, str]:
@@ -236,6 +245,29 @@ def _alignment_reference(params: ReadsBasecallParams, alignment: str) -> str | N
     return ref
 
 
+def _run_dorado(command: list[str], models_dir: Path, stream: IO[bytes]) -> None:
+    """Run Dorado, recording each model it says it downloads as this install's."""
+    present = set(os.listdir(models_dir))
+    downloads: set[str] = set()
+
+    def record_download(line: str) -> None:
+        match = _DOWNLOADING.search(line)
+        if match and (name := match.group(1)) not in present | downloads:
+            downloads.add(name)
+            try:
+                record_cache_use(models_dir / name, created=True)
+            except WGSExtractError as error:
+                logging.warning("Uninstalling will not remove %s: %s", name, error)
+
+    try:
+        run_command(command, stdout=stream, on_stderr_line=record_download)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise WGSExtractError(f"Dorado failed: {error}") from error
+    finally:
+        for name in list(downloads):
+            forget_missing_entry(models_dir / name)
+
+
 def run_basecall(params: ReadsBasecallParams) -> None:
     require_allowed_use("dorado", label="Dorado")
     source = Path(params.input).expanduser().absolute()
@@ -256,7 +288,6 @@ def run_basecall(params: ReadsBasecallParams) -> None:
     verify_dependencies(["samtools"])
     dorado, version = resolve_dorado(params.dorado_path)
     models_dir = models_directory(params.models_dir)
-    models_dir.mkdir(parents=True, exist_ok=True)
     subset = bool(params.read_ids or params.regions_bed)
     outdir = (
         Path(params.outdir).expanduser() if params.outdir else source.parent
@@ -279,9 +310,12 @@ def run_basecall(params: ReadsBasecallParams) -> None:
         f"{', ' + ', '.join(codes) if codes else ''}) on {device}; models in "
         f"{models_dir}."
     )
-    with tempfile.TemporaryDirectory(
-        prefix=".wgse_basecall_", dir=scratch_parent(outdir)
-    ) as work:
+    with (
+        using_cache_folder(models_dir) as installed_models,
+        tempfile.TemporaryDirectory(
+            prefix=".wgse_basecall_", dir=scratch_parent(outdir)
+        ) as work,
+    ):
         read_ids = str(params.read_ids) if params.read_ids else None
         if params.regions_bed and params.alignment:
             alignment = str(Path(params.alignment).expanduser())
@@ -305,14 +339,13 @@ def run_basecall(params: ReadsBasecallParams) -> None:
             safe_output(out_bam) as staged,
             open(staged, "wb") as stream,
         ):
-            try:
-                run_command(command, stdout=stream)
-            except (OSError, subprocess.SubprocessError) as error:
-                raise WGSExtractError(f"Dorado failed: {error}") from error
+            _run_dorado(command, models_dir, stream)
+        models = _basecall_models(out_bam)
+        for name in ",".join(models.values()).split(","):
+            record_cache_use(models_dir / name, created=name in installed_models)
 
     reads = _bam_count(out_bam)
     modified = _bam_count(out_bam, "--tag", "MM") if codes else 0
-    models = _basecall_models(out_bam)
     result.add_output(out_bam, "unaligned_reads", kind="bam", metrics={"reads": reads})
     result.add_metrics(
         reads=reads,

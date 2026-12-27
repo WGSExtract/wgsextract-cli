@@ -188,13 +188,13 @@ type PreflightEvaluator interface {
 // to expose read-only server lookups (read_manifest, query_variants, report_section) to MCP.
 type LookupEvaluator interface {
 	ListLookups(ctx context.Context, pctx PreflightContext) ([]LookupSpec, error)
-	RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (map[string]any, error)
+	RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (LookupResult, error)
 }
 
 // QueryLookupEvaluator is an optional interface for HTTP query-string lookups
 // (/v1/manifest, /v1/variants, /v1/report) delegating query parsing to Python.
 type QueryLookupEvaluator interface {
-	RunLookupQuery(ctx context.Context, name string, query map[string][]string, pctx PreflightContext) (map[string]any, error)
+	RunLookupQuery(ctx context.Context, name string, query map[string][]string, pctx PreflightContext) (LookupResult, error)
 }
 
 // ServerQueryEvaluator is an optional interface implemented alongside PreflightEvaluator
@@ -1388,7 +1388,7 @@ func (m *limitedLookupMixin) ListLookups(ctx context.Context, pctx PreflightCont
 	return m.lookups.ListLookups(ctx, pctx)
 }
 
-func (m *limitedLookupMixin) RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (map[string]any, error) {
+func (m *limitedLookupMixin) RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (LookupResult, error) {
 	release, err := m.base.acquire()
 	if err != nil {
 		return nil, err
@@ -1832,7 +1832,7 @@ func (e *PythonPreflightEvaluator) ListLookups(ctx context.Context, pctx Preflig
 }
 
 // RunLookup delegates a read-only server lookup (read_manifest, query_variants, report_section) to Python.
-func (e *PythonPreflightEvaluator) RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (map[string]any, error) {
+func (e *PythonPreflightEvaluator) RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (LookupResult, error) {
 	if args == nil {
 		args = map[string]any{}
 	}
@@ -1845,15 +1845,11 @@ func (e *PythonPreflightEvaluator) RunLookup(ctx context.Context, name string, a
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid lookup result from preflight."}
-	}
-	return out, nil
+	return parseLookupResponse(name, raw)
 }
 
 // RunLookupQuery delegates an HTTP query-string read-only lookup to Python's from_query_string().
-func (e *PythonPreflightEvaluator) RunLookupQuery(ctx context.Context, name string, query map[string][]string, pctx PreflightContext) (map[string]any, error) {
+func (e *PythonPreflightEvaluator) RunLookupQuery(ctx context.Context, name string, query map[string][]string, pctx PreflightContext) (LookupResult, error) {
 	if query == nil {
 		query = map[string][]string{}
 	}
@@ -1866,11 +1862,7 @@ func (e *PythonPreflightEvaluator) RunLookupQuery(ctx context.Context, name stri
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid lookup result from preflight."}
-	}
-	return out, nil
+	return parseLookupResponse(name, raw)
 }
 
 // Capabilities delegates GET /v1/system host capability inspection to Python

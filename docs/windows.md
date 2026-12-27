@@ -67,7 +67,8 @@ cache and other projects' environments, including in custom locations set by
 `PIXI_CACHE_DIR` or `PIXI_PROJECT_ENVIRONMENT_DIR`. `--remove-prerequisites`
 can also remove Pixi installed by this script. If Pixi shares its `bin`
 directory with other tools, the uninstaller keeps the directory and its
-`PATH` entry. It does not delete the source folder.
+`PATH` entry. It also removes this install's
+[shared cached data](installation.md), but not the source folder.
 Installers before this one set up MSYS2 (by default at `C:\msys64`) for their
 tools. Nothing uses it now; `uninstall_windows.bat --remove-msys2` removes it if
 you have no other use for it.
@@ -126,8 +127,8 @@ install, then removes the program folder, WGS Extract's Pixi, its environments
 and cache, `jartools\` and the PATH entry. It keeps the computer's
 `config.toml` unless you add `--remove-config`, and the shared reference
 library unless you add `--remove-shared-data`. Each user's own settings, My
-Genomes and run records stay, and so does the long paths setting, which other
-programs may rely on. `--dry-run` lists what it would remove and keep.
+Genomes, run records and cached data (`.cache\wgsextract` in the user's folder)
+stay, and so does the long paths setting, which other programs may rely on. `--dry-run` lists what it would remove and keep.
 
 Without `--scope machine` (or with `--scope user`) the installer works as
 described above, for your user only, and needs no administrator.

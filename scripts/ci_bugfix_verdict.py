@@ -25,6 +25,12 @@ TEST_FILE_SUFFIXES = (".test.mjs", ".test.js", ".test.ts", ".spec.ts", ".spec.js
 STDERR_TAIL_LINES = 5
 # A Go test binary died, so none of its failures are evidence.
 GO_STOPPED = "test binary stopped before its tests finished"
+# A test failed some other way than an assertion in its own body, for example with
+# an AttributeError for a name the fix adds.
+NOT_AN_ASSERTION = "no assertion failed in the test body"
+# JUnit property from scripts/ci_bugfix_pytest_plugin.py: for each failure, whether
+# the test's own body, not its setup or product code, failed an assertion.
+BODY_ASSERTION = "bugfix-body-assertion"
 PYTEST_IMPORT_ERROR_RE = re.compile(
     r'^(?:failed on (?:setup|teardown) with ")?'
     r'(?:ImportError|ModuleNotFoundError)(?=:|"$|$)'
@@ -177,11 +183,12 @@ def no_supported_tests_verdict(
             "only unsupported test files changed ("
             + ", ".join(other_tests[:3])
             + (", ..." if len(other_tests) > 3 else "")
-            + "); this runner checks Python, GUI and Go daemon tests"
+            + "); this runner checks Python, GUI, packaging and Go daemon tests"
         )
     else:
         detail = (
-            "no test under tests/, gui/next/tests/, gui/app/tests/ or daemon/ changed"
+            "no test under tests/, gui/next/tests/, gui/app/tests/, daemon/ or a "
+            "supported tool test folder changed"
         )
     return RedGreenVerdict(
         outcome="fail",
@@ -194,6 +201,7 @@ def parse_junit(
     junit_path: Path,
     *,
     call_only: bool = False,
+    assertions_only: bool = False,
 ) -> tuple[
     frozenset[tuple[str, str]],
     frozenset[tuple[str, str]],
@@ -234,6 +242,19 @@ def parse_junit(
                 problem.tag == "error" and message == "collection failure"
             ) or PYTEST_IMPORT_ERROR_RE.match(message):
                 collection_errors.append((classname, name, message.strip()))
+            elif assertions_only and (
+                problem.tag == "error"
+                # A crash in one subtest can make a later assertion fail.
+                or {
+                    item.get("value")
+                    for item in case.iter("property")
+                    if item.get("name") == BODY_ASSERTION
+                }
+                != {"true"}
+            ):
+                collection_errors.append(
+                    (classname, name, f"{NOT_AN_ASSERTION}: {message.strip()}")
+                )
             else:
                 failed.add(key)
         elif case.find("skipped") is not None:
@@ -410,7 +431,7 @@ def evaluate_red_green(
             outcome="fail",
             classification="parent-error",
             summary=(
-                f"A test worker crashed on the parent {parent} "
+                f"Tests crashed or stopped early on the parent {parent} "
                 f"(exit {parent_run.exit_code}): {detail}"
             ),
             targets=target_tuple,
@@ -441,7 +462,7 @@ def evaluate_red_green(
             for _, name, msg in collection_errors
         )
         if any(
-            msg.startswith(("same-file setup/teardown:", GO_STOPPED))
+            msg.startswith(("same-file setup/teardown:", GO_STOPPED, NOT_AN_ASSERTION))
             for _, _, msg in collection_errors
         ):
             return RedGreenVerdict(

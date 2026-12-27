@@ -450,6 +450,73 @@ func TestManagedJobServerRestartWiredToAllowedRoots(t *testing.T) {
 	}
 }
 
+// Pause the first output write until the run's cancellation callback sets its deadline.
+type stopDuringOutputWriter struct {
+	*httptest.ResponseRecorder
+	stop     func()
+	deadline chan time.Time
+}
+
+func (w *stopDuringOutputWriter) SetWriteDeadline(deadline time.Time) error {
+	select {
+	case w.deadline <- deadline:
+	default:
+	}
+	return nil
+}
+
+func (w *stopDuringOutputWriter) Write(p []byte) (int, error) {
+	if w.deadline == nil && bytes.Contains(p, []byte(`"type":"output"`)) {
+		w.deadline = make(chan time.Time, 1)
+		w.stop()
+		select {
+		case deadline := <-w.deadline:
+			if !deadline.IsZero() && !deadline.After(time.Now()) {
+				return 0, os.ErrDeadlineExceeded
+			}
+		case <-time.After(3 * time.Second):
+			return 0, os.ErrDeadlineExceeded
+		}
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestClassicRunStopDuringOutputDeliversCancelled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture test runs on Unix")
+	}
+	token := strings.Repeat("b", 32)
+	srv, err := server.New(server.Config{
+		APIToken:     token,
+		ListenPort:   48201,
+		BundleRoot:   writeTestClassicBundle(t),
+		WorkspaceDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	post := func(w http.ResponseWriter, path, body string) {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201"+path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set(auth.APITokenHeader, token)
+		req.Header.Set("Content-Type", "application/json")
+		srv.Handler().ServeHTTP(w, auth.WithLocalPort(req, 48201))
+	}
+	w := &stopDuringOutputWriter{ResponseRecorder: httptest.NewRecorder()}
+	w.stop = func() {
+		rec := httptest.NewRecorder()
+		post(rec, "/api/run/stop", `{"runID":"slow"}`)
+		if rec.Code != http.StatusOK {
+			t.Errorf("stop: %d %s", rec.Code, rec.Body)
+		}
+	}
+	post(w, "/api/run/stream", `{"action":{"pageID":"tools","sectionID":"tool-management","actionID":"slow-run"},"runID":"slow"}`)
+	if w.deadline == nil || !strings.Contains(w.Body.String(), `"type":"cancelled"`) {
+		t.Fatalf("expected cancelled after stopping during output, got:\n%s", w.Body)
+	}
+}
+
 func TestClassicRoutesActionTransformCancelAndBundleLifecycle(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
