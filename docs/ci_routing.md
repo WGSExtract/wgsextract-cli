@@ -1695,8 +1695,9 @@ Ubuntu, Windows x64 and Linux ARM64, three on the 7 GB macOS runner. These count
 remain aligned with the shard planner, irrespective of available RAM. The
 Ubuntu/Windows merge-queue smoke job and Ubuntu Pixi-refresh job explicitly
 retain four workers too. Local
-`-n logical` and `-n auto` use the shared memory budget unless an explicit worker
-count or the xdist environment override is supplied. A core count that came with
+`-n logical` and `-n auto` use the shared memory budget and, outside GitHub
+Actions and resource leases, the load from other work, unless an explicit
+worker count or the xdist environment override is supplied. A core count that came with
 a resource lease is not an override: it is bounded by the leased memory. Without an override,
 `auto` starts from physical cores and `logical` from vCPUs; the former used to
 select only two workers on four-vCPU Ubuntu/Windows runners (#1305, CI slowdown).

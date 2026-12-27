@@ -457,16 +457,27 @@ keeping pytest scratch under `out/`. `just check` uses the normal affected-test
 selector against the merge base with `origin/main`, including staged, unstaged
 and untracked files. Unknown inputs retain the full-suite fallback; an empty
 selection does not launch pytest. `test-ci` uses at most one worker per logical
-CPU, bounded by available memory, with `loadgroup` scheduling for both local
-selections and hosted runs. The same memory rule covers `-n auto`, `-n logical`,
+CPU, bounded by available memory and by other work on the machine, with
+`loadgroup` scheduling for both local
+selections and hosted runs. The same rules cover `-n auto`, `-n logical`,
 `just check`, `just ci` and certification. Certification defaults to at most four
 workers, chosen on the execution host (older remote workers retain their prior
 four-worker default). Explicit `-n N`, a `PYTEST_XDIST_AUTO_NUM_WORKERS` set by hand and
 certification `--workers N` remain overrides; an estimate exceeding available memory prints a
 warning rather than changing the requested count. Pytest's explicit numeric
 `-n`/`--numprocesses` and `--maxprocesses` options take precedence, followed by
-certification `--workers`, the xdist environment override, then the memory rule.
+certification `--workers`, the xdist environment override, then the automatic rules.
 The actual selected count is recorded in the hashed certification log.
+
+On a busy machine, automatic counts for pytest, desktop unit tests and local
+desktop Cargo builds are limited when the command starts. They get the free CPUs
+or a fair share given the load average, whichever is more: with every one of 10
+CPUs in use, that is five workers at load 10, three at load 23 and two once the
+load passes 30. Two is the floor, though memory or CPU count can still allow
+only one. The command prints the reduction. CPU use is measured over at least
+half a second, because the load average trails by about a minute. A resource
+lease has already reserved its cores, so its count depends on the lease and
+memory, not on load. GitHub Actions jobs skip the load check.
 
 The resource coordinator exports `PYTEST_XDIST_AUTO_NUM_WORKERS` from `--cores`
 and the leased memory as `COMPUTE_LEASE_MEM`. Pytest, local and remote

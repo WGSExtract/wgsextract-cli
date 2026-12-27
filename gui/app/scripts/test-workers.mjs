@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { availableParallelism, cpus, loadavg } from "node:os";
 // cgroup paths are POSIX paths even when a test models Linux on a Windows host.
 import { posix as path } from "node:path";
 
@@ -9,6 +9,8 @@ const GiB = 1024 ** 3;
 // the controller/children; compare the Python rule in tests/worker_resources.py.
 const workerBytes = 0.75 * GiB;
 const controllerBytes = GiB;
+// A busy machine still gets some parallelism, so a short spike costs little.
+const minBusyWorkers = 2;
 
 export function testResources({
   read = readFileSync,
@@ -72,11 +74,58 @@ export function testResources({
   return { cores, available };
 }
 
+function pause(milliseconds) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
+
+// Measures CPUs in use now, or uses the load average if the counters stand still.
+// The load average trails by a minute: it misses runs that have just started and
+// still counts one that has just ended. Python counterpart: tests/worker_resources.py.
+export function busyCpus({ read = cpus, load = () => loadavg()[0], wait = pause } = {}) {
+  const counters = () => {
+    let total = 0;
+    let idle = 0;
+    for (const { times } of read()) {
+      total += times.user + times.nice + times.sys + times.idle + times.irq;
+      idle += times.idle;
+    }
+    return { total, idle };
+  };
+  const count = read().length;
+  const start = counters();
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    wait(500);
+    const now = counters();
+    if (now.total > start.total) {
+      return count * Math.min(1, Math.max(0, 1 - (now.idle - start.idle) / (now.total - start.total)));
+    }
+  }
+  return Math.min(count, load());
+}
+
+// Fits an automatic job count to the free CPUs, or to the share these jobs would
+// get alongside the work already running or queued, whichever is more. A lease
+// has already reserved its cores, and hosted runners have no other work.
+export function loadAwareCount(count, label, {
+  env = process.env, hostCpus = cpus().length, busy = busyCpus, load = () => loadavg()[0],
+} = {}) {
+  if (count <= minBusyWorkers || hostCpus === 0 || env.GITHUB_ACTIONS === "true"
+    || /^[1-9]\d*$/.test(env.COMPUTE_LEASE_CORES ?? "")) return count;
+  const inUse = busy();
+  const demand = Math.max(inUse, load());
+  const share = hostCpus * hostCpus / (hostCpus + demand);
+  const limit = Math.min(count, Math.max(minBusyWorkers, Math.round(Math.max(hostCpus - inUse, share))));
+  if (limit < count) {
+    console.error(`${label} reduced from ${count} to ${limit}: about ${inUse.toFixed(1)} of ${hostCpus} CPUs are in use, load ${demand.toFixed(1)}.`);
+  }
+  return limit;
+}
+
 export function testWorkerCount({ cores, available }) {
   return Math.max(1, Math.min(cores - 1, Math.floor((available - controllerBytes) / workerBytes)));
 }
 
-export function testConcurrencyArgs(args, resources = testResources({ env: process.env })) {
+export function testConcurrencyArgs(args, resources = testResources({ env: process.env }), load = {}) {
   const explicit = args.findLastIndex((arg) => arg === "--test-concurrency" || arg.startsWith("--test-concurrency="));
   if (explicit !== -1) {
     const count = Number(args[explicit].split("=")[1] ?? args[explicit + 1]);
@@ -89,7 +138,7 @@ export function testConcurrencyArgs(args, resources = testResources({ env: proce
     }
     return args;
   }
-  const count = testWorkerCount(resources);
+  const count = loadAwareCount(testWorkerCount(resources), "Node test workers", load);
   console.error(`Node test workers: ${count} (automatic${Number.isFinite(resources.available) ? "" : "; memory probe unavailable"})`);
   return [`--test-concurrency=${count}`, ...args];
 }

@@ -138,6 +138,30 @@ test("#2977: Tauri builds fit Cargo jobs to the lease unless explicitly overridd
   }
 });
 
+test("#3112: Tauri builds on a busy machine use few Cargo jobs unless a count is set", async (t) => {
+  const cargoHome = mkdtempSync(path.join(os.tmpdir(), "wgse-cargo-load-"));
+  t.after(() => rmSync(cargoHome, { recursive: true, force: true }));
+  const target = "aarch64-unknown-linux-gnu";
+  for (const [overrides, accepts] of [
+    [{}, (jobs) => Number(jobs ?? os.availableParallelism()) <= 2],
+    [{ CARGO_BUILD_JOBS: "7" }, (jobs) => jobs === "7"],
+  ]) {
+    let cargoJobs;
+    await runTauriMain(["build", "--no-bundle"], "linux", {
+      arch: "arm64",
+      rustHostTriple: () => target,
+      env: { CARGO_HOME: cargoHome, TAURI_DAEMON_PREPARED_TARGET: target, ...overrides },
+      load: { hostCpus: 10, busy: () => 10, load: () => 90 },
+      prepareBranding: async () => {},
+      cleanupBranding: async () => {},
+      runCommand: async (_command, _args, { env }) => {
+        cargoJobs = env.CARGO_BUILD_JOBS;
+      },
+    });
+    assert.ok(accepts(cargoJobs), `unexpected Cargo jobs: ${cargoJobs}`);
+  }
+});
+
 test("ARM macOS host stages x86_64 sidecar and forwards --target via CLI flag and TAURI_TARGET", async (t) => {
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "wgse-tauri-cross-"));
   t.after(() => rmSync(tempRoot, { recursive: true, force: true }));
