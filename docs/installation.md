@@ -99,7 +99,7 @@ Reference installation has separate [sequence-dictionary checks](reference-genom
 | :--- | :--- |
 | `install.sh` | `./wgsextract-cli/wgsextract`, or add `wgsextract-cli/` to `PATH` |
 | `install_windows.bat` with a user-scope launcher | `.\wgsextract.cmd`, or add the install folder to `PATH` |
-| Published v0.17.2 `install_windows.bat` (user scope) | `pixi run wgsextract`, from the install folder |
+| Published v0.18.2 `install_windows.bat` (user scope) | `pixi run wgsextract`, from the install folder |
 | `install_windows.bat --scope machine` | `wgsextract` (added to machine `PATH`) |
 | Source checkout | `pixi run wgsextract`, from the repository directory |
 

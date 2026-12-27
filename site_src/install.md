@@ -2,7 +2,7 @@
 output: guides/install-command-line.html
 description: 'Install WGS Extract CLI with the standalone macOS/Linux installer, native Windows installer, or developer Pixi workflow.'
 heading: 'Install once, then run repeatable genome workflows.'
-lede: 'WGS Extract CLI v0.17.2 uses Pixi to manage Python, the app itself, and many external bioinformatics tools. macOS and Linux use the standalone terminal installer; Windows uses `install_windows.bat` from PowerShell, which installs native Windows builds of the tools through Pixi. Run v0.17.2 user-scope installs with `pixi run wgsextract` from the install folder; use `.\wgsextract.cmd` instead if the installer created that launcher. Linux x86_64 and native Linux ARM64 both use the terminal installer.'
+lede: 'WGS Extract CLI v0.18.2 uses Pixi to manage Python, the app itself, and many external bioinformatics tools. macOS and Linux use the standalone terminal installer; Windows uses `install_windows.bat` from PowerShell, which installs native Windows builds of the tools through Pixi. Run v0.18.2 user-scope installs with `pixi run wgsextract` from the install folder; use `.\wgsextract.cmd` instead if the installer created that launcher. Linux x86_64 and native Linux ARM64 both use the terminal installer.'
 ---
 ::: section id=quickstart
 ::: section-head
@@ -73,7 +73,7 @@ Use the Windows installer from a normal Windows PowerShell window. The tools run
 ::: grid two style="margin-top: 22px"
 ::: card
 ### Run the BAT installer
-No Git needed: download `wgsextract-cli-source.zip` from the [latest release](https://github.com/WGSExtract/wgsextract-cli/releases/latest){.inline-link} and unzip it, then open PowerShell in that folder and run `install_windows.bat`. If Pixi is missing, the installer installs it first. For v0.17.2 user-scope installs, run the CLI with `pixi run wgsextract` from that folder. If the installer created a user-scope `wgsextract.cmd` launcher, you can run `.\wgsextract.cmd` instead. The [source installer](https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/install_windows.bat){.inline-link} installs the latest published CLI release by default.
+No Git needed: download `wgsextract-cli-source.zip` from the [latest release](https://github.com/WGSExtract/wgsextract-cli/releases/latest){.inline-link} and unzip it, then open PowerShell in that folder and run `install_windows.bat`. If Pixi is missing, the installer installs it first. For v0.18.2 user-scope installs, run the CLI with `pixi run wgsextract` from that folder. If the installer created a user-scope `wgsextract.cmd` launcher, you can run `.\wgsextract.cmd` instead. The [source installer](https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/install_windows.bat){.inline-link} installs the latest published CLI release by default.
 :::
 
 ::: card
@@ -95,7 +95,7 @@ No Git needed: download `wgsextract-cli-source.zip` from the [latest release](ht
 .\install_windows.bat
 
 # If Pixi was just installed, reopen PowerShell first.
-# Verify from the install folder (works with the v0.17.2 installer too).
+# Verify from the install folder (works with the v0.18.2 installer too).
 pixi run wgsextract tools check
 # With the current source installer, you can also use .\wgsextract.cmd tools check.
 
@@ -126,7 +126,7 @@ Commands on this site are written as plain `wgsextract`. Use the form that match
 | Install type | How to run | Notes |
 | --- | --- | --- |
 | Standalone installer (macOS/Linux) | `./wgsextract-cli/wgsextract`, or `wgsextract` after adding `wgsextract-cli/` to `PATH` | Relative paths resolve against your current directory. |
-| Published v0.17.2 Windows installer (user scope) | `pixi run wgsextract`, from the install folder | Works whether or not a user-scope launcher is present. |
+| Published v0.18.2 Windows installer (user scope) | `pixi run wgsextract`, from the install folder | Works whether or not a user-scope launcher is present. |
 | Windows installer with a user-scope launcher | `.\wgsextract.cmd`, or `wgsextract` after adding the install folder to `PATH` | Written beside `install_windows.bat`. |
 | Windows installer (`--scope machine`) | `wgsextract` | Added to every user's `PATH` automatically. |
 | Source checkout | `pixi run wgsextract`, from the project folder | |
