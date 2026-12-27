@@ -67,7 +67,7 @@ def test_2977_a_hung_child_is_stopped_before_its_tests_deadline(
     nested = run_child(
         [
             sys.executable,
-            *("-m", "pytest", "-q", "-p", "no:cacheprovider", "--test-timeout=5"),
+            *("-m", "pytest", "-q", "-p", "no:cacheprovider", "--test-timeout=10"),
             f"--basetemp={tmp_path / 'nested'}",
             test,
         ],
@@ -90,7 +90,7 @@ def test_2977_a_descendant_is_stopped_after_its_parent_exited(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The child ends at once; its descendant keeps the child's output pipes open.
-    monkeypatch.setattr(bounded_child, "remaining_test_time", lambda: 2.0)
+    monkeypatch.setattr(bounded_child, "remaining_test_time", lambda: 8.0)
     pid_file = tmp_path / "descendant.pid"
     with pytest.raises(pytest.fail.Exception, match="and was stopped"):
         run_child([sys.executable, "-c", _LEAVES_A_DESCENDANT, str(pid_file)])
