@@ -54,6 +54,12 @@ def total_memory() -> int:
     return min([total, *limits]) if limits else max(total, int(avail_fn()))
 
 
+def current_available_memory() -> int:
+    """Honor live ``alignment.memory.available_memory`` monkeypatches when loaded."""
+    available_fn = _memory_attr("available_memory", available_memory)
+    return int(available_fn())
+
+
 def current_total_memory() -> int:
     """Honor live ``alignment.memory.total_memory`` monkeypatches when loaded."""
     total_fn = _memory_attr("total_memory", total_memory)
