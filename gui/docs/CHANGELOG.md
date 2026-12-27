@@ -5,20 +5,80 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 
-## [0.18.1] - 2026-12-26
+## [0.18.2] - 2026-12-27
 
-0.18.1 is the first published 0.18 release. It includes all changes documented
-in [0.18.0](../../docs/release-notes/v0.18.0.md), which was not published,
-plus RefSeq/GenBank chromosome-name recognition and the Windows uninstall
-fixes below. Compared with 0.17.2, the app brings Classic and Next UI parity
-across References, Tools, Library, and Ancestral Roots, adds IGV ideogram,
-live track controls, and cFASTA tracks, an overlay Report Issue panel, a
-shared sequencing details panel, and TheYtree lineage links.
+0.18.2 is the first published 0.18 release. It includes all changes documented
+in [0.18.0](../../docs/release-notes/v0.18.0.md) and
+[0.18.1](../../docs/release-notes/v0.18.1.md), neither of which was published,
+plus the Shared DNA, ReFS, localization, and uninstall fixes below. Compared
+with 0.17.2, the app brings Classic and Next UI parity across References,
+Tools, Library, and Ancestral Roots, adds Shared DNA segment results, IGV
+ideogram, live track controls, and cFASTA tracks, an overlay Report Issue
+panel, a shared sequencing details panel, and TheYtree lineage links.
 
 When upgrading from 0.17.2, finish any in-progress chunked alignments with
 0.17.2 before updating. Saved jobs and results migrate automatically; scripts
 using the CLI or APIs need the `data` group and `cFASTA` renames listed in the
 0.18.0 notes.
+
+### Added
+- **New UI:** Shared DNA results show the total in cM with the method used to
+  estimate it, a chart of all 22 autosomes and a table of the shared segments.
+  Start a comparison from *Compare with a relative's file* on a person's page,
+  from a pair in a relatedness result, from two people selected in the Library,
+  or from *Shared DNA segments* in Tasks. The relative's file doesn't have to be
+  in the Library
+  ([#2163, Shared DNA page](https://github.com/WGSExtract/wgsextract-cli/issues/2163)).
+- The Relatedness tool can also list the DNA segments each pair of VCF samples
+  shares, at a SNP panel you choose
+  ([#2164, segments for every pair](https://github.com/WGSExtract/wgsextract-cli/issues/2164)).
+- **Y haplogroup** now accepts microarray files, and can cross-check Yleaf's
+  result with Clade Finder-style scoring
+  ([#2165, Clade Finder engine](https://github.com/WGSExtract/wgsextract-cli/issues/2165)).
+
+### Changed
+- Bump the bundled WGSExtract CLI installer target to `v0.18.2` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.18.2)).
+- Shared segment comparison now accepts microarray files as well as VCFs
+  ([#2161, shared segments](https://github.com/WGSExtract/wgsextract-cli/issues/2161)).
+- The mtDNA haplogroup tool's "Closest published mitogenomes" option also works
+  on a gVCF, all-sites VCF or cFASTA, without the contamination check
+  ([#2167, closest published mitogenomes](https://github.com/WGSExtract/wgsextract-cli/issues/2167)).
+
+### Fixed
+- In German, French and Brazilian Portuguese, about 100 messages that still
+  appeared in English are now translated. They include job steps and history,
+  batch results, conversion status, microarray upload instructions, file picker
+  errors and time and space estimates.
+- A job removed while the New UI is reconnecting no longer stays in the job
+  list, and reconnecting reads the list once instead of several times.
+- Stop a tool form from resetting, and dropping your choices, when the Library
+  finishes loading. A form for a linked file now appears once the Library has
+  loaded.
+- Show one current-source marker in the file picker. If a filter hides the selected file, keep the marker on the person.
+- Give files the full width of the person page when there are no task suggestions, without removing the link to more
+  tasks.
+- On Windows ARM64, where the CLI can't be installed yet, setup now stops
+  before it creates the Pixi folders `%LOCALAPPDATA%\WGSExtractPixi` and
+  `~\.pixi`. Uninstalling the app didn't remove them
+  ([#2951, Windows ARM64 app](https://github.com/WGSExtract/wgsextract-cli/issues/2951)).
+- On ReFS drives, the Library no longer treats a lab file as generated, and so
+  deletable, because it shares an older Windows file index with a generated
+  file. Deleting a generated file no longer removes a BAM, CRAM or variant index
+  that such a file still needs. For the same reason, app setup no longer skips
+  updated app files, and the Library no longer rescans everything at each start
+  ([#2995, ReFS file identities](https://github.com/WGSExtract/wgsextract-cli/issues/2995)).
+- On Windows, uninstall now keeps folders replaced by links during cleanup.
+  It reports locked links and cloud placeholders so you can check what remains.
+- On Windows, uninstalling after using the app no longer reports that some
+  files were kept because of the empty lock files saved with result cards
+  ([#3104, uninstall leftovers](https://github.com/WGSExtract/wgsextract-cli/issues/3104)).
+
+**Full changelog:** <https://github.com/WGSExtract/wgsextract-cli/compare/v0.17.2...v0.18.2>
+
+## [0.18.1] - 2026-12-26
+
+0.18.1 was not published (superseded by 0.18.2 after preflight failed in
+Install Lab). Its changes are included in 0.18.2.
 
 ### Changed
 - Bump the bundled WGSExtract CLI installer target to `v0.18.1` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.18.1)).
