@@ -39,6 +39,7 @@ def native_python_launcher() -> Path:
                     [
                         _go,
                         "build",
+                        "-trimpath",
                         "-p",
                         "1",
                         "-o",

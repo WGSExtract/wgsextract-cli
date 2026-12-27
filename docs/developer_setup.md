@@ -634,6 +634,16 @@ just gui-package      # build this platform's installers into gui/out/release/ta
 
 Root ruff, mypy and pytest skip `gui/`; changes there run GUI CI instead of the CLI's CI, and changes elsewhere don't run GUI CI.
 
+The daemon's development builds, release builds and regular CI Go tests use
+`-trimpath`. From `daemon/`, use `go test -trimpath ./...` and add `-trimpath`
+to manual builds so Go can reuse compiled packages across worktrees with
+matching inputs. Stack traces still show package paths, file names and line
+numbers, not the build machine's checkout path. Tests that read repository
+fixtures use the package working directory that `go test` sets. Pass
+`-trimpath` on the command line rather than setting it in global `GOFLAGS`:
+the red/green replay runs tests on older revisions that can still require
+absolute source paths.
+
 When you add or rename a command:
 
 - Give a new top-level command a tier (core, setup or advanced) and a short

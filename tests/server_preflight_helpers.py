@@ -81,7 +81,7 @@ def ensure_wgsextractd_binary() -> Path:
             build_env[key] = value
 
     result = subprocess.run(
-        [go_bin, "build", "-o", str(dest), "./cmd/wgsextractd"],
+        [go_bin, "build", "-trimpath", "-o", str(dest), "./cmd/wgsextractd"],
         cwd=DAEMON_DIR,
         env=build_env,
         capture_output=True,

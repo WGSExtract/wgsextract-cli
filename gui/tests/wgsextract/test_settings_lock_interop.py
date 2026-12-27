@@ -67,7 +67,7 @@ def _find_or_build_daemon() -> Path | None:
         return None
     dist_bin.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
-        [go, "build", "-o", str(dist_bin), "./cmd/wgsextractd"],
+        [go, "build", "-trimpath", "-o", str(dist_bin), "./cmd/wgsextractd"],
         cwd=CLI_ROOT / "daemon",
         env={**os.environ, "CGO_ENABLED": "0"},
         check=True,
