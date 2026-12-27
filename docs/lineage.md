@@ -119,8 +119,19 @@ for how the report reads them.
 
 `lineage mt --closest [N]` lists the closest published mitogenomes in mitoLEAF
 Table S4 (10 records by default, including every tie at the last place). It
-requires `--contamination` on an rCRS BAM or CRAM and the table installed with
-`wgsextract data get mitoleaf`, or `--download` to install it during the run.
+needs the table installed with `wgsextract data get mitoleaf`, or `--download`
+to install it during the run, and one of these on the rCRS:
+
+- a BAM or CRAM, with `--contamination`
+- a gVCF, or a VCF called at all sites; a VCF with variants only can't show
+  which positions match the reference
+- a cFASTA, or an hFASTA from `consensus hfasta --target mt`
+
+```bash
+wgsextract lineage mt --input sample.cram --contamination --closest
+wgsextract lineage mt --input sample.g.vcf.gz --closest 5
+```
+
 It keeps the HaploGrep result unchanged and writes:
 
 - `closest_mitogenomes.tsv` (role `closest_mitogenomes`): accession,
@@ -314,8 +325,8 @@ repeat counts from hg19, hg38 or T2T BAM/CRAM. It needs only samtools, unlike
 `health repeats` for disease expansions. `<outdir>/ystr/` holds per-marker TSV,
 FTDNA-ordered CSV and `run.json`. Reads must span the repeat and both flanks:
 long markers can be no-calls; DYS464, CDY, DYF387S1 and Y-GGAAT-1B07 are not
-callable. Against 1000 Genomes PowerPlex Y23 typings, 99.9% of 30x calls match,
-with 8% no-calls. See [sources, licences and conventions](../src/wgsextract_cli/ydna/ystr/README.md).
+callable. Against 1000 Genomes PowerPlex Y23 typings of 562 men, 99.8% of 30x
+calls match, with 9% no-calls. See [sources, licences and conventions](../src/wgsextract_cli/ydna/ystr/README.md).
 
 ### Comparing against an FTDNA Y-STR export
 
@@ -647,7 +658,7 @@ We pin the corrected 2026-04-28 version,
 It contains 61,295 published GenBank mitogenomes with accession, haplogroup
 and a filtered, difference-coded haplotype relative to rCRS.
 
-Closest-mitogenome ranking is not yet available. The table uses SAM2's
-phylogenetic indel placement and removes a published list of pathogenic
-variants. Comparisons must reconcile both conventions with sample calls
-and exclude positions without usable sample evidence before reporting a rank.
+`lineage mt --closest` [ranks these records](#closest-published-mitogenomes)
+against a sample. The table uses SAM2's phylogenetic indel placement and
+removes a published list of pathogenic variants; the ranking reconciles both
+with the sample's calls and leaves out positions without usable evidence.

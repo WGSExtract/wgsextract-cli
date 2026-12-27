@@ -7,6 +7,21 @@ import test, { describe } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+function runWatchdogFixture(root, first, stuck, readyEvent, readyTest) {
+    const runner = fileURLToPath(new URL("../scripts/run-node-tests.mjs", import.meta.url));
+    const clock = new URL("./fixtures/watchdog-clock.mjs", import.meta.url);
+    const env = {
+        ...process.env,
+        TMPDIR: root,
+        TEMP: root,
+        TMP: root,
+        WGSE_TEST_WATCHDOG_READY: JSON.stringify({ readyEvent, readyTest }),
+    };
+    delete env.NODE_TEST_CONTEXT;
+    return promisify(execFile)(process.execPath,
+        ["--import", clock.href, runner, "--watchdog-ms=1000", first, stuck], { env, timeout: 10_000 });
+}
+
 describe("run-node-tests", () => {
     test("#1775 preserves the failing test's details after verbose output when stdout is piped", async (t) => {
         const root = await mkdtemp(path.join(tmpdir(), "gui-test-output-"));
@@ -41,11 +56,8 @@ describe("run-node-tests", () => {
             import test from "node:test";
             test("leaks refd timer", () => { setInterval(() => {}, 60_000); });
         `);
-        const runner = fileURLToPath(new URL("../scripts/run-node-tests.mjs", import.meta.url));
-        const env = { ...process.env };
-        delete env.NODE_TEST_CONTEXT;
         await assert.rejects(
-            promisify(execFile)(process.execPath, [runner, "--watchdog-ms=1000", first, stuck], { env, timeout: 10_000 }),
+            runWatchdogFixture(root, first, stuck, "test:complete", "leaks refd timer"),
             (error) => {
                 assert.equal(error.code, 1);
                 assert.ok(error.stdout.includes("completed before hang"), `expected buffered prior test output, got: ${error.stdout}`);
@@ -71,11 +83,8 @@ describe("run-node-tests", () => {
             test("passes in stuck file", () => {});
             test("hangs mid-test", () => new Promise(() => {}));
         `);
-        const runner = fileURLToPath(new URL("../scripts/run-node-tests.mjs", import.meta.url));
-        const env = { ...process.env };
-        delete env.NODE_TEST_CONTEXT;
         await assert.rejects(
-            promisify(execFile)(process.execPath, [runner, "--watchdog-ms=1000", first, stuck], { env, timeout: 10_000 }),
+            runWatchdogFixture(root, first, stuck, "test:dequeue", "hangs mid-test"),
             (error) => {
                 assert.equal(error.code, 1);
                 assert.ok(error.stdout.includes("passes before stuck file"), `expected buffered prior test output, got: ${error.stdout}`);

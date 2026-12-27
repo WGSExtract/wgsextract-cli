@@ -477,6 +477,8 @@ WINDOWS_ARM64_NON_PACKAGE_FILES = frozenset(
         ".pre-commit-config.yaml",
         "NOTICE",
         "justfile",
+        "packaging/windows-arm64/python313-dev-wheels.in",
+        "packaging/windows-arm64/python313-dev-wheels.txt",
         ".github/workflows/auto_merge_watch.yml",
         ".github/workflows/ci_weekly_reports.yml",
         ".github/workflows/codeql.yml",

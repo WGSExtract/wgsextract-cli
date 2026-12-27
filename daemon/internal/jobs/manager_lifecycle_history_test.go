@@ -630,6 +630,24 @@ func TestRemoveHistoryWaitsForTerminalSave(t *testing.T) {
 
 		var removed []string
 		var removeErr error
+		probed := false
+		mgr.onAfterHistoryRemove = func() {
+			// Neither memory nor disk holds the old job now. Until its removal
+			// event is published, only the reservation protects a new job's ID.
+			probed = true
+			request := SubmitRequest{ID: jobID, Op: "info/quick", Kind: KindQuery}
+			checkReserved := func(name string, err error) {
+				var conflict *RequestError
+				if !errors.As(err, &conflict) || conflict.Code != "job_id_in_use" {
+					t.Errorf("%s during removal: got %v, want job_id_in_use", name, err)
+				}
+			}
+			checkReserved("availability check", mgr.CheckJobIDAvailable(jobID))
+			_, singleErr := mgr.Submit(request)
+			checkReserved("single submission", singleErr)
+			_, batchErr := mgr.SubmitBatch([]SubmitRequest{request})
+			checkReserved("batch submission", batchErr)
+		}
 		removeDone = make(chan struct{})
 		go func() {
 			defer close(removeDone)
@@ -649,6 +667,9 @@ func TestRemoveHistoryWaitsForTerminalSave(t *testing.T) {
 		mgr.wg.Wait()
 		if removeErr != nil || len(removed) != 1 || removed[0] != jobID {
 			t.Fatalf("RemoveHistory = (%v, %v), want [%s]", removed, removeErr, jobID)
+		}
+		if !probed || mgr.CheckJobIDAvailable(jobID) != nil {
+			t.Fatal("expected the reserved ID to become available after removal")
 		}
 		assertAbsent := func(m *Manager) {
 			t.Helper()

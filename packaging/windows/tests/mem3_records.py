@@ -8,6 +8,8 @@ from pathlib import Path
 
 # SHA-256 of all 256 ordered SAM records, without headers, from the macOS
 # arm64 CPU build of 0.16.0 with the wgse-bwa-mem3 0.4.2 sentinel correction.
+# On the same inputs, the two compatibility digests also match the locked
+# BWA 0.7.19-r1273 and BWA-MEM2 2.3 macOS builds, respectively.
 MACOS_RECORDS: dict[tuple[str, ...], str] = {
     (): "de8f0499b8356e82651a1422d9cdf4489b0996fd475abf073d78beeb1c6847c4",
     (
@@ -17,6 +19,29 @@ MACOS_RECORDS: dict[tuple[str, ...], str] = {
         "--compat=bwa-mem",
     ): "152f6fea04a8929a2ff05e166c93a761fd8d05d71c8fe61995cd9508aa1ca2a3",
 }
+
+
+def record_lines(sam: bytes, *, keepends: bool = False) -> list[bytes]:
+    return [row for row in sam.splitlines(keepends) if not row.startswith(b"@")]
+
+
+def ascii_records(sam: bytes) -> list[str]:
+    # The @PG header can contain Unicode paths even though the records are ASCII.
+    return [row.decode("ascii") for row in record_lines(sam)]
+
+
+def check_index_paths(control: Path, candidate: Path) -> None:
+    """Check that the index sidecars stay beside the reference and match exactly."""
+    for suffix in (".amb", ".ann", ".pac", ".bwt.2bit.64"):
+        short = control.with_name(control.name + suffix)
+        long = candidate.with_name(candidate.name + suffix)
+        for sidecar in (short, long):
+            if not sidecar.is_file():
+                raise AssertionError(
+                    f"Missing {suffix} sidecar beside {sidecar.parent}"
+                )
+        if short.read_bytes() != long.read_bytes():
+            raise AssertionError(f"Different {suffix} index bytes on the long path")
 
 
 def inputs(root: Path) -> tuple[Path, Path, Path]:
@@ -49,13 +74,13 @@ def records(binary: Path, files: tuple[Path, Path, Path], *options: str) -> byte
         stdout=subprocess.PIPE,
         timeout=90,
     )
-    body = [row for row in result.stdout.splitlines(True) if not row.startswith(b"@")]
+    body = record_lines(result.stdout, keepends=True)
     if len(body) != 256:
         raise AssertionError(f"Expected 256 records, found {len(body)}")
     return b"".join(body)
 
 
-def check(stock: Path, root: Path, *others: Path) -> None:
+def check(stock: Path, root: Path, *others: Path) -> Path:
     files = inputs(root)
     subprocess.run([stock, "index", files[0]], check=True, timeout=90)
     control = records(stock, files, "-S")
@@ -74,6 +99,7 @@ def check(stock: Path, root: Path, *others: Path) -> None:
             for binary in others:
                 if records(binary, files, *mode) != expected:
                     raise AssertionError(f"{binary}: different records in {mode}")
+    return files[0]
 
 
 if __name__ == "__main__":

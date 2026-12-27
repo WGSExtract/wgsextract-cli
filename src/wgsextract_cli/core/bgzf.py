@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 from wgsextract_cli.core._bgzf_magic import _GZIP_MAGIC
 from wgsextract_cli.core._bgzf_magic import is_bgzf_stream as is_bgzf_stream
+from wgsextract_cli.core._compression_threads import configured_compression_threads
 from wgsextract_cli.core.conversion_evidence import fd_change_time
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import CancelEvent
@@ -32,7 +33,6 @@ from wgsextract_cli.core.paths import (
     same_stat_file,
     stat_identity_time_ns,
 )
-from wgsextract_cli.core.resource_policy import configured_compression_threads
 from wgsextract_cli.core.utils import WGSExtractError, popen, wait_with_cancel
 
 RegularFileIdentity = tuple[int, int, int, int, int, int | None]

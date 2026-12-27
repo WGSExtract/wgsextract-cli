@@ -579,7 +579,8 @@ test("Classic compiled stylesheet styles the thin yellow bar and reserves 22px b
 
 
 test("#2914 development build ages stop their clock while hidden and catch up on return", async (t) => {
-  const { mountDevBuildBar } = await import("../dist/web/src/client/dev-build-bar-runtime.js");
+  const { distDir } = buildUntaggedClassicDevDist(t, "topic/display-clock");
+  const { mountDevBuildBar } = await import(pathToFileURL(path.join(distDir, "web/src/client/dev-build-bar-runtime.js")).href);
   const info = {
     branch: "topic/display-clock", sha: "123456789abcdef", shortSha: "123456789",
     commitTime: "2026-01-01T00:00:00.000Z", deployTime: "2026-01-01T00:00:00.000Z",
