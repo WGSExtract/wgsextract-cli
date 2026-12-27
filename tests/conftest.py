@@ -660,10 +660,12 @@ def open_stdin() -> Iterator[None]:
 
 @pytest.fixture(scope="session", autouse=True)
 def native_python_tool_cache(tmp_path_factory: pytest.TempPathFactory) -> None:
-    from tests.fake_tool_launchers import HOST_IS_WINDOWS_ARM64
+    from tests.native_launcher_session import (
+        HOST_IS_WINDOWS_ARM64,
+        configure_native_python_launcher,
+    )
 
     if HOST_IS_WINDOWS_ARM64:
-        from tests.native_python_launcher import configure_native_python_launcher
         from tests.vep_pgs_helpers import shared_basetemp_cache
 
         configure_native_python_launcher(

@@ -1300,6 +1300,10 @@ live in `tests/test_server_queries.py`. Other paths with declared readers
 - **Root tool configuration** (`.pre-commit-config.yaml`,
   `.git-blame-ignore-revs`, `justfile`): the tests that read them. The
   developer setup workflow (`dev_setup.yml`) covers `justfile` and pre-commit.
+- **Go daemon**: server tests read `daemon/`. The Windows ARM64 stand-in
+  launcher also depends on its own Go package, `internal/winjob`, `go.mod`
+  and `go.sum`. Keep `EXPLICIT_TEST_INPUTS` in `scripts/ci_test_dependencies.py`
+  in sync when the launcher starts using another Go package.
 
 A test or module that runs the CLI depends on the command groups it names, not
 on every command, when the selector can read the group (#2606). Write the group
