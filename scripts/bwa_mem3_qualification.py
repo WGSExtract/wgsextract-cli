@@ -41,6 +41,7 @@ class Mode:
     # The index files it keeps in memory, and the share of their size it keeps.
     index: tuple[str, ...] = ("bwt.2bit.64", "pac")
     kept: float = 1.0
+    working_gib: float = 2.25
 
 
 NATIVE, AS_MEM2, AS_BWA = (), ("--compat=bwa-mem2",), ("--compat=bwa-mem",)
@@ -50,7 +51,7 @@ MODES = {
     "mem3-as-mem2": Mode("bwa-mem3", AS_MEM2),
     "mem3-as-bwa": Mode("bwa-mem3", AS_BWA),
     "compact-as-bwa": Mode("compact", AS_BWA, kept=0.52),
-    "mem2": Mode("bwa-mem2", index=("bwt.2bit.64", "0123")),
+    "mem2": Mode("bwa-mem2", index=("bwt.2bit.64", "0123"), working_gib=3.0),
     "bwa": Mode("bwa", index=("bwt", "sa", "pac")),
 }
 PAIRS = [
@@ -556,13 +557,13 @@ def step(plan: dict[str, Any], root: Path, name: str) -> None:
 
 
 def lease_mib(plan: dict[str, Any], name: str) -> int:
-    """The loaded index, 24 bytes for each base of a read batch, and 2.25 GiB.
+    """The loaded index, 24 bytes for each base of a read batch, and working memory.
 
-    That is at least 0.2 GiB over every peak measured for #3052 (6 to 16 threads).
+    Together at least 0.2 GiB over every peak measured for #3052 (6 to 16 threads).
     """
     mode = MODES[name]
     index = sum(Path(f"{plan['index']}.{part}").stat().st_size for part in mode.index)
-    working = (9 << 28) + 24 * int(plan["batch_bases"])
+    working = mode.working_gib * (1 << 30) + 24 * plan["batch_bases"]
     return int((index * mode.kept + working) / (1 << 20))
 
 
