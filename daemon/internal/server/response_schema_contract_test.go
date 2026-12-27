@@ -211,6 +211,30 @@ func TestNativeLibraryImportResponseContract(t *testing.T) {
 	}
 }
 
+// Remote sessions get the page without its host path.
+func TestRemoteVariantPageBytes(t *testing.T) {
+	cursor, disclaimer, empty := "12", "Research use only <&>", ""
+	rows := []map[string]any{{"gene": "BRCA1", "pos": float64(100)}}
+	for _, tc := range []struct {
+		name string
+		page jobs.VariantPage
+		want string
+	}{
+		{"last page", jobs.VariantPage{Path: "/secret/a.tsv", Rows: []map[string]any{}}, `{"next_cursor":null,"rows":[]}`},
+		{"full", jobs.VariantPage{Path: "/secret/a.tsv", Rows: rows, NextCursor: &cursor, Disclaimer: &disclaimer},
+			`{"disclaimer":"Research use only \u003c\u0026\u003e","next_cursor":"12","rows":[{"gene":"BRCA1","pos":100}]}`},
+		{"empty disclaimer", jobs.VariantPage{Path: "/secret/a.tsv", Rows: rows, Disclaimer: &empty},
+			`{"disclaimer":"","next_cursor":null,"rows":[{"gene":"BRCA1","pos":100}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := json.Marshal(projectSavedArtifactForRemote(&tc.page))
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("got %s, %v; want %s", got, err, tc.want)
+			}
+		})
+	}
+}
+
 // The import request built from a retained scan must be unchanged by the typed plan.
 func TestDecidedImportPlanBytes(t *testing.T) {
 	got, herr := buildDecidedImportPlan(retainedScanPlan(t), []any{
@@ -875,6 +899,7 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{name: "jobs.LibraryScanProgress", defName: "LibraryScanProgress", full: jobs.LibraryScanProgress{Entries: 2, Files: 4, Folders: 1}, minimal: jobs.LibraryScanProgress{}},
 		{name: "jobs.LibraryImportItem", defName: "LibraryImportItem", full: jobs.LibraryImportItem{ID: "p1", Name: "A", Created: true, Added: []string{"/a"}}, minimal: jobs.LibraryImportItem{Added: []string{}}},
 		{name: "server.LibraryQuickScan", defName: "LibraryQuickScan", full: *quickScanResponse(strings.Repeat("a", 32), scanPlan), minimal: LibraryQuickScan{ScanID: strings.Repeat("a", 32), Scanned: []string{}, Layout: "auto", OriginMode: "auto", Depth: "quick", Entries: []jobs.LibraryScanProposal{}, Singlets: []jobs.LibraryScanProposal{}}},
+		{name: "jobs.VariantPage", defName: "VariantPage", full: jobs.VariantPage{Path: "a.tsv", Rows: []map[string]any{{"pos": 100, "future": []any{nil}}}, NextCursor: strPtr("1"), Disclaimer: strPtr("Research use only")}, minimal: jobs.VariantPage{Rows: []map[string]any{}}},
 		{name: "jobs.WorkingCopies", defName: "WorkingCopies", full: jobs.WorkingCopies{Mode: "auto", IdleHours: 1.5, MaxSizeGib: 2.5, Copies: []jobs.WorkingCopyView{{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}}}, minimal: jobs.WorkingCopies{Copies: []jobs.WorkingCopyView{}}},
 		{name: "jobs.WorkingCopyRemoved", defName: "WorkingCopyRemoved", full: jobs.WorkingCopyRemoved{Removed: true}, minimal: jobs.WorkingCopyRemoved{}},
 		{name: "jobs.WorkingCopyUsage", defName: "WorkingCopyUsage", full: jobsWC, minimal: jobs.WorkingCopyUsage{}},

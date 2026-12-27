@@ -102,14 +102,14 @@ def test_workload_cli_arguments_and_destinations(workload):
         if "--outdir" in words:
             assert Path(args.outdir) == tmp_path / "lab results" / step
         if "--input" in words:
-            filename = (
-                "does-not-exist.bam"
-                if step == "must_fail"
-                else "HG00096.hg19-mini.cram"
-                if step == "info_cram"
-                else "HG00096.hg19-mini.bam"
-            )
-            assert Path(args.input) == tmp_path / "mini genome" / filename
+            folder = tmp_path / ("lab results" if step == "basecall" else "mini genome")
+            filename = {
+                "annotate": "HG00096.hg19-mini.vcf.gz",
+                "basecall": "reads.pod5",
+                "info_cram": "HG00096.hg19-mini.cram",
+                "must_fail": "does-not-exist.bam",
+            }.get(step, "HG00096.hg19-mini.bam")
+            assert Path(args.input) == folder / filename
 
 
 def test_workload_y_declares_the_rebased_fixture_build(workload):

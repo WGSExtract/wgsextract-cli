@@ -99,7 +99,7 @@ Reference installation has separate [sequence-dictionary checks](reference-genom
 | :--- | :--- |
 | `install.sh` | `./wgsextract-cli/wgsextract`, or add `wgsextract-cli/` to `PATH` |
 | `install_windows.bat` with a user-scope launcher | `.\wgsextract.cmd`, or add the install folder to `PATH` |
-| Published v0.17.2 `install_windows.bat` (user scope) | `pixi run wgsextract`, from the install folder |
+| Published v0.18.2 `install_windows.bat` (user scope) | `pixi run wgsextract`, from the install folder |
 | `install_windows.bat --scope machine` | `wgsextract` (added to machine `PATH`) |
 | Source checkout | `pixi run wgsextract`, from the repository directory |
 
@@ -162,6 +162,14 @@ config files and Pixi when `--remove-config` and `--remove-pixi` are given.
 Use `--keep-pixi-cache` and `--keep-pixi-envs` to keep this installation's
 external cache and environments; these flags do not preserve files inside the
 installation being removed.
+
+Installs on one computer share large cached data in `~/.cache/wgsextract`
+(under `XDG_CACHE_HOME` when set): Dorado models and normalized annotation
+resources. Each install records what it created or reused there. Uninstalling,
+on Windows too, deletes the entries that no other install has recorded and
+keeps the rest, including anything reached through a link. Older
+versions kept no record, so what they left stays; delete the folder yourself if
+no install is left.
 Windows has its [own uninstaller](windows.md).
 
 On every platform, `--remove-config` includes the owned default users

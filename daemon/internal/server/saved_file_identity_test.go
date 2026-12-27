@@ -371,9 +371,9 @@ func TestSavedReportEditedWhilePythonReadsItIsRefused(t *testing.T) {
 	}
 	defer mgr.Close(context.Background())
 	evaluator := &lookupCapturePreflight{
-		runLookupFn: func(context.Context, string, map[string]any, jobs.PreflightContext) (map[string]any, error) {
+		runLookupFn: func(context.Context, string, map[string]any, jobs.PreflightContext) (jobs.LookupResult, error) {
 			swapContent(t, report, "Synthetic", "Different", rewriteInPlace)
-			return map[string]any{"sample": "Different"}, nil
+			return jobs.LookupDocument{"sample": "Different"}, nil
 		},
 	}
 	_, client, desktopBase, _, _ := setupP4S4ServerWithRemote(t, Config{

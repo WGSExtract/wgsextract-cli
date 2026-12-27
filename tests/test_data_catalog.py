@@ -1144,3 +1144,85 @@ def test_bootstrap_upgrade_skips_in_library_symlinked_template_dir(
         replace_prefixes=BOOTSTRAP_REPLACE_PREFIXES,
     )
     assert user_target.read_text(encoding="utf-8") == "user-owned-content\n"
+
+
+def test_data_catalog_script_runs_from_sparse_helpers_dir(tmp_path: Path) -> None:
+    """Release publish runs data_catalog.py from run-helpers/ without run-helpers/src/."""
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[1]
+    helpers_scripts = tmp_path / "run-helpers" / "scripts"
+    helpers_scripts.mkdir(parents=True)
+    script_copy = helpers_scripts / "data_catalog.py"
+    shutil.copy2(repo_root / "scripts" / "data_catalog.py", script_copy)
+
+    out_catalog = tmp_path / "release-assets" / "data-catalog.json"
+    out_ref = tmp_path / "release-assets" / "data-catalog-ref.json"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(repo_root / "src")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(script_copy),
+            "sync-release",
+            "--tag",
+            "v0.18.2",
+            "--output",
+            str(out_catalog),
+            "--ref-output",
+            str(out_ref),
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
+    assert out_catalog.is_file()
+    assert out_ref.is_file()
+
+    validate_proc = subprocess.run(
+        [sys.executable, str(script_copy), "validate", str(out_catalog)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert validate_proc.returncode == 0, (
+        f"stderr:\n{validate_proc.stderr}\nstdout:\n{validate_proc.stdout}"
+    )
+
+
+def test_release_workflow_publish_sets_up_pixi_for_data_catalog() -> None:
+    """publish must set up Pixi before running data_catalog.py (#3131)."""
+    import yaml
+
+    repo_root = Path(__file__).resolve().parents[1]
+    workflow = yaml.safe_load(
+        (repo_root / ".github" / "workflows" / "release.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    steps = workflow["jobs"]["publish"]["steps"]
+    pixi_idx = next(
+        (
+            i
+            for i, step in enumerate(steps)
+            if isinstance(step.get("uses"), str) and "setup-pixi" in step["uses"]
+        ),
+        None,
+    )
+    catalog_idx = next(
+        (i for i, step in enumerate(steps) if step.get("id") == "data_catalog"),
+        None,
+    )
+    assert pixi_idx is not None, "publish job must invoke setup-pixi"
+    assert catalog_idx is not None, "publish job must have data_catalog step"
+    assert pixi_idx < catalog_idx, "setup-pixi must run before data_catalog"
+    run_script = steps[catalog_idx]["run"]
+    assert "pixi run" in run_script and "data_catalog.py" in run_script

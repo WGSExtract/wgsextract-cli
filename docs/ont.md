@@ -366,7 +366,8 @@ wgsextract methylation pileup --input pod5.hac.5mCG_5hmCG_aligned.bam --ref hs38
   models `--modified-bases` names (`5mCG_5hmCG`, `5mC_5hmC`, `6mA`, ...), into
   the models folder: `--models-dir`, else `dorado_models_directory` in
   config.toml, else `dorado-models` in the WGS Extract cache. Later runs reuse
-  them.
+  them. Uninstalling deletes [cached models no other install
+  uses](installation.md), but nothing in a folder you chose.
 - **Device.** `--device auto` (the default) uses the GPU of a Mac with Apple
   silicon (`metal`), else an NVIDIA GPU that `nvidia-smi -L` lists
   (`cuda:all`), else the CPU, which the run warns about

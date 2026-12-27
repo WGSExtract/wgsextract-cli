@@ -219,7 +219,7 @@ they don't run the PR test matrix.
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
 | App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
 | GUI string catalogues | GUI catalogue and translation lint, Classic and New UI tests, Linux New UI browser tests; English changes also get terminology and Pages source checks | No clean-machine GUI developer setup matrix |
-| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; changed Python, New UI, desktop app or Go daemon test targets must pass on head and at least one must fail on the parent | ~1 warm for Python replay; longer when New UI install/Chromium runs; no replay on drafts, exemptions or groups |
+| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; changed Python, New UI, desktop app, Go daemon or tool test targets must pass on head and at least one must fail on the parent | ~1 warm for Python replay; longer when New UI install/Chromium runs; no replay on drafts, exemptions or groups |
 
 The `.github/**` lint lane also runs locked, offline zizmor; justify audit-specific inline ignores with a reason, and keep shared exceptions in `.github/zizmor.yml`.
 
@@ -383,16 +383,38 @@ it.
     panic in the test and report it with `t.Fatal`. A test that calls a name the fix adds stops its whole package from
     building on the parent, so test through an existing function. Files that
     don't build on Linux (for example `_windows_test.go`) can't supply a red.
+  - **Tool tests (#3047):** `test_*.py` files in `gui/tools/tests/`,
+    `gui/tools/localization/tests/`, `gui/tools/packaging/tests/`,
+    `gui/tests/wgsextract/` and `packaging/windows-arm64/tests/`. They run last,
+    under the same conditions as the Go tests, and also never after the Go run
+    fails on head, crashes or times out. Added or edited tests run with pytest in
+    disposable head and parent worktrees. Everything in these folders is replayed
+    with them, so changed test data can't pass for the fix. Stricter than under
+    `tests/`: a red needs a failed assertion (`assert`, `self.assert…`,
+    `self.fail` or `pytest.raises`) made by the test function or a helper in its
+    folder, in a run that reached its end. Assertions in setup, teardown or
+    product code and any other exception, such as an `AttributeError` for a name
+    the fix adds, don't count, and neither does a test that also failed that way.
+    To prove a crash fix, catch the exception
+    in the test and report it with `self.fail`. Python tests in other folders
+    aren't replayed, because they need tools this job doesn't install.
   After running the selected tests on head, the job overlays head's `tests/`,
-  `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree,
+  `gui/next/tests/` and `gui/app/tests/` changes (plus Go and tool test
+  changes for those runs) on a detached parent worktree,
   commits them there so that a test comparing its checkout with `HEAD` sees a
   clean tree on both sides, and reruns the same targets, with a shared 120 s test budget per side (across
   Python, New UI unit, desktop app and New UI browser invocations; dependency
   setup has a separate 180 s timeout per command). Go daemon tests have their
-  own 120 s per side, after a compile step under the setup timeout. The job
+  own 120 s per side, after a compile step under the setup timeout. Tool tests
+  also have their own 120 s per side. The job
   times out after 20 minutes.
   Policy code comes from the merge commit's base when it supports the required
   interface. The PR copy only bootstraps the rollout from the advisory base.
+- **Stopped pytest runs:** a small pytest plugin
+  (`scripts/ci_bugfix_pytest_plugin.py`) records whether every collected test
+  finished. If pytest crashes or stops early on the parent, with any exit code,
+  the check fails: results from before the stop don't count, and no other test
+  suite can replace them.
 - **Verdict:** `red-green` requires a passing head run and a matching test
   case that failed on the parent. A collection, import, hook, launch or preview
   error alone does not count, even in the matching module or file. No selected
@@ -401,9 +423,9 @@ it.
   declarations (such as dynamically named top-level tests, `describe`/`it`
   wrappers, or edits outside static top-level `test(...)` calls) do not pass.
   When a fix only edits an unresolved test shape or an unsupported test suite
-  (for example Rust/Tauri, native C, `gui/tools/tests/` or Windows installer
-  tests), add a qualifying Python, New UI, `gui/app/tests/*.test.mjs` or Go
-  daemon regression test or request an exemption. Test-only, docs-only and native-only fixes with no
+  (for example Rust/Tauri, native C, shell scripts or Windows installer
+  tests), add a qualifying Python, New UI, `gui/app/tests/*.test.mjs`, Go
+  daemon or tool regression test or request an exemption. Test-only, docs-only and native-only fixes with no
   qualifying regression test, as well as timeouts and infrastructure errors
   without qualifying evidence, also block readiness.
 - **Exemption:** for an unsupported test harness (such as Rust/Tauri

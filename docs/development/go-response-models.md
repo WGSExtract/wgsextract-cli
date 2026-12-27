@@ -32,6 +32,7 @@ names match unless shown):
 - `CoverageChromosome`, `CoverageSummary`, `LibrarySex` → `SexEvidence`
 - `LibraryScanFile`, `LibraryScanProposal`, `LibraryScanLimited`,
   `LibraryScanResult`, `LibraryScanProgress`, `LibraryImportItem`
+- `VariantPage`
 - `CoverageBandRow`, `CoverageBands`, `CoverageOutcome`, with separate
   `CoverageOutcomeSummary`, `CoverageOutcomeChromosome` and
   `CoverageOutcomeSexEvidence` types for the interactive bridge. These use the
@@ -105,8 +106,7 @@ This is a partial delivery of #2839 (Go response generation), not completion
 of every response family:
 
 - `Estimate`, `Diagnostic`, `PublicDownloadTarget`, `RepairTarget`,
-  `OfflineRerun`, `DownloadRerun` and `VariantPage` remain in their existing
-  writers. See the open-shape notes and Estimate audit below.
+  `OfflineRerun` and `DownloadRerun` remain in their existing writers. See the open-shape notes and Estimate audit below.
 - Desktop string errors, MCP errors, and native errors with extra payload
   fields (such as library `reason` and `path`) do not use the standard `Error`
   model. They keep their existing writers.
@@ -147,11 +147,11 @@ existing struct order. Photo storage and discovery are unchanged.
 
 ### Remaining open-shape preflight responses
 
-Object-only decoding still applies to `Estimate` and variant lookup
-(`RunLookupQuery`). These families need a shape decision before
-migration, not a runtime map fallback or an encode/decode/encode adapter. Rerun
+Object-only decoding still applies to `Estimate`, which needs a shape decision
+before migration, not a runtime map fallback or an encode/decode/encode adapter. Rerun
 GET returns the unvalidated description map; internal rerun-plan parsing is not a
-validator for that public reply. Source-filtered and Next job lists use distinct
+validator for that public reply. Manifest and report lookups return the loaded
+document (`jobs.LookupDocument`); neither has a response definition. Source-filtered and Next job lists use distinct
 projections (including Next's `complete` key), outside `Jobs`/`DetailedJobs`.
 
 ### Operation descriptions
@@ -619,3 +619,39 @@ types in `LibraryScanPlan`. Import requests, including a legacy inline
 
 Decoding and writing a plan of 50,000 files takes about twice as long as with
 maps (0.32 s instead of 0.17 s in one benchmark), once per scan.
+
+
+### Variant page audit (#2839)
+
+`jobs.VariantPage` is generated from the closed four-field definition: required
+`path`, `rows` and nullable `next_cursor`, plus an optional `disclaimer`. Each row
+stays an open object, because its columns depend on the table and the query.
+
+**Producers.** `server/queries.py:_run_variant_query` is the only one. It builds
+exactly these fields for `query_variants` (a path) and `query_variants_from_stream`
+(a saved file pinned by identity), and adds `disclaimer` when a row has an
+ACMG column. `plan_helper.py:_handle_lookup` forwards the page without
+additions. The fields are the same in v0.15.0 to v0.18.1. Go adds nothing.
+
+**Go paths.** `RunLookupQuery` serves `GET /v1/variants`; `RunLookup` serves saved
+tables at `/v1/jobs/{id}/variants` and `/api/next/jobs/{id}/variants`, and the MCP
+`query_variants` tool. Both decode through `parseLookupResponse`, so every path
+returns the generated type. Remote sessions get a separate projection without
+`path` (`projectSavedArtifactForRemote`), which is not a `VariantPage`. Without
+a native job manager, saved-table requests are forwarded to the job server and
+its reply is not decoded.
+
+**Readers.** The New UI's `ArtifactReader.svelte` reads `rows`, `next_cursor` and
+`disclaimer`, identically in v0.15.0 to v0.18.1. The Classic UI has no variant
+page reader. The v0.15.0 and v0.16.0 desktop proxies forward the body unread. The CLI's `lookup variant` pages come from `core/lookup`, which has
+its own output format.
+
+**Decision:** close `VariantPage`, following the Q49 precedent for audited
+families; Q49 did not name it. Missing, null, wrongly typed and unknown page
+fields, and rows that are not objects, are now an "Invalid lookup result"
+error instead of being passed on. The helper ships with the Go server and no
+shipped helper sends such a page.
+
+Alphabetical fields keep the former map writer's bytes, and row numbers stay
+float64 as before. `disclaimer` is a pointer, so an explicitly empty string is
+still written. Tests compare local and remote replies with the former bytes.

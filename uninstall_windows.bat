@@ -159,9 +159,11 @@ echo Legacy config:     !LEGACY_CONFIG_FILE!
 echo Users workspace config: !USERS_WORKSPACE!\config.toml
 echo Pixi install:      !PIXI_HOME!
 echo Pixi default cache: !PIXI_DEFAULT_CACHE!
+echo Cached data:       this install's, in %%USERPROFILE%%\.cache\wgsextract or %%XDG_CACHE_HOME%%
 if "%REMOVE_MSYS2%"=="1" echo MSYS2 root:        !WGSE_MSYS2_ROOT!
 echo.
-echo This removes local project Pixi environments and clears old runtime settings.
+echo This removes local project Pixi environments and cached models and annotation
+echo data that no other install uses, and clears old runtime settings.
 echo Pixi is removed only if explicitly requested or confirmed below.
 echo.
 
@@ -203,6 +205,10 @@ if "%REMOVE_CONFIG%"=="1" (
 ) else (
     echo Keeping WGS Extract config unchanged.
 )
+
+rem A failure here keeps the cached data's record, and the rest can still go.
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_install_layout.ps1" -Action RemoveCaches
+if errorlevel 1 echo WARNING: Some cached data was kept; see the message above.
 
 set "LAYOUT_FLAGS="
 if "!KEEP_PIXI_ENVS!"=="1" set "LAYOUT_FLAGS=-KeepEnvironments"
@@ -287,7 +293,8 @@ if "%REMOVE_SHARED_DATA%"=="1" (
     echo Shared references: !WGSE_MACHINE_DATA!\reference, \genomes ^(kept^)
 )
 echo.
-echo Each user's own settings, My Genomes and run records are left in place.
+echo Each user's own settings, My Genomes, run records and cached data
+echo ^(.cache\wgsextract in the user's folder^) are left in place.
 echo.
 if "%DRY_RUN%"=="1" (
     echo Dry run only; no changes were made.

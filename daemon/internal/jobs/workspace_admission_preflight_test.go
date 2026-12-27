@@ -442,6 +442,6 @@ func (b *blockingStubPreflight) ListLookups(context.Context, PreflightContext) (
 	return []LookupSpec{}, nil
 }
 
-func (b *blockingStubPreflight) RunLookup(context.Context, string, map[string]any, PreflightContext) (map[string]any, error) {
-	return map[string]any{}, nil
+func (b *blockingStubPreflight) RunLookup(context.Context, string, map[string]any, PreflightContext) (LookupResult, error) {
+	return LookupDocument{}, nil
 }

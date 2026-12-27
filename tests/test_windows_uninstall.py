@@ -182,6 +182,13 @@ def test_1087_windows_batch_full_removal_reaches_workspace_cleanup(
     marker.touch()
     unrelated = cache / "other"
     unrelated.touch()
+    shared_cache = home / ".cache" / "wgsextract"
+    model = shared_cache / "dorado-models" / "model"
+    model.mkdir(parents=True)
+    use = shared_cache / "installs" / "key" / "dorado-models" / "model"
+    use.parent.mkdir(parents=True)
+    use.touch()
+    (use.parents[1] / "install-root").write_text(f"{install}\n", encoding="utf-8")
     result = subprocess.run(
         [
             "cmd.exe",
@@ -198,6 +205,7 @@ def test_1087_windows_batch_full_removal_reaches_workspace_cleanup(
             "LOCALAPPDATA": str(home / "Local"),
             "APPDATA": str(home / "Roaming"),
             "PIXI_HOME": str(home / ".pixi"),
+            "XDG_CACHE_HOME": "",
         },
         capture_output=True,
         text=True,
@@ -206,6 +214,7 @@ def test_1087_windows_batch_full_removal_reaches_workspace_cleanup(
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert not shared_cache.exists()
     assert not workspace.exists()
     assert not marker.exists()
     assert not help_cache.exists()

@@ -51,5 +51,16 @@ W "sample_sex" @("library", "facts", "set", "--input", $BAM, "--sex", "Male")
 W "microarray" @("microarray", "make", "--input", $BAM, "--ref", $REF, "--ref-vcf-tab", $TARGETS, "--ploidy-file", (Join-Path (Split-Path $PSScriptRoot) "hg19-mini.ploidy.txt"), "--formats", "23andme_v5", "--call-reasons", "--outdir", (Join-Path $Out "microarray"))
 W "align" @("reads", "align", "--r1", $R1, "--r2", $R2, "--ref", $REF, "--outdir", (Join-Path $Out "align"))
 W "gatk" @("call", "small", "--caller", "gatk", "--input", $BAM, "--ref", $REF, "--region", "20:1-200000", "--outdir", (Join-Path $Out "gatk"))
+# Fill every cache the CLI keeps outside its install folder, so the last
+# snapshot shows whether the uninstaller removes them (#3105).
+$VCF = Join-Path $Data "HG00096.hg19-mini.vcf.gz"
+W "annotate" @("annotate", "gnomad", "--input", $VCF, "--ref", $REF, "--gnomad-file", $VCF, "--outdir", (Join-Path $Out "annotate"))
+W "save_index" @("ref", "index", "--aligner", "minimap2", "--preset", "map-ont", "--ref", $REF)
+$POD5 = Join-Path $Out "reads.pod5"
+[IO.File]::WriteAllText($POD5, "")
+W "basecall" @("reads", "basecall", "--download", "--model", "fast", "--device", "cpu", "--dorado-path", (Join-Path $PSScriptRoot "dorado.cmd"), "--input", $POD5, "--outdir", (Join-Path $Out "basecall"))
+$CacheHome = if ($env:XDG_CACHE_HOME) { $env:XDG_CACHE_HOME } else { Join-Path $HOME ".cache" }
+$Cached = @(Get-ChildItem -Path (Join-Path $CacheHome "wgsextract/*/*") -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+[IO.File]::WriteAllLines((Join-Path $Evidence "caches.txt"), [string[]]$Cached)
 W "must_fail" @("inspect", "--input", (Join-Path $Data "does-not-exist.bam"), "--outdir", (Join-Path $Out "must_fail"))
 Write-Host "workload finished"

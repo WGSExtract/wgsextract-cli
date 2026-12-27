@@ -262,14 +262,20 @@ def _tee_stderr(
     target: IO[str] | None,
     redact_output_urls: bool = False,
     sources: Sequence[str] = (),
+    on_line: Callable[[str], None] | None = None,
 ) -> None:
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     binary = getattr(target, "buffer", None)
     pending = ""
+    unread = b""
     with os.fdopen(fd, "rb") as stream:
         while chunk := stream.read1(65536):
             tail.extend(chunk)
             del tail[:-65536]
+            if on_line is not None:
+                *complete, unread = (unread + chunk).replace(b"\r", b"\n").split(b"\n")
+                for text in complete:
+                    on_line(text.decode(errors="replace"))
             if target is None:  # no stderr (a windowed GUI): keep the tail only
                 continue
             if redact_output_urls:
@@ -289,6 +295,8 @@ def _tee_stderr(
             else:
                 target.write(decoder.decode(chunk))
                 target.flush()
+        if on_line is not None and unread:
+            on_line(unread.decode(errors="replace"))
         if target is None:
             return
         if redact_output_urls:
@@ -345,8 +353,12 @@ def run_command(
     *,
     redact_output_urls: bool = False,
     private_arguments: bool = False,
+    on_stderr_line: Callable[[str], None] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a registered subprocess; private arguments also hide raw errors."""
+    """Run a registered subprocess; private arguments also hide raw errors.
+
+    ``on_stderr_line`` is called, on another thread, with each line the tool
+    writes to stderr as it runs. It needs ``check`` and no ``capture_output``."""
     stop.checkpoint()
     capture_output = capture_output or private_arguments
     cmd_list, executable = _prepare_subprocess_cmd(cmd)
@@ -407,7 +419,14 @@ def run_command(
         os.close(stderr_write)
         stderr_thread = execution_context.context_thread(
             target=_tee_stderr,
-            args=(stderr_read, stderr_tail, sys.stderr, redact_output_urls, cmd_list),
+            args=(
+                stderr_read,
+                stderr_tail,
+                sys.stderr,
+                redact_output_urls,
+                cmd_list,
+                on_stderr_line,
+            ),
             daemon=True,
         )
         stderr_thread.start()

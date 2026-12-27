@@ -87,7 +87,8 @@ Options:
 
 The uninstaller removes the WGS Extract install tree and launchers. Outside the
 install, it removes only this install's environments from a Pixi envs folder,
-and a Pixi cache folder only if the installer created it. Interactive
+a Pixi cache folder only if the installer created it, and cached models and
+annotation data in ~/.cache/wgsextract that no other install uses. Interactive
 runs ask whether to remove Pixi from ~/.pixi too; noninteractive --yes runs keep
 Pixi unless --remove-pixi is also set.
 EOF
@@ -401,6 +402,111 @@ holds_env_dir() {
     done
     return 1
 }
+
+# Installs share the large entries of the CLI's cache folder. Each keeps a record
+# there of those it uses (src/wgsextract_cli/core/cache_records.py describes the
+# layout), so this install's can go without taking another install's.
+find_cache_record() {
+    CACHE_RECORD=""
+    [ -d "$CACHE_ROOT/installs" ] || return 0
+    if has_symlink_component "$CACHE_ROOT/installs"; then
+        log "Keeping cached data, which is reached through a link: $CACHE_ROOT"
+        return 0
+    fi
+    for cache_record in "$CACHE_ROOT/installs"/*; do
+        [ -d "$cache_record" ] && [ ! -L "$cache_record" ] || continue
+        [ -f "$cache_record/install-root" ] && [ ! -L "$cache_record/install-root" ] || continue
+        if [ "$(cat "$cache_record/install-root")" = "$(physical_path "$INSTALL_DIR")/app" ]; then
+            CACHE_RECORD="$cache_record"
+            return 0
+        fi
+    done
+}
+
+# Whether another install has recorded entry $1 (<area>/<name>), or is running
+# something that may use any entry of that area.
+used_by_another_install() {
+    for other_record in "$CACHE_ROOT/installs"/*; do
+        [ "$other_record" != "$CACHE_RECORD" ] || continue
+        for other_use in "$other_record/$1" "$other_record/running/${1%%/*}"/*; do
+            if [ -e "$other_use" ] || [ -L "$other_use" ]; then
+                return 0
+            fi
+        done
+    done
+    return 1
+}
+
+# "list" or "remove" the cache entries only this install uses, or give "notes" on
+# those it keeps. Each is <cache>/<area>/<name>, named by a file in the record.
+own_cache_entries() {
+    [ -n "$CACHE_RECORD" ] || return 0
+    cache_status=0
+    for cache_use_file in "$CACHE_RECORD"/*/* "$CACHE_RECORD"/*/.[!.]* "$CACHE_RECORD"/*/..?*; do
+        [ -f "$cache_use_file" ] && [ ! -L "$cache_use_file" ] || continue
+        cache_use="${cache_use_file#"$CACHE_RECORD"/}"
+        cache_entry="$CACHE_ROOT/$cache_use"
+        [ -e "$cache_entry" ] || [ -L "$cache_entry" ] || continue
+        cache_kept=""
+        if [ -s "$cache_use_file" ]; then
+            cache_kept="Keeping cached data no install recorded saving: $cache_entry"
+        elif used_by_another_install "$cache_use"; then
+            cache_kept="Keeping cached data another install uses: $cache_entry"
+        elif ! (validate_removal_path "$cache_entry") 2>/dev/null; then
+            cache_kept="Keeping cached data reached through a link: $cache_entry"
+        fi
+        if [ -n "$cache_kept" ]; then
+            [ "$1" = "list" ] || log "$cache_kept"
+        elif [ "$1" = "remove" ]; then
+            log "Removing cached data: $cache_entry"
+            rm -rf "$cache_entry" || cache_status=1
+        elif [ "$1" = "list" ]; then
+            log "  $cache_entry (cached data only this install uses)"
+        fi
+    done
+    return "$cache_status"
+}
+
+# Lock file descriptor 9, as Python's fcntl.flock does. macOS has no flock
+# command, and its older versions no lockf that takes a descriptor.
+lock_descriptor_9() {
+    for locker in flock lockf perl; do
+        command -v "$locker" >/dev/null 2>&1 || continue
+        case "$locker" in
+            flock) flock -w "$1" 9 ;;
+            lockf) lockf -s -t "$1" 9 ;;
+            perl)
+                perl -e 'use Fcntl ":flock"; open(F, "+<&=9") or exit 2;
+                    for (0 .. shift) { flock(F, LOCK_EX | LOCK_NB) and exit 0; sleep 1 } exit 1' "$1"
+                ;;
+        esac 2>/dev/null && return 0
+    done
+    return 1
+}
+
+# Runs in a subshell: a failure here keeps the record, and must not stop the rest
+# of the uninstall. The lock keeps other installs from recording an entry between
+# the check for their records and its removal.
+remove_own_cache_entries() (
+    cache_guard="$CACHE_ROOT/installs/records.guard"
+    [ ! -L "$cache_guard" ] || exit 1
+    exec 9<>"$cache_guard" || exit 1
+    lock_descriptor_9 30 || exit 1
+    own_cache_entries remove || exit 1
+    created_cache_home=0
+    [ ! -f "$CACHE_RECORD/created-cache-home" ] || created_cache_home=1
+    remove_dir "$CACHE_RECORD" || exit 1
+    other_records=0
+    for cache_record in "$CACHE_ROOT/installs"/*; do
+        [ ! -d "$cache_record" ] || other_records=1
+    done
+    [ "$other_records" = 1 ] || rm -f "$cache_guard"
+    for cache_area in "$CACHE_ROOT"/*; do
+        [ ! -d "$cache_area" ] || remove_empty_dir "$cache_area"
+    done
+    remove_empty_dir "$CACHE_ROOT"
+    [ "$created_cache_home" = 0 ] || remove_empty_dir "$(dirname "$CACHE_ROOT")"
+)
 
 refuse_symlinked_users_workspace() {
     if has_symlink_component "$HOME/wgs-extract"; then
@@ -745,6 +851,7 @@ LAUNCHER="$BIN_DIR/wgsextract"
 PIXI_CACHE_DIR="$(absolute_path "${PIXI_CACHE_DIR_RAW:-$DEFAULT_PIXI_CACHE_DIR}")"
 PIXI_ENV_DIR="$(absolute_path "${PIXI_ENV_DIR_RAW:-$DEFAULT_PIXI_ENV_DIR}")"
 USER_PIXI_HOME="$HOME/.pixi"
+CACHE_ROOT="$(trim_trailing_slashes "$(absolute_path "${XDG_CACHE_HOME:-$HOME/.cache}")")/wgsextract"
 
 # Decide what goes before asking, so the prompt names exactly what is deleted.
 ENV_REMOVAL=""
@@ -802,6 +909,7 @@ if [ "$REMOVE_CONFIG" = "1" ]; then
 fi
 
 log "--- WGS Extract CLI uninstaller ---"
+find_cache_record
 log "Install directory: $INSTALL_DIR"
 log "Launcher:          $LAUNCHER"
 log "Pixi envs:         $PIXI_ENV_DIR"
@@ -835,6 +943,7 @@ fi
 if [ -n "$CACHE_REMOVAL" ]; then
     log "  $CACHE_REMOVAL (the Pixi cache the installer created)"
 fi
+own_cache_entries list
 if [ "$REMOVE_CONFIG" = "1" ]; then
     while IFS= read -r config_path; do
         if { [ -e "$config_path" ] || [ -L "$config_path" ]; } &&
@@ -853,6 +962,7 @@ for removal_note in "$ENV_NOTE" "$CACHE_NOTE"; do
         log "$removal_note"
     fi
 done
+own_cache_entries notes
 log ""
 
 if [ "$DRY_RUN" = "1" ]; then
@@ -878,6 +988,9 @@ fi
 
 select_pixi_removal
 validate_install_marker
+if [ -n "$CACHE_RECORD" ] && ! remove_own_cache_entries; then
+    log "Warning: Some cached data could not be removed. Once no other install uses it, delete it yourself: $CACHE_ROOT"
+fi
 
 if is_within_or_same "$LAUNCHER" "$INSTALL_DIR"; then
     log "Launcher is inside the install directory and will be removed with it."

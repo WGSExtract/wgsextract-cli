@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from tests import macos_spawn
 from tests.fat_volume import exfat_mount as exfat_mount
 from tests.fat_volume import exfat_volume as exfat_volume
 from tests.home_isolation import (
@@ -257,6 +258,7 @@ def _check_needs_tools(item: pytest.Item) -> None:
 
 def pytest_configure(config: pytest.Config) -> None:
     configure_stderr_fd(config)
+    macos_spawn.install()
     workers = config.getoption("numprocesses", None)
     if not hasattr(config, "workerinput") and isinstance(workers, int) and workers > 0:
         from tests.worker_resources import (
@@ -290,6 +292,7 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     from tests.fakes.in_process_callers import set_real_stand_ins
 
     set_real_stand_ins(False)
+    macos_spawn.uninstall()
     unconfigure_stderr_fd(config)
 
 
