@@ -88,6 +88,8 @@ def prepare(tmp_path: Path, shell: str) -> tuple[list[str], dict[str, str], Path
         "WRITER_CONFIG": str(tmp_path / "writer-config.txt"),
         "STOP_AT": "",
         "INSTALL_EXIT": "0",
+        # On ARM64, Setup runs the installer a second time, to ask if it supports it.
+        "PROCESSOR_ARCHITECTURE": "AMD64",
         "WGSEXTRACT_SETUP_LOCK_TIMEOUT_SECONDS": "0",
     }
     scripts = tmp_path / "scripts"
@@ -153,6 +155,26 @@ def test_setup_config_normal_end(tmp_path: Path, shell: str, state: str) -> None
     finally:
         if config.exists():
             config.chmod(stat.S_IWRITE | stat.S_IREAD)
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_2951_refused_arm64_setup_leaves_no_shared_folders(
+    tmp_path: Path, shell: str
+) -> None:
+    command, env, config = prepare(tmp_path, shell)
+    with zipfile.ZipFile(tmp_path / "source.zip", "w") as bundle:
+        bundle.writestr("source/pixi.toml", '[workspace]\nversion = "0.0.0"\n')
+        bundle.write(ROOT / "install_windows.bat", "source/install_windows.bat")
+    env["PROCESSOR_ARCHITECTURE"] = "ARM64"
+    del env["PIXI"]
+    env["PATH"] = str(Path(env["SYSTEMROOT"]) / "System32")
+    result = run_setup(command, env)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Native Windows ARM64 (win-arm64) is not yet qualified." in result.stdout
+    assert not Path(env["PIXI_HOME"]).exists()
+    assert not Path(env["WGSEXTRACT_PIXI_BASE_DIR"]).exists()
+    assert not (tmp_path / "runtime/app").exists()
+    assert config.read_bytes() == ORIGINAL
 
 
 @pytest.mark.parametrize("shell", SHELLS)
