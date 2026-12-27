@@ -70,18 +70,8 @@ using the CLI or APIs need the `data` group and `cFASTA` renames listed in the
 
 ## [0.18.1] - 2026-12-26
 
-0.18.1 is the first published 0.18 release. It includes all changes documented
-in [0.18.0](../../docs/release-notes/v0.18.0.md), which was not published,
-plus RefSeq/GenBank chromosome-name recognition and the Windows uninstall
-fixes below. Compared with 0.17.2, the app brings Classic and Next UI parity
-across References, Tools, Library, and Ancestral Roots, adds IGV ideogram,
-live track controls, and cFASTA tracks, an overlay Report Issue panel, a
-shared sequencing details panel, and TheYtree lineage links.
-
-When upgrading from 0.17.2, finish any in-progress chunked alignments with
-0.17.2 before updating. Saved jobs and results migrate automatically; scripts
-using the CLI or APIs need the `data` group and `cFASTA` renames listed in the
-0.18.0 notes.
+0.18.1 was not published (superseded by 0.18.2 after preflight failed in
+Install Lab). Its changes are included in 0.18.2.
 
 ### Changed
 - Bump the bundled WGSExtract CLI installer target to `v0.18.1` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.18.1)).
