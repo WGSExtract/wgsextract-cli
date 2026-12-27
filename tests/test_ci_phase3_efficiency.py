@@ -78,6 +78,8 @@ def test_2292_p3_typecheck_platforms_runs_all_three_and_propagates_failure(
         return subprocess.CompletedProcess(cmd, code, stdout=stdout, stderr="")
 
     monkeypatch.setattr(ci_typecheck_platforms.subprocess, "run", fake_run)
+    # Cache seeding has its own tests; keep this one about the three platform runs.
+    monkeypatch.setattr(ci_typecheck_platforms, "seed", lambda *_args: None)
     exit_code = ci_typecheck_platforms.main([])
     assert exit_code == 1
     assert len(calls) == 3
@@ -146,7 +148,10 @@ def test_2292_p3_cache_writers_require_exact_case_sensitive_main(
     ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text(encoding="utf-8")
     lint = ubuntu.split("\n  lint:\n", 1)[1].split("\n  test-ubuntu:\n", 1)[0]
     assert "path: .mypy_cache" in lint
-    assert "if: steps.main-ref.outputs.trusted == 'true'" in lint
+    assert (
+        "if: steps.main-ref.outputs.trusted == 'true' && steps.mypy-cache.outputs.cache-hit != 'true'"
+        in lint
+    )
     ubuntu_script = _extract_step_run(lint, "Verify exact main ref for mypy cache save")
     ubuntu_out = _run_shell_guard(
         ubuntu_script,
@@ -154,6 +159,17 @@ def test_2292_p3_cache_writers_require_exact_case_sensitive_main(
         {"GITHUB_REF": ref, "GITHUB_EVENT_NAME": event},
     )
     assert ubuntu_out["trusted"] == expected
+
+    gui_action = (ACTIONS / "setup-gui" / "action.yml").read_text(encoding="utf-8")
+    npm_script = _extract_step_run(
+        gui_action, "Verify exact main ref for npm cache save"
+    )
+    npm_out = _run_shell_guard(
+        npm_script,
+        tmp_path,
+        {"GITHUB_REF": ref, "GITHUB_EVENT_NAME": event},
+    )
+    assert npm_out.get("trusted", "false") == expected
 
     # 2. gui-dev-setup.yml rust-cache writer (must reject Main and measurement dispatch)
     gui_setup = (WORKFLOWS / "gui-dev-setup.yml").read_text(encoding="utf-8")

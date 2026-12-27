@@ -34,6 +34,7 @@ from wgsextract_cli.core import (
     results,
 )
 from wgsextract_cli.core.config import get_config_path, settings
+from wgsextract_cli.core.microarray import revisions
 from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.utils import child_stdout_to_stderr, popen, run_command
@@ -252,7 +253,19 @@ def test_chip_list_saves_html_page(tmp_path, given):
     assert (page.parent / "manifests" / "known_chips.manifest.json").is_file()
 
 
-def test_chip_detailed_and_list_default_implied_paths_and_outputs(tmp_path):
+def test_chip_detailed_and_list_default_implied_paths_and_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    template_root = tmp_path / "raw_file_templates"
+    body = template_root / "body" / "23andMe_V2.txt"
+    body.parent.mkdir(parents=True)
+    body.write_text("rs1\t1\t1000\nrs2\t1\t2000\nrs3\t1\t3000\n", encoding="utf-8")
+    template_ids = revisions.template_ids
+    monkeypatch.setattr(
+        revisions,
+        "template_ids",
+        lambda name, _roots: template_ids(name, [str(template_root)]),
+    )
     raw = tmp_path / "sample.txt"
     raw.write_text(
         "# 23andMe raw data\n"

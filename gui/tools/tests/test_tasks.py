@@ -86,6 +86,76 @@ class TaskResolutionTests(unittest.TestCase):
             tasks.npm_next("run", "lint:cached"), tasks.resolve("ci", None)
         )
 
+    def changed(self, *files: str) -> list[tasks.Command]:
+        calls: list[tasks.Command] = []
+        with mock.patch.object(
+            tasks, "execute", side_effect=lambda command: calls.append(command) or 0
+        ):
+            self.assertEqual(tasks.main(["lint-cached", "--files", *files]), 0)
+        return calls
+
+    def slow_checks(self, *files: str) -> set[str]:
+        """Names of the narrowed checks that run; every other check must be present."""
+        names = {
+            "run check": "build",
+            "run format:changed": "format",
+            "run lint:changed": "eslint",
+            "run typecheck": "types",
+        }
+        slow, rest = set(), []
+        for command in self.changed(*files):
+            name = names.get(" ".join(command[3:5]))
+            if "validate-bundle" in command:
+                name = "bundles"
+            if name:
+                slow.add(name)
+            else:
+                rest.append(command)
+        self.assertEqual(rest, tasks.lint("")[5:])
+        return slow
+
+    def test_only_the_changed_next_file_is_linted_and_formatted(self) -> None:
+        for name in ("src/library.ts", "src/App.svelte"):
+            with self.subTest(name):
+                commands = self.changed(f"gui/next/{name}", "gui/docs/library.md")
+                for script in ("format:changed", "lint:changed"):
+                    self.assertIn(tasks.npm_next("run", script, "--", name), commands)
+                self.assertEqual(
+                    self.slow_checks(f"gui/next/{name}"),
+                    {"build", "format", "eslint", "types"},
+                )
+
+    def test_changed_files_select_the_slow_checks_they_can_affect(self) -> None:
+        cases = {
+            "gui/next/scripts/dev.mjs": {"build", "format", "eslint"},
+            "gui/next/scripts/dev-build-info.d.mts": {"build", "format", "types"},
+            "gui/next/README.md": {"format"},
+            "gui/app/shared/types.ts": {"build", "types"},
+            "gui/app/scripts/dev.mjs": {"build", "bundles"},
+            "gui/examples/WGSExtract/manifest.json": {"bundles"},
+            "gui/resources/BuiltinStrings/strings.en.toml": {"build", "bundles"},
+            "gui/tools/localization/lint_locales.py": set(),
+        }
+        for file, expected in cases.items():
+            with self.subTest(file):
+                self.assertEqual(self.slow_checks(file), expected)
+
+    def test_prose_changes_run_no_checks(self) -> None:
+        self.assertEqual(self.changed("gui/docs/library.md", "gui/AGENTS.md"), [])
+
+    def test_lint_configuration_and_large_changes_run_every_check(self) -> None:
+        complete = tasks.lint_cached("")
+        for name in sorted(tasks.COMPLETE_LINT_INPUTS):
+            with self.subTest(name):
+                self.assertTrue((tasks.REPO_ROOT / name).is_file())
+                self.assertEqual(self.changed(f"gui/{name}"), complete)
+        many = [f"gui/next/src/generated-{index:04}.ts" for index in range(200)]
+        self.assertEqual(self.changed(*many), complete)
+
+    def test_changed_files_are_rejected_for_the_complete_check(self) -> None:
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            tasks.main(["lint", "--files", "gui/next/src/library.ts"])
+
     def test_build_defaults_to_web(self) -> None:
         self.assertEqual(
             tasks.resolve("build", None),

@@ -362,7 +362,6 @@ def test_1706_gui_checks_route_rust_and_python_changes(path: str, native: bool) 
         ("gui/app/scripts/run-tauri.mjs", True),
         ("gui/app/web/packagers/tauri/src/main.rs", True),
         ("gui/examples/WGSExtract/manifest.json", True),
-        ("gui/resources/BuiltinStrings/strings.en.toml", True),
         ("scripts/gen_server_openapi.py", True),
         ("daemon/go.mod", True),
         (".github/workflows/gui-dev-setup.yml", True),
@@ -372,7 +371,6 @@ def test_1706_gui_checks_route_rust_and_python_changes(path: str, native: bool) 
         ("gui/app/web/src/server/action-runner.ts", False),
         ("gui/app/tests/conformance.test.mjs", False),
         ("gui/examples/WGSExtract/pages/library.json", False),
-        ("gui/resources/BuiltinStrings/strings.de.toml", False),
     ],
 )
 def test_2292_gui_dev_setup_triggers_only_on_bootstrap_and_tauri_inputs(
@@ -380,6 +378,27 @@ def test_2292_gui_dev_setup_triggers_only_on_bootstrap_and_tauri_inputs(
 ) -> None:
     selected = triggered_workflows([path], "pull_request", action="ready_for_review")
     assert ("gui-dev-setup.yml" in selected) is expected
+
+
+@pytest.mark.parametrize("action", ["synchronize", "ready_for_review"])
+@pytest.mark.parametrize("locale", ["en", "de", "fr", "pt-BR"])
+def test_2292_gui_catalogue_changes_keep_pr_checks_without_bootstrap(
+    locale: str, action: str
+) -> None:
+    paths = [f"gui/resources/BuiltinStrings/strings.{locale}.toml"]
+    selected = triggered_workflows(paths, "pull_request", action=action)
+    assert {"gui-ci.yml", "pr_ci.yml"} <= selected
+    assert gui_ci_routes(paths)["next_browser"]
+    assert "gui-dev-setup.yml" not in selected
+
+
+def test_2292_gui_catalogue_change_does_not_hide_bootstrap_inputs() -> None:
+    paths = [
+        "gui/resources/BuiltinStrings/strings.en.toml",
+        "gui/next/scripts/locale-catalogues.mjs",
+    ]
+    selected = triggered_workflows(paths, "pull_request", action="ready_for_review")
+    assert {"gui-ci.yml", "gui-dev-setup.yml"} <= selected
 
 
 def test_2292_policy_change_triggers_gui_ci_and_next_browser() -> None:

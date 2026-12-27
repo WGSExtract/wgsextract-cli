@@ -18,6 +18,9 @@ from scripts.check_policy_scatter import (
     scan_text,
 )
 
+# The scanner walks src/, gui/ and daemon/ out of the test selector's sight.
+REPOSITORY_GUARD = True
+
 
 def test_repository_has_zero_policy_scatter_violations() -> None:
     violations = scan_repository()

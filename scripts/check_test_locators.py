@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from bisect import bisect_right
@@ -483,7 +484,7 @@ def _rendered_templates(english: set[str]) -> Iterator[_Template]:
             yield _Template(parts, words)
 
 
-def find_stale_locators(root: Path) -> list[str]:
+def find_stale_locators(root: Path, files: list[Path] | None = None) -> list[str]:
     english = {_normalize(text) for text in _english_text(root)}
     plain_text = {text for text in english if not _PLACEHOLDER.search(text)}
     lowercased = {text.lower() for text in english}
@@ -509,25 +510,38 @@ def find_stale_locators(root: Path) -> list[str]:
             templates = exact_templates
         return any(template.matches(text, exact) for template in templates)
 
+    paths = (
+        (
+            path
+            for test_dir in TEST_DIRS
+            for path in sorted((root / test_dir).rglob("*"))
+        )
+        if files is None
+        else iter(sorted({root / file for file in files}))
+    )
     findings = []
-    for test_dir in TEST_DIRS:
-        for path in sorted((root / test_dir).rglob("*")):
-            if path.suffix not in TEST_SUFFIXES or not path.is_file():
-                continue
-            source = path.read_text(encoding="utf-8")
-            for line, method, literal, exact in literal_locators(
-                source, typescript=path.suffix in TYPESCRIPT_SUFFIXES
-            ):
-                if not is_current(literal, exact):
-                    mode = "exact match" if exact else "substring match"
-                    findings.append(
-                        f"{path.relative_to(root).as_posix()}:{line}: {method}({literal!r}): no English {mode}"
-                    )
+    for path in paths:
+        if path.suffix not in TEST_SUFFIXES or not path.is_file():
+            continue
+        source = path.read_text(encoding="utf-8")
+        for line, method, literal, exact in literal_locators(
+            source, typescript=path.suffix in TYPESCRIPT_SUFFIXES
+        ):
+            if not is_current(literal, exact):
+                mode = "exact match" if exact else "substring match"
+                findings.append(
+                    f"{path.relative_to(root).as_posix()}:{line}: {method}({literal!r}): no English {mode}"
+                )
     return findings
 
 
-def main() -> int:
-    findings = find_stale_locators(ROOT)
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "files", type=Path, nargs="*", help="limit the scan to these tests"
+    )
+    args = parser.parse_args(argv)
+    findings = find_stale_locators(ROOT, files=args.files or None)
     if findings:
         print(
             "Update stale GUI locators or mark test-data locators with // locator-guard: dynamic and a reason:"

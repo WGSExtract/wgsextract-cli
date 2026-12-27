@@ -10,6 +10,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "vite build",
     "lint": "eslint .",
+    "lint:changed": "eslint --no-warn-ignored",
     "lint:cached": "node scripts/lint-cached.mjs",
     "typecheck": "svelte-check --tsconfig tsconfig.json && tsc --project tests/tsconfig.json",
     "test": "node scripts/run-unit-tests.mjs --test --test-timeout=120000",
@@ -20,7 +21,8 @@
     "audit:ui": "node scripts/audit-ui.mjs",
     "test:browser:webkit": "node --import ./tests/use-webkit.mjs --test --test-timeout=120000 --test-concurrency=1 \"tests/*.browser.mjs\"",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "format:changed": "prettier --check --ignore-unknown"
   },
   "dependencies": {
     "@lucide/svelte": "^1.86.0",

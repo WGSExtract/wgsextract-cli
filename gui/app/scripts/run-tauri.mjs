@@ -13,7 +13,7 @@ import {
   resolveTauriDaemonTarget,
   withTauriTargetArg,
 } from "./prepare-tauri-daemon.mjs";
-import { testResources as developmentResources } from "./test-workers.mjs";
+import { loadAwareCount, testResources as developmentResources } from "./test-workers.mjs";
 import { watchStyles } from "./web-styles.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -63,6 +63,7 @@ export async function main(
     runCommand = run,
     prepareBranding: prepareBrandingHook = prepareBranding,
     cleanupBranding: cleanupBrandingHook = cleanupGeneratedFiles,
+    load = {},
   } = {},
 ) {
   if (argv.length === 0) {
@@ -102,7 +103,7 @@ export async function main(
   let styles;
   try {
     if (tauriArgs[0] === "dev") styles = watchStyles();
-    const childEnv = buildsApp ? await cargoBuildEnv(env, platform) : env;
+    const childEnv = buildsApp ? await cargoBuildEnv(env, platform, load) : env;
     await runCommand(process.execPath, [tauriScript, ...tauriArgs, "-c", generatedConfigPath, ...launchArgs], {
       cwd: tauriDir,
       env: tauriChildEnv(childEnv, platform),
@@ -234,7 +235,7 @@ export function tauriChildEnv(env = process.env, platform = process.platform, de
   return childEnv;
 }
 
-async function cargoBuildEnv(env, platform) {
+async function cargoBuildEnv(env, platform, load) {
   const leasedCores = env.COMPUTE_LEASE_CORES;
   // The coordinator seeds Cargo from leased cores, not the leased memory.
   const leaseDefault = /^[1-9]\d*$/.test(leasedCores ?? "") && env.CARGO_BUILD_JOBS === leasedCores;
@@ -247,14 +248,15 @@ async function cargoBuildEnv(env, platform) {
   const GiB = 1024 ** 3;
   const nativeCores = os.availableParallelism();
   const { available, cores } = developmentResources({ env, platform, cores: nativeCores });
-  const jobs = Math.max(1, Math.min(cores, Math.floor((available - GiB) / GiB)));
-  if (jobs >= nativeCores && !leasedCores) return env;
   if (await hasConfiguredCargoJobs(env)) {
     if (!leaseDefault) return env;
     const childEnv = { ...env };
     delete childEnv.CARGO_BUILD_JOBS;
     return childEnv;
   }
+  const affordable = Math.max(1, Math.min(cores, Math.floor((available - GiB) / GiB)));
+  const jobs = loadAwareCount(affordable, "Cargo build jobs", { env, ...load });
+  if (jobs >= nativeCores && !leasedCores) return env;
   console.error(`Cargo build jobs: ${jobs} (automatic)`);
   return { ...env, CARGO_BUILD_JOBS: String(jobs) };
 }

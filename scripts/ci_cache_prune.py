@@ -28,7 +28,7 @@ TEST_PASS = re.compile(
     r"(?P<group>test-pass-v1-(?:ubuntu|macos|windows|linux-arm64)-"
     r"[a-z0-9-]+-(?P<scope>main|pr))-\d+-\d+"
 )
-KEEP_OVERLAYS = 2
+KEEP_OVERLAYS = 1
 KEEP_TEST_PASSES = 3
 
 

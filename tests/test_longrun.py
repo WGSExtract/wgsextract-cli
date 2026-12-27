@@ -32,6 +32,16 @@ def coord(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     stub = tmp_path / "agent-coord"
     stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$0.calls"\n', encoding="utf-8")
     stub.chmod(0o755)
+    for helper in ("caffeinate", "systemd-inhibit"):
+        fake = tmp_path / helper
+        fake.write_text(
+            "#!/bin/sh\n"
+            'while [ "${1#-}" != "$1" ]; do shift; done\n'
+            f'echo "$$" > "{tmp_path / "holder.pid"}"\n'
+            'exec "$@"\n',
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     return tmp_path / "agent-coord.calls"
 
@@ -418,3 +428,213 @@ def test_1638_failed_stage_leader_cannot_leave_worker_running(
                 safe_kill_pid(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+def test_3112_driver_blocks_sleep_until_it_exits(tmp_path: Path, coord: Path) -> None:
+    root = tmp_path / "run"
+    holder = tmp_path / "holder.pid"
+    completed = _run_in_process(
+        root,
+        lambda run: run.stage(
+            "benchmark", ["/bin/sh", "-c", 'kill -0 "$(cat "$1")"', "_", str(holder)]
+        ),
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "keep-awake: blocking" in (root / "driver.log").read_text(encoding="utf-8")
+    assert not _process_state(int(holder.read_text(encoding="utf-8")))
+
+
+def test_3112_killed_driver_releases_its_sleep_block(
+    tmp_path: Path, coord: Path
+) -> None:
+    killed = _driver(tmp_path / "run", "    import os; os.kill(os.getpid(), 9)\n")
+    assert killed.returncode == -signal.SIGKILL
+    pid = int((tmp_path / "holder.pid").read_text(encoding="utf-8"))
+    deadline = time.monotonic() + 5
+    while (state := _process_state(pid)) and not state.startswith("Z"):
+        assert time.monotonic() < deadline, f"holder {pid} still running: {state}"
+        time.sleep(0.005)
+
+
+def _sized_slice(root: Path, tree_mib: int | None) -> None:
+    (root / "slice").mkdir(parents=True)
+    (root / "slice" / "PASS").touch()
+    peak = tree_mib and tree_mib * 1024
+    (root / "slice" / "metrics.json").write_text(
+        json.dumps({"peak_rss_kib": 1024, "peak_tree_rss_kib": peak}), encoding="utf-8"
+    )
+
+
+def test_3112_oversized_lease_is_refused_before_queueing(
+    tmp_path: Path, coord: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts import longrun
+
+    _sized_slice(tmp_path, 1536)
+    with pytest.raises(SystemExit) as refused:
+        longrun.main(["size", str(tmp_path), "--mem", "6G"])
+    assert refused.value.code == 65
+    output = capsys.readouterr()
+    assert not output.out
+    assert "Use --mem 2048M" in output.err
+
+    scaled = ["size", str(tmp_path), "--mem", "6G", "--memory-scale", "3"]
+    assert longrun.main(scaled) == 0
+    assert longrun.main(["size", str(tmp_path)]) == 0
+    assert capsys.readouterr().out.splitlines() == ["6144M", "2048M"]
+
+    explicit = _run_in_process(
+        tmp_path / "run", lambda run: run.require_slice(tmp_path, lease_mib=6144)
+    )
+    assert explicit.returncode == 65
+
+
+@pytest.mark.parametrize("scale", ["0", "-1", "nan", "inf", "1e308"])
+@pytest.mark.parametrize("lease", [[], ["--mem", "6G"]])
+def test_3112_unusable_memory_scale_never_sizes_a_lease(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    lease: list[str],
+    scale: str,
+) -> None:
+    from scripts import longrun
+
+    _sized_slice(tmp_path, 1536)
+    with pytest.raises(SystemExit) as refused:
+        longrun.main(["size", str(tmp_path), *lease, f"--memory-scale={scale}"])
+    assert refused.value.code == 64
+    output = capsys.readouterr()
+    assert not output.out
+    assert "memory scale must be positive and finite" in output.err
+
+
+def test_3112_granted_oversized_lease_alerts_without_wasting_the_wait(
+    tmp_path: Path, coord: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sized_slice(tmp_path, 1536)
+    monkeypatch.setenv("COMPUTE_LEASE_MEM", "6144")
+    completed = _run_in_process(
+        tmp_path / "run", lambda run: run.require_slice(tmp_path)
+    )
+    assert completed.returncode == 0, completed.stderr
+    alerts = coord.read_text(encoding="utf-8")
+    assert "bench ATTENTION host=" in alerts
+    assert "Use --mem 2048M" in alerts
+
+
+def test_3112_slice_without_a_tree_peak_does_not_guess_a_size(
+    tmp_path: Path, coord: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import longrun
+
+    _sized_slice(tmp_path, None)
+    with pytest.raises(SystemExit) as refused:
+        longrun.main(["size", str(tmp_path)])
+    assert refused.value.code == 65
+    monkeypatch.setenv("COMPUTE_LEASE_MEM", "6144")
+    completed = _run_in_process(
+        tmp_path / "run", lambda run: run.require_slice(tmp_path)
+    )
+    assert completed.returncode == 0
+    assert "ATTENTION" not in coord.read_text(encoding="utf-8")
+
+
+# Hold memory until the monitor has sampled it, so no result depends on timing.
+_HOLD_MEMORY = """\
+import sys, time
+from pathlib import Path
+block = b"x" * int(sys.argv[1])
+Path(sys.argv[2]).touch()
+deadline = time.monotonic() + 30
+while not Path(sys.argv[3]).exists():
+    if time.monotonic() > deadline:
+        sys.exit("never sampled")
+    time.sleep(0.01)
+"""
+
+
+def test_3112_tree_peak_adds_up_the_stage_without_the_drivers_own_memory(
+    tmp_path: Path, coord: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import longrun_guards
+
+    root = tmp_path / "run"
+    ready = [tmp_path / "ready-1", tmp_path / "ready-2"]
+    sampled = tmp_path / "sampled"
+    process_tree = longrun_guards.process_tree
+
+    def sample(pid: int) -> dict[int, int]:
+        both_ready = all(path.exists() for path in ready)
+        tree = process_tree(pid)
+        if both_ready:
+            sampled.touch()
+        return tree
+
+    monkeypatch.setattr(longrun_guards, "process_tree", sample)
+    pipeline = (
+        '"$1" -c "$2" 60000000 "$3" "$5" & first=$!\n'
+        '"$1" -c "$2" 60000000 "$4" "$5" || exit\n'
+        'wait "$first"'
+    )
+    command = ["/bin/sh", "-c", pipeline, "_", sys.executable, _HOLD_MEMORY]
+    # Linux reports at least this much as the stage's ru_maxrss.
+    driver_bytes = 300_000_000
+    driver_memory = b"x" * driver_bytes
+    completed = _run_in_process(
+        root, lambda run: run.stage("slice", [*command, *map(str, [*ready, sampled])])
+    )
+    assert completed.returncode == 0, completed.stderr
+    metrics = json.loads((root / "slice" / "metrics.json").read_text(encoding="utf-8"))
+    peak = metrics["peak_tree_rss_kib"] * 1024
+    del driver_memory
+    assert 1.5 * 60_000_000 < peak < driver_bytes
+
+
+def test_3112_tree_peak_keeps_a_spike_between_samples(
+    tmp_path: Path, coord: Path
+) -> None:
+    root = tmp_path / "run"
+    completed = _driver(
+        root,
+        """\
+    from scripts import longrun_guards
+    ready, sampled = root / 'ready', root / 'sampled'
+    def sample(pid):
+        if ready.exists():
+            sampled.touch()
+        return {pid: 1024}
+    longrun_guards.process_tree = sample
+    run.stage('slice', [sys.executable, '-c', sys.argv[2], '200000000', str(ready), str(sampled)])
+""",
+        _HOLD_MEMORY,
+    )
+    assert completed.returncode == 0, completed.stderr
+    metrics = json.loads((root / "slice" / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["peak_tree_rss_kib"] * 1024 > 150_000_000
+
+
+def test_3112_monitor_alert_reaches_the_supervisor_while_the_stage_runs(
+    tmp_path: Path, coord: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import longrun_guards
+
+    monkeypatch.setattr(
+        longrun_guards.MemoryMonitor,
+        "sample",
+        lambda monitor, _now: monitor.report("stalled on memory"),
+    )
+    wait_for_alert = (
+        'i=0; until grep -q "ATTENTION.*stalled on memory" "$1"; do\n'
+        "i=$((i + 1)); [ $i -lt 100 ] || exit 9; sleep 0.05; done"
+    )
+    coord.touch()
+    completed = _run_in_process(
+        tmp_path / "run",
+        lambda run: run.stage(
+            "full", ["/bin/sh", "-c", wait_for_alert, "_", str(coord)]
+        ),
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "ATTENTION step=full stalled on memory" in (
+        tmp_path / "run" / "driver.log"
+    ).read_text(encoding="utf-8")

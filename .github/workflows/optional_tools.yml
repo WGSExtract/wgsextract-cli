@@ -25,6 +25,13 @@ jobs:
         with:
           environments: dev verifybamid2 freebayes longtr modkit expansionhunter
           scope: optional-tools
+          base-scope: cli
+          cache-path: |
+            .pixi/envs/verifybamid2
+            .pixi/envs/freebayes
+            .pixi/envs/longtr
+            .pixi/envs/modkit
+            .pixi/envs/expansionhunter
           writer: "true"
       - name: Run selected optional integrations without skips
         shell: bash

@@ -337,6 +337,38 @@ def test_1537_split_server_helpers_select_their_consumers(
 
 
 @pytest.mark.parametrize(
+    ("path", "builds_launcher"),
+    [
+        ("daemon/cmd/wgsextractd/main.go", False),
+        ("daemon/internal/server/artifact_save.go", False),
+        ("daemon/internal/runner/testdata/python_tool/main.go", True),
+        ("daemon/internal/winjob/job_windows.go", True),
+        ("daemon/go.mod", True),
+        ("daemon/go.sum", True),
+    ],
+)
+def test_2606_daemon_changes_select_server_and_launcher_consumers(
+    path: str, builds_launcher: bool
+) -> None:
+    selected = select_tests([path])
+    assert selected != "all"
+    assert "tests/test_table_writer.py" not in selected
+    assert "tests/test_serve_go_engine.py" in selected
+    assert "tests/test_server_queries.py" in selected
+    assert "tests/test_policy_core.py" in selected
+    assert "tests/test_policy_scatter.py" in selected
+    assert ("tests/test_fake_tool_launchers.py" in selected) == builds_launcher
+    assert ("tests/test_tool_resolution.py" in selected) == builds_launcher
+
+    consumers = ci_select_tests.selection_context(ROOT).direct_closures
+    for test, modules in consumers.items():
+        if "tests.server_preflight_helpers" in modules or (
+            builds_launcher and "tests.native_python_launcher" in modules
+        ):
+            assert test in selected
+
+
+@pytest.mark.parametrize(
     ("fake", "consumers", "unrelated"),
     [
         ("deepvariant", {"test_deepvariant.py"}, "test_vcf_callers.py"),
@@ -1123,8 +1155,9 @@ def test_914_transitive_docs_reader_has_an_executable_lane() -> None:
     assert routes(paths)["cli"]
 
 
-def test_1636_longrun_only_change_selects_its_subprocess_tests() -> None:
-    paths = ["scripts/longrun.py"]
+@pytest.mark.parametrize("path", ["scripts/longrun.py", "scripts/longrun_guards.py"])
+def test_1636_longrun_only_change_selects_its_subprocess_tests(path: str) -> None:
+    paths = [path]
     selected = select_tests(paths)
     assert selected != "all"
     assert "tests/test_longrun.py" in selected

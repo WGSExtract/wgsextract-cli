@@ -51,7 +51,7 @@ runs:
         else
           bin="$PWD/out/wgsextractd"
         fi
-        (cd daemon && CGO_ENABLED=0 go build -o "$bin" ./cmd/wgsextractd)
+        (cd daemon && CGO_ENABLED=0 go build -trimpath -o "$bin" ./cmd/wgsextractd)
     - name: Export wgsextractd binary
       shell: bash
       env:

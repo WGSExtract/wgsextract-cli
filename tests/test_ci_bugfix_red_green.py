@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import atexit
 import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -34,28 +32,23 @@ from scripts.ci_bugfix_red_green import (
 )
 from scripts.ci_bugfix_verdict import ReplayRunResult
 from scripts.ci_test_dependencies import ROOT
+from tests.bugfix_repo_fixtures import (
+    commit as _commit,
+)
+from tests.bugfix_repo_fixtures import (
+    copy_fixture_repo,
+)
+from tests.bugfix_repo_fixtures import (
+    write_files as _write_files,
+)
 from tests.node_runtime_helpers import node_runtime_files
 from tests.test_ci_required import LINUX_BASH, workflow_shell
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
 
 REPO = "WGSExtract/wgsextract-cli"
-GIT_COMMIT = (
-    "git",
-    "-c",
-    "user.name=CI Test",
-    "-c",
-    "user.email=ci@example.invalid",
-    "-c",
-    "commit.gpgsign=false",
-    "-c",
-    "gc.auto=0",
-    "-c",
-    "maintenance.auto=false",
-    "commit",
-    "-qm",
-)
 
 
 def test_2290_touched_nodes_in_module_targets_only_changed_tests() -> None:
@@ -422,7 +415,7 @@ def test_2290_run_pytest_parallel_selection_and_fallbacks(
     assert present_other[present_other.index("-n") + 1] == "4"
 
 
-_FIXTURE_REPO_TEMPLATE: tuple[Path, str] | None = None
+_FIXTURE_REPO_CACHE: Path | None = None
 _WARM_PYCACHE_LOCK = threading.Lock()
 _WARM_PYCACHE_RESOLVED: dict[Path, Path | None] = {}
 _ORIGINAL_SUBPROCESS_RUN = subprocess.run
@@ -548,68 +541,13 @@ def _seed_pycache_prefixes(
             pass
 
 
-def _ensure_shared_fixture_template(cache_dir: Path) -> tuple[Path, str]:
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    template_dir = cache_dir / "fixture-repo-template"
-    ready = template_dir / ".ready"
-    sha_file = template_dir / "base_sha.txt"
-    repo_dir = template_dir / "fixture-repo"
-    if ready.is_file() and sha_file.is_file() and repo_dir.is_dir():
-        return repo_dir, sha_file.read_text(encoding="utf-8").strip()
-    with build_lock(str(template_dir) + ".lock"):
-        if ready.is_file() and sha_file.is_file() and repo_dir.is_dir():
-            return repo_dir, sha_file.read_text(encoding="utf-8").strip()
-        staging = cache_dir / f"fixture-repo-staging.{os.getpid()}"
-        _remove_tree_if_present(staging)
-        template = staging / "fixture-repo"
-        template.mkdir(parents=True)
-        try:
-            subprocess.run(["git", "init", "-q"], cwd=template, check=True)
-            # Disable background auto-maintenance so detached git processes never
-            # create/unlink transient .git/objects/maintenance.lock during copytree.
-            subprocess.run(
-                ["git", "config", "maintenance.auto", "false"],
-                cwd=template,
-                check=True,
-            )
-            subprocess.run(["git", "config", "gc.auto", "0"], cwd=template, check=True)
-            _write_files(
-                template,
-                {
-                    "src/demo/__init__.py": "",
-                    "src/demo/calc.py": (
-                        "def add(a: int, b: int) -> int:\n"
-                        "    return a - b  # intentional bug on merge-base\n"
-                    ),
-                    "tests/test_calc.py": (
-                        "from demo.calc import add\n"
-                        "\n"
-                        "def test_zero_identity():\n"
-                        "    assert add(5, 0) == 5\n"
-                    ),
-                },
-            )
-            base_sha = _commit(template, "base with bug")
-            (staging / "base_sha.txt").write_text(base_sha + "\n", encoding="utf-8")
-            _remove_tree_if_present(template_dir)
-            staging.rename(template_dir)
-            tmp_ready = template_dir / f".ready.{os.getpid()}.tmp"
-            tmp_ready.write_text("ok\n", encoding="utf-8")
-            tmp_ready.replace(ready)
-            return repo_dir, base_sha
-        finally:
-            _remove_tree_if_present(staging)
-
-
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def _shared_bugfix_cache(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, tuple[Path, ...], Path]:
-    from tests.vep_pgs_helpers import shared_basetemp_cache
-
-    global _FIXTURE_REPO_TEMPLATE
+    global _FIXTURE_REPO_CACHE
     cache_dir = shared_basetemp_cache(tmp_path_factory, "bugfix-red-green")
-    _FIXTURE_REPO_TEMPLATE = _ensure_shared_fixture_template(cache_dir)
+    _FIXTURE_REPO_CACHE = cache_dir / "repos"
     node_cache_dir = cache_dir / "node-compile-cache"
     node_cache_dir.mkdir(parents=True, exist_ok=True)
     return cache_dir, _unique_resolved_prefixes(), node_cache_dir
@@ -665,60 +603,29 @@ def _fast_child_pytest(
     monkeypatch.setattr(bugfix_red_green_mod, "_exec_pytest", _seeded_exec_pytest)
 
 
-def _make_fixture_repo(tmp_path: Path) -> tuple[Path, str]:
-    global _FIXTURE_REPO_TEMPLATE
-    if _FIXTURE_REPO_TEMPLATE is None or not _FIXTURE_REPO_TEMPLATE[0].is_dir():
-        template_root = Path(tempfile.mkdtemp(prefix="bugfix-fixture-template-"))
-        atexit.register(shutil.rmtree, template_root, ignore_errors=True)
-        template = template_root / "fixture-repo"
-        template.mkdir(parents=True)
-        subprocess.run(["git", "init", "-q"], cwd=template, check=True)
-        # Disable background auto-maintenance so detached git processes never
-        # create/unlink transient .git/objects/maintenance.lock during copytree.
-        subprocess.run(
-            ["git", "config", "maintenance.auto", "false"], cwd=template, check=True
-        )
-        subprocess.run(["git", "config", "gc.auto", "0"], cwd=template, check=True)
-        _write_files(
-            template,
-            {
-                "src/demo/__init__.py": "",
-                "src/demo/calc.py": (
-                    "def add(a: int, b: int) -> int:\n"
-                    "    return a - b  # intentional bug on merge-base\n"
-                ),
-                "tests/test_calc.py": (
-                    "from demo.calc import add\n"
-                    "\n"
-                    "def test_zero_identity():\n"
-                    "    assert add(5, 0) == 5\n"
-                ),
-            },
-        )
-        base_sha = _commit(template, "base with bug")
-        _FIXTURE_REPO_TEMPLATE = (template, base_sha)
-    template, base = _FIXTURE_REPO_TEMPLATE
-    repo = tmp_path / "fixture-repo"
-    shutil.copytree(template, repo, ignore=shutil.ignore_patterns("*.lock"))
+def _make_fixture_repo(
+    tmp_path: Path, base_files: dict[str, str] | None = None
+) -> tuple[Path, str]:
+    assert _FIXTURE_REPO_CACHE is not None
+    repo, base, _ = copy_fixture_repo(
+        _FIXTURE_REPO_CACHE,
+        tmp_path / "fixture-repo",
+        {
+            "src/demo/__init__.py": "",
+            "src/demo/calc.py": (
+                "def add(a: int, b: int) -> int:\n"
+                "    return a - b  # intentional bug on merge-base\n"
+            ),
+            "tests/test_calc.py": (
+                "from demo.calc import add\n"
+                "\n"
+                "def test_zero_identity():\n"
+                "    assert add(5, 0) == 5\n"
+            ),
+            **(base_files or {}),
+        },
+    )
     return repo, base
-
-
-def _write_files(repo: Path, files: dict[str, str | None]) -> None:
-    for rel, content in files.items():
-        target = repo / rel
-        if content is None:
-            target.unlink(missing_ok=True)
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
-
-
-def _commit(repo: Path, message: str) -> str:
-    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
-    subprocess.run([*GIT_COMMIT, message], cwd=repo, check=True)
-    return subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=repo, text=True, encoding="utf-8"
-    ).strip()
 
 
 def _worktree_count(repo: Path) -> int:
@@ -1083,7 +990,6 @@ def test_2607_fixture_repo_replays_only_edited_or_added_node_cases(
     test_change: str,
     want: str,
 ) -> None:
-    repo, _ = _make_fixture_repo(tmp_path)
     gui = "/".join(("gui", "next"))
     source = f"{gui}/src/value.ts"
     test = f"{gui}/tests/value{suffix}"
@@ -1093,8 +999,8 @@ def test_2607_fixture_repo_replays_only_edited_or_added_node_cases(
         'import { value } from "../src/value.ts";\n'
     )
     context = 'test("context", () => assert.equal(value, 1));\n'
-    _write_files(
-        repo,
+    repo, parent = _make_fixture_repo(
+        tmp_path,
         {
             source: "export const value = 0;\n",
             f"{gui}/src/1.ts": "export {};\n",
@@ -1106,7 +1012,6 @@ def test_2607_fixture_repo_replays_only_edited_or_added_node_cases(
             **node_runtime_files(),
         },
     )
-    parent = _commit(repo, "GUI code with bug and existing test")
     if want == "red-green" and suffix == ".test.mjs":
         context = ""
     _write_files(
@@ -1147,10 +1052,9 @@ def _seed_gui_repo(
     parent_files: dict[str, str],
     head_files: dict[str, str | None],
 ) -> tuple[Path, str, str]:
-    repo, _ = _make_fixture_repo(tmp_path)
     gui = "/".join(("gui", "next"))
-    _write_files(
-        repo,
+    repo, parent = _make_fixture_repo(
+        tmp_path,
         {
             f"{gui}/package.json": '{"type":"module"}',
             f"{gui}/tests/use-catalogues.mjs": "",
@@ -1158,7 +1062,6 @@ def _seed_gui_repo(
             **parent_files,
         },
     )
-    parent = _commit(repo, "GUI parent")
     _write_files(repo, head_files)
     head = _commit(repo, "GUI head")
 

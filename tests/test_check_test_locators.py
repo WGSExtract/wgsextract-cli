@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
@@ -15,9 +15,6 @@ from scripts.check_test_locators import (
 from scripts.ci_changes import routes
 from scripts.ci_select_tests import ci_policy_tests, ci_test_targets, select_tests
 from scripts.ci_test_dependencies import docs_test_targets
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 CI_POLICY = True
 REPOSITORY_GUARD = True
@@ -56,6 +53,20 @@ def test_2452_merged_catalogue_rejects_retired_locator(tmp_path: Path) -> None:
         'page.getByRole("button", { name: "Run again", exact: true }).click();\n',
     )
     assert not find_stale_locators(tmp_path)
+
+
+def test_file_scope_only_reports_selected_gui_tests(tmp_path: Path) -> None:
+    _write(tmp_path, "gui/resources/BuiltinStrings/strings.en.toml", 'open = "Open"\n')
+    _write(tmp_path, "gui/examples/WGSExtract/strings/strings.en.toml", "")
+    selected = "gui/next/tests/selected.mjs"
+    other = "gui/app/tests/other.mjs"
+    stale = 'page.getByText("Retired text");\n'
+    _write(tmp_path, selected, stale)
+    _write(tmp_path, other, stale)
+
+    assert find_stale_locators(tmp_path, files=[Path(selected)]) == [
+        f"{selected}:1: getByText('Retired text'): no English substring match"
+    ]
 
 
 def test_find_stale_locators_matches_english_values_not_keys_or_comments(

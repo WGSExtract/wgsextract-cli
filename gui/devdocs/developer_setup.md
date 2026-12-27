@@ -65,7 +65,17 @@ prerequisites are missing, after preparing the Web UI.
 
 ### Repeated local GUI checks
 
-The GUI pre-commit hook uses `tools/tasks.py lint-cached`. It keeps every quality
+The GUI pre-commit hook runs `tools/tasks.py lint-cached --files` with the changed
+files. Prettier and typed ESLint check only those Next UI files. The app build,
+whole-app type checks and bundle validation run when the change can affect them.
+Locale, label, Ruff and duplication checks still cover the whole GUI. Changes under
+`docs/`, `devdocs/` and `mockups/` skip these checks. Changing a lint, type or
+package configuration file, or many Next UI files at once, runs every check.
+
+A type change can break a typed ESLint rule in a file you didn't edit. The hook
+doesn't look there, so run `just gui-lint` before opening a PR; GUI CI does too.
+
+Without `--files`, `tools/tasks.py lint-cached` keeps every quality
 check, but reuses Next UI ESLint results when the complete GUI type/configuration
 sources and installed dependency bytes are unchanged. Shared/generated type
 changes invalidate the whole typed-lint cache, not just the edited file. Linked
@@ -248,8 +258,8 @@ the cascade order listed in `app/scripts/web-styles.mjs`. `make dev` and
 
 For a fork, push to your fork and open a PR against `WGSExtract/wgsextract-cli`.
 The repository's pre-commit hooks (installed by the root's developer setup,
-`docs/developer_setup.md`) scan staged changes for secrets and run `make lint`
-when `gui/` changes; CI (`.github/workflows/gui-*.yml`) runs lint and tests on
+`docs/developer_setup.md`) scan staged changes for secrets and lint the
+changed `gui/` files; CI (`.github/workflows/gui-*.yml`) runs lint and tests on
 every platform. Run `make build-tauri` after changing the Tauri shell or
 packaging. `make tauri` runs the desktop UI.
 
@@ -257,7 +267,8 @@ packaging. `make tauri` runs the desktop UI.
 
 After `npm ci` in `gui/next/`, run `npm --prefix gui/next run format` from the
 repository root before committing. This also formats the Learn lesson templates.
-`just gui-lint`, GUI CI and the `gui-lint` pre-commit hook run these checks:
+`just gui-lint` and GUI CI run these checks; the `gui-lint` pre-commit hook
+[narrows them to the changed files](#repeated-local-gui-checks):
 
 | Check | Command from `gui/` |
 | --- | --- |

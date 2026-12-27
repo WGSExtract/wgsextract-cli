@@ -40,8 +40,10 @@ for exact-head gates, local checks and hosted fallback.
    draft this skill opened may proceed without separate readiness authorization.
    Settle exact-head review before certification and
    [ready admission](../../../docs/ci_routing.md#ready-admission), then confirm
-   the new ready run is visible. Hand off CI waits using
-   [agent handoffs](../../../docs/developer_setup.md#agent-handoffs).
+   the new ready run is visible. Hand off CI waits with
+   `python scripts/agent_handoff_wait.py` and end the turn; never watch a run or
+   check list yourself ([agent handoffs](../../../docs/developer_setup.md#agent-handoffs)).
+   A supervisor running this skill launches the printed command instead.
 6. Before enqueueing, recheck head, checks, latest reviews, required approvals
    and mergeability. Do not enqueue while any material review thread is
    unresolved. Never proceed with a dirty worktree, failing local checks or a

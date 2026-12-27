@@ -79,6 +79,7 @@ def test_1502_1708_only_superseded_main_cache_generations_are_eligible(
     ] == [
         2,
         6,
+        9,
         10,
         16,
         22,
@@ -126,7 +127,7 @@ def test_1502_dry_run_does_not_delete_and_apply_stops_if_main_moves() -> None:
     before = len(server.entries)
     preview = prune(server, sha=TIP, lock=LOCK, apply=False)
     assert len(server.entries) == before
-    assert "5 superseded entries: 5,000 bytes" in preview
+    assert "6 superseded entries: 6,000 bytes" in preview
     report = prune(server, sha=TIP, lock=LOCK, apply=True)
     assert [entry.id for entry in server.entries] == [
         entry.id for entry in inventory() if entry.id != 2

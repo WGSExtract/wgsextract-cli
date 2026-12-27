@@ -175,6 +175,24 @@ def test_1554_blocking_gate_only_checks_pr_test_changes(tmp_path: Path) -> None:
     assert "file=tests/test_new.py,line=7,title=TS001::" in errors[1]
 
 
+def test_file_scope_keeps_renames_and_ignores_unselected_tests(tmp_path: Path) -> None:
+    tests = _repo(tmp_path)
+    _git(tmp_path, "mv", "tests/test_x.py", "tests/test_moved.py")
+    (tests / "test_other.py").write_text(NEW, encoding="utf-8")
+
+    moved = ("--check", "--", "tests/test_moved.py")
+    assert _smells(tmp_path, flags=moved).returncode == 0
+
+    (tests / "test_moved.py").write_text(
+        OLD.replace('"public_helper"', '"_introduced_private"'), encoding="utf-8"
+    )
+    blocked = _smells(tmp_path, flags=moved)
+    assert blocked.returncode == 1
+    assert "TS001 patches private internal utils._introduced_private" in blocked.stdout
+    assert "_old_private" not in blocked.stdout
+    assert "test_other.py" not in blocked.stdout
+
+
 @pytest.mark.parametrize(
     "contract_assert",
     [

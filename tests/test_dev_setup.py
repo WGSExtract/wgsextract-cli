@@ -3,8 +3,10 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tomllib
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -191,6 +193,147 @@ def test_766_setup_excludes_macos_heavy_folders_idempotently(
             assert (tmp_path / folder / ".metadata_never_index").is_file() is (
                 platform == "Darwin"
             )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell and Pixi fixture")
+def test_plain_git_commit_uses_linked_worktree_dev_environment(tmp_path: Path) -> None:
+    home = tmp_path / "home with spaces"
+    binaries = home / ".pixi/bin"
+    binaries.mkdir(parents=True)
+    pixi = binaries / "pixi"
+    pixi.write_text(
+        """#!/bin/sh
+for arg do
+    case "$arg" in
+        --hook-type=*) printf '%s\\n' "${arg#*=}" >> hook-runs.txt ;;
+    esac
+done
+""",
+        encoding="utf-8",
+    )
+    pixi.chmod(0o755)
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "PATH": os.defpath,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    git = shutil.which("git")
+    assert git is not None
+
+    def run_git(
+        cwd: Path, *args: str, check: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                git,
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                *args,
+            ],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=check,
+        )
+
+    primary = tmp_path / "primary"
+    primary.mkdir()
+    run_git(primary, "init", "-q")
+    commit = ("commit", "--allow-empty", "--no-gpg-sign", "-qm", "Probe")
+    run_git(primary, *commit)
+    hook_dir = primary / ".git/hooks"
+    for stage in ("pre-commit", "commit-msg"):
+        path = hook_dir / stage
+        shutil.copyfile(ROOT / "scripts/run_commit_hook.sh", path)
+        path.chmod(0o755)
+
+    worktree = tmp_path / "linked worktree"
+    run_git(primary, "worktree", "add", "--detach", str(worktree))
+    result = run_git(worktree, *commit, check=False)
+    assert result.returncode != 0
+    assert "pixi install --locked -e dev" in result.stderr
+
+    (worktree / ".pixi/envs/dev/conda-meta").mkdir(parents=True)
+    run_git(worktree, *commit)
+    assert (worktree / "hook-runs.txt").read_text(encoding="utf-8").splitlines() == [
+        "pre-commit",
+        "commit-msg",
+    ]
+    assert not (primary / "hook-runs.txt").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable fixtures")
+def test_3112_hooks_use_local_tools_or_locked_pixi_not_path(tmp_path: Path) -> None:
+    root = tmp_path / "worktree with spaces"
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True)
+    runner = scripts / "run_pixi_hook.py"
+    shutil.copyfile(ROOT / "scripts" / runner.name, runner)
+    shutil.copyfile(ROOT / "pixi.toml", root / "pixi.toml")
+    other = tmp_path / "other"
+    dev = root / ".pixi/envs/dev/bin"
+    lint = root / ".pixi/envs/lint/bin"
+    for folder in (dev, lint):
+        (folder.parent / "conda-meta").mkdir(parents=True)
+
+    def tool(folder: Path, name: str, body: str) -> None:
+        folder.mkdir(exist_ok=True)
+        path = folder / name
+        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    def run(*args: str, status: int = 0) -> list[str]:
+        result = subprocess.run(
+            [sys.executable, str(runner), *args],
+            env={**os.environ, "PATH": str(other)},
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == status, result.stderr
+        return result.stdout.splitlines()
+
+    (root / "pixi.lock").write_text("lock 1\n", encoding="utf-8")
+    for name in ("dev", "lint"):
+        marker = root / f".pixi/envs/{name}/conda-meta/pixi"
+        marker.write_text("environment 1\n", encoding="utf-8")
+    tool(other, "ruff", "exit 80")
+    tool(other, "pixi", "printf '%s\\n' pixi \"$@\"")
+    tool(dev, "python", 'exec ruff "$@"')
+    args = ["python", "scripts/check_ruff_modernization.py", "--", "file name.py"]
+    fallback = ["pixi", "run", "--locked", "-e"]
+    assert run("dev", *args) == [*fallback, "dev", "-x", *args]
+    tool(dev, "ruff", """printf '%s\\n' local "$@"; exit 7""")
+    assert run("dev", *args, status=7) == ["local", *args[1:]]
+    assert run("dev", "ruff", "format", "file name.py", status=7) == [
+        "local",
+        "format",
+        "file name.py",
+    ]
+    assert run("lint", "zizmor") == [*fallback, "lint", "zizmor"]
+    tool(lint, "zizmor", "printf '%s\\n' zizmor \"$@\"")
+    manifest = tomllib.loads((root / "pixi.toml").read_text(encoding="utf-8"))
+    tasks = manifest["feature"]["lint"]["tasks"]
+    assert run("lint", "zizmor") == shlex.split(tasks["zizmor"])
+    # Pixi checks the environment again once the lock or the environment changes.
+    for changed in (root / "pixi.lock", root / ".pixi/envs/dev/conda-meta/pixi"):
+        changed.write_text("changed\n", encoding="utf-8")
+        tool(other, "pixi", "exit 9")
+        assert run("dev", "ruff", "check", status=9) == []
+        tool(other, "pixi", "printf '%s\\n' pixi \"$@\"")
+        assert run("dev", "ruff", "check") == [*fallback, "dev", "-x", "ruff", "check"]
+        assert run("dev", "ruff", "check", status=7) == ["local", "check"]
+    tool(dev, "mypy", "exit 80")
+    tool(dev, "python", "printf '%s\\n' python \"$@\"")
+    assert run("dev", "typecheck-platforms") == shlex.split(
+        tasks["typecheck-platforms"]
+    )
 
 
 def _stage_windows_setup_case(

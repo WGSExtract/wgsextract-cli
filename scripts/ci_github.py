@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -85,6 +85,43 @@ def gh_json(*args: str) -> Any:
     return json.loads(
         subprocess.check_output(["gh", *args], text=True, encoding="utf-8")
     )
+
+
+def read_many(
+    read: Callable[[str], Any],
+    repository: str,
+    field: str,
+    numbers: Iterable[int],
+    selection: str,
+    *,
+    size: int = 25,
+) -> dict[int, dict[str, Any]]:
+    """Read many PRs or issues with one GraphQL query per `size` numbers.
+
+    `read` sends a query and returns the whole response; `field` is
+    `pullRequest`, `issue` or `issueOrPullRequest`. A number GitHub cannot
+    read raises instead of being left out.
+    """
+    owner, name = (json.dumps(part) for part in repository.split("/"))
+    wanted = sorted(set(numbers))
+    found: dict[int, dict[str, Any]] = {}
+    for offset in range(0, len(wanted), size):
+        batch = wanted[offset : offset + size]
+        nodes = " ".join(
+            f"n{number}: {field}(number: {number}) {{ {selection} }}"
+            for number in batch
+        )
+        response = read(
+            f"query {{ repository(owner: {owner}, name: {name}) {{ {nodes} }} }}"
+        )
+        if response.get("errors"):
+            raise RuntimeError(f"GitHub GraphQL errors: {response['errors']}")
+        repo = response["data"]["repository"] or {}
+        for number in batch:
+            if not repo.get(f"n{number}"):
+                raise RuntimeError(f"GitHub did not return {field} #{number}")
+            found[number] = repo[f"n{number}"]
+    return found
 
 
 @dataclass(frozen=True)

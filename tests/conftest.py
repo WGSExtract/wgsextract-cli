@@ -43,6 +43,7 @@ from wgsextract_cli.core import config as config_module
 from wgsextract_cli.core import download_progress
 from wgsextract_cli.core.config import get_config_path, reload_settings, settings
 from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.runtime import repo_root
 
 _POWERSHELL_TEST_MODULES = frozenset(
@@ -88,6 +89,7 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int,
     from tests.worker_resources import (
         available_test_memory,
         leased_test_memory,
+        load_worker_limit,
         memory_worker_limit,
     )
 
@@ -105,7 +107,7 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> Generator[None, int,
         else:
             return cores
     config.stash[_AUTO_WORKERS] = True
-    return min(cores, memory_worker_limit(available))
+    return load_worker_limit(min(cores, memory_worker_limit(available)), os.environ)
 
 
 @pytest.hookimpl(optionalhook=True, tryfirst=True)
@@ -374,12 +376,13 @@ _REAL_CONFIG_TARGETS: tuple[Path, ...] = tuple(
 _REAL_CONFIG_INITIAL_SNAPSHOT = snapshot_targets(_REAL_CONFIG_TARGETS)
 
 
-# Repository scans (import graph, test inputs) shared by workers and sessions.
-_REPO_SCANS = repo_root() / "out" / "test-fixtures" / "repo-scan"
+# Repository scans (import graph, test inputs) shared by workers, sessions and
+# worktrees.
+_REPO_SCANS = wgsextract_cache_root() / "repo-scan"
 _REPO_SCAN_WARMUP = pytest.StashKey["subprocess.Popen[bytes]"]()
 
 
-def _start_repo_scan_warmup(config: pytest.Config) -> None:
+def _start_repo_scan_warmup(config: pytest.Config, scans: Path) -> None:
     """Under xdist, scan the checkout once while the workers collect, so that
     no worker's first CI-policy test builds it. Only for whole-folder runs:
     a run of named modules may not scan the repository at all."""
@@ -393,7 +396,7 @@ def _start_repo_scan_warmup(config: pytest.Config) -> None:
             sys.executable,
             "-m",
             "scripts.ci_scan_cache",
-            str(_REPO_SCANS),
+            str(scans),
             str(repo_root()),
         ],
         cwd=repo_root(),
@@ -408,7 +411,10 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     """Initialize real/session test defaults explicitly, not during config import."""
     from scripts import ci_scan_cache
 
-    ci_scan_cache.DIRECTORY = _REPO_SCANS
+    scans = ci_scan_cache.shared_directory(
+        _REPO_SCANS, repo_root() / "out" / "test-fixtures" / "repo-scan"
+    )
+    ci_scan_cache.DIRECTORY = scans
     if not hasattr(session.config, "workerinput"):
         if sys.platform == "darwin":
             sweep_unwritten_openmp_registrations(Path("/private/tmp"))
@@ -416,7 +422,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         session.config.stash[_CHECKOUT_STATE_EXTERNAL_OWNERS] = (
             external_state_owner_dirs(_CHECKOUT_STATE)
         )
-        _start_repo_scan_warmup(session.config)
+        ci_scan_cache.sweep(_REPO_SCANS)
+        _start_repo_scan_warmup(session.config, scans)
     else:
         _drop_worker_reports(session.config)
     reload_settings()
@@ -663,10 +670,12 @@ def open_stdin() -> Iterator[None]:
 
 @pytest.fixture(scope="session", autouse=True)
 def native_python_tool_cache(tmp_path_factory: pytest.TempPathFactory) -> None:
-    from tests.fake_tool_launchers import HOST_IS_WINDOWS_ARM64
+    from tests.native_launcher_session import (
+        HOST_IS_WINDOWS_ARM64,
+        configure_native_python_launcher,
+    )
 
     if HOST_IS_WINDOWS_ARM64:
-        from tests.native_python_launcher import configure_native_python_launcher
         from tests.vep_pgs_helpers import shared_basetemp_cache
 
         configure_native_python_launcher(

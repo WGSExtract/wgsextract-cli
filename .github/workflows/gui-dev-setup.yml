@@ -2,6 +2,7 @@ name: GUI developer setup
 
 # Runs the app's own developer setup (gui/scripts/dev_setup.*) on fresh runners
 # with no user tools on PATH, the way a new app contributor runs it.
+# GUI CI checks string catalogues on PRs; keep these paths to setup and build inputs.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -39,7 +40,6 @@ on:
       - "gui/app/web/packagers/tauri/**"
       - "gui/examples/GitHelper/**"
       - "gui/examples/WGSExtract/manifest.json"
-      - "gui/resources/BuiltinStrings/strings.en.toml"
       - "scripts/gen_server_openapi.py"
       - "daemon/go.mod"
       - "daemon/go.sum"

@@ -1,19 +1,24 @@
 from __future__ import annotations
 
+import json
+import shutil
 import subprocess
-from typing import TYPE_CHECKING
+import sys
+from pathlib import Path
+
+import pytest
 
 from scripts.check_machine_paths import (
+    ALLOWLIST,
+    ROOT,
     find_machine_references,
     machine_references,
     main,
 )
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 CI_POLICY = True
 REPOSITORY_GUARD = True
+FIXTURE_HOME = "/" + "home/fixture"
 
 
 def test_machine_path_allowlist_matches_current_tracked_text() -> None:
@@ -178,3 +183,81 @@ def test_stale_machine_path_allowances_must_shrink_or_disappear(tmp_path: Path) 
         "example.md: stale allowance for /home/fixture: 1 sites (allowed 2); lower to 1",
         "deleted.md: stale allowance for /Users/fixture: 0 sites (allowed 1); remove the entry",
     ]
+
+
+@pytest.fixture
+def checker_repo(tmp_path: Path) -> Path:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    script = Path("scripts/check_machine_paths.py")
+    (tmp_path / script).parent.mkdir()
+    shutil.copyfile(ROOT / script, tmp_path / script)
+    (tmp_path / ALLOWLIST).write_text("{}", encoding="utf-8")
+    return tmp_path
+
+
+def _run_checker(root: Path, *paths: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "scripts/check_machine_paths.py", "--changed", "--", *paths],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "control", ["scripts/check_machine_paths.py", ALLOWLIST.as_posix()]
+)
+def test_changed_scan_falls_back_to_all_files_when_rules_change(
+    checker_repo: Path, control: str
+) -> None:
+    (checker_repo / "unchanged.txt").write_text(
+        f"{FIXTURE_HOME}/file\n", encoding="utf-8"
+    )
+    (checker_repo / "-changed file.txt").write_text("portable/path\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=checker_repo, check=True)
+
+    assert _run_checker(checker_repo, "-changed file.txt").returncode == 0
+    result = _run_checker(checker_repo, control)
+    assert result.returncode == 1
+    assert (
+        f"unchanged.txt:1: machine-specific path or host: {FIXTURE_HOME}"
+        in result.stdout
+    )
+
+
+def test_changed_scan_detects_a_violation_and_stale_allowance_on_rename(
+    checker_repo: Path,
+) -> None:
+    old = checker_repo / "old.txt"
+    old.write_text(f"{FIXTURE_HOME}/file\n", encoding="utf-8")
+    (checker_repo / ALLOWLIST).write_text(
+        json.dumps({old.name: {FIXTURE_HOME: 1}}), encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "."], cwd=checker_repo, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "core.hooksPath=unused-hooks",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "Initial files",
+        ],
+        cwd=checker_repo,
+        check=True,
+    )
+    new = "new name.txt"
+    subprocess.run(["git", "mv", old.name, new], cwd=checker_repo, check=True)
+    # A file recreated in the worktree after staging its removal is not tracked.
+    old.write_text(f"{FIXTURE_HOME}/file\n", encoding="utf-8")
+
+    result = _run_checker(checker_repo, new)
+    assert result.returncode == 1
+    assert f"{new}:1: machine-specific path or host: {FIXTURE_HOME}" in result.stdout
+    assert f"old.txt: stale allowance for {FIXTURE_HOME}" in result.stdout

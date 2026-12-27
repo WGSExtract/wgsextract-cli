@@ -24,10 +24,16 @@ The script needs only git (and the Xcode Command Line Tools on macOS). It:
 2. Installs the `default` and `dev` Pixi environments exactly as locked in `pixi.lock`. The first run downloads a few GB.
 3. Installs [just](https://just.systems) with `pixi global install just` if it's missing.
 4. Installs the pre-commit checks (ruff, shellcheck, gitleaks, whitespace) and
-   the commit-message hook. In an existing checkout, rerun
-   `pixi run pre-commit install` to install both stages.
+   the commit-message hook once for the clone and all its worktrees.
 5. Runs `wgsextract --version`, `wgsextract tools check` and the quick smoke tests.
 6. Lists anything else worth having: a git identity, the GitHub CLI (`gh`), and an AI coding agent.
+
+Commit hooks also check changed test lines for test smells, changed text
+files for retired command names, changed Python files for Ruff
+modernization counts, and changed GUI tests for stale English locators.
+Changing `pyproject.toml` or the modernization baseline runs the full Ruff
+count check because either can affect other files.
+CI still checks the full PR diff or repository, as appropriate.
 
 Pixi **0.82.0 or newer** is required (declared in `pixi.toml`, kept in
 agreement with CI). Setup checks existing installations before loading the
@@ -35,6 +41,37 @@ manifest; it never updates them automatically. If yours is older, run
 `pixi self-update` and rerun setup.
 
 `tools check` marks tools in optional Pixi environments (GATK, VEP, DeepVariant, ...) as missing. That's expected: install one when you need it with the `pixi install` command `tools check` prints. When the script installs Pixi or `just`, open a new terminal before using them (or add `~/.pixi/bin`, `%USERPROFILE%\.pixi\bin` on Windows, to `PATH`). Rerun the script at any time; `just setup` does the same once `just` is installed. `--skip-tests` (`-SkipTests` on Windows) skips the smoke tests.
+
+### Commit hooks in linked worktrees
+
+If your clone already has hooks from `pre-commit install`, replace those
+launchers once without rerunning all of setup:
+
+```sh
+pixi install --locked -e dev
+pixi run --locked --no-install -e dev python scripts/install_commit_hooks.py
+```
+
+In each new linked worktree, run only `pixi install --locked -e dev`. Then
+use plain `git commit`; each hook runs with that worktree's locked dev tools,
+even if the worktree that installed the hooks is gone. The launcher looks for
+Pixi on `PATH` and then in its usual per-user install directory. Individual
+checks call the tools in that worktree's `.pixi/envs/dev` directly (`lint`
+for zizmor). If a tool is missing, or `pixi.lock`, `pixi.toml` or the installed
+environment changed since a check last passed through Pixi, the check uses
+`pixi run --locked` with the same environment instead, which updates it first.
+It never uses a system copy. Do not rerun
+`pre-commit install` for the commit hooks: it records the installer worktree's
+Python path again.
+
+The first type check in a new worktree, including the one in the commit hook,
+copies `.mypy_cache/<platform>` from another worktree of the clone. It picks the
+recent cache whose commit differs in the fewest Python files, and only one with
+the same mypy version and `[tool.mypy]` settings. Each worktree then writes to
+its own copy. mypy hashes every source file before it uses a copied result, so
+the outcome matches a check without a cache. An existing cache is never
+replaced; to check from nothing, first create empty `.mypy_cache/linux`,
+`.mypy_cache/darwin` and `.mypy_cache/win32` folders.
 
 On agent hosts only, opt in to the main-checkout reminder from the primary
 checkout:
@@ -57,7 +94,9 @@ and access or matched literal. Lower or remove stale entries when the code
 changes; don't regenerate them to admit new settings or workstation details.
 Use `config.toml`, flags and portable path placeholders instead. Machine-path
 exceptions cover synthetic fixtures, docs examples and fixed test/container
-accounts.
+accounts. On commit, the machine-path check reads changed files and reports
+stale allowances for deleted paths. It scans all tracked text if the checker
+or its allowlist changes, and during `pixi run lint` and CI.
 
 Start external tools with `run_command`, `popen` or `run_pipeline` from
 `core/utils.py`, or with `launch_program`, `managed_process` or `run_captured`
@@ -201,11 +240,34 @@ with LongRun(root, name="bench-123", target="wgsextract-cli") as run:
 - **Size first.** Have the slice command run the same workflow on 1–2%
   of the data. Review `slice/metrics.json` for wall time and peak RSS
   before estimating the full run; measure peak temp disk and output
-  size in the benchmark itself. RSS is the OS-reported high-water
-  mark for the stage command, not simultaneous use across a process
-  tree. Record slice measurements and full-run estimates on the issue.
+  size in the benchmark itself. `peak_rss_kib` is the OS-reported
+  high-water mark of the largest process; on Linux it is never below the
+  driver's own peak, so don't use it for small stages.
+  `peak_tree_rss_kib` is the sampled total of the stage's processes; it
+  counts shared pages more than once, can miss short peaks and does not
+  see containers. Record slice measurements and full-run estimates on
+  the issue.
+- **Check the lease before it queues.** An oversized request can wait
+  for hours on an idle host. This prints the size to request, or refuses
+  one more than 1.5 times the slice's peak and suggests a smaller one:
+
+  ```bash
+  mem=$(python -m scripts.longrun size out/bench/slice --mem 6G) &&
+    agent-coord run --label "bench full" --cores 4 --mem "$mem" -- \
+      python -m scratch.bench full
+  ```
+
+  Omit `--mem` to get a suggestion with 25% headroom. If the full run
+  needs more memory than the slice, pass `--memory-scale` (for example
+  `2`); change the limit with `--max-factor`. `require_slice` repeats
+  the check with its `memory_scale` and `max_factor` arguments. It
+  refuses a `lease_mib` you pass, but only alerts about a lease that
+  `agent-coord run` has already granted, because refusing that would
+  waste the wait. Slices recorded without `peak_tree_rss_kib` must be
+  rerun to size a lease.
 - **Reserve resources and exercise the alert.** Launch heavy work with
-  `agent-coord run` and size the lease from the slice. If the driver
+  `agent-coord run` and size the lease from the slice. For timed comparisons
+  use a [named benchmark lock](#timing-leases). If the driver
   has already started outside a lease and needs registering, call
   `run.hold("--cores", "2", "--mem", "4G")` inside the context; it
   registers `driver.pid` with the coordinator but does not cap or
@@ -214,6 +276,20 @@ with LongRun(root, name="bench-123", target="wgsextract-cli") as run:
   host, step, exit code and log. If `agent-coord` cannot send, check
   the launcher's stderr. Keep an external watcher for power loss or
   `SIGKILL`, which cannot send an exit alert.
+- **Act on `ATTENTION` alerts.** The run continues, but needs a look.
+  On Linux the driver reads the memory pressure of the stage's cgroup
+  and alerts after ten minutes with every task stalled on memory at
+  least 20% of the time, naming how full the memory cap is. On macOS it
+  alerts after ten minutes of swapping at 10 MiB/s or more across the
+  whole Mac, which another program may be causing. Alerts repeat hourly
+  while the problem lasts.
+- **Keep the host awake.** The driver blocks automatic sleep until it
+  exits, using `caffeinate` on macOS, `systemd-inhibit` on Linux and
+  `SetThreadExecutionState` through PowerShell under WSL. `driver.log`
+  records what is blocked, or that nothing is. This does not stop a
+  shutdown, a forced suspend or every lid-close sleep, and it can drain
+  a battery: plug laptops in, leave the lid open and install pending
+  updates that need a restart first.
 - **Resume deliberately.** Use foreground stage commands that validate
   their outputs before returning zero and can retry after partial
   writes. For power-loss recovery, have each command sync its outputs
@@ -233,6 +309,7 @@ git switch -c my-change
 just run inspect --input sample.bam   # try the CLI from this checkout
 just test -n auto --dist loadgroup tests/test_my_area.py  # focused parallel tests
 just check                            # format, lint, typecheck, diff-selected tests (-n logical)
+just preflight                        # a committed branch's likely CI failures (docs/ci_routing.md#batch-preflight)
 just ci                               # read-only CI checks + parallel tests (-n logical) + fake e2e
 git commit -am "Describe the change"
 gh pr create --fill
@@ -396,16 +473,27 @@ keeping pytest scratch under `out/`. `just check` uses the normal affected-test
 selector against the merge base with `origin/main`, including staged, unstaged
 and untracked files. Unknown inputs retain the full-suite fallback; an empty
 selection does not launch pytest. `test-ci` uses at most one worker per logical
-CPU, bounded by available memory, with `loadgroup` scheduling for both local
-selections and hosted runs. The same memory rule covers `-n auto`, `-n logical`,
+CPU, bounded by available memory and by other work on the machine, with
+`loadgroup` scheduling for both local
+selections and hosted runs. The same rules cover `-n auto`, `-n logical`,
 `just check`, `just ci` and certification. Certification defaults to at most four
 workers, chosen on the execution host (older remote workers retain their prior
 four-worker default). Explicit `-n N`, a `PYTEST_XDIST_AUTO_NUM_WORKERS` set by hand and
 certification `--workers N` remain overrides; an estimate exceeding available memory prints a
 warning rather than changing the requested count. Pytest's explicit numeric
 `-n`/`--numprocesses` and `--maxprocesses` options take precedence, followed by
-certification `--workers`, the xdist environment override, then the memory rule.
+certification `--workers`, the xdist environment override, then the automatic rules.
 The actual selected count is recorded in the hashed certification log.
+
+On a busy machine, automatic counts for pytest, desktop unit tests and local
+desktop Cargo builds are limited when the command starts. They get the free CPUs
+or a fair share given the load average, whichever is more: with every one of 10
+CPUs in use, that is five workers at load 10, three at load 23 and two once the
+load passes 30. Two is the floor, though memory or CPU count can still allow
+only one. The command prints the reduction. CPU use is measured over at least
+half a second, because the load average trails by about a minute. A resource
+lease has already reserved its cores, so its count depends on the lease and
+memory, not on load. GitHub Actions jobs skip the load check.
 
 The resource coordinator exports `PYTEST_XDIST_AUTO_NUM_WORKERS` from `--cores`
 and the leased memory as `COMPUTE_LEASE_MEM`. Pytest, local and remote
@@ -633,6 +721,16 @@ just gui-package      # build this platform's installers into gui/out/release/ta
 ```
 
 Root ruff, mypy and pytest skip `gui/`; changes there run GUI CI instead of the CLI's CI, and changes elsewhere don't run GUI CI.
+
+The daemon's development builds, release builds and regular CI Go tests use
+`-trimpath`. From `daemon/`, use `go test -trimpath ./...` and add `-trimpath`
+to manual builds so Go can reuse compiled packages across worktrees with
+matching inputs. Stack traces still show package paths, file names and line
+numbers, not the build machine's checkout path. Tests that read repository
+fixtures use the package working directory that `go test` sets. Pass
+`-trimpath` on the command line rather than setting it in global `GOFLAGS`:
+the red/green replay runs tests on older revisions that can still require
+absolute source paths.
 
 When you add or rename a command:
 
@@ -1034,14 +1132,26 @@ the module or sample changed. A speed-up PR runs it on its base and its head and
 reports both. The script writes each mutant over the module and restores the
 original afterwards, so run it in a worktree where nothing else is running.
 
-`pixi run test-smells --check` fails on private-internal patches or whole-argv asserts on added or changed lines under `tests/`, compared with the merge base with `origin/main`. Without `--check` it only reports findings. PR lint runs in blocking mode on the PR's changes; it ignores untouched files and existing findings on untouched lines.
+`pixi run test-smells --check` fails on private-internal patches, whole-argv
+asserts or fixed wall-clock thresholds on added or changed lines under
+`tests/`, compared with the merge base with `origin/main`. Without `--check`
+it only reports findings. The commit hook checks only the staged test files;
+PR lint checks all test changes in the PR. If the hook cannot find
+`origin/main`, run `git fetch origin main` and retry.
 
 ### Local parser fuzzing and paired benchmarks
 
 Two standalone helpers live under `scripts/` for local, on-demand checks only (never collected by pytest or run in PR CI):
 
 - `python scripts/fuzz_parsers.py --iterations 1000 --seed 1` runs seeded random, bit-flip, truncation, and splice mutations against the custom cFASTA, microarray, BGZF/header, HTTP framing, and My Genomes catalog parsers, reporting unexpected crashes, timeouts, or memory spikes with a hex reproducer.
-- `python scripts/bench_pair.py --cmd-a "..." --cmd-b "..." --rounds 2` (or `--ref-a`/`--ref-b` or `--worktree-a`/`--worktree-b` with `--cmd`, plus optional `--lease` for `agent-coord run`) runs paired ABBA side-by-side timings and prints per-run times, paired ratios, medians, min/max, and speedup as a Markdown table.
+- `python scripts/bench_pair.py --cmd-a "..." --cmd-b "..." --rounds 2` (or
+  `--ref-a`/`--ref-b` or `--worktree-a`/`--worktree-b` with `--cmd`) runs paired
+  ABBA timings and prints per-run times, paired ratios, medians, min/max, and
+  speedup as a Markdown table. Use one [timing lease](#timing-leases) around
+  the comparison. If each timed command needs its own lease, pass
+  `--lease --lease-arg=--exclusive-lock --lease-arg=bench --lease-arg=--headroom --lease-arg=2`
+  to the script and set `--lease-cores` and `--lease-mem` from measurements.
+  Don't combine `--lease` with an outer lease.
 
 ## Make a change with an AI agent
 
@@ -1053,7 +1163,7 @@ Coding agents follow [AGENTS.md](../AGENTS.md).
    > Fix issue #N. Add tests that fail without the change, run `just check`, then open a pull request that closes the issue.
 
 3. Review what it did: read the diff (`/diff` in Copilot CLI, or `git diff`), and check that the tests would fail without the change. Run the command yourself on real data when you have it.
-4. Have it push and open the pull request, then watch CI (`gh pr checks --watch`). Paste failures or review comments back to the agent until it's green.
+4. Have it push and open a draft pull request, handle the review, then mark it ready and watch CI (`gh pr checks --watch`). Paste failures or review comments back to the agent until it's green.
 
    For hosted failures, see [CI failure observation and retries](ci_failures.md).
 
@@ -1309,19 +1419,137 @@ macOS, keep chains short, run one at a time and stop runs whose memory or
 logs keep growing. The enforced cap stops a runaway inside its command
 instead of letting it take down the host ([recursing browser test (#2011)](https://github.com/WGSExtract/wgsextract-cli/issues/2011)).
 
+Use a stable label and an explicit size for routine jobs. A new label can
+otherwise inherit the size of this project's larger jobs.
+
+| Task | `--label` | `--cores` | `--mem` | Observed peak RAM |
+| --- | --- | ---: | ---: | --- |
+| `just lint` (without typing) | `wgse lint` | 2 | `1G` | 0.1 GB for batch lint |
+| `just typecheck` or `pixi run -e lint typecheck-platforms` | `wgse typecheck` | 3 | `3G` | 2–2.3 GB with a cold cache |
+| Focused pytest selection | `wgse focused pytest` | 2 | `2G` | Usually 0.2–1.5 GB |
+| Full pytest suite, four workers | `wgse full pytest` | 4 | `6G` | 3.3–5.5 GB on macOS |
+| GUI lint, tests or browser checks (not native builds) | `wgse gui checks` | 2 | `3G` | 1.4–2.3 GB |
+| Local PR certification, generic layer | `wgse certify generic` | 4 | `8G` | 7.5 GB at the 95th percentile across sampled certification leases on macOS |
+
+Keep at least `3G` for a type check even if the last run had a warm cache.
+These are starting sizes; give larger selections or builds room based on their
+own peaks. Native certification has platform-specific requirements. Run
+[`just certify --preflight` with the intended layer flags](ci_routing.md#certifying-a-pr)
+before requesting a local certification lease.
+
+#### Timing leases
+
+Use `--exclusive-lock bench` to keep local timing runs apart and `--headroom N`
+to keep N extra cores unclaimed. Other jobs can still use the remaining
+capacity. For example, for a comparison measured to use two cores and fit in
+2 GiB:
+
+```sh
+agent-coord run --cores 2 --mem 2G --exclusive-lock bench --headroom 2 \
+  --label bench-pair -- pixi run --locked -e dev python scripts/bench_pair.py \
+    --cmd-a "..." --cmd-b "..." --rounds 2
+```
+
+Set the tool's thread limit to match the core claim. Use a representative slice
+or `agent-coord history --peaks LABEL` to size cores and memory for the actual
+workload. Start with two unclaimed cores as a buffer. When choosing a shared
+host, leave room outside both the claim and its headroom for ordinary jobs:
+the median ordinary job blocked by whole-machine benchmarks in the December
+2026 [compute audit (#3112)](https://github.com/WGSExtract/wgsextract-cli/issues/3112)
+requested two cores.
+
+Keep the rounds of one comparison together and schedule longer campaigns for
+quiet hours. Compare paired ratios and spread against a quiet run before relying
+on a small difference: the lock does not isolate memory bandwidth, disk, or
+work outside the coordinator. Adjust headroom or rerun on a quiet host if
+concurrent work changes the conclusion. Reserve whole-machine isolation for
+results that need it, such as final measurements of whole-system power, and
+record why.
+
 ### Agent handoffs
 
 Implementers hand off topic commits and evidence to the supervisor, who owns
 PR watches. Record state, commits, checks and log paths, blockers and next
 action in `out/<issue>/handoff.md`, along with the PR/head or job, result
-path, watcher owner and resume trigger. Before retiring a waiting agent, get
-the supervisor's acknowledgement of watcher or lease ownership and the trigger.
+path and these two fields:
 
-Use an attached, bounded background wait with completion or failure
-notification: `gh run watch RUN --exit-status`, a resource lease, or a
-result-file watcher. Do not loop over status reads or capped wait tools in
-model turns. Detach only jobs that must outlive the session; give each a
-living owner, a result file and a failure alert.
+```text
+Wait handed to supervisor: `exec agent-wait --timeout 2h run 123 -R WGSExtract/wgsextract-cli`
+
+Resume when it ends: fix the failures in out/123.log, or report the run green
+```
+
+Write `Wait handed to supervisor: none` when nothing is pending. Otherwise let
+the helper write both fields. It prints them and exits at once, without
+waiting:
+
+```sh
+python scripts/agent_handoff_wait.py run 123 --issue 45 --then "fix failures or report green"
+python scripts/agent_handoff_wait.py pr-checks 67 --issue 45 --then "fix failures"
+python scripts/agent_handoff_wait.py file out/45/result.json --issue 45 --then "summarise the result"
+```
+
+**Implementer:** do not launch the command or read its output, even in the
+background. Copy both lines into the final reply and end the turn; that reply
+is the handoff. A command that finishes within about two minutes is not a wait
+to hand over: run it normally.
+
+**Supervisor:** run `python scripts/agent_handoff_wait.py check --issue 45` in
+the topic's worktree and send the handoff back if it fails. Launch the recorded
+command as its own attached background command with a completion notification,
+then resume the same agent with the exit status when it ends. `agent-wait` exits
+0 on success, 124 on timeout, 125 if its owner exited and 130 if interrupted.
+Do not loop over status reads or capped wait tools in model turns.
+
+Implementers spent 14.9 agent-hours blocked on their own waits on December
+26–27, 2026, although the rules already said to hand them over
+([compute audit (#3112)](https://github.com/WGSExtract/wgsextract-cli/issues/3112)).
+
+#### Waits on another host
+
+Never keep an SSH session open on `sleep`, or poll a host with SSH calls in a
+loop. Start the job detached on that host, then hand over a watch that runs
+there and reports once:
+
+```sh
+ssh HOST 'cd REPO && agent-coord run --detach --unit job-45 --notify-on-fail SUPERVISOR \
+  --label "kind of job" -- sh -c "COMMAND && touch /ABSOLUTE/out/45/PASS"'
+python scripts/agent_handoff_wait.py systemd job-45.service --host HOST \
+  --issue 45 --then "if out/45/PASS exists record the numbers, else read the job log"
+```
+
+- On Linux, `systemd` ends when the unit does, but exits 0 for failed
+  `agent-coord` jobs too, because their units unload. The result file decides
+  whether the job passed. If the unit is already gone, the watch fails with
+  `systemd unit not found`.
+- On macOS, `launchd gui/UID/job-45` returns a failure if the job failed.
+- `file` with an absolute path works on both, but reports only success, so give
+  it a `--timeout` near the expected run time.
+- To wait in a lease queue on that host, use `lease ID`.
+- The watch needs `agent-wait` on the host (installed with skill-dump) and ends
+  when the connection drops. It does not support Windows hosts.
+
+`tests/test_remote_wait_guard.py` rejects tracked scripts that sleep over SSH.
+
+Detach only jobs that must outlive the session; give each a living owner, a
+result file and a failure alert.
+
+### Read many PRs at once
+
+One `gh pr view` per PR took 6.7 seconds for 12 PRs; one list call with the
+same fields took 0.57 seconds
+([compute audit (#3112)](https://github.com/WGSExtract/wgsextract-cli/issues/3112)):
+
+```sh
+gh pr list --state open --limit 100 \
+  --json number,title,headRefOid,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup
+```
+
+`gh issue list --json` does the same for issues; the [authorship rules for
+reading issue text](../AGENTS.md#supervisor-model-and-issue-queue) still apply.
+In Python, `read_many` in `scripts/ci_github.py` reads chosen PR or issue
+numbers in batches of 25. Before enqueueing, still run `pr_checks_ready.py` on
+live checks: a list result can be out of date.
 
 ## Retire stale agent worktrees
 

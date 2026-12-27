@@ -22,6 +22,8 @@ from scripts.ci_codeql_scope import LANGUAGES as LANGUAGES
 from scripts.ci_github import GitHub as GitHub
 from scripts.ci_optional_tools import main as optional_main
 from scripts.ci_optional_tools import require_executed as require_executed
+from scripts.ci_workflow_paths import github_glob_matches as github_glob_matches
+from scripts.ci_workflow_paths import github_paths_select as github_paths_select
 from tests.ci_routing_helpers import stage_router
 
 
@@ -105,6 +107,49 @@ CI_POLICY = True
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the step runs in bash on Ubuntu")
+@pytest.mark.parametrize(
+    ("event_head", "reviewed", "requested"),
+    [
+        ("", "old", True),
+        ("", "new", False),
+        ("new", "old", True),
+        ("new", "new", False),
+    ],
+)
+def test_3112_review_request_skips_only_an_already_reviewed_head(
+    tmp_path: Path, event_head: str, reviewed: str, requested: bool
+) -> None:
+    path = WORKFLOWS / "copilot_review_collaborators.yml"
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    script = workflow["jobs"]["request-review"]["steps"][0]["run"]
+    log = tmp_path / "edits"
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        f"  *pulls/7/reviews*) echo {reviewed} ;;\n"
+        "  *pulls/7*) echo new ;;\n"
+        f"  'pr edit '*) echo \"$*\" >> '{log}' ;;\n"
+        "  *) exit 1 ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    subprocess.run(
+        ["bash", "-e", "-c", script],
+        check=True,
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "GH_TOKEN": "test",
+            "GH_REPO": "o/r",
+            "PR": "7",
+            "HEAD_SHA": event_head,
+        },
+    )
+    assert log.exists() is requested
+
+
 @pytest.mark.skipif(shutil.which("gofmt") is None, reason="requires the Go toolchain")
 @pytest.mark.parametrize(
     ("source", "expected", "listed"),
@@ -160,15 +205,13 @@ def test_2875_gofmt_hook_and_go_job_use_the_shared_check() -> None:
     )
     # contract: the hook must use Pixi's Go-bearing dev environment and shared checker.
     assert shlex.split(hook["entry"]) == [
-        "pixi",
-        "run",
-        "-e",
+        "python",
+        "scripts/run_pixi_hook.py",
         "dev",
-        "-x",
         "python",
         "scripts/ci_gofmt.py",
     ]
-    assert hook["language"] == "system"
+    assert hook["language"] == "python"
     assert hook.get("pass_filenames", True)
     assert re.search(hook["files"], "daemon/internal/example.go")
     assert re.search(hook["files"], "daemon/example.go")
@@ -226,6 +269,16 @@ def test_1199_optional_ci_is_cached_linux_only_and_required() -> None:
         "environments: dev verifybamid2 freebayes longtr modkit expansionhunter"
         in source
     )
+    steps = yaml.safe_load(source)["jobs"]["optional-tools"]["steps"]
+    pixi = next(
+        step["with"]
+        for step in steps
+        if step.get("uses") == "./.github/actions/setup-pixi"
+    )
+    assert pixi["base-scope"] == "cli"
+    assert set(pixi["cache-path"].split()) == {
+        f".pixi/envs/{env}" for env in pixi["environments"].split() if env != "dev"
+    }
     assert "scripts/ci_optional_tools.py" in source
     pr = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     assert "needs.changes.outputs.optional_tests != '[]'" in pr
@@ -499,6 +552,7 @@ MAIN_PUSH_WORKFLOWS = {
     "release.yml",
     "pages.yml",
     "copilot-setup-steps.yml",
+    "warm_daemon_cache.yml",
 }
 
 
@@ -537,41 +591,6 @@ def test_pages_publish_when_the_screenshot_job_fails() -> None:
     assert "github.ref == 'refs/heads/main'" in top_level_conjuncts(
         jobs["sync-main-site"]["if"]
     )
-
-
-def github_glob_matches(path: str, pattern: str) -> bool:
-    """Evaluate the *, ** subset used here, including root files and dotfiles."""
-    assert not any(char in pattern for char in "?[]+\\"), (
-        f"Unsupported GitHub filter pattern: {pattern!r}"
-    )
-    expression = ""
-    index = 0
-    while index < len(pattern):
-        if pattern[index : index + 3] == "**/":
-            expression += "(?:.*/)?"
-            index += 3
-        elif pattern[index : index + 2] == "**":
-            expression += ".*"
-            index += 2
-        elif pattern[index] == "*":
-            expression += "[^/]*"
-            index += 1
-        else:
-            expression += re.escape(pattern[index])
-            index += 1
-    return re.fullmatch(expression, path) is not None
-
-
-def github_paths_select(paths: list[str], patterns: list[str]) -> bool:
-    """GitHub paths are ordered: the last matching pattern decides per file."""
-    for path in paths:
-        selected = False
-        for pattern in patterns:
-            if github_glob_matches(path, pattern.removeprefix("!")):
-                selected = not pattern.startswith("!")
-        if selected:
-            return True
-    return False
 
 
 def yaml_flow_value(text: str) -> object:
@@ -1208,27 +1227,65 @@ def test_2871_pr_docs_job_checks_links_even_when_tests_are_certified() -> None:
     assert "--check-links" in shlex.split(check["run"])
 
 
-def test_2871_node_only_downloads_do_not_fill_the_gui_cache() -> None:
+def test_npm_cache_saves_only_after_both_locked_installs() -> None:
     action = WORKFLOWS.parent / "actions/setup-gui/action.yml"
     steps = yaml.safe_load(action.read_text(encoding="utf-8"))["runs"]["steps"]
-    cache = next(step for step in steps if step.get("with", {}).get("path") == ".npm")
-    # Contract: Pages installs only gui/next; it must not seed the full GUI key.
-    assert cache["with"]["key"] == (
-        "npm-v3-${{ runner.os }}-${{ runner.arch }}-"
+    restore = next(step for step in steps if step.get("id") == "npm-cache")
+    assert restore["if"] == "inputs.npm-install != 'none'"
+    assert restore["uses"].startswith("actions/cache/restore@")
+    assert restore["with"]["key"] == (
+        "npm-v4-${{ runner.os }}-${{ runner.arch }}-"
         "${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}"
     )
-    assert cache["with"]["save"] == "${{ inputs.npm-install != 'node-only' }}"
-    downloads = WORKFLOWS.parent / "actions/download-cache/action.yml"
-    action_spec = yaml.safe_load(downloads.read_text(encoding="utf-8"))
-    assert action_spec["inputs"]["save"]["default"] == "true"
-    restore, save = action_spec["runs"]["steps"][:2]
-    assert restore["uses"].startswith("actions/cache/restore@")
-    assert "if" not in restore
-    assert save["uses"].startswith("actions/cache@")
-    assert save["if"] == (
-        "github.ref == 'refs/heads/main' && inputs.save == 'true' && "
-        "steps.restore.outputs.cache-hit != 'true'"
+    save = next(step for step in steps if step.get("name") == "Save npm downloads")
+    assert save["uses"].startswith("actions/cache/save@")
+    assert save["with"] == {
+        "path": restore["with"]["path"],
+        "key": "${{ steps.npm-cache.outputs.cache-primary-key }}",
+    }
+    for project in ("gui/app", "gui/next"):
+        install = next(
+            step for step in steps if step.get("working-directory") == project
+        )
+        assert steps.index(restore) < steps.index(install) < steps.index(save)
+    guard = next(step for step in steps if step.get("id") == "npm-writer")
+    assert guard["if"] == (
+        "(inputs.npm-install == 'ci' || inputs.npm-install == 'ci-ignore-scripts') "
+        "&& steps.npm-cache.outputs.cache-hit != 'true'"
     )
+    assert save["if"] == "steps.npm-writer.outputs.trusted == 'true'"
+
+
+def test_main_push_seeds_the_windows_cli_daemon_cache() -> None:
+    filename = "warm_daemon_cache.yml"
+    workflow = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))
+    assert set(workflow[True]) == {"push"}
+    assert workflow[True]["push"]["branches"] == ["main"]
+    assert filename in triggered_workflows(["daemon/go.mod"])
+    assert filename not in triggered_workflows(["docs/ci_routing.md", "pixi.lock"])
+    job = workflow["jobs"]["daemon"]
+    windows_ci = yaml.safe_load(
+        (WORKFLOWS / "windows_ci.yml").read_text(encoding="utf-8")
+    )
+    assert job["runs-on"] == windows_ci["jobs"]["test-windows"]["with"]["runner"]
+    setup = next(
+        step
+        for step in job["steps"]
+        if step.get("uses") == "./.github/actions/setup-wgsextractd"
+    )
+    assert setup["with"]["writer"] == "true"
+
+
+def test_mypy_seeds_one_cache_per_toolchain_from_main() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "ubuntu_ci.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["lint"]["steps"]
+    restore, save = [
+        step for step in steps if step.get("with", {}).get("path") == ".mypy_cache"
+    ]
+    key = restore["with"]["key"]
+    assert "hashFiles('pixi.lock'" in key
+    assert "github.run_" not in key
+    assert save["with"]["key"] == "${{ steps.mypy-cache.outputs.cache-primary-key }}"
 
 
 @pytest.mark.parametrize(
