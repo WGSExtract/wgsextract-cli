@@ -539,21 +539,78 @@ def test_3112_slice_without_a_tree_peak_does_not_guess_a_size(
     assert "ATTENTION" not in coord.read_text(encoding="utf-8")
 
 
-def test_3112_metrics_add_up_the_whole_process_tree(
-    tmp_path: Path, coord: Path
+# Hold memory until the monitor has sampled it, so no result depends on timing.
+_HOLD_MEMORY = """\
+import sys, time
+from pathlib import Path
+block = b"x" * int(sys.argv[1])
+Path(sys.argv[2]).touch()
+deadline = time.monotonic() + 30
+while not Path(sys.argv[3]).exists():
+    if time.monotonic() > deadline:
+        sys.exit("never sampled")
+    time.sleep(0.01)
+"""
+
+
+def test_3112_tree_peak_adds_up_the_stage_without_the_drivers_own_memory(
+    tmp_path: Path, coord: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from scripts import longrun_guards
+
     root = tmp_path / "run"
-    worker = "import time; block = bytearray(60_000_000); time.sleep(1)"
-    pipeline = '"$1" -c "$2" & "$1" -c "$2" & wait'
+    ready = [tmp_path / "ready-1", tmp_path / "ready-2"]
+    sampled = tmp_path / "sampled"
+    process_tree = longrun_guards.process_tree
+
+    def sample(pid: int) -> dict[int, int]:
+        both_ready = all(path.exists() for path in ready)
+        tree = process_tree(pid)
+        if both_ready:
+            sampled.touch()
+        return tree
+
+    monkeypatch.setattr(longrun_guards, "process_tree", sample)
+    pipeline = (
+        '"$1" -c "$2" 60000000 "$3" "$5" & first=$!\n'
+        '"$1" -c "$2" 60000000 "$4" "$5" || exit\n'
+        'wait "$first"'
+    )
+    command = ["/bin/sh", "-c", pipeline, "_", sys.executable, _HOLD_MEMORY]
+    # Linux reports at least this much as the stage's ru_maxrss.
+    driver_bytes = 300_000_000
+    driver_memory = b"x" * driver_bytes
     completed = _run_in_process(
-        root,
-        lambda run: run.stage(
-            "slice", ["/bin/sh", "-c", pipeline, "_", sys.executable, worker]
-        ),
+        root, lambda run: run.stage("slice", [*command, *map(str, [*ready, sampled])])
     )
     assert completed.returncode == 0, completed.stderr
     metrics = json.loads((root / "slice" / "metrics.json").read_text(encoding="utf-8"))
-    assert metrics["peak_tree_rss_kib"] > 1.5 * metrics["peak_rss_kib"]
+    peak = metrics["peak_tree_rss_kib"] * 1024
+    del driver_memory
+    assert 1.5 * 60_000_000 < peak < driver_bytes
+
+
+def test_3112_tree_peak_keeps_a_spike_between_samples(
+    tmp_path: Path, coord: Path
+) -> None:
+    root = tmp_path / "run"
+    completed = _driver(
+        root,
+        """\
+    from scripts import longrun_guards
+    ready, sampled = root / 'ready', root / 'sampled'
+    def sample(pid):
+        if ready.exists():
+            sampled.touch()
+        return {pid: 1024}
+    longrun_guards.process_tree = sample
+    run.stage('slice', [sys.executable, '-c', sys.argv[2], '200000000', str(ready), str(sampled)])
+""",
+        _HOLD_MEMORY,
+    )
+    assert completed.returncode == 0, completed.stderr
+    metrics = json.loads((root / "slice" / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["peak_tree_rss_kib"] * 1024 > 150_000_000
 
 
 def test_3112_monitor_alert_reaches_the_supervisor_while_the_stage_runs(

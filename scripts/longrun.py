@@ -338,7 +338,7 @@ class LongRun:
                     "exit_code": status,
                     "wall_seconds": wall,
                     "peak_rss_kib": rss,
-                    "peak_tree_rss_kib": tree_rss and max(tree_rss, rss),
+                    "peak_tree_rss_kib": tree_rss,
                 }
             )
             + "\n",
@@ -448,8 +448,26 @@ class LongRun:
         rss = usage.ru_maxrss
         if sys.platform == "darwin":
             rss = (rss + 1023) // 1024
+        tree_rss = monitor.peak_rss_kib
+        # The OS peak catches spikes between samples, but only counts for the
+        # stage when clearly above what it inherited; kernel counters are inexact.
+        if tree_rss and rss > 1.1 * _inherited_peak_kib():
+            tree_rss = max(tree_rss, rss)
         code = 128 - exit_status if exit_status < 0 else exit_status
-        return code, rss, monitor.peak_rss_kib
+        return code, rss, tree_rss
+
+
+def _inherited_peak_kib() -> int:
+    """The part of a child's ru_maxrss that can be this driver's memory.
+
+    Linux carries the peak of the program that calls exec into the new one.
+    RUSAGE_SELF would also include whatever this driver inherited.
+    """
+    if sys.platform == "darwin":
+        return 0
+    status = Path("/proc/self/status").read_text(encoding="utf-8")
+    peak = re.search(r"^VmHWM:\s+(\d+) kB$", status, re.MULTILINE)
+    return int(peak[1]) if peak else sys.maxsize
 
 
 def _require_pass(root: Path) -> None:

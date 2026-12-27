@@ -241,10 +241,12 @@ with LongRun(root, name="bench-123", target="wgsextract-cli") as run:
   of the data. Review `slice/metrics.json` for wall time and peak RSS
   before estimating the full run; measure peak temp disk and output
   size in the benchmark itself. `peak_rss_kib` is the OS-reported
-  high-water mark of the largest process. `peak_tree_rss_kib` is the
-  sampled total of the stage's processes; it counts shared pages more
-  than once, can miss short peaks and does not see containers. Record
-  slice measurements and full-run estimates on the issue.
+  high-water mark of the largest process; on Linux it is never below the
+  driver's own peak, so don't use it for small stages.
+  `peak_tree_rss_kib` is the sampled total of the stage's processes; it
+  counts shared pages more than once, can miss short peaks and does not
+  see containers. Record slice measurements and full-run estimates on
+  the issue.
 - **Check the lease before it queues.** An oversized request can wait
   for hours on an idle host. This prints the size to request, or refuses
   one more than 1.5 times the slice's peak and suggests a smaller one:
