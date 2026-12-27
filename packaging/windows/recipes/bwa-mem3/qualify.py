@@ -20,7 +20,7 @@ sys.path[:0] = [
 ]
 
 from bwa_smoke import limit_child_memory  # noqa: E402
-from mem3_records import check, check_index_paths  # noqa: E402
+from mem3_records import ascii_records, check, check_index_paths  # noqa: E402
 from test_mem2_contig_start import _check, _inputs  # noqa: E402
 from windows_manifest import embed, verify_binary_unchanged  # noqa: E402
 
@@ -43,11 +43,7 @@ def check_parallel_load(stock: Path, root: Path) -> None:
     if b"could not reopen" in result.stderr:
         raise AssertionError("Local index workers failed to reopen the index")
     _check(
-        [
-            r
-            for r in result.stdout.decode("ascii").splitlines()
-            if not r.startswith("@")
-        ],
+        ascii_records(result.stdout),
         # Native MEM3 also reports the number of alternative hits.
         [f"{record}\tHN:i:0" for record in expected],
     )
@@ -91,18 +87,12 @@ def qualify(build: Path, destination: Path, root: Path, arch: str) -> None:
     subprocess.run([stock, "index", ref], check=True, timeout=90)
     for binary, mode in ((stock, "--compat=bwa-mem2"), (compact, "--compat=bwa-mem")):
         result = subprocess.check_output([binary, "mem", mode, ref, reads], timeout=90)
-        _check(
-            [r for r in result.decode("ascii").splitlines() if not r.startswith("@")],
-            expected,
-        )
+        _check(ascii_records(result), expected)
     subprocess.run([stock, "re-sa", "-u", "4", ref], check=True, timeout=90)
     resampled = subprocess.check_output(
         [stock, "mem", "--compat=bwa-mem2", ref, reads], timeout=90
     )
-    _check(
-        [r for r in resampled.decode("ascii").splitlines() if not r.startswith("@")],
-        expected,
-    )
+    _check(ascii_records(resampled), expected)
     print(f"{arch}: stock and compact passed under a 900 MiB process cap")
 
 

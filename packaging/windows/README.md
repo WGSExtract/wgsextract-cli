@@ -262,11 +262,12 @@ gh workflow run windows_arm64.yml --ref <branch> -f bwa_mem3_only=true
 
 Download `candidate-windows-bwa-mem3` (x64) or
 `windows-arm64-qualification-bwa-mem3` (ARM64) for the package and its
-`SHA256SUMS` file. From the download directory, run `shasum -a 256 -c SHA256SUMS`
-on macOS or `sha256sum -c SHA256SUMS` on Linux. The x64 artifact also includes
-the MSYS2 package versions used by the build. These are build artifacts, not
-releases or default Pixi pins. The checksums identify the packages from one
-run; they do not assert that builds on updated runner images are byte-identical.
+`SHA256SUMS` file. From the folder containing that file, run
+`shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux.
+The x64 artifact also includes the MSYS2 package versions used by the build.
+These are build artifacts, not releases or default Pixi pins. The checksums
+identify the packages from one run; they do not assert that builds on updated
+runner images are byte-identical.
 
 ### wgse-bwa (Windows x86-64)
 

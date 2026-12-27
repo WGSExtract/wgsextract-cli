@@ -21,6 +21,15 @@ MACOS_RECORDS: dict[tuple[str, ...], str] = {
 }
 
 
+def record_lines(sam: bytes, *, keepends: bool = False) -> list[bytes]:
+    return [row for row in sam.splitlines(keepends) if not row.startswith(b"@")]
+
+
+def ascii_records(sam: bytes) -> list[str]:
+    # The @PG header can contain Unicode paths even though the records are ASCII.
+    return [row.decode("ascii") for row in record_lines(sam)]
+
+
 def check_index_paths(control: Path, candidate: Path) -> None:
     """Check that the index sidecars stay beside the reference and match exactly."""
     for suffix in (".amb", ".ann", ".pac", ".bwt.2bit.64"):
@@ -65,7 +74,7 @@ def records(binary: Path, files: tuple[Path, Path, Path], *options: str) -> byte
         stdout=subprocess.PIPE,
         timeout=90,
     )
-    body = [row for row in result.stdout.splitlines(True) if not row.startswith(b"@")]
+    body = record_lines(result.stdout, keepends=True)
     if len(body) != 256:
         raise AssertionError(f"Expected 256 records, found {len(body)}")
     return b"".join(body)

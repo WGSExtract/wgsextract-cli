@@ -218,3 +218,14 @@ def test_3073_mem3_path_gate_rejects_missing_or_changed_index_sidecars(
     index.rename(tmp_path / index.name)
     with pytest.raises(AssertionError, match="Missing .* sidecar beside"):
         check_index_paths(short, long)
+
+
+def test_3073_mem3_reference_start_gate_accepts_a_unicode_command_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(PACKAGING / "windows" / "tests"))
+    from mem3_records import ascii_records
+
+    record = "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII"
+    sam = f"@PG\tID:bwa-mem3\tCL:bwa-mem3 mem référence-日本/ref.fa reads.fq\r\n{record}\n"
+    assert ascii_records(sam.encode()) == [record]
