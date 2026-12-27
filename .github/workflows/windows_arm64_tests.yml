@@ -84,7 +84,7 @@ jobs:
         env:
           TEST_SELECTION: ${{ inputs.tests }}
         run: |
-          # The inbox OpenSSH, otherwise first, rejects keys other accounts can read.
+          # As on Windows x64. Signing tests fail with the inbox OpenSSH, otherwise first.
           $env:Path = "$env:ProgramFiles\Git\usr\bin;$env:Path"
           pixi run --manifest-path "$env:ENVIRONMENT/pixi.toml" --locked `
             python scripts/ci_windows_arm64.py run
