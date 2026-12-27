@@ -4,6 +4,7 @@ import gzip
 import json
 import os
 import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -604,9 +605,15 @@ def test_2311_path_scrubber_handles_hostile_100k_inputs_linearly(
     expected_n = expected_prefix + unit * count_n
     expected_4n = expected_prefix + unit * count_4n
 
-    # Windows counts CPU time in 15.6 ms ticks, although it reports a resolution of
-    # 100 ns. Repeat the short input for at least 12 ticks, so one tick matters little.
-    minimum_ns = 200_000_000
+    # Windows may count CPU time in 15.6 ms ticks despite reporting 100 ns.
+    # Keep at least 12 ticks there; use the actual clock resolution on POSIX.
+    minimum_ns = (
+        200_000_000
+        if sys.platform == "win32"
+        else max(
+            20_000_000, int(12 * time.get_clock_info("process_time").resolution * 1e9)
+        )
+    )
     rounds = cpu_n = 0
     start = time.process_time_ns()
     while cpu_n < minimum_ns and rounds < 1_000_000:
