@@ -1,5 +1,6 @@
 """Regression tests for the bwa-mem3 qualification driver."""
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -60,12 +61,32 @@ def test_missing_or_reordered_reads_are_an_error(right: list[str]) -> None:
         )
 
 
+INDEX = [f"index.{part}" for part in "amb ann bwt bwt.2bit.64 pac sa".split()]
+
+
+def digest_of(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def replace_input(root: Path, name: str, text: str) -> None:
+    """Write an input and pin its new contents."""
+    (root / name).write_text(text, encoding="utf-8")
+    pins = root / "pins"
+    old = pins.read_text(encoding="utf-8") if pins.is_file() else ""
+    kept = [line for line in old.splitlines() if line.split()[1] != name]
+    lines = [*kept, f"{digest_of(text)}  {name}"]
+    pins.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 @pytest.fixture
 def full_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """A full run's command, up to its slices; its pin file does not exist."""
+    """A full run's command, up to its slices, over pinned inputs; maps nothing."""
     from scripts import bwa_mem3_qualification as driver
 
     monkeypatch.setattr(driver.LongRun, "_alert", lambda *_: None)
+    monkeypatch.setattr(driver.LongRun, "stage", lambda *_: None)
+    for name in (*INDEX, "r1", "r2", "fasta", "truth-vcf", "truth-bed"):
+        replace_input(tmp_path, name, name)
     tool = tmp_path / "mapper"
     tool.write_text("", encoding="utf-8")
     command = ["full", "--output", str(tmp_path / "full"), "--notify", "test"]
@@ -76,24 +97,28 @@ def full_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return [*command, "--pairs", "9"]
 
 
-def passed_slice(root: Path, **changes: Any) -> list[str]:
+def passed_slice(root: Path, *, reads: str = "", **changes: Any) -> list[str]:
     """The arguments that name a passing slice of ``full_run``'s modes."""
     from scripts import bwa_mem3_qualification as driver
 
     (root / "slice").mkdir(parents=True)
     (root / "slice/PASS").touch()
     tool = {"sha256": driver.sha256(root.parent / "mapper")}
+    reads = reads or root.name
+    inputs = {name: digest_of(name) for name in (*INDEX, "fasta")}
+    inputs |= {name: digest_of(reads + name) for name in ("r1", "r2")}
     plan = {
         "index": str(root.parent / "index"),
         "threads": 16,
         "batch_bases": 100_000_000,
-        "r1": f"{root}_R1.fastq.gz",
-        "r2": f"{root}_R2.fastq.gz",
+        "r1": f"{reads}_R1.fastq.gz",
+        "r2": f"{reads}_R2.fastq.gz",
         "truth_vcf": None,
         "regions": [],
         "modes": ["mem3", "mem3-as-mem2", "mem3-as-bwa", "bwa"],
         "tools": {"bwa": tool, "bwa-mem3": tool},
         **changes,
+        "inputs": inputs | changes.get("inputs", {}),
     }
     (root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     return ["--slice-from", str(root)]
@@ -127,6 +152,8 @@ def test_full_run_needs_a_slice_of_every_mode(
 def test_3052_full_run_needs_a_sizing_and_a_calling_slice(
     tmp_path: Path, full_run: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
+    from scripts import bwa_mem3_qualification as driver
+
     sizing = passed_slice(tmp_path / "sizing")
     calling = passed_slice(tmp_path / "calling", **CALLING)
     region = passed_slice(tmp_path / "region", regions=["chr20:1-9"])
@@ -139,16 +166,14 @@ def test_3052_full_run_needs_a_sizing_and_a_calling_slice(
     assert no_sizing in refusal(full_run + calling + region, capsys)
     assert no_calling in refusal(full_run + sizing, capsys)
     assert no_calling in refusal(full_run + sizing + region + whole, capsys)
-    # Both are there: the run goes on to its missing pin file.
-    assert "pins" in refusal(full_run + sizing + calling, capsys)
+    assert driver.main(full_run + sizing + calling) == 0
 
 
 def test_3052_one_regions_reads_are_not_a_sizing_slice(
     tmp_path: Path, full_run: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    reads = {"r1": "chr20_R1.fastq.gz", "r2": "chr20_R2.fastq.gz"}
-    command = full_run + passed_slice(tmp_path / "sizing", **reads)
-    command += passed_slice(tmp_path / "calling", **CALLING, **reads)
+    command = full_run + passed_slice(tmp_path / "sizing", reads="chr20")
+    command += passed_slice(tmp_path / "calling", reads="chr20", **CALLING)
     assert "map the same reads" in refusal(command, capsys)
 
 
@@ -186,11 +211,48 @@ def test_3052_every_selected_mode_is_compared(
     modes: list[str],
     alone: str | None,
 ) -> None:
+    from scripts import bwa_mem3_qualification as driver
+
     command = ["slice", *full_run[1:]]
     for mode in modes:
         command += ["--mode", mode]
-    error = refusal(command, capsys)
     if alone is None:
-        assert "pins" in error
+        assert driver.main(command) == 0
     else:
+        error = refusal(command, capsys)
         assert f"Nothing to compare with {alone}:" in error
+
+
+@pytest.mark.parametrize("name", ["index.pac", "r2", "fasta", "truth-bed"])
+def test_3052_results_are_not_reused_for_replaced_inputs(
+    tmp_path: Path, full_run: list[str], capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    from scripts import bwa_mem3_qualification as driver
+
+    command = ["slice", *full_run[1:]]
+    assert driver.main(command) == 0
+    assert driver.main(command) == 0
+    (tmp_path / name).write_text("changed", encoding="utf-8")
+    with pytest.raises(SystemExit) as refused:
+        driver.main(command)
+    assert refused.value.code == 65
+    replace_input(tmp_path, name, "replaced")
+    assert "different plan" in refusal(command, capsys)
+
+
+@pytest.mark.parametrize(
+    ("slice_name", "name"), [("sizing", "index.pac"), ("calling", "fasta")]
+)
+def test_3052_slices_must_have_read_the_same_reference_files(
+    tmp_path: Path,
+    full_run: list[str],
+    capsys: pytest.CaptureFixture[str],
+    slice_name: str,
+    name: str,
+) -> None:
+    changed = {slice_name: {"inputs": {name: digest_of("replaced")}}}
+    command = full_run + passed_slice(tmp_path / "sizing", **changed.get("sizing", {}))
+    command += passed_slice(
+        tmp_path / "calling", **CALLING, **changed.get("calling", {})
+    )
+    assert f"{slice_name} has a different {name}" in refusal(command, capsys)
