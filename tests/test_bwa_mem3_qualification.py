@@ -150,3 +150,21 @@ def test_3052_one_regions_reads_are_not_a_sizing_slice(
     command = full_run + passed_slice(tmp_path / "sizing", **reads)
     command += passed_slice(tmp_path / "calling", **CALLING, **reads)
     assert "map the same reads" in refusal(command, capsys)
+
+
+def test_3052_a_missing_mapper_is_reported_to_the_notified_agent(
+    tmp_path: Path,
+    full_run: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from scripts import bwa_mem3_qualification as driver
+
+    alerts: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        driver.LongRun, "_alert", lambda _, *alert: alerts.append(alert)
+    )
+    (tmp_path / "mapper").unlink()
+    assert "mapper" in refusal(full_run, capsys)
+    assert alerts == [("FAIL", 1)]
+    assert "mapper" in (tmp_path / "full/driver.log").read_text(encoding="utf-8")

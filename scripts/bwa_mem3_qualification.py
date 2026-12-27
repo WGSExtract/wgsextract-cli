@@ -687,8 +687,9 @@ def check_slices(run: LongRun, plan: dict[str, Any], slices: list[Path]) -> None
 
 
 def qualify(args: argparse.Namespace) -> None:
-    plan, root = make_plan(args), args.output.resolve()
+    root = args.output.resolve()
     with LongRun(root, name=f"mem3-{root.name}", target=args.notify) as run:
+        plan = make_plan(args)
         if args.stage == "full":
             if not args.slice_from or not plan["truth_vcf"] or plan["regions"]:
                 raise ValueError(
