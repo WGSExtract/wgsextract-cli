@@ -3,6 +3,7 @@
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -59,40 +60,93 @@ def test_missing_or_reordered_reads_are_an_error(right: list[str]) -> None:
         )
 
 
-def test_full_run_needs_a_slice_of_every_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+@pytest.fixture
+def full_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A full run's command, up to its slices; its pin file does not exist."""
     from scripts import bwa_mem3_qualification as driver
 
     monkeypatch.setattr(driver.LongRun, "_alert", lambda *_: None)
     tool = tmp_path / "mapper"
     tool.write_text("", encoding="utf-8")
-    sizing = tmp_path / "sizing"
-    (sizing / "slice").mkdir(parents=True)
     command = ["full", "--output", str(tmp_path / "full"), "--notify", "test"]
     for name in ("bwa", "bwa-mem3"):
         command += [f"--{name}", str(tool)]
     for name in ("index", "r1", "r2", "pins", "fasta", "truth-vcf", "truth-bed"):
         command += [f"--{name}", str(tmp_path / name)]
-    command += ["--pairs", "9", "--slice-from", str(sizing)]
+    return [*command, "--pairs", "9"]
 
+
+def passed_slice(root: Path, **changes: Any) -> list[str]:
+    """The arguments that name a passing slice of ``full_run``'s modes."""
+    from scripts import bwa_mem3_qualification as driver
+
+    (root / "slice").mkdir(parents=True)
+    (root / "slice/PASS").touch()
+    tool = {"sha256": driver.sha256(root.parent / "mapper")}
+    plan = {
+        "index": str(root.parent / "index"),
+        "threads": 16,
+        "batch_bases": 100_000_000,
+        "r1": f"{root}_R1.fastq.gz",
+        "r2": f"{root}_R2.fastq.gz",
+        "truth_vcf": None,
+        "regions": [],
+        "modes": ["mem3", "mem3-as-mem2", "mem3-as-bwa", "bwa"],
+        "tools": {"bwa": tool, "bwa-mem3": tool},
+        **changes,
+    }
+    (root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    return ["--slice-from", str(root)]
+
+
+CALLING = {"truth_vcf": "truth", "regions": ["chr20:1-9"]}
+
+
+def refusal(command: list[str], capsys: pytest.CaptureFixture[str]) -> str:
+    from scripts import bwa_mem3_qualification as driver
+
+    with pytest.raises(SystemExit) as refused:
+        driver.main(command)
+    assert refused.value.code == 1
+    return capsys.readouterr().err
+
+
+def test_full_run_needs_a_slice_of_every_mode(
+    tmp_path: Path, full_run: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts import bwa_mem3_qualification as driver
+
+    command = full_run + passed_slice(tmp_path / "sizing", modes=["mem3", "bwa"])
+    assert "did not test mem3-as-mem2" in refusal(command, capsys)
+    (tmp_path / "sizing/slice/PASS").unlink()
     with pytest.raises(SystemExit) as refused:
         driver.main(command)
     assert refused.value.code == 65
 
-    (sizing / "slice/PASS").touch()
-    plan = {
-        "index": str(tmp_path / "index"),
-        "threads": 16,
-        "batch_bases": 100_000_000,
-        "truth_vcf": "truth",
-        "modes": ["mem3", "bwa"],
-        "tools": {
-            name: {"sha256": driver.sha256(tool)} for name in ("bwa", "bwa-mem3")
-        },
-    }
-    (sizing / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
-    with pytest.raises(SystemExit) as refused:
-        driver.main(command)
-    assert refused.value.code == 1
-    assert "did not test mem3-as-mem2" in capsys.readouterr().err
+
+def test_3052_full_run_needs_a_sizing_and_a_calling_slice(
+    tmp_path: Path, full_run: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    sizing = passed_slice(tmp_path / "sizing")
+    calling = passed_slice(tmp_path / "calling", **CALLING)
+    region = passed_slice(tmp_path / "region", regions=["chr20:1-9"])
+    whole = passed_slice(tmp_path / "whole", truth_vcf="truth")
+
+    no_sizing = "No slice of whole-genome read pairs"
+    no_calling = "No slice of one region with variant calling"
+    assert no_sizing in refusal(full_run + calling, capsys)
+    assert no_sizing in refusal(full_run + calling + calling, capsys)
+    assert no_sizing in refusal(full_run + calling + region, capsys)
+    assert no_calling in refusal(full_run + sizing, capsys)
+    assert no_calling in refusal(full_run + sizing + region + whole, capsys)
+    # Both are there: the run goes on to its missing pin file.
+    assert "pins" in refusal(full_run + sizing + calling, capsys)
+
+
+def test_3052_one_regions_reads_are_not_a_sizing_slice(
+    tmp_path: Path, full_run: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    reads = {"r1": "chr20_R1.fastq.gz", "r2": "chr20_R2.fastq.gz"}
+    command = full_run + passed_slice(tmp_path / "sizing", **reads)
+    command += passed_slice(tmp_path / "calling", **CALLING, **reads)
+    assert "map the same reads" in refusal(command, capsys)

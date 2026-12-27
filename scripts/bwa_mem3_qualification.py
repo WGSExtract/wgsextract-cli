@@ -654,6 +654,38 @@ def check_inputs(run: LongRun, plan: dict[str, Any], pins: Path) -> None:
         run.check_sha256(Path(path), expected[path])
 
 
+def check_slices(run: LongRun, plan: dict[str, Any], slices: list[Path]) -> None:
+    """Both slices must have passed with this run's builds and settings.
+
+    Whole-genome pairs predict run time and memory; only one region at full
+    depth predicts calls. A slice can't be both.
+    """
+    reads: dict[str, set[tuple[str, str]]] = {"sizing": set(), "calling": set()}
+    for root in slices:
+        run.require_slice(root)
+        earlier = load(root / "plan.json")
+        for key in ("index", "threads", "batch_bases"):
+            if earlier[key] != plan[key]:
+                raise ValueError(f"{root} has a different {key}")
+        for mode in plan["modes"]:
+            tool = MODES[mode].tool
+            if (
+                mode not in earlier["modes"]
+                or earlier["tools"][tool]["sha256"] != plan["tools"][tool]["sha256"]
+            ):
+                raise ValueError(f"{root} did not test {mode} on this build")
+        if not earlier["regions"]:
+            reads["sizing"].add((earlier["r1"], earlier["r2"]))
+        elif earlier["truth_vcf"]:
+            reads["calling"].add((earlier["r1"], earlier["r2"]))
+    if not reads["sizing"]:
+        raise ValueError("No slice of whole-genome read pairs (without --region)")
+    if not reads["calling"]:
+        raise ValueError("No slice of one region with variant calling")
+    if reads["sizing"] & reads["calling"]:
+        raise ValueError("The sizing and calling slices map the same reads")
+
+
 def qualify(args: argparse.Namespace) -> None:
     plan, root = make_plan(args), args.output.resolve()
     with LongRun(root, name=f"mem3-{root.name}", target=args.notify) as run:
@@ -662,24 +694,7 @@ def qualify(args: argparse.Namespace) -> None:
                 raise ValueError(
                     "A full run needs --slice-from and genome-wide truth files"
                 )
-            called = False
-            for sizing in args.slice_from:
-                run.require_slice(sizing)
-                earlier = load(sizing / "plan.json")
-                called |= bool(earlier["truth_vcf"])
-                for key in ("index", "threads", "batch_bases"):
-                    if earlier[key] != plan[key]:
-                        raise ValueError(f"{sizing} has a different {key}")
-                for mode in plan["modes"]:
-                    tool = MODES[mode].tool
-                    if (
-                        mode not in earlier["modes"]
-                        or earlier["tools"][tool]["sha256"]
-                        != plan["tools"][tool]["sha256"]
-                    ):
-                        raise ValueError(f"{sizing} did not test {mode} on this build")
-            if not called:
-                raise ValueError("No sizing slice includes variant calling")
+            check_slices(run, plan, args.slice_from)
         receipt = root / "plan.json"
         if receipt.is_file() and load(receipt) != plan:
             raise ValueError(f"{root} holds a run with a different plan")
@@ -724,7 +739,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         sub.add_argument("--max-wait", help="Longest wait for one step's lease")
     commands.choices["full"].add_argument(
-        "--slice-from", type=Path, action="append", help="Passing slice; repeatable"
+        "--slice-from",
+        type=Path,
+        action="append",
+        help="Passing slice; give a whole-genome one and a calling one",
     )
     for stage in ("_slice", "_step"):
         sub = commands.add_parser(stage)

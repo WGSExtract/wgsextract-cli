@@ -57,8 +57,10 @@ truth file. The driver refuses an input without a matching pin. The index
 pins are in `native/bench/data.tsv`.
 
 The full run refuses to start unless both slices passed with the same
-mappers, modes, index, threads and batch size, and one of them included
-calls. It follows the [long-run rules](developer_setup.md#long-run-benchmark-drivers):
+mappers, modes, index, threads and batch size: one of whole-genome pairs, run
+without `--region`, and one of a region's pairs, run with `--region` and the
+truth files. One slice can't stand for both, and they must map different reads.
+It follows the [long-run rules](developer_setup.md#long-run-benchmark-drivers):
 rerun the same command to resume after a failure. Finished steps are kept.
 
 `--lease` runs each step under its own `agent-coord` lease, sized from the
