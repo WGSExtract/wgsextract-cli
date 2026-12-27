@@ -59,10 +59,10 @@ const gcHeadroom = 32 << 20
 // GOGC of 100 would let garbage grow to the group's size again before a
 // collection. The reads hold almost no pointers, so marking them is cheap
 // and a lower percentage only collects the block buffers more often. On
-// HG002, 15 percent took the encode peak from 640 to 387 MiB at the same
-// speed. Never raise the percentage or re-enable a disabled collector. GOGC is process
-// wide, so only the command sets it, for one encode, and the returned
-// function restores the previous percentage.
+// HG002, 15 percent instead of 100 cut the encode peak by a third at the
+// same speed. Never raise the percentage or re-enable a disabled collector.
+// GOGC is process wide, so only the command sets it, for one encode, and the
+// returned function restores the previous percentage.
 func paceCollections(liveBytes int) (restore func()) {
 	want := max(1, min(100, gcHeadroom*100/max(1, liveBytes)))
 	previous := debug.SetGCPercent(want)

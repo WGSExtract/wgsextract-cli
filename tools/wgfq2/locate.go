@@ -21,7 +21,7 @@ import (
 const seedSample = 3
 
 // defaultGroup is the FASTQ size, in bytes, placed by one reference pass.
-const defaultGroup = 192 << 20
+const defaultGroup = 160 << 20
 
 // scanBases is the number of seed starts per chunk of reference work.
 const scanBases = 1 << 20

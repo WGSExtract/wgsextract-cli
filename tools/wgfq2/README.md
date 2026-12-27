@@ -31,7 +31,7 @@ Restore parses the FASTA once while worker threads hash each completed contig
 by rereading it through the parsed layout. The contig names are reread at their
 recorded offsets for the identity, then predictions read spans from the same
 file. Encode opens the FASTA the same way, then places the reads in groups. For
-each group of up to `-group` MiB of FASTQ (default 192) it indexes a few seeds
+each group of up to `-group` MiB of FASTQ (default 160) it indexes a few seeds
 per read and reads the whole FASTA in order past that index, after one extra
 pass that finds repeated seeds. A larger group needs fewer passes and more
 memory; the archive bytes are the same. Blocks with almost no reads of 31 to
