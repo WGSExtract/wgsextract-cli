@@ -10,6 +10,8 @@ Provides:
 
 from __future__ import annotations
 
+__lazy_modules__ = ["sqlite3"]
+
 import sqlite3
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence

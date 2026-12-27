@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from make_examples_write_errors import write_count
+
 
 def main() -> None:
     binary, ref, control, write_shim, read_shim, output = sys.argv[1:]
@@ -28,6 +30,8 @@ def main() -> None:
         "prefix",
         "empty",
         "spool-read",
+        "spool-boundary",
+        "spool-partial",
         "blocks-read",
         "missing",
         "header",
@@ -61,14 +65,17 @@ def main() -> None:
                 env["WGSE_TEST_RECORD_PREFIX"] = "1"
             elif case == "empty":
                 env["WGSE_TEST_EMPTY_SPOOL"] = "1"
-        elif case.endswith("-read"):
-            expected = spool if case == "spool-read" else shard
+        elif case.startswith("spool-") or case == "blocks-read":
+            expected = shard if case == "blocks-read" else spool
             marker = "INJECTED_INPUT_EIO"
             env.update(
                 LD_PRELOAD=str(Path(read_shim).resolve()),
                 WGSE_TEST_FAIL_INPUT=str(expected),
                 WGSE_TEST_INPUT_OFFSET="0",
             )
+            if not case.endswith("-read"):
+                marker = "TRUNCATED_CLOSED_SPOOL"
+                env["WGSE_TEST_CUT_SPOOL"] = case.removeprefix("spool-")
         elif case in ("header", "payload", "footer"):
             cut = {"header": first_end + 2, "payload": first_end + 14, "footer": -1}
             data = data[: cut[case]]
@@ -79,7 +86,10 @@ def main() -> None:
             calls = bytearray(original.read_bytes())
             calls[12] = 0  # Invalid protobuf field number in the first call.
             cvo.write_bytes(calls)
+            write_count(cvo)
         if case != "missing":
+            shard.write_bytes(blocks)
+            write_count(shard)
             shard.write_bytes(data)
         child = subprocess.run(
             [

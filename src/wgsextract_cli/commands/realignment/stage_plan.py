@@ -403,7 +403,7 @@ def plan_short_reads(
     new_fastq = Space(dest_fastq, "retained" if job.keep_fastq else "temporary", fastq)
     atomic = staged or atomic_outputs_enabled()
     previous = existing(out_path, "retained", replacement=atomic)
-    # Use the per-read estimator for direct CRAM, GATK and staged Metal;
+    # Use the per-read estimator for direct CRAM, GATK and staged alignment;
     # the ordinary short-read guard intentionally keeps its older allowance.
     workspace = (
         str(align_cmd.workspace_path(out_path)) if staged and align.partial else None
@@ -459,6 +459,7 @@ def plan_short_reads(
             input_paths=inputs,
             need_extract=need_extract,
             additional_ram_bytes=collate_ram,
+            ram_required=command.gpu,
         )
     ):
         return plan_short_reads(
@@ -476,7 +477,7 @@ def plan_short_reads(
             reads=reads,
             read_length=read_length,
             collate_ram=collate_ram,
-            fallback="Not enough space for staged Metal alignment; planning a direct CPU alignment.",
+            fallback="Not enough space for staged alignment; planning a direct CPU alignment.",
         )
     components = {
         key: amount

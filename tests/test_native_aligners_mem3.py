@@ -3,6 +3,7 @@
 import json
 import os
 import shlex
+import shutil
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -11,6 +12,7 @@ import psutil
 import pytest
 
 from tests.alignment_test_helpers import _old_alignment
+from tests.fake_tool_launchers import only_tools
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.test_alignment_commands import _samtools
@@ -55,8 +57,16 @@ from tests.test_native_aligners import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
+from wgsextract_cli.commands.alignment import preparation
+from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
-from wgsextract_cli.core import native_aligners, progress, utils, windows_arm64
+from wgsextract_cli.core import (
+    native_aligners,
+    progress,
+    staged_alignment,
+    utils,
+    windows_arm64,
+)
 from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory,
 )
@@ -350,6 +360,113 @@ def test_auto_can_use_compact_alone_unless_native_builds_are_off(
     assert _mapper(compact).startswith("wgse-bwa-mem3-compact mem --compat=bwa-mem ")
     assert _mapper(plain).startswith("bwa mem ")
     assert _samtools("view", compact) == _samtools("view", plain)
+
+
+@pytest.fixture
+def staging_bin(request, ram, monkeypatch):
+    """Tools and RAM with which compact fits only if sorting waits for it: with
+    a 9 GiB index, about 10.7 GiB together and 8.6 GiB in stages."""
+    bindir = only_tools(request, "bwa", "bwa-mem2", "samtools", "samblaster")
+    _install_bwa_mem3(bindir, name="wgse-bwa-mem3-compact")
+    ram(16 * GIB, available=9 * GIB + GIB // 2)
+    for module in (preparation, realign_resources):
+        # Enough reads to fill the 1G per sort thread.
+        monkeypatch.setattr(module, "regular_files_bytes", lambda _paths: 10 * GIB)
+    return bindir
+
+
+@pytest.fixture
+def compact_reads(tmp_path, staging_bin):
+    reads = _mem3_reads(tmp_path)
+    _bloat_0123(reads.ref)
+    sparse_truncate(Path(reads.ref + ".bwt.2bit.64"), 9 * GIB)
+    return reads
+
+
+@pytest.mark.usefixtures("linux")
+@pytest.mark.parametrize("aligner", ["auto", "bwa-mem3"])
+def test_compact_sorts_after_mapping_when_only_that_fits(
+    tmp_path, compact_reads, aligner
+):
+    staged, result = _align(compact_reads, tmp_path / "staged", "--aligner", aligner)
+    plain, _ = _align(compact_reads, tmp_path / "bwa", "--native-aligners", "off")
+
+    assert _mapper(staged).startswith("wgse-bwa-mem3-compact mem --compat=bwa-mem ")
+    assert result.metrics["alignment_mode"] == "staged_cpu"
+    assert (
+        result.metrics["native_aligner_backend_reason"]
+        == "memory_budget_compact_staged"
+    )
+    assert _samtools("view", staged) == _samtools("view", plain)
+    assert not list(tmp_path.rglob("*.staged-*/*.bam"))
+
+
+@pytest.mark.usefixtures("linux_x86_64")
+def test_saved_compact_mapping_resumes_when_more_ram_is_free(
+    tmp_path, compact_reads, ram, monkeypatch
+):
+    real_pipeline = staged_alignment.run_pipeline
+    steps = []
+
+    def pipeline(stages, *, description, **options):
+        steps.append(description)
+        if len(steps) == 2:
+            raise WGSExtractError("interrupted")
+        return real_pipeline(stages, description=description, **options)
+
+    monkeypatch.setattr(staged_alignment, "run_pipeline", pipeline)
+    with pytest.raises(WGSExtractError, match="interrupted"):
+        _align(compact_reads, tmp_path / "out")
+    ram(64 * GIB)
+
+    bam, result = _align(compact_reads, tmp_path / "out")
+
+    assert steps == [
+        "Staged CPU alignment",
+        "Staged duplicate marking/sorting",
+        "Staged duplicate marking/sorting",
+        "Staged merge",
+    ]
+    assert result.metrics["alignment_mode"] == "staged_cpu"
+    plain, _ = _align(compact_reads, tmp_path / "bwa", "--native-aligners", "off")
+    assert _samtools("view", bam) == _samtools("view", plain)
+
+
+@pytest.mark.usefixtures("linux_x86_64")
+def test_staged_compact_short_of_disk_leaves_bwa_running(
+    tmp_path, compact_reads, monkeypatch
+):
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: usage._replace(free=GIB))
+
+    bam, result = _align(compact_reads, tmp_path / "out")
+
+    assert _mapper(bam).startswith("bwa mem ")
+    assert "alignment_mode" not in result.metrics
+
+
+@pytest.mark.usefixtures("apple_silicon")
+def test_staged_compact_does_not_replace_a_metal_plan(
+    tmp_path, compact_reads, staging_bin
+):
+    _install_build(staging_bin, "bwa")
+
+    bam, _ = _align(compact_reads, tmp_path / "out")
+
+    assert _mapper(bam).startswith("wgse-bwa ")
+
+
+@pytest.mark.usefixtures("linux_x86_64", "staging_bin")
+def test_realign_extracts_fastqs_for_staged_compact(tmp_path):
+    source, ref = _mem3_realign_source(tmp_path)
+    sparse_truncate(Path(ref + ".bwt.2bit.64"), 9 * GIB)
+    out = tmp_path / "out"
+
+    result = _run_realign(source, ref, out, aligner="bwa-mem3", memory="1G")
+
+    assert " -p " not in _mapper(str(out / "x_aligned.bam"))
+    assert result.metrics["alignment_mode"] == "staged_cpu"
+    assert not list(tmp_path.rglob("*.fastq.gz"))
 
 
 @pytest.mark.usefixtures("apple_silicon")

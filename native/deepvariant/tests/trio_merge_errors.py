@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from make_examples_write_errors import record_count
+from make_examples_write_errors import count_path, record_count, write_count
 
 
 def main() -> None:
@@ -26,6 +26,9 @@ def main() -> None:
     (root / "first").write_bytes(original[:end])
     (root / "empty").touch()
     (root / "rest").write_bytes(original[end:])
+    for name in ("first", "empty", "rest"):
+        write_count(root / name)
+    count_path(root).touch()  # The read case must reach read(2).
     results = []
     failures = []
     for fault in ("control", "write", "close", "prefix", "missing", "read"):

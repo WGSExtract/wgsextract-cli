@@ -106,6 +106,13 @@ export const taskOnlyTools: readonly TaskOnlyTool[] = [
     ops: ["ancestry/roh"],
   },
   {
+    slug: "shared-dna",
+    get label() {
+      return message("next.jobs.task.qcSegments");
+    },
+    ops: ["qc/segments"],
+  },
+  {
     slug: "report-diff",
     get label() {
       return message("next.jobs.task.reportDelta");
@@ -278,6 +285,19 @@ export const tasks: readonly TaskDefinition[] = [
     },
     "next.tasks.relatives.name",
     "next.tasks.relatives.about"
+  ),
+  task(
+    {
+      id: "shared-dna",
+      group: "lineage",
+      kinds: ["VCF", "RAW"],
+      page: "tools",
+      parts: [{ tool: "shared-dna" }],
+      multiPerson: true,
+      aliases: "chromato segments cM centimorgan chromosome browser relative match ibd",
+    },
+    "next.tasks.sharedDna.name",
+    "next.tasks.sharedDna.about"
   ),
   task(
     {

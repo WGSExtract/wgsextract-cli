@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from make_examples_write_errors import write_count
+
 
 def main() -> None:
     binary, fixture_arg, shim, output = sys.argv[1:]
@@ -29,6 +31,8 @@ def main() -> None:
                 header = source.read(12)
                 size = struct.unpack("<Q", header[:8])[0]
                 target.write(header + source.read(size + 4))
+    write_count(root / "cvo.tfrecord")
+    write_count(root / "nv.tfrecord")
     command = [
         binary,
         "postprocess_variants",

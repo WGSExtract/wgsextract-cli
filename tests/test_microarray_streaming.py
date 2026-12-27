@@ -1,5 +1,6 @@
 """Disposable call-to-annotation handoffs in the alignment microarray path."""
 
+import logging
 import shlex
 import shutil
 import stat
@@ -257,6 +258,30 @@ def test_1125_streamed_deep_calls_keep_text_quality_and_outputs(
     result = api.microarray.make(params)
     assert combined.stat().st_mtime_ns == before
     assert any(o.role == "combined_kit" and o.metrics["reused"] for o in result.outputs)
+
+
+def test_short_ram_calls_fewer_microarray_contigs_at_once(
+    tmp_path, library, _deep_bam_cache, ram, caplog
+):
+    caplog.set_level(logging.INFO)
+    fasta, seqs = library
+    source = _copy_deep_bam(_deep_bam_cache, tmp_path, seqs)
+
+    def make(name: str) -> list[str]:
+        params = api.MicroarrayMakeParams(
+            input=Path(source), ref=Path(fasta), outdir=tmp_path / name,
+            formats="23andme_v3", threads=2, parallel=True, min_gq=1,
+        )  # fmt: skip
+        api.microarray.make(params)
+        return _records(tmp_path / name)
+
+    ram(16 * 1024**3)
+    roomy = make("roomy")
+    assert "in parallel with 2 workers" in caplog.text
+    caplog.clear()
+    ram(16 * 1024**3, 700 * 1024**2)
+    assert make("short") == roomy
+    assert "in parallel with 1 workers" in caplog.text
 
 
 def test_1125_cancel_while_annotating_reaps_the_call_and_annotation(

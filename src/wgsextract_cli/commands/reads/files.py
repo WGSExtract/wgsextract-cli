@@ -39,6 +39,7 @@ from wgsextract_cli.core.alignment.sambamba import run_sam_index
 from wgsextract_cli.core.alignment.samtools_commands import (
     SamtoolsSortLimitError,
     alignment_index,
+    coordinate_sort_memory,
     get_sam_sort_cmd,
     indexed_output,
     regular_files_bytes,
@@ -231,7 +232,9 @@ def run_sort(params: ReadsSortParams) -> None:
     warn_workload_storage(outdir, resolved_ref)
     assert memory is not None
     input_bytes = regular_files_bytes([input_path])
-    memory = sort_memory(threads, memory, input_bytes=input_bytes)
+    memory = coordinate_sort_memory(
+        threads, memory, memory_arg=params.memory, input_bytes=input_bytes
+    )
 
     fmt, ext = _alignment_format(input_path)
     preflight_resources(

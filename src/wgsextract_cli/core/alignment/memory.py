@@ -11,6 +11,8 @@ ordinary short-read 2 GiB allowance. These are estimates, not an allocation
 or a hard limit.
 """
 
+__lazy_modules__ = ["psutil"]
+
 import ctypes
 import logging
 import math
@@ -566,8 +568,10 @@ def estimate_mapping_memory(
         _PIPELINE_OVERHEAD_BYTES + input_reads * _H2_TRANSIENT_BYTES // _H2_INPUT_READS,
     )
     if staged:
-        if aligner != "bwa" or not samblaster:
-            raise ValueError("Staged mapping requires paired BWA/samblaster")
+        if aligner not in {"bwa", "bwa-mem3-compact"} or not samblaster:
+            raise ValueError(
+                "Staged mapping requires paired BWA or compact bwa-mem3, and samblaster"
+            )
         staged_mapping = result._replace(
             samblaster=0, sort=0, overhead=result.overhead + 5 * _GIB // 16
         )

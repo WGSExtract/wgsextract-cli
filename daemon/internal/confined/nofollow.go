@@ -35,18 +35,20 @@ type FileMeta struct {
 	Ino uint64
 	// Ino128 stores the exact decimal Windows file ID when Ino cannot represent it.
 	// Only volumes without FileIdInfo support may use Ino after a query error.
-	Ino128            string
-	Ino128Unavailable bool
-	Nlink             uint64
-	Size              int64
-	MtimeNs           int64
-	CtimeNs           int64
-	BirthTimeNs       int64
-	Mode              os.FileMode
-	IsRegular         bool
-	IsDir             bool
-	IsSymlink         bool
-	IsOnlineOnly      bool
+	Ino128             string
+	Ino128Unavailable  bool
+	Nlink              uint64
+	Size               int64
+	MtimeNs            int64
+	CtimeNs            int64
+	BirthTimeNs        int64
+	Mode               os.FileMode
+	IsRegular          bool
+	IsDir              bool
+	IsSymlink          bool
+	IsOnlineOnly       bool
+	IsCloudPlaceholder bool
+	IsJunction         bool
 }
 
 // ObjectID tells files and folders apart. Windows doesn't promise that Ino is

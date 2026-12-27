@@ -192,6 +192,17 @@ _CHROMOSOME_LENGTHS: dict[str, tuple[int, ...]] = {
     "MT": (16_569,),
     "M": (16_571,),
 }
+
+
+def autosome_lengths(build: str) -> dict[str, int] | None:
+    """Bare autosome names and lengths for hg19, hg38 or t2t, else None."""
+    builds = ("hg19", "hg38", "t2t")
+    if build not in builds:
+        return None
+    i = builds.index(build)
+    return {str(c): _CHROMOSOME_LENGTHS[str(c)][i] for c in range(1, 23)}
+
+
 _ACCESSION_LENGTHS = {
     name: length
     for chrom, assemblies in _CHROMOSOME_ACCESSIONS.items()

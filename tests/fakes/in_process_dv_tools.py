@@ -339,7 +339,7 @@ def _dv_options(argv: list[str]) -> dict[str, str]:
 
 
 def _shard_names(examples: str) -> list[str]:
-    match = re.fullmatch(r"(.*)@(\d+)(\..*)", examples)
+    match = re.fullmatch(r"(.*)@(\d+)(|\..*)", examples)
     assert match is not None
     stem, shards, suffix = match.groups()
     return [f"{stem}-{i:05d}-of-{int(shards):05d}{suffix}" for i in range(int(shards))]
@@ -1041,6 +1041,24 @@ def _run_wgse_dv_run(
     return 0, out, ""
 
 
+def _count_path(path: str) -> str:
+    folder, name = os.path.split(path)
+    return os.path.join(folder, f".{name}.wgse-count")
+
+
+def _write_count(path: str, records: int) -> None:
+    Path(_count_path(path)).write_text(
+        f"{records} {os.path.getsize(path)}\n", encoding="utf-8"
+    )
+
+
+def _missing_count(paths: list[str], cwd: str | None) -> str | None:
+    for path in paths:
+        if not os.path.exists(count := _count_path(_resolve(path, cwd))):
+            return f"Missing record count file {count} for {path}\n"
+    return None
+
+
 def _run_wgse_dv_make_examples(
     dv: FakeDeepVariant,
     opts: dict[str, str],
@@ -1087,11 +1105,10 @@ def _run_wgse_dv_make_examples(
                 json.dump(
                     {"ref": ref, "reads": reads, "regions": opts.get("regions")}, out
                 )
-        stem, n = opts["small_model_cvo_outfile"].split("@")
-        for i in range(int(n)):
-            open(
-                _resolve(f"{stem}-{i:05d}-of-{int(n):05d}", cwd), "w", encoding="utf-8"
-            ).close()
+            _write_count(_resolve(shard, cwd), 1)
+        for shard in _shard_names(opts["small_model_cvo_outfile"]):
+            Path(_resolve(shard, cwd)).touch()
+            _write_count(_resolve(shard, cwd), 0)
 
     code = _fail_here(dv, "make_examples", None, write)
     if code is not None:
@@ -1108,6 +1125,8 @@ def _run_wgse_dv_call_variants(
     shards = _shard_names(opts["examples"])
     if not all(os.path.exists(_resolve(s, cwd)) for s in shards):
         return 1, "", f"call_variants: missing examples {opts['examples']}\n"
+    if missing := _missing_count(shards, cwd):
+        return 1, "", missing
 
     def write() -> None:
         with (
@@ -1115,6 +1134,7 @@ def _run_wgse_dv_call_variants(
             open(_resolve(opts["outfile"], cwd), "w", encoding="utf-8") as out,
         ):
             out.write(source.read())
+        _write_count(_resolve(opts["outfile"], cwd), 1)
 
     code = _fail_here(dv, "call_variants", None, write)
     if code is not None:
@@ -1129,7 +1149,11 @@ def _run_wgse_dv_postprocess_variants(
     env: dict[str, str],
     cwd: str | None,
 ) -> tuple[int, str, str]:
-    infile = opts["infile"].split(",")[-1]
+    small, _, infile = opts["infile"].rpartition(",")
+    if missing := _missing_count(
+        [*(_shard_names(small) if small else []), infile], cwd
+    ):
+        return 1, "", missing
     with open(_resolve(infile, cwd), encoding="utf-8") as source:
         called = json.load(source)
 

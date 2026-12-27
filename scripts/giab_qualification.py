@@ -13,7 +13,9 @@ import subprocess
 import sys
 import tomllib
 import uuid
+from bisect import bisect_right
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,8 +26,38 @@ if sys.platform != "win32":
 
 CONFIG = Path(__file__).with_suffix(".toml")
 AUTOSOMES = frozenset(f"chr{i}" for i in range(1, 23))
+NOT_ACGTN = '"[^ACGTNacgtn]"'
 PLOIDY = {"autosomes": 2, "chrX_PAR": 2, "chrX_nonPAR": 1, "chrY_nonPAR": 1}
 DIFFICULTY = ("difficult", "not_difficult")
+METRIC_FIELDS = (
+    "Subset",
+    "Type",
+    "assessed_bp",
+    "TRUTH.TOTAL",
+    "TRUTH.TP",
+    "TRUTH.FN",
+    "QUERY.TOTAL",
+    "QUERY.TP",
+    "QUERY.FP",
+    "QUERY.UNK",
+    "FP.gt",
+    "METRIC.Precision",
+    "METRIC.Recall",
+    "METRIC.F1_Score",
+)
+# Bases in alphabetical order. N is left out: it matches only a reference N.
+AMBIGUITY = {
+    "R": "AG",
+    "Y": "CT",
+    "S": "CG",
+    "W": "AT",
+    "K": "GT",
+    "M": "AC",
+    "B": "CGT",
+    "D": "AGT",
+    "H": "ACT",
+    "V": "ACG",
+}
 type Bed = dict[str, list[tuple[int, int]]]
 
 
@@ -269,23 +301,76 @@ def check_query(query: Path, scope: Bed, lengths: dict[str, int]) -> None:
             )
 
 
+def ref_base_matches(ref: str, base: str) -> bool:
+    """Whether a REF base agrees with the FASTA's: equal, an ambiguity code that
+    covers it, or the first base of the FASTA's own code, as VCF writes one."""
+    bases = AMBIGUITY.get(base, base)
+    return ref in (base, bases[0]) or set(bases) <= set(AMBIGUITY.get(ref, ""))
+
+
+def check_ambiguous_refs(vcf: Path, fasta: Path) -> None:
+    query = ["bcftools", "query", "-i", f"REF~{NOT_ACGTN}"]
+    query += ["-f", "%CHROM\\t%POS\\t%REF\\n", str(vcf)]
+    records = {
+        (chrom, int(pos), ref.upper())
+        for chrom, pos, ref in (
+            line.split("\t")
+            for line in subprocess.check_output(query, text=True).splitlines()
+        )
+    }
+    if not records:
+        return
+    ordered = sorted(records)
+    regions = "".join(
+        f"{chrom}:{pos}-{pos + len(ref) - 1}\n" for chrom, pos, ref in ordered
+    )
+    fetched = subprocess.run(
+        ["samtools", "faidx", "-r", "-", str(fasta)],
+        input=regions,
+        stdout=subprocess.PIPE,
+        check=True,
+        text=True,
+    ).stdout
+    sequences = [
+        "".join(entry.splitlines()[1:]).upper() for entry in fetched.split(">")[1:]
+    ]
+    for (chrom, pos, ref), sequence in zip(ordered, sequences, strict=True):
+        if len(ref) != len(sequence) or not all(map(ref_base_matches, ref, sequence)):
+            raise ValueError(
+                f"Reference allele mismatch in {vcf} at {chrom}:{pos}: "
+                f"REF {ref}, reference {sequence or 'missing'}"
+            )
+
+
+def check_ref_alleles(vcf: Path, fasta: Path) -> None:
+    # GRCh38 keeps IUPAC codes such as Y, and so does the REF of truth records
+    # there. bcftools norm rejects them even when they match the reference, so
+    # those records are checked here instead.
+    check_ambiguous_refs(vcf, fasta)
+    view = ["bcftools", "view", "-e", f"REF~{NOT_ACGTN}", "-Ou", str(vcf)]
+    norm = ["bcftools", "norm", "-f", str(fasta), "-c", "e"]
+    with subprocess.Popen(view, stdout=subprocess.PIPE) as process:
+        subprocess.run(
+            norm, stdin=process.stdout, check=True, stdout=subprocess.DEVNULL
+        )
+        if process.wait():
+            raise subprocess.CalledProcessError(process.returncode, view)
+
+
+def write_metrics(
+    path: Path, rows: Iterable[dict[str, Any]], coverage: dict[str, int]
+) -> None:
+    with path.open("w", newline="", encoding="utf-8") as out:
+        writer = csv.DictWriter(
+            out, METRIC_FIELDS, delimiter="\t", extrasaction="ignore"
+        )
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({**row, "assessed_bp": coverage[row["Subset"]]})
+
+
 def summarize(prefix: Path, coverage: dict[str, int]) -> None:
     source = prefix.with_suffix(".extended.csv")
-    fields = [
-        "Subset",
-        "Type",
-        "assessed_bp",
-        "TRUTH.TOTAL",
-        "TRUTH.TP",
-        "TRUTH.FN",
-        "QUERY.TOTAL",
-        "QUERY.TP",
-        "QUERY.FP",
-        "QUERY.UNK",
-        "METRIC.Precision",
-        "METRIC.Recall",
-        "METRIC.F1_Score",
-    ]
     with source.open(newline="", encoding="utf-8") as stream:
         rows = [
             row
@@ -296,20 +381,164 @@ def summarize(prefix: Path, coverage: dict[str, int]) -> None:
         ]
     if not any(row["Subset"] == "*" and int(float(row["TRUTH.TOTAL"])) for row in rows):
         raise ValueError("hap.py found no PASS truth variants in the assessed scope")
-    with prefix.with_suffix(".metrics.tsv").open(
-        "w", newline="", encoding="utf-8"
-    ) as out:
-        writer = csv.DictWriter(out, fields, delimiter="\t", extrasaction="ignore")
-        writer.writeheader()
-        for row in rows:
-            # hap.py can report 0 when nothing was assessed; leave those blank.
-            truth_total = float(row["TRUTH.TOTAL"])
-            assessed_calls = float(row["QUERY.TOTAL"]) - float(row["QUERY.UNK"])
-            if not truth_total:
-                row["METRIC.Recall"] = row["METRIC.F1_Score"] = ""
-            if not assessed_calls:
-                row["METRIC.Precision"] = row["METRIC.F1_Score"] = ""
-            writer.writerow({**row, "assessed_bp": coverage[row["Subset"]]})
+    for row in rows:
+        # hap.py can report 0 when nothing was assessed; leave those blank.
+        truth_total = float(row["TRUTH.TOTAL"])
+        assessed_calls = float(row["QUERY.TOTAL"]) - float(row["QUERY.UNK"])
+        if not truth_total:
+            row["METRIC.Recall"] = row["METRIC.F1_Score"] = ""
+        if not assessed_calls:
+            row["METRIC.Precision"] = row["METRIC.F1_Score"] = ""
+    write_metrics(prefix.with_suffix(".metrics.tsv"), rows, coverage)
+
+
+def variant_type(ref: str, alt: str, gt: str) -> str:
+    alts = alt.split(",")
+    called = {
+        alts[int(allele) - 1]
+        for allele in re.split(r"[/|]", gt)
+        if allele not in {".", "0"}
+    }
+    same_length = all(len(allele) == len(ref) for allele in called - {"*"})
+    return "SNP" if same_length else "INDEL"
+
+
+def tally(
+    vcf: Path, field: str, strata: dict[str, Bed], confidence: Bed
+) -> dict[str, Counter[str]]:
+    """Count vcfeval statuses by "subset/type", placing each record by its POS.
+
+    SKIPPED counts confident PASS variants that vcfeval left out of the
+    comparison, such as those with an allele longer than 1,000 bp.
+    """
+    starts = {
+        name: {chrom: [start for start, _ in spans] for chrom, spans in bed.items()}
+        for name, bed in {**strata, "*": confidence}.items()
+    }
+
+    def within(name: str, bed: Bed, chrom: str, at: int) -> bool:
+        i = bisect_right(starts[name].get(chrom, []), at) - 1
+        return i >= 0 and at < bed[chrom][i][1]
+
+    counts: dict[str, Counter[str]] = {}
+    template = f"%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\t%INFO/{field}[\\t%GT]\\n"
+    command = ["bcftools", "query", "-f", template, str(vcf)]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
+        assert process.stdout is not None
+        for line in process.stdout:
+            chrom, pos, ref, alt, filters, status, gt = line.rstrip("\n").split("\t")
+            at = int(pos) - 1
+            if status in {".", "IGN"}:
+                if (
+                    filters not in {".", "PASS"}
+                    or not re.search(r"[1-9]", gt)
+                    or not within("*", confidence, chrom, at)
+                ):
+                    continue
+                status = "SKIPPED"
+            kind = variant_type(ref, alt, gt)
+            for subset in (
+                "*",
+                *(name for name, bed in strata.items() if within(name, bed, chrom, at)),
+            ):
+                counts.setdefault(f"{subset}/{kind}", Counter())[status] += 1
+        if process.wait():
+            raise subprocess.CalledProcessError(process.returncode, command)
+    return counts
+
+
+def vcfeval_rows(
+    truth: dict[str, Counter[str]],
+    query: dict[str, Counter[str]],
+    subsets: Iterable[str],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for subset in subsets:
+        for kind in ("INDEL", "SNP"):
+            base = truth.get(f"{subset}/{kind}", Counter())
+            calls = query.get(f"{subset}/{kind}", Counter())
+            # The _CA statuses share an allele with the other side but not the genotype.
+            fn = base["FN"] + base["FN_CA"]
+            fp = calls["FP"] + calls["FP_CA"]
+            recall = base["TP"] / (base["TP"] + fn) if base["TP"] + fn else None
+            precision = calls["TP"] / (calls["TP"] + fp) if calls["TP"] + fp else None
+            f1: float | None = None
+            if recall is not None and precision is not None:
+                total = precision + recall
+                f1 = 2 * precision * recall / total if total else 0.0
+            rows.append(
+                {
+                    "Subset": subset,
+                    "Type": kind,
+                    "TRUTH.TOTAL": base["TP"] + fn,
+                    "TRUTH.TP": base["TP"],
+                    "TRUTH.FN": fn,
+                    "QUERY.TOTAL": calls["TP"] + fp + calls["OUT"],
+                    "QUERY.TP": calls["TP"],
+                    "QUERY.FP": fp,
+                    "QUERY.UNK": calls["OUT"],
+                    "FP.gt": calls["FP_CA"],
+                    **{
+                        name: "" if value is None else f"{value:.6f}"
+                        for name, value in (
+                            ("METRIC.Precision", precision),
+                            ("METRIC.Recall", recall),
+                            ("METRIC.F1_Score", f1),
+                        )
+                    },
+                }
+            )
+    return rows
+
+
+def score_vcfeval(
+    plan: dict[str, Any],
+    fasta: Path,
+    assessed: Path,
+    bounded: list[Path],
+    strata: dict[str, Bed],
+    confidence: Bed,
+    coverage: dict[str, int],
+    out: Path,
+) -> None:
+    rtg, sdf, result = plan["rtg"] or "rtg", out / "reference.sdf", out / "vcfeval"
+    for stale in (sdf, result):
+        # RTG refuses existing output folders, so clear a failed attempt's.
+        if stale.exists():
+            shutil.rmtree(stale)
+    subprocess.run([rtg, "format", "-o", sdf, fasta], check=True)
+    command = [
+        rtg,
+        "vcfeval",
+        "--threads",
+        str(plan["threads"]),
+        "--template",
+        str(sdf),
+        "--evaluation-regions",
+        str(assessed),
+        "--output-mode",
+        "annotate",
+        "--no-roc",
+        "--baseline",
+        str(bounded[0]),
+        "--calls",
+        str(bounded[1]),
+        "--output",
+        str(result),
+    ]
+    print(json.dumps(command), flush=True)
+    subprocess.run(command, check=True)
+    shutil.rmtree(sdf)
+    truth = tally(result / "baseline.vcf.gz", "BASE", strata, confidence)
+    query = tally(result / "calls.vcf.gz", "CALL", strata, confidence)
+    (out / "vcfeval-status.json").write_text(
+        json.dumps({"truth": truth, "query": query}, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    rows = vcfeval_rows(truth, query, coverage)
+    if not any(row["Subset"] == "*" and row["TRUTH.TOTAL"] for row in rows):
+        raise ValueError("vcfeval found no PASS truth variants in the assessed scope")
+    write_metrics(out / "vcfeval.metrics.tsv", rows, coverage)
 
 
 def score(benchmark: Benchmark, plan: dict[str, Any], out: Path) -> None:
@@ -355,7 +584,7 @@ def score(benchmark: Benchmark, plan: dict[str, Any], out: Path) -> None:
     if not confidence:
         raise ValueError("No benchmark bases in the selected ploidy strata")
     check_query(query, scope, lengths)
-    if plan["regions"]:
+    if plan["regions"] or plan["comparator"] == "vcfeval":
         # Whole contigs retain coordinates but keep RTG's reference formatting small.
         with (out / "slice.fa").open("wb") as stream:
             subprocess.run(
@@ -373,11 +602,7 @@ def score(benchmark: Benchmark, plan: dict[str, Any], out: Path) -> None:
             check=True,
         )
         subprocess.run(["bcftools", "index", "-tf", vcf_slice], check=True)
-        subprocess.run(
-            ["bcftools", "norm", "-f", fasta, "-c", "e", vcf_slice],
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
+        check_ref_alleles(vcf_slice, fasta)
         bounded.append(vcf_slice)
     assessed = write_bed(out / "assessed.bed", confidence)
     coverage = {
@@ -403,6 +628,18 @@ def score(benchmark: Benchmark, plan: dict[str, Any], out: Path) -> None:
     (out / "query-ploidy.json").write_text(
         json.dumps(audit, indent=2) + "\n", encoding="utf-8"
     )
+    if plan["comparator"] == "vcfeval":
+        score_vcfeval(
+            plan,
+            fasta,
+            assessed,
+            bounded,
+            {**ploidy_beds, **strata},
+            confidence,
+            coverage,
+            out,
+        )
+        return
     prefix = out / "happy"
     command = [
         plan["happy"],
@@ -448,6 +685,7 @@ def qualify(args: argparse.Namespace, benchmark: Benchmark) -> None:
         "query": str(query),
         "query_sha256": query_sha256,
         "regions": args.region,
+        "comparator": args.comparator,
         "happy": args.happy,
         "rtg": args.rtg,
         "threads": args.threads,
@@ -462,8 +700,15 @@ def qualify(args: argparse.Namespace, benchmark: Benchmark) -> None:
                 sizing = json.loads(
                     (args.slice_from / "plan.json").read_text(encoding="utf-8")
                 )
-                for key in ("benchmark", "config_sha256", "caller", "happy", "rtg"):
-                    if plan[key] != sizing[key]:
+                for key in (
+                    "benchmark",
+                    "config_sha256",
+                    "caller",
+                    "comparator",
+                    "happy",
+                    "rtg",
+                ):
+                    if plan[key] != sizing.get(key):
                         raise ValueError(f"Sizing slice has a different {key}")
             receipt = root / "plan.json"
             if (
@@ -518,6 +763,12 @@ def main(argv: list[str] | None = None) -> int:
         "--slice-from",
         type=Path,
         help="Successful sizing run for this benchmark and caller",
+    )
+    run.add_argument(
+        "--comparator",
+        choices=("hap.py", "vcfeval"),
+        default="hap.py",
+        help="vcfeval runs RTG Tools directly, for hosts without a hap.py build",
     )
     run.add_argument("--happy", default="hap.py", help="hap.py executable")
     run.add_argument("--rtg", help="RTG executable, if not provided by hap.py")

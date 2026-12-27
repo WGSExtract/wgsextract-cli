@@ -16,7 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
+from tests.bootstrap_fixtures import (
+    fake_bootstrap_downloads as fake_bootstrap_downloads,
+)
 from wgsextract_cli import api
 from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core import config, execution_context
@@ -50,7 +52,7 @@ def _rows_by_key(stdout: str) -> dict[str, str]:
 
 
 def test_2753_bootstrap_ref_does_not_persist_config_without_opt_in(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_aadr_download: bytes
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_bootstrap_downloads: bytes
 ) -> None:
     legacy, workspace_config = _clear_default_configs()
     reflib = tmp_path / "one-off-reference"
@@ -67,7 +69,7 @@ def test_2753_bootstrap_ref_does_not_persist_config_without_opt_in(
 
 
 def test_2753_bootstrap_cli_ref_does_not_persist_config_without_opt_in(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_aadr_download: bytes
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_bootstrap_downloads: bytes
 ) -> None:
     legacy, workspace_config = _clear_default_configs()
     reflib = tmp_path / "cli-one-off-reference"
@@ -84,7 +86,7 @@ def test_2753_bootstrap_cli_ref_does_not_persist_config_without_opt_in(
 
 
 def test_2753_bootstrap_save_config_opt_in_persists_reference_library(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_aadr_download: bytes
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_bootstrap_downloads: bytes
 ) -> None:
     legacy, workspace_config = _clear_default_configs()
     reflib = tmp_path / "saved-reference"

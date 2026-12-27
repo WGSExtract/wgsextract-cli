@@ -252,7 +252,7 @@ def main() -> None:
                         check=True,
                     )
                 if previous_dir is not None:
-                    files = sorted(dest.glob("*.tfrecord*"))
+                    files = sorted(dest.glob("[!.]*.tfrecord*"))
                     assert len(files) == 3 * threads
                     with (dest / "equivalence.log").open("wb") as log:
                         for role in ("child", "parent1", "parent2"):

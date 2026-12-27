@@ -47,6 +47,11 @@ MIN_SHARE = 0.01
 _BLOCK_SIZE = 4096
 
 
+# Python 3.15's dataclasses resolve a field annotation's names; the alias keeps
+# numpy unloaded.
+type _Array = np.ndarray
+
+
 @dataclass(frozen=True)
 class Segment:
     chrom: int
@@ -60,9 +65,9 @@ class Segment:
 
 @dataclass(frozen=True)
 class Painting:
-    components: np.ndarray  # indices of the components used as states
+    components: _Array  # indices of the components used as states
     segments: list[Segment]
-    shares: np.ndarray  # (K,) painted share of each component, by length
+    shares: _Array  # (K,) painted share of each component, by length
     generations: float
     log_likelihood: float
     sites: int

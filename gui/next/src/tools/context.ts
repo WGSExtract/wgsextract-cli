@@ -94,7 +94,7 @@ const mixedInputs = new Set([
 ]);
 
 export function sourceFormats(op: string, field: string, slug?: string): readonly string[] {
-  if (op === "qc/segments" && ["input", "input2"].includes(field)) return ["VCF"];
+  if (op === "qc/segments" && ["input", "input2"].includes(field)) return ["VCF", ...kit];
   if (field === "input" || field === "vcf_input") {
     if (op === "vcf/compress") return ["VCF", "GVCF"];
     if (op === "vcf/convert") return ["GVCF"];
@@ -115,7 +115,8 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
   if (field !== "input" && field !== "inputs") return [];
   if (op === "consensus/hfasta") return [...alignmentOrVariants, ...cfasta];
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...cfasta];
-  if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report/make")
+  if (op === "lineage/y") return [...alignmentOrVariants, ...kit, ...cfasta];
+  if (op === "lineage/y-private" || op === "ancestry/relate" || op === "report/make")
     return [...alignmentOrVariants, ...cfasta];
   if (["consensus/mt", "call/mt", "reads/region", "reads/extract"].includes(op)) return [...alignment, ...cfasta];
   if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup/variant"].includes(op))

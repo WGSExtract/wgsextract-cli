@@ -130,14 +130,17 @@ _PASSING = (".", "PASS")
 REGIONS_VIEW = "regions"
 View = tuple[str, ancestry.Projection, list[ancestry_reference.Component]]
 _SLUG = re.compile(r"[^a-z0-9]+")
+# Python 3.15's dataclasses resolve a field annotation's names; the alias keeps
+# numpy unloaded.
+type _Array = np.ndarray
 
 
 @dataclass(frozen=True)
 class Genotypes:
     """The sample's data at the reference sites it covers."""
 
-    rows: np.ndarray  # rows of the reference arrays, in genome order
-    likelihoods: np.ndarray  # (n, 3)
+    rows: _Array  # rows of the reference arrays, in genome order
+    likelihoods: _Array  # (n, 3)
     build: str
     method: str
     sites_available: int  # reference sites on the input's build

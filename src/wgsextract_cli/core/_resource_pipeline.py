@@ -66,6 +66,8 @@ def estimate_resources(
     retire_fastqs: tuple[str, ...] = (),
     staged_workspace: str | None = None,
     reference_evidence: bool = False,
+    gvcf_contigs: dict[str, int] | None = None,
+    gvcf_workers: int = 0,
 ) -> PreflightEstimate:
     """Estimate a resolved command without creating files or running tools.
 
@@ -75,7 +77,9 @@ def estimate_resources(
     tools in this read-only API. ``reference_evidence`` adds the disk of
     ``call small``/``call small --variants indel``'s gVCF and its per-contig parts, GATK's gVCF
     and its partition copies, or DeepVariant's gVCF and the memory and work
-    it takes.
+    it takes. bcftools writes its gVCF in a second pass after the variants;
+    ``gvcf_contigs`` and ``gvcf_workers`` are that pass's resolved plan, and the
+    larger of the two passes sets the memory.
 
     ``reads`` counts individual reads, not pairs. Callers may provide a cheap
     FASTQ sample/indexed count. Otherwise disk uses a conservative byte-size
@@ -211,6 +215,9 @@ def estimate_resources(
             region=region,
             parallel=parallel,
             bcftools_contigs=bcftools_contigs,
+            gvcf_contigs=gvcf_contigs,
+            gvcf_workers=gvcf_workers,
+            available_memory=available_memory,
             alignment_header=alignment_header,
             disk_reads=disk_reads,
             reference_evidence=reference_evidence,

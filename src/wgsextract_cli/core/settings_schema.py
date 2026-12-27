@@ -555,7 +555,7 @@ class Settings:
     )
     deepvariant_native: str | None = setting(
         None,
-        "`call small --caller deepvariant` runs wgse-deepvariant (Apple Silicon, Linux x86-64, "
+        "`call small --caller deepvariant` runs wgse-deepvariant (Apple Silicon, Linux, "
         "Windows x64) when it is on PATH (auto, the default) or never (off)",
         choices=AUTO_OFF,
         fold_case=True,

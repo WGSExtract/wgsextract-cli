@@ -10,7 +10,7 @@
   import { text } from "../../strings.ts";
   import { healthTasks } from "../../tasks/health.svelte.ts";
   import { canStartTask, personTaskHref, topTasks } from "../../tasks/person.ts";
-  import type { TaskDefinition } from "../../tasks/registry.ts";
+  import { taskById, type TaskDefinition } from "../../tasks/registry.ts";
   import { taskHref, tasksHref, toolTaskHref } from "../../tasks/routes.ts";
   import { taskText } from "../../tasks/text.ts";
   import { derivedFiles, fileIssue, isCfasta, isMicroarray } from "./model.ts";
@@ -44,6 +44,13 @@
       .map((file) => (file.job ? jobs.get(file.job) : undefined))
       .find((job) => job?.op === "microarray/make" && job.status === "succeeded")
   );
+  const sharedDnaTask = taskById("shared-dna");
+  const sharedDnaLink = $derived.by(() => {
+    if (!sharedDnaTask || !sources.some((file) => canStartTask(sharedDnaTask, file))) return;
+    // A microarray file needs no marker panel, so it is the better default.
+    const files = microarraySources.length === 1 ? microarraySources : sources;
+    return personTaskHref(sharedDnaTask, person, files);
+  });
   const callsOnly = $derived(calls.length > 0 && !alignments.length && !cfastaSources.length);
   const cfastaOnly = $derived(cfastaSources.length > 0 && !alignments.length && !calls.length);
   const microarrayOnly = $derived(
@@ -64,7 +71,7 @@
   );
   const showAfterFix = $derived(blockedAlignment && (!transition || Boolean(exports)));
   const hasPrimaryRows = $derived(
-    Boolean(exports || microarrayOnly || cfastaSources.length || shortList.length || showAfterFix)
+    Boolean(exports || microarrayOnly || cfastaSources.length || shortList.length || sharedDnaLink || showAfterFix)
   );
 
   const href = (task: TaskDefinition) => personTaskHref(task, person, [...sources, ...reads], preferred);
@@ -199,6 +206,14 @@
           message("next.personTasks.cfastaPgs"),
           message("next.personTasks.cfastaPgsNote"),
           taskIconFor("pgs")
+        )}
+      {/if}
+      {#if sharedDnaLink}
+        {@render item(
+          sharedDnaLink,
+          message("next.personTasks.sharedDna"),
+          message("next.personTasks.sharedDnaNote"),
+          taskIconFor("shared-dna")
         )}
       {/if}
       {#if showAfterFix}

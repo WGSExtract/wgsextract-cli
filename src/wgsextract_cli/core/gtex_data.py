@@ -1,5 +1,7 @@
 """Install and open the pinned GRCh38 GTEx v10 eQTL tracks."""
 
+__lazy_modules__ = ["sqlite3"]
+
 import json
 import logging
 import math

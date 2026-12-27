@@ -9,11 +9,13 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract ancestry admixture --input 23andme_raw.txt",
     ),
     "ancestry relate": _h(
-        "relate.samples.tsv, relate.pairs.tsv, HTML and somalier/ sketches. "
+        "relate.samples.tsv, relate.pairs.tsv, HTML and somalier/ sketches; "
+        "--segments adds a segments_*/ folder with one folder per pair. "
         "See docs/relate.md.",
         "wgsextract ancestry relate me.cram",
         "wgsextract ancestry relate child.cram mother.cram father.cram --ped trio.ped",
         "wgsextract ancestry relate me.cram somalier/cousin.somalier --no-ancestry",
+        "wgsextract ancestry relate a.vcf.gz b.vcf.gz c.vcf.gz --segments --segment-sites panel.vcf.gz",
     ),
     "ancestry roh": _h(
         "<stem>.roh.tsv (runs), <stem>.roh.json (wgsextract.roh/1: evidence, "

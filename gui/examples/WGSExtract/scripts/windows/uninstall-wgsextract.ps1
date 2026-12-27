@@ -39,7 +39,7 @@ function Write-Failed([string]$Message) {
 # Any other error means the cleanup itself broke.
 function Write-RemovalError([string]$Message, $ErrorRecord) {
     $cause = $ErrorRecord.Exception.GetBaseException()
-    if ($cause -is [IO.IOException] -or $cause -is [UnauthorizedAccessException]) {
+    if ($cause -is [IO.IOException] -or $cause -is [IO.InvalidDataException] -or $cause -is [UnauthorizedAccessException]) {
         Write-Incomplete "${Message}: $ErrorRecord"
     } else {
         Write-Failed "${Message}: $ErrorRecord"
@@ -473,7 +473,17 @@ foreach ($runtime in $runtimes) {
     }
     $parent = Split-Path -Parent $runtime
     if ((Resolve-InstallPath -Path $parent) -and -not (Get-ChildItem -LiteralPath $parent -Force | Select-Object -First 1)) {
-        Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue
+        # Only the optional empty wrapper remains. Never recurse if it changes.
+        try {
+            if ([IO.Path]::DirectorySeparatorChar -eq "\") {
+                $wrapper = [WgsUninstallEntry]::OpenRoot($parent, $true)
+                try { $wrapper.Delete($true) } finally { $wrapper.Dispose() }
+            } else {
+                [IO.Directory]::Delete($parent)
+            }
+        } catch [IO.IOException], [IO.InvalidDataException], [UnauthorizedAccessException] {
+            Write-Incomplete "Kept ${parent}: $_"
+        }
     }
 }
 if ($script:incomplete) {

@@ -209,6 +209,12 @@ class AlignerCommand:
     def binary(self) -> str:
         return self.native.binary if self.native else self.tool
 
+    def sort_memory(self, requested: str) -> str:
+        """The sort memory per thread of a staged plan, else ``requested``."""
+        if self.staged and self.memory_decision:
+            return self.memory_decision.sort_memory_actual
+        return requested
+
     @property
     def engine(self) -> str:
         """The aligner that runs: ``tool``, or bwa-mem3 standing in for it."""
@@ -296,7 +302,7 @@ class AlignerCommand:
                     native_aligner_staged_memory_estimate_bytes=decision.staged_estimate_bytes
                 )
         if self.staged:
-            result.add_metrics(alignment_mode="staged_metal")
+            result.add_metrics(alignment_mode=f"staged_{self.backend}")
         if self.dense_sa:
             from wgsextract_cli.core.dense_suffix_array import interval_of
 

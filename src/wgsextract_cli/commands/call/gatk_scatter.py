@@ -1,5 +1,7 @@
 """Opt-in GATK scattering; process state and assembly can change genotypes."""
 
+__lazy_modules__ = ["psutil"]
+
 import json
 import logging
 import math

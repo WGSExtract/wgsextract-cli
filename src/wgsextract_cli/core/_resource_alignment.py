@@ -19,6 +19,7 @@ from ._resource_inputs import (
 )
 from ._resource_operation import DiskDemand, OperationEstimate
 from .alignment import memory as alignment_memory
+from .alignment.samtools_commands import SORT_OVERHEAD_BYTES
 from .ref_library.metadata_io import read_fai_lengths
 
 
@@ -222,7 +223,7 @@ def estimate_alignment(
                 for phase in staged_phases[1:]:
                     phase.append((path, "retired_fastqs", -Path(path).stat().st_size))
         notes.append(
-            "Staged Metal peaks are per phase, not concurrent sums: alignment "
+            "Staged alignment peaks are per phase, not concurrent sums: alignment "
             "has no samblaster/sort; compressed marked parts replace the raw BAM "
             "before final merge. Generated FASTQs retire after alignment unless kept. "
             f"Disk allows {raw_bytes_per_read}/115 bytes per short input read for "
@@ -347,7 +348,7 @@ def estimate_alignment(
 def estimate_sort(
     sort_memory: int, disk_reads: int | None, output_format: str
 ) -> OperationEstimate:
-    memory_components = {"sort": sort_memory, "overhead": GIB // 4}
+    memory_components = {"sort": sort_memory, "overhead": SORT_OVERHEAD_BYTES}
     output = (
         None
         if disk_reads is None

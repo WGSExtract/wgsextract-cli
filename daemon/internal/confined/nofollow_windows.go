@@ -445,19 +445,21 @@ func metaFromHandle(h syscall.Handle) (FileMeta, error) {
 
 	isReg, isDir, isSymlink, isOnlineOnly := classifyWindowsFileMeta(isDisk, attrs, reparseTag)
 	return FileMeta{
-		Dev:               dev,
-		Ino:               ino,
-		Ino128:            ino128,
-		Ino128Unavailable: ino128Unavailable,
-		Nlink:             uint64(byHandle.NumberOfLinks),
-		Size:              (int64(byHandle.FileSizeHigh) << 32) | int64(byHandle.FileSizeLow),
-		MtimeNs:           mtimeNs,
-		CtimeNs:           ctimeNs,
-		BirthTimeNs:       birthNs,
-		IsRegular:         isReg,
-		IsDir:             isDir,
-		IsSymlink:         isSymlink,
-		IsOnlineOnly:      isOnlineOnly,
+		Dev:                dev,
+		Ino:                ino,
+		Ino128:             ino128,
+		Ino128Unavailable:  ino128Unavailable,
+		Nlink:              uint64(byHandle.NumberOfLinks),
+		Size:               (int64(byHandle.FileSizeHigh) << 32) | int64(byHandle.FileSizeLow),
+		MtimeNs:            mtimeNs,
+		CtimeNs:            ctimeNs,
+		BirthTimeNs:        birthNs,
+		IsRegular:          isReg,
+		IsDir:              isDir,
+		IsSymlink:          isSymlink,
+		IsOnlineOnly:       isOnlineOnly,
+		IsCloudPlaceholder: isWindowsCloudReparseTag(reparseTag),
+		IsJunction:         reparseTag == winReparseTagMountPoint,
 	}, nil
 }
 

@@ -1,6 +1,42 @@
 # Native Linux ARM64 DeepVariant
 
-The CPU path uses a locally built **DeepVariant 1.10.0** image on Linux aarch64.
+`call small --caller deepvariant` can use either of two CPU builds of
+DeepVariant 1.10.0 on Linux ARM64. Both call only the default WGS model:
+
+| | [`wgse-deepvariant`](#native-build-without-docker) | [Docker image](#provision-dependencies-explicitly) |
+| --- | --- | --- |
+| Needs Docker | No | Yes |
+| Get it by | Building the package (not released yet) | Building the image, on a 64 GB computer |
+| Inference memory | About 1.4 GiB at batch 256 | About 26 GiB at batch 1024, 7.6 GiB at 256 |
+| Used when | It is installed with its weights | Otherwise |
+
+## Native build without Docker
+
+1. [Build the package](../native/deepvariant/README.md#linux-arm64-cpu-package)
+   (0.4.2 or later) and put `wgse-deepvariant` on `PATH`.
+2. Unpack the weights from a `linux-deepvariant` release and name their folder
+   in `config.toml`:
+
+   ```toml
+   deepvariant_weights = "/path/to/wgse-deepvariant-weights-1.10.0"
+   ```
+
+The next `call small --caller deepvariant` uses it instead of the image.
+WGS Extract never installs or downloads it. Each run checks the version and
+the SHA-256 of every weight file, and stops if one is wrong; it doesn't switch
+to the image. Without the package or the setting, the image is used. To use the
+image with both installed, set `deepvariant_native = "off"`.
+
+This build is **experimental**: on the whole HG002 genome its SNP and indel F1
+were 0.9964 and 0.9958 (GIAB v4.2.1, chromosomes 1–22), but the first two of
+its three stages ran in an earlier package, and its gVCF had more reference
+blocks than the Mac build's for
+[reasons not yet confirmed](../native/deepvariant/README.md). See
+[#3021 (native DeepVariant on Linux ARM64)](https://github.com/WGSExtract/wgsextract-cli/issues/3021).
+
+## Docker image
+
+The image is a locally built **DeepVariant 1.10.0** on Linux aarch64.
 Google's released image is x86-only; this is an unofficial native source build,
 not an official Google ARM distribution. No QEMU, x86 image, ONNX conversion,
 INT8 quantization or BF16 autoconfiguration is used.
@@ -19,7 +55,7 @@ bash packaging/deepvariant-arm64/build.sh out/deepvariant-arm64-build
 ```
 
 This creates and loads `localhost/wgsextract-deepvariant:1.10.0-arm64`, the
-Linux ARM64 default. The `localhost/` prefix prevents Docker Hub namespace
+default image on Linux ARM64. The `localhost/` prefix prevents Docker Hub namespace
 resolution; there is no published image to pull. One multi-stage Dockerfile
 uses its internal `builder` stage directly, including with buildx's
 docker-container driver, rather than resolving a builder tag from a registry.
@@ -40,7 +76,7 @@ wgsextract call small --caller deepvariant -i sample.bam --ref reference.fna -r 
 ```
 
 Both Docker's engine architecture and the image's `linux/arm64` metadata are
-validated before the caller prepares inputs. An arbitrary PATH launcher is not
+validated before the caller prepares inputs. A `run_deepvariant` on `PATH` is not
 used on ARM: its Python, native modules and child executables cannot be proved
 native from its shell-script architecture. The container entrypoint is explicitly
 overridden to `run_deepvariant`, preventing community auto-configuration scripts

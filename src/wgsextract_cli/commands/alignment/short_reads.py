@@ -129,7 +129,8 @@ def short_read_aligner(
             f"{needed / 1024**3:.1f} GiB of available RAM. Use --aligner bwa "
             "or lower --memory."
         )
-    elif fits:
+    elif fits and find_native_aligner("bwa", native_aligners, probe=True) is None:
+        # wgse-bwa is about as fast or faster, and keeps bwa's records.
         logging.info(
             "bwa-mem2 would align this about a third faster; "
             f"`wgsextract ref index --aligner bwa-mem2 --ref {ref}` sets it up."
@@ -153,12 +154,18 @@ def disk_fallback(
     staged: PreflightEstimate,
     workspace: Path,
     cpu_estimate: Callable[[], DiskFallback | None],
+    *,
+    ram_required: bool = True,
 ) -> DiskFallback | None:
-    """Keep the guarded plan unless a fresh direct run fits on every volume and in RAM."""
+    """Keep the guarded plan unless a fresh direct run fits on every volume and in RAM.
+    Without ``ram_required`` (staged compact bwa-mem3), low RAM only warns, as it
+    does for direct bwa when compact isn't installed."""
     if job.staging_disk_short or not any(
         row.resource == "disk" and row.status == "LOW" for row in staged.resources
     ):
         return None
+    if requested_aligner(job) == "bwa-mem3":
+        return None  # An explicit request doesn't change to bwa.
     # Leave checkpoint validation to the staged worker. Never bypass it
     # (including its refusal of stale or incomplete work) to save disk.
     if any((workspace / name).exists() for name in ("alignment.json", "parts.json")):
@@ -171,12 +178,13 @@ def disk_fallback(
         return None
     rows = [r for r in cpu.estimate.resources if r.resource in {"disk", "memory"}]
     if {r.resource for r in rows} != {"disk", "memory"} or any(
-        r.status != "OK" for r in rows
+        r.status != "OK" for r in rows if ram_required or r.resource == "disk"
     ):
         return None
     job.staging_disk_short = True
     logging.info(
-        "Not enough disk space for staged Metal alignment. The direct CPU plan fits."
+        "Not enough disk space for staged alignment. The direct CPU plan fits%s.",
+        "" if ram_required else " on disk",
     )
     return cpu
 
@@ -197,8 +205,11 @@ def short_read_command(
     or an Apple Silicon build in its place; native_short_read_aligner), and
     the sort memory per thread to use. Without ``announce``, a plan made
     before the alignment (realign's) logs less."""
+    requested = requested_aligner(job)
+    if job.staging_disk_short or (requested == "auto" and job.compact_checkpoint):
+        requested = "bwa"
     tool = short_read_aligner(
-        "bwa" if job.staging_disk_short else requested_aligner(job),
+        requested,
         ref,
         threads=threads,
         alignment_threads=str(stage_thread_plan(job.threads).alignment),
@@ -409,8 +420,9 @@ def native_short_read_aligner(
     if stand_in is not None:
         if announce:
             dense_suffix_array.other_aligner(stand_in.binary, enabled=dense)
-            stand_in.announce()
-        return stand_in, memory
+            if not stand_in.staged:
+                stand_in.announce()
+        return stand_in, stand_in.sort_memory(memory)
     native = find_native_aligner(tool, job.native_aligners)
     if tool != "bwa":
         if announce:
@@ -545,16 +557,8 @@ def _bwa_gpu_fit(
         gpu_estimate, gpu_commit = needed(candidates[-1])
         staged_estimate = None
         if native.gpu == "metal" and samblaster and not job.staging_disk_short:
-            chunk_memory = "2G" if _automatic_sort_memory(job) else memory
-            chunk_amount, chunk_unit = parse_memory(chunk_memory)
-            if chunk_amount * (1024 if chunk_unit == "G" else 1) > 2048:
-                chunk_memory = "2G"
-            chunk_amount, chunk_unit = parse_memory(chunk_memory)
-            chunk_mib = chunk_amount * (1024 if chunk_unit == "G" else 1)
-            chunk_candidates = [chunk_memory] + [
-                f"{step}M" for step in (1024, 512, 256) if step < chunk_mib
-            ]
-            for chunk_memory in chunk_candidates:
+            chunk_memory = memory
+            for chunk_memory in _staged_sort_memories(job, memory):
                 staged_estimate = (
                     estimate_mapping_memory(
                         ref,
@@ -688,6 +692,14 @@ def _bwa_gpu_fit(
     return aligner, memory
 
 
+def _staged_sort_memories(job: AlignJob, memory: str) -> list[str]:
+    """Sort memory per thread to try for staged alignment, largest first."""
+    amount, unit = parse_memory("2G" if _automatic_sort_memory(job) else memory)
+    mib = amount * (1024 if unit == "G" else 1)
+    first = "2G" if mib >= 2048 else memory
+    return [first] + [f"{step}M" for step in (1024, 512, 256) if step < min(mib, 2048)]
+
+
 def _gpu_name(native: NativeAligner) -> str:
     return "CUDA" if native.gpu == "cuda" else "Metal"
 
@@ -791,8 +803,12 @@ def fit_mem3(
     tool = aligner.tool
     explicit = tool == "bwa-mem3"
     compact_only = aligner.memory_model == "bwa-mem3-compact"
+    compat_bwa = aligner.bwa_mem3_mode == "compat=bwa-mem"
+    can_stage = samblaster and not job.staging_disk_short and not windows_mem3()
 
-    def needed(engine: str, gpu_bytes: int = 0) -> int:
+    def needed(
+        engine: str, gpu_bytes: int = 0, *, sort: str = memory, staged: bool = False
+    ) -> int:
         estimate = estimate_mapping_memory(
             ref,
             engine,
@@ -800,14 +816,26 @@ def fit_mem3(
             alignment_threads=str(
                 stage_thread_plan(job.threads, metal=bool(gpu_bytes)).alignment
             ),
-            memory=memory,
+            memory=sort,
             samblaster=samblaster,
             reads=reads,
             platform=job.platform,
             read_length=read_length,
             gpu_bytes=gpu_bytes,
+            staged=staged,
         )
         return estimate.total + additional_ram_bytes
+
+    def staged_plan(compact: NativeAligner, sort: str, size: int) -> AlignerCommand:
+        return AlignerCommand(
+            tool,
+            compact,
+            options=aligner.options,
+            staged=True,
+            memory_decision=NativeMemoryDecision(
+                "memory_budget_compact_staged", size, limit, memory, sort, size
+            ),
+        )
 
     stand_in = needed("bwa-mem3", aligner_gpu_bytes(aligner, ref, reads))
     budget = _gpu_budget(additional_ram_bytes)
@@ -821,6 +849,18 @@ def fit_mem3(
     else:
         limit = max(budget, needed(bwa_mem2_memory_model(job.native_aligners)))
         room = f"the {budget / 1024**3:.1f} GiB of RAM it can use"
+    if can_stage and compat_bwa and job.compact_checkpoint:
+        saved = (
+            aligner.native if compact_only else find_compact_mem3(job.native_aligners)
+        )
+        if saved is not None:
+            if additional_ram_bytes:
+                raise StreamingMemoryUnavailable(
+                    "Resuming saved compact bwa-mem3 work needs extracted FASTQs"
+                )
+            sort = job.compact_checkpoint
+            size = needed("bwa-mem3-compact", sort=sort, staged=True)
+            return staged_plan(saved, sort, size)
     if compact_only and stand_in <= limit:
         if explicit:
             raise UsageError(
@@ -831,7 +871,7 @@ def fit_mem3(
     if stand_in <= limit:
         return aligner
     compact = None
-    if aligner.bwa_mem3_mode == "compat=bwa-mem":
+    if compat_bwa:
         compact = (
             aligner.native if compact_only else find_compact_mem3(job.native_aligners)
         )
@@ -849,10 +889,31 @@ def fit_mem3(
                 limit / 1024**3,
             )
             return AlignerCommand(tool, compact, options=aligner.options)
+        separate = ""
+        # Realign extracts FASTQs before staging: a collate bucket beside the
+        # mapper would raise the peak that staging lowers. Keep the measured
+        # Metal plan where wgse-bwa has one.
+        if can_stage and not additional_ram_bytes and (explicit or not _has_metal(job)):
+            staged_size = 0
+            for sort in _staged_sort_memories(job, memory):
+                staged_size = needed("bwa-mem3-compact", sort=sort, staged=True)
+                if staged_size <= limit:
+                    logging.info(
+                        "Using %s in stages: aligning first, then marking "
+                        "duplicates and sorting, needs %.2f GiB instead of %.2f GiB, "
+                        "with %.2f GiB available. It also needs more temporary "
+                        "disk space.",
+                        compact.binary,
+                        staged_size / 1024**3,
+                        size / 1024**3,
+                        limit / 1024**3,
+                    )
+                    return staged_plan(compact, sort, staged_size)
+            separate = f" ({staged_size / 1024**3:.2f} GiB in stages)"
         if explicit:
             message = (
                 f"Even compact bwa-mem3 needs {size / 1024**3:.2f} GiB "
-                f"including sorting, with {limit / 1024**3:.2f} GiB available. "
+                f"including sorting{separate}, with {limit / 1024**3:.2f} GiB available. "
                 "Lower --threads or --memory, or use --aligner bwa."
             )
             if additional_ram_bytes:
@@ -866,6 +927,11 @@ def fit_mem3(
         f"{room}."
     )
     return None
+
+
+def _has_metal(job: AlignJob) -> bool:
+    native = find_native_aligner("bwa", job.native_aligners, probe=True)
+    return native is not None and native.gpu == "metal"
 
 
 def bwa_mem2_memory_model(native_aligners: str | None) -> str:

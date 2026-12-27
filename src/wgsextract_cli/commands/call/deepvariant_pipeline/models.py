@@ -69,7 +69,9 @@ _ARM64_SETUP = (
     "packaging/deepvariant-arm64/build.sh (on a Mac, build it there and move "
     "it with docker save / docker load; see docs/deepvariant-arm64.md); "
     "set deepvariant_image in config.toml if you "
-    "use another local tag. Dependencies and images must already be installed. "
+    "use another local tag. Or, without Docker, install wgse-deepvariant and set "
+    "deepvariant_weights (native/deepvariant/README.md). "
+    "Dependencies and images must already be installed. "
     "Google's x86 image, emulation and unaudited PATH launchers are not supported."
 )
 _ARM64_ALTERNATIVES = (
