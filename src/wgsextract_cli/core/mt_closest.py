@@ -6,7 +6,8 @@ Method: filter, then exact WFA on every distinct record, then parallel.
    sample's uncalled and mixed sites and each record's own uncalled
    positions. Multi-base substitutions are split per base. Every
    substitution at an excluded position, and every indel touching one under
-   any equivalent placement, is dropped from both sides.
+   any equivalent placement, is dropped from both sides. So is every indel
+   of a kind the sample's caller doesn't look for.
 2. The remaining events are applied to the bundled rCRS and the two full
    sequences are aligned with an exact gap-affine wavefront alignment.
 3. Distance counts one per substitution and one per gap run, from the
@@ -72,6 +73,12 @@ class MtSampleEventConflictError(ValueError):
     """Separate sample calls normalize to the same or overlapping events."""
 
 
+IndelKind = Literal["insertion", "deletion"]
+INDEL_KINDS: frozenset[IndelKind] = frozenset({"insertion", "deletion"})
+# ``lineage mt`` runs mutserve with --deletions, not its beta --insertions.
+MUTSERVE_UNASSESSED: frozenset[IndelKind] = frozenset({"insertion"})
+
+
 @dataclass(frozen=True)
 class MtMixedSite:
     """A heteroplasmic or mixed sample call, listed but not ranked."""
@@ -79,7 +86,8 @@ class MtMixedSite:
     position: int
     ref: str
     alt: str
-    allele_fraction: float
+    # None when a VCF or consensus gives a mixed genotype but no fraction.
+    allele_fraction: float | None
 
 
 @dataclass(frozen=True)
@@ -89,6 +97,8 @@ class MtSampleHaplotype:
     variants: tuple[MtVariant, ...]
     callable_positions: frozenset[int]
     mixed_sites: tuple[MtMixedSite, ...] = ()
+    # Indels the caller never looked for: their absence isn't evidence.
+    unassessed: frozenset[IndelKind] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -518,15 +528,24 @@ def require_enough_evidence(sample: MtSampleHaplotype) -> float:
     return callable_positions / unmasked
 
 
+def _indel_kind(variant: MtVariant) -> IndelKind | None:
+    if len(variant.ref) == len(variant.alt):
+        return None
+    return "insertion" if len(variant.alt) > len(variant.ref) else "deletion"
+
+
 def _filtered(
     reference: str,
     variants: Sequence[MtVariant],
     compared: frozenset[int],
     uncalled: frozenset[int],
     footprints: dict[MtVariant, frozenset[int]],
+    unassessed: frozenset[IndelKind],
 ) -> tuple[MtVariant, ...]:
     kept = []
     for variant in variants:
+        if _indel_kind(variant) in unassessed:
+            continue
         footprint = footprints.get(variant)
         if footprint is None:
             footprint = footprints[variant] = _event_footprint(reference, variant)
@@ -685,13 +704,21 @@ def rank_closest(
     for record in published:
         uncalled = record.uncalled_positions
         key = (
-            _filtered(reference, sample_events, compared, uncalled, footprints),
+            _filtered(
+                reference,
+                sample_events,
+                compared,
+                uncalled,
+                footprints,
+                sample.unassessed,
+            ),
             _filtered(
                 reference,
                 _check_events(record.variants),
                 compared,
                 uncalled,
                 footprints,
+                sample.unassessed,
             ),
         )
         groups.setdefault(key, []).append(record)
@@ -727,35 +754,56 @@ def sample_from_evidence(evidence: Evidence) -> MtSampleHaplotype:
     ``SUPPORTED_LEVEL`` up to it, a mixed site; below it, not a difference.
     Calls failing mutserve's filter, without a level, or rejected by
     normalization make their positions uncalled rather than reference.
+    Insertions are unassessed, so none counts as a difference.
     """
     callable_positions = {
         position
         for position, reads in evidence.reads.items()
         if reads.depth >= MIN_DEPTH
     }
-    variants: list[tuple[MtVariant, int]] = []
+    events: list[tuple[int, str, str]] = []
     mixed: list[MtMixedSite] = []
     for position, calls in sorted(evidence.calls.items()):
         for call in calls:
-            footprint = range(position, position + len(call.ref))
             if not call.passed or call.level is None:
-                callable_positions.difference_update(footprint)
+                callable_positions.difference_update(
+                    range(position, position + len(call.ref))
+                )
             elif call.level >= HOMOPLASMIC_LEVEL:
-                try:
-                    variants.append(
-                        (normalize_variant(position, call.ref, call.alt), position)
-                    )
-                except MtPlaceholderVariantError:
-                    continue
-                except ValueError:
-                    callable_positions.difference_update(footprint)
+                events.append((position, call.ref, call.alt))
             elif call.level >= SUPPORTED_LEVEL:
                 mixed.append(MtMixedSite(position, call.ref, call.alt, call.level))
+    return assemble_sample(
+        callable_positions, events, mixed, "mutserve", MUTSERVE_UNASSESSED
+    )
+
+
+def assemble_sample(
+    callable_positions: Iterable[int],
+    events: Iterable[tuple[int, str, str]],
+    mixed: Iterable[MtMixedSite],
+    source: str,
+    unassessed: frozenset[IndelKind] = frozenset(),
+) -> MtSampleHaplotype:
+    """A ranking input from homoplasmic VCF-style ``events`` on the rCRS.
+
+    An event normalization rejects makes its positions uncalled; ``source``
+    names the caller when two events can't both be kept.
+    """
+    evidence = set(callable_positions)
+    variants: list[tuple[MtVariant, int]] = []
+    for position, ref, alt in events:
+        try:
+            variants.append((normalize_variant(position, ref, alt), position))
+        except MtPlaceholderVariantError:
+            continue
+        except ValueError:
+            evidence.difference_update(range(position, position + len(ref)))
     variants.sort()
     for (previous, previous_call), (current, current_call) in pairwise(variants):
         if current.position <= _event_span(previous)[1]:
             raise MtSampleEventConflictError(
-                f"mutserve calls at {previous_call} and {current_call} normalize to "
+                f"{source} calls at {previous_call} and {current_call} normalize to "
                 f"the same or overlapping rCRS events ({previous.position} "
                 f"{previous.ref}>{previous.alt}, {current.position} "
                 f"{current.ref}>{current.alt}); the sample's haplotype can't be "
@@ -763,6 +811,7 @@ def sample_from_evidence(evidence: Evidence) -> MtSampleHaplotype:
             )
     return MtSampleHaplotype(
         tuple(variant for variant, _ in variants),
-        frozenset(callable_positions),
+        frozenset(evidence),
         tuple(mixed),
+        unassessed,
     )

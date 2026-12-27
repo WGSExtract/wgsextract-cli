@@ -1685,7 +1685,7 @@
 "options.cli.value.yfull-mtree-rcrs.title" = "YFull MTree"  # i18n-ignore
 "options.cli.value.yfull-mtree-rcrs.tooltip" = "YFull MTree é sempre incluído em toda análise de haplogrupo de DNAmt."  # i18n-source-hash:6a93b20c
 "controls.cli.haplogrep_closest.label" = "Mitogenomas publicados mais próximos"  # i18n-source-hash:02fa67b6
-"controls.cli.haplogrep_closest.tooltip" = "Classifica os N mitogenomas publicados mais próximos na Tabela S4 do mitoLEAF (padrão 10; requer verificação de contaminação em BAM/CRAM)."  # i18n-source-hash:af52782b
+"controls.cli.haplogrep_closest.tooltip" = "Classifica os N mitogenomas publicados mais próximos na Tabela S4 do mitoLEAF (padrão 10; BAM/CRAM requer verificação de contaminação, VCF precisa de chamadas em todas as posições)."  # i18n-source-hash:b79ccd36
 "actions.library.yleaf-tables-install.tooltip" = "Baixar e verificar todas as árvores Y-DNA do Yleaf (YFull, FamilyTreeDNA, ISOGG) com suas tabelas de predição e marcadores para todas as versões (~170 MB) nos dados de referência."  # i18n-source-hash:e677bd2e
 "actions.library.yleaf-tables-delete.tooltip" = "Excluir todas as árvores e tabelas Y-DNA do Yleaf instaladas dos dados de referência."  # i18n-source-hash:ebca7f28
 "actions.library.yleaf-tables-delete.confirm.title" = "Excluir tabelas Y-DNA do Yleaf?"  # i18n-source-hash:d40c68b9

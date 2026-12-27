@@ -194,6 +194,21 @@ def test_sample_from_mutserve_evidence_uses_depth_and_levels() -> None:
     assert built.callable_positions == frozenset(range(1, 2000)) - {200, 1000}
 
 
+def test_insertions_mutserve_does_not_look_for_are_not_differences() -> None:
+    from wgsextract_cli.core.mt_closest import sample_from_evidence
+    from wgsextract_cli.core.mt_heteroplasmy import Evidence, Reads
+
+    covered = Reads("A", 100, 100, {}, {})
+    built = sample_from_evidence(Evidence({}, dict.fromkeys(ALL_POSITIONS, covered)))
+    report = rank_closest(
+        built, [record("INSERTED", "315.1C"), record("DELETED", "5752del")]
+    )
+    assert [(m.accession, m.distance) for m in report.matches] == [
+        ("INSERTED", 0),
+        ("DELETED", 1),
+    ]
+
+
 def test_lineage_closest_writes_ranking_and_skipped_records(
     tmp_path, monkeypatch
 ) -> None:

@@ -30,5 +30,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract lineage mt --input sample.cram",
         "wgsextract lineage mt --input sample.cram --contamination",
         "wgsextract lineage mt --input sample.vcf.gz --tree mitotree-rcrs",
+        "wgsextract lineage mt --input sample.g.vcf.gz --closest 5",
     ),
 }
