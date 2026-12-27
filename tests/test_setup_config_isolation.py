@@ -68,6 +68,8 @@ def prepare(tmp_path: Path, shell: str) -> tuple[list[str], dict[str, str], Path
         bundle.writestr("source/pixi.toml", '[workspace]\nversion = "0.0.0"\n')
         bundle.writestr(
             "source/install_windows.bat",
+            # On ARM64, Setup first asks the installer whether it can install there.
+            '@if "%~1"=="--dry-run" exit /b 0\r\n'
             f'@"{sys.executable}" "{writer}"\r\n@exit /b %errorlevel%\r\n',
         )
     env = {
@@ -153,6 +155,28 @@ def test_setup_config_normal_end(tmp_path: Path, shell: str, state: str) -> None
     finally:
         if config.exists():
             config.chmod(stat.S_IWRITE | stat.S_IREAD)
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_2951_refused_arm64_setup_leaves_no_shared_folders(
+    tmp_path: Path, shell: str
+) -> None:
+    command, env, config = prepare(tmp_path, shell)
+    with zipfile.ZipFile(tmp_path / "source.zip", "w") as bundle:
+        bundle.writestr("source/pixi.toml", '[workspace]\nversion = "0.0.0"\n')
+        bundle.write(ROOT / "install_windows.bat", "source/install_windows.bat")
+    env["PROCESSOR_ARCHITECTURE"] = "ARM64"
+    del env["PIXI"]
+    # No Pixi here, but install_windows.bat needs Windows PowerShell.
+    system = Path(env["SYSTEMROOT"]) / "System32"
+    env["PATH"] = os.pathsep.join((str(system), str(system / "WindowsPowerShell/v1.0")))
+    result = run_setup(command, env)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Native Windows ARM64 (win-arm64) is not yet qualified." in result.stdout
+    assert not Path(env["PIXI_HOME"]).exists()
+    assert not Path(env["WGSEXTRACT_PIXI_BASE_DIR"]).exists()
+    assert not (tmp_path / "runtime/app").exists()
+    assert config.read_bytes() == ORIGINAL
 
 
 @pytest.mark.parametrize("shell", SHELLS)

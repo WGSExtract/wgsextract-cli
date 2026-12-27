@@ -99,6 +99,23 @@ workspace files, a user file under the install folder, and a differently named
 product survive. The script refuses to overwrite an existing install or its
 app data in this mode and leaves the results in place for inspection.
 
+The ARM64 installer isn't published. To build it natively on GitHub's
+`windows-11-arm` runner and run the same checks, start the workflow by hand:
+
+```
+gh workflow run gui-tauri-installer.yml --ref BRANCH -f arm64=true
+```
+
+This run replaces the x64 one, never counts for a release, and skips the upgrade
+from 0.14, which was x64 only. It passes two more switches to the script.
+`-NativeArm64` checks that every installed program except the uninstaller, and the
+running app, daemon and WebView2, are ARM64. NSIS has no ARM64 build, so the
+installer and uninstaller are 32-bit x86 programs on every Windows.
+`-ExpectCliRefused` checks that setup stops at the CLI installer's refusal and
+leaves nothing behind. When the CLI installs on Windows ARM64
+([#2950](https://github.com/WGSExtract/wgsextract-cli/issues/2950)) this check
+fails; remove the switch then, so the run tests the full setup.
+
 Window close must stop both the app and all matched app processes within
 `-ShutdownTimeoutSeconds` (30 seconds by default). The harness waits for
 asynchronous descendant cleanup without killing or ignoring survivors; it logs
