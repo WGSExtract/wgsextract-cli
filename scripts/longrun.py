@@ -1,4 +1,8 @@
-"""Local, resumable benchmark drivers for Linux and macOS. See developer_setup.md."""
+"""Local, resumable benchmark drivers for Linux and macOS.
+
+For timed comparisons, size an outer agent-coord run --exclusive-lock bench
+--headroom N lease from the slice. See docs/developer_setup.md#timing-leases.
+"""
 
 from __future__ import annotations
 

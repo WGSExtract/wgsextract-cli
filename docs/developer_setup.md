@@ -250,7 +250,8 @@ with LongRun(root, name="bench-123", target="wgsextract-cli") as run:
   waste the wait. Slices recorded without `peak_tree_rss_kib` must be
   rerun to size a lease.
 - **Reserve resources and exercise the alert.** Launch heavy work with
-  `agent-coord run` and size the lease from the slice. If the driver
+  `agent-coord run` and size the lease from the slice. For timed comparisons
+  use a [named benchmark lock](#timing-leases). If the driver
   has already started outside a lease and needs registering, call
   `run.hold("--cores", "2", "--mem", "4G")` inside the context; it
   registers `driver.pid` with the coordinator but does not cap or
@@ -1116,7 +1117,14 @@ PR lint checks all test changes in the PR. If the hook cannot find
 Two standalone helpers live under `scripts/` for local, on-demand checks only (never collected by pytest or run in PR CI):
 
 - `python scripts/fuzz_parsers.py --iterations 1000 --seed 1` runs seeded random, bit-flip, truncation, and splice mutations against the custom cFASTA, microarray, BGZF/header, HTTP framing, and My Genomes catalog parsers, reporting unexpected crashes, timeouts, or memory spikes with a hex reproducer.
-- `python scripts/bench_pair.py --cmd-a "..." --cmd-b "..." --rounds 2` (or `--ref-a`/`--ref-b` or `--worktree-a`/`--worktree-b` with `--cmd`, plus optional `--lease` for `agent-coord run`) runs paired ABBA side-by-side timings and prints per-run times, paired ratios, medians, min/max, and speedup as a Markdown table.
+- `python scripts/bench_pair.py --cmd-a "..." --cmd-b "..." --rounds 2` (or
+  `--ref-a`/`--ref-b` or `--worktree-a`/`--worktree-b` with `--cmd`) runs paired
+  ABBA timings and prints per-run times, paired ratios, medians, min/max, and
+  speedup as a Markdown table. Use one [timing lease](#timing-leases) around
+  the comparison. If each timed command needs its own lease, pass
+  `--lease --lease-arg=--exclusive-lock --lease-arg=bench --lease-arg=--headroom --lease-arg=2`
+  to the script and set `--lease-cores` and `--lease-mem` from measurements.
+  Don't combine `--lease` with an outer lease.
 
 ## Make a change with an AI agent
 
@@ -1401,6 +1409,35 @@ These are starting sizes; give larger selections or builds room based on their
 own peaks. Native certification has platform-specific requirements. Run
 [`just certify --preflight` with the intended layer flags](ci_routing.md#certifying-a-pr)
 before requesting a local certification lease.
+
+#### Timing leases
+
+Use `--exclusive-lock bench` to keep local timing runs apart and `--headroom N`
+to keep N extra cores unclaimed. Other jobs can still use the remaining
+capacity. For example, for a comparison measured to use two cores and fit in
+2 GiB:
+
+```sh
+agent-coord run --cores 2 --mem 2G --exclusive-lock bench --headroom 2 \
+  --label bench-pair -- pixi run --locked -e dev python scripts/bench_pair.py \
+    --cmd-a "..." --cmd-b "..." --rounds 2
+```
+
+Set the tool's thread limit to match the core claim. Use a representative slice
+or `agent-coord history --peaks LABEL` to size cores and memory for the actual
+workload. Start with two unclaimed cores as a buffer. When choosing a shared
+host, leave room outside both the claim and its headroom for ordinary jobs:
+the median ordinary job blocked by whole-machine benchmarks in the December
+2026 [compute audit (#3112)](https://github.com/WGSExtract/wgsextract-cli/issues/3112)
+requested two cores.
+
+Keep the rounds of one comparison together and schedule longer campaigns for
+quiet hours. Compare paired ratios and spread against a quiet run before relying
+on a small difference: the lock does not isolate memory bandwidth, disk, or
+work outside the coordinator. Adjust headroom or rerun on a quiet host if
+concurrent work changes the conclusion. Reserve whole-machine isolation for
+results that need it, such as final measurements of whole-system power, and
+record why.
 
 ### Agent handoffs
 

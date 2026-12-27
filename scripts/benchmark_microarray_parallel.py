@@ -1,7 +1,8 @@
 """Time serial/parallel microarray runs and compare final exports (Linux).
 
-Run inside an agent-coord exclusive lease. Inputs must be a real multi-contig
-alignment with matching FASTA and target table; --region deliberately is absent.
+Wrap the whole comparison in an agent-coord run --exclusive-lock bench
+--headroom 2 lease sized from a trial run. Inputs must be a real multi-contig
+alignment with matching FASTA and target table; omit --region.
 """
 
 import argparse
