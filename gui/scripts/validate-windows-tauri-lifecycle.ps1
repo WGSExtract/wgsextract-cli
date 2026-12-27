@@ -984,12 +984,12 @@ if ($InstallScope -eq "AllUsers" -and -not (Test-RunningElevated)) {
 if ($ReplaceCurrentUserInstall -and $InstallScope -ne "AllUsers") {
     throw "-ReplaceCurrentUserInstall needs -InstallScope AllUsers."
 }
-if ($ExpectCliRefused -and ($SkipSetup -or $DriveUI -or $ReplaceCurrentUserInstall)) {
-    throw "-ExpectCliRefused checks this app's own Setup; don't pass -SkipSetup, -DriveUI or -ReplaceCurrentUserInstall."
+if ($ExpectCliRefused -and ($SkipSetup -or $DriveUI -or $ReplaceCurrentUserInstall -or $LegacyUninstallResidue)) {
+    throw "-ExpectCliRefused checks this app's own Setup; don't pass -SkipSetup, -DriveUI, -ReplaceCurrentUserInstall or -LegacyUninstallResidue."
 }
 if ($LegacyUninstallResidue) {
-    if ($InstallScope -ne "CurrentUser" -or $ReplaceCurrentUserInstall -or $KeepInstalled -or $DriveUI) {
-        throw "-LegacyUninstallResidue needs -InstallScope CurrentUser and runs only the installer and uninstaller."
+    if ($InstallScope -ne "CurrentUser" -or $ReplaceCurrentUserInstall -or $KeepInstalled -or $DriveUI -or $NativeArm64) {
+        throw "-LegacyUninstallResidue needs -InstallScope CurrentUser and runs only the installer and uninstaller; don't pass -ReplaceCurrentUserInstall, -KeepInstalled, -DriveUI or -NativeArm64."
     }
     $WorkspaceDirectory = Join-Path $LogDirectory "legacy-users-workspace"
     . (Join-Path $PSScriptRoot "windows-legacy-uninstall-residue.ps1")

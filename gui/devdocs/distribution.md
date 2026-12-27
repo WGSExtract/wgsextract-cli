@@ -97,7 +97,9 @@ It checks the install-location and uninstall records, shortcuts, old app-data
 folder, and both managed runtime layouts. It also checks that user settings,
 workspace files, a user file under the install folder, and a differently named
 product survive. The script refuses to overwrite an existing install or its
-app data in this mode and leaves the results in place for inspection.
+app data in this mode and leaves the results in place for inspection. It
+never launches the app or runs setup, so it rejects `-NativeArm64` and
+`-ExpectCliRefused`.
 
 The ARM64 installer isn't published. To build it natively on GitHub's
 `windows-11-arm` runner and run the same checks, start the workflow by hand:
