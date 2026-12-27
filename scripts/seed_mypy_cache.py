@@ -8,6 +8,7 @@ so the copy forgets the times and mypy hashes each source once.
 
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 import subprocess
@@ -98,6 +99,17 @@ def _forget_times(database: sqlite3.Connection) -> None:
         buffer = WriteBuffer()
         meta.write(buffer)
         updated.append((header + buffer.getvalue(), path))
+    # Records written with --no-fixed-format-cache; "@" names are not modules.
+    rows = database.execute(
+        "SELECT path, data FROM files2"
+        " WHERE path LIKE '%.meta.json' AND path NOT LIKE '@%'"
+    ).fetchall()
+    for path, data in rows:
+        record = json.loads(data)
+        if not isinstance(record, dict) or record.get("version_id") != __version__:
+            raise Unusable("written by another mypy version")
+        record["mtime"] = -1
+        updated.append((json.dumps(record).encode(), path))
     database.executemany("UPDATE files2 SET data = ? WHERE path = ?", updated)
     database.commit()
 

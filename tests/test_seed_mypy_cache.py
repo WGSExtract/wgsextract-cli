@@ -26,7 +26,7 @@ def _git(root: Path, *args: str) -> None:
     )
 
 
-def _mypy(root: Path) -> tuple[int, str]:
+def _mypy(root: Path, *options: str) -> tuple[int, str]:
     result = subprocess.run(
         [
             sys.executable,
@@ -37,6 +37,7 @@ def _mypy(root: Path) -> tuple[int, str]:
             "--cache-dir",
             f".mypy_cache/{PLATFORM}",
             "-v",
+            *options,
         ],
         cwd=root,
         capture_output=True,
@@ -67,27 +68,31 @@ def worktrees(tmp_path: Path) -> tuple[Path, Path]:
     return main, linked
 
 
+@pytest.mark.parametrize("options", [(), ("--no-fixed-format-cache",)])
 def test_3112_seeded_cache_is_reused_but_never_hides_an_edit(
-    worktrees: tuple[Path, Path],
+    worktrees: tuple[Path, Path], options: tuple[str, ...]
 ) -> None:
     main, linked = worktrees
+    if options:
+        shutil.rmtree(main / ".mypy_cache")
+        assert _mypy(main, *options)[0] == 0
     # An edit that mypy's size and modification-time shortcut can't see.
     (linked / "value.py").write_text("VALUE: str = ''\n", encoding="utf-8")
     before = (main / "value.py").stat()
     os.utime(linked / "value.py", ns=(before.st_atime_ns, before.st_mtime_ns))
     assert (linked / "value.py").stat().st_size == before.st_size
     shutil.copytree(main / ".mypy_cache", linked / ".mypy_cache")
-    assert _mypy(linked)[0] == 0, "a plain copy no longer hides the edit"
+    assert _mypy(linked, *options)[0] == 0, "a plain copy no longer hides the edit"
     shutil.rmtree(linked / ".mypy_cache")
 
     assert seed(linked, [PLATFORM]) == main.resolve()
-    code, output = _mypy(linked)
+    code, output = _mypy(linked, *options)
     assert code == 1
     assert "reader.py:3: error: Incompatible types in assignment" in output
     assert "Metadata fresh for builtins" in output or (
         "Updating mtime for builtins" in output
     )
-    assert _mypy(main)[0] == 0
+    assert _mypy(main, *options)[0] == 0
 
 
 def test_3112_seeding_keeps_an_existing_cache_and_skips_other_settings(
