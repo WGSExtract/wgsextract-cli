@@ -147,6 +147,12 @@ function Get-SetupChildKind($Child, [string]$Kind, [string]$InstallRoot) {
             if (-not $dir -and $name -eq "tool-versions.json" -and
                 (Test-CliRecord $Child "wgsextract.tool-versions/1")) { return "file" }
             if ($dir -and $name -eq "card-locks") { return "cardLocks" }
+            if ($dir -and $name -in "minimap2", "normalized-queries") { return "cliStamps" }
+        }
+        # Checks the CLI has already made: minimap2_index.py and annotate/matching.py.
+        "cliStamps" {
+            if (-not $dir -and (($name -cmatch '^[0-9a-f]{64}\.verified$' -and $Child.Length -eq 32) -or
+                ($name -cmatch '^[0-9a-f]{64}\.ok$' -and $Child.Length -eq 0))) { return "file" }
         }
         # result_card.py locks each result card by a hash of its path.
         "cardLocks" {

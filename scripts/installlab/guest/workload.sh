@@ -62,6 +62,14 @@ step microarray  "$WGSE" microarray make --input "$BAM" --ref "$REF" --ref-vcf-t
 step align       "$WGSE" reads align --r1 "$R1" --r2 "$R2" --ref "$REF" --outdir "$OUT/align"
 # The scenario explicitly installed this optional environment before the workload.
 step gatk        "$WGSE" call small --caller gatk --input "$BAM" --ref "$REF" --region 20:1-200000 --outdir "$OUT/gatk"
+# Fill every cache the CLI keeps outside its install folder, so the last
+# snapshot shows whether the uninstaller removes them (#3105).
+VCF="$DATA/HG00096.hg19-mini.vcf.gz"
+step annotate    "$WGSE" annotate gnomad --input "$VCF" --ref "$REF" --gnomad-file "$VCF" --outdir "$OUT/annotate"
+step save_index  "$WGSE" ref index --aligner minimap2 --preset map-ont --ref "$REF"
+: > "$OUT/reads.pod5"
+step basecall    "$WGSE" reads basecall --download --model fast --device cpu --dorado-path "$(dirname "$0")/dorado.sh" --input "$OUT/reads.pod5" --outdir "$OUT/basecall"
+find "${XDG_CACHE_HOME:-$HOME/.cache}/wgsextract" -mindepth 1 -maxdepth 2 > "$EVIDENCE/caches.txt" 2>&1
 # A bad input must fail loudly, not "succeed" with no output.
 step must_fail   "$WGSE" inspect --input "$DATA/does-not-exist.bam" --outdir "$OUT/must_fail"
 echo "workload finished"

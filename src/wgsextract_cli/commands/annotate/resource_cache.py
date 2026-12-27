@@ -7,6 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.cache_records import record_cache_use
 from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.result_warnings import (
@@ -36,6 +37,7 @@ def normalized_resource(
         json.dumps([4, identity, version, options], sort_keys=True).encode()
     ).hexdigest()
     cache = wgsextract_cache_root() / "normalized-resources" / key
+    record_cache_use(cache)
     cache.mkdir(parents=True, exist_ok=True)
     output, metadata = cache / "resource.vcf.gz", cache / "ready.json"
     with exclusive_lock(cache / "build", timeout=3600):

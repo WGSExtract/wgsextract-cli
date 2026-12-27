@@ -25,9 +25,9 @@ from wgsextract_cli.core.atomic_output import (
     move_new_file,
     publish_output_set,
 )
-from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.last_run import state_directory
 from wgsextract_cli.core.native_aligners import NativeAligner
 from wgsextract_cli.core.operation_signals import cancel_event, checkpoint
 from wgsextract_cli.core.ref_library.download_manifest import (
@@ -295,7 +295,7 @@ class SavedIndex:
 
     def _cache(self) -> Path:
         key = hashlib.sha256(str(self.path.absolute()).encode()).hexdigest()
-        return wgsextract_cache_root() / "minimap2" / f"{key}.verified"
+        return state_directory() / "minimap2" / f"{key}.verified"
 
     def _stamp(self) -> bytes:
         return hashlib.sha256(
