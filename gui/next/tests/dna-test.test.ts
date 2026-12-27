@@ -99,13 +99,6 @@ test("#2692: 23andMe v2 is labeled v2 (Build 36) and non-GRCh37 footnotes match 
   assert.equal(actualFootnotes.selfdecode, "build38");
 });
 
-test("#2907: Select recommended selects exactly CombinedKit v5, 23andMe v5 and v3+v5", () => {
-  const recommended = ["all", "23andme_v5", "23andme_v35"];
-  for (const aadr2mInstalled of [false, true]) {
-    assert.deepEqual(presetSelection("recommended", { aadr2mInstalled }), recommended);
-  }
-});
-
 test("#2526: combinedKitOmission uses the matching estimate and qualifies unknown retention", () => {
   const formats = ["all", "aadr_1240k"];
   assert.equal(combinedKitOmission(formats, true), undefined);

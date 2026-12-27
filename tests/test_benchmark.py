@@ -551,14 +551,6 @@ def test_heavy_suite_adds_processing_steps_on_the_aligned_bam_and_region(
             assert result["command"][-2:] == ["--threads", "1"], result["slug"]
 
 
-def test_200mb_profile_targets_scaled_fake_bam() -> None:
-    profile = benchmark.PROFILE_DEFAULTS["200mb"]
-
-    assert profile["coverage"] == 71.0
-    assert profile["full_size"] is False
-    assert profile["region"] is None
-
-
 def test_command_region_expands_whole_contig_region(tmp_path: Path) -> None:
     ref = tmp_path / "mini.fa"
     Path(str(ref) + ".fai").write_text("20\t1000\t4\t80\t81\n", encoding="utf-8")

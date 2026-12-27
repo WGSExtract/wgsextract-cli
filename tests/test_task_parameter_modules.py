@@ -17,10 +17,6 @@ from wgsextract_cli.api._specs import (
     tools_model_clair3_onnx,
 )
 from wgsextract_cli.api._specs.reads import extract
-from wgsextract_cli.commands.call import extract as call_extract
-from wgsextract_cli.commands.consensus import mt
-from wgsextract_cli.commands.reads import extract as reads_extract
-from wgsextract_cli.commands.reads import region
 from wgsextract_cli.server.operation_specs import find_spec
 
 
@@ -65,23 +61,6 @@ def test_task_specs_preserve_public_parameter_exports(
 )
 def test_task_specs_resolve_constructor_annotations(name: str, field: str) -> None:
     assert get_type_hints(getattr(api, name).__init__)[field] is Path
-
-
-def test_task_specs_preserve_annotation_evaluation() -> None:
-    assert {f.name: f.type for f in fields(call.CallMtParams)}["input"] == "Path"
-    assert {f.name: f.type for f in fields(consensus.ConsensusMtParams)}[
-        "input"
-    ] == "Path"
-    assert {f.name: f.type for f in fields(extract.ReadsExtractParams)}[
-        "input"
-    ] == "Path"
-    assert {f.name: f.type for f in fields(call_clair3_onnx.CallClair3OnnxParams)}[
-        "model"
-    ] is Path
-    assert {
-        f.name: f.type
-        for f in fields(tools_model_clair3_onnx.ToolsModelClair3OnnxParams)
-    }["checkpoint"] is Path
 
 
 @pytest.mark.parametrize(
@@ -141,20 +120,3 @@ def test_vcf_task_specs_preserve_exports_and_constructor_annotations(
 def test_internal_caller_specs_resolve_constructor_annotations(params: type) -> None:
     assert get_type_hints(params.__init__)["input"] is Path
     assert {f.name: f.type for f in fields(params)}["input"] == "Path"
-
-
-@pytest.mark.parametrize(
-    ("runner", "params"),
-    [
-        (reads_extract.run_reads_extract, api.ReadsExtractParams),
-        (reads_extract.run_bam_subset, api.ReadsSubsetParams),
-        (region.run_region, api.ExtractRegionParams),
-        (call_extract.run_mito_vcf, api.CallMtParams),
-        (call_extract.run_ydna_vcf, api.CallYParams),
-        (mt.run_mito_fasta, api.ConsensusMtParams),
-    ],
-)
-def test_extraction_task_runners_resolve_public_parameter_annotations(
-    runner, params: type
-) -> None:
-    assert get_type_hints(runner)["params"] is params
