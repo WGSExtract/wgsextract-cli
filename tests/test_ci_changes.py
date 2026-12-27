@@ -551,11 +551,33 @@ def test_2871_shared_learn_edits_exercise_the_website_build(source: str) -> None
     assert routes([source])["site"]
 
 
-def test_757_every_test_referenced_input_selects_pytest() -> None:
+def test_757_every_test_referenced_input_selects_pytest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The checkout is read-only. The router and the assertions independently
+    # request the same selections, including the empty set of policy paths.
+    @functools.cache
+    def selection(
+        paths: tuple[str, ...], repository: Path, removed_ci_tests: frozenset[str]
+    ) -> list[str] | str:
+        return select_tests(
+            list(paths), repository=repository, removed_ci_tests=removed_ci_tests
+        )
+
+    def cached_selection(
+        paths: list[str],
+        *,
+        repository: Path = ROOT,
+        removed_ci_tests: frozenset[str] = frozenset(),
+    ) -> list[str] | str:
+        return selection(tuple(paths), repository, removed_ci_tests)
+
+    monkeypatch.setattr(ci_changes, "select_tests", cached_selection)
+    monkeypatch.setattr(ci_select_tests, "select_tests", cached_selection)
     for path, readers in referenced_inputs().items():
         if ci_path(path):
             assert not routes([path])["cli"], path
-            selected_tests = select_tests([path])
+            selected_tests = cached_selection([path])
             actual_readers = {
                 reader for reader in readers if Path(reader).name.startswith("test_")
             }
