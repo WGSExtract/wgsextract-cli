@@ -85,7 +85,6 @@ READY_MAC = {
             "gui/app/web/packagers/tauri/**",
             "gui/examples/GitHelper/**",
             "gui/examples/WGSExtract/manifest.json",
-            "gui/resources/BuiltinStrings/strings.en.toml",
             "scripts/gen_server_openapi.py",
             "daemon/go.mod",
             "daemon/go.sum",
