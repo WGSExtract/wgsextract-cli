@@ -2,8 +2,12 @@
 
 import ast
 import json
+import os
 import random
 import shutil
+import subprocess
+import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -250,3 +254,78 @@ def test_2977_the_selector_graph_drops_raw_scans(tmp_path: Path) -> None:
     assert text is not None
     assert "reads/used.txt" in text.strings
     assert "wgsextract_cli" in text.statements
+
+
+def _age(path: Path, days: float) -> None:
+    used = time.time() - days * 24 * 3600
+    os.utime(path, (used, used))
+
+
+def test_3112_sweep_drops_unused_scans_and_keeps_used_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = tmp_path / "shared"
+    monkeypatch.setattr(ci_scan_cache, "DIRECTORY", shared / "code")
+
+    def scan(key: str) -> None:
+        ci_scan_cache.shared_entries("scans", {key}, lambda _: {key: "x" * 1000})
+
+    folder = shared / "code" / "scans"
+    for key in ("used", "unused", "recent"):
+        scan(key)
+    for key in ("used", "unused"):
+        _age(folder / f"{key}.json", 20)
+    old_code = shared / "old-code" / "scans" / "entry.json"
+    old_code.parent.mkdir(parents=True)
+    old_code.write_text("[1]", encoding="utf-8")
+    _age(old_code, 20)
+
+    scan("used")
+    ci_scan_cache.sweep(shared)
+    assert {path.stem for path in folder.iterdir()} == {"used", "recent"}
+    assert not (shared / "old-code").exists()
+
+    # The size limit removes the least recently used, at most once an hour.
+    monkeypatch.setattr(ci_scan_cache, "_MAX_BYTES", 1500)
+    _age(folder / "recent.json", 0.5)
+    ci_scan_cache.sweep(shared)
+    assert (folder / "recent.json").exists()
+    _age(shared / "swept", 1)
+    ci_scan_cache.sweep(shared)
+    assert {path.stem for path in folder.iterdir()} == {"used"}
+
+
+def test_3112_scanner_versions_do_not_share_scans(tmp_path: Path) -> None:
+    # Test-input scans depend on the marker rules, which no entry key covers.
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    source = Path(ci_scan_cache.__file__).parent
+    for name in ("ci_scan_cache.py", "ci_test_dependencies.py", "ci_test_markers.py"):
+        shutil.copyfile(source / name, scripts / name)
+
+    def folder() -> str:
+        return subprocess.check_output(
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; from scripts import ci_scan_cache as c;"
+                "print(c.shared_directory(Path('shared'), Path('fallback')))",
+            ],
+            cwd=tmp_path,
+            text=True,
+        )
+
+    before = folder()
+    assert before == folder() != "fallback\n"
+    with (scripts / "ci_test_markers.py").open("a", encoding="utf-8") as markers:
+        markers.write("# changed\n")
+    assert folder() != before
+
+
+def test_3112_unwritable_user_cache_falls_back_to_the_checkout(tmp_path: Path) -> None:
+    (tmp_path / "blocked").write_text("", encoding="utf-8")
+    fallback = tmp_path / "checkout"
+    assert (
+        ci_scan_cache.shared_directory(tmp_path / "blocked" / "cache", fallback)
+        == fallback
+    )
