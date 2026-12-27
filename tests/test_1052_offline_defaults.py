@@ -1,10 +1,12 @@
 """#1052: local operations must not even attempt DNS or a socket connection."""
 
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -431,6 +433,39 @@ def test_1052_subprocess_extraction_works_in_a_network_namespace(
     assert (tmp_path / "fake_mtDNA.bam").is_file()
 
 
+def _write_local_pixi_channel(channel: Path, platforms: tuple[str, ...]) -> None:
+    # Pixi can omit empty platform records from a lock; use a real package
+    # without depending on remote repodata, a warm cache, or a Pixi version.
+    record = {
+        "name": "offline-fixture",
+        "version": "1.0",
+        "build": "0",
+        "build_number": 0,
+        "subdir": "noarch",
+        "noarch": "generic",
+        "depends": [],
+    }
+    package_name = "offline-fixture-1.0-0.tar.bz2"
+    noarch = channel / "noarch"
+    noarch.mkdir(parents=True)
+    with tarfile.open(noarch / package_name, "w:bz2") as package:
+        for name, content in (
+            ("info/index.json", json.dumps(record).encode("utf-8")),
+            ("info/files", b""),
+        ):
+            entry = tarfile.TarInfo(name)
+            entry.size = len(content)
+            package.addfile(entry, io.BytesIO(content))
+    for platform in (*platforms, "noarch"):
+        subdir = channel / platform
+        subdir.mkdir(exist_ok=True)
+        packages = {package_name: record} if platform == "noarch" else {}
+        (subdir / "repodata.json").write_text(
+            json.dumps({"info": {"subdir": platform}, "packages": packages}),
+            encoding="utf-8",
+        )
+
+
 def test_1052_runtime_launcher_never_resolves_or_uses_an_uninstalled_environment(
     tmp_path, network_namespace
 ):
@@ -439,16 +474,21 @@ def test_1052_runtime_launcher_never_resolves_or_uses_an_uninstalled_environment
         pytest.skip("real Pixi is not installed")
     project = tmp_path / "app"
     project.mkdir()
+    platforms = ("linux-64", "linux-aarch64")
+    channel = tmp_path / "channel"
+    _write_local_pixi_channel(channel, platforms)
+    channels = f"channels = {json.dumps([channel.as_uri()])}"
     manifest = project / "pixi.toml"
     original = (
         '[workspace]\nname = "offline-1052"\nversion = "0.1.0"\n'
-        'channels = []\nplatforms = ["linux-64", "linux-aarch64"]\n'
+        f"{channels}\nplatforms = {json.dumps(platforms)}\n"
+        '\n[dependencies]\noffline-fixture = "*"\n'
     )
     manifest.write_text(original, encoding="utf-8")
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("PIXI_PROJECT_")
+        if not key.startswith(("PIXI_PROJECT_", "PIXI_WORKSPACE_"))
     }
     env.update(
         PIXI=pixi,
@@ -485,10 +525,10 @@ def test_1052_runtime_launcher_never_resolves_or_uses_an_uninstalled_environment
     before = lock.read_bytes()
     manifest.write_text(
         original.replace(
-            "channels = []",
+            channels,
             'channels = ["https://example.invalid/privacy-channel"]',
         )
-        + '\n[dependencies]\nprivacy-network-sentinel = "*"\n',
+        + 'privacy-network-sentinel = "*"\n',
         encoding="utf-8",
     )
     launcher = (
@@ -546,7 +586,6 @@ def test_1052_ref_index_builds_locally_even_when_a_prebuilt_download_exists(
 
 @needs_htslib
 def test_1052_explicit_real_benchmark_download_is_not_blocked(tmp_path):
-    import io
     import zipfile
 
     from tests.http_server import serving

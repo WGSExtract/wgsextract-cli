@@ -54,14 +54,21 @@ python -m scripts.bwa_mem3_qualification full "${common[@]}" "${truth[@]}" \
 
 `pins.sha256` has `sha256sum` lines for every index file, read file and
 truth file. The driver refuses an input without a matching pin. The index
-pins are in `native/bench/data.tsv`.
+pins are in `native/bench/data.tsv`. `plan.json` records the checked SHA-256 of
+every input, so an output directory can't be resumed after an input and its pin
+change.
 
 The full run refuses to start unless both slices passed with the same
-mappers, modes, index, threads and batch size, and one of them included
-calls. It follows the [long-run rules](developer_setup.md#long-run-benchmark-drivers):
+mappers, modes, threads, batch size, and index and reference contents: one of
+whole-genome pairs, run without `--region`, and one of a region's pairs, run
+with `--region` and the truth files. One slice can't stand for both, and they
+must map different reads.
+It follows the [long-run rules](developer_setup.md#long-run-benchmark-drivers):
 rerun the same command to resume after a failure. Finished steps are kept.
 
 `--lease` runs each step under its own `agent-coord` lease, sized from the
 index files the mapper loads. With hs38 and `-K 100000000` that is about
 15 GiB for bwa-mem3, 20 GiB for BWA-MEM2, and 10–11 GiB each for the compact
-build and BWA. Use `--mode` to leave out mappers that do not fit.
+build and BWA. Use `--mode` to leave out mappers that do not fit. Every mode
+that runs must have another to be compared with, or the driver refuses:
+`mem3-as-mem2` needs BWA-MEM2 or BWA.

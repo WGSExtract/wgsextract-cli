@@ -125,9 +125,10 @@ def test_only_positions_a_record_calls_are_callable(tmp_path: Path) -> None:
         # Reads of an allele the record doesn't name.
         ("<NON_REF>", "GT:AD:DP", "0:400,100:500", ".", "uncalled"),
         ("<DEL>", "GT:DP", "1:500", ".", "uncalled"),
-        # GT 2/1 lists mutserve's levels in genotype order.
-        ("C,G", "GT:AF:DP", "2/1:0.7,0.3:500", ".", (0.3, 0.7)),
+        # Fractions follow the ALT column, whatever order the genotype has.
+        ("C,G", "GT:AF:DP", "2/1:0.7,0.3:500", ".", (0.7, 0.3)),
         ("C,G", "GT:AF:DP", "1/2:0.7,0.3:500", ".", (0.7, 0.3)),
+        ("C,G", "GT:VAF:DP", "2|1:0.7,0.3:500", ".", (0.7, 0.3)),
         ("G,<NON_REF>", "GT:AF:DP", "1/1:0.99,0.0:500", ".", "event"),
         ("G", "GT:DP", "0/1:500", ".", None),
     ],
@@ -147,6 +148,42 @@ def test_genotypes_and_read_shares_decide_each_site(
         MtMixedSite(73, "A", allele, level)
         for allele, level in zip(alt.split(","), levels, strict=True)
     )
+
+
+MUTSERVE = "##Mutserve=v2.0.0-rc12\n"
+MUTSERVE_AF = '##FORMAT=<ID=AF,Number=1,Type=String,Description="x">\n'
+
+
+@pytest.mark.parametrize(
+    ("header", "alts", "genotype", "variant"),
+    [
+        ("", "C,G", "2/1", "73C"),
+        (MUTSERVE + MUTSERVE_AF, "C,G", "2/1", "73G"),
+        (MUTSERVE + MUTSERVE_AF, "C,G", "1/2", "73C"),
+        # Either line alone doesn't identify mutserve's own records.
+        (MUTSERVE, "C,G", "2/1", "73C"),
+        (MUTSERVE_AF, "C,G", "2/1", "73C"),
+        # Fewer fractions than ALTs: only the called alleles have one.
+        ("", "C,G,<NON_REF>", "2/1", "73C"),
+        (MUTSERVE + MUTSERVE_AF, "C,G,T", "2/1", "73G"),
+    ],
+)
+def test_2167_only_mutserve_lists_fractions_in_genotype_order(
+    tmp_path: Path, header: str, alts: str, genotype: str, variant: str
+) -> None:
+    source = write(
+        tmp_path / "s.vcf",
+        around((73, call(73, "A", alts, "GT:AF:DP", f"{genotype}:0.98,0.02:500"))),
+    )
+    text = source.read_text(encoding="utf-8")
+    if MUTSERVE_AF in header:
+        lines = text.splitlines(True)
+        text = "".join(line for line in lines if "<ID=AF," not in line)
+    text = text.replace("#CHROM", f"{header}#CHROM")
+    source.write_text(text, encoding="utf-8")
+    sample = sample_from_vcf(source).sample
+    assert sample.variants == normalize_notation([variant])
+    assert sample.mixed_sites == ()
 
 
 def test_deleted_bases_are_called_by_the_deletion_record(tmp_path: Path) -> None:

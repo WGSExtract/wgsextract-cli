@@ -612,6 +612,12 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     ]
     if len(modes) < 2:
         raise ValueError("Give at least two mappers or modes to compare")
+    compared = {mode for pair in PAIRS if set(pair) <= set(modes) for mode in pair}
+    if alone := [mode for mode in modes if mode not in compared]:
+        raise ValueError(
+            f"Nothing to compare with {', '.join(alone)}: add BWA or BWA-MEM2, "
+            "or choose other modes with --mode"
+        )
     used = {MODES[mode].tool for mode in modes}
     tools = {name: tool for name, tool in tools.items() if name in used}
     if bool(args.truth_vcf) != bool(args.truth_bed and args.fasta):
@@ -636,54 +642,89 @@ def make_plan(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def check_inputs(run: LongRun, plan: dict[str, Any], pins: Path) -> None:
-    """Every index file, read and truth file must match a pinned SHA-256."""
+def input_paths(plan: dict[str, Any]) -> dict[str, str]:
+    """Every index file, read and truth file, by its role in the run."""
+    suffixes = {"amb", "ann", "pac"}
+    suffixes.update(*(MODES[mode].index for mode in plan["modes"]))
+    paths = {f"index.{suffix}": f"{plan['index']}.{suffix}" for suffix in suffixes}
+    roles = ["r1", "r2"]
+    if plan["truth_vcf"]:
+        roles += ["fasta", "truth_vcf", "truth_bed"]
+    return dict(sorted(paths.items())) | {role: plan[role] for role in roles}
+
+
+def pinned_inputs(plan: dict[str, Any], pins: Path) -> dict[str, str]:
+    """The pinned SHA-256 of every input, by role."""
     expected = {}
     for line in pins.read_text(encoding="utf-8").splitlines():
         digest, path = line.split(maxsplit=1)
-        expected[str((pins.parent / path).absolute())] = digest
-    suffixes = {"amb", "ann", "pac"}
-    suffixes.update(*(MODES[mode].index for mode in plan["modes"]))
-    inputs = [plan["r1"], plan["r2"]]
-    inputs += sorted(f"{plan['index']}.{suffix}" for suffix in suffixes)
-    if plan["truth_vcf"]:
-        inputs += [plan["fasta"], plan["truth_vcf"], plan["truth_bed"]]
-    for path in inputs:
+        expected[str((pins.parent / path).absolute())] = digest.lower()
+    inputs = {}
+    for role, path in input_paths(plan).items():
         if path not in expected:
             raise ValueError(f"{pins} has no SHA-256 for {path}")
-        run.check_sha256(Path(path), expected[path])
+        inputs[role] = expected[path]
+    return inputs
+
+
+def check_slices(run: LongRun, plan: dict[str, Any], slices: list[Path]) -> None:
+    """Both slices must have passed with this run's builds and settings.
+
+    Whole-genome pairs predict run time and memory; only one region at full
+    depth predicts calls. A slice can't be both.
+    """
+    reads: dict[str, set[tuple[str, str]]] = {"sizing": set(), "calling": set()}
+    for root in slices:
+        run.require_slice(root)
+        earlier = load(root / "plan.json")
+        for key in ("threads", "batch_bases"):
+            if earlier[key] != plan[key]:
+                raise ValueError(f"{root} has a different {key}")
+        for mode in plan["modes"]:
+            tool = MODES[mode].tool
+            if (
+                mode not in earlier["modes"]
+                or earlier["tools"][tool]["sha256"] != plan["tools"][tool]["sha256"]
+            ):
+                raise ValueError(f"{root} did not test {mode} on this build")
+        # Slices from before plans recorded their inputs prove nothing about them.
+        inputs = earlier.get("inputs", {})
+        shared = [role for role in plan["inputs"] if role.startswith("index.")]
+        if earlier["truth_vcf"]:
+            shared.append("fasta")
+        for role in shared:
+            if inputs.get(role) != plan["inputs"][role]:
+                raise ValueError(f"{root} has a different {role}")
+        reads_used = inputs["r1"], inputs["r2"]
+        if not earlier["regions"]:
+            reads["sizing"].add(reads_used)
+        elif earlier["truth_vcf"]:
+            reads["calling"].add(reads_used)
+    if not reads["sizing"]:
+        raise ValueError("No slice of whole-genome read pairs (without --region)")
+    if not reads["calling"]:
+        raise ValueError("No slice of one region with variant calling")
+    if reads["sizing"] & reads["calling"]:
+        raise ValueError("The sizing and calling slices map the same reads")
 
 
 def qualify(args: argparse.Namespace) -> None:
-    plan, root = make_plan(args), args.output.resolve()
+    root = args.output.resolve()
     with LongRun(root, name=f"mem3-{root.name}", target=args.notify) as run:
+        plan = make_plan(args)
+        # A replaced input changes the plan, so no earlier result can stand for it.
+        plan["inputs"] = pinned_inputs(plan, args.pins)
         if args.stage == "full":
             if not args.slice_from or not plan["truth_vcf"] or plan["regions"]:
                 raise ValueError(
                     "A full run needs --slice-from and genome-wide truth files"
                 )
-            called = False
-            for sizing in args.slice_from:
-                run.require_slice(sizing)
-                earlier = load(sizing / "plan.json")
-                called |= bool(earlier["truth_vcf"])
-                for key in ("index", "threads", "batch_bases"):
-                    if earlier[key] != plan[key]:
-                        raise ValueError(f"{sizing} has a different {key}")
-                for mode in plan["modes"]:
-                    tool = MODES[mode].tool
-                    if (
-                        mode not in earlier["modes"]
-                        or earlier["tools"][tool]["sha256"]
-                        != plan["tools"][tool]["sha256"]
-                    ):
-                        raise ValueError(f"{sizing} did not test {mode} on this build")
-            if not called:
-                raise ValueError("No sizing slice includes variant calling")
+            check_slices(run, plan, args.slice_from)
         receipt = root / "plan.json"
         if receipt.is_file() and load(receipt) != plan:
             raise ValueError(f"{root} holds a run with a different plan")
-        check_inputs(run, plan, args.pins)
+        for role, path in input_paths(plan).items():
+            run.check_sha256(Path(path), plan["inputs"][role])
         publish(receipt, plan)
         if args.stage == "slice":
             command = [sys.executable, "-m", "scripts.bwa_mem3_qualification"]
@@ -712,7 +753,8 @@ def main(argv: list[str] | None = None) -> int:
             "--mode",
             action="append",
             choices=MODES,
-            help="Run only these; default: every mode of the given executables",
+            help="Run only these; default: every mode of the given executables. "
+            "Each needs another to be compared with",
         )
         sub.add_argument(
             "--batch-bases", type=int, default=100_000_000, help="Mapper -K"
@@ -724,7 +766,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         sub.add_argument("--max-wait", help="Longest wait for one step's lease")
     commands.choices["full"].add_argument(
-        "--slice-from", type=Path, action="append", help="Passing slice; repeatable"
+        "--slice-from",
+        type=Path,
+        action="append",
+        help="Passing slice; give a whole-genome one and a calling one",
     )
     for stage in ("_slice", "_step"):
         sub = commands.add_parser(stage)

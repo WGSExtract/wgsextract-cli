@@ -465,6 +465,9 @@ The full fast test selection and the two shards counted together each gave
 offline-launcher test's lockfile. The GUI unit command passed all 800 Next
 tests but stopped in the Classic suite: one test could not find a compiled
 module and another reached its watchdog deadline before its fixture started.
+The launcher test now locks a package from a local channel. Classic builds
+the development-only module in a test fixture and advances the watchdog
+test clock only after the child reaches the intended hang.
 
 The cold Rust stage of the native desktop build peaked at 2.35–2.48 GiB with
 the six jobs supplied by a 6-core, 5 GiB lease. The memory-aware default chose

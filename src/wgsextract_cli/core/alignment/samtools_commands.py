@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from os import fspath
 from pathlib import Path
 
+from wgsextract_cli.core._resource_budget import samtools_thread_args
 from wgsextract_cli.core.alignment._host_memory import (
     DECODED_BYTES_PER_INPUT_BYTE as DECODED_BYTES_PER_INPUT_BYTE,
 )
@@ -25,7 +26,6 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.file_limits import open_file_limit_hint, raise_nofile_limit
 from wgsextract_cli.core.paths import PathInput, append_suffix
-from wgsextract_cli.core.resource_policy import samtools_thread_args
 
 
 def alignment_index_candidates(path: PathInput) -> list[Path]:
