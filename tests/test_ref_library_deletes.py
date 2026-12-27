@@ -3,6 +3,7 @@ installed: each installer has a delete, and `ref status` reports the item
 gone afterwards."""
 
 import json
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -215,6 +216,37 @@ def test_ybrowse_delete_removes_every_snapshot(tmp_path):
 
     assert not (reflib / "ybrowse").exists()
     assert _values(reflib)["library.ybrowseInstalled"] == "false"
+
+
+@pytest.mark.parametrize("dataset", ["microarray-targets", "aadr"])
+def test_aadr_removal_refuses_busy_install_without_deleting_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dataset: str
+) -> None:
+    from wgsextract_cli.core import file_lock
+    from wgsextract_cli.core.aadr_resources import aadr_install_lock_path
+
+    # Hold the installer's guard between publishing the two panels. Make a
+    # contending remover try the real lock once rather than wait for a timeout.
+    lock = aadr_install_lock_path(str(tmp_path))
+    params = api.DataRemoveParams(dataset=dataset, ref=tmp_path)
+    target = tmp_path / "microarray" / "All_SNPs_hg38_ref.tab.gz"
+    _touch(target)
+    with file_lock.exclusive_lock(lock):
+        _touch(tmp_path / AADR_HO)
+        monkeypatch.setattr(
+            file_lock, "exclusive_lock", partial(file_lock.exclusive_lock, timeout=0)
+        )
+        with pytest.raises(api.CommandFailed) as failure:
+            api.data.remove(params)
+        assert target.is_file()
+        assert (tmp_path / AADR_HO).is_file()
+        assert "AADR installation" in str(failure.value)
+        assert "try again" in str(failure.value).lower()
+        _touch(tmp_path / AADR)
+
+    api.data.remove(params)
+    assert not (tmp_path / "aadr").exists()
+    assert target.is_file() == (dataset == "aadr")
 
 
 def test_microarray_targets_delete_removes_them_and_their_leftovers(tmp_path):

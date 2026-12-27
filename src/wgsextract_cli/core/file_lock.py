@@ -24,6 +24,11 @@ _REMOTE_STALE_SECONDS = 7 * 24 * 60 * 60
 _HEARTBEAT_INTERVAL = 60
 _RELEASE_TIMEOUT = 30
 
+
+class LockTimeoutError(WGSExtractError):
+    """Another holder kept the guard locked until the deadline."""
+
+
 # Chosen at import, so tests that patch sys.platform still lock natively.
 if sys.platform == "win32":
     import msvcrt
@@ -102,7 +107,7 @@ def _reclaim_guard(
                 if error.errno not in {errno.EAGAIN, errno.EACCES}:
                     raise
                 if time.monotonic() >= deadline:
-                    raise WGSExtractError(
+                    raise LockTimeoutError(
                         f"Timed out waiting for lock: {path}.guard"
                     ) from None
                 time.sleep(min(0.05, max(0, deadline - time.monotonic())))
