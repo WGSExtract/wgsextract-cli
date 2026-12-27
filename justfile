@@ -94,18 +94,25 @@ certify-setup *args:
     pixi run --no-install python scripts/ci_certify_setup.py @args
     exit $LASTEXITCODE
 
-# Attest a clean pushed PR head or macOS release tag; reserve shared-host resources
+# Attest a pushed PR head or macOS release tag; use --preflight before a local PR lease
 [positional-arguments]
 [unix]
 certify *args:
-    pixi run --no-install python scripts/ci_certify.py "$@"
+    @if [ ! -f .pixi/envs/default/conda-meta/pixi ] || [ ! -x .pixi/envs/default/bin/python ]; then \
+        printf '%s\n' 'Missing CI environment: .pixi/envs/default; run pixi install --locked -e default, then just certify-setup -e default' >&2; exit 1; \
+    fi
+    pixi run --no-install -e default python scripts/ci_certify.py "$@"
 
 [extension(".ps1")]
 [positional-arguments]
 [script("powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File")]
 [windows]
 certify *args:
-    pixi run --no-install python scripts/ci_certify.py @args
+    if (!(Test-Path .pixi/envs/default/conda-meta/pixi -PathType Leaf) -or !(Test-Path .pixi/envs/default/python.exe -PathType Leaf)) {
+        Write-Error 'Missing CI environment: .pixi/envs/default; run pixi install --locked -e default, then just certify-setup -e default'
+        exit 1
+    }
+    pixi run --no-install -e default python scripts/ci_certify.py @args
     exit $LASTEXITCODE
 
 # Format, lint, typecheck and diff-selected unit/integration tests

@@ -1,4 +1,4 @@
-"""Offline Git and Pixi fixtures for the release certification entry point."""
+"""Offline Git and Pixi fixtures for certification tests."""
 
 import json
 import shutil
@@ -11,6 +11,15 @@ import pytest
 
 from scripts import ci_certify, ci_certify_macos
 from scripts.ci_certifications import MACOS_CERTIFIER_INPUTS, MACOS_TEST_INPUTS
+
+
+def mark_environments_present(repo: Path, *names: str) -> None:
+    with (repo / ".git/info/exclude").open("a", encoding="utf-8") as exclude:
+        exclude.write("\n.pixi/\n")
+    for name in names:
+        marker = repo / ".pixi/envs" / name / "conda-meta/pixi"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
 
 
 def build_tree(changed: str = "") -> dict[str, Any]:

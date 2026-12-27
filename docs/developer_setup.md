@@ -1309,6 +1309,24 @@ macOS, keep chains short, run one at a time and stop runs whose memory or
 logs keep growing. The enforced cap stops a runaway inside its command
 instead of letting it take down the host ([recursing browser test (#2011)](https://github.com/WGSExtract/wgsextract-cli/issues/2011)).
 
+Use a stable label and an explicit size for routine jobs. A new label can
+otherwise inherit the size of this project's larger jobs.
+
+| Task | `--label` | `--cores` | `--mem` | Observed peak RAM |
+| --- | --- | ---: | ---: | --- |
+| `just lint` (without typing) | `wgse lint` | 2 | `1G` | 0.1 GB for batch lint |
+| `just typecheck` or `pixi run -e lint typecheck-platforms` | `wgse typecheck` | 3 | `3G` | 2–2.3 GB with a cold cache |
+| Focused pytest selection | `wgse focused pytest` | 2 | `2G` | Usually 0.2–1.5 GB |
+| Full pytest suite, four workers | `wgse full pytest` | 4 | `6G` | 3.3–5.5 GB on macOS |
+| GUI lint, tests or browser checks (not native builds) | `wgse gui checks` | 2 | `3G` | 1.4–2.3 GB |
+| Local PR certification, generic layer | `wgse certify generic` | 4 | `8G` | 7.5 GB at the 95th percentile across sampled certification leases on macOS |
+
+Keep at least `3G` for a type check even if the last run had a warm cache.
+These are starting sizes; give larger selections or builds room based on their
+own peaks. Native certification has platform-specific requirements. Run
+[`just certify --preflight` with the intended layer flags](ci_routing.md#certifying-a-pr)
+before requesting a local certification lease.
+
 ### Agent handoffs
 
 Implementers hand off topic commits and evidence to the supervisor, who owns

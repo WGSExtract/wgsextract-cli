@@ -327,13 +327,17 @@ def check_packages(prefix: Path, packages: list[dict[str, Any]]) -> None:
                     raise ValueError(f"{name}: installed wheel file changed: {file}")
 
 
-def locked_packages(name: str) -> list[dict[str, Any]]:
+def require_environment(name: str) -> None:
     prefix = Path(".pixi/envs") / name
     if not (prefix / "conda-meta/pixi").is_file():
         raise ValueError(
             f"Missing CI environment: {prefix}; run pixi install --locked -e {name}, "
             f"then just certify-setup -e {name}"
         )
+
+
+def locked_packages(name: str) -> list[dict[str, Any]]:
+    require_environment(name)
     packages: list[dict[str, Any]] = json.loads(
         subprocess.check_output(
             ["pixi", "list", "--locked", "--json", "-e", name],
