@@ -338,6 +338,9 @@ function checkedApp(t) {
   writeFileSync(path.join(state, "last-run.json"), JSON.stringify({ schema: "wgsextract.last-run/1", result: { command: "tools check" } }));
   writeFileSync(path.join(state, "command-migration.json"), JSON.stringify({ schema: "wgsextract.command-migration/1" }));
   writeFileSync(path.join(state, "command-migration.json.guard"), "");
+  writeFileSync(path.join(state, "tool-versions.json"), JSON.stringify({ schema: "wgsextract.tool-versions/1", entries: {} }));
+  mkdirSync(path.join(state, "card-locks"));
+  writeFileSync(path.join(state, "card-locks", `${"b".repeat(32)}.guard`), "");
   writeFileSync(path.join(envs, "README.txt"),
     "Environments are stored in a custom detached-environments directory: C:\\Local\\WGSExtractPixi\\envs\\wgsextract-cli-123\\envs.\n" +
     "Symlinks are not supported on this platform so they will not be reachable from the default ('.pixi/envs') directory.");
@@ -396,6 +399,7 @@ test("uninstall checks local Pixi manifests and keeps unrecognized state, help a
   mkdirSync(linked);
   symlinkSync(linked, path.join(envs, "gatk"), "junction");
   const personal = [path.join(envs, "README.txt"), path.join(state, "last-run.json"), path.join(help, "help-index.json"),
+    path.join(state, "tool-versions.json"), path.join(state, "card-locks", "notes.txt"), path.join(state, "card-locks", `${"c".repeat(32)}.guard`),
     path.join(linked, "notes.txt"), path.join(app, "tmp", "notes.txt"), path.join(app, "tmp", ".wgse-windows-install.json")];
   for (const file of personal) writeFileSync(file, "mine");
   const result = uninstall([]);

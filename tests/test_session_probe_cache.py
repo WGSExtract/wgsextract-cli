@@ -13,7 +13,7 @@ import pytest
 
 from tests.htslib_helpers import needs_tools
 from tests.session_probe_cache import install_session_probe_cache
-from wgsextract_cli.core import dependency_checks, dev_download_cache, process_registry
+from wgsextract_cli.core import dependency_checks, process_registry
 from wgsextract_cli.core.dependencies import clear_tool_caches
 
 
@@ -45,7 +45,11 @@ def test_warm_version_cache_bypasses_when_runtime_seam_is_patched(
     # Exercise discovery itself: ARM64 probes no longer search for a checked
     # executable twice. Only the session cache should be warm, not the disk cache.
     clear_tool_caches()
-    monkeypatch.setattr(dev_download_cache, "wgsextract_cache_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        dependency_checks,
+        "_persistent_version_cache_path",
+        lambda: tmp_path / "tool-versions.json",
+    )
     seen: list[list[str]] = []
     orig_popen = subprocess.Popen
 

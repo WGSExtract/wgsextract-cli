@@ -74,7 +74,10 @@ def test_in_process_dv_matches_subprocess_fakes(
     def run_once(label: str) -> dict[str, Any]:
         # Both runs start like a fresh process: clear_tool_caches keeps the
         # persistent tool-version cache, so give each run its own empty one.
-        monkeypatch.setenv("XDG_CACHE_HOME", str(dv.tmp / f"cache-{label}"))
+        monkeypatch.setattr(
+            "wgsextract_cli.core.dependency_checks._persistent_version_cache_path",
+            lambda: dv.tmp / f"tool-versions-{label}.json",
+        )
         clear_tool_caches()
         dv.docker.clear()
         dv.deepvariant.clear()

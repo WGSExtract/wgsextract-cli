@@ -142,6 +142,13 @@ function Get-SetupChildKind($Child, [string]$Kind, [string]$InstallRoot) {
             if (-not $dir -and $name -eq "command-migration.json" -and
                 (Test-CliRecord $Child "wgsextract.command-migration/1")) { return "file" }
             if (-not $dir -and $name -eq "command-migration.json.guard" -and $Child.Length -eq 0) { return "file" }
+            if (-not $dir -and $name -eq "tool-versions.json" -and
+                (Test-CliRecord $Child "wgsextract.tool-versions/1")) { return "file" }
+            if ($dir -and $name -eq "card-locks") { return "cardLocks" }
+        }
+        # result_card.py locks each result card by a hash of its path.
+        "cardLocks" {
+            if (-not $dir -and $name -cmatch '^[0-9a-f]{32}\.guard$' -and $Child.Length -eq 0) { return "file" }
         }
         "cliTmp" {
             if (-not $dir -and $name -eq ".wgse-windows-install.json") {

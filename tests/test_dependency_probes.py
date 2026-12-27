@@ -1096,10 +1096,8 @@ def test_is_pixi_tool_path_needs_an_active_pixi_env(tmp_path, monkeypatch):
 
 
 def test_cli8_persistent_version_cache_reuses_probe_and_invalidates_on_change(
-    host, tmp_path, monkeypatch
+    host, tmp_path
 ):
-    cache_home = tmp_path / "xdg-cache"
-    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
     log = tmp_path / "probe-runs.log"
     python_tool(
         host,
@@ -1125,6 +1123,67 @@ def test_cli8_persistent_version_cache_reuses_probe_and_invalidates_on_change(
     assert _runs(log) == 2
 
 
+def test_3104_version_cache_stays_with_the_install(host, tmp_path, monkeypatch):
+    """Uninstalling removes the install's state folder but not ~/.cache, so a
+    cache there outlived the install."""
+    from wgsextract_cli.core.last_run import state_directory
+
+    cache_home = tmp_path / "xdg-cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    python_tool(host, "samtools", 'print("samtools 1.24")\n')
+
+    assert get_tool_version("samtools") == "samtools 1.24"
+
+    assert not cache_home.exists()
+    # The desktop app's Windows uninstaller recognizes the file by this schema.
+    saved = json.loads((state_directory() / "tool-versions.json").read_bytes())
+    assert saved["schema"] == "wgsextract.tool-versions/1"
+
+
+def test_3104_first_probe_removes_only_this_installs_old_version_caches(
+    host, tmp_path, monkeypatch
+):
+    cache_home = tmp_path / "xdg-cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    prefix = tmp_path / "install" / "envs" / "default"
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    old = cache_home / "wgsextract" / "tool-versions"
+    old.mkdir(parents=True)
+
+    def old_cache(name: str, fingerprint: list[object]) -> Path:
+        entry = {"fp": fingerprint, "version": "samtools 1.23"}
+        path = old / f"{name}.json"
+        path.write_text(
+            json.dumps({"schema": 5, "entries": {"key": entry}}), encoding="utf-8"
+        )
+        return path
+
+    # An update changes the lock hash the file was named after.
+    direct = old_cache("before-update", [str(prefix / "bin" / "samtools"), [1], None])
+    pixi_run = old_cache(
+        "pixi-run", [str(tmp_path / "pixi"), [1], [["workspace"], str(prefix), [1]]]
+    )
+    neighbour = Path(f"{prefix}-2") / "bin" / "samtools"
+    other = old_cache("other-install", [str(neighbour), [1], None])
+    unreadable = old / "unreadable.json"
+    unreadable.write_text("{", encoding="utf-8")
+    python_tool(host, "samtools", 'print("samtools 1.24")\n')
+    python_tool(host, "bcftools", 'print("bcftools 1.24")\n')
+
+    assert get_tool_version("samtools") == "samtools 1.24"
+    assert not direct.exists() and not pixi_run.exists()
+    assert other.exists() and unreadable.exists()
+
+    # Without another install's files, the empty folders go too.
+    other.unlink()
+    unreadable.unlink()
+    old_cache("before-update", [str(prefix / "bin" / "samtools"), [1], None])
+    dependency_checks._persistent_version_cache_path().unlink()
+    assert get_tool_version("bcftools") == "bcftools 1.24"
+    assert not (cache_home / "wgsextract").exists()
+    assert cache_home.exists()
+
+
 @posix_pixi
 def test_cli8_persistent_version_cache_invalidates_on_default_pixi_env_tool_update(
     fake_pixi, tmp_path, monkeypatch
@@ -1132,8 +1191,6 @@ def test_cli8_persistent_version_cache_invalidates_on_default_pixi_env_tool_upda
     """Updating a tool in `pixi run -e default` invalidates the persisted
     version cache even when the `pixi` binary itself is unchanged, and missing
     install markers bypass persistence instead of serving stale cached results."""
-    cache_home = tmp_path / "xdg-cache"
-    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
     for name in (
         "PIXI_ENVIRONMENT_NAME",
         "PIXI_PREFIX",

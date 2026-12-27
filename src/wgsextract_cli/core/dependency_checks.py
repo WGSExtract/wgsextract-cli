@@ -1,3 +1,4 @@
+import contextlib
 import errno
 import json
 import logging
@@ -15,6 +16,7 @@ from concurrent.futures import as_completed
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core._pixi_env import _is_relative_to
 from wgsextract_cli.core.errors import MissingDependencyError, WGSExtractError
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.native_support import (
@@ -25,7 +27,6 @@ from wgsextract_cli.core.native_support import (
 from wgsextract_cli.core.operation_signals import report as report_progress
 from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.pixi_tools import (
-    current_pixi_prefix_info,
     pixi_install_command,
     pixi_run_install_stamp,
 )
@@ -321,23 +322,38 @@ def bcftools_at_least(major: int, minor: int) -> bool:
     return bool(match and (int(match[1]), int(match[2])) >= (major, minor))
 
 
-_VERSION_CACHE_SCHEMA = 5
+_VERSION_CACHE_SCHEMA = "wgsextract.tool-versions/1"
 _VERSION_CACHE_LOCK = threading.Lock()
-_SAFE_LOCK_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
 def _persistent_version_cache_path() -> Path:
+    """In the state directory, which is removed with the install."""
+    from wgsextract_cli.core.last_run import state_directory
+
+    return state_directory() / "tool-versions.json"
+
+
+def _remove_old_version_caches() -> None:
+    """Drop the caches that 0.18.0 and 0.18.1 kept for this install in the
+    user's cache folder, which no uninstaller removes. Other installs' stay."""
     from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 
-    info = current_pixi_prefix_info()
-    lock_key = (
-        info.lock_hash
-        if info is not None
-        and info.lock_hash is not None
-        and _SAFE_LOCK_HASH_RE.match(info.lock_hash)
-        else "host"
-    )
-    return wgsextract_cache_root() / "tool-versions" / f"{lock_key}.json"
+    folder = wgsextract_cache_root() / "tool-versions"
+    for path in folder.glob("*.json"):
+        try:
+            entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
+            fingerprints = [entry["fp"] for entry in entries.values()]
+            # The tool itself, or the environment `pixi run` starts it in.
+            used = [fp[0] for fp in fingerprints]
+            used += [fp[2][1] for fp in fingerprints if fp[2]]
+        except (OSError, ValueError, LookupError, TypeError, AttributeError):
+            continue
+        if any(_is_relative_to(str(item), sys.prefix) for item in used):
+            with contextlib.suppress(OSError):
+                path.unlink()
+    for empty in (folder, folder.parent):
+        with contextlib.suppress(OSError):
+            empty.rmdir()
 
 
 def _persistent_version_key(key: tuple[str, ...]) -> str:
@@ -401,6 +417,8 @@ def _store_persistent_version(
     try:
         with _VERSION_CACHE_LOCK:
             entries: dict[str, object] = {}
+            if not path.exists():
+                _remove_old_version_caches()
             if path.is_file():
                 try:
                     existing = json.loads(path.read_text(encoding="utf-8"))
