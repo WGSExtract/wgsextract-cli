@@ -59,7 +59,7 @@ Note (just --version)
 
 if (Test-Path -LiteralPath (Join-Path $Root ".git")) {
     Step "Installing pre-commit hooks"
-    Invoke-Checked pixi @("run", "pre-commit", "install")
+    Invoke-Checked pixi @("run", "--locked", "--no-install", "-e", "dev", "python", "scripts/install_commit_hooks.py")
     Invoke-Checked git @("config", "merge.generated.name", "Keep generated references until regeneration")
     Invoke-Checked git @("config", "merge.generated.driver", "true")
     Invoke-Checked git @("config", "merge.builtin-strings.name", "Merge BuiltinStrings by key")

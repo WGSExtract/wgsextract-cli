@@ -24,8 +24,7 @@ The script needs only git (and the Xcode Command Line Tools on macOS). It:
 2. Installs the `default` and `dev` Pixi environments exactly as locked in `pixi.lock`. The first run downloads a few GB.
 3. Installs [just](https://just.systems) with `pixi global install just` if it's missing.
 4. Installs the pre-commit checks (ruff, shellcheck, gitleaks, whitespace) and
-   the commit-message hook. In an existing checkout, rerun
-   `pixi run pre-commit install` to install both stages.
+   the commit-message hook once for the clone and all its worktrees.
 5. Runs `wgsextract --version`, `wgsextract tools check` and the quick smoke tests.
 6. Lists anything else worth having: a git identity, the GitHub CLI (`gh`), and an AI coding agent.
 
@@ -42,6 +41,23 @@ manifest; it never updates them automatically. If yours is older, run
 `pixi self-update` and rerun setup.
 
 `tools check` marks tools in optional Pixi environments (GATK, VEP, DeepVariant, ...) as missing. That's expected: install one when you need it with the `pixi install` command `tools check` prints. When the script installs Pixi or `just`, open a new terminal before using them (or add `~/.pixi/bin`, `%USERPROFILE%\.pixi\bin` on Windows, to `PATH`). Rerun the script at any time; `just setup` does the same once `just` is installed. `--skip-tests` (`-SkipTests` on Windows) skips the smoke tests.
+
+### Commit hooks in linked worktrees
+
+If your clone already has hooks from `pre-commit install`, replace those
+launchers once without rerunning all of setup:
+
+```sh
+pixi install --locked -e dev
+pixi run --locked --no-install -e dev python scripts/install_commit_hooks.py
+```
+
+In each new linked worktree, run only `pixi install --locked -e dev`. Then
+use plain `git commit`; each hook runs with that worktree's locked dev tools,
+even if the worktree that installed the hooks is gone. The hooks look for Pixi
+on `PATH` and then in its usual per-user install directory. Do not rerun
+`pre-commit install` for the commit hooks: it records the installer worktree's
+Python path again.
 
 On agent hosts only, opt in to the main-checkout reminder from the primary
 checkout:
