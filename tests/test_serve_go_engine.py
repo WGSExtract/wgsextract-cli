@@ -230,6 +230,7 @@ def wgsextractd_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
             cmd = [
                 go_bin,
                 "build",
+                "-trimpath",
                 *(["-mod=readonly"] if mod_readonly else []),
                 "-gcflags=all=-N -l",
                 "-ldflags=-w -s",

@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -259,12 +258,7 @@ func checkNativeResponseBytes(t *testing.T, defs map[string]map[string]any, name
 
 func loadServerResponsesSchemaDefs(t *testing.T) map[string]map[string]any {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", "..", ".."))
-	schemaPath := filepath.Join(repoRoot, "src", "wgsextract_cli", "assets", "schemas", "wgsextract.server.responses.1.schema.json")
+	schemaPath := filepath.Join("..", "..", "..", "src", "wgsextract_cli", "assets", "schemas", "wgsextract.server.responses.1.schema.json")
 	raw, err := os.ReadFile(schemaPath)
 	if err != nil {
 		t.Fatalf("read server responses schema %s: %v", schemaPath, err)

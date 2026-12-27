@@ -86,7 +86,7 @@ jobs:
         run: |
           mkdir -p out
           bin="$(pwd -W)/out/wgsextractd.exe"
-          (cd daemon && CGO_ENABLED=0 go build -o "$bin" ./cmd/wgsextractd)
+          (cd daemon && CGO_ENABLED=0 go build -trimpath -o "$bin" ./cmd/wgsextractd)
           echo "WGSE_DAEMON_BIN=$bin" >> "$GITHUB_ENV"
           echo "WGSEXTRACTD_BIN=$bin" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-pixi

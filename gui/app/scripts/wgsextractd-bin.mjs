@@ -769,9 +769,9 @@ export function buildWgsextractd(
     dir,
     `.${path.basename(outputPath)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
   );
-  const args = ["build"];
+  const args = ["build", "-trimpath"];
   if (release) {
-    args.push("-trimpath", "-ldflags=-s -w");
+    args.push("-ldflags=-s -w");
   }
   args.push("-o", tempPath, "./cmd/wgsextractd");
   try {

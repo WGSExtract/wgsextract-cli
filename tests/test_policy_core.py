@@ -163,7 +163,15 @@ def go_policy_test_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
         tmp_bin = cache_dir / f"{bin_name}.{os.getpid()}.tmp"
         try:
             subprocess.run(
-                ["go", "test", "-c", "-o", str(tmp_bin), "./internal/policy"],
+                [
+                    "go",
+                    "test",
+                    "-trimpath",
+                    "-c",
+                    "-o",
+                    str(tmp_bin),
+                    "./internal/policy",
+                ],
                 cwd=REPO_ROOT / "daemon",
                 env=build_env,
                 capture_output=True,

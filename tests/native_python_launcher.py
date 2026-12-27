@@ -24,7 +24,7 @@ def native_python_launcher() -> Path:
             with tempfile.TemporaryDirectory(dir=cache, prefix="build-") as temporary:
                 output = Path(temporary) / "python-tool.exe"
                 result = subprocess.run(
-                    [go, "build", "-p", "1", "-o", str(output), "."],
+                    [go, "build", "-trimpath", "-p", "1", "-o", str(output), "."],
                     cwd=_PACKAGE,
                     env={
                         **os.environ,

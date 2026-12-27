@@ -163,8 +163,8 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: |
-          go test -count=1 ./...
-          go build -o ../gui/app/dist/wgsextractd ./cmd/wgsextractd
+          go test -trimpath -count=1 ./...
+          go build -trimpath -o ../gui/app/dist/wgsextractd ./cmd/wgsextractd
 
       - name: Lint and test
         run: |
