@@ -2,14 +2,16 @@
 
 import io
 import json
+import re
 import zipfile
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from scripts import ci_efficiency_report as efficiency
-from scripts.ci_github import GitHub
+from scripts.ci_github import GitHub, read_many
 
 CI_POLICY = True
 START = efficiency.stamp("2026-12-14T00:00:00Z")
@@ -182,3 +184,106 @@ def test_selector_escape_figures_keeps_receipt_links_outside_nightly_table() -> 
     last_row = body.index("| 1 | 2 | at least 50.00% |")
     assert body.index("Selector coverage [PR selection receipt") > last_row
     assert body.count("Selector coverage [PR selection receipt 100]") == 1
+
+
+# Recorded from this repository's PRs 551 and 2788; 2944 has no events here.
+TIMELINES: dict[int, list[efficiency.Row]] = {
+    551: [
+        {
+            "__typename": "HeadRefForcePushedEvent",
+            "createdAt": "2026-11-08T05:49:47Z",
+            "afterCommit": {"oid": "f9d532cc811d6fb9456ecc58d56bc7e36707c1a9"},
+        },
+        {
+            "__typename": "HeadRefForcePushedEvent",
+            "createdAt": "2026-11-08T06:57:29Z",
+            "afterCommit": {"oid": "05a2c14457cc35858e1c29d5d77df9e32b298f91"},
+        },
+    ],
+    2788: [
+        {"__typename": "ReadyForReviewEvent", "createdAt": "2026-12-17T05:17:13Z"},
+        {"__typename": "ConvertToDraftEvent", "createdAt": "2026-12-17T05:38:40Z"},
+        {"__typename": "ReadyForReviewEvent", "createdAt": "2026-12-17T06:43:48Z"},
+        {
+            "__typename": "RemovedFromMergeQueueEvent",
+            "createdAt": "2026-12-17T07:13:33Z",
+            "reason": "merged",
+        },
+    ],
+    2944: [],
+}
+
+
+class RecordedTimelines(GitHub):
+    """Serve the recorded events, `page_size` per PR and query."""
+
+    def __init__(self, page_size: int) -> None:
+        super().__init__("owner/repo")
+        self.page_size = page_size
+        self.queries: list[list[int]] = []
+
+    def request(
+        self, method: str, path: str, data: efficiency.Row | None = None
+    ) -> Any:
+        assert (method, path) == ("POST", "graphql") and data is not None
+        numbers = [
+            int(n) for n in re.findall(r"pullRequest\(number: (\d+)", data["query"])
+        ]
+        self.queries.append(numbers)
+        cursor = re.search(r'after:"(\d+)"', data["query"])
+        start = int(cursor[1]) if cursor else 0
+        stop = start + self.page_size
+        nodes = {
+            f"n{number}": {
+                "timelineItems": {
+                    "nodes": TIMELINES[number][start:stop],
+                    "pageInfo": {
+                        "hasNextPage": len(TIMELINES[number]) > stop,
+                        "endCursor": str(stop),
+                    },
+                }
+            }
+            for number in numbers
+            if number in TIMELINES
+        }
+        errors = [f"no PR {n}" for n in numbers if n not in TIMELINES]
+        return {"data": {"repository": nodes}, **({"errors": errors} if errors else {})}
+
+
+@pytest.mark.parametrize(
+    ("page_size", "queries"),
+    [
+        (100, [[551, 2788, 2944]]),
+        # Only the PRs with more events than a page are read again.
+        (2, [[551, 2788, 2944], [2788]]),
+        (1, [[551, 2788, 2944], [551], [2788], [2788], [2788]]),
+    ],
+)
+def test_3112_timelines_are_batched_without_losing_events(
+    page_size: int, queries: list[list[int]]
+) -> None:
+    api = RecordedTimelines(page_size)
+    assert efficiency.timelines(api, [2944, 2788, 551]) == TIMELINES
+    assert api.queries == queries
+
+
+def test_3112_batched_read_splits_large_requests_and_refuses_gaps() -> None:
+    api = RecordedTimelines(100)
+
+    def read(query: str) -> Any:
+        return api.request("POST", "graphql", {"query": query})
+
+    selection = "timelineItems(first: 100) { nodes { __typename } }"
+    found = read_many(read, "owner/repo", "pullRequest", TIMELINES, selection, size=2)
+    assert list(found) == [551, 2788, 2944]
+    assert api.queries == [[551, 2788], [2944]]
+    with pytest.raises(RuntimeError, match="no PR 7"):
+        read_many(read, "owner/repo", "pullRequest", [7, 551], selection)
+    with pytest.raises(RuntimeError, match="did not return pullRequest #551"):
+        read_many(
+            lambda query: {"data": {"repository": {"n551": None}}},
+            "owner/repo",
+            "pullRequest",
+            [551],
+            selection,
+        )

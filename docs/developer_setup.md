@@ -1518,6 +1518,23 @@ python scripts/agent_handoff_wait.py systemd job-45.service --host HOST \
 Detach only jobs that must outlive the session; give each a living owner, a
 result file and a failure alert.
 
+### Read many PRs at once
+
+One `gh pr view` per PR took 6.7 seconds for 12 PRs; one list call with the
+same fields took 0.57 seconds
+([compute audit (#3112)](https://github.com/WGSExtract/wgsextract-cli/issues/3112)):
+
+```sh
+gh pr list --state open --limit 100 \
+  --json number,title,headRefOid,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup
+```
+
+`gh issue list --json` does the same for issues; the [authorship rules for
+reading issue text](../AGENTS.md#supervisor-model-and-issue-queue) still apply.
+In Python, `read_many` in `scripts/ci_github.py` reads chosen PR or issue
+numbers in batches of 25. Before enqueueing, still run `pr_checks_ready.py` on
+live checks: a list result can be out of date.
+
 ## Retire stale agent worktrees
 
 Retire a worktree after its topic merges into the batch, its batch PR merges,

@@ -20,7 +20,7 @@ from typing import Any, cast
 from urllib.parse import urlencode
 
 from scripts.ci_certifications import CONTEXTS, WRITERS
-from scripts.ci_github import TRUSTED, GitHub, gh_api_bytes
+from scripts.ci_github import TRUSTED, GitHub, gh_api_bytes, read_many
 from scripts.ci_impact_backstop import complete_coverage, coverage_verdict
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,23 +31,20 @@ READY = "ReadyForReviewEvent"
 DRAFT = "ConvertToDraftEvent"
 REMOVED = "RemovedFromMergeQueueEvent"
 FORCED = "HeadRefForcePushedEvent"
+# %s is empty for the first page, then `after: "CURSOR"`.
 TIMELINE = """
-query($owner:String!, $repo:String!, $number:Int!, $after:String) {
-  repository(owner:$owner, name:$repo) { pullRequest(number:$number) {
-    timelineItems(first:100, after:$after, itemTypes:[
-      READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT,
-      REMOVED_FROM_MERGE_QUEUE_EVENT, HEAD_REF_FORCE_PUSHED_EVENT
-    ]) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        __typename
-        ... on ReadyForReviewEvent { createdAt }
-        ... on ConvertToDraftEvent { createdAt }
-        ... on RemovedFromMergeQueueEvent { createdAt reason }
-        ... on HeadRefForcePushedEvent { createdAt afterCommit { oid } }
-      }
-    }
-  }}
+timelineItems(first:100 %s, itemTypes:[
+  READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT,
+  REMOVED_FROM_MERGE_QUEUE_EVENT, HEAD_REF_FORCE_PUSHED_EVENT
+]) {
+  pageInfo { hasNextPage endCursor }
+  nodes {
+    __typename
+    ... on ReadyForReviewEvent { createdAt }
+    ... on ConvertToDraftEvent { createdAt }
+    ... on RemovedFromMergeQueueEvent { createdAt reason }
+    ... on HeadRefForcePushedEvent { createdAt afterCommit { oid } }
+  }
 }
 """
 CHECKS = """
@@ -645,19 +642,27 @@ def graphql(api: GitHub, query: str, **variables: Any) -> Row:
     return cast(Row, response["data"])
 
 
-def timeline(api: GitHub, number: int) -> list[Row]:
-    owner, repo = api.repository.split("/")
-    cursor = None
-    result: list[Row] = []
-    while True:
-        page = graphql(
-            api, TIMELINE, owner=owner, repo=repo, number=number, after=cursor
+def timelines(api: GitHub, numbers: Iterable[int]) -> dict[int, list[Row]]:
+    """Read each PR's review and queue events, many PRs per query."""
+
+    def page(wanted: Iterable[int], after: str = "") -> dict[int, Row]:
+        return read_many(
+            lambda query: api.request("POST", "graphql", {"query": query}),
+            api.repository,
+            "pullRequest",
+            wanted,
+            TIMELINE % after,
         )
-        items = page["repository"]["pullRequest"]["timelineItems"]
-        result.extend(items["nodes"])
-        if not items["pageInfo"]["hasNextPage"]:
-            return result
-        cursor = items["pageInfo"]["endCursor"]
+
+    result: dict[int, list[Row]] = {}
+    for number, pull in page(numbers).items():
+        items = pull["timelineItems"]
+        result[number] = list(items["nodes"])
+        while items["pageInfo"]["hasNextPage"]:
+            cursor = json.dumps(items["pageInfo"]["endCursor"])
+            items = page([number], f"after:{cursor}")[number]["timelineItems"]
+            result[number].extend(items["nodes"])
+    return result
 
 
 def certifications(
@@ -805,10 +810,11 @@ def collect(api: GitHub, start: datetime, end: datetime) -> tuple[list[Row], lis
         )
 
     permissions: dict[str, str] = {}
+    events = timelines(api, (pr["number"] for pr in candidates))
 
     def enrich_pr(pr: Row) -> Row:
         key = branch_key(pr["head"])
-        pr["timeline"] = timeline(api, pr["number"])
+        pr["timeline"] = events[pr["number"]]
         previous = prior_area_runs(api, pr, lower)
         pr["prior_runs"] = previous
         pr["recertifications"] = (
