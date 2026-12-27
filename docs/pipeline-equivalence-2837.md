@@ -159,8 +159,93 @@ records, 197 non-program header lines, and 213,482 records read through
 the new indexes. The comparator ignored only per-record auxiliary tag
 order. This is a chromosome comparison, not a whole-genome read sort.
 
+## Before and after #2815 on complete public files
+
+On 2026-12-26, two source trees ran on the same macOS ARM64 machine and
+public inputs: `e4312dc0a` (the parent of #2815, the CLI performance
+changes) and `f780d6f25` (current `main`). Both used one locked Pixi
+environment with samtools, bcftools and HTSlib 1.25, so only the CLI code
+differed. Each full run followed a passing 1.2% slice and an exit-66
+alert test through `scripts/longrun.py`, in a two-core lease. The machine
+was busy with other work, so compare CPU time before wall time.
+
+### HG002 VCF
+
+The input was PacBio's public Revio
+[HG002 replicate 1 small-variant VCF](https://downloads.pacbcloud.com/public/revio/2024Q4/WGS/GIAB_trio/HG002_rep1/analysis/v3.0.2/)
+(2024Q4 release, analysis v3.0.2, SHA-256 `3b3046a9…a3c58`): 7,156,106
+records on 25 contigs, unfiltered. The reference was hs38 (SHA-256
+`3006daf6…e34d57`) and ClinVar was the complete GRCh38 file dated
+2026-11-15 (4,620,758 records).
+
+| Step | Records | Wall before / after | CPU before / after | Peak disk before / after |
+| --- | ---: | ---: | ---: | ---: |
+| `_normalize_query` | 7,271,814 | 223.8 / 100.8 s | 194.9 / 136.5 s | 3.77 / 0.68 GiB |
+| `annotate clinvar` | 7,271,831 | 531.8 / 540.5 s | 539.1 / 508.3 s | 5.27 / 1.90 GiB |
+
+Ordered `bcftools view -H` output was byte-identical for the normalized
+query and for the annotated, pathogenic (103 records) and conflict (212
+records) files. Headers matched after dropping bcftools and WGS Extract
+command lines, and so did indexed retrieval over the slice windows.
+Compressed sizes differed by less than 70 bytes.
+
+### HG00096 whole-genome reads
+
+The input was the 1000 Genomes low-coverage [HG00096
+CRAM](https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/data/GBR/HG00096/alignment/)
+on GRCh38 with decoys and HLA contigs (4.42 GB, 154,183,879 records,
+3,366 contigs). Its MD5 matched the project's index file, and every
+contig MD5 matched the FASTA. `reads sort --region` ran three times,
+each on a BED of complete contigs, because the shared machine could not
+reserve the roughly 17 GB of disk a one-pass sort needs. Each CRAM sort
+merged 10 spill files and two in-memory blocks.
+
+| Complete contigs | Records | Wall before / after | CPU before / after |
+| --- | ---: | ---: | ---: |
+| chr1-chr5 | 53,683,525 | 309.9 / 287.2 s | 301.8 / 321.9 s |
+| chr6-chr12 | 50,185,161 | 130.8 / 150.5 s | 235.7 / 270.6 s |
+| chr13-chrY, chrM, all others | 50,184,175 | 184.7 / 191.9 s | 294.0 / 299.1 s |
+
+BAM writing used each version's own `run_sort` commands on the same
+CRAM: one-thread decoding, then a separate index pass before; threaded
+decoding with an inline index after. This tests the generated pipelines,
+not the `reads sort` wrapper with a BAM input. No spill count was
+logged.
+
+| Complete contigs | Records | Wall before / after | CPU before / after |
+| --- | ---: | ---: | ---: |
+| chr1-chr4 | 44,598,250 | 248.6 / 192.8 s | 399.1 / 340.7 s |
+| chr5-chr9 | 38,905,892 | 145.8 / 140.8 s | 270.7 / 269.0 s |
+| chr10-chr16 | 38,667,350 | 139.9 / 137.5 s | 263.0 / 259.0 s |
+| chr17-chrY, chrM, all others | 31,881,369 | 121.4 / 120.8 s | 227.8 / 226.4 s |
+
+For every CRAM and BAM group, the SAM text of all records was
+byte-identical before and after, in order and with all tags. Headers
+without `@PG` lines, `samtools checksum -a` and indexed retrieval also
+matched, and `samtools quickcheck` passed. The groups for each format
+plus 131,018 unplaced reads add up to the whole file. The unplaced reads
+were not in the full sorts; an unrestricted `reads sort` of the slice
+covered 1,578 of them and matched.
+
+Against the input, `samtools checksum -a` matched in every column except
+the mate fields of two read pairs (one near chr2:238,576,031 and one
+near chr21:45,499,481). Their template length changed by one base (for
+example, 13 to 14). A plain `samtools view -C` of the same reads makes
+the same change, so it comes from writing CRAM with samtools 1.25, not
+from the sort, and both CLI versions share it. BAM output kept the
+original values.
+
+Peak stage RSS was 2.7 GiB for CRAM and 2.1 GiB for BAM, and work-disk
+use peaked at 4.7 and 5.8 GiB. At two threads on this busy machine, the
+new version used 2% to 15% more CPU for CRAM and was not clearly faster.
+Its BAM pipelines used no more CPU and were slightly faster.
+
 ## Remaining work
 
-The whole-genome BAM/CRAM pipelines and the complete gnomAD population
-table still need comparisons. Comparing the complete unfiltered HG002
-input needs the reference with its additional scaffolds.
+- **One-pass whole-genome sort:** a 30x BAM or CRAM, including unplaced
+  reads, needs a host with at least 300 GB of free local SSD.
+- **Complete gnomAD population table:** building it streams 877 GB, about
+  17 hours at this machine's 14 MB/s.
+- **Original HG002 VCF with extra scaffolds:** its complete comparison
+  needs that file and the GIAB v3 reference. No public VCF checked for
+  this run has records on those scaffolds.
