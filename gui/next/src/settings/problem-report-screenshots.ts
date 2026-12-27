@@ -372,8 +372,8 @@ export function copyScreenshotToClipboard(
   return navigator.clipboard.write([item]);
 }
 
-function createAbortError(message = "Screen capture was cancelled."): Error {
-  const error = new Error(message);
+function createAbortError(): Error {
+  const error = new Error("Screen capture was cancelled.");
   error.name = "AbortError";
   return error;
 }

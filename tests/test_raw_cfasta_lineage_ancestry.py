@@ -9,7 +9,6 @@ import random
 import struct
 import zlib
 from pathlib import Path
-from typing import Any
 
 import jsonschema
 import pytest
@@ -22,10 +21,9 @@ from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.test_lineage_haplogroups import _calls as haplogrep_calls
 from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
 from tests.tool_version_cache import install_tool_version_cache
-from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import bgzip_index_fast as bgzip_index
 from wgsextract_cli import api
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.ancestry import relate as relate_cmd
 from wgsextract_cli.commands.ancestry._cfasta_relate import prepare_cfasta_somalier_vcf
 from wgsextract_cli.core import ancestry_reference
@@ -50,15 +48,7 @@ ROH_SCHEMA = (
 def _fast_cfasta_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-    cached_lazy_parser()
-    orig_build_parser = cli_parser.build_parser
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if lazy:
-            return cached_lazy_parser()
-        return orig_build_parser(lazy=False)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 def _bgzf_block(data: bytes) -> bytes:

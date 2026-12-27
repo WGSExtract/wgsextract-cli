@@ -4268,6 +4268,74 @@ test(
   }
 );
 
+test("person files use the whole column when the only task action is More tasks", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const file = {
+    id: fileId,
+    name: "fixture.bam",
+    tag: "BAM",
+    build: "GRCh37",
+    path: "/fixture/fixture.bam",
+    size_gb: 1,
+  };
+  let running = true;
+  await page.route("**/v1/library", (route) =>
+    route.fulfill({
+      json: {
+        people: [
+          {
+            id: personId,
+            name: "Example Sample",
+            files: [
+              running
+                ? { ...file, status: "needs_fix", readiness: { index: "missing" }, active_job: "known-job" }
+                : { ...file, status: "ready" },
+            ],
+          },
+        ],
+        unassigned: [],
+      },
+    })
+  );
+  await page.route("**/v1/jobs?detail=1", (route) =>
+    route.fulfill({
+      json: {
+        jobs: running
+          ? [{ id: "known-job", op: "reads/realign", status: "running", created: "2026-01-01T10:00:00Z" }]
+          : [],
+      },
+    })
+  );
+  await page.goto(`${url}${personPage}`);
+  await page.getByText("A new alignment is being made").waitFor();
+  const moreTasks = page.getByRole("link", { name: "More tasks for Example Sample", exact: true }); // locator-guard: dynamic — fixture person name
+  await moreTasks.waitFor();
+  const columns = () =>
+    page.locator(".person-body").evaluate((body) => {
+      const contentWidth = body.querySelector(".person-content").getBoundingClientRect().width;
+      return { contentWidth, bodyWidth: body.getBoundingClientRect().width };
+    });
+  for (const [width, theme] of [
+    [1440, "light"],
+    [390, "dark"],
+  ]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    const { contentWidth, bodyWidth } = await columns();
+    assert.equal(contentWidth, bodyWidth, `A link alone should not reserve a sidebar: ${theme}/${width}`);
+    await moreTasks.focus();
+    assert.equal(await moreTasks.evaluate((link) => document.activeElement === link), true);
+  }
+  running = false;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await moreTasks.waitFor();
+  const { contentWidth, bodyWidth } = await columns();
+  assert.ok(contentWidth < bodyWidth, "Available tasks still get a desktop sidebar");
+});
+
 test(
   "Home shows the v2 library, updates measured progress, and renders both themes",
   { timeout: 45_000 },

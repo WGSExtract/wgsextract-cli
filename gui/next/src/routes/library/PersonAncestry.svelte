@@ -272,7 +272,7 @@
               </dd>
             {:else}
               <dd class="lineage-empty">
-                {unavailable ? "No result confirmed." : "No saved result."}
+                {message(unavailable ? "next.library.results.unconfirmed" : "next.library.results.none")}
                 {#if canRunLine && lineSource.path}
                   <div class="lineage-action">
                     <button
@@ -405,7 +405,7 @@
       </div>
     {:else if !(admixtureState && (admixtureState.starting || admixtureState.jobId))}
       <p>
-        {unavailable ? "No result confirmed." : "No saved ancestry result."}
+        {message(unavailable ? "next.library.results.unconfirmed" : "next.library.results.noAncestry")}
       </p>
     {/if}
     {#if admixtureState && (admixtureState.starting || admixtureState.jobId || admixtureState.error)}

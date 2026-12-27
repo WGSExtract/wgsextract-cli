@@ -1,3 +1,4 @@
+import { message } from "../locale.ts";
 import type { Person } from "../library.ts";
 import type { Diagnostic } from "../tools/api.ts";
 import type { Params } from "../tools/schema.ts";
@@ -51,7 +52,7 @@ export interface BatchPlan {
 export const eligibleItems = (plan: BatchPlan) =>
   plan.items.filter(({ eligibility }) => eligibility.kind === "eligible");
 
-export function groupItems(items: BatchItem[], ungroupedLabel = "Not assigned") {
+export function groupItems(items: BatchItem[], ungroupedLabel = message("next.shell.unassigned")) {
   const groups = new Map<string, { name: string; person?: BatchPerson; items: [BatchItem, ...BatchItem[]] }>();
   for (const item of items) {
     const key = item.person?.id ?? "";

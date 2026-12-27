@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.server_contract_validation import validate
 from wgsextract_cli.core import personal_report
 from wgsextract_cli.core.result_files import fingerprint as wgse_fingerprint
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
@@ -1276,6 +1277,55 @@ def test_library_scan_stream_and_import_helpers(tmp_path: Path) -> None:
     )
     assert imported["ok"] is True, imported
     assert any(mygenomes.rglob("genome-config.toml"))
+    [item] = imported["data"]["imported"]
+    validate(item, "LibraryImportItem")
+
+
+def test_2839_library_scan_producer_matches_closed_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every optional field the scan helper can emit is in the closed schema."""
+    from wgsextract_cli.core.mygenomes.catalog import create_entry
+    from wgsextract_cli.server import library_scan_helper
+
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    entry = create_entry("SAMPLE1", "genome", mygenomes, sample_id="SAMPLE1")
+    intake = tmp_path / "intake"
+    folder = intake / "SAMPLE1"
+    folder.mkdir(parents=True)
+    (folder / "SAMPLE1.vcf").write_text(_minimal_vcf_text(), encoding="utf-8")
+    (folder / "array.txt").write_text(_minimal_microarray_text(), encoding="utf-8")
+
+    def scanned(*args: object, **kwargs: object) -> dict[str, object]:
+        plan = scan(*args, **kwargs)
+        plan["limited"] = {"reason": "depth", "limit": 3}
+        plan["skipped_links"] = 1
+        [proposal] = plan["entries"]
+        proposal["files"][0]["online_only"] = True
+        return plan
+
+    scan = library_scan_helper.scan
+    monkeypatch.setattr(library_scan_helper, "scan", scanned)
+    reply = plan_helper.handle_request(
+        {
+            "action": "library_scan",
+            "path": str(intake),
+            "mygenomes_root": str(mygenomes),
+            "scan_roots": [str(mygenomes), str(intake)],
+            "context": {"allowed": [str(tmp_path)]},
+        }
+    )
+    assert reply["ok"] is True, reply
+    plan = reply["data"]["plan"]
+    del plan["fingerprints"]
+    [proposal] = plan["entries"]
+    assert proposal["existing"] == entry.id
+    assert proposal["existing_person_id"]
+    assert proposal["files"][0]["online_only"] is True
+    assert plan["limited"] and plan["skipped_links"]
+    validate(plan, "LibraryScanResult")
+    validate(reply["data"]["progress"], "LibraryScanProgress")
 
 
 def _minimal_vcf_text(sample: str = "SAMPLE1") -> str:

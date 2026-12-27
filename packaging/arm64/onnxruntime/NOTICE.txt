@@ -1,0 +1,9 @@
+WGS Extract's Linux ARM64 CPU package includes a modified ONNX Runtime
+1.31.0 (Microsoft, MIT licence). WGS Extract changed the KleidiAI FP32
+convolution and SGEMM code to reuse packed filters within a call, added
+MLAS regression tests and made the MatMulNBitsFusion selector factory
+static for GCC 16. The library has a package-specific name.
+
+The ONNX Runtime licence and third-party notices accompany this file.
+Arm KleidiAI 1.30.0 is used unmodified; its Apache-2.0 and BSD-3-Clause
+licences are included alongside them.

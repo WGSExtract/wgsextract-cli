@@ -2124,8 +2124,8 @@ def test_saved_ont_realign_bounds_batches_only_when_memory_is_short(
     expected, normal = mapped(13)
     observed, bounded = mapped(12)
     assert observed == expected
-    assert "-K 10M" not in normal
-    assert "-K 10M" in bounded
+    assert "-K 10M" not in normal and "--cap-kalloc" not in normal
+    assert "-K 10M --cap-kalloc 100M" in bounded
 
 
 @needs_tools("samtools", "minimap2")

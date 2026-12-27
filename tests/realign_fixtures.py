@@ -518,7 +518,7 @@ def run_realign_in_process(
         clear_tool_caches()
         install_realign_tool_version_cache(monkeypatch)
     return subprocess.CompletedProcess(
-        ["wgsextract", "reads", "realign", *argv],
+        ["reads", "realign", *argv],
         returncode,
         stdout_text,
         stderr_text,

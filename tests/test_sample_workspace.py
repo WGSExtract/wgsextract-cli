@@ -148,9 +148,9 @@ def folder(tmp_path):
 def _cli(*argv: str) -> tuple[int, str]:
     out = io.StringIO()
     code = 0
-    with redirect_stdout(out), patch.object(sys, "argv", ["wgsextract", *argv]):
+    with redirect_stdout(out):
         try:
-            main()
+            main(argv)
         except SystemExit as e:
             code = int(e.code or 0)
     return code, out.getvalue()

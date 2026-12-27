@@ -120,8 +120,8 @@
       if (!request.signal.aborted)
         error =
           e instanceof ApiError && e.status === 403
-            ? "That folder is no longer allowed. Go back and choose another folder."
-            : "Could not browse this folder. Browsing requires the installed app and an allowed folder.";
+            ? message("next.ui.tools.pathPicker.folder-not-allowed")
+            : message("next.ui.tools.pathPicker.could-not-browse");
     } finally {
       if (!request.signal.aborted) pending = false;
     }
@@ -134,7 +134,7 @@
       const references = await installedReferences(request.signal);
       if (!request.signal.aborted) refs = references;
     } catch {
-      if (!request.signal.aborted) error = "Could not read the installed references.";
+      if (!request.signal.aborted) error = message("next.ui.tools.pathPicker.could-not-read-references");
     } finally {
       if (!request.signal.aborted) pending = false;
     }
@@ -200,7 +200,10 @@
         class="ui-button"
         {disabled}
         onclick={() => open()}
-        aria-label={buttonText ?? `${reference ? "Choose" : "Browse for"} ${label}`}
+        aria-label={buttonText ??
+          (reference
+            ? message("next.ui.tools.pathPicker.choose-value1", { value1: label })
+            : message("next.ui.tools.pathPicker.browse-for", { field: label }))}
       >
         <FolderOpen size={16} aria-hidden="true" />{buttonText ??
           (reference ? message("next.ui.tools.pathPicker.choose") : message("next.ui.tools.pathPicker.browse"))}

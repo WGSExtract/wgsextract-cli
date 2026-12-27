@@ -1,0 +1,72 @@
+Subject: [PATCH] Include file close errors in TFRecordWriter status (#3021)
+
+Do not retry close: the descriptor may already be released even on failure.
+
+--- a/deepvariant/native/tfrecord.cc
++++ b/deepvariant/native/tfrecord.cc
+@@ -341,7 +341,7 @@
+   }
+   bool ok = impl_->FlushBuf();
+   if (impl_->fd >= 0) {
+-    ::close(impl_->fd);
++    if (::close(impl_->fd) != 0) ok = false;
+     impl_->fd = -1;
+   }
+   return ok;
+--- a/deepvariant/native/CMakeLists.txt
++++ b/deepvariant/native/CMakeLists.txt
+@@ -603,6 +603,12 @@
+ # ---------------------------------------------------------------------------
+ # deepvariant — main binary (CLI dispatcher)
+ # ---------------------------------------------------------------------------
++if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++  add_executable(wgse_tfrecord_close_test EXCLUDE_FROM_ALL tfrecord_close_test.cc)
++  target_link_libraries(wgse_tfrecord_close_test PRIVATE dv_make_examples_lib)
++  target_link_options(wgse_tfrecord_close_test PRIVATE "-Wl,--wrap=close")
++endif()
++
+ # Explicit integration fixture target; native/tests/postprocess_memory.py runs
+ # old and new binaries on it under the host's resource coordinator.
+ add_executable(wgse_postprocess_merge_fixture EXCLUDE_FROM_ALL postprocess_merge_fixture.cc)
+--- /dev/null
++++ b/deepvariant/native/tfrecord_close_test.cc
+@@ -0,0 +1,39 @@
++// Linux release regression. Link against dv_make_examples_lib with --wrap=close.
++#include <cerrno>
++#include <string>
++#include <unistd.h>
++
++#include "absl/log/check.h"
++#include "deepvariant/native/tfrecord.h"
++
++namespace {
++bool fail_close = false;
++}
++extern "C" int __real_close(int fd);
++extern "C" int __wrap_close(int fd) {
++  const int result = __real_close(fd);
++  if (fail_close) {
++    fail_close = false;
++    errno = EIO;
++    return -1;
++  }
++  return result;
++}
++
++int main(int argc, char** argv) {
++  CHECK_EQ(argc, 2);
++  const std::string path = argv[1];
++  for (const bool fail : {false, true}) {
++    auto writer = deepvariant::TFRecordWriter::New(path);
++    CHECK(writer);
++    CHECK(writer->WriteRecord("record"));
++    fail_close = fail;
++    CHECK_EQ(writer->Close(), !fail);
++    CHECK(!fail_close);
++  }
++  auto full = deepvariant::TFRecordWriter::New("/dev/full");
++  CHECK(full);
++  CHECK(full->WriteRecord("buffered record"));
++  CHECK(!full->Close());
++  CHECK_EQ(unlink(path.c_str()), 0);
++}

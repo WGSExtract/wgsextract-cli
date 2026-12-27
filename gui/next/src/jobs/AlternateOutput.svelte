@@ -64,7 +64,7 @@
       if (ok) checked = selected;
       return ok;
     } catch (reason) {
-      if (!scope.signal.aborted) showError(reason, "Couldn’t check the output folder. Try again.");
+      if (!scope.signal.aborted) showError(reason, message("next.ui.jobs.alternateOutput.couldnt-check-folder"));
       return false;
     } finally {
       checking = false;
@@ -101,7 +101,7 @@
       const missing = reason instanceof JobRequestError && reason.code === "unknown_job";
       if (current.status === "refused") {
         store.alternateAttempts.set(parent, { ...current, collapsed: false });
-        if (!missing) showError(reason, "Couldn’t confirm the original request.");
+        if (!missing) showError(reason, message("next.ui.jobs.alternateOutput.couldnt-confirm-original"));
         return;
       }
       store.alternateAttempts.set(parent, {
@@ -109,7 +109,7 @@
         status: missing ? "resend" : "pending",
         error: missing
           ? message("next.ui.jobs.alternateOutput.this-job-wasn-t-recorded")
-          : "Couldn’t confirm the request. Find the submitted job before trying again.",
+          : message("next.ui.jobs.alternateOutput.couldnt-confirm-request"),
       });
     }
   }
@@ -145,7 +145,7 @@
           });
         } else {
           store.alternateAttempts.delete(parent);
-          showError(reason, "Couldn’t start a new job.");
+          showError(reason, message("next.ui.jobs.alternateOutput.couldnt-start"));
         }
       } else {
         await findJob(parent, op, current);
@@ -187,7 +187,7 @@
     <p role="status">
       {checked
         ? message("next.ui.jobs.alternateOutput.input-checks-passed-paths-are-checked")
-        : "Check the problems below before starting."}
+        : message("next.ui.jobs.alternateOutput.check-problems-below")}
     </p>
     {#if plan.diagnostics.length}
       <ul>
@@ -259,7 +259,7 @@
       disabled={busy || (!canEdit && attempt?.status !== "accepted")}
       onclick={closePanel}
     >
-      {attempt?.status === "accepted" ? "Done" : "Close"}
+      {attempt?.status === "accepted" ? message("next.ui.jobs.alternateOutput.done") : message("next.shell.close")}
     </button>
   </div>
 </form>

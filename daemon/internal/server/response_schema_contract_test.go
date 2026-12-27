@@ -81,20 +81,42 @@ func TestNativeErrorResponseContract(t *testing.T) {
 	})
 }
 
+// legacyScanPlan is a full helper plan as the former map decoder saw it.
+func legacyScanPlan(t *testing.T) map[string]any {
+	t.Helper()
+	var plan map[string]any
+	if err := json.Unmarshal([]byte(`{
+		"schema": "test", "scanned": ["/test&scan"], "layout": "auto", "origin_mode": "mixed", "depth": "deep",
+		"limited": {"reason": "entries", "limit": 5000}, "skipped_links": 2,
+		"entries": [{
+			"key": "k", "kind": "genome", "name": "A&B", "sample_id": "S", "folder": "/a", "include": true,
+			"lab_count": 1, "generated_count": 0, "existing": "e", "existing_person_id": "p",
+			"files": [{"id": 0, "path": "/a/<1>.bam", "name": "<1>.bam", "role": "bam", "origin": "lab",
+				"size": 4096, "folder": "", "include": false, "online_only": true}]
+		}],
+		"singlets": [{
+			"key": "m", "kind": "microarray", "name": "M", "sample_id": "", "folder": "/a", "include": true,
+			"lab_count": 0, "generated_count": 0, "files": []
+		}]
+	}`), &plan); err != nil {
+		t.Fatal(err)
+	}
+	return plan
+}
+
+// retainedScanPlan is legacyScanPlan as the server keeps it, with fingerprints.
+func retainedScanPlan(t *testing.T) *jobs.LibraryScanPlan {
+	t.Helper()
+	plan := legacyScanPlan(t)
+	plan["fingerprints"] = map[string]string{"0": "not public"}
+	return libraryScanPlan(t, plan)
+}
+
 func TestNativeDeepScanResponseContract(t *testing.T) {
 	defs := loadServerResponsesSchemaDefs(t)
 	id := strings.Repeat("a", 32)
-	progress := map[string]any{"entries": 2, "files": 4, "folders": 1, "extra": false}
-	plan := map[string]any{
-		"schema": "test", "scanned": []string{"/test&scan"}, "layout": "auto",
-		"origin_mode": "mixed", "depth": "deep", "entries": []any{}, "singlets": []any{},
-		"extra": []any{nil, false},
-	}
-	privatePlan := make(map[string]any, len(plan)+1)
-	for key, item := range plan {
-		privatePlan[key] = item
-	}
-	privatePlan["fingerprints"] = map[string]string{"0": "not public"}
+	progress := map[string]any{"entries": 2, "files": 4, "folders": 1}
+	counts := jobs.LibraryScanProgress{Entries: 2, Files: 4, Folders: 1}
 
 	for _, tc := range []struct {
 		name   string
@@ -109,15 +131,15 @@ func TestNativeDeepScanResponseContract(t *testing.T) {
 			},
 		},
 		{
-			name: "done with open fields",
-			scan: &activeDeepScan{id: id, state: "done", progress: progress, plan: privatePlan},
+			name: "done",
+			scan: &activeDeepScan{id: id, state: "done", progress: counts, plan: retainedScanPlan(t)},
 			legacy: map[string]any{
-				"scan_id": id, "state": "done", "progress": progress, "plan": plan,
+				"scan_id": id, "state": "done", "progress": progress, "plan": legacyScanPlan(t),
 			},
 		},
 		{
 			name: "failed",
-			scan: &activeDeepScan{id: id, state: "failed", progress: progress,
+			scan: &activeDeepScan{id: id, state: "failed", progress: counts,
 				errPayload: &ErrorDetail{Code: "internal", Message: "The scan failed."}},
 			legacy: map[string]any{
 				"scan_id": id, "state": "failed", "progress": progress,
@@ -133,49 +155,35 @@ func TestNativeDeepScanResponseContract(t *testing.T) {
 	}
 }
 
-func TestNativeDeepScanPreservesEmptyPlan(t *testing.T) {
-	scan := activeDeepScan{id: "id", state: "done", plan: map[string]any{"fingerprints": map[string]string{}}}
-	got, err := json.Marshal(scan.viewLocked())
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"plan":{},"progress":{"entries":0,"files":0,"folders":0},"scan_id":"id","state":"done"}`
-	if string(got) != want {
-		t.Fatalf("got %s, want %s", got, want)
-	}
-}
-
-func TestNativeQuickScanCancelResponseContract(t *testing.T) {
+func TestNativeQuickScanResponseContract(t *testing.T) {
 	defs := loadServerResponsesSchemaDefs(t)
-	for _, tc := range []struct {
-		name     string
-		progress map[string]any
-	}{
-		{name: "with progress", progress: map[string]any{"entries": 2, "files": 4, "folders": 1}},
-		{name: "nil progress"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			store := newLibraryScanStore()
-			quick, err := store.RetainQuick(1, nil, tc.progress, "version")
-			if err != nil {
-				t.Fatal(err)
-			}
-			id := quick["scan_id"].(string)
-			cancelled, err := store.Cancel(1, id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rec := httptest.NewRecorder()
-			writeJSON(rec, http.StatusOK, cancelled)
-			legacy := map[string]any{"scan_id": id, "state": "cancelled", "progress": tc.progress}
-			if tc.progress == nil {
-				// The legacy writer allows null even though the schema requires an object.
-				checkLegacyResponseBytes(t, rec, http.StatusOK, legacy)
-				return
-			}
-			checkNativeResponseBytes(t, defs, "LibraryDeepScan", rec, http.StatusOK, legacy)
-		})
+	plan := retainedScanPlan(t)
+	// Every plan field must be set, so a new one can't be left out of the reply.
+	for i := range reflect.TypeFor[jobs.LibraryScanResult]().NumField() {
+		if reflect.ValueOf(plan.LibraryScanResult).Field(i).IsZero() {
+			t.Fatalf("legacyScanPlan doesn't set %s", reflect.TypeFor[jobs.LibraryScanResult]().Field(i).Name)
+		}
 	}
+	store := newLibraryScanStore()
+	quick, herr := store.RetainQuick(1, plan, jobs.LibraryScanProgress{Entries: 2, Files: 4, Folders: 1}, "version")
+	if herr != nil {
+		t.Fatal(herr)
+	}
+	rec := httptest.NewRecorder()
+	writeJSON(rec, http.StatusOK, quick)
+	legacy := legacyScanPlan(t)
+	legacy["scan_id"] = quick.ScanID
+	checkNativeResponseBytes(t, defs, "LibraryQuickScan", rec, http.StatusOK, legacy)
+
+	cancelled, herr := store.Cancel(1, quick.ScanID)
+	if herr != nil {
+		t.Fatal(herr)
+	}
+	rec = httptest.NewRecorder()
+	writeJSON(rec, http.StatusOK, cancelled)
+	checkNativeResponseBytes(t, defs, "LibraryDeepScan", rec, http.StatusOK, map[string]any{
+		"scan_id": quick.ScanID, "state": "cancelled", "progress": map[string]any{"entries": 2, "files": 4, "folders": 1},
+	})
 }
 
 func TestNativeLibraryImportResponseContract(t *testing.T) {
@@ -183,27 +191,45 @@ func TestNativeLibraryImportResponseContract(t *testing.T) {
 	version := strings.Repeat("a", 64)
 	for _, tc := range []struct {
 		name     string
-		imported []any
+		imported []jobs.LibraryImportItem
+		legacy   []any
 	}{
-		{name: "empty", imported: []any{}},
-		{name: "items", imported: []any{map[string]any{
-			"added": []string{"a", "b"}, "created": false, "id": "person-id",
-			"name": "A&B", "extra": map[string]any{"count": float64(2)},
-		}}},
+		{name: "empty", imported: []jobs.LibraryImportItem{}, legacy: []any{}},
+		{
+			name:     "items",
+			imported: []jobs.LibraryImportItem{{ID: "person-id", Name: "A&B", Added: []string{"a", "b"}}},
+			legacy: []any{map[string]any{
+				"added": []string{"a", "b"}, "created": false, "id": "person-id", "name": "A&B",
+			}},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			writeJSON(rec, http.StatusOK, LibraryImportResult{Version: version, Imported: tc.imported})
 			checkNativeResponseBytes(t, defs, "LibraryImportResult", rec, http.StatusOK,
-				map[string]any{"version": version, "imported": tc.imported})
+				map[string]any{"version": version, "imported": tc.legacy})
 		})
 	}
-	t.Run("null imported", func(t *testing.T) {
-		// A missing or null "imported" helper field reaches the writer as nil.
-		rec := httptest.NewRecorder()
-		writeJSON(rec, http.StatusOK, LibraryImportResult{Version: version})
-		checkLegacyResponseBytes(t, rec, http.StatusOK, map[string]any{"version": version, "imported": nil})
+}
+
+// The import request built from a retained scan must be unchanged by the typed plan.
+func TestDecidedImportPlanBytes(t *testing.T) {
+	got, herr := buildDecidedImportPlan(retainedScanPlan(t), []any{
+		map[string]any{"key": "k", "person_id": "p", "lab": []any{json.Number("0")}},
+		map[string]any{"key": "m", "name": "M"},
 	})
+	if herr != nil {
+		t.Fatal(herr)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"entries":[{"files":[{"fingerprint":"not public","origin":"lab","path":"/a/\u003c1\u003e.bam"}],"merge_into_person_id":"p","name":"","sample_id":"S"}],` +
+		`"schema":"wgsextract.mygenomes-plan/1","singlets":[{"files":[],"merge_into_person_id":"","name":"M","sample_id":""}]}`
+	if string(raw) != want {
+		t.Fatalf("got %s, want %s", raw, want)
+	}
 }
 
 func checkLegacyResponseBytes(t *testing.T, rec *httptest.ResponseRecorder, status int, legacy any) {
@@ -704,6 +730,7 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		allowedSchemaOnly []string // optional schema fields populated outside this Go struct (e.g. Python enrichment)
 	}
 
+	scanPlan := retainedScanPlan(t)
 	structCases := []structContractCase{
 		// server package response DTOs, including generated envelopes
 		{name: "server.Health", defName: "Health", full: Health{OK: true, Version: "1.0.0"}, minimal: Health{}},
@@ -847,6 +874,13 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		{name: "jobs.RepairHint", defName: "RepairHint", full: jobsRepair, minimal: jobs.RepairHint{Op: "reads/index", Path: "a.bam", Params: map[string]any{}}},
 		{name: "jobs.WorkingCopyView", defName: "WorkingCopyView", full: jobs.WorkingCopyView{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}, minimal: jobs.WorkingCopyView{}},
 		{name: "jobs.DiskEstimate", defName: "DiskEstimate", full: jobs.DiskEstimate{AvailableBytes: &diskAvailable, Components: map[string]float64{"output": 512, "future": 0}, EstimatedBytes: &diskEstimated, Paths: []string{"sample"}}, minimal: jobs.DiskEstimate{Components: map[string]float64{}, Paths: []string{}}},
+		{name: "jobs.LibraryScanFile", defName: "LibraryScanFile", full: scanPlan.Entries[0].Files[0], minimal: jobs.LibraryScanFile{Origin: "generated"}},
+		{name: "jobs.LibraryScanProposal", defName: "LibraryScanProposal", full: scanPlan.Entries[0], minimal: jobs.LibraryScanProposal{Kind: "genome", Files: []jobs.LibraryScanFile{}}},
+		{name: "jobs.LibraryScanLimited", defName: "LibraryScanLimited", full: *scanPlan.Limited, minimal: jobs.LibraryScanLimited{Reason: "depth"}},
+		{name: "jobs.LibraryScanResult", defName: "LibraryScanResult", full: scanPlan.LibraryScanResult, minimal: jobs.LibraryScanResult{Scanned: []string{}, Layout: "auto", OriginMode: "auto", Depth: "quick", Entries: []jobs.LibraryScanProposal{}, Singlets: []jobs.LibraryScanProposal{}}},
+		{name: "jobs.LibraryScanProgress", defName: "LibraryScanProgress", full: jobs.LibraryScanProgress{Entries: 2, Files: 4, Folders: 1}, minimal: jobs.LibraryScanProgress{}},
+		{name: "jobs.LibraryImportItem", defName: "LibraryImportItem", full: jobs.LibraryImportItem{ID: "p1", Name: "A", Created: true, Added: []string{"/a"}}, minimal: jobs.LibraryImportItem{Added: []string{}}},
+		{name: "server.LibraryQuickScan", defName: "LibraryQuickScan", full: *quickScanResponse(strings.Repeat("a", 32), scanPlan), minimal: LibraryQuickScan{ScanID: strings.Repeat("a", 32), Scanned: []string{}, Layout: "auto", OriginMode: "auto", Depth: "quick", Entries: []jobs.LibraryScanProposal{}, Singlets: []jobs.LibraryScanProposal{}}},
 		{name: "jobs.WorkingCopies", defName: "WorkingCopies", full: jobs.WorkingCopies{Mode: "auto", IdleHours: 1.5, MaxSizeGib: 2.5, Copies: []jobs.WorkingCopyView{{ID: "copy", Source: "sample.cram", Bytes: 4096, LastUsed: 1.25, InUse: true}}}, minimal: jobs.WorkingCopies{Copies: []jobs.WorkingCopyView{}}},
 		{name: "jobs.WorkingCopyRemoved", defName: "WorkingCopyRemoved", full: jobs.WorkingCopyRemoved{Removed: true}, minimal: jobs.WorkingCopyRemoved{}},
 		{name: "jobs.WorkingCopyUsage", defName: "WorkingCopyUsage", full: jobsWC, minimal: jobs.WorkingCopyUsage{}},

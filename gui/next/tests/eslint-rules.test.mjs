@@ -31,3 +31,39 @@ test("lint rejects hard-coded English text in Svelte markup while allowing local
     []
   );
 });
+
+test("#2785: lint rejects hard-coded copy in attributes and expressions but not in data", async () => {
+  const eslint = new ESLint({ cwd: root });
+  const reported = async (code, file) => {
+    const [result] = await eslint.lintText(code, { filePath: `${root}src/${file}` });
+    return result.messages.filter(({ ruleId }) => ruleId?.startsWith("wgse/no-hardcoded")).map(({ line }) => line);
+  };
+  const markup = [
+    '<script lang="ts">',
+    "  let { done = false, count = 0, total = 0 }: { done?: boolean; count?: number; total?: number } = $props();",
+    "</script>",
+    '<button title="Show more"></button>',
+    '<input placeholder="automatic unless specified" />',
+    '<p>{done ? "Finished" : "Waiting to start…"}</p>',
+    "<p>{`${count} of ${total}`}</p>",
+    '<input placeholder="chr1:101-200" />',
+    '<option value={done ? "Male" : "Female"}></option>',
+    '<kbd>{done ? "Ctrl K" : ""}</kbd>',
+  ].join("\n");
+  assert.deepEqual(await reported(`${markup}\n`, "components/StateEmpty.svelte"), [4, 5, 6, 6, 7]);
+
+  const script = [
+    "export const row = (name: string, error?: Error) => ({",
+    '  title: "Paternal line",',
+    "  reason: error?.message ?? `No compatible file. Choose ${name}.`,",
+    '  status: name === "Not assigned" || ["Home", "End"].includes(name),',
+    '  aliases: "Gene page lookup",',
+    '  brand: "Living DNA",',
+    '  key: "next.shell.open",',
+    "});",
+    "export function fail(): never {",
+    '  throw new Error("Jobs store disposed");',
+    "}",
+  ].join("\n");
+  assert.deepEqual(await reported(`${script}\n`, "json.ts"), [2, 3]);
+});

@@ -41,13 +41,17 @@
   const resources = $derived(
     plan
       ? [
-          ["Duration", duration(plan)],
-          ["CPU threads", plan.threads != null && plan.threads > 0 ? plan.threads : undefined],
-          ["Peak memory", positiveBytes(plan.memory_bytes)],
-          ["Output space", positiveBytes(plan.output_bytes)],
-          ["Temporary space", positiveBytes(plan.temp_bytes)],
-          ["Download size", positiveBytes(plan.download_bytes)],
-        ].filter((entry): entry is [string, string | number] => entry[1] != null)
+          ["duration", message("next.ui.tools.preflight.duration"), duration(plan)],
+          [
+            "cpu-threads",
+            message("next.ui.tools.preflight.cpu-threads"),
+            plan.threads != null && plan.threads > 0 ? plan.threads : undefined,
+          ],
+          ["peak-memory", message("next.ui.tools.preflight.peak-memory"), positiveBytes(plan.memory_bytes)],
+          ["output-space", message("next.ui.tools.preflight.output-space"), positiveBytes(plan.output_bytes)],
+          ["temporary-space", message("next.ui.tools.preflight.temporary-space"), positiveBytes(plan.temp_bytes)],
+          ["download-size", message("next.ui.tools.preflight.download-size"), positiveBytes(plan.download_bytes)],
+        ].filter((entry): entry is [string, string, string | number] => entry[2] != null)
       : []
   );
   const disks = $derived(
@@ -67,7 +71,8 @@
     hardware
       ? [
           hardware.architecture,
-          hardware.logical_cpus != null && `${hardware.logical_cpus} logical CPUs`,
+          hardware.logical_cpus != null &&
+            message("next.ui.tools.preflight.logical-cpus", { count: hardware.logical_cpus }),
           positiveBytes(hardware.memory_bytes) && `${positiveBytes(hardware.memory_bytes)} RAM`,
           hardware.gpu && `GPU: ${hardware.gpu}`,
         ]
@@ -85,7 +90,7 @@
     </header>
     {#if !plan}
       <p>{message("next.ui.tools.preflight.wgs-extract-checks-complete-inputs-offline")}</p>
-    {:else if !resources.some(([label]) => label !== "CPU threads") && !disks.length}
+    {:else if !resources.some(([id]) => id !== "cpu-threads") && !disks.length}
       <p>{message("next.ui.tools.preflight.no-time-or-space-estimate-for")}</p>
     {/if}
     <div class="evidence">
@@ -96,7 +101,7 @@
             {message("next.ui.tools.preflight.preflight-details")}
           </summary>
           {#if resources.length}<dl class="resources">
-              {#each resources as [label, value] (label)}<div>
+              {#each resources as [id, label, value] (id)}<div>
                   <dt>{label}</dt>
                   <dd>{value}</dd>
                 </div>{/each}
@@ -109,7 +114,10 @@
                   {#if row.paths.length}<span class="paths">{row.paths.join(" · ")}</span>{/if}
                   {#if row.needed || row.available}
                     <strong>
-                      {[row.needed && `${row.needed} needed`, row.available && `${row.available} available`]
+                      {[
+                        row.needed && message("next.ui.tools.preflight.space-needed", { size: row.needed }),
+                        row.available && message("next.ui.tools.preflight.space-available", { size: row.available }),
+                      ]
                         .filter(Boolean)
                         .join(" · ")}
                     </strong>

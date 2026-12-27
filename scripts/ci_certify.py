@@ -179,6 +179,7 @@ ISOLATED_PYTHON_ENV_VARS = (
 )
 
 NO_SKIPS_SUITES = (
+    "tests/test_ci_bugfix_go.py",
     "tests/test_ci_bugfix_red_green.py",
     "tests/test_imputation.py",
     "tests/test_ont_hg002.py",

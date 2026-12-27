@@ -1,0 +1,130 @@
+Subject: [PATCH] Check trio CVO concatenation IO and missing inputs (#3084)
+
+Every requested small-model shard is created before its worker loops, even
+when empty. Missing inputs are errors, not intentionally absent shards.
+Preserve input order and bytes; bound copy memory and check reads and close.
+
+--- a/deepvariant/native/cli.cc
++++ b/deepvariant/native/cli.cc
+@@ -1,4 +1,5 @@
+ #include "deepvariant/native/cli.h"
++#include "deepvariant/native/trio_cvo_merge.h"
+ #if !defined(__APPLE__)
+ #include "deepvariant/native/onnx_inference.h"
+ #endif
+@@ -1510,23 +1511,10 @@
+     if (!p.sm_path.empty()) {
+       LOG(INFO) << "Trio Stage 2.5 (" << p.role << "): merge → "
+                 << p.merged_cvo_path;
+-      std::ofstream out(p.merged_cvo_path,
+-                         std::ios::binary | std::ios::trunc);
+-      if (!out) {
+-        LOG(ERROR) << "Cannot open merged CVO: " << p.merged_cvo_path;
+-        return 1;
+-      }
+-      auto append_path = [&](const std::string& path) {
+-        std::ifstream in(path, std::ios::binary);
+-        if (!in) return;
+-        // Same empty-streambuf failbit gotcha — see RunAllGermline note.
+-        std::vector<char> buf((std::istreambuf_iterator<char>(in)),
+-                               std::istreambuf_iterator<char>());
+-        if (!buf.empty()) out.write(buf.data(), buf.size());
+-      };
++      std::vector<std::string> merge_inputs;
+       auto at = p.small_cvo_pattern.find('@');
+       if (at == std::string::npos) {
+-        append_path(p.small_cvo_pattern);
++        merge_inputs.push_back(p.small_cvo_pattern);
+       } else {
+         const std::string prefix = p.small_cvo_pattern.substr(0, at);
+         int nshard = 0;
+@@ -1536,14 +1524,17 @@
+           return 1;
+         }
+         for (int i = 0; i < nshard; ++i) {
+-          append_path(absl::StrCat(prefix, "-",
++          merge_inputs.push_back(absl::StrCat(prefix, "-",
+                                     absl::Dec(i, absl::kZeroPad5),
+                                     "-of-",
+                                     absl::Dec(nshard, absl::kZeroPad5)));
+         }
+       }
+-      append_path(p.cvo_path);
+-      out.close();
++      merge_inputs.push_back(p.cvo_path);
++      if (!MergeTrioCvoFiles(merge_inputs, p.merged_cvo_path)) {
++        LOG(ERROR) << "Cannot merge trio CVO files into " << p.merged_cvo_path;
++        return 1;
++      }
+       postprocess_input = p.merged_cvo_path;
+     }
+
+--- a/deepvariant/native/CMakeLists.txt
++++ b/deepvariant/native/CMakeLists.txt
+@@ -613,6 +613,7 @@
+ # old and new binaries on it under the host's resource coordinator.
+ add_executable(wgse_tfrecord_equivalence EXCLUDE_FROM_ALL tfrecord_equivalence.cc)
+ target_link_libraries(wgse_tfrecord_equivalence PRIVATE dv_make_examples_lib)
++add_executable(wgse_trio_merge_test EXCLUDE_FROM_ALL trio_merge_test.cc)
+ add_executable(wgse_postprocess_merge_fixture EXCLUDE_FROM_ALL postprocess_merge_fixture.cc)
+ target_link_libraries(wgse_postprocess_merge_fixture PRIVATE dv_make_examples_lib)
+ add_executable(wgse_postprocess_fixture EXCLUDE_FROM_ALL postprocess_fixture.cc)
+--- /dev/null
++++ b/deepvariant/native/trio_cvo_merge.h
+@@ -0,0 +1,47 @@
++// Byte concatenation for the trio pipeline, in caller-supplied shard order.
++#ifndef DEEPVARIANT_NATIVE_TRIO_CVO_MERGE_H_
++#define DEEPVARIANT_NATIVE_TRIO_CVO_MERGE_H_
++#include <cerrno>
++#include <fcntl.h>
++#include <string>
++#include <unistd.h>
++#include <vector>
++
++namespace deepvariant {
++inline bool MergeTrioCvoFiles(const std::vector<std::string>& inputs,
++                              const std::string& output) {
++#ifdef _WIN32
++  constexpr int binary = O_BINARY;
++#else
++  constexpr int binary = 0;
++#endif
++  const int out = ::open(output.c_str(), O_WRONLY | O_CREAT | O_TRUNC | binary, 0666);
++  if (out < 0) return false;
++  bool ok = true;
++  for (const auto& path : inputs) {
++    const int in = ::open(path.c_str(), O_RDONLY | binary);
++    if (in < 0) { ok = false; break; }
++    char buffer[65536];
++    while (ok) {
++      const ssize_t n = ::read(in, buffer, sizeof(buffer));
++      if (n < 0 && errno == EINTR) continue;
++      if (n < 0) { ok = false; break; }
++      if (n == 0) break;
++      ssize_t written = 0;
++      while (written < n) {
++        const ssize_t k = ::write(out, buffer + written, n - written);
++        if (k < 0 && errno == EINTR) continue;
++        if (k <= 0) { ok = false; break; }
++        written += k;
++      }
++    }
++    if (::close(in) != 0) ok = false;
++    if (!ok) break;
++  }
++  // write() has no userspace buffer to flush. Do not retry close: even on
++  // error the descriptor may already be released.
++  if (::close(out) != 0) ok = false;
++  return ok;
++}
++}  // namespace deepvariant
++#endif
+--- /dev/null
++++ b/deepvariant/native/trio_merge_test.cc
+@@ -0,0 +1,6 @@
++#include "trio_cvo_merge.h"
++int main(int argc, char** argv) {
++  if (argc < 3) return 64;
++  return deepvariant::MergeTrioCvoFiles(
++      std::vector<std::string>(argv + 2, argv + argc), argv[1]) ? 0 : 1;
++}

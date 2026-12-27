@@ -270,6 +270,7 @@ def empty_routing_checkout(
         ([".pre-commit-config.yaml"], {"docs"}),
         (
             [
+                "scripts/ci_bugfix_go_cases.go",
                 "scripts/ci_bugfix_node_cases.mjs",
                 "scripts/ci_bugfix_node_reporter.mjs",
             ],

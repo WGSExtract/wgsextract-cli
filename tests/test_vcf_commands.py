@@ -223,7 +223,7 @@ def test_chain_uses_each_steps_known_output(tmp_path, monkeypatch, keep_awake):
         patch.object(chain, "verify_dependencies"),
         patch.object(chain, "get_tool_path", return_value="bcftools"),
         patch.object(chain, "ReferenceLibrary", Lib),
-        patch.object(chain, "run_command", side_effect=fake_run_command),
+        patch("wgsextract_cli.core.child_command.run_command", fake_run_command),
     ):
         chain.cmd_chain_annotate(args)
 
@@ -289,7 +289,7 @@ def test_chain_fails_instead_of_copying_unannotated_input(tmp_path, scenario):
         patch.object(chain, "verify_dependencies"),
         patch.object(chain, "get_tool_path", return_value="bcftools"),
         patch.object(chain, "ReferenceLibrary", Lib),
-        patch.object(chain, "run_command", side_effect=failing_step),
+        patch("wgsextract_cli.core.child_command.run_command", failing_step),
         pytest.raises(WGSExtractError),
     ):
         chain.cmd_chain_annotate(args)

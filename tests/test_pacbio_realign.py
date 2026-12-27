@@ -6,7 +6,6 @@ import random
 import shutil
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -15,10 +14,9 @@ from tests.fake_tool_launchers import python_tool
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.tool_version_cache import install_tool_version_cache
-from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.api.reads import ReadsRealignParams, realign
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
@@ -32,15 +30,7 @@ _PACBIO_CACHE_DIR: Path | None = None
 @pytest.fixture(autouse=True)
 def _fast_pacbio_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
-    cached_lazy_parser()
-    orig_build_parser = cli_parser.build_parser
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if lazy:
-            return cached_lazy_parser()
-        return orig_build_parser(lazy=False)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 def _revcomp(seq: str) -> str:

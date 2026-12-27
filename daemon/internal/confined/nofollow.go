@@ -86,6 +86,19 @@ func (m FileMeta) SameObject(other FileMeta) bool {
 	return id.Valid() && id == other.ObjectID()
 }
 
+// MayBeSameObject reports whether two results could describe one object. Use it
+// where a match refuses an action: an unreadable ID counts as a match if the
+// legacy index agrees. SameObject requires proof.
+func (m FileMeta) MayBeSameObject(other FileMeta) bool {
+	id, known := m.CompleteID()
+	otherID, otherKnown := other.CompleteID()
+	if known && otherKnown {
+		return id == otherID
+	}
+	// Without FileIdInfo, Dev holds only the low half of the volume serial.
+	return uint32(m.Dev) == uint32(other.Dev) && m.Ino == other.Ino
+}
+
 // FileIDText preserves existing decimal tokens when the file ID fits in Ino.
 func (m FileMeta) FileIDText() string {
 	if m.Ino128 != "" {

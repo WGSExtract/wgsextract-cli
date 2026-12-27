@@ -1,12 +1,12 @@
 """Native, not rebased, CHM13 WGS against independently measured chip truth."""
 
 import hashlib
-import sys
 from pathlib import Path
 from urllib.request import urlopen
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools
 from tests.test_remote_benchmark import OMNI, REGION_HG19, _run, _score_all_exports
@@ -56,11 +56,19 @@ def _download_checked(url: str, destination: Path, sha256: str) -> None:
     assert digest.hexdigest() == sha256
 
 
-def test_native_chm13_kit_matches_its_omni_chip(tmp_path: Path) -> None:
+def _run_cli(*argv: str) -> None:
+    code, stdout, stderr = run_cli(list(argv))
+    if code != 0:
+        pytest.fail(f"wgsextract {' '.join(argv)} exited {code}:\n{stderr}{stdout}")
+
+
+def test_native_chm13_kit_matches_its_omni_chip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     samtools, bcftools = get_tool_path("samtools"), get_tool_path("bcftools")
-    cli = [sys.executable, "-m", "wgsextract_cli.main"]
     library = tmp_path / "reference"
-    _run([*cli, "data", "get", "bootstrap", "--ref", str(library)], tmp_path)
+    _run_cli("data", "get", "bootstrap", "--ref", str(library))
     ncbi36_chain(str(library))
     fasta = library / "genomes" / "chm13v2.0_maskedY.fa.gz"
     fasta.parent.mkdir(exist_ok=True)
@@ -85,18 +93,15 @@ def test_native_chm13_kit_matches_its_omni_chip(tmp_path: Path) -> None:
         newline="\n",
     )
     outdir = tmp_path / "kit"
-    _run(
-        [*cli, "--config", str(config), "microarray", "make", "--formats"]
-        + [
-            ",".join(
-                name.lower().replace("23andme_snps_api", "23andme_api")
-                for name in CONSUMER_FORMATS
-            )
-        ]
-        + ["--region", REGION_CHM13, "--input", str(bam), "--ref", str(fasta)]
-        + ["--outdir", str(outdir), "--threads", "2"],
-        tmp_path,
+    formats = ",".join(
+        name.lower().replace("23andme_snps_api", "23andme_api")
+        for name in CONSUMER_FORMATS
     )
+    _run_cli(
+        "--config", str(config), "microarray", "make", "--formats", formats,
+        "--region", REGION_CHM13, "--input", str(bam), "--ref", str(fasta),
+        "--outdir", str(outdir), "--threads", "2",
+    )  # fmt: skip
     chip_rows = _run(
         [bcftools, "query", "-s", "HG00096,HG00097", "-r", REGION_HG19]
         + ["-f", "%ID\t%CHROM\t%POS[\t%TGT]\n", OMNI],

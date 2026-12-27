@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import { toolTaskHref } from "../../tasks/routes.ts";
   import { isRecord } from "../../json.ts";
   import { onMount } from "svelte";
@@ -308,7 +309,7 @@
           disabled={!controls}
           onclick={() => send({ type: "genomeViewerSnapshot" })}
         >
-          {labels?.strings.snapshot ?? "Snapshot"}
+          {labels?.strings.snapshot ?? message("viewer.snapshot")}
         </button>
         <button
           class="quiet"
@@ -321,7 +322,7 @@
             send({ type: "genomeViewerIdeogram", visible: ideogramVisible });
           }}
         >
-          {labels?.strings.ideogram ?? "Ideogram"}
+          {labels?.strings.ideogram ?? message("viewer.ideogram")}
         </button>
       </form>
     {/if}

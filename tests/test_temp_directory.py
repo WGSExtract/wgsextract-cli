@@ -65,10 +65,10 @@ def volumes(monkeypatch) -> Volumes:
     return Volumes(monkeypatch)
 
 
-def _wgsextract(capsys, *argv: str) -> dict:
-    """Run the CLI in-process and return its --json result manifest."""
+def _reads(capsys, *argv: str) -> dict:
+    """Run a ``reads`` command in-process and return its --json result manifest."""
     try:
-        main([*argv, "--json"])
+        main(["reads", *argv, "--json"])
     except SystemExit:
         pass
     return json.loads(capsys.readouterr().out)
@@ -293,10 +293,9 @@ def _failure(result: dict) -> str:
     # A 4 GiB input: a coordinate sort spills 2x and writes 1x; a name sort
     # (collate) spills 2.45x, and its FASTQs are about the input's size.
     [
-        (["reads", "sort", "--memory", "1M"], 8, 4),
+        (["sort", "--memory", "1M"], 8, 4),
         (
             [
-                "reads",
                 "convert",
                 "--to",
                 "fastq",
@@ -310,7 +309,7 @@ def _failure(result: dict) -> str:
             9,
             4,
         ),
-        (["reads", "convert", "--to", "ubam", "--memory", "1M"], 9, 4),
+        (["convert", "--to", "ubam", "--memory", "1M"], 9, 4),
     ],
     ids=["coordinate", "name", "ubam"],
 )
@@ -328,7 +327,7 @@ def test_bam_sort_budgets_spills_on_the_tmp_dir_volume_separately(
     volumes.free[output] = final_gb - (short == "output")
     argv = [*command, "--input", bam, "--outdir", str(output)]
     with _files_seen_under(scratch, output) as seen:
-        result = _wgsextract(capsys, *argv, "--tmp-dir", str(scratch),
+        result = _reads(capsys, *argv, "--tmp-dir", str(scratch),
                              "--threads", "1")  # fmt: skip
     if short is None:
         assert result["status"] == "ok", result["error"]
@@ -401,9 +400,9 @@ def test_realign_budgets_output_and_staging_volumes_separately(
     volumes.sizes[Path(bam)] = 4 * GIB
     volumes.free[output] = budgets[0] - (short == "output")
     volumes.free[scratch] = budgets[1] - (short == "scratch")
-    argv = ["reads", "realign", "--input", bam, "--ref", ref, "--outdir", str(output)]
+    argv = ["realign", "--input", bam, "--ref", ref, "--outdir", str(output)]
     with _files_seen_under(scratch, output) as seen:
-        result = _wgsextract(capsys, *argv, *options, "--tmp-dir", str(scratch),
+        result = _reads(capsys, *argv, *options, "--tmp-dir", str(scratch),
                              "--threads", "1", "--memory", "1G")  # fmt: skip
     if short is None:
         assert result["status"] == "ok", result["error"]
@@ -488,8 +487,8 @@ def test_small_long_read_realign_fits_under_a_gib_of_free_space(
     if reads == "r1":
         volumes.sizes[cram] = 100 * 10**9
         r1 = ["--r1", str(fastq), "--platform", "ont"]
-    result = _wgsextract(
-        capsys, "reads", "realign", "--input", str(cram), "--ref", ref, *r1,
+    result = _reads(
+        capsys, "realign", "--input", str(cram), "--ref", ref, *r1,
         "--outdir", str(output), "--format", "CRAM", "--tmp-dir", str(scratch),
         "--threads", "1", "--memory", "256M",
     )  # fmt: skip
@@ -523,8 +522,8 @@ def test_long_read_cram_realign_budgets_its_spills_and_cram_output(
     budgets = (168, 285)
     volumes.free[output] = budgets[0] - (short == "output")
     volumes.free[scratch] = budgets[1] - (short == "scratch")
-    result = _wgsextract(
-        capsys, "reads", "realign", "--input", str(cram), "--ref", ref, "--input-ref", str(decoding),
+    result = _reads(
+        capsys, "realign", "--input", str(cram), "--ref", ref, "--input-ref", str(decoding),
         "--outdir", str(output), "--format", "CRAM", "--tmp-dir", str(scratch),
         "--threads", "1", "--memory", "256M",
     )  # fmt: skip
@@ -573,13 +572,11 @@ def test_tmp_dir_overrides_the_configured_one_for_one_run(
     if failure:
         # The sort spills, then can't write its output.
         sorted_file.mkdir()
-    argv = ["reads", "sort", "--input", source, "--ref", ref, "--outdir", str(output),
+    argv = ["sort", "--input", source, "--ref", ref, "--outdir", str(output),
             "--memory", "1M", "--threads", "1", "--config", str(config)]  # fmt: skip
-    assert "gone" in _failure(_wgsextract(capsys, *argv))
+    assert "gone" in _failure(_reads(capsys, *argv))
     log = tmp_path / "sort.log"
-    result = _wgsextract(
-        capsys, *argv, "--tmp-dir", str(chosen), "--log-file", str(log)
-    )
+    result = _reads(capsys, *argv, "--tmp-dir", str(chosen), "--log-file", str(log))
     if failure:
         assert sorted_file.name in _failure(result)
         assert sorted_file.is_dir()
@@ -742,7 +739,7 @@ def test_tmp_dir_keeps_command_scratch_out_of_the_output(capsys, tmp_path, folde
     )
     output, scratch = folders
     with _files_seen_under(scratch, output) as seen:
-        result = _wgsextract(capsys, "reads", "region", "--input", bam, "--ref", str(ref),
+        result = _reads(capsys, "region", "--input", bam, "--ref", str(ref),
                              "--target", "mt", "--formats", "fasta",
                              "--outdir", str(output), "--tmp-dir", str(scratch))  # fmt: skip
     assert result["status"] == "ok", result["error"]

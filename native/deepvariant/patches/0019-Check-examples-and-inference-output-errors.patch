@@ -1,0 +1,125 @@
+Subject: [PATCH] Reject examples and inference output errors (#3084)
+
+Propagate ExampleWriter status in every make_examples mode and check the
+final call_variants CVO flush/close after joining its async writer.
+
+--- a/deepvariant/make_examples_native.cc
++++ b/deepvariant/make_examples_native.cc
+@@ -164,7 +164,8 @@
+         continue;
+       }
+       if (sample.writer != nullptr) {
+-        sample.writer->Close();
++        CHECK(sample.writer->Close()) << "Cannot close examples for " << role
++                                      << ": " << sample.writer->status();
+       }
+     }
+   }
+@@ -468,7 +469,7 @@
+
+   // Example is serialized to a string before it is written to a TFRecord.
+   std::string encoded_example;
+-  example.SerializeToString(&encoded_example);
++  CHECK(example.SerializeToString(&encoded_example));
+   UpdateStats(variant_type, label.get(), label_value, stats);
+   return encoded_example;
+ }
+@@ -727,10 +728,11 @@
+           EncodeVariant(variant, nullptr));
+       UpdateStats(encoded_variant_type, nullptr, 0, stats);
+     } else {
+-      sample.writer->Add(
++      CHECK(sample.writer->Add(
+           EncodeExample(ref_image_per_sample, alt_images_per_sample, variant,
+                         alt_combination, stats, image_shape, label),
+-          variant.reference_name(), variant.start());
++          variant.reference_name(), variant.start()))
++          << "Cannot write example: " << sample.writer->status();
+     }
+   }
+ }
+--- a/deepvariant/native/call_variants_main.cc
++++ b/deepvariant/native/call_variants_main.cc
+@@ -841,7 +841,10 @@
+   }
+
+   reader->Close();
+-  writer->Close();
++  if (!writer->Close()) {
++    LOG(ERROR) << "Cannot close CVO output: " << outfile_path;
++    return 1;
++  }
+
+   LOG(INFO) << "call_variants done: " << total_examples << " examples, "
+             << total_batches << " batches → " << outfile_path;
+--- a/deepvariant/native/CMakeLists.txt
++++ b/deepvariant/native/CMakeLists.txt
+@@ -613,3 +613,5 @@
+ # old and new binaries on it under the host's resource coordinator.
++add_executable(wgse_tfrecord_equivalence EXCLUDE_FROM_ALL tfrecord_equivalence.cc)
++target_link_libraries(wgse_tfrecord_equivalence PRIVATE dv_make_examples_lib)
+ add_executable(wgse_postprocess_merge_fixture EXCLUDE_FROM_ALL postprocess_merge_fixture.cc)
+ target_link_libraries(wgse_postprocess_merge_fixture PRIVATE dv_make_examples_lib)
+--- /dev/null
++++ b/deepvariant/native/tfrecord_equivalence.cc
+@@ -0,0 +1,60 @@
++// Compare complete protobuf values, including maps and embedded Variant bytes.
++#include <iostream>
++#include <string>
++#include "absl/log/check.h"
++#include "deepvariant/native/tfrecord.h"
++#include "deepvariant/protos/deepvariant.pb.h"
++#include "tensorflow/core/example/example.pb.h"
++#include "google/protobuf/io/coded_stream.h"
++#include "google/protobuf/io/zero_copy_stream_impl_lite.h"
++
++std::string Canonical(const google::protobuf::Message& message) {
++  std::string bytes;
++  {
++    google::protobuf::io::StringOutputStream output(&bytes);
++    google::protobuf::io::CodedOutputStream coded(&output);
++    coded.SetSerializationDeterministic(true);
++    CHECK(message.SerializeToCodedStream(&coded));
++  }
++  return bytes;
++}
++
++int main(int argc, char** argv) {
++  CHECK_EQ(argc, 4) << "MODE(example|cvo|variant) LEFT RIGHT";
++  auto left = deepvariant::TFRecordReader::New(argv[2]);
++  auto right = deepvariant::TFRecordReader::New(argv[3]);
++  CHECK(left && right);
++  int count = 0, raw_differences = 0;
++  while (left->GetNext()) {
++    CHECK(right->GetNext());
++    ++count;
++    raw_differences += left->record() != right->record();
++    std::string a, b;
++    for (int side = 0; side < 2; ++side) {
++      const auto& raw = side ? right->record() : left->record();
++      std::string& result = side ? b : a;
++      if (std::string(argv[1]) == "example") {
++        tensorflow::Example message;
++        CHECK(message.ParseFromString(raw));
++        auto* feature = &message.mutable_features()->mutable_feature()->at("variant/encoded");
++        nucleus::genomics::v1::Variant variant;
++        CHECK(variant.ParseFromString(feature->bytes_list().value(0)));
++        feature->mutable_bytes_list()->set_value(0, Canonical(variant));
++        result = Canonical(message);
++      } else if (std::string(argv[1]) == "cvo") {
++        learning::genomics::deepvariant::CallVariantsOutput message;
++        CHECK(message.ParseFromString(raw));
++        result = Canonical(message);
++      } else {
++        CHECK_EQ(std::string(argv[1]), "variant");
++        nucleus::genomics::v1::Variant message;
++        CHECK(message.ParseFromString(raw));
++        result = Canonical(message);
++      }
++    }
++    CHECK_EQ(a, b) << "protobuf contents differ at record " << count;
++  }
++  CHECK(!right->GetNext());
++  std::cout << count << " equal records; " << raw_differences
++            << " raw differences removed by deterministic serialization\n";
++}

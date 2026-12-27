@@ -1,3 +1,4 @@
+import { message } from "../locale.ts";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { type Job } from "../jobs/api.ts";
 import { pollWhileVisible } from "../poll-visible.ts";
@@ -68,7 +69,11 @@ export function createBatchRun(
       ? {
           label: stopping
             ? t.stopping
-            : `${plan.activity} ${Math.min(complete + 1, current.length)} of ${current.length}`,
+            : message("next.batch.progress", {
+                activity: plan.activity,
+                current: Math.min(complete + 1, current.length),
+                total: current.length,
+              }),
           complete,
           total: current.length,
         }
@@ -94,7 +99,9 @@ export function createBatchRun(
       state: "failed",
       jobId,
       job,
-      reason: job.error?.message ?? (job.status === "interrupted" ? "Job interrupted." : "The job failed."),
+      reason:
+        job.error?.message ??
+        message(job.status === "interrupted" ? "next.batch.jobInterrupted" : "next.batch.jobFailed"),
     };
   }
 
@@ -160,7 +167,7 @@ export function createBatchRun(
   function failed(item: BatchItem, error: unknown) {
     submissions.set(item.id, {
       state: "failed",
-      reason: error instanceof Error ? error.message : "Could not check or queue this job.",
+      reason: error instanceof Error ? error.message : message("next.batch.submitFailed"),
       ...(error instanceof ApiError ? { diagnostic: { code: error.code, message: error.message } } : {}),
     });
   }
@@ -235,7 +242,7 @@ export function createBatchRun(
         const { id, eligibility } = item;
         if (eligibility.kind !== "eligible") continue;
         const { op, params, query } = eligibility;
-        const stale = next.staleReason ?? "The file changed. Review the current file before indexing it.";
+        const stale = next.staleReason ?? message("next.batch.fileChanged");
         submissions.set(id, { state: "checking" });
         try {
           signal.throwIfAborted();
@@ -261,7 +268,7 @@ export function createBatchRun(
               const primary = check.diagnostics.find((entry) => entry.severity === "error") ?? check.diagnostics[0];
               submissions.set(id, {
                 state: "failed",
-                reason: check.diagnostics.map(({ message }) => message).join(" ") || "This job isn't ready.",
+                reason: check.diagnostics.map((entry) => entry.message).join(" ") || message("next.batch.notReady"),
                 ...(primary ? { diagnostic: primary } : {}),
               });
               continue;

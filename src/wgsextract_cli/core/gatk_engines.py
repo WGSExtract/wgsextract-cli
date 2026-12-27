@@ -103,6 +103,18 @@ def resolve_gatk_tool(
     return "gatk", is_rgatk_tool("gatk")
 
 
+def record_rgatk_certification() -> None:
+    """Record one notice even when a call spans several ploidy partitions."""
+    from wgsextract_cli.core.certification import CertificationLevel
+    from wgsextract_cli.core.results import current_result, warn
+    from wgsextract_cli.core.tool_catalog import RGATK_EXPERIMENTAL
+
+    result = current_result()
+    result.certification = CertificationLevel.EXPERIMENTAL.value
+    if not any(w.code == "rgatk_experimental" for w in result.warnings):
+        warn("rgatk_experimental", RGATK_EXPERIMENTAL)
+
+
 def gatk_invocation(tool: str) -> list[str]:
     """Argv prefix for launching ``tool`` without PATH shadowing a configured binary."""
     if tool == "rgatk":

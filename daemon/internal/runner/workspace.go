@@ -10,7 +10,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
+
+// Tests replace this to model ReFS, where two entries can share a 64-bit index.
+var statWorkspaceEntry = confined.StatPath
 
 // PrepareDesktopWorkspace copies the installed bundle into app-owned storage before
 // setup or saved-state writes, using the ownership markers recognized by uninstall.
@@ -177,30 +182,32 @@ func bundleWorkspaceRootsSame(sourceRoot, workspaceRoot string) (bool, error) {
 	for i := len(missing) - 1; i >= 0; i-- {
 		workspace = filepath.Join(workspace, missing[i])
 	}
-	sourceInfo, err := os.Stat(source)
+	sourceMeta, err := statWorkspaceEntry(source, true)
 	if err != nil {
 		return false, err
 	}
-	workspaceInfo, err := os.Stat(workspace)
+	workspaceMeta, err := statWorkspaceEntry(workspace, true)
+	workspaceExists := err == nil
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
-	if workspaceInfo != nil && os.SameFile(sourceInfo, workspaceInfo) {
+	if workspaceExists && sourceMeta.MayBeSameObject(workspaceMeta) {
 		return true, nil
 	}
 	for _, pair := range []struct {
-		path string
-		root os.FileInfo
-	}{{workspace, sourceInfo}, {source, workspaceInfo}} {
-		if pair.root == nil {
+		path   string
+		root   confined.FileMeta
+		exists bool
+	}{{workspace, sourceMeta, true}, {source, workspaceMeta, workspaceExists}} {
+		if !pair.exists {
 			continue
 		}
 		for dir := filepath.Dir(pair.path); ; dir = filepath.Dir(dir) {
-			info, err := os.Stat(dir)
+			meta, err := statWorkspaceEntry(dir, true)
 			if err != nil && !os.IsNotExist(err) {
 				return false, err
 			}
-			if info != nil && os.SameFile(info, pair.root) {
+			if err == nil && meta.MayBeSameObject(pair.root) {
 				return false, fmt.Errorf("bundle source and workspace overlap: %s and %s", sourceRoot, workspaceRoot)
 			}
 			if filepath.Dir(dir) == dir {
@@ -219,11 +226,11 @@ func syncBundleSourceToWorkspace(manifest *BundleManifest, sourceRoot, workspace
 	// A seed spelled State.json can name the user's state.json on Windows
 	// and macOS. Compare existing entries by identity before replacing any.
 	protected := preservedWorkspaceNames(manifest, workspaceRoot)
-	var preserved []os.FileInfo
+	var preserved []confined.FileMeta
 	for name := range protected {
-		info, err := os.Lstat(filepath.Join(workspaceRoot, name))
+		meta, err := statWorkspaceEntry(filepath.Join(workspaceRoot, name), false)
 		if err == nil {
-			preserved = append(preserved, info)
+			preserved = append(preserved, meta)
 		} else if !os.IsNotExist(err) {
 			return err
 		}
@@ -238,9 +245,9 @@ func syncBundleSourceToWorkspace(manifest *BundleManifest, sourceRoot, workspace
 			continue
 		}
 		dst := filepath.Join(workspaceRoot, name)
-		if info, err := os.Lstat(dst); err == nil {
+		if meta, err := statWorkspaceEntry(dst, false); err == nil {
 			_, exact := protected[name]
-			if exact || slices.ContainsFunc(preserved, func(keep os.FileInfo) bool { return os.SameFile(keep, info) }) {
+			if exact || slices.ContainsFunc(preserved, meta.MayBeSameObject) {
 				continue
 			}
 		} else if !os.IsNotExist(err) {

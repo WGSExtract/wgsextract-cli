@@ -375,6 +375,10 @@ def remote_certification_host(hosts: list[RemoteHost]) -> Iterator[RemoteHost]:
         signal.signal(signal.SIGTERM, previous)
 
 
+def refused_builds(workflows: list[str]) -> str:
+    return "macOS builds not certified: " + ", ".join(workflows)
+
+
 def certify_remote(
     repository: str, pr: dict[str, Any], sha: str, args: argparse.Namespace
 ) -> None:
@@ -399,6 +403,7 @@ def certify_remote(
                 + ", ".join(sorted(refused))
             )
     summaries = []
+    failed: list[str] = []
 
     with remote_certification_host(hosts) as host:
         if builds:
@@ -406,16 +411,41 @@ def certify_remote(
                 raise ValueError("PR builds require native macOS ARM64")
             for workflow in dict.fromkeys(builds):
                 layer = MACOS_PR_LAYERS[workflow]
-                summary, log = publish_certification(
-                    repository,
-                    sha,
-                    layer,
-                    partial(
-                        remote_build, repository, pr, sha, workflow, args.workers, host
-                    ),
-                )
+                if failed:
+                    # A moved head or base invalidates every later build too.
+                    current = gh_api(f"repos/{repository}/pulls/{pr['number']}")
+                    validate_head(current, sha, repository)
+                    if current["base"]["sha"] != pr["base"]["sha"]:
+                        raise ValueError("PR base changed during macOS builds")
+                try:
+                    summary, log = publish_certification(
+                        repository,
+                        sha,
+                        layer,
+                        partial(
+                            remote_build,
+                            repository,
+                            pr,
+                            sha,
+                            workflow,
+                            args.workers,
+                            host,
+                        ),
+                    )
+                except (RemoteStillRunning, CertificationInterrupted):
+                    raise
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    failed.append(workflow)
+                    print(
+                        f"{layer}: not certified ({error}); hosted CI covers this job",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    continue
                 print(f"{layer}: {summary} (log {log})", flush=True)
             if not args.platform_only:
+                if failed:
+                    raise ValueError(refused_builds(failed))
                 return
         layers = ([] if args.generic_only else [host.platform]) + (
             [] if args.platform_only else ["generic"]
@@ -452,3 +482,5 @@ def certify_remote(
         ],
         check=True,
     )
+    if failed:
+        raise ValueError(refused_builds(failed))

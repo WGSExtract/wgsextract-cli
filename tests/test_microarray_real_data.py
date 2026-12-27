@@ -102,8 +102,6 @@ class TestMicroarrayRealData:
             self.ref_path,
             "--input",
             self.isolated_input,
-            "microarray",
-            "make",
             "--formats",
             ",".join(formats_to_test),
         ]
@@ -113,7 +111,7 @@ class TestMicroarrayRealData:
 
         print("\n>>> Running multi-vendor microarray on real data...")
         try:
-            main(args)
+            main(["microarray", "make", *args])
         except SystemExit as e:
             assert e.code in (0, None)
 

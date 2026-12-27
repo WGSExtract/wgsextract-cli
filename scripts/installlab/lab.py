@@ -56,6 +56,7 @@ from scripts.installlab import (  # noqa: E402
     evidence_mutations,
     housekeeping,
     macos_policy,
+    macos_vms,
     windows_gui_vm,
     windows_vm,
 )
@@ -1048,6 +1049,8 @@ def main() -> None:
     if args.func not in (cmd_run, cmd_prepare, cmd_selftest):
         args.func(args)
         return
+    if args.target == "macos":
+        macos_vms.reserve_lab_vm()
     try:
         args.func(args)
     finally:

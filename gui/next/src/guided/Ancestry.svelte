@@ -281,7 +281,7 @@
           <Segmented
             label={message("next.ui.guided.ancestry.kit-reference-build")}
             options={[
-              { value: "", label: "Detect from file" },
+              { value: "", label: message("next.ui.guided.ancestry.detect-from-file") },
               { value: "hg19", label: "GRCh37 (hg19)" },
               { value: "hg38", label: "GRCh38 (hg38)" },
               { value: "t2t", label: "CHM13 (T2T)" },

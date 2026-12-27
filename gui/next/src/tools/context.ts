@@ -205,7 +205,9 @@ export function libraryChoices(library: Library | undefined, person: string | nu
   const people = person ? library.people.filter(({ id }) => id === person) : library.people;
   return [
     ...people.flatMap(({ id, name, files }) => files.map((file) => ({ file, person: id, name }))),
-    ...(!person ? library.unassigned.map((file) => ({ file, person: "", name: "Not assigned" })) : []),
+    ...(!person
+      ? library.unassigned.map((file) => ({ file, person: "", name: message("next.shell.unassigned") }))
+      : []),
   ];
 }
 

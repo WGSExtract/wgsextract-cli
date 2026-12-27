@@ -102,7 +102,7 @@
   </div>
 {/snippet}
 
-<aside class="person-section">
+<aside class="person-section" class:person-task-panel={hasPrimaryRows || showYUnavailable}>
   {#if hasPrimaryRows}
     <div class="person-section-head">
       <h2>
@@ -194,8 +194,8 @@
                   ? [...alignmentInputs, ...calls, ...cfastaSources][0]
                   : undefined,
             }),
-            "Find mtDNA haplogroup",
-            "Use mitochondrial DNA instead",
+            message("next.personTasks.findMt"),
+            message("next.personTasks.findMtNote"),
             "mtdna"
           )}
         {/if}

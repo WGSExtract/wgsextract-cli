@@ -1440,6 +1440,18 @@ ctest --test-dir out/native --output-on-failure
 cmake --install out/native --prefix out/native-prefix
 ```
 
+The contig-start tests check all fields of 1,208 ordered SAM records against
+the expected BWA output. They cover exact 100-base reads on both strands at
+positions 1–150 and 501 of each of four contigs. At positions 6 and 7 of the
+first contig, the suffix-array walk reaches the sentinel before a sampled
+row. The other contigs check that positions remain relative to each contig.
+The compact test uses the stock index builder and
+`--compat=bwa-mem`. To check the same fixture with BWA 0.7.19:
+
+```bash
+pixi run --locked -e dev python native/tests/test_mem2_contig_start.py bwa out/bwa-start
+```
+
 On Apple silicon, check that `reads align --aligner bwa-mem2` uses the built
 `wgse-bwa-mem3` and places exact reads correctly at the reference start:
 

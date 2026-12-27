@@ -23,6 +23,8 @@ CaseKey = tuple[str, ...]
 TEST_DIR_NAMES = frozenset({"tests", "test", "__tests__"})
 TEST_FILE_SUFFIXES = (".test.mjs", ".test.js", ".test.ts", ".spec.ts", ".spec.js")
 STDERR_TAIL_LINES = 5
+# A Go test binary died, so none of its failures are evidence.
+GO_STOPPED = "test binary stopped before its tests finished"
 PYTEST_IMPORT_ERROR_RE = re.compile(
     r'^(?:failed on (?:setup|teardown) with ")?'
     r'(?:ImportError|ModuleNotFoundError)(?=:|"$|$)'
@@ -175,10 +177,12 @@ def no_supported_tests_verdict(
             "only unsupported test files changed ("
             + ", ".join(other_tests[:3])
             + (", ..." if len(other_tests) > 3 else "")
-            + "); this runner checks Python and GUI tests"
+            + "); this runner checks Python, GUI and Go daemon tests"
         )
     else:
-        detail = "no test under tests/, gui/next/tests/, or gui/app/tests/ changed"
+        detail = (
+            "no test under tests/, gui/next/tests/, gui/app/tests/ or daemon/ changed"
+        )
     return RedGreenVerdict(
         outcome="fail",
         classification="no-tests",
@@ -437,7 +441,7 @@ def evaluate_red_green(
             for _, name, msg in collection_errors
         )
         if any(
-            msg.startswith("same-file setup/teardown:")
+            msg.startswith(("same-file setup/teardown:", GO_STOPPED))
             for _, _, msg in collection_errors
         ):
             return RedGreenVerdict(
@@ -452,7 +456,7 @@ def evaluate_red_green(
             classification="red-green-collection",
             summary=(
                 f"Not verified: the parent {parent} failed only by "
-                "collection/import error, so no assertion ran there, in modules "
+                "collection/import/build error, so no assertion ran there, in modules "
                 f"where {collection_passes} test(s) passed on HEAD "
                 f"({'; '.join(errors[:3])})."
             ),

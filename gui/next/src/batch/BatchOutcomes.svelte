@@ -28,15 +28,15 @@
     unassigned?: GenomeFile[];
     action?: Snippet<[BatchOutcome]>;
   } = $props();
-  const wording = {
-    waiting: "Checking",
-    queued: "Queued",
-    running: "Running",
-    succeeded: "Finished",
-    failed: "Couldn't finish",
-    uncertain: "Submission unconfirmed",
+  const wording = $derived({
+    waiting: message("next.batch.state.waiting"),
+    queued: message("next.jobs.status.queued"),
+    running: message("next.jobs.status.running"),
+    succeeded: message("next.jobs.status.succeeded"),
+    failed: message("next.batch.state.failed"),
+    uncertain: message("next.batch.state.uncertain"),
     cancelled: t.cancelled,
-  };
+  });
   const reports = new SvelteMap<string, { headline?: string; yCall?: string; job?: YResultJob }>();
   let expanded = $state(false);
   $effect(() => {
@@ -141,7 +141,7 @@
         {#if outcome.jobId}
           {@const result = outcome.state === "succeeded" && outcome.item.resultHref}
           <a class="ui-button" data-size="small" href={result ? result(outcome.jobId) : jobHref(outcome.jobId)}>
-            {result ? t.viewResult : "View job"}
+            {result ? t.viewResult : message("next.context.viewJob")}
           </a>
         {/if}
         {@render action?.(outcome)}

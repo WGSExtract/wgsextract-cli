@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import psutil
 import pytest
 
+from tests.cli_helpers import parse_wgsextract
 from wgsextract_cli.core.mt_closest import (
     MtClosestInsufficientEvidenceError,
     MtMixedSite,
@@ -369,31 +370,19 @@ def test_closest_allows_a_reviewed_download_with_any_tree_source(tree) -> None:
     ],
 )
 def test_closest_bare_value_through_the_cli_parser(argv, closest, threads) -> None:
-    from wgsextract_cli.cli import parser
-
-    args = parser.build_parser()[0].parse_args(
-        ["lineage", "mt", "--input", "s.bam", *argv]
-    )
+    args, _ = parse_wgsextract("lineage", "mt", "--input", "s.bam", *argv)
     assert (args.closest, args.threads) == (closest, threads)
 
 
 @pytest.mark.parametrize("value", ["x"])
 def test_closest_rejects_malformed_values(value) -> None:
-    from wgsextract_cli.cli import parser
-
     with pytest.raises(SystemExit):
-        parser.build_parser()[0].parse_args(
-            ["lineage", "mt", "--input", "s.bam", "--closest", value]
-        )
+        parse_wgsextract("lineage", "mt", "--input", "s.bam", "--closest", value)
 
 
 def test_existing_numeric_option_still_needs_a_value() -> None:
-    from wgsextract_cli.cli import parser
-
     with pytest.raises(SystemExit):
-        parser.build_parser()[0].parse_args(
-            ["lineage", "mt", "--input", "s.bam", "--threads"]
-        )
+        parse_wgsextract("lineage", "mt", "--input", "s.bam", "--threads")
 
 
 @pytest.mark.parametrize("sample_side", [True, False])

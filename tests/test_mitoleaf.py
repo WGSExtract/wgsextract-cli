@@ -343,10 +343,10 @@ def test_mitoleaf_default_library_ignores_configured_external_fasta(
 
     def invoke(operation):
         if interface == "cli":
-            args = ["--config", str(config), "--json", "data", operation]
-            if operation not in ("list", "status"):
-                args.append("mitoleaf")
-            code, stdout, stderr = run_cli_in_process(args)
+            target = [] if operation in ("list", "status") else ["mitoleaf"]
+            code, stdout, stderr = run_cli_in_process(
+                ["--config", str(config), "--json", "data", operation, *target]
+            )
             assert code == 0, stderr
             return json.loads(stdout)["details"]
         function, params = {

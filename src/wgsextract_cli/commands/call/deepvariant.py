@@ -747,6 +747,7 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
                     postprocess_plan=plan,
                     available_ram=available,
                     deepvariant_native=bool(native),
+                    deepvariant_native_version=native.version if native else None,
                     reference_evidence=gvcf,
                 )
 

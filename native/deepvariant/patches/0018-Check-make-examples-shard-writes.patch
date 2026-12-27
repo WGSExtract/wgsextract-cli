@@ -1,0 +1,70 @@
+Subject: [PATCH] Fail make_examples on lost small-CVO or gVCF shards (#3084)
+
+Check record serialization, writes and final flush/close for each small-model
+and gVCF shard, including the multi-sample small-model path.
+
+--- a/deepvariant/native/make_examples_main.cc
++++ b/deepvariant/native/make_examples_main.cc
+@@ -1945,9 +1945,10 @@
+                 CallVariantsOutput cvo =
+                     MakeSmallModelCvo(c, idx_set, probs);
+                 std::string serialized;
+-                cvo.SerializeToString(&serialized);
++                CHECK(cvo.SerializeToString(&serialized));
+                 if (C.small_cvo_writer) {
+-                  C.small_cvo_writer->WriteRecord(serialized);
++                  CHECK(C.small_cvo_writer->WriteRecord(serialized))
++                      << "Cannot write make_examples TFRecord";
+                 }
+                 ++C.total_small_hits;
+               } else {
+@@ -2047,7 +2048,9 @@
+
+     generator.SignalShardFinished();
+     for (auto& c : ctx) {
+-      if (c.small_cvo_writer) c.small_cvo_writer->Close();
++      if (c.small_cvo_writer) {
++        CHECK(c.small_cvo_writer->Close()) << "Cannot close make_examples TFRecord";
++      }
+     }
+
+     // Aggregate per-sample stats into the worker totals (sum across
+@@ -2366,8 +2369,9 @@
+           absl::GetFlag(FLAGS_include_med_dp), ploidy);
+       for (const auto& v : gvcf_rows) {
+         std::string serialized;
+-        v.SerializeToString(&serialized);
+-        gvcf_writer->WriteRecord(serialized);
++        CHECK(v.SerializeToString(&serialized));
++        CHECK(gvcf_writer->WriteRecord(serialized))
++            << "Cannot write make_examples TFRecord";
+       }
+     }
+
+@@ -2582,8 +2586,9 @@
+                   c.mutable_variant()->mutable_calls(0));
+             }
+             std::string serialized;
+-            cvo.SerializeToString(&serialized);
+-            small_cvo_writer->WriteRecord(serialized);
++            CHECK(cvo.SerializeToString(&serialized));
++            CHECK(small_cvo_writer->WriteRecord(serialized))
++                << "Cannot write make_examples TFRecord";
+             ++total_small_hits;
+           } else {
+             // Failed → big model generates an example for this exact
+@@ -2643,8 +2648,12 @@
+     }  // end while next_region
+
+     generator.SignalShardFinished();
+-    if (small_cvo_writer) small_cvo_writer->Close();
+-    if (gvcf_writer) gvcf_writer->Close();
++    if (small_cvo_writer) {
++      CHECK(small_cvo_writer->Close()) << "Cannot close make_examples TFRecord";
++    }
++    if (gvcf_writer) {
++      CHECK(gvcf_writer->Close()) << "Cannot close make_examples TFRecord";
++    }
+
+     out_stats->total_candidates = total_candidates;
+     out_stats->total_examples = total_examples;

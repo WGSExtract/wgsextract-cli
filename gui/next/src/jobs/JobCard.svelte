@@ -128,7 +128,9 @@
         {#if job.cancel_requested && running}{text.stopping}
         {:else if stale && running}{message("next.ui.jobs.jobCard.last-reported-running")}
         {:else if measuredJob !== undefined}
-          {running ? percent(measuredJob) : `${statusLabel[job.status]} at ${percent(measuredJob)}`}
+          {running
+            ? percent(measuredJob)
+            : message("next.jobs.statusAt", { status: statusLabel[job.status], percent: percent(measuredJob) })}
         {:else}{statusLabel[job.status]}{/if}
         {#if running && !stale && numberReported(progress?.eta_s)}
           · {text.estimate(duration(progress.eta_s), progress.fraction_scope === "job")}
@@ -211,7 +213,7 @@
             alternate = true;
           }}
         >
-          {alternateAttempt?.collapsed ? "Continue output recovery" : text.alternate}
+          {alternateAttempt?.collapsed ? message("next.jobs.continueRecovery") : text.alternate}
         </button>
       {/if}
       {#if rerunState === "sending"}

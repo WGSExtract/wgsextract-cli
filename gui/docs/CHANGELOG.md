@@ -5,6 +5,34 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 
+## [0.18.1] - 2026-12-26
+
+0.18.1 is the first published 0.18 release. It includes all changes documented
+in [0.18.0](../../docs/release-notes/v0.18.0.md), which was not published,
+plus RefSeq/GenBank chromosome-name recognition and the Windows uninstall
+fixes below. Compared with 0.17.2, the app brings Classic and Next UI parity
+across References, Tools, Library, and Ancestral Roots, adds IGV ideogram,
+live track controls, and cFASTA tracks, an overlay Report Issue panel, a
+shared sequencing details panel, and TheYtree lineage links.
+
+When upgrading from 0.17.2, finish any in-progress chunked alignments with
+0.17.2 before updating. Saved jobs and results migrate automatically; scripts
+using the CLI or APIs need the `data` group and `cFASTA` renames listed in the
+0.18.0 notes.
+
+### Changed
+- Bump the bundled WGSExtract CLI installer target to `v0.18.1` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.18.1)).
+
+### Fixed
+- On Windows, uninstalling after Setup could leave installed tools behind because
+  the app was still using them. Uninstall now stops the tools first and removes
+  the files Setup created. After an upgrade from an older version, it leaves
+  shared Pixi folders and their PATH entries alone.
+- Windows Setup now stops rather than installing tools in a shared folder
+  when it cannot create a private one.
+
+**Full changelog:** <https://github.com/WGSExtract/wgsextract-cli/compare/v0.17.2...v0.18.1>
+
 ## [0.18.0] - 2026-12-26
 
 ### Added

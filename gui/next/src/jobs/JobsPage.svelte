@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { message as uiText } from "../locale.ts";
+  import { message as uiText, plural } from "../locale.ts";
   import { tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { ChevronRight } from "@lucide/svelte";
@@ -623,7 +623,12 @@
                   showHistory = !showHistory;
                 }}
               >
-                {showHistory ? "Show fewer jobs" : `Show ${groups.history.length - historyPreviewSize} older jobs`}
+                {showHistory
+                  ? uiText("next.jobs.historyFewer")
+                  : plural(
+                      { one: "next.jobs.historyOlder.one", other: "next.jobs.historyOlder.other" },
+                      groups.history.length - historyPreviewSize
+                    )}
               </button>
             {/if}
           {:else}<p class="job-muted">{text.noHistory}</p>{/if}

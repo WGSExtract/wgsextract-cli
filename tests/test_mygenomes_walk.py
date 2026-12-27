@@ -15,7 +15,6 @@ from collections.abc import Iterable, Iterator
 from contextlib import redirect_stdout, suppress
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
@@ -64,9 +63,9 @@ def _names(plan: dict[str, Any]) -> set[str]:
 def _human(*argv: str) -> str:
     """What a command prints without --json."""
     out = io.StringIO()
-    with redirect_stdout(out), patch.object(sys, "argv", ["wgsextract", *argv]):
+    with redirect_stdout(out):
         with suppress(SystemExit):
-            main()
+            main(argv)
     return out.getvalue()
 
 

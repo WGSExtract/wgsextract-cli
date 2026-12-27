@@ -70,7 +70,8 @@ reference contigs in order, including ALT and decoy contigs. As with the FASTA,
 minimap2 does not use bwa's `.alt` file. Later runs check the metadata,
 header and local file identities. A change triggers full verification again.
 On exFAT, FUSE, network drives and unknown filesystems, WGS Extract reads
-both files once per run to verify them. For hs38 and `map-ont` that is about
+both files once per run to verify them, unless that run already checked the
+FASTA and can tell that it has not changed since. For hs38 and `map-ont` that is about
 8 GB, or at least 80 seconds on a 100 MB/s USB or network drive. Each chunk
 checks file identity before and after mapping instead of repeating those
 checksums. minimap2 still loads the index for each chunk. Do not edit or sync

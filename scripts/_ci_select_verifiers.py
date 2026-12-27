@@ -871,6 +871,69 @@ def _has_only_constant_defaults(fn: ast.FunctionDef) -> bool:
     )
 
 
+# (module, name) for each allowed import, kept out of the source below so the
+# selector does not read this module as a script that imports the application.
+_CHILD_COMMAND_IMPORTS = {
+    ("subprocess", None),
+    ("sys", None),
+    ("collections.abc", "Sequence"),
+    (f"{APP_PREFIX}core", "online_only"),
+    (f"{APP_PREFIX}core.config", "config_args"),
+    (f"{APP_PREFIX}core.utils", "run_command"),
+    (f"{APP_PREFIX}core.workspace_activity", "forward_workspace_admission"),
+}
+_CHILD_COMMAND_FUNCTION = f"""
+def run_child_command(
+    group: str, args: Sequence[str], *, keep_awake: bool | None = None
+) -> subprocess.CompletedProcess[str]:
+    return run_command(
+        forward_workspace_admission(
+            [
+                sys.executable,
+                "-m",
+                "{CLI_MAIN}",
+                *config_args(keep_awake=keep_awake),
+                group,
+                *args,
+                *online_only.child_args(),
+            ]
+        ),
+        capture_output=True,
+    )
+"""
+
+
+def _is_verified_child_command(tree: ast.Module) -> bool:
+    """Verify core.child_command only runs the group named by its first argument.
+
+    The helper builds the command line and runs it, so no caller can change the
+    group after naming it. Only docstrings may differ from the source above.
+    """
+    imports: set[tuple[str, str | None]] = set()
+    body = tree.body[ast.get_docstring(tree, clean=False) is not None :]
+    if not body or not isinstance(body[-1], ast.FunctionDef):
+        return False
+    for stmt in body[:-1]:
+        if isinstance(stmt, ast.Import):
+            module = None
+        elif isinstance(stmt, ast.ImportFrom) and stmt.module and not stmt.level:
+            module = stmt.module
+        else:
+            return False
+        for alias in stmt.names:
+            if alias.asname is not None:
+                return False
+            imports.add((module, alias.name) if module else (alias.name, None))
+    if imports != _CHILD_COMMAND_IMPORTS:
+        return False
+    # Parse again so the caller's shared tree is not modified.
+    function = ast.parse(ast.unparse(body[-1])).body[0]
+    assert isinstance(function, ast.FunctionDef)
+    if ast.get_docstring(function, clean=False) is not None:
+        del function.body[0]
+    return ast.dump(function) == ast.dump(ast.parse(_CHILD_COMMAND_FUNCTION).body[0])
+
+
 def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     """Verify tests._vcf_cli_helpers lazy parser/dispatch wrappers match the exact contract."""
     funcs = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.FunctionDef)}
