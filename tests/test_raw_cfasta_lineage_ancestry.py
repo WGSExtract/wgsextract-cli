@@ -795,8 +795,8 @@ def test_rcrs_checksum_survives_ordinary_gzip_reference(tmp_path: Path):
     ref = tmp_path / "genome.fa.gz"
     ref.write_bytes(gzip.compress(f">chrM\n{rcrs}\n".encode()))
     with collecting(result := CommandResult(command="lineage mt")):
-        vcf, _ = cfasta_mt_vcf(str(source), ref, tmp_path, str(tmp_path / "mt.vcf.gz"))
-    assert Path(vcf).is_file()
+        mt = cfasta_mt_vcf(str(source), ref, tmp_path, str(tmp_path / "mt.vcf.gz"))
+    assert Path(mt.variants).is_file()
     assert any(
         w.code == "probe_failed" and str(ref) in w.message for w in result.warnings
     )

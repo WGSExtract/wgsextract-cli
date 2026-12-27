@@ -1707,7 +1707,7 @@
 "options.cli.value.yfull-mtree-rcrs.title" = "YFull MTree"
 "options.cli.value.yfull-mtree-rcrs.tooltip" = "YFull MTree is always included on every mtDNA haplogroup run."
 "controls.cli.haplogrep_closest.label" = "Closest published mitogenomes"
-"controls.cli.haplogrep_closest.tooltip" = "Rank the N closest published mitogenomes in mitoLEAF Table S4 (default 10; requires contamination check on a BAM/CRAM)."
+"controls.cli.haplogrep_closest.tooltip" = "Rank the N closest published mitogenomes in mitoLEAF Table S4 (default 10; a BAM/CRAM needs the contamination check, a VCF needs calls at every position)."
 "actions.library.yleaf-tables-install.tooltip" = "Download and verify every Yleaf Y-DNA tree (YFull, FamilyTreeDNA, ISOGG) with its prediction and marker tables for all builds (~170 MB) into the reference data."
 "actions.library.yleaf-tables-delete.tooltip" = "Delete all installed Yleaf Y-DNA trees and tables from the reference data."
 "actions.library.yleaf-tables-delete.confirm.title" = "Delete Yleaf Y-DNA tables?"

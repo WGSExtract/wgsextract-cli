@@ -85,9 +85,9 @@ def run_mito_vcf(params: CallMtParams) -> None:
             from wgsextract_cli.core.atomic_output import safe_output
 
             with scratch_directory(outdir, prefix=".cfasta_mt_vcf_") as work:
-                raw_vcf, _mapped = cfasta_mt_vcf(
+                raw_vcf = cfasta_mt_vcf(
                     input_path, params.ref, Path(work), str(Path(work, "mt.vcf.gz"))
-                )
+                ).variants
                 with safe_output(out_vcf) as staged:
                     run_command(["bcftools", "view", "-Oz", "-o", staged, raw_vcf])
                 ensure_vcf_indexed(out_vcf)

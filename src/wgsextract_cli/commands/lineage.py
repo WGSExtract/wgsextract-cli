@@ -28,9 +28,10 @@ from wgsextract_cli.core.haplogrep_trees import (
     selected_tree_ids,
     write_config,
 )
+from wgsextract_cli.core.mt_closest_vcf import MtVcfSample
 from wgsextract_cli.core.paths import absolute_path, java_local_path
 from wgsextract_cli.core.pixi_lock import file_stamp
-from wgsextract_cli.core.raw.reader import is_cfasta_path
+from wgsextract_cli.core.raw.reader import is_consensus_fasta_path
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     CHM13_CHRM_MD5,
@@ -232,12 +233,20 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
     verify_paths_exist({"--input": input_file})
     input_lower = input_file.lower()
     is_alignment = input_lower.endswith((".bam", ".cram"))
-    is_cfasta = is_cfasta_path(input_file)
+    is_cfasta = is_consensus_fasta_path(input_file)
     if not is_alignment and not is_cfasta and not is_vcf_path(input_file, bcf=False):
-        raise WGSExtractError("--input must be a BAM, CRAM, VCF, or cFASTA file.")
+        hint = (
+            " A plain FASTA has the reference's bases where the sample has no "
+            "call; use `consensus hfasta --target mt`, which marks them N."
+            if input_lower.removesuffix(".gz").endswith((".fasta", ".fa", ".fna"))
+            else ""
+        )
+        raise WGSExtractError(
+            f"--input must be a BAM, CRAM, VCF, cFASTA, or hFASTA file.{hint}"
+        )
     if (is_alignment or is_cfasta) and params.sample is not None:
         raise WGSExtractError("--sample requires VCF input.")
-    if params.closest is not None and not (is_alignment and params.contamination):
+    if params.closest is not None and is_alignment and not params.contamination:
         raise WGSExtractError(
             "--closest needs --contamination on a BAM or CRAM: it ranks from "
             "mutserve's calls and per-position read depths."
@@ -302,6 +311,7 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
     kept_outputs: list[tuple[Path, str]] = []
     closest: dict[str, object] = {}
     closest_outputs: list[tuple[Path, str]] = []
+    closest_sample: tuple[MtVcfSample, str] | None = None
 
     with tempfile.TemporaryDirectory(
         prefix=".wgse_haplogrep_", dir=scratch_parent(outdir)
@@ -418,9 +428,16 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                         ).name
             input_file = temp_vcf
         elif is_cfasta:
-            input_file, mapped = cfasta_mt_vcf(
-                input_file, params.ref, Path(tmp), temp_vcf
-            )
+            consensus = cfasta_mt_vcf(input_file, params.ref, Path(tmp), temp_vcf)
+            input_file, mapped = consensus.variants, consensus.mapped
+            if params.closest is not None:
+                # Before Haplogrep: input the ranking can't use fails early.
+                closest_sample = (
+                    closest_mitogenomes.read_vcf_sample(
+                        consensus.all_sites, consensus.origin, use_info=True
+                    ),
+                    "consensus FASTA",
+                )
         else:
             # Filter VCF to chrM to avoid Haplogrep errors on large VCFs
             from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
@@ -431,8 +448,16 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                 vcf_sample=sample, vcf_multisample=len(names) > 1
             )
             chr_m = extract_vcf_chromosome(input_file, "MT", temp_vcf, sample=sample)
-            mapped = _require_rcrs(temp_vcf, chr_m) == CHM13_CHRM
+            origin = _require_rcrs(temp_vcf, chr_m)
+            mapped = origin == CHM13_CHRM
             input_file = temp_vcf
+            if params.closest is not None:
+                closest_sample = (
+                    closest_mitogenomes.read_vcf_sample(
+                        Path(temp_vcf), origin, use_info=len(names) == 1
+                    ),
+                    "VCF",
+                )
             if mapped:
                 if haplocheck_cmd:
                     raise WGSExtractError(
@@ -522,6 +547,14 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                     Path(reference_library_for(params.ref)),
                     int(get_resource_threads(params.threads)),
                 )
+        if params.closest is not None and closest_sample is not None:
+            closest, closest_outputs = closest_mitogenomes.rank_vcf_sample(
+                *closest_sample,
+                Path(outdir),
+                params.closest,
+                Path(reference_library_for(params.ref)),
+                int(get_resource_threads(params.threads)),
+            )
 
     _print_haplogrep_result(
         out_file,

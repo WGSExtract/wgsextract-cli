@@ -62,7 +62,9 @@ class LineageMtParams(DownloadParams):
 
     COMMAND = "lineage mt"
 
-    input: Path = input_param("BAM, CRAM, VCF, or cFASTA with chrM/MT.", _REQUIRED)
+    input: Path = input_param(
+        "BAM, CRAM, VCF, cFASTA, or hFASTA with chrM/MT.", _REQUIRED
+    )
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"
     )
@@ -90,13 +92,14 @@ class LineageMtParams(DownloadParams):
         None,
         help="Also list the N (default 10) closest published mitogenomes in "
         "mitoLEAF Table S4, with every tie at the Nth; needs --contamination "
-        "on a BAM/CRAM.",
+        "on a BAM/CRAM, or an all-sites VCF, gVCF or consensus FASTA.",
         metavar="N",
         minimum=1,
         bare_value=10,
         doc="Rank the N closest mitoLEAF Table S4 records (the CLI's bare "
-        "--closest means 10); needs ``contamination`` on a BAM/CRAM and the "
-        "installed table (``data get mitoleaf`` or ``download``). Writes "
+        "--closest means 10); needs ``contamination`` on a BAM/CRAM, or an "
+        "all-sites VCF, gVCF or consensus FASTA, on the rCRS, and the installed "
+        "table (``data get mitoleaf`` or ``download``). Writes "
         "``closest_mitogenomes.tsv`` and ``details.closest_mitogenomes``; "
         "rules in docs/mitochondrial-comparison.md.",
     )
