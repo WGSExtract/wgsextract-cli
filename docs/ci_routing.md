@@ -443,9 +443,11 @@ with `optional-tools-only=true` on the branch instead. This explicit manual
 override skips its normal jobs; default dispatches, PRs and schedules
 retain their existing coverage.
 
-The existing pinned Pixi action installs `dev verifybamid2 freebayes longtr modkit expansionhunter`
-under the separate lockfile-keyed `optional-tools` cache family, seeded only from
-main. Fixtures are synthetic: no reference bootstrap, full genome or sample
+The pinned Pixi action restores `dev` from the shared Linux CLI cache, then
+restores the five tool environments (`verifybamid2 freebayes longtr modkit expansionhunter`)
+from the separate lockfile-keyed `optional-tools` archive. Only `main` saves the
+tool-only archive; all six installs still run against the lockfile. Fixtures are
+synthetic: no reference bootstrap, full genome or sample
 download is needed. Every selected tool must resolve before pytest; every JUnit
 report must contain executed tests and zero skips/errors/failures. With complete
 certification, the Linux x64 attestation covers the same no-skips command and
@@ -1496,7 +1498,8 @@ including docs: routing must not hide a secret in prose.
 
 A push to `main` starts gitleaks and the auto-merge conflict watch. CodeQL
 retains its Markdown exclusion; Release, Pages and Copilot setup retain
-their path filters. No OS suite reruns on push. The full, uncached latest-main
+their path filters. Daemon changes also start a Windows binary cache job.
+No OS suite reruns on push. The full, uncached latest-main
 OS suites run nightly. The release workflow also dispatches the four full OS
 suites for the exact tag and blocks publication on failure.
 
@@ -2089,24 +2092,27 @@ publish exact hit/miss and key in each job summary.
 
 | Cache family | Before | After, per current lockfile (estimated) |
 |---|---|---|
-| Pixi | Many overlapping default/dev/optional environment sets (~8 GB in the sampled inventory) | Four CLI OS/architecture sets (~5.4 GB) + Linux lint (~0.1 GB) |
+| Pixi | Overlapping default/dev/optional environment sets; the optional-tools archive alone was 1.07 GB in December | Four CLI OS/architecture sets plus separate Linux lint, policy and tool-only archives |
 | npm | actions/setup-node could save PR-scoped duplicates | One download cache per OS/arch and package-lock hash (~0.1 GB total) |
-| Cargo | Registry downloads plus a second Windows Tauri cache including `target/` | Shared registry/git downloads per OS/arch and Cargo.lock hash (~0.1 GB); no target cache |
+| Cargo | The Tauri dependency cache plus a duplicate registry-download cache | One Tauri dependency cache per OS/arch; no cache of workspace crates or installers |
+| CLI daemon | Exact daemon-tree key, seeded by nightly tests | Same key and nightly fallback; a main push touching the daemon or its build action seeds the Windows x64 cache without running tests |
+| mypy | One immutable cache entry per lint run | One per locked toolchain and typecheck configuration |
 | hs38 reference | One main-owned Actions cache (~0.8 GB), keyed to the genome catalog | Not cached; CI downloads the pinned FASTA and prebuilt indexes from GitHub Releases |
 | liftOver chain | A new run-id key on each download | One checksum key (<0.001 GB), main-only writes |
 | apt | PR cold misses could save duplicates | Main-only writes (~0.1–0.3 GB) |
 | PharmCAT reference | Up to two infrequently reused ~1 GB OS-specific entries | Not cached; leave space for the common tool environments |
 | Test results (#915) | None | One small passed-hash manifest per OS test job, saved only when it learns new hashes |
 
-Target steady state is roughly **6.6–7 GB**, leaving headroom for CodeQL-managed
-caches and lockfile rollover. This is a size plan, not an asserted measured
-post-deployment size. Old keys also age out after seven days unused.
+The December inventory was already at **10.6 GB**, including 1.5 GB of
+CodeQL overlay bases. The smaller optional-tools archive and shorter overlay
+retention make room for npm and daemon caches without raising the limit.
+Unused keys age out after seven days.
 
 The **Actions cache hygiene** workflow runs daily on `main`. It removes a
 stale Pixi lock key only after the current lock has a cache for the same
 OS, architecture, Pixi version, scope, workspace path and cache archive version.
-It preserves equivalent checkout line endings. It keeps two recent
-CodeQL overlay bases for each configuration plus any for the exact main tip,
+It preserves equivalent checkout line endings. It keeps the newest
+CodeQL overlay base for each configuration plus any for the exact main tip,
 and three passed-test cache generations for each suite on main and on each
 PR. Other PR-ref keys and unknown families remain untouched. Preview the plan
 in a manually dispatched `cache_hygiene.yml` run on `main`; set `apply` to delete.
@@ -2131,9 +2137,11 @@ Only each OS matrix job seeds its CLI Pixi cache; other jobs restore that same
 set and install any missing optional environments without saving duplicate sets.
 Pixi keys include the **whole lockfile hash**, pinned Pixi version, OS, architecture,
 scope and workspace-path hash (Conda environments are not relocatable).
-No prefix fallback restores an incompatible environment. npm and Cargo retain
-only downloads, using their respective lockfile hashes. PRs never save these
-caches, even on a cold miss.
+No prefix fallback restores an incompatible environment. GUI CI saves npm
+downloads on `main` immediately after both locked installs. Node-only jobs
+restore but do not seed the shared npm cache. A changed lockfile can reuse
+downloads for the same OS and architecture; `npm ci` still verifies them
+against the new lockfile. PRs never save these caches, even on a cold miss.
 
 Every workflow installs Pixi through `.github/actions/setup-pixi`, which pins
 the release executable by version, platform and SHA-256. Main seeds the

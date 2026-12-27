@@ -1,0 +1,29 @@
+name: Warm Windows CLI daemon cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - daemon/**
+      - .github/actions/setup-wgsextractd/**
+      - .github/workflows/warm_daemon_cache.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-cli-daemon-cache
+  cancel-in-progress: false
+
+jobs:
+  daemon:
+    # Windows accounted for most rebuild time. Other platforms seed at night.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-wgsextractd
+        with:
+          writer: "true"

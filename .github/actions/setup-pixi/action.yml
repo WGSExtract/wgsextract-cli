@@ -7,6 +7,12 @@ inputs:
   scope:
     description: Cache family (lint is separate from the CLI tool environment).
     default: cli
+  base-scope:
+    description: Restore a separate base environment cache before this one.
+    default: ""
+  cache-path:
+    description: Directory or newline-separated directories for this cache family.
+    default: .pixi
   writer:
     description: Whether this job is the designated main-branch writer.
     default: "false"
@@ -44,7 +50,9 @@ runs:
       shell: bash
       env:
         SCOPE: ${{ inputs.scope }}
+        BASE_SCOPE: ${{ inputs.base-scope }}
         LOCK_HASH: ${{ hashFiles('pixi.lock') }}
+        WRITER_REQUESTED: ${{ inputs.writer }}
       run: |
         if command -v sha256sum >/dev/null 2>&1; then
           hash=(sha256sum)
@@ -55,12 +63,24 @@ runs:
         version=v${version#pixi }
         workspace_hash=$(printf '%s' "$GITHUB_WORKSPACE" | "${hash[@]}" | cut -d' ' -f1)
         echo "key=pixi-v2-${RUNNER_OS}-${RUNNER_ARCH}-${version}-${SCOPE}-${LOCK_HASH}-${workspace_hash}" >> "$GITHUB_OUTPUT"
+        if [ -n "$BASE_SCOPE" ]; then
+          echo "base_key=pixi-v2-${RUNNER_OS}-${RUNNER_ARCH}-${version}-${BASE_SCOPE}-${LOCK_HASH}-${workspace_hash}" >> "$GITHUB_OUTPUT"
+        fi
+        if [ "$WRITER_REQUESTED" = true ] && [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_EVENT_NAME" != pull_request_target ]; then
+          echo "trusted_writer=true" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Restore the base environment
+      if: steps.key.outputs.base_key != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .pixi
+        key: ${{ steps.key.outputs.base_key }}
     - name: Restore shared environment
       if: inputs.install == 'true'
       id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: .pixi
+        path: ${{ inputs.cache-path }}
         key: ${{ steps.key.outputs.key }}
     - name: Install selected environments
       if: inputs.install == 'true'
@@ -77,8 +97,8 @@ runs:
         KEY: ${{ steps.key.outputs.key }}
       run: echo "Pixi cache hit=${HIT}; key=${KEY}" >> "$GITHUB_STEP_SUMMARY"
     - name: Seed the shared environment from main only
-      if: inputs.install == 'true' && inputs.writer == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
+      if: steps.key.outputs.trusted_writer == 'true' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: .pixi
+        path: ${{ inputs.cache-path }}
         key: ${{ steps.key.outputs.key }}

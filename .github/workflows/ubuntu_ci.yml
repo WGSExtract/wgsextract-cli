@@ -68,11 +68,11 @@ jobs:
           scope: lint
           writer: "true"
       - name: Restore mypy cache
+        id: mypy-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .mypy_cache
-          key: mypy-v1-${{ runner.os }}-${{ hashFiles('pixi.lock') }}-${{ github.run_id }}
-          restore-keys: mypy-v1-${{ runner.os }}-${{ hashFiles('pixi.lock') }}-
+          key: mypy-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pixi.lock', 'pyproject.toml', 'scripts/ci_typecheck_platforms.py') }}
       - name: Lint, workflow validation and strict type check
         run: |
           pixi run -e lint -x ruff check .
@@ -92,11 +92,11 @@ jobs:
             echo "trusted=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Save mypy cache from main
-        if: steps.main-ref.outputs.trusted == 'true'
+        if: steps.main-ref.outputs.trusted == 'true' && steps.mypy-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .mypy_cache
-          key: mypy-v1-${{ runner.os }}-${{ hashFiles('pixi.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ steps.mypy-cache.outputs.cache-primary-key }}
       - name: Seed the PR policy Pixi cache from main
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: ./.github/actions/setup-pixi
