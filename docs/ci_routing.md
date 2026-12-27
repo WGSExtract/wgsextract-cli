@@ -1861,14 +1861,17 @@ Complete entries need no lock; Pixi launch-command wrappers bypass caching and
 still prepare inputs with the real tools.
 This is a local content-addressed cache, not another Actions cache family.
 The CI-policy tests' repository scans (the selector's import graph and the
-test-input map) are shared the same way in `out/test-fixtures/repo-scan/`:
+test-input map) are shared by all worktrees in `$XDG_CACHE_HOME/wgsextract/repo-scan/`:
 both scans use one entry per Python file, keyed by its repository path and
 bytes, the scanner's source and the Python version. Before reusing a test's
 inputs, the selector checks the entry's checksum and repeats its filesystem
 queries in the current checkout. It rescans that file on a mismatch and
 rebuilds the map from the files still present. Whole-folder
 `pytest -n` runs scan the checkout once in the background while the workers
-collect. The selection scripts run without this cache in CI.
+collect. Each version of the scan code has its own folder there. An hourly sweep
+removes entries unused for 14 days and keeps the total under 512 MB. If a sandbox
+blocks that folder, the scans stay in the checkout's
+`out/test-fixtures/repo-scan/`. The selection scripts run without this cache in CI.
 Large metadata-only stand-ins explicitly request sparse allocation on Windows;
 plain `truncate()` otherwise allocated up to 64 GiB on NTFS. Their logical sizes
 and memory-estimator assertions are unchanged.

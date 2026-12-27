@@ -1,8 +1,9 @@
-"""Content-keyed repository scans shared by pytest workers and sessions (#2297).
+"""Content-keyed repository scans shared by pytest sessions and worktrees (#2297).
 
 The disk cache is off unless ``DIRECTORY`` is set; the test session sets it to
-the ignored ``out/test-fixtures/repo-scan``. Keys cover every input a result
-depends on, so a cached value is always the value a fresh scan would return.
+``shared_directory`` in the user's cache folder. Keys cover every input a result
+depends on, so a cached value is always the value a fresh scan would return,
+whichever checkout stored it.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import json
 import os
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
@@ -23,6 +25,13 @@ DIRECTORY: Path | None = None
 _LOCKED_BUILD = 100
 # Answers kept per test-input key: the checkout and its test clones can differ.
 _VARIANTS = 4
+# Shared folders are swept hourly: entries unused for two weeks go, then the
+# least recently used beyond the size limit. One checkout's scans take ~25 MB.
+_SWEEP_SECONDS = 3600
+_MAX_AGE_SECONDS = 14 * 24 * 3600
+_MAX_BYTES = 512 * 1024**2
+# A hit renews an entry this old, so reads stay cheap.
+_RENEW_SECONDS = 24 * 3600
 
 
 def digest(*parts: bytes) -> str:
@@ -31,6 +40,68 @@ def digest(*parts: bytes) -> str:
         hasher.update(len(part).to_bytes(8, "little"))
         hasher.update(part)
     return hasher.hexdigest()
+
+
+# Read at import, so an edit during a run can't file old results under new code.
+_CODE = digest(
+    *(
+        path.read_bytes()
+        for name in (
+            "ci_scan_cache.py",
+            "ci_test_dependencies.py",
+            "ci_test_markers.py",
+        )
+        if (path := Path(__file__).with_name(name)).is_file()
+    )
+)[:16]
+
+
+def shared_directory(cache: Path, fallback: Path) -> Path:
+    """The folder for this scanner code's results under ``cache``.
+
+    A sandbox may only allow writes in the checkout; ``fallback`` serves it.
+    """
+    folder = cache / _CODE
+    probe = folder / f"{os.getpid()}.tmp"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        probe.touch()
+        probe.unlink()
+    except OSError:
+        return fallback
+    return folder
+
+
+def sweep(cache: Path) -> None:
+    """Delete old entries of every scanner version from a shared cache folder.
+
+    Losing an entry or lock that another session is using only costs a rescan.
+    """
+    now = time.time()
+    marker = cache / "swept"
+    with suppress(OSError):
+        if now - marker.stat().st_mtime < _SWEEP_SECONDS:
+            return
+    found: list[tuple[float, int, Path]] = []
+    folders: list[Path] = []
+    with suppress(OSError):
+        marker.touch()
+    for path in cache.rglob("*"):
+        with suppress(OSError):
+            if path.is_dir():
+                folders.append(path)
+            elif path != marker:
+                status = path.stat()
+                found.append((status.st_mtime, status.st_size, path))
+    total = 0
+    for modified, size, path in sorted(found, reverse=True):
+        total += size
+        if now - modified > _MAX_AGE_SECONDS or total > _MAX_BYTES:
+            with suppress(OSError):
+                path.unlink()
+    for folder in sorted(folders, reverse=True):
+        with suppress(OSError):
+            folder.rmdir()
 
 
 @contextmanager
@@ -65,9 +136,12 @@ def _exclusive(path: Path) -> Iterator[None]:
 
 def _read(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if time.time() - path.stat().st_mtime > _RENEW_SECONDS:
+            os.utime(path)
     except (OSError, ValueError):
         return None
+    return value
 
 
 def _write(path: Path, value: object) -> None:
