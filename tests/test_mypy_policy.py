@@ -1,12 +1,10 @@
-import json
 import re
-import shutil
-import subprocess
 import tomllib
-from collections import Counter
 from pathlib import Path
 
 import pytest
+
+from scripts.check_ruff_modernization import check_modernization
 
 CI_POLICY = True
 
@@ -152,52 +150,32 @@ def test_2841_shared_fake_strict_scope_cannot_shrink() -> None:
 
 def test_2841_ruff_project_inference_modernization_ratchet() -> None:
     root = Path(__file__).resolve().parents[1]
-    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    ruff_config = project["tool"]["ruff"]
-    assert "target-version" not in ruff_config
-    assert "per-file-target-version" not in ruff_config
-    baseline = json.loads(
-        (root / "scripts/ruff_modernization_baseline.json").read_text(encoding="utf-8")
-    )
-    codes = {code for counts in baseline.values() for code in counts}
-    exemptions = {
-        path: sorted(set(ignored) & codes)
-        for path, ignored in ruff_config["lint"]["per-file-ignores"].items()
-        if set(ignored) & codes
-    }
-    assert exemptions == {path: sorted(counts) for path, counts in baseline.items()}
-    ruff = shutil.which("ruff")
-    assert ruff, "Run CI policy tests in the locked Pixi environment"
-    result = subprocess.run(
-        [
-            ruff,
-            "check",
-            ".",
-            "--select",
-            ",".join(sorted(codes)),
-            "--config",
-            "lint.per-file-ignores = {}",
-            "--output-format",
-            "json",
-        ],
-        cwd=root,
-        capture_output=True,
-        text=True,
+    errors = check_modernization(root)
+    assert not errors, "\n".join(errors)
+
+
+def test_modernization_limits_counts_except_on_config_changes(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nrequires-python = ">=3.13"\n'
+        "[tool.ruff.lint.per-file-ignores]\n"
+        '"legacy.py" = ["UP017"]\n"unrelated.py" = ["UP017"]\n',
         encoding="utf-8",
-        check=False,
     )
-    assert result.returncode in (0, 1), result.stderr
-    actual = Counter(
-        (Path(item["filename"]).relative_to(root).as_posix(), item["code"])
-        for item in json.loads(result.stdout)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "ruff_modernization_baseline.json").write_text(
+        '{"legacy.py": {"UP017": 1}, "unrelated.py": {"UP017": 1}}', encoding="utf-8"
     )
-    expected = Counter(
-        {
-            (path, code): count
-            for path, counts in baseline.items()
-            for code, count in counts.items()
-        }
+    legacy = tmp_path / "legacy.py"
+    debt = "import datetime\n\nnow = datetime.datetime.now(datetime.timezone.utc)\n"
+    legacy.write_text(debt, encoding="utf-8")
+    (tmp_path / "unrelated.py").write_text("now = None\n", encoding="utf-8")
+
+    assert not check_modernization(tmp_path, ["legacy.py"])
+    assert "unrelated.py: UP017: expected 1, found 0" in check_modernization(
+        tmp_path, ["pyproject.toml"]
     )
-    assert actual == expected, (
-        "Do not grow modernization debt; remove stale exemptions and counts when fixing files"
-    )
+
+    legacy.write_text(debt + "again = datetime.datetime.now(datetime.timezone.utc)\n")
+    errors = check_modernization(tmp_path, ["legacy.py"])
+    assert "legacy.py: UP017: expected 1, found 2" in errors
+    assert not any("unrelated.py" in error for error in errors)

@@ -80,6 +80,27 @@ repos:
         entry: pixi run ruff format
         language: system
         types_or: [python, pyi]
+      - id: test-smells
+        name: reject test smells in changed tests
+        entry: pixi run --locked -e dev -x python scripts/test_smells.py --base origin/main --check --
+        language: system
+        files: ^tests/.*\.py$
+      - id: retired-commands
+        name: reject retired command names in changed files
+        entry: pixi run --locked -e dev -x python -m scripts.check_retired_commands --
+        language: system
+        types: [text]
+      - id: ruff-modernization
+        name: check Ruff modernization counts in changed files
+        entry: pixi run --locked -e dev -x python scripts/check_ruff_modernization.py --
+        language: system
+        files: \.(py|pyi|ipynb)$|^(pyproject\.toml|scripts/ruff_modernization_baseline\.json)$
+        exclude: ^gui/
+      - id: gui-test-locators
+        name: check English locators in changed GUI tests
+        entry: pixi run --locked -e dev -x python scripts/check_test_locators.py --
+        language: system
+        files: ^gui/(app|next)/tests/.*\.(js|mjs|cjs|ts|mts|cts)$
       - id: gofmt
         name: gofmt check (via pixi)
         entry: pixi run -e dev -x python scripts/ci_gofmt.py
