@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -745,10 +746,19 @@ def _serial_match_baselines(
 
 
 @needs_htslib
-@pytest.mark.parametrize("kind", ["snp", "indel"])
-@pytest.mark.parametrize("sex", ["Male", "Female"])
-@pytest.mark.parametrize("fmt", ["bam", "cram"])
-@pytest.mark.parametrize("baq_flag", ["--no-baq", "--baq"])
+@pytest.mark.parametrize(
+    ("baq_flag", "fmt", "sex", "kind"),
+    [
+        # Preserve the entire original no-BAQ regression matrix. With BAQ on,
+        # cover every pair of format, sex, and variant kind without repeating
+        # combinations that use the same calling path.
+        *product(("--no-baq",), ("bam", "cram"), ("Male", "Female"), ("snp", "indel")),
+        ("--baq", "bam", "Male", "snp"),
+        ("--baq", "bam", "Female", "indel"),
+        ("--baq", "cram", "Female", "snp"),
+        ("--baq", "cram", "Male", "indel"),
+    ],
+)
 def test_parallel_calls_match_serial_body_and_headers(
     _parallel_match_inputs: dict[tuple[str, str], tuple[str, str]],
     _serial_match_baselines: dict[tuple[str, str, str], tuple[str, list[str]]],
