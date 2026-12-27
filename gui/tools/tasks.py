@@ -118,6 +118,95 @@ def lint_cached(_: str) -> list[Command]:
     ]
 
 
+# These change what the checks do, so every file needs checking again.
+COMPLETE_LINT_INPUTS = {
+    ".jscpd.json",
+    "tsconfig.base.json",
+    "app/package.json",
+    "app/package-lock.json",
+    "app/tsconfig.json",
+    "next/.prettierignore",
+    "next/.prettierrc.json",
+    "next/eslint.config.js",
+    "next/package.json",
+    "next/package-lock.json",
+    "next/scripts/eslint-localization.mjs",
+    "next/scripts/lint-cached.mjs",
+    "next/svelte.config.js",
+    "next/tests/tsconfig.json",
+    "next/tsconfig.json",
+    "tools/precheck.py",
+    "tools/tasks.py",
+}
+ESLINT_SUFFIXES = (".js", ".cjs", ".mjs", ".ts", ".svelte")
+TYPED_SUFFIXES = (".ts", ".mts", ".svelte", ".json")
+# npm runs through cmd.exe on Windows, which caps a command line at 8191 characters.
+MAX_CHANGED_PATH_CHARS = 4000
+
+
+def is_prose(path: str) -> bool:
+    """No lint command reads these files."""
+    return path.startswith(("docs/", "devdocs/", "mockups/")) or (
+        "/" not in path and path.endswith(".md")
+    )
+
+
+def lint_changed(files: list[str]) -> list[Command]:
+    """Commit-hook lint: slow checks cover only what the changed files can affect.
+
+    `files` are repository-relative, as pre-commit passes them. Checks that are
+    not narrowed here always run; `lint` and CI remain the complete check.
+    """
+    paths = [file.replace("\\", "/").removeprefix("gui/") for file in files]
+    paths = [path for path in paths if not is_prose(path)]
+    if not paths:
+        return []
+    next_files = [
+        path.removeprefix("next/") for path in paths if path.startswith("next/")
+    ]
+    if (
+        COMPLETE_LINT_INPUTS.intersection(paths)
+        or len(" ".join(next_files)) > MAX_CHANGED_PATH_CHARS
+    ):
+        return lint_cached("")
+
+    def touches(*prefixes: str) -> bool:
+        return any(path.startswith(prefixes) for path in paths)
+
+    eslint_files = [path for path in next_files if path.endswith(ESLINT_SUFFIXES)]
+    # Next UI imports Classic's shared types and some of its client modules.
+    typecheck = touches("app/shared/", "app/web/src/") or any(
+        path.endswith(TYPED_SUFFIXES) for path in next_files
+    )
+    # The app build also generates the types that Next UI lint and typecheck read.
+    build = (
+        typecheck
+        or bool(eslint_files)
+        or touches("app/scripts/", "app/web/", "resources/")
+    )
+    bundles = touches("app/scripts/", "examples/", "resources/", "tests/conformance/")
+
+    commands: list[Command] = []
+    for command in lint(""):
+        if command == npm("run", "check"):
+            selected = build
+        elif command == npm_next("run", "format:check"):
+            selected = bool(next_files)
+            command = npm_next("run", "format:changed", "--", *next_files)
+        elif command == npm_next("run", "lint"):
+            selected = bool(eslint_files)
+            command = npm_next("run", "lint:changed", "--", *eslint_files)
+        elif command == npm_next("run", "typecheck"):
+            selected = typecheck
+        elif "validate-bundle" in command:
+            selected = bundles
+        else:
+            selected = True
+        if selected:
+            commands.append(command)
+    return commands
+
+
 def test(_: str) -> list[Command]:
     test_dirs = (
         PYTHON_TEST_DIRS if IS_WINDOWS else (*PYTHON_TEST_DIRS, *POSIX_TEST_DIRS)
@@ -263,6 +352,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Explicit Node unit-test worker count for test or ci (default: memory-aware).",
     )
     parser.add_argument(
+        "--files",
+        nargs="*",
+        help="For lint-cached: check only these changed files (repository-relative).",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="Print commands without running them."
     )
     args = parser.parse_args(argv)
@@ -273,7 +367,11 @@ def main(argv: list[str] | None = None) -> int:
         args.action not in {"test", "ci"} or args.test_concurrency < 1
     ):
         parser.error("--test-concurrency needs a positive count and test or ci")
+    if args.files is not None and args.action != "lint-cached":
+        parser.error("--files requires lint-cached")
     commands = resolve(args.action, args.target)
+    if args.files is not None:
+        commands = lint_changed(args.files)
     if args.test_concurrency is not None:
         commands = [
             [*command, "--", f"--test-concurrency={args.test_concurrency}"]
