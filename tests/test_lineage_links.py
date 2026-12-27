@@ -11,7 +11,6 @@ import pytest
 from wgsextract_cli.core.lineage_links import (
     link_target,
     normalize_haplogroup,
-    sanitize_haplogroup_text,
     tree_links,
     tree_links_for,
 )
@@ -237,11 +236,14 @@ def test_2171_personal_report_omits_links_for_unknown_haplogroup(
     ],
 )
 def test_2314_rejects_surrogate_code_points(value: str) -> None:
-    assert sanitize_haplogroup_text(value) == ""
     assert normalize_haplogroup(value) == ""
     assert tree_links(value) == []
     assert tree_links(value, mitochondrial=True) == []
     assert link_target("R1b1", marker=value) == "R1b1"
+
+    from wgsextract_cli.core.lineage_links import sanitize_haplogroup_text
+
+    assert sanitize_haplogroup_text(value) == ""
 
 
 def test_2314_valid_supplementary_unicode_still_encodes() -> None:

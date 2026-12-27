@@ -11,6 +11,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import psutil
 import pytest
@@ -358,6 +359,43 @@ def test_2471_normal_pytest_exit_kills_orphan_before_restore(
             child = psutil.Process(int(pid_file.read_text(encoding="utf-8")))
             if child.status() != psutil.STATUS_ZOMBIE:
                 child.kill()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups only")
+def test_2497_group_probe_fails_before_the_descendant_exits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    leader, child_pid = 2100, 2101
+    kill_sent = child_exited = False
+    process = Mock(spec=subprocess.Popen, pid=leader, returncode=0, stderr=None)
+    child = Mock(spec=psutil.Process)
+    child.is_running.return_value = True
+
+    def group_signal(pgid: int, sig: int) -> None:
+        nonlocal kill_sent
+        assert pgid == leader
+        if sig == signal.SIGKILL:
+            kill_sent = True
+        elif kill_sent:
+            # macOS can no longer see the group while the killed orphan exits.
+            raise PermissionError
+
+    def advance_exit(_seconds: float) -> None:
+        nonlocal child_exited
+        child_exited = kill_sent
+
+    child.status.side_effect = lambda: (
+        psutil.STATUS_ZOMBIE if child_exited else psutil.STATUS_RUNNING
+    )
+    monkeypatch.setattr(os, "killpg", group_signal)
+    monkeypatch.setattr(os, "getpgid", lambda _pid: leader)
+    monkeypatch.setattr(psutil, "pids", lambda: [child_pid])
+    monkeypatch.setattr(psutil, "Process", lambda _pid: child)
+    monkeypatch.setattr(mutation_sample.time, "sleep", advance_exit)
+
+    mutation_sample._terminate_process_group(process)
+
+    assert child.status() == psutil.STATUS_ZOMBIE
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups only")

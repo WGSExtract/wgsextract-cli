@@ -9,7 +9,6 @@ import pytest
 from scripts.check_test_locators import (
     ROOT,
     TEST_DIRS,
-    _token_matches,
     find_stale_locators,
     literal_locators,
 )
@@ -380,6 +379,8 @@ def test_literal_locators_finds_locator_after_greater_than_comparison() -> None:
     ],
 )
 def test_token_matches_treats_type_argument_closer_as_operand(type_prefix: str) -> None:
+    from scripts.check_test_locators import _token_matches
+
     # The slash pair distinguishes division tokens from a regex without
     # needing a syntactically complete declaration in each context.
     source = f"{type_prefix} Outer<Inner<T>> / divisor / 2"
@@ -393,6 +394,8 @@ def test_token_matches_treats_type_argument_closer_as_operand(type_prefix: str) 
 
 
 def test_token_matches_scans_repeated_comparisons_once() -> None:
+    from scripts.check_test_locators import _token_matches
+
     source = "a > /x/.test(s);\n" * 1_000
     matches = list(_token_matches(source, typescript=True))
     assert len(matches) == 9_000
