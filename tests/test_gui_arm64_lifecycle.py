@@ -20,41 +20,73 @@ PIXI_OK = {"id": "pixi", "status": "ok"}
 CLI_FAILED = {"id": "install-wgsextract-windows", "status": "failed"}
 
 
-@pytest.mark.parametrize(
-    ("status", "results", "output", "error"),
-    [
-        ("failed", [PIXI_OK, CLI_FAILED], REFUSAL, ""),
-        ("ok", [PIXI_OK, {**CLI_FAILED, "status": "ok"}], REFUSAL, "status=ok"),
-        ("failed", [{**PIXI_OK, "status": "failed"}], REFUSAL, "failed=pixi"),
-        ("failed", [], "Not enough disk space", "status=failed failed="),
-        ("failed", [PIXI_OK, CLI_FAILED], "HTTP 504", "without saying"),
-    ],
-    ids=["refused", "installed", "other-step", "precheck", "other-failure"],
-)
-def test_2951_only_the_cli_refusal_passes(
-    status: str, results: list[dict[str, str]], output: str, error: str
-) -> None:
+_REFUSAL_CASES = {
+    "refused": ("failed", [PIXI_OK, CLI_FAILED], REFUSAL, ""),
+    "installed": (
+        "ok",
+        [PIXI_OK, {**CLI_FAILED, "status": "ok"}],
+        REFUSAL,
+        "status=ok",
+    ),
+    "other-step": ("failed", [{**PIXI_OK, "status": "failed"}], REFUSAL, "failed=pixi"),
+    "precheck": ("failed", [], "Not enough disk space", "status=failed failed="),
+    "other-failure": ("failed", [PIXI_OK, CLI_FAILED], "HTTP 504", "without saying"),
+}
+
+
+@pytest.fixture(scope="module")
+def refusal_outcomes(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
     shell = runtime_on_path("pwsh")
     if shell is None:
         pytest.skip("The lifecycle checks run in PowerShell 7")
-    summary = json.dumps({"status": status, "results": results})
+    folder = tmp_path_factory.mktemp("arm64-refusals")
+    cases = folder / "cases.json"
+    cases.write_text(
+        json.dumps(
+            [
+                {
+                    "name": name,
+                    "summary": {"status": status, "results": results},
+                    "output": output,
+                }
+                for name, (status, results, output, _) in _REFUSAL_CASES.items()
+            ]
+        ),
+        encoding="utf-8",
+    )
+    script = folder / "check.ps1"
+    script.write_text(
+        "param($Checks, $Cases)\n"
+        "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2.0\n"
+        ". $Checks\n"
+        "$outcomes = @{}\n"
+        "foreach ($case in (Get-Content -LiteralPath $Cases -Raw | ConvertFrom-Json)) {\n"
+        "  try { Assert-CliSetupRefused $case.summary $case.output; $outcomes[$case.name] = '' }\n"
+        "  catch { $outcomes[$case.name] = $_.Exception.Message }\n"
+        "}\n"
+        "$outcomes | ConvertTo-Json -Compress\n",
+        encoding="utf-8",
+    )
     run = subprocess.run(
-        [
-            shell,
-            "-NoProfile",
-            "-Command",
-            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2.0; "
-            f". '{CHECKS}'; "
-            f"try {{ Assert-CliSetupRefused ('{summary}' | ConvertFrom-Json) '{output}' }} "
-            "catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }",
-        ],
+        [shell, "-NoProfile", "-File", str(script), str(CHECKS), str(cases)],
         capture_output=True,
         text=True,
         encoding="utf-8",
         timeout=60,
     )
-    assert run.returncode == (1 if error else 0), run.stdout + run.stderr
-    assert error in run.stderr
+    assert run.returncode == 0, run.stdout + run.stderr
+    decoded: dict[str, str] = json.loads(run.stdout)
+    return decoded
+
+
+@pytest.mark.parametrize("case", _REFUSAL_CASES)
+def test_2951_only_the_cli_refusal_passes(
+    refusal_outcomes: dict[str, str], case: str
+) -> None:
+    error = _REFUSAL_CASES[case][-1]
+    observed = refusal_outcomes[case]
+    assert bool(observed) is bool(error), observed
+    assert error in observed
 
 
 @pytest.mark.parametrize("switch", [None, "-ExpectCliRefused", "-NativeArm64"])

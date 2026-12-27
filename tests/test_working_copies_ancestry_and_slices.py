@@ -1072,12 +1072,15 @@ def test_ancestry_admixture_stages_slow_cram_normalizes_provenance_and_caps_slow
     disks, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     archive, ssd, *_ = disks
+    # This test exercises staging, provenance and concurrency, not the ancestry
+    # estimator's minimum evidence requirement.
+    monkeypatch.setattr(admixture, "MIN_SITES", 200)
     sample = build(
         archive / "ancestry-fixture",
         TRUTH,
         contigs=("chr1", "chr2"),
-        length=250_000,
-        sites_per_contig=1005,
+        length=30_000,
+        sites_per_contig=105,
     )
     monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
 

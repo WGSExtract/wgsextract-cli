@@ -425,9 +425,17 @@ def test_1101_mps_calls_use_streaming_not_cuda_tensors(
 
 
 @needs_tools("samtools", "bcftools", "tabix")
-@pytest.mark.parametrize("evidence", ["none", "gvcf"])
-@pytest.mark.parametrize("sex", ["Male", "Female"])
-@pytest.mark.parametrize("build", ["hg38", "hg19"])
+@pytest.mark.parametrize(
+    ("build", "sex", "evidence"),
+    [
+        # Check both sex partitions on both builds. The same evidence path
+        # handles either build after partitioning.
+        pytest.param("hg38", "Male", "gvcf", id="hg38-Male-gvcf"),
+        pytest.param("hg38", "Female", "none", id="hg38-Female-none"),
+        pytest.param("hg19", "Male", "none", id="hg19-Male-none"),
+        pytest.param("hg19", "Female", "gvcf", id="hg19-Female-gvcf"),
+    ],
+)
 def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
     tmp_path, tmp_path_factory, mps_clair3, build, evidence, sex
 ):

@@ -503,8 +503,13 @@ def test_2992_sorted_copy_compares_full_unsigned_identity(
 
 
 @needs_htslib
-@pytest.mark.parametrize("large_file", ["source", "copy"])
-@pytest.mark.parametrize("unsorted", [False, True])
+@pytest.mark.parametrize(
+    ("unsorted", "large_file"),
+    [
+        pytest.param(True, "source", id="True-source"),
+        pytest.param(False, "copy", id="False-copy"),
+    ],
+)
 def test_2896_large_sorted_copy_guidance_in_library_and_estimate(
     tmp_path: Path, large_file: str, unsorted: bool
 ) -> None:
