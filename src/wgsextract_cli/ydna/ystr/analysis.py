@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import math
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from contextlib import ExitStack
@@ -34,9 +35,8 @@ EXCLUDE_FLAGS = "0xF04"
 SECOND_ALLELE_FRACTION = 0.2
 # Reads with one flank needed to show an allele longer than any spanning read.
 LONGER_ALLELE_READS = 2
-# Reads needed to call a duplicated marker's copies identical: a read samples
-# either copy, so k reads all miss one copy with probability about 2 * 0.5**k.
-HOMOZYGOUS_READS = 6
+# Accepted chance that copies called identical are not (see shared_allele_error).
+SHARED_ALLELE_ERROR = 0.01
 
 STATUS_TEXT = {
     "called": "",
@@ -152,6 +152,18 @@ def call_single(
     )
 
 
+def shared_allele_error(support: int, other: int) -> float:
+    """Chance that two different copies would give reads this lopsided.
+
+    A read samples either copy, so the weaker copy of a pair with different
+    alleles gets ``other`` or fewer of the reads with this probability. The
+    ``other`` reads may be stutter, but they may also be that copy's.
+    """
+    total = support + other
+    tail = sum(math.comb(total, i) for i in range(other + 1))
+    return min(1.0, 2 * tail / (1 << total))
+
+
 def call_multicopy(
     group: Sequence[Marker],
     parts: Sequence[Tract],
@@ -248,10 +260,12 @@ def call_multicopy(
                 for m in group[len(values) :]
             ]
         others = any(bp not in values and not stutter(bp) for bp in pooled)
-        if others or pooled[values[-1]] < max(min_reads, HOMOZYGOUS_READS):
-            # Without enough reads, or with reads of another length, the copies
-            # can't be called identical, nor the one allele seen be assigned
-            # to a copy.
+        unexplained = sum(n for bp, n in pooled.items() if bp not in values)
+        error = shared_allele_error(pooled[values[-1]], unexplained)
+        if others or error > SHARED_ALLELE_ERROR:
+            # Without enough reads, or with too many of another length, the
+            # copies can't be called identical, nor the one allele seen be
+            # assigned to a copy.
             return [
                 Call(m, "low_support", spanning=spanning, alleles=table) for m in group
             ]

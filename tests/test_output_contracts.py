@@ -570,9 +570,9 @@ def test_2320_array_const_and_enum_alternatives_weaken_array_bounds() -> None:
     base = array_surface(constrained)
 
     short_const = array_surface({"anyOf": [constrained, {"const": ["a"]}]})
+    assert not surface.outside(short_const["ids"], ["a"])
     assert "minItems" not in short_const["ids"]
     assert "uniqueItems" not in short_const["ids"]
-    assert not surface.outside(short_const["ids"], ["a"])
     widened = errors(list(surface.compare("doc/1", short_const, base, "v0.14.0")))
     widened_message = widened["stable_type_changed doc/1:ids"].message
     assert "minItems 0 (was 2)" in widened_message

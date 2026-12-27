@@ -1203,3 +1203,5 @@ complementary truth sets:
 Use the [HG002 qualification driver](giab-qualification.md) to fetch the
 matching truth and reference and record precision, recall and F1 by region
 and ploidy, alongside wall time and peak RSS.
+To compare aligners record by record, use the
+[bwa-mem3 qualification driver](bwa-mem3-qualification.md).

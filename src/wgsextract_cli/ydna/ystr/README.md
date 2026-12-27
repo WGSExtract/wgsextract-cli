@@ -53,10 +53,11 @@ count. That matches capillary sizing (for example, DYS458 `17.2`).
   DYS532 and DYS552 report the sum of their blocks, as FTDNA and the kits do.
 * **Multicopy markers.** DYS385, DYS459, YCAII, DYF395S1 and DYS413 have
   reads that map to any copy, so they are pooled across copies.
-  Values are reported in ascending order. A single value is reported for every
-  copy only when at least 6 reads support it and no read shows another length.
-  A length with weak support that sits one repeat from a stronger one is
-  treated as stutter.
+  Values are reported in ascending order. A length with weak support that sits
+  one repeat from a stronger one is treated as stutter. A single value is
+  reported for every copy only when two different copies would give reads that
+  lopsided less than 1% of the time: at least 8 reads of one length, or 11 beside
+  one stutter-like read. A read of any other length prevents it.
 * **Reference orientation.** Opposite-strand tracts use swapped,
   reverse-complemented flanks in reference orientation. DYS448 and DYS589
   can therefore be called on T2T. DYS589's conserved flank is widened beyond
@@ -183,6 +184,39 @@ pixi run -e dev python scripts/build_ystr_panel.py \
 ```
 
 ## Accuracy
+
+The largest check covers every 1000 Genomes man with both a capillary PowerPlex
+Y23 typing and a 30x GRCh38 alignment: 566 men, 23 genotypes each. Four men
+disagree at 8 or more markers, which points to a sample mix-up between the two
+datasets, so they are left out below. With them, 99.5% agree.
+
+| 562 men, GRCh38 30x, `--min-reads 2` | Result |
+|---|---|
+| Called genotypes that match the lab | 11,706 / 11,727 (99.8%) |
+| Typed genotypes called | 90.9% |
+| Markers with a constant offset from the lab | none of 22 |
+| Lowest agreement at one marker | 99.3% (DYS393) |
+
+No-calls are not random: at 21 of the 22 markers, the alleles missed are longer
+on average than those called. The least-called markers are
+DYS389II (61%), DYS448 (69%), DYS390 (76%), DYS385 (76%) and DYS635 (86%).
+Agreement does not fall with depth: 1,138 of 1,140 copies resting on two reads
+match.
+
+HG002's 30x reads were also compared with his own assembled Y chromosome (the
+chrY of CHM13v2.0), at every marker the panel places there except DYS589: 134 of
+134 called copies match, and so do 134 of 134 for his father, HG003. This tests
+calling at the Y-111 and extended markers too, but not their counting
+convention, because the assembly's alleles use the panel's own tract
+definitions.
+
+To repeat both (it downloads several GB of public reads):
+
+```sh
+pixi run -e dev python -m scripts.benchmark_ystr_lab --download --jobs 8
+```
+
+### Earlier check on 37 men
 
 Truth data are the 1000 Genomes PowerPlex Y23 typings of 37 male samples
 (`YSTRs_PowerPLexY23_1000Y_QA_20130107.txt`), compared with 30x high-coverage

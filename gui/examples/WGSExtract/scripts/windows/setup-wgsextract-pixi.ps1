@@ -348,6 +348,14 @@ try {
         exit 1
     }
 
+    # A CLI release that can't install on Windows ARM64 says so here, before Setup makes any folder outside
+    # the runtime: without an install manifest, uninstall can't remove those.
+    $nativeArchitecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    if ($nativeArchitecture -eq "ARM64") {
+        & $env:ComSpec /d /c "call `"$installBat`" --dry-run"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
     # Redirect Pixi cache+envs to a short machine-local path to avoid Windows MAX_PATH
     # (260) issues when nested under the workspace. Tracked in install-manifest so the
     # uninstaller removes them.

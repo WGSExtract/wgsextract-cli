@@ -15,6 +15,7 @@ from typing import cast
 
 from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core._context_executor import ContextThreadPoolExecutor
+from wgsextract_cli.core._resource_budget import stage_thread_plan
 from wgsextract_cli.core.alignment.bam_digest import (
     alignment_flags,
     samtools_checksum_supported,
@@ -39,7 +40,6 @@ from wgsextract_cli.core.conversion_evidence import (
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.operation_signals import cancel_event, checkpoint, report
 from wgsextract_cli.core.ref_library.assets import header_sequences
-from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.thread_count import parse_thread_count

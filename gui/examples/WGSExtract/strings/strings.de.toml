@@ -1685,7 +1685,7 @@
 "options.cli.value.yfull-mtree-rcrs.title" = "YFull MTree"  # i18n-ignore
 "options.cli.value.yfull-mtree-rcrs.tooltip" = "YFull MTree wird bei jeder mtDNA-Haplogruppenanalyse automatisch mitberechnet."  # i18n-source-hash:6a93b20c
 "controls.cli.haplogrep_closest.label" = "Nächste veröffentlichte Mitogenome"  # i18n-source-hash:02fa67b6
-"controls.cli.haplogrep_closest.tooltip" = "Listet die N nächstgelegenen veröffentlichten Mitogenome aus mitoLEAF Tabelle S4 auf (Standard 10; erfordert Kontaminationsprüfung auf BAM/CRAM)."  # i18n-source-hash:af52782b
+"controls.cli.haplogrep_closest.tooltip" = "Listet die N nächstgelegenen veröffentlichten Mitogenome aus mitoLEAF Tabelle S4 auf (Standard 10; BAM/CRAM erfordert die Kontaminationsprüfung, VCF Aufrufe an jeder Position)."  # i18n-source-hash:b79ccd36
 "actions.library.yleaf-tables-install.tooltip" = "Alle Yleaf-Y-DNA-Bäume (YFull, FamilyTreeDNA, ISOGG) mit ihren Vorhersage- und Markertabellen für alle Builds (~170 MB) in die Referenzdaten herunterladen und prüfen."  # i18n-source-hash:e677bd2e
 "actions.library.yleaf-tables-delete.tooltip" = "Alle installierten Yleaf-Y-DNA-Bäume und -Tabellen aus den Referenzdaten löschen."  # i18n-source-hash:ebca7f28
 "actions.library.yleaf-tables-delete.confirm.title" = "Yleaf-Y-DNA-Tabellen löschen?"  # i18n-source-hash:d40c68b9

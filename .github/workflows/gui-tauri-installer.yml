@@ -2,8 +2,17 @@ name: GUI Tauri installer
 
 # Builds the app's Windows NSIS installer and runs it through install, bundle
 # setup, uninstall hooks, and cleanup. Run at release preflight or on demand.
+# The ARM64 installer isn't published yet, so releases don't wait for it: check
+# it with `gh workflow run gui-tauri-installer.yml -f arm64=true --ref BRANCH`.
+# The release gate reuses a passed run only if this title says it tested x64.
+run-name: "${{ inputs.arm64 && 'GUI Tauri installer: ARM64' || github.event_name == 'workflow_dispatch' && 'GUI Tauri installer: x64' || '' }}"
 on:
   workflow_dispatch:
+    inputs:
+      arm64:
+        description: Build and test the native ARM64 installer instead of the x64 one.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,8 +23,8 @@ defaults:
 
 jobs:
   windows:
-    name: Windows installer lifecycle
-    runs-on: windows-latest
+    name: Windows installer lifecycle${{ inputs.arm64 && ' (ARM64)' || '' }}
+    runs-on: ${{ inputs.arm64 && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +64,8 @@ jobs:
         timeout-minutes: 10
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -InstallScope CurrentUser -LegacyUninstallResidue -LogDirectory tmp\tauri-lifecycle\legacy-uninstall-residue
 
+      # On ARM64, Setup can't install the CLI yet (#2950): the next two check that it says so and that the
+      # rest of the lifecycle works.
       # The runner's account is an administrator, so the installer's default, run here with no scope flag,
       # is an install for every user.
       - name: Validate the lifecycle installed for every user
@@ -64,16 +75,18 @@ jobs:
           # Setup scripts run in Windows PowerShell, inheriting this pwsh's module path.
           powershell.exe -NoProfile -Command '$PSVersionTable; [Environment]::Version; Get-Module -ListAvailable Microsoft.PowerShell.Archive | Select-Object Name,Version,Path'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope AllUsers -LogDirectory tmp\tauri-lifecycle\all-users
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope AllUsers -LogDirectory tmp\tauri-lifecycle\all-users ${{ inputs.arm64 && '-NativeArm64 -ExpectCliRefused' || '' }}
 
       - name: Validate the lifecycle installed for the current user
         shell: pwsh
         timeout-minutes: 15
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope CurrentUser -LogDirectory tmp\tauri-lifecycle\current-user
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope CurrentUser -LogDirectory tmp\tauri-lifecycle\current-user ${{ inputs.arm64 && '-NativeArm64 -ExpectCliRefused' || '' }}
 
       # An administrator upgrading, with no scope flag, from the last 0.14 release, which installed for the
       # current user only: the user's setup and data stay. The 0.14 installer is downloaded from its release.
+      # 0.14 was x64 only.
       - name: Validate an install for every user replacing one for the current user
+        if: ${{ !inputs.arm64 }}
         shell: pwsh
         timeout-minutes: 15
         env:
@@ -85,14 +98,23 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-tauri-lifecycle-logs
+          name: windows-tauri-lifecycle-logs${{ inputs.arm64 && '-arm64' || '' }}
           path: gui/tmp/tauri-lifecycle/**
           if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload the ARM64 check's report
+        if: inputs.arm64
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-arm64-native-report
+          path: gui/tmp/tauri-lifecycle/*/native-arm64.json
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload Tauri installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-tauri-installer
+          name: windows-tauri-installer${{ inputs.arm64 && '-arm64' || '' }}
           path: gui/out/release/tauri/*.exe
           if-no-files-found: error

@@ -1109,13 +1109,49 @@ def test_2417_selection_names_only_tests_in_the_certified_head(
     )
     monkeypatch.chdir(head)
 
-    selected = ci_certify.head_selection(main, sha, "linux-x64")
-
     expected = [
         "tests/test_added.py",
         "tests/test_approvals.py",
         "tests/test_edited.py",
     ]
+
+    def select_from_checkout(
+        paths: list[str], *, repository: Path = trusted, **options: Any
+    ) -> list[str] | str:
+        return select_tests(paths, repository=repository, **options)
+
+    captured: list[list[str] | str] = []
+
+    def capture_targets(
+        _host: str, targets: list[str] | str, _smoke: bool, **_options: Any
+    ) -> list[list[str]]:
+        captured.append(targets)
+        return []
+
+    run = subprocess.run
+
+    def local_subprocess(command: list[str], **options: Any) -> Any:
+        if command[:2] in (["git", "fetch"], ["gh", "pr"]):
+            return subprocess.CompletedProcess(command, 0)
+        return run(command, **options)
+
+    with monkeypatch.context() as cli:
+        cli.setattr(sys, "argv", ["ci_certify", "--platform-only"])
+        cli.setattr(ci_certify, "host_platform", lambda: "linux-x64")
+        cli.setattr(
+            ci_certify,
+            "pr_head",
+            lambda: ("owner/repo", {"base": {"sha": main}, "number": 123}, sha),
+        )
+        cli.setattr(ci_certify, "select_tests", select_from_checkout)
+        cli.setattr(ci_certify, "platform_commands", capture_targets)
+        cli.setattr(ci_certify, "publish_certification", lambda *_: ("", ""))
+        cli.setattr(subprocess, "run", local_subprocess)
+        ci_certify.main()
+
+    assert captured == [expected]
+
+    selected = ci_certify.head_selection(main, sha, "linux-x64")
     assert os.path.samefile(selected.repository, head)
     assert selected.paths == [
         "src/wgsextract_cli/approvals.py",

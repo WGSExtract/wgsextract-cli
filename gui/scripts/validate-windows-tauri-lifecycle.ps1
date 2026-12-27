@@ -9,6 +9,10 @@ param(
     [switch]$ReplaceCurrentUserInstall,
     # Installer-only test on a fresh, disposable Windows machine. No desktop session or CLI setup needed.
     [switch]$LegacyUninstallResidue,
+    # Windows ARM64: fail unless the installed app and its processes are native ARM64.
+    [switch]$NativeArm64,
+    # Windows ARM64, until the CLI installs there (#2950): Setup must refuse and leave nothing behind.
+    [switch]$ExpectCliRefused,
     [string]$WorkspaceDirectory = "$HOME\wgs-extract",
     [string]$LogDirectory = "tmp\tauri-lifecycle",
     [int]$InstallTimeoutSeconds = 180,
@@ -32,6 +36,7 @@ Set-StrictMode -Version 2.0
 
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot ".."))
 . (Join-Path $PSScriptRoot "windows-process-cleanup.ps1")
+. (Join-Path $PSScriptRoot "windows-arm64-lifecycle.ps1")
 
 $script:StartedAt = Get-Date
 $script:StageResults = [System.Collections.Generic.List[object]]::new()
@@ -71,6 +76,10 @@ $UserDataMarkers = @(
     (Join-Path $Runtime "lifecycle-marker.txt")
 )
 $script:LegacyReleaseTag = ""
+# The folders Setup makes for Pixi, if they weren't there before it.
+$script:NewPixiDirectories = @(
+    @("$env:LOCALAPPDATA\WGSExtractPixi", "$HOME\.pixi") | Where-Object { -not (Test-Path -LiteralPath $_) }
+)
 $UninstallKeyPath = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$ProductName"
 # Where the installer records the folder (MANUPRODUCTKEY). Its manufacturer is the second part of the
 # identifier, dev.wgsextract-gui.
@@ -785,6 +794,7 @@ function Invoke-SetupValidation {
     $stream = [System.IO.File]::Open($SetupLog, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
     $reader = New-Object System.IO.StreamReader($stream, [System.Text.UTF8Encoding]::new($false))
     $complete = $null
+    $output = New-Object System.Text.StringBuilder
     $pending = ""
     try {
         while ($null -eq $complete -and (Get-Date) -lt $deadline) {
@@ -801,6 +811,7 @@ function Invoke-SetupValidation {
                         "step-start" { Write-Host "  [setup] ==> $($event.step.label)" }
                         "output" {
                             $text = [string]$event.text
+                            [void]$output.Append($text)
                             foreach ($outLine in ($text -split "`r?`n")) {
                                 if ($outLine.Length -gt 0) {
                                     Write-Host "  [$($event.id)|$($event.stream)] $outLine"
@@ -826,6 +837,11 @@ function Invoke-SetupValidation {
     }
 
     Write-Utf8File -LiteralPath $SetupSummary -Value (($complete | ConvertTo-Json -Depth 10) + "`n")
+    if ($ExpectCliRefused) {
+        Assert-CliSetupRefused -Summary $complete -Output $output.ToString()
+        Assert-NotExists -Paths (@((Join-Path $Runtime "app"), (Join-Path $Runtime "bin\wgsextract.cmd")) + $script:NewPixiDirectories)
+        return "CLI refused on Windows ARM64; nothing installed"
+    }
     $failed = @($complete.results | Where-Object { $_.status -ne 'ok' })
     if ($complete.status -ne 'ok' -or $failed.Count -gt 0) {
         $details = ($failed | ForEach-Object { "$($_.id):$($_.status):$($_.exitCode)" }) -join ', '
@@ -968,9 +984,12 @@ if ($InstallScope -eq "AllUsers" -and -not (Test-RunningElevated)) {
 if ($ReplaceCurrentUserInstall -and $InstallScope -ne "AllUsers") {
     throw "-ReplaceCurrentUserInstall needs -InstallScope AllUsers."
 }
+if ($ExpectCliRefused -and ($SkipSetup -or $DriveUI -or $ReplaceCurrentUserInstall -or $LegacyUninstallResidue)) {
+    throw "-ExpectCliRefused checks this app's own Setup; don't pass -SkipSetup, -DriveUI, -ReplaceCurrentUserInstall or -LegacyUninstallResidue."
+}
 if ($LegacyUninstallResidue) {
-    if ($InstallScope -ne "CurrentUser" -or $ReplaceCurrentUserInstall -or $KeepInstalled -or $DriveUI) {
-        throw "-LegacyUninstallResidue needs -InstallScope CurrentUser and runs only the installer and uninstaller."
+    if ($InstallScope -ne "CurrentUser" -or $ReplaceCurrentUserInstall -or $KeepInstalled -or $DriveUI -or $NativeArm64) {
+        throw "-LegacyUninstallResidue needs -InstallScope CurrentUser and runs only the installer and uninstaller; don't pass -ReplaceCurrentUserInstall, -KeepInstalled, -DriveUI or -NativeArm64."
     }
     $WorkspaceDirectory = Join-Path $LogDirectory "legacy-users-workspace"
     . (Join-Path $PSScriptRoot "windows-legacy-uninstall-residue.ps1")
@@ -1017,6 +1036,12 @@ try {
     }
     else {
         Invoke-Stage -Name "setup" -ScriptBlock { Invoke-SetupValidation -Port $script:appState.port }
+    }
+    if ($NativeArm64) {
+        Invoke-Stage -Name "native-arm64" -ScriptBlock {
+            Assert-NativeArm64App -Directory $InstallDirectory -AppProcessId $script:appState.process.Id `
+                -Report (Join-Path $LogDirectory "native-arm64.json")
+        }
     }
     Invoke-Stage -Name "bundle-uninstall" -ScriptBlock { Invoke-UninstallValidation -Port $script:appState.port -Token $script:appState.token }
     Invoke-Stage -Name "close-window" -ScriptBlock { Stop-InstalledApp -Process $script:appState.process }

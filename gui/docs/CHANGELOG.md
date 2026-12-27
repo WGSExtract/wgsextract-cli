@@ -40,6 +40,9 @@ using the CLI or APIs need the `data` group and `cFASTA` renames listed in the
 - Bump the bundled WGSExtract CLI installer target to `v0.18.2` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.18.2)).
 - Shared segment comparison now accepts microarray files as well as VCFs
   ([#2161, shared segments](https://github.com/WGSExtract/wgsextract-cli/issues/2161)).
+- The mtDNA haplogroup tool's "Closest published mitogenomes" option also works
+  on a gVCF, all-sites VCF or cFASTA, without the contamination check
+  ([#2167, closest published mitogenomes](https://github.com/WGSExtract/wgsextract-cli/issues/2167)).
 
 ### Fixed
 - In German, French and Brazilian Portuguese, about 100 messages that still
@@ -54,6 +57,10 @@ using the CLI or APIs need the `data` group and `cFASTA` renames listed in the
 - Show one current-source marker in the file picker. If a filter hides the selected file, keep the marker on the person.
 - Give files the full width of the person page when there are no task suggestions, without removing the link to more
   tasks.
+- On Windows ARM64, where the CLI can't be installed yet, setup now stops
+  before it creates the Pixi folders `%LOCALAPPDATA%\WGSExtractPixi` and
+  `~\.pixi`. Uninstalling the app didn't remove them
+  ([#2951, Windows ARM64 app](https://github.com/WGSExtract/wgsextract-cli/issues/2951)).
 - On ReFS drives, the Library no longer treats a lab file as generated, and so
   deletable, because it shares an older Windows file index with a generated
   file. Deleting a generated file no longer removes a BAM, CRAM or variant index
