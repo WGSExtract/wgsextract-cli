@@ -86,50 +86,63 @@ if ($setup.Count -ne 1) { throw 'expected one setup step' }
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $R 'observed.json')
 """
 
+RUN_CASES = r"""
+param($Harness, $Scenario, $Cases)
+$ErrorActionPreference = 'Stop'
+foreach ($case in (Get-Content -LiteralPath $Cases -Raw | ConvertFrom-Json)) {
+    & $Harness -Scenario $Scenario -Root $case.root -Backend $case.backend `
+        -StartsAt $case.starts_at -DiesAt $case.dies_at
+}
+"""
 
-@pytest.mark.parametrize(
-    ("backend", "starts_at", "dies_at", "error", "polls"),
-    [
-        pytest.param("wgsextractd", 0, 99, "", 2, id="go-before-first-event"),
-        pytest.param("node", 0, 99, "", 2, id="legacy-node-completes"),
-        pytest.param("wgsextractd", 1, 99, "", 3, id="go-delayed-start"),
-        pytest.param("node", 1, 99, "", 3, id="node-delayed-start"),
-        pytest.param("missing", 0, 99, "20 minutes", 2, id="never-seen-times-out"),
-        pytest.param(
-            "wgsextractd", 0, 1, "backend", 1, id="go-dies-before-first-event"
-        ),
-        pytest.param("node", 0, 1, "backend", 1, id="node-dies-before-first-event"),
-    ],
-)
-def test_2816_windows_setup_waits_for_live_backend_and_always_closes(
-    tmp_path: Path,
-    backend: str,
-    starts_at: int,
-    dies_at: int,
-    error: str,
-    polls: int,
-) -> None:
+CASES = {
+    "go-before-first-event": ("wgsextractd", 0, 99, "", 2),
+    "legacy-node-completes": ("node", 0, 99, "", 2),
+    "go-delayed-start": ("wgsextractd", 1, 99, "", 3),
+    "node-delayed-start": ("node", 1, 99, "", 3),
+    "never-seen-times-out": ("missing", 0, 99, "20 minutes", 2),
+    "go-dies-before-first-event": ("wgsextractd", 0, 1, "backend", 1),
+    "node-dies-before-first-event": ("node", 0, 1, "backend", 1),
+}
+
+
+@pytest.fixture(scope="module")
+def setup_cases(tmp_path_factory: pytest.TempPathFactory) -> Path:
     shell = runtime_on_path("pwsh")
     if shell is None:
         pytest.skip("Windows setup regression needs PowerShell Core")
-    script = tmp_path / "setup-fixture.ps1"
+    root = tmp_path_factory.mktemp("windows-setup")
+    script = root / "setup-fixture.ps1"
     script.write_text(HARNESS, encoding="utf-8")
+    runner = root / "run-cases.ps1"
+    runner.write_text(RUN_CASES, encoding="utf-8")
+    cases = root / "cases.json"
+    cases.write_text(
+        json.dumps(
+            [
+                {
+                    "root": str(root / name),
+                    "backend": backend,
+                    "starts_at": starts_at,
+                    "dies_at": dies_at,
+                }
+                for name, (backend, starts_at, dies_at, _, _) in CASES.items()
+            ]
+        ),
+        encoding="utf-8",
+    )
     run = subprocess.run(
         [
             shell,
             "-NoProfile",
             "-File",
+            str(runner),
+            "-Harness",
             str(script),
             "-Scenario",
             str(SCENARIO),
-            "-Root",
-            str(tmp_path),
-            "-Backend",
-            backend,
-            "-StartsAt",
-            str(starts_at),
-            "-DiesAt",
-            str(dies_at),
+            "-Cases",
+            str(cases),
         ],
         capture_output=True,
         text=True,
@@ -137,6 +150,15 @@ def test_2816_windows_setup_waits_for_live_backend_and_always_closes(
         timeout=15,
     )
     assert run.returncode == 0, run.stdout + run.stderr
+    return root
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_2816_windows_setup_waits_for_live_backend_and_always_closes(
+    setup_cases: Path, case: str
+) -> None:
+    backend, _, _, error, polls = CASES[case]
+    tmp_path = setup_cases / case
     evidence = tmp_path / "evidence"
     log = (evidence / "setup.log").read_text(encoding="utf-8-sig")
     rc = (evidence / "setup.rc").read_text(encoding="utf-8-sig").strip()
