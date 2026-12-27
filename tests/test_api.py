@@ -196,10 +196,13 @@ def test_from_namespace_reads_cli_values_and_defaults_the_rest():
     ) == api.InspectParams(input=Path("a.bam"))
 
 
-def test_config_fills_unset_fields_only(fake_data):
+def test_config_fills_unset_fields_only(tmp_path: Path) -> None:
     from wgsextract_cli.api import _runtime
 
-    bam, ref = fake_data
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\nACGT\n", encoding="utf-8")
+    bam = tmp_path / "sample.bam"
+    bam.touch()  # The callback checks paths only; it never reads the alignment.
     settings["reference_fasta"] = str(ref)
     seen: list[api.InspectParams] = []
     _runtime.run_inline(api.InspectParams(input=bam), seen.append)
