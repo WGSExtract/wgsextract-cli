@@ -64,7 +64,9 @@ def y(
     and ``path_ancestral_markers`` for its full lineage, and Yleaf's ``qc_score``
     and ``qc1_score`` through ``qc3_score``. ``details["predictions"]`` holds
     every Yleaf prediction row and ``details["tree"]`` the tree's ``id``,
-    ``name``, ``version``, ``date`` and ``license``."""
+    ``name``, ``version``, ``date`` and ``license``. ``cross_check`` adds
+    ``engine_agreement`` to both. A microarray file, or the clade-finder engine,
+    gives only ``haplogroup`` in ``metrics`` and its report in ``details``."""
     from wgsextract_cli.commands._lineage.ydna import run_y_haplogroup
 
     return execute(

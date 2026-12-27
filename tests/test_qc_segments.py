@@ -198,14 +198,23 @@ def test_unknown_sites_are_not_evidence(tmp_path: Path) -> None:
 
 
 @needs_htslib
-def test_all_unknown_has_no_segments_or_analogue(tmp_path: Path) -> None:
-    summary, segments, _blocks = compare(tmp_path, ["./."] * 40, ["./."] * 40)
-    assert segments == []
-    assert (
-        summary["full_matches"] == summary["half_matches"] == summary["mismatches"] == 0
-    )
-    assert summary["unknown_sites"] == 40
-    assert summary["chromato_style"]["total_mb"] is None
+def test_2161_vcfs_with_no_shared_calls_are_refused(tmp_path: Path) -> None:
+    """Each VCF is called at half of the panel, never where the other is."""
+    with pytest.raises(CommandFailed, match="share no called autosomal SNPs"):
+        compare(tmp_path, ["0/1", "./."] * 20, ["./.", "0/1"] * 20)
+    assert not list(tmp_path.glob("results/segments_*"))
+
+
+def test_a_chromosome_with_only_unknown_blocks_has_no_analogue() -> None:
+    blocks = [
+        Block("1", 1, 100_000, full=1),
+        Block("2", 1, 100_000, unknown=5),
+    ]
+    lengths = {"1": 1_000_000, "2": 1_000_000}
+    assert segments_command._physical_analogues(["1", "2"], blocks, [], lengths) == {
+        "1": 0.0,
+        "2": None,
+    }
 
 
 def test_binomial_assignment_ties_choose_earliest_split(tmp_path: Path) -> None:
@@ -376,7 +385,10 @@ def test_filled_inputs_mask_unresolved_present_records(
         calls_b: dict[tuple[str, int], tuple[str, str]],
         lengths: dict[str, int],
         settings: qc.QcSegmentsParams,
+        *,
+        varying_only: bool,
     ) -> tuple[list[Block], list[Segment]]:
+        assert not varying_only
         assert ("1", 10000) not in calls_a
         if "\tG\tA\t" in changed_row:
             assert ("1", 10000) not in calls_b
@@ -502,6 +514,8 @@ def test_chr_prefix_multiple_chromosomes_and_unused_contigs(tmp_path: Path) -> N
         ("chr1", "1", "1000000"),
         ("chr2", "1", "100000"),
     ]
+    summary = json.loads((folder / "summary.json").read_text())
+    assert list(summary["chromosome_lengths"]) == ["chr1", "chr2"]
 
 
 @needs_htslib

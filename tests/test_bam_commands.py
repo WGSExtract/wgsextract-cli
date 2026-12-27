@@ -26,6 +26,7 @@ from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.reads import files as bam_module
 from wgsextract_cli.core import results
+from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
 from wgsextract_cli.core.alignment.samtools_commands import _use_sambamba
 from wgsextract_cli.core.config import settings
@@ -449,6 +450,55 @@ def test_sort_coordinate_sorts_a_name_sorted_bam(genome, tmp_path):
         "n_sorted.bam",
         "n_sorted.bam.bai",
     ]
+
+
+@pytest.mark.parametrize(
+    ("available_mib", "configured", "requested", "expected"),
+    [
+        pytest.param(272, "auto", None, "4M", id="busy"),
+        pytest.param(256, "auto", None, "1M", id="minimum"),
+        pytest.param(272, "16M", "auto", "4M", id="flag-auto-overrides-config"),
+        pytest.param(272, "auto", "12M", "12M", id="flag"),
+        pytest.param(272, "12M", None, "12M", id="config"),
+        pytest.param(8192, "auto", None, "16M", id="ample"),
+        pytest.param(None, "auto", None, "16M", id="unknown"),
+    ],
+)
+def test_sort_auto_memory_fits_available_ram(
+    genome,
+    tmp_path,
+    monkeypatch,
+    caplog,
+    available_mib,
+    configured,
+    requested,
+    expected,
+):
+    monkeypatch.setattr(alignment_memory, "total_memory", lambda: 16 * 1024**3)
+    monkeypatch.setitem(settings, "memory_limit", configured)
+
+    def available_memory() -> int:
+        if available_mib is None:
+            raise OSError("RAM availability unavailable")
+        return available_mib * 1024**2
+
+    monkeypatch.setattr(alignment_memory, "available_memory", available_memory)
+    with caplog.at_level(logging.INFO):
+        api.reads.sort(
+            api.ReadsSortParams(
+                input=genome["bam"], outdir=tmp_path, threads=2, memory=requested
+            )
+        )
+
+    out = tmp_path / "s_sorted.bam"
+    sort_options = next(
+        line.split("\tCL:", 1)[1].split()
+        for line in reversed(_samtools("view", "-H", "--no-PG", str(out)).splitlines())
+        if "\tCL:samtools sort " in line
+    )
+    assert sort_options[sort_options.index("-m") + 1] == expected
+    assert ("RAM available" in caplog.text) == (expected in {"1M", "4M"})
+    assert _records(out) == _records(genome["bam"])
 
 
 def test_sort_region_keeps_only_that_contig(genome, tmp_path):

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from wgsextract_cli.core.table_writer import FORMATS, table_format_type
 from wgsextract_cli.core.utils import UsageError
@@ -12,6 +13,9 @@ from wgsextract_cli.core.utils import UsageError
 from .._network import DownloadParams
 from .._params import Params, param
 from .._shared import input_param, outdir_param, ref_param, threads_param
+
+if TYPE_CHECKING:
+    from .qc import QcSegmentsParams
 
 _ROH_BUILDS = ("hg19", "hg38", "t2t")
 
@@ -65,6 +69,26 @@ class AncestryRelateParams(Params):
         help="Predict superpopulation (auto with installed 1000 Genomes sketches).",
         action="boolean_optional",
     )
+    segments: bool = param(
+        False,
+        help="Also find each pair's shared segments, as qc segments does (VCF inputs only).",
+        action="store_true",
+    )
+    segment_sites: Path | None = param(
+        None,
+        help="Local SNP sites VCF to compare segments at; required with --segments.",
+        path="file",
+    )
+    segment_min_cm: float | None = param(
+        None,
+        help="Minimum estimated segment length in cM (default: at least 6 Mb instead).",
+        minimum=0.000001,
+    )
+    segment_block_size: int | None = param(
+        None,
+        help="Segment block width in bases (100000); a sparse panel needs wider blocks.",
+        minimum=1,
+    )
     table_format: str = param(
         "tsv",
         help="Table format; Parquet needs pyarrow.",
@@ -72,6 +96,20 @@ class AncestryRelateParams(Params):
         choices=FORMATS,
         cli_type=table_format_type(),
     )
+
+    def segment_thresholds(self) -> QcSegmentsParams | None:
+        """The ``qc segments`` settings each pair is compared with, if asked for."""
+        from .qc import QcSegmentsParams
+
+        if not self.segments:
+            return None
+        return QcSegmentsParams(
+            input=self.inputs[0],
+            input2=self.inputs[-1],
+            sites=self.segment_sites,
+            min_cm=self.segment_min_cm,
+            block_size=self.segment_block_size,
+        )
 
     def default_outdir(self) -> Path:
         """The first input's folder; for a sketch in an earlier run's
@@ -88,6 +126,19 @@ class AncestryRelateParams(Params):
         if self.ped and self.pedigree_records:
             raise UsageError("Choose either --ped or --pedigree-record, not both.")
         parse_records(self.pedigree_records, len(self.inputs))
+        if self.segments and self.segment_sites is None:
+            raise UsageError(
+                "--segments needs --segment-sites: a local SNP panel VCF to compare at."
+            )
+        if not self.segments and any(
+            value is not None
+            for value in (
+                self.segment_sites,
+                self.segment_min_cm,
+                self.segment_block_size,
+            )
+        ):
+            raise UsageError("--segment-* options need --segments.")
 
     def write_folders(self) -> Iterator[Path]:
         outdir = self.outdir.expanduser() if self.outdir else self.default_outdir()

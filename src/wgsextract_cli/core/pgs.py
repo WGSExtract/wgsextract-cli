@@ -7,6 +7,8 @@ of allele orientation; we do not guess strand flips or normalize indels.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["sqlite3"]
+
 import bisect
 import csv
 import gzip

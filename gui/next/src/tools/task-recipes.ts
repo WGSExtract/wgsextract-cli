@@ -2,6 +2,7 @@ import { message } from "../locale.ts";
 import { ref, tableFormat } from "./recipe-shared.ts";
 import { choice, field, segments, toggle, type Recipe } from "./recipe-types.ts";
 import type { Draft } from "./schema.ts";
+import { isVariantInput } from "./multi-sources.ts";
 
 export type TaskRecipeOperation =
   | "report/hirisplex-s"
@@ -17,7 +18,8 @@ export type TaskRecipeOperation =
   | "health/target-cnv"
   | "health/panel/check"
   | "lineage/y-private"
-  | "ancestry/roh";
+  | "ancestry/roh"
+  | "qc/segments";
 
 const filled = (value: Draft | undefined) => typeof value === "string" && Boolean(value.trim());
 const COMPARE_LABEL = /^[A-Za-z][A-Za-z0-9_-]*$/;
@@ -190,6 +192,23 @@ export const taskRecipes: Readonly<Record<TaskRecipeOperation, Recipe>> = {
     lesson: "next.data.run.ancestry-roh.lesson",
     rows: ["af_file", segments("build", "next.data.recipe.reference-build"), "sample", "regions"],
   },
+  "qc/segments": {
+    action: "next.data.run.qc-segments.action",
+    output: "next.data.run.qc-segments.output",
+    topic: "ancestry",
+    summary: "next.data.run.qc-segments.summary",
+    lesson: "next.data.run.qc-segments.lesson",
+    sourceRoles: {
+      input: "next.data.recipe.first-person",
+      input2: "next.data.recipe.second-person",
+    },
+    rows: [
+      field("input", "next.data.recipe.first-persons-file"),
+      field("input2", "next.data.recipe.second-persons-file"),
+      field("sites", "next.data.recipe.marker-panel", "next.data.recipe.segments-panel-help"),
+      "min_cm",
+    ],
+  },
 };
 
 export function taskRecipeErrors(op: string, drafts: Record<string, Draft>): Record<string, string> {
@@ -261,6 +280,13 @@ export function taskRecipeErrors(op: string, drafts: Record<string, Draft>): Rec
     ) {
       errors.emit_partition_vcfs = message("next.tools.errors.comparePartitionTwo");
     }
+  }
+  if (op === "qc/segments") {
+    const inputs = [drafts.input, drafts.input2];
+    if (inputs.every(filled) && drafts.input === drafts.input2)
+      errors.input2 = message("next.tools.errors.segmentsSameFile");
+    if (!filled(drafts.sites) && inputs.some((path) => typeof path === "string" && isVariantInput(path)))
+      errors.sites = message("next.tools.errors.segmentsPanel");
   }
   if (op === "methylation/regions") {
     if (drafts.preset === "imprinted-dmrs" && filled(drafts.build) && drafts.build !== "hg38") {

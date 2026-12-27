@@ -5,9 +5,11 @@ from . import CommandHelp, _h
 ENTRIES: dict[str, CommandHelp] = {
     "lineage y": _h(
         "yleaf/: hg_prediction.hg, the per-sample .out/.fmf/.info reports and "
-        "run.json; prints the haplogroup and tree version. --engine clade-finder: "
-        "clade_finder/clade_finder.json, tied candidates and branch evidence.",
+        "run.json; prints the haplogroup and tree version. --engine clade-finder or a "
+        "microarray file: clade_finder/clade_finder.json, tied candidates and branch "
+        "evidence; --cross-check: yleaf/clade_finder.json.",
         "wgsextract lineage y --input sample.cram",
+        "wgsextract lineage y --input sample_23andMe.txt",
     ),
     "lineage y-private": _h(
         "y_private/: <sample>.y_private.tsv (candidates, with the marker sets, "

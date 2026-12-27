@@ -12,17 +12,21 @@ import subprocess
 import sys
 from pathlib import Path
 
+from make_examples_write_errors import write_count
+
 
 def main() -> None:
     fixture, binary, cvo, ref, shim, read_shim, output = sys.argv[1:]
     root = Path(output).resolve()
     root.mkdir(parents=True, exist_ok=False)
     for name, groups in (("small", 3), ("large", 3000)):
-        with (root / f"{name}-00000-of-00001.tsv").open("w") as stream:
+        phases = root / f"{name}-00000-of-00001.tsv"
+        with phases.open("w") as stream:
             stream.write("fragment_name\tphase\tregion_order\n")
             for region in range(1, groups + 1):
                 for read in ("r1", "r2"):
                     stream.write(f"{read}\t{2 if region % 2 == 0 else 1}\t{region}\n")
+        write_count(phases, 2 * groups)
     failures = []
     results = []
     for case in (

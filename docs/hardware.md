@@ -136,10 +136,11 @@ these hold, and with bwa otherwise:
 - the estimated alignment pipeline fits in the RAM available now.
 
 Auto never downloads or builds the index. When the index is missing but would
-fit, the CLI logs a hint; when the index is there but doesn't fit, it logs the
-estimated need and uses bwa. `--aligner bwa` or `--aligner bwa-mem2` chooses
-explicitly; `--aligner bwa-mem2` fails when it can't run in this computer's
-memory rather than falling back.
+fit, and upstream bwa would align, the CLI logs a hint. It doesn't when
+`wgse-bwa` would align: that is about as fast or faster, and keeps bwa's records. When
+the index is there but doesn't fit, it logs the estimated need and uses bwa.
+`--aligner bwa` or `--aligner bwa-mem2` chooses explicitly; `--aligner bwa-mem2`
+fails when it can't run in this computer's memory rather than falling back.
 
 | | bwa | bwa-mem2 |
 | :--- | :--- | :--- |
@@ -205,8 +206,21 @@ Keep the standard stride-8 bwa-mem3 or bwa-mem2 index.
 `reads align` and `reads realign` keep stock bwa-mem3 when it fits.
 When it doesn't, they can use compact for `--aligner bwa-mem3` or in
 place of `bwa` (including when `auto` chooses `bwa`). The estimate must
-fit available RAM, including sorting and duplicate marking. If neither
-build fits, an explicit request with compact installed stops before
+fit available RAM, including sorting and duplicate marking.
+
+When that total doesn't fit, paired reads can still use compact on Linux and
+macOS if samblaster is installed. Mapping runs first and writes a temporary
+BAM; marking duplicates and sorting start after the mapper exits, so only the
+larger of the two has to fit. The records don't change, but the temporary
+files need more disk space. `reads realign` extracts FASTQs first in this case.
+If the run is interrupted after mapping, the same command continues from the
+saved mapping, even if more memory is free by then. In place of `bwa`,
+direct BWA runs instead when the disk is too small, and a Mac with a Metal
+build of `wgse-bwa` keeps its [Metal plan](#apple-silicon-metal). The result
+records `alignment_mode="staged_cpu"` and the reason
+`memory_budget_compact_staged`.
+
+If nothing fits, an explicit request with compact installed stops before
 mapping; otherwise the usual BWA selection continues. `--native-aligners off`
 disables compact. It doesn't support `--fast`, bwa-mem2 output or GPU mapping.
 See [measured memory and time](memory-profile-16gb.md#compact-bwa-mem3).
@@ -1170,9 +1184,9 @@ give no meaningful benefit.
   One run each on the 32 GiB M1 Pro only, not a GPU speedup claim or a
   qualification of the **16 GB base M1**; that remains follow-up.
   See [measurements and qualification limits](resource_estimates.md#apple-silicon-cpu-hill-climb).
-  Linux ARM64 has a
-  [native CPU build](deepvariant-arm64.md), and Windows x64 an optional CPU-only
-  one ([Windows](windows.md#deepvariant-on-windows-x64)).
+  Linux ARM64 has
+  [CPU builds with and without Docker](deepvariant-arm64.md), and Windows x64 an
+  optional CPU-only one ([Windows](windows.md#deepvariant-on-windows-x64)).
 
 ## Qualification benchmarks
 

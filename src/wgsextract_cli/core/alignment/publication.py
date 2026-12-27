@@ -1,7 +1,7 @@
 """Protect alignment inputs and publish complete alignment generations."""
 
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -87,8 +87,10 @@ def publish_alignment(
     *,
     indexed: bool = True,
     preserve_permissions: bool = True,
+    companions: Mapping[Path, Path] | None = None,
 ) -> None:
-    files = {}
+    """Publish the alignment with its index and staged ``companions``, or none."""
+    files = dict(companions or {})
     fmt = alignment_format(staged)
     if indexed:
         files[Path(written_index(staged, fmt=fmt))] = Path(

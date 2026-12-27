@@ -534,6 +534,25 @@ func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
 	pairsMtime := pairsStat.ModTime().UTC().Format(time.RFC3339Nano)
 	pairsSize := pairsStat.Size()
 
+	var segmentOutputs []map[string]any
+	for _, output := range []struct{ name, role, content string }{
+		{"segments.tsv", "segments", "chromosome\tstart\tend\n1\t1\t9000000\n"},
+		{"summary.json", "segments_summary", `{"segment_total_cm":10.5}`},
+	} {
+		file := filepath.Join(allowedRootCanon, output.name)
+		if err := os.WriteFile(file, []byte(output.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stat, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		segmentOutputs = append(segmentOutputs, map[string]any{
+			"path": file, "canonical_path": file, "role": output.role, "exists": true,
+			"size_bytes": stat.Size(), "mtime": stat.ModTime().UTC().Format(time.RFC3339Nano),
+		})
+	}
+
 	reportFile := filepath.Join(allowedRootCanon, "sample_personal_report.json")
 	_ = os.WriteFile(reportFile, []byte(`{"section":"overview"}`), 0o644)
 	reportStat, _ := os.Stat(reportFile)
@@ -606,6 +625,12 @@ func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
 						"exists": true, "size_bytes": pairsSize, "mtime": pairsMtime,
 					}},
 				},
+			})
+		case "/v1/jobs/job-segments":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "job-segments", "op": "qc/segments", "status": "succeeded",
+				"result": map[string]any{"outputs": segmentOutputs},
 			})
 		case "/v1/jobs/job-report":
 			w.Header().Set("Content-Type", "application/json")
@@ -761,6 +786,28 @@ func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
 	remResp.Body.Close()
 	if remResp.StatusCode != http.StatusOK || !strings.Contains(string(remBody), "0.25") {
 		t.Fatalf("remote relatedness failed: %d %s", remResp.StatusCode, string(remBody))
+	}
+
+	// Shared DNA adapter: the saved table and summary, on this computer only.
+	resp, body = doRawJSON(t, client, http.MethodGet, ts.URL+"/api/next/jobs/job-segments/segments", nil, map[string]string{auth.APITokenHeader: testDesktopToken})
+	var shared struct {
+		Segments string             `json:"segments"`
+		Summary  map[string]float64 `json:"summary"`
+	}
+	if err := json.Unmarshal(body, &shared); err != nil || resp.StatusCode != http.StatusOK ||
+		!strings.Contains(shared.Segments, "9000000") || shared.Summary["segment_total_cm"] != 10.5 {
+		t.Fatalf("segments failed: %d %s (%v)", resp.StatusCode, string(body), err)
+	}
+	if resp, _ = doRawJSON(t, client, http.MethodGet, ts.URL+"/api/next/jobs/job-relate/segments", nil, map[string]string{auth.APITokenHeader: testDesktopToken}); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("segments of a relatedness job = %d, want 404", resp.StatusCode)
+	}
+	remReq, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/job-segments/segments", nil)
+	remReq.AddCookie(remoteCookie)
+	remReq.Header.Set("X-Forwarded-For", "10.0.0.5")
+	remResp, _ = client.Do(remReq)
+	remResp.Body.Close()
+	if remResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("remote segments = %d, want 403", remResp.StatusCode)
 	}
 
 	// 5. Report & Variants adapters (remote + desktop + /v1/jobs/{id}/...)

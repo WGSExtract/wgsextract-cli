@@ -102,6 +102,7 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
     "library examples get": ("--aspera-key", "--mygenomes-library"),
     "library examples remove": ("--mygenomes-library",),
     "report-issue": ("--log-lines", "--max-url-length"),
+    "ancestry relate": ("--segment-block-size",),
     "ancestry roh": (
         "--imprinted-regions",
         "--min-gq",

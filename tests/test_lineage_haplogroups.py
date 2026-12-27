@@ -1612,7 +1612,7 @@ def test_y_haplogroup_from_cram_without_a_reference_fails(
 def test_y_haplogroup_rejects_unsupported_input(tmp_path):
     sam = tmp_path / "kit.sam"
     sam.write_text("@SQ\tSN:chrY\tLN:10\n", encoding="utf-8")
-    with pytest.raises(WGSExtractError, match="Native Yleaf accepts"):
+    with pytest.raises(WGSExtractError, match="Y haplogroups need BAM"):
         run_wgsextract(
             "lineage", "y", "--input", str(sam),
         )  # fmt: skip

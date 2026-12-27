@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = ["psutil"]
+
 import re
 import sys
 from pathlib import Path, PurePosixPath
@@ -50,6 +52,12 @@ def total_memory() -> int:
     # A cgroup's limit binds whatever is free; without one, free memory
     # measured elsewhere (a container's) can exceed the host's total.
     return min([total, *limits]) if limits else max(total, int(avail_fn()))
+
+
+def current_available_memory() -> int:
+    """Honor live ``alignment.memory.available_memory`` monkeypatches when loaded."""
+    available_fn = _memory_attr("available_memory", available_memory)
+    return int(available_fn())
 
 
 def current_total_memory() -> int:

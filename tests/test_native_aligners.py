@@ -39,6 +39,7 @@ from tests.prepared_data import (
 from tests.test_alignment_commands import _programs, _samtools, _short_reads
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from wgsextract_cli.commands.alignment.short_reads import short_read_aligner
 from wgsextract_cli.commands.reads import realign
 from wgsextract_cli.core import bwa_mem2, native_aligners, results
 from wgsextract_cli.core.alignment import bwa_index
@@ -856,6 +857,30 @@ def test_auto_keeps_short_read_records_with_packaged_mac_aligners(
             None if complete else "wgse-bwa"
         )
     assert _samtools("view", bam) == _samtools("view", baseline)
+
+
+@pytest.mark.usefixtures("apple_silicon", "mem3_bin")
+@pytest.mark.skipif(HOST_IS_WINDOWS, reason="Mac packages are POSIX executables")
+def test_auto_suggests_bwa_mem2_only_when_upstream_bwa_aligns(
+    tmp_path, monkeypatch, caplog
+):
+    # #3012: bwa-mem2 is slower than wgse-bwa, and its index changes auto's records.
+    monkeypatch.setattr(native_aligners, "sys", Namespace(prefix=str(tmp_path)))
+    package = tmp_path / "libexec" / "wgse-aligners"
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
+    caplog.set_level("INFO")
+
+    def suggested(setting):
+        caplog.clear()
+        assert short_read_aligner("auto", reads.ref, native_aligners=setting) == "bwa"
+        return "bwa-mem2 would align this" in caplog.text
+
+    assert suggested("auto")
+    _install_build(package, "bwa")
+    assert not suggested("auto")
+    assert suggested("off")
+    _install_build(package, "bwa", status=1)
+    assert suggested("auto")
 
 
 @pytest.mark.usefixtures("apple_silicon")

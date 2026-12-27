@@ -144,8 +144,8 @@ that autosomal score, but it does not establish gVCF block equivalence.
 Standalone postprocessing uses `<output_vcf>.variants.tmp.tfrecord` beside
 its output. A failed check, signal or OOM can leave that spool and partial
 VCF/gVCF files behind; discard those incomplete outputs and remove the spool
-before rerunning. The CLI uses a work directory and publishes only successful
-outputs.
+and its `.wgse-count` file before rerunning. The CLI uses a work directory
+and publishes only successful outputs.
 
 The haploid contract follows Google DeepVariant **v1.10.0**:
 [`postprocess_variants.py`, lines 1070–1092](https://github.com/google/deepvariant/blob/v1.10.0/deepvariant/postprocess_variants.py#L1070-L1092)
@@ -554,10 +554,22 @@ pixi exec -c "file://$PWD/out/conda" -c conda-forge -c bioconda \
   -- bash -c 'bash native/deepvariant/tests/smoke.sh "$(command -v wgse-deepvariant)" out/weights out/smoke-arm64'
 ```
 
-The [ARM64 recipe](../../packaging/arm64/onnxruntime/README.md) builds a
-private ONNX Runtime library with KleidiAI. The CLI and Docker defaults are
-unchanged. A direct CMake build still uses the ORT supplied by the caller.
+To call with it from WGS Extract, put it on `PATH`:
 
+```bash
+pixi global install -c "file://$PWD/out/conda" -c conda-forge -c bioconda \
+  'wgse-deepvariant==0.4.2=linuxaarch64_cpu_wgse_0'
+```
+
+Then set `deepvariant_weights` in `config.toml` to the weights folder.
+`call small --caller deepvariant` uses the package (0.4.2 or later) for the WGS
+model from then on; `deepvariant_native = "off"` goes back to the
+[Docker image](../../docs/deepvariant-arm64.md#docker-image). The CLI refuses
+ONT reads on Linux ARM64, though the package can run that model.
+
+The [ARM64 recipe](../../packaging/arm64/onnxruntime/README.md) builds a
+private ONNX Runtime library with KleidiAI. A direct CMake build still uses the
+ORT supplied by the caller.
 
 ## Installing
 
@@ -898,10 +910,56 @@ python native/deepvariant/tests/postprocess_spool_errors.py "$new" \
   out/fail_output_write.so out/fail_input_read.so out/spool-errors
 ```
 
-This does not change the intermediate file format. Unlike the temporary call
-file, a reference-block shard can legitimately be empty. A shard that loses
-only complete records after writing still needs an independent record count
-to detect that loss (#3087).
+The spool test also cuts the file at and just before a record boundary
+after a successful close. An intact reference-block shard can be empty.
+
+Patch **0024** (#3100) checks panel of normals (PON) lookups in standalone
+somatic postprocessing. A missing index or unreadable record stops the run
+and identifies the panel and region. A contig absent from an indexed panel
+still has no matches. Run with `bgzip` and `tabix` on `PATH`:
+
+```sh
+python native/deepvariant/tests/postprocess_pon_errors.py "$new" \
+  "$bin/wgse_postprocess_merge_fixture" out/pon-errors
+```
+
+Patch **0025** (#3087) records the number of records and file size beside
+each Example, call, reference-block and phased-read shard. For example,
+`cvo.tfrecord` has a hidden `.cvo.tfrecord.wgse-count` file in the same
+directory. Keep these files together when copying or resuming a run:
+`cp work/* dest/` skips hidden files, `cp -R work/. dest/` copies them.
+The writer clears the count before starting and writes `records bytes`
+followed by a newline only after closing the data file successfully.
+An empty count file means the write did not finish. A missing count file
+is an error before the first record is read, because the file may have lost
+whole records at the end together with its count.
+
+For intermediates written before patch 0025, rerun the stage that wrote
+them, or pass `--allow_missing_record_counts=true` to a separate `call_variants` or
+`postprocess_variants`. The reader then warns and still checks TFRecord
+framing, checksums and parsing, but cannot detect loss of whole records at
+the end, and later stages count only the records that were left. Existing
+count files are still checked. `run` and the trio, somatic and pangenome
+pipelines refuse the flag, and WGS Extract never passes it. Its resume
+journal tracks the count files, so a rerun repeats a stage whose counts are
+missing or changed.
+
+Each consumer checks the count and size at the end of each shard, without
+a second pass. `call_variants` also checks that it wrote one call per
+Example. The trio, somatic and pangenome mergers check each input before
+publishing the merged count. A failed check stops the run. Do not reuse
+partial results from a failed stage.
+
+Run the following on Linux after `tests/smoke.sh` with WGS and ONT weights.
+It uses copies of the smoke shards, sends all 18 WGS calls through the big
+model, then cuts files inside and between records, also with their count
+files removed, corrupts checksums and supplies invalid protobufs with valid
+checksums. Rerun the spool test above with the updated read shim.
+
+```sh
+python native/deepvariant/tests/intermediate_read_errors.py "$new" \
+  out/smoke "$weights" out/intermediate-errors
+```
 
 ## Licences
 

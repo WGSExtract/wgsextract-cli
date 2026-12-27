@@ -1,5 +1,7 @@
 """Import one tissue from the pinned GTEx v10 significant-pair archive."""
 
+__lazy_modules__ = ["sqlite3"]
+
 import csv
 import gzip
 import math

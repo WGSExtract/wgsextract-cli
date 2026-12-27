@@ -47,6 +47,7 @@ from wgsextract_cli.core import stop
 from wgsextract_cli.core._interruptible_pipe import interruptible_pipe
 from wgsextract_cli.core.alignment.cram_counts import open_crai
 from wgsextract_cli.core.alignment.idxstats import try_idxstats
+from wgsextract_cli.core.alignment.memory import available_memory
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.execution_context import (
@@ -60,6 +61,7 @@ from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.region_selection import selected_intervals, write_bed_intervals
 from wgsextract_cli.core.resource_estimates import bcftools_batches as _batches
+from wgsextract_cli.core.resource_estimates import bcftools_workers
 from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
@@ -731,6 +733,28 @@ def calling_jobs(
     return batches, min(workers, len(batches))
 
 
+def fitting_workers(contigs: Mapping[str, int], workers: int) -> int:
+    """``workers``, or as many of them as the RAM available now holds. The calls
+    don't depend on the number of workers, only the time they take."""
+    if workers <= 1:
+        return workers
+    try:
+        available = available_memory()
+    except (OSError, ValueError):
+        return workers
+    fitting = bcftools_workers(contigs, workers, available)
+    if fitting < workers:
+        logging.warning(
+            "Calling %d contig(s) at a time instead of %d to fit the %.1f GiB of RAM "
+            "available. The calls are the same but take longer; closing other "
+            "programs first lets more run at once.",
+            fitting,
+            workers,
+            available / 1024**3,
+        )
+    return fitting
+
+
 def mpileup_region_args(region: str | None, ref: str, work: str) -> list[str]:
     if not region:
         return []
@@ -756,13 +780,15 @@ def call_small_variants(
     profile: list[str],
     call_args: list[str],
     contigs: dict[str, int],
+    workers: int | None = None,
     indels: bool = False,
     baq: bool = False,
     environment: Mapping[str, str] | None = None,
     tool_ref: str | None = None,
 ) -> None:
     """Call into ``output``: per-contig workers for ``contigs`` (from
-    `calling_contigs`), or one bcftools stream when it is empty.
+    `calling_contigs`), or one bcftools stream when it is empty. ``workers``
+    runs fewer of them at once than ``threads``.
     ``environment`` is added to the calling bcftools processes' environment.
     Plan regions from ``ref``; only bcftools reads ``tool_ref`` when supplied."""
     caller = _ContigCaller(
@@ -787,7 +813,7 @@ def call_small_variants(
         return
 
     replays = caller.bands = not indels
-    batches, caller.workers = calling_jobs(contigs, threads)
+    batches, caller.workers = calling_jobs(contigs, str(workers or threads))
     caller.cancelled = Event()
     logging.info(
         f"Calling {len(contigs)} contigs in {len(batches)} jobs "

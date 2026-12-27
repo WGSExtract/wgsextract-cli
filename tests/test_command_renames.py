@@ -3738,10 +3738,17 @@ def test_3074_migrating_journals_and_reports_twice_changes_nothing(
     from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
 
     with StepJournal(journal, "workflow run", ResumePolicy()) as steps:
-        for number, argv in enumerate(lines):
-            step = Step(f"s:{number}", params={"command": argv})
-            with steps.running(steps.decide(step)):
-                pass
+        # Every save rewrites the whole journal: write these once, with the last.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(steps, "_save", lambda: None)
+            for number, argv in enumerate(lines[:-1]):
+                step = Step(f"s:{number}", params={"command": argv})
+                with steps.running(steps.decide(step)):
+                    pass
+        last = Step(f"s:{len(lines) - 1}", params={"command": lines[-1]})
+        with steps.running(steps.decide(last)):
+            pass
+    assert len(json.loads(journal.read_bytes())["steps"]) == len(lines)
     report.write_text(
         json.dumps(
             {
@@ -6714,6 +6721,8 @@ def test_2836_annotation_matching_consumers_use_task_modules() -> None:
         ):
             continue
         text = path.read_bytes()
+        if not any(name.encode() in text for name in _ANNOTATION_MATCHING_MODULES):
+            continue
         if path.suffix == ".py":
             assert not _annotation_matching_former_imports(text, relative), relative
             if relative in {
@@ -7000,6 +7009,8 @@ def test_2836_synthetic_data_consumers_use_task_modules() -> None:
         ):
             continue
         text = path.read_bytes()
+        if not any(name.encode() in text for name in _SYNTHETIC_DATA_LOOKUPS):
+            continue
         if path.suffix == ".py":
             assert not _synthetic_data_former_imports(text, relative), relative
             if relative in {

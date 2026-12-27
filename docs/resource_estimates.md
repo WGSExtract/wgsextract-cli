@@ -372,10 +372,18 @@ They do so only before a checkpoint exists and only when the CPU plan fits
 available RAM and disk space on every volume. Otherwise the staged plan
 and its space checks still apply. The switch keeps BWA's records.
 
+[Compact bwa-mem3](hardware.md#compact-bwa-mem3) on the CPU uses the same
+stages, disk phases and checks, but compares its estimate with the RAM
+available at the time. If disk is short, direct BWA replaces it even when
+RAM is low, as it would without compact installed. An explicit
+`--aligner bwa-mem3` keeps the staged plan.
+
 Reasons are `memory_budget_cpu`, `disk_budget_cpu`, `memory_budget_metal_staged`,
+`memory_budget_compact_staged`,
 `memory_budget_metal_low_sort` (or CUDA),
 and `prefer_gpu`; preference reasons/journal changes occur only when it
-replaces the RAM-safe plan. `alignment_mode="staged_metal"` and the checkpoint,
+replaces the RAM-safe plan. `alignment_mode="staged_metal"` (or `"staged_cpu"`
+for compact bwa-mem3) and the checkpoint,
 chunk-record, compression-level and minimum-free-byte metrics identify staging.
 On the measured 16 GiB M1 whole HG002 35x run, automatic CPU4/sort256
 reported 19.22 GiB / 10.78 GiB available and completed with identical ordered
@@ -480,6 +488,14 @@ least, as well as what its reads fill.
 256 MiB of overhead, and 120 bytes per estimated input record for temporary
 BAM spills. The output is budgeted separately because it can coexist with
 spill files during the merge. Sambamba is not part of this sort estimate.
+
+In auto mode, `reads sort` also leaves 256 MiB of the RAM available now
+for overhead and gives the buffers at most half of what remains, down to
+samtools' minimum of 1 MiB per thread. If that reduces the budget, the CLI
+says how much RAM is available. The sort may write more spills. A numeric
+`--memory` or `memory_limit` skips this extra adjustment; the existing
+input-size and effective-RAM bounds still apply.
+
 In [#3078](https://github.com/WGSExtract/wgsextract-cli/issues/3078), samtools
 1.25 used 3.21 GiB of spill space for 44.8 million HG002 records (77 bytes per
 record). The estimate keeps the larger allowance for other inputs.
@@ -1218,7 +1234,13 @@ also applies.
 - Ultima pipelines using GATK flow duplicate marking pass
   `duplicate_marking="gatk-flow"`. Their temporary budget includes retained
   sorted/marked BAMs: up to two BAMs (200 bytes/read) for CRAM output, rather
-  than assuming only sort spill and final CRAM coexist.
+  than assuming only sort spill and final CRAM coexist. On macOS and Linux,
+  Java GATK now streams its marked reads into the CRAM encoder, so no marked BAM
+  is written. On a 2 Mb slice of 234× public HG008 Ultima reads (1.6M reads, four
+  threads), peak disk fell from 727 to 516 MB, bytes written from 1,104 to
+  699 MB and wall time from 42 to 29 s; peak RSS rose from 2.45 to 2.61 GB. The
+  two-BAM budget stays: `rgatk` and Windows still write the marked BAM, and the
+  streamed peak has not been measured on a whole genome.
 - bcftools compressed VCF output allows **1.6 bytes per inferred read for SNPs**
   and **0.4 for indels**, at least 64 KiB. Without a supplied read count, BAM
   and CRAM bytes are normalized using the existing 80/12 bytes-per-read
@@ -1270,11 +1292,17 @@ also applies.
   and the other two to caller staging, combined when they share a filesystem.
   GenotypeGVCFs runs after HaplotypeCaller, within its memory.
 - Sort RAM is threads × `--memory` plus 25% and 256 MiB overhead; conversion
-  allows 64 MiB per codec thread plus 256 MiB overhead. bcftools allows 1 GiB per
-  active contig worker plus 256 MiB. With more than one thread, contigs
+  allows 64 MiB per codec thread plus 256 MiB overhead. bcftools allows
+  256 MiB per active contig worker plus the sequences of the largest contigs
+  that can be open together, plus 256 MiB
+  ([measurements](memory-profile-16gb.md#bcftools-workers-and-contig-size)).
+  A `--reference-evidence gvcf` pass has its own worker count; the larger of the
+  two passes sets the budget.
+  Without a reference index it allows 1 GiB per worker. With more than one thread, contigs
   are called in parallel workers by default (`--no-parallel`, `parallel=False`
-  in the API, calls them in one stream), capped by reference contig count and
-  one worker for an explicit region. GATK uses a **6 GiB
+  in the API, calls them in one stream), capped by reference contig count,
+  the RAM available when calling starts, and one worker for an explicit
+  region. GATK uses a **6 GiB
   heuristic per worker**, not a claim about its Java heap limit. The opt-in
   `call small --caller gatk --scatter` flow-mode path selects at most `--threads` workers and
   one worker per 6 GiB of currently available physical RAM, then supplies that
@@ -1288,13 +1316,12 @@ also applies.
 
 The [Linux allocator comparison](hardware.md#bcftools-with-mimalloc)
 ([#966, bcftools allocator measurements](https://github.com/WGSExtract/wgsextract-cli/issues/966))
-does not change these budgets. On a 1.560% HG002 30× coordinate slice with
+set part of the margin in this budget. On a 1.560% HG002 30× coordinate slice with
 two workers, largest-child peak RSS was 284/286 MiB for SNP/indel calling
 with glibc, versus 318/340 MiB with mimalloc. Across the slice and whole
 fake-genome runs, sampled concurrent pipeline RSS stayed below 0.91 GiB
 and sampled temporary-plus-output disk below 8.6 MiB. These are small-input
-observations, not whole-genome bounds or grounds for reducing the conservative
-1-GiB-per-worker allowance. Neither caller reached the 5% median speedup
+observations, not whole-genome bounds. Neither caller reached the 5% median speedup
 gate; Linux retains the system allocator.
 
 The [native CUDA PairHMM measurement](hardware.md#experimental-native-cuda-pairhmm-for-gatk)
@@ -1308,7 +1335,7 @@ estimator's allowance.
 
 ### Native DeepVariant
 
-`wgse-deepvariant` on Apple Silicon and Linux x86-64 has a separate
+`wgse-deepvariant` on Apple Silicon, Linux and Windows x64 has a separate
 sequential-stage model, not the TensorFlow partition model below.
 It allows a fixed base plus per-thread make_examples
 memory, batch-scaled GPU inference, and serialized whole-run records plus
@@ -1330,6 +1357,8 @@ The existing envelopes remain conservative.
 
 On Linux x86-64 (#719), call_variants peaked at **1.5 GiB host RAM** at batch
 256 on either CUDA or the CPU, also within the shared native RAM envelope.
+On Linux ARM64 it peaked at
+[1.4 GiB](memory-profile-16gb.md#deepvariant-batches-on-arm64) at batch 256.
 See the [Linux/CUDA measurements](../native/deepvariant/README.md#linux-x86-64-and-nvidia-gpus-cuda)
 for inference backend, GPU memory and qualification details.
 

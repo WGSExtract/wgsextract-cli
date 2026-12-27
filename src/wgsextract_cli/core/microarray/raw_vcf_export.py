@@ -43,6 +43,7 @@ from wgsextract_cli.core.microarray.ref_bases import (
     load_ref_bases,
     ref_bases_asset_path,
 )
+from wgsextract_cli.core.microarray.revisions import header_builds
 from wgsextract_cli.core.microarray.templates import (
     _resolve_templates_for_format,
     get_template_format,
@@ -77,6 +78,13 @@ def checked_source_build(
     best = raw.detection.best
     exact = best is not None and best.match == "exact" and not raw.detection.ambiguous
     detected = build_key(best.revision.build) if exact and best else None
+    named = header_builds(raw.header)
+    if not detected and len(named) > 1:
+        raise UsageError(
+            f"The header of {raw.filename} names more than one genome build "
+            f"({', '.join(sorted(named))}), and its coordinates match no known chip "
+            "version exactly. Use the file as the vendor exported it."
+        )
     if explicit and (detected or declared) and explicit != (detected or declared):
         raise UsageError("--source-build conflicts with the microarray build evidence.")
     selected = detected or explicit or declared
@@ -260,6 +268,17 @@ def _sites(raw: ParsedRawFile, source: str) -> list[ExportSite]:
     return sites
 
 
+def checked_sites(
+    raw: ParsedRawFile, source: str, evidence: str, roots: Sequence[str]
+) -> tuple[list[ExportSite], str]:
+    """Forward-strand sites, one per position, after the template-coordinate
+    checks, and the build evidence with those checks added."""
+    check = check_template_coordinates(raw, source, roots)
+    sites = _sites(raw, source)
+    apply_template_conflicts(sites, check)
+    return sites, check.evidence(evidence)
+
+
 def _lift(
     sites: list[ExportSite], source: str, target: str, ref: str | None
 ) -> list[str]:
@@ -334,10 +353,7 @@ def export_raw_vcf(
     target = build_key(target) or source
     if target not in BUILD_NAMES:
         raise UsageError("Unsupported --target.")
-    template_check = check_template_coordinates(raw, source, template_roots)
-    evidence = template_check.evidence(evidence)
-    sites = _sites(raw, source)
-    apply_template_conflicts(sites, template_check)
+    sites, evidence = checked_sites(raw, source, evidence, template_roots)
     chains = _lift(sites, source, target, ref)
     fasta = find_local_fasta_for_build(target, ref)
     if (

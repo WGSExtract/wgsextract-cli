@@ -14,6 +14,10 @@ to `--threads` workers when threads exceed 1. Sex/ploidy resolve once, and
 outputs concatenate in reference-index order before indexing.
 `--no-parallel`, `--threads 1`, explicit `--region`, unindexed inputs,
 multi-sample inputs or a different input/reference contig order use one stream.
+The gVCF from `--reference-evidence gvcf` still calls one contig per process, but
+`--no-parallel` runs them one at a time.
+When RAM is short, calling runs fewer contigs at once, or one stream, and
+says so. The calls are the same.
 
 bcftools subsamples sites deeper than 255 bases with a per-process random
 stream. SNP calling finds deep stretches in worker pileups, recalls them
@@ -99,9 +103,10 @@ A 30x genome trio took about 70 minutes with 8 threads.
   (WGS only, GPU call_variants, published weight hashes checked), or Linux
   x86-64 (`pixi install -e deepvariant`, native 0.4.0, WGS/ONT_R104);
   set `deepvariant_weights` to `wgse-deepvariant-weights-1.10.0`.
-  Windows x64 has an optional CPU-only build for WGS
-  ([setup](windows.md#deepvariant-on-windows-x64)).
-  Linux uses CPU or `--gpu` CUDA; `deepvariant_native = "off"` keeps
+  Linux ARM64 ([setup](deepvariant-arm64.md#native-build-without-docker)) and
+  Windows x64 ([setup](windows.md#deepvariant-on-windows-x64)) have optional
+  CPU-only builds for WGS.
+  Linux x86-64 uses CPU or `--gpu` CUDA; `deepvariant_native = "off"` keeps
   Docker/Parabricks;
 - [Parabricks](hardware.md#nvidia-gpus-parabricks) with `--gpu`;
 - a [locally built native ARM64 1.10.0 CPU image](deepvariant-arm64.md)
@@ -143,7 +148,7 @@ selection. Allow extra staging disk/time (~32 GB/19 min on the observed
 30x genome). BAM, CRAM 3.0 and Parabricks inputs are unchanged.
 
 ARM supports only qualified default WGS: other models, `--wes`, `--pacbio`
-and `--checkpoint` fail. Build local-only
+and `--checkpoint` fail. For the image, build local-only
 `localhost/wgsextract-deepvariant:1.10.0-arm64` with
 `packaging/deepvariant-arm64/build.sh`; do not pull similarly named Hub images.
 Its single multi-stage build does not resolve a builder image from a registry.

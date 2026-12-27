@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { ensureWgsextractd } from "../scripts/wgsextractd-bin.mjs";
 import { findExecutableOnPath } from "./support/path-lookup.mjs";
 
 const script = fileURLToPath(new URL("../../examples/WGSExtract/scripts/windows/uninstall-wgsextract.ps1", import.meta.url));
@@ -209,6 +210,19 @@ test("locked package files leave the environment recognizable on retry", { skip:
   const retry = uninstall(items);
   assert.equal(retry.status, 0, retry.stdout + retry.stderr);
   assert.ok(!existsSync(base));
+});
+
+test("a reader sharing deletion does not strand a detached Pixi project", { skip: process.platform !== "win32" || !shell }, (t) => {
+  const { base, locked, items, uninstall } = installedPython(t);
+  const result = uninstall(items, { PACKAGE_FILE: locked }, `
+    $ErrorActionPreference = "Stop"
+    function Start-Sleep {}
+    $reader = [IO.File]::Open($env:PACKAGE_FILE, "Open", "Read", "ReadWrite, Delete")
+    try { & $env:UNINSTALL_SCRIPT } finally { $reader.Dispose() }
+    exit $LASTEXITCODE
+  `);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(base), "a project without its ownership record cannot be retried");
 });
 
 test("bytecode created after Setup in a recognized Python package is disposable", { skip: !shell }, (t) => {
@@ -724,6 +738,121 @@ test("legacy defaults do not authorize an overridden location or another install
   assert.equal(uninstall(items, { WGSEXTRACT_PIXI_BASE_DIR: base }).status, 10);
   assert.equal(uninstall(items, { PIXI_HOME: base }).status, 10);
   assert.ok(existsSync(base));
+});
+
+test("a launcher folder replaced after enumeration cannot redirect cleanup", { skip: !shell }, (t) => {
+  const { root, runtime, run } = fixture(t);
+  const outside = path.join(root, "data");
+  mkdirSync(outside);
+  const launcher = path.join(outside, "wgsextract.cmd");
+  writeFileSync(launcher, "personal");
+  mkdirSync(path.join(runtime, "bin"));
+  const result = run(`
+    $ErrorActionPreference = "Stop"
+    $scripts = Split-Path $env:UNINSTALL_SCRIPT
+    . (Join-Path $scripts "setup-transaction.ps1")
+    . (Join-Path $scripts "uninstall-tree.ps1")
+    function Write-Incomplete($Message) { Write-Warning $Message }
+    function Get-SetupChildKind($Child, $Kind) {
+        if ($Kind -eq "runtime") {
+            [IO.Directory]::Move($Child.FullName, $Child.FullName + ".old")
+            $null = New-Item -ItemType $env:LINK_TYPE -Path $Child.FullName -Target $env:OUTSIDE
+            return "launcher"
+        }
+        return "file"
+    }
+    $root = [IO.DirectoryInfo]::new((Split-Path $env:TEST_MANIFEST))
+    if (Remove-InstallTree $root runtime -KeepManifest) { throw "unexpected complete removal" }
+  `, { OUTSIDE: outside, LINK_TYPE: process.platform === "win32" ? "Junction" : "SymbolicLink" });
+  assert.ok(existsSync(launcher), "deleted a launcher in the replacement link's target");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /bin/i);
+});
+
+test("Windows cleanup distinguishes cloud placeholders from links and unknown reparse points", { skip: !shell }, (t) => {
+  const { setup } = fixture(t);
+  const output = setup(`
+    . (Join-Path (Split-Path $env:UNINSTALL_SCRIPT) "uninstall-handles.ps1")
+    foreach ($tag in "9000001A", "9000F01A", "A0000003", "A000000C", "9000001B", "00000000") {
+        [WgsUninstallEntry]::ReparseKind([Convert]::ToUInt32($tag, 16))
+    }
+  `);
+  assert.deepEqual(output.split(/\r?\n/), [
+    "cloud placeholder", "cloud placeholder", "junction", "symbolic link", "reparse point", "reparse point",
+  ]);
+});
+
+// The lock must be on the junction itself, not on the directory it names.
+const holdJunction = `
+  $ErrorActionPreference = "Stop"
+  Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class JunctionLock {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    public static extern SafeFileHandle CreateFile(string path, uint access, uint share,
+        System.IntPtr security, uint creation, uint flags, System.IntPtr template);
+}
+'@
+  $held = [JunctionLock]::CreateFile($env:LINK, 1, 3, [IntPtr]::Zero, 3, 0x02200000, [IntPtr]::Zero)
+  if ($held.IsInvalid) { throw "Could not lock the junction" }
+`;
+
+test("uninstall retries a recognized folder after a temporary Windows lock", { skip: process.platform !== "win32" || !shell }, (t) => {
+  const { runtime, uninstall } = fixture(t);
+  const bin = path.join(runtime, "bin");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "wgsextract.cmd"), "installed");
+  const result = uninstall([], { LINK: bin }, `${holdJunction}
+    function Start-Sleep { $held.Dispose() }
+    try { & $env:UNINSTALL_SCRIPT } finally { $held.Dispose() }
+    exit $LASTEXITCODE
+  `);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(runtime));
+});
+
+test("a locked junction leaves both uninstallers retryable without touching its target", { skip: process.platform !== "win32" || !shell }, (t) => {
+  const { root, local, runtime, manifest, uninstall, run } = fixture(t);
+  const data = path.join(root, "data");
+  mkdirSync(data);
+  const personal = path.join(data, "wgsextract.cmd");
+  writeFileSync(personal, "personal");
+  const link = path.join(runtime, "bin");
+  symlinkSync(data, link, "junction");
+  const first = uninstall([], { LINK: link }, `${holdJunction}
+    try { & $env:UNINSTALL_SCRIPT } finally { $held.Dispose() }
+    exit $LASTEXITCODE
+  `);
+  assert.equal(first.status, 10, first.stdout + first.stderr);
+  assert.match(first.stdout, /junction/i);
+  assert.ok(existsSync(manifest) && existsSync(link));
+  assert.equal(readFileSync(personal, "utf8"), "personal");
+  unlinkSync(link);
+  assert.equal(uninstall([]).status, 0);
+
+  const workspace = path.join(local, "locked-test", "BundleWorkspaces", "demo");
+  mkdirSync(workspace, { recursive: true });
+  const source = path.join(root, "source");
+  mkdirSync(source);
+  writeFileSync(path.join(source, "manifest.json"), JSON.stringify({
+    id: "demo", displayName: "Demo", pages: [{ id: "main", title: "Main", sections: [] }],
+  }));
+  const nested = path.join(workspace, "linked");
+  symlinkSync(data, nested, "junction");
+  const env = { LINK: nested, DAEMON: ensureWgsextractd(), SOURCE: source };
+  const command = "& $env:DAEMON uninstall-bundle --app-data-name locked-test $env:SOURCE";
+  const locked = run(`${holdJunction}
+    try { ${command} } finally { $held.Dispose() }
+    exit $LASTEXITCODE
+  `, env);
+  assert.equal(locked.status, 2, locked.stdout + locked.stderr);
+  assert.ok(locked.stdout.includes(`Kept ${nested}`));
+  assert.ok(existsSync(nested));
+  const retry = run(`${command}; exit $LASTEXITCODE`, env);
+  assert.equal(retry.status, 0, retry.stdout + retry.stderr);
+  assert.ok(!existsSync(workspace));
+  assert.equal(readFileSync(personal, "utf8"), "personal");
 });
 
 test("uninstall confines manifest directories to the runtime", { skip: !shell }, (t) => {

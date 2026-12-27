@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	toml "github.com/pelletier/go-toml/v2"
 )
 
@@ -339,6 +340,7 @@ type uninstallCleanup struct {
 	target   string
 	retained []retainedUninstallPath
 	lstat    func(*os.Root, string) (os.FileInfo, error)
+	reparse  func(*os.File, string) (confined.FileMeta, error)
 }
 
 func removeExcept(directory string, kept []string) ([]retainedUninstallPath, error) {
@@ -361,7 +363,7 @@ func removeExcept(directory string, kept []string) ([]retainedUninstallPath, err
 		return nil, err
 	}
 	defer parent.Close()
-	cleanup := uninstallCleanup{target: directory, lstat: (*os.Root).Lstat}
+	cleanup := uninstallCleanup{target: directory, lstat: (*os.Root).Lstat, reparse: confined.StatChildNoFollow}
 	_, err = cleanup.removeEntry(parent, rel, kept)
 	return cleanup.retained, err
 }
@@ -387,6 +389,26 @@ func (c *uninstallCleanup) removeEntry(parent *os.Root, rel string, kept []strin
 	if err != nil {
 		return false, err
 	}
+	// Go reports both junctions and cloud files as non-directory irregular
+	// entries. Only unlink a confirmed junction; never open placeholder data.
+	if info.Mode()&os.ModeIrregular != 0 {
+		dir, err := parent.Open(".")
+		if err != nil {
+			return false, err
+		}
+		meta, err := c.reparse(dir, name)
+		dir.Close()
+		if err != nil || !meta.IsJunction || info.IsDir() {
+			reason := "unrecognized reparse point"
+			if meta.IsCloudPlaceholder {
+				reason = "cloud placeholder"
+			} else if err != nil {
+				reason = err.Error()
+			}
+			c.retained = append(c.retained, retainedUninstallPath{childPath, reason})
+			return true, nil
+		}
+	}
 	if !info.IsDir() {
 		// A link to a requested workspace, or to a folder below which data
 		// was kept, is the user's route back to that data.
@@ -394,14 +416,13 @@ func (c *uninstallCleanup) removeEntry(parent *os.Root, rel string, kept []strin
 			c.retained = append(c.retained, retainedUninstallPath{childPath, "link or non-directory in the workspace path"})
 			return true, nil
 		}
-		// Go reports Windows junctions as non-directory irregular files.
-		return false, parent.Remove(name)
-	}
-	// OneDrive placeholders are irregular directories, not links. Leave
-	// these and their parents in place without opening or hydrating them.
-	if info.Mode()&os.ModeIrregular != 0 {
-		c.retained = append(c.retained, retainedUninstallPath{childPath, "cloud placeholder or other reparse point"})
-		return true, nil
+		// A locked link is a leftover, not a reason to abandon its siblings.
+		err := parent.Remove(name)
+		if err != nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			c.retained = append(c.retained, retainedUninstallPath{childPath, err.Error()})
+			return true, nil
+		}
+		return false, err
 	}
 	retained, err := c.cleanDirectory(parent, name, info, rest, inside)
 	if err != nil || retained || ancestor {

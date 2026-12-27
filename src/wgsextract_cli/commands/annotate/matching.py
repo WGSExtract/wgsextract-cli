@@ -1,5 +1,7 @@
 """Reference-normalized allele matching and phase-supported ClinVar MNVs."""
 
+__lazy_modules__ = ["sqlite3"]
+
 import errno
 import gzip
 import hashlib

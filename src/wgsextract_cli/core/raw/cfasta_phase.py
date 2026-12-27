@@ -8,6 +8,8 @@ proband ``.cfa`` alongside optional ``--mother`` and/or ``--father``
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy"]
+
 from bisect import bisect_left
 from collections.abc import Sequence
 from pathlib import Path
@@ -17,10 +19,10 @@ import numpy as np
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.raw._cfasta_phase_alleles import (
-    BASE_CLASS_LUT,
     ContigPhaseStats,
     HaploidFastaWriter,
     PhaseResult,
+    base_class_lut,
     build_contig_header,
     diploid_phase_tables,
     phase_autosomal_insertion,
@@ -252,7 +254,7 @@ def _phase_chunk(
         span_ins_pos = ins_positions[span_ins_start:ins_cursor]
 
         k_arr = np.frombuffer(k_bytes, dtype=np.uint8, count=span_len, offset=span_s)
-        k_cls = BASE_CLASS_LUT[k_arr]
+        k_cls = base_class_lut()[k_arr]
 
         if eff_mode in {"maternal_only", "paternal_only"}:
             is_mat = eff_mode == "maternal_only"
@@ -264,7 +266,7 @@ def _phase_chunk(
                 p_arr = np.frombuffer(
                     p_bytes, dtype=np.uint8, count=span_len, offset=span_s
                 )
-                u_key = u_key | BASE_CLASS_LUT[p_arr]
+                u_key = u_key | base_class_lut()[p_arr]
             active_arr = active_lut[u_key]
             u_cats = uni_cat_lut[u_key]
             u_counts = np.bincount(u_cats, minlength=5)
@@ -333,12 +335,12 @@ def _phase_chunk(
             m_arr = np.frombuffer(
                 m_bytes, dtype=np.uint8, count=span_len, offset=span_s
             )
-            key |= BASE_CLASS_LUT[m_arr].astype(np.uint16) << 4
+            key |= base_class_lut()[m_arr].astype(np.uint16) << 4
         if f_bytes is not None:
             f_arr = np.frombuffer(
                 f_bytes, dtype=np.uint8, count=span_len, offset=span_s
             )
-            key |= BASE_CLASS_LUT[f_arr]
+            key |= base_class_lut()[f_arr]
         mat_arr = mat_lut[key]
         pat_arr = pat_lut[key]
         cats = cat_lut[key]

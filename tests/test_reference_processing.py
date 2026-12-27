@@ -23,7 +23,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
+from tests.bootstrap_fixtures import (
+    fake_bootstrap_downloads as fake_bootstrap_downloads,
+)
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.http_server import serving
@@ -1793,7 +1795,7 @@ def test_bgzf_decoder_failure_preserves_the_archive(tmp_path, encrypted, filenam
 
 
 def test_an_interrupted_bootstrap_extraction_is_resumed_review_514(
-    tmp_path, monkeypatch, fake_aadr_download
+    tmp_path, monkeypatch, fake_bootstrap_downloads
 ):
     """A disk that fills up after the chains are extracted must not leave the
     library reported as bootstrapped."""

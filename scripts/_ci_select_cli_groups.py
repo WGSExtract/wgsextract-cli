@@ -6,6 +6,8 @@ import ast
 from collections.abc import Sequence
 
 from scripts._ci_select_ast import (
+    _DEFINITIONS,
+    _IMPORTS,
     _call_argument,
     _enclosing_function,
     _index_name_uses,
@@ -14,6 +16,7 @@ from scripts._ci_select_ast import (
     _is_non_name_rebind,
     _is_verified_patch_receiver,
     _mutated_or_rebound_names,
+    _nodes_of,
     _runtime_nodes,
     _unconditional_patch_bindings,
     _unconditional_top_level_aliases,
@@ -34,6 +37,9 @@ from scripts._ci_select_constants import (
     VCF_PIPELINE_HELPERS,
     VEP_PGS_HELPERS,
 )
+
+_DYNAMIC_IMPORT_USES = _IMPORTS | frozenset({ast.Name, ast.Attribute})
+_BOUNDARY_USES = _IMPORTS | frozenset({ast.Call, ast.Constant})
 
 
 def _resolve_local_unmutated_seq(
@@ -389,7 +395,7 @@ def _overrides_monkeypatch_fixture(
                 return True
     suspect_decs: list[ast.Call] = []
     walk_nodes = all_nodes if all_nodes is not None else ast.walk(tree)
-    for node in walk_nodes:
+    for node in _nodes_of(walk_nodes, _DEFINITIONS):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             if node.name == "monkeypatch":
                 return True
@@ -855,7 +861,7 @@ def _scan_cli_groups_inner(
         return None
     all_dyn_names = builtin_names | {"import_module", "__import__"}
     resource_anchors: set[str] = set()
-    for node in nodes:
+    for node in _nodes_of(nodes, _DYNAMIC_IMPORT_USES):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "importlib" or alias.name.startswith("importlib."):
@@ -949,7 +955,7 @@ def _scan_cli_groups_inner(
                 local_lazy_parser_factories[stmt.name] = body_stmts[0].value
     factory_internal_bp_calls = set(local_lazy_parser_factories.values())
 
-    for node in nodes:
+    for node in _nodes_of(nodes, _BOUNDARY_USES):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 target = CLI_HELPERS if alias.name == "cli_helpers" else alias.name

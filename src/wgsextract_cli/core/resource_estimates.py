@@ -106,6 +106,9 @@ from ._resource_inputs import (
     bcftools_batches as bcftools_batches,
 )
 from ._resource_inputs import (
+    bcftools_workers as bcftools_workers,
+)
+from ._resource_inputs import (
     dv_calling_regions as dv_calling_regions,
 )
 from ._resource_inputs import (

@@ -11,6 +11,8 @@
   import { jobTitle } from "../../jobs/details.ts";
   import { jobHref, time } from "../../jobs/format.ts";
   import { resultError } from "../../jobs/result-details.ts";
+  import { resultHeadline } from "../../jobs/result-headline.ts";
+  import { sharedDnaOp } from "../../jobs/shared-dna.ts";
   import { pathKey } from "../../jobs/subjects.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import YHaplogroup from "../../components/YHaplogroup.svelte";
@@ -76,10 +78,10 @@
     paternal?: boolean;
     note?: string;
   };
-  const relatedness = $derived.by(() => {
+  const comparisons = $derived.by(() => {
     const files = new Map(person.files.flatMap(({ path, name }) => (path ? [[pathKey(path), name]] : [])));
     return [...jobs.values()]
-      .filter(({ op, status }) => op === "ancestry/relate" && status === "succeeded")
+      .filter(({ op, status }) => (op === "ancestry/relate" || op === sharedDnaOp) && status === "succeeded")
       .flatMap((job) => {
         const inputs = job.inputs?.paths ?? [];
         const sources = inputs.flatMap((path) => {
@@ -115,7 +117,7 @@
     }
     for (const file of outputs) {
       const job = file.job ? jobs.get(file.job) : undefined;
-      if (relatedness.some(({ job: result }) => job?.id === result.id)) continue;
+      if (comparisons.some(({ job: result }) => job?.id === result.id)) continue;
       const key = job?.id ?? file.id;
       const existing = records.get(key);
       const row = existing ?? {
@@ -209,14 +211,15 @@
     {/if}
   </div>
   {#if problem}<p role="alert">{problem}</p>{/if}
-  {#if relatedness.length}
+  {#if comparisons.length}
     <ul class="sheet sheet-rows relatedness-cards">
-      {#each relatedness as { job, sources, count } (job.id)}
+      {#each comparisons as { job, sources, count } (job.id)}
         <li class="sheet-row">
           <div class="sheet-row-main">
             <strong>{jobTitle(job)}</strong>
             <small>
-              {message("next.relatedness.filesCompared", { count })} · {time(job.finished ?? job.created, true)}
+              {(job.op === sharedDnaOp && resultHeadline(job)) || message("next.relatedness.filesCompared", { count })} ·
+              {time(job.finished ?? job.created, true)}
             </small>
             <small>{text.derivedFrom(sources.join(", "))}</small>
           </div>
@@ -289,7 +292,7 @@
         </tbody>
       </table>
     </div>
-  {:else if !relatedness.length}
+  {:else if !comparisons.length}
     <p class="results-empty">{text.noResults}</p>
   {/if}
 </section>

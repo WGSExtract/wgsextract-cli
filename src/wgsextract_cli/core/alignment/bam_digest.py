@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy", "numpy.typing"]
+
+import functools
 import gzip
 import hashlib
 import os
@@ -61,9 +64,6 @@ _BGZF_EOF_PAYLOAD = b"\x03\x00"
 # CRAM required_fields=0x002 emits a minimal BAM record (32B fixed + "*\0" qname = 34B).
 _FIXED_RECORD_PAYLOAD = 34
 _FIXED_RECORD_BYTES = 4 + _FIXED_RECORD_PAYLOAD
-_FIXED_FLAG_DTYPE = np.dtype(
-    [("bsize", "<u4"), ("pad", "V14"), ("flag", "<u2"), ("rest", "V18")]
-)
 _FLAG_FLUSH_BYTES = 256 << 10
 _CHECKPOINT_INTERVAL = 64
 _FALLBACK_CHECKPOINT_INTERVAL = 4096
@@ -483,6 +483,13 @@ def _try_skip_bam_header(buf: bytearray) -> int | None:
     return off
 
 
+@functools.cache
+def _fixed_flag_dtype() -> np.dtype[np.void]:
+    return np.dtype(
+        [("bsize", "<u4"), ("pad", "V14"), ("flag", "<u2"), ("rest", "V18")]
+    )
+
+
 def _consume_flags(
     buf: bytearray,
     flag_hist: npt.NDArray[np.int64],
@@ -492,7 +499,7 @@ def _consume_flags(
     if total >= _FIXED_RECORD_BYTES:
         n_full = (total // _FIXED_RECORD_BYTES) * _FIXED_RECORD_BYTES
         arr = np.frombuffer(
-            buf, dtype=_FIXED_FLAG_DTYPE, count=n_full // _FIXED_RECORD_BYTES
+            buf, dtype=_fixed_flag_dtype(), count=n_full // _FIXED_RECORD_BYTES
         )
         if bool(np.all(arr["bsize"] == _FIXED_RECORD_PAYLOAD)):
             flags = arr["flag"]

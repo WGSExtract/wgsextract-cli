@@ -81,6 +81,9 @@ class AlignJob:
     prefer_native_gpu: bool | None = None
     # Carry a pre-extraction disk decision through to the mapper.
     staging_disk_short: bool = False
+    # Sort memory of a saved compact bwa-mem3 checkpoint for this output.
+    # Resume it even when the RAM available now would select another plan.
+    compact_checkpoint: str | None = None
     # Whether wgse-bwa reads the reference's dense suffix-array file (opt-in).
     dense_suffix_array: bool | None = None
     # samtools options decoding a CRAM r1 (realign's, or _cram_reference's).

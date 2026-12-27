@@ -33,11 +33,13 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands import lineage as lineage_cmd
+from wgsextract_cli.commands._lineage import heteroplasmy
 from wgsextract_cli.core import dependency_checks, operation_signals
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
+from wgsextract_cli.core.results import CommandResult, collecting
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
@@ -995,7 +997,8 @@ def test_2787_junction_depth_summary_detects_circular_origin_dropoff():
     uniform_summary = mt.junction_depth_summary(uniform, length)
     assert uniform_summary["junction_median_depth"] == 400.0
     assert uniform_summary["interior_median_depth"] == 400.0
-    assert uniform_summary["junction_depth_ratio"] == 1.0
+    assert uniform_summary["start_median_depth"] == 400.0
+    assert uniform_summary["end_median_depth"] == 400.0
 
     dropped = {
         p: _site(80 if p <= 300 or p > length - 300 else 400)
@@ -1004,4 +1007,56 @@ def test_2787_junction_depth_summary_detects_circular_origin_dropoff():
     dropped_summary = mt.junction_depth_summary(dropped, length)
     assert dropped_summary["junction_median_depth"] == 80.0
     assert dropped_summary["interior_median_depth"] == 400.0
-    assert dropped_summary["junction_depth_ratio"] < mt.JUNCTION_DEPTH_RATIO_WARN
+    assert dropped_summary["start_median_depth"] == 80.0
+    assert dropped_summary["end_median_depth"] == 80.0
+
+
+@pytest.mark.parametrize(
+    ("low", "named"),
+    [
+        ((), None),
+        (("start",), "near position 1 (median 150x"),
+        (("end",), "near position 16569 (median 150x"),
+        (("start", "end"), "near positions 1 (median 150x) and 16569 (median 150x)"),
+    ],
+)
+def test_a_depth_drop_at_either_mitochondrial_end_is_reported(tmp_path, low, named):
+    calls = "calls.vcf.gz"
+    with gzip.open(tmp_path / calls, "wt", encoding="utf-8") as stream:
+        stream.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts\n")
+
+    def depth(position: int) -> int:
+        side = "start" if position <= 300 else "end" if position > 16269 else None
+        return 150 if side in low else 400
+
+    (tmp_path / heteroplasmy.raw_name(calls)).write_text(
+        _RAW_HEADER
+        + "".join(
+            _raw_row(p, "A", depth(p) // 2, depth(p) // 2, "G", 0.0)
+            for p in range(1, 16570)
+        ),
+        encoding="utf-8",
+    )
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(f">chrM\n{RCRS}\n", encoding="utf-8")
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    result = CommandResult(command=MT)
+    with collecting(result):
+        heteroplasmy.keep(
+            tmp_path,
+            calls,
+            outdir,
+            origin="rCRS",
+            contig="chrM",
+            fasta=str(fasta),
+            version=None,
+        )
+
+    messages = [
+        warning.message
+        for warning in result.warnings
+        if warning.code == "mt_circular_junction_low_depth"
+    ]
+    assert len(messages) == (named is not None)
+    assert named is None or named in messages[0]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = ["sqlite3"]
+
 from array import array
 from collections.abc import Iterable
 from pathlib import Path

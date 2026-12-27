@@ -217,6 +217,7 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     ["reads/archive", "save-space"],
     ["lineage/y-private", "private-y"],
     ["ancestry/roh", "roh"],
+    ["qc/segments", "shared-dna"],
     ["report/diff", "report-changes"],
   ]);
   for (const [op, id] of formerlyCliOnly) {
@@ -270,7 +271,7 @@ test("#2301: the registry is consistent: unique ids, known groups, known tools a
   }
   assert.deepEqual(
     tasks.filter(({ multiPerson }) => multiPerson).map(({ id }) => id),
-    ["relatives", "trio", "several-people"]
+    ["relatives", "shared-dna", "trio", "several-people"]
   );
   // Owner-approved #2: panel-audit & roh remain ungated in advanced group.
   const policyHealthGate = defaultPolicy().clinical.health_gate;

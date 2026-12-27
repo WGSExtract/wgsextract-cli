@@ -11,7 +11,8 @@ import logging
 import os
 import subprocess
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -33,6 +34,7 @@ from wgsextract_cli.core.alignment.profiles import (
     output_profile_options,
 )
 from wgsextract_cli.core.alignment.publication import (
+    publish_alignment,
     refuse_output_aliases,
     retired_alignment_indexes,
 )
@@ -49,6 +51,7 @@ from wgsextract_cli.core.atomic_output import (
     atomic_outputs_enabled,
     safe_output,
 )
+from wgsextract_cli.core.bgzf import has_bgzf_eof
 from wgsextract_cli.core.chunked_alignment import ChunkedAlignment
 from wgsextract_cli.core.command_messages.align import LOG_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -67,8 +70,10 @@ from wgsextract_cli.core.resource_estimates import (
 from wgsextract_cli.core.resource_policy import stage_thread_plan
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
+    STDIN_PIPE_PATH,
     UsageError,
     WGSExtractError,
+    can_write_to_stdin_pipe,
     run_command,
     run_pipeline,
 )
@@ -216,6 +221,23 @@ def align_ultima(
     record_alignment(out_path, tool, setup.ref)
 
 
+@contextmanager
+def _staged_with_metrics(out_path: str, metrics: str) -> Iterator[tuple[str, str]]:
+    """Where to write the alignment and its duplicate metrics: with atomic
+    outputs, a staging directory whose files are published together."""
+    if not atomic_outputs_enabled():
+        yield out_path, metrics
+        return
+    final = Path(out_path)
+    with tempfile.TemporaryDirectory(
+        dir=final.parent, prefix=".wgse_alignment_"
+    ) as work:
+        staged = Path(work, f"alignment{final.suffix}")
+        staged_metrics = Path(work, "duplicate_metrics.txt")
+        yield str(staged), str(staged_metrics)
+        publish_alignment(staged, final, companions={staged_metrics: Path(metrics)})
+
+
 def _sort_and_mark_ultima(
     stages: list[Sequence[object]],
     out_path: str,
@@ -281,13 +303,20 @@ def _sort_and_mark_ultima(
     )
     if before_write is not None:
         before_write()
-    partial = [out_path, out_path + ".bai", out_path + ".crai"]
+    partial = [out_path, out_path + ".bai", out_path + ".crai", metrics]
     if not atomic_outputs_enabled():
         for index in retired_alignment_indexes(Path(out_path)):
             index.unlink(missing_ok=True)
     with cleanup_files(on_failure=partial, preserve_outputs=atomic_outputs_enabled()):
-        with safe_output(out_path) as staged:
-            marked = staged if fmt == "BAM" else str(Path(tmp, "marked.bam"))
+        with _staged_with_metrics(out_path, metrics) as (staged, staged_metrics):
+            # rgatk renames a temporary file into place, so it can't write to a pipe.
+            stream = fmt == "CRAM" and not is_rgatk and can_write_to_stdin_pipe()
+            if stream:
+                marked = STDIN_PIPE_PATH
+            elif fmt == "CRAM":
+                marked = java_local_path(str(Path(tmp, "marked.bam")))
+            else:
+                marked = java_local_path(staged)
             run_pipeline(
                 [*stages, sort],
                 description="Alignment",
@@ -299,42 +328,60 @@ def _sort_and_mark_ultima(
             )
             if is_rgatk:
                 record_rgatk_certification()
-            run_command(
-                [
-                    *gatk_invocation(gatk_tool),
-                    "MarkDuplicates",
-                    "-I",
-                    java_local_path(sorted_bam),
-                    "-O",
-                    java_local_path(marked),
-                    "-M",
-                    java_local_path(metrics),
-                    "--TMP_DIR",
-                    java_local_path(tmp),
-                    "--VALIDATION_STRINGENCY",
-                    "SILENT",
-                    *rgatk_thread_args(setup.threads, is_rgatk=is_rgatk),
-                ]
-                + ULTIMA_DUPLICATE_ARGS
-            )
-            Path(sorted_bam).unlink(missing_ok=True)
+            mark = [
+                *gatk_invocation(gatk_tool),
+                "MarkDuplicates",
+                "-I",
+                java_local_path(sorted_bam),
+                "-O",
+                marked,
+                "-M",
+                java_local_path(staged_metrics),
+                "--TMP_DIR",
+                java_local_path(tmp),
+                "--VALIDATION_STRINGENCY",
+                "SILENT",
+                *rgatk_thread_args(setup.threads, is_rgatk=is_rgatk),
+                *ULTIMA_DUPLICATE_ARGS,
+            ]
+            encode = [
+                "samtools",
+                "view",
+                "-C",
+                "--write-index",
+                "-@",
+                setup.compression_threads or setup.threads,
+                "-T",
+                setup.ref,
+                *output_profile_options(output_profile),
+                "-o",
+                indexed_output(staged),
+            ]
             if fmt == "CRAM":
                 refuse_output_aliases(
                     [written_index(staged)], [staged], input_indexes=False
                 )
-                run_command(
-                    [
-                        "samtools",
-                        "view",
-                        "-C",
-                        "--write-index",
-                        "-@",
-                        setup.compression_threads or setup.threads,
-                        "-T",
-                        setup.ref,
-                    ]
-                    + output_profile_options(output_profile)
-                    + ["-o", indexed_output(staged), marked]
+            if stream:
+                run_pipeline(
+                    [[*mark, "--COMPRESSION_LEVEL", "0"], [*encode, "-"]],
+                    description="Duplicate marking",
+                    heartbeat=True,
+                    fail_fast=True,
+                    first_writes_to_stdin=True,
+                )
+            else:
+                run_command(mark)
+            if fmt != "CRAM" and not has_bgzf_eof(staged):
+                raise WGSExtractError(
+                    f"{gatk_tool} MarkDuplicates wrote an incomplete BAM: its BGZF "
+                    "end-of-file block is missing. Output was not published."
+                )
+            Path(sorted_bam).unlink(missing_ok=True)
+            if fmt == "CRAM" and not stream:
+                run_pipeline(
+                    [[*encode, str(Path(tmp, "marked.bam"))]],
+                    description="CRAM encoding",
+                    require_full_stream=True,
                 )
             if exact_reads is not None:
                 check_primary_reads(

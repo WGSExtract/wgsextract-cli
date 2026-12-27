@@ -94,3 +94,39 @@ for (const [slug, available] of [
     }
   });
 }
+
+test("a linked file's form waits for the Library, so its replacement can't discard early choices", async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage({ colorScheme: "light" });
+  t.after(() => page.close());
+  const person = { id: "a".repeat(32), name: "Mina" };
+  const file = {
+    id: "1".repeat(64),
+    name: "mina.vcf.gz",
+    kind: "VCF",
+    location: "/fixture/mina.vcf.gz",
+    build: "hg38",
+    size_bytes: 1000,
+    status: "ready",
+  };
+  const library = Promise.withResolvers();
+  t.after(() => library.resolve());
+  await page.route(/\/(?:v1|api\/next)\/library(?:\?.*)?$/, async (route) => {
+    await library.promise;
+    await route.fulfill({ json: { people: [{ ...person, files: [file] }], unassigned: [] } });
+  });
+  await page.goto(`${url}${toolTaskHref("scores", { person, file })}`);
+  const form = page.locator("main");
+  const choice = form.getByRole("checkbox", { name: /^gnomAD frequencies/ });
+  await form.getByText("Loading tasks…", { exact: true }).waitFor();
+  const early = await choice.waitFor({ timeout: 1000 }).then(
+    () => true,
+    () => false
+  );
+  library.resolve();
+  await choice.waitFor();
+  assert.equal(early, false);
+  await choice.check();
+  assert.equal(await form.locator(".offline a").count(), 1);
+  assert.equal(await choice.isChecked(), true);
+});

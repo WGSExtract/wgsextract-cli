@@ -9,6 +9,7 @@ from ._resource_inputs import (
     _BCFTOOLS_PART_HEADER_BYTES,
     _BCFTOOLS_VCF_BYTES_PER_READ,
     BAM_BYTES_PER_READ,
+    BCFTOOLS_OVERHEAD_BYTES,
     DV_GVCF_PER_INPUT_BYTE,
     GATK_GVCF_BYTES_PER_READ,
     GATK_WORKER_BYTES,
@@ -27,6 +28,8 @@ from ._resource_inputs import (
     Operation,
     PostprocessPlan,
     bcftools_batches,
+    bcftools_memory,
+    bcftools_workers,
     dv_calling_regions,
     plan_dv_postprocess,
 )
@@ -241,6 +244,9 @@ def estimate_bcftools(
     region: str | None,
     parallel: bool,
     bcftools_contigs: dict[str, int] | None,
+    gvcf_contigs: dict[str, int] | None,
+    gvcf_workers: int,
+    available_memory: int | None,
     alignment_header: str | None,
     disk_reads: int | None,
     reference_evidence: bool,
@@ -261,13 +267,26 @@ def estimate_bcftools(
     )
     active = parallel and count > 1 and not region and len(selected) > 1
     batches = bcftools_batches(selected, min(count, len(selected))) if active else []
-    workers = 1
-    if unknown_parallel:
-        workers = count
-    elif batches:
-        workers = min(count, len(batches))
-    memory_components = {"callers": workers * GIB, "overhead": GIB // 4}
-    notes.append("bcftools RAM allows 1 GiB per active contig worker plus overhead.")
+    if contigs or selected:
+        workers = (
+            bcftools_workers(selected, min(count, len(batches)), available_memory)
+            if batches
+            else 1
+        )
+        callers = bcftools_memory(selected if batches else contigs or selected, workers)
+        notes.append(
+            "bcftools RAM allows 256 MiB per contig worker plus the contig's "
+            "sequence; calling uses fewer workers when less is available."
+        )
+    else:
+        callers = (count if unknown_parallel else 1) * GIB
+        notes.append(
+            "bcftools RAM allows 1 GiB per contig worker without a reference index."
+        )
+    if gvcf_contigs:
+        # The gVCF pass runs after the variant pass, with its own worker count.
+        callers = max(callers, bcftools_memory(gvcf_contigs, gvcf_workers))
+    memory_components = {"callers": callers, "overhead": BCFTOOLS_OVERHEAD_BYTES}
     if operation in _BCFTOOLS_VCF_BYTES_PER_READ:
         reference_header = "".join(
             f"##contig=<ID={name},length={length}>\n"

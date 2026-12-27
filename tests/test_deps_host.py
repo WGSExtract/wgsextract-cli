@@ -9,6 +9,7 @@ import sys
 
 import pytest
 
+from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from wgsextract_cli.core import windows_arm64
 from wgsextract_cli.core.tool_catalog import (
@@ -400,6 +401,25 @@ def test_2959_linux_arm64_unavailable_tools_explain_packaged_platforms(
         assert row["note"] == f"{tool} isn't available on Linux ARM64: {reason}."
     finally:
         host_is_arm64.cache_clear()
+
+
+def test_3021_native_deepvariant_is_never_offered_for_install_on_linux_arm64(
+    fake_pixi: FakePixi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.optional_tools import tool_row
+
+    fake_pixi.env("deepvariant", locked=(), installed=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+    host_is_arm64.cache_clear()
+    try:
+        row = tool_row(
+            {"name": "wgse-deepvariant", "path": None, "runtime": None}, "optional"
+        )
+    finally:
+        host_is_arm64.cache_clear()
+    assert (row["status"], row["can_install"]) == ("missing", False)
+    assert "Linux ARM64" in row["note"]
 
 
 @pytest.mark.parametrize("tool", ["delly", "vep"])

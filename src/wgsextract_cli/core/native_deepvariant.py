@@ -4,7 +4,8 @@
 sites, genotypes and filters as Google's x86-64 image: the WGS model on Apple
 Silicon with call_variants on the Metal GPU, the WGS and ONT_R104 models
 on Linux x86-64 with call_variants on the CPU or, for ``--gpu``, an NVIDIA GPU
-through CUDA, and the WGS model on Windows x64 on the CPU. ``call small --caller deepvariant`` uses it when it is on PATH; its weights
+through CUDA, and the WGS model on Linux ARM64 and Windows x64 on the CPU.
+``call small --caller deepvariant`` uses it when it is on PATH; its weights
 (converted from Google's image) are a separate download whose folder the
 ``deepvariant_weights`` setting names. ``deepvariant_native = "off"`` in
 config.toml keeps the Docker (or Parabricks) path instead (on Windows, which
@@ -14,6 +15,8 @@ Windows they are converted on the user's computer (deepvariant_weights.py).
 """
 
 from __future__ import annotations
+
+__lazy_modules__ = ["psutil"]
 
 import hashlib
 import logging
@@ -30,7 +33,7 @@ from typing import Any
 import psutil
 
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.native_support import is_arm64_docker_host
+from wgsextract_cli.core.native_support import is_arm64_docker_host, is_linux_arm64
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -40,6 +43,8 @@ PIXI_ENVIRONMENT = "deepvariant"
 # calls on a whole genome (#647); 0.2.0 is the first Linux one, 0.4.1 the
 # first Windows one (#1120).
 MINIMUM_VERSION = {"darwin": (0, 1, 1), "linux": (0, 2, 0), "win32": (0, 4, 1)}
+# The first Linux ARM64 build that passed every release check (#3021).
+LINUX_ARM64_MINIMUM_VERSION = (0, 4, 2)
 # The first build whose make_examples matches Google's for a model's reads:
 # 0.3.0 phases ONT reads as Google's does (#739).
 MODEL_MINIMUM_VERSION = {"ONT_R104": (0, 3, 0)}
@@ -65,6 +70,16 @@ WINDOWS_INSTALL_HINT = (
     "wrote: see docs/windows.md "
     "(https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/windows.md"
     "#deepvariant-on-windows-x64)."
+)
+LINUX_ARM64_INSTALL_HINT = (
+    "On Linux ARM64, the optional CPU-only wgse-deepvariant package has not "
+    "been released yet: for now, build it on your computer from "
+    "packaging/wgse-deepvariant, put it on PATH and set deepvariant_weights in "
+    "config.toml to the weights folder from a linux-deepvariant release: see "
+    "native/deepvariant/README.md "
+    "(https://github.com/WGSExtract/wgsextract-cli/blob/main/native/deepvariant/"
+    "README.md#linux-arm64-cpu-package). To use the Docker image instead, set "
+    'deepvariant_native = "off".'
 )
 # The weights published with macos-deepvariant and linux-deepvariant releases
 # (native/deepvariant/weights-sha256.txt, which the release builds check),
@@ -117,15 +132,16 @@ _VERSION = re.compile(r"^\S+ (\d+)\.(\d+)\.(\d+) ")
 
 def models() -> tuple[str, ...]:
     """The DeepVariant models wgse-deepvariant is qualified for: WGS, and on
-    Linux ONT_R104 too (#739: its calls match Google's image on HG002 ONT).
-    The Mac's Metal call_variants and the Windows build haven't been checked
-    on ONT examples."""
-    return ("WGS",) if native_only() else tuple(WEIGHTS_SHA256)
+    Linux x86-64 ONT_R104 too (#739: its calls match Google's image on HG002
+    ONT). The Mac's Metal call_variants and the Linux ARM64 and Windows builds
+    haven't been checked against it on ONT examples."""
+    return ("WGS",) if native_only() or is_linux_arm64() else tuple(WEIGHTS_SHA256)
 
 
 def native_only() -> bool:
     """Whether wgse-deepvariant is the only DeepVariant for this system:
-    Google's image needs an x86-64 Linux Docker engine."""
+    Google's image needs an x86-64 Linux Docker engine. Linux ARM64 has a
+    locally built image (docs/deepvariant-arm64.md)."""
     return sys.platform in ("darwin", "win32")
 
 
@@ -150,6 +166,8 @@ def refuse_pacbio(platform: str | None, *, custom_checkpoint: bool = False) -> N
 
 
 def install_hint() -> str:
+    if is_linux_arm64():
+        return LINUX_ARM64_INSTALL_HINT
     return WINDOWS_INSTALL_HINT if sys.platform == "win32" else INSTALL_HINT
 
 
@@ -209,7 +227,7 @@ def default_batch_size() -> int:
 
 def installed() -> str | None:
     """wgse-deepvariant's path when it's on PATH of an Apple Silicon Mac, a
-    Windows x64 or a Linux x86-64 computer (with deepvariant_weights set), or
+    Windows x64 or a Linux computer (with deepvariant_weights set), or
     there in its Pixi environment, and the deepvariant_native setting doesn't
     turn it off."""
     setting = str(settings.get(ENGINE_SETTING) or "auto").lower()
@@ -224,8 +242,8 @@ def installed() -> str | None:
         return None
     if sys.platform != "darwin" and (
         not (sys.platform.startswith("linux") or sys.platform == "win32")
-        or platform.machine().lower() not in {"x86_64", "amd64"}
-        # Linux has Google's image and Parabricks: without the weights set,
+        or not (platform.machine().lower() in {"x86_64", "amd64"} or is_linux_arm64())
+        # Linux has a Docker image (and Parabricks): without the weights set,
         # an installed build isn't chosen.
         or not (native_only() or settings.get(WEIGHTS_SETTING))
     ):
@@ -299,7 +317,11 @@ def require(
     ``weights``: the reads may choose another model); refuses an older build
     or weights that are missing or not the published ones."""
     version, lines = _probe(path)
-    minimum = MINIMUM_VERSION[sys.platform if native_only() else "linux"]
+    minimum = (
+        LINUX_ARM64_MINIMUM_VERSION
+        if is_linux_arm64()
+        else MINIMUM_VERSION[sys.platform if native_only() else "linux"]
+    )
     if version < minimum:
         raise WGSExtractError(
             f"{BINARY} {'.'.join(map(str, version))} is too old; "

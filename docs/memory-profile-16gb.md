@@ -55,9 +55,9 @@ whole reference, another 2.89 GiB here.
 For calling we supplied the same autosomal `--region` in both runs. There
 are no X or Y reads for sex inference. An explicit region uses one stream.
 On indexed whole genomes [bcftools](variants.md#bcftools-calling-and-consensus)
-can run contigs in parallel: allow 1 GiB per active worker plus 256 MiB.
-Four workers budget 4.25 GiB; eight already budget 8.25 GiB. Use
-`--no-parallel` or `-t 1` if needed. The earlier [35× M1 run](apple-silicon-16gb.md)
+can run contigs in parallel. The table used a flat 1 GiB per worker; the
+budget now [follows contig size](#bcftools-workers-and-contig-size), and
+calling runs as many workers as fit the available RAM. The earlier [35× M1 run](apple-silicon-16gb.md)
 peaked at 0.514 GiB for SNPs in 27.04 min and 0.305 GiB for indels in
 31.16 min (largest process). We compared ordered records without headers
 across settings and hosts: all 521,904 sorted alignments, 2,877 SNPs and
@@ -75,6 +75,83 @@ records on sequences missing from hs38 and no sample records. All 2,879
 annotated VCF records matched across hosts and settings. We ran
 `report make --input` on the slice with `--results` pointing at the run
 folders. A report with more completed analyses can use more memory.
+
+## Sort under memory pressure
+
+On Linux ARM64, we ran `reads sort --threads 2 --memory auto` with locked
+samtools 1.25 under a 1,536 MiB cgroup v2 cap with swap disabled. The input
+was an already coordinate-sorted 210 MiB slice of the public
+[HG002 NovaSeq 30× BAM](https://storage.googleapis.com/brain-genomics-public/research/sequencing/grch38/bam/novaseq/wgs_pcr_free/30x/HG002.novaseq.pcr-free.30x.dedup.grch38.bam):
+`chr20:30000000-40000000`, excluding secondary and supplementary records
+(`samtools view -b -F 0x900`). To simulate a busy machine, a second process
+held 1,100 MiB of anonymous memory in the same cgroup.
+
+| Budget | Memory held by second process | `-m` per thread | Sort RSS / tree RSS (MiB) | Result |
+| --- | ---: | ---: | ---: | --- |
+| Before ([`c01ce5d61`](https://github.com/WGSExtract/wgsextract-cli/commit/c01ce5d613fb6d1262a455fbe00f54c8b9cca22f)) | 1,100 MiB | 192M | ≥372 / ≥426 | Killed at the cap (exit 137) |
+| Before | 0 MiB | 192M | 445 / 489 | 10.16 s |
+| Available-RAM budget | 1,100 MiB | 34M | 167 / 213 | 11.19 s, no OOM events |
+
+The RSS values sample the sort process and the command tree every 20 ms,
+excluding the second process. The killed run reports the last observed
+peaks. Both successful runs produced the same 2,987,055 ordered records and
+headers, excluding the new `@PG` line that records the command and paths.
+This tests sorting under memory pressure, not whole-genome throughput.
+
+## bcftools workers and contig size
+
+**With 8–10 GiB free:** eight workers budget 3.7 GiB on hs38. Calling starts
+fewer workers when less is free, down to one stream. The calls are the same.
+
+On 2026-12-26 we measured `bcftools mpileup | bcftools call` on ARM Linux
+with bcftools 1.25 and the full hs38 FASTA. The input was a 1% slice of
+the public [HG002 NovaSeq 30× BAM](https://storage.googleapis.com/brain-genomics-public/research/sequencing/grch38/bam/novaseq/wgs_pcr_free/30x/HG002.novaseq.pcr-free.30x.dedup.grch38.bam):
+1.2 Mb of each autosome and chrX, 1 Mb of chrY, all of chrM, and four 100 kb
+windows in satellite repeats. The chr16 window is in a reference gap and has
+no reads. The slice has 11,278,690 records. We removed the
+ALT contigs that hs38 lacks, and reads with mates on them. For ONT we called
+1 Mb of the [chr20:10–15 Mb slice](data/ont_hg002_manifest.json) at about 54×.
+
+`mpileup` keeps the whole sequence of its contig in RAM, one byte per base.
+The rest of the pipeline adds little, even in the satellite windows. We
+sampled the proportional set size (PSS) of the process tree every 50 ms,
+which counts shared pages once but can miss short peaks.
+
+| One pipeline | Sequence (MiB) | Peak PSS (MiB) | Beyond the sequence (MiB) |
+| --- | ---: | ---: | ---: |
+| chr1, SNPs or indels, with or without BAQ | 237 | 286–289 | 49–52 |
+| chr2 | 231 | 280–281 | 49–50 |
+| chr7 | 152 | 201–203 | 49–51 |
+| chr20 | 61 | 111–113 | 50–52 |
+| chr21 | 45 | 95–96 | 51 |
+| chrM | <1 | 50–51 | 50–51 |
+| chr1, chr2 and chr3 in one stream | 468 for the largest two | 519 | 51 |
+| chr20, ONT, with or without BAQ | 61 | 196–199 | 135–138 |
+| chr1, microarray markers | 237 | 292 | 55 |
+
+One stream keeps the previous contig too. The budget is 256 MiB per worker
+plus the sequences of the largest contigs that can run together (always at
+least two), plus 256 MiB for the CLI. The margin covers mimalloc, which used
+[up to 54 MiB more per process](hardware.md#bcftools-with-mimalloc), and other long reads.
+Without a reference index the budget stays at 1 GiB per worker.
+
+We then ran `call small` on the slice with `-t 8` under Linux memory caps:
+
+| Version and cap | Workers | Budget (GiB) | Peak PSS (GiB) | SNP wall (s) | Indel wall (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before, 2.4 GiB | 8 | 8.25, warned | 1.92 | 17.0 | 15.4 |
+| Now, 4 GiB | 8 | 3.69 | 1.93 | 15.0 | 13.7 |
+| Now, 2.4 GiB | 4 | 2.07 | 1.09 | 20.4 | 19.6 |
+| Before, 1.2 GiB | 8 | 8.25, warned | Killed, out of memory | – | – |
+| Now, 1.2 GiB | 1 | 0.96 | 0.55 | 57.1 | not run |
+
+Peaks are for SNPs. All completed runs, and one-thread controls, wrote the
+same 44,613 SNP or 8,676 indel records. The gVCF's 250,244 records also
+matched between eight and four workers. These are single runs on a shared
+computer. Memory follows contig size and not the number of reads, and the
+earlier 35× whole-genome run (0.514 GiB in its largest process) agrees with
+the one-stream row, but we have not repeated a whole genome with parallel
+workers.
 
 ## CPU alignment in stages on ARM Linux
 
@@ -255,9 +332,26 @@ and keeps the stock allowances for mapping, sorting and duplicate marking.
 The duplicate table grows with the number of read pairs. For example,
 given 300 million 151 bp pairs, hs38, two mapper and sort threads, and
 256 MiB per sort thread, the CLI estimates 17.29 GiB for compact versus
-21.98 GiB for stock. Both include 5.31 GiB for samblaster. These are
-planning estimates, not measured peaks. The aligner-only tests below
-do not establish that the 30× BAM pipeline fits on a 16 GB computer.
+21.98 GiB for stock. Both include 5.31 GiB for samblaster. Mapping first,
+then marking duplicates and sorting, lowers the compact estimate to
+11.67 GiB, set by mapping. The CLI does this when only that plan fits.
+These are planning estimates, not measured peaks. A 30× genome therefore
+needs about 12 GiB free; with 8–10 GiB free the CLI still doesn't choose
+compact. The mapping estimate allows 2.7 GiB of extra memory that grows with
+the read count, taken from a direct BWA run. Whether compact mapping needs it
+hasn't been measured on a 30× genome.
+
+We ran `reads align` this way on Linux ARM64 and compared it with stock
+bwa-mem3 piped straight into samblaster and `samtools sort`. Each lease had
+a hard memory cap and no swap. All ordered records, tags and duplicate flags
+matched. Tree RSS is the peak for all processes together, sampled every 50 ms.
+
+| Input, mapper threads | Memory cap | Compact in stages: tree RSS, wall | Stock direct: tree RSS, wall | Records |
+| --- | --- | --- | --- | --- |
+| chr1–3, 8 | 5.66 GiB | 2.49 GiB, 12.8 s | 3.79 GiB, 12.2 s | 1,000,963 |
+| chr20, 4 | 5 GiB | 0.84 GiB, 5.4 s | 0.99 GiB, 3.6 s | 228,844 |
+
+These are single runs on a shared host, so the times are only a rough guide.
 
 These are **aligner-only** measurements from the prototype on hs38,
 5M public HG002 pairs, `mem --compat=bwa-mem -K 100000000`. All completed
@@ -288,6 +382,54 @@ for stock and 1.696 s for compact; median peak RSS was 946 and 846 MiB,
 respectively. All six runs matched all 228,844 ordered SAM records,
 excluding `@PG`. The host was shared and this test used a small index,
 so those timings do not predict the cost on whole hs38.
+
+### Compact pipeline through BAM and index
+
+On Linux ARM64 we ran both the staged and direct alignment workers at
+`e6d110003`, with compact bwa-mem3 0.16.0 in both paths. We used the public
+[benchmark inputs](https://github.com/WGSExtract/wgsextract-cli/blob/e6d110003bd1c7388a5ed40271f5147393eeee57/native/bench/data.tsv),
+four mapper and sort threads, `--compat=bwa-mem -K 100000000` and 64 MiB
+per sort thread. We checked the compressed inputs and the four index files
+against the published SHA-256 pins. All cgroups disabled swap. We invoked
+the workers directly to measure the same pipelines independently of the
+CLI's memory selection.
+
+On full hs38, both paths finished on the first 50,000 pairs under exact
+8 and 10 GiB cgroup limits, with no cap hits, OOM kills or swap. The host
+also admitted a 200,000-pair run at 7 GiB. It did not admit the 200,000- or
+5-million-pair inputs for the requested limits during this test.
+
+Each cell gives peak RSS in MiB, then wall time in seconds. Tree RSS sums
+the worker and its children every 50 ms. Tool spans report the first to
+last sample and overlap during marking and sorting. Totals include checkpoint
+checks and publishing the BAM and index, not decoding for comparison. These
+are single runs on a shared host.
+
+| Step | 50k pairs, 8 GiB | 50k pairs, 10 GiB | 200k pairs, 7 GiB |
+| --- | ---: | ---: | ---: |
+| Map and write raw BAM (tree) | 5,594 / 7.26 | 5,589 / 6.94 | 6,180 / 9.85 |
+| Decode, mark duplicates and sort chunks (tree) | 152 / 0.54 | 152 / 0.56 | 148 / 1.62 |
+| Samblaster (tool span) | 5.3 / 0.34 | 5.7 / 0.33 | 8.8 / 1.41 |
+| Samtools chunk sort (tool span) | 46.2 / 0.23 | 45.8 / 0.28 | 46.2 / 1.30 |
+| Merge chunks, encode BAM and write index (tree) | 126 / 0.34 | 122 / 0.31 | 135 / 0.82 |
+| Staged total (tree) | 5,594 / 8.24 | 5,589 / 7.88 | 6,180 / 12.35 |
+| Direct total (tree) | 5,641 / 7.69 | 5,627 / 7.41 | 6,345 / 11.35 |
+
+Peak cgroup memory, including file cache, was 6,648 and 6,549 MiB across
+the 8 and 10 GiB comparisons. The 7 GiB run reached its cap during mapping
+but did not swap or hit OOM. Output and scratch space peaked at 21 MiB staged
+and 12 MiB direct for 50k pairs, and at 79 and 39 MiB for 200k pairs.
+Ordered decoded SAM checksums, excluding only `@PG`, matched the direct
+path: all 100,597 records and 4,288 duplicate flags for 50k pairs, and
+402,466 records and 20,606 duplicate flags for 200k pairs. In an earlier
+4 GiB chr1–3 smoke test, a restart after saving the raw checkpoint skipped
+mapping and matched all 1,000,963 records from the uninterrupted paths.
+
+The CLI budgets 9.46 GiB staged for both slices and 9.46–9.47 GiB direct.
+The staged estimate takes the higher of the mapping estimate and the
+1.06–1.07 GiB mark-and-sort estimate. Mapping set the measured peak but did
+not fill a 100-million-base batch. These tests do not justify lowering the
+full-batch allowance or establish 30× fit.
 
 ## Other callers and annotation
 
@@ -324,8 +466,9 @@ dosages and probabilities.
 **On Linux ARM64, batch 128 gave the same calls as the default 256 with about
 40% less inference memory, on a quiet and on a busy computer.** This is the
 experimental [native CPU package](../native/deepvariant/README.md#linux-arm64-cpu-package),
-which you run directly: `call small` on Linux ARM64 uses the
-[DeepVariant image](deepvariant-arm64.md) instead. We kept every default.
+run directly. `call small` uses it when it is
+[set up](deepvariant-arm64.md#native-build-without-docker), and the
+DeepVariant image otherwise. We kept every default.
 
 On 2026-12-26 we ran a source build of native DeepVariant 0.4.2 (WGS 1.10.0,
 FP32, ONNX Runtime 1.31.0) on a 16 GB, 18-core Snapdragon laptop, with the
@@ -392,8 +535,8 @@ and 256 only, so check the calls at 128 before relying on them.
 
 The 3 GiB jobs could not cover GATK's 6 GiB
 worker budget, DeepVariant or Clair3. The
-Linux account lacked Docker access, and the development build of native
-ARM Linux DeepVariant is not a selectable engine at this revision.
+Linux account lacked Docker access, and `call small` couldn't select the
+native Linux ARM64 DeepVariant build at the time.
 ClinVar measurements do not predict VEP use. The later
 [full vep-rs comparison](vep-engines.md#building-the-full-grch38-cache-with-8-gib-free)
 used separate 8 and 10 GiB limits.

@@ -56,6 +56,9 @@ pixi exec --spec rattler-build==0.77.0 -- rattler-build build \
   --output-dir out/conda
 ```
 
+The build starts one compiler per core. If memory is short, set
+`CPU_COUNT=2` in front of the command.
+
 After fetching the pinned sources, the recipe builds without network
 access or a CUDA toolchain. It runs the record comparison before
 packaging and checks the installed executable afterwards. The package

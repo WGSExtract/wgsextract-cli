@@ -146,7 +146,8 @@ markers. Weekly tests compare HG00096 with its Omni chip;
 [microarray benchmarks](microarray-benchmarks.md) cover all layouts against
 independent public chips, per-chromosome concordance/call rate and CPU,
 wall time, memory and export-byte parity. With `--threads` above 1,
-chromosomes run in parallel by default; sites deeper than 255 reads are
+chromosomes run in parallel by default, as many at once as the available
+RAM holds; sites deeper than 255 reads are
 recalled in one stream for exact single-stream calls. `--no-parallel`
 keeps one stream.
 

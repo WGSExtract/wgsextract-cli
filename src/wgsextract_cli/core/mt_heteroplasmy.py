@@ -280,35 +280,24 @@ def junction_depth_summary(
 ) -> dict[str, float]:
     """Compare read depth near the linear chrM ends (positions ``1..flank``
     and ``length-flank+1..length``) against the interior, detecting drop-off
-    from circular-origin reads when no shifted mtDNA reference was used."""
-    if length <= 0:
-        return {
-            "junction_median_depth": 0.0,
-            "interior_median_depth": 0.0,
-            "junction_depth_ratio": 1.0,
-        }
+    from circular-origin reads when no shifted mtDNA reference was used.
+    ``junction_median_depth`` pools both ends, so a drop at one can hide in it."""
     edge = min(flank, length // 4)
     if edge <= 0:
         med = depth_summary(reads, length)["median_depth"]
         return {
             "junction_median_depth": med,
+            "start_median_depth": med,
+            "end_median_depth": med,
             "interior_median_depth": med,
-            "junction_depth_ratio": 1.0,
         }
-    junction_depths = [
-        reads[p].depth if p in reads else 0
-        for p in (*range(1, edge + 1), *range(length - edge + 1, length + 1))
-    ]
-    interior_depths = [
-        reads[p].depth if p in reads else 0 for p in range(edge + 1, length - edge + 1)
-    ]
-    junction_med = float(statistics.median(junction_depths))
-    interior_med = float(statistics.median(interior_depths)) if interior_depths else 0.0
-    ratio = junction_med / interior_med if interior_med > 0 else 1.0
+    depths = [reads[p].depth if p in reads else 0 for p in range(1, length + 1)]
+    start, interior, end = depths[:edge], depths[edge:-edge], depths[-edge:]
     return {
-        "junction_median_depth": junction_med,
-        "interior_median_depth": interior_med,
-        "junction_depth_ratio": ratio,
+        "junction_median_depth": float(statistics.median(start + end)),
+        "start_median_depth": float(statistics.median(start)),
+        "end_median_depth": float(statistics.median(end)),
+        "interior_median_depth": float(statistics.median(interior)),
     }
 
 

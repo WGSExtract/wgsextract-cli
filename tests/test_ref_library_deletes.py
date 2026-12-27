@@ -8,12 +8,17 @@ from pathlib import Path
 
 import pytest
 
-from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
+from tests.bootstrap_fixtures import (
+    fake_bootstrap_downloads as fake_bootstrap_downloads,
+)
 from tests.cli_helpers import run_wgsextract
 from tests.http_server import serving
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.ref.library_status import ref_status_values
+from wgsextract_cli.core import ancestry_reference
+from wgsextract_cli.core.cytobands import cytoband_path
+from wgsextract_cli.core.gene_map import are_gene_maps_installed
 from wgsextract_cli.core.ref_library.removal import remove_genome
 from wgsextract_cli.core.utils import UsageError
 
@@ -163,7 +168,7 @@ def test_annotation_resource_delete_removes_files_and_indexes(
 
 
 def test_bootstrap_skips_aadr_and_its_install_and_delete_toggle(
-    tmp_path, monkeypatch, fake_aadr_download
+    tmp_path, monkeypatch, fake_bootstrap_downloads
 ):
     reflib = tmp_path / "reference"
 
@@ -177,8 +182,13 @@ def test_bootstrap_skips_aadr_and_its_install_and_delete_toggle(
     )
     api.data.get(api.DataGetParams(dataset="bootstrap", ref=reflib))
     # Bootstrap pre-installs AADR companion panels while keeping them removable.
-    assert (reflib / AADR).read_bytes() == fake_aadr_download
+    assert (reflib / AADR).read_bytes() == fake_bootstrap_downloads
     assert (reflib / AADR_HO).is_file()
+    assert are_gene_maps_installed(str(reflib))
+    assert all(cytoband_path(reflib, build).is_file() for build in ("hg19", "hg38"))
+    assert ancestry_reference.installed(str(reflib))
+    assert ancestry_reference.regions_installed(str(reflib))
+    assert ancestry_reference.painting_installed(str(reflib))
     assert not list(reflib.glob("*.chain*"))
     values = _values(reflib)
     assert values["library.aadrInstalled"] == "true"
@@ -191,7 +201,7 @@ def test_bootstrap_skips_aadr_and_its_install_and_delete_toggle(
     assert values["library.isBootstrapped"] == "true"
 
     run_wgsextract("data", "get", "aadr", "--ref", str(reflib))
-    assert (reflib / AADR).read_bytes() == fake_aadr_download
+    assert (reflib / AADR).read_bytes() == fake_bootstrap_downloads
     assert (reflib / AADR_HO).is_file()
     assert _values(reflib)["library.aadrInstalled"] == "true"
 

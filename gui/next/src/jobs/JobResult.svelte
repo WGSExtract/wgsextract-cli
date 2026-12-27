@@ -60,6 +60,8 @@
   import { copyUsageText } from "../working-copies.ts";
   import JobCoverage from "../coverage/JobCoverage.svelte";
   import JobRelatedness from "./JobRelatedness.svelte";
+  import JobSharedDna from "./JobSharedDna.svelte";
+  import { sharedDnaOp } from "./shared-dna.ts";
   import { isCoverageOp } from "../coverage/model.ts";
 
   let {
@@ -461,6 +463,9 @@
       {:else if job.result}
         {#if relatedness && job.status === "succeeded"}
           {#key id}<JobRelatedness {job} {api} {people} />{/key}
+        {/if}
+        {#if !demo && !remote() && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && job.op === sharedDnaOp}
+          {#key id}<JobSharedDna {job} {api} {people} />{/key}
         {/if}
         {#if !demo && !remote() && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
           {#key id}<JobCoverage {id} {api} {job} />{/key}

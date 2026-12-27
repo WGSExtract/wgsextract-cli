@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterable
 from importlib.util import resolve_name
 
 
@@ -21,6 +22,25 @@ def _call_argument(call: ast.Call, index: int, keyword: str) -> ast.AST | None:
     if index < len(call.args):
         return call.args[index]
     return next((arg.value for arg in call.keywords if arg.arg == keyword), None)
+
+
+_DEFINITIONS = frozenset({ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef})
+_IMPORTS = frozenset({ast.Import, ast.ImportFrom})
+_PATTERN_BINDINGS = frozenset(
+    {ast.ExceptHandler, ast.MatchAs, ast.MatchStar, ast.MatchMapping}
+)
+_BINDINGS = _DEFINITIONS | _IMPORTS | _PATTERN_BINDINGS | frozenset({ast.Name, ast.arg})
+_NAME_USES = _DEFINITIONS | _PATTERN_BINDINGS | frozenset({ast.Name})
+_REBINDINGS = _IMPORTS | _PATTERN_BINDINGS | frozenset({ast.Name, ast.Attribute})
+
+
+def _nodes_of(nodes: Iterable[ast.AST], kinds: frozenset[type]) -> list[ast.AST]:
+    """The nodes of exactly these classes, in order; ``ast.parse`` makes no subclasses.
+
+    Most nodes match none of a scan's ``isinstance`` branches, so one class
+    lookup each costs far less than trying every branch.
+    """
+    return [node for node in nodes if type(node) in kinds]
 
 
 def _fast_walk_with_parents(
@@ -64,7 +84,7 @@ def _runtime_nodes_and_parents(
     tc_names: set[str] = set()
     typing_names: set[str] = set()
     shadowed: set[str] = set()
-    for node in all_nodes:
+    for node in _nodes_of(all_nodes, _BINDINGS):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 local = alias.asname or alias.name.partition(".")[0]
@@ -361,7 +381,7 @@ def _index_name_uses(
     """Collect shadowed names and all ``ast.Name`` nodes in one O(N) pass."""
     shadowed: set[str] = set()
     by_name: dict[str, list[ast.Name]] = {}
-    for node in nodes:
+    for node in _nodes_of(nodes, _NAME_USES):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             shadowed.add(node.name)
             for arg in (
@@ -499,7 +519,7 @@ def _mutated_or_rebound_names(
     """Collect names rebound, deleted, pattern/except-bound, or attribute-written, plus import counts."""
     rebound: set[str] = set(shadowed)
     import_counts: dict[str, int] = {}
-    for node in nodes:
+    for node in _nodes_of(nodes, _REBINDINGS):
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
             rebound.add(node.id)
         elif isinstance(node, ast.Attribute) and isinstance(

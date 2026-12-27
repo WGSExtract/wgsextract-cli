@@ -290,6 +290,20 @@ pixi run --locked -e dev python -m scripts.check_lineage_trees --online
        --output out/lineage-refresh/yfull
    ```
 
+   To fetch the tree and previous archives during staging, replace `--ytree`,
+   `--previous` and `--previous-positions` with:
+
+   ```sh
+   --online --ytree-revision "$tree_commit" --ytree-sha256 "$tree_zip_sha256" \
+       --license-sha256 "$licence_sha256" --ybrowse-sha256 "$snapshot_sha256"
+   ```
+
+   Use the full commit that last changed `ytree/tree_<version>.zip` at the
+   reported upstream revision, not the tip of a moving branch. Review and
+   hash the committed ZIP and `LICENSE.md` at that commit. The YBrowse CSV
+   stays a local input: record the hash and date when obtaining the reviewed
+   snapshot. If the upstream CSV is empty, there is no fresh input to stage.
+
    The script checks both previous archives against their shipped pins and
    rejects a drop greater than 10% in resolved positions (one per matched SNP
    group before reference filters) or final markers on any build. Investigate
@@ -297,25 +311,39 @@ pixi run --locked -e dev python -m scripts.check_lineage_trees --online
    for an explained drop. The script runs `build_yfull_tree.py` twice and
    compares SHA-256 and size for every output. The new folder contains
    `release/`, candidate `trees.json` and `rights.json`, and `review.json`
-   with marker-count deltas and examples of haplogroup changes. Review
+   with marker-count and haplogroup-count deltas. Review
    reference polarity in the positions build report and verify
    `release/SHA256SUMS` from inside `release/`.
 3. **Stage mtDNA.** PhyloTree 17, its Forensic Update, FamilyTreeDNA Mitotree
    and YFull MTree use upstream Haplogrep ZIPs directly. Review the upstream
-   terms for the release, including PhyloTree's bundled annotations, then
-   download the old pinned ZIP and the new ZIP shown by the online check.
-   Use the published candidate SHA-256:
+   terms at the release tag (`LICENSE`, or `LICENSE.md` for YFull MTree),
+   including PhyloTree's bundled annotations. Record the SHA-256 of the
+   raw licence file you reviewed. Fetch the exact tagged ZIP and its
+   published SHA-256, plus the previous pinned ZIP:
 
    ```sh
    pixi run --locked -e dev python -m scripts.refresh_lineage_trees mitotree-rcrs \
-       --version "$version" --previous "$pinned_zip" --archive "$upstream_zip" \
-       --sha256 "$upstream_sha256" --output out/lineage-refresh/mitotree
+       --online --version "$version" --license-sha256 "$licence_sha256" \
+       --output out/lineage-refresh/mitotree
    ```
 
-   The script checks both ZIPs, records member checksums, and writes a candidate
-   `haplogrep_trees.json` that points directly to upstream. `review.json`
-   counts added and removed haplogroups and changes to their parents or
-   defining variants. The local ZIP is a byte-for-byte copy for testing; do
+   Online staging downloads only public data, sends no sample data, and
+   stops if the release is missing a digest or the licence bytes do not
+   match the reviewed hash. It saves the verified licence in `inputs/` and
+   records its exact URL and hash in `review.json`. For offline staging,
+   replace `--online` and `--license-sha256` with `--previous "$pinned_zip"
+   --archive "$upstream_zip" --sha256 "$upstream_sha256"` after reviewing the
+   terms and downloading both ZIPs yourself.
+
+   The script records member checksums and writes a candidate
+   `haplogrep_trees.json` that points directly to upstream. Both tree
+   reports show added and removed haplogroups, changes to their parents or
+   branch markers, and possible renames. A rename candidate is a removed
+   and added label sharing the same parent and a nonempty marker set
+   unique under that parent in each version (GRCh38 positions and alleles
+   for Y-DNA, defining variants for mtDNA). These are leads for review,
+   not confirmed identities; they still count as both additions and removals.
+   The local ZIP is a byte-for-byte copy for testing; do
    not rebuild or rehost it. Mitotree is CC BY-NC-ND 4.0: non-commercial use
    only, attribution required, no sharing of adapted material. Retain the
    existing notice. Do not add mitoLEAF or any other tree without established

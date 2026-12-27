@@ -44,6 +44,7 @@ function makeFakeApi(overrides: Partial<JobsApi> = {}): JobsApi {
       }),
     coverage: () => Promise.reject(new Error("unused")),
     relatedness: () => Promise.reject(new Error("unused")),
+    sharedDna: () => Promise.reject(new Error("unused")),
     outputs: () => Promise.reject(new Error("unused")),
     provenance: () => Promise.resolve(null),
     reveal: () => Promise.resolve(),

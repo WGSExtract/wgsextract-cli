@@ -1,0 +1,945 @@
+Subject: [PATCH] Verify native intermediate records and per-shard counts (#3087)
+
+--- a/deepvariant/merge_phased_reads.cc
++++ b/deepvariant/merge_phased_reads.cc
+@@ -35,6 +35,7 @@
+ // support Google paths.
+
+ #include "deepvariant/merge_phased_reads.h"
++#include "deepvariant/native/record_count.h"
+
+ #include <array>
+ #include <cstddef>
+@@ -53,6 +54,7 @@
+ #include "absl/strings/numbers.h"
+ #include "absl/strings/str_cat.h"
+ #include "absl/strings/str_format.h"
++#include "absl/strings/str_split.h"
+ #include "absl/strings/string_view.h"
+ #include "absl/types/span.h"
+ #include "re2/re2.h"
+@@ -128,26 +130,23 @@ void Merger::LoadFromFiles(absl::string_view input_pat
+     std::ifstream csv_file;
+     csv_file.open(filename);
+     CHECK(csv_file) << "Cannot open phased reads file " << filename;
++    ::deepvariant::RequireCount(filename);
+     std::string line;
+-    bool is_first_line = true;
++    CHECK(std::getline(csv_file, line) && !csv_file.eof())
++        << "Missing phased reads header in " << filename;
++    uint64_t rows = 0;
+     while (std::getline(csv_file, line)) {
+-      if (is_first_line) {
+-        is_first_line = false;
+-        continue;
+-      }
+-
+-      std::istringstream iss(line);
+-      std::vector<std::string> tokens(5);
+-      int i = 0;
+-      while (std::getline(iss, tokens[i], '\t')) {
+-        i++;
+-      }
++      std::vector<std::string> tokens = absl::StrSplit(line, '\t');
++      int phase, region;
++      CHECK(!csv_file.eof() && tokens.size() == 3 && !tokens[0].empty() &&
++            absl::SimpleAtoi(tokens[1], &phase) &&
++            absl::SimpleAtoi(tokens[2], &region) && region > 0)
++          << "Invalid phased read in " << filename << " at row " << rows + 2;
++      ++rows;
+       int id = UpdateReadsMap(tokens[0]);
+-      int region = std::stoi(tokens[2]);
+-      CHECK_GT(region, 0);
+       unmerged_reads_.push_back({
+           .fragment_name = tokens[0],
+-          .phase = std::stoi(tokens[1]),
++          .phase = phase,
+           .region_order = region,
+           .shard = shard,
+           .id = id,
+@@ -155,6 +154,7 @@ void Merger::LoadFromFiles(absl::string_view input_pat
+     }
+     CHECK(csv_file.eof() && !csv_file.bad())
+         << "Cannot read phased reads file " << filename;
++    ::deepvariant::VerifyCount(filename, rows);
+   }
+   LOG(INFO) << "Total records loaded: " << merged_reads_.size();
+ }
+--- a/deepvariant/native/CMakeLists.txt
++++ b/deepvariant/native/CMakeLists.txt
+@@ -616,6 +616,7 @@ add_executable(wgse_trio_merge_test EXCLUDE_FROM_ALL t
+ add_executable(wgse_phase_switches_test EXCLUDE_FROM_ALL phase_switches_test.cc)
+ target_link_libraries(wgse_phase_switches_test PRIVATE dv_postprocess_lib)
+ add_executable(wgse_trio_merge_test EXCLUDE_FROM_ALL trio_merge_test.cc)
++target_link_libraries(wgse_trio_merge_test PRIVATE dv_tfrecord absl::log absl::check ZLIB::ZLIB)
+ add_executable(wgse_postprocess_merge_fixture EXCLUDE_FROM_ALL postprocess_merge_fixture.cc)
+ target_link_libraries(wgse_postprocess_merge_fixture PRIVATE dv_make_examples_lib)
+ add_executable(wgse_postprocess_fixture EXCLUDE_FROM_ALL postprocess_fixture.cc)
+--- a/deepvariant/native/call_variants_main.cc
++++ b/deepvariant/native/call_variants_main.cc
+@@ -47,6 +47,7 @@
+ #include "deepvariant/native/onnx_inference.h"
+ #endif
+ #include "deepvariant/native/tfrecord.h"
++#include "tensorflow/core/example/example.pb.h"
+ #include "deepvariant/protos/deepvariant.pb.h"
+ #include "third_party/nucleus/protos/struct.pb.h"
+ #include "third_party/nucleus/protos/variants.pb.h"
+@@ -112,139 +113,28 @@ namespace {
+
+ namespace {
+
+-// Parse the tf.train.Example minimal proto to extract features.
+-// We only do minimal wire-level parsing; see tools/conversion/bench.py for
+-// the Python equivalent.
+-struct ExampleFeatures {
+-  std::string image_encoded;   // bytes_list value of "image/encoded"
+-  std::string variant_encoded; // bytes_list value of "variant/encoded"
+-  std::string alt_allele_indices_encoded; // "alt_allele_indices/encoded"
++struct PendingExample {
++  std::string image_encoded;
++  std::string variant_encoded;
++  std::string alt_allele_indices_encoded;
+ };
+-
+-// Read a varint from buf starting at position i. Returns (value, new_i).
+-static uint64_t ReadVarint(const uint8_t* buf, size_t len, size_t& i) {
+-  uint64_t val = 0;
+-  int shift = 0;
+-  while (i < len) {
+-    uint8_t b = buf[i++];
+-    val |= static_cast<uint64_t>(b & 0x7F) << shift;
+-    if (!(b & 0x80)) return val;
+-    shift += 7;
+-  }
+-  return val;  // truncated
+-}
+-
+-// Extract a single bytes value from a BytesList field (wire type 2).
+-// Extracts the first bytes-value from a Feature whose payload is a BytesList.
+-// The input is the raw bytes of a Feature proto (the value side of a
+-// map<string, Feature> entry). The Feature is a oneof — field 1 is BytesList.
+-// BytesList itself has `repeated bytes value = 1;` — each value is a
+-// length-delimited bytes entry. We walk both levels and return the first
+-// value's raw bytes (with no proto framing).
+-static std::string ExtractBytesListFirst(const uint8_t* buf, size_t len) {
+-  size_t i = 0;
+-  while (i < len) {
+-    uint64_t tag = ReadVarint(buf, len, i);
+-    uint32_t field = static_cast<uint32_t>(tag >> 3);
+-    uint32_t wire  = static_cast<uint32_t>(tag & 7);
+-    if (wire != 2) break;  // we only handle length-delimited
+-    uint64_t seg_len = ReadVarint(buf, len, i);
+-    if (i + seg_len > len) break;
+-    if (field == 1) {
+-      // We're inside Feature.bytes_list — recurse one level to read the
+-      // first BytesList.value entry (also a length-delimited bytes field).
+-      const uint8_t* inner = buf + i;
+-      size_t j = 0;
+-      while (j < seg_len) {
+-        uint64_t itag = ReadVarint(inner, seg_len, j);
+-        uint32_t ifield = static_cast<uint32_t>(itag >> 3);
+-        uint32_t iwire  = static_cast<uint32_t>(itag & 7);
+-        if (iwire != 2) break;
+-        uint64_t ilen = ReadVarint(inner, seg_len, j);
+-        if (j + ilen > seg_len) break;
+-        if (ifield == 1) {
+-          return std::string(reinterpret_cast<const char*>(inner + j), ilen);
+-        }
+-        j += ilen;
+-      }
+-      return {};
+-    }
+-    i += seg_len;
+-  }
+-  return {};
+-}
+-
+-// Parse a tf.train.Example wire to extract key fields.
+-// tf.train.Example has one field: features (field=1, wire=2) → Features
+-// Features has one repeated field: feature (field=1, wire=2) → map<string, Feature>
+-// Each map entry: key (field=1), value (field=2).
+-// Feature is a oneof: bytes_list (field=1), float_list (field=2), int64_list (field=3).
+-static ExampleFeatures ParseExample(const std::string& payload) {
+-  ExampleFeatures out;
+-  const uint8_t* buf = reinterpret_cast<const uint8_t*>(payload.data());
+-  size_t n = payload.size();
+-  size_t i = 0;
+-
+-  // Walk top-level Example proto.
+-  while (i < n) {
+-    uint64_t tag = ReadVarint(buf, n, i);
+-    uint32_t wire = tag & 7;
+-    if (wire != 2) { break; }
+-    uint64_t seg_len = ReadVarint(buf, n, i);
+-    if (i + seg_len > n) break;
+-    // field 1 = Features
+-    // Walk the Features proto.
+-    const uint8_t* feat_buf = buf + i;
+-    size_t feat_len = seg_len;
+-    i += seg_len;
+
+-    size_t fi = 0;
+-    while (fi < feat_len) {
+-      uint64_t ftag = ReadVarint(feat_buf, feat_len, fi);
+-      uint32_t fwire = ftag & 7;
+-      if (fwire != 2) break;
+-      uint64_t entry_len = ReadVarint(feat_buf, feat_len, fi);
+-      if (fi + entry_len > feat_len) break;
+-      const uint8_t* entry = feat_buf + fi;
+-      fi += entry_len;
+-
+-      // Parse map entry: key (field=1), value (field=2).
+-      std::string key;
+-      std::string value_bytes;
+-      size_t ei = 0;
+-      while (ei < entry_len) {
+-        uint64_t etag = ReadVarint(entry, entry_len, ei);
+-        uint32_t ewire = etag & 7;
+-        uint32_t efd   = etag >> 3;
+-        if (ewire != 2) { break; }
+-        uint64_t elen = ReadVarint(entry, entry_len, ei);
+-        if (ei + elen > entry_len) break;
+-        if (efd == 1) {
+-          key.assign(reinterpret_cast<const char*>(entry + ei), elen);
+-        } else if (efd == 2) {
+-          // Feature oneof; field=1 = BytesList
+-          value_bytes.assign(reinterpret_cast<const char*>(entry + ei), elen);
+-        }
+-        ei += elen;
+-      }
+-
+-      if (key == "image/encoded" || key == "image") {
+-        // BytesList → first value
+-        out.image_encoded = ExtractBytesListFirst(
+-            reinterpret_cast<const uint8_t*>(value_bytes.data()),
+-            value_bytes.size());
+-      } else if (key == "variant/encoded") {
+-        out.variant_encoded = ExtractBytesListFirst(
+-            reinterpret_cast<const uint8_t*>(value_bytes.data()),
+-            value_bytes.size());
+-      } else if (key == "alt_allele_indices/encoded") {
+-        out.alt_allele_indices_encoded = ExtractBytesListFirst(
+-            reinterpret_cast<const uint8_t*>(value_bytes.data()),
+-            value_bytes.size());
+-      }
+-    }
+-  }
+-  return out;
++// Use the generated Example parser: a partial map must not look like a
++// successful decode just because the image came before the damaged field.
++static PendingExample ParseExample(const std::string& payload,
++                                   const std::string& path) {
++  tensorflow::Example example;
++  CHECK(example.ParseFromString(payload)) << "Invalid Example in " << path;
++  auto& features = *example.mutable_features()->mutable_feature();
++  auto take = [&](const std::string& key) {
++    auto it = features.find(key);
++    CHECK(it != features.end() && it->second.bytes_list().value_size() > 0 &&
++          !it->second.bytes_list().value(0).empty())
++        << "Missing Example feature " << key << " in " << path;
++    return std::move(*it->second.mutable_bytes_list()->mutable_value(0));
++  };
++  return {take(features.find("image/encoded") != features.end() ? "image/encoded" : "image"),
++          take("variant/encoded"), take("alt_allele_indices/encoded")};
+ }
+
+ #if defined(__APPLE__)
+@@ -476,10 +366,6 @@ int RunCallVariants(int argc, char** argv) {
+   int64_t total_examples = 0;
+   int64_t total_batches  = 0;
+
+-  struct PendingExample {
+-    ExampleFeatures features;
+-    std::string raw_payload;  // original Example bytes (for passthrough fields)
+-  };
+   std::vector<PendingExample> batch;
+   batch.reserve(batch_size);
+
+@@ -508,7 +394,7 @@ int RunCallVariants(int argc, char** argv) {
+ #if defined(__APPLE__)
+     DV_SIGNPOST_INTERVAL_BEGIN(Normalize, "");
+     for (int i = 0; i < n; ++i) {
+-      const std::string& img = batch[i].features.image_encoded;
++      const std::string& img = batch[i].image_encoded;
+       if (static_cast<int64_t>(img.size()) != elem) {
+         // Try float32 layout (some variants store floats directly).
+         if (static_cast<int64_t>(img.size()) == elem * 4) {
+@@ -566,7 +452,7 @@ int RunCallVariants(int argc, char** argv) {
+     DV_SIGNPOST_INTERVAL_END(Normalize);
+ #else
+     for (int i = 0; i < n; ++i) {
+-      const std::string& img = batch[i].features.image_encoded;
++      const std::string& img = batch[i].image_encoded;
+       if (static_cast<int64_t>(img.size()) != elem) {
+         LOG(ERROR) << "Unexpected image size " << img.size() << " (expected "
+                    << elem << ": is --input_height/width/channels the "
+@@ -707,14 +593,10 @@ int RunCallVariants(int argc, char** argv) {
+     // Write one CallVariantsOutput per example.
+     for (int i = 0; i < n; ++i) {
+       learning::genomics::deepvariant::CallVariantsOutput cvo;
+-      if (!batch[i].features.variant_encoded.empty()) {
+-        cvo.mutable_variant()->ParseFromString(
+-            batch[i].features.variant_encoded);
+-      }
+-      if (!batch[i].features.alt_allele_indices_encoded.empty()) {
+-        cvo.mutable_alt_allele_indices()->ParseFromString(
+-            batch[i].features.alt_allele_indices_encoded);
+-      }
++      CHECK(cvo.mutable_variant()->ParseFromString(batch[i].variant_encoded) &&
++            cvo.mutable_alt_allele_indices()->ParseFromString(
++                batch[i].alt_allele_indices_encoded))
++          << "Invalid encoded variant or allele indices in " << examples_path;
+       for (int k = 0; k < K; ++k) {
+         cvo.add_genotype_probabilities(probs[i * K + k]);
+       }
+@@ -766,9 +648,7 @@ int RunCallVariants(int argc, char** argv) {
+
+   std::thread reader_thread([&]() {
+     while (!reader_stop.load() && reader->GetNext()) {
+-      PendingExample pe;
+-      pe.raw_payload = reader->record();
+-      pe.features    = ParseExample(pe.raw_payload);
++      auto pe = ParseExample(reader->record(), examples_path);
+       std::unique_lock<std::mutex> lk(rq_mu);
+       rq_nonfull.wait(lk, [&] {
+         return read_queue.size() < kReadQueueDepth || reader_stop.load();
+@@ -841,6 +721,8 @@ int RunCallVariants(int argc, char** argv) {
+   }
+
+   reader->Close();
++  CHECK_EQ(reader->records_read(), writer->records_written())
++      << "Example/call count mismatch for " << examples_path << " -> " << outfile_path;
+   if (!writer->Close()) {
+     LOG(ERROR) << "Cannot close CVO output: " << outfile_path;
+     return 1;
+--- a/deepvariant/native/cli.cc
++++ b/deepvariant/native/cli.cc
+@@ -1,4 +1,5 @@
+ #include "deepvariant/native/cli.h"
++#include "deepvariant/native/record_count.h"
+ #include "deepvariant/native/trio_cvo_merge.h"
+ #if !defined(__APPLE__)
+ #include "deepvariant/native/onnx_inference.h"
+@@ -64,6 +65,16 @@ ABSL_FLAG(std::string, small_model_path, "",
+ ABSL_FLAG(std::string, small_model_path, "",
+           "Path to small_model .mlpackage. Empty = no small-model first-pass; "
+           "every candidate goes through the big InceptionV3.");
++
++ABSL_FLAG(bool, allow_missing_record_counts, false,
++          "call_variants, postprocess_variants: accept intermediate files "
++          "that have no hidden .wgse-count file, because an older version "
++          "wrote them. Lost records at the end of such a file cannot be "
++          "detected.")
++    .OnUpdate([] {
++      deepvariant::allow_missing_record_counts =
++          absl::GetFlag(FLAGS_allow_missing_record_counts);
++    });
+
+ // Flags owned by the subcommand .cc files — declared here for use by RunAll.
+ ABSL_DECLARE_FLAG(std::string, reads);
+@@ -958,8 +969,17 @@ static void ApplySomaticModelFlags(const std::string&
+   }
+ }
+
++// A whole pipeline reads only the intermediates it has just written.
++static bool RefuseMissingCounts() {
++  if (!allow_missing_record_counts) return false;
++  LOG(ERROR) << "--allow_missing_record_counts=true is only for a separate "
++                "call_variants or postprocess_variants on older files.";
++  return true;
++}
++
+ int RunAll(int argc, char** argv) {
+   absl::ParseCommandLine(argc, argv);
++  if (RefuseMissingCounts()) return 1;
+
+   // Trio mode: --reads_parent1 set → dispatch the 3-sample pipeline.
+   if (!absl::GetFlag(FLAGS_reads_parent1).empty()) {
+@@ -1232,6 +1252,7 @@ int RunAllTrio(int argc, char** argv) {
+ // ──────────────────────────────────────────────────────────────────────
+ int RunAllTrio(int argc, char** argv) {
+   absl::ParseCommandLine(argc, argv);
++  if (RefuseMissingCounts()) return 1;
+   if (absl::GetFlag(FLAGS_dry_run)) {
+     LOG(ERROR) << "--dry_run=true is for single-sample runs only, not trio.";
+     return 1;
+@@ -1531,7 +1552,7 @@ int RunAllTrio(int argc, char** argv) {
+         }
+       }
+       merge_inputs.push_back(p.cvo_path);
+-      if (!MergeTrioCvoFiles(merge_inputs, p.merged_cvo_path)) {
++      if (!MergeCvoFiles(merge_inputs, p.merged_cvo_path)) {
+         LOG(ERROR) << "Cannot merge trio CVO files into " << p.merged_cvo_path;
+         return 1;
+       }
+@@ -1569,6 +1590,7 @@ int RunAllSomatic(int argc, char** argv) {
+ // ──────────────────────────────────────────────────────────────────────
+ int RunAllSomatic(int argc, char** argv) {
+   absl::ParseCommandLine(argc, argv);
++  if (RefuseMissingCounts()) return 1;
+   if (absl::GetFlag(FLAGS_dry_run)) {
+     LOG(ERROR) << "--dry_run=true is for single-sample runs only, not somatic.";
+     return 1;
+@@ -1741,19 +1763,10 @@ int RunAllSomatic(int argc, char** argv) {
+   // ── Stage 2.5: merge small_cvo into cvo (if SM was used). ──
+   LOG(INFO) << "Somatic Stage 2.5: merge → " << merged_cvo_path;
+   {
+-    std::vector<std::string> cmd = {
+-        "/bin/sh", "-c",
+-        absl::StrCat("cat ", cvo_path, " > ", merged_cvo_path)};
+-    if (!sm_path.empty()) {
+-      // Pre-pend small_cvo records.
+-      cmd[2] = absl::StrCat(
+-          "cat ",
+-          n_threads > 1 ? absl::StrCat(tmp_dir, "/small_cvo_tumor.tfrecord-*")
+-                        : small_cvo_pattern,
+-          " ", cvo_path, " > ", merged_cvo_path);
+-    }
+-    int rc = std::system(cmd[2].c_str());
+-    if (rc != 0) {
++    std::vector<std::string> inputs;
++    if (!sm_path.empty()) inputs = ExpandShards(small_cvo_pattern);
++    inputs.push_back(cvo_path);
++    if (!MergeCvoFiles(inputs, merged_cvo_path)) {
+       LOG(ERROR) << "Somatic: merge step failed";
+       return 1;
+     }
+@@ -1799,6 +1812,7 @@ int RunAllPangenome(int argc, char** argv) {
+ // ──────────────────────────────────────────────────────────────────────
+ int RunAllPangenome(int argc, char** argv) {
+   absl::ParseCommandLine(argc, argv);
++  if (RefuseMissingCounts()) return 1;
+   if (absl::GetFlag(FLAGS_dry_run)) {
+     LOG(ERROR) << "--dry_run=true is for single-sample runs only, not pangenome.";
+     return 1;
+@@ -1958,18 +1972,10 @@ int RunAllPangenome(int argc, char** argv) {
+   // ── Stage 2.5: merge small_cvo into cvo. ──
+   LOG(INFO) << "Pangenome Stage 2.5: merge → " << merged_cvo_path;
+   {
+-    std::vector<std::string> cmd = {
+-        "/bin/sh", "-c",
+-        absl::StrCat("cat ", cvo_path, " > ", merged_cvo_path)};
+-    if (!sm_path.empty()) {
+-      cmd[2] = absl::StrCat(
+-          "cat ",
+-          n_threads > 1 ? absl::StrCat(tmp_dir, "/small_cvo_reads.tfrecord-*")
+-                        : small_cvo_pattern,
+-          " ", cvo_path, " > ", merged_cvo_path);
+-    }
+-    int rc = std::system(cmd[2].c_str());
+-    if (rc != 0) {
++    std::vector<std::string> inputs;
++    if (!sm_path.empty()) inputs = ExpandShards(small_cvo_pattern);
++    inputs.push_back(cvo_path);
++    if (!MergeCvoFiles(inputs, merged_cvo_path)) {
+       LOG(ERROR) << "Pangenome: merge step failed";
+       return 1;
+     }
+--- a/deepvariant/native/make_examples_main.cc
++++ b/deepvariant/native/make_examples_main.cc
+@@ -36,6 +36,7 @@
+ #include "deepvariant/native/small_model_inference.h"
+ #include "deepvariant/native/dv_signpost.h"
+ #include "deepvariant/native/tfrecord.h"
++#include "deepvariant/native/record_count.h"
+ #include "deepvariant/protos/deepvariant.pb.h"
+ #include "deepvariant/protos/realigner.pb.h"
+ #include "deepvariant/variant_calling.h"
+@@ -1505,17 +1506,20 @@ int RunMakeExamples(int argc, char** argv) {
+     region_order_offset += ShardRegions(partitioned, t, num_shards).size();
+   }
+   std::ofstream read_phasing_out;
++  uint64_t phased_rows = 0;
++  std::string phased_path;
+   std::mutex read_phasing_mu;
+   {
+     const std::string spec = absl::GetFlag(FLAGS_output_local_read_phasing);
+     if (!spec.empty()) {
+-      const std::string path = ShardName(spec, task_id);
+-      const auto parent = std::filesystem::path(path).parent_path();
++      phased_path = ShardName(spec, task_id);
++      const auto parent = std::filesystem::path(phased_path).parent_path();
+       std::error_code ec;
+       if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+-      read_phasing_out.open(path);
++      if (!WriteCount(phased_path)) return 1;
++      read_phasing_out.open(phased_path);
+       if (!read_phasing_out) {
+-        LOG(ERROR) << "Cannot write " << path;
++        LOG(ERROR) << "Cannot write " << phased_path;
+         return 1;
+       }
+       read_phasing_out << "fragment_name\tphase\tregion_order\n";
+@@ -2489,6 +2493,7 @@ int RunMakeExamples(int argc, char** argv) {
+               }
+               std::lock_guard<std::mutex> lock(read_phasing_mu);
+               read_phasing_out << lines;
++              phased_rows += std::min(reads_to_phase.size(), phases.size());
+             }
+             if (absl::GetFlag(FLAGS_output_phase_info)) {
+               AddPhasingToCandidates(
+@@ -2701,6 +2706,7 @@ int RunMakeExamples(int argc, char** argv) {
+                  << " failed";
+       return 1;
+     }
++    if (!WriteCount(phased_path, phased_rows)) return 1;
+   }
+
+   // ── Sum per-thread stats ─────────────────────────────────────────────────
+--- a/deepvariant/native/postprocess_main.cc
++++ b/deepvariant/native/postprocess_main.cc
+@@ -33,6 +33,7 @@
+ #include "deepvariant/native/haplotypes.h"
+ #include "deepvariant/native/ploidy.h"
+ #include "deepvariant/native/tfrecord.h"
++#include "deepvariant/native/record_count.h"
+ #include "deepvariant/protos/deepvariant.pb.h"
+ #include "absl/flags/flag.h"
+ #include "absl/flags/parse.h"
+@@ -185,8 +186,8 @@ class PhaseSetStitcher {
+       if (line.empty()) continue;
+       std::vector<std::string> parts = absl::StrSplit(line, '\t');
+       int status = 0;
+-      CHECK(parts.size() == 3 && absl::SimpleAtoi(parts[2], &status))
+-          << "Invalid line in switches file: " << line;
++      CHECK(!in.eof() && parts.size() == 3 && absl::SimpleAtoi(parts[2], &status))
++          << "Invalid line in switches file: " << switches_path;
+       status_[{parts[0], parts[1]}] = status;
+     }
+     CHECK(in.eof() && !in.bad()) << "Cannot read phase switches: " << switches_path;
+@@ -764,7 +765,8 @@ int RunPostprocessVariants(int argc, char** argv) {
+     records_by_contig.erase(contig_name);
+     std::vector<CallVariantsOutput> cvo_list(records.size());
+     for (size_t i = 0; i < records.size(); ++i) {
+-      cvo_list[i].ParseFromString(records[i]);
++      CHECK(cvo_list[i].ParseFromString(records[i]))
++          << "Invalid CallVariantsOutput for " << contig_name;
+     }
+     records = {};
+     std::vector<Variant> contig_variants;
+@@ -1306,6 +1308,7 @@ int RunPostprocessVariants(int argc, char** argv) {
+     CHECK_EQ(var_reader->records_read(), written)
+         << "Incomplete temp variant TFRecord: " << tmp_var_tfrecord;
+     std::remove(tmp_var_tfrecord.c_str());
++    std::filesystem::remove(CountPath(tmp_var_tfrecord));
+     LOG(INFO) << "gVCF written to " << gvcf_outfile;
+   }
+
+--- /dev/null
++++ b/deepvariant/native/record_count.h
+@@ -0,0 +1,80 @@
++#pragma once
++
++#include <cstdint>
++#include <filesystem>
++#include <fstream>
++#include <optional>
++#include <string>
++
++#include "absl/log/check.h"
++#include "absl/log/log.h"
++#include "absl/strings/str_cat.h"
++
++namespace deepvariant {
++
++// Keep metadata out of shard globs such as "examples.tfrecord*".
++inline std::filesystem::path CountPath(const std::string& path) {
++  const std::filesystem::path file(path);
++  return file.parent_path() / ("." + file.filename().string() + ".wgse-count");
++}
++
++// The byte size also catches loss of the gzip envelope on an empty shard.
++inline std::string CountSummary(const std::string& path, uint64_t count) {
++  std::error_code ec;
++  const auto size = std::filesystem::file_size(path, ec);
++  CHECK(!ec) << "Cannot read size of " << path << ": " << ec.message();
++  return absl::StrCat(count, " ", size);
++}
++
++// Invalidate any old count *before* truncating the data. An empty sidecar
++// marks an interrupted write; only a successful close publishes a count.
++inline bool WriteCount(const std::string& path,
++                       std::optional<uint64_t> count = std::nullopt) {
++  std::ofstream out(CountPath(path), std::ios::binary);
++  if (count) out << CountSummary(path, *count) << '\n';
++  out.close();
++  if (!out) LOG(ERROR) << "Cannot write record count for " << path;
++  return out.good();
++}
++
++// --allow_missing_record_counts=true (cli.cc): accept files written before counts
++// existed. Off by default, because losing the count with the last records
++// would otherwise hide the loss.
++inline bool allow_missing_record_counts = false;
++
++// Whether `path` has a count to check. A missing one is an error unless the
++// caller asked to accept older files. Readers call this before the first
++// record, so that a long stage does not run on input it will reject.
++inline bool RequireCount(const std::string& path) {
++  const auto sidecar = CountPath(path);
++  std::error_code ec;
++  if (std::filesystem::symlink_status(sidecar, ec).type() !=
++      std::filesystem::file_type::not_found) {
++    return true;
++  }
++  CHECK(allow_missing_record_counts)
++      << "Missing record count file " << sidecar << " for " << path
++      << ": cannot verify that no records were lost. Copy the hidden "
++         ".wgse-count files together with the data, or rerun the step that "
++         "wrote it. Only for files written before record counts existed, "
++         "pass --allow_missing_record_counts=true.";
++  return false;
++}
++
++inline void VerifyCount(const std::string& path, uint64_t actual) {
++  if (!RequireCount(path)) {
++    LOG(WARNING) << "No record count for " << path
++                 << "; cannot verify completeness of older input";
++    return;
++  }
++  const auto sidecar = CountPath(path);
++  std::ifstream in(sidecar, std::ios::binary);
++  std::string expected;
++  CHECK(std::getline(in, expected) && !in.eof() && in.peek() == EOF &&
++        in.eof() && !in.bad())
++      << "Missing or invalid final record count for " << path;
++  CHECK_EQ(CountSummary(path, actual), expected)
++      << "Record count or size mismatch in " << path << " (records, bytes)";
++}
++
++}  // namespace deepvariant
+--- a/deepvariant/native/tfrecord.cc
++++ b/deepvariant/native/tfrecord.cc
+@@ -2,11 +2,13 @@
+ // See tfrecord.h for the format description.
+
+ #include "deepvariant/native/tfrecord.h"
++#include "deepvariant/native/record_count.h"
+
+ #include <algorithm>
+ #include <cstdint>
+ #include <cstring>
+ #include <fstream>
++#include <limits>
+ #include <string>
+ #include <string_view>
+ #include <vector>
+@@ -79,6 +81,7 @@ struct TFRecordReader::Impl {
+ struct TFRecordReader::Impl {
+   std::vector<std::string> paths;
+   size_t current_index = 0;
++  uint64_t shard_records = 0;
+   gzFile file = nullptr;
+
+   explicit Impl(const std::string& spec) : paths(ExpandShards(spec)) {}
+@@ -87,6 +90,7 @@ struct TFRecordReader::Impl {
+   bool Open(size_t index) {
+     CloseFile();
+     current_index = index;
++    shard_records = 0;
+     file = gzopen(paths[index].c_str(), "rb");
+     if (file) gzbuffer(file, 1 << 20);
+     return file != nullptr;
+@@ -108,7 +112,13 @@ struct TFRecordReader::Impl {
+         LOG(FATAL) << "TFRecord read error in " << paths[current_index]
+                    << ": " << gzerror(file, &err);
+       }
+-      if (r == 0) break;
++      if (r == 0) {
++        int error;
++        gzerror(file, &error);
++        CHECK(gzeof(file) && error == Z_OK)
++            << "Truncated TFRecord stream in " << paths[current_index];
++        break;
++      }
+       got += static_cast<size_t>(r);
+     }
+     return got;
+@@ -122,6 +132,11 @@ std::unique_ptr<TFRecordReader> TFRecordReader::New(
+     const std::string& path, const std::string& /*compression_type*/) {
+   auto impl = std::make_unique<Impl>(path);
+   if (impl->paths.empty() || !impl->Open(0)) return nullptr;
++  for (const auto& shard : impl->paths) {
++    // Opening a missing shard reports its own error.
++    std::error_code ec;
++    if (std::filesystem::exists(shard, ec)) RequireCount(shard);
++  }
+   auto r = std::unique_ptr<TFRecordReader>(new TFRecordReader());
+   r->impl_ = std::move(impl);
+   return r;
+@@ -130,11 +145,18 @@ bool TFRecordReader::GetNext() {
+ bool TFRecordReader::GetNext() {
+   if (!impl_ || !impl_->file) return false;
+   while (true) {
++    const auto& path = impl_->paths[impl_->current_index];
+     char header[12];
+     const size_t got = impl_->Read(header, sizeof(header));
+     if (got == sizeof(header)) {
+       uint64_t length = 0;
+       std::memcpy(&length, header, 8);
++      uint32_t stored;
++      std::memcpy(&stored, header + 8, 4);
++      CHECK_EQ(stored, MaskedCrc32c(header, 8))
++          << "Invalid TFRecord length checksum in " << path << " at offset " << offset_;
++      CHECK_LE(length, std::numeric_limits<int>::max())
++          << "Invalid TFRecord length in " << path << " at offset " << offset_;
+       record_.resize(length);
+       char footer[4];
+       if (impl_->Read(record_.data(), length) != length ||
+@@ -143,6 +165,11 @@ bool TFRecordReader::GetNext() {
+                    << impl_->paths[impl_->current_index] << " at offset "
+                    << offset_;
+       }
++      std::memcpy(&stored, footer, 4);
++      CHECK_EQ(stored, MaskedCrc32c(record_.data(), length))
++          << "Invalid TFRecord payload checksum in " << path << " at offset " << offset_;
++      ++impl_->shard_records;
++      ++records_read_;
+       offset_ += 12 + length + 4;
+       return true;
+     }
+@@ -152,7 +179,11 @@ bool TFRecordReader::GetNext() {
+                  << offset_;
+     }
+     // This shard is exhausted: continue with the next one.
+-    if (impl_->current_index + 1 >= impl_->paths.size()) return false;
++    VerifyCount(path, impl_->shard_records);
++    if (impl_->current_index + 1 >= impl_->paths.size()) {
++      impl_->CloseFile();
++      return false;
++    }
+     if (!impl_->Open(impl_->current_index + 1)) {
+       LOG(FATAL) << "Cannot open TFRecord shard "
+                  << impl_->paths[impl_->current_index];
+@@ -184,6 +215,7 @@ struct TFRecordWriter::Impl {
+ }
+
+ struct TFRecordWriter::Impl {
++  std::string counted_path;
+   gzFile gz = nullptr;  // gzip output; otherwise the raw fd path below.
+   int fd = -1;
+   std::vector<char> buf;
+@@ -299,6 +331,9 @@ std::unique_ptr<TFRecordWriter> TFRecordWriter::New(
+
+ std::unique_ptr<TFRecordWriter> TFRecordWriter::New(
+     const std::string& path, const std::string& compression_type) {
++  std::error_code ec;
++  const bool counted = !std::filesystem::is_character_file(path, ec);
++  if (counted && !WriteCount(path)) return nullptr;
+   std::unique_ptr<Impl> impl;
+   if (compression_type == "GZIP" || absl::EndsWith(path, ".gz")) {
+     impl = std::make_unique<Impl>();
+@@ -307,6 +342,7 @@ std::unique_ptr<TFRecordWriter> TFRecordWriter::New(
+     impl = std::make_unique<Impl>(path);
+   }
+   if (!impl->ok) return nullptr;
++  if (counted) impl->counted_path = path;
+   auto w = std::unique_ptr<TFRecordWriter>(new TFRecordWriter());
+   w->impl_ = std::move(impl);
+   return w;
+@@ -322,6 +358,7 @@ bool TFRecordWriter::WriteRecord(const std::string& pa
+   if (!impl_->Append(reinterpret_cast<const char*>(&len_crc), 4)) return false;
+   if (!impl_->Append(payload.data(), len)) return false;
+   if (!impl_->Append(reinterpret_cast<const char*>(&data_crc), 4)) return false;
++  ++records_written_;
+   return true;
+ }
+
+@@ -333,18 +370,18 @@ bool TFRecordWriter::Close() {
+
+ bool TFRecordWriter::Close() {
+   if (!impl_) return true;
++  bool ok = impl_->ok;
+   if (impl_->gz) {
+-    const bool ok = impl_->ok && gzclose(impl_->gz) == Z_OK;
++    if (gzclose(impl_->gz) != Z_OK) ok = false;
+     impl_->gz = nullptr;
+-    impl_->ok = false;
+-    return ok;
+-  }
+-  bool ok = impl_->FlushBuf();
+-  if (impl_->fd >= 0) {
++  } else if (impl_->fd >= 0) {
++    if (!impl_->FlushBuf()) ok = false;
+     if (::close(impl_->fd) != 0) ok = false;
+     impl_->fd = -1;
+   }
+-  return ok;
++  impl_->ok = false;
++  return ok && (impl_->counted_path.empty() ||
++                WriteCount(impl_->counted_path, records_written_));
+ }
+
+ }  // namespace deepvariant
+--- a/deepvariant/native/tfrecord.h
++++ b/deepvariant/native/tfrecord.h
+@@ -38,6 +38,7 @@ class TFRecordReader {
+
+   // Advance to next record; returns true if a record was read.
+   bool GetNext();
++  uint64_t records_read() const { return records_read_; }
+
+   // Current record payload (only valid after a successful GetNext()).
+   const std::string& record() const { return record_; }
+@@ -53,6 +54,7 @@ class TFRecordReader {
+   std::unique_ptr<Impl> impl_;
+   std::string record_;
+   uint64_t offset_ = 0;
++  uint64_t records_read_ = 0;
+ };
+
+ // Write TFRecord files.  One instance is NOT thread-safe.
+@@ -65,6 +67,7 @@ class TFRecordWriter {
+   ~TFRecordWriter();
+
+   bool WriteRecord(const std::string& payload);
++  uint64_t records_written() const { return records_written_; }
+   bool Flush();
+   bool Close();
+
+@@ -73,6 +76,7 @@ class TFRecordWriter {
+
+  private:
+   TFRecordWriter();
++  uint64_t records_written_ = 0;
+   struct Impl;
+   std::unique_ptr<Impl> impl_;
+ };
+--- a/deepvariant/native/tfrecord_equivalence.cc
++++ b/deepvariant/native/tfrecord_equivalence.cc
+@@ -5,6 +5,7 @@
+ #include "absl/strings/str_split.h"
+ #include <string>
+ #include "absl/log/check.h"
++#include "deepvariant/native/record_count.h"
+ #include "deepvariant/native/tfrecord.h"
+ #include "deepvariant/protos/deepvariant.pb.h"
+ #include "tensorflow/core/example/example.pb.h"
+@@ -45,6 +46,8 @@ int main(int argc, char** argv) {
+
+ int main(int argc, char** argv) {
+   CHECK_EQ(argc, 4) << "MODE(example|cvo|variant) LEFT RIGHT";
++  // Release gates compare against binaries that wrote no counts.
++  deepvariant::allow_missing_record_counts = true;
+   if (std::string(argv[1]) == "example-set") {
+     const auto left = ExampleSet(argv[2]);
+     const auto right = ExampleSet(argv[3]);
+--- a/deepvariant/native/trio_cvo_merge.h
++++ b/deepvariant/native/trio_cvo_merge.h
+@@ -1,47 +1,22 @@
+-// Byte concatenation for the trio pipeline, in caller-supplied shard order.
+-#ifndef DEEPVARIANT_NATIVE_TRIO_CVO_MERGE_H_
+-#define DEEPVARIANT_NATIVE_TRIO_CVO_MERGE_H_
+-#include <cerrno>
+-#include <fcntl.h>
++// Preserve input order and TFRecord bytes while verifying each shard.
++#pragma once
+ #include <string>
+-#include <unistd.h>
+ #include <vector>
+
++#include "deepvariant/native/tfrecord.h"
++
+ namespace deepvariant {
+-inline bool MergeTrioCvoFiles(const std::vector<std::string>& inputs,
+-                              const std::string& output) {
+-#ifdef _WIN32
+-  constexpr int binary = O_BINARY;
+-#else
+-  constexpr int binary = 0;
+-#endif
+-  const int out = ::open(output.c_str(), O_WRONLY | O_CREAT | O_TRUNC | binary, 0666);
+-  if (out < 0) return false;
+-  bool ok = true;
++inline bool MergeCvoFiles(const std::vector<std::string>& inputs,
++                          const std::string& output) {
++  auto writer = TFRecordWriter::New(output);
++  if (!writer) return false;
+   for (const auto& path : inputs) {
+-    const int in = ::open(path.c_str(), O_RDONLY | binary);
+-    if (in < 0) { ok = false; break; }
+-    char buffer[65536];
+-    while (ok) {
+-      const ssize_t n = ::read(in, buffer, sizeof(buffer));
+-      if (n < 0 && errno == EINTR) continue;
+-      if (n < 0) { ok = false; break; }
+-      if (n == 0) break;
+-      ssize_t written = 0;
+-      while (written < n) {
+-        const ssize_t k = ::write(out, buffer + written, n - written);
+-        if (k < 0 && errno == EINTR) continue;
+-        if (k <= 0) { ok = false; break; }
+-        written += k;
+-      }
++    auto reader = TFRecordReader::New(path);
++    if (!reader) return false;
++    while (reader->GetNext()) {
++      if (!writer->WriteRecord(reader->record())) return false;
+     }
+-    if (::close(in) != 0) ok = false;
+-    if (!ok) break;
+   }
+-  // write() has no userspace buffer to flush. Do not retry close: even on
+-  // error the descriptor may already be released.
+-  if (::close(out) != 0) ok = false;
+-  return ok;
++  return writer->Close();
+ }
+ }  // namespace deepvariant
+-#endif
+--- a/deepvariant/native/trio_merge_test.cc
++++ b/deepvariant/native/trio_merge_test.cc
+@@ -1,6 +1,6 @@ int main(int argc, char** argv) {
+ #include "trio_cvo_merge.h"
+ int main(int argc, char** argv) {
+   if (argc < 3) return 64;
+-  return deepvariant::MergeTrioCvoFiles(
++  return deepvariant::MergeCvoFiles(
+       std::vector<std::string>(argv + 2, argv + argc), argv[1]) ? 0 : 1;
+ }
+--- a/patches/tfrecord_reader_macos.cc
++++ b/patches/tfrecord_reader_macos.cc
+@@ -3,6 +3,7 @@
+ //                  [bytes payload][uint32_le masked_crc32c(payload)]
+
+ #include "third_party/nucleus/io/tfrecord_reader.h"
++#include "deepvariant/native/record_count.h"
+
+ #include <cstdint>
+ #include <limits>
+@@ -21,6 +22,7 @@ struct TFRRImpl {
+ struct TFRRImpl {
+   std::string path;
+   gzFile file;
++  uint64_t records = 0;
+   explicit TFRRImpl(const std::string& filename)
+       : path(filename), file(gzopen(path.c_str(), "rb")) {}
+   ~TFRRImpl() { if (file) gzclose(file); }
+@@ -59,6 +61,7 @@ std::unique_ptr<TFRecordReader> TFRecordReader::New(
+     const std::string& filename, const std::string& /*compression_type*/) {
+   auto impl = std::make_unique<TFRRImpl>(filename);
+   CHECK(impl->file) << "Cannot open TFRecord: " << filename;
++  deepvariant::RequireCount(filename);
+   auto r = std::unique_ptr<TFRecordReader>(new TFRecordReader());
+   {
+     std::lock_guard<std::mutex> lk(mu);
+@@ -75,12 +78,17 @@ bool TFRecordReader::GetNext() {
+
+   uint64_t length = 0;
+   if (!input.ReadField(reinterpret_cast<char*>(&length), sizeof(length),
+-                       offset_, true)) return false;
++                       offset_, true)) {
++    deepvariant::VerifyCount(input.path, input.records);
++    impls.erase(it);
++    return false;
++  }
+   CHECK_LE(length, std::numeric_limits<int>::max())
+       << "Invalid TFRecord length in " << input.path << " at offset " << offset_;
+
+   record_.resize(length);
+   input.ReadField(record_.data(), static_cast<int>(length), offset_, false);
++  ++input.records;
+
+   offset_ += 8 + 4 + length + 4;
+   return true;

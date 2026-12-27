@@ -690,9 +690,9 @@ def test_2643_vectorized_phase_lut_and_window_sweep_equivalence(
     """#2643: vectorized phasing LUTs, male_x_par spans, and linear window sweeps match scalar semantics."""
     from wgsextract_cli.core.raw import cfasta_phase
     from wgsextract_cli.core.raw._cfasta_phase_alleles import (
-        BASE_CLASS_LUT,
         ContigPhaseStats,
         HaploidFastaWriter,
+        base_class_lut,
         diploid_phase_tables,
         phase_single_base_ord,
         phase_uniparental_site,
@@ -704,11 +704,11 @@ def test_2643_vectorized_phase_lut_and_window_sweep_equivalence(
     for iupac in (True, False):
         mat_lut, pat_lut, cat_lut = diploid_phase_tables(iupac)
         for k_b in alphabet:
-            k_cls = int(BASE_CLASS_LUT[k_b])
+            k_cls = int(base_class_lut()[k_b])
             for m_b in b"ACGTURYB-Na\x00":
-                m_cls = int(BASE_CLASS_LUT[m_b])
+                m_cls = int(base_class_lut()[m_b])
                 for f_b in b"ACGTURYS-Nt\x00":
-                    f_cls = int(BASE_CLASS_LUT[f_b])
+                    f_cls = int(base_class_lut()[f_b])
                     idx = (k_cls << 8) | (m_cls << 4) | f_cls
                     exp = phase_single_base_ord(k_b, m_b, f_b, iupac_unphased=iupac)
                     assert int(mat_lut[idx]) == exp[0]
@@ -723,9 +723,9 @@ def test_2643_vectorized_phase_lut_and_window_sweep_equivalence(
     for u_mode in ("iupac", "n"):
         act_lut, ucat_lut = uniparental_phase_tables(u_mode)
         for k_b in alphabet:
-            k_cls = int(BASE_CLASS_LUT[k_b])
+            k_cls = int(base_class_lut()[k_b])
             for p_b in b"ACGTURYB-Na\x00":
-                p_cls = int(BASE_CLASS_LUT[p_b])
+                p_cls = int(base_class_lut()[p_b])
                 idx = (k_cls << 4) | p_cls
                 exp_u = phase_uniparental_site(
                     chr(k_b),

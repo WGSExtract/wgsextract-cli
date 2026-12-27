@@ -28,6 +28,15 @@
     update: (name: string, value: Draft) => void;
   } = $props();
   const people = $derived(libraryChoices(library, null));
+  // An error opens the path field; typing a path clears the error but must not close the field.
+  let pathOpen = $state<Record<string, boolean>>({});
+  $effect(() => {
+    for (const name of Object.keys(roles)) if (errors[name]) pathOpen[name] = true;
+  });
+  const pair = $derived(op === "qc/segments");
+  const title = $derived(
+    message(pair ? "next.ui.tools.trioSources.people-to-compare" : "next.ui.tools.trioSources.family-members")
+  );
   const vcfTrio = $derived(op === "vcf/trio");
   const childVcf = $derived(
     vcfTrio && typeof drafts.proband === "string" && /\.(?:bcf|vcf(?:\.(?:gz|bgz))?)$/i.test(drafts.proband)
@@ -37,8 +46,8 @@
   const sameVcf = $derived(Boolean(childVcf && drafts.mother === childVcf && drafts.father === childVcf));
 </script>
 
-<section class="sheet sheet-pad" aria-label={message("next.ui.tools.trioSources.family-members")}>
-  <h3>{message("next.ui.tools.trioSources.family-members")}</h3>
+<section class="sheet sheet-pad" aria-label={title}>
+  <h3>{title}</h3>
   {#each Object.entries(roles).map(([name, label]) => ({ name, label })) as role (role.name)}
     {@const field = fields.find(({ name }) => name === role.name)}
     {#if field}
@@ -60,7 +69,9 @@
           <option value="">
             {!selected && drafts[role.name]
               ? message("next.ui.tools.trioSources.file-chosen-by-path")
-              : message("next.ui.tools.trioSources.choose-value1-s-file", { value1: role.label.toLowerCase() })}
+              : pair
+                ? message("next.ui.tools.trioSources.choose-a-library-file")
+                : message("next.ui.tools.trioSources.choose-value1-s-file", { value1: role.label.toLowerCase() })}
           </option>
           {#each files as entry (entry.file.id)}
             <option value={entry.file.id}>
@@ -69,8 +80,15 @@
           {/each}
         </select>
       </div>
-      <details open={Boolean(errors[role.name]) || undefined}>
-        <summary>{message("next.ui.tools.trioSources.use-an-allowed-file-for")} {role.label.toLowerCase()}</summary>
+      <details bind:open={pathOpen[role.name]}>
+        <summary>
+          {#if pair}
+            {message("next.ui.tools.trioSources.use-a-file-outside-the-library")}
+          {:else}
+            {message("next.ui.tools.trioSources.use-an-allowed-file-for")} {role.label.toLowerCase()}
+          {/if}
+        </summary>
+        {#if pair}<p>{message("next.ui.tools.trioSources.outside-file-stays-out")}</p>{/if}
         <FieldControl
           field={{ ...field, label: message("next.ui.tools.trioSources.role-file-path", { role: role.label }) }}
           {op}

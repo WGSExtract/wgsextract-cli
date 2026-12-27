@@ -2,7 +2,7 @@
 
 import math
 import shutil
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -28,6 +28,13 @@ Operation = Literal[
 ]
 GIB = 1024**3
 GATK_WORKER_BYTES = 6 * GIB
+# #2976: a bcftools mpileup | call pipeline holds its contig's whole sequence,
+# one byte per base, plus 41-55 MiB on HG002 30x Illumina reads (including
+# satellite pile-ups and chrM) or 138 MiB on 54x ONT reads: see
+# docs/memory-profile-16gb.md. mimalloc took up to 54 MiB more (#966), so
+# allow 256 MiB.
+BCFTOOLS_WORKER_BYTES = GIB // 4
+BCFTOOLS_OVERHEAD_BYTES = GIB // 4
 # Conservative 30x envelope: 680M reads -> 81.6 GB sort spill, 19.0 GB CRAM.
 # H2's binned-quality CRAM was only 8.63 GB; don't assume all inputs compress so well.
 SORT_BYTES_PER_READ = 120
@@ -408,6 +415,27 @@ def long_read_disk(
             cram * LONG_READ_OUTPUT_PER_CRAM_BYTE["BAM"] * LEVEL1_BAM_PER_BAM_BYTE
         ),
     )
+
+
+def bcftools_memory(contigs: Mapping[str, int], workers: int) -> int:
+    """Peak RAM of ``workers`` bcftools calling pipelines at once: each keeps the
+    contig it is in, and one stream (or the deep-site replay, which runs alone)
+    also the contig before it."""
+    largest = sorted(contigs.values(), reverse=True)
+    return workers * BCFTOOLS_WORKER_BYTES + sum(largest[: max(2, workers)])
+
+
+def bcftools_workers(
+    contigs: Mapping[str, int], workers: int, available: int | None
+) -> int:
+    """How many of ``workers`` fit ``available`` RAM (all when unknown), at least 1."""
+    if available is not None:
+        while (
+            workers > 1
+            and bcftools_memory(contigs, workers) + BCFTOOLS_OVERHEAD_BYTES > available
+        ):
+            workers -= 1
+    return workers
 
 
 def bcftools_batches(contigs: dict[str, int], workers: int) -> list[dict[str, int]]:

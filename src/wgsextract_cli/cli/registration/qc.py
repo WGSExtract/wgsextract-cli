@@ -40,7 +40,7 @@ def register(
             "segments",
             QcSegmentsParams,
             cmd_segments,
-            "Find shared autosomal segments in two VCFs on local SNP sites.",
+            "Find shared autosomal segments in two VCFs or microarray files.",
         ),
         ("coverage", QcCoverageParams, cmd_coverage, CLI_HELP["cmd_qc-coverage"]),
         ("fastp", FastpParams, cmd_fastp, CLI_HELP["cmd_fastp"]),

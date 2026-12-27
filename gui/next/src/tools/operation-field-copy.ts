@@ -331,7 +331,8 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     bin_size: ["next.data.field.bin-size", "next.data.field.cnv-bin-size-help"],
   },
   "qc/segments": {
-    input2: ["next.data.recipe.second-single-sample-vcf"],
+    input2: ["next.data.recipe.second-vcf-or-microarray-file", "next.data.field.segments-input2-help"],
+    min_cm: ["next.data.field.min-cm", "next.data.field.segments-min-cm-help"],
   },
   ...Object.fromEntries(
     ["health/panel/audit", "vcf/site-evidence"].map((op) => [
@@ -384,6 +385,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     tree: ["next.data.recipe.reference-tree", "next.data.field.mt-tree-help"],
   },
   "lineage/y": {
+    cross_check: ["next.data.field.y-cross-check", "next.data.field.y-cross-check-help"],
     base_quality: ["next.data.field.base-quality", "next.data.field.y-base-quality-help"],
     min_reads: ["next.data.recipe.minimum-supporting-reads", "next.data.field.y-min-reads-help"],
   },

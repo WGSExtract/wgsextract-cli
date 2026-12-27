@@ -56,7 +56,7 @@ HaplotypeCaller does by default, so reads that map equally well elsewhere
 don't make a repeat look like confident reference. Its variant records come
 from that pileup too; the call set is still `snps.vcf.gz`/`indels.vcf.gz`.
 Each contig with reads is called in its own process, so its records don't
-depend on `--threads`.
+depend on `--threads`. `--no-parallel` runs those processes one at a time.
 
 Measured on HG002 (35x Illumina, GRCh38) against GIAB v4.2.1:
 

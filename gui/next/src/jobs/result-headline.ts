@@ -1,9 +1,10 @@
 import { formatDepth, isCoverageOp } from "../coverage/model.ts";
 import { ancestryRows } from "../guided/ancestry.ts";
-import { message, plural } from "../locale.ts";
+import { formatNumber, message, plural } from "../locale.ts";
 import { text } from "../strings.ts";
 import { yHaplogroupDisplay, yMarkerEvidence } from "../y-result.ts";
 import { percent } from "./format.ts";
+import { sharedDnaOp } from "./shared-dna.ts";
 
 type HeadlineJob = { op: string; result?: { metrics?: Record<string, unknown> } | null };
 
@@ -30,6 +31,17 @@ export function resultHeadline(job?: HeadlineJob) {
         pairs: plural({ one: "next.jobs.headline.pairs.one", other: "next.jobs.headline.pairs.other" }, pairs),
       });
     }
+  }
+  if (job?.op === sharedDnaOp) {
+    const { segments, segment_total_cm: cm } = metrics;
+    if (typeof segments === "number" && Number.isSafeInteger(segments) && typeof cm === "number" && Number.isFinite(cm))
+      return message("next.jobs.headline.sharedDna", {
+        cm: formatNumber(cm, { maximumFractionDigits: 1 }),
+        segments: plural(
+          { one: "next.jobs.headline.segments.one", other: "next.jobs.headline.segments.other" },
+          segments
+        ),
+      });
   }
   if (job?.op === "lineage/mt" || job?.op === "lineage/y") {
     const haplogroup = typeof metrics.haplogroup === "string" ? metrics.haplogroup.trim() : "";
