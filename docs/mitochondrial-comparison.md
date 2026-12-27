@@ -116,6 +116,9 @@ as the gVCF it converts to:
   VCFs have none. The genotypes are then used as they are, with a warning
   (`mt_closest_unchecked_calls`) and counts in
   `details.closest_mitogenomes.evidence`.
+- **The 303–315 C tract.** Callers disagree on its length, and a consensus has no
+  fractions that would mark the site mixed. On HG002 the hFASTA has an indel
+  there that adds 1 to nearly every distance; the closest records stay the same.
 
 A VCF with variants only has almost no callable positions, so `--closest`
 declines to rank it (`mt_closest_insufficient_evidence`); `lineage mt` still
