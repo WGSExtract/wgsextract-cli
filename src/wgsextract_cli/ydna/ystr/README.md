@@ -188,7 +188,7 @@ pixi run -e dev python scripts/build_ystr_panel.py \
 The largest check covers every 1000 Genomes man with both a capillary PowerPlex
 Y23 typing and a 30x GRCh38 alignment: 566 men, 23 genotypes each. Four men
 disagree at 8 or more markers, which points to a sample mix-up between the two
-datasets, so they are left out below. With them, 99.4% agree.
+datasets, so they are left out below. With them, 99.5% agree.
 
 | 562 men, GRCh38 30x, `--min-reads 2` | Result |
 |---|---|
