@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from tests.test_deps_manage import _runnable_dorado
-from wgsextract_cli.core import file_lock
+from wgsextract_cli.core import dependency_checks, file_lock
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
@@ -166,7 +166,9 @@ def test_a_reinstall_keeps_the_new_release_when_the_old_cant_be_deleted(dorado, 
         _unpin(folder)
 
 
-def test_an_uninstall_succeeds_when_its_files_cant_be_deleted(dorado, capsys):
+def test_an_uninstall_succeeds_when_its_files_cant_be_deleted(
+    dorado, capsys, monkeypatch
+):
     """The rename commits an uninstall: the tool is gone even when its files
     can't be deleted, with a warning naming where they were left."""
     release, jar_dir, cfg, _ = dorado
@@ -179,6 +181,10 @@ def test_an_uninstall_succeeds_when_its_files_cant_be_deleted(dorado, capsys):
         assert code == 0, document
         assert not (folder / release.installed).exists()
         assert str(left) in _left_warning(document)
+        monkeypatch.setattr(dependency_checks, "required_dependency_tools", list)
+        monkeypatch.setattr(
+            dependency_checks, "optional_dependency_tools", lambda: ["dorado"]
+        )
         tools = _run(capsys, cfg, "list")[1]["details"]["tools"]
         row = next(row for row in tools if row["name"] == "dorado")
         assert not row["can_uninstall"]
