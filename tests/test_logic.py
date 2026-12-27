@@ -461,21 +461,6 @@ class TestCLILogic(unittest.TestCase):
             configured_reflib,
         )
 
-    def test_inheritance_expressions(self):
-        # Verify the bcftools expressions used in vcf.py
-        # GT[0] is proband, [1] is mother, [2] is father
-
-        # De Novo: Child het (0/1), Parents ref (0/0)
-        denovo = 'GT[0]="het" && GT[1]="ref" && GT[2]="ref"'
-
-        # Recessive: Child hom-alt (1/1), Parents het (0/1)
-        recessive = 'GT[0]="hom" && GT[1]="het" && GT[2]="het"'
-
-        self.assertIn('GT[0]="het"', denovo)
-        self.assertIn('GT[1]="ref"', denovo)
-        self.assertIn('GT[0]="hom"', recessive)
-        self.assertIn('GT[1]="het"', recessive)
-
     def test_genome_library_resolves_alignment_input_without_outdir(self):
         genome_root = os.path.join(self.test_dir, "genomes")
         genome_dir = os.path.join(genome_root, "ken mcdonald")

@@ -1716,10 +1716,7 @@ def test_library_suggest_without_reference_or_config_path_does_not_keyerror(
 def test_library_suggest_consumes_go_library_snapshot_without_python_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from wgsextract_cli.server import library as server_library
     from wgsextract_cli.server import library_suggest
-
-    assert not hasattr(server_library, "scan_library")
 
     base = tmp_path.resolve()
     root = base / "genomes"

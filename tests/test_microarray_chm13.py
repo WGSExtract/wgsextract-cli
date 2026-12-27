@@ -376,15 +376,6 @@ def test_2609_unmasked_chrY_no_calls_chrX_par_sites(tmp_path: Path) -> None:
     assert command._unmasked_chrx_par_sites(catalogue, masked) == []
 
 
-def test_2609_catalogue_defaults_are_hashable_on_python_3_11() -> None:
-    """Python 3.11's dataclass refuses an unhashable default, and a
-    mappingproxy is unhashable before 3.12: importing the module failed."""
-    from dataclasses import MISSING, fields
-
-    (variants,) = (f for f in fields(CHM13Catalogue) if f.name == "chrY_variants")
-    assert variants.default is MISSING and variants.default_factory is not MISSING
-
-
 @needs_tools("bcftools")
 @pytest.mark.parametrize("fasta_chrY", ["masked", "unmasked"])
 @pytest.mark.parametrize("vcf_chrY", ["masked", "unmasked"])

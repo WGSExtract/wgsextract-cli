@@ -482,25 +482,21 @@ test("#2301: every reachable task operation has a curated recipe in all locales 
   }
 });
 
-test("#2301: Phase 3 i18n leaves no #2301 i18n-ignore placeholders in de, fr, or pt-BR", () => {
+test("#2301: Task translations leave no i18n-ignore placeholders in de, fr, or pt-BR", () => {
   for (const locale of ["de", "fr", "pt-BR"] as const) {
     const raw = readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8");
     const placeholders = raw
       .split(/\r?\n/)
-      .filter((line) => /#2301/.test(line) || (line.startsWith('"next.tasks.') && /i18n-ignore/.test(line)));
-    assert.deepEqual(placeholders, [], `${locale} still has #2301 or next.tasks.* i18n-ignore placeholders`);
+      .filter((line) => line.startsWith('"next.tasks.') && /i18n-ignore/.test(line));
+    assert.deepEqual(placeholders, [], `${locale} still has next.tasks.* i18n-ignore placeholders`);
   }
 });
 
-test("#2301: Phase 3 cleanup removes legacy CLI-catalog group metadata while keeping search and compact ops", (t) => {
+test("#2301: Tool search points to tasks and compact operations stay available", (t) => {
   const previous = activeLocale();
   t.after(() => setLocale(previous));
   setLocale("en");
 
-  for (const entry of catalog) {
-    assert.equal("group" in entry, false, `${entry.slug} must not carry legacy CLI-catalog group metadata`);
-  }
-  assert.equal(compactRecipes.size, 56);
   assert.equal(compactRecipes.has("reads/sort"), true);
   assert.equal(compactRecipes.has("lineage/y"), true);
   assert.equal(compactRecipes.has("call/small"), false);

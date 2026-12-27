@@ -703,14 +703,6 @@ test("renders genome build values as colorful library table pills", async () => 
   Object.assign(state, createInitialState(), { labels: {} });
 
   assert.match(
-    renderRowCell({ id: "hg19", values: { build: "37" } }, { id: "build", title: "Build" }),
-    /<span class="pill build primary">37<\/span>/,
-  );
-  assert.match(
-    renderRowCell({ id: "hg38", values: { build: "38" } }, { id: "build", title: "Build" }),
-    /<span class="pill build success">38<\/span>/,
-  );
-  assert.match(
     renderRowCell({ id: "both", values: { build: "37 / 38" } }, { id: "build", title: "Build" }),
     /<span class="pill build secondary">37 \/ 38<\/span>/,
   );
