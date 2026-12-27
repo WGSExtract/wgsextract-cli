@@ -293,17 +293,23 @@ _BANNER_CASES = json.loads(
     ids=[f"{case['tool']}-{i}" for i, case in enumerate(_BANNER_CASES)],
 )
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
-def test_2969_catalogue_version_banners(host, monkeypatch, case, stream):
+def test_2969_catalogue_version_banners(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: dict[str, str], stream: str
+) -> None:
     tool = case["tool"]
-    lines = tuple(case["output"].splitlines())
-    executable = _echo_tool(
-        host,
-        tool,
-        out=lines if stream == "stdout" else (),
-        err=lines if stream == "stderr" else (),
+    banner = "\n".join(case["output"].splitlines()) + "\n"
+
+    def capture(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        stdout = banner if stream == "stdout" else ""
+        stderr = banner if stream == "stderr" else ""
+        return subprocess.CompletedProcess(command, 0, stdout, stderr)
+
+    monkeypatch.setattr(process_registry, "run_captured_pipes", capture)
+    monkeypatch.setattr(
+        dependency_checks, "get_tool_path", lambda name: str(tmp_path / name)
     )
-    # Exercise probe parsing even for tools whose real binaries cannot run here.
-    monkeypatch.setattr(dependency_checks, "get_tool_path", lambda name: executable)
     monkeypatch.setattr(dependency_checks, "tool_unsupported_reason", lambda name: None)
 
     assert get_tool_version(tool) == case["expected"], case["source"]
