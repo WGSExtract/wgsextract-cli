@@ -556,14 +556,14 @@ def step(plan: dict[str, Any], root: Path, name: str) -> None:
 
 
 def lease_mib(plan: dict[str, Any], name: str) -> int:
-    """The loaded index, 1 GiB, 24 bytes for each base of a read batch, and 15%.
+    """The loaded index, 24 bytes for each base of a read batch, and 2.25 GiB.
 
-    The compact build on hs38 peaked 11% over the unpadded sum on Apple silicon.
+    That is at least 0.2 GiB over every peak measured for #3052 (6 to 16 threads).
     """
     mode = MODES[name]
     index = sum(Path(f"{plan['index']}.{part}").stat().st_size for part in mode.index)
-    working = (1 << 30) + 24 * int(plan["batch_bases"])
-    return int(1.15 * (index * mode.kept + working) / (1 << 20))
+    working = (9 << 28) + 24 * int(plan["batch_bases"])
+    return int((index * mode.kept + working) / (1 << 20))
 
 
 def step_command(plan: dict[str, Any], root: Path, name: str) -> list[str]:
