@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 import subprocess
@@ -312,3 +313,23 @@ def test_container_source_archive_includes_about_licences(tmp_path, monkeypatch)
         assert set(archive.getnames()) == set(files) - {"unrelated.txt"}
         for name in ("LICENSE", "NOTICE", "gui/LICENSE"):
             assert archive.extractfile(name).read().decode() == files[name]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the host target needs Unix")
+def test_3104_host_run_takes_back_owner_only_results(tmp_path, monkeypatch) -> None:
+    """The scenario's account owns the step journal (mode 0600), so the runner
+    couldn't copy or upload the evidence of a passing macOS run."""
+    calls: list[list[str]] = []
+
+    def run(command, **_kwargs):
+        calls.append([str(part) for part in command])
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(lab.subprocess, "run", run)
+    results = tmp_path / "results"
+
+    lab.HostMachine("lab", results, tmp_path / "guest").destroy()
+
+    owner = f"{os.getuid()}:{os.getgid()}"
+    assert calls[0] == ["sudo", "chown", "-R", owner, str(results)]
+    assert len(calls) > 1
