@@ -4,9 +4,11 @@
   import CoverageBreadth from "../../CoverageBreadth.svelte";
   import ExternalLink from "../../ExternalLink.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
+  import SequencingOverview from "../../SequencingOverview.svelte";
   import TermLink from "../../TermLink.svelte";
 </script>
 
+<SequencingOverview />
 <section class="v2-section" id="sample" tabindex="-1">
   <SectionHeading anchor="sample" title={message("next.ui.routes.sequencing.from-saliva-or-blood-to-raw")} />
   <p>
