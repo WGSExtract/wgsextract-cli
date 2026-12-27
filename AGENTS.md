@@ -105,6 +105,7 @@ Long-running work is driven by a supervisor agent that works through GitHub issu
 
 ## Collaborator PRs
 
+- **Working for the collaborator who owns the PR:** keep it a draft through review rounds. Comment `/copilot-review` to have a new draft head reviewed; mark ready only when you want the [full checks](docs/ci_routing.md#fast-path-for-collaborators), not to get a review.
 - **`priority`** is added automatically to PRs from human collaborators (not `theontho`); they skip the [capacity gate](docs/ci_routing.md#ready-admission). Agents never push to, ready, review-fix, or enqueue a collaborator's PR on their own.
 - **`hands-off`** tells agents and the coordinator to take no action on the PR, not even reruns. It overrides `land-asap` but does not remove runner priority.
 - **`land-asap`** tells agents the author is done: an owner-account agent may rerun cancelled or lost-runner jobs and enqueue a ready PR at the front once all merge checks pass. Without this label, agents may only move a passing PR's existing entry to the front, after the author enables auto-merge or enqueues it themselves.

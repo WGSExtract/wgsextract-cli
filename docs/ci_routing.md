@@ -38,7 +38,8 @@ Drafts run **no validation runner jobs**, including documentation and secret che
 The API-only collaborator Copilot-review requester is the deliberate exception:
 it can request a draft review on `opened`, skips the readiness request when
 Copilot already reviewed the head, and never checks out or executes PR
-code. The default-branch ruleset also reviews owner drafts when they are opened,
+code. Collaborators can also request one on a later draft head with a
+[`/copilot-review` comment](#fast-path-for-collaborators). The default-branch ruleset also reviews owner drafts when they are opened,
 but not later pushes; agents request a fresh draft review after pushing
 (`gh pr edit N --add-reviewer @copilot`) and handle its threads before
 readiness (#1281). Trivial site/docs PRs need one review, not both a separate
@@ -2058,6 +2059,19 @@ unassigned work; revert the change if gate or receipt coverage falls.
 
 #### Fast path for collaborators
 
+- **Review as a draft, ready when settled.** Drafts start no checks, and every
+  push to a ready PR restarts the full matrix. Open the PR as a draft; Copilot
+  reviews it then. After pushing fixes, comment **`/copilot-review`** to have
+  the new head reviewed while it stays a draft. Mark it ready when you want
+  the checks; if they fail, convert it back to draft before pushing several
+  fixes (`gh pr ready N --undo`). This is advice, not a gate: you can still
+  mark ready at any time, and `required` still needs the full matrix on the
+  head that merges.
+
+  The command works only for the PR's author, who must be a repository
+  collaborator or organization member. It does nothing for a head Copilot
+  already reviewed. `theontho` uses `gh pr edit N --add-reviewer @copilot`
+  instead.
 - **`priority`** is added to PRs from human collaborators with write,
   maintain, or admin access, except the agent account (`theontho`). It is
   added when you open, reopen, mark ready, or convert the PR to draft. You

@@ -1053,7 +1053,7 @@ Coding agents follow [AGENTS.md](../AGENTS.md).
    > Fix issue #N. Add tests that fail without the change, run `just check`, then open a pull request that closes the issue.
 
 3. Review what it did: read the diff (`/diff` in Copilot CLI, or `git diff`), and check that the tests would fail without the change. Run the command yourself on real data when you have it.
-4. Have it push and open the pull request, then watch CI (`gh pr checks --watch`). Paste failures or review comments back to the agent until it's green.
+4. Have it push and open a draft pull request, handle the review, then mark it ready and watch CI (`gh pr checks --watch`). Paste failures or review comments back to the agent until it's green.
 
    For hosted failures, see [CI failure observation and retries](ci_failures.md).
 
