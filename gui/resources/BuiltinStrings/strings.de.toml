@@ -1517,7 +1517,9 @@
 "next.data.field.segments-hard-match-snps" = "Übereinstimmungen für einen festen gemeinsamen Block"  # i18n-source-hash:e223b8a5
 "next.data.field.segments-hard-mismatch-rate" = "Fehlpaarungsanteil eines festen nicht gemeinsamen Blocks"  # i18n-source-hash:430cd105
 "next.data.field.segments-hard-mismatch-snps" = "Gegensätzliche Homozygote für einen festen nicht gemeinsamen Block"  # i18n-source-hash:1bbd7d4f
+"next.data.field.segments-input2-help" = "Eine VCF mit einer Probe oder eine Microarray-Datei auf demselben Genom-Build wie die Datei der ersten Person."  # i18n-source-hash:cb8d4413
 "next.data.field.segments-max-gap" = "Maximaler Abstand zwischen aufgerufenen Positionen in Basen"  # i18n-source-hash:24dbf510
+"next.data.field.segments-min-cm-help" = "Meldet nur Segmente ab dieser Länge. Die Längen werden geschätzt, indem die cM jedes Chromosoms gleichmäßig auf seine Basen verteilt werden. Ohne Mindestwert müssen Segmente mindestens 6 Mb umfassen."  # i18n-source-hash:838fb8a7
 "next.data.field.segments-min-mb" = "Mindestlänge eines Segments in Mb"  # i18n-source-hash:ab27d2ad
 "next.data.field.segments-min-snps" = "Mindestzahl gemeinsam aufgerufener SNPs"  # i18n-source-hash:7b0be6af
 "next.data.field.segments-shared-mismatch-rate" = "Erwarteter Fehlpaarungsanteil gemeinsamer Blöcke"  # i18n-source-hash:0e12199e
