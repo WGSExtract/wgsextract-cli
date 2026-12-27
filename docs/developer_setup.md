@@ -1455,14 +1455,42 @@ record why.
 Implementers hand off topic commits and evidence to the supervisor, who owns
 PR watches. Record state, commits, checks and log paths, blockers and next
 action in `out/<issue>/handoff.md`, along with the PR/head or job, result
-path, watcher owner and resume trigger. Before retiring a waiting agent, get
-the supervisor's acknowledgement of watcher or lease ownership and the trigger.
+path and these two fields:
 
-Use an attached, bounded background wait with completion or failure
-notification: `gh run watch RUN --exit-status`, a resource lease, or a
-result-file watcher. Do not loop over status reads or capped wait tools in
-model turns. Detach only jobs that must outlive the session; give each a
-living owner, a result file and a failure alert.
+```text
+Wait handed to supervisor: `exec agent-wait --timeout 2h run 123 -R WGSExtract/wgsextract-cli`
+
+Resume when it ends: fix the failures in out/123.log, or report the run green
+```
+
+Write `Wait handed to supervisor: none` when nothing is pending. Otherwise let
+the helper write both fields. It prints them and exits at once, without
+waiting:
+
+```sh
+python scripts/agent_handoff_wait.py run 123 --issue 45 --then "fix failures or report green"
+python scripts/agent_handoff_wait.py pr-checks 67 --issue 45 --then "fix failures"
+python scripts/agent_handoff_wait.py file out/45/result.json --issue 45 --then "summarise the result"
+```
+
+**Implementer:** do not launch the command or read its output, even in the
+background. Copy both lines into the final reply and end the turn; that reply
+is the handoff. A command that finishes within about two minutes is not a wait
+to hand over: run it normally.
+
+**Supervisor:** run `python scripts/agent_handoff_wait.py check --issue 45` in
+the topic's worktree and send the handoff back if it fails. Launch the recorded
+command as its own attached background command with a completion notification,
+then resume the same agent with the exit status when it ends. `agent-wait` exits
+0 on success, 124 on timeout, 125 if its owner exited and 130 if interrupted.
+Do not loop over status reads or capped wait tools in model turns.
+
+Implementers spent 14.9 agent-hours blocked on their own waits on December
+26–27, 2026, although the rules already said to hand them over
+([compute audit (#3112)](https://github.com/WGSExtract/wgsextract-cli/issues/3112)).
+
+Detach only jobs that must outlive the session; give each a living owner, a
+result file and a failure alert.
 
 ## Retire stale agent worktrees
 

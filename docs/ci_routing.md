@@ -1934,6 +1934,11 @@ gh pr checks "$PR" --watch --interval 90
 gh pr checks "$PR" --json bucket,name,workflow,link | python scripts/pr_checks_ready.py --pr "$PR"
 ```
 
+Agents do not hold a turn on `--watch`; they [hand the wait
+over](developer_setup.md#agent-handoffs) with
+`python scripts/agent_handoff_wait.py pr-checks "$PR" --issue N --then "validate checks"`
+and run the last command when it ends.
+
 The validator requires a passing `required` check (which includes the area-gate
 verdict on PRs) and `changes` job from the same workflow run, with draft-fast
 absent or skipped in that run. The area gate runs
@@ -2001,7 +2006,9 @@ for timing, slots and exceptions.
    regression selector, the base and topic SHAs and the matching red and green
    logs. The hosted gate accepts matching assertion failures, not collection
    errors or timeouts. It supports Python, GUI Node or browser tests; Go alone
-   cannot qualify.
+   cannot qualify. Accept a topic only when its handoff's
+   `Wait handed to supervisor:` line is `none`; launch any other wait and
+   resume the topic when it ends ([agent handoffs](developer_setup.md#agent-handoffs)).
 2. Before opening the draft, run the [batch preflight](#batch-preflight),
    freshness checks and gitleaks. Repeat the preflight after the last fix
    and before readiness. Start the PR body with one line,
