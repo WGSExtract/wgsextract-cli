@@ -878,3 +878,27 @@ def test_library_scan_models_are_closed_and_keep_map_representation() -> None:
     server = gen_go_responses.render(defs, gen_go_responses.SERVER, "server")
     assert "*jobs.LibraryScanResult" in server
     assert "[]jobs.LibraryImportItem" in server
+
+
+def test_variant_page_is_closed_with_open_rows_and_map_order() -> None:
+    from scripts import gen_go_responses
+    from tests.server_contract_validation import _response_validator
+
+    page = {"path": "", "rows": [{"future_column": [None]}], "next_cursor": None}
+    validator = _response_validator("VariantPage")
+    assert validator.is_valid(page)
+    assert validator.is_valid({**page, "disclaimer": ""})
+    assert not validator.is_valid({**page, "extra": 1})
+    assert not validator.is_valid({**page, "rows": [None]})
+    for field in page:
+        assert not validator.is_valid({k: v for k, v in page.items() if k != field})
+
+    rendered = gen_go_responses.render(schema_defs(), gen_go_responses.JOBS, "jobs")
+    struct = rendered.split("type VariantPage struct {\n")[1].split("\n}")[0]
+    # An empty disclaimer is valid, so only an absent one may be left out.
+    assert [line.split() for line in struct.splitlines()] == [
+        ["Disclaimer", "*string", '`json:"disclaimer,omitempty"`'],
+        ["NextCursor", "*string", '`json:"next_cursor"`'],
+        ["Path", "string", '`json:"path"`'],
+        ["Rows", "[]map[string]any", '`json:"rows"`'],
+    ]

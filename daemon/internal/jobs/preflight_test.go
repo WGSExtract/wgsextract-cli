@@ -345,7 +345,7 @@ else:
 	if err != nil {
 		t.Fatalf("RunLookup: %v", err)
 	}
-	if lookupRes["status"] != "ok" {
+	if document, ok := lookupRes.(LookupDocument); !ok || document["status"] != "ok" {
 		t.Fatalf("unexpected lookup result: %+v", lookupRes)
 	}
 }

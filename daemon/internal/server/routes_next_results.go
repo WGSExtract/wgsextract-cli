@@ -900,11 +900,12 @@ func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request
 				return
 			}
 		}
+		var payload any = res
 		if !local {
-			res = projectSavedArtifactForRemote(kind, res)
+			payload = projectSavedArtifactForRemote(res)
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, res)
+		writeJSON(w, http.StatusOK, payload)
 		return
 	}
 
@@ -1468,25 +1469,20 @@ func pinnedWGSEFP1(ctx context.Context, f *os.File, before FileIdentity) (string
 
 // projectSavedArtifactForRemote returns a remote-safe projection of a saved report
 // or variant page, guaranteeing zero host filesystem paths are exposed to remote sessions.
-func projectSavedArtifactForRemote(kind string, res map[string]any) map[string]any {
-	if res == nil {
-		return map[string]any{}
-	}
-	if kind == "variants" {
-		out := map[string]any{
-			"rows":        res["rows"],
-			"next_cursor": res["next_cursor"],
-		}
-		if d, ok := res["disclaimer"]; ok && d != nil {
-			out["disclaimer"] = d
+func projectSavedArtifactForRemote(res jobs.LookupResult) map[string]any {
+	switch res := res.(type) {
+	case *jobs.VariantPage:
+		out := map[string]any{"rows": res.Rows, "next_cursor": res.NextCursor}
+		if res.Disclaimer != nil {
+			out["disclaimer"] = *res.Disclaimer
 		}
 		return out
+	case jobs.LookupDocument:
+		if projected, ok := redactReportValueForRemote(map[string]any(res)).(map[string]any); ok {
+			return projected
+		}
 	}
-	projected, _ := redactReportValueForRemote(res).(map[string]any)
-	if projected == nil {
-		return map[string]any{}
-	}
-	return projected
+	return map[string]any{}
 }
 
 func redactReportValueForRemote(v any) any {

@@ -2597,7 +2597,8 @@
         "path",
         "rows",
         "next_cursor"
-      ]
+      ],
+      "additionalProperties": false
     },
     "LibraryScanRequest": {
       "type": "object",
