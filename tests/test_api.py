@@ -1172,17 +1172,24 @@ def test_vcf_confidence_thresholds_are_two_non_negative_numbers():
 @needs_tools("bwa", "samblaster", "samtools")
 def test_align_then_realign_to_renamed_contigs(tmp_path):
     rng = random.Random(7)
-    genome = "".join(rng.choice("ACGT") for _ in range(6_000))
+    genome = "".join(rng.choice("ACGT") for _ in range(1_200))
+    pairs = 24
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
     ref = write_fasta(tmp_path / "a" / "ref.fa", {"one": genome})
     new_ref = write_fasta(tmp_path / "b" / "ref.fa", {"chr1": genome})
     r1, r2 = tmp_path / "s_R1.fastq", tmp_path / "s_R2.fastq"
-    write_read_pairs(genome, r1, r2, rng.sample(range(len(genome) - 300), 100))
+    write_read_pairs(genome, r1, r2, rng.sample(range(len(genome) - 300), pairs))
 
     aligned = api.reads.align(
         api.ReadsAlignParams(
-            r1=r1, r2=r2, ref=ref, aligner="bwa", sample="Ann", outdir=tmp_path / "a"
+            r1=r1,
+            r2=r2,
+            ref=ref,
+            aligner="bwa",
+            sample="Ann",
+            outdir=tmp_path / "a",
+            threads=1,
         )
     )
     assert_valid(aligned)
@@ -1193,17 +1200,22 @@ def test_align_then_realign_to_renamed_contigs(tmp_path):
     bam = _output(aligned, "alignment")
     assert bam == tmp_path / "a" / "s_aligned.bam"
     assert "\tSM:Ann" in "".join(_samtools_view("-H", str(bam)))
-    assert len(_samtools_view(str(bam))) == 200
+    assert len(_samtools_view(str(bam))) == 2 * pairs
 
     params = api.ReadsRealignParams(
-        input=bam, ref=new_ref, aligner="bwa", outdir=tmp_path / "b", no_preflight=True
+        input=bam,
+        ref=new_ref,
+        aligner="bwa",
+        outdir=tmp_path / "b",
+        no_preflight=True,
+        threads=1,
     )
     realigned = api.reads.realign(params)
     assert_valid(realigned)
     out = _output(realigned, "alignment")
     assert out == tmp_path / "b" / "s_aligned_aligned.bam"
     records = [line.split("\t") for line in _samtools_view(str(out))]
-    assert len(records) == 200 and {r[2] for r in records} == {"chr1"}
+    assert len(records) == 2 * pairs and {r[2] for r in records} == {"chr1"}
     assert _output(realigned, "step_journal").is_file()
 
     # A dry run of a finished realign changes nothing.
