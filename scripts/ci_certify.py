@@ -35,6 +35,7 @@ from scripts.ci_certifications import (  # noqa: E402
     publish_certification,
 )
 from scripts.ci_certify_inputs import (  # noqa: E402
+    require_environment,
     validate_environments,
     validate_host_prerequisites,
 )
@@ -95,13 +96,20 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True, encoding="utf-8").strip()
 
 
-def validate_head(pr: dict[str, Any], sha: str, repository: str) -> None:
+def validate_clean_tree() -> None:
     if git("status", "--porcelain", "--untracked-files=all"):
-        raise ValueError("Refusing dirty tree")
-    if pr.get("head", {}).get("repo", {}).get("full_name") != repository:
+        raise ValueError("Refusing dirty tree. Commit or stash local changes first.")
+
+
+def validate_head(pr: dict[str, Any], sha: str, repository: str) -> None:
+    validate_clean_tree()
+    if (pr.get("head", {}).get("repo") or {}).get("full_name") != repository:
         raise ValueError("Refusing fork PR")
     if pr.get("state") != "open" or pr["head"]["sha"] != sha:
-        raise ValueError("HEAD is not the pushed open PR head")
+        raise ValueError(
+            "HEAD is not the pushed open PR head. Check out the pushed PR head "
+            "or push the intended commit to the open PR."
+        )
     if git("rev-parse", "HEAD") != sha:
         raise ValueError("Local HEAD changed during certification")
     branch = git("branch", "--show-current")
@@ -109,7 +117,10 @@ def validate_head(pr: dict[str, Any], sha: str, repository: str) -> None:
         raise ValueError("Checkout must be on the pushed PR branch")
     remote = git("ls-remote", "origin", f"refs/heads/{branch}")
     if not remote or remote.split()[0] != sha:
-        raise ValueError("Origin branch does not match HEAD")
+        raise ValueError(
+            "Origin branch does not match HEAD. Check out the pushed PR head "
+            "or push the intended commit to origin."
+        )
 
 
 def certification_repository() -> str:
@@ -136,12 +147,18 @@ def require_writer(repository: str) -> None:
 
 
 def pr_head() -> tuple[str, dict[str, Any], str]:
+    validate_clean_tree()
     repository = certification_repository()
-    number = json.loads(
-        subprocess.check_output(
+    try:
+        pr_json = subprocess.check_output(
             ["gh", "pr", "view", "--json", "number"], text=True, encoding="utf-8"
         )
-    )["number"]
+    except subprocess.CalledProcessError as error:
+        raise ValueError(
+            "Could not find the current branch's PR. Check GitHub CLI access "
+            "and switch to a pushed branch with an open PR."
+        ) from error
+    number = json.loads(pr_json)["number"]
     pr = gh_api(f"repos/{repository}/pulls/{number}")
     sha = git("rev-parse", "HEAD")
     validate_head(pr, sha, repository)
@@ -804,6 +821,9 @@ def head_selection(base: str, sha: str, host: str) -> HeadSelection:
     )
 
 
+BASE_ENVIRONMENTS = ("default", "dev")
+
+
 def required_environments(
     name: str,
     host: str,
@@ -812,7 +832,7 @@ def required_environments(
     *,
     optional_tests: tuple[str, ...] = (),
 ) -> list[str]:
-    environments = ["default", "dev"]
+    environments = list(BASE_ENVIRONMENTS)
     if name == "linux-x64" and host == "linux-x64":
         environments += sorted({SUITES[test][0].lower() for test in optional_tests})
     if name == "generic" or not cli or not targets:
@@ -970,6 +990,11 @@ def main() -> None:
     parser.add_argument("--remote", metavar="ALIAS_OR_PLATFORM")
     parser.add_argument("--remote-config", type=Path, default=Path("config.toml"))
     parser.add_argument(
+        "--preflight",
+        action="store_true",
+        help="Check local PR prerequisites without running tests or posting statuses.",
+    )
+    parser.add_argument(
         "--prepared-only",
         action="store_true",
         help="For a remote run, refuse missing prepared inputs instead of provisioning.",
@@ -986,6 +1011,8 @@ def main() -> None:
         not args.remote or args.prepared_only or args.generic_only or args.release_tag
     ):
         parser.error("--builds requires --remote and a fresh build")
+    if args.preflight and (args.remote or args.release_tag):
+        parser.error("--preflight is for local PR certification only")
     if args.release_tag:
         if args.prepared_only:
             parser.error("--release-tag always requires prepared CLI environments")
@@ -1009,8 +1036,41 @@ def main() -> None:
             parser.error(hint)
         print(f"Running generic checks only. {hint}", file=sys.stderr)
         args.generic_only = True
-    subprocess.run(["git", "fetch", "origin", pr["base"]["sha"]], check=True)
-    head = head_selection(pr["base"]["sha"], sha, host)
+    for environment in BASE_ENVIRONMENTS:
+        require_environment(environment)
+    base: str = pr["base"]["sha"]
+    preflight_result = f"Preflight passed for PR #{pr['number']} at {sha}"
+    if args.preflight:
+        if subprocess.run(
+            ["git", "cat-file", "-e", f"{base}^{{commit}}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode:
+            raise ValueError(
+                f"Missing PR base commit: {base}; run git fetch origin {base}"
+            )
+        if args.generic_only:
+            print(preflight_result)
+            return
+    else:
+        subprocess.run(["git", "fetch", "origin", base], check=True)
+    head = head_selection(base, sha, host)
+    environments = {"generic": list(BASE_ENVIRONMENTS)}
+    if not args.generic_only:
+        environments[host] = required_environments(
+            host,
+            host,
+            head.cli,
+            head.platform_targets,
+            optional_tests=head.optional_tests,
+        )
+        for environment in environments[host]:
+            if environment not in BASE_ENVIRONMENTS:
+                require_environment(environment)
+    if args.preflight:
+        print(preflight_result)
+        return
+
     layers = {}
     if not args.generic_only:
         layers[host] = platform_commands(
@@ -1037,15 +1097,7 @@ def main() -> None:
                     and bool(head.platform_targets)
                     and host in {"linux-x64", "macos-arm64", "macos-x64"}
                 )
-            validate_environments(
-                required_environments(
-                    name,
-                    host,
-                    head.cli,
-                    head.platform_targets,
-                    optional_tests=head.optional_tests,
-                )
-            )
+            validate_environments(environments[name])
             summary, log = run_layer(
                 name, commands, sha, args.workers, clean_pytest_env=True
             )

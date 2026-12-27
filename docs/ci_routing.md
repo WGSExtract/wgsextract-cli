@@ -803,9 +803,24 @@ On a clean checkout, use `just certify --generic-only` for generic and
 silicon. On Apple silicon, plain `just certify` runs the generic checks only.
 For the native lane use `just certify --remote macos-arm64 --platform-only`
 from the controller.
-On shared Linux hosts use
-`agent-coord run --cores 4 --mem 8G --label "PR certification" -- just certify --generic-only`
-for generic (substitute `--platform-only` for the native layer).
+On shared hosts, check local PR prerequisites **before** requesting a lease.
+For the generic layer:
+
+```sh
+just certify --preflight --generic-only &&
+  agent-coord run --cores 4 --mem 8G --label "wgse certify generic" -- just certify --generic-only
+```
+
+For a local native layer, use `--platform-only` in both commands and size the
+lease for that platform and selection. The preflight checks the clean checkout,
+pushed open PR head, writer access and presence of the selected Pixi
+environments. It does not run `git fetch`, install dependencies, hash retained
+inputs, run tests or post statuses. If it names a missing base commit, fetch
+that commit and run the check again. The actual run checks the PR head again
+and still verifies the locked packages, retained wheels and any required
+reference inputs.
+Remote and release-tag certification use their own preparation checks.
+
 The host platform is detected, never overridden; Linux x64 cannot certify ARM64,
 macOS or Windows. All selected tests run locally in full, without CI's
 passed-test cache. Local and remote certification ignore inherited pytest

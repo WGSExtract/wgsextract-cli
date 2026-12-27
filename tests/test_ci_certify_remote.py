@@ -26,7 +26,7 @@ from scripts.ci_certifications import MACOS_CERTIFIER_INPUTS
 from scripts.ci_certify import HeadSelection, host_platform
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
-from tests.ci_certify_helpers import build_tree
+from tests.ci_certify_helpers import build_tree, mark_environments_present
 from tests.ci_supervisor_trace import (
     _snapshot,
     supervisor_diagnostics,
@@ -1124,6 +1124,7 @@ def test_2820_optional_only_native_layer_refuses_go_gap_before_tests(
     origin = tmp_path / ".git/upstream.git"
     git("clone", "-q", "--bare", ".", str(origin))
     git("remote", "add", "origin", str(origin))
+    mark_environments_present(tmp_path, "default", "dev", "verifybamid2")
     selection = ci_certify.head_selection(base, sha, "linux-x64")
     assert selection.platform_targets == []
     assert selection.optional_tests == ("tests/test_contamination.py",)
