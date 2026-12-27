@@ -55,9 +55,11 @@ repos:
         files: ^(src/.*\.py|scripts/check_env_settings(?:_allowlist\.json|\.py))$
       - id: machine-paths
         name: reject machine-specific paths and hostnames
-        entry: python scripts/check_machine_paths.py
+        entry: python scripts/check_machine_paths.py --changed --
         language: python
-        pass_filenames: false
+        types: []
+        require_serial: true
+        # Pre-commit omits deletions; the checker also checks those in the index.
         always_run: true
       - id: main-checkout
         name: warn when the main checkout leaves main

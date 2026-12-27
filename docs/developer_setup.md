@@ -64,7 +64,9 @@ and access or matched literal. Lower or remove stale entries when the code
 changes; don't regenerate them to admit new settings or workstation details.
 Use `config.toml`, flags and portable path placeholders instead. Machine-path
 exceptions cover synthetic fixtures, docs examples and fixed test/container
-accounts.
+accounts. On commit, the machine-path check reads changed files and reports
+stale allowances for deleted paths. It scans all tracked text if the checker
+or its allowlist changes, and during `pixi run lint` and CI.
 
 Start external tools with `run_command`, `popen` or `run_pipeline` from
 `core/utils.py`, or with `launch_program`, `managed_process` or `run_captured`
