@@ -167,7 +167,9 @@ def test_2951_refused_arm64_setup_leaves_no_shared_folders(
         bundle.write(ROOT / "install_windows.bat", "source/install_windows.bat")
     env["PROCESSOR_ARCHITECTURE"] = "ARM64"
     del env["PIXI"]
-    env["PATH"] = str(Path(env["SYSTEMROOT"]) / "System32")
+    # No Pixi here, but install_windows.bat needs Windows PowerShell.
+    system = Path(env["SYSTEMROOT"]) / "System32"
+    env["PATH"] = os.pathsep.join((str(system), str(system / "WindowsPowerShell/v1.0")))
     result = run_setup(command, env)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Native Windows ARM64 (win-arm64) is not yet qualified." in result.stdout
