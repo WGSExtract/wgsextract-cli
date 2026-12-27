@@ -215,6 +215,58 @@ def _report_clade_finder(prediction: Path, *, tree_links: bool) -> None:
                 )
 
 
+def _report_callysnps(prediction: Path, *, tree_links: bool) -> None:
+    from wgsextract_cli.ydna.callysnps import CREDIT as CALLYSNPS_CREDIT
+
+    report = json.loads(prediction.read_text(encoding="utf-8"))
+    result = current_result()
+    result.add_output(prediction, "haplogroup_report")
+    result.set_details(report)
+    primary = report["tree_calls"][0]
+    if primary["status"] == "called":
+        result.add_metrics(
+            haplogroup=primary["haplogroup"],
+            score=primary["score"],
+        )
+    elif primary["score"] is not None:
+        result.add_metrics(score=primary["score"])
+    human_output(f"\n🧬 {CALLYSNPS_CREDIT}")
+    age_note = (
+        f"; sample_age={report['sample_age']} BP" if report.get("sample_age") else ""
+    )
+    human_output(f"Build {report['build']}; min_reads={report['min_reads']}{age_note}")
+    for entry in report["tree_calls"]:
+        names = (
+            ", ".join(candidate["haplogroup"] for candidate in entry["candidates"])
+            or "none"
+        )
+        dmg = (
+            f"; potential_aDNA_damage={entry['potential_adna_damage']}"
+            if entry.get("potential_adna_damage") is not None
+            else ""
+        )
+        tmrca_note = "" if entry.get("tmrca_available") else "; no TMRCA table"
+        human_output(
+            f"{entry['id']}: {entry['status']}; haplogroup={names}; "
+            f"score={entry['score']}; snps={entry['derived_snps']}/{entry['total_snps']}"
+            f"{dmg}{tmrca_note}"
+        )
+        if entry.get("path"):
+            human_output(f"  path: {entry['path']}")
+    human_output(f"Report: {prediction}")
+    if tree_links:
+        from wgsextract_cli.core.lineage_links import candidate_link_target
+
+        from .links import print_tree_links
+
+        for entry in report["tree_calls"]:
+            for candidate in entry["candidates"]:
+                print_tree_links(
+                    candidate_link_target(candidate, tree_id=entry["id"]),
+                    tree_id=entry["id"],
+                )
+
+
 def _run_microarray(params: LineageYParams, *, tree_links: bool) -> None:
     """Score a microarray file's chrY calls; needs no reference FASTA or tools."""
     from wgsextract_cli.commands.microarray.compare import _template_roots
@@ -223,10 +275,10 @@ def _run_microarray(params: LineageYParams, *, tree_links: bool) -> None:
     from wgsextract_cli.ydna.yleaf_native.analysis import analyze
     from wgsextract_cli.ydna.yleaf_native.custom_trees import file_tree
 
-    if params.engine == "yleaf" or params.cross_check:
+    if params.engine in ("yleaf", "callysnps") or params.cross_check:
         raise UsageError(
-            "Yleaf needs sequencing data, so --engine yleaf and --cross-check do "
-            "not apply to a microarray file."
+            "Yleaf and callYsnps need sequencing data, so --engine yleaf, "
+            "--engine callysnps, and --cross-check do not apply to a microarray file."
         )
     check_y_lineage(params.input, ref=None, force=params.force, outdir=params.outdir)
     tree_ids = _selected_trees(params)
@@ -286,6 +338,12 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     engine = params.engine or "yleaf"
     if params.cross_check and engine != "yleaf":
         raise UsageError("--cross-check compares Yleaf's result; use --engine yleaf.")
+    if (
+        params.sample_age is not None or params.tmrca_file is not None
+    ) and engine != "callysnps":
+        raise UsageError("--sample-age and --tmrca-file require --engine callysnps.")
+    if params.sample_age is not None and params.sample_age < 0:
+        raise UsageError("--sample-age must be a non-negative integer (years BP).")
     if params.cross_check and params.assume_reference:
         raise UsageError(
             "--cross-check needs measured calls; it cannot be combined with "
@@ -306,7 +364,14 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         log_dependency_info(tools)
 
     outdir = str(absolute_path(outdir_arg or str(Path(input_file).absolute().parent)))
-    yleaf_outdir = str(Path(outdir, "yleaf" if engine == "yleaf" else "clade_finder"))
+    engine_dir = (
+        "yleaf"
+        if engine == "yleaf"
+        else "callysnps"
+        if engine == "callysnps"
+        else "clade_finder"
+    )
+    yleaf_outdir = str(Path(outdir, engine_dir))
     logging.debug(f"Input file: {str(absolute_path(input_file))}")
     logging.debug(f"Output directory: {yleaf_outdir}")
 
@@ -413,11 +478,18 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         vcf_sample=params.sample,
         engine=engine,
         cross_check=params.cross_check,
+        sample_age=params.sample_age,
+        tmrca_file=params.tmrca_file,
     )
 
     if engine == "clade-finder":
         current_result().set_reference(lib.fasta, lib.build)
         _report_clade_finder(prediction, tree_links=tree_links)
+        return
+
+    if engine == "callysnps":
+        current_result().set_reference(lib.fasta, lib.build)
+        _report_callysnps(prediction, tree_links=tree_links)
         return
 
     try:

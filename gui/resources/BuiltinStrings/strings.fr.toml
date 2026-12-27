@@ -1036,6 +1036,7 @@
 "next.data.choice.bwa-mem2" = "BWA-MEM2"  # i18n-ignore
 "next.data.choice.bwa-mem3" = "BWA-MEM3"  # i18n-ignore
 "next.data.choice.calling" = "Appel de variants"  # i18n-source-hash:4e84e735
+"next.data.choice.callysnps-scoring" = "callYsnps (recommandé pour l'ADN ancien et le WGS basse couverture <5x ; dommages aDNA et TMRCA)"  # i18n-source-hash:35d68924
 "next.data.choice.capillary" = "Capillaire"  # i18n-source-hash:35743220
 "next.data.choice.cardiac" = "Cardiaque"  # i18n-source-hash:a0148244
 "next.data.choice.cat" = "Chat"  # i18n-source-hash:cebe54c7
@@ -1133,7 +1134,7 @@
 "next.data.choice.y-67" = "Y-67"  # i18n-ignore
 "next.data.choice.yfiler-plus" = "Yfiler Plus"  # i18n-ignore
 "next.data.choice.yfull-mtree-rcrs" = "YFull MTree (rCRS)"  # i18n-ignore
-"next.data.choice.yleaf-scoring" = "Score Yleaf"  # i18n-source-hash:e4cd6308
+"next.data.choice.yleaf-scoring" = "Yleaf (par défaut — rapide pour le WGS moderne 15x–30x et BigY)"  # i18n-source-hash:3aced55b
 "next.data.choice.ystr-extended" = "Panel Y-STR étendu (non calibré)"  # i18n-source-hash:1f486cae
 "next.data.convert.bam" = "BAM"  # i18n-ignore
 "next.data.convert.cram" = "CRAM"  # i18n-ignore

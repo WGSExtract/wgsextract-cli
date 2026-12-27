@@ -281,6 +281,7 @@ const contextualChoiceLabels: Readonly<Record<string, Readonly<Record<string, Re
   "lineage/y": {
     engine: {
       yleaf: "next.data.choice.yleaf-scoring",
+      callysnps: "next.data.choice.callysnps-scoring",
       "clade-finder": "next.data.choice.clade-finder-scoring",
     },
   },

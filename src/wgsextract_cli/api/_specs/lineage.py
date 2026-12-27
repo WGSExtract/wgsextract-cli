@@ -164,10 +164,25 @@ class LineageYParams(DownloadParams):
     )
     engine: str | None = param(
         None,
-        help="Scoring engine (default: yleaf; clade-finder for microarray files). "
+        help="Scoring engine (default: yleaf for sequencing; clade-finder for microarray files). "
+        "yleaf: fast targeted caller for modern 15x-30x WGS and BigY. "
+        "callysnps: recommended for ancient DNA (aDNA) and low-pass (<5x) WGS; retains C>T/G>A "
+        "sites with deamination heuristics, YFull TMRCA gap penalties, terminal-split tolerance, "
+        "and optional --sample-age. "
         "clade-finder: positives minus negatives from root to clade; independent "
         "Clade Finder-style scoring, not YSEQ parity.",
-        choices=("yleaf", "clade-finder"),
+        choices=("yleaf", "callysnps", "clade-finder"),
+    )
+    sample_age: int | None = param(
+        None,
+        help="callYsnps: archaeological sample age in years before 2000; excludes "
+        "haplogroups formed after this age (requires a tree with TMRCA ages, e.g. yfull).",
+    )
+    tmrca_file: Path | None = param(
+        None,
+        help="callYsnps: optional two-column TSV of haplogroup TMRCA ages (years BP) "
+        "for gap-penalty and --sample-age scoring on trees without bundled TMRCAs.",
+        path="file",
     )
     cross_check: bool = param(
         False,

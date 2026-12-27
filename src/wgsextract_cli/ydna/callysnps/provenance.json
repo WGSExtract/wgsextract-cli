@@ -1,0 +1,11 @@
+{
+  "repository": "https://github.com/tedkandell/callYsnps",
+  "commit": "7b6a4d0",
+  "license": "GPL-3.0",
+  "files": [
+    "reportYsnpsByHaplogroup.sh",
+    "reportYhaplogroupSummary.sh",
+    "reportYtopScoringHaplogroups.sh"
+  ],
+  "tmrca_source": "YFull YTree v14.07.00 (CC-BY-4.0) via tedkandell/callYsnps tree/haplogroupTMRCAtable.tsv"
+}

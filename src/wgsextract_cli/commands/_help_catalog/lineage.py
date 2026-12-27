@@ -5,10 +5,14 @@ from . import CommandHelp, _h
 ENTRIES: dict[str, CommandHelp] = {
     "lineage y": _h(
         "yleaf/: hg_prediction.hg, the per-sample .out/.fmf/.info reports and "
-        "run.json; prints the haplogroup and tree version. --engine clade-finder or a "
+        "run.json (default — fast targeted caller for modern 15x-30x WGS and BigY). "
+        "--engine callysnps: callysnps/callysnps.json with top-scoring paths, aDNA "
+        "damage flags and TMRCA gap penalties (recommended for ancient DNA and "
+        "low-pass <5x WGS; supports --sample-age). --engine clade-finder or a "
         "microarray file: clade_finder/clade_finder.json, tied candidates and branch "
         "evidence; --cross-check: yleaf/clade_finder.json.",
         "wgsextract lineage y --input sample.cram",
+        "wgsextract lineage y --input ancient.bam --engine callysnps --sample-age 4500",
         "wgsextract lineage y --input sample_23andMe.txt",
     ),
     "lineage y-private": _h(

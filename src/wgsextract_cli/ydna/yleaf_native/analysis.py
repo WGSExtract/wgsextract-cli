@@ -354,6 +354,92 @@ def _clade_finder_report(
     return report
 
 
+def _callysnps_report(
+    output: Path,
+    selected: YleafTree,
+    loaded: list[tuple[YleafTree, list[Marker]]],
+    calls: dict[int, Call],
+    *,
+    build: str,
+    marker_file: Path,
+    panel_source: str,
+    polarity: dict[str, Any] | None,
+    min_reads: int,
+    quality: int,
+    ancient: bool,
+    reference_inference: bool,
+    assume_reference: bool,
+    sample_age: int | None = None,
+    tmrca_file: Path | None = None,
+) -> Path:
+    from wgsextract_cli.ydna.callysnps import CREDIT as CALLYSNPS_CREDIT
+    from wgsextract_cli.ydna.callysnps import ScoringConfig, load_tmrca_table
+    from wgsextract_cli.ydna.callysnps import prediction as callysnps_prediction
+
+    calls = {pos: call for pos, call in calls.items() if not call.assumed_reference}
+    effective_min_reads = 1 if min_reads == 10 else min_reads
+    cfg = ScoringConfig(sample_age=sample_age or 0)
+    tree_calls = []
+    for tree, markers in loaded:
+        native_tree = Tree(tree.tree_file)
+        tmrca, tmrca_source = load_tmrca_table(
+            tree_id=tree.id,
+            tree_dir=tree.tree_file.parent,
+            tmrca_file=tmrca_file,
+        )
+        if sample_age and not tmrca:
+            warn(
+                "y_callysnps_no_tmrca",
+                f"--sample-age {sample_age} has no effect on tree '{tree.id}' "
+                "because no TMRCA table is available (use --tree yfull or pass --tmrca-file).",
+            )
+        tree_calls.append(
+            {
+                **tree.provenance(),
+                "tree_sha256": file_sha256(tree.tree_file),
+                **callysnps_prediction(
+                    native_tree,
+                    markers,
+                    calls,
+                    tmrca=tmrca,
+                    tmrca_source=tmrca_source,
+                    config=cfg,
+                    min_reads=effective_min_reads,
+                ),
+            }
+        )
+    report = output / "callysnps.json"
+    report.write_text(
+        json.dumps(
+            {
+                "algorithm": "callysnps",
+                "citation": CALLYSNPS_CREDIT,
+                "build": build,
+                "min_reads": effective_min_reads,
+                "base_quality": quality,
+                "ancient": ancient,
+                "sample_age": sample_age,
+                "reference_inference": reference_inference,
+                "assume_reference": assume_reference,
+                "tree_calls": tree_calls,
+                "marker_panel": {
+                    "source": panel_source,
+                    "identifier": marker_file.name
+                    if panel_source == "custom"
+                    else selected.identifier(marker_file),
+                    "sha256": file_sha256(marker_file),
+                    **({"polarity": polarity} if polarity is not None else {}),
+                },
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return report
+
+
 def _engine_agreement(
     report: Path, called: list[tuple[YleafTree, Tree, str]]
 ) -> list[dict[str, Any]]:
@@ -386,9 +472,11 @@ def analyze(
     vcf_sample: str | None = None,
     engine: str = "yleaf",
     cross_check: bool = False,
+    sample_age: int | None = None,
+    tmrca_file: Path | None = None,
     microarray: "MicroarrayYCalls | None" = None,
 ) -> Path:
-    """Write native evidence and Yleaf predictions or Clade Finder-style JSON.
+    """Write native evidence and Yleaf predictions or Clade Finder / callYsnps JSON.
 
     ``cross_check`` keeps Yleaf's result and also writes the Clade Finder-style
     report, with their agreement per tree in ``run.json``. ``microarray`` holds
@@ -397,7 +485,7 @@ def analyze(
     ``tree`` is a registry id (built-in or config.toml ``[y_trees]``) or an
     already resolved tree, such as a ``--tree-file`` one.
     """
-    if engine not in ("yleaf", "clade-finder"):
+    if engine not in ("yleaf", "callysnps", "clade-finder"):
         raise WGSExtractError(f"Unknown Y scoring engine: {engine}.")
     if microarray and engine != "clade-finder":
         raise WGSExtractError("Microarray files need the clade-finder engine.")
@@ -405,6 +493,12 @@ def analyze(
         raise WGSExtractError(
             "The engine cross-check needs the yleaf engine and measured calls."
         )
+    if (sample_age is not None or tmrca_file is not None) and engine != "callysnps":
+        raise WGSExtractError(
+            "--sample-age and --tmrca-file require --engine callysnps."
+        )
+    if sample_age is not None and sample_age < 0:
+        raise WGSExtractError("--sample-age must be a non-negative integer (years BP).")
     if (
         min_reads < 1
         or not 10 <= quality <= 40
@@ -442,7 +536,11 @@ def analyze(
         )
     output.mkdir(parents=True, exist_ok=True)
     prediction = output / (
-        "hg_prediction.hg" if engine == "yleaf" else "clade_finder.json"
+        "hg_prediction.hg"
+        if engine == "yleaf"
+        else "callysnps.json"
+        if engine == "callysnps"
+        else "clade_finder.json"
     )
     clade_report = output / "clade_finder.json"
     prediction.unlink(missing_ok=True)
@@ -601,6 +699,25 @@ def analyze(
             encoding="utf-8",
             newline="\n",
         )
+        if engine == "callysnps":
+            _callysnps_report(
+                output,
+                selected,
+                [(selected, markers), *extra_loaded],
+                calls,
+                build=build,
+                marker_file=marker_file,
+                panel_source=panel_source,
+                polarity=polarity,
+                min_reads=min_reads,
+                quality=quality,
+                ancient=ancient,
+                reference_inference=is_vcf and not no_ref_inference,
+                assume_reference=assume_reference,
+                sample_age=sample_age,
+                tmrca_file=tmrca_file,
+            )
+            return prediction
         if engine == "clade-finder" or cross_check:
             _clade_finder_report(
                 output,
