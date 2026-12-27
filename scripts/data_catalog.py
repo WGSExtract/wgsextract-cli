@@ -20,7 +20,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
-if str(SRC) not in sys.path:
+if SRC.is_dir() and str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from wgsextract_cli import __version__  # noqa: E402
@@ -46,7 +46,8 @@ from wgsextract_cli.core.ref_library.catalog import (  # noqa: E402
 from wgsextract_cli.core.resource_mirrors import resources as mirror_catalog  # noqa: E402
 
 SCHEMA_PATH = (
-    SRC / "wgsextract_cli/assets/schemas/wgsextract.data-catalog.1.schema.json"
+    Path(data_catalog.__file__).resolve().parents[1]
+    / "assets/schemas/wgsextract.data-catalog.1.schema.json"
 )
 _CYTOBAND_DATE = "2026-11-20"
 _EXCLUDED_MIRROR_PREFIXES = ("benchmark-", "ensembl-", "gene-list-")
