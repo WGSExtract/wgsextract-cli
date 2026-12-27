@@ -1185,6 +1185,18 @@ def test_data_catalog_script_runs_from_sparse_helpers_dir(tmp_path: Path) -> Non
     assert out_catalog.is_file()
     assert out_ref.is_file()
 
+    validate_proc = subprocess.run(
+        [sys.executable, str(script_copy), "validate", str(out_catalog)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert validate_proc.returncode == 0, (
+        f"stderr:\n{validate_proc.stderr}\nstdout:\n{validate_proc.stdout}"
+    )
+
 
 def test_release_workflow_publish_sets_up_pixi_for_data_catalog() -> None:
     """publish must set up Pixi before running data_catalog.py (#3131)."""
