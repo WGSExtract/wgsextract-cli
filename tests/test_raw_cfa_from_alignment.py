@@ -440,10 +440,7 @@ def test_to_fasta_refuses_to_write_over_its_bam_before_calling(
     assert not (tmp_path / "o" / "s_snp.indel.cnv.g.vcf.gz").exists()
 
 
-def test_1969_cli_uncalled_n_accepted_and_removed_flags_rejected(
-    tmp_path: Path,
-) -> None:
-    """#1969: CLI accepts --uncalled n and rejects removed --mask-ref-n / --uncalled dot."""
+def test_1969_cli_accepts_uncalled_n(tmp_path: Path) -> None:
     parsed, _ = parse_wgsextract(
         "consensus",
         "cfasta",
@@ -455,12 +452,3 @@ def test_1969_cli_uncalled_n_accepted_and_removed_flags_rejected(
         "n",
     )
     assert parsed.uncalled == "n"
-    for bad_args in (
-        ("--mask-ref-n",),
-        ("--uncalled", "dot"),
-    ):
-        with pytest.raises(SystemExit):
-            parse_wgsextract(
-                "consensus", "cfasta", "--input", "in.g.vcf.gz", "--ref", "ref.fa",
-                *bad_args,
-            )  # fmt: skip

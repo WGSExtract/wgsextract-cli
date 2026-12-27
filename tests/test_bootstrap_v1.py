@@ -252,8 +252,6 @@ def test_2609_v1_readme_without_a_chain_section_is_refused() -> None:
 
 
 def test_2609_microarray_requires_bootstrap_major_v1(tmp_path: Path) -> None:
-    import pytest
-
     from wgsextract_cli.core.constants import BOOTSTRAP_MAJOR, BOOTSTRAP_VERSION
     from wgsextract_cli.core.ref_library.processing import require_bootstrap_major
     from wgsextract_cli.core.utils import UsageError

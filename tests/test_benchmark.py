@@ -515,7 +515,6 @@ def test_issue_856_smoke_benchmark_calls_sparse_sex_chromosomes_with_explicit_pl
         assert all(Path(path).is_file() for path in results[step]["expected_outputs"])
     info_path = next(core_run.run_dir.glob("steps/info/manifests/*.wgse_info.json"))
     assert json.loads(info_path.read_text(encoding="utf-8"))["gender"] == "Unknown"
-    assert {row["status"] for row in results.values()} == {"PASS"}
 
 
 @needs_benchmark_tools

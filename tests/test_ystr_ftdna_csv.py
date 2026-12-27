@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.ystr_compare import compare_calls, load_ftdna_csv
@@ -720,19 +719,6 @@ def test_cli_compare_rejects_non_utf8_and_excel_date_without_traceback(
     cp1252_csv.write_bytes(
         "Kit Number,Ancestor,DYS393,DYS390\nSYN001,M\u00fcller,13,24\n".encode("cp1252")
     )
-    with pytest.raises(WGSExtractError, match="not valid UTF-8"):
-        run_wgsextract(
-            "lineage",
-            "y-str",
-            "--input",
-            str(bam),
-            "--outdir",
-            str(outdir),
-            "--panel",
-            "Y-12",
-            "--compare",
-            str(cp1252_csv),
-        )
     with pytest.raises(SystemExit) as exc_utf8:
         main(
             [

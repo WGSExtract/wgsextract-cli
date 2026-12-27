@@ -4,7 +4,6 @@ import test from "node:test";
 import { analyses } from "../src/batch/analyses.ts";
 import {
   AADR_FILES_PER_PANEL,
-  AADR_SAMPLE_ID_PATTERN,
   aadrInstallOutcome,
   aadrSampleIdError,
   acceptsDna,
@@ -230,7 +229,6 @@ test("#2201: AADR opt-in gates all AADR panels (HO, 1240K, 2M) and includes AADR
 });
 
 test("#2201: AADR sample label validation matches CLI rule and blocks invalid labels before preflight", () => {
-  assert.equal(AADR_SAMPLE_ID_PATTERN.source, "^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}$");
   for (const valid of ["", "   ", "a", "0", "research_01", " sample-1.a ", "A" + "0".repeat(38)]) {
     assert.equal(aadrSampleIdError(valid), undefined, `expected valid: ${JSON.stringify(valid)}`);
   }

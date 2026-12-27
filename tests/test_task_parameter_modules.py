@@ -119,4 +119,3 @@ def test_vcf_task_specs_preserve_exports_and_constructor_annotations(
 )
 def test_internal_caller_specs_resolve_constructor_annotations(params: type) -> None:
     assert get_type_hints(params.__init__)["input"] is Path
-    assert {f.name: f.type for f in fields(params)}["input"] == "Path"

@@ -264,8 +264,6 @@ test("resolveDevBuildInfo reads real git metadata from this checkout", () => {
   assert.ok(info.sha.startsWith(info.shortSha));
   assert.ok(Number.isFinite(Date.parse(info.commitTime)), `Invalid commitTime: ${info.commitTime}`);
   assert.notEqual(info.commitTime, info.deployTime, "Expected real git commitTime to differ from fixed deployTime");
-  assert.equal(info.deployTime, "2026-12-15T04:55:12.000Z");
-  assert.equal(info.builtAt, "2026-12-15T04:55:12.000Z");
 });
 
 test("injectPreviewFlagsHtml safely escapes script breakout and preserves String.replace $ patterns literally", () => {

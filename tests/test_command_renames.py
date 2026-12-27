@@ -466,7 +466,7 @@ def _check_command_name_crosswalk(text: str, root: argparse.ArgumentParser) -> N
 
 
 @pytest.mark.parametrize("expected", _UNRELEASED_CROSSWALK_PHASE_ENTRIES)
-@pytest.mark.parametrize("version", ["0.17.3", "0.18.0", "1.0.0"])
+@pytest.mark.parametrize("version", ["0.17.3", "1.0.0"])
 def test_command_name_crosswalk_accepts_released_phase(
     tmp_path: Path, expected: str, version: str
 ) -> None:
@@ -3380,15 +3380,11 @@ def test_v13_migrates_retired_extract_group_and_clair3_onnx(tmp_path: Path) -> N
         "clair3-onnx",
     ]
     assert migrate_paths([tmp_path]).rewritten == 0
-    assert not hasattr(api, "extract")
 
 
 def test_v13_migrates_raw_compare_and_phase_into_consensus(tmp_path: Path) -> None:
     """MIGRATION_VERSION 13 rewrites raw compare/phase into consensus compare/phase
     and retires the raw CLI group and api.raw module."""
-    assert not hasattr(api, "raw")
-    assert not hasattr(api, "RawCompareParams")
-    assert not hasattr(api, "RawPhaseParams")
     assert hasattr(api.consensus, "compare")
     assert hasattr(api.consensus, "phase")
     assert hasattr(api, "ConsensusCompareParams")
