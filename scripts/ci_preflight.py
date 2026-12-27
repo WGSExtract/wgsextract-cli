@@ -51,7 +51,7 @@ STAGES = {
     "static": "routing, lint, types, wording, contracts and the site build",
     "policy": "routed CI-policy and documentation tests, and repository guards",
     "gui": "app tool schema, lint and unit tests",
-    "browser": "the New UI browser suite against its mock server",
+    "browser": "the New UI browser suite, or only its live-daemon test",
     "bugfix": "red-green replay for the bugs this branch closes",
     "tests": "the other tests CI selects for this diff",
 }
@@ -221,10 +221,21 @@ def gui_steps(head: HeadSelection) -> list[Step]:
     ):
         command = [*python, "tools/tasks.py", action]
         steps.append(Step("gui", f"app-{action}", command, "gui", _app_ready, True))
-    if gui_ci_routes(head.paths)["next_browser"]:
-        node = ["node", "--test", "--test-timeout=120000"]
-        node += [f"--test-concurrency={BROWSER_JOBS}", "tests/*.browser.mjs"]
-        steps.append(Step("browser", "next-ui", node, "gui/next", _browser_ready, True))
+    routes = gui_ci_routes(head.paths)
+    # The two browser jobs in gui-ci.yml; at most one is routed.
+    for route, name, jobs, tests in (
+        ("next_browser", "next-ui", BROWSER_JOBS, "tests/*.browser.mjs"),
+        (
+            "next_browser_daemon_only",
+            "next-ui-daemon",
+            1,
+            "tests/web-path-picker.browser.mjs",
+        ),
+    ):
+        if routes[route]:
+            node = ["node", "--test", "--test-timeout=120000"]
+            node += [f"--test-concurrency={jobs}", tests]
+            steps.append(Step("browser", name, node, "gui/next", _browser_ready, True))
     return steps
 
 

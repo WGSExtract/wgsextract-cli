@@ -91,6 +91,20 @@ def test_app_change_runs_the_app_checks_and_browser_suite() -> None:
     ]
 
 
+def test_daemon_change_runs_the_hosted_daemon_browser_test() -> None:
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/gui-ci.yml").read_text(encoding="utf-8")
+    )
+    [hosted] = [
+        shlex.split(step["run"])
+        for step in workflow["jobs"]["next-browser-daemon"]["steps"]
+        if step.get("run", "").startswith("node --test")
+    ]
+    module = "/".join(("daemon", "go.mod"))
+    steps = ci_preflight.gui_steps(selection(module, targets=[]))
+    assert [step.command for step in steps if step.stage == "browser"] == [hosted]
+
+
 def test_closed_bugs_come_from_the_body_labels_and_flags(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
