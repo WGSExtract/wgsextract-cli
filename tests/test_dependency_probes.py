@@ -1096,10 +1096,8 @@ def test_is_pixi_tool_path_needs_an_active_pixi_env(tmp_path, monkeypatch):
 
 
 def test_cli8_persistent_version_cache_reuses_probe_and_invalidates_on_change(
-    host, tmp_path, monkeypatch
+    host, tmp_path
 ):
-    cache_home = tmp_path / "xdg-cache"
-    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
     log = tmp_path / "probe-runs.log"
     python_tool(
         host,
@@ -1125,6 +1123,83 @@ def test_cli8_persistent_version_cache_reuses_probe_and_invalidates_on_change(
     assert _runs(log) == 2
 
 
+def test_3104_version_cache_stays_with_the_install(host, tmp_path, monkeypatch):
+    """Uninstalling removes the install's state folder but not ~/.cache, so a
+    cache there outlived the install."""
+    from wgsextract_cli.core.last_run import state_directory
+
+    cache_home = tmp_path / "xdg-cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    python_tool(host, "samtools", 'print("samtools 1.24")\n')
+
+    assert get_tool_version("samtools") == "samtools 1.24"
+
+    assert not cache_home.exists()
+    # The desktop app's Windows uninstaller recognizes the file by this schema.
+    saved = json.loads((state_directory() / "tool-versions.json").read_bytes())
+    assert saved["schema"] == "wgsextract.tool-versions/1"
+
+
+def test_3104_probe_leaves_the_shared_old_version_cache_alone(
+    host, tmp_path, monkeypatch
+):
+    """Installs with the same lock shared one file in ~/.cache in 0.18.0 and
+    0.18.1, so no install may delete it for the others."""
+    from wgsextract_cli.core.last_run import state_directory
+
+    cache_home = tmp_path / "xdg-cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    prefix = tmp_path / "install" / "envs" / "default"
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    shared = cache_home / "wgsextract" / "tool-versions" / "0123456789abcdef.json"
+    shared.parent.mkdir(parents=True)
+    entries = {
+        name: {"fp": [str(folder / "bin" / "samtools"), [1], None], "version": "1.23"}
+        for name, folder in (("ours", prefix), ("theirs", tmp_path / "other"))
+    }
+    saved = json.dumps({"schema": 5, "entries": entries})
+    shared.write_text(saved, encoding="utf-8")
+    python_tool(host, "samtools", 'print("samtools 1.24")\n')
+
+    assert get_tool_version("samtools") == "samtools 1.24"
+
+    assert (state_directory() / "tool-versions.json").is_file()
+    assert shared.read_text(encoding="utf-8") == saved
+
+
+def test_3104_environment_update_probes_an_unchanged_tool_again(
+    host, tmp_path, monkeypatch
+):
+    """An update can change a tool's libraries, and so what it reports, without
+    changing its executable."""
+    prefix = tmp_path / "env"
+    marker = prefix / "conda-meta" / "pixi"
+    marker.parent.mkdir(parents=True)
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+
+    def lock(value: str) -> None:
+        info = {"environment_name": "default", "environment_lock_file_hash": value}
+        marker.write_text(json.dumps(info), encoding="utf-8")
+        clear_tool_caches()
+
+    library = tmp_path / "htslib-version"
+    log = tmp_path / "probe-runs.log"
+    body = f'print("samtools 1.24, htslib " + open({str(library)!r}).read())\n'
+    python_tool(host, "samtools", _logging_runs(log) + body)
+
+    library.write_text("1.24", encoding="utf-8")
+    lock("before")
+    assert get_tool_version("samtools") == "samtools 1.24, htslib 1.24"
+    clear_tool_caches()
+    assert get_tool_version("samtools") == "samtools 1.24, htslib 1.24"
+    assert _runs(log) == 1
+
+    library.write_text("1.25", encoding="utf-8")
+    lock("after")
+    assert get_tool_version("samtools") == "samtools 1.24, htslib 1.25"
+    assert _runs(log) == 2
+
+
 @posix_pixi
 def test_cli8_persistent_version_cache_invalidates_on_default_pixi_env_tool_update(
     fake_pixi, tmp_path, monkeypatch
@@ -1132,8 +1207,6 @@ def test_cli8_persistent_version_cache_invalidates_on_default_pixi_env_tool_upda
     """Updating a tool in `pixi run -e default` invalidates the persisted
     version cache even when the `pixi` binary itself is unchanged, and missing
     install markers bypass persistence instead of serving stale cached results."""
-    cache_home = tmp_path / "xdg-cache"
-    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
     for name in (
         "PIXI_ENVIRONMENT_NAME",
         "PIXI_PREFIX",

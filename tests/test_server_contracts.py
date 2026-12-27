@@ -27,6 +27,7 @@ from scripts.server_transport_typescript import (
     typescript_records,
 )
 from tests.cli_helpers import get_cli_command
+from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
@@ -135,7 +136,7 @@ def _readonly_daemon(
     cases_root = shared_root / "cases"
     cases_root.mkdir()
     shared_config = shared_root / "config.toml"
-    shared_config.write_text("", encoding="utf-8")
+    shared_config.write_text(state_directory_setting(shared_root), encoding="utf-8")
     with contextlib.ExitStack() as stack:
         stack.callback(_remove_tree_if_present, shared_root)
         with scoped_config(shared_config):
@@ -160,7 +161,7 @@ def _offline_estimate_daemon(
         for assembly in ("CHM13v2.0", "GRCh37", "GRCh38")
     }
     shared_config = shared_root / "config.toml"
-    shared_config.write_text("", encoding="utf-8")
+    shared_config.write_text(state_directory_setting(shared_root), encoding="utf-8")
     with contextlib.ExitStack() as stack:
         stack.callback(_remove_tree_if_present, shared_root)
         with scoped_config(shared_config):
@@ -192,7 +193,9 @@ def _configured_outside_ref_daemon(
     ref = _copy_fasta(src_ref, shared_root / "configured.fa")
     shared_config = shared_root / "config.toml"
     shared_config.write_text(
-        f"reference_fasta = {json.dumps(str(ref))}\n", encoding="utf-8"
+        state_directory_setting(shared_root)
+        + f"reference_fasta = {json.dumps(str(ref))}\n",
+        encoding="utf-8",
     )
     with contextlib.ExitStack() as stack:
         stack.callback(_remove_tree_if_present, shared_root)
@@ -242,7 +245,7 @@ def _saved_failures_daemon(
         )
         save_record(directory, job.record())
     shared_config = shared_root / "config.toml"
-    shared_config.write_text("", encoding="utf-8")
+    shared_config.write_text(state_directory_setting(shared_root), encoding="utf-8")
     with contextlib.ExitStack() as stack:
         stack.callback(_remove_tree_if_present, shared_root)
         with scoped_config(shared_config):
@@ -488,7 +491,8 @@ def test_2608_guided_lineage_isolates_reports_under_the_effective_output_directo
     config = tmp_path / "config.toml"
     output = tmp_path / ("configured" if configured else "WGSEv6")
     config.write_text(
-        f"output_directory = {json.dumps(str(output))}\n" if configured else "",
+        state_directory_setting(tmp_path)
+        + (f"output_directory = {json.dumps(str(output))}\n" if configured else ""),
         encoding="utf-8",
     )
     reports = []
@@ -569,7 +573,9 @@ def test_person_page_lineage_y_for_two_people_preserves_both_saved_results(
     output.mkdir()
     config = tmp_path / "config.toml"
     config.write_text(
-        f"output_directory = {json.dumps(str(output))}\n", encoding="utf-8"
+        state_directory_setting(tmp_path)
+        + f"output_directory = {json.dumps(str(output))}\n",
+        encoding="utf-8",
     )
     common_params = {
         "download": False,
@@ -809,7 +815,8 @@ def test_person_page_lineage_mt_for_two_people_preserves_both_saved_results(
     output.mkdir()
     config = tmp_path / "config.toml"
     config.write_text(
-        f"output_directory = {json.dumps(str(output))}\n"
+        state_directory_setting(tmp_path)
+        + f"output_directory = {json.dumps(str(output))}\n"
         f"haplogrep_executable = {json.dumps(str(wrapper))}\n",
         encoding="utf-8",
     )

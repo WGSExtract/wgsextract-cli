@@ -392,6 +392,11 @@ class HostMachine(Machine):
             os.chmod(parent, mode | 0o011)
 
     def destroy(self) -> None:
+        # Some results, such as a step journal, are readable only by their owner.
+        if sys.platform != "win32":
+            owner = f"{os.getuid()}:{os.getgid()}"
+            if subprocess.run(["sudo", "chown", "-R", owner, self.results]).returncode:
+                log(f"could not take back {self.results}")
         # selftest runs one scenario after another on the same runner.
         if sys.platform == "darwin":
             subprocess.run(["sudo", "sysadminctl", "-deleteUser", self.user])
