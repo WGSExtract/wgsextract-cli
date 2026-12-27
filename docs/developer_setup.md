@@ -62,6 +62,15 @@ the same environment instead of a system copy. Do not rerun
 `pre-commit install` for the commit hooks: it records the installer worktree's
 Python path again.
 
+The first type check in a new worktree, including the one in the commit hook,
+copies `.mypy_cache/<platform>` from another worktree of the clone. It picks the
+recent cache whose commit differs in the fewest Python files, and only one with
+the same mypy version and `[tool.mypy]` settings. Each worktree then writes to
+its own copy. mypy hashes every source file before it uses a copied result, so
+the outcome matches a check without a cache. An existing cache is never
+replaced; to check from nothing, first create empty `.mypy_cache/linux`,
+`.mypy_cache/darwin` and `.mypy_cache/win32` folders.
+
 On agent hosts only, opt in to the main-checkout reminder from the primary
 checkout:
 
