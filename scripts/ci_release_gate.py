@@ -57,6 +57,7 @@ FULL_SUITE_TITLES = {
     "ubuntu_ci.yml": "CI Ubuntu: full suite",
     "windows_ci.yml": "CI Windows: full suite",
     "gkl_windows.yml": "GKL native Windows: shipped package",
+    "gui-tauri-installer.yml": "GUI Tauri installer: x64",
 }
 # Successful runs on at most this many commits are compared per build gate.
 BUILD_COMMITS_COMPARED = 50
