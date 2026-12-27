@@ -123,34 +123,55 @@ def shared_entries(
 def validated(
     name: str,
     key: str,
-    build: Callable[[], tuple[Any, dict[str, bool]]],
+    build: Callable[[], tuple[list[str], dict[str, bool]]],
     probe: Callable[[str], bool],
-) -> Any:
-    """Return a stored value whose recorded filesystem probes still hold.
+) -> list[str]:
+    """Return stored paths whose recorded filesystem probes still hold.
 
     ``build`` returns the value and the probes it made (``{query: answer}``);
-    ``probe`` answers a query again. A changed answer rebuilds the value.
+    ``probe`` answers a query again. A changed answer or damaged entry
+    requires a fresh scan of the source.
     """
     if DIRECTORY is None:
         return build()[0]
+
+    def checksum(paths: list[str], probes: dict[str, bool]) -> str:
+        return digest(key.encode(), json.dumps([paths, probes]).encode())
+
     path = DIRECTORY / name / f"{key}.json"
+
+    def load() -> tuple[list[str] | None, list[Any]]:
+        stored = _read(path)
+        variants: list[Any] = stored if isinstance(stored, list) else []
+        for variant in variants:
+            if not isinstance(variant, list) or len(variant) != 3:
+                continue
+            paths, answers, expected = variant
+            if (
+                isinstance(paths, list)
+                and isinstance(answers, dict)
+                and checksum(paths, answers) == expected
+                and all(probe(query) == answer for query, answer in answers.items())
+            ):
+                return paths, variants
+        return None, variants
+
+    # Atomic replacement makes hits safe without taking a lock per test file.
+    hit, _ = load()
+    if hit is not None:
+        return hit
     with ExitStack() as stack:
         try:
             stack.enter_context(_exclusive(path.with_suffix(".lock")))
         except OSError:
             return build()[0]
-        stored = _read(path)
-        variants: list[Any] = stored if isinstance(stored, list) else []
-        for variant in variants:
-            try:
-                answers = variant[1].items()
-                if all(probe(query) == answer for query, answer in answers):
-                    return variant[0]
-            except (AttributeError, IndexError, KeyError, TypeError):
-                continue
+        hit, variants = load()
+        if hit is not None:
+            return hit
         value, probes = build()
         with suppress(OSError):
-            _write(path, [[value, probes], *variants][:_VARIANTS])
+            entry = [value, probes, checksum(value, probes)]
+            _write(path, [entry, *variants][:_VARIANTS])
     return value
 
 

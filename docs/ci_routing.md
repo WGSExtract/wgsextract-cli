@@ -1861,9 +1861,11 @@ still prepare inputs with the real tools.
 This is a local content-addressed cache, not another Actions cache family.
 The CI-policy tests' repository scans (the selector's import graph and the
 test-input map) are shared the same way in `out/test-fixtures/repo-scan/`:
-one entry per Python file, keyed by its name and bytes, the scanner's source
-and the Python version, and a test-input map keyed by every test file and
-checked against the filesystem answers it was built from. Whole-folder
+both scans use one entry per Python file, keyed by its repository path and
+bytes, the scanner's source and the Python version. Before reusing a test's
+inputs, the selector checks the entry's checksum and repeats its filesystem
+queries in the current checkout. It rescans that file on a mismatch and
+rebuilds the map from the files still present. Whole-folder
 `pytest -n` runs scan the checkout once in the background while the workers
 collect. The selection scripts run without this cache in CI.
 Large metadata-only stand-ins explicitly request sparse allocation on Windows;
