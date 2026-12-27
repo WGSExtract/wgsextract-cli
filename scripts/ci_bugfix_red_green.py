@@ -31,6 +31,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from io import StringIO
 from pathlib import Path, PurePosixPath
+from typing import TypeGuard
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -85,10 +86,22 @@ MAX_HELPER_MODULES = 5
 PARALLEL_MIN_FILES = 4
 MAX_PARALLEL_WORKERS = 4
 DEFAULT_TIMEOUT_SECONDS = 120.0
-# Go tests can add the missing proof when the Python and GUI tests ran normally but
-# didn't reproduce the bug. They never excuse a failure on head, a crashed or
+# Python tests that live outside `tests/`: the desktop app's setup, packaging and
+# translation tools, its bundle wrappers, and the Windows ARM64 packages.
+TOOL_TEST_ROOTS = tuple(
+    PurePosixPath(root)
+    for root in (
+        "gui/tools/tests",
+        "gui/tools/localization/tests",
+        "gui/tools/packaging/tests",
+        "gui/tests/wgsextract",
+        "packaging/windows-arm64/tests",
+    )
+)
+# Go and tool tests can add the missing proof when the earlier tests ran normally
+# but didn't reproduce the bug. They never excuse a failure on head, a crashed or
 # unreadable parent run, or a parent timeout.
-GO_FALLBACK_CLASSES: frozenset[VerdictClass] = frozenset(
+FALLBACK_CLASSES: frozenset[VerdictClass] = frozenset(
     {
         "no-tests",
         "no-head-passes",
@@ -146,6 +159,13 @@ def changed_paths(repo: Path, parent_sha: str, head_sha: str) -> list[str]:
     return [path for path in raw.decode("utf-8").split("\0") if path]
 
 
+def _is_tool_test_entry(rel_path: str) -> bool:
+    path = PurePosixPath(rel_path)
+    return ".." not in path.parts and any(
+        root in path.parents for root in TOOL_TEST_ROOTS
+    )
+
+
 def _is_test_entry(rel_path: str) -> bool:
     parts = PurePosixPath(rel_path).parts
     return ".." not in parts and (
@@ -200,6 +220,23 @@ def changed_go_entries(
     ]
 
 
+def changed_tool_entries(
+    repo: Path, parent_sha: str, head_sha: str
+) -> list[tuple[str, str]]:
+    """Return changed files in the tool test folders, including their test data."""
+    return _changed_entries(
+        repo, parent_sha, head_sha, [str(root) for root in TOOL_TEST_ROOTS]
+    )
+
+
+def select_tool_test_files(entries: Sequence[tuple[str, str]]) -> list[str]:
+    return [
+        path
+        for status, path in entries
+        if status != "D" and is_test_filename(PurePosixPath(path).name)
+    ]
+
+
 def _diff_changed_lines(
     repo: Path, parent_sha: str, head_sha: str, rel_path: str
 ) -> tuple[set[int], set[int]]:
@@ -238,6 +275,14 @@ def _node_span(node: ast.stmt) -> set[int]:
     return set(range(start, end + 1))
 
 
+def _is_test_class(node: ast.stmt) -> TypeGuard[ast.ClassDef]:
+    return isinstance(node, ast.ClassDef) and (
+        node.name.startswith("Test")
+        # Pytest collects these whatever their name is.
+        or any(ast.unparse(base).endswith("TestCase") for base in node.bases)
+    )
+
+
 def _module_node_spans(
     rel_path: str, tree: ast.Module
 ) -> Iterator[tuple[str, set[int]]]:
@@ -246,7 +291,7 @@ def _module_node_spans(
             node, (ast.FunctionDef, ast.AsyncFunctionDef)
         ) and node.name.startswith("test_"):
             yield f"{rel_path}::{node.name}", _node_span(node)
-        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+        elif _is_test_class(node):
             class_target = f"{rel_path}::{node.name}"
             class_span = _node_span(node)
             for item in node.body:
@@ -674,7 +719,11 @@ def overlay_test_changes(
 ) -> None:
     """Replay head's test additions, modifications and deletions on the parent."""
     for status, rel_path in entries:
-        if not (_is_test_entry(rel_path) or is_go_test_entry(rel_path)):
+        if not (
+            _is_test_entry(rel_path)
+            or _is_tool_test_entry(rel_path)
+            or is_go_test_entry(rel_path)
+        ):
             raise ValueError(
                 f"Refusing to overlay path outside replay test directories: {rel_path}"
             )
@@ -815,7 +864,9 @@ def _is_windows_ntstatus_crash(exit_code: int) -> bool:
     )
 
 
-def _pytest_env(tree: Path, pycache_prefix: Path) -> dict[str, str]:
+def _pytest_env(
+    tree: Path, pycache_prefix: Path, extra_paths: Sequence[Path] = ()
+) -> dict[str, str]:
     env = dict(os.environ)
     for key in list(env):
         if (
@@ -823,7 +874,7 @@ def _pytest_env(tree: Path, pycache_prefix: Path) -> dict[str, str]:
         ) in _BLOCKED_PYTEST_ENV_VARS:
             del env[key]
     env["PYTHONPATH"] = os.pathsep.join(
-        (str(tree / "src"), str(tree), str(tree / "tests"))
+        str(path) for path in (tree / "src", tree, tree / "tests", *extra_paths)
     )
     # A private empty pycache prefix makes Python ignore any pre-existing stale
     # in-tree `.pyc` files without mutating `<tree>/__pycache__`.
@@ -842,6 +893,8 @@ def run_pytest(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     extra_args: Sequence[str] = (),
     call_only: bool = False,
+    assertions_only: bool = False,
+    import_paths: Sequence[str] = (),
 ) -> ReplayRunResult:
     # Pytest builds node IDs relative to rootdir, but cwd follows symlinks.
     tree = tree.resolve()
@@ -877,7 +930,9 @@ def run_pytest(
         dir=basetemp_resolved.parent,
         ignore_cleanup_errors=True,
     ) as pycache_dir:
-        env = _pytest_env(tree, Path(pycache_dir))
+        env = _pytest_env(
+            tree, Path(pycache_dir), [tree / path for path in import_paths]
+        )
         original_collection_errors: tuple[tuple[str, str, str], ...] = ()
         excluded_modules: set[str] = set()
         for replay in range(2):
@@ -902,7 +957,7 @@ def run_pytest(
                 ):
                     break
             passed, failed, skipped, collection_errors = parse_junit(
-                junit_path, call_only=call_only
+                junit_path, call_only=call_only, assertions_only=assertions_only
             )
             startup_error = (
                 used_xdist
@@ -932,7 +987,9 @@ def run_pytest(
                         serial_command, cwd=tree, env=env, timeout=remaining
                     )
                     passed, failed, skipped, collection_errors = parse_junit(
-                        junit_path, call_only=call_only
+                        junit_path,
+                        call_only=call_only,
+                        assertions_only=assertions_only,
                     )
                     used_xdist = False
                     parallel_args = retry_prefix
@@ -1451,6 +1508,17 @@ def _go_test_diffs(
     ]
 
 
+def _replayed_entries(
+    repo: Path, parent_sha: str, head_sha: str
+) -> list[tuple[str, str]]:
+    """Return every changed test file, whichever runner it belongs to."""
+    return [
+        *changed_tests_entries(repo, parent_sha, head_sha),
+        *changed_go_entries(repo, parent_sha, head_sha),
+        *changed_tool_entries(repo, parent_sha, head_sha),
+    ]
+
+
 def _run_go_verification(
     *,
     repo: Path,
@@ -1493,11 +1561,90 @@ def _run_go_verification(
                 repo,
                 parent_tree,
                 head_sha,
-                [*changed_tests_entries(repo, parent_sha, head_sha), *go_entries],
+                _replayed_entries(repo, parent_sha, head_sha),
             )
             prepare_go(parent_tree, cases)
             parent_run = combine_test_runs(
                 run_go_tests(parent_tree, "parent", cases, timeout)
+            )
+    return evaluate_red_green(
+        head_run,
+        parent_run,
+        targets=targets,
+        parent_sha=parent_sha,
+        bug_issues=bug_issues,
+    )
+
+
+def _run_tool_verification(
+    *,
+    repo: Path,
+    parent_sha: str,
+    head_sha: str,
+    tmp: Path,
+    python_executable: str,
+    timeout: float,
+    bug_issues: Sequence[int],
+) -> RedGreenVerdict:
+    """Replay changed Python tests from the tool test folders.
+
+    As in the Go replay, only a failed assertion in a run that reached its end
+    counts on the parent.
+    """
+    entries = changed_tool_entries(repo, parent_sha, head_sha)
+    test_files = set(select_tool_test_files(entries))
+
+    def run(tree: Path, side: str, *, parent: bool) -> ReplayRunResult:
+        return run_pytest(
+            tree,
+            targets,
+            junit_path=tmp / f"{side}-tools.xml",
+            basetemp=tmp / f"{side}-tools-tmp",
+            python_executable=python_executable,
+            timeout=timeout,
+            # These suites normally run one file at a time and can share ports.
+            extra_args=(*_DISABLE_XDIST_ARGS, *(PARENT_PYTEST_ARGS if parent else ())),
+            assertions_only=parent,
+            # The desktop app runs its tool tests from `gui/`.
+            import_paths=("gui",),
+        )
+
+    with detached_worktree(repo, head_sha, tmp / "head-tools") as head_tree:
+        targets = select_changed_test_targets(
+            repo,
+            parent_sha,
+            head_sha,
+            head_tree,
+            [(status, path) for status, path in entries if path in test_files],
+        )
+        if not targets:
+            return RedGreenVerdict(
+                outcome="fail",
+                classification="no-tests",
+                summary=(
+                    f"PR closes {issues_phrase(bug_issues)}, but no tool test was "
+                    "added or edited."
+                ),
+            )
+        head_run = run(head_tree, "head", parent=False)
+    parent_run: ReplayRunResult | None = None
+    if head_run.passed_cleanly:
+        with detached_worktree(repo, parent_sha, tmp / "parent-tools") as parent_tree:
+            overlay_test_changes(
+                repo,
+                parent_tree,
+                head_sha,
+                _replayed_entries(repo, parent_sha, head_sha),
+            )
+            parent_run = run(parent_tree, "parent", parent=True)
+        if parent_run.failed and parent_run.exit_code != 1:
+            parent_run = replace(
+                parent_run,
+                failed=frozenset(),
+                runner_errors=(
+                    *parent_run.runner_errors,
+                    f"pytest stopped early with exit {parent_run.exit_code}",
+                ),
             )
     return evaluate_red_green(
         head_run,
@@ -1531,24 +1678,51 @@ def _run_verification_with_head(
         timeout=timeout,
         bug_issues=bug_issues,
     )
-    if verdict.classification not in GO_FALLBACK_CLASSES or not select_go_test_files(
+    if verdict.classification in FALLBACK_CLASSES and select_go_test_files(
         changed_go_entries(repo, parent_sha, head_sha)
     ):
-        return verdict
-    go_verdict = _run_go_verification(
-        repo=repo,
-        parent_sha=parent_sha,
-        head_sha=head_sha,
-        tmp=tmp,
-        timeout=timeout,
-        bug_issues=bug_issues,
-    )
-    if go_verdict.passed or not verdict.targets:
-        return go_verdict
+        verdict = _add_fallback_verdict(
+            verdict,
+            "Go tests",
+            _run_go_verification(
+                repo=repo,
+                parent_sha=parent_sha,
+                head_sha=head_sha,
+                tmp=tmp,
+                timeout=timeout,
+                bug_issues=bug_issues,
+            ),
+        )
+    if verdict.classification in FALLBACK_CLASSES and select_tool_test_files(
+        changed_tool_entries(repo, parent_sha, head_sha)
+    ):
+        verdict = _add_fallback_verdict(
+            verdict,
+            "Tool tests",
+            _run_tool_verification(
+                repo=repo,
+                parent_sha=parent_sha,
+                head_sha=head_sha,
+                tmp=tmp,
+                python_executable=python_executable,
+                timeout=timeout,
+                bug_issues=bug_issues,
+            ),
+        )
+    return verdict
+
+
+def _add_fallback_verdict(
+    earlier: RedGreenVerdict, label: str, latest: RedGreenVerdict
+) -> RedGreenVerdict:
+    if latest.passed or not earlier.targets:
+        return latest
+    # A failure on head, a crash or a timeout stops any later fallback.
+    decisive = latest if latest.classification not in FALLBACK_CLASSES else earlier
     return replace(
-        go_verdict if go_verdict.classification == "head-failed" else verdict,
-        summary=f"{verdict.summary} Go tests: {go_verdict.summary}",
-        targets=(*verdict.targets, *go_verdict.targets),
+        decisive,
+        summary=f"{earlier.summary} {label}: {latest.summary}",
+        targets=(*earlier.targets, *latest.targets),
     )
 
 
@@ -1839,7 +2013,10 @@ def main(argv: list[str] | None = None) -> int:
             go_targets = select_go_test_files(
                 changed_go_entries(repo, parent_sha, head_sha)
             )
-            if failure is not None and not go_targets:
+            tool_targets = select_tool_test_files(
+                changed_tool_entries(repo, parent_sha, head_sha)
+            )
+            if failure is not None and not go_targets and not tool_targets:
                 return _report_verdict(failure, args.summary)
             # Keep the preflight CLI usable with workflows on either side of rollout.
             if output := os.environ.get("GITHUB_OUTPUT"):
@@ -1847,7 +2024,8 @@ def main(argv: list[str] | None = None) -> int:
                     Path(output),
                     {
                         "python": str(
-                            any(path.startswith("tests/") for path in targets)
+                            bool(tool_targets)
+                            or any(path.startswith("tests/") for path in targets)
                         ).lower(),
                         "gui": str(
                             any(is_gui_test_file(path) for path in targets)
@@ -1861,7 +2039,7 @@ def main(argv: list[str] | None = None) -> int:
                         "go": str(bool(go_targets)).lower(),
                     },
                 )
-            targets = [*targets, *go_targets]
+            targets = [*targets, *go_targets, *tool_targets]
             print(f"Selected {len(targets)} changed test target(s):")
             for target in targets:
                 print(f"  - {target}")
