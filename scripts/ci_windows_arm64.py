@@ -30,12 +30,14 @@ PACKAGE_INPUTS = (
     ".github/actions/setup-vcpkg-arm64/",
     ".github/workflows/windows_arm64.yml",
     "native/bwa-mem3/",
+    "native/tests/test_mem2_contig_start.py",
     "packaging/windows/",
     "packaging/windows-arm64/",
     "scripts/audit_windows_arm64.ps1",
     "scripts/qualify_windows_arm64_process.ps1",
     "scripts/restore_pixi_hashes.py",
     "src/wgsextract_cli/core/windows_arm64.py",
+    "src/wgsextract_cli/core/windows_native_paths.py",
 )
 # Test tools are installed after the packages, so changing them needs no rebuild.
 TEST_TOOLS = "packaging/windows-arm64/python313-dev-wheels."

@@ -50,6 +50,10 @@ def commit(root: Path) -> None:
         ("packaging/windows-arm64/recipes/bwa/build.ps1", True),
         ("packaging/windows/compat/getopt.h", True),
         ("src/wgsextract_cli/core/windows_arm64.py", True),
+        # The bwa-mem2 and bwa-mem3 recipes run it.
+        ("native/tests/test_mem2_contig_start.py", True),
+        # packaging/windows/windows_manifest.py imports it.
+        ("src/wgsextract_cli/core/windows_native_paths.py", True),
         ("packaging/windows-arm64/README.md", False),
         ("packaging/windows-arm64/python313-dev-wheels.txt", False),
         ("src/wgsextract_cli/core/config.py", False),
