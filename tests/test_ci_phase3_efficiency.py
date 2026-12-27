@@ -78,6 +78,8 @@ def test_2292_p3_typecheck_platforms_runs_all_three_and_propagates_failure(
         return subprocess.CompletedProcess(cmd, code, stdout=stdout, stderr="")
 
     monkeypatch.setattr(ci_typecheck_platforms.subprocess, "run", fake_run)
+    # Cache seeding has its own tests; keep this one about the three platform runs.
+    monkeypatch.setattr(ci_typecheck_platforms, "seed", lambda *_args: None)
     exit_code = ci_typecheck_platforms.main([])
     assert exit_code == 1
     assert len(calls) == 3
