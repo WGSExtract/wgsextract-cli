@@ -137,11 +137,11 @@ func (c *countingLookupPreflight) ListLookups(context.Context, jobs.PreflightCon
 		{Name: "report_section", Route: "report", Summary: "Read report"},
 	}, nil
 }
-func (c *countingLookupPreflight) RunLookup(_ context.Context, name string, args map[string]any, _ jobs.PreflightContext) (map[string]any, error) {
+func (c *countingLookupPreflight) RunLookup(_ context.Context, name string, args map[string]any, _ jobs.PreflightContext) (jobs.LookupResult, error) {
 	if c.onRun != nil {
 		c.onRun()
 	}
-	return map[string]any{"lookup": name, "args": args}, nil
+	return jobs.LookupDocument{"lookup": name, "args": args}, nil
 }
 
 // P1-3 + P1-4 + P2-1b: Verify read-only MCP forces card=false even when manager has Card=true,

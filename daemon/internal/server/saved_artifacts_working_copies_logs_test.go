@@ -69,14 +69,14 @@ type lookupCapturePreflight struct {
 	lastLookupArgs map[string]any
 	lastLookupCtx  jobs.PreflightContext
 	lookupCalls    int
-	runLookupFn    func(ctx context.Context, name string, args map[string]any, pctx jobs.PreflightContext) (map[string]any, error)
+	runLookupFn    func(ctx context.Context, name string, args map[string]any, pctx jobs.PreflightContext) (jobs.LookupResult, error)
 }
 
 func (p *lookupCapturePreflight) ListLookups(_ context.Context, _ jobs.PreflightContext) ([]jobs.LookupSpec, error) {
 	return []jobs.LookupSpec{}, nil
 }
 
-func (p *lookupCapturePreflight) RunLookup(ctx context.Context, name string, args map[string]any, pctx jobs.PreflightContext) (map[string]any, error) {
+func (p *lookupCapturePreflight) RunLookup(ctx context.Context, name string, args map[string]any, pctx jobs.PreflightContext) (jobs.LookupResult, error) {
 	p.mu.Lock()
 	p.lookupCalls++
 	p.lastLookupName = name
@@ -87,7 +87,7 @@ func (p *lookupCapturePreflight) RunLookup(ctx context.Context, name string, arg
 	if fn != nil {
 		return fn(ctx, name, args, pctx)
 	}
-	return map[string]any{}, nil
+	return jobs.LookupDocument{}, nil
 }
 
 func (p *lookupCapturePreflight) ListWorkingCopies(_ context.Context, pctx jobs.PreflightContext) (*jobs.WorkingCopies, error) {
@@ -307,7 +307,7 @@ func TestRemoteSavedReportAndVariantsRedactPathsAndPinIdentity(t *testing.T) {
 	var onlineFlag atomic.Bool
 	var forceMalformed atomic.Bool
 	pref := &lookupCapturePreflight{
-		runLookupFn: func(_ context.Context, name string, args map[string]any, pctx jobs.PreflightContext) (map[string]any, error) {
+		runLookupFn: func(_ context.Context, name string, args map[string]any, pctx jobs.PreflightContext) (jobs.LookupResult, error) {
 			p, _ := args["path"].(string)
 			if forceMalformed.Load() {
 				return nil, &jobs.RequestError{
@@ -317,7 +317,7 @@ func TestRemoteSavedReportAndVariantsRedactPathsAndPinIdentity(t *testing.T) {
 				}
 			}
 			if name == "report_section" {
-				return map[string]any{
+				return jobs.LookupDocument{
 					"path":      p,
 					"generated": "2026-01-01T00:00:00Z",
 					"sample":    "Alice",
@@ -330,11 +330,7 @@ func TestRemoteSavedReportAndVariantsRedactPathsAndPinIdentity(t *testing.T) {
 					},
 				}, nil
 			}
-			return map[string]any{
-				"path":        p,
-				"rows":        []any{map[string]any{"gene": "BRCA1", "pos": 100}},
-				"next_cursor": nil,
-			}, nil
+			return &jobs.VariantPage{Path: p, Rows: []map[string]any{{"gene": "BRCA1", "pos": 100}}}, nil
 		},
 	}
 
@@ -752,7 +748,7 @@ func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing
 		entered := make(chan struct{})
 		ctxCancelled := make(chan bool, 1)
 		pref := &lookupCapturePreflight{
-			runLookupFn: func(ctx context.Context, _ string, _ map[string]any, _ jobs.PreflightContext) (map[string]any, error) {
+			runLookupFn: func(ctx context.Context, _ string, _ map[string]any, _ jobs.PreflightContext) (jobs.LookupResult, error) {
 				close(entered)
 				select {
 				case <-ctx.Done():
@@ -760,7 +756,7 @@ func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing
 					return nil, ctx.Err()
 				case <-time.After(3 * time.Second):
 					ctxCancelled <- false
-					return map[string]any{"sample": "STALE-OLD-REPORT"}, nil
+					return jobs.LookupDocument{"sample": "STALE-OLD-REPORT"}, nil
 				}
 			},
 		}
@@ -815,10 +811,10 @@ func TestSavedArtifactLookupPausedAcrossManagerSwapRefusesStaleReport(t *testing
 		entered := make(chan struct{})
 		release := make(chan struct{})
 		pref := &lookupCapturePreflight{
-			runLookupFn: func(_ context.Context, _ string, _ map[string]any, _ jobs.PreflightContext) (map[string]any, error) {
+			runLookupFn: func(_ context.Context, _ string, _ map[string]any, _ jobs.PreflightContext) (jobs.LookupResult, error) {
 				close(entered)
 				<-release
-				return map[string]any{"sample": "STALE-OLD-REPORT"}, nil
+				return jobs.LookupDocument{"sample": "STALE-OLD-REPORT"}, nil
 			},
 		}
 		srv, serr := New(Config{
