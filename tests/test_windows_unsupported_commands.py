@@ -13,7 +13,7 @@ from wgsextract_cli.api._params import Params
 from wgsextract_cli.cli import dispatch
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.cli.platform_support import verify_platform_support
-from wgsextract_cli.core import native_deepvariant
+from wgsextract_cli.core import native_deepvariant, windows_arm64
 from wgsextract_cli.core.config import settings
 
 UNSUPPORTED = [
@@ -109,6 +109,8 @@ def test_unsupported_windows_command_fails_before_work(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    # Windows ARM64 has its own messages (test_windows_arm64.py).
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
     outdir = tmp_path / "must-not-exist"
     argv = [*command, "--genome", "joe", "--input", "missing.bam",
             "--outdir", str(outdir)]  # fmt: skip

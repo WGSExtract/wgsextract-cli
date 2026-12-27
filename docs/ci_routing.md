@@ -2161,6 +2161,25 @@ In `windows_arm64.yml`, `native-tests` runs the shared Python tests once per run
 including package rebuilds and manual qualification. The `qualify` matrix only builds
 and checks its own recipe; until #2292 each of its 16 jobs repeated those tests.
 
+The full CLI suite on native Windows ARM64 (#2952) runs daily on `main` at 09:03
+UTC and on request:
+`gh workflow run windows_arm64.yml --ref BRANCH -f full_suite=true`.
+Add `-f tests='["tests/test_x.py"]'` to run only those files. It isn't a pull
+request check and doesn't certify a PR head. It needs packages that passed the
+`pipeline` job. That job publishes them as `windows-arm64-packages-<digest>`,
+named after every file the builds and checks read, and the suite takes them from
+any earlier run in this repository. When no run has published the current set in
+the last 30 days, the same dispatch builds and qualifies it first.
+`windows_arm64_tests.yml` then installs the packages with `install_candidate.ps1`,
+adds the hash-pinned test tools in
+`packaging/windows-arm64/python313-dev-wheels.txt`, and requires every program and
+library in the environment to be ARM64 (PE machine `AA64`). It runs the `test-ci`
+task's options with that Python in one job of about 30 minutes, and never uses the
+win-64 lock. The job uploads `tests-windows-arm64-all`: the JUnit report, the PE
+audit, the package manifest and `windows-arm64-receipt.json`, which lists every
+skipped test with its reason. A Linux ARM64 or emulated x64 result never counts as
+this evidence.
+
 The desktop app's workflows and the Copilot setup install its toolchain through
 `.github/actions/setup-gui`: Node and `npm ci`, and on request Rust, Tauri's
 Linux libraries or the CLI's Python dependencies. It holds CI's only Node pin;

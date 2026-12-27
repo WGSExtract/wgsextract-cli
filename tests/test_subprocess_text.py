@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fake_tool_launchers import python_tool
+from tests.fake_tool_launchers import HOST_IS_WINDOWS_ARM64, python_tool
 from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli.commands.vcf import compare_inputs
@@ -191,7 +191,19 @@ with signal_handlers():
                     safe_kill_pid(int(raw), signal.SIGKILL)
 
 
-@pytest.mark.parametrize("inherits_output", [True, False])
+@pytest.mark.parametrize(
+    "inherits_output",
+    [
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                HOST_IS_WINDOWS_ARM64,
+                reason="the ARM64 stand-in launcher ends its child processes on exit",
+            ),
+        ),
+        False,
+    ],
+)
 def test_1766_version_probe_respects_wrapper_pipe_eof(
     fake_pixi: FakePixi, monkeypatch: pytest.MonkeyPatch, inherits_output: bool
 ) -> None:

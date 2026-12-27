@@ -1225,6 +1225,7 @@ def test_2292_gui_ci_routes_gates_workflows_and_next_browser_fail_open(
     [
         (["tests/test_windows_arm64.py"], False),
         (["tests/test_pixi_hash_restore.py", "docs/developer_setup.md"], False),
+        (["packaging/windows-arm64/python313-dev-wheels.txt"], False),
         (
             [
                 "tests/test_windows_arm64.py",

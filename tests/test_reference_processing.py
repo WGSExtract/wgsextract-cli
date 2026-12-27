@@ -10,6 +10,7 @@ import random
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -1167,9 +1168,11 @@ def test_index_failure_returns_false_with_samtools_error(tmp_path, caplog):
 def test_reference_tool_cancel_stops_the_process(tmp_path):
     cancel = threading.Event()
     cancel.set()
-    assert rp._run_reference_tool(["sleep", "30"], cancel) is False
-    with pytest.raises(WGSExtractError, match="false failed with exit code 1"):
-        rp._run_reference_tool(["false"], None)
+    # Not `sleep` and `false`: Git for Windows only has x64 builds of them.
+    waiting = [sys.executable, "-c", "import time; time.sleep(30)"]
+    assert rp._run_reference_tool(waiting, cancel) is False
+    with pytest.raises(WGSExtractError, match="-c failed with exit code 1"):
+        rp._run_reference_tool([sys.executable, "-c", "raise SystemExit(1)"], None)
 
 
 # --- remove_genome / has_ref_ns ----------------------------------------------
