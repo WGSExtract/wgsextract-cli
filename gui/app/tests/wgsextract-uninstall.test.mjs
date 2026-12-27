@@ -391,7 +391,7 @@ test("uninstall removes the CLI's shared cached data unless another install uses
   assert.ok(!existsSync(runtime), result.stdout);
   assert.ok(!existsSync(mine), result.stdout);
   assert.ok(existsSync(shared) && existsSync(unrecorded));
-  assert.deepEqual(readdirSync(path.join(cache, "installs")), ["b"]);
+  assert.deepEqual(readdirSync(path.join(cache, "installs")).sort(), ["b", "records.guard"]);
 });
 
 test("uninstall retains the checkout and help markers until a retry can finish", { skip: !shell }, (t) => {

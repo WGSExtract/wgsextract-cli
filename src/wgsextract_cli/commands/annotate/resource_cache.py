@@ -37,7 +37,7 @@ def normalized_resource(
         json.dumps([4, identity, version, options], sort_keys=True).encode()
     ).hexdigest()
     cache = wgsextract_cache_root() / "normalized-resources" / key
-    record_cache_use(cache, created=not cache.exists())
+    record_cache_use(cache)
     cache.mkdir(parents=True, exist_ok=True)
     output, metadata = cache / "resource.vcf.gz", cache / "ready.json"
     with exclusive_lock(cache / "build", timeout=3600):

@@ -166,25 +166,75 @@ function Remove-OwnCacheEntries {
         Write-Host "Keeping cached data, which is reached through a link: $cache"
         return
     }
-    $records = @(Get-ChildItem -LiteralPath $installs -Directory -Force |
-        Where-Object { -not (Test-RedirectingReparsePoint $_) })
-    $own = $records | Where-Object {
+    $own = Get-CacheRecords $installs | Where-Object {
         $rootFile = Join-Path $_.FullName 'install-root'
         (Test-Path -LiteralPath $rootFile -PathType Leaf) -and
             (Test-SamePath ([IO.File]::ReadAllText($rootFile).TrimEnd("`r", "`n")) $Root)
     } | Select-Object -First 1
     if (-not $own) { return }
+    $guard = Join-Path $installs 'records.guard'
+    # The lock keeps other installs from recording an entry between the check for
+    # their records and its removal.
+    $lock = Open-CacheRecordsLock $guard
+    try {
+        Remove-RecordedCacheEntries $cache $own
+        $createdHome = Test-Path -LiteralPath (Join-Path $own.FullName 'created-cache-home') -PathType Leaf
+        Remove-PlainTree $own.FullName
+    } finally { $lock.Dispose() }
+    if (-not (Get-CacheRecords $installs)) {
+        # Fails, as it should, while another install waits for the lock or has it.
+        try { [IO.File]::Delete($guard) } catch { Write-Host "Keeping: $guard" }
+    }
+    foreach ($area in Get-ChildItem -LiteralPath $cache -Directory -Force) {
+        if (-not (Test-RedirectingReparsePoint $area)) { Remove-EmptyDirectory $area.FullName }
+    }
+    Remove-EmptyDirectory $cache
+    if ($createdHome) { Remove-EmptyDirectory $cacheHome }
+}
+
+function Get-CacheRecords([string]$Installs) {
+    Get-ChildItem -LiteralPath $Installs -Directory -Force | Where-Object { -not (Test-RedirectingReparsePoint $_) }
+}
+
+# The first byte, as Python's msvcrt.locking locks it. .NET's byte locks elsewhere
+# are not the flock that Python takes, but an unshared file is.
+function Open-CacheRecordsLock([string]$Guard) {
+    Assert-PlainPath $Guard
+    $windows = [IO.Path]::DirectorySeparatorChar -eq '\'
+    $share = if ($windows) { 'ReadWrite' } else { 'None' }
+    for ($attempt = 1; ; $attempt++) {
+        $file = $null
+        try {
+            $file = [IO.File]::Open($Guard, 'OpenOrCreate', 'ReadWrite', $share)
+            if ($windows) { $file.Lock(0, 1) }
+            return $file
+        } catch {
+            if ($file) { $file.Dispose() }
+            if ($attempt -ge 60) { throw "Could not lock the records of cached data in ${Guard}: $_" }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
+
+function Remove-RecordedCacheEntries([string]$Cache, $Own) {
+    $others = @(Get-CacheRecords $Own.Parent.FullName | Where-Object { $_.FullName -ne $Own.FullName })
     $failed = $false
-    foreach ($area in Get-ChildItem -LiteralPath $own.FullName -Directory -Force) {
+    foreach ($area in Get-ChildItem -LiteralPath $Own.FullName -Directory -Force) {
         if (Test-RedirectingReparsePoint $area) { continue }
         foreach ($use in Get-ChildItem -LiteralPath $area.FullName -File -Force) {
-            # Named by an empty file in the record, an entry is <cache>\<area>\<name>.
+            # Named by a file in the record, an entry is <cache>\<area>\<name>.
             $relative = Join-Path $area.Name $use.Name
-            $entry = Join-Path $cache $relative
-            $others = @($records | Where-Object {
-                $_.FullName -ne $own.FullName -and (Test-Path -LiteralPath (Join-Path $_.FullName $relative))
+            $entry = Join-Path $Cache $relative
+            if ($use.Length) {
+                Write-Host "Keeping cached data no install recorded saving: $entry"
+                continue
+            }
+            $running = Join-Path 'running' $area.Name
+            $users = @($others | Where-Object {
+                (Test-Path -LiteralPath (Join-Path $_.FullName $relative)) -or
+                    (Get-ChildItem -LiteralPath (Join-Path $_.FullName $running) -Force -ErrorAction SilentlyContinue)
             })
-            if ($others.Count) {
+            if ($users.Count) {
                 Write-Host "Keeping cached data another install uses: $entry"
                 continue
             }
@@ -204,14 +254,7 @@ function Remove-OwnCacheEntries {
             }
         }
     }
-    if ($failed) { throw "Some of this install's cached data in $cache could not be removed." }
-    $createdHome = Test-Path -LiteralPath (Join-Path $own.FullName 'created-cache-home') -PathType Leaf
-    Remove-PlainTree $own.FullName
-    foreach ($area in Get-ChildItem -LiteralPath $cache -Directory -Force) {
-        if (-not (Test-RedirectingReparsePoint $area)) { Remove-EmptyDirectory $area.FullName }
-    }
-    Remove-EmptyDirectory $cache
-    if ($createdHome) { Remove-EmptyDirectory $cacheHome }
+    if ($failed) { throw "Some of this install's cached data in $Cache could not be removed." }
 }
 
 function Test-SamePath([string]$Left, [string]$Right) {

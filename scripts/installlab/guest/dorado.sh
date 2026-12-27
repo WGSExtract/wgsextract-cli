@@ -10,6 +10,8 @@ fi
 model="dna_r10.4.1_e8.2_400bps_fast@v5.0.0"
 while [ "$#" -gt 0 ]; do
     if [ "$1" = "--models-directory" ]; then
+        # The CLI learns from this line, which Dorado logs too, what is new.
+        echo "[info]  - downloading $model with httplib" >&2
         mkdir -p "$2/$model"
         echo "weights" > "$2/$model/weights.tensor"
     fi
