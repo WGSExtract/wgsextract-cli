@@ -568,7 +568,7 @@ validate-actions = "python scripts/validate_github_actions.py"
 lint = { cmd = "ruff check . && python scripts/validate_site_sources.py && actionlint && python scripts/validate_github_actions.py && python scripts/check_env_settings.py && python scripts/check_machine_paths.py && python scripts/check_terminology.py --check-shrink-from git:origin/main", depends-on = [{ task = "zizmor", environment = "dev" }] }
 format = "ruff format ."
 typecheck = "pixi run --no-install -e dev typecheck-platforms"
-test-smells = { cmd = "python scripts/test_smells.py", description = "Advisory: flag change-detector patterns in test lines added since origin/main." }
+test-smells = { cmd = "python scripts/test_smells.py", description = "Flag change-detector patterns in test lines added since origin/main; use --check to fail as CI and the commit hook do." }
 package-smoke = "python scripts/package_smoke.py"
 jscpd = "npx --yes jscpd@5.4.2 src/wgsextract_cli --reporters console,json --output out/jscpd --min-lines 5 --min-tokens 50 --ignore '**/__pycache__/**' --ignore '**/.mypy_cache/**'"
 site-build = "python scripts/build_site.py"

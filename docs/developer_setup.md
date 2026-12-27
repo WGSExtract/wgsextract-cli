@@ -29,6 +29,13 @@ The script needs only git (and the Xcode Command Line Tools on macOS). It:
 5. Runs `wgsextract --version`, `wgsextract tools check` and the quick smoke tests.
 6. Lists anything else worth having: a git identity, the GitHub CLI (`gh`), and an AI coding agent.
 
+Commit hooks also check changed test lines for test smells, changed text
+files for retired command names, changed Python files for Ruff
+modernization counts, and changed GUI tests for stale English locators.
+Changing `pyproject.toml` or the modernization baseline runs the full Ruff
+count check because either can affect other files.
+CI still checks the full PR diff or repository, as appropriate.
+
 Pixi **0.82.0 or newer** is required (declared in `pixi.toml`, kept in
 agreement with CI). Setup checks existing installations before loading the
 manifest; it never updates them automatically. If yours is older, run
@@ -1035,7 +1042,12 @@ the module or sample changed. A speed-up PR runs it on its base and its head and
 reports both. The script writes each mutant over the module and restores the
 original afterwards, so run it in a worktree where nothing else is running.
 
-`pixi run test-smells --check` fails on private-internal patches or whole-argv asserts on added or changed lines under `tests/`, compared with the merge base with `origin/main`. Without `--check` it only reports findings. PR lint runs in blocking mode on the PR's changes; it ignores untouched files and existing findings on untouched lines.
+`pixi run test-smells --check` fails on private-internal patches, whole-argv
+asserts or fixed wall-clock thresholds on added or changed lines under
+`tests/`, compared with the merge base with `origin/main`. Without `--check`
+it only reports findings. The commit hook checks only the staged test files;
+PR lint checks all test changes in the PR. If the hook cannot find
+`origin/main`, run `git fetch origin main` and retry.
 
 ### Local parser fuzzing and paired benchmarks
 
