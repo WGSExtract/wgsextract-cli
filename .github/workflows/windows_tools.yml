@@ -29,6 +29,10 @@ on:
       - "!**/*.md"
   workflow_dispatch:
     inputs:
+      bwa_mem3_only:
+        description: Build and test only the unpublished bwa-mem3 candidate (never publish).
+        type: boolean
+        default: false
       release_tag:
         description: New release tag to publish the packages under (empty builds only).
         required: false
@@ -80,6 +84,7 @@ jobs:
           executable: ${{ steps.msys2.outputs.msys2-location }}/ucrt64/bin/ccache.exe
 
       - name: Build the packages
+        if: '!inputs.bwa_mem3_only'
         shell: pwsh
         env:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
@@ -89,10 +94,10 @@ jobs:
             ForEach-Object { '--recipe'; $_.FullName }
           pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental --no-build-id @recipes `
             --output-dir out/conda --target-platform win-64
-          Move-Item out/msys2-packages-used.txt out/conda/win-64/
+          Copy-Item out/msys2-packages-used.txt out/conda/win-64/
 
       - name: Qualify the unpublished bwa-mem3 candidate
-        if: github.event_name == 'pull_request' || inputs.release_tag == ''
+        if: github.event_name == 'pull_request' || inputs.release_tag == '' || inputs.bwa_mem3_only
         shell: pwsh
         env:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
@@ -100,13 +105,22 @@ jobs:
           pixi exec --spec rattler-build==0.77.0 rattler-build build --experimental `
             --recipe-dir packaging/windows/recipes/bwa-mem3 --target-platform win-64 `
             --output-dir out/mem3-candidate
+          if ($LASTEXITCODE) { throw "Windows x64 bwa-mem3 candidate failed" }
+          $output = "out/mem3-candidate/win-64"
+          $package = Get-Item "$output/wgse-bwa-mem3-*.conda" -ErrorAction Stop
+          $sha = (Get-FileHash $package.FullName).Hash.ToLowerInvariant()
+          "$sha  $($package.Name)`n" | Set-Content "$output/SHA256SUMS" -Encoding ascii -NoNewline
+          Copy-Item out/msys2-packages-used.txt "$output/"
 
       # This artifact must not match the windows-tools* publication selector.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'pull_request' || inputs.release_tag == ''
+        if: github.event_name == 'pull_request' || inputs.release_tag == '' || inputs.bwa_mem3_only
         with:
           name: candidate-windows-bwa-mem3
-          path: out/mem3-candidate/win-64/wgse-bwa-mem3-*.conda
+          path: |
+            out/mem3-candidate/win-64/wgse-bwa-mem3-*.conda
+            out/mem3-candidate/win-64/SHA256SUMS
+            out/mem3-candidate/win-64/msys2-packages-used.txt
           if-no-files-found: error
 
       - uses: ./.github/actions/compiler-cache
@@ -118,6 +132,7 @@ jobs:
           executable: ${{ steps.msys2.outputs.msys2-location }}/ucrt64/bin/ccache.exe
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: '!inputs.bwa_mem3_only'
         with:
           name: windows-tools
           path: |
@@ -127,7 +142,7 @@ jobs:
           if-no-files-found: error
 
   cuda-aligners:
-    if: ${{ github.event.pull_request.draft != true }}
+    if: ${{ github.event.pull_request.draft != true && !inputs.bwa_mem3_only }}
     runs-on: windows-2022
     timeout-minutes: 45
     strategy:
@@ -160,7 +175,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && !inputs.bwa_mem3_only
     needs: [build, cuda-aligners]
     runs-on: ubuntu-latest
     timeout-minutes: 15
