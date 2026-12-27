@@ -9,6 +9,7 @@ import pytest
 from wgsextract_cli.core.runtime_discovery import runtime_on_path
 
 ROOT = Path(__file__).resolve().parents[1]
+LIFECYCLE = ROOT / "gui/scripts/validate-windows-tauri-lifecycle.ps1"
 CHECKS = ROOT / "gui/scripts/windows-arm64-lifecycle.ps1"
 REFUSAL = next(
     line.split("echo ", 1)[1].replace("^", "")
@@ -54,3 +55,42 @@ def test_2951_only_the_cli_refusal_passes(
     )
     assert run.returncode == (1 if error else 0), run.stdout + run.stderr
     assert error in run.stderr
+
+
+@pytest.mark.parametrize("switch", [None, "-ExpectCliRefused", "-NativeArm64"])
+def test_2951_installer_only_run_rejects_the_checks_it_would_skip(
+    tmp_path: Path, switch: str | None
+) -> None:
+    shell = runtime_on_path("pwsh")
+    if shell is None:
+        pytest.skip("The lifecycle checks run in PowerShell 7")
+    # Only the switches and their guards: the rest changes this user's install.
+    source = LIFECYCLE.read_text(encoding="utf-8")
+    parameters = source[: source.index("$ErrorActionPreference")]
+    guards = source[
+        source.index("if ($ReplaceCurrentUserInstall -and") : source.index(
+            "$appState = $null"
+        )
+    ]
+    script = tmp_path / LIFECYCLE.name
+    script.write_text(
+        f"{parameters}\n$ErrorActionPreference = 'Stop'\n"
+        f"function Write-Summary {{}}\n{guards}",
+        encoding="utf-8",
+    )
+    (tmp_path / "windows-legacy-uninstall-residue.ps1").write_text(
+        "function Invoke-LegacyUninstallResidue { 'installer-only run' }\n",
+        encoding="utf-8",
+    )
+    command = [shell, "-NoProfile", "-File", str(script)]
+    command += ["-InstallScope", "CurrentUser", "-LegacyUninstallResidue"]
+    run = subprocess.run(
+        [*command, *([switch] if switch else [])],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert run.returncode == (1 if switch else 0), run.stdout + run.stderr
+    assert ("installer-only run" in run.stdout) is (switch is None)
+    assert not switch or switch in run.stderr

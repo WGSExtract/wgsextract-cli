@@ -53,6 +53,9 @@ class _Record:
     filters: frozenset[str]
     info: Mapping[str, str]
     values: Mapping[str, str]
+    # mutserve lists allele fractions as the genotype does (2/1:0.7,0.3 gives
+    # ALT 2 70%), other callers as the ALT column does.
+    genotype_order: bool
 
     @property
     def names_indel(self) -> bool:
@@ -103,14 +106,13 @@ class _Record:
         count = len(self.alts)
         fractions = _numbers(self.values.get("AF") or self.values.get("VAF"))
         carried = list(dict.fromkeys(allele for allele in called if allele))
-        # One per ALT, except that mutserve lists its levels in genotype order
-        # (2/1:0.7,0.3), which only differs when the genotype isn't ascending.
-        if len(fractions) == count and (
-            len(carried) != count or carried == sorted(carried)
+        if len(fractions) == count and not (
+            self.genotype_order and len(carried) == count
         ):
             return dict(enumerate(fractions, 1))
         if fractions and len(fractions) == len(carried):
-            return dict(zip(carried, fractions, strict=True))
+            order = carried if self.genotype_order else sorted(carried)
+            return dict(zip(order, fractions, strict=True))
         reads = _numbers(self.values.get("AD"))
         if len(reads) == count + 1 and sum(reads) > 0:
             return {i: n / sum(reads) for i, n in enumerate(reads) if i}
@@ -133,8 +135,12 @@ def _numbers(text: str | None) -> list[float]:
 def _read_records(path: Path, *, use_info: bool) -> list[_Record]:
     opener = gzip.open if path.suffix in {".gz", ".bgz"} else open
     records = []
+    mutserve = single_af = False
     with opener(path, "rt", encoding="utf-8") as stream:
         for line in stream:
+            # mutserve names itself, and declares its AF text as one value.
+            mutserve |= line.startswith("##Mutserve=")
+            single_af |= line.startswith("##FORMAT=<ID=AF,Number=1,")
             if line.startswith("#") or not line.strip():
                 continue
             fields = line.rstrip("\r\n").split("\t")
@@ -156,6 +162,7 @@ def _read_records(path: Path, *, use_info: bool) -> list[_Record]:
                     values=dict(
                         zip(fields[8].split(":"), fields[9].split(":"), strict=False)
                     ),
+                    genotype_order=mutserve and single_af,
                 )
             )
     return records
