@@ -489,6 +489,25 @@ def test_3112_oversized_lease_is_refused_before_queueing(
     assert explicit.returncode == 65
 
 
+@pytest.mark.parametrize("scale", ["0", "-1", "nan", "inf", "1e308"])
+@pytest.mark.parametrize("lease", [[], ["--mem", "6G"]])
+def test_3112_unusable_memory_scale_never_sizes_a_lease(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    lease: list[str],
+    scale: str,
+) -> None:
+    from scripts import longrun
+
+    _sized_slice(tmp_path, 1536)
+    with pytest.raises(SystemExit) as refused:
+        longrun.main(["size", str(tmp_path), *lease, f"--memory-scale={scale}"])
+    assert refused.value.code == 64
+    output = capsys.readouterr()
+    assert not output.out
+    assert "memory scale must be positive and finite" in output.err
+
+
 def test_3112_granted_oversized_lease_alerts_without_wasting_the_wait(
     tmp_path: Path, coord: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

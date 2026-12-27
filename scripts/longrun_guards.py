@@ -136,6 +136,8 @@ def slice_peak_mib(root: Path) -> float | None:
 
 
 def suggested_mib(peak_mib: float, scale: float) -> int:
+    if not (scale > 0 and math.isfinite(peak_mib * scale * HEADROOM)):
+        raise ValueError("memory scale must be positive and finite")
     return math.ceil(peak_mib * scale * HEADROOM / 256) * 256
 
 
@@ -143,12 +145,10 @@ def lease_problem(
     peak_mib: float, lease_mib: int, *, scale: float = 1, max_factor: float = 1.5
 ) -> str | None:
     """Explain a lease far above, or below, the memory the slice predicts."""
-    if scale <= 0 or max_factor < HEADROOM:
-        raise ValueError(
-            f"memory scale must be positive and the factor at least {HEADROOM}"
-        )
-    expected = peak_mib * scale
+    if not max_factor >= HEADROOM:
+        raise ValueError(f"the lease factor must be at least {HEADROOM}")
     suggested = suggested_mib(peak_mib, scale)
+    expected = peak_mib * scale
     if lease_mib < expected:
         verdict = "is below"
     elif lease_mib > max_factor * expected and lease_mib - suggested >= MIN_EXCESS_MIB:
