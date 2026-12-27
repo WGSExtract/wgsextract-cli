@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import glob
 import json
 import logging
@@ -10,8 +11,11 @@ import os
 import re
 import shlex
 import subprocess
+from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import pytest
 
@@ -60,6 +64,65 @@ from wgsextract_cli.server import job_record, operation_specs, path_guard, queri
 REPOSITORY_GUARD = True
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+_TrackedSources = tuple[tuple[str, Path, bytes], ...]
+
+
+def _read_tracked_sources() -> _TrackedSources:
+    files = []
+    binary_suffixes = _BINARY_SUFFIXES - {".lock"}
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if path.suffix.lower() not in binary_suffixes and path.is_file():
+            files.append((relative, path, path.read_bytes()))
+    return tuple(files)
+
+
+@pytest.fixture(scope="module")
+def tracked_sources() -> _TrackedSources:
+    return _read_tracked_sources()
+
+
+class _SourceNodes(NamedTuple):
+    imports: tuple[ast.Import | ast.ImportFrom, ...]
+    attributes: tuple[ast.Attribute, ...]
+    ref_targets: tuple[tuple[int, str], ...]
+
+
+@cache
+def _source_nodes(text: bytes, relative: str) -> _SourceNodes:
+    """Keep only the parts of a read-only syntax tree used by import guards."""
+    imports = []
+    attributes = []
+    ref_targets = []
+    guarded_attrs = {
+        *_NEEDS_RECHECK_MODULES,
+        *_ANNOTATION_MATCHING_MODULES,
+        "status",
+        "info",
+    }
+    for node in ast.walk(ast.parse(text, filename=relative)):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            imports.append(node)
+        elif isinstance(node, ast.Attribute) and node.attr in guarded_attrs:
+            attributes.append(node)
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and "wgsextract_cli.commands.ref." in node.value
+        ):
+            ref_targets.append((node.lineno, node.value))
+    return _SourceNodes(tuple(imports), tuple(attributes), tuple(ref_targets))
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _clear_source_nodes() -> Iterator[None]:
+    yield
+    _source_nodes.cache_clear()
 
 
 def _manifest(command: str, **extra: object) -> dict[str, object]:
@@ -4305,15 +4368,14 @@ def test_2836_needs_recheck_former_modules_are_import_only() -> None:
 
 
 def _needs_recheck_former_imports(text: bytes, relative: str) -> list[int]:
-    import ast
     import importlib.util
 
-    tree = ast.parse(text, filename=relative)
+    nodes = _source_nodes(text, relative)
     former_package = "wgsextract_cli.commands.ref"
     package = ".".join(Path(relative).parent.parts[1:])
     aliases = set()
     failures = []
-    for node in ast.walk(tree):
+    for node in nodes.imports:
         if isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level:
@@ -4345,22 +4407,23 @@ def _needs_recheck_former_imports(text: bytes, relative: str) -> list[int]:
                     for name in _NEEDS_RECHECK_MODULES
                 ):
                     failures.append(node.lineno)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr in _NEEDS_RECHECK_MODULES:
+    for node in nodes.attributes:
+        if node.attr in _NEEDS_RECHECK_MODULES:
             if ast.unparse(node.value) in aliases:
                 failures.append(node.lineno)
     if relative != "tests/test_command_renames.py":
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if any(
-                    "wgsextract_cli.commands.ref." + name in node.value
-                    for name in _NEEDS_RECHECK_MODULES
-                ):
-                    failures.append(node.lineno)
+        for lineno, value in nodes.ref_targets:
+            if any(
+                "wgsextract_cli.commands.ref." + name in value
+                for name in _NEEDS_RECHECK_MODULES
+            ):
+                failures.append(lineno)
     return failures
 
 
-def test_2836_needs_recheck_consumers_use_task_modules() -> None:
+def test_2836_needs_recheck_consumers_use_task_modules(
+    tracked_sources: _TrackedSources,
+) -> None:
     retired_references = tuple(
         reference.encode()
         for module in _NEEDS_RECHECK_MODULES
@@ -4373,18 +4436,9 @@ def test_2836_needs_recheck_consumers_use_task_modules() -> None:
         *_NEEDS_RECHECK_FORMER_PATHS,
         "tests/test_task_parameter_pickle_compatibility.py",
     }
-    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
-        if not name:
+    for relative, path, text in tracked_sources:
+        if relative in compatibility_paths:
             continue
-        relative = os.fsdecode(name)
-        path = ROOT / relative
-        if (
-            not path.is_file()
-            or relative in compatibility_paths
-            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
-        ):
-            continue
-        text = path.read_bytes()
         if b"needs" not in text and b"recheck" not in text:
             continue
         if path.suffix == ".py":
@@ -4460,7 +4514,7 @@ def test_2836_needs_recheck_guard_rejects_former_source_paths(
         __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
     )
     with pytest.raises(AssertionError, match="docs/consumer.md"):
-        test_2836_needs_recheck_consumers_use_task_modules()
+        test_2836_needs_recheck_consumers_use_task_modules(_read_tracked_sources())
 
 
 _BCFTOOLS_MODULES = ("contig_calling", "call_cleanup")
@@ -5378,15 +5432,14 @@ def test_2836_status_former_module_is_import_only() -> None:
 
 
 def _status_former_imports(text: bytes, relative: str) -> list[int]:
-    import ast
     import importlib.util
 
-    tree = ast.parse(text, filename=relative)
+    nodes = _source_nodes(text, relative)
     former_package = "wgsextract_cli.commands.ref"
     package = ".".join(Path(relative).parent.parts[1:])
     aliases = set()
     failures = []
-    for node in ast.walk(tree):
+    for node in nodes.imports:
         if isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level:
@@ -5413,14 +5466,16 @@ def _status_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".status":
                     failures.append(node.lineno)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr == "status":
+    for node in nodes.attributes:
+        if node.attr == "status":
             if ast.unparse(node.value) in aliases:
                 failures.append(node.lineno)
     return failures
 
 
-def test_2836_status_consumers_use_task_modules() -> None:
+def test_2836_status_consumers_use_task_modules(
+    tracked_sources: _TrackedSources,
+) -> None:
     compatibility_paths = {
         "docs/internal-command-modules.md",
         "src/wgsextract_cli/commands/ref/status.py",
@@ -5430,18 +5485,9 @@ def test_2836_status_consumers_use_task_modules() -> None:
         b"wgsextract_cli.commands.ref.status",
         b"wgsextract_cli/commands/ref/status.py",
     )
-    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
-        if not name:
+    for relative, path, text in tracked_sources:
+        if relative in compatibility_paths:
             continue
-        relative = os.fsdecode(name)
-        path = ROOT / relative
-        if (
-            not path.is_file()
-            or relative in compatibility_paths
-            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
-        ):
-            continue
-        text = path.read_bytes()
         if b"status" not in text:
             continue
         if path.suffix == ".py":
@@ -5536,7 +5582,7 @@ def test_2836_status_guard_rejects_former_text_references(
                 __name__ + ".git_bytes",
                 lambda *args, **kwargs: relative.encode() + b"\0",
             )
-            test_2836_status_consumers_use_task_modules()
+            test_2836_status_consumers_use_task_modules(_read_tracked_sources())
 
 
 def test_2836_resource_ref_check_former_module_is_import_only() -> None:
@@ -5896,15 +5942,14 @@ _ANNOTATION_MATCHING_MODULES = {
 
 
 def _annotation_matching_former_imports(text: bytes, relative: str) -> list[int]:
-    import ast
     import importlib.util
 
-    tree = ast.parse(text, filename=relative)
+    nodes = _source_nodes(text, relative)
     former_package = "wgsextract_cli.commands.vcf"
     package = ".".join(Path(relative).parent.parts[1:])
     aliases = set()
     failures = []
-    for node in ast.walk(tree):
+    for node in nodes.imports:
         if isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level:
@@ -5939,17 +5984,16 @@ def _annotation_matching_former_imports(text: bytes, relative: str) -> list[int]
                     in _ANNOTATION_MATCHING_MODULES
                 ):
                     failures.append(node.lineno)
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Attribute)
-            and node.attr in _ANNOTATION_MATCHING_MODULES
-        ):
+    for node in nodes.attributes:
+        if node.attr in _ANNOTATION_MATCHING_MODULES:
             if ast.unparse(node.value) in aliases:
                 failures.append(node.lineno)
     return failures
 
 
-def test_2836_annotation_matching_consumers_use_task_modules() -> None:
+def test_2836_annotation_matching_consumers_use_task_modules(
+    tracked_sources: _TrackedSources,
+) -> None:
     compatibility_paths = {
         "src/wgsextract_cli/commands/vcf/annotation_helpers.py",
         "src/wgsextract_cli/commands/vcf/matching.py",
@@ -5967,18 +6011,9 @@ def test_2836_annotation_matching_consumers_use_task_modules() -> None:
         b"commands/vcf/matching_tables.py",
         b"commands/vcf/resource_cache.py",
     )
-    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
-        if not name:
+    for relative, path, text in tracked_sources:
+        if relative in compatibility_paths:
             continue
-        relative = os.fsdecode(name)
-        path = ROOT / relative
-        if (
-            not path.is_file()
-            or relative in compatibility_paths
-            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
-        ):
-            continue
-        text = path.read_bytes()
         if not any(name.encode() in text for name in _ANNOTATION_MATCHING_MODULES):
             continue
         if path.suffix == ".py":
@@ -6074,7 +6109,9 @@ def test_2836_annotation_matching_guard_rejects_former_text_references(
                 __name__ + ".git_bytes",
                 lambda *args, **kwargs: relative.encode() + b"\0",
             )
-            test_2836_annotation_matching_consumers_use_task_modules()
+            test_2836_annotation_matching_consumers_use_task_modules(
+                _read_tracked_sources()
+            )
 
 
 @pytest.mark.parametrize(
@@ -6098,7 +6135,9 @@ def test_2836_annotation_matching_guard_accepts_current_and_historical_reference
         patch.setattr(
             __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
         )
-        test_2836_annotation_matching_consumers_use_task_modules()
+        test_2836_annotation_matching_consumers_use_task_modules(
+            _read_tracked_sources()
+        )
 
 
 def test_2836_fake_data_cmd_former_module_is_import_only() -> None:
@@ -6437,15 +6476,14 @@ def test_2836_vcf_info_former_module_is_import_only() -> None:
 
 
 def _vcf_info_former_imports(text: bytes, relative: str) -> list[int]:
-    import ast
     import importlib.util
 
-    tree = ast.parse(text, filename=relative)
+    nodes = _source_nodes(text, relative)
     former_package = "wgsextract_cli.commands.vcf"
     package = ".".join(Path(relative).parent.parts[1:])
     aliases = set()
     failures = []
-    for node in ast.walk(tree):
+    for node in nodes.imports:
         if isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level:
@@ -6472,14 +6510,16 @@ def _vcf_info_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".info":
                     failures.append(node.lineno)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr == "info":
+    for node in nodes.attributes:
+        if node.attr == "info":
             if ast.unparse(node.value) in aliases:
                 failures.append(node.lineno)
     return failures
 
 
-def test_2836_vcf_info_consumers_use_task_modules() -> None:
+def test_2836_vcf_info_consumers_use_task_modules(
+    tracked_sources: _TrackedSources,
+) -> None:
     compatibility_paths = {
         "src/wgsextract_cli/commands/vcf/info.py",
         "tests/test_task_parameter_pickle_compatibility.py",
@@ -6488,18 +6528,9 @@ def test_2836_vcf_info_consumers_use_task_modules() -> None:
         b"wgsextract_cli.commands.vcf.info",
         b"commands/vcf/info.py",
     )
-    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
-        if not name:
+    for relative, path, text in tracked_sources:
+        if relative in compatibility_paths:
             continue
-        relative = os.fsdecode(name)
-        path = ROOT / relative
-        if (
-            not path.is_file()
-            or relative in compatibility_paths
-            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
-        ):
-            continue
-        text = path.read_bytes()
         if b"info" not in text:
             continue
         if path.suffix == ".py":
@@ -6602,7 +6633,7 @@ def test_2836_vcf_info_guard_rejects_former_text_references(
                 __name__ + ".git_bytes",
                 lambda *args, **kwargs: relative.encode() + b"\0",
             )
-            test_2836_vcf_info_consumers_use_task_modules()
+            test_2836_vcf_info_consumers_use_task_modules(_read_tracked_sources())
 
 
 def test_2836_vcf_qc_former_module_is_import_only() -> None:
