@@ -754,8 +754,12 @@ def test_deepvariant_arm64_batch_size_can_resolve_floor_refusal_2965(
     assert arm64.deepvariant.stages() == STAGES
 
 
-@pytest.mark.parametrize("offset", [-1, 0, 1])
-@pytest.mark.parametrize("limited", [False, True])
+@pytest.mark.parametrize(
+    ("limited", "offset"),
+    # The exact minimum is allowed for either limiting resource; each still
+    # gets its own advice assertion one byte below the minimum.
+    [(False, -1), (False, 0), (True, -1), (True, 0)],
+)
 def test_deepvariant_batch_one_minimum_boundary_2965(
     dv, monkeypatch, ram, offset, limited
 ):
