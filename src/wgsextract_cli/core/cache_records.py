@@ -3,7 +3,7 @@
 Installs on one computer share downloads and conversions in
 ``wgsextract_cache_root()``. Each install keeps a record there of the entries it
 made or reuses, so that uninstalling one removes only what no other install has
-recorded. Entries without a record, such as those 0.18.1 and earlier made, are
+recorded. Entries without a record, such as those made before records existed, are
 never removed; in any doubt an entry stays.
 
 uninstall.sh and scripts/windows_install_layout.ps1 read this layout (keep them

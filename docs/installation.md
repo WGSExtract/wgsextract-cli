@@ -167,8 +167,8 @@ Installs on one computer share large cached data in `~/.cache/wgsextract`
 (under `XDG_CACHE_HOME` when set): Dorado models and normalized annotation
 resources. Each install records what it created or reused there. Uninstalling,
 on Windows too, deletes the entries that no other install has recorded and
-keeps the rest, including anything reached through a link. Versions up to
-0.18.1 kept no record, so what they left stays; delete the folder yourself if
+keeps the rest, including anything reached through a link. Older
+versions kept no record, so what they left stays; delete the folder yourself if
 no install is left.
 Windows has its [own uninstaller](windows.md).
 
