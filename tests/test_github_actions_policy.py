@@ -205,15 +205,13 @@ def test_2875_gofmt_hook_and_go_job_use_the_shared_check() -> None:
     )
     # contract: the hook must use Pixi's Go-bearing dev environment and shared checker.
     assert shlex.split(hook["entry"]) == [
-        "pixi",
-        "run",
-        "-e",
+        "python",
+        "scripts/run_pixi_hook.py",
         "dev",
-        "-x",
         "python",
         "scripts/ci_gofmt.py",
     ]
-    assert hook["language"] == "system"
+    assert hook["language"] == "python"
     assert hook.get("pass_filenames", True)
     assert re.search(hook["files"], "daemon/internal/example.go")
     assert re.search(hook["files"], "daemon/example.go")

@@ -27,9 +27,9 @@ if __package__ in {None, ""}:
 
 from scripts.ci_bugfix_policy import (  # noqa: E402
     find_bug_issues,
+    gh_json,
     parse_closing_issues,
 )
-from scripts.ci_certifications import gh_api  # noqa: E402
 from scripts.ci_certify import (  # noqa: E402
     HeadSelection,
     generic_steps,
@@ -41,6 +41,7 @@ from scripts.ci_certify import (  # noqa: E402
 )
 from scripts.ci_certify_inputs import validate_npm_dependencies  # noqa: E402
 from scripts.ci_changes import gui_ci_routes  # noqa: E402
+from scripts.ci_github import read_many  # noqa: E402
 from scripts.ci_select_tests import ready_test_selection  # noqa: E402
 from scripts.ci_test_dependencies import repository_guard_targets  # noqa: E402
 from scripts.ci_workflow_paths import pull_request_triggers  # noqa: E402
@@ -351,11 +352,22 @@ def closed_bugs(body: Path | None, issues: list[int]) -> tuple[int, ...]:
     found = set(issues)
     if body is not None:
         closing = parse_closing_issues(body.read_text(encoding="utf-8"), REPOSITORY)
-        found.update(
-            find_bug_issues(
-                closing, lambda number: gh_api(f"repos/{REPOSITORY}/issues/{number}")
-            )
+        fetched = read_many(
+            lambda query: gh_json("api", "graphql", "-f", f"query={query}"),
+            REPOSITORY,
+            "issueOrPullRequest",
+            closing,
+            "... on Issue { labels(first: 100) { nodes { name } } }"
+            " ... on PullRequest { isDraft }",
         )
+        # The shape find_bug_issues reads from the REST issue endpoint.
+        rest = {
+            number: {"labels": item["labels"]["nodes"]}
+            if "labels" in item
+            else {"pull_request": {}}
+            for number, item in fetched.items()
+        }
+        found.update(find_bug_issues(closing, rest.__getitem__))
     return tuple(sorted(found))
 
 

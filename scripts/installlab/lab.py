@@ -770,9 +770,9 @@ def enable_gatekeeper(ip: str, vnc_log: Path, evidence: Path) -> None:
     """Restore both the master switch and the normal identified-developer rules."""
     # The setting is written lazily; sync before the VM is stopped or it's lost.
     ssh_retry(
-        ip,
-        "echo admin | sudo -S spctl --global-enable && spctl --status && sync && sleep 5",
+        ip, "echo admin | sudo -S spctl --global-enable && spctl --status && sync"
     )
+    time.sleep(5)
     macos_policy.restore(["ssh", *SSH_OPTS, f"admin@{ip}"], vnc_log, evidence)
 
 
