@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
 import subprocess
+import sys
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence, Set
 from pathlib import Path
 from typing import cast
 
@@ -105,12 +107,19 @@ def _host_references(line: str) -> Iterator[str]:
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 
 
-def tracked_text(root: Path) -> Iterator[tuple[str, str]]:
-    names = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
-    for name in dict.fromkeys(names.split(b"\0")):
-        if not name:
-            continue
-        relative = Path(os.fsdecode(name))
+def _git_paths(root: Path, *args: str) -> Iterator[str]:
+    names = subprocess.check_output(["git", *args, "-z"], cwd=root)
+    return (os.fsdecode(name) for name in names.split(b"\0") if name)
+
+
+def tracked_text(
+    root: Path, paths: Set[str] | None = None
+) -> Iterator[tuple[str, str]]:
+    names = (
+        dict.fromkeys(_git_paths(root, "ls-files")) if paths is None else sorted(paths)
+    )
+    for name in names:
+        relative = Path(name)
         path = root / relative
         if relative == ALLOWLIST:
             continue
@@ -163,11 +172,15 @@ def machine_references(text: str) -> Iterator[tuple[int, str]]:
 
 
 def find_machine_references(
-    root: Path, allowlist: Mapping[str, Mapping[str, int]]
+    root: Path,
+    allowlist: Mapping[str, Mapping[str, int]],
+    paths: Set[str] | None = None,
+    *,
+    deleted: Set[str] = frozenset(),
 ) -> list[str]:
     findings = []
     counts: Counter[tuple[str, str]] = Counter()
-    for path, text in tracked_text(root):
+    for path, text in tracked_text(root, None if paths is None else paths - deleted):
         allowed = allowlist.get(path, {})
         for line, reference in machine_references(text):
             counts[path, reference] += 1
@@ -176,6 +189,8 @@ def find_machine_references(
                     f"{path}:{line}: machine-specific path or host: {reference}"
                 )
     for path, references in allowlist.items():
+        if paths is not None and path not in paths and path not in deleted:
+            continue
         for reference, allowed_count in references.items():
             observed = counts[path, reference]
             if observed < allowed_count:
@@ -186,12 +201,39 @@ def find_machine_references(
     return findings
 
 
-def main() -> int:
+def main(argv: Sequence[str] = ()) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--changed",
+        action="store_true",
+        help="check only the supplied paths and staged deletions",
+    )
+    parser.add_argument("paths", nargs="*")
+    args = parser.parse_args(argv)
+    if args.paths and not args.changed:
+        parser.error("paths require --changed")
+    paths: set[str] | None = None
+    deleted: set[str] = set()
+    if args.changed:
+        paths = set(args.paths)
+        deleted = set(
+            _git_paths(
+                ROOT,
+                "diff",
+                "--cached",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=D",
+            )
+        )
+        # Rules and allowance changes can affect files outside this commit.
+        if (paths | deleted) & {ALLOWLIST.as_posix(), "scripts/check_machine_paths.py"}:
+            paths = None
     allowlist = cast(
         dict[str, dict[str, int]],
         json.loads((ROOT / ALLOWLIST).read_text(encoding="utf-8")),
     )
-    findings = find_machine_references(ROOT, allowlist)
+    findings = find_machine_references(ROOT, allowlist, paths, deleted=deleted)
     if findings:
         print("Use portable paths and host placeholders in tracked files:")
         print(*findings, sep="\n")
@@ -199,4 +241,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
