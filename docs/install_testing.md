@@ -167,7 +167,10 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
    `lineage mt` / `lineage y`, `call small`, `library facts set --sex Male`,
    `microarray`, `reads align`
    (bwa, from FASTQs), `call small --caller gatk` (after explicitly installing the optional
-   `gatk` Pixi environment), and a command that must fail.
+   `gatk` Pixi environment), a command for each cache kept outside the install
+   folder (`annotate gnomad`, `ref index --aligner minimap2`, and
+   `reads basecall` with a stand-in for Dorado, `guest/dorado.sh`), and a
+   command that must fail.
 4. Update by rerunning the installer; a marker in `app/reference/` must survive,
    and the CLI must still work. With `--update-from <tag>` the run instead
    installs that published release with its own installer (and the

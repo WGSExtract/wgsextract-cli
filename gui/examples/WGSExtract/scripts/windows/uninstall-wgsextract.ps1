@@ -450,6 +450,21 @@ foreach ($runtime in $runtimes) {
     Invoke-ManifestItems -ManifestPath (Join-Path $runtime "install-manifest.json")
 }
 
+# The runtime's own script knows which entries of the CLI's shared cache folder
+# only this install uses. Earlier CLI versions kept no record of them.
+foreach ($runtime in $runtimes) {
+    $app = Join-Path $runtime "app"
+    $layoutScript = Resolve-InstallPath -Path (Join-Path $app "scripts\windows_install_layout.ps1")
+    if (-not $layoutScript) { continue }
+    try {
+        if ((Get-Command $layoutScript).Parameters["Action"].Attributes.ValidValues -notcontains "RemoveCaches") { continue }
+        Stop-RuntimeProcesses -RuntimePath $runtime
+        & $layoutScript -Action RemoveCaches -Root $app
+    } catch {
+        Write-Incomplete "$_"
+    }
+}
+
 # Keep the retry records until both current and legacy cleanup have succeeded.
 foreach ($runtime in $runtimes) {
     if (Resolve-InstallPath -Path $runtime) {

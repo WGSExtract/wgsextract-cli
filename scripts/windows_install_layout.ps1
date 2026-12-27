@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Record', 'RecordPixi', 'RemoveProject', 'RemovePixi', 'RemoveTree', 'ValidatePath')]
+    [ValidateSet('Record', 'RecordPixi', 'RemoveProject', 'RemovePixi', 'RemoveCaches', 'RemoveTree', 'ValidatePath')]
     [string]$Action,
     [string]$Root = $PWD.ProviderPath,
     [string]$Path,
@@ -147,6 +147,73 @@ function Remove-PixiCache([string]$Target) {
     Remove-PlainTree $Target -PixiCache
 }
 
+# Installs share the large entries of the CLI's cache folder. Each keeps a record
+# there of those it uses (src/wgsextract_cli/core/cache_records.py describes the
+# layout), so this install's can go without taking another install's.
+function Remove-OwnCacheEntries {
+    $cacheHome = $env:XDG_CACHE_HOME
+    if (-not $cacheHome) {
+        if (-not $env:USERPROFILE) { return }
+        $cacheHome = Join-Path $env:USERPROFILE '.cache'
+    } elseif ($cacheHome -match '^~(?=[\\/]|$)' -and $env:USERPROFILE) {
+        $cacheHome = $env:USERPROFILE + $cacheHome.Substring(1)
+    }
+    $cacheHome = Get-FullPath $cacheHome
+    $cache = Join-Path $cacheHome 'wgsextract'
+    $installs = Join-Path $cache 'installs'
+    if (-not (Test-Path -LiteralPath $installs -PathType Container)) { return }
+    try { Assert-PlainPath $installs } catch {
+        Write-Host "Keeping cached data, which is reached through a link: $cache"
+        return
+    }
+    $records = @(Get-ChildItem -LiteralPath $installs -Directory -Force |
+        Where-Object { -not (Test-RedirectingReparsePoint $_) })
+    $own = $records | Where-Object {
+        $rootFile = Join-Path $_.FullName 'install-root'
+        (Test-Path -LiteralPath $rootFile -PathType Leaf) -and
+            (Test-SamePath ([IO.File]::ReadAllText($rootFile).TrimEnd("`r", "`n")) $Root)
+    } | Select-Object -First 1
+    if (-not $own) { return }
+    $failed = $false
+    foreach ($area in Get-ChildItem -LiteralPath $own.FullName -Directory -Force) {
+        if (Test-RedirectingReparsePoint $area) { continue }
+        foreach ($use in Get-ChildItem -LiteralPath $area.FullName -File -Force) {
+            # Named by an empty file in the record, an entry is <cache>\<area>\<name>.
+            $relative = Join-Path $area.Name $use.Name
+            $entry = Join-Path $cache $relative
+            $others = @($records | Where-Object {
+                $_.FullName -ne $own.FullName -and (Test-Path -LiteralPath (Join-Path $_.FullName $relative))
+            })
+            if ($others.Count) {
+                Write-Host "Keeping cached data another install uses: $entry"
+                continue
+            }
+            try { Assert-RemovalPath $entry } catch {
+                Write-Host "Keeping cached data: $_"
+                continue
+            }
+            try {
+                if (Test-Path -LiteralPath $entry -PathType Leaf) {
+                    Write-Host "Removing: $entry"
+                    Remove-Item -LiteralPath $entry -Force
+                } else { Remove-PlainTree $entry }
+            } catch {
+                # Its record stays, so another try can finish.
+                [Console]::Error.WriteLine("Could not remove cached data ${entry}: $_")
+                $failed = $true
+            }
+        }
+    }
+    if ($failed) { throw "Some of this install's cached data in $cache could not be removed." }
+    $createdHome = Test-Path -LiteralPath (Join-Path $own.FullName 'created-cache-home') -PathType Leaf
+    Remove-PlainTree $own.FullName
+    foreach ($area in Get-ChildItem -LiteralPath $cache -Directory -Force) {
+        if (-not (Test-RedirectingReparsePoint $area)) { Remove-EmptyDirectory $area.FullName }
+    }
+    Remove-EmptyDirectory $cache
+    if ($createdHome) { Remove-EmptyDirectory $cacheHome }
+}
+
 function Test-SamePath([string]$Left, [string]$Right) {
     if (-not $Left -or -not $Right) { return $false }
     # Pixi and NTFS can report extended paths. Only normalize that prefix
@@ -234,6 +301,10 @@ if ($Action -eq 'RemoveTree') {
     if (-not $Path) { $Path = $env:TARGET_DIR }
     if (-not $Path) { throw 'A directory is required.' }
     Remove-PlainTree (Get-FullPath $Path)
+    return
+}
+if ($Action -eq 'RemoveCaches') {
+    Remove-OwnCacheEntries
     return
 }
 

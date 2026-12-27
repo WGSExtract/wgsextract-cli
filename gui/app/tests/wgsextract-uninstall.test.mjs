@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -10,6 +10,7 @@ import { ensureWgsextractd } from "../scripts/wgsextractd-bin.mjs";
 import { findExecutableOnPath } from "./support/path-lookup.mjs";
 
 const script = fileURLToPath(new URL("../../examples/WGSExtract/scripts/windows/uninstall-wgsextract.ps1", import.meta.url));
+const layoutScript = fileURLToPath(new URL("../../../scripts/windows_install_layout.ps1", import.meta.url));
 const shell = findExecutableOnPath(process.platform === "win32" ? "powershell.exe" : "pwsh", { directExec: true });
 
 function fixture(t) {
@@ -340,6 +341,8 @@ function checkedApp(t) {
   const app = path.join(runtime, "app");
   mkdirSync(app);
   for (const name of ["install_windows.bat", "pixi.toml"]) writeFileSync(path.join(app, name), name);
+  mkdirSync(path.join(app, "scripts"));
+  copyFileSync(layoutScript, path.join(app, "scripts", "windows_install_layout.ps1"));
   setup('Write-SetupFileInventory (Join-Path (Split-Path $env:TEST_MANIFEST) "app") $id');
   const key = `0.18.0-${"a".repeat(64)}`;
   const help = path.join(app, "tmp", "cache", "cli", key);
@@ -355,6 +358,10 @@ function checkedApp(t) {
   writeFileSync(path.join(state, "tool-versions.json"), JSON.stringify({ schema: "wgsextract.tool-versions/1", entries: {} }));
   mkdirSync(path.join(state, "card-locks"));
   writeFileSync(path.join(state, "card-locks", `${"b".repeat(32)}.guard`), "");
+  mkdirSync(path.join(state, "minimap2"));
+  writeFileSync(path.join(state, "minimap2", `${"d".repeat(64)}.verified`), Buffer.alloc(32));
+  mkdirSync(path.join(state, "normalized-queries"));
+  writeFileSync(path.join(state, "normalized-queries", `${"e".repeat(64)}.ok`), "");
   writeFileSync(path.join(envs, "README.txt"),
     "Environments are stored in a custom detached-environments directory: C:\\Local\\WGSExtractPixi\\envs\\wgsextract-cli-123\\envs.\n" +
     "Symlinks are not supported on this platform so they will not be reachable from the default ('.pixi/envs') directory.");
@@ -366,6 +373,25 @@ test("uninstall removes the files produced by Windows Setup's CLI checks and det
   const result = uninstall([]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.ok(!existsSync(runtime));
+});
+
+test("uninstall removes the CLI's shared cached data unless another install uses it", { skip: !shell }, (t) => {
+  const { root, runtime, app, uninstall } = checkedApp(t);
+  const cache = path.join(root, "xdg", "wgsextract");
+  const [mine, shared, unrecorded] = ["mine", "shared", "unrecorded"].map((name) => path.join(cache, "dorado-models", name));
+  for (const dir of [mine, shared, unrecorded]) mkdirSync(dir, { recursive: true });
+  for (const [key, install, models] of [["a", app, ["mine", "shared"]], ["b", path.join(root, "other"), ["shared"]]]) {
+    const record = path.join(cache, "installs", key);
+    mkdirSync(path.join(record, "dorado-models"), { recursive: true });
+    writeFileSync(path.join(record, "install-root"), `${install}\n`);
+    for (const model of models) writeFileSync(path.join(record, "dorado-models", model), "");
+  }
+  const result = uninstall([], { XDG_CACHE_HOME: path.dirname(cache) });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(runtime), result.stdout);
+  assert.ok(!existsSync(mine), result.stdout);
+  assert.ok(existsSync(shared) && existsSync(unrecorded));
+  assert.deepEqual(readdirSync(path.join(cache, "installs")), ["b"]);
 });
 
 test("uninstall retains the checkout and help markers until a retry can finish", { skip: !shell }, (t) => {
@@ -414,6 +440,7 @@ test("uninstall checks local Pixi manifests and keeps unrecognized state, help a
   symlinkSync(linked, path.join(envs, "gatk"), "junction");
   const personal = [path.join(envs, "README.txt"), path.join(state, "last-run.json"), path.join(help, "help-index.json"),
     path.join(state, "tool-versions.json"), path.join(state, "card-locks", "notes.txt"), path.join(state, "card-locks", `${"c".repeat(32)}.guard`),
+    path.join(state, "minimap2", `${"f".repeat(64)}.verified`), path.join(state, "normalized-queries", `${"f".repeat(64)}.ok`),
     path.join(linked, "notes.txt"), path.join(app, "tmp", "notes.txt"), path.join(app, "tmp", ".wgse-windows-install.json")];
   for (const file of personal) writeFileSync(file, "mine");
   const result = uninstall([]);

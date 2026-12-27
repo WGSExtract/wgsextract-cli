@@ -32,9 +32,9 @@ from wgsextract_cli.core._resource_budget import bcftools_thread_args
 from wgsextract_cli.core.conversion_evidence import fd_change_time
 from wgsextract_cli.core.csq_alleles import split_origin
 from wgsextract_cli.core.dependency_checks import bcftools_at_least, get_tool_version
-from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.imputed_vcf import IMPUTED_TAG
+from wgsextract_cli.core.last_run import state_directory
 from wgsextract_cli.core.paths import same_stat_file, stat_identity_time_ns
 from wgsextract_cli.core.results import ResultWarning, current_result, warn
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
@@ -311,7 +311,7 @@ def _normalized_query_marker(vcf: str, reference: str) -> Path | None:
             separators=(",", ":"),
         ).encode("utf-8")
     ).hexdigest()
-    return wgsextract_cache_root() / "normalized-queries" / f"{digest}.ok"
+    return state_directory() / "normalized-queries" / f"{digest}.ok"
 
 
 def is_query_normalized(vcf: str, reference: str) -> bool:

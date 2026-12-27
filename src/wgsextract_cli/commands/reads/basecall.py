@@ -23,6 +23,10 @@ from wgsextract_cli.api._specs.reads import (
 from wgsextract_cli.commands._extract_helpers import cleanup_files
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
+from wgsextract_cli.core.cache_records import (
+    record_cache_use,
+    recording_new_entries,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.results import current_result, human_output, warn
@@ -256,7 +260,6 @@ def run_basecall(params: ReadsBasecallParams) -> None:
     verify_dependencies(["samtools"])
     dorado, version = resolve_dorado(params.dorado_path)
     models_dir = models_directory(params.models_dir)
-    models_dir.mkdir(parents=True, exist_ok=True)
     subset = bool(params.read_ids or params.regions_bed)
     outdir = (
         Path(params.outdir).expanduser() if params.outdir else source.parent
@@ -299,6 +302,7 @@ def run_basecall(params: ReadsBasecallParams) -> None:
             dorado, model, source, device, models_dir, codes, read_ids
         )
         with (
+            recording_new_entries(models_dir),
             cleanup_files(
                 on_failure=[out_bam], preserve_outputs=atomic_outputs_enabled()
             ),
@@ -313,6 +317,8 @@ def run_basecall(params: ReadsBasecallParams) -> None:
     reads = _bam_count(out_bam)
     modified = _bam_count(out_bam, "--tag", "MM") if codes else 0
     models = _basecall_models(out_bam)
+    for name in ",".join(models.values()).split(","):
+        record_cache_use(models_dir / name, created=False)
     result.add_output(out_bam, "unaligned_reads", kind="bam", metrics={"reads": reads})
     result.add_metrics(
         reads=reads,
