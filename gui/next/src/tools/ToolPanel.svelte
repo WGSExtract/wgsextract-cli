@@ -10,6 +10,7 @@
   import { recipeFor, scoresOp } from "./recipes.ts";
   import { fileInferenceKey, opForFiles } from "./context.ts";
   import type { Library } from "../library.ts";
+  import { useLibraryCatalog } from "../library-catalog-context.ts";
   import type { Job, JobsApi } from "../jobs/api.ts";
   import { operationLabel } from "../jobs/details.ts";
   import type { BatchPlan } from "../batch/plan.ts";
@@ -70,6 +71,7 @@
   let operations = $state<Operation[]>();
   let failure = $state(false);
   const scope = new AbortController();
+  const catalog = useLibraryCatalog();
   const { useType } = desktopLocation();
   const available = $derived(new Map(operations?.map((op) => [op.op, op])));
   const toolOps = $derived(tool.slug === "scores" ? [scoresOp, ...ops] : ops);
@@ -125,6 +127,10 @@
   const infer = $derived(preferred === null && offered.length > 1 ? fileObj : undefined);
   const inferKey = $derived(infer && fileInferenceKey(infer));
   let inferred = $state.raw<{ key: string; ops: readonly string[]; op?: string }>();
+  // The linked file picks the operation, so a form shown before the Library loads would be replaced and lose edits.
+  const awaitingFile = $derived(
+    Boolean(fileSlug) && preferred === null && offered.length > 1 && !library && !inferred && catalog.loading()
+  );
   const inferring = $derived(inferKey !== undefined && (inferred?.key !== inferKey || inferred.ops !== offered));
   const selected = $derived(
     preferred === null ? ((inferKey && inferred?.op) ?? offered[0]) : offered.find((name) => name === preferred)
@@ -235,22 +241,26 @@
       />
     </div>
   {/if}
-  {#key `${route}/${selected}`}
-    <ToolForm
-      op={selected}
-      slug={tool.slug}
-      {library}
-      {jobsApi}
-      {person}
-      {file}
-      {linkedFiles}
-      repair={query.get("repair")}
-      selector={query.get("selector")}
-      {moreLabel}
-      {onEdited}
-      {onSubmitted}
-    />
-  {/key}
+  {#if awaitingFile}
+    <p role="status">{message("next.ui.tools.toolsPage.loading-the-operation-catalog")}</p>
+  {:else}
+    {#key `${route}/${selected}`}
+      <ToolForm
+        op={selected}
+        slug={tool.slug}
+        {library}
+        {jobsApi}
+        {person}
+        {file}
+        {linkedFiles}
+        repair={query.get("repair")}
+        selector={query.get("selector")}
+        {moreLabel}
+        {onEdited}
+        {onSubmitted}
+      />
+    {/key}
+  {/if}
 {/if}
 
 <style>
