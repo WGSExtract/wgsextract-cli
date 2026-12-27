@@ -5,10 +5,7 @@ import (
 	"sort"
 )
 
-// One sampled 31-mer per 18 bases. A collision just replaces a hint;
-// candidates are always extended and compared to the original bytes.
 const seedLength = 31
-const seedStride = 18
 const maxPrediction = 1024
 const seedMask = 1<<(2*seedLength) - 1
 
@@ -24,35 +21,6 @@ var baseRank = func() (rank [256]byte) {
 
 func seedHash(key uint64) uint64 {
 	return ((key * 0x9e3779b97f4a7c15) ^ (key >> 27)) * 0x9e3779b97f4a7c15
-}
-
-// Hash a whole batch before touching the table. A tight loop of independent
-// random stores keeps many cache misses in flight; interleaving them with
-// the sampling loop measured about twice as slow on the 2 GiB table.
-func (r *reference) addSeeds(b []byte, start int) {
-	pending := r.pendingSeeds[:0]
-	// Roll each sampled window forward by one stride. Bit k of invalid marks
-	// a non-ACGT byte k positions back, so the window test is branch free.
-	var key, invalid uint64
-	const window = 1<<seedLength - 1
-	next := 0
-	for at := 0; at+seedLength <= len(b); at += seedStride {
-		for _, c := range b[next : at+seedLength] {
-			v := baseRank[c]
-			key = key<<2 | uint64(v&3)
-			invalid = invalid<<1 | uint64(v>>2)
-		}
-		next = at + seedLength
-		if invalid&window == 0 {
-			h := seedHash(key & seedMask)
-			pending = append(pending, h, h&0xffffffff00000000|uint64(start+at+1))
-		}
-	}
-	mask := len(r.seeds) - 1
-	for k := 0; k < len(pending); k += 2 {
-		r.seeds[int(pending[k])&mask] = pending[k+1]
-	}
-	r.pendingSeeds = pending
 }
 
 func reverseComplement(b []byte) {
@@ -112,121 +80,45 @@ func (r *reference) window(pos, n, margin int) ([]byte, int, error) {
 	return r.windowBuf, pos - from, nil
 }
 
-// mismatchesUpTo counts differences of read against ref, stopping above limit.
-func mismatchesUpTo(read, ref []byte, limit int) int {
-	n := 0
-	for k, b := range read {
-		if ref[k] != b {
-			if n++; n > limit {
-				break
-			}
-		}
-	}
-	return n
-}
-
-// Try both strands without materialising the reverse of every read. The
-// residual is always computed in read order, including case and ambiguity;
-// complementing both sides preserves which bases differ.
-func (r *reference) predict(seq, dst []byte) (prediction, error) {
-	n := len(seq)
-	if n < seedLength || n > maxPrediction {
-		return prediction{}, nil
-	}
-	r.reversedRead = append(r.reversedRead[:0], seq...)
-	reverseComplement(r.reversedRead)
-	oriented := [2][]byte{seq, r.reversedRead}
-	limit := n / 10
-	var fwd, rev uint64
-	valid, attempts := 0, 0
-	rejected := prediction{}
-	for i, c := range seq {
-		v := baseRank[c]
-		if v >= 4 {
-			valid = 0
-			continue
-		}
-		fwd = (fwd<<2 | uint64(v)) & seedMask
-		rev = rev>>2 | uint64(3-v)<<(2*(seedLength-1))
-		valid++
-		if valid < seedLength {
-			continue
-		}
-		for strand, key := range [2]uint64{fwd, rev} {
-			h := seedHash(key)
-			slot := r.seeds[int(h)&(len(r.seeds)-1)]
-			if uint32(h>>32) != uint32(slot>>32) || slot == 0 {
-				continue
-			}
-			offset := i + 1 - seedLength
-			if strand == 1 {
-				offset = n - i - 1
-			}
-			p := int(uint32(slot)) - offset
-			if p <= 0 {
-				continue
-			}
-			if attempts == 32 {
-				return r.predictGapped(seq, dst, rejected, limit)
-			}
-			attempts++
-			win, base, err := r.window(p-1, n, shiftRadius)
-			if err == errCoordinate {
-				continue
-			} else if err != nil {
-				return prediction{}, err
-			}
-			read := oriented[strand]
-			mismatches := mismatchesUpTo(read, win[base:base+n], limit)
-			if mismatches > limit {
-				if rejected.position == 0 {
-					rejected = prediction{position: p, reverse: strand == 1}
-				}
-				continue
-			}
-			found := prediction{position: p, reverse: strand == 1}
-			if mismatches > shiftCost {
-				if fit := fitShift(read, win, base); fit.mismatches+shiftCost < mismatches {
-					found = fit.prediction(p-base, found.reverse)
-					shiftedCopy(dst, win[fit.start:], fit.events())
-				} else {
-					copy(dst, win[base:base+n])
-				}
-			} else {
-				copy(dst, win[base:base+n])
-			}
-			if found.reverse {
-				reverseComplement(dst)
-			}
-			return found, nil
-		}
-	}
-	return r.predictGapped(seq, dst, rejected, limit)
-}
-
-// predictGapped retries the first rejected seed hit with one reference shift.
-func (r *reference) predictGapped(seq, dst []byte, hit prediction, limit int) (prediction, error) {
-	if hit.position == 0 {
+// predict turns the best ungapped placement of seq into a prediction and
+// fills dst with its guess. One reference shift may replace substitutions.
+// The residual is always computed in read order, including case and
+// ambiguity.
+func (r *reference) predict(seq, dst []byte, best placement) (prediction, error) {
+	if best == unplaced {
 		return prediction{}, nil
 	}
 	n := len(seq)
-	win, base, err := r.window(hit.position-1, n, shiftRadius)
+	limit := n / 4
+	win, base, err := r.window(best.position()-1, n, shiftRadius)
 	if err != nil {
 		return prediction{}, err
 	}
 	read := seq
-	if hit.reverse {
+	if best.reverse() {
+		r.reversedRead = append(r.reversedRead[:0], seq...)
+		reverseComplement(r.reversedRead)
 		read = r.reversedRead
 	}
-	fit := fitShift(read, win, base)
-	if fit.shift == 0 || fit.mismatches+shiftCost > limit {
+	found := prediction{position: best.position(), reverse: best.reverse()}
+	cost := differences(read, win[base:base+n])
+	if cost > shiftCost {
+		if fit := fitShift(read, win, base); fit.mismatches+shiftCost < cost {
+			found = fit.prediction(found.position-base, found.reverse)
+			shiftedCopy(dst, win[fit.start:], fit.events())
+			cost = fit.mismatches + shiftCost
+		}
+	}
+	if cost > limit {
 		return prediction{}, nil
 	}
-	shiftedCopy(dst, win[fit.start:], fit.events())
-	if hit.reverse {
+	if found.shift == 0 {
+		copy(dst, win[base:base+n])
+	}
+	if found.reverse {
 		reverseComplement(dst)
 	}
-	return fit.prediction(hit.position-base, hit.reverse), nil
+	return found, nil
 }
 
 type shiftFit struct {

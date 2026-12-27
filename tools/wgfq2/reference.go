@@ -29,26 +29,26 @@ type reference struct {
 	ends    []int
 	runs    []lineRun
 	scratch []byte
-	spans   spanCache
-	seeds   []uint64 // encode only
-	// Reused (hash, slot value) pairs for one batch of sampled windows.
-	pendingSeeds []uint64
+	// Plain FASTQ bytes the encoder places in one pass over the reference.
+	groupBytes   int
+	repeats      *repeatSketch // encode only, from the first group on
+	spans        spanCache
 	rescueIndex  rescueIndex
 	windowBuf    []byte
 	reversedRead []byte
 }
 
-// fork returns a view of r that shares the opened file, layout and seed
-// table, which are read only after the open, but has its own scratch
-// buffers, so that blocks can be predicted concurrently.
+// fork returns a view of r that shares the opened file and layout, which
+// are read only after the open, but has its own scratch buffers, so that
+// blocks can be predicted concurrently.
 func (r *reference) fork() *reference {
 	if r == nil {
 		return nil
 	}
-	return &reference{file: r.file, id: r.id, ends: r.ends, runs: r.runs, seeds: r.seeds, spans: spanCache{file: r.file}}
+	return &reference{file: r.file, id: r.id, ends: r.ends, runs: r.runs, spans: spanCache{file: r.file}}
 }
 
-func openReference(path string, index bool) (*reference, error) {
+func openReference(path string) (*reference, error) {
 	if path == "" {
 		return nil, nil
 	}
@@ -56,8 +56,8 @@ func openReference(path string, index bool) (*reference, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &reference{file: f, spans: spanCache{file: f}}
-	if err = r.scan(index); err != nil {
+	r := &reference{file: f, groupBytes: defaultGroup, spans: spanCache{file: f}}
+	if err = r.scan(); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -118,18 +118,7 @@ func (r *reference) hashContigs(jobs <-chan contigSpan, digests chan<- [][32]byt
 	done <- first
 }
 
-func (r *reference) scan(index bool) error {
-	info, err := r.file.Stat()
-	if err != nil {
-		return err
-	}
-	if index {
-		n := 1024
-		for n < 1<<28 && int64(n*4) < info.Size() {
-			n *= 2
-		}
-		r.seeds = make([]uint64, n)
-	}
+func (r *reference) scan() error {
 	in := fastaLines{file: r.file, buf: make([]byte, maxLine)}
 	// Names can each be nearly maxLine long, so keep only where they are
 	// and reread them for the identity, as the workers reread sequences.
@@ -138,52 +127,17 @@ func (r *reference) scan(index bool) error {
 	digests := make(chan [][32]byte, 1)
 	hashed := make(chan error, 1)
 	go r.hashContigs(jobs, digests, hashed)
-	// The seed index is built in order on its own goroutine, from batches
-	// of about 1 MiB of bases, while this one parses the next lines.
-	type seedBatch struct {
-		bases []byte
-		start int
-	}
-	batches := make(chan seedBatch, 2)
-	free := make(chan []byte, 4)
-	indexed := make(chan struct{})
-	for range cap(free) {
-		free <- nil
-	}
-	go func() {
-		for b := range batches {
-			r.addSeeds(b.bases, b.start)
-			free <- b.bases[:0]
-		}
-		close(indexed)
-	}()
 	// Always drain the workers before returning, including on parse errors.
 	stop := func(err error) error {
 		close(jobs)
-		close(batches)
-		<-indexed
 		return errors.Join(err, <-hashed)
 	}
 	var offset int64
 	start, total, firstRun := 0, 0, 0
-	pending := <-free
 	invalid := errors.New("invalid or oversized FASTA reference")
-	// Retain a partial seed at each seam.
-	flush := func(final bool) {
-		n := len(pending)
-		if !final {
-			n = (n - seedLength) / seedStride * seedStride
-		}
-		next := append(<-free, pending[n:]...)
-		batches <- seedBatch{pending, total - len(pending)}
-		pending = next
-	}
 	finish := func() error {
 		if total == start {
 			return invalid
-		}
-		if index {
-			flush(true)
 		}
 		jobs <- contigSpan{len(r.ends), start, total, append([]lineRun(nil), r.runs[firstRun:]...)}
 		r.ends = append(r.ends, total)
@@ -229,25 +183,11 @@ func (r *reference) scan(index bool) error {
 				r.runs = append(r.runs, lineRun{total, len(line), len(raw), offset})
 			}
 			total += len(line)
-			if index {
-				pending = append(pending, line...)
-				if len(pending) >= 1<<20 {
-					flush(false)
-				}
-			}
 			offset += int64(len(raw))
 			// Take the following lines of the same layout in one step.
 			if a := r.runs[len(r.runs)-1]; raw[len(raw)-1] == '\n' {
 				lines := in.sameLayout(a.width, a.stride, (1<<32-1-total)/a.width)
-				for k := 0; k < len(lines); k += a.stride {
-					total += a.width
-					if index {
-						pending = append(pending, lines[k:k+a.width]...)
-						if len(pending) >= 1<<20 {
-							flush(false)
-						}
-					}
-				}
+				total += len(lines) / a.stride * a.width
 				offset += int64(len(lines))
 			}
 			continue

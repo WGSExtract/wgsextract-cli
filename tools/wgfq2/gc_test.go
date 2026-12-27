@@ -29,21 +29,19 @@ func TestOpenReferenceKeepsGCPercent(t *testing.T) {
 	good, bad := fasta(t, ">a\nACGTACGT\n"), fasta(t, ">a\nACGT\n\n")
 	for _, percent := range gcSettings {
 		withGCPercent(t, percent)
-		for _, index := range []bool{true, false} {
-			r, err := openReference(good, index)
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.file.Close()
-			if got := gcPercent(); got != percent {
-				t.Fatalf("GOGC %d after a successful open, want %d", got, percent)
-			}
-			if _, err := openReference(bad, index); err == nil {
-				t.Fatal("accepted an empty line")
-			}
-			if got := gcPercent(); got != percent {
-				t.Fatalf("GOGC %d after a failed open, want %d", got, percent)
-			}
+		r, err := openReference(good)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.file.Close()
+		if got := gcPercent(); got != percent {
+			t.Fatalf("GOGC %d after a successful open, want %d", got, percent)
+		}
+		if _, err := openReference(bad); err == nil {
+			t.Fatal("accepted an empty line")
+		}
+		if got := gcPercent(); got != percent {
+			t.Fatalf("GOGC %d after a failed open, want %d", got, percent)
 		}
 	}
 }
@@ -62,13 +60,13 @@ func TestEncodeCommandRestoresGCPercent(t *testing.T) {
 	for i, percent := range gcSettings {
 		withGCPercent(t, percent)
 		arc := p("arc" + string(rune('a'+i)))
-		if err := run([]string{"encode", arc, p("good.fq")}, ref); err != nil {
+		if err := run([]string{"encode", arc, p("good.fq")}, ref, defaultGroup); err != nil {
 			t.Fatal(err)
 		}
 		if got := gcPercent(); got != percent {
 			t.Fatalf("GOGC %d after an encode, want %d", got, percent)
 		}
-		if err := run([]string{"encode", arc + "-bad", p("bad.fq")}, ref); err == nil {
+		if err := run([]string{"encode", arc + "-bad", p("bad.fq")}, ref, defaultGroup); err == nil {
 			t.Fatal("accepted malformed FASTQ")
 		}
 		if got := gcPercent(); got != percent {
@@ -80,7 +78,7 @@ func TestEncodeCommandRestoresGCPercent(t *testing.T) {
 func TestPaceCollections(t *testing.T) {
 	for _, tc := range []struct{ previous, during int }{{100, 12}, {200, 12}, {7, 7}, {-1, -1}} {
 		withGCPercent(t, tc.previous)
-		restore := paceCollections(2 << 30)
+		restore := paceCollections(256 << 20)
 		if got := gcPercent(); got != tc.during {
 			t.Fatalf("GOGC %d while encoding from %d, want %d", got, tc.previous, tc.during)
 		}

@@ -28,9 +28,9 @@ func fasta(t testing.TB, data string) string {
 	return p
 }
 
-func testRef(t testing.TB, data string, index bool) *reference {
+func testRef(t testing.TB, data string) *reference {
 	t.Helper()
-	r, err := openReference(fasta(t, data), index)
+	r, err := openReference(fasta(t, data))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,8 +39,8 @@ func testRef(t testing.TB, data string, index bool) *reference {
 }
 
 func TestReferenceIdentity(t *testing.T) {
-	a := testRef(t, ">a first\nACGT\nC\n>b\nGT\n", false)
-	b := testRef(t, ">a\r\nAC\r\nGT\r\nC\r\n>b\r\nGT", false)
+	a := testRef(t, ">a first\nACGT\nC\n>b\nGT\n")
+	b := testRef(t, ">a\r\nAC\r\nGT\r\nC\r\n>b\r\nGT")
 	if hex.EncodeToString(a.id[:]) != "dd0ce7041d76fc5b25186e487f851ef55593f0e77da74387ee3b6650144362e2" {
 		t.Fatal("canonical reference digest changed")
 	}
@@ -48,7 +48,7 @@ func TestReferenceIdentity(t *testing.T) {
 		t.Fatal("identity changed with wrapping")
 	}
 	for _, s := range []string{">x\nACGTC\n>b\nGT", ">a\nACGTc\n>b\nGT", ">b\nGT\n>a\nACGTC", ">a\nACGT\n>b\nCGT"} {
-		if a.id == testRef(t, s, false).id {
+		if a.id == testRef(t, s).id {
 			t.Fatal("wrong reference accepted")
 		}
 	}
@@ -85,7 +85,7 @@ func TestReferenceNamesBoundedMemory(t *testing.T) {
 	}
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	r, err := openReference(path, false)
+	r, err := openReference(path)
 	runtime.ReadMemStats(&after)
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestDeterministicAcrossWorkers(t *testing.T) {
 	var want, wantBlocks []byte
 	for _, procs := range []int{1, 2, 4} {
 		runtime.GOMAXPROCS(procs)
-		ref, err := openReference(path, true)
+		ref, err := openReference(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +167,7 @@ func TestDeterministicAcrossWorkers(t *testing.T) {
 	}
 	roundTrip(t, wantBlocks, nil, short.String())
 	frame := want[len(magic)+2+32:]
-	if b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, testRef(t, fa.String(), false), nCols); err != nil || b.opts&mappedBases == 0 || b.cols[shifts].size == 0 {
+	if b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, testRef(t, fa.String()), nCols); err != nil || b.opts&mappedBases == 0 || b.cols[shifts].size == 0 {
 		t.Fatalf("fixture missed mapped or gapped reads: %v", err)
 	}
 }
@@ -202,15 +202,24 @@ func TestSpanCacheMatchesReadAt(t *testing.T) {
 	}
 }
 
+// placeRead predicts one read, as a group of its own.
+func placeRead(r *reference, seq, dst []byte) (prediction, error) {
+	placed, err := r.locate([]*batch{{lengths: []int{len(seq)}, bases: seq}}, func() bool { return false })
+	if err != nil || placed[0] == nil {
+		return prediction{}, err
+	}
+	return r.predict(seq, dst, placed[0][0])
+}
+
 func TestPredict(t *testing.T) {
-	seq := []byte("TAGGCGGGAACGGAGTAACCACGAACGCATTGCATTCCATCAGGTGGCTGTTAGCTTA")
-	r := testRef(t, ">a\n"+string(seq), true)
+	seq := randomBases(rand.New(rand.NewPCG(2, 2)), 151, "ACGT")
+	r := testRef(t, ">a\n"+string(seq))
 	for _, rev := range []bool{false, true} {
 		if rev {
 			reverseComplement(seq)
 		}
 		dst := make([]byte, len(seq))
-		p, err := r.predict(seq, dst)
+		p, err := placeRead(r, seq, dst)
 		if err != nil || p != (prediction{position: 1, reverse: rev}) || !bytes.Equal(dst, seq) {
 			t.Fatalf("prediction %+v: %v", p, err)
 		}
@@ -220,7 +229,7 @@ func TestPredict(t *testing.T) {
 // scanOracle is the line parse of scan before the same-layout step, one
 // bufio.Reader line at a time, hashing inline. It returns false where scan
 // must fail.
-func scanOracle(data []byte) (ends []int, runs []lineRun, id [32]byte, seqs [][]byte, ok bool) {
+func scanOracle(data []byte) (ends []int, runs []lineRun, id [32]byte, ok bool) {
 	in := bufio.NewReaderSize(bytes.NewReader(data), maxLine)
 	identity := sha256.New()
 	identity.Write([]byte("WGFQ2-FASTA\x01"))
@@ -236,7 +245,7 @@ func scanOracle(data []byte) (ends []int, runs []lineRun, id [32]byte, seqs [][]
 		identity.Write(name)
 		identity.Write(binary.LittleEndian.AppendUint32(nil, uint32(total-start)))
 		identity.Write(sum[:])
-		ends, seqs, start, seq = append(ends, total), append(seqs, seq), total, nil
+		ends, start, seq = append(ends, total), total, nil
 		return true
 	}
 	for {
@@ -279,7 +288,7 @@ func scanOracle(data []byte) (ends []int, runs []lineRun, id [32]byte, seqs [][]
 		return
 	}
 	copy(id[:], identity.Sum(nil))
-	return ends, runs, id, seqs, true
+	return ends, runs, id, true
 }
 
 // randomFasta mixes long runs of one layout, which scan takes in
@@ -329,14 +338,13 @@ func randomFasta(rng *rand.Rand) []byte {
 }
 
 // The same-layout step must split, accept and reject exactly as the line
-// parse it shortcuts, with and without the seed index.
+// parse it shortcuts.
 func TestScanMatchesLineOracle(t *testing.T) {
 	rng := rand.New(rand.NewPCG(32, 5))
 	for trial := range 300 {
 		data := randomFasta(rng)
 		if trial%10 == 0 {
-			// Over 1 MiB of bases in one contig, so the seed index takes
-			// several batches within same-layout steps.
+			// Over 1 MiB of bases in one contig.
 			data = append(data, ">big\n"...)
 			for range 20000 {
 				for range 61 {
@@ -345,17 +353,17 @@ func TestScanMatchesLineOracle(t *testing.T) {
 				data = append(data, '\n')
 			}
 		}
-		checkScanOracle(t, fmt.Sprint("trial ", trial), data, trial%2 == 0)
+		checkScanOracle(t, fmt.Sprint("trial ", trial), data)
 	}
 }
 
 // checkScanOracle opens data as a reference and compares acceptance, contig
-// ends, layout runs, identity and, with the index, the seed table with the
-// line parse of scanOracle. It returns whether the oracle accepts data.
-func checkScanOracle(t *testing.T, label string, data []byte, index bool) bool {
+// ends, layout runs and identity with the line parse of scanOracle. It
+// returns whether the oracle accepts data.
+func checkScanOracle(t *testing.T, label string, data []byte) bool {
 	t.Helper()
-	ends, runs, id, seqs, ok := scanOracle(data)
-	r, err := openReference(fasta(t, string(data)), index)
+	ends, runs, id, ok := scanOracle(data)
+	r, err := openReference(fasta(t, string(data)))
 	if (err == nil) != ok {
 		t.Fatalf("%s: error %v, oracle accepts %v", label, err, ok)
 	}
@@ -366,20 +374,11 @@ func checkScanOracle(t *testing.T, label string, data []byte, index bool) bool {
 	if r.id != id || !slices.Equal(r.ends, ends) || !slices.Equal(r.runs, runs) {
 		t.Fatalf("%s: ends %v runs %d, want %v runs %d", label, r.ends, len(r.runs), ends, len(runs))
 	}
-	if index {
-		want := reference{seeds: make([]uint64, len(r.seeds))}
-		for i, seq := range seqs {
-			want.addSeeds(seq, ends[i]-len(seq))
-		}
-		if !slices.Equal(r.seeds, want.seeds) {
-			t.Fatalf("%s: seed table differs", label)
-		}
-	}
 	return true
 }
 
 // Sequence shapes the random files rarely or never contain, each checked
-// against the line parse with and without the index.
+// against the line parse.
 func TestScanShapesMatchLineOracle(t *testing.T) {
 	rng := rand.New(rand.NewPCG(9, 21))
 	bases := func(n int, alphabet string) string {
@@ -425,11 +424,8 @@ func TestScanShapesMatchLineOracle(t *testing.T) {
 		"CRLF past the line buffer":   ">a\r\n" + lines((maxLine+maxLine/8)/62, 60, acgt, "\r\n") + bases(7, acgt),
 	}
 	for name, data := range shapes {
-		for _, index := range []bool{false, true} {
-			label := fmt.Sprintf("%s, index %v", name, index)
-			if ok := checkScanOracle(t, label, []byte(data), index); ok == strings.HasPrefix(name, "empty") {
-				t.Fatalf("%s: oracle accepts %v", label, ok)
-			}
+		if ok := checkScanOracle(t, name, []byte(data)); ok == strings.HasPrefix(name, "empty") {
+			t.Fatalf("%s: oracle accepts %v", name, ok)
 		}
 	}
 }

@@ -38,7 +38,9 @@ func (b *block) choose(z *compressor, raw *[nCols][]byte, ids []int, option int)
 	}
 }
 
-func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byte, error) {
+// encodeBlock takes one placement per record from locate, or none to store
+// every sequence without predictions.
+func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference, placed []placement) ([]byte, error) {
 	var b block
 	b.cols[meta] = z.compress(meta, batch.meta)
 	b.cols[plus] = z.compress(plus, batch.plus)
@@ -63,7 +65,7 @@ func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byt
 		name := headers.line()
 		ns.encode(&raw, name, first)
 		first = name
-		if ref == nil {
+		if placed == nil {
 			continue
 		}
 		// Predict both mates before encoding either, so a missed mate can
@@ -76,7 +78,7 @@ func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byt
 				guess[m] = guesses[m][:min(n, maxPrediction)]
 				at += n
 				var err error
-				if predicted[m], err = ref.predict(seqs[m], guess[m]); err != nil {
+				if predicted[m], err = ref.predict(seqs[m], guess[m], placed[i+m]); err != nil {
 					return nil, err
 				}
 			}
@@ -112,7 +114,7 @@ func (z *compressor) encodeBlock(batch *batch, mates int, ref *reference) ([]byt
 		loc.encode(&raw, seqs[m], guess[m], predicted[m], second)
 	}
 	b.choose(z, &raw, []int{names, suffix, tile, xCoord, yCoord}, tokenNames)
-	if ref != nil {
+	if placed != nil {
 		b.choose(z, &raw, []int{bases, flags, absolute, relative, events, gaps, edits, shifts}, mappedBases)
 	}
 	count := uint32(len(batch.lengths))

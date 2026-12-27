@@ -58,6 +58,7 @@ func encode(inputs []io.Reader, dst io.Writer, ref *reference) error {
 // A block in flight: its payload is ready once done is closed.
 type encodeJob struct {
 	batch   *batch
+	placed  []placement
 	payload []byte
 	err     error
 	done    chan struct{}
@@ -107,6 +108,8 @@ func (s *pipelineStop) stopped() bool {
 // boundary, so GOMAXPROCS workers encode them concurrently and the frames
 // are written in input order. Each worker has its own compressor and
 // reference scratch; the archive bytes do not depend on the worker count.
+// With a reference, blocks are first collected into groups of up to
+// ref.groupBytes of FASTQ and placed together in one reference pass.
 // sources are read on this goroutine; on failure, inputs implementing
 // io.Closer are closed under the cancellation contract documented on encode.
 func encodeBlocks(sources, inputs []io.Reader, dst io.Writer, ref *reference) error {
@@ -123,12 +126,12 @@ func encodeBlocks(sources, inputs []io.Reader, dst io.Writer, ref *reference) er
 			search := ref.fork()
 			for job := range jobs {
 				if !stop.stopped() {
-					job.payload, job.err = z.encodeBlock(job.batch, len(sources), search)
+					job.payload, job.err = z.encodeBlock(job.batch, len(sources), search, job.placed)
 					if job.err != nil {
 						stop.fail(job.err)
 					}
 				}
-				job.batch = nil
+				job.batch, job.placed = nil, nil
 				close(job.done)
 			}
 		}()
@@ -151,10 +154,8 @@ func encodeBlocks(sources, inputs []io.Reader, dst io.Writer, ref *reference) er
 			}
 		}
 	}()
-	err := readBatches(sources, func(b *batch) error {
-		// readBatches reuses *b for the next block, so keep a copy.
-		batch := *b
-		job := &encodeJob{batch: &batch, done: make(chan struct{})}
+	dispatch := func(b *batch, placed []placement) error {
+		job := &encodeJob{batch: b, placed: placed, done: make(chan struct{})}
 		select {
 		case ordered <- job:
 		case <-stop.done:
@@ -166,7 +167,38 @@ func encodeBlocks(sources, inputs []io.Reader, dst io.Writer, ref *reference) er
 			return errEncodeStopped
 		}
 		return nil
+	}
+	var group readGroup
+	flush := func() error {
+		batches := group.batches
+		group = readGroup{}
+		placed, err := ref.locate(batches, stop.stopped)
+		if err != nil {
+			return err
+		}
+		for k, b := range batches {
+			batches[k] = nil
+			if err := dispatch(b, placed[k]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	err := readBatches(sources, func(b *batch) error {
+		// readBatches reuses *b for the next block, so keep a copy.
+		batch := *b
+		if ref == nil {
+			return dispatch(&batch, nil)
+		}
+		group.add(&batch)
+		if group.full(ref.groupBytes) {
+			return flush()
+		}
+		return nil
 	})
+	if err == nil && len(group.batches) != 0 {
+		err = flush()
+	}
 	if err != nil {
 		stop.fail(err)
 	}

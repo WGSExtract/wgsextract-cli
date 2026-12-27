@@ -58,15 +58,15 @@ func TestExact(t *testing.T) {
 }
 
 func TestWrongReference(t *testing.T) {
-	ref := testRef(t, ">chr1\nACTG", true)
+	ref := testRef(t, ">chr1\nACTG")
 	data := archive(t, ref, left, right)
-	for _, r := range []*reference{nil, testRef(t, ">chr1\nACGG", false)} {
+	for _, r := range []*reference{nil, testRef(t, ">chr1\nACGG")} {
 		var out bytes.Buffer
 		if err := decode(bytes.NewReader(data), []io.Writer{&out, &out}, r); !errors.Is(err, wrongReference) || out.Len() != 0 {
 			t.Fatalf("err %v; wrote %d", err, out.Len())
 		}
 	}
-	roundTrip(t, data, testRef(t, ">chr1 description\r\nAC\r\nTG\r\n", false), left, right)
+	roundTrip(t, data, testRef(t, ">chr1 description\r\nAC\r\nTG\r\n"), left, right)
 }
 
 func TestStaging(t *testing.T) {
@@ -77,7 +77,7 @@ func TestStaging(t *testing.T) {
 	if err := os.WriteFile(p("arc"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"decode", p("arc"), p("one"), p("two")}, ""); err == nil {
+	if err := run([]string{"decode", p("arc"), p("one"), p("two")}, "", defaultGroup); err == nil {
 		t.Fatal("accepted wrong digest")
 	}
 	entries, err := os.ReadDir(dir)

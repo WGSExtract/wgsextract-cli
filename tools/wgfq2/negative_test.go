@@ -147,7 +147,7 @@ func mappedFuzzSeed(tb testing.TB) (*reference, []byte) {
 	for i := range genome {
 		genome[i] = "ACGT"[rng.IntN(4)]
 	}
-	ref := testRef(tb, ">a\n"+string(genome[:400])+"\n>b\n"+string(genome[400:])+"\n", true)
+	ref := testRef(tb, ">a\n"+string(genome[:400])+"\n>b\n"+string(genome[400:])+"\n")
 	var mates [2]strings.Builder
 	for i := range 16 {
 		start := 400 + 37*i

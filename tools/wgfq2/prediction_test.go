@@ -31,7 +31,7 @@ func TestMappedPairs(t *testing.T) {
 			fmt.Fprintf(&mate[m], "@instrument:123:%d:%d %d:N:0:tag\r\n%s\n+\r\n%s\n", i*499%37001, i, m+1, seq, strings.Repeat("#", len(seq)))
 		}
 	}
-	ref := testRef(t, ">other\nACGT\n>ref\n"+string(genome), true)
+	ref := testRef(t, ">other\nACGT\n>ref\n"+string(genome))
 	data := archive(t, ref, mate[0].String(), mate[1].String())
 	frame := data[len(magic)+2+32:]
 	payload := frame[8 : 8+le.Uint32(frame)]
@@ -48,7 +48,7 @@ func TestMappedPairs(t *testing.T) {
 		wrapped.Write(genome[i:min(i+71, len(genome))])
 		wrapped.WriteString("\r\n")
 	}
-	roundTrip(t, data, testRef(t, wrapped.String(), false), mate[0].String(), mate[1].String())
+	roundTrip(t, data, testRef(t, wrapped.String()), mate[0].String(), mate[1].String())
 }
 
 func TestHeaderTokens(t *testing.T) {
@@ -81,46 +81,6 @@ func TestHeaderTokens(t *testing.T) {
 	}
 }
 
-// The rolling sampler must store exactly what recomputing every sampled
-// window from scratch stores, including the last-wins order of collisions.
-func TestAddSeedsMatchesWindowRecomputation(t *testing.T) {
-	rng := rand.New(rand.NewPCG(5, 21))
-	b := make([]byte, 20000)
-	for i := range b {
-		b[i] = "ACGT"[rng.IntN(4)]
-		if rng.IntN(150) == 0 {
-			b[i] = "Nax"[rng.IntN(3)]
-		}
-	}
-	got := reference{seeds: make([]uint64, 1024)}
-	got.addSeeds(b, 77)
-	want := make([]uint64, 1024)
-	for i := 0; i+seedLength <= len(b); i += seedStride {
-		var key uint64
-		var invalid byte
-		for _, c := range b[i : i+seedLength] {
-			invalid |= baseRank[c]
-			key = key<<2 | uint64(baseRank[c])
-		}
-		if invalid < 4 {
-			h := seedHash(key)
-			want[int(h)&(len(want)-1)] = h&0xffffffff00000000 | uint64(77+i+1)
-		}
-	}
-	filled := 0
-	for i := range want {
-		if got.seeds[i] != want[i] {
-			t.Fatalf("slot %d: %x, want %x", i, got.seeds[i], want[i])
-		}
-		if want[i] != 0 {
-			filled++
-		}
-	}
-	if filled < 100 {
-		t.Fatalf("only %d seeds sampled", filled)
-	}
-}
-
 // A mate with a substitution every 20 bases has no exact 31-mer seed, so
 // only the window search around its predicted mate can place it, on either
 // strand, and only inside the mate's contig.
@@ -130,7 +90,7 @@ func TestRescueMissedMate(t *testing.T) {
 	for i := range genome {
 		genome[i] = "ACGT"[rng.IntN(4)]
 	}
-	ref := testRef(t, ">first\n"+string(genome[:9000])+"\n>second\n"+string(genome[9000:])+"\n", true)
+	ref := testRef(t, ">first\n"+string(genome[:9000])+"\n>second\n"+string(genome[9000:])+"\n")
 	var mates [2]strings.Builder
 	for i := range 200 {
 		start := 9000 + rng.IntN(20000)
@@ -143,7 +103,7 @@ func TestRescueMissedMate(t *testing.T) {
 			reverseComplement(r2)
 		}
 		guess := make([]byte, len(r2))
-		if p, err := ref.predict(r2, guess); err != nil || p.position != 0 {
+		if p, err := placeRead(ref, r2, guess); err != nil || p.position != 0 {
 			t.Fatalf("seeded a mutated mate: %+v %v", p, err)
 		}
 		p, err := ref.rescue(r2, guess, start+1)
@@ -203,30 +163,28 @@ func TestRescueGenerationWrap(t *testing.T) {
 	}
 }
 
-// A later repeat copy wins the sampled seed slots, so the seed hit for the
-// second mate is far away with two substitutions. The encoder must prefer
-// the exact copy next to the first mate.
+// An equally good repeat copy at a lower position wins the placement of the
+// second mate. The encoder must prefer the copy next to the first mate.
 func TestRepeatHitMovesNextToMate(t *testing.T) {
 	rng := rand.New(rand.NewPCG(4, 17))
 	genome := make([]byte, 40000)
 	for i := range genome {
 		genome[i] = "ACGT"[rng.IntN(4)]
 	}
-	far := 10300 + 18*1000
+	const far = 300
 	copy(genome[far:far+151], genome[10300:10451])
-	genome[far+140], genome[far+145] = complement[genome[far+140]], complement[genome[far+145]]
-	ref := testRef(t, ">ref\n"+string(genome)+"\n", true)
+	ref := testRef(t, ">ref\n"+string(genome)+"\n")
 	r1, r2 := genome[10000:10151], bytes.Clone(genome[10300:10451])
-	if p, err := ref.predict(r2, make([]byte, len(r2))); err != nil || p.position != far+1 {
-		t.Fatalf("fixture seed hit %+v %v, want the far copy %d", p, err, far+1)
+	if p, err := placeRead(ref, r2, make([]byte, len(r2))); err != nil || p.position != far+1 {
+		t.Fatalf("fixture placement %+v %v, want the far copy %d", p, err, far+1)
 	}
 	left := fmt.Sprintf("@p/1\n%s\n+\n%s\n", r1, strings.Repeat("I", len(r1)))
 	right := fmt.Sprintf("@p/2\n%s\n+\n%s\n", r2, strings.Repeat("I", len(r2)))
 	data := archive(t, ref, left, right)
 	frame := data[len(magic)+2+32:]
 	b, _, _, err := parseBlock(frame[8:8+le.Uint32(frame)], 2, ref, nCols)
-	if err != nil || b.opts&mappedBases == 0 || b.cols[edits].size != 0 {
-		t.Fatalf("second mate kept the repeat copy: opts %d, edit bytes %d, %v", b.opts, b.cols[edits].size, err)
+	if err != nil || b.opts&mappedBases == 0 || b.cols[relative].size == 0 || b.cols[absolute].size != 4 {
+		t.Fatalf("second mate kept the repeat copy: opts %d, absolute bytes %d, %v", b.opts, b.cols[absolute].size, err)
 	}
 	roundTrip(t, data, ref, left, right)
 }
@@ -266,7 +224,7 @@ func TestGappedPredictions(t *testing.T) {
 	for i := range genome {
 		genome[i] = "ACGT"[rng.IntN(4)]
 	}
-	ref := testRef(t, ">ref\n"+string(genome)+"\n", true)
+	ref := testRef(t, ">ref\n"+string(genome)+"\n")
 	var mates [2]strings.Builder
 	indel := func(start, at, size int) []byte {
 		if size > 0 {
@@ -295,7 +253,7 @@ func TestGappedPredictions(t *testing.T) {
 		}
 		if i%4 < 2 {
 			guess := make([]byte, len(r1))
-			p, err := ref.predict(r1, guess)
+			p, err := placeRead(ref, r1, guess)
 			// An insertion leaves its inserted bases as substitutions.
 			if err != nil || p.shift == 0 || differences(r1, guess) > max(0, -size) {
 				t.Fatalf("read %d: %+v %v", i, p, err)
@@ -334,7 +292,7 @@ func TestGappedRoundTripTable(t *testing.T) {
 	for c := range contigs {
 		fmt.Fprintf(&fa, ">c%d\n%s\n", c, genome[c*contigLength:(c+1)*contigLength])
 	}
-	ref := testRef(t, fa.String(), true)
+	ref := testRef(t, fa.String())
 	var reads strings.Builder
 	contig := 0
 	var gapped, escaped, fallback, startGapped, endGapped int
@@ -356,7 +314,7 @@ func TestGappedRoundTripTable(t *testing.T) {
 						reverseComplement(read)
 					}
 					guess := make([]byte, n)
-					p, err := ref.predict(read, guess)
+					p, err := placeRead(ref, read, guess)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -412,7 +370,7 @@ func TestGappedDecodeBounds(t *testing.T) {
 		long[i] = "ACGT"[rng.IntN(4)]
 	}
 	// Contig c starts at one-based position 23.
-	ref := testRef(t, ">a\nACGTACGTAC\n>b\nGGGGCCCCAATT\n>c\n"+string(long)+"\n", false)
+	ref := testRef(t, ">a\nACGTACGTAC\n>b\nGGGGCCCCAATT\n>c\n"+string(long)+"\n")
 	decodeOne := func(op byte, position int, shiftData []byte, n int) (string, error) {
 		var cols [nCols]cursor
 		cols[flags].b = []byte{op}
