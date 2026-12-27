@@ -60,27 +60,28 @@ def run_host_probe(
         return output.read().decode("utf-8", errors="replace")
 
 
-def validate_site_dependencies() -> None:
-    """Check the local Learn renderer against the checkout's npm lock, offline."""
-    root = Path("gui/next")
+def validate_npm_dependencies(root: Path, entry: str) -> None:
+    """Check an installed npm tree and one entry file against its lock, offline."""
+    folder = root.as_posix()
     lock = root / "package-lock.json"
     installed = root / "node_modules/.package-lock.json"
     remedy = (
-        "run npm --prefix gui/next ci --ignore-scripts or let hosted CI cover this SHA"
+        f"run npm --prefix {folder} ci --ignore-scripts or let hosted CI cover this SHA"
     )
     if (
         not lock.is_file()
         or not installed.is_file()
-        or not (root / "node_modules/vite/dist/node/index.js").is_file()
+        or not (root / "node_modules" / entry).is_file()
     ):
-        raise ValueError(f"Missing gui/next/node_modules or Vite; {remedy}")
+        raise ValueError(f"Missing {folder}/node_modules/{entry}; {remedy}")
     expected = json.loads(lock.read_text(encoding="utf-8"))["packages"]
     actual = json.loads(installed.read_text(encoding="utf-8"))["packages"]
     # npm omits optional binaries for other platforms from its installed lock.
     required = {
         name for name, item in expected.items() if name and not item.get("optional")
     }
-    for name in sorted(required | actual.keys() | {"node_modules/vite"}):
+    package = f"node_modules/{entry.split('/')[0]}"
+    for name in sorted(required | actual.keys() | {package}):
         if (
             name not in expected
             or name not in actual
@@ -90,7 +91,12 @@ def validate_site_dependencies() -> None:
                 for key in ("version", "integrity")
             )
         ):
-            raise ValueError(f"Missing or stale gui/next/{name}; {remedy}")
+            raise ValueError(f"Missing or stale {folder}/{name}; {remedy}")
+
+
+def validate_site_dependencies() -> None:
+    """Check the local Learn renderer's packages."""
+    validate_npm_dependencies(Path("gui/next"), "vite/dist/node/index.js")
 
 
 def validate_host_prerequisites(*, reference: bool = False) -> None:

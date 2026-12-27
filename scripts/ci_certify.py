@@ -602,15 +602,19 @@ def platform_commands(
     return commands
 
 
-def generic_commands(head: HeadSelection) -> list[list[str]]:
+def generic_steps(head: HeadSelection) -> list[tuple[str, list[str]]]:
+    """Name each generic check, so a caller can run or report them separately.
+
+    A ``-tools`` step only checks that the step after it can run on this host.
+    """
     paths, repository = head.paths, head.repository
     pixi = ["pixi", "run", "--no-install"]
-    commands = [
-        [*pixi, "ruff", "check", "."],
-        [*pixi, "typecheck"],
-        [*pixi, "actionlint"],
-        [*pixi, "python", "scripts/validate_github_actions.py"],
-        [*pixi, "python", "scripts/validate_site_sources.py"],
+    steps = [
+        ("ruff", [*pixi, "ruff", "check", "."]),
+        ("typecheck", [*pixi, "typecheck"]),
+        ("actionlint", [*pixi, "actionlint"]),
+        ("actions", [*pixi, "python", "scripts/validate_github_actions.py"]),
+        ("site-sources", [*pixi, "python", "scripts/validate_site_sources.py"]),
     ]
     policy = ci_test_targets(
         paths, repository=repository, removed_ci_tests=head.removed_ci_tests
@@ -623,101 +627,125 @@ def generic_commands(head: HeadSelection) -> list[list[str]]:
             target for target in policy if target != "tests/test_ci_bugfix_red_green.py"
         ]
         if other_policy:
-            commands.append([*pixi, "pytest", *other_policy])
+            steps.append(("policy", [*pixi, "pytest", *other_policy]))
         if node_policy:
-            commands.append(
-                [
-                    *pixi,
-                    "python",
-                    "-c",
-                    "import json, shutil, subprocess; "
-                    "from pathlib import Path; "
-                    "node = shutil.which('node'); "
-                    "assert node and int(subprocess.check_output([node, '--version'], text=True).split('.')[0][1:]) >= 22, "
-                    "'Node 22+ is required to certify tests/test_ci_bugfix_red_green.py'; "
-                    "assert shutil.which('npm'), 'npm is required to certify tests/test_ci_bugfix_red_green.py'; "
-                    "entry = Path('gui/next/node_modules/typescript/lib/typescript.js'); "
-                    "assert entry.is_file(), "
-                    "'Missing gui/next/node_modules/typescript; run npm ci --ignore-scripts in gui/next or let hosted CI cover this SHA'; "
-                    "lock_path = Path('gui/next/package-lock.json'); "
-                    "lock = json.loads(lock_path.read_text(encoding='utf-8')).get('packages', {}).get('node_modules/typescript', {}) "
-                    "if lock_path.is_file() else {}; "
-                    "installed_path = Path('gui/next/node_modules/.package-lock.json'); "
-                    "installed = json.loads(installed_path.read_text(encoding='utf-8')).get('packages', {}).get('node_modules/typescript', {}) "
-                    "if installed_path.is_file() else {}; "
-                    "assert not lock or ("
-                    "installed.get('version') == lock.get('version') "
-                    "and installed.get('integrity') == lock.get('integrity')"
-                    "), "
-                    "'Stale gui/next/node_modules/typescript; run npm ci --ignore-scripts in gui/next or let hosted CI cover this SHA'",
-                ]
+            steps.append(
+                (
+                    "replay-tools",
+                    [
+                        *pixi,
+                        "python",
+                        "-c",
+                        "import json, shutil, subprocess; "
+                        "from pathlib import Path; "
+                        "node = shutil.which('node'); "
+                        "assert node and int(subprocess.check_output([node, '--version'], text=True).split('.')[0][1:]) >= 22, "
+                        "'Node 22+ is required to certify tests/test_ci_bugfix_red_green.py'; "
+                        "assert shutil.which('npm'), 'npm is required to certify tests/test_ci_bugfix_red_green.py'; "
+                        "entry = Path('gui/next/node_modules/typescript/lib/typescript.js'); "
+                        "assert entry.is_file(), "
+                        "'Missing gui/next/node_modules/typescript; run npm ci --ignore-scripts in gui/next or let hosted CI cover this SHA'; "
+                        "lock_path = Path('gui/next/package-lock.json'); "
+                        "lock = json.loads(lock_path.read_text(encoding='utf-8')).get('packages', {}).get('node_modules/typescript', {}) "
+                        "if lock_path.is_file() else {}; "
+                        "installed_path = Path('gui/next/node_modules/.package-lock.json'); "
+                        "installed = json.loads(installed_path.read_text(encoding='utf-8')).get('packages', {}).get('node_modules/typescript', {}) "
+                        "if installed_path.is_file() else {}; "
+                        "assert not lock or ("
+                        "installed.get('version') == lock.get('version') "
+                        "and installed.get('integrity') == lock.get('integrity')"
+                        "), "
+                        "'Stale gui/next/node_modules/typescript; run npm ci --ignore-scripts in gui/next or let hosted CI cover this SHA'",
+                    ],
+                )
             )
-            commands.append([*pixi, "pytest", *node_policy])
+            steps.append(("replay-tests", [*pixi, "pytest", *node_policy]))
     python_files = [
         path for path in paths if path.endswith(".py") and (repository / path).is_file()
     ]
     cli_files = [path for path in python_files if not path.startswith("gui/")]
     gui_files = [path for path in python_files if path.startswith("gui/")]
     if cli_files:
-        commands.extend(
+        steps.extend(
             [
-                [*pixi, "ruff", "check", "--no-force-exclude", "--", *cli_files],
-                [
-                    *pixi,
-                    "ruff",
-                    "format",
-                    "--check",
-                    "--no-force-exclude",
-                    "--",
-                    *cli_files,
-                ],
+                (
+                    "python-lint",
+                    [*pixi, "ruff", "check", "--no-force-exclude", "--", *cli_files],
+                ),
+                (
+                    "python-format",
+                    [
+                        *pixi,
+                        "ruff",
+                        "format",
+                        "--check",
+                        "--no-force-exclude",
+                        "--",
+                        *cli_files,
+                    ],
+                ),
             ]
         )
     if gui_files:
-        commands.extend(
+        steps.extend(
             [
-                [*pixi, "python", "-m", "compileall", "-q", *gui_files],
-                [
-                    *pixi,
-                    "ruff",
-                    "check",
-                    "--isolated",
-                    "--target-version",
-                    "py313",
-                    "--select",
-                    "E9,F63,F7,F82",
-                    "--",
-                    *gui_files,
-                ],
+                (
+                    "gui-python-compile",
+                    [*pixi, "python", "-m", "compileall", "-q", *gui_files],
+                ),
+                (
+                    "gui-python-lint",
+                    [
+                        *pixi,
+                        "ruff",
+                        "check",
+                        "--isolated",
+                        "--target-version",
+                        "py313",
+                        "--select",
+                        "E9,F63,F7,F82",
+                        "--",
+                        *gui_files,
+                    ],
+                ),
             ]
         )
     docs = documentation_targets(paths, head.affected, repository=repository)
     if docs:
-        commands.append([*pixi, "pytest", *docs])
+        steps.append(("docs", [*pixi, "pytest", *docs]))
     site_routed = routes(
         paths, repository=repository, removed_ci_tests=head.removed_ci_tests
     )["site"]
     if site_routed:
-        commands.append(
-            [
-                *pixi,
-                "python",
-                "-c",
-                "from scripts.ci_certify_inputs import validate_site_dependencies; validate_site_dependencies()",
-            ]
-        )
-        commands.append(
-            [*pixi, "-e", "dev", "python", "scripts/build_site.py", "--check"]
-        )
-        commands.append(
-            [
-                *pixi,
-                "python",
-                "-c",
-                "from pathlib import Path; assert Path('gui/mockups').is_dir()",
-            ]
-        )
-    return commands
+        steps += [
+            (
+                "site-tools",
+                [
+                    *pixi,
+                    "python",
+                    "-c",
+                    "from scripts.ci_certify_inputs import validate_site_dependencies; validate_site_dependencies()",
+                ],
+            ),
+            (
+                "site",
+                [*pixi, "-e", "dev", "python", "scripts/build_site.py", "--check"],
+            ),
+            (
+                "mockups",
+                [
+                    *pixi,
+                    "python",
+                    "-c",
+                    "from pathlib import Path; assert Path('gui/mockups').is_dir()",
+                ],
+            ),
+        ]
+    return steps
+
+
+def generic_commands(head: HeadSelection) -> list[list[str]]:
+    return [command for _, command in generic_steps(head)]
 
 
 @dataclass(frozen=True)

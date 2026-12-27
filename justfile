@@ -94,6 +94,21 @@ certify-setup *args:
     pixi run --no-install python scripts/ci_certify_setup.py @args
     exit $LASTEXITCODE
 
+# Find a committed branch's likely CI failures before it is pushed or marked ready
+[positional-arguments]
+[unix]
+preflight *args:
+    pixi run --no-install -e dev python scripts/ci_preflight.py "$@"
+
+# Find a committed branch's likely CI failures before it is pushed or marked ready
+[extension(".ps1")]
+[positional-arguments]
+[script("powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File")]
+[windows]
+preflight *args:
+    pixi run --no-install -e dev python scripts/ci_preflight.py @args
+    exit $LASTEXITCODE
+
 # Attest a clean pushed PR head or macOS release tag; reserve shared-host resources
 [positional-arguments]
 [unix]
