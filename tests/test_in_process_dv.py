@@ -51,6 +51,7 @@ from wgsextract_cli.core import (
     parabricks,
     process_registry,
 )
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.run_log import tool_hook
 from wgsextract_cli.core.utils import (
@@ -74,10 +75,7 @@ def test_in_process_dv_matches_subprocess_fakes(
     def run_once(label: str) -> dict[str, Any]:
         # Both runs start like a fresh process: clear_tool_caches keeps the
         # persistent tool-version cache, so give each run its own empty one.
-        monkeypatch.setattr(
-            "wgsextract_cli.core.dependency_checks._persistent_version_cache_path",
-            lambda: dv.tmp / f"tool-versions-{label}.json",
-        )
+        monkeypatch.setitem(settings, "state_directory", str(dv.tmp / f"state-{label}"))
         clear_tool_caches()
         dv.docker.clear()
         dv.deepvariant.clear()

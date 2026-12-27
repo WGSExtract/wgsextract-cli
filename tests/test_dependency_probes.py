@@ -1145,6 +1145,8 @@ def test_3104_probe_leaves_the_shared_old_version_cache_alone(
 ):
     """Installs with the same lock shared one file in ~/.cache in 0.18.0 and
     0.18.1, so no install may delete it for the others."""
+    from wgsextract_cli.core.last_run import state_directory
+
     cache_home = tmp_path / "xdg-cache"
     monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
     prefix = tmp_path / "install" / "envs" / "default"
@@ -1161,7 +1163,7 @@ def test_3104_probe_leaves_the_shared_old_version_cache_alone(
 
     assert get_tool_version("samtools") == "samtools 1.24"
 
-    assert dependency_checks._persistent_version_cache_path().is_file()
+    assert (state_directory() / "tool-versions.json").is_file()
     assert shared.read_text(encoding="utf-8") == saved
 
 
