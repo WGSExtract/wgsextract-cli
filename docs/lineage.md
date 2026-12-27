@@ -259,8 +259,8 @@ repeat counts from hg19, hg38 or T2T BAM/CRAM. It needs only samtools, unlike
 `health repeats` for disease expansions. `<outdir>/ystr/` holds per-marker TSV,
 FTDNA-ordered CSV and `run.json`. Reads must span the repeat and both flanks:
 long markers can be no-calls; DYS464, CDY, DYF387S1 and Y-GGAAT-1B07 are not
-callable. Against 1000 Genomes PowerPlex Y23 typings, 99.9% of 30x calls match,
-with 8% no-calls. See [sources, licences and conventions](../src/wgsextract_cli/ydna/ystr/README.md).
+callable. Against 1000 Genomes PowerPlex Y23 typings of 562 men, 99.8% of 30x
+calls match, with 9% no-calls. See [sources, licences and conventions](../src/wgsextract_cli/ydna/ystr/README.md).
 
 ### Comparing against an FTDNA Y-STR export
 
