@@ -356,6 +356,7 @@ def test_2606_daemon_changes_select_server_and_launcher_consumers(
     assert "tests/test_serve_go_engine.py" in selected
     assert "tests/test_server_queries.py" in selected
     assert "tests/test_policy_core.py" in selected
+    assert "tests/test_policy_scatter.py" in selected
     assert ("tests/test_fake_tool_launchers.py" in selected) == builds_launcher
     assert ("tests/test_tool_resolution.py" in selected) == builds_launcher
 
