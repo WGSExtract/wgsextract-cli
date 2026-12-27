@@ -54,8 +54,11 @@ pixi run --locked --no-install -e dev python scripts/install_commit_hooks.py
 
 In each new linked worktree, run only `pixi install --locked -e dev`. Then
 use plain `git commit`; each hook runs with that worktree's locked dev tools,
-even if the worktree that installed the hooks is gone. The hooks look for Pixi
-on `PATH` and then in its usual per-user install directory. Do not rerun
+even if the worktree that installed the hooks is gone. The launcher looks for
+Pixi on `PATH` and then in its usual per-user install directory. Individual
+checks call the tools in that worktree's `.pixi/envs/dev` directly (`lint`
+for zizmor). If a tool is missing, the check uses `pixi run --locked` with
+the same environment instead of a system copy. Do not rerun
 `pre-commit install` for the commit hooks: it records the installer worktree's
 Python path again.
 

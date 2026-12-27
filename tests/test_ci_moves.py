@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -62,23 +61,12 @@ def _shared_move_templates(tmp_path_factory: pytest.TempPathFactory) -> None:
 
 
 def _warm_test_inputs_chunk_worker(
-    root_str: str,
-    top_names: tuple[str, ...],
-    test_paths: list[str],
-) -> tuple[dict[str, list[str]], dict[str, bool]]:
-    root = Path(root_str)
-    top = frozenset(top_names)
-    sources = {Path(path): Path(path).read_bytes() for path in test_paths}
-    probes: dict[str, bool] = {}
-
-    def answer(query: str) -> bool:
-        return ci_test_dependencies._probe(root, top, query)
-
-    recorded = ci_test_dependencies._RecordedTopDirectories(top, probes)
-    found = ci_test_dependencies._scan_test_inputs(
-        root, recorded, sources, probes, answer
+    cache_dir: Path, root: Path, tests: list[Path]
+) -> None:
+    ci_scan_cache.DIRECTORY = cache_dir
+    ci_test_dependencies._input_references(
+        root, {test: test.read_bytes() for test in tests}
     )
-    return {path: sorted(readers) for path, readers in found.items()}, probes
 
 
 def _warm_file_scans_worker(cache_dir: str, items: list[tuple[str, str]]) -> None:
@@ -110,23 +98,13 @@ def _warm_real_repo_scan_cache(root: Path) -> None:
         if f"{key}.json" not in existing_scans:
             missing.append((len(source), name, str(file)))
 
-    top = frozenset(child.name for child in resolved.iterdir() if child.is_dir())
-    tests = sorted((resolved / "tests").rglob("*.py"))
-    test_sources = {
-        test: cached_bytes[test] if test in cached_bytes else test.read_bytes()
-        for test in tests
-    }
-    inputs_key = ci_scan_cache.digest(
-        Path(ci_test_dependencies.__file__).read_bytes(),
-        sys.version.encode(),
-        *(
-            part
-            for test, source in test_sources.items()
-            for part in (test.relative_to(resolved).as_posix().encode(), source)
-        ),
-    )
-    need_inputs = not (cache_dir / "test-inputs" / f"{inputs_key}.json").is_file()
-    if len(missing) <= 100 and not need_inputs:
+    missing_tests = []
+    for test in (resolved / "tests").rglob("*.py"):
+        source = cached_bytes[test] if test in cached_bytes else test.read_bytes()
+        key = ci_test_dependencies._input_key(resolved, test, source)
+        if not (cache_dir / "test-inputs" / f"{key}.json").is_file():
+            missing_tests.append((len(source), test))
+    if len(missing) <= 100 and len(missing_tests) <= 100:
         return
 
     workers = min(8, os.cpu_count() or 1)
@@ -149,15 +127,11 @@ def _warm_real_repo_scan_cache(root: Path) -> None:
             bucket_sizes[idx] += size
         file_chunks = [bucket for bucket in buckets if bucket]
 
-    test_chunks: list[list[str]] = []
-    if need_inputs:
-        sized_tests = sorted(
-            ((len(src), str(test)) for test, src in test_sources.items()),
-            reverse=True,
-        )
-        test_buckets: list[list[str]] = [[] for _ in range(workers)]
+    test_chunks: list[list[Path]] = []
+    if missing_tests:
+        test_buckets: list[list[Path]] = [[] for _ in range(workers)]
         test_sizes = [0] * workers
-        for size, path in sized_tests:
+        for size, path in sorted(missing_tests, reverse=True):
             idx = min(range(workers), key=lambda i: test_sizes[i])
             test_buckets[idx].append(path)
             test_sizes[idx] += size
@@ -170,34 +144,11 @@ def _warm_real_repo_scan_cache(root: Path) -> None:
             for chunk in file_chunks
         ]
         input_futures = [
-            pool.submit(
-                _warm_test_inputs_chunk_worker, str(resolved), tuple(top), chunk
-            )
+            pool.submit(_warm_test_inputs_chunk_worker, cache_dir, resolved, chunk)
             for chunk in test_chunks
         ]
-        for scan_future in scan_futures:
-            scan_future.result()
-        if input_futures:
-            merged_refs: defaultdict[str, set[str]] = defaultdict(set)
-            merged_probes: dict[str, bool] = {}
-            for input_future in input_futures:
-                chunk_refs, chunk_probes = input_future.result()
-                for rel, readers in chunk_refs.items():
-                    merged_refs[rel].update(readers)
-                merged_probes.update(chunk_probes)
-
-            def answer(query: str) -> bool:
-                return ci_test_dependencies._probe(resolved, top, query)
-
-            ci_scan_cache.validated(
-                "test-inputs",
-                inputs_key,
-                lambda: (
-                    {path: sorted(readers) for path, readers in merged_refs.items()},
-                    merged_probes,
-                ),
-                answer,
-            )
+        for future in (*scan_futures, *input_futures):
+            future.result()
 
 
 def test_1045_whole_tree_scanners_do_not_disable_real_repository_moves(

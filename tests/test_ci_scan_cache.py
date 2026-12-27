@@ -1,13 +1,18 @@
 """Repository scan cache regressions across synthetic checkouts."""
 
+import ast
+import json
+import random
 import shutil
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from scripts import ci_scan_cache
+from scripts import ci_scan_cache, ci_test_dependencies
 from scripts.ci_select_tests import select_tests
 from scripts.ci_test_dependencies import test_inputs as referenced_inputs
+from tests.test_ci_selection import _isolate_ci_caches
 
 CI_POLICY = True
 
@@ -15,6 +20,109 @@ CI_POLICY = True
 @pytest.fixture(autouse=True)
 def scan_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ci_scan_cache, "DIRECTORY", tmp_path / "scan-cache")
+
+
+def test_3112_only_rescan_changed_sources_and_invalidated_probes(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "checkout"
+    (root / "tests").mkdir(parents=True)
+    reader = "tests/test_reader.py"
+    edited = "tests/test_other.py"
+    (root / reader).write_text('INPUT = "future/data.txt"\n', encoding="utf-8")
+    (root / edited).write_text("import json\n", encoding="utf-8")
+    assert "future/data.txt" not in referenced_inputs(root)
+
+    def rescan(expected: str) -> dict[str, frozenset[str]]:
+        with patch("ast.parse", wraps=ast.parse) as parse:
+            result = referenced_inputs.__wrapped__(root)
+        assert [Path(call.kwargs["filename"]) for call in parse.call_args_list] == [
+            root.resolve() / expected
+        ]
+        return result
+
+    (root / edited).write_text('PATH = "tests/other.txt"\n', encoding="utf-8")
+    assert rescan(edited)["tests/other.txt"] == {edited}
+    (root / "future").mkdir()
+    assert rescan(reader)["future/data.txt"] == {reader}
+    (root / "future").rmdir()
+    assert "future/data.txt" not in referenced_inputs.__wrapped__(root)
+
+
+def test_3112_damaged_cached_paths_cannot_suppress_a_reader(tmp_path: Path) -> None:
+    root = tmp_path / "checkout"
+    (root / "tests").mkdir(parents=True)
+    reader = "tests/test_reader.py"
+    (root / reader).write_text('PATH = "tests/example.txt"\n', encoding="utf-8")
+    assert referenced_inputs(root)["tests/example.txt"] == {reader}
+    (entry,) = (tmp_path / "scan-cache" / "test-inputs").glob("*.json")
+    variants = json.loads(entry.read_text(encoding="utf-8"))
+    variants[0][0] = []
+    entry.write_text(json.dumps(variants), encoding="utf-8")
+    assert referenced_inputs.__wrapped__(root)["tests/example.txt"] == {reader}
+
+
+def test_3112_incremental_selections_match_full_scans_across_revisions(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "checkout"
+    (root / "tests/nested").mkdir(parents=True)
+    (root / "pkg").mkdir()
+    choices = (
+        'CONFIG = "pkg/settings.toml"\n',
+        'from pathlib import Path\nread(Path(__file__).parent / "fixture.txt")\n',
+        'from pathlib import Path\nread(Path("future").glob("*.csv"))\n',
+        "from pkg import reader\n",
+        'load_schema("data")\n',
+        "",
+        None,
+    )
+    tests = ("tests/test_longrun.py", "tests/test_a.py", "tests/nested/test_a.py")
+    paths = [
+        *tests,
+        "pkg/reader.py",
+        "pkg/settings.toml",
+        "future/data.csv",
+        "tests/fixture.txt",
+        "tests/nested/fixture.txt",
+        "scripts/longrun.py",
+        "src/wgsextract_cli/assets/schemas/data.json",
+    ]
+    rng = random.Random(3112)
+
+    def snapshot(
+        cache: Path | None, diffs: list[list[str]]
+    ) -> tuple[dict[str, frozenset[str]], list[list[str] | str]]:
+        with pytest.MonkeyPatch.context() as mp:
+            _isolate_ci_caches(mp)
+            mp.setattr(ci_scan_cache, "DIRECTORY", cache)
+            return ci_test_dependencies.test_inputs(root), [
+                select_tests(diff, repository=root) for diff in diffs
+            ]
+
+    for revision in range(64):
+        test = root / rng.choice(tests)
+        source = rng.choice(choices)
+        if source is None:
+            test.unlink(missing_ok=True)
+        else:
+            test.write_text(source, encoding="utf-8")
+        if revision % 5 == 0:
+            module = root / "pkg/reader.py"
+            if module.exists():
+                module.unlink()
+            else:
+                module.touch()
+        if revision % 7 == 0:
+            folder = root / "future"
+            if folder.exists():
+                folder.rmdir()
+            else:
+                folder.mkdir()
+        diffs = [[path] for path in paths] + [rng.sample(paths, 3)]
+        assert snapshot(ci_scan_cache.DIRECTORY, diffs) == snapshot(None, diffs), (
+            revision
+        )
 
 
 def test_2297_test_inputs_cache_revalidates_import_existence(tmp_path: Path) -> None:
