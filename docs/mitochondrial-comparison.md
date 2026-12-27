@@ -104,10 +104,12 @@ as the gVCF it converts to:
   reference block covers its positions up to `END`; a reference call without
   `END` covers its first base only.
 - **Allele fraction** is `FORMAT/AF` or `VAF`, then `FORMAT/AD`, then
-  bcftools' `INFO/DP4`. It outranks the genotype, so a homoplasmy that Mutect2
-  writes as `0/1` is a difference and a mixture that a haploid caller writes as
-  `1` is a mixed site. When the genotype and the reads disagree on the only
-  allele, the position is uncalled.
+  bcftools' `INFO/DP4`. Several fractions follow the ALT order, except in
+  mutserve's own VCFs (a `##Mutserve=` header line and an `AF` declared
+  `Number=1`), which list them in genotype order. The fraction outranks the
+  genotype, so a homoplasmy that Mutect2 writes as `0/1` is a difference and a
+  mixture that a haploid caller writes as `1` is a mixed site. When the genotype
+  and the reads disagree on the only allele, the position is uncalled.
 - **Multi-sample VCFs** use the `--sample` column alone. INFO depths cover the
   whole cohort, so they are ignored.
 - **Unnamed alleles** (`<NON_REF>`, `<*>`, `<DEL>`, `*`) with 10% or more of the
