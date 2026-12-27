@@ -1343,6 +1343,90 @@ def test_2292_gui_ci_cli_mode_writes_outputs_on_two_dot_diff(
     assert output.read_text(encoding="utf-8") == expected
 
 
+def test_3112_only_reviewed_policy_modules_leave_native_pr_lanes() -> None:
+    paths = ["scripts/ci_changes.py", "pixi.lock"]
+    policy = ci_select_tests.ci_policy_tests()
+    linux_only = ci_select_tests.LINUX_ONLY_CI_TESTS
+    assert linux_only <= policy & set(ci_test_targets(paths))
+    assert linux_only.isdisjoint(repository_guard_targets(paths))
+    selection = ci_select_tests.ready_test_selection(paths, "all")
+    lanes = os_selection(paths, selection, cli=True, arm64_required=True)
+    assert lanes["ubuntu"] == selection
+    assert policy <= set(selection)
+    for lane in ("windows", "macos", "arm64"):
+        assert "tests/test_ci_impact_symbols.py" not in lanes[lane]
+        assert set(lanes[lane]) == set(selection) - linux_only
+        assert {
+            "tests/test_ci_bugfix_go.py",
+            "tests/test_ci_bugfix_red_green.py",
+            "tests/test_ci_certify_macos.py",
+            "tests/test_ci_windows_arm64.py",
+            "tests/test_github_actions_policy.py",
+        } <= set(lanes[lane])
+
+
+def test_3112_unknown_policy_and_repurposed_files_keep_native_coverage(
+    tmp_path: Path,
+) -> None:
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_ci_new.py").write_text("CI_POLICY = True\nimport subprocess\n")
+    (tests / "test_ci_impact_symbols.py").write_text("import platform\n")
+    selected = ["tests/test_ci_new.py", "tests/test_ci_impact_symbols.py"]
+    lanes = os_selection(
+        selected, selected, cli=True, repository=tmp_path, arm64_required=True
+    )
+    assert all(targets == selected for targets in lanes.values())
+
+
+@pytest.mark.parametrize("path", sorted(ci_select_tests.LINUX_ONLY_CI_TESTS))
+def test_3112_linux_only_policy_tests_remain_in_process(path: str) -> None:
+    # Inspect syntax, not raw text: the embedded-script fixtures contain
+    # subprocess commands as data, and workflow tests read OS labels.
+    tree = ast.parse((ROOT / path).read_bytes())
+    native_imports = {
+        "asyncio",
+        "ctypes",
+        "multiprocessing",
+        "ntpath",
+        "os",
+        "platform",
+        "posixpath",
+        "shutil",
+        "socket",
+        "subprocess",
+        "sys",
+        "winreg",
+    }
+    native_attributes = {
+        "WindowsPath",
+        "PureWindowsPath",
+        "as_uri",
+        "chmod",
+        "chown",
+        "home",
+        "is_symlink",
+        "readlink",
+        "skipif",
+        "symlink_to",
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            modules = (
+                [node.module or ""]
+                if isinstance(node, ast.ImportFrom)
+                else [alias.name for alias in node.names]
+            )
+            assert not native_imports.intersection(m.split(".")[0] for m in modules)
+            assert not native_attributes.intersection(a.name for a in node.names)
+        elif isinstance(node, ast.Attribute):
+            assert node.attr not in native_attributes
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            assert not re.search(
+                r"(?i)\b[a-z]:[\\/]|^\\\\|\b(?:pwsh|powershell)\b", node.value
+            )
+
+
 def test_2292_required_layers_follow_arm64_platform_relevance() -> None:
     pure_python = ["src/wgsextract_cli/core/microarray/formats.py"]
     pure_lanes = os_selection(pure_python, ["tests/test_table_writer.py"], cli=True)

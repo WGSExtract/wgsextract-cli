@@ -792,6 +792,18 @@ checks the declaration in the changed test's PR head Git blob, not by importing
 PR code or trusting its working-tree copy. A missing, computed, rebound, or
 unreadable declaration does not register a test. Deletions keep their previous
 classification using the merge-base blob.
+
+`CI_POLICY` does not imply Linux-only coverage. On ready PRs, Ubuntu keeps
+the full selection, including when a broad fallback runs without a `ci-policy`
+job. Windows, macOS and Linux ARM64 omit only the reviewed modules in
+`LINUX_ONLY_CI_TESTS` in `scripts/ci_select_tests.py`. These parse repository
+files or synthetic data in Python. For example, checking a macOS runner label
+in YAML needs no Mac. Running PowerShell, exercising native paths or launching
+a child process does need the existing platform coverage. Keep such tests in
+a separate module or remove the mixed module from the list. The routing tests
+check for platform-specific code in the listed modules. Nightly suites,
+merge-queue guards and workflow-only smoke checks keep their existing scope.
+
 Choose an immediately available slot of the exact native platform with prepared
 inputs. Otherwise record hosted fallback, without provisioning or retrying on
 that head. A local test failure is actionable, not a host-unavailability
