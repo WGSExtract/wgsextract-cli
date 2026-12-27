@@ -78,14 +78,17 @@ jobs:
           if ($LASTEXITCODE) { throw "Installing the test tools failed" }
           & scripts/audit_windows_arm64.ps1 -Prefix $prefix -Report out/windows-arm64/architecture.json
       - name: Run tests
-        # Bash, as on Windows x64: it puts Git's OpenSSH before the inbox one,
-        # which rejects keys that other accounts can read.
-        shell: bash
+        # Not Bash: without PowerShell 7's module path, each Windows PowerShell
+        # start on this runner spends 22 seconds loading its own modules.
+        shell: pwsh
         env:
           TEST_SELECTION: ${{ inputs.tests }}
-        run: >-
-          pixi run --manifest-path "$ENVIRONMENT/pixi.toml" --locked
-          python scripts/ci_windows_arm64.py run
+        run: |
+          # The inbox OpenSSH, otherwise first, rejects keys other accounts can read.
+          $env:Path = "$env:ProgramFiles\Git\usr\bin;$env:Path"
+          pixi run --manifest-path "$env:ENVIRONMENT/pixi.toml" --locked `
+            python scripts/ci_windows_arm64.py run
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Record outcomes, skips and architectures
         if: ${{ !cancelled() && hashFiles('out/pytest.xml') != '' }}
         shell: pwsh
