@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import socket
 import struct
 import subprocess
 import sys
@@ -593,7 +594,7 @@ def test_alignment_preflight_stops_reader_above_sample_cap(tmp_path):
 def test_preflight_accepts_terminated_reader_exit_one(
     tmp_path, monkeypatch, ignore_terminate
 ):
-    from wgsextract_cli.commands.reads.bin_quality import _sam_reader, _sam_records
+    from wgsextract_cli.commands.reads import bin_quality
     from wgsextract_cli.core.quality_binning import sample_quality
 
     handler = "signal.SIG_IGN" if ignore_terminate else "lambda *args: os._exit(1)"
@@ -619,8 +620,29 @@ except BrokenPipeError:
 time.sleep(60)
 """,
     )
-    with _sam_reader(tmp_path / "large.bam", None, 1, sample=True) as reader:
-        sample = sample_quality(_sam_records(reader, quality_table("illumina8")))
+    if ignore_terminate:
+        real_popen = bin_quality.popen
+
+        def popen(*args, **kwargs):
+            child = real_popen(*args, **kwargs)
+            wait = child.wait
+
+            def short_wait(timeout: float | None = None) -> int:
+                # Still time out on the real unresponsive child, but restore the
+                # ordinary timeout for reaping it after kill().
+                child.wait = wait
+                return wait(timeout=min(timeout, 0.05) if timeout else timeout)
+
+            child.wait = short_wait
+            return child
+
+        monkeypatch.setattr(bin_quality, "popen", popen)
+    with bin_quality._sam_reader(
+        tmp_path / "large.bam", None, 1, sample=True
+    ) as reader:
+        sample = sample_quality(
+            bin_quality._sam_records(reader, quality_table("illumina8"))
+        )
         assert sample.records == 10_000
 
 
@@ -1002,6 +1024,7 @@ def test_alignment_without_quality_values_is_refused(tmp_path):
 def test_writer_waits_for_slow_exit_and_publishes(tmp_path, monkeypatch, tool):
     import shutil
 
+    from wgsextract_cli.commands.reads import bin_quality
     from wgsextract_cli.core.dependencies import clear_tool_caches
 
     real_tool = shutil.which(tool)
@@ -1011,32 +1034,60 @@ def test_writer_waits_for_slow_exit_and_publishes(tmp_path, monkeypatch, tool):
         source.write_bytes(_fastq())
     else:
         source, _ = _alignment(tmp_path, "bam", None)
-    _run_python_tool(
-        monkeypatch,
-        tmp_path / "bin",
-        tool,
-        "import subprocess, sys, time\n"
-        + "args = sys.argv[1:]\n"
-        + "code = subprocess.call(["
-        + repr(real_tool)
-        + ", *args])\n"
-        + "if code == 0 and ('-c' in args or '-' in args):\n"
-        + "    time.sleep(7)\n"
-        + "sys.exit(code)\n",
-    )
-    clear_tool_caches()
-    try:
-        result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source))
-        assert result.status == "ok"
-        output = Path(result.outputs[0].path)
-        assert output.is_file()
-        if tool == "bgzip":
-            assert gzip.decompress(output.read_bytes()).endswith(b"FFFFF~!\r\n")
-        else:
-            assert len(_read_alignment(output)[1]) == 6
-        assert not list(output.parent.glob(".wgse_fastq_*"))
-    finally:
+    with socket.socket() as gate:
+        gate.bind(("127.0.0.1", 0))
+        gate.listen()
+        gate.settimeout(10)
+        _run_python_tool(
+            monkeypatch,
+            tmp_path / "bin",
+            tool,
+            "import socket, subprocess, sys\n"
+            "args = sys.argv[1:]\n"
+            f"code = subprocess.call([{real_tool!r}, *args])\n"
+            "if code == 0 and ('-c' in args or '-' in args):\n"
+            f"    with socket.create_connection({gate.getsockname()!r}, timeout=10) as conn:\n"
+            "        assert conn.recv(1) == b'x'\n"
+            "sys.exit(code)\n",
+        )
+        real_popen = bin_quality.popen
+        released = False
+
+        def popen(*args, **kwargs):
+            child = real_popen(*args, **kwargs)
+            if child.stdin is None:
+                return child
+            stdin, poll = child.stdin, child.poll
+
+            def poll_writer() -> int | None:
+                nonlocal released
+                status = poll()
+                if status is None and stdin.closed and not released:
+                    # The real codec has finished, but the writer must remain
+                    # alive at the first exit check after the pipe is closed.
+                    with gate.accept()[0] as conn:
+                        conn.sendall(b"x")
+                    released = True
+                return status
+
+            child.poll = poll_writer
+            return child
+
+        monkeypatch.setattr(bin_quality, "popen", popen)
         clear_tool_caches()
+        try:
+            result = api.reads.bin_quality(api.ReadsBinQualityParams(input=source))
+            assert result.status == "ok"
+            assert released
+            output = Path(result.outputs[0].path)
+            assert output.is_file()
+            if tool == "bgzip":
+                assert gzip.decompress(output.read_bytes()).endswith(b"FFFFF~!\r\n")
+            else:
+                assert len(_read_alignment(output)[1]) == 6
+            assert not list(output.parent.glob(".wgse_fastq_*"))
+        finally:
+            clear_tool_caches()
 
 
 def test_killed_process_wait_timeout_does_not_escape(caplog):
