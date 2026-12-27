@@ -26,6 +26,7 @@ if sys.platform != "win32":
 
 CONFIG = Path(__file__).with_suffix(".toml")
 AUTOSOMES = frozenset(f"chr{i}" for i in range(1, 23))
+NOT_ACGTN = '"[^ACGTNacgtn]"'
 PLOIDY = {"autosomes": 2, "chrX_PAR": 2, "chrX_nonPAR": 1, "chrY_nonPAR": 1}
 DIFFICULTY = ("difficult", "not_difficult")
 METRIC_FIELDS = (
@@ -44,6 +45,19 @@ METRIC_FIELDS = (
     "METRIC.Recall",
     "METRIC.F1_Score",
 )
+# Bases in alphabetical order. N is left out: it matches only a reference N.
+AMBIGUITY = {
+    "R": "AG",
+    "Y": "CT",
+    "S": "CG",
+    "W": "AT",
+    "K": "GT",
+    "M": "AC",
+    "B": "CGT",
+    "D": "AGT",
+    "H": "ACT",
+    "V": "ACG",
+}
 type Bed = dict[str, list[tuple[int, int]]]
 
 
@@ -287,10 +301,53 @@ def check_query(query: Path, scope: Bed, lengths: dict[str, int]) -> None:
             )
 
 
+def ref_base_matches(ref: str, base: str) -> bool:
+    """Whether a REF base agrees with the FASTA's: equal, an ambiguity code that
+    covers it, or the first base of the FASTA's own code, as VCF writes one."""
+    bases = AMBIGUITY.get(base, base)
+    return ref in (base, bases[0]) or set(bases) <= set(AMBIGUITY.get(ref, ""))
+
+
+def check_ambiguous_refs(vcf: Path, fasta: Path) -> None:
+    query = ["bcftools", "query", "-i", f"REF~{NOT_ACGTN}"]
+    query += ["-f", "%CHROM\\t%POS\\t%REF\\n", str(vcf)]
+    records = {
+        (chrom, int(pos), ref.upper())
+        for chrom, pos, ref in (
+            line.split("\t")
+            for line in subprocess.check_output(query, text=True).splitlines()
+        )
+    }
+    if not records:
+        return
+    ordered = sorted(records)
+    regions = "".join(
+        f"{chrom}:{pos}-{pos + len(ref) - 1}\n" for chrom, pos, ref in ordered
+    )
+    fetched = subprocess.run(
+        ["samtools", "faidx", "-r", "-", str(fasta)],
+        input=regions,
+        stdout=subprocess.PIPE,
+        check=True,
+        text=True,
+    ).stdout
+    sequences = [
+        "".join(entry.splitlines()[1:]).upper() for entry in fetched.split(">")[1:]
+    ]
+    for (chrom, pos, ref), sequence in zip(ordered, sequences, strict=True):
+        if len(ref) != len(sequence) or not all(map(ref_base_matches, ref, sequence)):
+            raise ValueError(
+                f"Reference allele mismatch in {vcf} at {chrom}:{pos}: "
+                f"REF {ref}, reference {sequence or 'missing'}"
+            )
+
+
 def check_ref_alleles(vcf: Path, fasta: Path) -> None:
     # GRCh38 keeps IUPAC codes such as Y, and so does the REF of truth records
-    # there. bcftools norm rejects them even when they match the reference.
-    view = ["bcftools", "view", "-e", 'REF~"[^ACGTNacgtn]"', "-Ou", str(vcf)]
+    # there. bcftools norm rejects them even when they match the reference, so
+    # those records are checked here instead.
+    check_ambiguous_refs(vcf, fasta)
+    view = ["bcftools", "view", "-e", f"REF~{NOT_ACGTN}", "-Ou", str(vcf)]
     norm = ["bcftools", "norm", "-f", str(fasta), "-c", "e"]
     with subprocess.Popen(view, stdout=subprocess.PIPE) as process:
         subprocess.run(

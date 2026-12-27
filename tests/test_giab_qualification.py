@@ -193,6 +193,46 @@ def test_score_accepts_iupac_truth_ref_but_not_a_mismatch(
             score(benchmark, plan, out)
 
 
+@pytest.mark.skipif(
+    not (shutil.which("bcftools") and shutil.which("samtools")),
+    reason="bcftools and samtools required",
+)
+@pytest.mark.parametrize(
+    ("pos", "ref", "accepted"),
+    [
+        (4, "TY", True),  # the reference's own code
+        (4, "ty", True),
+        (6, "MC", True),  # M covers the reference A
+        (3, "AY", False),  # the reference is GT: Y covers T, but A is wrong
+        (6, "YC", False),  # Y does not cover the reference A
+        (4, "TR", False),  # a different code
+        (4, "TYN", False),  # N where the reference is A
+        (19, "CGY", False),  # past the contig's end
+    ],
+)
+def test_3076_ambiguous_ref_alleles_are_checked_against_the_reference(
+    tmp_path: Path, pos: int, ref: str, accepted: bool
+) -> None:
+    from scripts.giab_qualification import check_ref_alleles
+
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chrX\nACGTYACGTACGTACGTACG\n", encoding="utf-8")
+    subprocess.run(["samtools", "faidx", fasta], check=True)
+    vcf = tmp_path / "calls.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=20>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chrX\t2\t.\tC\tT\t.\t.\t.\n"
+        f"chrX\t{pos}\t.\t{ref}\tG\t.\t.\t.\n",
+        encoding="utf-8",
+    )
+    if accepted:
+        check_ref_alleles(vcf, fasta)
+    else:
+        with pytest.raises(ValueError, match=f"mismatch in .* at chrX:{pos}:"):
+            check_ref_alleles(vcf, fasta)
+
+
 @pytest.mark.skipif(not shutil.which("bcftools"), reason="bcftools required")
 def test_vcfeval_tally_places_records_by_ploidy_region_and_type(tmp_path: Path) -> None:
     from scripts.giab_qualification import tally, vcfeval_rows
