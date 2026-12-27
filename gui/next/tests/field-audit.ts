@@ -42,6 +42,7 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   layout: "My Genomes folder layout",
   mask: "BED regions to write as N",
   memory: "Memory per thread",
+  min_cm: "Minimum shared segment length in cM",
   min_gq: "Minimum genotype quality",
   min_mapq: "Minimum mapping quality",
   min_reads: "Reads needed to support a marker call",

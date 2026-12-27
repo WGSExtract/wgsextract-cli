@@ -24,7 +24,7 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 from typing import Final
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.builds import display_build
@@ -218,7 +218,11 @@ def write_card(result: CommandResult, path: Path) -> None:
     if is_run_log_path(path):
         raise FileExistsError(f"{path} is this run's log file; not replacing it.")
     manifest = result.manifest_path()
-    html = render_card(result, manifest_name=manifest.name if manifest else None)
+    html = render_card(
+        result,
+        manifest_name=manifest.name if manifest else None,
+        folder=path.absolute().parent,
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     with atomic_output(path, retire_indexes=False) as staged:
         Path(staged).write_text(html, encoding="utf-8", newline="\n")
@@ -228,8 +232,14 @@ def write_card(result: CommandResult, path: Path) -> None:
             record.refresh()
 
 
-def render_card(result: CommandResult, *, manifest_name: str | None = None) -> str:
-    """The card's HTML. File paths appear as names only."""
+def render_card(
+    result: CommandResult,
+    *,
+    manifest_name: str | None = None,
+    folder: Path | None = None,
+) -> str:
+    """The card's HTML. File paths appear as names only, except that a pair's
+    segments file is linked relative to ``folder``, where the card is saved."""
     provenance = result.provenance
     status = result.status
     command = result.command or "wgsextract"
@@ -278,6 +288,8 @@ def render_card(result: CommandResult, *, manifest_name: str | None = None) -> s
         body.append(f"<section><h2>Result</h2><pre>{escape(text)}</pre></section>")
     if tree_section := _lineage_tree_links(result):
         body.append(tree_section)
+    if folder is not None and (segment_section := _segment_links(result, folder)):
+        body.append(segment_section)
     if result.metrics:
         rows = _rows(
             (_label(k), _private(_scalar(v), result)) for k, v in result.metrics.items()
@@ -493,6 +505,33 @@ def _when(started: str, elapsed_s: float) -> str:
     else:
         took = f"{elapsed_s / 3600:.1f} h"
     return f"{stamp}, took {took}"
+
+
+def _segment_links(result: CommandResult, folder: Path) -> str:
+    """Each compared pair of samples and its segments file."""
+    rows = []
+    for record in result.outputs:
+        metrics = record.metrics
+        if record.role != "segments" or "sample_a" not in metrics:
+            continue
+        target = Path(os.path.relpath(record.path, folder)).as_posix()
+        rows.append(
+            f"<tr><td>{escape(str(metrics['sample_a']))} / "
+            f"{escape(str(metrics['sample_b']))}</td>"
+            f'<td class="num">{escape(_scalar(metrics.get("rows")))}</td>'
+            f'<td class="num">{escape(_scalar(metrics.get("total_cm")))}</td>'
+            f'<td><a href="{escape(quote(target), quote=True)}">'
+            f"{escape(Path(record.path).name)}</a></td></tr>"
+        )
+    if not rows:
+        return ""
+    return (
+        '<section><h2>Shared segments by pair</h2><div class="table-wrap">'
+        '<table class="data-table"><thead><tr><th>Pair</th>'
+        '<th class="num">Segments</th><th class="num">Total cM (linear)</th>'
+        f"<th>File</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+        "</section>"
+    )
 
 
 def _lineage_tree_links(result: CommandResult) -> str:

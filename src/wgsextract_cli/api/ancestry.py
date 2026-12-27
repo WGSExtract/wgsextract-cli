@@ -47,7 +47,8 @@ def relate(
     check: bool = True,
 ) -> CommandResult:
     """Sex, kinship and ancestry with somalier (output roles ``relate_samples``,
-    ``relate_pairs``, ``relate_report``, ``somalier_sketch``)."""
+    ``relate_pairs``, ``somalier_report``, ``somalier_sketch``; with ``segments``
+    also ``segments``, ``segment_blocks`` and ``segments_summary`` per pair)."""
     from wgsextract_cli.commands.ancestry.relate import run_relate
 
     return execute(params, run_relate, progress=progress, cancel=cancel, check=check)

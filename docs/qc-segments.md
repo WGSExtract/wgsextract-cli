@@ -22,6 +22,9 @@ wgsextract qc segments --input a_23andMe.txt --input2 b.vcf.gz --sites panel.vcf
 | One VCF, one microarray file | Panel sites that are also markers in the microarray file | Required |
 | Two VCFs | Every panel site | Required |
 
+To compare every pair in a set of VCFs, use
+[`ancestry relate --segments`](relate.md#shared-segments-for-every-pair).
+
 ## Microarray files
 
 Every vendor format that [`microarray compare`](microarray.md) reads is

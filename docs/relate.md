@@ -13,9 +13,9 @@
   somalier's ~17,800-SNP kinship estimate is reliable out to about
   **third-degree** relatives. For fourth-degree and more distant relatives,
   low scores can overlap those of unrelated pairs. A low score or an
-  `unrelated` label does not rule out a distant relationship. Use a method
-  that compares shared segments inherited from a common ancestor (IBD) for
-  that question; `ancestry relate` does not report those segments.
+  `unrelated` label does not rule out a distant relationship. For that
+  question, look at shared segments: [`--segments`](#shared-segments-for-every-pair)
+  lists them for each pair of VCF samples.
 - **Which continental group?** It predicts one of the five 1000 Genomes
   superpopulations (AFR, AMR, EAS, EUR, SAS). This is a coarse continental
   estimate, not an ancestry breakdown.
@@ -26,6 +26,7 @@ wgsextract data get somalier        # once: sites and 1000 Genomes sketches (~85
 wgsextract ancestry relate me.cram
 wgsextract ancestry relate child.cram mother.cram father.cram --ped trio.ped
 wgsextract ancestry relate me.cram somalier/cousin.somalier
+wgsextract ancestry relate a.vcf.gz b.vcf.gz c.vcf.gz --segments --segment-sites panel.vcf.gz
 ```
 
 ## Inputs
@@ -84,11 +85,64 @@ In `--outdir`, else beside the first input (for sketches in an earlier run's
 | :--- | :--- |
 | `relate.samples.tsv` | One row per sample: inferred sex and its confidence, the sex recorded before, the superpopulation and its probability, depths and chrX heterozygosity |
 | `relate.pairs.tsv` | One row per pair: relatedness, likely relationship, IBS0/IBS2, sites shared, expected relatedness from `--ped`, and whether it is flagged |
+| `segments_*/` | With `--segments`: one folder per compared pair (see below) |
 | `relate.html`, `relate.ancestry.html` | somalier's interactive reports |
 | `somalier/<sample>.somalier` | The sketches |
 | `relate.manifest.json` | The [result manifest](result-manifest.md) |
 
 `--format parquet` writes the two tables as Parquet.
+
+## Shared segments for every pair
+
+`--segments` also runs the [`qc segments`](qc-segments.md) comparison on every
+pair of samples, including the samples of a joint VCF. `--segment-sites` names
+the local SNP panel to compare at. It has the same requirements as
+`qc segments --sites`: autosomal SNPs on the samples' build. somalier's own
+sites are far too sparse. The method, its limits and the linear cM estimate are
+described in [Shared autosomal segments](qc-segments.md), and a pair gets the
+same result from either command.
+
+Each pair has its own folder, such as `segments_ab12cd34/01_mother_child/`,
+with `segments.tsv`, `blocks.tsv.gz` and `summary.json`. A rerun makes a new
+`segments_*` folder and points `relate.pairs.tsv` to it. That table gains these
+columns:
+
+| Column | Contents |
+| :--- | :--- |
+| `segments` | Number of shared segments kept |
+| `segment_total_mb`, `segment_total_cm` | Their total length, in Mb and as a linear cM estimate |
+| `largest_segment_cm` | The longest one, as a linear cM estimate |
+| `segments_file` | The pair's `segments.tsv`, relative to the folder of `relate.pairs.tsv` |
+| `segments_skipped` | Why the pair wasn't compared; the other segment columns are then empty |
+
+The Result Card lists the compared pairs with a link to each file. The links
+work while the card stays beside its results.
+
+A pair is skipped, with a `segments_skipped` warning, when:
+
+- either sample comes from a BAM, CRAM, consensus FASTA or `.somalier` sketch,
+  which aren't compared by segments yet;
+- either VCF is on another build than the panel, names its chromosomes
+  differently, or lists only variants without passing the whole-genome checks;
+- too few SNPs are called in both samples, or no block holds enough of them to
+  show sharing, so that a report of no segments would be misleading.
+
+| Flag | Default | Use |
+| :--- | :--- | :--- |
+| `--segment-min-cm` | none; segments of at least 6 Mb are kept | Keep segments by linear cM estimate instead |
+| `--segment-block-size` | 100000 bases | Widen the blocks for a panel with less than about one SNP per kb |
+
+For the other thresholds, run `qc segments` on the pair. The relatedness
+estimate and the segments are separate results: neither changes the other.
+
+Each sample's genotypes at the panel are read once, and not again for each
+pair. They are kept in memory at one byte per site and sample. The number of
+pairs grows with the square of the number of samples: 10 samples make 45 pairs
+and 100 make 4,950. At a panel of 2.4 million sites, five whole-genome VCFs took
+2.6 minutes and 3.8 GB of memory, against 1.2 minutes and 3.7 GB for two;
+comparing a pair took about 0.15 seconds. Reading a joint VCF needs memory for all of its samples'
+calls at the panel, so split a large one into one VCF per person, for example
+with `bcftools +split`, keeping the reference calls.
 
 ## Warnings
 
@@ -97,6 +151,7 @@ In `--outdir`, else beside the first input (for sketches in an earlier run's
 | `sex_mismatch` | somalier's sex disagrees with the sex recorded for the file: your override, a sex detected earlier, or for a BAM its chrX/chrY read counts (a CRAM is compared only once `inspect` or another command has recorded its sex) |
 | `vcf_called_sites_only` | A VCF sample isn't a whole-genome variant call set: its pairs are `uncertain` |
 | `same_person` | Two inputs are the same person |
+| `segments_skipped` | With `--segments`: some pairs weren't compared; the pairs table says why |
 | `relationship_mismatch` | With `--ped`: a pair is more than 0.1 away from the relatedness the pedigree implies, for example a swapped file |
 | `ped_sex_mismatch` | With `--ped`: a sample's sex disagrees with the pedigree |
 

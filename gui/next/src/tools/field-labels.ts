@@ -10,6 +10,8 @@ export const extraFieldLabels: Readonly<Record<string, string>> = {
   shared_mismatch_rate: "next.data.field.segments-shared-mismatch-rate",
   unshared_mismatch_rate: "next.data.field.segments-unshared-mismatch-rate",
 
+  segment_min_cm: "next.data.field.min-cm",
+
   add_chr: "next.data.field.add-chr",
   all: "next.data.field.all",
   all_alleles: "next.data.field.all-alleles",
