@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -25,6 +26,8 @@ from scripts.ci_bugfix_verdict import (
     VerdictClass,
     evaluate_red_green,
 )
+from tests.bugfix_repo_fixtures import commit, copy_fixture_repo, write_files
+from tests.vep_pgs_helpers import shared_basetemp_cache
 
 CI_POLICY = True
 
@@ -67,42 +70,45 @@ ASSERT_SUM = '\tif Add(2, 3) != 5 {\n\t\tt.Fatal("sum")\n\t}'
 
 
 def _commit(repo: Path, files: dict[str, str | None]) -> str:
-    for rel, content in files.items():
-        target = repo / rel
-        if content is None:
-            target.unlink()
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8", newline="\n")
-    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
-    identity = ["-c", "user.name=CI Test", "-c", "user.email=ci@example.invalid"]
-    settings = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
-    subprocess.run(
-        ["git", *identity, *settings, "commit", "-qm", "change"], cwd=repo, check=True
-    )
-    return subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
-    ).strip()
+    write_files(repo, files)
+    return commit(repo, "change")
 
 
-def _repo(tmp_path: Path, files: dict[str, str | None]) -> tuple[Path, str]:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    base = _commit(
-        repo,
+@pytest.fixture(scope="session")
+def go_repo_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "bugfix-go-repos")
+
+
+@pytest.fixture(autouse=True)
+def _share_go_build_cache(monkeypatch: pytest.MonkeyPatch, go_repo_cache: Path) -> None:
+    # The per-test home would otherwise rebuild the Go standard library.
+    monkeypatch.setenv("GOCACHE", str(go_repo_cache / "go-build"))
+
+
+def _repo(
+    cache_dir: Path,
+    tmp_path: Path,
+    files: Mapping[str, str],
+    *,
+    head_files: Mapping[str, str | None] | None = None,
+) -> tuple[Path, str, str]:
+    return copy_fixture_repo(
+        cache_dir,
+        tmp_path / "repo",
         {
             "daemon/go.mod": "module example.invalid/daemon\n\ngo 1.21\n",
             f"{CALC}/calc.go": BUG,
             f"{CALC}/calc_test.go": OLD_TEST,
             **files,
         },
+        head_files=head_files,
     )
-    return repo, base
 
 
-def test_3047_go_test_that_reproduces_the_bug_is_red_green(tmp_path: Path) -> None:
-    repo, base = _repo(tmp_path, {})
+def test_3047_go_test_that_reproduces_the_bug_is_red_green(
+    tmp_path: Path, go_repo_cache: Path
+) -> None:
+    repo, base, _ = _repo(go_repo_cache, tmp_path, {})
     head = _commit(
         repo,
         {
@@ -221,10 +227,16 @@ def test_3047_go_test_that_reproduces_the_bug_is_red_green(tmp_path: Path) -> No
     ],
 )
 def test_3047_go_change_without_a_reproducing_failure_is_rejected(
-    tmp_path: Path, files: dict[str, str | None], classification: str, detail: str
+    tmp_path: Path,
+    go_repo_cache: Path,
+    files: dict[str, str | None],
+    classification: str,
+    detail: str,
 ) -> None:
-    repo, base = _repo(
-        tmp_path, {f"{SUPPORT}/home.go": "package testhome\n\nconst Ready = false\n"}
+    repo, base, _ = _repo(
+        go_repo_cache,
+        tmp_path,
+        {f"{SUPPORT}/home.go": "package testhome\n\nconst Ready = false\n"},
     )
     head = _commit(repo, {f"{CALC}/calc.go": FIX, **files})
 
@@ -298,9 +310,11 @@ def test_3047_go_test_without_its_own_failure_supplies_no_red(tmp_path: Path) ->
     assert "panic: nested" in runs["subtest_panic"].collection_errors[0][2]
 
 
-def test_3047_go_red_never_excuses_a_crashed_python_parent_run(tmp_path: Path) -> None:
+def test_3047_go_red_never_excuses_a_crashed_python_parent_run(
+    tmp_path: Path, go_repo_cache: Path
+) -> None:
     demo = "src/demo.py"
-    repo, base = _repo(tmp_path, {demo: "CRASH = True\n"})
+    repo, base, _ = _repo(go_repo_cache, tmp_path, {demo: "CRASH = True\n"})
     head = _commit(
         repo,
         {
@@ -335,12 +349,17 @@ def test_3047_go_red_never_excuses_a_crashed_python_parent_run(tmp_path: Path) -
 )
 def test_3047_go_fallback_needs_an_ordinary_unproven_result(
     tmp_path: Path,
+    go_repo_cache: Path,
     monkeypatch: pytest.MonkeyPatch,
     classification: VerdictClass,
     go_runs: bool,
 ) -> None:
-    repo, base = _repo(tmp_path, {})
-    head = _commit(repo, {f"{CALC}/bug_test.go": _new_test(ASSERT_SUM)})
+    repo, base, head = _repo(
+        go_repo_cache,
+        tmp_path,
+        {},
+        head_files={f"{CALC}/bug_test.go": _new_test(ASSERT_SUM)},
+    )
     unproven = RedGreenVerdict("fail", classification, "first", targets=("tests/x",))
     proven = RedGreenVerdict("pass", "red-green", "go")
     monkeypatch.setattr(
@@ -385,10 +404,17 @@ def test_3047_go_cases_follow_changed_shared_declarations(tmp_path: Path) -> Non
 
 
 def test_3047_preflight_selects_go_tests_and_requests_go(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    go_repo_cache: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    repo, base = _repo(tmp_path, {})
-    head = _commit(repo, {f"{CALC}/bug_test.go": _new_test(ASSERT_SUM)})
+    repo, base, head = _repo(
+        go_repo_cache,
+        tmp_path,
+        {},
+        head_files={f"{CALC}/bug_test.go": _new_test(ASSERT_SUM)},
+    )
     output = tmp_path / "outputs"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     command = ["preflight", "--repo", str(repo), "--base", base, "--head", head]
