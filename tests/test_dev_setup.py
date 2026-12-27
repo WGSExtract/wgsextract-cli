@@ -193,6 +193,78 @@ def test_766_setup_excludes_macos_heavy_folders_idempotently(
             )
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell and Pixi fixture")
+def test_plain_git_commit_uses_linked_worktree_dev_environment(tmp_path: Path) -> None:
+    home = tmp_path / "home with spaces"
+    binaries = home / ".pixi/bin"
+    binaries.mkdir(parents=True)
+    pixi = binaries / "pixi"
+    pixi.write_text(
+        """#!/bin/sh
+for arg do
+    case "$arg" in
+        --hook-type=*) printf '%s\\n' "${arg#*=}" >> hook-runs.txt ;;
+    esac
+done
+""",
+        encoding="utf-8",
+    )
+    pixi.chmod(0o755)
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "PATH": os.defpath,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    git = shutil.which("git")
+    assert git is not None
+
+    def run_git(
+        cwd: Path, *args: str, check: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                git,
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                *args,
+            ],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=check,
+        )
+
+    primary = tmp_path / "primary"
+    primary.mkdir()
+    run_git(primary, "init", "-q")
+    commit = ("commit", "--allow-empty", "--no-gpg-sign", "-qm", "Probe")
+    run_git(primary, *commit)
+    hook_dir = primary / ".git/hooks"
+    for stage in ("pre-commit", "commit-msg"):
+        path = hook_dir / stage
+        shutil.copyfile(ROOT / "scripts/run_commit_hook.sh", path)
+        path.chmod(0o755)
+
+    worktree = tmp_path / "linked worktree"
+    run_git(primary, "worktree", "add", "--detach", str(worktree))
+    result = run_git(worktree, *commit, check=False)
+    assert result.returncode != 0
+    assert "pixi install --locked -e dev" in result.stderr
+
+    (worktree / ".pixi/envs/dev/conda-meta").mkdir(parents=True)
+    run_git(worktree, *commit)
+    assert (worktree / "hook-runs.txt").read_text(encoding="utf-8").splitlines() == [
+        "pre-commit",
+        "commit-msg",
+    ]
+    assert not (primary / "hook-runs.txt").exists()
+
+
 def _stage_windows_setup_case(
     case_dir: Path, version: str, path: str | None = None
 ) -> dict[str, str]:
