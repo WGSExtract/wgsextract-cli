@@ -5,6 +5,7 @@
   import { formatNumber, message } from "../locale.ts";
   import type { Person } from "../library.ts";
   import { learnHref } from "../routes/learn/routes.ts";
+  import { sharedDnaHref } from "../tasks/multi-person.ts";
   import type { Job, JobsApi } from "./api.ts";
   import { relatednessPairs, relatednessPeople, relatednessSamples, relatednessSex } from "./relatedness.ts";
   import RelatednessSamples from "./RelatednessSamples.svelte";
@@ -91,6 +92,20 @@
   {#if estimate === "third"}<small>{message("next.relatedness.distant")}</small>{/if}
 {/snippet}
 
+{#snippet sharedDna(pair: NonNullable<typeof pairs>[number])}
+  {@const both = [pair.a, pair.b].flatMap((id) => subjects.get(id)?.person ?? [])}
+  {@const href = sharedDnaHref(both)}
+  {#if href}
+    <a
+      class="shared-dna"
+      {href}
+      aria-label={message("next.relatedness.sharedDnaFor", { a: both[0]?.name ?? "", b: both[1]?.name ?? "" })}
+    >
+      {message("next.relatedness.sharedDna")}
+    </a>
+  {/if}
+{/snippet}
+
 {#snippet coefficient(value?: number)}
   {metric(value, 3)}
   {#if value !== undefined}
@@ -145,7 +160,7 @@
                   {@render sample(pair.a)}
                   {@render sample(pair.b)}
                 </th>
-                <td>{@render relationship(pair.estimate)}</td>
+                <td>{@render relationship(pair.estimate)}{@render sharedDna(pair)}</td>
                 <td class="coefficient">{@render coefficient(pair.coefficient)}</td>
                 {#if showExpected}
                   <td>{@render expected(pair)}</td>
@@ -169,6 +184,7 @@
                 {@render sample(pair.b)}
               </div>
               <h3 class="relationship">{@render relationship(pair.estimate)}</h3>
+              {@render sharedDna(pair)}
               <dl class="pair-metrics">
                 <div class="pair-relatedness">
                   <dt>{message("next.relatedness.coefficient")}</dt>
@@ -342,6 +358,12 @@
   .help p {
     margin-block: var(--sp-2);
   }
+  .shared-dna {
+    display: block;
+    inline-size: fit-content;
+    font-size: var(--fs-sm);
+  }
+  .shared-dna,
   .help a {
     color: var(--c-primary);
   }

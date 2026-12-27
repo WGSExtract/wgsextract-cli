@@ -128,7 +128,7 @@ test("#2301: multiPersonActions returns fitting shared task links for 2+ selecte
   );
   assert.deepEqual(
     multiPersonActions([helen, alex]).map(({ key }) => key),
-    ["relatives", "trio"]
+    ["relatives", "shared-dna", "trio"]
   );
   assert.deepEqual(
     multiPersonActions([gordon, zoe]).map(({ key }) => key),
@@ -183,13 +183,13 @@ test("#2301: multiPersonActions offers cFASTA compare, cFASTA phase and microarr
   const mixedUrl = new URL(mixedAction.href, "http://127.0.0.1");
   assert.deepEqual(mixedUrl.searchParams.getAll("source"), [fileLinkSlug(aFile), fileLinkSlug(cFile)]);
 
-  // RAW + RAW offers Compare microarray files only.
+  // RAW + RAW offers the comparisons that read microarray files.
   const rawPair = multiPersonActions([c, d]);
   assert.deepEqual(
     rawPair.map(({ key }) => key),
-    ["compare-raw"]
+    ["shared-dna", "compare-raw"]
   );
-  const [rawAction] = rawPair;
+  const rawAction = rawPair[1];
   assert.ok(rawAction);
   const rawUrl = new URL(rawAction.href, "http://127.0.0.1");
   assert.equal(rawUrl.pathname, "/next/task/raw-data");

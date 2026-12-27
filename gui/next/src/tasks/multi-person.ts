@@ -88,6 +88,30 @@ function pickCfastaCompareFiles(selectedPeople: readonly Person[]): GenomeFile[]
   return picks[0].isCfasta ? [picks[0].file, picks[1].file] : [picks[1].file, picks[0].file];
 }
 
+/** Prefer two microarray files, which need no marker panel; otherwise each person's VCF. */
+function pickSharedDnaFiles(people: readonly Person[]): GenomeFile[] | undefined {
+  const accepts = (file: GenomeFile) => compatibleFile(file, "qc/segments", "input");
+  const isVcf = (file: GenomeFile) => file.tag.toUpperCase() === "VCF";
+  const pick = (person: Person, accept: (file: GenomeFile) => boolean) => {
+    const file = bestFile(person, (candidate) => accepts(candidate) && accept(candidate), false);
+    return file ? [file] : [];
+  };
+  if (people.length !== 2 || people[0]?.id === people[1]?.id) return;
+  const microarrays = people.flatMap((person) => pick(person, (file) => !isVcf(file)));
+  if (microarrays.length === 2) return microarrays;
+  const files = people.flatMap((person) => {
+    const vcf = pick(person, isVcf);
+    return vcf.length ? vcf : pick(person, accepts);
+  });
+  return files.length === 2 ? files : undefined;
+}
+
+/** A shared DNA comparison of two Library people, when both have a file it reads. */
+export function sharedDnaHref(people: readonly Person[]): string | undefined {
+  const sources = pickSharedDnaFiles(people);
+  return sources && taskHref("shared-dna", { sources });
+}
+
 /** Multi-person tasks available for 2+ selected people in the Library, each linking to the shared task page. */
 export function multiPersonActions(selectedPeople: readonly Person[]): MultiPersonAction[] {
   if (selectedPeople.length < 2) return [];
@@ -104,6 +128,9 @@ export function multiPersonActions(selectedPeople: readonly Person[]): MultiPers
       href: taskHref("relatives", { sources: relateFiles }),
     });
   }
+
+  const sharedDna = sharedDnaHref(selectedPeople);
+  if (sharedDna) actions.push({ key: "shared-dna", label: message("next.tasks.sharedDna.name"), href: sharedDna });
 
   if (selectedPeople.length <= 3) {
     const trioFiles = pickTrioFiles(selectedPeople);
@@ -400,7 +427,7 @@ export function linkedFieldDrafts(op: string, library: Library, linkedFiles: rea
     return { drafts, needsReview: hasMissing, reviewReason: hasMissing ? "unavailable" : undefined };
   }
 
-  if (op === "microarray/compare") {
+  if (op === "microarray/compare" || op === "qc/segments") {
     let hasMissing = linkedFiles.length > 2;
     const seen = new Set<string>();
     const fields = ["input", "input2"] as const;
