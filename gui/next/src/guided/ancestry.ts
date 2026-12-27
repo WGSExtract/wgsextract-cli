@@ -15,15 +15,23 @@ export const lineageOptions = [
   {
     key: "y",
     op: "lineage/y",
-    title: "Paternal line",
-    description: "Y-DNA, father to son",
+    get title() {
+      return message("next.lineage.paternal");
+    },
+    get description() {
+      return message("next.lineage.paternalHelp");
+    },
     score: "qc_score",
   },
   {
     key: "mt",
     op: "lineage/mt",
-    title: "Maternal line",
-    description: "mtDNA, mother to children",
+    get title() {
+      return message("next.lineage.maternal");
+    },
+    get description() {
+      return message("next.lineage.maternalHelp");
+    },
     score: "haplogroup_quality",
   },
 ] as const;

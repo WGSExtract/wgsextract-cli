@@ -58,6 +58,7 @@ def estimate_resources(
     postprocess_plan: PostprocessPlan | None = None,
     available_ram: int | None = None,
     deepvariant_native: bool = False,
+    deepvariant_native_version: str | None = None,
     bcftools_contigs: dict[str, int] | None = None,
     alignment_header: str | None = None,
     staged: bool = False,
@@ -79,6 +80,8 @@ def estimate_resources(
     ``reads`` counts individual reads, not pairs. Callers may provide a cheap
     FASTQ sample/indexed count. Otherwise disk uses a conservative byte-size
     fallback; alignment RAM retains the D3 model's explicit unknown-count budget.
+    ``deepvariant_native_version`` is the already-probed installed version;
+    unknown versions retain the pre-0.4.2 gVCF memory allowance.
     Regional operations retain whole-input disk bounds, not guessed coverage.
     Callers that already planned DeepVariant's postprocess_variants pass that
     ``postprocess_plan`` and the ``available_ram`` it was sized against (for
@@ -184,6 +187,7 @@ def estimate_resources(
             reference_evidence=reference_evidence,
             output_dir=output_dir,
             deepvariant_native=deepvariant_native,
+            deepvariant_native_version=deepvariant_native_version,
             notes=notes,
         )
     elif operation == "gatk":

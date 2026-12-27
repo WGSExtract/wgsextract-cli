@@ -385,6 +385,15 @@ test("#2301: the person page's short list is the top tasks that fit, with health
   assert.ok(fileOf(personTaskHref(annotate, person, [bam, vcf])));
 });
 
+test("#2592: Convert preselects the only ready FASTQ on the person page", () => {
+  const reads = file({ id: "reads", tag: "FASTQ", path: "/fixture/reads.fastq.bgz" });
+  const unavailable = file({ id: "unavailable", tag: "FASTQ", status: "needs_fix" });
+  const person: Person = { id: "p", name: "Pat", files: [reads, unavailable] };
+  const convert = taskById("convert");
+  assert.ok(convert);
+  assert.equal(personTaskHref(convert, person, person.files), taskHref("convert", { person, file: reads }));
+});
+
 test("#2568: the HIrisPlex-S person task keeps its preferred alignment", () => {
   const hirisplex = taskById("hirisplex-s");
   assert.ok(hirisplex);

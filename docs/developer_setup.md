@@ -407,6 +407,43 @@ Ubuntu/Windows queue smoke and Ubuntu Pixi refresh), Node unit tests 3 on Linux/
 and 2 on macOS. Browser scripts keep their existing one-worker (or two-worker
 `:fast`) settings.
 
+Native desktop builds and dev launches use the same host and lease probe as the
+desktop unit tests to choose a default for Cargo. They allow 1 GiB per build job
+plus 1 GiB of headroom. A `CARGO_BUILD_JOBS` count equal to the leased cores is
+treated as the coordinator's default and reduced if needed. A different count,
+a Cargo `build.jobs` setting, or a parent jobserver takes precedence.
+
+On an 18-core Linux ARM64 laptop with 16 GB installed, development commands ran
+in 2–5 GiB resource leases. The Linux peak below is sampled cgroup anonymous
+and shared memory, not file cache. No swap was charged to these runs.
+
+| Command | Peak memory | Wall time |
+| :--- | :--- | :--- |
+| `make -C gui setup`, tools and download caches present | 0.33 GiB | 7 s |
+| `pixi run lint` | 0.10 GiB | 5 s |
+| `pixi run typecheck`, cold mypy cache | 2.14 GiB | 12 s |
+| `pixi run test-ci`, three automatic workers | 3.21 GiB | 9 min 44 s |
+| `pixi run test-ci --ci-shard=0/2`, two automatic workers | 2.03 GiB | 9 min 12 s |
+| `pixi run test-ci --ci-shard=1/2`, two automatic workers | 2.19 GiB | 8 min 16 s |
+| `go test ./...` from `daemon/`, cold build cache | 1.38 GiB | 35 s |
+| Web UI build (`npm --prefix gui/app run build` then `build:next`) | 0.68 GiB | 9 s |
+| `make -C gui lint` | 1.66 GiB | 3 min 5 s |
+| `make -C gui test`, incomplete | 1.88 GiB | 1 min 13 s |
+| `npm --prefix gui/next run test:browser`, 735 passed | 1.04 GiB | 10 min 34 s |
+
+The full fast test selection and the two shards counted together each gave
+19,455 passes, 551 existing skips and one failure unrelated to memory. Pixi
+0.87.0 omitted the Linux ARM64 entry from the empty environment in the
+offline-launcher test's lockfile. The GUI unit command passed all 800 Next
+tests but stopped in the Classic suite: one test could not find a compiled
+module and another reached its watchdog deadline before its fixture started.
+
+The cold Rust stage of the native desktop build peaked at 2.35–2.48 GiB with
+the six jobs supplied by a 6-core, 5 GiB lease. The memory-aware default chose
+three jobs in the same lease and peaked at 1.60 GiB. The Rust stage took
+90–106 s in the six-job runs and 154 s in the three-job run. Each produced a
+native Linux ARM64 executable.
+
 Measured on a 16 GB Apple silicon Mac with 12 cores and about 9 GB available.
 Nothing was swapped out, and about 6 GB stayed available throughout:
 
@@ -432,6 +469,48 @@ laptop two workers finished the suite inside a 4 GiB cap in about 10 min, with
 computer limited to four cores took 37 s for
 the type checks, 46 s for the Go tests and about 5 min for the native build, with
 similar peaks. Downloads and cold compiler caches add time.
+
+**Windows ARM64 candidate measurements (2026-12-24).** These are development
+command measurements, not installer proof or a full 16 GB qualification.
+A 16 GB Windows 11 ARM64 computer ran each command separately under an exclusive
+8-core, 5 GiB resource lease. Successful runs started with 9.0–9.6 GiB of free
+RAM; at least 7.2 GiB remained available. Tools and download caches were already
+present; GUI precheck had created the uv environment before GUI setup. This is
+not a cold setup measurement. Node 26.15.1 was native ARM64. Pixi 0.82.0 selected
+its win-64 fallback, so the type check used **x64 emulation**, not native Python.
+
+| Successful command | Peak working set | Peak private commit | Wall time | Checks completed |
+| :--- | :--- | :--- | :--- | :--- |
+| `pixi run --locked --no-install typecheck` | 2.33 GiB | 2.25 GiB | 30.2 s | All three platform checks passed (1,314 / 1,314 / 1,311 source files) |
+| GUI setup (`gui/scripts/dev_setup.ps1`) | 0.48 GiB | 0.46 GiB | 15.1 s | Dependencies installed; GitHelper HTTP smoke passed |
+| `npm --prefix gui/app run build` | 0.29 GiB | 0.30 GiB | 1.5 s | Build passed |
+| `npm --prefix gui/app run build:next` | 0.86 GiB | 0.93 GiB | 8.4 s | Build passed |
+| `npm --prefix gui/app test` | 1.01 GiB | 0.86 GiB | 31.9 s | 5 automatic workers; 557 passed, 9 skipped, 566 total |
+| `npm --prefix gui/next test` | 2.23 GiB | 2.20 GiB | 30.9 s | 5 automatic workers; 798 passed, 1 skipped, 799 total |
+| `npx playwright install chromium` from `gui/next/` | 0.41 GiB | 0.41 GiB | 9.3 s | Browser installation passed |
+| `npm --prefix gui/next run test:browser` | 2.07 GiB | 1.70 GiB | 12 min 41 s | 1 worker; 734 passed, none skipped |
+
+Windows peaks are simultaneous sums over the command's process tree, sampled
+about every 100 ms. Working set can count shared pages more than once; private
+commit is not resident RAM. Short-lived peaks can be missed. These measurements
+do not establish that no paging occurred. Test counts include the suites'
+existing skips; no exclusions, worker overrides or longer timeouts were added.
+No automatic-worker memory overcommit was observed, but the failed fast-suite
+run cannot qualify its worker count.
+
+The following commands still lack successful Windows measurements; their failed
+runs' memory and time are deliberately not reported as command requirements:
+
+| Command | Remaining gap |
+| :--- | :--- |
+| CLI setup (`scripts/dev_setup.ps1`) | Installs the win-64 fallback, then tools check rejects Prism-emulated Python on native ARM64. Smoke tests were not reached. |
+| `go test -json ./...` from `daemon/` | 814 top-level tests passed, 5 failed, 44 skipped. Failures included unsupported emulated Python, missing Python dependencies in the measurement environment, and a config-file access error on the unchanged main revision. |
+| `npm --prefix gui/app run tauri:build` | The ARM64 `ring` build could not find `clang`; the native desktop build did not finish. |
+| `pixi run --locked --no-install test-ci` | 3 automatic workers; 12,070 passed, 3,415 failed, 2,284 errors, 2,205 skipped. The unsupported emulated Python/toolchain caused widespread failures, including a mismatch between x64 Node and ARM64 TypeScript packages. Its timing was also discarded after external process activity was detected. |
+
+Native ARM64 CLI setup and a passing fast suite, a complete Go test run, the
+native desktop build, and Windows x64 remain unqualified. A normal desktop-use
+session still needs measurement; an exclusive development run is not a substitute.
 
 A pytest worker stays alive for the whole suite, so whatever a test module
 keeps stays with it. `tests/conftest.py` empties the memo functions a finished
@@ -953,15 +1032,19 @@ Keep each change small and state how you'll verify it. Most problems show up whe
 
 Run the collector on each host for the same half-open interval. Use local-week
 boundaries with the UTC offset at each endpoint (which can differ across a
-daylight-saving change). Keep the output in the ignored `out/` directory:
+daylight-saving change). Set `--calendar-zone` to the week's time zone for
+the daily counts; it does not change the collection bounds. Keep the output
+in the ignored `out/` directory:
 
 ```sh
 mkdir -p out/efficiency
 python -m scripts.agent_workflow_usage collect \
   --start 2026-11-16T00:00:00-08:00 --end 2026-11-23T00:00:00-08:00 \
+  --calendar-zone America/Los_Angeles \
   > out/efficiency/host-a.json
 python -m scripts.agent_workflow_usage summarize \
-  out/efficiency/host-a.json out/efficiency/host-b.json
+  out/efficiency/host-a.json out/efficiency/host-b.json \
+  > out/efficiency/week-summary.json
 ```
 
 `summarize` uses `gh` to ask GitHub for **all** repository PRs merged in the
@@ -972,8 +1055,13 @@ pass `--merges` with a previously verified count for those exact bounds.
 not prompts or transcripts. Tokens include cached prompt plus output; root
 and subagent are role proxies. The token total sums the available counts.
 The token rate is `null` if any call in that role lacks a prompt or output
-count; the summary reports both missing counts. Record missing hosts or days
-rather than treating missing records as zero activity.
+count; the summary reports both missing counts. `call_coverage_by_collection`
+lists daily counts in input file order (`null` for older files without daily
+counts). Zero means no retained repository calls were found, not that the
+host was idle; a nonzero count does not prove the records for that day are
+complete. Check those counts and record any missing hosts or days before
+comparing weeks. Pooled rates describe the retained calls, not activity from
+hosts or days without records.
 
 #### Operational metrics for the same Pacific week
 

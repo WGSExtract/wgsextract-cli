@@ -105,10 +105,17 @@ full preflight check.
 
 Memory: Google's `postprocess_variants` streams each partition's reference
 records into the gVCF, so it needs no more memory (chr20 as one partition:
-1.14 GiB either way). `wgse-deepvariant` keeps every contig's calls until it
-writes the gVCF, so its preflight allows about 20 GiB for a whole genome,
-against 5 GiB without; on a smaller machine call a `--region`, or use
-Google's image (see [resource_estimates.md](resource_estimates.md#deepvariant-postprocess_variants)).
+1.14 GiB either way). Before 0.4.2, `wgse-deepvariant` keeps every contig's
+calls until it writes the gVCF, so preflight allows about 20 GiB for a whole
+genome, against 5 GiB without. Version 0.4.2+ spools resolved variants;
+serialized CVOs and the largest parsed contig still grow with the input.
+For WGS, preflight keeps 0.5 extra bytes per called base for these builds (about
+6.5 GiB postprocess plus 1 GiB driver headroom for GRCh38). Older or unknown
+versions and ONT_R104 retain the 5-byte surcharge; ONT is not yet measured. The new allowance includes margin over
+HG002's 3,990,448 KiB peak under a 4 GiB cap: reclaim may have shaped that
+measurement, so it is not an uncapped peak. Inference or make_examples may
+need more; preflight uses the largest stage. See
+[resource_estimates.md](resource_estimates.md#deepvariant-postprocess_variants).
 
 Measured on HG002 (35x Illumina, GRCh38) chr20, 8 threads, against GIAB
 v4.2.1:

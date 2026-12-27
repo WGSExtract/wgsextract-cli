@@ -1,10 +1,8 @@
 name: Linux DeepVariant
 
-# Builds wgse-deepvariant for Linux x86-64 as conda packages
-# (packaging/wgse-deepvariant: DeepVariant 1.10.0 from native/deepvariant, with
-# call_variants on ONNX Runtime, in a CUDA and a CPU-only build), converts its
-# WGS and ONT_R104 weights from Google's image, smoke-tests both builds on the
-# CPU (the runner has no GPU), and publishes packages and weights to a
+# Builds native DeepVariant for Linux x86-64 (CUDA and CPU) and ARM64 (CPU).
+# Converts WGS and ONT_R104 weights once on x86, smoke-tests the installed
+# packages on each architecture's CPU, and publishes packages and weights to a
 # prerelease when asked: Actions > Linux DeepVariant > Run workflow, with a new
 # tag such as linux-deepvariant-1.
 
@@ -51,8 +49,16 @@ jobs:
 
   build:
     needs: weights
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-latest, platform: linux-64}
+          - {runner: ubuntu-24.04-arm, platform: linux-aarch64}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    env:
+      TARGET_PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,24 +77,31 @@ jobs:
       - uses: ./.github/actions/compiler-cache
         with:
           scope: deepvariant-conda
-          recipe: ${{ hashFiles('packaging/wgse-deepvariant/**', 'native/deepvariant/**/CMakeLists.txt', '.github/workflows/linux_deepvariant.yml') }}
+          recipe: ${{ hashFiles('packaging/wgse-deepvariant/**', 'packaging/arm64/onnxruntime/**', 'native/deepvariant/**/CMakeLists.txt', '.github/workflows/linux_deepvariant.yml') }}
 
-      - name: Build the packages
-        # The CUDA build needs a driver only to call on the GPU: CONDA_OVERRIDE_CUDA
-        # lets the GPU-less runner solve and install it.
-        env:
-          CONDA_OVERRIDE_CUDA: "12.9"
+      - name: Allow the x86 runner to solve and install the CUDA package without a GPU
+        if: matrix.platform == 'linux-64'
+        run: echo 'CONDA_OVERRIDE_CUDA=12.9' >> "$GITHUB_ENV"
+
+      - name: Build and test the packages
         run: |
+          if [[ $TARGET_PLATFORM == linux-aarch64 ]]; then
+            test "$(uname -m)" = aarch64
+            export CPU_COUNT=2
+          fi
           pixi exec --spec rattler-build==0.77.0 rattler-build build --no-build-id -c conda-forge -c bioconda --recipe-dir packaging/wgse-deepvariant \
-            -m packaging/wgse-deepvariant/variants.yaml --output-dir out/conda --target-platform linux-64
+            -m packaging/wgse-deepvariant/variants.yaml --output-dir out/conda --target-platform "$TARGET_PLATFORM"
 
-      - name: Smoke-test both builds on the CPU
-        env:
-          CONDA_OVERRIDE_CUDA: "12.9"
+      - name: Smoke-test installed builds on the CPU
         run: |
+          packages=(out/conda/"$TARGET_PLATFORM"/wgse-deepvariant-*.conda)
+          if [[ $TARGET_PLATFORM == linux-aarch64 ]]; then
+            test "${#packages[@]}" = 1
+            [[ ${packages[0]} == *-linuxaarch64_cpu_wgse_*.conda ]]
+          fi
           # The single-quoted script runs in the package's environment.
           # shellcheck disable=SC2016
-          for package in out/conda/linux-64/wgse-deepvariant-*.conda; do
+          for package in "${packages[@]}"; do
             build=$(basename "$package" .conda)
             pixi exec -c "file://$PWD/out/conda" -c conda-forge -c bioconda \
               --spec "wgse-deepvariant==$(echo "$build" | cut -d- -f3)=$(echo "$build" | cut -d- -f4)" \
@@ -103,9 +116,10 @@ jobs:
         with:
           phase: save
           scope: deepvariant-conda
-          recipe: ${{ hashFiles('packaging/wgse-deepvariant/**', 'native/deepvariant/**/CMakeLists.txt', '.github/workflows/linux_deepvariant.yml') }}
+          recipe: ${{ hashFiles('packaging/wgse-deepvariant/**', 'packaging/arm64/onnxruntime/**', 'native/deepvariant/**/CMakeLists.txt', '.github/workflows/linux_deepvariant.yml') }}
 
       - name: Package the weights
+        if: matrix.platform == 'linux-64'
         run: |
           mkdir -p out/stage
           # Google distributes the models under DeepVariant's BSD-3-Clause licence.
@@ -120,9 +134,9 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-deepvariant
+          name: linux-deepvariant-${{ matrix.platform }}
           path: |
-            out/conda/linux-64/*.conda
+            out/conda/${{ matrix.platform }}/*.conda
             out/conda/*.tar.gz
           if-no-files-found: error
 
@@ -142,10 +156,10 @@ jobs:
           tag: ${{ inputs.release_tag }}
           tag-prefix: linux-deepvariant-
           title: Linux DeepVariant ${{ inputs.release_tag }}
-          source: native/deepvariant and packaging/wgse-deepvariant
-          artifacts: linux-deepvariant
+          source: native/deepvariant, packaging/wgse-deepvariant and packaging/arm64/onnxruntime
+          artifacts: linux-deepvariant-linux-*
           assets: "*.conda *.tar.gz"
           sha256sums: "true"
           description: |
-            wgse-deepvariant: DeepVariant 1.10.0 for Linux x86-64 as conda packages (CUDA 12.9 or CPU-only call_variants), and its WGS and ONT_R104 model weights converted from google/deepvariant:1.10.0.
+            wgse-deepvariant: DeepVariant 1.10.0 for Linux x86-64 (CUDA 12.9 or CPU) and ARM64 (CPU), with WGS and ONT_R104 weights converted from google/deepvariant:1.10.0.
             See native/deepvariant/README.md for installation, validation and licences.

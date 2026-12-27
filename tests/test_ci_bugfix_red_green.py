@@ -842,6 +842,7 @@ def test_2607_preflight_selects_only_changed_new_ui_test_files(
         "gui": "true",
         "app": "false",
         "browser": "true",
+        "go": "false",
     }
 
 
@@ -3703,7 +3704,7 @@ def test_2290_cli_verify_and_classify_outputs(
     preflight[preflight.index("--head") + 1] = base
     assert bugfix_main(preflight + ["--summary", str(summary)]) == 1
     assert (
-        "no test under tests/, gui/next/tests/, or gui/app/tests/ changed"
+        "no test under tests/, gui/next/tests/, gui/app/tests/ or daemon/ changed"
         in summary.read_text(encoding="utf-8")
     )
 
@@ -3809,11 +3810,11 @@ def test_2290_pr_ci_requires_bugfix_red_green_read_only() -> None:
     setup = {step.get("uses"): step for step in replay["steps"]}
     assert (
         setup["./.github/actions/setup-gui"]["if"]
-        == "steps.bugfix-targets.outputs.gui == 'true'"
+        == "steps.bugfix-targets.outputs.gui == 'true' || steps.bugfix-targets.outputs.go == 'true'"
     )
     assert (
         setup["./.github/actions/setup-pixi"]["if"]
-        == "steps.bugfix-targets.outputs.python != 'false' || steps.bugfix-targets.outputs.app == 'true'"
+        == "steps.bugfix-targets.outputs.python != 'false' || steps.bugfix-targets.outputs.app == 'true' || steps.bugfix-targets.outputs.go == 'true'"
     )
     chromium = next(
         step for step in replay["steps"] if step.get("name") == "Restore Chromium"
@@ -4565,6 +4566,7 @@ def test_2290_preflight_selects_changed_gui_app_test_files(
         "gui": "true",
         "app": "true",
         "browser": "false",
+        "go": "false",
     }
 
 

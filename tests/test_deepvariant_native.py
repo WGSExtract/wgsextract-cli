@@ -950,3 +950,19 @@ def test_1120_ready_reports_detected_pacbio_reads(linux_native):
     refused = [item for item in items if item.status == INCOMPATIBLE]
     assert [item.name for item in refused] == ["reads' platform"]
     assert "PacBio" in refused[0].detail
+
+
+@pytest.mark.parametrize(
+    ("version", "allowance"),
+    [
+        ("0.4.1", "~5 more bytes per called base"),
+        ("0.4.2", "0.5 extra bytes per called base"),
+    ],
+)
+def test_native_gvcf_preflight_uses_installed_version_3021(
+    linux_native, caplog, version, allowance
+):
+    linux_native.deepvariant.set_native_version(version)
+    with caplog.at_level("INFO"):
+        call(linux_native, "--reference-evidence", "gvcf")
+    assert allowance in caplog.text

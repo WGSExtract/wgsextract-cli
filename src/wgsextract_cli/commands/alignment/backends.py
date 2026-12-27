@@ -234,6 +234,7 @@ def _sort_and_mark_ultima(
     from wgsextract_cli.core.gatk_engines import (
         configured_engine,
         gatk_invocation,
+        record_rgatk_certification,
         resolve_gatk_tool,
         rgatk_thread_args,
     )
@@ -296,6 +297,8 @@ def _sort_and_mark_ultima(
             logging.info(
                 f"Marking duplicates in flow mode ({gatk_tool} MarkDuplicates)..."
             )
+            if is_rgatk:
+                record_rgatk_certification()
             run_command(
                 [
                     *gatk_invocation(gatk_tool),

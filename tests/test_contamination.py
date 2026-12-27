@@ -419,7 +419,7 @@ def test_contaminated_sample_caps_its_findings_at_moderate(
 ):
     folder, _bam = _genome_folder(tmp_path, freemix)
     sample, gnomad = _copy_gnomad_inputs(tmp_path_factory, folder, tmp_path)
-    document = _run(tmp_path, "annotate", "gnomad", "--vcf-input", sample, "--gnomad-file",
+    document = _run(tmp_path, "gnomad", "--vcf-input", sample, "--gnomad-file",
                     gnomad, "--max-af", "0.01", "--outdir", str(folder))  # fmt: skip
     reasons = "sample_contaminated" if label == "moderate" else "."
     assert _labels(folder / "gnomad_af_lt_0.01.vcf.gz") == [f"100:{label}:{reasons}"]
@@ -436,7 +436,7 @@ def test_findings_written_outside_the_genome_folder_are_capped_too(
     folder, _bam = _genome_folder(tmp_path, 0.08)
     sample, gnomad = _copy_gnomad_inputs(tmp_path_factory, folder, tmp_path)
     out = tmp_path / "elsewhere"
-    document = _run(tmp_path, "annotate", "gnomad", "--vcf-input", sample, "--gnomad-file",
+    document = _run(tmp_path, "gnomad", "--vcf-input", sample, "--gnomad-file",
                     gnomad, "--max-af", "0.01", "--outdir", str(out))  # fmt: skip
     assert _labels(out / "gnomad_af_lt_0.01.vcf.gz") == [
         "100:moderate:sample_contaminated"

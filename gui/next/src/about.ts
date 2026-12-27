@@ -86,6 +86,7 @@ export function aboutVersionRows(versions: AboutVersions): AboutVersionRow[] {
   ].filter(({ value }) => !!value);
 }
 
+/* eslint-disable wgse/no-hardcoded-copy -- Copied details go into support requests, so they stay in English. */
 export function formatVersionsForCopy(versions: AboutVersions): string {
   const app = cleanVersion(versions.appVersion);
   const appWithDev = app && `${app}${versions.appVersionDev ? " (dev)" : ""}`;
@@ -99,3 +100,4 @@ export function formatVersionsForCopy(versions: AboutVersions): string {
   if (versions.hostName?.trim()) lines.push(`Computer name: ${versions.hostName.trim()}`);
   return lines.join("\n");
 }
+/* eslint-enable wgse/no-hardcoded-copy */

@@ -177,6 +177,26 @@ func TestPythonArtifactIdentityIsExactOrAbsent(t *testing.T) {
 	}
 }
 
+// The browser save checks this before it writes to, publishes or removes the file.
+func TestSavedPartialNeedsTheCompleteFileID(t *testing.T) {
+	created := confined.FileMeta{Dev: 1, Ino: 7, Ino128: "18446744073709551623", IsRegular: true}
+	other, unreadable, link := created, created, created
+	other.Ino128 = "36893488147419103239"
+	unreadable.Ino128, unreadable.Ino128Unavailable = "", true
+	link.IsRegular = false
+	partial := metaToIdentity(created)
+	if !isSavedPartial(created, partial) {
+		t.Error("the save's own file was refused")
+	}
+	for name, meta := range map[string]confined.FileMeta{
+		"a file sharing the 64-bit index": other, "a file whose ID can't be read": unreadable, "a link": link,
+	} {
+		if isSavedPartial(meta, partial) {
+			t.Errorf("%s was taken for the save's own file", name)
+		}
+	}
+}
+
 func TestETagsNameTheCompleteFileID(t *testing.T) {
 	first := FileIdentity{Dev: 1, Ino: 7, Ino128: "18446744073709551623", Size: 3, MtimeNs: 4, CtimeNs: 5}
 	second := first

@@ -19,7 +19,7 @@ import pytest
 
 from wgsextract_cli.core import storage_placement
 from wgsextract_cli.core.errors import WGSExtractError
-from wgsextract_cli.core.ref_library import download_manifest
+from wgsextract_cli.core.ref_library import download_manifest, download_watch
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import CommandResult, collecting
 
@@ -68,10 +68,13 @@ def test_reference_library_caches_tofu_fasta_hash_and_invalidates_on_edit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     download_manifest.clear_digest_cache()
+    monkeypatch.setattr(storage_placement, "local_write_notifications", lambda _: True)
     reflib = tmp_path / "reflib"
     fasta, manifest = _write_fasta_and_manifest(
         reflib / "genomes", "hg38.fa", b">chr1\nACGTACGT\n"
     )
+    # Windows cannot rule out open writable mappings.
+    unchanged_reads = [fasta] if sys.platform == "win32" else []
 
     calls: list[Path] = []
     real_file_digest = download_manifest.file_digest
@@ -92,54 +95,60 @@ def test_reference_library_caches_tofu_fasta_hash_and_invalidates_on_edit(
     assert calls == [fasta]
     assert any(w.code == "download_trust_on_first_use" for w in first_result.warnings)
 
-    # Second ReferenceLibrary construction hits cache (0 extra reads) and still warns.
+    # A second construction still warns, even on a cache hit.
+    calls.clear()
     second_result = CommandResult("test")
     with collecting(second_result):
         lib2 = ReferenceLibrary(str(reflib), None)
     assert lib2.fasta == str(fasta)
-    assert calls == [fasta]
+    assert calls == unchanged_reads
     assert any(w.code == "download_trust_on_first_use" for w in second_result.warnings)
 
     # Modifying content (different size) invalidates cache and detects corruption.
+    calls.clear()
     fasta.write_bytes(b">chr1\nACGTACGTAAAA\n")
     with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
         ReferenceLibrary(str(reflib), None)
-    assert len(calls) == 2
+    assert calls == [fasta]
 
-    # Restoring original bytes via atomic rename (new inode) re-hashes once, then caches.
+    # Restoring original bytes via atomic rename (new inode) requires a new hash.
+    calls.clear()
     staged = fasta.with_name("hg38.fa.new")
     staged.write_bytes(b">chr1\nACGTACGT\n")
     os.replace(staged, fasta)
     lib3 = ReferenceLibrary(str(reflib), None)
     assert lib3.fasta == str(fasta)
-    assert len(calls) == 3
+    assert calls == [fasta]
 
+    calls.clear()
     lib4 = ReferenceLibrary(str(reflib), None)
     assert lib4.fasta == str(fasta)
-    assert len(calls) == 3
+    assert calls == unchanged_reads
 
     # Same-size overwrite with shifted mtime invalidates cache and detects corruption.
+    calls.clear()
     st_before = fasta.stat()
     fasta.write_bytes(b">chr1\nTTTTTTTT\n")
     os.utime(fasta, ns=(st_before.st_atime_ns, st_before.st_mtime_ns + 2_000_000_000))
     with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
         ReferenceLibrary(str(reflib), None)
-    assert len(calls) == 4
+    assert calls == [fasta]
 
     # Manifest change is still checked even when the FASTA digest is cached.
+    calls.clear()
     fasta.write_bytes(b">chr1\nACGTACGT\n")
     ReferenceLibrary(str(reflib), None)
-    assert len(calls) == 5
+    assert calls == [fasta]
+    calls.clear()
     record = json.loads(manifest.read_text(encoding="utf-8"))
     record["sha256"] = "0" * 64
     manifest.write_text(json.dumps(record), encoding="utf-8")
     with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
         ReferenceLibrary(str(reflib), None)
-    # Digest came from cache; mismatch was still detected immediately.
-    assert len(calls) == 5
+    assert calls == unchanged_reads
 
 
-def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_invalidates_on_change_time(
+def test_digest_cache_bypasses_missing_identity_and_windows_even_with_change_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     download_manifest.clear_digest_cache()
@@ -211,9 +220,7 @@ def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_inval
         assert download_manifest.verify_if_recorded(fasta) is True
         assert digest_calls == 2
 
-    # 3. On Windows with ChangeTime available, cache hits when unchanged and
-    #    invalidates immediately when ChangeTime changes (even if size, mtime,
-    #    inode and st_ctime_ns are unchanged after an in-place overwrite).
+    # 3. Even a valid Windows ChangeTime can stay the same after a mapped write.
     download_manifest.clear_digest_cache()
     digest_calls = 0
     fake_change_time = 1000
@@ -224,18 +231,17 @@ def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_inval
 
         assert download_manifest.verify_if_recorded(fasta) is True
         assert download_manifest.verify_if_recorded(fasta) is True
-        assert digest_calls == 1
+        assert digest_calls == 2
 
         # In-place same-size edit with restored mtime; simulate Windows where
-        # st_ctime_ns (creation time) stays constant while ChangeTime advances.
+        # st_ctime_ns (creation time) and ChangeTime both stay constant.
         before = real_stat(fasta)
         with fasta.open("r+b") as fh:
             fh.seek(0)
             fh.write(b">chr1\nTTTTTTTT\n")
         os.utime(fasta, ns=(before.st_atime_ns, before.st_mtime_ns))
 
-        # Freeze stat's st_ctime_ns to creation time (like Windows) so only
-        # ChangeTime distinguishes the in-place overwrite.
+        # Freeze stat's st_ctime_ns to creation time (like Windows).
         def win_creation_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
             st = real_stat(path, *args, **kwargs)
             if Path(path).resolve() == fasta.resolve():
@@ -244,11 +250,9 @@ def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_inval
 
         patch.setattr(download_manifest.os, "stat", win_creation_stat)
         patch.setattr(download_manifest.os, "fstat", lambda _fd: before)
-        fake_change_time = 2000
-
         with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
             download_manifest.verify_if_recorded(fasta)
-        assert digest_calls == 2
+        assert digest_calls == 3
 
 
 def test_file_digest_and_verify_detect_file_replacement_mid_hash(
@@ -573,6 +577,37 @@ def test_native_exfat_download_verification(
     assert digest.call_count == 2
 
 
+@pytest.mark.parametrize("close_writer", [False, True], ids=["live", "closed"])
+def test_verify_if_recorded_rejects_a_write_through_an_existing_mapping(
+    tmp_path: Path, close_writer: bool
+) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    with fasta.open("r+b") as stream:
+        mapping = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_WRITE)
+    with mapping:
+        # Dirty the page before hashing. Linux may timestamp only the first write.
+        mapping[6] = ord("A")
+        assert download_manifest.verify_if_recorded(fasta)
+        mapping[6] = ord("T")
+        if close_writer:
+            mapping.close()
+        with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+            download_manifest.verify_if_recorded(fasta)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS mapped write flush")
+def test_failing_flush_prevents_reuse_of_a_cached_checksum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+    digest = Mock(wraps=download_manifest.file_digest)
+    monkeypatch.setattr(download_manifest, "file_digest", digest)
+    assert download_manifest.verify_if_recorded(fasta)
+    monkeypatch.setattr(os, "fsync", Mock(side_effect=OSError("I/O")))
+    assert download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == 2
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux file leases")
 def test_coarse_time_digest_rejects_a_second_mapped_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -593,17 +628,236 @@ def test_coarse_time_digest_rejects_a_second_mapped_write(
             download_manifest.verify_if_recorded(fasta)
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS vnode notifications")
-@pytest.mark.parametrize("filesystem", ["msdos", "exfat"])
-def test_macos_rehashes_downloads_on_fat(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filesystem: str
+reuses_on_exfat = pytest.mark.skipif(
+    sys.platform == "darwin" and int(os.uname().release.split(".")[0]) < 25,
+    reason="checksums are reused on exFAT from macOS 26",
+)
+
+
+@pytest.fixture
+def exfat_download(
+    exfat_volume: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Mock]:
+    """An old download on a real exFAT drive, and a count of its hashes."""
+    download_manifest.clear_digest_cache()
+    fasta, _ = _write_fasta_and_manifest(exfat_volume, "hg38.fa", b">chr1\nACGT\n")
+    os.utime(fasta, ns=(1_800_000_000 * 10**9, 1_700_000_000 * 10**9))
+    monkeypatch.setattr(
+        download_manifest,
+        "reliable_change_times",
+        storage_placement.reliable_change_times,
+    )
+    digest = Mock(wraps=download_manifest.file_digest)
+    monkeypatch.setattr(download_manifest, "file_digest", digest)
+    return fasta, digest
+
+
+@reuses_on_exfat
+def test_exfat_digest_is_shared_until_a_restored_time_rewrite(
+    exfat_download: tuple[Path, Mock],
+) -> None:
+    fasta, digest = exfat_download
+    before = fasta.stat()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert all(pool.map(download_manifest.verify_if_recorded, [fasta] * 4))
+    assert digest.call_count == 1
+
+    # Truncating would give the file another ID, so overwrite it in place.
+    with fasta.open("r+b") as stream:
+        stream.write(b">chr1\nTTTT\n")
+    os.utime(fasta, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = fasta.stat()
+    assert (after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns) == (
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+        before.st_ctime_ns,
+    )
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(fasta)
+
+
+@reuses_on_exfat
+@pytest.mark.parametrize("written_back", [False, True], ids=["live", "times-restored"])
+def test_exfat_digest_rejects_another_programs_mapped_write(
+    exfat_download: tuple[Path, Mock], written_back: bool
+) -> None:
+    """The mapping predates the check, so no event reports a later write to it."""
+    fasta, digest = exfat_download
+    writer = """
+import mmap, os, sys
+with open(sys.argv[1], "r+b") as stream:
+    mapping = mmap.mmap(stream.fileno(), 0)
+before = os.stat(sys.argv[1])
+print("mapped", flush=True)
+sys.stdin.readline()
+mapping[6] = ord("T")
+if sys.argv[2] == "True":
+    mapping.flush()
+    os.utime(sys.argv[1], ns=(before.st_atime_ns, before.st_mtime_ns))
+print("written", flush=True)
+sys.stdin.readline()
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", writer, str(fasta), str(written_back)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as process:
+        assert process.stdin is not None and process.stdout is not None
+        try:
+            assert process.stdout.readline() == "mapped\n"
+            before = fasta.stat()
+            assert download_manifest.verify_if_recorded(fasta)
+            assert download_manifest.verify_if_recorded(fasta)
+            assert digest.call_count == 1
+            process.stdin.write("\n")
+            process.stdin.flush()
+            assert process.stdout.readline() == "written\n"
+            assert fasta.stat().st_mtime_ns == before.st_mtime_ns
+            with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+                download_manifest.verify_if_recorded(fasta)
+        finally:
+            process.kill()
+
+
+@reuses_on_exfat
+def test_exfat_mapped_write_changes_file_times_once_flushed(
+    exfat_download: tuple[Path, Mock],
+) -> None:
+    fasta, _ = exfat_download
+    with fasta.open("r+b") as stream:
+        mapping = mmap.mmap(stream.fileno(), 0)
+    with mapping, fasta.open("rb") as reader:
+        before = os.fstat(reader.fileno())
+        mapping[6] = ord("T")
+        assert os.fstat(reader.fileno()).st_mtime_ns == before.st_mtime_ns
+        download_watch._flush_mapped_writes(reader.fileno(), before.st_size)
+        assert os.fstat(reader.fileno()).st_mtime_ns != before.st_mtime_ns
+
+
+def test_exfat_digest_rejects_a_folder_swap(
+    exfat_download: tuple[Path, Mock], exfat_volume: Path
+) -> None:
+    """Renaming a parent folder replaces a file without an event on it."""
+    fasta, _ = exfat_download
+    library, other = exfat_volume / "library", exfat_volume / "other"
+    stamp = fasta.stat().st_mtime_ns
+    for folder, content in ((library, b">chr1\nACGT\n"), (other, b">chr1\nTTTT\n")):
+        path, manifest = _write_fasta_and_manifest(folder, "hg38.fa", content)
+        os.utime(path, ns=(stamp, stamp))
+        manifest.write_bytes(download_manifest.manifest_path(fasta).read_bytes())
+    assert download_manifest.verify_if_recorded(library / "hg38.fa")
+    library.rename(exfat_volume / "aside")
+    other.rename(library)
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(library / "hg38.fa")
+
+
+@reuses_on_exfat
+@pytest.mark.parametrize(
+    ("age_ns", "whole_second", "hashes"),
+    [(10**9, True, 2), (3 * 10**9, True, 1), (-(10**9), False, 2)],
+    ids=["within-coarse-step", "settled", "future"],
+)
+def test_exfat_digest_needs_a_time_that_a_write_must_change(
+    exfat_download: tuple[Path, Mock],
+    monkeypatch: pytest.MonkeyPatch,
+    age_ns: int,
+    whole_second: bool,
+    hashes: int,
+) -> None:
+    fasta, digest = exfat_download
+    stamp = 1_700_000_000 * 10**9 + (0 if whole_second else 500_000_000)
+    os.utime(fasta, ns=(stamp, stamp))
+    monkeypatch.setattr(time, "time_ns", lambda: stamp + age_ns)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    assert download_manifest.verify_if_recorded(fasta)
+    assert download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == hashes
+
+
+def _rewrite_and_restore_times(file: Path, content: bytes) -> None:
+    before = file.stat()
+    with file.open("r+b") as stream:
+        stream.write(content)
+    os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def test_exfat_digest_is_not_kept_on_unreuses_on_exfat(
+    exfat_download: tuple[Path, Mock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta, digest = exfat_download
+    monkeypatch.setattr(os, "uname", lambda: Mock(release="24.6.0"))
+    assert download_manifest.verify_if_recorded(fasta)
+    assert download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == 2
+    _rewrite_and_restore_times(fasta, b">chr1\nTTTT\n")
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(fasta)
+
+
+def test_exfat_mount_is_recognized_in_another_case(
+    exfat_download: tuple[Path, Mock], exfat_mount: Path
+) -> None:
+    """macOS finds /volumes/usb, but its mount list says /Volumes/USB."""
+    fasta, _ = exfat_download
+    respelled = exfat_mount.with_name("MOUNT") / fasta.relative_to(exfat_mount)
+    if not respelled.exists():
+        pytest.skip("the test folder's volume is case-sensitive")
+    stamp = 1_700_000_000 * 10**9 + 500_000_000
+    os.utime(respelled, ns=(stamp, stamp))
+    assert not storage_placement.reliable_change_times([respelled])
+    assert download_manifest.verify_if_recorded(respelled)
+    _rewrite_and_restore_times(respelled, b">chr1\nTTTT\n")
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(respelled)
+
+
+def test_exfat_watch_setup_failure_rehashes(
+    exfat_download: tuple[Path, Mock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta, digest = exfat_download
+    monkeypatch.setattr(os, "fsync", Mock(side_effect=OSError("I/O")))
+    assert download_manifest.verify_if_recorded(fasta)
+    assert download_manifest.verify_if_recorded(fasta)
+    assert digest.call_count == 2
+
+
+@pytest.mark.parametrize("polls_before_failure", [0, 1], ids=["after-hash", "reuse"])
+def test_failed_watch_is_not_reported_as_a_changed_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, polls_before_failure: int
 ) -> None:
     fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
-    listing = f"/dev/disk1 on / ({filesystem}, local)\n"
+    download_manifest.clear_digest_cache()
+    polls = Mock(side_effect=[False] * polls_before_failure + [OSError("I/O")] * 9)
+    watch = Mock(return_value=polls)
+    monkeypatch.setattr(download_manifest, "watch_writes", watch)
+    monkeypatch.setattr(download_manifest, "can_reuse_watched", lambda *_: True)
+    monkeypatch.setattr(download_manifest, "reliable_change_times", lambda _: False)
+    digest = Mock(wraps=download_manifest.file_digest)
+    monkeypatch.setattr(download_manifest, "file_digest", digest)
+
+    for _ in range(polls_before_failure):
+        assert download_manifest.verify_if_recorded(fasta)
+    assert download_manifest.verify_if_recorded(fasta)
+    # One watched hash, then one fresh hash that is not kept.
+    assert (digest.call_count, watch.call_count) == (2, 1)
+    assert str(fasta.resolve()) not in download_manifest._DIGEST_CACHE
+
+    fasta.write_bytes(b">chr1\nTTTT\n")
+    with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+        download_manifest.verify_if_recorded(fasta)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS vnode notifications")
+@pytest.mark.parametrize("filesystem", ["msdos", None])
+def test_macos_rehashes_downloads_on_fat_and_network_drives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filesystem: str | None
+) -> None:
+    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
     monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *args, **kw: subprocess.CompletedProcess(args, 0, listing),
+        storage_placement, "macos_local_filesystem", lambda _fd: filesystem
     )
     monkeypatch.setattr(
         download_manifest,
@@ -632,9 +886,15 @@ def test_unobservable_writes_require_a_new_digest(
     assert digest.call_count == 2
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux file leases")
-def test_coarse_time_digest_does_not_survive_fork(tmp_path: Path) -> None:
-    fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
+@reuses_on_exfat
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX fork")
+def test_coarse_time_digest_does_not_survive_fork(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
+    if sys.platform == "darwin":
+        fasta, _ = request.getfixturevalue("exfat_download")
+    else:
+        fasta, _ = _write_fasta_and_manifest(tmp_path, "hg38.fa", b">chr1\nACGT\n")
     # Fork a single-threaded interpreter, not the threaded pytest runner.
     check = """
 import os, sys

@@ -47,6 +47,7 @@ from wgsextract_cli.core.tool_catalog import (
     OPTIONAL_TOOLS,
     PIXI_SETUP_HINTS,
     PIXI_TOOL_ENVS,
+    RGATK_EXPERIMENTAL,
     host_label,
     platform_unavailable_tools,
     unavailable_message,
@@ -306,6 +307,8 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
             note = managed_binaries.describe(tool, binary)
         elif status == MISSING:
             note = INSTALL_HINTS.get(tool)
+        if tool == "rgatk" and (can_install or status == INSTALLED):
+            note = f"{RGATK_EXPERIMENTAL} {note}" if note else RGATK_EXPERIMENTAL
         return row | {
             "group": group,
             "status": status,

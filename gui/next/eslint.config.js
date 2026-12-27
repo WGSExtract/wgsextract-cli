@@ -2,60 +2,13 @@ import js from "@eslint/js";
 import { defineConfig } from "eslint/config";
 import svelte from "eslint-plugin-svelte";
 import ts from "typescript-eslint";
+import { noHardcodedCopy, noHardcodedSvelteText } from "./scripts/eslint-localization.mjs";
 import svelteConfig from "./svelte.config.js";
 
 const projectOptions = { projectService: true, extraFileExtensions: [".svelte"] };
 
-const literalExemptElements = new Set(["code", "kbd", "pre", "script", "style"]);
-
-function elementName(node) {
-  if (!node || node.type !== "SvelteElement") return undefined;
-  return node.name?.type === "SvelteName" ? node.name.name : undefined;
-}
-
-function insideExemptElement(node) {
-  let cursor = node.parent;
-  while (cursor) {
-    if (cursor.type === "SvelteStyleElement" || cursor.type === "SvelteScriptElement") return true;
-    const tag = elementName(cursor);
-    if (tag && literalExemptElements.has(tag)) return true;
-    cursor = cursor.parent;
-  }
-  return false;
-}
-
 const wgsePlugin = {
-  rules: {
-    "no-hardcoded-svelte-text": {
-      meta: {
-        type: "problem",
-        docs: {
-          description: "Require user-visible text in Svelte templates to come from the localization catalogue.",
-        },
-        schema: [],
-        messages: {
-          hardcoded:
-            "Hard-coded text {{text}} in Svelte markup; move user-visible copy into BuiltinStrings and render via message().",
-        },
-      },
-      create(context) {
-        return {
-          SvelteText(node) {
-            if (node.parent?.type === "SvelteAttribute" || insideExemptElement(node)) return;
-            const trimmed = String(node.value ?? "").trim();
-            if (!trimmed) return;
-            // Require at least one lowercase letter so punctuation, numbers, units, and pure uppercase acronyms (e.g. VCF, IBS0, HTTPS) stay allowed.
-            if (!/[a-z]/.test(trimmed) || !/[A-Za-z]{2,}/.test(trimmed)) return;
-            context.report({
-              node,
-              messageId: "hardcoded",
-              data: { text: JSON.stringify(trimmed.slice(0, 60)) },
-            });
-          },
-        };
-      },
-    },
-  },
+  rules: { "no-hardcoded-copy": noHardcodedCopy, "no-hardcoded-svelte-text": noHardcodedSvelteText },
 };
 
 export default defineConfig([
@@ -79,6 +32,16 @@ export default defineConfig([
     files: ["src/**/*.svelte"],
     plugins: { wgse: wgsePlugin },
     rules: { "wgse/no-hardcoded-svelte-text": "error" },
+  },
+  {
+    files: ["src/**/*.ts", "src/**/*.svelte"],
+    plugins: { wgse: wgsePlugin },
+    rules: { "wgse/no-hardcoded-copy": "error" },
+  },
+  {
+    // The bar's own label is for developers; release builds leave the component out.
+    files: ["src/components/DevBuildBar.svelte"],
+    rules: { "wgse/no-hardcoded-svelte-text": "off" },
   },
   {
     files: ["tests/**/*.test.ts"],

@@ -39,7 +39,7 @@
   } = $props();
   function title(job: Pick<Job, "op" | "recipe_selector">) {
     const format = conversions.find(({ op, to }) => job.op === op && (!to || job.recipe_selector === to));
-    return format ? `${format.label} conversion` : jobTitle(job);
+    return format ? message("next.library.results.conversion", { format: format.label }) : jobTitle(job);
   }
   function summary(job: SavedResult) {
     const { metrics } = job.result ?? {};
@@ -180,7 +180,7 @@
           row.paths.has(detail.result?.outputs?.[outputIndex]?.path ?? "")
       );
       if (!selected?.receipt) {
-        if (mounted && person.id === personId) problem = "No saved file is available to reveal.";
+        if (mounted && person.id === personId) problem = message("next.library.results.noFileToReveal");
       } else {
         await api.reveal(id, selected.receipt, signal);
       }

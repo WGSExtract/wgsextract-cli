@@ -4,6 +4,7 @@ import sys
 
 import pytest
 
+from tests.cli_helpers import parse_wgsextract
 from wgsextract_cli.core.table_writer import (
     Column,
     TableWriter,
@@ -209,26 +210,22 @@ def test_chm13_microarray_exports_its_grch37_genotype_table(tmp_path, monkeypatc
 
 
 def test_microarray_format_names_formats(capsys):
-    from wgsextract_cli.cli.parser import build_parser
-
     with pytest.raises(SystemExit):
-        build_parser()[0].parse_args(["microarray", "make", "--format", "23andme_v5"])
+        parse_wgsextract("microarray", "make", "--format", "23andme_v5")
     assert "pick vendor formats with --formats" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["inspect"], None),
-        (["inspect", "--format", "parquet"], "parquet"),
-        (["qc", "coverage", "--format", "tsv"], "tsv"),
-        (["qc", "coverage", "--quick"], None),
+        (("inspect",), None),
+        (("inspect", "--format", "parquet"), "parquet"),
+        (("qc", "coverage", "--format", "tsv"), "tsv"),
+        (("qc", "coverage", "--quick"), None),
     ],
 )
 def test_info_format_is_read_before_or_after_the_subcommand(argv, expected):
-    from wgsextract_cli.cli.parser import build_parser
-
-    args = build_parser()[0].parse_args([*argv, "--input", "x.bam"])
+    args, _ = parse_wgsextract(*argv, "--input", "x.bam")
     assert args.table_format == expected
 
 

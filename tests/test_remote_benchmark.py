@@ -10,12 +10,12 @@ scripts/build_remote_test_data.sh: EBI's servers kept failing CI.
 """
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
 from pyliftover import LiftOver
 
+from tests.cli_helpers import run_cli
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli.commands.dev.benchmark.chip import (
@@ -61,6 +61,12 @@ def _run(cmd: list[str], cwd: Path) -> str:
             f"{res.stderr or ''}{res.stdout or ''}"
         )
     return str(res.stdout)
+
+
+def _run_cli(*argv: str) -> None:
+    code, stdout, stderr = run_cli(list(argv))
+    if code != 0:
+        pytest.fail(f"wgsextract {' '.join(argv)} exited {code}:\n{stderr}{stdout}")
 
 
 def _in_called_region(chrom: str, pos: str, lifter: LiftOver) -> bool:
@@ -118,11 +124,13 @@ def _score_all_exports(
 
 
 @network_options("full", False)
-def test_kit_from_hg00096_matches_its_omni_chip(tmp_path: Path) -> None:
+def test_kit_from_hg00096_matches_its_omni_chip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     samtools, bcftools = get_tool_path("samtools"), get_tool_path("bcftools")
-    cli = [sys.executable, "-m", "wgsextract_cli.main"]
     library = tmp_path / "reference"
-    _run([*cli, "data", "get", "bootstrap", "--ref", str(library)], tmp_path)
+    _run_cli("data", "get", "bootstrap", "--ref", str(library))
     # chr20 of the reference NYGC aligned to, as the library's genome.
     (library / "genomes").mkdir(exist_ok=True)
     fasta = library / "genomes" / "GRCh38_chr20.fa"
@@ -149,18 +157,15 @@ def test_kit_from_hg00096_matches_its_omni_chip(tmp_path: Path) -> None:
         newline="\n",
     )
     outdir = tmp_path / "kit"
-    _run(
-        [*cli, "--config", str(config), "microarray", "make", "--formats"]
-        + [
-            ",".join(
-                name.lower().replace("23andme_snps_api", "23andme_api")
-                for name in CONSUMER_FORMATS
-            )
-        ]
-        + ["-r", REGION_HG38, "--input", str(bam), "--ref", str(fasta)]
-        + ["--outdir", str(outdir), "--threads", "2"],
-        tmp_path,
+    formats = ",".join(
+        name.lower().replace("23andme_snps_api", "23andme_api")
+        for name in CONSUMER_FORMATS
     )
+    _run_cli(
+        "--config", str(config), "microarray", "make", "--formats", formats,
+        "-r", REGION_HG38, "--input", str(bam), "--ref", str(fasta),
+        "--outdir", str(outdir), "--threads", "2",
+    )  # fmt: skip
     # Independent chip truth, including a different-sample negative control.
     # The query has the same four-column layout as CombinedKit. Missing truth
     # and kit genotypes remain visible rather than disappearing from call rate.

@@ -10,8 +10,8 @@
     dismiss,
     accept,
     analysis = false,
-    title = analysis ? message("next.jobs.reviewDownloadRetry") : text.downloadTitle,
-    acceptLabel = analysis ? message("next.jobs.allowAnalysisDownload") : text.allowDownload,
+    title: titleProp,
+    acceptLabel: acceptLabelProp,
     note,
     busy = false,
   }: {
@@ -24,6 +24,10 @@
     note?: string;
     busy?: boolean;
   } = $props();
+  const title = $derived(titleProp ?? (analysis ? message("next.jobs.reviewDownloadRetry") : text.downloadTitle));
+  const acceptLabel = $derived(
+    acceptLabelProp ?? (analysis ? message("next.jobs.allowAnalysisDownload") : text.allowDownload)
+  );
   let dialog: HTMLDialogElement;
   let cancel: HTMLButtonElement;
   onMount(() => {

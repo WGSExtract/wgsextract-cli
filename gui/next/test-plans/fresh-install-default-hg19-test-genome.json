@@ -17,6 +17,7 @@
       "mygenomes_library": "{{workspace}}/mygenomes",
       "out_dir": "{{workspace}}/output",
       "extract_region": "20:1-250000",
+      "vcf_region": "20",
       "vcf_filter_expr": "QUAL>=0"
     },
     "options": {
@@ -37,6 +38,7 @@
       "mygenomes_library",
       "out_dir",
       "extract_region",
+      "vcf_region",
       "vcf_filter_expr"
     ],
     "required": ["trio_mother", "trio_father"],
@@ -342,7 +344,12 @@
       "route": "/next/task/variants?tool=call-variants",
       "op": "call/all",
       "dependsOn": ["inspect-bam"],
-      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}" },
+      "params": {
+        "input": "{{input.bam_path}}",
+        "ref": "{{input.ref_fasta}}",
+        "region": "{{input.vcf_region}}",
+        "ploidy": "2"
+      },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
         { "type": "heading", "name": "Find variants" },
@@ -382,7 +389,12 @@
       "route": "/next/task/variants?tool=gatk",
       "op": "call/small",
       "dependsOn": ["inspect-bam"],
-      "params": { "input": "{{input.bam_path}}", "ref": "{{input.ref_fasta}}", "caller": "gatk" },
+      "params": {
+        "input": "{{input.bam_path}}",
+        "ref": "{{input.ref_fasta}}",
+        "region": "{{input.vcf_region}}",
+        "caller": "gatk"
+      },
       "presetParams": ["caller"],
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [{ "type": "api-op", "op": "call/small", "status": "succeeded" }],

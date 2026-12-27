@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import parse_wgsextract
 from wgsextract_cli import api
-from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.commands.report import diff, hirisplex, make
 
 
@@ -18,8 +18,7 @@ def test_report_make_dispatches_to_task_module(
     params = api.ReportMakeParams(workspace=tmp_path)
 
     result = api.report.make(params)
-    parser, _ = build_parser(lazy=True)
-    args = parser.parse_args(["report", "make", "--workspace", str(tmp_path)])
+    args, _ = parse_wgsextract("report", "make", "--workspace", str(tmp_path))
     args.func(args)
 
     assert result.status == "ok"
@@ -36,9 +35,8 @@ def test_report_diff_dispatches_to_task_module(
     params = api.ReportDiffParams(before=before, after=after)
 
     result = api.report.diff(params)
-    parser, _ = build_parser(lazy=True)
-    args = parser.parse_args(
-        ["report", "diff", "--before", str(before), "--after", str(after)]
+    args, _ = parse_wgsextract(
+        "report", "diff", "--before", str(before), "--after", str(after)
     )
     args.func(args)
 
@@ -58,8 +56,7 @@ def test_report_hirisplex_dispatches_to_task_module(
     params = api.HirisPlexParams(input=source)
 
     result = api.report.hirisplex_s(params)
-    parser, _ = build_parser(lazy=True)
-    args = parser.parse_args(["report", "hirisplex-s", "--input", str(source)])
+    args, _ = parse_wgsextract("report", "hirisplex-s", "--input", str(source))
     args.func(args)
 
     assert result.status == "ok"

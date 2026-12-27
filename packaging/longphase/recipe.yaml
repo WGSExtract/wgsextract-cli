@@ -10,7 +10,7 @@ source:
   sha256: 9590355281762a951e0a0cc11efdfa772bce9bb7494d77631d98ecb071ce586b
 
 build:
-  number: 1
+  number: 2
   string: ${{ target_platform | replace('-', '') }}_wgse_${{ build_number }}
   skip:
     - not (linux and (aarch64 or x86_64))
@@ -40,7 +40,7 @@ tests:
       recipe:
         - test_options.sh
     script:
-      - bash test_options.sh
+      - bash test_options.sh "$PREFIX/bin/longphase"
 
 about:
   homepage: https://github.com/twolinin/longphase

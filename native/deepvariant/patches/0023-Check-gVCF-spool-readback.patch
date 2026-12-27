@@ -1,0 +1,193 @@
+Subject: [PATCH] Check gVCF and phasing intermediate reads (#3084, #3088)
+
+--- a/deepvariant/merge_phased_reads.cc
++++ b/deepvariant/merge_phased_reads.cc
+@@ -127,6 +127,7 @@
+
+     std::ifstream csv_file;
+     csv_file.open(filename);
++    CHECK(csv_file) << "Cannot open phased reads file " << filename;
+     std::string line;
+     bool is_first_line = true;
+     while (std::getline(csv_file, line)) {
+@@ -152,6 +153,8 @@
+           .id = id,
+       });
+     }
++    CHECK(csv_file.eof() && !csv_file.bad())
++        << "Cannot read phased reads file " << filename;
+   }
+   LOG(INFO) << "Total records loaded: " << merged_reads_.size();
+ }
+--- a/deepvariant/native/postprocess_main.cc
++++ b/deepvariant/native/postprocess_main.cc
+@@ -666,14 +666,6 @@
+           slash == std::string::npos ? "" : phased_reads.substr(0, slash + 1),
+           "phased_reads_switches.tsv");
+     }
+-    // The merge skips shards it can't read and treats a region it has no
+-    // switch status for as matching, so check both.
+-    for (const auto& shard : ExpandShards(phased_reads)) {
+-      if (!std::ifstream(shard)) {
+-        LOG(ERROR) << "Cannot read phased reads file " << shard;
+-        return 1;
+-      }
+-    }
+     int expected_switches = 0;
+     {
+       ::learning::genomics::deepvariant::Merger merger;
+@@ -709,11 +701,8 @@
+     }
+     while (reader->GetNext()) {
+       CallVariantsOutput cvo;
+-      if (!cvo.ParseFromString(reader->record())) {
+-        LOG(WARNING) << "Failed to parse CVO proto in " << path;
+-        continue;
+-      }
+-      if (!cvo.has_variant()) continue;
++      CHECK(cvo.ParseFromString(reader->record()) && cvo.has_variant())
++          << "Invalid CallVariantsOutput in " << path;
+       // As upstream: --sample_name, else the call set make_examples named in
+       // the CVOs (the reads' SM tag), so a postprocess_variants run on its
+       // own (not in-process after make_examples) names the sample too.
+@@ -753,7 +742,7 @@
+   const double homref_min_gq = absl::GetFlag(FLAGS_cnn_homref_call_min_gq);
+
+
+-  int written = 0;
++  uint64_t written = 0;
+   int refcall = 0;
+   int nocall = 0;
+   // Spool resolved contigs in order, rather than retaining the genome's
+@@ -1303,6 +1292,8 @@
+         vcf_writer.get(), gvcf_writer.get(), *ref_reader, ranges,
+         /*process_somatic=*/process_somatic);
+
++    CHECK_EQ(var_reader->records_read(), written)
++        << "Incomplete temp variant TFRecord: " << tmp_var_tfrecord;
+     std::remove(tmp_var_tfrecord.c_str());
+     LOG(INFO) << "gVCF written to " << gvcf_outfile;
+   }
+--- a/patches/tfrecord_reader_macos.cc
++++ b/patches/tfrecord_reader_macos.cc
+@@ -1,24 +1,48 @@
+ // POSIX replacement for third_party/nucleus/io/tfrecord_reader.cc.
+ // TFRecord format: [uint64_le length][uint32_le masked_crc32c(len)]
+ //                  [bytes payload][uint32_le masked_crc32c(payload)]
+-// Uncompressed only. CRC not verified (dev-speed path).
+
+ #include "third_party/nucleus/io/tfrecord_reader.h"
+
+ #include <cstdint>
+-#include <fstream>
++#include <limits>
+ #include <memory>
+ #include <mutex>
+ #include <string>
+ #include <unordered_map>
++#include <zlib.h>
++
++#include "absl/crc/crc32c.h"
++#include "absl/log/check.h"
+
+ namespace nucleus {
+
+ namespace {
+ struct TFRRImpl {
+-  std::ifstream stream;
+-  explicit TFRRImpl(const std::string& path)
+-      : stream(path, std::ios::binary) {}
++  std::string path;
++  gzFile file;
++  explicit TFRRImpl(const std::string& filename)
++      : path(filename), file(gzopen(path.c_str(), "rb")) {}
++  ~TFRRImpl() { if (file) gzclose(file); }
++
++  // gzread also handles plain files. Only a clean EOF before the next
++  // length is allowed, never a short field, missing CRC or disk read error.
++  bool ReadField(char* data, int size, uint64_t offset, bool header) {
++    const int n = gzread(file, data, size);
++    if (header && n == 0 && gzeof(file)) {
++      int error;
++      gzerror(file, &error);
++      if (error == Z_OK) return false;
++    }
++    uint32_t stored;
++    CHECK(n == size && gzread(file, &stored, sizeof(stored)) == sizeof(stored))
++        << "Cannot read TFRecord in " << path << " at offset " << offset;
++    const uint32_t crc = static_cast<uint32_t>(
++        absl::ComputeCrc32c({data, static_cast<size_t>(size)}));
++    CHECK_EQ(stored, ((crc >> 15) | (crc << 17)) + 0xa282ead8U)
++        << "Invalid TFRecord checksum in " << path << " at offset " << offset;
++    return true;
++  }
+ };
+ std::mutex mu;
+ std::unordered_map<TFRecordReader*, std::unique_ptr<TFRRImpl>> impls;
+@@ -34,7 +58,7 @@
+ std::unique_ptr<TFRecordReader> TFRecordReader::New(
+     const std::string& filename, const std::string& /*compression_type*/) {
+   auto impl = std::make_unique<TFRRImpl>(filename);
+-  if (!impl->stream.is_open()) return nullptr;
++  CHECK(impl->file) << "Cannot open TFRecord: " << filename;
+   auto r = std::unique_ptr<TFRecordReader>(new TFRecordReader());
+   {
+     std::lock_guard<std::mutex> lk(mu);
+@@ -47,18 +71,16 @@
+   std::lock_guard<std::mutex> lk(mu);
+   auto it = impls.find(this);
+   if (it == impls.end()) return false;
+-  auto& s = it->second->stream;
+-  if (!s.good()) return false;
++  auto& input = *it->second;
+
+   uint64_t length = 0;
+-  s.read(reinterpret_cast<char*>(&length), 8);
+-  if (s.gcount() != 8) return false;
+-  s.seekg(4, std::ios::cur);  // skip length CRC
++  if (!input.ReadField(reinterpret_cast<char*>(&length), sizeof(length),
++                       offset_, true)) return false;
++  CHECK_LE(length, std::numeric_limits<int>::max())
++      << "Invalid TFRecord length in " << input.path << " at offset " << offset_;
+
+   record_.resize(length);
+-  s.read(record_.data(), static_cast<std::streamsize>(length));
+-  if (static_cast<uint64_t>(s.gcount()) != length) return false;
+-  s.seekg(4, std::ios::cur);  // skip payload CRC
++  input.ReadField(record_.data(), static_cast<int>(length), offset_, false);
+
+   offset_ += 8 + 4 + length + 4;
+   return true;
+@@ -66,8 +88,7 @@
+
+ void TFRecordReader::Close() {
+   std::lock_guard<std::mutex> lk(mu);
+-  auto it = impls.find(this);
+-  if (it != impls.end()) it->second->stream.close();
++  impls.erase(this);
+ }
+
+ }  // namespace nucleus
+--- a/third_party/nucleus/io/variant_reader.cc
++++ b/third_party/nucleus/io/variant_reader.cc
+@@ -93,6 +93,7 @@
+   std::string data = internal_reader_->record();
+   std::unique_ptr<Variant> proto = std::make_unique<Variant>();
+   CHECK(proto->ParseFromString(data)) << "Failed to parse proto";
++  ++records_read_;
+   uint32_t contig_index = contig_index_map_[proto->reference_name()];
+   return {.variant = std::move(proto), .contig_map_index = contig_index};
+ }
+--- a/third_party/nucleus/io/variant_reader.h
++++ b/third_party/nucleus/io/variant_reader.h
+@@ -91,7 +91,10 @@
+   // Only valid after GetNext() has returned true.
+   IndexedVariant ReadRecord();
+
++  uint64_t records_read() const { return records_read_; }
++
+  private:
++  uint64_t records_read_ = 0;
+   std::unique_ptr<TFRecordReader> internal_reader_;
+   absl::flat_hash_map<std::string, uint32_t> contig_index_map_;
+ };

@@ -135,6 +135,32 @@ def test_arm_deepvariant_inference_floor_survives_fewer_shards_and_small_regions
     assert mitigated.resources[0].status == "OK"
 
 
+@pytest.mark.parametrize(
+    ("batch", "shards", "fits"),
+    [
+        (256, "3", False),
+        (128, "3", True),
+        (128, "4", False),
+        (64, "4", False),
+    ],
+)
+def test_3043_arm_deepvariant_batch_and_shards_both_bound_an_8_gib_run(
+    source, tmp_path, monkeypatch, batch, shards, fits
+):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(host_platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 8 * GIB)
+    estimate = resources.estimate_resources(
+        "deepvariant",
+        input_paths=[str(source)],
+        output_dir=str(tmp_path),
+        region="chr20:1-1000",
+        threads=shards,
+        inference_batch_size=batch,
+    )
+    assert (estimate.resources[0].status == "OK") is fits
+
+
 # hs38DH: GRCh38's primary contigs, then 3,341 alt/decoy/HLA contigs (one here).
 HS38_PRIMARY = {
     "chr1": 248956422, "chr2": 242193529, "chr3": 198295559, "chr4": 190214555,
@@ -1413,3 +1439,63 @@ def test_native_deepvariant_gvcf_budgets_the_whole_call_set_863(
     # 0.81 -> 0.94 GiB from chr20 to chr20+chr22: ~20 GiB for hs38DH.
     assert stage(gvcf=True) > 15 * GIB
     assert 0.74 * GIB < stage("chr20", gvcf=True) < 8 * GIB
+
+
+@pytest.mark.parametrize("version", [None, "0.4.1", "0.3.0", "unknown", "0.4.2-dev"])
+def test_native_deepvariant_gvcf_unknown_or_old_version_keeps_surcharge_3021(
+    source, tmp_path, version
+):
+    _regions, ref = _whole_genome(tmp_path)
+    estimate = resources.estimate_resources(
+        "deepvariant", input_paths=[str(source)], output_dir=str(tmp_path),
+        reference=str(ref), threads="4", inference_batch_size=256,
+        deepvariant_native=True, deepvariant_native_version=version,
+        reference_evidence=True,
+    )  # fmt: skip
+    assert estimate.resources[0].components["largest_sequential_stage"] > 15 * GIB
+
+
+@pytest.mark.parametrize("version", ["0.4.2", "0.4.3", "0.5.0", "1.0.0"])
+def test_native_deepvariant_streamed_gvcf_has_measurement_margin_3021(
+    source, tmp_path, version
+):
+    _regions, ref = _whole_genome(tmp_path)
+
+    def estimate(gvcf=True, region=None, installed=version):
+        return resources.estimate_resources(
+            "deepvariant", input_paths=[str(source)], output_dir=str(tmp_path),
+            reference=str(ref), threads="4", inference_batch_size=256,
+            deepvariant_native=True, deepvariant_native_version=installed,
+            reference_evidence=gvcf, region=region,
+        )  # fmt: skip
+
+    stage = estimate().resources[0].components["largest_sequential_stage"]
+    # The observed peak was capped, not an uncapped requirement. Leave >50%.
+    assert stage > 3990448 * 1024 * 1.5
+    assert stage + GIB < 8 * GIB
+    assert estimate(False).resources[0].components == (
+        estimate(False, installed="0.4.1").resources[0].components
+    )
+    regional = estimate(region="chr20").resources[0]
+    assert regional.components["largest_sequential_stage"] < stage
+    # Spooling changes RAM, not the existing disk allowances.
+    assert [item.components for item in estimate().resources[1:]] == [
+        item.components for item in estimate(installed="0.4.1").resources[1:]
+    ]
+
+
+@pytest.mark.parametrize("version", ["0.4.2", "0.5.0"])
+def test_native_ont_gvcf_keeps_unmeasured_surcharge_3021(source, tmp_path, version):
+    _regions, ref = _whole_genome(tmp_path)
+
+    def stage(installed):
+        estimate = resources.estimate_resources(
+            "deepvariant", input_paths=[str(source)], output_dir=str(tmp_path),
+            reference=str(ref), threads="4", inference_batch_size=256,
+            deepvariant_native=True, deepvariant_native_version=installed,
+            deepvariant_model="ONT_R104", reference_evidence=True,
+        )  # fmt: skip
+        return estimate.resources[0].components["largest_sequential_stage"]
+
+    assert stage(version) == stage("0.4.1")
+    assert stage(version) > 15 * GIB

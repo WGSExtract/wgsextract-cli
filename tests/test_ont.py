@@ -6,7 +6,6 @@ import random
 import re
 import shutil
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -16,9 +15,8 @@ from tests.fake_tool_launchers import python_tool
 from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.tool_version_cache import install_tool_version_cache
-from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.inspect.metrics import determine_sequencer
 from wgsextract_cli.commands.reads import align
 from wgsextract_cli.commands.reads.align import AlignJob
@@ -35,15 +33,7 @@ UUID = "a18d071b-8bb9-42fe-b929-1f24cfe1d052"
 @pytest.fixture(autouse=True)
 def _fast_ont_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
-    cached_lazy_parser()
-    orig_build_parser = cli_parser.build_parser
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if lazy:
-            return cached_lazy_parser()
-        return orig_build_parser(lazy=False)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.mark.parametrize(
@@ -317,9 +307,9 @@ def test_ont_realign_reports_ample_disk_space_without_a_warning(
     assert disk and all(r.levelno < logging.WARNING for r in disk)
 
 
-def _main_json(_capsys, *argv: str) -> tuple[int, dict, str]:
-    """Run the CLI with --json: its exit status, result document and log."""
-    code, out, err = run_cli_in_process([*argv, "--json"])
+def _realign_json(*options: str) -> tuple[int, dict, str]:
+    """Run reads realign --json: its exit status, result document and log."""
+    code, out, err = run_cli_in_process(["reads", "realign", *options, "--json"])
     return code, json.loads(out), err
 
 
@@ -338,10 +328,10 @@ def test_realign_states_its_host_requirement_and_refuses_what_this_computer_lack
     volumes.free[out] = 50
     # As big as a whole genome's reads.
     volumes.sizes[Path(bam).absolute()] = 100 * GIB
-    argv = ["reads", "realign", "--input", bam, "--ref", str(ref), "--outdir", str(out),
+    argv = ["--input", bam, "--ref", str(ref), "--outdir", str(out),
             "--threads", "4", "--memory", "256M"]  # fmt: skip
 
-    code, result, log = _main_json(capsys, *argv)
+    code, result, log = _realign_json(*argv)
     assert code == 1 and result["status"] == "failed"
     assert "host_requirement" in [w["code"] for w in result["warnings"]]
     need = result["details"]["host_requirement"]
@@ -359,11 +349,11 @@ def test_realign_states_its_host_requirement_and_refuses_what_this_computer_lack
 
     volumes.free[out] = 10_000
     ram(GIB)
-    code, result, _ = _main_json(capsys, *argv)
+    code, result, _ = _realign_json(*argv)
     assert code == 1
     assert "RAM, but this computer has 1.0 GiB" in result["error"]["message"]
 
-    code, result, _ = _main_json(capsys, *argv, "--no-preflight")
+    code, result, _ = _realign_json(*argv, "--no-preflight")
     assert code == 0 and (out / "ont_aligned.bam").is_file()
     assert "host_requirement" in [w["code"] for w in result["warnings"]]
 

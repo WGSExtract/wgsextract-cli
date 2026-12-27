@@ -64,7 +64,7 @@
 
   function add(path: string) {
     if (!acceptsPath(rule, path)) {
-      notice = `Choose ${rule.accepts}.`;
+      notice = message("next.tools.multiSources.choose", { accepts: rule.accepts });
       return;
     }
     const known = [...people.flatMap(({ files }) => files), ...unassigned].find((item) => item.path === path);
@@ -73,14 +73,14 @@
       library?.people.some(({ files }) => files.some((file) => (file.location ?? file.path) === path)) &&
       rule.formats.length
     ) {
-      notice = "This Library file is not ready or compatible. Choose another file.";
+      notice = message("next.tools.multiSources.notReady");
       return;
     }
     const next = addSources(rule, selected, [known ?? { path, name: path.split(/[/\\]/).at(-1) || path }]);
     if (next.length === selected.length) {
       notice = selected.some((entry) => entry.path === path)
-        ? "That file is already selected."
-        : "Use the Library row to change the selection for this person.";
+        ? message("next.tools.multiSources.alreadySelected")
+        : message("next.tools.multiSources.useLibraryRow");
     } else update(next);
   }
 </script>
@@ -311,7 +311,9 @@
         label={rule.folders
           ? message("next.ui.tools.multiSources.file-or-folder")
           : message("next.ui.tools.multiSources.input-file")}
-        buttonText={rule.folders ? "Add a file or folder…" : "Add a file…"}
+        buttonText={rule.folders
+          ? message("next.tools.multiSources.addFileOrFolder")
+          : message("next.tools.multiSources.addFile")}
         allowLibrary={false}
         mode={rule.folders ? "file-or-folder" : "file"}
         formats={rule.formats}

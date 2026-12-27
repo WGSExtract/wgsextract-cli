@@ -30,6 +30,7 @@ from wgsextract_cli.core.dependency_checks import get_tool_version, verify_depen
 from wgsextract_cli.core.gatk_engines import (
     gatk_invocation,
     parse_gatk_version,
+    record_rgatk_certification,
     resolve_gatk_tool,
     rgatk_thread_args,
 )
@@ -517,6 +518,8 @@ def _run_gatk(
         reads = ["-I", java_local_path(gatk_input)]
         if read_index and gatk_input == input_file:
             reads += ["--read-index", java_local_path(read_index)]
+        if is_rgatk:
+            record_rgatk_certification()
         if shards:
             with tempfile.TemporaryDirectory(
                 dir=configured_temp_directory() or outdir, prefix=".wgse_gatk_scatter_"

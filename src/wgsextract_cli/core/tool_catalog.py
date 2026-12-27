@@ -72,6 +72,11 @@ OPTIONAL_TOOLS = [
     "granite",
 ]
 
+RGATK_EXPERIMENTAL = (
+    "rgatk is Experimental. WGS Extract has not yet verified that its whole-genome "
+    "results match Java GATK."
+)
+
 # Optional tools users install themselves (no Pixi environment): how to.
 INSTALL_HINTS = {
     "bonefish": "Install with 'wgsextract tools get bonefish' (Linux x64/ARM64 "
@@ -107,7 +112,7 @@ INSTALL_HINTS = {
     "'pip install granite-suite' and put granite on PATH, or set "
     "granite_executable in config.toml / pass qc vcf --engine granite --granite-path). "
     "Optional, used by qc vcf --engine granite.",
-    "rgatk": "rgatk is a fast, Java-free Rust replacement for the GATK/Picard "
+    "rgatk": f"{RGATK_EXPERIMENTAL} This Java-free Rust tool implements the GATK/Picard "
     "tools WGS Extract uses (MarkDuplicates, HaplotypeCaller, GenotypeGVCFs), "
     "licensed under GPL-3.0-or-later. Install with 'wgsextract tools get "
     "rgatk', or download a release from https://github.com/teepean/rgatk/releases "

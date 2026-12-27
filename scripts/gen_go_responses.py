@@ -48,6 +48,12 @@ JOBS = {
         "CoverageBandRow",
         "CoverageBands",
         "CoverageOutcome",
+        "LibraryScanFile",
+        "LibraryScanProposal",
+        "LibraryScanLimited",
+        "LibraryScanResult",
+        "LibraryScanProgress",
+        "LibraryImportItem",
     )
 } | {"Job": "JobView", "LibrarySex": "SexEvidence"}
 
@@ -93,6 +99,7 @@ SERVER = {
         "JobHistoryRemoved",
         "LibrarySuggestionEvidence",
         "LibrarySuggestion",
+        "LibraryQuickScan",
         "LibraryDeepScan",
         "LibraryImportResult",
     )
@@ -119,13 +126,6 @@ PENDING_MODELS = {
     "Diagnostic",
     "DownloadRerun",
     "Estimate",
-    "LibraryImportItem",
-    "LibraryQuickScan",
-    "LibraryScanFile",
-    "LibraryScanLimited",
-    "LibraryScanProgress",
-    "LibraryScanProposal",
-    "LibraryScanResult",
     "OfflineRerun",
     "PublicDownloadTarget",
     "RepairTarget",
@@ -151,25 +151,43 @@ ALPHABETICAL_MODELS = {
     ("jobs", "WorkingCopyView"),
     ("jobs", "WorkingCopies"),
     ("jobs", "WorkingCopyRemoved"),
+    ("jobs", "LibraryScanFile"),
+    ("jobs", "LibraryScanProposal"),
+    ("jobs", "LibraryScanLimited"),
+    ("jobs", "LibraryScanResult"),
+    ("jobs", "LibraryScanProgress"),
+    ("jobs", "LibraryImportItem"),
     ("library", "LibraryAvatarRemoval"),
     ("server", "Index"),
     ("server", "ErrorDetail"),
     ("server", "Error"),
     ("server", "LibrarySuggestionEvidence"),
     ("server", "LibrarySuggestion"),
+    ("server", "LibraryQuickScan"),
     ("server", "LibraryDeepScan"),
     ("server", "LibraryImportResult"),
 }
 # Suggestion validation decodes JSON numbers as float64. Keep that representation
 # even for integer-valued fields, preserving large values and negative zero.
 # Capabilities uses the same validated-map representation for nullable integers;
-# working-copy inventory retains it for byte counts.
+# working-copy inventory retains it for byte counts, and folder scans for IDs,
+# sizes and counts.
 FLOAT64_INTEGER_FIELDS = {
     ("WorkingCopyView", "bytes"),
     ("DiskEstimate", "estimated_bytes"),
     ("DiskEstimate", "available_bytes"),
     ("Capabilities", "logical_cpus"),
     ("Capabilities", "memory_bytes"),
+    ("LibraryScanFile", "id"),
+    ("LibraryScanFile", "size"),
+    ("LibraryScanProposal", "lab_count"),
+    ("LibraryScanProposal", "generated_count"),
+    ("LibraryScanLimited", "limit"),
+    ("LibraryScanResult", "skipped_links"),
+    ("LibraryQuickScan", "skipped_links"),
+    ("LibraryScanProgress", "folders"),
+    ("LibraryScanProgress", "entries"),
+    ("LibraryScanProgress", "files"),
     ("LibrarySuggestion", "compared"),
     ("LibrarySuggestionEvidence", "shared_sites"),
     ("LibrarySuggestionEvidence", "chromosomes"),
@@ -184,6 +202,11 @@ EXTERNAL_REFERENCES = {
         "JobDetail": "jobs.JobDetail",
         "OnlineOnlyDisclosure": "jobs.OnlineOnlyDisclosure",
         "LibraryRootDiagnostic": "library.LibraryRootDiagnostic",
+        "LibraryScanProposal": "jobs.LibraryScanProposal",
+        "LibraryScanLimited": "jobs.LibraryScanLimited",
+        "LibraryScanResult": "jobs.LibraryScanResult",
+        "LibraryScanProgress": "jobs.LibraryScanProgress",
+        "LibraryImportItem": "jobs.LibraryImportItem",
     },
 }
 
@@ -206,6 +229,9 @@ INT64_FIELDS = {
 POINTER_FIELDS = {
     ("CoverageOutcome", "bands_unavailable"),
     ("CoverageOutcome", "summary"),
+    ("LibraryScanFile", "online_only"),
+    ("LibraryScanProposal", "existing"),
+    ("LibraryScanProposal", "existing_person_id"),
     ("OperationDescription", "destructive"),
     ("OperationDescription", "destructive_allowed"),
     ("BrowseEntry", "size_bytes"),
@@ -457,35 +483,6 @@ def render(defs: dict[str, Any], names: dict[str, str], package: str) -> str:
                 if prop != {"$ref": "#/$defs/CoverageSummary"}:
                     raise ValueError("Expected CoverageOutcome summary reference")
                 typ = go_type(prop, outcome_references)
-            elif (
-                package == "server"
-                and name == "LibraryDeepScan"
-                and key
-                in {
-                    "plan",
-                    "progress",
-                }
-            ):
-                # The streaming protocol preserves unknown nested keys. A
-                # present but empty plan is distinct from an absent plan.
-                ref = {"plan": "LibraryScanResult", "progress": "LibraryScanProgress"}[
-                    key
-                ]
-                if prop != {"$ref": f"#/$defs/{ref}"}:
-                    raise ValueError(f"Expected LibraryDeepScan {key} reference")
-                typ = "*map[string]any" if key == "plan" else "map[string]any"
-            elif (
-                package == "server"
-                and name == "LibraryImportResult"
-                and key == "imported"
-            ):
-                # The helper is decoded as an object, not as a validated item list.
-                if prop != {
-                    "type": "array",
-                    "items": {"$ref": "#/$defs/LibraryImportItem"},
-                }:
-                    raise ValueError("Expected LibraryImportResult item reference")
-                typ = "any"
             else:
                 typ = go_type(
                     prop, outcome_references if outcome_nested else references

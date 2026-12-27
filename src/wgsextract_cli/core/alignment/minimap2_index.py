@@ -32,6 +32,7 @@ from wgsextract_cli.core.native_aligners import NativeAligner
 from wgsextract_cli.core.operation_signals import cancel_event, checkpoint
 from wgsextract_cli.core.ref_library.download_manifest import (
     DigestCacheKey,
+    cached_file_sha256,
     digest_cache_key,
     file_digest,
 )
@@ -130,8 +131,11 @@ def _uint(stream: BinaryIO, size: int) -> int:
     return int.from_bytes(_read(stream, 4, size), "little")
 
 
-def _digest(path: Path) -> str:
+def _digest(path: Path, *, shared: bool = False) -> str:
+    """``shared`` may reuse this run's digest of bytes proven unchanged since."""
     try:
+        if shared:
+            return cached_file_sha256(path, cancel_event(), watched_only=True)
         return file_digest(path, cancel_event())[0]
     except DownloadCancelled:
         checkpoint()
@@ -400,7 +404,8 @@ def _load(
         )
     _inspect(index, preset, read_fai_lengths(ref), size, full=full)
     if full:
-        if _digest(ref) != reference_digest:
+        # Opening a reference on a watched drive usually hashed it already.
+        if _digest(ref, shared=not force) != reference_digest:
             raise ValueError("reference checksum changed")
         if _digest(index) != index_digest:
             raise ValueError("index checksum changed")

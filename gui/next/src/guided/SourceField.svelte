@@ -22,7 +22,7 @@
     accepts,
     acceptsFile,
     hint,
-    label = "Made from",
+    label: labelProp,
     manualHref,
     regionLabel,
     unavailable,
@@ -45,6 +45,7 @@
     children?: Snippet;
     caveat?: string;
   } = $props();
+  const label = $derived(labelProp ?? message("next.context.madeFrom"));
   const labelId = $props.id();
   const { remote } = desktopLocation();
   const catalog = useLibraryCatalog();

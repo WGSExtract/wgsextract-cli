@@ -239,12 +239,12 @@ export function peopleFor(rule: SourceRule, library?: Library): PeopleSourceRow[
       rule.indexedReads && person.files.every(({ tag }) => ["RAW", "KIT"].includes(tag.toUpperCase()));
     const reasonIsAbsence = !person.files.length || (!needsIndex && !onlyMicroarray);
     const reason = !person.files.length
-      ? "No files in the Library."
+      ? message("next.batch.noFiles")
       : needsIndex
-        ? "Create an index for this person’s BAM or CRAM first."
+        ? message("next.batch.needsIndex")
         : onlyMicroarray
-          ? "Only microarray files. Relatedness needs a genome, VCF or sketch."
-          : `No compatible file. This tool needs ${rule.accepts}.`;
+          ? message("next.tools.multiSources.onlyMicroarray")
+          : message("next.tools.multiSources.noCompatible", { accepts: rule.accepts });
     return { person, files, reason, reasonIsAbsence };
   });
 }

@@ -48,7 +48,7 @@
             <dd>{duration(elapsed)}</dd>
           </div>{/if}
         {#if showStatusTime && job.finished}<div>
-            <dt>{job.status === "succeeded" ? "Made" : "Ended"}</dt>
+            <dt>{message(job.status === "succeeded" ? "next.jobs.result.made" : "next.jobs.result.ended")}</dt>
             <dd><time datetime={job.finished}>{time(job.finished, true)}</time></dd>
           </div>{/if}
       </dl>

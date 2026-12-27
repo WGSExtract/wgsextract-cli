@@ -236,8 +236,6 @@ def test_bins_real_samtools_default_filters_and_region(
             tmp_path_factory, "default_filters_v1", lines, tmp_path / "tiny.bam"
         )
     args = [
-        "qc",
-        "coverage",
         "--bins",
         "--input",
         bam,
@@ -250,7 +248,7 @@ def test_bins_real_samtools_default_filters_and_region(
         args += ["--region", region]
     if reference:
         args += ["--ref", str(reference)]
-    run_wgsextract(*args)
+    run_wgsextract("qc", "coverage", *args)
     rows = _saved_bins(tmp_path / "o")
     y = rows[0]
     assert [int(y[f"Depth {b} bases"]) for b in ("0", "1-3", "4-7", "8+")] == (
@@ -283,8 +281,6 @@ def test_cram_bins_require_a_usable_explicit_reference(
     )
     monkeypatch.setattr(bins, "popen", launch)
     args = [
-        "qc",
-        "coverage",
         "--bins",
         "--input",
         str(cram),
@@ -296,7 +292,7 @@ def test_cram_bins_require_a_usable_explicit_reference(
         empty_library.mkdir()
         args += ["--ref", str(empty_library)]
     with pytest.raises(WGSExtractError, match="--ref required"):
-        run_wgsextract(*args)
+        run_wgsextract("qc", "coverage", *args)
     launch.assert_not_called()
 
 
@@ -369,10 +365,10 @@ def test_with_bins_shows_the_bins_table_and_reuses_both_reports(
                 f"p{position}_{read}\t0\tchrY\t{position}\t60\t1M\t*\t0\t0\tA\tI"
             )
     bam = _write_alignment(lines, tmp_path / "tiny.bam", index=True)
-    args = ["qc", "coverage", "--with-bins", "--input", bam]
+    args = ["--with-bins", "--input", bam]
     args += ["--outdir", str(tmp_path / "o")]
 
-    run_wgsextract(*args)
+    run_wgsextract("qc", "coverage", *args)
     first = capsys.readouterr().out
     # The bins table is the report (the v4 Detailed Coverage window); the
     # chromosome table is cached for `inspect --detailed`.
@@ -393,7 +389,7 @@ def test_with_bins_shows_the_bins_table_and_reuses_both_reports(
     monkeypatch.setattr(
         bins, "popen", Mock(side_effect=AssertionError("bins must be reused"))
     )
-    run_wgsextract(*args)
+    run_wgsextract("qc", "coverage", *args)
     assert capsys.readouterr().out == first
 
 

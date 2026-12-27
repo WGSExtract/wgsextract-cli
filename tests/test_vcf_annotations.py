@@ -623,6 +623,7 @@ def test_chain_annotate_resumes_migrated_journal_outside_configured_roots(
     from wgsextract_cli.commands.annotate import chain
     from wgsextract_cli.core import containers, steps
     from wgsextract_cli.core.command_migration import RENAMED_COMMANDS, migrate_paths
+    from wgsextract_cli.core.utils import run_command
 
     library = tmp_path / "lib" / "downloads"
     library.mkdir(parents=True)
@@ -644,7 +645,6 @@ def test_chain_annotate_resumes_migrated_journal_outside_configured_roots(
     retired = next(
         old for old, new in RENAMED_COMMANDS.items() if new == "annotate chain"
     )
-    run_command = chain.run_command
     launched = []
     interrupt = True
 
@@ -656,7 +656,7 @@ def test_chain_annotate_resumes_migrated_journal_outside_configured_roots(
                 raise KeyboardInterrupt
         return run_command(command, **kwargs)
 
-    monkeypatch.setattr(chain, "run_command", run_child)
+    monkeypatch.setattr("wgsextract_cli.core.child_command.run_command", run_child)
     with monkeypatch.context() as legacy:
         legacy.setattr(AnnotateChainParams, "COMMAND", retired)
         with pytest.raises(KeyboardInterrupt):
@@ -724,7 +724,7 @@ def test_chain_step_without_its_output_fails_and_keeps_intermediates(tmp_path):
         patch.object(chain, "verify_dependencies"),
         patch.object(chain, "get_tool_path", return_value="bcftools"),
         patch.object(chain, "ReferenceLibrary", Lib),
-        patch.object(chain, "run_command", side_effect=silent_step),
+        patch("wgsextract_cli.core.child_command.run_command", silent_step),
         pytest.raises(WGSExtractError, match="'clinvar' did not produce"),
     ):
         run_wgsextract("annotate", "chain", "--input", str(input_vcf),

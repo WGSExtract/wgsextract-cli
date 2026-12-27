@@ -207,7 +207,7 @@ individual PR's overrun.
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
 | App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
-| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; changed Python or New UI test targets must pass on head and at least one must fail on the parent | ~1 warm for Python replay; longer when New UI install/Chromium runs; no replay on drafts, exemptions or groups |
+| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; changed Python, New UI, desktop app or Go daemon test targets must pass on head and at least one must fail on the parent | ~1 warm for Python replay; longer when New UI install/Chromium runs; no replay on drafts, exemptions or groups |
 
 The `.github/**` lint lane also runs locked, offline zizmor; justify audit-specific inline ignores with a reason, and keep shared exceptions in `.github/zizmor.yml`.
 
@@ -288,8 +288,9 @@ contributor's branch.
 
 Ready PRs closing a `bug`-labelled issue in this repository must add or change a
 supported test (pytest under `tests/`, a New UI unit/browser test directly
-under `gui/next/tests/`, or a desktop app `*.test.mjs` test directly under
-`gui/app/tests/`) that **fails** on the parent and **passes** on the PR
+under `gui/next/tests/`, a desktop app `*.test.mjs` test directly under
+`gui/app/tests/`, or a Go daemon `Test…` function in `daemon/**/*_test.go`) that
+**fails** on the parent and **passes** on the PR
 head, or have an owner-approved exemption. This hosted check contributes to both
 `ready-gate` and `required`. A head-only writer certificate cannot substitute for
 it.
@@ -312,10 +313,10 @@ it.
   New UI targets (`*.test.*` and `*.browser.mjs`) directly under
   `gui/next/tests/`, and changed desktop app targets (`*.test.mjs`, matching
   `gui/app/scripts/run-node-tests.mjs`) directly under `gui/app/tests/` (up to
-  50 targets per suite), so CI skips Pixi setup for New UI-only fixes, enables
-  Pixi for Python or `gui/app` targets (because `gui/app` builds generate
-  server transport contracts with CLI Python), skips Node/GUI setup for
-  Python-only fixes, and restores the Chromium cache only when a
+  50 targets per suite) and Go daemon `*_test.go` files, so CI skips Pixi setup for New UI-only fixes, enables
+  Pixi for Python, `gui/app` or Go targets (because `gui/app` builds generate
+  server transport contracts with CLI Python, and Go daemon tests start the
+  CLI), skips Node/GUI and Go setup for Python-only fixes, and restores the Chromium cache only when a
   `.browser.mjs` file changes.
   - **Python (`tests/`):** AST diff hunks map changes to pytest targets.
     Executable module-level changes can select a whole module; imports,
@@ -355,12 +356,29 @@ it.
     `--test-name-pattern`, and isolates `LOCALAPPDATA`/`XDG_DATA_HOME`.
     Desktop app and New UI unit replay use the head's Node runtime flags on
     both sides, from the normal runners' `gui/app/scripts/node-test-runtime.json`.
+  - **Go daemon (`daemon/**/*_test.go`, #3047):** runs only when the Python and
+    GUI tests ran normally without giving a red. It never runs after one of them
+    fails on head, or after their parent run crashes or times out. `scripts/ci_bugfix_go_cases.go` picks the added or edited `Test…`
+    functions by comparing tokens, so comments, formatting, renames and moves
+    within a package don't count. Editing or removing an existing helper, type,
+    variable or constant selects every test in that file. Each package runs with
+    `go test -json` in disposable head and parent worktrees. `testdata/` and the
+    test-only `daemon/internal/testhome` package are replayed with the tests, so
+    a change in them can't pass for the fix. A red needs a test, or its failing
+    subtest, that failed on the parent and passes on head, in a test binary that
+    ran to the end. If a build error, a timeout, `os.Exit` or any panic stops the
+    binary, no failure in that package counts. To prove a panic fix, recover the
+    panic in the test and report it with `t.Fatal`. A test that calls a name the fix adds stops its whole package from
+    building on the parent, so test through an existing function. Files that
+    don't build on Linux (for example `_windows_test.go`) can't supply a red.
   After running the selected tests on head, the job overlays head's `tests/`,
   `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree,
   commits them there so that a test comparing its checkout with `HEAD` sees a
   clean tree on both sides, and reruns the same targets, with a shared 120 s test budget per side (across
   Python, New UI unit, desktop app and New UI browser invocations; dependency
-  setup has a separate 180 s timeout per command) and a 15-minute job timeout.
+  setup has a separate 180 s timeout per command). Go daemon tests have their
+  own 120 s per side, after a compile step under the setup timeout. The job
+  times out after 20 minutes.
   Policy code comes from the merge commit's base when it supports the required
   interface. The PR copy only bootstraps the rollout from the advisory base.
 - **Verdict:** `red-green` requires a passing head run and a matching test
@@ -371,12 +389,12 @@ it.
   declarations (such as dynamically named top-level tests, `describe`/`it`
   wrappers, or edits outside static top-level `test(...)` calls) do not pass.
   When a fix only edits an unresolved test shape or an unsupported test suite
-  (for example Go daemon, Rust/Tauri or Windows installer tests), add a
-  qualifying Python, New UI or `gui/app/tests/*.test.mjs` regression test or
-  request an exemption. Test-only, docs-only and native-only fixes with no
+  (for example Rust/Tauri, native C, `gui/tools/tests/` or Windows installer
+  tests), add a qualifying Python, New UI, `gui/app/tests/*.test.mjs` or Go
+  daemon regression test or request an exemption. Test-only, docs-only and native-only fixes with no
   qualifying regression test, as well as timeouts and infrastructure errors
   without qualifying evidence, also block readiness.
-- **Exemption:** for an unsupported test harness (such as Go daemon, Rust/Tauri
+- **Exemption:** for an unsupported test harness (such as Rust/Tauri
   or native-only fixes), unresolved dynamic tests that cannot be written as a
   supported regression case, unsupported-runner or otherwise untestable fixes,
   put `No-regression-test: <reason>` in the PR body and have the
@@ -861,7 +879,10 @@ pushed branch checkout, replace `just certify` above with
 outside the branch checkout and pass `--remote-config` with its path.
 
 The controller holds one host lock, posts a separate status for each build,
-then runs the selected native tests with `--prepared-only`. The native
+then runs the selected native tests with `--prepared-only`. If a build is
+refused, only its own hosted job stays: the controller goes on to the next
+build and the native tests, then exits with an error naming the builds it
+didn't certify. It stops at once if the PR's head or base moved. The native
 `local-ci/macos-arm64` status links to the exact base and head comparison
 that selected those tests. A changed base, a missing link or a report with
 no executed tests leaves the native lane hosted. A build status cannot
@@ -872,7 +893,8 @@ Use a registered alias instead of the platform to select one Mac. Set its
 The worker needs `agent-coord`, Pixi, Python 3.11+ and Xcode command line
 tools. Supply rustup and its `cargo` and `rustc` proxies together in
 `$CARGO_HOME/bin` (default `~/.cargo/bin`) or one directory on the worker's
-SSH `PATH`. Put Node 24 and npm together in a directory on
+SSH `PATH`. Homebrew's `rustup` also works, even when `cargo` on the `PATH`
+comes from its separate `rust` formula. Put Node 24 and npm together in a directory on
 that `PATH`; the runner looks past newer Node versions in Pixi. Supply Go
 matching `daemon/go.mod` and gofmt. GUI setup exposes only those two tools
 from their installation to the fresh shell, even when Go shares a directory
@@ -885,7 +907,8 @@ whole affected workflow** on the same SHA (`gh run rerun RUN_ID`), including
 the verifier. Rerunning only failed jobs can reuse the old routing decision.
 Wait for the replacement run and the ordinary `required` and ready checks.
 
-The worker runs the workflow's shell steps in a fresh clone, substitutes
+The worker runs the workflow's shell steps in a fresh checkout holding, like
+the hosted one, a single commit and no tags. It substitutes
 the macOS matrix values and hashes the files the job would upload. Nothing
 is released. The controller posts `local-ci/macos/<workflow>/<job>` on the
 exact head. Its description gives the first 24 characters of the SSH alias,
@@ -952,10 +975,75 @@ checks rather than provisioning or retrying for that head. Use
 A persistent native VM can be a registered SSH host just like a physical
 machine; it is **not** an Install Lab clean-install guest. Keep its checkout,
 prepared inputs and SSH identity separate from disposable Lab clones. Start
-and stop it through a private launcher holding a host resource lease for its
-whole lifetime. On macOS, share the
-[Install Lab VM lock](install_testing.md#local-vms-on-owned-hosts) and use guest
-shutdown before releasing it: `tart stop` can lose recent writes, including
+and stop it with `scripts/ci_certify_vm.py`, run on the machine that hosts the
+VM. It holds a resource lease and a VM lock until the guest has stopped, waits
+for SSH, runs your command, then shuts the guest down from inside.
+
+Add the guest to the private file that lists its `[[certification.hosts]]`
+entry. Nothing about a machine belongs in the repository:
+
+```toml
+[[certification.vms]]            # a macOS guest in Tart
+alias = "mac-host"               # the same alias as its certification host
+driver = "tart"
+vm = "my-certification-vm"
+cores = 4
+mem = "24G"                      # host lease; larger than the guest's RAM
+
+[[certification.vms]]            # any other guest, such as Windows under KVM
+alias = "windows-host"
+driver = "command"
+start = ["/path/to/start-guest"]
+lock = "windows-vm"              # shared with anyone else who uses this VM
+cores = 8
+mem = "20G"
+```
+
+```sh
+python scripts/ci_certify_vm.py check mac-host --remote-config /path/to/config.toml
+python scripts/ci_certify_vm.py run mac-host --remote-config /path/to/config.toml --dry-run
+python scripts/ci_certify_vm.py run mac-host --remote-config /path/to/config.toml -- \
+  just certify --remote mac-host --remote-config /path/to/config.toml \
+  --platform-only --prepared-only
+```
+
+`check` never starts the guest. It exits 0 when the guest could start now, 75
+when the host is busy, and 1 when the setup needs a fix, such as a Tart guest
+too small for its certification lease. `run` without a command holds the guest
+for setup work until Ctrl-C or SIGTERM. Otherwise `run` returns the command's
+exit status, or 3 if the command passed but the guest had to be stopped by
+force. The guest's boot output is in `out/certify/vm/<alias>.log`.
+
+The launcher installs and changes nothing on the host. Its owner does this once:
+
+- Install `agent-coord`, OpenSSH and, for Tart guests, Tart. Create the guest.
+- Give the SSH alias a key login that needs no prompt, and record the guest's
+  host key. Tart can give a guest a new address, so look it up on each
+  connection. Keep the `&&`: without an address, `nc` would connect to the Mac
+  itself.
+
+  ```text
+  Host mac-host
+    User admin
+    HostKeyAlias mac-host
+    ProxyCommand sh -c 'ip=$(tart ip my-certification-vm) && exec nc "$ip" 22'
+  ```
+
+- On macOS and Linux guests, let the SSH user shut down without a password. A
+  macOS sudoers rule is `admin ALL=(root) NOPASSWD: /sbin/shutdown -h now`; on
+  Linux allow `systemctl poweroff`. Windows needs an account that may run
+  `shutdown /s`.
+- Give a Tart guest room for its certification lease (14 GB by default on macOS),
+  its coordinator's reserve and macOS itself. While it is stopped, run for
+  example `tart set my-certification-vm --memory 20480`, or set a smaller `mem`
+  on its `[[certification.hosts]]` entry.
+- For the `command` driver, `start` must run the VM in the foreground until it
+  shuts down. Don't use QEMU's `-daemonize`; end a wrapper script with
+  `exec qemu-system-x86_64 ...`.
+
+All macOS guests share the
+[Install Lab VM lock](install_testing.md#local-vms-on-owned-hosts). The guest is
+shut down from inside because `tart stop` can lose recent writes, including
 setup receipts and remote cleanup acknowledgements.
 
 Size the host lease above the guest's assigned RAM to cover QEMU/Tart overhead
@@ -1161,6 +1249,16 @@ live in `tests/test_server_queries.py`. Other paths with declared readers
   `.git-blame-ignore-revs`, `justfile`): the tests that read them. The
   developer setup workflow (`dev_setup.yml`) covers `justfile` and pre-commit.
 
+A test or module that runs the CLI depends on the command groups it names, not
+on every command, when the selector can read the group (#2606). Write the group
+as a literal first argument, as in `run_wgsextract("reads", *args)`; a group
+held in a variable selects the tests for all commands. Production code that
+starts one group in a child process calls
+`run_child_command("annotate", args)` in `core/child_command.py`. That helper
+builds and runs the command itself, so later changes to `args` can't start
+another group. The selector checks its exact source and falls back to all
+commands if it changes; update `_is_verified_child_command` with it.
+
 On ready PRs a broad fallback means the fast tier
 plus known affected tests; diagnostic and local certification selection can
 still request the full suite. Eager package
@@ -1323,7 +1421,10 @@ On top of the selection, `scripts/ci_test_cache.py` (#915, Bazel-style test
 result cache) skips a PR's test files whose **exact dependency hash** already
 passed. A test file's hash covers:
 
-- every tracked file whose change would make `select_tests` pick it (its
+- every tracked non-Python file, hashed once for all tests. This includes
+  Markdown such as `docs/installation.md` and files read through paths a
+  test builds at runtime, even when the selector cannot identify the reader;
+- every tracked Python file whose change would make `select_tests` pick it (its
   import closure, conftest dependencies and declared file inputs, evaluated
   one file at a time with the selector itself);
 - every file whose change makes the selector fall back to `all` (`pixi.lock`,
@@ -2055,6 +2156,10 @@ than creating additional partial environment sets.
 Release verification installs its immutable tag's environment without caching;
 an unpublished old tag can predate today's local CI helper actions, so Pixi
 comes from the run's own commit before the tag is checked out.
+
+In `windows_arm64.yml`, `native-tests` runs the shared Python tests once per run,
+including package rebuilds and manual qualification. The `qualify` matrix only builds
+and checks its own recipe; until #2292 each of its 16 jobs repeated those tests.
 
 The desktop app's workflows and the Copilot setup install its toolchain through
 `.github/actions/setup-gui`: Node and `npm ci`, and on request Rust, Tauri's

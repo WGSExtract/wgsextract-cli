@@ -47,8 +47,10 @@
       "dependsOn": ["exact-coverage-bins"],
       "params": {
         "input": "{{input.bam_path}}",
+        "region": "unmapped",
         "fastq": true
       },
+      "presetParams": ["region"],
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [
         { "type": "heading", "name": "Extract part of a genome" },
@@ -64,7 +66,8 @@
       "op": "qc/fastqc",
       "dependsOn": ["unmapped-with-fastqs"],
       "params": {
-        "input": "{{input.fastq_r1}}"
+        "input": "{{input.fastq_r1}}",
+        "outdir": "{{input.out_dir}}"
       },
       "actions": [{ "type": "check-inputs" }, { "type": "submit-task" }],
       "assertions": [

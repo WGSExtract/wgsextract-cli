@@ -156,7 +156,16 @@ def _on(*contigs: str) -> set[str]:
 
 
 def _extract(cmd: str, bam: str, outdir: Path, *extra: str) -> None:
-    fast_run_wgsextract(*cmd.split(), "--input", bam, "--outdir", str(outdir), *extra)
+    group, *rest = cmd.split()
+    args = (*rest, "--input", bam, "--outdir", str(outdir), *extra)
+    # Literal groups let test selection see which commands this file runs.
+    if group == "reads":
+        fast_run_wgsextract("reads", *args)
+    elif group == "call":
+        fast_run_wgsextract("call", *args)
+    else:
+        assert group == "consensus"
+        fast_run_wgsextract("consensus", *args)
 
 
 @pytest.mark.parametrize(

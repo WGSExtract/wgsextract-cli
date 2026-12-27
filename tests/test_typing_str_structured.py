@@ -513,10 +513,8 @@ pathlib.Path(prefix + ".vcf").write_text("##fileformat=VCFv4.2\\n")
         },
     )
     out = tmp_path / "results"
-    base = [
-        "health", "repeats", *sample, "-o", str(out), "--catalog", str(catalog),
-    ]  # fmt: skip
-    main(base)
+    base = [*sample, "-o", str(out), "--catalog", str(catalog)]
+    main(["health", "repeats", *base])
     original_manifest = _manifest(out)
     uncalled = next(
         row
@@ -532,7 +530,7 @@ pathlib.Path(prefix + ".vcf").write_text("##fileformat=VCFv4.2\\n")
     original_contents = original_tsv.read_text(encoding="utf-8")
     opts = [*base, "--loci", "FMR1, HTT,FMR1,DMPK,RFC1"]
     capsys.readouterr()
-    main([*opts, "--json"])
+    main(["health", "repeats", *opts, "--json"])
     tsv_manifest = json.loads(capsys.readouterr().out)
     native = json.loads(
         _output(tsv_manifest, "expansionhunter_report").read_text(encoding="utf-8")
@@ -581,7 +579,7 @@ pathlib.Path(prefix + ".vcf").write_text("##fileformat=VCFv4.2\\n")
     capsys.readouterr()
     parquet_out = tmp_path / "parquet"
     parquet_opts = [str(parquet_out) if item == str(out) else item for item in opts]
-    main([*parquet_opts, "--format", "parquet", "--json"])
+    main(["health", "repeats", *parquet_opts, "--format", "parquet", "--json"])
     result = json.loads(capsys.readouterr().out)
     assert (
         result["details"]

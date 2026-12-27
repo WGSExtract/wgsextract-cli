@@ -3,15 +3,15 @@
   import { learnHref } from "../routes/learn/routes.ts";
 
   let { metrics, kit = false }: { metrics?: Record<string, unknown>; kit?: boolean } = $props();
-  const states = {
-    callable_reference: "Callable reference",
-    low_quality_reference: "Low-quality reference",
-    uncovered: "Uncovered",
-    filtered: "Filtered",
-    no_call: "No call",
-    not_assessed: "Not assessed",
-    variant: "Variant",
-  };
+  const states = $derived({
+    callable_reference: message("next.ui.guided.ancestryEvidence.state-callable-reference"),
+    low_quality_reference: message("next.ui.guided.ancestryEvidence.state-low-quality-reference"),
+    uncovered: message("next.ui.guided.ancestryEvidence.state-uncovered"),
+    filtered: message("next.ui.guided.ancestryEvidence.state-filtered"),
+    no_call: message("next.ui.guided.ancestryEvidence.state-no-call"),
+    not_assessed: message("next.ui.guided.ancestryEvidence.state-not-assessed"),
+    variant: message("next.ui.guided.ancestryEvidence.state-variant"),
+  });
   const counts = $derived(
     Object.entries(states).flatMap(([state, label]) => {
       const count = metrics?.[`ancestry_missing_sites_${state}`];

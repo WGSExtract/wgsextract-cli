@@ -13,6 +13,7 @@ from typing import NamedTuple
 from scripts._ci_select_ast import _runtime_nodes
 from scripts._ci_select_cli_groups import _verify_imported_wrapper_calls
 from scripts._ci_select_constants import (
+    CHILD_COMMAND,
     CLI_BOUNDARY,
     CLI_HELPERS,
     CLI_MAIN,
@@ -23,6 +24,7 @@ from scripts._ci_select_constants import (
     FileScan,
 )
 from scripts._ci_select_scan import _scan_files, scan_module
+from scripts._ci_select_verifiers import _is_verified_child_command
 
 # String-valued module attributes that cannot reach a re-exported binding.
 _INERT_MODULE_DUNDERS = frozenset({"__doc__", "__file__", "__name__", "__package__"})
@@ -143,6 +145,7 @@ class ImportGraph:
                     and vcs.get("lazy_cli_entrypoint") == "vcf_cli_helpers"
                 )
             )
+            and self._child_command_verified()
         )
         if not self.lazy_cli_verified:
             self.edges_no_registry = self.edges
@@ -207,7 +210,11 @@ class ImportGraph:
             # fail closed to ALL groups (None), never zero!
             actual_boundaries = self.edges_no_registry.get(mod, set()) & CLI_BOUNDARY
             verified_boundaries = set(scan.get("verified_cli_boundaries") or ())
-            if actual_boundaries - verified_boundaries:
+            if (
+                actual_boundaries - verified_boundaries
+                # The rest are importlib.resources anchors, which must exist.
+                or verified_boundaries - CLI_BOUNDARY - self.files.keys()
+            ):
                 self.module_cli_groups[mod] = None
                 continue
             # If any ancestor conftest.py overrides pytest's `monkeypatch` fixture
@@ -289,6 +296,44 @@ class ImportGraph:
                     existing = self.module_cli_groups[other_mod]
                     assert existing is not None
                     self.module_cli_groups[other_mod] = existing | extra
+        # A module's own scan can't see calls to an importlib.resources.files
+        # it re-exports, so whoever uses that name selects every group.
+        for mod, scan in self.scans.items():
+            if scan is None:
+                continue
+            resource_names = {
+                entry[1]
+                for entry in scan.get("module_exports", ())
+                if entry[0] == "from"
+                and entry[2] == "importlib.resources"
+                and entry[3] == "files"
+            }
+            if not resource_names:
+                continue
+            for other_mod, attrs in external_uses.get(mod, {}).items():
+                if (
+                    attrs is None
+                    or attrs & resource_names
+                    or any(
+                        a.startswith("__") and a not in _INERT_MODULE_DUNDERS
+                        for a in attrs
+                    )
+                ):
+                    self.module_cli_groups[other_mod] = None
+                    self.extra_cli_callers.add(other_mod)
+
+    def _parse(self, file: Path) -> ast.Module:
+        if self._parse_fn is not None:
+            return self._parse_fn(file)
+        return ast.parse(file.read_text(encoding="utf-8"))
+
+    def _child_command_verified(self) -> bool:
+        if (file := self.files.get(CHILD_COMMAND)) is None:
+            return True
+        try:
+            return _is_verified_child_command(self._parse(file))
+        except (SyntaxError, ValueError, OSError):
+            return False
 
     def _boundary_reexport_scans(
         self, external_uses: dict[str, dict[str, set[str] | None]]

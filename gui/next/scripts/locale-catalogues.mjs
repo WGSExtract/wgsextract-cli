@@ -49,7 +49,9 @@ const sharedKeys = new Set([
   "app.refreshing.title",
   "language.setting.label",
   "language.setting.systemDefault",
+  "viewer.ideogram",
   "viewer.invalidLocus",
+  "viewer.loadFailed",
   "viewer.locus",
   "viewer.remoteConfigurationInvalid",
   "viewer.remoteConsent",
@@ -66,6 +68,7 @@ const sharedKeys = new Set([
   "viewer.remoteReferenceHelp",
   "viewer.remoteTitle",
   "viewer.remoteUnavailable",
+  "viewer.snapshot",
 ]);
 
 async function loadLocaleEntries(locale, watch) {

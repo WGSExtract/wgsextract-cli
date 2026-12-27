@@ -1,3 +1,4 @@
+import { activeLocale, message } from "../locale.ts";
 import { fieldHelp, fieldLabel } from "./recipe-copy.ts";
 
 export type Scalar = string | number | boolean;
@@ -87,11 +88,13 @@ export function effectiveToolSchema(
 
 export function groupedFields(schema: InputSchema, op?: string) {
   const declared = schema["x-ui-groups"] ?? [];
+  /* eslint-disable wgse/no-hardcoded-copy -- Group labels only tell groups apart in code; no page shows them. */
   const groups = declared.some(({ id }) => id === "essentials")
     ? declared
     : [{ id: "essentials", label: "Essentials" }, ...declared];
   const sections = new Map(groups.map(({ id, label }) => [id, { label, fields: [] as Field[] }]));
   if (!sections.has("options")) sections.set("options", { label: "Options", fields: [] });
+  /* eslint-enable wgse/no-hardcoded-copy */
   for (const [name, property] of Object.entries(schema.properties)) {
     const required = schema.required?.includes(name) ?? false;
     const group = sections.get(property["x-ui-group"] ?? "") ?? sections.get(required ? "essentials" : "options");
@@ -138,6 +141,9 @@ function scalar(schema: FieldSchema, value: Draft): Scalar | undefined {
   return undefined;
 }
 
+// English labels are capitalised as titles; other languages keep their own case, such as German nouns.
+const inSentence = (label: string) => (activeLocale() === "en" ? label.toLowerCase() : label);
+
 export function collectParams(schema: InputSchema, drafts: Record<string, Draft>, op?: string) {
   const params: Params = Object.create(null) as Params;
   const errors: Record<string, string> = Object.create(null) as Record<string, string>;
@@ -146,7 +152,7 @@ export function collectParams(schema: InputSchema, drafts: Record<string, Draft>
       const { name, label, required, schema: property } = field;
       const value = Object.hasOwn(drafts, name) ? drafts[name] : undefined;
       if (value === undefined || value === "" || (required && typeof value === "string" && !value.trim())) {
-        if (required) errors[name] = `Enter ${label.toLowerCase()}.`;
+        if (required) errors[name] = message("next.recipe.enterField", { field: inSentence(label) });
         continue;
       }
       const element = property.items;
@@ -168,7 +174,7 @@ export function collectParams(schema: InputSchema, drafts: Record<string, Draft>
           continue;
         }
       }
-      errors[name] = `Check ${label.toLowerCase()}.`;
+      errors[name] = message("next.recipe.checkField", { field: inSentence(label) });
     }
   return { params, errors };
 }

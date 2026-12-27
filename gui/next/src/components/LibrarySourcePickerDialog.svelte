@@ -231,7 +231,8 @@
       {:else}
         {#each view.groups as group (group.id)}
           {@const groupHeadingId = `${id}-${group.id}`}
-          <section class="source-picker-group" class:current={group.selected} aria-labelledby={groupHeadingId}>
+          {@const markGroupCurrent = group.selected && !group.files.some((entry) => entry.selected)}
+          <section class="source-picker-group" class:current={markGroupCurrent} aria-labelledby={groupHeadingId}>
             <div class="source-picker-group-head">
               {#if group.person}
                 <Avatar person={group.person} size={64} class="source-picker-avatar" />
@@ -248,7 +249,7 @@
                     : message("next.ui.components.librarySourcePicker.no-compatible-files")}
                 </span>
               </div>
-              {#if group.selected}
+              {#if markGroupCurrent}
                 <span class="tag" data-kind="plain">
                   {message("next.ui.components.librarySourcePicker.current")}
                 </span>

@@ -426,9 +426,9 @@ def test_merge_1896_failed_publication_preserves_previous_generation(
 @pytest.mark.parametrize(
     ("argv", "alias"),
     [
-        (("reads", "sort"), "s_sorted.csi"),
-        (("reads", "convert", "--to", "ubam"), "s_unaligned.bam"),
-        (("reads", "index"), "s.bam.bai"),
+        (("sort",), "s_sorted.csi"),
+        (("convert", "--to", "ubam"), "s_unaligned.bam"),
+        (("index",), "s.bam.bai"),
     ],
 )
 def test_alignment_writers_1896_refuse_input_aliases(
@@ -440,9 +440,9 @@ def test_alignment_writers_1896_refuse_input_aliases(
     out = tmp_path / alias
     out.hardlink_to(bam)
 
-    opts = ["--outdir", str(tmp_path)] if argv[1] != "index" else []
+    opts = ["--outdir", str(tmp_path)] if argv[0] != "index" else []
     with pytest.raises(WGSExtractError, match="overwrite.*input"):
-        run_wgsextract(*argv, "--input", str(bam), *opts)
+        run_wgsextract("reads", *argv, "--input", str(bam), *opts)
 
     assert out.samefile(bam)
     assert bam.read_bytes() == before

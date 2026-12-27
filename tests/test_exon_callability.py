@@ -7,11 +7,9 @@ import io
 import json
 import random
 import shutil
-import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
@@ -554,11 +552,10 @@ def _report(
     out = io.StringIO()
     code = 0
     # Later options win: ``select`` may give another --gene-list.
-    argv = ["wgsextract", "report", "make", "--outdir", str(outdir), "--gene-list",
-            str(folder / "genes.tsv"), *(select or ("--workspace", str(folder)))]  # fmt: skip
-    with redirect_stdout(out), patch.object(sys, "argv", argv):
+    with redirect_stdout(out):
         try:
-            main()
+            main(["report", "make", "--outdir", str(outdir), "--gene-list",
+                  str(folder / "genes.tsv"), *(select or ("--workspace", str(folder)))])  # fmt: skip
         except SystemExit as error:
             code = int(error.code or 0)
     report = json.loads((outdir / "S_personal_report.json").read_text(encoding="utf-8"))

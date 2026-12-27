@@ -144,7 +144,7 @@ def test_915_hash_follows_each_test_files_imports_and_inputs(
     before = _base_files_fingerprint.hashes
     cases = {
         "src/wgsextract_cli/core/alpha.py": {"tests/test_alpha.py"},
-        "reference/input.csv": {"tests/test_reader.py"},
+        "reference/input.csv": set(before),
         "pixi.lock": set(before),
     }
     for path, expected in cases.items():
@@ -196,6 +196,47 @@ def test_915_adding_a_test_file_keeps_unrelated_passes(
     )
     after = fingerprint("job", repository=root)
     assert reusable(before, after) == set(before.hashes)
+
+
+def test_3097_installation_marker_edit_invalidates_site_release_pass(
+    tmp_path: Path,
+) -> None:
+    test = "tests/test_update_site_release.py"
+    guide = "docs/installation.md"
+    original = "Published v0.15.0 `install_windows.bat`"
+    before = checkout(
+        tmp_path / "before",
+        {test: (ROOT / test).read_text(encoding="utf-8"), guide: original},
+    )
+    after = _clone_checkout(
+        before,
+        tmp_path / "after",
+        {guide: original.replace("Published v", "Released v")},
+    )
+    assert test not in reusable(
+        fingerprint("job", repository=before), fingerprint("job", repository=after)
+    )
+
+
+def test_3097_directory_reader_cannot_reuse_pass_after_data_addition_or_deletion(
+    tmp_path: Path,
+) -> None:
+    root = checkout(
+        tmp_path / "one",
+        {
+            "tests/test_guides.py": (
+                "from pathlib import Path\n"
+                "def test_guides():\n"
+                "    assert all(p.read_text() for p in Path('docs').iterdir())\n"
+            ),
+            "docs/first.md": "First",
+        },
+    )
+    expanded = _clone_checkout(root, tmp_path / "two", {"docs/second.md": "Second"})
+    one = fingerprint("job", repository=root)
+    two = fingerprint("job", repository=expanded)
+    assert not reusable(one, two)
+    assert not reusable(two, one)
 
 
 def test_1509_updated_hs38_pin_cannot_reuse_old_reference_passes(

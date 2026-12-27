@@ -1,3 +1,4 @@
+import { message } from "../locale.ts";
 import { pollWhileVisible } from "../poll-visible.ts";
 import { acceptsFastq, runFolder, type ConversionParameters } from "./convert.ts";
 import { request, RequestError, startOperation, type Parameters } from "./operations.ts";
@@ -125,18 +126,18 @@ export function createConversionTracker(
 export function statusText(status?: JobStatus) {
   switch (status) {
     case "queued":
-      return "Queued";
+      return message("next.jobs.status.queued");
     case "running":
-      return "Running";
+      return message("next.jobs.status.running");
     case "succeeded":
-      return "Finished";
+      return message("next.jobs.status.succeeded");
     case "failed":
-      return "Failed";
+      return message("next.jobs.status.failed");
     case "cancelled":
-      return "Cancelled";
+      return message("next.batch.cancelled");
     case "interrupted":
-      return "Interrupted";
+      return message("next.jobs.status.interrupted");
     default:
-      return "Submitted";
+      return message("next.jobs.status.submitted");
   }
 }

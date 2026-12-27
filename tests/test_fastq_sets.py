@@ -497,13 +497,12 @@ def test_reads_merge_accepts_positional_fastq_and_rejects_mixed_mode_options(tmp
 
 def test_reads_merge_fastq_ignores_configured_reference_and_input_path(tmp_path):
     """P1: config.toml reference_fasta/input_path must not break FASTQ or BAM reads merge."""
-    from tests.cli_helpers import run_wgsextract
+    from tests.cli_helpers import parse_wgsextract, run_wgsextract
     from wgsextract_cli.api._params import (
         from_namespace,
         output_directory_default,
         with_config_defaults,
     )
-    from wgsextract_cli.cli.parser import build_parser, parse_args
     from wgsextract_cli.core import config
 
     fastq_dir = tmp_path / "fastqs"
@@ -580,10 +579,7 @@ def test_reads_merge_fastq_ignores_configured_reference_and_input_path(tmp_path)
             )
 
         # 3. Positional BAM merge clears inherited config input_path before outdir inference & validation.
-        root, base = build_parser()
-        args, _explicit = parse_args(
-            root, base, ["reads", "merge", str(bam1), str(bam2)]
-        )
+        args, _explicit = parse_wgsextract("reads", "merge", str(bam1), str(bam2))
         assert args.input is None
         parsed_bam = from_namespace(ReadsMergeParams, args)
         assert parsed_bam.input is None and parsed_bam.inputs == (bam1, bam2)
@@ -598,10 +594,8 @@ def test_reads_merge_fastq_ignores_configured_reference_and_input_path(tmp_path)
         )
 
         # Explicit --input with positional BAMs is STILL rejected.
-        args_bad, _ = parse_args(
-            root,
-            base,
-            ["reads", "merge", "--input", str(cfg_input), str(bam1), str(bam2)],
+        args_bad, _ = parse_wgsextract(
+            "reads", "merge", "--input", str(cfg_input), str(bam1), str(bam2)
         )
         with pytest.raises(api.UsageError, match="not both"):
             from_namespace(ReadsMergeParams, args_bad)

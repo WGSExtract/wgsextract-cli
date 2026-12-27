@@ -526,7 +526,8 @@ def test_1185_uninterpretable_filter_is_not_guessed_into_a_declared_id(
 def test_1093_repair_vcf_keeps_its_bcf_working_copy_off_system_temp(
     tmp_path, capsys, monkeypatch, configured_temp, aliased
 ):
-    from tests.test_temp_directory import _python_writes, _wgsextract
+    from tests.cli_result import wgsextract_result
+    from tests.test_temp_directory import _python_writes
 
     bcf = _cached_valid_bcf(tmp_path / "kit.bcf")
     out = tmp_path / "fixed" / "kit.vcf"
@@ -544,7 +545,7 @@ def test_1093_repair_vcf_keeps_its_bcf_working_copy_off_system_temp(
     options = ["--tmp-dir", str(scratch)] if configured_temp else []
     selected = scratch if configured_temp else out.parent
     with _python_writes(monkeypatch) as written:
-        result = _wgsextract(
+        result = wgsextract_result(
             capsys,
             "vcf",
             "repair",

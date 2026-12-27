@@ -135,10 +135,6 @@ def _run(
     in_process: bool = True,
 ) -> SimpleNamespace:
     args = [
-        "--config",
-        str(config),
-        "microarray",
-        "make",
         "--formats",
         "23andme_v3",
         "--input",
@@ -151,7 +147,16 @@ def _run(
     ]
     if not in_process:
         proc = subprocess.run(
-            [sys.executable, "-m", "wgsextract_cli.main", *args],
+            [
+                sys.executable,
+                "-m",
+                "wgsextract_cli.main",
+                "--config",
+                str(config),
+                "microarray",
+                "make",
+                *args,
+            ],  # fmt: skip
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -160,7 +165,9 @@ def _run(
         return SimpleNamespace(
             returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr
         )
-    rc, stdout, stderr = run_cli_in_process(args)
+    rc, stdout, stderr = run_cli_in_process(
+        ["--config", str(config), "microarray", "make", *args]
+    )
     return SimpleNamespace(returncode=rc, stdout=stdout, stderr=stderr)
 
 
@@ -191,6 +198,10 @@ def test_microarray_calls_the_chip_markers_on_the_bootstrap_target(
     # Real subprocess contract: proves config loading and kit output across a process boundary.
     library = tmp_path / "reference"
     shutil.copytree(_library_inputs.bootstrapped, library)
+    # The old target builder required a Build 36 chain even for this GRCh37 kit.
+    (library / "microarray/raw_file_templates/body/FTDNA_V1_Affy.csv").write_text(
+        "rs9001,1,4000\n", encoding="utf-8"
+    )
     fasta = library / "genomes" / "hg19.fa"
     outdir = tmp_path / "out"
 

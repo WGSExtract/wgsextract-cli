@@ -9,7 +9,7 @@
   let {
     file,
     person,
-    label = "Made from",
+    label: labelProp,
     caveat,
   }: {
     file: GenomeFile;
@@ -17,6 +17,7 @@
     label?: string;
     caveat?: string;
   } = $props();
+  const label = $derived(labelProp ?? message("next.context.madeFrom"));
   const build = $derived(buildName(file.build));
   const mean = $derived(fileDepth(file));
   const reference = $derived(build && file.ref && file.ref !== build ? `${build} (${file.ref})` : build || file.ref);

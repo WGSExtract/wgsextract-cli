@@ -14,10 +14,20 @@ pixi exec --spec rattler-build==0.77.0 -- rattler-build build \
   --output-dir out/conda
 ```
 
-The package test checks `longphase --help` and makes each affected command
-reach input validation. The latter checks exercise the end of option parsing
-without using genomic data. Every invocation has a timeout.
+The package test runs the executable in the test environment, not another
+LongPhase on `PATH`. It checks `--help` and makes each affected command reach
+input validation. The `phase` check uses the flags WGS Extract passes for ONT
+reads, with missing input files. Each invocation has a timeout.
+
+To check a specific installed build on Linux, pass its executable:
+
+```sh
+bash packaging/longphase/test_options.sh /path/to/bin/longphase
+```
 
 The recipe builds a candidate only. Until a repaired package is published and
 the phasing lock is updated, the CLI still refuses the known broken Linux ARM64
 build.
+
+Increment the recipe's build number when changing its packaged tests.
+Rattler-Build can reuse cached tests for the same package build.

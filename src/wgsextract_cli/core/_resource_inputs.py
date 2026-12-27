@@ -98,7 +98,7 @@ NATIVE_DV_EXAMPLES_PER_INPUT_BYTE = 0.8
 # genome's worth, took 4.2 GiB, about 0.055 bytes per byte of its 81 GB CRAM.
 NATIVE_DV_PHASE_MERGE_BYTES_PER_INPUT_BYTE = 0.06
 # --reference-evidence gvcf (#863): wgse-deepvariant's postprocess_variants
-# keeps every contig's calls until it writes the gVCF (patch 0005). HG002 35x
+# before 0.4.2 keeps every contig's calls until the gVCF (patch 0005). HG002 35x
 # Illumina chr20+chr22 peaked at 0.94 GiB with the gVCF and 0.81 without;
 # adding chr22 to chr20 added 3.5 B/base beyond the serialized records. Allow
 # 5 (the 4.75 per kb density above, against 3.3 measured) for every called
@@ -106,6 +106,13 @@ NATIVE_DV_PHASE_MERGE_BYTES_PER_INPUT_BYTE = 0.06
 # input byte (285 MiB from a 1.09 GB BAM), the published gVCF 1.9% of the
 # input (20.8 MB for chr20; ~1 GB for a 30x genome).
 NATIVE_DV_GVCF_BYTES_PER_BASE = 5.0
+# #3021: patch 0015 (0.4.2) spools resolved variants. HG002 35x WGS on ARM
+# peaked at 3,990,448 KiB, but under a 4 GiB cap with memory.high reclaim:
+# not an uncapped peak. Keep 0.5 B/base beyond the serialized-CVO/largest-
+# contig model (~6.5 GiB postprocess for GRCh38, plus 1 GiB driver headroom).
+# WGS only: ONT_R104 retains 5 B/base until measured. This margin is
+# deliberate; chr20 alone fell only 877,500 -> 824,544 KiB.
+NATIVE_DV_STREAMED_GVCF_BYTES_PER_BASE = 0.5
 NATIVE_DV_GVCF_TEMPORARY_PER_INPUT_BYTE = 0.4
 DV_GVCF_PER_INPUT_BYTE = 0.05
 # GATK's gVCF with GQ bands 10,20,30,60 (#863): 2.6% of HG002 35x chr20's

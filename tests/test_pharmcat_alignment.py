@@ -554,7 +554,7 @@ def test_1477_alignment_only_fills_absent_and_covered_ref_only_sites(
             ref.rename(moved)
             Path(f"{ref}.fai").rename(Path(f"{moved}.fai"))
     out = tmp_path / "out"
-    argv = ["health", "pgx", "--vcf-input", str(vcf), "--pharmcat-dir",
+    argv = ["--vcf-input", str(vcf), "--pharmcat-dir",
             str(release), "--alignment", str(aln), "--outdir", str(out),
             "--confidence-depth", "8", "20"]  # fmt: skip
     if auto:
@@ -565,7 +565,7 @@ def test_1477_alignment_only_fills_absent_and_covered_ref_only_sites(
         argv.extend(("--ref", str(moved)))
     elif not auto:
         argv.extend(("--alignment-reference", str(moved if cram_ref else ref)))
-    main(argv)
+    main(["health", "pgx", *argv])
     rows = (r.split("\t") for r in _view(release / "seen.vcf.gz", "-H"))
     assert {int(row[1]): row[9] for row in rows} == {
         110: "0/0",

@@ -3,7 +3,6 @@ import logging
 import shutil
 import signal
 import subprocess
-import sys
 from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
@@ -66,7 +65,6 @@ from wgsextract_cli.commands.call.setup import record_variants
 from wgsextract_cli.commands.vcf.inputs import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core import (
     gtex_data,
-    online_only,
     read_scope,
     regulatory_data,
     regulatory_overlap,
@@ -75,7 +73,7 @@ from wgsextract_cli.core import (
 from wgsextract_cli.core._confidence_rules import thresholds_from
 from wgsextract_cli.core.artifacts import ChildRun, ended_as, lineage_args
 from wgsextract_cli.core.atomic_output import atomic_output
-from wgsextract_cli.core.config import config_args
+from wgsextract_cli.core.child_command import run_child_command
 from wgsextract_cli.core.dependencies import get_tool_path as get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_checks import vcf_record_count
@@ -98,13 +96,11 @@ from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
     get_resource_threads,
-    run_command,
 )
 from wgsextract_cli.core.variant_files import calculate_bam_md5, ensure_vcf_indexed
 from wgsextract_cli.core.vcf_build import require_grch38
 from wgsextract_cli.core.vep_engines import VepEngine as VepEngine
 from wgsextract_cli.core.vep_engines import configured_engine as configured_engine
-from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 from wgsextract_cli.policy import (
     configured_use_type as configured_use_type,
 )
@@ -139,10 +135,6 @@ _VCF_STEPS = {
     "pharmgkb": (_STEP_DATA_ATTRS["pharmgkb"], PHARMGKB_ANNOTATED),
     "regulatory": (_STEP_DATA_ATTRS["regulatory"], REGULATORY_ANNOTATED),
 }
-
-
-def _step_command(ann: str) -> list[str]:
-    return ["annotate", ann]
 
 
 def _step_output(ann: str, step_input: str, step_outdir: str) -> str:
@@ -261,13 +253,12 @@ def _annotation_step(
     )
 
 
-def _invoke_annotation(command: list[str], ann: str, step: str, output: str) -> None:
+def _invoke_annotation(
+    args: list[str], ann: str, step: str, output: str, keep_awake: bool | None
+) -> None:
     try:
         # Captured so chained runs stay readable; surfaced on failure.
-        res = run_command(
-            forward_workspace_admission([*command, *online_only.child_args()]),
-            capture_output=True,
-        )
+        res = run_child_command("annotate", [ann, *args], keep_awake=keep_awake)
     except subprocess.CalledProcessError as e:
         for line in (e.stderr or "").strip().splitlines():
             logging.error(f"  [{ann} ERROR] {line}")
@@ -299,7 +290,7 @@ def _record_step_run(
     return current_result().run.add_child(
         ann,
         document,
-        command=" ".join(_step_command(ann)),
+        command=f"annotate {ann}",
         reason=reason,
         outcome=outcome,
     )
@@ -314,6 +305,7 @@ def _run_annotation(
     output: str,
     args: list[str],
     *,
+    keep_awake: bool | None,
     best_effort: bool,
 ) -> None:
     decision = journal.decide(step)
@@ -331,8 +323,9 @@ def _run_annotation(
             result_file.unlink(missing_ok=True)
             try:
                 _invoke_annotation(
-                    [*args, "--result-file", str(result_file)], ann, label, output
-                )
+                    [*args, "--result-file", str(result_file)],
+                    ann, label, output, keep_awake,
+                )  # fmt: skip
                 if ann == "regulatory":
                     _check_regulatory_generation(result_file, step)
             except BaseException as error:
@@ -499,7 +492,7 @@ def _run_steps(
     source: str,
     outdir: Path,
     lib: ReferenceLibrary,
-    child_args: list[str],
+    keep_awake: bool | None,
     step_dirs: list[Path],
     scope: ChainScope | None,
     gtex_table: Path | None,
@@ -561,10 +554,7 @@ def _run_steps(
             outdir / f"chain_step_{position}_{ann}", protected, step_dirs
         )
         output = _step_output(ann, source, str(step_dir))
-        args = [
-            *child_args, *_step_command(ann),
-            "--input", source, "--outdir", str(step_dir),
-        ]  # fmt: skip
+        args = ["--input", source, "--outdir", str(step_dir)]
         args += [
             "--threads",
             str(params.threads) if params.threads is not None else "auto",
@@ -582,7 +572,7 @@ def _run_steps(
             _run_annotation(
                 journal, _annotation_step(ann, position, source, output, lib),
                 ann, f"[{position}/{len(annotations)}]", source, output, args,
-                best_effort=progress.best_effort,
+                keep_awake=keep_awake, best_effort=progress.best_effort,
             )  # fmt: skip
         except (_AnnotationStepError, ToolLaunchError) as error:
             if not progress.recover(ann, step_name, error):
@@ -697,11 +687,6 @@ def run_chain_annotate(
             _plan_manifest_stem(outdir, params, input_file, lib, annotations)
         )
     scope = resolve_scope(input_file, params.region, params.bed, lib.fasta)
-    child_args = [
-        sys.executable, "-m", "wgsextract_cli.main",
-        *config_args(keep_awake=keep_awake),
-    ]  # fmt: skip
-
     logging.info(f"Starting chained annotation with: {', '.join(annotations)}")
     step_dirs: list[Path] = []
     with StepJournal(
@@ -715,7 +700,7 @@ def run_chain_annotate(
                 input_file,
                 outdir,
                 lib,
-                child_args,
+                keep_awake,
                 step_dirs,
                 scope,
                 gtex_table,

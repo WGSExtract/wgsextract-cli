@@ -51,11 +51,12 @@ LAB = "install_lab.yml"
 MACOS_WORKFLOWS = (CLI_SMOKE, GUI, LAB, MACOS_OS_GATE, *MACOS_BUILD_GATES)
 # The REST API hides dispatch inputs, so gates whose inputs change what a run
 # proves expose them in run-name. A rerun reuses a passed gate only if its
-# title is the one the preflight's own dispatch gets. Full-suite dispatches
+# title is the one the preflight's own dispatch gets. Default dispatches here
 # have their own title because older tags name narrowed dispatches by default.
 FULL_SUITE_TITLES = {
     "ubuntu_ci.yml": "CI Ubuntu: full suite",
     "windows_ci.yml": "CI Windows: full suite",
+    "gkl_windows.yml": "GKL native Windows: shipped package",
 }
 # Successful runs on at most this many commits are compared per build gate.
 BUILD_COMMITS_COMPARED = 50

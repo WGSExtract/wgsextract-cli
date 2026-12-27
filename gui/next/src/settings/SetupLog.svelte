@@ -2,9 +2,10 @@
   import { settingsText as t } from "./strings.ts";
   let {
     log,
-    title = t.progressLog,
+    title: titleProp,
     initiallyOpen = false,
   }: { log: string; title?: string; initiallyOpen?: boolean } = $props();
+  const title = $derived(titleProp ?? t.progressLog);
   let feedback = $state("");
   async function copy() {
     try {

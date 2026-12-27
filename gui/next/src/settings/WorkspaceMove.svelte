@@ -22,7 +22,7 @@
     labels,
     freeBytes,
     revision,
-    label = t.move,
+    label: labelProp,
     disabled = false,
     onPending,
   }: {
@@ -39,6 +39,7 @@
     disabled?: boolean;
     onPending?: (pending: boolean) => void;
   } = $props();
+  const label = $derived(labelProp ?? t.move);
   let picking = $state(false);
   let destination = $state<{ folder: string | null; label: string }>();
   let moving = $state(false);

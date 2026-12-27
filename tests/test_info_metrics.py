@@ -107,9 +107,9 @@ FEMALE = {"chr1": 20, "chrX": 20}
 
 
 def _info_result(path, *args: str, outdir: Path | None = None) -> tuple[int, str, str]:
-    argv = ["inspect", *args, "--input", str(path)]
+    argv = [*args, "--input", str(path)]
     argv += ["--outdir", str(outdir or Path(path).parent)]
-    return run_cli_in_process(argv)
+    return run_cli_in_process(["inspect", *argv])
 
 
 def _info(path, *args: str, outdir: Path | None = None) -> str:

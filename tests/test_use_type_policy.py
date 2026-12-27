@@ -366,7 +366,7 @@ def test_commercial_use_refuses_already_installed_restricted_features(
                 str(sample_vcf),
                 tmp_path,
                 fake_lib,  # type: ignore[arg-type]
-                [],
+                None,
                 [],
                 None,
                 None,

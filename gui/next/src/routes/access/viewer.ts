@@ -1,3 +1,4 @@
+import { message } from "../../locale.ts";
 import {
   ViewerFileError,
   type LibraryViewerSession,
@@ -96,9 +97,9 @@ export function resolveViewer(entry: ViewerEntry) {
 }
 
 export function viewerFileProblem(error: unknown, strings: Record<string, string> | undefined) {
-  const message =
+  const problem =
     error instanceof ViewerFileError ? strings?.[error.code]?.replaceAll("%{file}", error.fileName) : undefined;
-  return message ?? strings?.loadFailed ?? "Could not open the selected files.";
+  return problem ?? strings?.loadFailed ?? message("viewer.loadFailed");
 }
 
 export async function viewerLabels(signal?: AbortSignal) {

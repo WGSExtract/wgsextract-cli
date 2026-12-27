@@ -59,8 +59,8 @@ const MISSING_JOB_MAX_RETRIES = 5;
 const MISSING_JOB_RETRY_BASE_MS = 250;
 const MISSING_JOB_RETRY_MAX_MS = 2_000;
 
-function abortError(signal: AbortSignal, fallbackMessage = "Aborted"): Error {
-  return signal.reason instanceof Error ? signal.reason : new DOMException(fallbackMessage, "AbortError");
+function abortError(signal: AbortSignal, fallbackMessage?: string): Error {
+  return signal.reason instanceof Error ? signal.reason : new DOMException(fallbackMessage ?? "Aborted", "AbortError");
 }
 
 function isNonRetryableFetchError(error: unknown): boolean {
@@ -231,7 +231,8 @@ export function createJobsStore(api: JobsApi) {
       }
       updates.delete(id);
       last.delete(id);
-      void reconcile(false);
+      // Every connection replays the jobs the server still holds, mostly finished ones already listed.
+      if (existing.status !== event.status) void reconcile(false);
     } else if (event.status !== "cancelling" && existing.status !== event.status) {
       const nextJob: Job = { ...existing, status: event.status };
       jobs.set(id, nextJob);
@@ -282,6 +283,9 @@ export function createJobsStore(api: JobsApi) {
         globalStreamHealthy = true;
         globalFailures = 0;
         schedulePoll();
+        // A job removed between the last snapshot and this subscription is never
+        // replayed, and a healthy stream stops the list poll that would notice.
+        void reconcile(false);
       }
     };
 
@@ -320,10 +324,7 @@ export function createJobsStore(api: JobsApi) {
         if (!disconnected && !isHidden()) {
           globalRetryTimer = setTimeout(() => {
             globalRetryTimer = undefined;
-            if (!scope.signal.aborted && !disconnected && !isHidden()) {
-              void reconcile(false);
-              openGlobalStream();
-            }
+            if (!scope.signal.aborted && !disconnected && !isHidden()) openGlobalStream();
           }, delayMs);
         }
       });
