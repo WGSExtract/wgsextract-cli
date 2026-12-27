@@ -91,8 +91,8 @@ def test_sample_age_filters_clades_formed_after_sample() -> None:
     )
     top = top_scoring_haplogroups(scored, top=3)
     assert top[0].haplogroup == "R-L51"
-    young = next(r for r in scored if r.haplogroup == "R-YOUNG")
-    assert young.score == 0
+    assert all(r.haplogroup != "R-YOUNG" for r in top)
+    assert all(r.haplogroup != "R-YOUNG" or r.score == 0 for r in scored)
 
 
 def test_terminal_split_not_penalized() -> None:
@@ -246,3 +246,57 @@ def test_exact_component_matching_and_multi_level_tie_breaking() -> None:
     scored_sib = score_haplogroups(sibling_calls)
     l2 = next(r for r in scored_sib if r.haplogroup == "R-L2")
     assert l2.score == 1  # terminal split: ancestral SNP at R-L2 not subtracted
+
+
+def test_component_sort_keeps_subtrees_contiguous_and_age_excluded_child_keeps_parent_terminal() -> (
+    None
+):
+    # R>R-L2>R-CHILD must stay contiguous after R>R-L2 even when R>R-L21 exists
+    calls = [
+        SnpCall("R-L2", "R>R-L2", "+", "C", "A", "C", 0, 5),
+        SnpCall("R-L21", "R>R-L21", "+", "A", "G", "A", 0, 5),
+        SnpCall("R-CHILD", "R>R-L2>R-CHILD", "+", "T", "G", "T", 0, 5),
+    ]
+    scored = score_haplogroups(calls)
+    top = top_scoring_haplogroups(scored, top=1)
+    assert top[0].haplogroup == "R-CHILD"
+    assert top[0].score == 2
+
+    # Age-ineligible child must leave eligible parent terminal (no ancestral penalty)
+    age_calls = [
+        SnpCall("R", "R", "+", "A", "G", "A", 0, 5),
+        SnpCall("R-L51", "R>R-L51", "+", "C", "A", "C", 0, 5),
+        SnpCall("R-L51", "R>R-L51", "-", "G", "G", "T", 5, 0),
+        SnpCall("R-YOUNG", "R>R-L51>R-YOUNG", "+", "T", "A", "T", 0, 5),
+    ]
+    tmrca = {"R": 28000, "R-L51": 5700, "R-YOUNG": 1500}
+    scored_age = score_haplogroups(
+        age_calls, tmrca=tmrca, config=ScoringConfig(sample_age=6000)
+    )
+    l51 = next(r for r in scored_age if r.haplogroup == "R-L51")
+    assert l51.score == 2  # parent stayed terminal, ancestral SNP not subtracted
+
+
+def test_vcf_call_preserves_allele_depths_and_rejects_off_pair_base(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.ydna.yleaf_native.vcf_calls import _call as vcf_record_call
+
+    tree = _write_mini_tree(tmp_path)
+    markers = [
+        Marker("chrY", "M207", "R", 100, "G->A", "G", "A"),
+        Marker("chrY", "M269", "R-M269", 200, "A->C", "A", "C"),
+    ]
+    # VCF AD=1,2 (REF=G=1, ALT=A=2, GT=1) -> derived A with total=3
+    vcf_c = vcf_record_call(
+        ["chrY", "100", ".", "G", "A", "40", "PASS", ".", "GT:AD:DP", "1:1,2:3"],
+        block=False,
+        quality=20,
+    )
+    assert vcf_c.allele_depths == {"G": 1, "A": 2}
+    # Off-pair majority base G (A=0, C=1, G=99) must be skipped, not counted as 100% C
+    off_pair = Call("G", 100, 99.0, allele_depths={"A": 0, "C": 1, "G": 99})
+    res = prediction(tree, markers, {100: vcf_c, 200: off_pair}, min_reads=1)
+    assert res["status"] == "called"
+    assert res["haplogroup"] == "R"
+    assert res["scored_snp_count"] == 1

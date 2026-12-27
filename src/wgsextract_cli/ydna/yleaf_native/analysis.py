@@ -623,7 +623,7 @@ def analyze(
                     reference_sequence=reference_sequence,
                     min_quality=quality,
                     min_reads=min_reads,
-                    majority=majority,
+                    majority=50 if engine == "callysnps" else majority,
                     work=Path(temp),
                     measure_marker_depth=suggest_ancient,
                     sample=vcf_sample,

@@ -359,9 +359,13 @@ class _ScorerState:
     def _flush_derived(self, new_path: str) -> None:
         if not self.stored_haplogroup or not self.stored_short_path:
             return
-        if self.stored_haplogroup not in new_path.split(
-            ">"
-        ) or self._sample_older_than_formed(_haplogroup_from_path(new_path)):
+        incoming_formed = self._find_formed_date(new_path) if new_path else 0
+        incoming_age_excluded = (
+            self.cfg.sample_age > 0
+            and incoming_formed > 0
+            and self.cfg.sample_age > incoming_formed
+        )
+        if self.stored_haplogroup not in new_path.split(">") or incoming_age_excluded:
             terminal = 1
         else:
             terminal = 0
@@ -448,7 +452,7 @@ class _ScorerState:
             self.scores[common] = self.scores[tied[0]] + 1
 
     def run(self, calls: Iterable[SnpCall]) -> list[HaplogroupScore]:
-        sorted_calls = sorted(calls, key=lambda c: c.path)
+        sorted_calls = sorted(calls, key=lambda c: tuple(c.path.split(">")))
         if not sorted_calls:
             return []
 

@@ -107,6 +107,9 @@ def calls_to_snp_calls(
 
         anc = marker.ancestral.upper()
         der = marker.derived.upper()
+        observed = call.base.upper()
+        if observed not in (anc, der):
+            continue
 
         if call.allele_depths is not None:
             derived_reads = call.allele_depths.get(der, 0)
@@ -118,9 +121,7 @@ def calls_to_snp_calls(
         else:
             if call.reads < min_reads:
                 continue
-            geno = call.base.upper()
-            if geno not in (anc, der):
-                continue
+            geno = observed
             total_reads = call.reads
             primary_reads = int(round(total_reads * (call.percentage / 100.0)))
             other_reads = max(0, total_reads - primary_reads)
