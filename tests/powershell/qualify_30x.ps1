@@ -14,8 +14,17 @@ New-Item -ItemType Directory -Force $Evidence | Out-Null
 function Get-CimInstance {
     param($ClassName, $Property)
     if ($ClassName -eq 'Win32_Process') {
+        if ($WorkingSetOverride) {
+            # Supply the retry sample even if the child has already exited.
+            return [pscustomobject]@{
+                ProcessId = $Process.Id
+                ParentProcessId = 0
+                CreationDate = [DateTime]::UnixEpoch
+                WorkingSetSize = $WorkingSetOverride
+            }
+        }
         $Target = if ($Process) { Get-Process -Id $Process.Id -ErrorAction SilentlyContinue } else { @() }
-        $Target | Select-Object @{n='ProcessId';e={$_.Id}}, @{n='ParentProcessId';e={0}}, @{n='CreationDate';e={Get-ProcessStartTimeUtc $_}}, @{n='WorkingSetSize';e={if ($WorkingSetOverride) { $WorkingSetOverride } else { $_.WorkingSet64 }}}
+        $Target | Select-Object @{n='ProcessId';e={$_.Id}}, @{n='ParentProcessId';e={0}}, @{n='CreationDate';e={Get-ProcessStartTimeUtc $_}}, @{n='WorkingSetSize';e={$_.WorkingSet64}}
     } else {
         [pscustomobject]@{ TotalVisibleMemorySize = 64MB; FreePhysicalMemory = 60MB }
     }
@@ -129,16 +138,21 @@ try {
 if ((Get-Content (Join-Path $Evidence 'attempts/working_directory/0001/stdout.log') -Raw).Trim() -ne $Root) {
     throw 'Child did not run in the selected PowerShell location'
 }
-$WorkingSetOverride = 3GB
+Update-TypeData -TypeName System.Diagnostics.Process -MemberType ScriptProperty -MemberName StartTime -Value { [DateTime]::UnixEpoch } -Force
 try {
-    Invoke-Step 'retry' (Get-ChildCommand 'import sys, time; print("first failure", flush=True); time.sleep(0.1); sys.exit(8)' 'Write-Output "first failure"; Start-Sleep -Milliseconds 100; exit 8')
-    throw 'Failed retry was accepted'
-} catch {
-    if ($_ -notmatch 'exited 8') { throw }
+    $WorkingSetOverride = 3GB
+    try {
+        Invoke-Step 'retry' (Get-ChildCommand 'import sys; print("first failure"); sys.exit(8)' 'Write-Output "first failure"; exit 8')
+        throw 'Failed retry was accepted'
+    } catch {
+        if ($_ -notmatch 'exited 8') { throw }
+    }
+    $WorkingSetOverride = 1GB
+    Invoke-Step 'retry' (Get-ChildCommand 'print("second success")' 'Write-Output "second success"')
+} finally {
+    $WorkingSetOverride = $null
+    Remove-TypeData -TypeName System.Diagnostics.Process
 }
-$WorkingSetOverride = 1GB
-Invoke-Step 'retry' (Get-ChildCommand 'print("second success")' 'Write-Output "second success"')
-$WorkingSetOverride = $null
 $Original = Get-Content (Join-Path $Evidence 'success.step.json') -Raw
 Invoke-Step 'success' (Get-ChildCommand 'import sys; sys.exit(9)' 'exit 9') @($Output)
 if ((Get-Content (Join-Path $Evidence 'success.step.json') -Raw) -ne $Original) { throw 'Completed step reran' }
