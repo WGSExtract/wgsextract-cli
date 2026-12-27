@@ -231,7 +231,8 @@ publishes only after preflight passes.
    - `linux_aligners.yml`, `macos_aligners.yml`, `linux_deepvariant.yml`,
      `macos_deepvariant.yml`, and `macos_clair3.yml` (build/test only; no
      native tool releases).
-   - `gui-tauri-installer.yml` (Windows install/uninstall lifecycle) and
+   - `gui-tauri-installer.yml` (Windows x64 install/uninstall lifecycle; its
+     ARM64 run is [on demand](../gui/devdocs/distribution.md#windows-installer-lifecycle-test)) and
      `gui-distribution.yml` (signed installers and `latest.json` as artifacts).
    - `pharmcat_e2e.yml`, `gkl_windows.yml`, `gatk_windows.yml`, and
      `cli_smoke.yml` (package and real-data benchmark smoke).
