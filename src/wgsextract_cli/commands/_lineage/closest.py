@@ -114,6 +114,7 @@ def rank(
     written.append((matches_path, MATCHES_ROLE))
     details |= {
         "callable_fraction": round(report.callable_fraction, 4),
+        "indels_not_compared": sorted(sample.unassessed),
         "matches": [
             {
                 "accession": match.accession,
@@ -148,5 +149,8 @@ def rank(
                 for s in report.mixed_sites
             )
         )
+    if sample.unassessed:
+        kinds = " and ".join(f"{kind}s" for kind in sorted(sample.unassessed))
+        print(f"  Not compared, because the sample's caller skips them: {kinds}")
     print(f"  {len(published.skipped_records)} records skipped: see {SKIPPED}")
     return details, written

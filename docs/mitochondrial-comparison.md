@@ -122,6 +122,12 @@ rules set for #2167 on 2026-12-19. These defaults can change later.
   sides. Excluded evidence therefore can't change a distance. The Marshall
   `9205–9206` deletion is dropped even though rCRS left-aligns it to
   9204–9205.
+- **Indels the sample's caller skips.** If the calls can't show an insertion or
+  a deletion, its absence isn't evidence, so indels of that kind are dropped
+  from both sides and listed in
+  `details.closest_mitogenomes.indels_not_compared`. On a BAM or CRAM that means
+  insertions (`315.1C`, for example): mutserve runs without its beta insertion
+  caller.
 - **Sample events.** Separate sample calls that normalize to the same or
   overlapping events, such as two one-base deletions in the 5747–5752 A run,
   stop `--closest` with an error naming both calls rather than losing one.
