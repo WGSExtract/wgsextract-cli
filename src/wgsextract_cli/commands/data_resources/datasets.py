@@ -64,26 +64,16 @@ def run_aadr(params: _DataOp, *, delete: bool = False) -> None:
 
     reflib = _library(params.ref)
     if delete:
-        paths = library_removal.aadr_paths(reflib)
+        name = "AADR SNP panels (HO, 1240K, 2M)"
         lock_path = aadr_install_lock_path(reflib)
         guard_path = lock_path.with_name(f"{lock_path.name}.guard")
-        if (
-            aadr_dir(reflib).exists()
-            or guard_path.exists()
-            or any(p.exists() or p.is_symlink() for p in paths)
-        ):
-            with exclusive_lock(lock_path):
-                _delete(
-                    "AADR SNP panels (HO, 1240K, 2M)",
-                    paths,
-                    [Path(reflib, "aadr")],
-                )
-        else:
-            _delete(
-                "AADR SNP panels (HO, 1240K, 2M)",
-                paths,
-                [Path(reflib, "aadr")],
-            )
+        folder = aadr_dir(reflib)
+        if not folder.exists() and not guard_path.exists():
+            # Do not touch files an installer might create after this check.
+            _delete(name, [])
+            return
+        with exclusive_lock(lock_path):
+            _delete(name, library_removal.aadr_paths(reflib), [folder])
         return
     # The GRCh37_to_GRCh38 chain that places it on GRCh38 ships with the bootstrap.
     for installed in install_aadr_panels(reflib):
@@ -607,11 +597,7 @@ def remove_library_dataset(params: DataRemoveParams) -> None:
     ds = params.dataset
     reflib = _library(params.ref)
     if ds == "aadr":
-        _delete(
-            "AADR 2M SNP metadata",
-            library_removal.aadr_paths(reflib),
-            [Path(reflib, "aadr")],
-        )
+        run_aadr(params, delete=True)
     elif ds == "somalier":
         _delete(
             "somalier sites and 1000 Genomes sketches",

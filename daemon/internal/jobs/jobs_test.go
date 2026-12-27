@@ -1144,12 +1144,45 @@ func TestHistoryPruningAndRemoval(t *testing.T) {
 		t.Fatalf("expected pruning down to MinJobs=2, remaining=%d bytes=%d", store.Usage().Jobs, store.Usage().Bytes)
 	}
 
-	removed, err := store.Remove(store.FinishedIDs())
+	ids := store.FinishedIDs()
+	// A reader can deny log deletion on Windows. A non-empty directory
+	// forces the same unlink failure on every platform until we release it.
+	logPath := filepath.Join(jobsDir, ids[0]+".log")
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(logPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(logPath, "held")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := store.Remove(ids)
 	if err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
 	if len(removed) != 2 || store.Usage().Jobs != 0 {
 		t.Fatalf("Remove got %v, remaining usage=%+v", removed, store.Usage())
+	}
+	retired := filepath.Join(jobsDir, ids[0]+".json.retired")
+	if _, err := os.Stat(retired); err != nil {
+		t.Fatalf("lost the cleanup record while the log is held: %v", err)
+	}
+	var conflict *RequestError
+	if err := store.CheckSavedID(ids[0]); !errors.As(err, &conflict) || conflict.Code != "job_id_in_use" {
+		t.Fatalf("ID reusable while log cleanup is blocked: %v", err)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckSavedID(ids[0]); err != nil {
+		t.Fatalf("ID still reserved after log release: %v", err)
+	}
+	for _, path := range []string{logPath, retired} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("cleanup left %s: %v", path, err)
+		}
 	}
 }
 
