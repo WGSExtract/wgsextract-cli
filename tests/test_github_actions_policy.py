@@ -107,6 +107,49 @@ CI_POLICY = True
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the step runs in bash on Ubuntu")
+@pytest.mark.parametrize(
+    ("event_head", "reviewed", "requested"),
+    [
+        ("", "old", True),
+        ("", "new", False),
+        ("new", "old", True),
+        ("new", "new", False),
+    ],
+)
+def test_3112_review_request_skips_only_an_already_reviewed_head(
+    tmp_path: Path, event_head: str, reviewed: str, requested: bool
+) -> None:
+    path = WORKFLOWS / "copilot_review_collaborators.yml"
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    script = workflow["jobs"]["request-review"]["steps"][0]["run"]
+    log = tmp_path / "edits"
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        f"  *pulls/7/reviews*) echo {reviewed} ;;\n"
+        "  *pulls/7*) echo new ;;\n"
+        f"  'pr edit '*) echo \"$*\" >> '{log}' ;;\n"
+        "  *) exit 1 ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    subprocess.run(
+        ["bash", "-e", "-c", script],
+        check=True,
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "GH_TOKEN": "test",
+            "GH_REPO": "o/r",
+            "PR": "7",
+            "HEAD_SHA": event_head,
+        },
+    )
+    assert log.exists() is requested
+
+
 @pytest.mark.skipif(shutil.which("gofmt") is None, reason="requires the Go toolchain")
 @pytest.mark.parametrize(
     ("source", "expected", "listed"),

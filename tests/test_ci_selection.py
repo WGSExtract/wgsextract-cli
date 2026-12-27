@@ -1154,9 +1154,9 @@ def test_914_transitive_docs_reader_has_an_executable_lane() -> None:
     assert routes(paths)["cli"]
 
 
-@pytest.mark.parametrize("name", ["longrun", "longrun_guards"])
-def test_1636_longrun_only_change_selects_its_subprocess_tests(name: str) -> None:
-    paths = [f"scripts/{name}.py"]
+@pytest.mark.parametrize("path", ["scripts/longrun.py", "scripts/longrun_guards.py"])
+def test_1636_longrun_only_change_selects_its_subprocess_tests(path: str) -> None:
+    paths = [path]
     selected = select_tests(paths)
     assert selected != "all"
     assert "tests/test_longrun.py" in selected

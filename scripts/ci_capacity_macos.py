@@ -104,7 +104,6 @@ READY_MAC = {
             ".github/actions/setup-gui/**",
             ".github/actions/rust-cache/**",
             ".github/actions/apt-install/**",
-            ".github/actions/download-cache/**",
         ),
         (),
     ),
@@ -113,6 +112,8 @@ READY_MAC = {
         (
             "scripts/dev_setup.sh",
             "scripts/dev_setup.ps1",
+            "scripts/install_commit_hooks.py",
+            "scripts/run_commit_hook.sh",
             "scripts/bootstrap_windows_prereqs.ps1",
             "justfile",
             "pixi.toml",

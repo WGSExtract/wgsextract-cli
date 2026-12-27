@@ -3,9 +3,7 @@
 import ast
 import copy
 import json
-import os
 import re
-import subprocess
 from fnmatch import fnmatchcase
 from functools import cache
 from pathlib import Path
@@ -569,48 +567,6 @@ def test_3112_only_the_collaborator_author_can_request_a_draft_review() -> None:
     # The command is matched in the job condition; its text never reaches a shell.
     steps = json.dumps(workflow["jobs"]["request-review"]["steps"])
     assert "comment.body" not in steps
-
-
-@pytest.mark.skipif(os.name == "nt", reason="the step runs in bash on Ubuntu")
-@pytest.mark.parametrize(
-    ("event_head", "reviewed", "requested"),
-    [
-        ("", "old", True),
-        ("", "new", False),
-        ("new", "old", True),
-        ("new", "new", False),
-    ],
-)
-def test_3112_review_request_skips_only_an_already_reviewed_head(
-    tmp_path: Path, event_head: str, reviewed: str, requested: bool
-) -> None:
-    workflow = _load_yaml(WORKFLOWS / "copilot_review_collaborators.yml", base=True)
-    script = workflow["jobs"]["request-review"]["steps"][0]["run"]
-    log = tmp_path / "edits"
-    gh = tmp_path / "gh"
-    gh.write_text(
-        "#!/bin/sh\n"
-        'case "$*" in\n'
-        f"  *pulls/7/reviews*) echo {reviewed} ;;\n"
-        "  *pulls/7*) echo new ;;\n"
-        f"  'pr edit '*) echo \"$*\" >> '{log}' ;;\n"
-        "  *) exit 1 ;;\n"
-        "esac\n",
-        encoding="utf-8",
-    )
-    gh.chmod(0o755)
-    subprocess.run(
-        ["bash", "-e", "-c", script],
-        check=True,
-        env={
-            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
-            "GH_TOKEN": "test",
-            "GH_REPO": "o/r",
-            "PR": "7",
-            "HEAD_SHA": event_head,
-        },
-    )
-    assert log.exists() is requested
 
 
 @pytest.mark.parametrize(
