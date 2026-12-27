@@ -505,6 +505,8 @@ def test_chr_prefix_multiple_chromosomes_and_unused_contigs(tmp_path: Path) -> N
         ("chr1", "1", "1000000"),
         ("chr2", "1", "100000"),
     ]
+    summary = json.loads((folder / "summary.json").read_text())
+    assert list(summary["chromosome_lengths"]) == ["chr1", "chr2"]
 
 
 @needs_htslib

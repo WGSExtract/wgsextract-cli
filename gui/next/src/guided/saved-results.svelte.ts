@@ -32,6 +32,7 @@ export const fileDetailOps: ReadonlySet<string> = new SvelteSet([
   "lineage/y-str",
   "lineage/y-private",
   "ancestry/relate",
+  "qc/segments",
   "ancestry/roh",
   "report/make",
   "report/diff",

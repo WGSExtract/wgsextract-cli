@@ -1,5 +1,6 @@
 import type { GenomeFile, Person } from "../library.ts";
 import { fileName, pathKey } from "./subjects.ts";
+import { tsvNumber as number, tsvRows as rows } from "./tsv.ts";
 
 const cliLabels = {
   "same person": "same",
@@ -13,24 +14,7 @@ const cliLabels = {
 } as const;
 
 type Estimate = (typeof cliLabels)[keyof typeof cliLabels] | "unknown";
-type TsvRow = Map<string, string>;
 type Sex = "male" | "female";
-
-function rows(text: string | undefined, required: string[]): TsvRow[] | undefined {
-  const lines = text?.trimStart().split(/\r?\n/);
-  const header = lines?.shift()?.replace(/^#/, "").split("\t");
-  if (!lines || !header || !required.every((key) => header.includes(key))) return;
-  return lines.flatMap((line) => {
-    if (!line) return [];
-    const cells = line.split("\t");
-    return cells.length === header.length ? [new Map(header.map((key, i) => [key, cells[i] ?? ""]))] : [];
-  });
-}
-
-function number(row: TsvRow, key: string) {
-  const value = row.get(key);
-  if (value?.trim() && Number.isFinite(Number(value))) return Number(value);
-}
 
 export function relatednessSex(value?: string): Sex | undefined {
   if (value?.toLowerCase() === "male") return "male";

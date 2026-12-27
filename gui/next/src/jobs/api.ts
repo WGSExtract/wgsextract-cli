@@ -352,6 +352,9 @@ export function createJobsApi(
     async relatedness(id: string, signal: AbortSignal): Promise<{ pairs?: string; samples?: string }> {
       return desktopJson(await send(`${path(id)}/relatedness`, "GET", signal));
     },
+    async sharedDna(id: string, signal: AbortSignal): Promise<{ segments?: string; summary?: unknown }> {
+      return desktopJson(await send(`${path(id)}/segments`, "GET", signal));
+    },
     async outputs(
       id: string,
       signal: AbortSignal

@@ -258,6 +258,8 @@ class TestRelateSegments:
         for fact in summaries[0]["inputs"]:
             del fact["sample"]
         assert summaries[0] == summaries[1]
+        assert summaries[0]["build"] == "hg38"
+        assert summaries[0]["chromosome_lengths"] == CHROMOSOMES
         blocks = [
             gzip.decompress((p.parent / "blocks.tsv.gz").read_bytes())
             for p in (table, expected)

@@ -33,6 +33,7 @@ export const taskIcons: Readonly<Record<string, TaskIconDefinition>> = {
   annotate: HeartPulse,
   medicines: Pill,
   relatives: "relatives",
+  "shared-dna": "chromosome",
   "hirisplex-s": Eye,
   "ftdna-repair": Wrench,
   "raw-data": "microarray",

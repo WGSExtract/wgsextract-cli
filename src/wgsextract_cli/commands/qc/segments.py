@@ -703,6 +703,14 @@ def save_comparison(
         "segment_total_mb": saved.total_mb,
         "segment_total_cm": saved.total_cm,
         "cm_model": "linear",
+        "build": canonical_build(build_from_chr1_length(lengths)),
+        "chromosome_lengths": {
+            c: lengths[c]
+            for c in sorted(
+                filter(_relate_vcf._autosome, lengths),
+                key=lambda c: int(chromosome_name(c, prefixed=False)),
+            )
+        },
         "segments": len(segments),
         "compared_sites": layout.size,
         "full_matches": sum(b.full for b in blocks),
