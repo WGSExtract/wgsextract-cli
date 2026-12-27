@@ -14,7 +14,6 @@ from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.ydna.ystr.analysis import (
-    HOMOZYGOUS_READS,
     Call,
     call_multicopy,
     format_count,
@@ -83,20 +82,37 @@ def test_multicopy_alleles_are_reported_in_ascending_order():
 
 
 def test_multicopy_shared_allele_needs_enough_reads():
-    assert _dys385(_multicopy_reads({14: HOMOZYGOUS_READS})) == [
-        ("called", "14"),
-        ("called", "14"),
-    ]
+    assert _dys385(_multicopy_reads({14: 8})) == [("called", "14"), ("called", "14")]
     # Too few reads to rule out an unseen second copy, nor to tell a from b.
-    assert _dys385(_multicopy_reads({14: HOMOZYGOUS_READS - 1})) == [
+    assert _dys385(_multicopy_reads({14: 7})) == [
         ("low_support", ""),
         ("low_support", ""),
     ]
-    # A read of another length (not stutter) may be the second copy.
-    assert _dys385(_multicopy_reads({14: 8, 11: 1})) == [
+    # A read two repeats away isn't stutter, so it may be the second copy even
+    # at a depth that would excuse one stutter-like read.
+    assert _dys385(_multicopy_reads({14: 11, 12: 1})) == [
         ("low_support", ""),
         ("low_support", ""),
     ]
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        # Reads of men whose PowerPlex Y23 typing has two different alleles.
+        {17: 6},  # NA18507, typed 17-18
+        {16: 6, 17: 1},  # NA19461, typed 16-17
+        {13: 10, 14: 2},  # NA20911, typed 13-14
+        {14: 10, 15: 1},  # one read short of excusing a stutter-like read
+        {15: 11, 14: 3},  # HG00321, typed 14-15
+    ],
+)
+def test_multicopy_weak_second_allele_is_not_called_identical(reads):
+    assert _dys385(_multicopy_reads(reads)) == [("low_support", "")] * 2
+
+
+def test_multicopy_shared_allele_tolerates_stutter_at_depth():
+    assert _dys385(_multicopy_reads({14: 11, 15: 1})) == [("called", "14")] * 2
 
 
 def test_multicopy_alleles_need_the_requested_reads():

@@ -203,6 +203,7 @@ type Manager struct {
 	onBatchRecordSaved             func(index int, jobID string)
 	onBeforeBatchRollback          func()
 	onAfterPendingCoverageSnapshot func()
+	onAfterHistoryRemove           func()
 }
 
 // NewManager creates a JobManager, claims exclusive kernel ownership of <stateDir>/jobs/
@@ -1768,6 +1769,9 @@ func (m *Manager) RemoveHistory(jobIDs []string, allFinished bool, strict bool) 
 	diskRemoved, err := m.history.Remove(targets)
 	if err != nil {
 		return nil, err
+	}
+	if m.onAfterHistoryRemove != nil {
+		m.onAfterHistoryRemove()
 	}
 	removedSet := make(map[string]struct{}, len(diskRemoved)+len(inMemory))
 	for _, id := range diskRemoved {

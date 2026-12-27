@@ -1,7 +1,9 @@
 """``lineage mt --closest``: rank mitoLEAF Table S4 records against the sample.
 
-The sample comes from mutserve's calls and per-position read table, kept by
-``--contamination`` on an rCRS BAM/CRAM. Rules: docs/mitochondrial-comparison.md.
+On a BAM/CRAM the sample comes from mutserve's calls and per-position read
+table, kept by ``--contamination``; on an all-sites VCF, gVCF or consensus FASTA
+from its own calls. All are read on the rCRS only. Rules:
+docs/mitochondrial-comparison.md.
 """
 
 from __future__ import annotations
@@ -16,10 +18,12 @@ from wgsextract_cli.core.mt_closest import (
     MtClosestInsufficientEvidenceError,
     MtDifference,
     MtSampleEventConflictError,
+    MtSampleHaplotype,
     rank_closest,
     require_enough_evidence,
     sample_from_evidence,
 )
+from wgsextract_cli.core.mt_closest_vcf import MtVcfSample, sample_from_vcf
 from wgsextract_cli.core.result_context import warn
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -39,6 +43,70 @@ def _label(difference: MtDifference) -> str:
         else f"{difference.position}"
     )
     return f"{position}:{difference.sample}/{difference.published}"
+
+
+def read_vcf_sample(path: Path, origin: str | None, *, use_info: bool) -> MtVcfSample:
+    """The ranking input from a VCF's chrM records; refuses other positions."""
+    if origin != mt.RCRS:
+        raise WGSExtractError(
+            "--closest needs calls on the rCRS (such as hg38's or hs37d5's chrM); "
+            + (
+                f"these aren't confirmed as such: they are on {origin}."
+                if origin
+                else "nothing in this input confirms that its chrM is the rCRS."
+            )
+        )
+    try:
+        return sample_from_vcf(path, use_info=use_info)
+    except ValueError as error:
+        raise WGSExtractError(f"--closest: {error}") from error
+
+
+def rank_vcf_sample(
+    read: MtVcfSample,
+    source: str,
+    outdir: Path,
+    top: int,
+    library: Path | None,
+    workers: int = 1,
+) -> tuple[dict[str, object], list[tuple[Path, str]]]:
+    """Rank a VCF or consensus sample, saying what its calls can't show."""
+    hint = (
+        ""
+        if read.has_reference_calls
+        else " This VCF has variants only, so the positions it leaves out are "
+        "unknown: use a gVCF, or a VCF called at all sites (`bcftools call -m` "
+        "without `-v`)."
+    )
+    details, written = _rank_sample(read.sample, outdir, top, library, workers, hint)
+    details["evidence"] = {
+        "source": source,
+        "positions_without_depth": read.positions_without_depth,
+        "differences_without_allele_fraction": read.differences_without_level,
+    }
+    unchecked = [
+        text
+        for count, text in (
+            (
+                read.positions_without_depth,
+                f"no read depth at {read.positions_without_depth:,} called positions",
+            ),
+            (
+                read.differences_without_level,
+                "no allele fraction for "
+                f"{read.differences_without_level:,} of the sample's variants",
+            ),
+        )
+        if count
+    ]
+    if written and unchecked:
+        warn(
+            "mt_closest_unchecked_calls",
+            f"The {source} gives {' and '.join(unchecked)}, so --closest took its "
+            "genotypes as they are: a weak call or a mixture reported as one "
+            "allele counts as a difference.",
+        )
+    return details, written
 
 
 def rank(
@@ -64,13 +132,25 @@ def rank(
         sample = sample_from_evidence(evidence)
     except MtSampleEventConflictError as error:
         raise WGSExtractError(f"--closest: {error}") from error
+    return _rank_sample(sample, outdir, top, library, workers)
+
+
+def _rank_sample(
+    sample: MtSampleHaplotype,
+    outdir: Path,
+    top: int,
+    library: Path | None,
+    workers: int,
+    hint: str = "",
+) -> tuple[dict[str, object], list[tuple[Path, str]]]:
     # Refuse before resolving, downloading or reading the table.
     try:
         require_enough_evidence(sample)
     except MtClosestInsufficientEvidenceError as error:
-        warn("mt_closest_insufficient_evidence", str(error))
+        refusal = f"{error}{hint}"
+        warn("mt_closest_insufficient_evidence", refusal)
         return {
-            "refused": str(error),
+            "refused": refusal,
             "callable_positions": error.callable_positions,
             "unmasked_positions": error.unmasked_positions,
             "records_compared": 0,
@@ -114,6 +194,7 @@ def rank(
     written.append((matches_path, MATCHES_ROLE))
     details |= {
         "callable_fraction": round(report.callable_fraction, 4),
+        "indels_not_compared": sorted(sample.unassessed),
         "matches": [
             {
                 "accession": match.accession,
@@ -144,9 +225,13 @@ def rank(
         print(
             "  Mixed sites left out: "
             + ", ".join(
-                f"{s.position} {s.alt} {s.allele_fraction:.0%}"
+                f"{s.position} {s.alt}"
+                + ("" if s.allele_fraction is None else f" {s.allele_fraction:.0%}")
                 for s in report.mixed_sites
             )
         )
+    if sample.unassessed:
+        kinds = " and ".join(f"{kind}s" for kind in sorted(sample.unassessed))
+        print(f"  Not compared, because the sample's caller skips them: {kinds}")
     print(f"  {len(published.skipped_records)} records skipped: see {SKIPPED}")
     return details, written

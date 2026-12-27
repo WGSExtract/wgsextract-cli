@@ -7,7 +7,7 @@ from pathlib import Path, PureWindowsPath
 
 import pytest
 
-from wgsextract_cli.core import runtime, windows_native_paths
+from wgsextract_cli.core import runtime, windows_arm64, windows_native_paths
 from wgsextract_cli.core.results import CommandResult, collecting, fail_from_exception
 
 MANIFEST = b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage><longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware></windowsSettings></application></assembly>'
@@ -407,6 +407,8 @@ def test_legacy_tool_cannot_read_or_overwrite_an_existing_alias(
         Path(intended).touch()
     other = "D:/other/file.bam"
     monkeypatch.setattr(windows_native_paths, "ansi_alias", lambda *_: other)
+    # The stand-in samtools isn't a real program, which ARM64 checks first.
+    monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
     command = [managed("samtools"), "view", *(["-o"] if output else []), intended]
     with collecting(result := CommandResult(command="reads convert")):
         with pytest.raises(WGSExtractError) as error:

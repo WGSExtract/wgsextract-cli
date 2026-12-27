@@ -490,14 +490,27 @@ def test_dbsnp_151_install_is_offered_and_replaced_by_157(
             assert not database.exists()
             return
         if failure and failure.startswith("rsid"):
+            from wgsextract_cli.core.ref_library import downloads
+
+            publish = downloads.publish_output_set
+            visible_indexes: list[Path | None] = []
+
+            def publish_and_read(files: Mapping[Path, Path], **kwargs: Any) -> None:
+                publish(files, **kwargs)
+                if vcf in files.values():
+                    # A viewer can query as soon as the new VCF is visible,
+                    # before the installer resumes to rebuild either index.
+                    visible_indexes.append(dbsnp.find_dbsnp_sqlite(reflib, "hg38"))
 
             def fail(*_args: object, **_kwargs: object) -> int:
                 raise WGSExtractError("rsID index build failed")
 
+            monkeypatch.setattr(downloads, "publish_output_set", publish_and_read)
             monkeypatch.setattr(dbsnp, "build_rsid_sqlite", fail)
             with pytest.raises(api.CommandFailed, match="rsID index build failed"):
                 api.data.get(DataGetParams(dataset="dbsnp", ref=reflib, build="hg38"))
             assert vcf.read_bytes() == vcf_bytes
+            assert visible_indexes == [None]
             # Lookups must not keep answering from the old release.
             assert not database.exists()
             assert dbsnp.dbsnp_status(reflib)["hg38"]["installed"] is False

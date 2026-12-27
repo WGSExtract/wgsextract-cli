@@ -10,10 +10,12 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
@@ -28,7 +30,7 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_bytes
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import compare, compare_inputs
-from wgsextract_cli.core import dependency_checks
+from wgsextract_cli.core import dependency_checks, process_registry
 from wgsextract_cli.core.alignment import samtools_commands
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.temp_directory import (
@@ -100,8 +102,9 @@ def _python_writes(monkeypatch) -> Iterator[set[Path]]:
 @contextmanager
 def _files_seen_under(*folders: Path) -> Iterator[dict[Path, set[str]]]:
     """Record every file that appears under each folder while the block runs.
-    Sort and collate spills live until their tool finishes, a few hundred ms
-    here, so a 2 ms poll sees them even when a busy runner delays it."""
+    Small spills last only some 20 ms, which a delayed 2 ms poll can miss, so
+    collate's reader starts once they are seen: until then the unread output
+    keeps collate, and its spills, waiting."""
     seen: dict[Path, set[str]] = {folder: set() for folder in folders}
     done = threading.Event()
 
@@ -113,10 +116,31 @@ def _files_seen_under(*folders: Path) -> Iterator[dict[Path, set[str]]]:
                         os.path.relpath(os.path.join(root, f), folder) for f in files
                     )
 
+    start = process_registry.ProcessRegistry.spawn
+
+    def spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
+        process = start(self, key, command, **kwargs)
+        if len(command) > 1 and command[1] == "collate":
+            deadline = time.monotonic() + 10
+            while (
+                not any(_spills(names.copy()) for names in seen.values())
+                and process.poll() is None
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.001)
+        return process
+
     watcher = threading.Thread(target=poll)
     watcher.start()
     try:
-        yield seen
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
+            yield seen
     finally:
         done.set()
         watcher.join()

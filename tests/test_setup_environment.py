@@ -8,10 +8,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.fake_tool_launchers import HOST_IS_WINDOWS_ARM64
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 @unittest.skipUnless(os.name == "nt", "Windows batch installer")
+@unittest.skipIf(HOST_IS_WINDOWS_ARM64, "the installer refuses Windows ARM64")
 class WindowsSetupEnvironmentTests(unittest.TestCase):
     def test_setup_in_activated_shell_uses_own_default(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -1,9 +1,10 @@
 # mtDNA comparison foundation
 
 `lineage mt --closest [N]` ranks the published mitogenomes in mitoLEAF
-Table S4 against the sample (N defaults to 10). It needs `--contamination` on
-a BAM or CRAM called on the rCRS, because the sample comes from mutserve's
-calls and per-position read table, and the table installed with
+Table S4 against the sample (N defaults to 10). It reads the sample from a BAM
+or CRAM with `--contamination`, or from an all-sites VCF, gVCF, cFASTA or
+hFASTA without it (see [Sample input](#sample-input)), always on the rCRS, and
+needs the table installed with
 `wgsextract data get mitoleaf` (or download permission). It writes
 `closest_mitogenomes.tsv` (accession, haplogroup, distance, compared
 positions, and differences as `position:sample/published`),
@@ -84,6 +85,51 @@ equivalent placement (see below), so an excluded event can't return under
 another coordinate. No clinical classification or new lineage filtering is
 enabled by this helper.
 
+## Sample input
+
+A position counts as callable only when the input says what the sample has
+there. A position that is merely missing from a file is unknown, not the
+reference.
+
+| Input | Callable position | Mixed site |
+| --- | --- | --- |
+| BAM or CRAM with `--contamination` | 100 or more reads in mutserve's table | mutserve level from 0.10 up to 0.95 |
+| All-sites VCF or gVCF | A record that passes its filters and has a full genotype, with 100 or more reads where it gives a depth | Allele fraction from 0.10 up to 0.95, or a heterozygous genotype without fractions |
+| cFASTA, hFASTA | Any character but `N` | A mixed-base code (cFASTA only; hFASTA has `N` there by default) |
+
+`core.mt_closest_vcf.sample_from_vcf` reads the VCF rows, and consensus FASTA
+as the gVCF it converts to:
+
+- **Depth** is `FORMAT/MIN_DP`, then `INFO/MinDP`, `FORMAT/DP` or `INFO/DP`. A
+  reference block covers its positions up to `END`; a reference call without
+  `END` covers its first base only.
+- **Allele fraction** is `FORMAT/AF` or `VAF`, then `FORMAT/AD`, then
+  bcftools' `INFO/DP4`. It outranks the genotype, so a homoplasmy that Mutect2
+  writes as `0/1` is a difference and a mixture that a haploid caller writes as
+  `1` is a mixed site. When the genotype and the reads disagree on the only
+  allele, the position is uncalled.
+- **Multi-sample VCFs** use the `--sample` column alone. INFO depths cover the
+  whole cohort, so they are ignored.
+- **Unnamed alleles** (`<NON_REF>`, `<*>`, `<DEL>`, `*`) with 10% or more of the
+  reads, or called, make the position uncalled.
+- **Missing evidence.** Consensus FASTA stores no depths or fractions, and some
+  VCFs have none. The genotypes are then used as they are, with a warning
+  (`mt_closest_unchecked_calls`) and counts in
+  `details.closest_mitogenomes.evidence`.
+- **The 303–315 C tract.** Callers disagree on its length, and a consensus has no
+  fractions that would mark the site mixed. On HG002 the hFASTA has an indel
+  there that adds 1 to nearly every distance; the closest records stay the same.
+
+A VCF with variants only has almost no callable positions, so `--closest`
+declines to rank it (`mt_closest_insufficient_evidence`); `lineage mt` still
+reports the haplogroup. `bcftools call -m` without `-v` writes every site; give
+`bcftools mpileup` an indel depth limit above the sample's mtDNA depth
+(`-L 100000`), and `-a AD,DP` for allele fractions. A
+plain FASTA, such as `consensus mt` writes, has the reference's bases where the
+sample has no call, so it isn't accepted; `consensus hfasta --target mt` marks
+those positions `N`. Input whose chrM is CHM13v2.0's, or can't be confirmed as
+the rCRS, is refused.
+
 ## Closest-mitogenome ranking rules
 
 `core.mt_closest.rank_closest(sample, published, top=10)` follows the ranking
@@ -122,15 +168,25 @@ rules set for #2167 on 2026-12-19. These defaults can change later.
   sides. Excluded evidence therefore can't change a distance. The Marshall
   `9205–9206` deletion is dropped even though rCRS left-aligns it to
   9204–9205.
+- **Indels the sample's caller skips.** If the calls can't show an insertion or
+  a deletion, its absence isn't evidence, so indels of that kind are dropped
+  from both sides and listed in
+  `details.closest_mitogenomes.indels_not_compared`. On a BAM or CRAM that means
+  insertions (`315.1C`, for example): mutserve runs without its beta insertion
+  caller. A VCF or consensus FASTA without a single indel is read as one whose
+  caller skipped them all, as `bcftools mpileup` does at sites deeper than its
+  `-L` limit (250 reads by default, far below usual mtDNA depth). A caller that
+  looks for indels finds at least one in nearly every sample, at 3107 or in the
+  303–315 C tract.
 - **Sample events.** Separate sample calls that normalize to the same or
   overlapping events, such as two one-base deletions in the 5747–5752 A run,
   stop `--closest` with an error naming both calls rather than losing one.
-- **Mixed calls.** The sample comes from mutserve's calls and per-position
-  read table. A position is callable with at least 100 reads
+- **Mixed calls.** On a BAM or CRAM the sample comes from mutserve's calls and
+  per-position read table. A position is callable with at least 100 reads
   (`mt_heteroplasmy.MIN_DEPTH`). A call at an ALT level of 0.95 or more
   (`HOMOPLASMIC_LEVEL`) is a difference; from 0.10 (`SUPPORTED_LEVEL`) up to
   0.95 it is a mixed site. Mixed sites are left out of the distance and listed
-  separately with their allele fraction. These are the thresholds the
+  separately with their allele fraction, if known. These are the thresholds the
   heteroplasmy report already uses. Calls that fail mutserve's filter or have
   no level make their position uncalled.
 - **Published records.** `core.mitoleaf.read_records` reads Table S4. `N`

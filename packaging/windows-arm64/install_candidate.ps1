@@ -44,6 +44,10 @@ $lines = @(
     'channels = ["conda-forge"]',
     'platforms = ["win-arm64"]',
     "",
+    # As the win-64 environment: files and pipes default to UTF-8.
+    "[activation.env]",
+    'PYTHONUTF8 = "1"',
+    "",
     "[dependencies]"
 )
 foreach ($package in $manifest.packages) {

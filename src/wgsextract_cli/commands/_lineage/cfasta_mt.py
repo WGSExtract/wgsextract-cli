@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import NamedTuple
 
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.command_messages.lineage import SYSTEM_MESSAGES
@@ -31,9 +32,20 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 from .chm13 import map_to_rcrs
 
 
+class CfastaMt(NamedTuple):
+    """chrM read from a consensus FASTA: rCRS variants for Haplogrep, whether
+    they were mapped from CHM13v2.0's chrM, the consensus's own coordinates
+    ("rCRS", CHM13_CHRM or None) and, in those, every call as a gVCF."""
+
+    variants: str
+    mapped: bool
+    origin: str | None
+    all_sites: Path
+
+
 def cfasta_mt_vcf(
     cfa_path: str, ref_arg: Path | None, tmp: Path, temp_vcf: str
-) -> tuple[str, bool]:
+) -> CfastaMt:
     """Extract chrM from a ``.cfa`` into a normalized rCRS VCF for Haplogrep 3."""
     chr_m: str | None = None
     mt_seq = ""
@@ -181,7 +193,7 @@ def cfasta_mt_vcf(
         run_command(["bcftools", "view", "-Oz", "-o", temp_vcf, str(raw_gvcf)])
         mapped_vcf = str(tmp / "mtdna.rcrs.vcf.gz")
         map_to_rcrs(temp_vcf, chr_m, mapped_vcf)
-        return mapped_vcf, True
+        return CfastaMt(mapped_vcf, True, origin, raw_gvcf)
 
     variants_vcf = tmp / "mtdna_variants.vcf"
     with (
@@ -211,4 +223,4 @@ def cfasta_mt_vcf(
         ],
         capture_output=True,
     )
-    return temp_vcf, False
+    return CfastaMt(temp_vcf, False, origin, raw_gvcf)
