@@ -11,6 +11,7 @@ from scripts.benchmark_ystr_lab import (
     Called,
     MarkerResult,
     assembly_alleles,
+    by_support,
     compare,
     read_calls,
     read_typings,
@@ -72,6 +73,22 @@ def test_calls_are_compared_in_the_lab_convention(tmp_path):
     assert found["DYS385"].call.status == "too_long"
 
 
+def test_each_copy_is_scored_under_its_own_reads(tmp_path):
+    calls = read_calls(
+        _calls(
+            tmp_path / "s.ystr.tsv",
+            [
+                ("DYS385a", "11", "11", "called", 12),
+                ("DYS385b", "15", "15", "called", 2),
+            ],
+        )
+    )
+    rows = compare("ppy23", "S", {"DYS385": ("11", "14")}, calls)
+    bins = {label: (right, total) for label, right, total in by_support(rows)}
+    assert bins["10+"] == (1, 1)
+    assert bins["2"] == (0, 1)
+
+
 @pytest.mark.parametrize(
     ("deltas", "verdict"),
     [
@@ -100,8 +117,8 @@ def test_assembly_alleles_come_from_hg002s_y():
 
 def test_report_scores_markers_without_a_mixed_up_sample(tmp_path):
     truth = dict.fromkeys(("DYS19", "DYS391", "DYS439", "DYS393"), ("12",))
-    right = {name: Called(("12",), "called", 5) for name in truth}
-    wrong = {name: Called(("13",), "called", 5) for name in truth}
+    right = {name: Called(("12",), "called", (5,)) for name in truth}
+    wrong = {name: Called(("13",), "called", (5,)) for name in truth}
     rows = compare("ppy23", "good", truth, right)
     rows += compare("ppy23", "swapped", truth, wrong)
 

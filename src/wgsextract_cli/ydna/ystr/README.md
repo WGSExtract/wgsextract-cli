@@ -200,7 +200,7 @@ datasets, so they are left out below. With them, 99.5% agree.
 No-calls are not random: at 21 of the 22 markers, the alleles missed are longer
 on average than those called. The least-called markers are
 DYS389II (61%), DYS448 (69%), DYS390 (76%), DYS385 (76%) and DYS635 (86%).
-Agreement does not fall with depth: 1,225 of 1,227 calls resting on two reads
+Agreement does not fall with depth: 1,138 of 1,140 copies resting on two reads
 match.
 
 HG002's 30x reads were also compared with his own assembled Y chromosome (the

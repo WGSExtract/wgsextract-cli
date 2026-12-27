@@ -88,8 +88,9 @@ def test_multicopy_shared_allele_needs_enough_reads():
         ("low_support", ""),
         ("low_support", ""),
     ]
-    # A read of another length (not stutter) may be the second copy.
-    assert _dys385(_multicopy_reads({14: 8, 11: 1})) == [
+    # A read two repeats away isn't stutter, so it may be the second copy even
+    # at a depth that would excuse one stutter-like read.
+    assert _dys385(_multicopy_reads({14: 11, 12: 1})) == [
         ("low_support", ""),
         ("low_support", ""),
     ]
@@ -102,6 +103,7 @@ def test_multicopy_shared_allele_needs_enough_reads():
         {17: 6},  # NA18507, typed 17-18
         {16: 6, 17: 1},  # NA19461, typed 16-17
         {13: 10, 14: 2},  # NA20911, typed 13-14
+        {14: 10, 15: 1},  # one read short of excusing a stutter-like read
         {15: 11, 14: 3},  # HG00321, typed 14-15
     ],
 )
@@ -110,8 +112,7 @@ def test_multicopy_weak_second_allele_is_not_called_identical(reads):
 
 
 def test_multicopy_shared_allele_tolerates_stutter_at_depth():
-    # HG00372, typed 14-14.
-    assert _dys385(_multicopy_reads({14: 12, 15: 1})) == [("called", "14")] * 2
+    assert _dys385(_multicopy_reads({14: 11, 15: 1})) == [("called", "14")] * 2
 
 
 def test_multicopy_alleles_need_the_requested_reads():

@@ -90,7 +90,8 @@ class Called:
 
     alleles: Alleles | None
     status: str
-    support: int
+    # Supporting reads of each copy, in the order of ``alleles``.
+    support: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,8 @@ class Comparison:
     call: Called
     # Ours minus truth in bases, one per copy; empty when not called.
     deltas: tuple[int, ...] = ()
+    # Supporting reads of each scored copy, in the order of ``deltas``.
+    support: tuple[int, ...] = ()
 
     @property
     def matches(self) -> int:
@@ -260,7 +263,7 @@ def read_calls(path: Path) -> dict[str, Called]:
         found[name] = Called(
             None if missing else tuple(r["nist_value"] or r["value"] for r in copies),
             missing[0] if missing else "called",
-            min(int(r["supporting_reads"]) for r in copies),
+            tuple(int(r["supporting_reads"]) for r in copies),
         )
     return found
 
@@ -278,11 +281,18 @@ def compare(
         if call is None:
             continue
         deltas: tuple[int, ...] = ()
+        support: tuple[int, ...] = ()
         if call.alleles is not None:
-            ours = sorted(bases(a, known[name]) for a in call.alleles)
+            ours = sorted(
+                (bases(a, known[name]), n)
+                for a, n in zip(call.alleles, call.support, strict=True)
+            )
             theirs = sorted(bases(a, known[name]) for a in expected)
-            deltas = tuple(a - b for a, b in zip(ours, theirs, strict=True))
-        found.append(Comparison(truth_set, sample, name, expected, call, deltas))
+            deltas = tuple(a - b for (a, _n), b in zip(ours, theirs, strict=True))
+            support = tuple(n for _a, n in ours)
+        found.append(
+            Comparison(truth_set, sample, name, expected, call, deltas, support)
+        )
     return found
 
 
@@ -327,24 +337,23 @@ def summarise(rows: Iterable[Comparison]) -> list[MarkerResult]:
 
 
 def by_support(rows: Sequence[Comparison]) -> list[tuple[str, int, int]]:
-    """(supporting reads, matches, compared): how far low-depth calls hold up."""
+    """(supporting reads, matches, compared): how far low-depth calls hold up.
+
+    Each copy counts under its own reads, so a weak second copy doesn't put its
+    well-supported partner in a low bin.
+    """
+    copies = [
+        (n, not delta)
+        for r in rows
+        for delta, n in zip(r.deltas, r.support, strict=True)
+    ]
     table = []
     for low, high in SUPPORT_BINS:
         inside = [
-            r
-            for r in rows
-            if r.deltas
-            and low <= r.call.support
-            and (high is None or r.call.support <= high)
+            match for n, match in copies if low <= n and (high is None or n <= high)
         ]
         label = f"{low}+" if high is None else str(low) if low == high else ""
-        table.append(
-            (
-                label or f"{low}-{high}",
-                sum(r.matches for r in inside),
-                sum(len(r.deltas) for r in inside),
-            )
-        )
+        table.append((label or f"{low}-{high}", sum(inside), len(inside)))
     return table
 
 
@@ -436,7 +445,7 @@ def write_report(
                 "-".join(r.truth),
                 "-".join(r.call.alleles or ()),
                 ",".join(repeats(d, known[r.marker]) for d in r.deltas),
-                r.call.support,
+                ",".join(map(str, r.support)),
                 "yes" if r.truth_set == "ppy23" and r.sample in odd else "",
             )
             for r in rows
@@ -513,7 +522,7 @@ def _markdown(
             f"| {_percent(r.compared / r.genotypes)} "
             f"| {_delta_text(r) or 'none'} | {means} | {r.verdict} |"
         )
-    lines += ["", "| Supporting reads | Agree |", "|---|---|"]
+    lines += ["", "| Reads supporting the copy | Agree |", "|---|---|"]
     for row in summary["by_support"]:
         m, n = row["matches"], row["compared"]
         if n:
