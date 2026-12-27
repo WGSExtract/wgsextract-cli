@@ -50,7 +50,7 @@ MODES = {
     "mem3": Mode("bwa-mem3", NATIVE),
     "mem3-as-mem2": Mode("bwa-mem3", AS_MEM2),
     "mem3-as-bwa": Mode("bwa-mem3", AS_BWA),
-    "compact-as-bwa": Mode("compact", AS_BWA, kept=0.52),
+    "compact-as-bwa": Mode("compact", AS_BWA, kept=0.52, working_gib=3.0),
     "mem2": Mode("bwa-mem2", index=("bwt.2bit.64", "0123"), working_gib=3.0),
     "bwa": Mode("bwa", index=("bwt", "sa", "pac")),
 }
@@ -62,6 +62,8 @@ PAIRS = [
     ("mem2", "bwa"),
     ("compact-as-bwa", "bwa"),
     ("mem3-as-mem2", "bwa"),
+    ("mem3", "mem3-as-bwa"),
+    ("compact-as-bwa", "mem3-as-bwa"),
 ]
 # Tags that only these modes write: bwa-mem3's hit count, and the mate's MAPQ,
 # which BWA-MEM2 leaves out. They are ignored where just one side has them.
@@ -535,6 +537,7 @@ def step(plan: dict[str, Any], root: Path, name: str) -> None:
     out = steps / name
     out.mkdir(parents=True, exist_ok=True)
     if (out / "result.json").is_file():
+        # A full run stopped between a step's result and its PASS marker.
         print(f"{name}: kept")
         return
     if name.startswith("map-"):
@@ -575,8 +578,13 @@ def step_command(plan: dict[str, Any], root: Path, name: str) -> list[str]:
     if not plan["lease"]:
         return command
     mapping = name.startswith("map-")
-    threads = plan["threads"] if mapping or name == "calls" else 2
-    mib = lease_mib(plan, name.removeprefix("map-")) if mapping else 6144
+    if mapping:
+        threads, mib = plan["threads"], lease_mib(plan, name.removeprefix("map-"))
+    elif name == "calls":
+        # samtools sort takes 400 MB a thread.
+        threads, mib = plan["threads"], 1024 + 512 * plan["threads"]
+    else:
+        threads, mib = 2, 1024
     label = f"mem3 qualification {Path(plan['index']).name} {name}"
     lease = ["agent-coord", "run", "--label", label]
     lease += ["--cores", str(threads), "--mem", f"{mib}M"]
@@ -734,6 +742,9 @@ def main(argv: list[str] | None = None) -> int:
         step(plan, root, args.name)
         return 0
     for name in step_names(plan):
+        if (root / "steps" / name / "result.json").is_file():
+            print(f"{name}: kept", flush=True)
+            continue
         result = subprocess.run(step_command(plan, root, name))
         if result.returncode:
             print(f"Step {name} failed", file=sys.stderr)

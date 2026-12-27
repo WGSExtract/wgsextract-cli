@@ -63,5 +63,5 @@ rerun the same command to resume after a failure. Finished steps are kept.
 
 `--lease` runs each step under its own `agent-coord` lease, sized from the
 index files the mapper loads. With hs38 and `-K 100000000` that is about
-15 GiB for bwa-mem3, 21 GiB for BWA-MEM2, and 10 GiB each for the compact
+15 GiB for bwa-mem3, 20 GiB for BWA-MEM2, and 10–11 GiB each for the compact
 build and BWA. Use `--mode` to leave out mappers that do not fit.
