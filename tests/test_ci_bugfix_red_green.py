@@ -3704,8 +3704,8 @@ def test_2290_cli_verify_and_classify_outputs(
     preflight[preflight.index("--head") + 1] = base
     assert bugfix_main(preflight + ["--summary", str(summary)]) == 1
     assert (
-        "no test under tests/, gui/next/tests/, gui/app/tests/ or daemon/ changed"
-        in summary.read_text(encoding="utf-8")
+        "no test under tests/, gui/next/tests/, gui/app/tests/, daemon/ or a "
+        "supported tool test folder changed" in summary.read_text(encoding="utf-8")
     )
 
 
