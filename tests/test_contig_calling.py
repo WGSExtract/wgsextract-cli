@@ -222,8 +222,8 @@ def _ensure_multicontig_template(tmp_path_factory: pytest.TempPathFactory) -> Pa
             if chrom == "empty":
                 continue
             for variant, first in (("snp", 440), ("del", 650)):
-                for i in range(24):
-                    start = first + 2 * i
+                for i in range(12):
+                    start = first + 4 * i
                     bases, cigar = seq[start - 1 : start + 99], "100M"
                     alt = i % 2 == 0 or chrom in {"chrX", "chrY", "chrM"}
                     if alt and variant == "snp":
@@ -374,6 +374,11 @@ def test_more_than_one_thread_calls_contigs_in_parallel_unless_turned_off(
     )
 
 
+@pytest.fixture(scope="module")
+def _roomy_gvcf_calls() -> list[tuple[list[str], str]]:
+    return []
+
+
 @needs_htslib
 @pytest.mark.parametrize(
     ("available_mib", "expected"),
@@ -381,6 +386,7 @@ def test_more_than_one_thread_calls_contigs_in_parallel_unless_turned_off(
 )
 def test_short_ram_calls_fewer_contigs_at_once_with_the_same_calls(
     multicontig_sample: tuple[str, str],
+    _roomy_gvcf_calls: list[tuple[list[str], str]],
     tmp_path: Path,
     ram: Callable[..., None],
     caplog: pytest.LogCaptureFixture,
@@ -398,8 +404,10 @@ def test_short_ram_calls_fewer_contigs_at_once_with_the_same_calls(
         api.call.small(params)
         return [_read_vcf_body(path) for path in sorted(params.outdir.glob("*.vcf.gz"))]
 
-    roomy = call("roomy")
-    assert "at a time instead of" not in caplog.text
+    if not _roomy_gvcf_calls:
+        _roomy_gvcf_calls.append((call("roomy"), caplog.text))
+    [(roomy, roomy_log)] = _roomy_gvcf_calls
+    assert "at a time instead of" not in roomy_log
     caplog.clear()
     ram(16 * 1024**3, available_mib * 1024**2)
     short = call("short")
@@ -569,7 +577,7 @@ def test_expected_wait_counts_workers_after_small_contigs_are_batched(
 
 def _female(sample: tuple[str, str], root: Path) -> tuple[str, str]:
     """The sample with all but two of its chrY reads dropped: a woman's few
-    mismapped chrY reads (its 48 chrY reads to 48 chrX make it a man)."""
+    mismapped chrY reads (the original has equal chrY and chrX coverage)."""
     bam, ref = sample
     pysam_mod = _get_pysam()
     if pysam_mod is not None:
