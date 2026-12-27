@@ -42,6 +42,7 @@ STARTERS = frozenset(
     }
 )
 _STARTER_ENDINGS = tuple(f".{name}" for name in STARTERS)
+_STARTER_NAMES = frozenset(name.rpartition(".")[2] for name in STARTERS)
 _MODULES = frozenset(name.rpartition(".")[0] for name in STARTERS)
 
 _OWN_PYTHON = "our own interpreter, checked at startup"
@@ -97,6 +98,8 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _SCOPES = (*_FUNCTIONS, ast.ClassDef)
+_ASSIGNMENTS = (ast.Assign, ast.AnnAssign, ast.NamedExpr)
+_BINDINGS = (*_ASSIGNMENTS, ast.Import, ast.ImportFrom, *_SCOPES, ast.Name)
 _LOCAL_LAUNCHER = f"<local>.{LAUNCHER}"
 
 
@@ -116,11 +119,13 @@ class _Scope:
                 if isinstance(arg, ast.arg):
                     self._bind(arg.arg, "")
         body = node.body if isinstance(node, (ast.Module, *_SCOPES)) else []
-        own = list(_own_nodes(body if isinstance(body, list) else [body]))
-        for child in own:
+        bindings = []
+        for child in _own_nodes(body if isinstance(body, list) else [body]):
             if isinstance(child, (ast.Global, ast.Nonlocal)):
                 self._bind_outside(child)
-        for child in own:
+            elif isinstance(child, _BINDINGS):
+                bindings.append(child)
+        for child in bindings:
             self._read(child)
 
     def _bind_outside(self, node: ast.Global | ast.Nonlocal) -> None:
@@ -137,9 +142,10 @@ class _Scope:
         self.outer.get(name, self).values.setdefault(name, []).append(value)
 
     def _read(self, node: ast.AST) -> None:
-        for name, value in _aliases(node):
-            self._bind(name, (value, self))
-        if isinstance(node, ast.Import):
+        if isinstance(node, _ASSIGNMENTS):
+            for name, value in _aliases(node):
+                self._bind(name, (value, self))
+        elif isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]
                 self._bind(alias.asname or top, alias.name if alias.asname else top)
@@ -166,10 +172,12 @@ class _Scope:
 
 def _own_nodes(body: Sequence[ast.AST]) -> Iterator[ast.AST]:
     """The nodes of a scope, without the insides of the scopes within it."""
-    for node in body:
+    pending = list(reversed(body))
+    while pending:
+        node = pending.pop()
         yield node
         if not isinstance(node, _SCOPES):
-            yield from _own_nodes(list(ast.iter_child_nodes(node)))
+            pending.extend(reversed(list(ast.iter_child_nodes(node))))
 
 
 def _aliases(node: ast.AST) -> Iterator[tuple[str, ast.expr]]:
@@ -209,31 +217,45 @@ def _meanings(
     if isinstance(node, ast.Subscript):  # Popen[bytes]
         return _meanings(node.value, scope, seen) & STARTERS
     if isinstance(node, ast.Call):
-        called = _meanings(node.func, scope, seen)
-        texts = [
-            arg.value
-            for arg in node.args[:2]
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
-        ]
-        if called == {"getattr"} and texts:
-            owners = _meanings(node.args[0], scope, seen)
-            return {f"{name}.{texts[0]}" for name in owners}
-        if called & {"__import__", "importlib.import_module"} and texts:
-            return {texts[0]}
+        return _call_value(node, scope, _meanings(node.func, scope, seen), seen)
+    return {""}
+
+
+def _call_value(
+    node: ast.Call, scope: _Scope, called: set[str], seen: frozenset[int] = frozenset()
+) -> set[str]:
+    if called == {"getattr"} or called & {"__import__", "importlib.import_module"}:
+        text = next(
+            (
+                arg.value
+                for arg in node.args[:2]
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+            ),
+            None,
+        )
+        if text is not None:
+            if called == {"getattr"}:
+                return {
+                    f"{name}.{text}" for name in _meanings(node.args[0], scope, seen)
+                }
+            return {text}
     return {""}
 
 
 def _starts_a_process(names: set[str]) -> bool:
-    return any(f".{name}".endswith(_STARTER_ENDINGS) for name in names)
+    return any(
+        name.rpartition(".")[2] in _STARTER_NAMES
+        and (name in STARTERS or name.endswith(_STARTER_ENDINGS))
+        for name in names
+    )
 
 
 def _is_subprocess_module(names: set[str]) -> bool:
-    return any(f".{name}".endswith(".subprocess") for name in names)
+    return any(name == "subprocess" or name.endswith(".subprocess") for name in names)
 
 
-def _is_launcher(function: ast.expr, scope: _Scope) -> bool:
+def _is_launcher(names: set[str]) -> bool:
     """Whether a call can only reach the shared launcher (or a listed stand-in)."""
-    names = _meanings(function, scope)
     return bool(names) and all(
         name == _LOCAL_LAUNCHER or name.endswith(f".process_registry.{LAUNCHER}")
         for name in names
@@ -262,33 +284,35 @@ def direct_launches(source: str) -> Iterator[tuple[str, int]]:
     Types don't count: annotations, base classes, isinstance(), Popen[bytes].
     """
     tree = ast.parse(source)
+    findings: list[tuple[str, int]] = []
 
-    def visit(
-        node: ast.AST, scope: _Scope, path: tuple[str, ...]
-    ) -> Iterator[tuple[str, int]]:
-        where = ".".join(path) or "<module>"
+    def report(path: tuple[str, ...], line: int) -> None:
+        findings.append((".".join(path) or "<module>", line))
+
+    def visit(node: ast.AST, scope: _Scope, path: tuple[str, ...]) -> None:
         if isinstance(node, _SCOPES):
             name = () if isinstance(node, ast.Lambda) else (node.name,)
             if name == (LAUNCHER,):
-                yield ".".join((*path, LAUNCHER)), node.lineno
+                report((*path, LAUNCHER), node.lineno)
             for part in _parts_outside(node):
-                yield from visit(part, scope, path)
+                visit(part, scope, path)
             inner = _Scope(node, scope)
+            nested = (*path, *name)
             for child in node.body if isinstance(node.body, list) else [node.body]:
-                yield from visit(child, inner, (*path, *name))
+                visit(child, inner, nested)
             return
         if isinstance(node, (ast.Name, ast.Attribute)):
             if isinstance(node.ctx, ast.Load):
                 names = _meanings(node, scope)
                 if _starts_a_process(names) or _is_subprocess_module(names):
-                    yield where, node.lineno
+                    report(path, node.lineno)
                     return
             # subprocess.PIPE uses the module, but starts nothing.
             base: ast.expr = node
             while isinstance(base, ast.Attribute):
                 base = base.value
             if not isinstance(base, ast.Name):
-                yield from visit(base, scope, path)
+                visit(base, scope, path)
             return
         skipped: list[ast.AST] = []
         if isinstance(node, ast.AnnAssign):
@@ -298,29 +322,30 @@ def direct_launches(source: str) -> Iterator[tuple[str, int]]:
                 skipped.append(node.value)
         elif isinstance(node, ast.Call):
             called = _meanings(node.func, scope)
-            if _is_launcher(node.func, scope):
+            if _is_launcher(called):
                 skipped += node.args[:1]
             elif called == {"isinstance"}:
                 skipped += node.args[1:]
             elif called == {"getattr"}:
                 skipped += node.args[:1]
-            if _starts_a_process(_meanings(node, scope)) or (
+            if _starts_a_process(_call_value(node, scope, called)) or (
                 isinstance(node.func, ast.Subscript) and _starts_a_process(called)
             ):
-                yield where, node.lineno
+                report(path, node.lineno)
             if any(key.arg == "executable" for key in node.keywords) and any(
                 name.rpartition(".")[2] in TAKES_EXECUTABLE for name in called
             ):
-                yield where, node.lineno
-        if not scope.is_class:  # other code can read a class's names
+                report(path, node.lineno)
+        if not scope.is_class and isinstance(node, _ASSIGNMENTS):
             for _name, value in _aliases(node):
                 if _is_subprocess_module(_meanings(value, scope)):
                     skipped.append(value)
         for child in ast.iter_child_nodes(node):
             if child not in skipped:
-                yield from visit(child, scope, path)
+                visit(child, scope, path)
 
-    yield from visit(tree, _Scope(tree), ())
+    visit(tree, _Scope(tree), ())
+    return iter(findings)
 
 
 def test_3066_external_tools_start_through_the_shared_launcher() -> None:
