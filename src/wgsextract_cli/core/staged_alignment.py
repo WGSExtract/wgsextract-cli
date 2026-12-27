@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from wgsextract_cli.core import stop
+from wgsextract_cli.core._resource_budget import samtools_thread_args
 from wgsextract_cli.core.alignment.fastq import (
     discarded_read_count,
     warn_discarded_reads,
@@ -48,7 +49,6 @@ from wgsextract_cli.core.process_registry import (
     proc_registry,
     wait_for_process,
 )
-from wgsextract_cli.core.resource_policy import samtools_thread_args
 from wgsextract_cli.core.results import current_result, fingerprint, warn
 from wgsextract_cli.core.step_identity import file_identity
 from wgsextract_cli.core.temp_directory import configured_temp_directory
