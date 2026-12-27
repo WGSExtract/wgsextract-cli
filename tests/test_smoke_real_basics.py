@@ -1,6 +1,7 @@
 import glob
 import gzip
 import os
+import random
 import shutil
 import subprocess
 
@@ -12,6 +13,7 @@ from tests.fakes.spawn_hooks import (
     install_tool_spawn_hooks as install_spawn_hooks,
 )
 from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import write_fasta
 from tests.microarray_helpers import kit_text
 from tests.smoke_utils import (
     assert_file_contains,
@@ -30,7 +32,6 @@ from tests.vcf_pipeline_helpers import (
     fast_tabix_tsv,
     install_cached_build_parser,
 )
-from wgsextract_cli.core.file_lock import build_lock
 
 pytestmark = [
     pytest.mark.usefixtures("reuse_tool_versions"),
@@ -77,54 +78,26 @@ def _cache_bwa_index(monkeypatch: pytest.MonkeyPatch) -> None:
     install_cached_build_parser(monkeypatch)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def _small_align_fastq(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Session-scoped synthetic FASTQ + reference shared across xdist workers."""
-    base = tmp_path_factory.getbasetemp()
-    shared_parent = (
-        base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
-    ) / "smoke-align-fastq"
-    ready_dir = shared_parent / "ready"
-    ready_marker = ready_dir / ".ready"
-    if ready_marker.is_file():
-        return str(ready_dir)
-    shared_parent.mkdir(parents=True, exist_ok=True)
-    with build_lock(str(shared_parent / "build.lock")):
-        if ready_marker.is_file():
-            return str(ready_dir)
-        staging = shared_parent / f"staging-{os.getpid()}"
-        if staging.exists():
-            shutil.rmtree(staging)
-        staging.mkdir(parents=True)
-        try:
-            rc, _stdout, stderr = run_cli_in_process(
-                [
-                    "dev",
-                    "fake-data",
-                    "--outdir",
-                    str(staging),
-                    "--build",
-                    "hg38",
-                    "--type",
-                    "fastq",
-                    "--coverage",
-                    "0.01",
-                    "--seed",
-                    "123",
-                    "--ref",
-                    str(staging),
-                ]
-            )
-            assert rc == 0, stderr
-            (staging / ".ready").write_text("ok\n", encoding="utf-8")
-            if ready_dir.exists():
-                shutil.rmtree(ready_dir)
-            staging.rename(ready_dir)
-        except BaseException:
-            if staging.exists():
-                shutil.rmtree(staging)
-            raise
-    return str(ready_dir)
+    """A small indexed reference and proper paired-end reads for the smoke tests."""
+    root = tmp_path_factory.mktemp("smoke-align-fastq")
+    sequence = "".join(random.Random(123).choices("ACGT", k=16_000))
+    write_fasta(
+        root / "fake_ref_hg38_smoke.fa",
+        {"chr1": sequence[:8000] + "N" * 100 + sequence[8000:]},
+    )
+    complement = str.maketrans("ACGT", "TGCA")
+    with (
+        gzip.open(root / "fake_R1.fastq.gz", "wt", encoding="ascii") as r1,
+        gzip.open(root / "fake_R2.fastq.gz", "wt", encoding="ascii") as r2,
+    ):
+        for i, start in enumerate(range(0, 4_000, 50)):
+            mate1 = sequence[start : start + 100]
+            mate2 = sequence[start + 200 : start + 300].translate(complement)[::-1]
+            r1.write(f"@read{i}/1\n{mate1}\n+\n{'I' * 100}\n")
+            r2.write(f"@read{i}/2\n{mate2}\n+\n{'I' * 100}\n")
+    return str(root)
 
 
 @pytest.fixture(scope="session", autouse=True)
