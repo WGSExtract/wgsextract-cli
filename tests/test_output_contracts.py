@@ -30,8 +30,11 @@ SCHEMAS = "src/wgsextract_cli/assets/schemas"
 RESULT = f"{SCHEMAS}/wgsextract.result.1.schema.json"
 
 
-def _has_git_dir(path: Path) -> bool:
-    return any((parent / ".git").exists() for parent in (path, *path.parents))
+def _is_repository(path: Path) -> bool:
+    """Whether ``path`` has its own repository. With a base temp folder inside
+    this checkout, git would find the checkout's, whose release tags make each
+    check regenerate every baseline."""
+    return (path / ".git").exists()
 
 
 def _serialize_baselines(
@@ -107,7 +110,7 @@ def _cache_pure_contract_work(
                     _write_cached_baselines_text(disk, text)
                 root_baselines_cache.append(text)
             return _deserialize_baselines(root_baselines_cache[0])
-        if base is None and not _has_git_dir(root):
+        if base is None and not _is_repository(root):
             key = tuple(baselines.worktree_baselines(root).items())
             text = nongit_baselines_cache.get(key)
             if text is None:
@@ -124,7 +127,7 @@ def _cache_pure_contract_work(
         return orig_effective(root, base)
 
     def fast_git(root: Path, *args: str) -> bytes | None:
-        if root != ROOT and not _has_git_dir(root):
+        if root != ROOT and not _is_repository(root):
             return None
         return orig_git(root, *args)
 
