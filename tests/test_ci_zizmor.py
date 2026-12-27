@@ -109,8 +109,9 @@ def test_2843_ci_and_hook_run_same_locked_zizmor_task() -> None:
         for hook in repo.get("hooks", [])
         if hook["id"] == "zizmor"
     )
-    assert hook["entry"] in commands
-    assert "--locked" in shlex.split(hook["entry"])
+    runner, launcher, environment, task = shlex.split(hook["entry"])
+    assert (runner, launcher) == ("python", "scripts/run_pixi_hook.py")
+    assert f"pixi run --locked -e {environment} {task}" in commands
     assert hook["pass_filenames"] is False
     assert re.search(hook["files"], ".github/zizmor.yml")
     manifest = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))

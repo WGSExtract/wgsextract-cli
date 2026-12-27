@@ -3,8 +3,10 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tomllib
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -263,6 +265,63 @@ done
         "commit-msg",
     ]
     assert not (primary / "hook-runs.txt").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable fixtures")
+def test_3112_hooks_use_local_tools_or_locked_pixi_not_path(tmp_path: Path) -> None:
+    root = tmp_path / "worktree with spaces"
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True)
+    runner = scripts / "run_pixi_hook.py"
+    shutil.copyfile(ROOT / "scripts" / runner.name, runner)
+    shutil.copyfile(ROOT / "pixi.toml", root / "pixi.toml")
+    other = tmp_path / "other"
+    dev = root / ".pixi/envs/dev/bin"
+    lint = root / ".pixi/envs/lint/bin"
+    for folder in (dev, lint):
+        (folder.parent / "conda-meta").mkdir(parents=True)
+
+    def tool(folder: Path, name: str, body: str) -> None:
+        folder.mkdir(exist_ok=True)
+        path = folder / name
+        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    def run(*args: str, status: int = 0) -> list[str]:
+        result = subprocess.run(
+            [sys.executable, str(runner), *args],
+            env={**os.environ, "PATH": str(other)},
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == status, result.stderr
+        return result.stdout.splitlines()
+
+    tool(other, "ruff", "exit 80")
+    tool(other, "pixi", "printf '%s\\n' pixi \"$@\"")
+    tool(dev, "python", 'exec ruff "$@"')
+    args = ["python", "scripts/check_ruff_modernization.py", "--", "file name.py"]
+    fallback = ["pixi", "run", "--locked", "-e"]
+    assert run("dev", *args) == [*fallback, "dev", "-x", *args]
+    tool(dev, "ruff", """printf '%s\\n' local "$@"; exit 7""")
+    assert run("dev", *args, status=7) == ["local", *args[1:]]
+    assert run("dev", "ruff", "format", "file name.py", status=7) == [
+        "local",
+        "format",
+        "file name.py",
+    ]
+    assert run("lint", "zizmor") == [*fallback, "lint", "zizmor"]
+    tool(lint, "zizmor", "printf '%s\\n' zizmor \"$@\"")
+    manifest = tomllib.loads((root / "pixi.toml").read_text(encoding="utf-8"))
+    tasks = manifest["feature"]["lint"]["tasks"]
+    assert run("lint", "zizmor") == shlex.split(tasks["zizmor"])
+    tool(dev, "mypy", "exit 80")
+    tool(dev, "python", "printf '%s\\n' python \"$@\"")
+    assert run("dev", "typecheck-platforms") == shlex.split(
+        tasks["typecheck-platforms"]
+    )
 
 
 def _stage_windows_setup_case(
