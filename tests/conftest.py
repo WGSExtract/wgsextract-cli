@@ -42,6 +42,7 @@ from wgsextract_cli.core import config as config_module
 from wgsextract_cli.core import download_progress
 from wgsextract_cli.core.config import get_config_path, reload_settings, settings
 from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.runtime import repo_root
 
 _POWERSHELL_TEST_MODULES = frozenset(
@@ -372,12 +373,13 @@ _REAL_CONFIG_TARGETS: tuple[Path, ...] = tuple(
 _REAL_CONFIG_INITIAL_SNAPSHOT = snapshot_targets(_REAL_CONFIG_TARGETS)
 
 
-# Repository scans (import graph, test inputs) shared by workers and sessions.
-_REPO_SCANS = repo_root() / "out" / "test-fixtures" / "repo-scan"
+# Repository scans (import graph, test inputs) shared by workers, sessions and
+# worktrees.
+_REPO_SCANS = wgsextract_cache_root() / "repo-scan"
 _REPO_SCAN_WARMUP = pytest.StashKey["subprocess.Popen[bytes]"]()
 
 
-def _start_repo_scan_warmup(config: pytest.Config) -> None:
+def _start_repo_scan_warmup(config: pytest.Config, scans: Path) -> None:
     """Under xdist, scan the checkout once while the workers collect, so that
     no worker's first CI-policy test builds it. Only for whole-folder runs:
     a run of named modules may not scan the repository at all."""
@@ -391,7 +393,7 @@ def _start_repo_scan_warmup(config: pytest.Config) -> None:
             sys.executable,
             "-m",
             "scripts.ci_scan_cache",
-            str(_REPO_SCANS),
+            str(scans),
             str(repo_root()),
         ],
         cwd=repo_root(),
@@ -406,7 +408,10 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     """Initialize real/session test defaults explicitly, not during config import."""
     from scripts import ci_scan_cache
 
-    ci_scan_cache.DIRECTORY = _REPO_SCANS
+    scans = ci_scan_cache.shared_directory(
+        _REPO_SCANS, repo_root() / "out" / "test-fixtures" / "repo-scan"
+    )
+    ci_scan_cache.DIRECTORY = scans
     if not hasattr(session.config, "workerinput"):
         if sys.platform == "darwin":
             sweep_unwritten_openmp_registrations(Path("/private/tmp"))
@@ -414,7 +419,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         session.config.stash[_CHECKOUT_STATE_EXTERNAL_OWNERS] = (
             external_state_owner_dirs(_CHECKOUT_STATE)
         )
-        _start_repo_scan_warmup(session.config)
+        ci_scan_cache.sweep(_REPO_SCANS)
+        _start_repo_scan_warmup(session.config, scans)
     else:
         _drop_worker_reports(session.config)
     reload_settings()

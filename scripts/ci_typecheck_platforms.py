@@ -6,6 +6,12 @@ from __future__ import annotations
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.seed_mypy_cache import seed  # noqa: E402
 
 # Longrun and the resource-usage benchmarks require Unix. Check the real
 # system APIs where each tool can run.
@@ -63,6 +69,9 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2
+    source = seed(Path.cwd(), [platform for platform, _ in PLATFORM_ARGS])
+    if source is not None:
+        sys.stderr.write(f"Started from the mypy cache of {source.name}.\n")
     with ThreadPoolExecutor(max_workers=len(PLATFORM_ARGS)) as pool:
         futures = [
             pool.submit(_run_platform, platform, args, extra_args)
