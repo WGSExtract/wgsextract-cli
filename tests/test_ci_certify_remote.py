@@ -857,6 +857,7 @@ def test_remote_worker_reports_full_selection_despite_inherited_pytest_options(
     monkeypatch.setattr("platform.machine", lambda: "arm64")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PYTEST_ADDOPTS", "-k test_one")
+    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "2")
     suite = tmp_path / "test_worker_timing.py"
     suite.write_text(
         "def test_one():\n    assert True\n\ndef test_two():\n    assert True\n",
@@ -889,7 +890,18 @@ def test_remote_worker_reports_full_selection_despite_inherited_pytest_options(
         lambda environments: None,
     )
     commands = [
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(suite)]
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--disable-plugin-autoload",
+            "-p",
+            "xdist",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            str(suite),
+        ]
     ]
     monkeypatch.setattr(
         ci_certify_remote_worker, "generic_commands", lambda _: commands
