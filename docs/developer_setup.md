@@ -233,6 +233,7 @@ git switch -c my-change
 just run inspect --input sample.bam   # try the CLI from this checkout
 just test -n auto --dist loadgroup tests/test_my_area.py  # focused parallel tests
 just check                            # format, lint, typecheck, diff-selected tests (-n logical)
+just preflight                        # a committed branch's likely CI failures (docs/ci_routing.md#batch-preflight)
 just ci                               # read-only CI checks + parallel tests (-n logical) + fake e2e
 git commit -am "Describe the change"
 gh pr create --fill

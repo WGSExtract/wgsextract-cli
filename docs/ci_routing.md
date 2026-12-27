@@ -687,6 +687,58 @@ st_ctime_ns]` for its verified inputs and hs38 FASTA indexes in
   If that check fails, move the version directory aside and rebuild with
   `just certify-setup --reference`.
 
+#### Batch preflight
+
+Each fix pushed after `ready` reruns the whole routed matrix. Before pushing a
+batch branch or marking its PR ready, commit and run the local preflight (#2292):
+
+```sh
+git fetch origin main
+agent-coord run --label "batch preflight" --cores 8 --mem 5G -- \
+  just preflight --pr-body out/batch/body.md
+```
+
+It compares the commit with its merge base on `origin/main`, using CI's own
+routing. The branch need not be pushed. It needs the `dev` Pixi environment and
+installs the small `lint` one if missing: CI lints and checks types there,
+without pytest, so `pixi run typecheck` can pass on code that CI rejects.
+Without `just`, run `pixi run --no-install -e dev python scripts/ci_preflight.py`.
+App changes also need the host's Node 22 or later and the installed npm
+packages of `gui/app` and `gui/next`.
+
+| Stage | Runs |
+|---|---|
+| `static` | Routing (including missing `CI_POLICY` markers), Ruff, types, workflow lint and security, settings, machine-path and wording checks, output contracts, release-note fragments, test smells, and the site build when routed |
+| `policy` | The routed CI-policy and documentation tests, plus every repository guard, such as the import and fan-out limits |
+| `gui` | When GUI CI would start: app lint and unit tests. The Tools form check against the CLI's options also runs for any CLI change |
+| `browser` | The New UI browser suite, when GUI CI would run it. Needs Chromium: `npx playwright install chromium` in `gui/next` |
+| `bugfix` | The red-green replay, for the bugs that `--pr-body` closes or that `--bug N` names |
+| `tests` | The remaining tests CI's Ubuntu lane would select. For most batches that is nearly the whole suite |
+
+Every stage runs even after a failure, so one push can fix everything found.
+Policy failures appear within a few minutes; use `--skip tests` to stop there.
+Logs and `summary.txt` go to `out/preflight/<commit>/`. The exit code is 1 when
+a check failed and 2 when none failed but a routed check could not run here,
+with the command that would fix it. `--list` prints the plan.
+
+The preflight publishes no evidence and replaces no hosted check. It does not
+cover other operating systems, tools outside those environments, native
+builds, optional-tool suites, CodeQL, the secret scan or the merged tree. It says
+when the branch lacks commits from `origin/main`.
+
+Replayed on the pre-fix heads of four batches that each needed another ready
+round (18-core Linux ARM64, 8-core and 5 GB lease):
+
+| Batch | Hosted minutes on that head | Failures caught | Missed | Preflight time |
+|---|---:|---|---|---:|
+| #3101 (`2be9fc39e`) | 214 | Retired command name, UP017 count, release-gate run title | A startup race in a VM test | 18.5 min |
+| #3103 (`218e76fdc`) | 179 | Import guard, Tools form help for a new option, two DeepVariant tests in the replay | A browser test that failed only sometimes | 16.9 min |
+| #3107 (`4f8645591`) | 285 | `resource_policy` fan-out limit | None | 17.5 min |
+| #3110 (`b7857d043`) | 173 | Untyped pytest decorators in the `lint` environment | None | 23 s (`static` only) |
+
+The policy results came within about 3 minutes. The `tests` stage took about
+8 minutes and found none of these failures.
+
 #### Certifying a PR
 
 Keep owner PRs in draft while reviewing. Run the scoped local preflight, batch
@@ -1897,8 +1949,9 @@ for timing, slots and exceptions.
    logs. The hosted gate accepts matching assertion failures, not collection
    errors or timeouts. It supports Python, GUI Node or browser tests; Go alone
    cannot qualify.
-2. Before opening the draft, run scoped local lint, relevant tests and type
-   checks, freshness checks and gitleaks. Start the PR body with one line,
+2. Before opening the draft, run the [batch preflight](#batch-preflight),
+   freshness checks and gitleaks. Repeat the preflight after the last fix
+   and before readiness. Start the PR body with one line,
    `(AI): Closes #123, Closes #456`, repeating `Closes` for each issue whose
    acceptance criteria the batch meets. Use `Part of #N` for partial work.
    Include one row per bug with links to its evidence or an owner-approved

@@ -22,6 +22,8 @@ from scripts.ci_codeql_scope import LANGUAGES as LANGUAGES
 from scripts.ci_github import GitHub as GitHub
 from scripts.ci_optional_tools import main as optional_main
 from scripts.ci_optional_tools import require_executed as require_executed
+from scripts.ci_workflow_paths import github_glob_matches as github_glob_matches
+from scripts.ci_workflow_paths import github_paths_select as github_paths_select
 from tests.ci_routing_helpers import stage_router
 
 
@@ -537,41 +539,6 @@ def test_pages_publish_when_the_screenshot_job_fails() -> None:
     assert "github.ref == 'refs/heads/main'" in top_level_conjuncts(
         jobs["sync-main-site"]["if"]
     )
-
-
-def github_glob_matches(path: str, pattern: str) -> bool:
-    """Evaluate the *, ** subset used here, including root files and dotfiles."""
-    assert not any(char in pattern for char in "?[]+\\"), (
-        f"Unsupported GitHub filter pattern: {pattern!r}"
-    )
-    expression = ""
-    index = 0
-    while index < len(pattern):
-        if pattern[index : index + 3] == "**/":
-            expression += "(?:.*/)?"
-            index += 3
-        elif pattern[index : index + 2] == "**":
-            expression += ".*"
-            index += 2
-        elif pattern[index] == "*":
-            expression += "[^/]*"
-            index += 1
-        else:
-            expression += re.escape(pattern[index])
-            index += 1
-    return re.fullmatch(expression, path) is not None
-
-
-def github_paths_select(paths: list[str], patterns: list[str]) -> bool:
-    """GitHub paths are ordered: the last matching pattern decides per file."""
-    for path in paths:
-        selected = False
-        for pattern in patterns:
-            if github_glob_matches(path, pattern.removeprefix("!")):
-                selected = not pattern.startswith("!")
-        if selected:
-            return True
-    return False
 
 
 def yaml_flow_value(text: str) -> object:
