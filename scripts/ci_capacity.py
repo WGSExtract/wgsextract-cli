@@ -29,6 +29,7 @@ if __package__ in {None, ""}:
 
 from scripts import ci_admission  # noqa: E402
 from scripts import ci_capacity_macos as macos  # noqa: E402
+from scripts.ci_github import read_many  # noqa: E402
 
 OK = 0
 ERROR = 1
@@ -91,6 +92,28 @@ def priority_pulls(repository: str, api: Api) -> Iterator[dict[str, Any]]:
             return
         cursor = ("-f", f"cursor={pulls['pageInfo']['endCursor']}")
     raise RuntimeError(f"Too many pages of priority PRs for {repository}")
+
+
+def pull_infos(
+    repository: str, numbers: set[int], api: Api
+) -> dict[int, dict[str, Any]]:
+    """The REST fields a fan-out forecast reads, for many PRs in one query."""
+    pulls = read_many(
+        lambda query: api("graphql", "-f", f"query={query}"),
+        repository,
+        "pullRequest",
+        numbers,
+        "isDraft baseRefName baseRefOid headRefOid",
+    )
+    return {
+        number: {
+            "number": number,
+            "draft": pull["isDraft"],
+            "base": {"ref": pull["baseRefName"], "sha": pull["baseRefOid"]},
+            "head": {"sha": pull["headRefOid"]},
+        }
+        for number, pull in pulls.items()
+    }
 
 
 @dataclass
@@ -243,7 +266,23 @@ def measure(
     pull_cache: dict[int, dict[str, Any]] = {}
     forecast_cache: dict[tuple[str, str, bool], dict[str, int]] = {}
 
+    ready_pulls: set[int] = set()
+
     def pull_info(number: int) -> dict[str, Any]:
+        unread = ready_pulls - pull_cache.keys()
+        if number in unread and len(unread) > 1:
+            try:
+                pull_cache.update(pull_infos(repository, unread, api))
+            except (
+                subprocess.SubprocessError,
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                RuntimeError,
+            ):
+                # One unreadable PR must not hide the others; read them singly.
+                ready_pulls.clear()
         if number not in pull_cache:
             pull_cache[number] = api(f"repos/{repository}/pulls/{number}")
         return pull_cache[number]
@@ -307,6 +346,12 @@ def measure(
         and macos.may_have_pending_mac(run, inventory)
         and run["id"] not in runs
     }
+    ready_pulls.update(
+        pull["number"]
+        for run in (runs | pending).values()
+        if is_ready_matrix(run)
+        for pull in run.get("pull_requests") or []
+    )
     for run_id, run in sorted((runs | pending).items()):
         jobs = pages(
             api, f"repos/{repository}/actions/runs/{run_id}/jobs?filter=latest", "jobs"

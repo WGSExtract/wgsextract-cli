@@ -94,15 +94,25 @@ def test_app_change_runs_the_app_checks_and_browser_suite() -> None:
 def test_closed_bugs_come_from_the_body_labels_and_flags(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    labels = {"11": "bug", "12": "efficiency"}
-    monkeypatch.setattr(
-        ci_preflight,
-        "gh_api",
-        lambda endpoint: {"labels": [{"name": labels[endpoint.rsplit("/", 1)[1]]}]},
-    )
+    nodes: dict[str, dict[str, object]] = {
+        "n11": {"labels": {"nodes": [{"name": "Bug"}]}},
+        "n12": {"labels": {"nodes": [{"name": "efficiency"}]}},
+        "n15": {"isDraft": False},  # A PR, not an issue.
+    }
+    queries = []
+
+    def answer(*args: str) -> dict[str, object]:
+        queries.append(args[-1])
+        assert all(f"{alias}: issueOrPullRequest" in args[-1] for alias in nodes)
+        return {"data": {"repository": nodes}}
+
+    monkeypatch.setattr(ci_preflight, "gh_json", answer)
     body = tmp_path / "body.md"
-    body.write_text("(AI): Closes #11, Closes #12, Part of #13\n", encoding="utf-8")
+    body.write_text(
+        "(AI): Closes #11, Closes #12, Closes #15, Part of #13\n", encoding="utf-8"
+    )
     assert ci_preflight.closed_bugs(body, [14]) == (11, 14)
+    assert len(queries) == 1
 
 
 def test_a_step_reports_pytest_cases_log_errors_or_the_missing_tool(

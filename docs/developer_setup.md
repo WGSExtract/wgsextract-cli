@@ -1458,14 +1458,85 @@ record why.
 Implementers hand off topic commits and evidence to the supervisor, who owns
 PR watches. Record state, commits, checks and log paths, blockers and next
 action in `out/<issue>/handoff.md`, along with the PR/head or job, result
-path, watcher owner and resume trigger. Before retiring a waiting agent, get
-the supervisor's acknowledgement of watcher or lease ownership and the trigger.
+path and these two fields:
 
-Use an attached, bounded background wait with completion or failure
-notification: `gh run watch RUN --exit-status`, a resource lease, or a
-result-file watcher. Do not loop over status reads or capped wait tools in
-model turns. Detach only jobs that must outlive the session; give each a
-living owner, a result file and a failure alert.
+```text
+Wait handed to supervisor: `exec agent-wait --timeout 2h run 123 -R WGSExtract/wgsextract-cli`
+
+Resume when it ends: fix the failures in out/123.log, or report the run green
+```
+
+Write `Wait handed to supervisor: none` when nothing is pending. Otherwise let
+the helper write both fields. It prints them and exits at once, without
+waiting:
+
+```sh
+python scripts/agent_handoff_wait.py run 123 --issue 45 --then "fix failures or report green"
+python scripts/agent_handoff_wait.py pr-checks 67 --issue 45 --then "fix failures"
+python scripts/agent_handoff_wait.py file out/45/result.json --issue 45 --then "summarise the result"
+```
+
+**Implementer:** do not launch the command or read its output, even in the
+background. Copy both lines into the final reply and end the turn; that reply
+is the handoff. A command that finishes within about two minutes is not a wait
+to hand over: run it normally.
+
+**Supervisor:** run `python scripts/agent_handoff_wait.py check --issue 45` in
+the topic's worktree and send the handoff back if it fails. Launch the recorded
+command as its own attached background command with a completion notification,
+then resume the same agent with the exit status when it ends. `agent-wait` exits
+0 on success, 124 on timeout, 125 if its owner exited and 130 if interrupted.
+Do not loop over status reads or capped wait tools in model turns.
+
+Implementers spent 14.9 agent-hours blocked on their own waits on December
+26–27, 2026, although the rules already said to hand them over
+([compute audit (#3112)](https://github.com/WGSExtract/wgsextract-cli/issues/3112)).
+
+#### Waits on another host
+
+Never keep an SSH session open on `sleep`, or poll a host with SSH calls in a
+loop. Start the job detached on that host, then hand over a watch that runs
+there and reports once:
+
+```sh
+ssh HOST 'cd REPO && agent-coord run --detach --unit job-45 --notify-on-fail SUPERVISOR \
+  --label "kind of job" -- sh -c "COMMAND && touch /ABSOLUTE/out/45/PASS"'
+python scripts/agent_handoff_wait.py systemd job-45.service --host HOST \
+  --issue 45 --then "if out/45/PASS exists record the numbers, else read the job log"
+```
+
+- On Linux, `systemd` ends when the unit does, but exits 0 for failed
+  `agent-coord` jobs too, because their units unload. The result file decides
+  whether the job passed. If the unit is already gone, the watch fails with
+  `systemd unit not found`.
+- On macOS, `launchd gui/UID/job-45` returns a failure if the job failed.
+- `file` with an absolute path works on both, but reports only success, so give
+  it a `--timeout` near the expected run time.
+- To wait in a lease queue on that host, use `lease ID`.
+- The watch needs `agent-wait` on the host (installed with skill-dump) and ends
+  when the connection drops. It does not support Windows hosts.
+
+`tests/test_remote_wait_guard.py` rejects tracked scripts that sleep over SSH.
+
+Detach only jobs that must outlive the session; give each a living owner, a
+result file and a failure alert.
+
+### Read many PRs at once
+
+One `gh pr view` per PR took 6.7 seconds for 12 PRs; one list call with the
+same fields took 0.57 seconds
+([compute audit (#3112)](https://github.com/WGSExtract/wgsextract-cli/issues/3112)):
+
+```sh
+gh pr list --state open --limit 100 \
+  --json number,title,headRefOid,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup
+```
+
+`gh issue list --json` does the same for issues; the [authorship rules for
+reading issue text](../AGENTS.md#supervisor-model-and-issue-queue) still apply.
+In Python, `read_many` in `scripts/ci_github.py` reads chosen PR or issue
+numbers in batches of 25. Before enqueueing, still run `pr_checks_ready.py` on
+live checks: a list result can be out of date.
 
 ## Retire stale agent worktrees
 
