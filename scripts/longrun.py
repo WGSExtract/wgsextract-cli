@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import fcntl
 import hashlib
 import json
@@ -24,6 +25,14 @@ from typing import NoReturn
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.longrun_guards import (  # noqa: E402
+    KeepAwake,
+    MemoryMonitor,
+    lease_problem,
+    parse_mib,
+    slice_peak_mib,
+    suggested_mib,
+)
 from scripts.safe_kill import safe_killpg  # noqa: E402
 
 
@@ -106,6 +115,7 @@ class LongRun:
         self.log = self.root / "driver.log"
         self._defer_signal = False
         self._pending_signal = 0
+        self._awake = KeepAwake()
         self._signals: dict[
             signal.Signals, int | Callable[[int, FrameType | None], object] | None
         ] = {}
@@ -129,6 +139,10 @@ class LongRun:
                 self._signals[sig] = signal.signal(sig, self._interrupt)
             _publish(self.root / "driver.pid", f"{os.getpid()}\n")
             self._record("running")
+            if blocked := self._awake.acquire(self.name):
+                self._note(f"keep-awake: blocking {blocked}")
+            else:
+                self._note("keep-awake unavailable: this host may sleep during the run")
         except BaseException as exc:
             self.__exit__(type(exc), exc, exc.__traceback__)
             raise
@@ -146,9 +160,15 @@ class LongRun:
         except OSError as exc:
             print(f"Cannot remove benchmark pidfile: {exc}", file=sys.stderr)
         finally:
+            self._awake.release()
             self._lock.close()
             for sig, handler in self._signals.items():
                 signal.signal(sig, handler)
+
+    def _note(self, message: str) -> None:
+        print(message, file=sys.stderr)
+        with (self.root / "driver.log").open("a", encoding="utf-8") as log:
+            print(f"{_utc()} {message}", file=log)
 
     def _record(self, state: str) -> None:
         with (self.root / "driver.log").open("a", encoding="utf-8") as log:
@@ -166,14 +186,22 @@ class LongRun:
             ["agent-coord", "--as", self.name, *args], check=True, timeout=30
         )
 
+    def _attention(self, message: str) -> None:
+        """Alert without stopping the run."""
+        self._send(
+            f"{self.name} ATTENTION host={self.host} step={self.step} log={self.log}: "
+            f"{message}"
+        )
+        self._note(f"ATTENTION step={self.step} {message}")
+
     def _alert(self, state: str, status: int) -> None:
+        self._send(
+            f"{self.name} {state} host={self.host} step={self.step} exit={status} log={self.log}"
+        )
+
+    def _send(self, message: str) -> None:
         try:
-            self._coord(
-                "send",
-                "--to",
-                self.target,
-                f"{self.name} {state} host={self.host} step={self.step} exit={status} log={self.log}",
-            )
+            self._coord("send", "--to", self.target, message)
         except (OSError, subprocess.SubprocessError) as exc:
             print(f"Cannot send benchmark alert: {exc}", file=sys.stderr)
 
@@ -246,10 +274,34 @@ class LongRun:
             if expected.get(name) != digest:
                 _abort(f"Reference M5 mismatch for {name}: {cram} vs {reference}")
 
-    def require_slice(self, root: Path) -> None:
-        """Gate the full driver on a separately measured `slice` stage."""
-        if not (root / "slice" / "PASS").is_file():
-            _abort(f"No successful sizing slice in {root}; run and review it first")
+    def require_slice(
+        self,
+        root: Path,
+        *,
+        lease_mib: int | None = None,
+        memory_scale: float = 1,
+        max_factor: float = 1.5,
+    ) -> None:
+        """Gate the full driver on a separately measured `slice` stage.
+
+        Refuse a `lease_mib` that the slice's peak does not support. A lease
+        already granted by `agent-coord run` only alerts: refusing it would
+        waste the wait. Check those with `longrun.py size` before queueing.
+        """
+        _require_pass(root)
+        granted = os.environ.get("COMPUTE_LEASE_MEM")
+        lease = lease_mib or (int(granted) if granted else None)
+        if lease is None:
+            return
+        peak = slice_peak_mib(root)
+        if peak is None:
+            self._note(f"No process-tree peak in {root}; cannot check the lease size")
+        elif problem := lease_problem(
+            peak, lease, scale=memory_scale, max_factor=max_factor
+        ):
+            if lease_mib:
+                _abort(problem)
+            self._attention(problem)
 
     def stage(self, name: str, command: Sequence[str]) -> None:
         """Run a foreground command; it must validate outputs before returning zero."""
@@ -271,7 +323,7 @@ class LongRun:
         with self.log.open("a", encoding="utf-8") as log:
             print(f"\n{_utc()} attempt", file=log, flush=True)
             start = time.monotonic()
-            status, rss = self._measure(command, log.fileno())
+            status, rss, tree_rss = self._measure(command, log.fileno())
             wall = time.monotonic() - start
             os.fsync(log.fileno())
         _sync_dir(self.root)
@@ -282,6 +334,7 @@ class LongRun:
                     "exit_code": status,
                     "wall_seconds": wall,
                     "peak_rss_kib": rss,
+                    "peak_tree_rss_kib": tree_rss and max(tree_rss, rss),
                 }
             )
             + "\n",
@@ -319,8 +372,11 @@ class LongRun:
                     return status, usage
                 selector.select()
 
-    def _measure(self, command: Sequence[str], output: int) -> tuple[int, int]:
+    def _measure(
+        self, command: Sequence[str], output: int
+    ) -> tuple[int, int, int | None]:
         child: subprocess.Popen[bytes] | None = None
+        monitor: MemoryMonitor | None = None
         status: int | None = None
         wake_read = -1
         wake_write = -1
@@ -352,6 +408,8 @@ class LongRun:
                 start_new_session=True,
                 pass_fds=(self._lock.fileno(),),
             )
+            monitor = MemoryMonitor(child.pid, self._attention)
+            monitor.start()
             exit_status, usage = self._wait_child(child, wake_read)
             status = exit_status
         finally:
@@ -378,10 +436,65 @@ class LongRun:
                             pass
                         child.wait()
                 finally:
+                    if monitor is not None:
+                        monitor.stop()
                     self._defer_signal = False
         if self._pending_signal:
             raise SystemExit(128 + self._pending_signal)
         rss = usage.ru_maxrss
         if sys.platform == "darwin":
             rss = (rss + 1023) // 1024
-        return 128 - exit_status if exit_status < 0 else exit_status, rss
+        code = 128 - exit_status if exit_status < 0 else exit_status
+        return code, rss, monitor.peak_rss_kib
+
+
+def _require_pass(root: Path) -> None:
+    if not (root / "slice" / "PASS").is_file():
+        _abort(f"No successful sizing slice in {root}; run and review it first")
+
+
+def _size(args: argparse.Namespace) -> int:
+    """Check a lease before it queues; print the size to request."""
+    _require_pass(args.root)
+    peak = slice_peak_mib(args.root)
+    if peak is None:
+        _abort(f"No process-tree peak in {args.root}; rerun the slice to size a lease")
+    try:
+        if args.mem is None:
+            print(f"{suggested_mib(peak, args.memory_scale)}M")
+            return 0
+        lease = parse_mib(args.mem)
+        problem = lease_problem(
+            peak, lease, scale=args.memory_scale, max_factor=args.max_factor
+        )
+    except ValueError as exc:
+        _abort(str(exc), 64)
+    if problem:
+        _abort(problem)
+    print(f"{lease}M")
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    size = commands.add_parser("size", help="Size a full run's lease from its slice")
+    size.add_argument("root", type=Path, help="Directory that holds slice/PASS")
+    size.add_argument("--mem", help="Lease you plan to request, for example 6G")
+    size.add_argument(
+        "--memory-scale",
+        type=float,
+        default=1,
+        help="Full-run memory divided by slice memory (default: 1)",
+    )
+    size.add_argument(
+        "--max-factor",
+        type=float,
+        default=1.5,
+        help="Refuse a lease above this multiple of the scaled peak (default: 1.5)",
+    )
+    return _size(parser.parse_args(argv))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

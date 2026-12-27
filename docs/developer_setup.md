@@ -201,9 +201,29 @@ with LongRun(root, name="bench-123", target="wgsextract-cli") as run:
 - **Size first.** Have the slice command run the same workflow on 1–2%
   of the data. Review `slice/metrics.json` for wall time and peak RSS
   before estimating the full run; measure peak temp disk and output
-  size in the benchmark itself. RSS is the OS-reported high-water
-  mark for the stage command, not simultaneous use across a process
-  tree. Record slice measurements and full-run estimates on the issue.
+  size in the benchmark itself. `peak_rss_kib` is the OS-reported
+  high-water mark of the largest process. `peak_tree_rss_kib` is the
+  sampled total of the stage's processes; it counts shared pages more
+  than once, can miss short peaks and does not see containers. Record
+  slice measurements and full-run estimates on the issue.
+- **Check the lease before it queues.** An oversized request can wait
+  for hours on an idle host. This prints the size to request, or refuses
+  one more than 1.5 times the slice's peak and suggests a smaller one:
+
+  ```bash
+  mem=$(python -m scripts.longrun size out/bench/slice --mem 6G) &&
+    agent-coord run --label "bench full" --cores 4 --mem "$mem" -- \
+      python -m scratch.bench full
+  ```
+
+  Omit `--mem` to get a suggestion with 25% headroom. If the full run
+  needs more memory than the slice, pass `--memory-scale` (for example
+  `2`); change the limit with `--max-factor`. `require_slice` repeats
+  the check with its `memory_scale` and `max_factor` arguments. It
+  refuses a `lease_mib` you pass, but only alerts about a lease that
+  `agent-coord run` has already granted, because refusing that would
+  waste the wait. Slices recorded without `peak_tree_rss_kib` must be
+  rerun to size a lease.
 - **Reserve resources and exercise the alert.** Launch heavy work with
   `agent-coord run` and size the lease from the slice. If the driver
   has already started outside a lease and needs registering, call
@@ -214,6 +234,20 @@ with LongRun(root, name="bench-123", target="wgsextract-cli") as run:
   host, step, exit code and log. If `agent-coord` cannot send, check
   the launcher's stderr. Keep an external watcher for power loss or
   `SIGKILL`, which cannot send an exit alert.
+- **Act on `ATTENTION` alerts.** The run continues, but needs a look.
+  On Linux the driver reads the memory pressure of the stage's cgroup
+  and alerts after ten minutes with every task stalled on memory at
+  least 20% of the time, naming how full the memory cap is. On macOS it
+  alerts after ten minutes of swapping at 10 MiB/s or more across the
+  whole Mac, which another program may be causing. Alerts repeat hourly
+  while the problem lasts.
+- **Keep the host awake.** The driver blocks automatic sleep until it
+  exits, using `caffeinate` on macOS, `systemd-inhibit` on Linux and
+  `SetThreadExecutionState` through PowerShell under WSL. `driver.log`
+  records what is blocked, or that nothing is. This does not stop a
+  shutdown, a forced suspend or every lid-close sleep, and it can drain
+  a battery: plug laptops in, leave the lid open and install pending
+  updates that need a restart first.
 - **Resume deliberately.** Use foreground stage commands that validate
   their outputs before returning zero and can retry after partial
   writes. For power-loss recovery, have each command sync its outputs

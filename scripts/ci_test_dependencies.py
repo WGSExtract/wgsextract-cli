@@ -169,6 +169,7 @@ DOCS_ONLY_SCRIPTS = frozenset(
 EXPLICIT_TEST_INPUTS = {
     # The driver is imported inside Python source passed to a separate process.
     "scripts/longrun.py": ("tests/test_longrun.py",),
+    "scripts/longrun_guards.py": ("tests/test_longrun.py",),
     # Keep subprocess builders and indirect parametrized fetch calls visible.
     "scripts/maintainer_files.py": (
         "tests/test_build_reference_bootstrap.py",
