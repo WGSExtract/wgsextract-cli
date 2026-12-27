@@ -1517,7 +1517,9 @@
 "next.data.field.segments-hard-match-snps" = "Concordances pour un bloc partagé fixe"  # i18n-source-hash:e223b8a5
 "next.data.field.segments-hard-mismatch-rate" = "Fraction de discordances d’un bloc non partagé fixe"  # i18n-source-hash:430cd105
 "next.data.field.segments-hard-mismatch-snps" = "Homozygotes opposés pour un bloc non partagé fixe"  # i18n-source-hash:1bbd7d4f
+"next.data.field.segments-input2-help" = "Un VCF à un seul échantillon ou un fichier microarray sur le même build du génome que le fichier de la première personne."  # i18n-source-hash:cb8d4413
 "next.data.field.segments-max-gap" = "Écart maximal entre positions appelées en bases"  # i18n-source-hash:24dbf510
+"next.data.field.segments-min-cm-help" = "Ne signale que les segments d’au moins cette longueur. Les longueurs sont estimées en répartissant uniformément les cM de chaque chromosome sur ses bases. Sans minimum défini, les segments doivent couvrir au moins 6 Mb."  # i18n-source-hash:838fb8a7
 "next.data.field.segments-min-mb" = "Longueur minimale des segments en Mb"  # i18n-source-hash:ab27d2ad
 "next.data.field.segments-min-snps" = "Minimum de SNPs appelés chez les deux personnes"  # i18n-source-hash:7b0be6af
 "next.data.field.segments-shared-mismatch-rate" = "Fraction attendue de discordances des blocs partagés"  # i18n-source-hash:0e12199e

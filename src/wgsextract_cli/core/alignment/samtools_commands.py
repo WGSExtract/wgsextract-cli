@@ -12,6 +12,7 @@ from wgsextract_cli.core.alignment._host_memory import (
     DECODED_BYTES_PER_INPUT_BYTE as DECODED_BYTES_PER_INPUT_BYTE,
 )
 from wgsextract_cli.core.alignment._host_memory import (
+    current_available_memory,
     current_total_memory,
 )
 from wgsextract_cli.core.alignment._host_memory import (
@@ -332,10 +333,8 @@ def coordinate_sort_memory(
     """Fit the standalone coordinate sort to RAM available now only in auto mode."""
     available = None
     if memory_arg is None or memory_arg.strip().lower() == "auto":
-        from wgsextract_cli.core.alignment.memory import available_memory
-
         try:
-            available = available_memory()
+            available = current_available_memory()
         except (OSError, ValueError):
             pass
     return sort_memory(

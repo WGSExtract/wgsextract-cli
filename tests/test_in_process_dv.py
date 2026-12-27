@@ -241,6 +241,8 @@ def test_in_process_dv_cwd_bed_and_env_propagation_match_subprocess_fakes(
     samtools/bcftools child."""
     require_bare_name_fakes()
     require_runnable("samtools", "bcftools", "tabix")
+    # These run DeepVariant directly, without the caller's _dv_env() cleanup.
+    monkeypatch.delenv("PYTHONPATH", raising=False)
     real_samtools = get_tool_path("samtools")
     real_bcftools = get_tool_path("bcftools")
     assert real_samtools and real_bcftools
@@ -389,6 +391,8 @@ def test_in_process_dv_child_failure_matches_subprocess_fakes(
     stderr-tail handling match real subprocess fakes."""
     require_bare_name_fakes()
     require_runnable("samtools", "bcftools", "tabix")
+    # These run DeepVariant directly, without the caller's _dv_env() cleanup.
+    monkeypatch.delenv("PYTHONPATH", raising=False)
     real_samtools = get_tool_path("samtools")
     real_bcftools = get_tool_path("bcftools")
     assert real_samtools and real_bcftools
