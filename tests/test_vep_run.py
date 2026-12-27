@@ -588,6 +588,7 @@ from wgsextract_cli.api import AnnotateVepParams
 from wgsextract_cli.core.config import settings
 settings['vep_engine'] = 'ensembl'
 settings['temp_directory'] = sys.argv[4]
+settings['state_directory'] = str(Path(sys.argv[3]) / 'state')
 api.annotate.vep(AnnotateVepParams(input=Path(sys.argv[1]), outdir=Path(sys.argv[2]),
                                  vep_cache=Path(sys.argv[3]), engine='ensembl', force=True))
 """

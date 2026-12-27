@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 
 from tests.fake_tool_launchers import python_tool
+from tests.home_isolation import state_directory_setting
 from tests.server_data import SLOW_SAMTOOLS
 from tests.server_helpers import FAKE_DIR, _serve
 from tests.smoke_utils import ensure_fake_data
@@ -53,7 +54,7 @@ def _busy_fastq_daemon(
         SLOW_SAMTOOLS.format(pids=str(pids), real=real_samtools),
     ).parent
     shared_config = shared_root / "config.toml"
-    shared_config.write_text("", encoding="utf-8")
+    shared_config.write_text(state_directory_setting(shared_root), encoding="utf-8")
 
     with contextlib.ExitStack() as stack:
         prev_path = os.environ.get("PATH")

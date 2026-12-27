@@ -321,23 +321,15 @@ def bcftools_at_least(major: int, minor: int) -> bool:
     return bool(match and (int(match[1]), int(match[2])) >= (major, minor))
 
 
-_VERSION_CACHE_SCHEMA = 5
+_VERSION_CACHE_SCHEMA = "wgsextract.tool-versions/1"
 _VERSION_CACHE_LOCK = threading.Lock()
-_SAFE_LOCK_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
 def _persistent_version_cache_path() -> Path:
-    from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
+    """In the state directory, which is removed with the install."""
+    from wgsextract_cli.core.last_run import state_directory
 
-    info = current_pixi_prefix_info()
-    lock_key = (
-        info.lock_hash
-        if info is not None
-        and info.lock_hash is not None
-        and _SAFE_LOCK_HASH_RE.match(info.lock_hash)
-        else "host"
-    )
-    return wgsextract_cache_root() / "tool-versions" / f"{lock_key}.json"
+    return state_directory() / "tool-versions.json"
 
 
 def _persistent_version_key(key: tuple[str, ...]) -> str:
@@ -350,6 +342,9 @@ def _persistent_version_key(key: tuple[str, ...]) -> str:
 
 
 def _serialize_fingerprint(fingerprint: tuple[object, ...]) -> list[object]:
+    """``fingerprint`` as JSON, after the running environment's lock hash: an
+    update can change a tool's libraries without changing its executable."""
+
     def _encode(value: object) -> object:
         if isinstance(value, Path):
             return str(value)
@@ -357,7 +352,8 @@ def _serialize_fingerprint(fingerprint: tuple[object, ...]) -> list[object]:
             return [_encode(item) for item in value]
         return value
 
-    return [_encode(item) for item in fingerprint]
+    info = current_pixi_prefix_info()
+    return [info.lock_hash if info else None, *map(_encode, fingerprint)]
 
 
 def _load_persistent_version(

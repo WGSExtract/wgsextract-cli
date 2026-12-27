@@ -30,6 +30,7 @@ from tests.disk_volumes import GIB as GIB
 from tests.disk_volumes import Volumes as Volumes
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.parabricks import FakeParabricks as FakeParabricks
+from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import sam_to_bam as sam_to_bam
 from tests.htslib_helpers import write_fasta as write_fasta
@@ -226,7 +227,9 @@ def test_realign_cram_decoded_with_library_reference_and_fastqs_kept(
     monkeypatch.setitem(settings, "reference_library", str(library))
     config = tmp_path / "config.toml"
     config.write_text(
-        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+        state_directory_setting(tmp_path)
+        + f"reference_library = {json.dumps(str(library))}\n",
+        encoding="utf-8",
     )
     _patch_cloud_stats(
         monkeypatch,

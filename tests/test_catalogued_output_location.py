@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 
 from tests.cli_helpers import run_wgsextract
+from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_build_vcf
 from tests.server_helpers import _serve
 from wgsextract_cli.api.vcf import VcfExportParams, export
@@ -106,7 +107,8 @@ def _default_layout(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]
     labs.mkdir()
     config = base / "config.toml"
     config.write_text(
-        f"mygenomes_library = {json.dumps(library.as_posix())}\n",
+        state_directory_setting(base)
+        + f"mygenomes_library = {json.dumps(library.as_posix())}\n",
         encoding="utf-8",
     )
     return {
@@ -193,7 +195,8 @@ def _settings_server(
     labs.mkdir()
     config = base / "config.toml"
     config.write_text(
-        f"mygenomes_library = {json.dumps(library.as_posix())}\n"
+        state_directory_setting(base)
+        + f"mygenomes_library = {json.dumps(library.as_posix())}\n"
         f"output_directory = {json.dumps(configured.as_posix())}\n",
         encoding="utf-8",
     )
@@ -279,7 +282,8 @@ def test_cli_api_server_output_location_contract(
             configured = tmp_path / "settings"
             config = tmp_path / "config.toml"
             config.write_text(
-                f"mygenomes_library = {json.dumps(library.as_posix())}\n"
+                state_directory_setting(tmp_path)
+                + f"mygenomes_library = {json.dumps(library.as_posix())}\n"
                 + (
                     f"output_directory = {json.dumps(configured.as_posix())}\n"
                     if choice in {"settings", "per-run"}
