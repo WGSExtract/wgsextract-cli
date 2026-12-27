@@ -5,6 +5,7 @@
   import DownloadConsent from "../../src/jobs/DownloadConsent.svelte";
   import type { DownloadConsent as Consent } from "../../src/jobs/consent.ts";
   import type { GenomeFile } from "../../src/library.ts";
+  import SequencingOverview from "../../src/routes/learn/SequencingOverview.svelte";
   import AllowFolderShortcut from "../../src/settings/AllowFolderShortcut.svelte";
   import SetupLog from "../../src/settings/SetupLog.svelte";
   import WorkspaceMove from "../../src/settings/WorkspaceMove.svelte";
@@ -31,4 +32,5 @@
 <div data-case="workspace-move"><WorkspaceMove workspace="/fixture" /></div>
 <div data-case="download"><DownloadConsent {consent} dismiss={ignore} accept={ignore} /></div>
 <div data-case="analysis-download"><DownloadConsent {consent} dismiss={ignore} accept={ignore} analysis /></div>
+<div data-case="learn-diagram"><SequencingOverview /></div>
 <div data-case="explicit"><SourceSummary {file} label="Fixture label" /></div>

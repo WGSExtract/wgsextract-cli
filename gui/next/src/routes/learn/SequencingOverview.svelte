@@ -2,7 +2,7 @@
   import { message } from "../../locale.ts";
 
   // The whole journey in six steps. Each drawing fits a 150 × 84 box, shared by the wide and phone layouts.
-  const steps = [
+  const steps = $derived([
     {
       art: "dna",
       title: message("next.ui.routes.sequencing.overview-dna"),
@@ -39,16 +39,18 @@
       note: message("next.ui.routes.sequencing.overview-variants-note"),
       next: "",
     },
-  ] as const;
+  ] as const);
   type Art = (typeof steps)[number]["art"];
 
   // Wide layout: left to right, down, then back from right to left.
-  const wide = steps.map((step, index) => ({
-    ...step,
-    x: 2 + 278 * (index < 3 ? index : 5 - index),
-    y: index < 3 ? 48 : 252,
-  }));
-  const narrow = steps.map((step, index) => ({ ...step, y: 45 + index * 140 }));
+  const wide = $derived(
+    steps.map((step, index) => ({
+      ...step,
+      x: 2 + 278 * (index < 3 ? index : 5 - index),
+      y: index < 3 ? 48 : 252,
+    }))
+  );
+  const narrow = $derived(steps.map((step, index) => ({ ...step, y: 45 + index * 140 })));
 
   const strand = (length: number, height: number, turn: number, phase: number) =>
     Array.from({ length: length / 2 + 1 }, (_, index) => {
