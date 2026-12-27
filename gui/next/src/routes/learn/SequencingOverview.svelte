@@ -75,14 +75,15 @@
   const sequences = ["GATCACAGGTCT", "TCACGGGTCTAT", "CACAGGTCTATC", "CGGGTCTATCAC"];
   // Half the reads over each variant carry it, and the depth profile counts these same reads.
   const readLength = 60;
+  // Sorted by start, but unevenly spaced: DNA breaks at random places.
   const alignedReads = [
     { x: 0 },
-    { x: 14 },
-    { x: 30, snp: true },
-    { x: 44, deletion: true },
-    { x: 60, snp: true },
-    { x: 74 },
-    { x: 90, deletion: true },
+    { x: 6 },
+    { x: 26, snp: true },
+    { x: 42, deletion: true },
+    { x: 48, snp: true },
+    { x: 72, deletion: true },
+    { x: 90 },
   ];
   const depth = Array.from({ length: 75 }, (_, index) => {
     const x = index * 2;
