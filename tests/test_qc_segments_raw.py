@@ -117,6 +117,9 @@ def test_planted_segments_are_recovered_exactly(tmp_path: Path) -> None:
     assert summary["segment_total_cm"] == pytest.approx(
         float(half["length_cm"]) + float(full["length_cm"])
     )
+    assert summary["build"] == "hg19"
+    assert list(summary["chromosome_lengths"]) == [str(c) for c in range(1, 23)]
+    assert summary["chromosome_lengths"]["1"] == 249_250_621
     # About 21 shared markers per 100 kb, of which about 8 are heterozygous.
     assert summary["thresholds"]["hard_match_snps"] == 30
     assert summary["thresholds"]["block_size"] == 400_000

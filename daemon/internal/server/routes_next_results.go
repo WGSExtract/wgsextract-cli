@@ -41,13 +41,14 @@ var (
 
 var (
 	nextJobActionRe  = regexp.MustCompile(`^/api/next/jobs/([A-Za-z0-9-]+)(?:/(events|log|coverage|report|variants))?$`)
-	nextJobResultRe  = regexp.MustCompile(`^/api/next/jobs/([A-Za-z0-9-]+)/(outputs|provenance|source|current|relatedness)(?:/([A-Za-z0-9_-]{43})/(reveal|reuse))?$`)
+	nextJobResultRe  = regexp.MustCompile(`^/api/next/jobs/([A-Za-z0-9-]+)/(outputs|provenance|source|current|relatedness|segments)(?:/([A-Za-z0-9_-]{43})/(reveal|reuse))?$`)
 	nextJobRerunRe   = regexp.MustCompile(`^/api/next/jobs/([A-Za-z0-9-]+)/rerun$`)
 	nextJobAltOutRe  = regexp.MustCompile(`^/api/next/jobs/([A-Za-z0-9-]+)/alternate-output$`)
 	nextFullLogRe    = regexp.MustCompile(`^/next-job-log/([A-Za-z0-9-]+)/([A-Za-z0-9_-]{43})$`)
 	v1JobArtifactRe  = regexp.MustCompile(`^/v1/jobs/([A-Za-z0-9-]+)/(variants|report)$`)
 	wgseFP1Re        = regexp.MustCompile(`^wgse-fp1:[a-f0-9]{64}$`)
 	tsvExtRe         = regexp.MustCompile(`(?i)\.tsv$`)
+	jsonExtRe        = regexp.MustCompile(`(?i)\.json$`)
 	variantDBFileRe  = regexp.MustCompile(`_variants\.sqlite$`)
 	variantTabFileRe = regexp.MustCompile(`_variants\.(?:tsv|parquet)$`)
 	reportJSONFileRe = regexp.MustCompile(`_personal_report\.json$`)
@@ -382,10 +383,10 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 		return
 	}
 
-	// 1. Job result adapters: outputs, provenance, current, relatedness, outputs/{receipt}/reveal, source/{receipt}/reuse
+	// 1. Job result adapters: outputs, provenance, current, relatedness, segments, outputs/{receipt}/reveal, source/{receipt}/reuse
 	if rm := nextJobResultRe.FindStringSubmatch(pathname); rm != nil {
 		jobID, action, receipt, mutation := rm[1], rm[2], rm[3], rm[4]
-		validGet := method == http.MethodGet && receipt == "" && (action == "outputs" || action == "provenance" || action == "current" || action == "relatedness")
+		validGet := method == http.MethodGet && receipt == "" && (action == "outputs" || action == "provenance" || action == "current" || action == "relatedness" || action == "segments")
 		validPost := method == http.MethodPost && receipt != "" && ((action == "outputs" && mutation == "reveal") || (action == "source" && mutation == "reuse"))
 		if !validGet && !validPost {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
@@ -967,6 +968,10 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "This job has no saved relatedness result.", Code: "not_found"}, false)
 		return
 	}
+	if action == "segments" && (job.Op != "qc/segments" || job.Status != "succeeded") {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "This job has no saved shared DNA result.", Code: "not_found"}, false)
+		return
+	}
 
 	outputs := job.Result.Outputs
 	var singleInput *jobFileRecord
@@ -1005,8 +1010,8 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 	}
 
 	if action == "relatedness" {
-		pairs := readRelatednessTable(r.Context(), outputs, "relate_pairs", roots)
-		samples := readRelatednessTable(r.Context(), outputs, "relate_samples", roots)
+		pairs := readSavedResultText(r.Context(), outputs, "relate_pairs", tsvExtRe, roots)
+		samples := readSavedResultText(r.Context(), outputs, "relate_samples", tsvExtRe, roots)
 		if !local && s.isRemoteAccessSuppressed() {
 			writeHTTPError(w, auth.RemoteAccessSuppressedError(), false)
 			return
@@ -1017,6 +1022,18 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 		}
 		if samples != nil {
 			payload["samples"] = *samples
+		}
+		writeJSON(w, http.StatusOK, payload)
+		return
+	}
+
+	if action == "segments" {
+		payload := map[string]any{}
+		if table := readSavedResultText(r.Context(), outputs, "segments", tsvExtRe, roots); table != nil {
+			payload["segments"] = *table
+		}
+		if summary := readSavedResultText(r.Context(), outputs, "segments_summary", jsonExtRe, roots); summary != nil && json.Valid([]byte(*summary)) {
+			payload["summary"] = json.RawMessage(*summary)
 		}
 		writeJSON(w, http.StatusOK, payload)
 		return
@@ -1151,10 +1168,10 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 	writeJSON(w, http.StatusOK, payload)
 }
 
-func readRelatednessTable(ctx context.Context, outputs []jobFileRecord, role string, roots []string) *string {
+func readSavedResultText(ctx context.Context, outputs []jobFileRecord, role string, ext *regexp.Regexp, roots []string) *string {
 	var record *jobFileRecord
 	for i := range outputs {
-		if outputs[i].Role == role && tsvExtRe.MatchString(outputs[i].Path) {
+		if outputs[i].Role == role && ext.MatchString(outputs[i].Path) {
 			record = &outputs[i]
 			break
 		}

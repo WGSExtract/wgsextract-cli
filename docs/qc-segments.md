@@ -22,6 +22,10 @@ wgsextract qc segments --input a_23andMe.txt --input2 b.vcf.gz --sites panel.vcf
 | One VCF, one microarray file | Panel sites that are also markers in the microarray file | Required |
 | Two VCFs | Every panel site | Required |
 
+In the app, open **Tasks → Shared DNA segments**, or choose **Compare with a
+relative's file** on a person's page. The result page shows the totals, a chart
+of the autosomes and the segment table.
+
 ## Microarray files
 
 Every vendor format that [`microarray compare`](microarray.md) reads is
@@ -182,10 +186,11 @@ or earlier comparisons. Standard `--json` and `--result-card` options apply.
   first/last jointly called site, assigned state and uninformative matches.
   Empty panel blocks are not emitted. Unknown-only blocks remain visible.
 - `summary.json`: the exact sums of segment rows in `segment_total_mb` and
-  `segment_total_cm`, call totals over the compared sites, each VCF's `filled`,
-  `variants_only` and `ratio`, each microarray file's build and its evidence,
-  uninformative match, panel REF disagreement and unresolved allele counts,
-  the block size used, threshold settings and a separately labelled figure.
+  `segment_total_cm`, the `build` and autosome lengths in `chromosome_lengths`,
+  call totals over the compared sites, each VCF's `filled`, `variants_only` and
+  `ratio`, each microarray file's build and its evidence, uninformative match,
+  panel REF disagreement and unresolved allele counts, the block size used,
+  threshold settings and a separately labelled figure.
 - The standard result manifest and optional Result Card are separate from
   `summary.json`.
 
