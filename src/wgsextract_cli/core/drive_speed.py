@@ -122,7 +122,12 @@ def _linux_speed(path: Path) -> DriveSpeed:
             speeds.append("unknown")
             continue
         topology = command_bytes("lsblk", "-srn", "-o", "TYPE,ROTA,RM,TRAN", disk)
-        rows = [line.split() for line in topology.decode().splitlines() if line.strip()]
+        try:
+            text = topology.decode()
+        except UnicodeDecodeError:
+            speeds.append("unknown")
+            continue
+        rows = [line.split() for line in text.splitlines() if line.strip()]
         if any(len(row) >= 3 and ("1" in row[1:3] or "usb" in row[3:]) for row in rows):
             speeds.append("slow")
         elif any(row[0] == "disk" for row in rows) and all(
