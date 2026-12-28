@@ -275,8 +275,8 @@ func ContextValue(ctx CommandContext, placeholder string) string {
 		if len(parts) == 2 {
 			return ContextValue(ctx, field)
 		}
-		if len(parts) == 3 && parts[2] == "pathExtension" {
-			return ctx.FileStateValues[field+".pathExtension"]
+		if len(parts) == 3 && (parts[2] == "pathExtension" || parts[2] == "microarrayMissingY" || parts[2] == "microarrayMissingMt") {
+			return ctx.FileStateValues[field+"."+parts[2]]
 		}
 		if len(parts) == 5 && parts[2] == "for" && field == parts[3] && parts[4] != "" {
 			return scalarString(rawContextValue(ctx, parts[4]))

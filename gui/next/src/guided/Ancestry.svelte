@@ -26,7 +26,7 @@
   import { useGuidedOptions } from "./guided-options.svelte.ts";
   import { ancestryControls } from "./guided-options.ts";
   import SourceField from "./SourceField.svelte";
-  import { localPath, type Parameters } from "./operations.ts";
+  import { localPath, request, type Parameters } from "./operations.ts";
   import { resultFor, useSavedResults } from "./saved-results.svelte.ts";
   import "./guided.css";
   import "./ancestry.css";
@@ -82,9 +82,7 @@
   let optionsOpen = $state(false);
   let drafts = $state<Partial<Record<Analysis, Record<string, Draft>>>>({});
   const activeGroups = $derived(
-    optionGroups.filter(({ op }) =>
-      op === "lineage/y-str" ? acceptsAlignment(input) : source !== "kit" || op === "ancestry/admixture"
-    )
+    optionGroups.filter(({ op }) => (op === "lineage/y-str" ? acceptsAlignment(input) : true))
   );
   let selectedAnalysis = $state<string>();
   const activeAnalysis = $derived(activeGroups.find(({ op }) => op === selectedAnalysis) ?? activeGroups[0]);
@@ -100,13 +98,12 @@
       }),
     ])
   );
+  const kitParams = $derived(params && source === "kit" && build ? { ...params, build } : params);
   const lineageParams = $derived({
-    "lineage/y": optionsByOp.get("lineage/y")?.extend(params),
-    "lineage/mt": optionsByOp.get("lineage/mt")?.extend(params),
+    "lineage/y": optionsByOp.get("lineage/y")?.extend(kitParams),
+    "lineage/mt": optionsByOp.get("lineage/mt")?.extend(kitParams),
   });
-  const ancestryParams = $derived(
-    optionsByOp.get("ancestry/admixture")?.extend(params && source === "kit" && build ? { ...params, build } : params)
-  );
+  const ancestryParams = $derived(optionsByOp.get("ancestry/admixture")?.extend(kitParams));
   const strParams = $derived(optionsByOp.get("lineage/y-str")?.extend(params));
   const ancestryRun = $derived(runs.get(runKey("ancestry/admixture", ancestryParams)));
   const completed = $derived(
@@ -126,8 +123,38 @@
   );
   const genomeIssue = $derived(genome && fileIssue(genome));
   const assignment = $derived(selectableFiles.find((file) => file.path === input));
+  let kitMissingY = $state(false);
+  let kitMissingMt = $state(false);
+  $effect(() => {
+    kitMissingY = false;
+    kitMissingMt = false;
+    if (source !== "kit" || !localPath(input)) return;
+    const kitPath = input.trim();
+    const controller = new AbortController();
+    void request("/api/file-state", {
+      method: "POST",
+      body: JSON.stringify({ context: { fieldValues: { kit: kitPath } } }),
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (controller.signal.aborted || !res || typeof res !== "object") return;
+        const values = (res as { values?: Record<string, string> }).values;
+        kitMissingY = values?.["kit.microarrayMissingY"] === "true";
+        kitMissingMt = values?.["kit.microarrayMissingMt"] === "true";
+      })
+      .catch(() => {
+        // Leave buttons enabled if file-state is unavailable (e.g. dev/mock mode).
+      });
+    return () => controller.abort();
+  });
   const yEligibility = $derived(yDnaEligibility("lineage/y", assignment, lineageParams["lineage/y"]?.force === true));
-  const yBlocked = $derived(yEligibility.blocked);
+  const yBlocked = $derived(
+    yEligibility.blocked ??
+      (source === "kit" && kitMissingY ? message("next.ui.guided.ancestryLineage.kit-missing-y") : undefined)
+  );
+  const mtBlocked = $derived(
+    source === "kit" && kitMissingMt ? message("next.ui.guided.ancestryLineage.kit-missing-mt") : undefined
+  );
   const strEligibility = $derived(yDnaEligibility("lineage/y-str", assignment, strParams?.force === true));
   const saved = $derived(resultFor(lookup, "ancestry/admixture"));
   const result = $derived(installed ? saved?.result : runResult(ancestryRun));
@@ -341,17 +368,6 @@
   </AllOptions>
 
   {#key input}
-    <AncestryLineage
-      {input}
-      {installed}
-      {lookup}
-      paramsByOp={lineageParams}
-      {runs}
-      {yBlocked}
-      yWarning={yEligibility.warning}
-      {person}
-      file={assignment}
-    />
     <AncestryProportions
       kit={source === "kit"}
       {lookup}
@@ -360,6 +376,18 @@
       details={result?.details}
       params={ancestryParams}
       {runs}
+    />
+    <AncestryLineage
+      {input}
+      {installed}
+      {lookup}
+      paramsByOp={lineageParams}
+      {runs}
+      {yBlocked}
+      {mtBlocked}
+      yWarning={yEligibility.warning}
+      {person}
+      file={assignment}
     />
   {/key}
   <section class="guided-section" aria-labelledby="guided-ancestry-more">

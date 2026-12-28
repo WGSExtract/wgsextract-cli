@@ -5830,10 +5830,12 @@
 "next.ui.guided.ancestryEvidence.state-variant" = "Variante"  # i18n-source-hash:cc91b1ea
 "next.ui.guided.ancestryLineage.a-haplogroup-is-a-branch-of" = "Eine Haplogruppe ist ein Zweig der menschlichen Abstammungslinie, der durch gemeinsame Varianten definiert wird. Er folgt einer einzigen Linie von Vorfahren. Wenn man einen Zweig teilt, bedeutet das nicht, dass zwei Menschen eng miteinander verwandt sind."  # i18n-source-hash:c6c97d60
 "next.ui.guided.ancestryLineage.choose-a-source-to-see-lineage" = "Wählen Sie eine Quelle, um Lineage-Ergebnisse zu sehen."  # i18n-source-hash:b4518b21
-"next.ui.guided.ancestryLineage.dna-test-files-can-estimate-proportions" = "Genotypisierungsdateien können hier Mischungen schätzen, aber dieser Leitfaden benötigt für väterliche oder mütterliche Haplogruppen eine Genomdatei."  # i18n-source-hash:99d7df05
 "next.ui.guided.ancestryLineage.find-value1-haplogroup" = "%{value1} Haplogruppe finden"  # i18n-source-hash:c076d75a
+"next.ui.guided.ancestryLineage.kit-missing-mt" = "Diese Microarray-Datei enthält keine nutzbaren mtDNA-Marker."  # i18n-source-hash:7ae90ff3
+"next.ui.guided.ancestryLineage.kit-missing-y" = "Diese Microarray-Datei enthält keine nutzbaren Y-Chromosom-Marker."  # i18n-source-hash:225c2675
 "next.ui.guided.ancestryLineage.lineage" = "Abstammung"  # i18n-source-hash:f696463b
-"next.ui.guided.ancestryLineage.no-lineage-from-this-kit" = "Keine Abstammungslinie aus diesem Microarray"  # i18n-source-hash:acd7286f
+"next.ui.guided.ancestryLineage.microarray-warning" = "Microarray-Rohdatendateien enthalten deutlich weniger Y-DNA- und mtDNA-Marker als eine Ganzgenomsequenzierung. Haplogruppen-Aufrufe aus Rohdaten sind gröber und weniger sicher, und Dateien ohne Y- oder mtDNA-Marker können nicht bestimmt werden."  # i18n-source-hash:3aa4b5bb
+"next.ui.guided.ancestryLineage.mt-dna-analysis-is-unavailable" = "mtDNA-Analyse ist nicht verfügbar."  # i18n-source-hash:33931da9
 "next.ui.guided.ancestryLineage.no-lineage-result-loaded-for-this" = "Kein Lineage-Ergebnis für diese Quelle geladen."  # i18n-source-hash:47bd549b
 "next.ui.guided.ancestryLineage.no-saved-lineage-result-matches-this" = "Kein gespeichertes Abstammungsergebnis stimmt mit dieser Quelle überein."  # i18n-source-hash:113fd35f
 "next.ui.guided.ancestryLineage.quality-score" = "Qualitätspunktzahl"  # i18n-source-hash:9ee51142

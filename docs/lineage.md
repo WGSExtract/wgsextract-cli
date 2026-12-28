@@ -25,6 +25,25 @@ A library set up before the YFull tree was added lacks it. Run `lineage mt`
 once with `--download`, or install every tree with
 `wgsextract data get haplogrep`.
 
+### Microarray RAW files (mtDNA)
+
+`lineage mt` also accepts consumer microarray RAW files (text, CSV, gzip or
+ZIP) locally without requiring a reference genome FASTA, `samtools`, or
+`bcftools`. The file must establish its genome build (or pass `--build`) and
+forward-strand orientation; template coordinate corrections (including
+23andMe V4/V5/V35 chrM Yoruba-to-rCRS offsets) are applied automatically.
+Usable homozygous chrM calls are compared against the bundled rCRS sequence
+and passed to Haplogrep 3 in native `.hsd` format with an explicit `Range`
+covering only the probed positions, so unprobed sites are not penalised.
+
+Microarray RAW result files contain far fewer Y-DNA and mtDNA markers than
+whole-genome sequencing. Haplogroup calls from microarray files are broader and
+less certain, and files with Y or mtDNA markers stripped cannot be called
+(`mt_microarray_limited_data` / `y_microarray_limited_data`). `--contamination`
+and `--closest` do not apply to microarray RAW files (which lack read-level
+heteroplasmy and cover far less than the 95% of rCRS positions required for
+closest-mitogenome ranking).
+
 `lineage mt --tree-links` adds links to the YFull MTree
 branch, HRAS (`hras.yseq.net`), and FTDNA's public mtDNA tree (use its branch
 search); the corresponding Y command adds YFull YTree, HRAS, and FTDNA links.

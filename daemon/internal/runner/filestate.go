@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"archive/zip"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -13,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
@@ -20,11 +23,14 @@ import (
 )
 
 const (
-	maxVariantTextBytes       = 1 << 20 // 1 MiB
-	maxVariantCompressedBytes = 4 << 20 // 4 MiB
-	maxGzipPrefixBytes        = 256 << 10
-	gvcfSampleRecords         = 1000
-	maxSAMHeaderBytes         = 256 << 10
+	maxVariantTextBytes            = 1 << 20 // 1 MiB
+	maxVariantCompressedBytes      = 4 << 20 // 4 MiB
+	maxGzipPrefixBytes             = 256 << 10
+	gvcfSampleRecords              = 1000
+	maxSAMHeaderBytes              = 256 << 10
+	maxMicroarrayScanBytes         = 200 << 20 // 200 MiB compressed/file size cap
+	maxMicroarrayDecompressedBytes = 256 << 20 // 256 MiB decompressed scan budget
+	maxMicroarrayCacheEntries      = 256
 )
 
 var (
@@ -87,17 +93,19 @@ func FileStateValues(ctx context.Context, cmdCtx CommandContext, bundleRoot stri
 
 func fileStateForPath(ctx context.Context, id string, rawPath any, bundleRoot string, isOnlineOnly OnlineOnlyCheckFunc) (map[string]string, error) {
 	vals := map[string]string{
-		id + ".pathExtension": "",
-		id + ".isIndexed":     "false",
-		id + ".isSorted":      "false",
-		id + ".isUnaligned":   "false",
-		id + ".isGvcf":        "false",
-		id + ".isBgzf":        "false",
-		id + ".isOnlineOnly":  "false",
-		id + ".exists":        "false",
-		id + ".fileSize":      "",
-		id + ".fileSizeGB":    "",
-		id + ".parentDir":     "",
+		id + ".pathExtension":       "",
+		id + ".isIndexed":           "false",
+		id + ".isSorted":            "false",
+		id + ".isUnaligned":         "false",
+		id + ".isGvcf":              "false",
+		id + ".isBgzf":              "false",
+		id + ".isOnlineOnly":        "false",
+		id + ".exists":              "false",
+		id + ".fileSize":            "",
+		id + ".fileSizeGB":          "",
+		id + ".parentDir":           "",
+		id + ".microarrayMissingY":  "false",
+		id + ".microarrayMissingMt": "false",
 	}
 	paths := SplitPathList(rawPath)
 	if len(paths) == 0 {
@@ -179,6 +187,11 @@ func fileStateForPath(ctx context.Context, id string, rawPath any, bundleRoot st
 	sorted, unaligned := alignmentHeaderState(resolved)
 	vals[id+".isSorted"] = strconv.FormatBool(sorted)
 	vals[id+".isUnaligned"] = strconv.FormatBool(unaligned)
+	if vKind == "" && isMicroarrayCandidatePath(resolved) && info.Size() <= maxMicroarrayScanBytes {
+		missingY, missingMt := microarrayLineageState(ctx, resolved, info)
+		vals[id+".microarrayMissingY"] = strconv.FormatBool(missingY)
+		vals[id+".microarrayMissingMt"] = strconv.FormatBool(missingMt)
+	}
 	return vals, nil
 }
 
@@ -602,4 +615,249 @@ func isNotDirError(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "not a directory")
+}
+
+type microarrayLineageCacheKey struct {
+	path    string
+	size    int64
+	modTime int64
+}
+
+type microarrayLineageResult struct {
+	missingY  bool
+	missingMt bool
+}
+
+var (
+	microarrayLineageMu    sync.Mutex
+	microarrayLineageCache = make(map[microarrayLineageCacheKey]microarrayLineageResult)
+)
+
+func isMicroarrayCandidatePath(p string) bool {
+	lower := strings.ToLower(p)
+	if strings.HasSuffix(lower, ".zip") {
+		return true
+	}
+	lower = strings.TrimSuffix(lower, ".gz")
+	for _, ext := range []string{".txt", ".csv", ".tsv", ".raw"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func microarrayLineageState(ctx context.Context, resolved string, info os.FileInfo) (missingY, missingMt bool) {
+	if ctx.Err() != nil {
+		return false, false
+	}
+	key := microarrayLineageCacheKey{
+		path:    resolved,
+		size:    info.Size(),
+		modTime: info.ModTime().UnixNano(),
+	}
+	microarrayLineageMu.Lock()
+	if cached, ok := microarrayLineageCache[key]; ok {
+		microarrayLineageMu.Unlock()
+		return cached.missingY, cached.missingMt
+	}
+	microarrayLineageMu.Unlock()
+
+	missingY, missingMt, completed := scanMicroarrayLineage(ctx, resolved)
+	if !completed {
+		return false, false
+	}
+
+	microarrayLineageMu.Lock()
+	if len(microarrayLineageCache) >= maxMicroarrayCacheEntries {
+		clear(microarrayLineageCache)
+	}
+	microarrayLineageCache[key] = microarrayLineageResult{missingY: missingY, missingMt: missingMt}
+	microarrayLineageMu.Unlock()
+	return missingY, missingMt
+}
+
+func scanMicroarrayLineage(ctx context.Context, resolved string) (missingY, missingMt, completed bool) {
+	if ctx.Err() != nil {
+		return false, false, false
+	}
+	remaining := int64(maxMicroarrayDecompressedBytes)
+	lower := strings.ToLower(resolved)
+	_ = dataless.WithoutMaterialization(func() error {
+		f, st, err := confined.OpenRegularReadOnlyNonBlocking(resolved)
+		if err != nil {
+			completed = false
+			return err
+		}
+		defer f.Close()
+		if st.Size() > maxMicroarrayScanBytes {
+			completed = false
+			return nil
+		}
+
+		if strings.HasSuffix(lower, ".zip") {
+			zr, err := zip.NewReader(f, st.Size())
+			if err != nil {
+				completed = true
+				return nil
+			}
+			for _, member := range zr.File {
+				if ctx.Err() != nil || remaining <= 0 {
+					completed = false
+					return nil
+				}
+				if member.FileInfo().IsDir() || strings.HasPrefix(filepath.Base(member.Name), ".") || strings.Contains(member.Name, "__MACOSX/") {
+					continue
+				}
+				rc, err := member.Open()
+				if err != nil {
+					continue
+				}
+				mY, mMt, isMicroarray, ok := scanMicroarrayReader(ctx, rc, &remaining)
+				_ = rc.Close()
+				if !ok {
+					completed = false
+					return nil
+				}
+				if isMicroarray {
+					missingY, missingMt, completed = mY, mMt, true
+					return nil
+				}
+			}
+			completed = true
+			return nil
+		}
+
+		var reader io.Reader = f
+		if strings.HasSuffix(lower, ".gz") {
+			gz, err := gzip.NewReader(f)
+			if err != nil {
+				completed = true
+				return nil
+			}
+			defer gz.Close()
+			reader = gz
+		}
+		mY, mMt, isMicroarray, ok := scanMicroarrayReader(ctx, reader, &remaining)
+		if !ok {
+			completed = false
+			return nil
+		}
+		if isMicroarray {
+			missingY, missingMt = mY, mMt
+		}
+		completed = true
+		return nil
+	})
+	return missingY, missingMt, completed
+}
+
+type countingReader struct {
+	r         io.Reader
+	remaining *int64
+	exceeded  bool
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	if *c.remaining <= 0 {
+		var probe [1]byte
+		n, err := c.r.Read(probe[:])
+		if n > 0 {
+			c.exceeded = true
+			return 0, io.EOF
+		}
+		return 0, err
+	}
+	if int64(len(p)) > *c.remaining {
+		p = p[:*c.remaining]
+	}
+	n, err := c.r.Read(p)
+	*c.remaining -= int64(n)
+	return n, err
+}
+
+func scanMicroarrayReader(ctx context.Context, r io.Reader, remaining *int64) (missingY, missingMt, isMicroarray, completed bool) {
+	cr := &countingReader{r: r, remaining: remaining}
+	scanner := bufio.NewScanner(cr)
+	scanner.Buffer(make([]byte, 64*1024), 1<<20)
+	validRows := 0
+	hasY := false
+	hasMt := false
+	lineCount := 0
+	for scanner.Scan() {
+		lineCount++
+		if lineCount&0x3ff == 0 && ctx.Err() != nil {
+			return false, false, false, false
+		}
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		var fields []string
+		if strings.ContainsRune(line, '\t') {
+			fields = strings.Split(line, "\t")
+		} else if strings.ContainsRune(line, ',') {
+			fields = strings.Split(line, ",")
+		} else {
+			fields = strings.Fields(line)
+		}
+		if len(fields) < 4 || len(fields) > 5 {
+			continue
+		}
+		posStr := strings.Trim(strings.TrimSpace(fields[2]), "\"'")
+		pos, err := strconv.Atoi(posStr)
+		if err != nil || pos <= 0 {
+			continue
+		}
+		validRows++
+		chrom := strings.ToUpper(strings.Trim(strings.TrimSpace(fields[1]), "\"'"))
+		chrom = strings.TrimPrefix(chrom, "CHR")
+		isY := chrom == "Y" || chrom == "24"
+		isMt := chrom == "MT" || chrom == "M" || chrom == "26"
+		if !isY && !isMt {
+			continue
+		}
+		var gt string
+		if len(fields) == 5 {
+			a1 := strings.Trim(strings.TrimSpace(fields[3]), "\"'")
+			a2 := strings.Trim(strings.TrimSpace(fields[4]), "\"'")
+			gt = strings.ToUpper(a1 + a2)
+		} else {
+			gt = strings.ToUpper(strings.Trim(strings.TrimSpace(fields[3]), "\"'"))
+		}
+		if isHaploidCalledSNV(gt) {
+			if isY {
+				hasY = true
+			}
+			if isMt {
+				hasMt = true
+			}
+			if hasY && hasMt {
+				return false, false, true, true
+			}
+		}
+	}
+	if ctx.Err() != nil || cr.exceeded || scanner.Err() != nil {
+		return false, false, false, false
+	}
+	if validRows < 10 {
+		return false, false, false, true
+	}
+	return !hasY, !hasMt, true, true
+}
+
+func isHaploidCalledSNV(gt string) bool {
+	if len(gt) == 0 || len(gt) > 2 {
+		return false
+	}
+	first := gt[0]
+	if first != 'A' && first != 'C' && first != 'G' && first != 'T' {
+		return false
+	}
+	for i := 1; i < len(gt); i++ {
+		if gt[i] != first {
+			return false
+		}
+	}
+	return true
 }

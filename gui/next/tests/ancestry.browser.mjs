@@ -441,145 +441,149 @@ test(
   }
 );
 
-test("guided ancestry estimates a kit without claiming a haplogroup", { timeout: 45_000 }, async (t) => {
-  const url = await startPreview(t, SHARED_PREVIEW_ARGS);
-  const browser = await launchBrowser(t);
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
-  await page.clock.install();
-  await page.route("**/api/next/settings", (route) =>
-    route.fulfill({ json: { remote: false, values: { output_directory: "/results" } } })
-  );
-  const outbound = [];
-  page.on("request", (request) => {
-    if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
-  });
-
-  const origin = new URL(url).origin;
-  const isAdmixtureSchemaResponse = (res) => {
-    const target = new URL(res.url());
-    return (
-      target.origin === origin && target.pathname === "/v1/ops/ancestry/admixture" && res.request().method() === "GET"
+test(
+  "guided ancestry estimates a kit and offers haplogroups with microarray warning",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, SHARED_PREVIEW_ARGS);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+    await page.clock.install();
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, values: { output_directory: "/results" } } })
     );
-  };
-  const isEstimateRequest = (req) => {
-    const target = new URL(req.url());
-    return target.origin === origin && target.pathname === "/v1/estimate" && req.method() === "POST";
-  };
+    const outbound = [];
+    page.on("request", (request) => {
+      if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
+    });
 
-  const admixtureSchema = page.waitForResponse(isAdmixtureSchemaResponse);
-  void admixtureSchema.catch(() => undefined);
-  await page.goto(`${url}/next/task/haplogroups`);
-  await (await admixtureSchema).finished();
-  // #2907 C14: one shared prompt, with both lineage headings and no per-line duplicate.
-  const lineage = page.getByRole("region", { name: "Lineage", exact: true });
-  assert.equal(await lineage.getByText("Choose a source to see lineage results.", { exact: true }).count(), 1);
-  assert.equal(await lineage.locator(".lineage .lineage-empty").count(), 0);
-  assert.equal(await lineage.getByRole("heading", { level: 3 }).count(), 2);
+    const origin = new URL(url).origin;
+    const isAdmixtureSchemaResponse = (res) => {
+      const target = new URL(res.url());
+      return (
+        target.origin === origin && target.pathname === "/v1/ops/ancestry/admixture" && res.request().method() === "GET"
+      );
+    };
+    const isEstimateRequest = (req) => {
+      const target = new URL(req.url());
+      return target.origin === origin && target.pathname === "/v1/estimate" && req.method() === "POST";
+    };
 
-  const source = page.getByLabel("Made from");
-  const admixtureRegion = page.getByRole("region", {
-    name: "Ancestral Roots (an Admixture calculator)",
-    exact: true,
-  });
-  const kitAdmixtureSchema = page.waitForResponse(isAdmixtureSchemaResponse);
-  void kitAdmixtureSchema.catch(() => undefined);
-  await triggerDebouncedResponse(page, () => source.fill("/data/fixture.txt"), isEstimateRequest, 250, {
-    waitForReady: async () => {
-      await (await kitAdmixtureSchema).finished();
-      await admixtureRegion.getByText("Checking inputs and disk space…").waitFor();
-    },
-  });
-  await page.getByText("From a microarray, so less exact than from a genome").waitFor();
-  await page.getByText("No ancestry result loaded for this source.").waitFor();
-  await page
-    .getByRole("region", { name: "Lineage", exact: true })
-    .getByText("No lineage from this microarray")
-    .waitFor();
-  assert.equal(await page.getByRole("button", { name: /Find .*haplogroup/ }).count(), 0);
-  const submitted = await submitAndAwaitGuidedJob(page, url, () =>
-    page.getByRole("button", { name: "Estimate Mixture" }).and(page.locator(":enabled")).press("Enter")
-  );
-  assert.equal(submitted.request().postDataJSON().download, false);
-  assert.equal(
-    submitted.request().postDataJSON().outdir,
-    undefined,
-    "blank output folder must defer to the configured output directory"
-  );
-  await page.getByRole("link", { name: "View job" }).waitFor();
-  await page.getByRole("cell", { name: "70%–90%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
-  // #2907 C15: mixed results keep the interval column and each missing interval value.
-  await page.getByRole("columnheader", { name: "95% interval", exact: true }).waitFor();
-  const missingInterval = page
-    .locator(".guided-proportions tbody tr")
-    .filter({
-      has: page.getByRole("cell", { name: "20%", exact: true }), // locator-guard: dynamic — fixture share
-    })
-    .locator("td")
-    .nth(1);
-  assert.equal(await missingInterval.innerText(), "Not reported");
-  await page.getByRole("columnheader", { name: "Carried most by" }).waitFor();
-  await page.getByText("Synthetic sample result").waitFor();
-  await page.getByText("The interval shows uncertainty in the estimated share.").waitFor();
-  assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).count(), 0);
-  await page
-    .getByRole("region", { name: "Ancestral Roots (an Admixture calculator)", exact: true })
-    .getByText("From a microarray:")
-    .waitFor();
-  await page
-    .getByRole("region", { name: "Reference evidence and confidence" })
-    .getByText(/No reference-evidence breakdown/)
-    .waitFor();
-  await mkdir(output, { recursive: true });
-  await capture(page, "ancestry-alex");
+    const admixtureSchema = page.waitForResponse(isAdmixtureSchemaResponse);
+    void admixtureSchema.catch(() => undefined);
+    await page.goto(`${url}/next/task/haplogroups`);
+    await (await admixtureSchema).finished();
+    // #2907 C14: one shared prompt, with both lineage headings and no per-line duplicate.
+    const lineage = page.getByRole("region", { name: "Lineage", exact: true });
+    assert.equal(await lineage.getByText("Choose a source to see lineage results.", { exact: true }).count(), 1);
+    assert.equal(await lineage.locator(".lineage .lineage-empty").count(), 0);
+    assert.equal(await lineage.getByRole("heading", { level: 3 }).count(), 2);
 
-  await source.fill("/data/fixture.bcf");
-  await page.getByRole("button", { name: "Find Y-DNA haplogroup" }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Find mtDNA haplogroup" }).count(), 0);
-  await admixtureRegion.getByText("Checking availability…").waitFor({ state: "hidden" });
-  const cramAdmixtureSchema = page.waitForResponse(isAdmixtureSchemaResponse);
-  void cramAdmixtureSchema.catch(() => undefined);
-  await triggerDebouncedResponse(
-    page,
-    () => source.fill("/data/fixture.cram"),
-    (req) =>
-      isEstimateRequest(req) &&
-      req.postDataJSON()?.op === "ancestry/admixture" &&
-      req.postDataJSON()?.params?.input === "/data/fixture.cram",
-    250,
-    {
+    const source = page.getByLabel("Made from");
+    const admixtureRegion = page.getByRole("region", {
+      name: "Ancestral Roots (an Admixture calculator)",
+      exact: true,
+    });
+    const kitAdmixtureSchema = page.waitForResponse(isAdmixtureSchemaResponse);
+    void kitAdmixtureSchema.catch(() => undefined);
+    await triggerDebouncedResponse(page, () => source.fill("/data/fixture.txt"), isEstimateRequest, 250, {
       waitForReady: async () => {
-        await (await cramAdmixtureSchema).finished();
+        await (await kitAdmixtureSchema).finished();
         await admixtureRegion.getByText("Checking inputs and disk space…").waitFor();
       },
-    }
-  );
-  await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
-  assert.equal(await page.getByRole("table").count(), 0);
-  await submitAndAwaitGuidedJob(page, url, () => page.getByRole("button", { name: "Estimate Mixture" }).click());
-  await page.getByRole("radio", { name: "Continental", exact: true }).press("ArrowRight");
-  assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).isChecked(), true);
-  await page.getByRole("rowheader", { name: "Component C", exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
-  await page.getByRole("radio", { name: "Sub-continental" }).press("ArrowRight");
-  assert.equal(await page.getByRole("radio", { name: "Regions" }).isChecked(), true);
-  await page.getByRole("rowheader", { name: "Region E", exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
-  assert.equal(await page.getByRole("rowheader", { name: "version", exact: true }).count(), 0); // locator-guard: dynamic — fixture metadata must not render as a row
-  await page.getByRole("radio", { name: "Regions" }).press("ArrowLeft");
-  await capture(page, "ancestry");
+    });
+    await page.getByText("From a microarray, so less exact than from a genome").waitFor();
+    await page.getByText("No ancestry result loaded for this source.").waitFor();
+    await page
+      .getByRole("region", { name: "Lineage", exact: true })
+      .getByText(/Microarray RAW result files contain far fewer Y-DNA and mtDNA markers/)
+      .waitFor();
+    assert.equal(await page.getByRole("button", { name: /Find .*haplogroup/ }).count(), 2);
+    const submitted = await submitAndAwaitGuidedJob(page, url, () =>
+      page.getByRole("button", { name: "Estimate Mixture" }).and(page.locator(":enabled")).press("Enter")
+    );
+    assert.equal(submitted.request().postDataJSON().download, false);
+    assert.equal(
+      submitted.request().postDataJSON().outdir,
+      undefined,
+      "blank output folder must defer to the configured output directory"
+    );
+    await page.getByRole("link", { name: "View job" }).waitFor();
+    await page.getByRole("cell", { name: "70%–90%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
+    // #2907 C15: mixed results keep the interval column and each missing interval value.
+    await page.getByRole("columnheader", { name: "95% interval", exact: true }).waitFor();
+    const missingInterval = page
+      .locator(".guided-proportions tbody tr")
+      .filter({
+        has: page.getByRole("cell", { name: "20%", exact: true }), // locator-guard: dynamic — fixture share
+      })
+      .locator("td")
+      .nth(1);
+    assert.equal(await missingInterval.innerText(), "Not reported");
+    await page.getByRole("columnheader", { name: "Carried most by" }).waitFor();
+    await page.getByText("Synthetic sample result").waitFor();
+    await page.getByText("The interval shows uncertainty in the estimated share.").waitFor();
+    assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).count(), 0);
+    await page
+      .getByRole("region", { name: "Ancestral Roots (an Admixture calculator)", exact: true })
+      .getByText("From a microarray:")
+      .waitFor();
+    await page
+      .getByRole("region", { name: "Reference evidence and confidence" })
+      .getByText(/No reference-evidence breakdown/)
+      .waitFor();
+    await mkdir(output, { recursive: true });
+    await capture(page, "ancestry-alex");
 
-  const library = await (await fetch(`${url}/v1/library`)).json();
-  const assigned = library.people.find((person) =>
-    person.files.some((file) => file.status === "ready" && file.tag === "BAM" && file.path.startsWith("/"))
-  );
-  await page.goto(`${url}/next/task/haplogroups/${slugFor(assigned.id)}`);
-  await page.getByRole("heading", { name: `Ancestry and lineage for ${assigned.name}` }).waitFor();
-  assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
-  await page.getByRole("link", { name: "Use a different file" }).click();
-  await page.getByRole("heading", { name: "Ancestry and lineage", exact: true }).waitFor();
-  await page.goto(`${url}/next/task/haplogroups/not-in-library`);
-  await page.getByText("This person isn’t available in the library.").waitFor();
-  assert.equal(await source.count(), 0);
-  assert.deepEqual(outbound, []);
-});
+    await source.fill("/data/fixture.bcf");
+    await page.getByRole("button", { name: "Find Y-DNA haplogroup" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Find mtDNA haplogroup" }).count(), 0);
+    await admixtureRegion.getByText("Checking availability…").waitFor({ state: "hidden" });
+    const cramAdmixtureSchema = page.waitForResponse(isAdmixtureSchemaResponse);
+    void cramAdmixtureSchema.catch(() => undefined);
+    await triggerDebouncedResponse(
+      page,
+      () => source.fill("/data/fixture.cram"),
+      (req) =>
+        isEstimateRequest(req) &&
+        req.postDataJSON()?.op === "ancestry/admixture" &&
+        req.postDataJSON()?.params?.input === "/data/fixture.cram",
+      250,
+      {
+        waitForReady: async () => {
+          await (await cramAdmixtureSchema).finished();
+          await admixtureRegion.getByText("Checking inputs and disk space…").waitFor();
+        },
+      }
+    );
+    await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
+    assert.equal(await page.getByRole("table").count(), 0);
+    await submitAndAwaitGuidedJob(page, url, () => page.getByRole("button", { name: "Estimate Mixture" }).click());
+    await page.getByRole("radio", { name: "Continental", exact: true }).press("ArrowRight");
+    assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).isChecked(), true);
+    await page.getByRole("rowheader", { name: "Component C", exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
+    await page.getByRole("radio", { name: "Sub-continental" }).press("ArrowRight");
+    assert.equal(await page.getByRole("radio", { name: "Regions" }).isChecked(), true);
+    await page.getByRole("rowheader", { name: "Region E", exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
+    assert.equal(await page.getByRole("rowheader", { name: "version", exact: true }).count(), 0); // locator-guard: dynamic — fixture metadata must not render as a row
+    await page.getByRole("radio", { name: "Regions" }).press("ArrowLeft");
+    await capture(page, "ancestry");
+
+    const library = await (await fetch(`${url}/v1/library`)).json();
+    const assigned = library.people.find((person) =>
+      person.files.some((file) => file.status === "ready" && file.tag === "BAM" && file.path.startsWith("/"))
+    );
+    await page.goto(`${url}/next/task/haplogroups/${slugFor(assigned.id)}`);
+    await page.getByRole("heading", { name: `Ancestry and lineage for ${assigned.name}` }).waitFor();
+    assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
+    await page.getByRole("link", { name: "Use a different file" }).click();
+    await page.getByRole("heading", { name: "Ancestry and lineage", exact: true }).waitFor();
+    await page.goto(`${url}/next/task/haplogroups/not-in-library`);
+    await page.getByText("This person isn’t available in the library.").waitFor();
+    assert.equal(await source.count(), 0);
+    assert.deepEqual(outbound, []);
+  }
+);
 
 test("#2301: guided Y-STR preflight and submission accept only schema fields", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t, SHARED_PREVIEW_ARGS);
