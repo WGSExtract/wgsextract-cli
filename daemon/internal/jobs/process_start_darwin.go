@@ -4,6 +4,7 @@ package jobs
 
 import (
 	"encoding/binary"
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -47,17 +48,20 @@ func processStartMicros(pid int) (int64, processStartStatus) {
 	mib := [4]int32{darwinCtlKern, darwinKernProc, darwinKernProcPID, int32(pid)}
 	var buf [1024]byte
 	oldlen := uintptr(len(buf))
+	// errno belongs to the OS thread that performed sysctl.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	rc := darwinSysctlFn(&mib[0], 4, unsafe.Pointer(&buf[0]), &oldlen, nil, 0)
 	if rc != 0 {
 		if darwinErrnoPtr != nil {
 			if p := darwinErrnoPtr(); p != nil {
 				eno := syscall.Errno(*p)
-				if eno == syscall.EPERM || eno == syscall.EACCES {
-					return 0, processStartAccessDenied
+				if eno == syscall.ESRCH {
+					return 0, processStartMissing
 				}
 			}
 		}
-		return 0, processStartMissing
+		return 0, processStartAccessDenied
 	}
 	// macOS returns oldlen == 0 when the PID does not exist.
 	// struct kinfo_proc begins with struct extern_proc whose first field is struct timeval __p_starttime

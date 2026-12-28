@@ -3919,6 +3919,9 @@ func (s *Service) resolveRegistryExtras(
 				}
 			}
 
+			if _, inScan := scannedByID[PathID(fullPath)]; !inScan {
+				extDeps = append(extDeps, registryLocationDependency(ctx, fullPath, customOnlineHook, isOnlineOnly))
+			}
 			resolved, rok := s.verifyRegistryFile(ctx, rootPath, relSlash, fullPath, assign.Fingerprint, true, scannedByID, customOnlineHook, isOnlineOnly)
 			if !rok {
 				continue
@@ -3960,6 +3963,9 @@ func (s *Service) resolveRegistryExtras(
 			if !ok || PathID(fullPath) != fileID {
 				continue
 			}
+			if _, inScan := scannedByID[PathID(fullPath)]; !inScan {
+				extDeps = append(extDeps, registryLocationDependency(ctx, fullPath, customOnlineHook, isOnlineOnly))
+			}
 			resolved, rok := s.verifyRegistryFile(ctx, rootPath, relSlash, fullPath, "", false, scannedByID, customOnlineHook, isOnlineOnly)
 			if !rok {
 				continue
@@ -3970,6 +3976,25 @@ func (s *Service) resolveRegistryExtras(
 	})
 
 	return assignments, visExtras, extDeps
+}
+
+func registryLocationDependency(ctx context.Context, path string, customOnlineHook bool, isOnlineOnly func(context.Context, string) (bool, error)) externalDepCheck {
+	dep := externalDepCheck{Path: path}
+	dir, err := confined.OpenDirNoFollow(filepath.Dir(path))
+	if err != nil {
+		return dep
+	}
+	defer dir.Close()
+	meta, err := confined.StatChildNoFollow(dir, filepath.Base(path))
+	if err != nil || meta.IsSymlink || !meta.IsRegular {
+		return dep
+	}
+	dep.Exists, dep.Stamp, dep.OnlineOnly = true, stampFromMeta(meta), meta.IsOnlineOnly
+	if !dep.OnlineOnly && (customOnlineHook || runtime.GOOS == "windows") {
+		online, err := isOnlineOnly(ctx, path)
+		dep.OnlineOnly = online || err != nil
+	}
+	return dep
 }
 
 func matchAssignmentTarget(normRoots []string, assign RegistryAssignment) (rootPath, relSlash, fullPath string, ok bool) {
@@ -5403,8 +5428,11 @@ func (s *Service) applyHeaderFactsAndReadiness(
 			orderProblem, ok := s.cache.getVCFOrder(f.Path, f.Stamp)
 			if !ok {
 				observedAtNs := s.observationNs()
-				orderProblem = checkVCFOrderOnDisk(f.Path, f.Stamp, true)
-				s.cache.putVCFOrder(f.Path, f.Stamp, orderProblem, observedAtNs)
+				var completed bool
+				orderProblem, completed = checkVCFOrderOnDisk(f.Path, f.Stamp, true)
+				if completed {
+					s.cache.putVCFOrder(f.Path, f.Stamp, orderProblem, observedAtNs)
+				}
 			}
 			if orderProblem == unsortedVCFMessage {
 				vcfSortCopy = applyVCFSortReadiness(&readiness, f.Path, normAllowedRoots)
@@ -5637,8 +5665,11 @@ func (s *Service) relateVCFCopies(
 		same, cached := s.cache.getVCFCopy(cacheKey)
 		if !cached {
 			observedAtNs := s.observationNs()
-			same = compareLocalVCFCopy(ctx, srcPath, destPath, srcStamp, copyStamp, customOnlineHook, isOnlineOnly)
-			s.cache.putVCFCopy(cacheKey, same, observedAtNs)
+			var completed bool
+			same, completed = compareLocalVCFCopy(ctx, srcPath, destPath, srcStamp, copyStamp, customOnlineHook, isOnlineOnly)
+			if completed {
+				s.cache.putVCFCopy(cacheKey, same, observedAtNs)
+			}
 		}
 		if same {
 			markVCFCovered(source, copyFile.ID)
@@ -5652,16 +5683,16 @@ func compareLocalVCFCopy(
 	srcStamp, copyStamp FileStamp,
 	customOnlineHook bool,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) bool {
+) (bool, bool) {
 	if filepath.Dir(srcPath) != filepath.Dir(copyPath) {
-		return false
+		return false, false
 	}
 	dirPath := filepath.Dir(srcPath)
 	srcName := filepath.Base(srcPath)
 	copyName := filepath.Base(copyPath)
 
-	same := false
-	_ = dataless.WithoutMaterialization(func() error {
+	same, completed := false, false
+	policyErr := dataless.WithoutMaterialization(func() error {
 		dirFD, err := confined.OpenDirNoFollow(dirPath)
 		if err != nil {
 			return nil
@@ -5732,6 +5763,7 @@ func compareLocalVCFCopy(
 				return nil
 			}
 			if !bytes.Equal(leftBuf[:nLeft], rightBuf[:nRight]) {
+				completed = true
 				return nil
 			}
 			remaining -= int64(nLeft)
@@ -5739,10 +5771,10 @@ func compareLocalVCFCopy(
 
 		// Both streams must be at exact EOF.
 		var extra [1]byte
-		if n, _ := srcF.Read(extra[:]); n != 0 {
+		if n, lerr := srcF.Read(extra[:]); n != 0 || !errors.Is(lerr, io.EOF) {
 			return nil
 		}
-		if n, rerr := gz.Read(extra[:]); n != 0 || (rerr != nil && !errors.Is(rerr, io.EOF)) {
+		if n, rerr := gz.Read(extra[:]); n != 0 || !errors.Is(rerr, io.EOF) {
 			return nil
 		}
 
@@ -5756,10 +5788,10 @@ func compareLocalVCFCopy(
 			return nil
 		}
 
-		same = true
+		same, completed = true, true
 		return nil
 	})
-	return same
+	return same, completed && policyErr == nil && ctx.Err() == nil
 }
 
 // relateFASTQCompanions links paired R1/R2 FASTQ mates within the same directory (internal metadata).

@@ -268,16 +268,10 @@ func TestRemoteAllowlistRedactsPathsAndWorkerText(t *testing.T) {
 		t.Fatalf("RemoteJobSSE missing stage field: %s", rec1.Body.String())
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	// Closing the hub leaves the replay available and closes the live stream.
+	hub.Close()
 	rec2 := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = WriteGlobalSSE(ctx, rec2, globalSub, SSEOptions{RedactRemote: true})
-	}()
-	time.Sleep(40 * time.Millisecond)
-	cancel()
-	<-done
+	_ = WriteGlobalSSE(context.Background(), rec2, globalSub, SSEOptions{RedactRemote: true})
 	assertNoSecrets("RemoteGlobalSSE", rec2.Body.Bytes())
 	if !strings.Contains(rec2.Body.String(), `"code":"input_unavailable"`) {
 		t.Fatalf("RemoteGlobalSSE missing safe error code: %s", rec2.Body.String())
@@ -378,11 +372,26 @@ func TestOwnerGuardKernelLockExclusion(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	br := bufio.NewReader(stdoutPipe)
-	ready, err := br.ReadString('\n')
-	if err != nil || strings.TrimSpace(ready) != "LOCKED" {
-		_ = cmd.Process.Kill()
-		t.Fatalf("helper failed to acquire owner.guard: ready=%q err=%v", ready, err)
+	reap := sync.OnceFunc(func() { _ = stdinPipe.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	defer reap()
+	readyCh := make(chan struct {
+		line string
+		err  error
+	}, 1)
+	go func() {
+		line, err := bufio.NewReader(stdoutPipe).ReadString('\n')
+		readyCh <- struct {
+			line string
+			err  error
+		}{line, err}
+	}()
+	select {
+	case ready := <-readyCh:
+		if ready.err != nil || strings.TrimSpace(ready.line) != "LOCKED" {
+			t.Fatalf("helper failed to acquire owner.guard: ready=%q err=%v", ready.line, ready.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for owner.guard helper")
 	}
 
 	// While child process holds owner.guard, NewManager must be rejected.
@@ -392,9 +401,7 @@ func TestOwnerGuardKernelLockExclusion(t *testing.T) {
 	}
 
 	// Kill child abruptly (simulate crash) -> kernel immediately releases lock -> NewManager succeeds!
-	_ = stdinPipe.Close()
-	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
+	reap()
 
 	mgr2, err := NewManager(testManagerOptions(t, ManagerOptions{JobsDir: jobsDir}))
 	if err != nil {
@@ -894,6 +901,8 @@ func TestSchedulerCanonicalWriteFoldersOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mgr.Close(context.Background())
+	releaseWorker := sync.OnceFunc(func() { close(release) })
+	defer releaseWorker()
 
 	j1, err := mgr.Submit(SubmitRequest{Op: "reads/index", Kind: KindJob, Params: map[string]any{"input": filepath.Join(realDir, "a.bam")}})
 	if err != nil {
@@ -907,7 +916,7 @@ func TestSchedulerCanonicalWriteFoldersOverlap(t *testing.T) {
 	if j2.Status() != StatusQueued {
 		t.Fatalf("expected overlapping job j2 to queue behind j1, got status=%s", j2.Status())
 	}
-	close(release)
+	releaseWorker()
 	_, _ = mgr.Wait(context.Background(), j1.ID(), 5*time.Second)
 	_, _ = mgr.Wait(context.Background(), j2.ID(), 5*time.Second)
 	if maxConcurrent.Load() != 1 {
@@ -1364,4 +1373,91 @@ func TestDesktopDetailAnalysisKeyAndGuardedReferenceDownload(t *testing.T) {
 	}
 	defer mgrReloaded.Close(context.Background())
 	checkDesktopAndRemote(mgrReloaded, "recovery")
+}
+
+func TestPersistFinishedDoesNotResurrectRetiredRecord(t *testing.T) {
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{StateDir: t.TempDir()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close(context.Background())
+	rec := &JobRecord{Schema: RecordSchema, ID: "20260101-000001-aaaaaa", Op: "info/quick", Kind: KindQuery, Status: StatusSucceeded, Created: "2026-01-01T00:00:00Z"}
+	mgr.mu.Lock()
+	mgr.setUnsavedLocked(rec.Clone())
+	mgr.mu.Unlock()
+	if err := mgr.persistFinished(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.RemoveHistory([]string{rec.ID}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.persistFinished(rec); err != nil {
+		t.Fatal(err)
+	}
+	got, err := mgr.history.Get(rec.ID)
+	if err != nil || got != nil {
+		t.Fatalf("retired record resurrected: %+v, %v", got, err)
+	}
+}
+
+func TestCancelSubmittingIsNotFinished(t *testing.T) {
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{StateDir: t.TempDir()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close(context.Background())
+	id := "20260101-000001-aaaaaa"
+	mgr.mu.Lock()
+	mgr.submitting[id] = struct{}{}
+	mgr.mu.Unlock()
+	defer func() { mgr.mu.Lock(); delete(mgr.submitting, id); mgr.mu.Unlock() }()
+	if err := mgr.history.Save(&JobRecord{Schema: RecordSchema, ID: id, Op: "info/quick", Kind: KindQuery, Status: StatusQueued, Created: "2026-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = mgr.Cancel(id, true)
+	var reqErr *RequestError
+	if !errors.As(err, &reqErr) || reqErr.Code == "finished" {
+		t.Fatalf("submitting job reported finished: %v", err)
+	}
+}
+
+type contextBlockedSpawner struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *contextBlockedSpawner) Spawn(ctx context.Context, _ WorkerLaunchSpec) (WorkerProcess, error) {
+	close(s.entered)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.release:
+		return nil, errors.New("test released spawn")
+	}
+}
+func TestCloseCancelsUnpublishedSpawn(t *testing.T) {
+	spawner := &contextBlockedSpawner{entered: make(chan struct{}), release: make(chan struct{})}
+	mgr, err := NewManager(testManagerOptions(t, ManagerOptions{StateDir: t.TempDir(), Spawner: spawner}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close(context.Background())
+	defer close(spawner.release)
+	if _, err := mgr.Submit(SubmitRequest{Op: "info/quick", Kind: KindQuery}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-spawner.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("spawn not reached")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- mgr.Close(ctx) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Close did not cancel in-progress spawn")
+	}
 }

@@ -311,9 +311,13 @@ func inspectVCF(f *os.File, kind FileKind, lowerName string, size int64) inspect
 	res.VariantHeader = parseVariantHeader(probe.HeaderText)
 
 	if res.Indexable {
-		missing, online := checkBGZFEOFMissing(f, size)
+		missing, online, verified := checkBGZFEOFMissing(f, size)
 		if online {
 			res.OnlineOnly = true
+			return res
+		}
+		if !verified {
+			res.VariantProblem = "The VCF trailer could not be read."
 			return res
 		}
 		res.BGZFEOFMissing = missing

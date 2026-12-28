@@ -1760,3 +1760,71 @@ func TestMarkerReadDoesNotFollowAParentLinkSwappedIn(t *testing.T) {
 		t.Fatalf("read through the swapped link: %q, %v", raw, err)
 	}
 }
+
+func TestStartupMigrationScreensRawNetworkJobsDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix double-slash normalization")
+	}
+	out, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{JobsDir: "/" + t.TempDir()})
+	if err != nil || out.Skipped != "network_path" {
+		t.Fatalf("raw network jobs root: %+v, %v", out, err)
+	}
+}
+
+func TestStartupMigrationRecoveryWithoutCandidates(t *testing.T) {
+	state := t.TempDir()
+	writeJSONFixture(t, filepath.Join(state, MigrationInProgressFilename), map[string]any{"schema": MigrationMarkerSchema, "version": ExpectedMigrationVersion, "roots": []string{filepath.Join(state, "jobs")}})
+	called := false
+	out, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{JobsDir: filepath.Join(state, "jobs"), StateDir: state, RunPython: func(context.Context, []string) error { called = true; return nil }})
+	if err != nil || !called {
+		t.Fatalf("pending recovery skipped: %+v, %v", out, err)
+	}
+}
+
+func TestMigrationSurfacesRealTreeTerminationTimeoutAfterLeaderSuccess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix process-group fixture")
+	}
+	py, err := testruntime.Python(t, "python3", "python")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `import subprocess,sys
+child = subprocess.Popen([sys.executable, "-c", "import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); print('ready',flush=True); time.sleep(30)"],stdout=subprocess.PIPE)
+child.stdout.readline()
+print(child.pid,flush=True)
+`
+	proc, err := StartHardenedPython(context.Background(), PythonLaunchOptions{Executable: py, Args: []string{"-c", script}, CaptureStdout: true, CaptureStderr: true, TerminationTimeout: time.Nanosecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = runner.TerminateProcessTree(ctx, proc.PID(), 0)
+		_ = proc.Terminate()
+		_ = proc.Wait()
+	}()
+	var child int
+	if _, err := fmt.Fscanln(proc.Stdout(), &child); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for runner.ProbeDirectChildLiveness(proc.PID()) != runner.ChildLivenessExited {
+		if time.Now().After(deadline) {
+			t.Fatal("leader did not exit")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	termErr := proc.Terminate()
+	if termErr == nil {
+		t.Fatal("fixture did not exhaust real tree-termination deadline")
+	}
+	waitErr := proc.Wait()
+	if waitErr != nil {
+		t.Fatalf("leader failed: %v", waitErr)
+	}
+	if err := migrationProcessError(context.Background(), waitErr, termErr, ""); err == nil {
+		t.Fatal("successful leader hid failed descendant teardown")
+	}
+}

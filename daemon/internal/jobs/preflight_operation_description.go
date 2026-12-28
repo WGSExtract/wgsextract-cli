@@ -40,7 +40,11 @@ func parseOperationDescription(raw []byte) (*OperationDescription, error) {
 		}
 	}
 	var out OperationDescription
-	if err := json.Unmarshal(raw, &out); err != nil {
+	canonical, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(canonical, &out); err != nil {
 		return nil, err
 	}
 	if out.Params == nil {

@@ -703,3 +703,85 @@ func TestCompressedCopyIDRequiresVerifiedEquivalence(t *testing.T) {
 		t.Fatalf("stale-indexed sibling must NOT set compressed_copy_id, got %q", f.CompressedCopyID)
 	}
 }
+
+func TestPythonCanonicalJSONEscapesDEL(t *testing.T) {
+	if got := string(encodePythonCanonicalJSON("sample\x7f.vcf")); got != `"sample\u007f.vcf"` {
+		t.Fatalf("canonical JSON = %s", got)
+	}
+}
+
+func TestBGZFEOFReadFailureIsNotVerified(t *testing.T) {
+	f, err := os.Open(realTempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	_, _, verified := checkBGZFEOFMissing(f, 100)
+	if verified {
+		t.Fatal("failed trailer read was treated as verified EOF")
+	}
+}
+
+func TestRegistryLocationExtrasRecordDependencies(t *testing.T) {
+	root := realTempDir(t)
+	path := filepath.Join(root, ".hidden", "sample.vcf")
+	writeFile(t, path, []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"))
+	svc := NewService(Options{AllowedRoots: []string{root}})
+	reg := &RegistryFile{Visibility: map[string]RegistryVisEntry{PathID(path): {Location: path}}}
+	for _, exists := range []bool{true, false} {
+		if !exists {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		entries, files, truncated := 0, 0, false
+		_, _, deps := svc.resolveRegistryExtras(context.Background(), []string{root}, []string{root}, Options{MaxEntries: 100, MaxFiles: 100}, &entries, &files, &truncated, reg, nil, false, nil)
+		if len(deps) != 1 || deps[0].Path != path || deps[0].Exists != exists {
+			t.Fatalf("location dependency exists=%v: %+v", exists, deps)
+		}
+	}
+}
+
+func TestCancelledVCFCopyComparisonDoesNotCacheInequality(t *testing.T) {
+	root := realTempDir(t)
+	src := filepath.Join(root, "sample.vcf")
+	dest := vcfCopyDestination(src)
+	raw := []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+	writeFile(t, src, raw)
+	var compressed bytes.Buffer
+	gz := gzip.NewWriter(&compressed)
+	_, _ = gz.Write(raw)
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dest, compressed.Bytes())
+	old := time.Now().Add(-time.Hour)
+	stamps := map[string]FileStamp{}
+	for id, path := range map[string]string{"src": src, "dest": dest} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+		meta, err := confined.StatPath(path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stamps[id] = stampFromMeta(meta)
+	}
+	files := []LibraryFile{{ID: "src", Kind: KindVCF, Readiness: &LibraryReadiness{PlainVCF: true}}, {ID: "dest", Kind: KindVCF, Status: StatusReady, Readiness: &LibraryReadiness{Index: "missing"}}}
+	svc := NewService(Options{AllowedRoots: []string{root}})
+	svc.observationClockNs = func() int64 { return time.Now().Add(time.Hour).UnixNano() }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	svc.relateVCFCopies(ctx, files, map[string]string{"src": src, "dest": dest}, stamps, false, nil)
+	key := vcfCopyCacheKey{SourcePath: src, CopyPath: dest, SourceStamp: stamps["src"], CopyStamp: stamps["dest"]}
+	if _, cached := svc.cache.getVCFCopy(key); cached {
+		t.Fatal("cancelled comparison poisoned negative cache")
+	}
+}
+
+func TestVCFOrderMissingProbeIsNotConclusive(t *testing.T) {
+	path := filepath.Join(realTempDir(t), "missing.vcf.gz")
+	if got, completed := checkVCFOrderOnDisk(path, FileStamp{Size: 100}, true); got == "" || completed {
+		t.Fatal("missing probe returned conclusive empty order result")
+	}
+}
