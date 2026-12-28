@@ -2,7 +2,9 @@
 """Remove gitignored scratch directories used for build/test output.
 
 Targets `out/` and `tmp/` at the repo root by default. Both are gitignored,
-so this only deletes local artifacts. Pass `--dry-run` to preview.
+so this only deletes local artifacts. Explicit targets must resolve to these
+folders or their descendants. The folders themselves may be removed, including
+all their contents. Pass `--dry-run` to preview.
 """
 
 from __future__ import annotations
@@ -40,8 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "targets",
         nargs="*",
-        default=list(DEFAULT_TARGETS),
-        help=f"Directories to clean (default: {' '.join(DEFAULT_TARGETS)}).",
+        help=f"Directories in out/ or tmp/ to clean (default: {' '.join(DEFAULT_TARGETS)}).",
     )
     parser.add_argument(
         "--dry-run",
@@ -52,7 +53,23 @@ def main(argv: list[str] | None = None) -> int:
 
     repo_root = Path(__file__).resolve().parent.parent
     repo_root_resolved = repo_root.resolve()
+    # Check every explicit target before deleting any, even when a target is
+    # missing. Keep roots anchored here: resolving a symlinked out/ or tmp/
+    # must not authorize a different directory such as src/.
+    allowed_roots = [repo_root_resolved / name for name in DEFAULT_TARGETS]
     for name in args.targets:
+        target = repo_root / name
+        try:
+            target_resolved = target.resolve()
+        except (OSError, RuntimeError) as exc:
+            parser.error(f"refusing {target}: cannot resolve path ({exc})")
+        if not any(target_resolved.is_relative_to(root) for root in allowed_roots):
+            parser.error(
+                f"refusing {target}: resolves to {target_resolved}; "
+                "explicit targets must be out/, tmp/ or directories inside them"
+            )
+
+    for name in args.targets or DEFAULT_TARGETS:
         target = repo_root / name
         if not target.exists() and not target.is_symlink():
             print(f"skip {target} (does not exist)")
