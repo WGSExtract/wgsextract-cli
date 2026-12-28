@@ -1164,3 +1164,11 @@ def test_next_step_hints_keep_the_runs_input_reference_and_config():
     # --genome alone fills in --input; the hint shouldn't repeat it.
     args = parser.argparse.Namespace(genome="joe", input="/lib/joe/a.cram")
     assert "--input" not in hints.next_steps("inspect", args, [])[0]
+
+
+def test_next_step_quotes_powershell_literals(monkeypatch):
+    from wgsextract_cli.cli import argv
+    from wgsextract_cli.commands import _next_steps
+
+    monkeypatch.setattr(argv, "current_shell", lambda: "powershell")
+    assert _next_steps.quote(r"C:\Data\$sample's.vcf") == "'C:\\Data\\$sample''s.vcf'"
