@@ -417,3 +417,23 @@ def test_3156_loop_else_sees_timers_set_in_the_loop(tmp_path: Path, loop: str) -
         "        assert elapsed < 5\n"
     )
     assert _ts003_lines(tmp_path, source) == [7]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [("0", [8]), ("_ if ready()", [8]), ("_", []), ("0 | _", []), ("other", [])],
+)
+def test_3156_match_keeps_timer_taint_when_no_case_may_run(
+    tmp_path: Path, pattern: str, expected: list[int]
+) -> None:
+    source = (
+        "import time\n"
+        "def test_match(value):\n"
+        "    start = time.time()\n"
+        "    elapsed = time.time() - start\n"
+        "    match value:\n"
+        f"        case {pattern}:\n"
+        "            elapsed = 0\n"
+        "    assert elapsed < 5\n"
+    )
+    assert _ts003_lines(tmp_path, source) == expected

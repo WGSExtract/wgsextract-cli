@@ -261,6 +261,14 @@ def _pattern_bound_names(pattern: ast.pattern) -> set[str]:
     return names
 
 
+def _is_irrefutable(pattern: ast.pattern) -> bool:
+    if isinstance(pattern, ast.MatchAs):
+        return pattern.pattern is None or _is_irrefutable(pattern.pattern)
+    if isinstance(pattern, ast.MatchOr):
+        return any(_is_irrefutable(part) for part in pattern.patterns)
+    return False
+
+
 def _update_walrus_taint(expr: ast.AST | None, tainted: set[str]) -> None:
     if expr is None:
         return
@@ -443,7 +451,11 @@ def _ts003_in_body(
             _ts003_in_body(stmt.finalbody, tainted, method_base, should_check, found)
         elif isinstance(stmt, ast.Match):
             _update_walrus_taint(stmt.subject, tainted)
-            merged_match: set[str] = set()
+            exhaustive = any(
+                case.guard is None and _is_irrefutable(case.pattern)
+                for case in stmt.cases
+            )
+            merged_match: set[str] = set() if exhaustive else set(tainted)
             for case in stmt.cases:
                 case_tainted = set(tainted) - _pattern_bound_names(case.pattern)
                 _update_walrus_taint(case.guard, case_tainted)
@@ -451,9 +463,8 @@ def _ts003_in_body(
                     case.body, case_tainted, method_base, should_check, found
                 )
                 merged_match.update(case_tainted)
-            if stmt.cases:
-                tainted.clear()
-                tainted.update(merged_match)
+            tainted.clear()
+            tainted.update(merged_match)
         else:
             _update_walrus_taint(stmt, tainted)
 
