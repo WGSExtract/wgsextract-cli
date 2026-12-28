@@ -77,10 +77,15 @@ def _owners(prefix: str) -> dict[str, dict[str, Any]]:
             continue
         if not isinstance(record, dict) or "name" not in record:
             continue
+        files = record.get("files")
+        if not isinstance(files, list) or not all(
+            isinstance(name, str) for name in files
+        ):
+            continue
         summary = {
             key: record.get(key)
             for key in ("name", "version", "build", "channel", "sha256", "license")
         }
-        for name in record.get("files") or ():
+        for name in files:
             owners.setdefault(os.path.normcase(str(name).replace("\\", "/")), summary)
     return owners
