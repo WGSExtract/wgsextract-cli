@@ -579,6 +579,9 @@ func openLocalViewerFile(
 		parentFD = d
 		return nil
 	})
+	if parentFD != nil {
+		defer parentFD.Close()
+	}
 	if scopeErr != nil {
 		return nil, scopeErr
 	}
@@ -588,7 +591,6 @@ func openLocalViewerFile(
 		}
 		return nil, &auth.HTTPError{Status: http.StatusForbidden, Message: outsideLibrariesMessage}
 	}
-	defer parentFD.Close()
 
 	f, meta, oerr := openChildRegularChecked(ctx, parentFD, filepath.Base(canonical), canonical, strictShare, approvedOnlineOnly, checkOnlineOnly)
 	if oerr != nil {

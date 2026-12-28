@@ -23,6 +23,40 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
+func TestLocalViewerClosesParentOnPolicyRestoreError(t *testing.T) {
+	dir := t.TempDir()
+	parent, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreErr := errors.New("policy restore failed")
+	var path string
+	defer dataless.SetThreadPolicyHookForTest(func(_ int32, fn func() error) error {
+		if err := fn(); err != nil {
+			return err
+		}
+		fds, err := os.ReadDir("/dev/fd")
+		if err != nil {
+			t.Skip("descriptor inspection unavailable")
+		}
+		for _, fd := range fds {
+			candidate := filepath.Join("/dev/fd", fd.Name())
+			if info, err := os.Stat(candidate); err == nil && os.SameFile(parent, info) {
+				path = candidate
+				break
+			}
+		}
+		return restoreErr
+	})()
+	_, err = openLocalViewerFile(context.Background(), filepath.Join(dir, "sample"), func(p string) (string, error) { return p, nil }, false, false, nil)
+	if !errors.Is(err, restoreErr) || path == "" {
+		t.Fatalf("expected restore error after opening parent, got %v, fd=%q", err, path)
+	}
+	if info, err := os.Stat(path); err == nil && os.SameFile(parent, info) {
+		t.Fatal("parent descriptor left open after restore failure")
+	}
+}
+
 // P1 #2: Forget propagates non-ENOENT removal errors while still revoking in-memory state immediately.
 func TestRemoteConnection_ForgetPropagatesNonENOENTAndRevokesInMemory(t *testing.T) {
 	dir := t.TempDir()
