@@ -49,6 +49,7 @@ class DockerMachine(Machine):
     def __init__(self, name: str, results: Path, guest: Path) -> None:
         super().__init__(name, results, guest)
         self.docker = docker()
+        self.container_id = ""
 
     def create(self) -> None:
         housekeeping.mark_used(f"docker:{apt_cache.UBUNTU_IMAGE}")
@@ -73,7 +74,7 @@ class DockerMachine(Machine):
                     " && chmod 440 /etc/sudoers.d/tester"
                 )
             subprocess.run(
-                [self.docker, "exec", self.name, "sh", "-c", user], check=True
+                [self.docker, "exec", self.container_id, "sh", "-c", user], check=True
             )
             if "gstreamer1.0-tools" in self.prerequisites:
                 # WebKitGTK initializes the shared GStreamer plugin registry
@@ -95,14 +96,16 @@ class DockerMachine(Machine):
             keep_system_lists=True,
             cache_root=cache_root,
         )
-        subprocess.run(
+        self.container_id = subprocess.run(
             [self.docker, "run", "-d", "--name", self.name, "--platform", "linux/amd64",
              "--add-host", "host.docker.internal:host-gateway", "-v", f"{self.results}:/results",
              "-v", f"{self.guest}:/guest:ro", *mounts, apt_cache.UBUNTU_IMAGE, "sleep", "infinity"],
-            stdout=subprocess.DEVNULL, check=True,
-        )  # fmt: skip
+            stdout=subprocess.PIPE, text=True, encoding="utf-8", check=True,
+        ).stdout.strip()  # fmt: skip
+        if not self.container_id:
+            raise RuntimeError("Docker did not return a container ID")
         apt = subprocess.run(
-            [self.docker, "exec", self.name, "bash", "-c", apt_command],
+            [self.docker, "exec", self.container_id, "bash", "-c", apt_command],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -115,24 +118,29 @@ class DockerMachine(Machine):
                 print(line, flush=True)
 
     def destroy(self) -> None:
+        if not self.container_id:
+            return
         try:
             if sys.platform.startswith("linux"):
                 # The container's users own what they wrote to /results; give
                 # it back to the host user (Docker Desktop and OrbStack map
                 # ownership), or the host can't write its verdict there.
                 chown = subprocess.run(
-                    [self.docker, "exec", self.name, "chown", "-R",
+                    [self.docker, "exec", self.container_id, "chown", "-R",
                      f"{os.getuid()}:{os.getgid()}", "/results"],
                     capture_output=True, text=True, encoding="utf-8",
                 )  # fmt: skip
                 if chown.returncode:
                     log(f"could not take back /results: {chown.stderr.strip()}")
         finally:
-            subprocess.run([self.docker, "rm", "-f", self.name], capture_output=True)
+            subprocess.run(
+                [self.docker, "rm", "-f", self.container_id], capture_output=True
+            )
+            self.container_id = ""
 
     def exec(self, env: dict[str, str], command: str) -> int:
         flags = [f"--env={k}={v}" for k, v in env.items()]
         return subprocess.run(
             [self.docker, "exec", "-u", "tester", "-w", "/home/tester", *flags,
-             self.name, "bash", "-lc", command],
+             self.container_id, "bash", "-lc", command],
         ).returncode  # fmt: skip
