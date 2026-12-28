@@ -519,7 +519,7 @@ def _fasta_description(fasta: PathInput, *, probe: ReferenceProbe | None = None)
     try:
         with (
             gzip.open(target, "rb")
-            if path.lower().endswith(".gz")
+            if path.lower().endswith((".gz", ".bgz"))
             else target.open("rb")
         ) as handle:
             line = handle.readline(4096)
@@ -585,7 +585,7 @@ def _candidate_confirms_chry_m5(
     try:
         with _open_reference_metadata(dict_path, probe) as handle:
             text = handle.read(256 * 1024)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return False
     return header_md5(text, "chrY") == expected_chry_m5
 

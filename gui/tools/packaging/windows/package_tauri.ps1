@@ -292,20 +292,23 @@ if (Test-Path -LiteralPath $outputRoot) {
 New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
 
 $patterns = @(
-    "nsis\*.exe"
+    "nsis\*-setup.exe"
 )
 $optionalPatterns = @(
     "nsis\*.exe.sig"
 )
 $copied = @()
 foreach ($pattern in $patterns) {
-    Get-ChildItem -Path (Join-Path $bundleRoot $pattern) -ErrorAction SilentlyContinue | ForEach-Object {
+    Get-ChildItem -File -Path (Join-Path $bundleRoot $pattern) -ErrorAction SilentlyContinue | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $outputRoot $_.Name) -Force
         $copied += $_.Name
     }
 }
+if ($copied.Count -eq 0) {
+    throw "No Tauri setup executable was found under $bundleRoot"
+}
 foreach ($pattern in $optionalPatterns) {
-    Get-ChildItem -Path (Join-Path $bundleRoot $pattern) -ErrorAction SilentlyContinue | ForEach-Object {
+    Get-ChildItem -File -Path (Join-Path $bundleRoot $pattern) -ErrorAction SilentlyContinue | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $outputRoot $_.Name) -Force
         $copied += $_.Name
     }

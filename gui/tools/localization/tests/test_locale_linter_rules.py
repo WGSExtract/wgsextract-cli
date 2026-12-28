@@ -322,3 +322,78 @@ def parsed_file(entries: list[ParsedEntry]) -> ParsedFile:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_explicit_missing_path_fails_json_verdict(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+    from tools.localization.locale_linter.cli import main
+
+    (tmp_path / "strings.en.toml").write_text('title = "Hello"\n')
+    monkeypatch.setattr(
+        sys, "argv", ["lint", "--json", str(tmp_path), str(tmp_path / "absent")]
+    )
+    assert main() != 0
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+
+
+def test_explicit_locale_hash_refresh_leaves_siblings(tmp_path, monkeypatch):
+    import sys
+    from tools.localization.locale_linter.cli import main
+
+    for code, value in [("en", "Hello"), ("fr", "Bonjour"), ("de", "Hallo")]:
+        (tmp_path / f"strings.{code}.toml").write_text(f'title = "{value}"\n')
+    german = (tmp_path / "strings.de.toml").read_bytes()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["lint", "--update-source-hashes", str(tmp_path / "strings.fr.toml")],
+    )
+    assert main() == 0
+    assert (tmp_path / "strings.de.toml").read_bytes() == german
+    assert "i18n-source-hash" in (tmp_path / "strings.fr.toml").read_text()
+
+
+def test_non_catalogue_explicit_file_is_rejected(tmp_path, monkeypatch):
+    import sys
+    from tools.localization.locale_linter.cli import main
+
+    (tmp_path / "strings.en.toml").write_text('title = "Hello"\n')
+    other = tmp_path / "readme.txt"
+    other.touch()
+    monkeypatch.setattr(sys, "argv", ["lint", str(other)])
+    assert main() != 0
+
+
+def test_malformed_manifests_fail_cleanly(tmp_path, monkeypatch):
+    import sys
+    from tools.localization.locale_linter.cli import main
+
+    strings = tmp_path / "strings"
+    strings.mkdir()
+    (strings / "strings.en.toml").write_text('title = "Hello"\n')
+    for data in (b"[]", b"{", b"\xff"):
+        (tmp_path / "manifest.json").write_bytes(data)
+        monkeypatch.setattr(sys, "argv", ["lint", str(strings)])
+        assert main() != 0
+
+
+def test_adjacent_quoted_values_are_parse_errors(tmp_path):
+    target = tmp_path / "strings.en.toml"
+    target.write_text('title = "first" "second"\n')
+    assert parse_toml_file(target).parse_errors
+
+
+def test_hash_refresh_rejects_unreadable_or_malformed_catalogue(tmp_path, monkeypatch):
+    import sys
+    from tools.localization.locale_linter.cli import main
+
+    (tmp_path / "strings.en.toml").write_text('title = "Hello"\n')
+    target = tmp_path / "strings.fr.toml"
+    for data in (b"\xff", b'title = "Bonjour"\nbroken\n'):
+        target.write_bytes(data)
+        monkeypatch.setattr(
+            sys, "argv", ["lint", "--update-source-hashes", str(tmp_path)]
+        )
+        assert main() != 0
+        assert target.read_bytes() == data

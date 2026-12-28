@@ -42,7 +42,11 @@ def print_text_report(bundles: BundleResults, strict: bool) -> bool:
             print(colored_summary)
             for finding in report.findings:
                 print_finding(finding, indent="    ")
-            had_error = had_error or report.error_count > 0 or (strict and report.warning_count > 0)
+            had_error = (
+                had_error
+                or report.error_count > 0
+                or (strict and report.warning_count > 0)
+            )
     return had_error
 
 
@@ -53,15 +57,21 @@ def print_finding(finding: Finding, indent: str) -> None:
     print(f"{indent}{tag} {finding.code}{location}{key_part} — {finding.message}")
 
 
-def emit_json(bundles: BundleResults, strict: bool) -> bool:
-    had_error = False
+def emit_json(
+    bundles: BundleResults, strict: bool, errors: list[str] | None = None
+) -> bool:
+    had_error = bool(errors)
     bundles_payload: list[dict] = []
     for bundle, locales, source_findings in bundles:
         for finding in source_findings:
             had_error = had_error or finding.severity == "error" or strict
         locales_payload: list[dict] = []
         for report in locales:
-            had_error = had_error or report.error_count > 0 or (strict and report.warning_count > 0)
+            had_error = (
+                had_error
+                or report.error_count > 0
+                or (strict and report.warning_count > 0)
+            )
             locales_payload.append(
                 {
                     "code": report.locale_code,
@@ -77,16 +87,32 @@ def emit_json(bundles: BundleResults, strict: bool) -> bool:
                 "name": bundle.name,
                 "path": str(bundle.directory),
                 "source": str(bundle.source_path),
-                "sourceFindings": [_finding_dict(finding) for finding in source_findings],
+                "sourceFindings": [
+                    _finding_dict(finding) for finding in source_findings
+                ],
                 "locales": locales_payload,
             }
         )
-    print(json.dumps({"bundles": bundles_payload, "ok": not had_error}, indent=2, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "bundles": bundles_payload,
+                "ok": not had_error,
+                "discoveryErrors": errors or [],
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
     return had_error
 
 
 def _finding_dict(finding: Finding) -> dict:
-    out: dict = {"severity": finding.severity, "code": finding.code, "message": finding.message}
+    out: dict = {
+        "severity": finding.severity,
+        "code": finding.code,
+        "message": finding.message,
+    }
     if finding.line is not None:
         out["line"] = finding.line
     if finding.key is not None:

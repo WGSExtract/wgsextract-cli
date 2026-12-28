@@ -906,3 +906,65 @@ def test_ftp_enforces_public_download_origins_without_touching_existing_partial(
 
 def test_pinned_genome_sizes_includes_thg1243v3() -> None:
     assert PINNED_GENOME_SIZES[PR1_URL] == PR1_SIZE
+
+
+def test_connect_deadline_bounds_dns_resolution(monkeypatch):
+    release = threading.Event()
+    completed = threading.Event()
+    errors = []
+    original = socket.getaddrinfo
+
+    def resolve(*args, **kwargs):
+        release.wait(5)
+        return original(*args, **kwargs)
+
+    def connect():
+        try:
+            downloads._connect_cancellable_tcp(
+                "127.0.0.1",
+                9,
+                time.monotonic() + 0.1,
+                None,
+                on_socket=lambda sock: None,
+            )
+        except OSError as error:
+            errors.append(error)
+        finally:
+            completed.set()
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    worker = threading.Thread(target=connect)
+    worker.start()
+    try:
+        assert completed.wait(2), "connect must finish while DNS is still blocked"
+        assert len(errors) == 1
+        assert isinstance(errors[0], TimeoutError)
+    finally:
+        release.set()
+        worker.join(5)
+
+
+def test_post_connect_cancellation_closes_socket(monkeypatch):
+    cancel = threading.Event()
+    opened = []
+
+    class CancelOnTimeoutSocket(socket.socket):
+        def settimeout(self, timeout):
+            super().settimeout(timeout)
+            opened.append(self)
+            cancel.set()
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        monkeypatch.setattr(socket, "socket", CancelOnTimeoutSocket)
+        ftp = downloads._CancellableFTP(timeout=1, cancel_event=cancel)
+        try:
+            with pytest.raises(downloads.DownloadCancelled):
+                ftp._connect_socket("ctrl", "127.0.0.1", listener.getsockname()[1], 1)
+            assert len(opened) == 1
+            assert opened[0].fileno() == -1
+            assert ftp._active_sockets["ctrl"] is None
+        finally:
+            for sock in opened:
+                sock.close()

@@ -1005,7 +1005,6 @@ def microarray_pack_installed(reflib_dir: str) -> bool:
     root = Path(reflib_dir, "microarray")
     templates_dir = root / "raw_file_templates"
     all_sites_dir = root / "all_sites"
-    marker = root / _MICROARRAY_PACK_MARKER
     if not (
         read_scope.may_follow(reflib_dir)
         and read_scope.may_follow(root)
@@ -1015,11 +1014,11 @@ def microarray_pack_installed(reflib_dir: str) -> bool:
         return False
     if not (templates_dir.is_dir() and all_sites_dir.is_dir()):
         return False
-    if read_scope.may_follow(marker) and marker.is_file():
-        return True
     # Legacy installs prior to the marker file are valid only when templates and
     # the complete required GRCh37/GRCh38 target + tabix index set are present.
-    has_template = any(read_scope.may_follow(p) for p in templates_dir.rglob("*.csv"))
+    has_template = any(
+        read_scope.may_follow(p) and p.is_file() for p in templates_dir.rglob("*.csv")
+    )
     if not has_template:
         return False
     required_targets = (
@@ -1087,6 +1086,10 @@ def install_microarray_pack(
                     if extracted is not None:
                         with extracted, target.open("wb") as out:
                             shutil.copyfileobj(extracted, out)
+        if not microarray_pack_installed(reflib_dir):
+            raise WGSExtractError(
+                "Microarray pack is missing required templates or targets"
+            )
         marker_rel = PurePosixPath("microarray", _MICROARRAY_PACK_MARKER)
         marker = root / marker_rel
         if _has_symlink_ancestor_or_self(root, marker_rel):
@@ -1282,6 +1285,10 @@ def missing_shipped_resources(reflib_dir: str) -> list[str]:
         with reference_read(manifest):
             shipped = json.loads(manifest.read_text(encoding="utf-8"))["files"]
     except (OSError, ValueError, KeyError, TypeError):
+        return []
+    if not isinstance(shipped, list) or not all(
+        isinstance(name, str) for name in shipped
+    ):
         return []
     missing = []
     for name in shipped:

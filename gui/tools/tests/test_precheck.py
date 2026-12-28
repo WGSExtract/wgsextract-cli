@@ -108,7 +108,9 @@ class NpmDependenciesTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is required")
     def test_issue_1945_requires_only_the_host_typescript_compiler(self) -> None:
         host = subprocess.check_output(
-            ["node", "-p", "`${process.platform}-${process.arch}`"], text=True
+            ["node", "-p", "`${process.platform}-${process.arch}`"],
+            text=True,
+            timeout=30,
         ).strip()
         native = f"@typescript/typescript-{host}"
         foreign = "@typescript/typescript-unsupported-x64"
@@ -214,3 +216,31 @@ class ConfigDirectoryTests(unittest.TestCase):
                 self.assertEqual(
                     precheck.app_support_dir(), Path(data_home) / "WGSExtract-gui"
                 )
+
+
+def test_app_data_name_matches_launcher(monkeypatch):
+    for name, expected in [
+        ("   ", "WGSExtract-gui-dev"),
+        (" é ", "bundle"),
+        ("a😀b", "a--b"),
+    ]:
+        monkeypatch.setenv("WGSEXTRACT_GUI_APP_DATA_NAME", name)
+        assert precheck.app_support_dir().name == expected
+
+
+def test_config_probe_cleanup_failure_is_reported(tmp_path, monkeypatch):
+    import pytest
+
+    if os.name == "nt":
+        pytest.skip("POSIX directory permissions")
+    probe = tmp_path / ".write-test-fixed"
+    probe.touch()
+    monkeypatch.setattr(precheck, "app_support_dir", lambda: tmp_path)
+    monkeypatch.setattr(precheck.uuid, "uuid4", lambda: "fixed")
+    tmp_path.chmod(0o555)
+    try:
+        result = precheck.check_config_directory()
+        assert not result.passed
+        assert result.detail
+    finally:
+        tmp_path.chmod(0o755)

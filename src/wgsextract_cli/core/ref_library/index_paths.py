@@ -11,7 +11,7 @@ FASTA_EXTENSIONS = (
     ".fa", ".fasta", ".fna", ".fa.gz", ".fasta.gz", ".fna.gz",
     ".fa.bgz", ".fasta.bgz", ".fna.bgz",
 )  # fmt: skip
-FASTA_SUFFIX_RE = re.compile(r"\.(fa|fasta|fna)(\.gz)?$", re.IGNORECASE)
+FASTA_SUFFIX_RE = re.compile(r"\.(fa|fasta|fna)(\.(gz|bgz))?$", re.IGNORECASE)
 
 
 def is_fasta_path(path: PathInput) -> bool:

@@ -1245,3 +1245,23 @@ def test_release_workflow_publish_sets_up_pixi_for_data_catalog() -> None:
     assert pixi_idx < catalog_idx, "setup-pixi must run before data_catalog"
     run_script = steps[catalog_idx]["run"]
     assert "pixi run" in run_script and "data_catalog.py" in run_script
+
+
+def test_genome_id_uses_reference_fasta_library_catalog(tmp_path, monkeypatch):
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.ref_library.catalog import genome_id_fasta
+
+    library = tmp_path / "library"
+    genomes = library / "genomes"
+    genomes.mkdir(parents=True)
+    fasta = genomes / "local.fa"
+    fasta.touch()
+    (library / data_catalog.CACHE_FILENAME).write_text(json.dumps(_sample_catalog()))
+    monkeypatch.setattr(data_catalog, "app_data_root", lambda: tmp_path / "app")
+    monkeypatch.setitem(settings, "reference_fasta", str(fasta))
+    monkeypatch.setitem(settings, "reference_library", "")
+    data_catalog.clear_catalog_caches()
+    resolved = genome_id_fasta("T2Tv99")
+    assert resolved is not None
+    assert resolved.library == str(library)
+    assert resolved.fasta == genomes / "chm13v99.fa.gz"

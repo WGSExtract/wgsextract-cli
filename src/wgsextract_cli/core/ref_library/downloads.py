@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import os
+import queue
 import re
 import selectors
 import shutil
@@ -146,7 +147,30 @@ def _connect_cancellable_tcp(
 ) -> socket.socket:
     """Open a TCP socket while honoring cancellation during connect waits."""
     _ftp_check_cancel(cancel_event)
-    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    # getaddrinfo has no timeout; bound the caller's wait, not the OS resolver.
+    from wgsextract_cli.core.execution_context import context_thread
+
+    resolved: queue.Queue[Any] = queue.Queue(maxsize=1)
+
+    def resolve() -> None:
+        try:
+            resolved.put(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
+        except Exception as error:
+            resolved.put(error)
+
+    context_thread(target=resolve, daemon=True).start()
+    while True:
+        _ftp_check_cancel(cancel_event)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("FTP connection timed out.")
+        try:
+            addresses = resolved.get(timeout=min(_FTP_CANCEL_POLL_SECONDS, remaining))
+            break
+        except queue.Empty:
+            continue
+    if isinstance(addresses, Exception):
+        raise addresses
     last_error: OSError = OSError("No address found for FTP connection")
     for family, kind, proto, _, address in addresses:
         _ftp_check_cancel(cancel_event)
@@ -276,10 +300,16 @@ class _CancellableFTP(ftplib.FTP):
             self._cancel_event,
             on_socket=lambda s: self.set_watched_socket(kind, s),
         )
-        sock.settimeout(timeout)
-        self.set_watched_socket(kind, sock)
-        _ftp_check_cancel(self._cancel_event)
-        return sock
+        try:
+            sock.settimeout(timeout)
+            self.set_watched_socket(kind, sock)
+            _ftp_check_cancel(self._cancel_event)
+            return sock
+        except BaseException:
+            self.set_watched_socket(kind, None)
+            with suppress(OSError):
+                sock.close()
+            raise
 
     def connect(
         self,
