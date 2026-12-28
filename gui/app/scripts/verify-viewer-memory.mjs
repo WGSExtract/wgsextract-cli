@@ -111,10 +111,15 @@ try {
       } finally { clearTimeout(timer); }
       await page.evaluate(() => {
         window.discardedViewport = window.memoryBrowser.trackViews.find(view => view.track.type === "alignment").viewports[0];
-        window.searchB = window.memoryBrowser.search("1:240-300");
+        window.searchBComplete = false;
+        window.searchB = window.memoryBrowser.search("1:240-300").then(() => { window.searchBComplete = true; });
       });
       await page.waitForFunction(() => !window.discardedViewport.viewportElement.isConnected);
       assert.equal(await page.evaluate(() => window.searchAComplete), false, "A remains suspended while B discards its viewport.");
+      // Finish the BAM replacement first: the obsolete continuation must not
+      // reset its scale using the detached viewport's zero width. CRAM queries
+      // can share the pending slice, so retain the original overlapping schedule.
+      if (format === "bam") await page.waitForFunction(() => window.searchBComplete);
       release();
       await page.evaluate(async () => { await Promise.all([window.searchA, window.searchB]); });
       assert.equal(await page.evaluate(() => window.discardedViewport.featureCache?.features.hasAlignments), true,
@@ -123,6 +128,7 @@ try {
       await page.evaluate(() => {
         delete window.searchA;
         delete window.searchB;
+        delete window.searchBComplete;
         delete window.discardedViewport;
       });
     } finally {
@@ -202,6 +208,10 @@ async function checkAlignmentDrawing(page, locus) {
       return pixels.some((v, i) => i % 4 === 3 && v > 0 && (pixels[i - 3] < 220 || pixels[i - 2] < 220 || pixels[i - 1] < 220));
     };
     return {
+      coverageMax: view.track.dataRange?.max,
+      viewportWidth: viewport.getWidth(),
+      pixelTop: data.pixelTop,
+      coverageHeight,
       reads: features.allAlignments().some(read => read.start < end && read.start + read.lengthOnRef > start),
       coverage: features.coverageMap?.coverage.slice(Math.max(0, Math.floor(start - features.coverageMap.bpStart)),
         Math.ceil(end - features.coverageMap.bpStart)).some(bin => bin?.total > 0),
@@ -209,6 +219,6 @@ async function checkAlignmentDrawing(page, locus) {
       coveragePixels: ink(0, coverageHeight),
     };
   }, locus);
-  assert.ok(drawing?.reads && drawing.coverage && drawing.readPixels && drawing.coveragePixels,
+  assert.ok(drawing?.reads && drawing.coverage && drawing.coverageMax > 0 && drawing.readPixels && drawing.coveragePixels,
     `Alignment reads and coverage must paint the current locus ${locus}: ${JSON.stringify(drawing)}`);
 }
