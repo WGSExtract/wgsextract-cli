@@ -1316,3 +1316,13 @@ def test_2871_site_jobs_run_learn_inventory_with_vite(workflow: str, job: str) -
     assert install < runs.index(check)
     assert "--junitxml=out/learn-inventory.xml" in shlex.split(check)
     assert "require_executed" in check
+
+
+def test_3156_dependabot_reports_updates_that_are_not_mappings() -> None:
+    errors = policy.validate_dependabot(
+        Path(".github/dependabot.yml"),
+        "version: 2\nupdates:\n  - package-ecosystem: npm\n"
+        "    cooldown: {default-days: 7}\n  - pip\n",
+    )
+    assert len(errors) == 1
+    assert "#1" in errors[0]

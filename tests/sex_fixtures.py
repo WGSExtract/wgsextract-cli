@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import tempfile
 from collections.abc import Iterable
 from functools import cache
 from pathlib import Path
@@ -71,26 +72,32 @@ def _stream_sorted_alignment(
         if cram
         else [samtools, "view", "-b", "-@", "2", "-o", str(output), "-"]
     )
-    proc = popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert proc.stdin is not None
-    try:
-        proc.stdin.write(("\n".join(_header(build)) + "\n").encode("ascii"))
-        batch: list[str] = []
-        for record in records:
-            batch.append(record)
-            if len(batch) >= 8_192:
+    with tempfile.TemporaryFile() as stderr_file:
+        proc = popen(cmd, stdin=subprocess.PIPE, stderr=stderr_file)
+        assert proc.stdin is not None
+        try:
+            proc.stdin.write(("\n".join(_header(build)) + "\n").encode("ascii"))
+            batch: list[str] = []
+            for record in records:
+                batch.append(record)
+                if len(batch) >= 8_192:
+                    proc.stdin.write("".join(batch).encode("ascii"))
+                    batch.clear()
+            if batch:
                 proc.stdin.write("".join(batch).encode("ascii"))
-                batch.clear()
-        if batch:
-            proc.stdin.write("".join(batch).encode("ascii"))
-    finally:
-        proc.stdin.close()
-        stderr = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
-        if proc.stderr is not None:
-            proc.stderr.close()
-        rc = proc.wait()
-        if rc != 0:
-            raise RuntimeError(f"samtools view failed ({rc}): {stderr}")
+        finally:
+            close_error: OSError | None = None
+            try:
+                proc.stdin.close()
+            except OSError as error:
+                close_error = error
+            rc = proc.wait()
+            stderr_file.seek(0)
+            stderr = stderr_file.read().decode("utf-8", "replace")
+            if rc != 0:
+                raise RuntimeError(f"samtools view failed ({rc}): {stderr}")
+            if close_error is not None:
+                raise close_error
     run_command([samtools, "index", "-@", "2", str(output)])
 
 

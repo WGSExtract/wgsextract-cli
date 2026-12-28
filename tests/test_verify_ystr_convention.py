@@ -189,3 +189,12 @@ def test_manifest_rows_need_a_man_and_a_source(tmp_path):
     manifest.write_text("sample\tman\tftdna\nwgs-a\tA\tA.csv\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="give input or ystr_tsv"):
         main([str(manifest), "--out", str(tmp_path / "out")])
+
+
+def test_3156_a_manifest_without_samples_is_an_error(tmp_path):
+    manifest = tmp_path / "manifest.tsv"
+    manifest.write_text("sample\tman\tftdna\tystr_tsv\n", encoding="utf-8")
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit, match="no samples"):
+        main([str(manifest), "--out", str(out)])
+    assert not out.exists()

@@ -138,7 +138,11 @@ def verify_bam(file_path: str, allow_empty: bool = False) -> bool:
     if not check_tool("samtools"):
         return allow_empty or os.path.getsize(file_path) > 0
 
-    result = subprocess.run(["samtools", "quickcheck", file_path])
+    from wgsextract_cli.core.dependencies import get_tool_path
+
+    result = run_command(
+        [get_tool_path("samtools"), "quickcheck", file_path], check=False
+    )
     return result.returncode == 0
 
 
@@ -151,7 +155,13 @@ def verify_vcf(file_path: str, allow_empty: bool = False) -> bool:
     if not check_tool("bcftools"):
         return os.path.getsize(file_path) > 0
 
-    result = subprocess.run(["bcftools", "view", "-h", file_path], capture_output=True)
+    from wgsextract_cli.core.dependencies import get_tool_path
+
+    result = run_command(
+        [get_tool_path("bcftools"), "view", "-h", file_path],
+        capture_output=True,
+        check=False,
+    )
     if result.returncode != 0:
         print(f"VCF header check failed: {file_path}")
         return False
@@ -191,8 +201,17 @@ def verify_fastq(file_path: str) -> bool:
         else:
             with open(file_path, encoding="utf-8") as f:
                 lines = [next(f) for _ in range(4)]
-        return len(lines) == 4
-    except (StopIteration, OSError):
+        identifier, sequence, separator, quality = (
+            line.rstrip("\r\n") for line in lines
+        )
+        return (
+            identifier.startswith("@")
+            and len(identifier) > 1
+            and separator.startswith("+")
+            and bool(sequence)
+            and len(sequence) == len(quality)
+        )
+    except (StopIteration, OSError, UnicodeError):
         print(f"FASTQ is empty or malformed: {file_path}")
         return False
 
