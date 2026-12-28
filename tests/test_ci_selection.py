@@ -3341,6 +3341,25 @@ def test_2292_vcf_cli_helpers_real_build_parser_verified(tmp_path: Path) -> None
             ),
         ),
         (
+            "replaced_run_dispatch",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "    args.func(args)\n",
+                "    parse_args(*cached_lazy_parser(), ['vcf'])[0].func(args)\n",
+                1,
+            ),
+        ),
+        (
+            "swapped_parse_targets",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "    args, _ = parse_args", "    _, args = parse_args"
+            ).replace("    args.func(args)\n", "    _.func(args)\n", 1),
+        ),
+        (
+            "replaced_parse_and_dispatch",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.removesuffix("    args.func(args)\n")
+            + "    dispatch_command(explicit, args)\n",
+        ),
+        (
             "wildcard_module_import_shadows_parser",
             "from wgsextract_cli.cli.parser import build_parser\n"
             "from other_mod import *\n"
@@ -3726,7 +3745,7 @@ def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
         "def fast_parse_and_dispatch(argv):\n"
         "    from wgsextract_cli.cli.parser import parse_args\n"
         "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
-        "    return args, explicit\n"
+        "    args.func(args)\n"
     )
     root, app = _lazy_cli_repo(
         tmp_path / "good",
@@ -3988,7 +4007,7 @@ def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_regis
         "def fast_parse_and_dispatch(argv):\n"
         "    from wgsextract_cli.cli.parser import parse_args\n"
         "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
-        "    return args, explicit\n"
+        "    args.func(args)\n"
     )
     tampered = mutate(verified_helper)  # type: ignore[operator]
     root, app = _lazy_cli_repo(

@@ -934,6 +934,34 @@ def _is_verified_child_command(tree: ast.Module) -> bool:
     return ast.dump(function) == ast.dump(ast.parse(_CHILD_COMMAND_FUNCTION).body[0])
 
 
+def _is_exact_parse_and_dispatch(
+    body: list[ast.stmt], argv_forms: set[str], *, allow_dispatch_command: bool
+) -> bool:
+    """Require ``args, x = parse_args(*cached_lazy_parser(), argv)`` then its dispatch."""
+    if len(body) != 2:
+        return False
+    assign, dispatch = body
+    if (
+        not isinstance(assign, ast.Assign)
+        or len(assign.targets) != 1
+        or not isinstance(assign.targets[0], ast.Tuple)
+        or not isinstance(dispatch, ast.Expr)
+    ):
+        return False
+    names = [elt.id for elt in assign.targets[0].elts if isinstance(elt, ast.Name)]
+    if len(assign.targets[0].elts) != 2 or len(set(names)) != 2:
+        return False
+    args, explicit = names
+    dispatches = {f"{args}.func({args})"}
+    if allow_dispatch_command:
+        dispatches.add(f"dispatch_command({args}, {explicit})")
+    return (
+        ast.unparse(assign.value)
+        in {f"parse_args(*cached_lazy_parser(), {argv})" for argv in argv_forms}
+        and ast.unparse(dispatch) in dispatches
+    )
+
+
 def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     """Verify tests._vcf_cli_helpers lazy parser/dispatch wrappers match the exact contract."""
     funcs = {stmt.name: stmt for stmt in tree.body if isinstance(stmt, ast.FunctionDef)}
@@ -1059,26 +1087,8 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
         return False
     frw_vname = frw.args.vararg.arg
     _, frw_body = _strip_docstring_and_imports(frw.body)
-    if (
-        len(frw_body) != 2
-        or frw.body[-1] is not frw_body[-1]
-        or not isinstance(frw_body[0], ast.Assign)
-        or not isinstance(frw_body[0].value, ast.Call)
-        or not (
-            isinstance(frw_body[0].value.func, ast.Name)
-            and frw_body[0].value.func.id == "parse_args"
-            and len(frw_body[0].value.args) == 2
-            and isinstance(frw_body[0].value.args[0], ast.Starred)
-            and isinstance(frw_body[0].value.args[0].value, ast.Call)
-            and isinstance(frw_body[0].value.args[0].value.func, ast.Name)
-            and frw_body[0].value.args[0].value.func.id == "cached_lazy_parser"
-            and isinstance(frw_body[0].value.args[1], ast.Call)
-            and isinstance(frw_body[0].value.args[1].func, ast.Name)
-            and frw_body[0].value.args[1].func.id == "list"
-            and len(frw_body[0].value.args[1].args) == 1
-            and isinstance(frw_body[0].value.args[1].args[0], ast.Name)
-            and frw_body[0].value.args[1].args[0].id == frw_vname
-        )
+    if frw.body[-1] is not frw_body[-1] or not _is_exact_parse_and_dispatch(
+        frw_body, {f"list({frw_vname})"}, allow_dispatch_command=False
     ):
         return False
     # fast_parse_and_dispatch(argv) -> parse_args(*cached_lazy_parser(), list(argv)); dispatch_command(args, explicit).
@@ -1095,34 +1105,8 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
         return False
     fpd_pname = fpd.args.args[0].arg
     _, fpd_body = _strip_docstring_and_imports(fpd.body)
-    if (
-        len(fpd_body) != 2
-        or fpd.body[-1] is not fpd_body[-1]
-        or not isinstance(fpd_body[0], ast.Assign)
-        or not isinstance(fpd_body[0].value, ast.Call)
-        or not (
-            isinstance(fpd_body[0].value.func, ast.Name)
-            and fpd_body[0].value.func.id == "parse_args"
-            and len(fpd_body[0].value.args) == 2
-            and isinstance(fpd_body[0].value.args[0], ast.Starred)
-            and isinstance(fpd_body[0].value.args[0].value, ast.Call)
-            and isinstance(fpd_body[0].value.args[0].value.func, ast.Name)
-            and fpd_body[0].value.args[0].value.func.id == "cached_lazy_parser"
-            and (
-                (
-                    isinstance(fpd_body[0].value.args[1], ast.Name)
-                    and fpd_body[0].value.args[1].id == fpd_pname
-                )
-                or (
-                    isinstance(fpd_body[0].value.args[1], ast.Call)
-                    and isinstance(fpd_body[0].value.args[1].func, ast.Name)
-                    and fpd_body[0].value.args[1].func.id == "list"
-                    and len(fpd_body[0].value.args[1].args) == 1
-                    and isinstance(fpd_body[0].value.args[1].args[0], ast.Name)
-                    and fpd_body[0].value.args[1].args[0].id == fpd_pname
-                )
-            )
-        )
-    ):
-        return False
-    return True
+    return fpd.body[-1] is fpd_body[-1] and _is_exact_parse_and_dispatch(
+        fpd_body,
+        {fpd_pname, f"list({fpd_pname})"},
+        allow_dispatch_command=True,
+    )
