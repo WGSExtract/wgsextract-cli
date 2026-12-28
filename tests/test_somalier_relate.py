@@ -1356,6 +1356,41 @@ def test_an_all_sites_vcf_keeps_its_calls_without_a_warning(
     assert _pairs(result)[frozenset(("dad", "stranger"))]["relationship"] == "unrelated"
 
 
+def test_relate_fills_only_absent_sites_not_incompatible_alleles(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.commands.ancestry import _relate_vcf
+
+    header = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
+    sites = tmp_path / "panel.vcf"
+    sites.write_text(
+        header
+        + '##INFO=<ID=AF,Number=A,Type=Float,Description="AF">\n'
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        + "".join(f"chr1\t{pos}\t.\tA\tG\t.\tPASS\tAF=0.1\n" for pos in (10, 20, 30)),
+        encoding="utf-8",
+    )
+    vcf = tmp_path / "sample.vcf"
+    header += (
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+    )
+    vcf.write_text(
+        header + "chr1\t10\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
+        "chr1\t20\t.\tA\tC\t.\tPASS\t.\tGT\t1/1\n",
+        encoding="utf-8",
+    )
+    output, coverage = _relate_vcf.prepare(
+        bgzip_index(vcf), header, bgzip_index(sites), tmp_path, ["S1"]
+    )
+    assert coverage[0].filled
+    with gzip.open(output, "rt", encoding="utf-8") as stream:
+        rows = (line.split() for line in stream if not line.startswith("#"))
+        calls = {row[1]: row[9] for row in rows}
+    assert calls["30"].startswith("0/0:")
+    assert "20" not in calls
+
+
 def test_2639_relate_vcf_preserves_dp1_heterozygous_call(tmp_path: Path) -> None:
     """#2639: DP=1 (or single-read AD) 0/1 genotypes must stay 0/1 with non-zero
     allele counts rather than rounding down to 0/0:0,0."""
