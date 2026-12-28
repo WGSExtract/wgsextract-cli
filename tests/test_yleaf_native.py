@@ -1102,6 +1102,7 @@ def test_saved_marker_table_prediction_parity(request, tmp_path):
             ), suffix
 
 
+@needs_tools("bcftools")
 def test_analyze_extra_trees_shares_extraction_and_handles_primary_na(
     tmp_path, monkeypatch
 ):
