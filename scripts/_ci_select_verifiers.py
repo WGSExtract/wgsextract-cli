@@ -934,6 +934,25 @@ def _is_verified_child_command(tree: ast.Module) -> bool:
     return ast.dump(function) == ast.dump(ast.parse(_CHILD_COMMAND_FUNCTION).body[0])
 
 
+def _is_verified_dispatch_imports(
+    imports: list[ast.ImportFrom], body: list[ast.stmt]
+) -> bool:
+    expected = {("wgsextract_cli.cli.parser", "parse_args")}
+    if any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "dispatch_command"
+        for stmt in body
+        for node in ast.walk(stmt)
+    ):
+        expected.add(("wgsextract_cli.cli.dispatch", "dispatch_command"))
+    if any(stmt.level or alias.asname for stmt in imports for alias in stmt.names):
+        return False
+    return {
+        (stmt.module, alias.name) for stmt in imports for alias in stmt.names
+    } == expected
+
+
 def _is_exact_parse_and_dispatch(
     body: list[ast.stmt], argv_forms: set[str], *, allow_dispatch_command: bool
 ) -> bool:
@@ -1086,7 +1105,9 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     ):
         return False
     frw_vname = frw.args.vararg.arg
-    _, frw_body = _strip_docstring_and_imports(frw.body)
+    frw_imports, frw_body = _strip_docstring_and_imports(frw.body)
+    if not _is_verified_dispatch_imports(frw_imports, frw_body):
+        return False
     if frw.body[-1] is not frw_body[-1] or not _is_exact_parse_and_dispatch(
         frw_body, {f"list({frw_vname})"}, allow_dispatch_command=False
     ):
@@ -1104,7 +1125,9 @@ def _is_verified_vcf_cli_helpers(tree: ast.Module) -> bool:
     ):
         return False
     fpd_pname = fpd.args.args[0].arg
-    _, fpd_body = _strip_docstring_and_imports(fpd.body)
+    fpd_imports, fpd_body = _strip_docstring_and_imports(fpd.body)
+    if not _is_verified_dispatch_imports(fpd_imports, fpd_body):
+        return False
     return fpd.body[-1] is fpd_body[-1] and _is_exact_parse_and_dispatch(
         fpd_body,
         {fpd_pname, f"list({fpd_pname})"},

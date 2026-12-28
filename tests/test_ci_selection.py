@@ -3343,6 +3343,19 @@ def test_2292_vcf_cli_helpers_real_build_parser_verified(tmp_path: Path) -> None
             ),
         ),
         (
+            "untrusted_parse_args_import",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "from wgsextract_cli.cli.parser import parse_args",
+                "from another_module import parse_args",
+            ),
+        ),
+        (
+            "untrusted_dispatch_command_import",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.removesuffix("    args.func(args)\n")
+            + "    from another_module import dispatch_command\n"
+            + "    dispatch_command(args, explicit)\n",
+        ),
+        (
             "replaced_run_dispatch",
             _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
                 "    args.func(args)\n",
