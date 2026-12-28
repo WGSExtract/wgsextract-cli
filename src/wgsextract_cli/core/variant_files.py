@@ -597,7 +597,7 @@ def vcf_header_chromosomes(header: str) -> list[str]:
     """Declared contig IDs, whether or not their lengths are known."""
     return [
         ident
-        for match in re.finditer(r"^##contig=<(.*)>$", header, re.MULTILINE)
+        for match in re.finditer(r"^##contig=<(.*)>\r?$", header, re.MULTILINE)
         if (ident := header_attributes(match.group(1)).get("ID"))
     ]
 
