@@ -692,7 +692,7 @@ func TestRegistryMalformedAndBoundedInputs(t *testing.T) {
 func Test2969ToolsItemsHidesUnknownVersion(t *testing.T) {
 	for _, version := range []string{"Unknown", "Available"} {
 		doc := map[string]any{"details": map[string]any{
-			"referenceLibrary": map[string]any{"path": t.TempDir(), "exists": true}, "tools": []any{
+			"tools": []any{
 				map[string]any{"name": "cnvpytor", "group": "optional", "status": "installed", "version": version},
 			}}}
 		result, err := ToolsItems(doc)
@@ -749,5 +749,17 @@ func TestM28ReferencePackRows(t *testing.T) {
 	}
 	if rows["ancestry-reference"]["status"] != "update-available" || rows["ancestry-reference"]["values"].(map[string]any)["version"] != "v1 / v2" {
 		t.Errorf("ancestry metadata: %v", rows["ancestry-reference"])
+	}
+}
+
+func TestM28PackVersionKeepsDescriptiveFallback(t *testing.T) {
+	for _, versions := range []map[string]any{
+		{"installedVersion": "1", "availableVersion": "1", "updateAvailable": false},
+		{"availableVersion": "1"},
+		{"installedVersion": "1"},
+	} {
+		if got := packVersion(versions, "v1 (K=7, K=12)"); got != "v1 (K=7, K=12)" {
+			t.Errorf("version = %q", got)
+		}
 	}
 }

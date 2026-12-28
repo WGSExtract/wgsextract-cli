@@ -776,7 +776,7 @@ def test_m28_sidecar_staging_is_unique(tmp_path, monkeypatch):
     output.write_text("rs1\t1\t1\tAA\n")
     unit = reuse.Unit("kit", tmp_path / "kit.inputs.json")
     record = FileRecord(path=str(output), kind="tsv", role="microarray")
-    replace = Path.replace
+    replace = os.replace
     staged = []
 
     def interleave(path, target):
@@ -785,7 +785,25 @@ def test_m28_sidecar_staging_is_unique(tmp_path, monkeypatch):
             reuse.save(unit, {"second": True}, [record])
         return replace(path, target)
 
-    monkeypatch.setattr(Path, "replace", interleave)
+    monkeypatch.setattr(os, "replace", interleave)
     reuse.save(unit, {}, [record])
     assert len(set(staged)) == 2
+    assert reuse.check(unit, {}).fresh
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode and umask semantics")
+@pytest.mark.parametrize("existing", [False, True])
+def test_m28_sidecar_preserves_shared_permissions(tmp_path, existing):
+    from wgsextract_cli.commands.microarray import reuse
+    from wgsextract_cli.core.results import FileRecord
+
+    output = tmp_path / "kit.txt"
+    output.write_text("rs1\t1\t1\tAA\n")
+    unit = reuse.Unit("kit", tmp_path / "kit.inputs.json")
+    if existing:
+        unit.sidecar.write_text("{}")
+        unit.sidecar.chmod(0o640)
+    expected_mode = 0o640 if existing else output.stat().st_mode & 0o777
+    reuse.save(unit, {}, [FileRecord(path=str(output), kind="tsv", role="microarray")])
+    assert unit.sidecar.stat().st_mode & 0o777 == expected_mode
     assert reuse.check(unit, {}).fresh

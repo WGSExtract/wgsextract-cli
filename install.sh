@@ -867,7 +867,7 @@ trap cleanup EXIT
 trap 'exit 1' INT HUP TERM
 if [ -n "$PIXI" ]; then
     [ -x "$PIXI" ] || fail "PIXI is set but is not executable: $PIXI"
-    PIXI="$(cd "$(dirname "$PIXI")" && pwd)/$(basename "$PIXI")"
+    PIXI="$(absolute_path "$PIXI")"
 fi
 
 if [ ! -d "$INSTALL_DIR" ]; then

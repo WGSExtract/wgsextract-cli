@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
@@ -1258,8 +1259,18 @@ func expandLeadingTilde(raw string) string {
 	return raw
 }
 
+func reportCandidateMtime(meta confined.FileMeta) (float64, bool) {
+	stamp := time.Unix(0, meta.MtimeNs)
+	return float64(stamp.Unix()) + float64(stamp.Nanosecond())*1e-9, meta.IsRegular
+}
+
 func selectReportFileInDir(dir string) (string, error) {
-	entries, err := os.ReadDir(dir)
+	directory, err := os.Open(dir)
+	if err != nil {
+		return "", nil
+	}
+	defer directory.Close()
+	entries, err := directory.ReadDir(-1)
 	if err != nil {
 		return "", nil
 	}
@@ -1273,11 +1284,14 @@ func selectReportFileInDir(dir string) (string, error) {
 			continue
 		}
 		p := filepath.Join(dir, entry.Name())
-		st, serr := os.Lstat(p)
-		if serr != nil || !st.Mode().IsRegular() {
+		meta, serr := confined.StatChildNoFollow(directory, entry.Name())
+		if serr != nil {
 			continue
 		}
-		found = append(found, candidate{path: p, mtime: float64(st.ModTime().Unix()) + float64(st.ModTime().Nanosecond())*1e-9})
+		mtime, regular := reportCandidateMtime(meta)
+		if regular {
+			found = append(found, candidate{path: p, mtime: mtime})
+		}
 	}
 	if len(found) == 0 {
 		return "", nil

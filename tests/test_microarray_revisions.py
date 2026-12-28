@@ -1301,3 +1301,16 @@ def test_m28_duplicate_marker_does_not_reduce_set_similarity(tmp_path):
     best = revisions.detect(export, catalogue).best
     assert best.revision.id == "original"
     assert best.score == 1.0
+
+
+def test_m28_tied_sketches_prefer_nearest_marker_count(tmp_path):
+    sketch = revisions.fingerprint(BASE).sketch
+    omitted = [row for row in BASE if revisions.bottom_k([row[0]])[0] > sketch[-1]][:2]
+    nearby = [row for row in BASE if row != omitted[0]]
+    observed = [row for row in BASE if row not in omitted]
+    catalogue = _catalogue(tmp_path, _entry("a_far", BASE), _entry("z_near", nearby))
+    export = revisions.parse_raw_export(io.StringIO(_export(observed)), "kit.txt")
+    detection = revisions.detect(export, catalogue)
+    assert [candidate.score for candidate in detection.candidates] == [1.0, 1.0]
+    assert detection.best.revision.id == "z_near"
+    assert detection.ambiguous

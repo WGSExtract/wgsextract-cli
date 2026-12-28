@@ -896,11 +896,5 @@ func packVersion(entry map[string]any, fallback string) string {
 	if isTruthy(entry["updateAvailable"]) && installed != "" && available != "" {
 		return installed + " / " + available
 	}
-	if installed != "" {
-		return installed
-	}
-	if available != "" {
-		return available
-	}
 	return fallback
 }

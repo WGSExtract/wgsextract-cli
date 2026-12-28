@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
 
@@ -1189,5 +1190,30 @@ func TestM28ReportSelectionIgnoresDirectories(t *testing.T) {
 	got, err := selectReportFileInDir(dir)
 	if err != nil || got != file {
 		t.Fatalf("selected %q, %v; want %q", got, err, file)
+	}
+}
+
+func TestM28ReportCandidateUsesConfinedClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		meta confined.FileMeta
+		want bool
+	}{
+		{"regular", confined.FileMeta{IsRegular: true}, true},
+		{"OneDrive placeholder", confined.FileMeta{Mode: os.ModeIrregular, IsRegular: true, IsOnlineOnly: true, IsCloudPlaceholder: true}, true},
+		{"junction", confined.FileMeta{Mode: os.ModeIrregular, IsJunction: true, IsSymlink: true}, false},
+		{"symlink", confined.FileMeta{Mode: os.ModeSymlink, IsSymlink: true}, false},
+		{"directory", confined.FileMeta{Mode: os.ModeDir, IsDir: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.meta.MtimeNs = 1700000000123456789
+			mtime, got := reportCandidateMtime(tc.meta)
+			if got != tc.want {
+				t.Errorf("selectable=%v want %v", got, tc.want)
+			}
+			if mtime != float64(1700000000)+float64(123456789)*1e-9 {
+				t.Errorf("mtime=%v", mtime)
+			}
+		})
 	}
 }

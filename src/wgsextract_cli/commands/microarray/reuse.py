@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -25,6 +24,7 @@ from typing import Any
 
 from wgsextract_cli import __version__
 from wgsextract_cli.core import sample_workspace
+from wgsextract_cli.core._atomic_write import atomic_write
 from wgsextract_cli.core.microarray.identity import identity_policy
 from wgsextract_cli.core.microarray.quality import quality_policy
 from wgsextract_cli.core.microarray.quirks import quirks_mode
@@ -214,22 +214,11 @@ def save(
         document["tally"] = _tally_json(tally)
     if autosomal is not None:
         document["autosomal"] = _tally_json(autosomal)
-    tmp = None
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            newline="\n",
-            dir=unit.sidecar.parent,
-            prefix=unit.sidecar.name + ".",
-            suffix=".tmp",
-            delete=False,
-        ) as stream:
-            tmp = Path(stream.name)
-            stream.write(json.dumps(document, indent=2) + "\n")
-        tmp.replace(unit.sidecar)
+        atomic_write(
+            unit.sidecar,
+            (json.dumps(document, indent=2) + "\n").encode("utf-8"),
+            new_mode=0o666,
+        )
     except OSError as e:
         logging.warning(f"Could not save {unit.sidecar}: {e}")
-    finally:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
