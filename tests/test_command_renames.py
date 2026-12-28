@@ -5967,7 +5967,8 @@ def _annotation_matching_former_imports(text: bytes, relative: str) -> list[int]
                     if alias.name == "vcf"
                 )
             elif (
-                module.removeprefix(former_package + ".")
+                module.startswith(former_package + ".")
+                and module.removeprefix(former_package + ".")
                 in _ANNOTATION_MATCHING_MODULES
             ):
                 failures.append(node.lineno)
@@ -5976,7 +5977,8 @@ def _annotation_matching_former_imports(text: bytes, relative: str) -> list[int]
                 if alias.name == former_package:
                     aliases.add(alias.asname or alias.name)
                 elif (
-                    alias.name.removeprefix(former_package + ".")
+                    alias.name.startswith(former_package + ".")
+                    and alias.name.removeprefix(former_package + ".")
                     in _ANNOTATION_MATCHING_MODULES
                 ):
                     failures.append(node.lineno)
@@ -6254,14 +6256,18 @@ def _synthetic_data_former_imports(text: bytes, relative: str) -> list[int]:
                     for alias in node.names
                     if alias.name == "qc"
                 )
-            elif module.removeprefix(former_package + ".") in _SYNTHETIC_DATA_LOOKUPS:
+            elif (
+                module.startswith(former_package + ".")
+                and module.removeprefix(former_package + ".") in _SYNTHETIC_DATA_LOOKUPS
+            ):
                 failures.append(node.lineno)
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == former_package:
                     aliases.add(alias.asname or alias.name)
                 elif (
-                    alias.name.removeprefix(former_package + ".")
+                    alias.name.startswith(former_package + ".")
+                    and alias.name.removeprefix(former_package + ".")
                     in _SYNTHETIC_DATA_LOOKUPS
                 ):
                     failures.append(node.lineno)
