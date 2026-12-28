@@ -82,45 +82,46 @@ def chromosome(
     (work / "samples.txt").write_text(
         "".join(f"{s}\n" for s in samples), encoding="utf-8"
     )
-    view = subprocess.Popen(
+    with subprocess.Popen(
         ["bcftools", "view", "-R", str(work / "sites.tsv"), "-S", str(work / "samples.txt"),
          "-m2", "-M2", "-v", "snps", "-Ou", str(bcf)],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    )  # fmt: skip
-    query = subprocess.Popen(
+    ) as view, subprocess.Popen(
         ["bcftools", "query", "-f", "%POS\t%REF\t%ALT\t[%GT]\n"],
         stdin=view.stdout, stdout=subprocess.PIPE,
-    )  # fmt: skip
-    assert view.stdout is not None and query.stdout is not None
-    view.stdout.close()
-    k = int(group.max()) + 1
-    onehot = np.zeros((len(group), k), dtype=np.float32)
-    onehot[np.arange(len(group)), group] = 1
-    pos: list[int] = []
-    ref: list[str] = []
-    alt: list[str] = []
-    alts: list[np.ndarray] = []
-    calls: list[np.ndarray] = []
-    lines: list[bytes] = []
+    ) as query:  # fmt: skip
+        assert view.stdout is not None and query.stdout is not None
+        view.stdout.close()
+        k = int(group.max()) + 1
+        onehot = np.zeros((len(group), k), dtype=np.float32)
+        onehot[np.arange(len(group)), group] = 1
+        pos: list[int] = []
+        ref: list[str] = []
+        alt: list[str] = []
+        alts: list[np.ndarray] = []
+        calls: list[np.ndarray] = []
+        lines: list[bytes] = []
 
-    def flush() -> None:
-        h = _haplotypes(lines)
-        called = (h != 255).astype(np.float32)
-        alts.append(np.where(h == 1, 1.0, 0.0).astype(np.float32) @ onehot)
-        calls.append(called @ onehot)
-        lines.clear()
+        def flush() -> None:
+            h = _haplotypes(lines)
+            called = (h != 255).astype(np.float32)
+            alts.append(np.where(h == 1, 1.0, 0.0).astype(np.float32) @ onehot)
+            calls.append(called @ onehot)
+            lines.clear()
 
-    for line in query.stdout:
-        p, r, a, gt = line.rstrip(b"\n").split(b"\t")
-        pos.append(int(p))
-        ref.append(r.decode())
-        alt.append(a.decode())
-        lines.append(gt)
-        if len(lines) == _CHUNK:
+        for line in query.stdout:
+            p, r, a, gt = line.rstrip(b"\n").split(b"\t")
+            pos.append(int(p))
+            ref.append(r.decode())
+            alt.append(a.decode())
+            lines.append(gt)
+            if len(lines) == _CHUNK:
+                flush()
+        if lines:
             flush()
-    if lines:
-        flush()
-    if query.wait() or view.wait():
+        query_status = query.wait()
+        view_status = view.wait()
+    if query_status or view_status:
         raise SystemExit(f"bcftools failed on {bcf}")
     empty = np.zeros((0, k), dtype=np.float32)
     return {
