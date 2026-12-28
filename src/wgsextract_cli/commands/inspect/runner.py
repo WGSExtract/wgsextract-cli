@@ -60,6 +60,7 @@ from wgsextract_cli.commands.inspect.unaligned import UNALIGNED_REFERENCE
 from wgsextract_cli.commands.qc import coverage as reports
 from wgsextract_cli.core.alignment.health import alignment_health
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metrics import BODY_SAMPLE_VERSION
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.builds import (
@@ -89,9 +90,6 @@ from wgsextract_cli.core.variant_files import (
     is_unaligned,
     verify_paths_exist,
 )
-
-# Invalidate read-length metrics and derived depth tables from older sampling.
-BODY_SAMPLE_VERSION = 1
 
 
 def _load_cache(path: str, signature: dict[str, int | str] | None) -> dict[str, Any]:

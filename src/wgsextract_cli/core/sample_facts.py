@@ -81,9 +81,10 @@ FACTS: dict[str, FactSpec] = {
             "superpopulation",
             "1000 Genomes superpopulation (AFR, AMR, EAS, EUR, SAS; ancestry relate).",
         ),
-        FactSpec("read_length", "Mean read length in bases."),
+        # Sampling includes one-base reads; refresh lengths and derived depths.
+        FactSpec("read_length", "Mean read length in bases.", version=2),
         # Version 2: long reads' depth is sampled, not counted (#427).
-        FactSpec("mean_coverage", "Mean mapped read depth over the genome.", None, 2),
+        FactSpec("mean_coverage", "Mean mapped read depth over the genome.", None, 3),
         # Version 3: multi-reference CRAM containers are sampled on the contigs
         # their index lists (#339).
         # Version 4: accession-named chromosomes are counted, not 0x (#2944).
@@ -91,7 +92,7 @@ FACTS: dict[str, FactSpec] = {
             "target_depths",
             "Mean mapped depth of the autosomes, chrX, chrY and mtDNA.",
             None,
-            4,
+            5,
         ),
         FactSpec(
             "contamination",
