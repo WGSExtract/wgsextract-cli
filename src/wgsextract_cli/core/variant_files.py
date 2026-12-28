@@ -737,9 +737,9 @@ def calculate_bam_md5(
         if (line.startswith("@CO") or line.startswith("@RG")) and "MD5:" in line:
             parts = line.split("MD5:")
             if len(parts) > 1:
-                sig = parts[1].strip().split()[0]
-                if len(sig) == 32:
-                    return sig
+                tokens = parts[1].split()
+                if tokens and len(tokens[0]) == 32:
+                    return tokens[0]
 
     sq_lines = [line for line in header.splitlines() if line.startswith("@SQ")]
 
