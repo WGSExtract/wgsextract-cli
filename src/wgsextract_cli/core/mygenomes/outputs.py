@@ -25,6 +25,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
 from wgsextract_cli.core.mygenomes.files import (
     BOOKKEEPING,
     classify,
+    generated_origin,
     is_hidden,
     is_index,
 )
@@ -165,8 +166,12 @@ def record_run(
         changed = True
     stats = _stats(command, metrics)
     if stats and source.is_file():
-        origin = "generated" if _inside(source, entry.folder) else "lab"
-        record = entry.find(source) or _catalogued(entry, source, origin)
+        record = entry.find(source)
+        if record is None:
+            generated = _inside(source, entry.folder) and (
+                entry.created or generated_origin(source)
+            )
+            record = _catalogued(entry, source, "generated" if generated else "lab")
         merged = {**record.stats, **stats}
         if merged != record.stats:
             record.stats = merged
