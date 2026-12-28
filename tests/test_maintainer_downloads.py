@@ -61,3 +61,41 @@ def test_1778_report_exons_download_requires_opt_in_on_cache_miss(
     cached = fetch_exons(source.as_uri(), pin, cache, download=True)
     source.unlink()
     assert fetch_exons(source.as_uri(), pin, cache, download=False) == cached
+
+
+def test_3155_bad_download_does_not_poison_cache(tmp_path):
+    from scripts.maintainer_files import fetch_pinned
+
+    source = tmp_path / "source"
+    source.write_bytes(b"bad")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    pin = hashlib.sha256(b"good").hexdigest()
+    with pytest.raises(SystemExit, match="sha256"):
+        fetch_pinned(source.as_uri(), pin, cache)
+    assert not (cache / source.name).exists()
+    source.write_bytes(b"good")
+    assert fetch_pinned(source.as_uri(), pin, cache).read_bytes() == b"good"
+
+
+def test_3155_download_has_explicit_timeout(tmp_path, monkeypatch):
+    from scripts import maintainer_files
+
+    source = tmp_path / "source"
+    source.write_bytes(b"good")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    original = maintainer_files.urllib.request.urlopen
+    timeouts = []
+
+    def open_url(*args, **kwargs):
+        timeouts.append(kwargs.get("timeout"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(maintainer_files.urllib.request, "urlopen", open_url)
+    maintainer_files.fetch_pinned(
+        source.as_uri(), hashlib.sha256(b"good").hexdigest(), cache
+    )
+    assert timeouts and all(
+        isinstance(t, (int, float)) and 0 < t < 3600 for t in timeouts
+    )

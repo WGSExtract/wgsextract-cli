@@ -230,9 +230,18 @@ class LongRun:
                             traceback.print_exception(error, file=log)
             except OSError as exc:
                 print(f"Cannot write handoff: {exc}", file=sys.stderr)
+            if self._pending_signal:
+                status = 128 + self._pending_signal
+                state = "FAIL"
+                try:
+                    self._record(f"{state} exit={status}")
+                except OSError as exc:
+                    print(f"Cannot write handoff: {exc}", file=sys.stderr)
             self._alert(state, status)
         finally:
             self._close()
+        if self._pending_signal:
+            raise SystemExit(128 + self._pending_signal)
 
     def hold(self, *lease_args: str) -> None:
         """Register this already-running PID; does not replace a capped `agent-coord run`."""

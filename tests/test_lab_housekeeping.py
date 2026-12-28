@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -323,3 +324,55 @@ def test_worktrees_share_the_main_checkouts_lab(hk, tmp_path, monkeypatch):
     assert hk._main_checkout(linked).resolve() == main.resolve()
     assert hk._main_checkout(main).resolve() == main.resolve()
     assert hk._main_checkout(tmp_path / "not-a-repo") == tmp_path / "not-a-repo"
+
+
+def test_3155_null_ledger_timestamp(tmp_path, monkeypatch):
+    from scripts.installlab import housekeeping
+
+    ledger = tmp_path / "last-used.json"
+    ledger.write_text('{"broken": null, "valid": 123}')
+    monkeypatch.setattr(housekeeping, "LEDGER", ledger)
+    assert housekeeping._ledger() == {"valid": 123.0}
+
+
+def test_3155_concurrent_ledger_touches_keep_both_keys(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from scripts.installlab import housekeeping
+
+    # Delay each read after taking its snapshot. Without a transaction lock,
+    # both writers read the old ledger and the last replacement loses a key.
+    program = """
+import sys, time
+from pathlib import Path
+from scripts.installlab import housekeeping as h
+h.LEDGER = Path(sys.argv[1])
+original = h._ledger
+def read():
+    data = original()
+    Path(sys.argv[2]).touch()
+    time.sleep(1)
+    return data
+h._ledger = read
+h.mark_used(sys.argv[3])
+"""
+    ledger = tmp_path / "ledger.json"
+    first = subprocess.Popen(
+        [sys.executable, "-c", program, str(ledger), str(tmp_path / "read"), "first"],
+        env={**os.environ, "PYTHONPATH": str(housekeeping.REPO)},
+    )
+    import time
+
+    deadline = time.monotonic() + 10
+    while not (tmp_path / "read").exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert (tmp_path / "read").exists()
+    second = subprocess.Popen(
+        [sys.executable, "-c", program, str(ledger), str(tmp_path / "read2"), "second"],
+        env={**os.environ, "PYTHONPATH": str(housekeeping.REPO)},
+    )
+    assert first.wait(timeout=15) == 0
+    assert second.wait(timeout=15) == 0
+    assert set(json.loads(ledger.read_text())) == {"first", "second"}

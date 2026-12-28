@@ -27,6 +27,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -69,11 +70,28 @@ def mark_used(key: str) -> None:
     """Record that a run used a cached thing now (keys are paths under
     out/installlab, or docker:<name>)."""
     LEDGER.parent.mkdir(parents=True, exist_ok=True)
-    ledger = _ledger()
-    ledger[key] = time.time()
-    tmp = LEDGER.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(ledger, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, LEDGER)
+    with LEDGER.with_suffix(".lock").open("a+b") as lock:
+        if sys.platform == "win32":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            ledger = _ledger()
+            ledger[key] = time.time()
+            tmp = LEDGER.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(
+                json.dumps(ledger, indent=1, sort_keys=True), encoding="utf-8"
+            )
+            os.replace(tmp, LEDGER)
+        finally:
+            if sys.platform == "win32":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def lab_key(path: Path) -> str:
@@ -82,10 +100,14 @@ def lab_key(path: Path) -> str:
 
 def _ledger() -> dict[str, float]:
     try:
-        return {
-            k: float(v)
-            for k, v in json.loads(LEDGER.read_text(encoding="utf-8")).items()
-        }
+        data = json.loads(LEDGER.read_text(encoding="utf-8"))
+        ledger = {}
+        for key, value in data.items():
+            try:
+                ledger[key] = float(value)
+            except (TypeError, ValueError):
+                continue
+        return ledger
     except (OSError, ValueError, AttributeError):
         return {}
 

@@ -928,3 +928,14 @@ def test_2696_microarray_aadr_reference_files_discovered_for_offline_approval(
         )
         == []
     )
+
+
+def test_3155_conflicting_duplicate_ho_marker(tmp_path):
+    from scripts.microarray_aadr_markers import build_markers
+
+    panel = tmp_path / "panel.snp"
+    ho = tmp_path / "ho.snp"
+    panel.write_text("rs1 1 0 10 A C\n")
+    ho.write_text("rs1 1 0 10 A G\nrs1 1 0 10 A C\n")
+    with pytest.raises(ValueError, match="disagree"):
+        build_markers(panel, ho, tmp_path / "output.gz")

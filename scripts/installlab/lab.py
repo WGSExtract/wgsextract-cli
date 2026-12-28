@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import getpass
+import gzip
 import json
 import os
 import secrets
@@ -41,6 +42,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -122,7 +124,25 @@ def fetch_dataset(cache: Path) -> Path:
     housekeeping.mark_used(housekeeping.lab_key(cache))
     archive = cache / "dataset.tar.gz"
     if archive.exists():
-        return archive
+        try:
+            # Read through the gzip trailer as well as the tar end marker.
+            with gzip.open(archive, "rb") as compressed:
+                while compressed.read(1 << 20):
+                    pass
+            with tarfile.open(archive, "r:gz") as tar:
+                members = tar.getmembers()
+                if not members:
+                    raise ValueError("empty dataset archive")
+                for member in members:
+                    if member.isfile():
+                        stream = tar.extractfile(member)
+                        assert stream is not None
+                        with stream:
+                            while stream.read(1 << 20):
+                                pass
+            return archive
+        except (OSError, EOFError, tarfile.TarError, ValueError):
+            archive.unlink()
     zipped = cache / "wgsextract-benchmark-hg19-mini.zip"
     if not zipped.exists() or sha256(zipped) != DATASET_SHA256:
         log("Downloading the HG00096 mini genome dataset...")
@@ -151,8 +171,16 @@ def fetch_dataset(cache: Path) -> Path:
     shutil.rmtree(unpacked, ignore_errors=True)
     with zipfile.ZipFile(zipped) as z:
         z.extractall(unpacked)
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(unpacked / "hg19-mini-hg00096", arcname="hg19-mini-hg00096")
+    with tempfile.NamedTemporaryFile(
+        dir=cache, suffix=".tar.gz", delete=False
+    ) as pending:
+        partial = Path(pending.name)
+    try:
+        with tarfile.open(partial, "w:gz") as tar:
+            tar.add(unpacked / "hg19-mini-hg00096", arcname="hg19-mini-hg00096")
+        partial.replace(archive)
+    finally:
+        partial.unlink(missing_ok=True)
     return archive
 
 
@@ -554,16 +582,38 @@ def report_control(results: Path, target: str) -> bool:
     if meta.get("product") == "gui":
         evidence = results / CONTROL_WINDOW_EVIDENCE[target]
         text = evidence.read_text(encoding="utf-8", errors="replace") if evidence.exists() else ""  # fmt: skip
+        if target == "linux":
+            for step in ("install", "window", "remove"):
+                status = results / "evidence" / f"control-{step}.rc"
+                if (
+                    not status.is_file()
+                    or status.read_text(encoding="utf-8").strip() != "0"
+                ):
+                    print(f"Control run FAILED: stand-in {step} did not succeed")
+                    return False
         if "page loaded: True" not in text:
             print(
                 f"Control run FAILED: its stand-in app never loaded ({evidence.name}):"
             )
             print(text or "  (no output)")
             return False
-    base = set(
-        (results / "inventory-baseline.txt").read_text(encoding="utf-8").splitlines()
-    )
-    final = set((results / "inventory-after_uninstall.txt").read_text(encoding="utf-8").splitlines())  # fmt: skip
+    try:
+        base = set(
+            (results / "inventory-baseline.txt")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        )
+        final = set((results / "inventory-after_uninstall.txt").read_text(encoding="utf-8").splitlines())  # fmt: skip
+    except OSError as exc:
+        print(f"Control run FAILED: cannot read inventory snapshots: {exc}")
+        return False
+    if (
+        not any(line.strip() for line in base)
+        or not any(line.strip() for line in final)
+        or any(line.startswith("error\t") for line in base | final)
+    ):
+        print("Control run FAILED: incomplete inventory snapshots")
+        return False
     changed = sorted((final - base) | (base - final))
     print(f"Control run: {len(changed)} paths changed with nothing installed:")
     for line in changed:
@@ -587,6 +637,8 @@ def run_scenario(
     verify_update_source: bool = False,
     use_apt_cache: bool = True,
 ) -> Path:
+    if target.startswith("windows") and (update_from or install_dir):
+        raise SystemExit("Windows does not support --update-from or --install-dir.")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     product = "gui" if gui else "cli"
     work = (
@@ -739,7 +791,10 @@ def run_scenario(
                     env["LAB_CLI_ARCHIVE_URL"] = f"{base}/wgsextract-cli.tar.gz"
                 log(f"Running the app {mode} scenario on {target} machine {name}...")
                 scenario = shlex.quote(f"{machine.guest_scripts_in_guest}/gui-linux.sh")
-                machine.exec(env, f"sh {scenario}")
+                if machine.exec(env, f"sh {scenario}") != 0:
+                    raise SystemExit(
+                        "Guest scenario execution failed; evidence collection is incomplete."
+                    )
                 return results
             if gui and target.startswith("windows"):
                 env.pop("LAB_INSTALLER_URL")
@@ -750,19 +805,28 @@ def run_scenario(
                 if gui.cli_from_tree:
                     env["LAB_CLI_ARCHIVE_URL"] = f"{base}/wgsextract-cli.zip"
                 log(f"Running the app {mode} scenario on {target} machine {name}...")
-                machine.exec(env, "gui-scenario.ps1")
+                if machine.exec(env, "gui-scenario.ps1") != 0:
+                    raise SystemExit(
+                        "Guest scenario execution failed; evidence collection is incomplete."
+                    )
                 return results
             if windows_target:
                 env["LAB_INSTALLER_URL"] = f"{base}/install_windows.bat"
                 if interrupt:
                     env["LAB_INTERRUPT_SOURCE_PUBLICATION"] = "1"
                 log(f"Running the {mode} scenario on {target} machine {name}...")
-                machine.exec(env, "scenario.ps1")
+                if machine.exec(env, "scenario.ps1") != 0:
+                    raise SystemExit(
+                        "Guest scenario execution failed; evidence collection is incomplete."
+                    )
                 return results
             script = "gui-macos.sh" if gui else "scenario.sh"
             log(f"Running the {product} {mode} scenario on {target} machine {name}...")
             scenario = shlex.quote(f"{machine.guest_scripts_in_guest}/{script}")
-            machine.exec(env, f"sh {scenario}")
+            if machine.exec(env, f"sh {scenario}") != 0:
+                raise SystemExit(
+                    "Guest scenario execution failed; evidence collection is incomplete."
+                )
     return results
 
 

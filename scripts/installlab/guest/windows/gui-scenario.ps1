@@ -108,6 +108,7 @@ function Invoke-InSession([string]$Action, [hashtable]$Request, [int]$Seconds) {
     if ($LASTEXITCODE -ne 0) { throw "could not create the $task task" }
     try {
         schtasks.exe /Run /TN $task | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "could not run the $task task" }
         Wait-ForFile $done $Seconds
     } finally {
         schtasks.exe /Delete /TN $task /F | Out-Null
@@ -301,7 +302,11 @@ PsStep "setup" {
             }
             Start-Sleep -Seconds 5
             if (Test-Path -LiteralPath $events) {
-                $complete = Get-Content -LiteralPath $events -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json } |
+                # Only newline-terminated records are complete; the writer may
+                # still be appending the final fragment during this poll.
+                $records = [IO.File]::ReadAllText($events, [Text.Encoding]::UTF8) -split "`n"
+                $complete = $records | Select-Object -SkipLast 1 | Where-Object { $_.Trim() } |
+                    ForEach-Object { $_ | ConvertFrom-Json } |
                     Where-Object { $_.type -eq "complete" } | Select-Object -Last 1
             }
         }

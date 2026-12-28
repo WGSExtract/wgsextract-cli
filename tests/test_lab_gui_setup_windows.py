@@ -57,8 +57,10 @@ function Start-Sleep {
     if (Get-Backend) {
         if ($script:Poll -eq ($StartsAt + 1)) {
             Set-Content -LiteralPath $events -Value '{"type":"step-start","step":{"id":"pixi"}}'
+            if ($Backend -eq 'partial') { [IO.File]::AppendAllText($events, '{"type":"comp') }
         }
         if ($script:Poll -eq ($StartsAt + 2)) {
+            if ($Backend -eq 'partial') { [IO.File]::AppendAllText($events, 'lete","result":{"status":"ok","results":[{"id":"pixi","exitCode":0}]}}' + "`n"); return }
             Add-Content -LiteralPath $events -Value '{"type":"complete","result":{"status":"ok","results":[{"id":"pixi","exitCode":0}]}}'
         }
     }
@@ -96,6 +98,7 @@ foreach ($case in (Get-Content -LiteralPath $Cases -Raw | ConvertFrom-Json)) {
 """
 
 CASES = {
+    "partial-event-completes": ("partial", 0, 99, "", 2),
     "go-before-first-event": ("wgsextractd", 0, 99, "", 2),
     "legacy-node-completes": ("node", 0, 99, "", 2),
     "go-delayed-start": ("wgsextractd", 1, 99, "", 3),
@@ -178,7 +181,8 @@ def test_2816_windows_setup_waits_for_live_backend_and_always_closes(
             "results": [{"id": "pixi", "exitCode": 0}],
         }
         assert close["reason"] == "setup complete"
-        assert "setup-events 1" in observed["marks"]
+        if backend != "partial":
+            assert "setup-events 1" in observed["marks"]
         assert "setup-events 2" in observed["marks"]
     else:
         assert not result_file.exists()
