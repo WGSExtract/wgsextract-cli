@@ -229,6 +229,7 @@ class BundleSandbox:
             "selectedPath.microarray_input_source": bam,
             "selectedPath.cfasta_input_source": bam,
             "selectedPath.admixture_input_source": bam,
+            "selectedPath.raw_origins_source": bam,
             "selectedPath.yfull_input_source": bam,
             "vcf_child": vcf,
             "vcf_mother": vcf,
@@ -422,7 +423,7 @@ class BundleSandbox:
         values: dict[str, str] = {}
         manifest = load_json(BUNDLE / "manifest.json")
         for page_file in manifest["pages"]:
-            for control in _controls(load_json(BUNDLE / "pages" / page_file)):
+            for control in _controls(_load_page(page_file)):
                 name, kind = control["id"], control.get("kind")
                 options = [o["id"] for o in control.get("options", []) if o.get("id")]
                 if kind in ("dropdown", "checkboxGroup") and options:
@@ -515,6 +516,33 @@ def script_name(path: str) -> str:
 EXCLUSIVE_FLAGS = (("--tree", "--tree-file"), ("--public-key", "--allowed-signers"))
 
 
+def _load_page(page_file: str) -> dict:
+    """Load a bundle page JSON, expanding any ``sectionInclude`` entries."""
+    page = load_json(BUNDLE / "pages" / page_file)
+    if not isinstance(page.get("sections"), list):
+        return page
+    expanded: list[dict] = []
+    for item in page["sections"]:
+        if isinstance(item, dict) and isinstance(item.get("sectionInclude"), str):
+            raw = (BUNDLE / "sections" / item["sectionInclude"]).read_text(
+                encoding="utf-8"
+            )
+            for key, value in (item.get("includeParams") or {}).items():
+                raw = raw.replace(f"{{{{@{key}}}}}", str(value))
+            parsed = json.loads(raw)
+            sections = parsed if isinstance(parsed, list) else [parsed]
+            extra_controls = item.get("parentControls")
+            if isinstance(extra_controls, list) and extra_controls and sections:
+                sections[0]["controls"] = list(
+                    sections[0].get("controls") or []
+                ) + list(extra_controls)
+            expanded.extend(sections)
+        else:
+            expanded.append(item)
+    page["sections"] = expanded
+    return page
+
+
 def data_source_arguments(source: dict) -> list[str]:
     """A data source's arguments with all its optional groups."""
     groups = source.get("optionalArguments", [])
@@ -537,7 +565,7 @@ def bundle_commands() -> Iterator[tuple[str, str, list[str]]]:
                     step.get("arguments", []),
                 )
     for page_file in manifest["pages"]:
-        page = load_json(BUNDLE / "pages" / page_file)
+        page = _load_page(page_file)
         for section in page.get("sections", []):
             label = f"{page['id']}/{section['id']}"
             if source := section.get("dataSource"):

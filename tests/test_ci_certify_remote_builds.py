@@ -11,6 +11,7 @@ import pytest
 
 from scripts import ci_certify
 from scripts.ci_certify_remote import REPOSITORY, certify_remote
+from tests.ci_certify_helpers import mark_environments_present
 from tests.test_ci_certify_remote import (  # noqa: F401 (fixtures)
     _remote_pr_template,
     remote_pr,
@@ -43,6 +44,7 @@ def test_plain_certify_on_apple_silicon_runs_only_generic_checks(
 ) -> None:
     sha = remote_pr["head"]["sha"]
     remote_pr["base"]["sha"] = sha
+    mark_environments_present(Path.cwd(), "default", "dev")
     monkeypatch.setattr(sys, "argv", ["ci_certify.py"])
     monkeypatch.setattr(ci_certify, "host_platform", lambda: "macos-arm64")
     monkeypatch.setattr(ci_certify, "pr_head", lambda: (REPOSITORY, remote_pr, sha))

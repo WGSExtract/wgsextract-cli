@@ -17,6 +17,7 @@ from functools import cache
 from pathlib import Path
 from typing import TypeAlias
 
+from scripts import ci_scan_cache
 from scripts.ci_scan_cache import digest, validated
 from scripts.ci_test_markers import has_test_marker
 
@@ -167,8 +168,13 @@ DOCS_ONLY_SCRIPTS = frozenset(
     }
 )
 EXPLICIT_TEST_INPUTS = {
+    # Go resolves the launcher package's imports and module files outside its cwd.
+    "daemon/internal/winjob/**": ("tests/native_python_launcher.py",),
+    "daemon/go.mod": ("tests/native_python_launcher.py",),
+    "daemon/go.sum": ("tests/native_python_launcher.py",),
     # The driver is imported inside Python source passed to a separate process.
     "scripts/longrun.py": ("tests/test_longrun.py",),
+    "scripts/longrun_guards.py": ("tests/test_longrun.py",),
     # Keep subprocess builders and indirect parametrized fetch calls visible.
     "scripts/maintainer_files.py": (
         "tests/test_build_reference_bootstrap.py",
@@ -614,40 +620,65 @@ class _RecordedTopDirectories:
         return answer
 
 
-@cache
-def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
-    """Map repository paths/globs to the test modules that reference them."""
-    root = root.resolve()
+_INPUT_SCANNER = digest(
+    Path(__file__).read_bytes(), sys.version.encode(), sys.platform.encode()
+).encode()
+
+
+def _input_key(root: Path, test: Path, source: bytes) -> str:
+    return digest(_INPUT_SCANNER, test.relative_to(root).as_posix().encode(), source)
+
+
+def _input_references(root: Path, sources: dict[Path, bytes]) -> dict[str, set[str]]:
     # Match path prefixes by name: statting root / prefix would follow
     # drive-like text such as "E: failed" off the repository on Windows.
     top_directories = frozenset(
         child.name for child in root.iterdir() if child.is_dir()
     )
-    tests = sorted((root / "tests").rglob("*.py"))
-    sources = {test: test.read_bytes() for test in tests}
-    # The scan's filesystem and containment questions are recorded and checked
-    # again instead of keyed, so a checkout's clone (without ignored folders)
-    # shares it.
-    key = digest(
-        Path(__file__).read_bytes(),
-        sys.version.encode(),
-        *(
-            part
-            for test, source in sources.items()
-            for part in (test.relative_to(root).as_posix().encode(), source)
-        ),
-    )
 
+    # Many files ask about the same imports. Share answers, not probe sets:
+    # each file must validate every filesystem question on which it depends.
+    @cache
     def answer(query: str) -> bool:
         return _probe(root, top_directories, query)
 
-    def build() -> tuple[dict[str, list[str]], dict[str, bool]]:
-        probes: dict[str, bool] = {}
-        recorded = _RecordedTopDirectories(top_directories, probes)
-        found = _scan_test_inputs(root, recorded, sources, probes, answer)
-        return {path: sorted(readers) for path, readers in found.items()}, probes
+    if ci_scan_cache.DIRECTORY is None:
+        return _scan_test_inputs(root, top_directories, sources, {}, answer)
 
-    found = validated("test-inputs", key, build, answer)
+    def paths_for(test: Path, source: bytes) -> list[str]:
+        def build() -> tuple[list[str], dict[str, bool]]:
+            probes: dict[str, bool] = {}
+            recorded = _RecordedTopDirectories(top_directories, probes)
+            found = _scan_test_inputs(root, recorded, {test: source}, probes, answer)
+            return sorted(found), probes
+
+        key = _input_key(root, test, source)
+        return validated("test-inputs", key, build, answer)
+
+    references: defaultdict[str, set[str]] = defaultdict(set)
+    for test, source in sources.items():
+        reader = test.relative_to(root).as_posix()
+        for path in paths_for(test, source):
+            references[path].add(reader)
+    return references
+
+
+@cache
+def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
+    """Map repository paths/globs to the test modules that reference them."""
+    root = root.resolve()
+    tests = sorted((root / "tests").rglob("*.py"))
+    found = _input_references(root, {test: test.read_bytes() for test in tests})
+    # Declared readers depend on which tests still exist, not on any one source.
+    for declarations in (
+        EXPLICIT_TEST_INPUTS,
+        STRUCTURAL_TEST_INPUTS,
+        TOOL_CONFIG_READERS,
+    ):
+        for relative, readers in declarations.items():
+            for reader in readers:
+                if (root / reader).is_file():
+                    found.setdefault(relative, set()).add(reader)
     return {path: frozenset(readers) for path, readers in found.items()}
 
 
@@ -679,15 +710,6 @@ def _scan_test_inputs(
         return ask("f", path)
 
     references: defaultdict[str, set[str]] = defaultdict(set)
-    for declarations in (
-        EXPLICIT_TEST_INPUTS,
-        STRUCTURAL_TEST_INPUTS,
-        TOOL_CONFIG_READERS,
-    ):
-        for relative, readers in declarations.items():
-            for reader in readers:
-                if is_file(root / reader):
-                    references[relative].add(reader)
 
     def record(
         path: Path,

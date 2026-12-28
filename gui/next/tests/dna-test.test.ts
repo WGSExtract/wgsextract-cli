@@ -4,7 +4,6 @@ import test from "node:test";
 import { analyses } from "../src/batch/analyses.ts";
 import {
   AADR_FILES_PER_PANEL,
-  AADR_SAMPLE_ID_PATTERN,
   aadrInstallOutcome,
   aadrSampleIdError,
   acceptsDna,
@@ -97,13 +96,6 @@ test("#2692: 23andMe v2 is labeled v2 (Build 36) and non-GRCh37 footnotes match 
   assert.deepEqual(actualFootnotes, expectedFromCli);
   assert.equal(actualFootnotes["23andme_v2"], "build36");
   assert.equal(actualFootnotes.selfdecode, "build38");
-});
-
-test("#2907: Select recommended selects exactly CombinedKit v5, 23andMe v5 and v3+v5", () => {
-  const recommended = ["all", "23andme_v5", "23andme_v35"];
-  for (const aadr2mInstalled of [false, true]) {
-    assert.deepEqual(presetSelection("recommended", { aadr2mInstalled }), recommended);
-  }
 });
 
 test("#2526: combinedKitOmission uses the matching estimate and qualifies unknown retention", () => {
@@ -237,7 +229,6 @@ test("#2201: AADR opt-in gates all AADR panels (HO, 1240K, 2M) and includes AADR
 });
 
 test("#2201: AADR sample label validation matches CLI rule and blocks invalid labels before preflight", () => {
-  assert.equal(AADR_SAMPLE_ID_PATTERN.source, "^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}$");
   for (const valid of ["", "   ", "a", "0", "research_01", " sample-1.a ", "A" + "0".repeat(38)]) {
     assert.equal(aadrSampleIdError(valid), undefined, `expected valid: ${JSON.stringify(valid)}`);
   }

@@ -46,6 +46,10 @@ PARITY_PAIRS = (
     ("EU", "de"),
     ("GB", "en"),
 )
+_GO_CACHE_ENV = {
+    key: os.environ.get(key)
+    for key in ("GOCACHE", "HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_CACHE_HOME")
+}
 
 
 def _policy_json_files(
@@ -139,7 +143,8 @@ def fresh_ts_policy_module(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(scope="module")
 def go_policy_test_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Compile the Go policy test binary once per test run with CGO_ENABLED=0."""
-    if shutil.which("go") is None:
+    go = shutil.which("go")
+    if go is None:
         pytest.skip("go toolchain not installed on PATH")
     cache_dir = shared_basetemp_cache(tmp_path_factory, "policy-go-test-bin")
     bin_name = "policy_test.exe" if sys.platform.startswith("win") else "policy_test"
@@ -148,24 +153,44 @@ def go_policy_test_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
         return bin_path
 
     cache_dir.mkdir(parents=True, exist_ok=True)
-    go_cache = cache_dir / "gocache"
-    go_cache.mkdir(parents=True, exist_ok=True)
-    build_env = {
-        **os.environ,
-        "CGO_ENABLED": "0",
-        "GOPROXY": "off",
-        "GOCACHE": str(go_cache),
-    }
-
     with build_lock(str(cache_dir / "build.lock")):
         if bin_path.is_file():
             return bin_path
+        # Reuse compiled packages from daemon setup without passing developer
+        # settings to the parity binary or retaining a stale test executable.
+        cache_env = {k: v for k, v in os.environ.items() if k not in _GO_CACHE_ENV}
+        cache_env.update({k: v for k, v in _GO_CACHE_ENV.items() if v is not None})
+        cache_env["GOPROXY"] = "off"
+        cache = subprocess.run(
+            [go, "env", "GOCACHE"],
+            cwd=REPO_ROOT / "daemon",
+            env=cache_env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        cache_path = cache.stdout.strip()
+        if cache.returncode != 0 or not Path(cache_path).is_absolute():
+            cache_path = str(cache_dir / "gocache")
         tmp_bin = cache_dir / f"{bin_name}.{os.getpid()}.tmp"
         try:
             subprocess.run(
-                ["go", "test", "-c", "-o", str(tmp_bin), "./internal/policy"],
+                [
+                    go,
+                    "test",
+                    "-trimpath",
+                    "-c",
+                    "-o",
+                    str(tmp_bin),
+                    "./internal/policy",
+                ],
                 cwd=REPO_ROOT / "daemon",
-                env=build_env,
+                env={
+                    **os.environ,
+                    "CGO_ENABLED": "0",
+                    "GOPROXY": "off",
+                    "GOCACHE": cache_path,
+                },
                 capture_output=True,
                 text=True,
                 check=True,

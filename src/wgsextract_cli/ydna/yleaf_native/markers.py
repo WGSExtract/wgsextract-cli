@@ -11,7 +11,7 @@ import csv
 import math
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .tree import Tree
@@ -52,6 +52,8 @@ class Call:
     filter: str | None = None
     gq: float | None = None
     assumed_reference: bool = False
+    allele_depths: dict[str, int] | None = None
+    dp_cap: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -127,9 +129,13 @@ def ad_call(ref: str, alts: str, depths: str) -> Call:
     total = sum(counts)
     ref_perc = round(ref_reads / total * 100, 1) if total else 0
     alt_perc = round(highest / total * 100, 1) if total else 0
+    depths_by_base = {ref.upper(): ref_reads}
+    for base, count in alt_reads.items():
+        key = base.upper()
+        depths_by_base[key] = depths_by_base.get(key, 0) + count
     if ref_perc >= alt_perc:
-        return Call(ref, ref_reads, ref_perc)
-    return Call(highest_base, highest, alt_perc)
+        return Call(ref, ref_reads, ref_perc, allele_depths=depths_by_base)
+    return Call(highest_base, highest, alt_perc, allele_depths=depths_by_base)
 
 
 def get_frequencies(sequence: str) -> dict[str, int]:
@@ -174,7 +180,7 @@ def pileup_call(ref: str, reads: int, sequence: str) -> Call:
     total = sum(counts[value] for value in bases)
     # v4.1.9 rounds to one decimal and then truncates to an integer for BAM/CRAM.
     percentage = int(round(counts[base] / total * 100, 1)) if total else 0
-    return Call(base, reads, percentage)
+    return Call(base, reads, percentage, allele_depths={b: counts[b] for b in bases})
 
 
 def match_markers(

@@ -1570,6 +1570,13 @@ native/bench/bench.sh run --data out/bench-data --tier small --out out/bench \
     --bin main=out/native-prefix/bin --bin test=../other/out/native-prefix/bin --rounds 3
 ```
 
+For local timings, wrap the whole `run` command in one
+[timing lease](../docs/developer_setup.md#timing-leases) with
+`--exclusive-lock bench --headroom 2`. Set `--threads` and the lease core claim
+from a measured trial (and check any `tN` in `--configs`); the harness otherwise
+defaults to every core. Size memory from the measured peak for the chosen tier
+and backends. Whole-system power measurements still need a quiet host.
+
 A `--bin` directory may also hold upstream executables (`bwa`, `bwa-mem2`,
 `bwa-mem3`, `minimap2`, for example from a Bioconda environment); they run the
 `cpu` configs of their tool. `mem3` runs BWA-MEM3 on the BWA-MEM2 index and

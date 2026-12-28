@@ -44,7 +44,7 @@ from scripts.ci_certify_remote import acquire_host_lock
 from scripts.ci_certify_setup import prepare_wheels
 from scripts.ci_select_tests import select_tests
 from scripts.pr_checks_ready import checks_ready
-from tests.ci_certify_helpers import ReleaseCheckout
+from tests.ci_certify_helpers import ReleaseCheckout, mark_environments_present
 from tests.ci_routing_helpers import run_router
 from tests.timeout_guard import DEFAULT_TEST_TIMEOUT_SECONDS
 from wgsextract_cli.core import windows_arm64
@@ -464,6 +464,103 @@ def test_951_missing_environment_names_install_and_setup_remedy(
     assert str(Path(".pixi/envs/dev")) in str(caught.value)
     assert "pixi install --locked -e dev" in str(caught.value)
     assert "just certify-setup -e dev" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "options", "remedy"),
+    [
+        ("dirty", ["--preflight", "--generic-only"], "Commit or stash"),
+        ("stale", ["--preflight", "--generic-only"], "push the intended commit"),
+        (
+            "missing-default",
+            ["--preflight", "--generic-only"],
+            "pixi install --locked -e default",
+        ),
+        (
+            "missing-dev",
+            ["--preflight", "--generic-only"],
+            "pixi install --locked -e dev",
+        ),
+        (
+            "missing-verifybamid2",
+            ["--preflight", "--platform-only"],
+            "pixi install --locked -e verifybamid2",
+        ),
+        (
+            "missing-verifybamid2",
+            ["--platform-only"],
+            "pixi install --locked -e verifybamid2",
+        ),
+        ("missing-verifybamid2", ["--preflight", "--generic-only"], None),
+        ("ready", ["--preflight", "--platform-only"], None),
+    ],
+)
+def test_local_certification_preflights_without_tests_or_statuses(
+    _ready_certification_repo: tuple[Path, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scenario: str,
+    options: list[str],
+    remedy: str | None,
+) -> None:
+    source, base = _ready_certification_repo
+    subprocess.run(["git", "clone", "-q", str(source), str(tmp_path)], check=True)
+    monkeypatch.chdir(tmp_path)
+    mark_environments_present(
+        tmp_path,
+        *(
+            name
+            for name in ("default", "dev", "verifybamid2")
+            if scenario != f"missing-{name}"
+        ),
+    )
+    if scenario == "dirty":
+        (tmp_path / "untracked.txt").touch()
+    repository = "owner/repo"
+    sha = ci_certify.git("rev-parse", "HEAD")
+    pr = {
+        "number": 123,
+        "state": "open",
+        "base": {"sha": base},
+        "head": {
+            "sha": base if scenario == "stale" else sha,
+            "ref": ci_certify.git("branch", "--show-current"),
+            "repo": {"full_name": repository},
+        },
+    }
+    responses = {
+        ("repo", "view"): {"nameWithOwner": repository, "isFork": False},
+        ("pr", "view"): {"number": 123},
+        ("api", f"repos/{repository}/pulls/123"): pr,
+        ("api", "user"): {"login": "certifier"},
+        ("api", f"repos/{repository}/collaborators/certifier/permission"): {
+            "permission": "write"
+        },
+    }
+    run = subprocess.run
+
+    def boundary(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        if command[0] == "git":
+            if "--preflight" in options:
+                assert command[1] != "fetch", "preflight should not fetch"
+            return run(command, **kwargs)
+        if command[0] == "gh" and (query := tuple(command[1:3])) in responses:
+            return subprocess.CompletedProcess(
+                command, 0, stdout=json.dumps(responses[query])
+            )
+        pytest.fail(f"Certification started before preflight finished: {command}")
+
+    monkeypatch.setattr(subprocess, "run", boundary)
+    monkeypatch.setattr(ci_certify, "host_platform", lambda: "linux-x64")
+    monkeypatch.setattr(sys, "argv", ["ci_certify.py", *options])
+    if remedy:
+        with pytest.raises(ValueError, match=remedy):
+            ci_certify.main()
+    else:
+        ci_certify.main()
+        assert f"Preflight passed for PR #123 at {sha}" in capsys.readouterr().out
+    assert not (tmp_path / "out/certify").exists()
 
 
 def test_951_missing_wheel_names_exact_archive_and_setup_remedy(
@@ -1108,6 +1205,7 @@ def test_2417_selection_names_only_tests_in_the_certified_head(
         "PR",
     )
     monkeypatch.chdir(head)
+    mark_environments_present(head, "default", "dev", "vep-rs", "fastvep", "delly")
 
     expected = [
         "tests/test_added.py",

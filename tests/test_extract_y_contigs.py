@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.cli_helpers import run_cli
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_htslib, sam_to_bam, vcf_calls
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
@@ -362,7 +362,7 @@ def test_1721_ydna_vcf_calls_and_reports_only_selected_contigs(
 ) -> None:
     bam = _snp_bam(tmp_path)
     out = tmp_path / "output"
-    code, stdout, stderr = run_cli(
+    code, stdout, stderr = run_cli_in_process(
         [
             "call",
             "y",
@@ -431,7 +431,7 @@ def test_1721_ydna_vcf_keeps_the_sample_name_on_reruns(
     ]
     names = []
     for _ in range(2):
-        code, _, stderr = run_cli(argv)
+        code, _, stderr = run_cli_in_process(argv)
         assert code == 0, stderr
         result = run_command(
             ["bcftools", "query", "-l", out / "snp_Y_associated.vcf.gz"],

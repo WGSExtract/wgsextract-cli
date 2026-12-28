@@ -960,8 +960,12 @@ test(
     await page.goto(`${url}${path}`);
     const source = page.getByLabel("Made from");
     await triggerDebouncedEstimate(page, () => source.fill("/data/fixture.txt"), 250);
-    const start = page.getByRole("button", { name: "Estimate Mixture" });
-    await page.getByRole("button", { name: "Review download and run…" }).click();
+    const admixtureRegion = page.getByRole("region", {
+      name: "Ancestral Roots (an Admixture calculator)",
+      exact: true,
+    });
+    const start = admixtureRegion.getByRole("button", { name: "Estimate Mixture" });
+    await admixtureRegion.getByRole("button", { name: "Review download and run…" }).click();
     await page.getByRole("button", { name: "Allow download and run" }).click();
     await posted.promise;
 

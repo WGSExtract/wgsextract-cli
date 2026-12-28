@@ -50,6 +50,10 @@
 # tools' alignments depend on the threads, so they must agree only at equal threads;
 # with +ARGs, only between runs with the same ones, and not expected.tsv.
 #
+# For local timings, use one agent-coord run --exclusive-lock bench --headroom 2
+# lease for all rounds. Set --threads and size the lease from a measured trial;
+# see docs/developer_setup.md#timing-leases.
+#
 # To add a tool, add a case to tool_binary, tool_files and tool_command.
 set -euo pipefail
 

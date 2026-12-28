@@ -15,10 +15,14 @@ Usage:
     --cmd-b "python -c 'sum(range(50000))'" \\
     --rounds 2
 
-  python scripts/bench_pair.py \\
-    --ref-a main --ref-b HEAD \\
-    --cmd "pixi run -e dev pytest -q tests/test_ci_changes.py" \\
-    --rounds 2 --lease --lease-cores 2 --lease-mem 4G
+  agent-coord run --exclusive-lock bench --headroom 2 --label bench-pair \\
+    --cores 2 --mem 2G -- python scripts/bench_pair.py \\
+      --ref-a main --ref-b HEAD \\
+      --cmd "pixi run -e dev pytest -q tests/test_ci_changes.py" --rounds 2
+
+Size the outer lease from a trial run. Use either an outer lease for the whole
+comparison or --lease for separate leases, not both. See the timing lease guide
+in docs/developer_setup.md.
 """
 
 from __future__ import annotations
@@ -754,7 +758,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--lease",
         action="store_true",
-        help="Wrap each timed measurement in `agent-coord run`.",
+        help="Use a separate `agent-coord run` lease for each invocation.",
     )
     parser.add_argument(
         "--lease-cores",

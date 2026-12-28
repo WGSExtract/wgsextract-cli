@@ -6,24 +6,38 @@
 # the token's owner. Authors with their own Copilot license are skipped, since
 # the ruleset already reviews their PRs. On readiness it requests a review
 # only if Copilot hasn't already reviewed the PR's current head as a draft.
+# The author can also comment /copilot-review to have a draft's new head
+# reviewed without marking it ready, which would start the full check matrix.
 #
-# pull_request_target runs with secrets, so this job must never check out or
-# execute PR code; it only calls the GitHub API.
+# Both triggers run with secrets, so this job must never check out or execute
+# PR code or use comment text beyond the command match; it only calls the
+# GitHub API.
 name: Copilot review for collaborators
 
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] -- API-only review request; never checks out or executes PR code.
     types: [opened, ready_for_review]
     branches: [main]
+  issue_comment:
+    types: [created]
 
 permissions: {}
 
 jobs:
   request-review:
     if: >-
+      (github.event_name == 'pull_request_target' &&
       github.event.pull_request.user.type == 'User' &&
       !contains(fromJSON('["theontho"]'), github.event.pull_request.user.login) &&
-      contains(fromJSON('["COLLABORATOR", "MEMBER"]'), github.event.pull_request.author_association)
+      contains(fromJSON('["COLLABORATOR", "MEMBER"]'), github.event.pull_request.author_association)) ||
+      (github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      startsWith(github.event.comment.body, '/copilot-review') &&
+      github.event.comment.user.type == 'User' &&
+      github.event.comment.user.login == github.event.issue.user.login &&
+      !contains(fromJSON('["theontho"]'), github.event.comment.user.login) &&
+      contains(fromJSON('["COLLABORATOR", "MEMBER"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,12 +45,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.COPILOT_REVIEW_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::warning::COPILOT_REVIEW_TOKEN is not set; skipping Copilot review request."
             exit 0
+          fi
+          if [ -z "$HEAD_SHA" ]; then # Comment events carry no head.
+            HEAD_SHA=$(gh api "repos/$GH_REPO/pulls/$PR" --jq .head.sha)
           fi
           # A draft review of this exact head needs no second round on readiness (#1281).
           reviewed=$(gh api "repos/$GH_REPO/pulls/$PR/reviews" --paginate --jq '.[] | select(.user.login == "copilot-pull-request-reviewer[bot]") | .commit_id' | tail -n 1)

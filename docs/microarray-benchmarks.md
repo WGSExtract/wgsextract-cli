@@ -87,14 +87,20 @@ stream, as does an unindexed alignment. Use a matching BAM/CRAM, FASTA
 and indexed target table spanning at least two chromosomes, with no region flag.
 
 ```sh
-agent-coord run --cores 8 --mem 8G --exclusive \
+agent-coord run --cores 2 --mem 2G --exclusive-lock bench --headroom 2 \
   --label "microarray serial-parallel benchmark" -- \
   pixi run python scripts/benchmark_microarray_parallel.py \
     --input out/public/full.cram --ref out/reference/genome.fa.gz \
     --config out/benchmark-config.toml \
     --ref-vcf-tab out/reference/All_SNPs_hg38_ref.tab.gz \
-    --threads 8 --repeats 2 --outdir out/parallel-benchmark
+    --threads 2 --repeats 2 --outdir out/parallel-benchmark
 ```
+
+One lease covers all repeated pairs. This example matches the two-thread
+measurements below (sampled tree RSS peaked at 837 MiB); for the six-thread
+comparison (2 GiB peak), start with six cores and 3 GiB instead. Keep the
+thread limit and the core claim in step. See [timing leases](developer_setup.md#timing-leases)
+for choosing headroom and checking timing noise.
 
 The Linux harness uses `wait4` for total user/system CPU (including descendants
 reaped by the CLI), wall time, and maximum **individual-process** RSS. It also

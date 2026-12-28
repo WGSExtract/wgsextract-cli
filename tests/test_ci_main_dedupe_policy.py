@@ -9,7 +9,9 @@ from pathlib import Path
 
 import coverage
 import pytest
+import yaml
 
+from scripts.ci_changes import queue_runners
 from tests.test_github_actions_policy import WORKFLOWS, matches_workflow_condition
 
 CI_POLICY = True
@@ -104,23 +106,30 @@ def test_1373_queue_dedupe_is_limited_to_suites_the_queue_runs() -> None:
         "if: inputs.queue-dedupe && github.event_name == 'push' && "
         "github.ref == 'refs/heads/main'" in lookup
     )
-    jobs = re.split(
-        r"^  [\w-]+:\n",
-        (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"),
-        flags=re.M,
+    # The OS suites are PR-only. The queue runs its own smoke matrix.
+    jobs = yaml.safe_load((WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"))["jobs"]
+    smoke = jobs["queue-smoke"]
+    assert smoke["strategy"]["matrix"]["runner"] == (
+        "${{ fromJSON(needs.changes.outputs.queue_runners) }}"
     )
+    assert smoke["runs-on"] == "${{ matrix.runner }}"
+    queued = set(queue_runners([], {}, cli=True))
+    deduped = set()
     for caller in (
         "ubuntu_ci.yml",
         "windows_ci.yml",
         "macos_ci.yml",
         "linux_arm64.yml",
     ):
-        job = next(job for job in jobs if f"uses: ./.github/workflows/{caller}" in job)
-        queued = "github.event_name != 'merge_group'" not in job
-        dedupes = "queue-dedupe: true" in (WORKFLOWS / caller).read_text(
-            encoding="utf-8"
-        )
-        assert dedupes is queued, caller
+        assert any(
+            job.get("uses") == f"./.github/workflows/{caller}" for job in jobs.values()
+        ), caller
+        workflow = yaml.safe_load((WORKFLOWS / caller).read_text(encoding="utf-8"))
+        for job in workflow["jobs"].values():
+            if job.get("with", {}).get("queue-dedupe") is True:
+                assert job["uses"] == "./.github/workflows/os_tests.yml"
+                deduped.add(job["with"]["runner"])
+    assert deduped == queued
 
 
 @pytest.mark.parametrize(

@@ -72,7 +72,7 @@ note "just $(just --version | cut -d' ' -f2)"
 
 if [ -d .git ] || [ -f .git ]; then
     step "Installing pre-commit hooks"
-    pixi run pre-commit install
+    pixi run --locked --no-install -e dev python scripts/install_commit_hooks.py
     git config merge.generated.name "Keep generated references until regeneration"
     git config merge.generated.driver true
     git config merge.builtin-strings.name "Merge BuiltinStrings by key"

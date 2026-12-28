@@ -234,12 +234,13 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
         haplogroup = sanitize_haplogroup_text(source.metrics.get("haplogroup"))
         quality_key = "haplogroup_quality" if mitochondrial else "qc_score"
         quality = source.metrics.get(quality_key)
-        clade_finder = (
-            not mitochondrial and source.details.get("algorithm") == "clade-finder"
-        )
+        algorithm = None if mitochondrial else source.details.get("algorithm")
+        clade_finder = algorithm == "clade-finder"
+        callysnps = algorithm == "callysnps"
+        score_based = clade_finder or callysnps
         label, reasons = (
             ("not_assessed", [])
-            if clade_finder
+            if score_based
             else _quality_label(quality, source.warnings())
         )
         marker = normalize_haplogroup(source.metrics.get("haplogroup_marker"))
@@ -253,7 +254,7 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
         )
         links = tree_links(haplogroup, marker=marker, mitochondrial=mitochondrial)
         tree_calls = source.details.get("tree_calls")
-        if clade_finder and isinstance(tree_calls, list) and tree_calls:
+        if score_based and isinstance(tree_calls, list) and tree_calls:
             # The first selected tree is primary, as in the caller and Result Card.
             primary = tree_calls[0]
             if not isinstance(primary, dict) or primary.get("status") not in {
@@ -294,6 +295,8 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
                     if mitochondrial
                     else "Clade Finder-style scoring"
                     if clade_finder
+                    else "callYsnps scoring"
+                    if callysnps
                     else "Yleaf QC-score"
                 ),
                 evidence=ctx.rel(source.output("haplogroup_report")),

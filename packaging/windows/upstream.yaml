@@ -29,6 +29,10 @@ fastp:
   version: "1.4.0"
   url: https://github.com/OpenGene/fastp/archive/refs/tags/v1.4.0.tar.gz
   sha256: 28c0537e9d1f32f5a5c404562e6a282bf373b034a4c3a3610d9aa31d6429b550
+t1k:
+  version: "1.0.10"
+  url: https://github.com/mourisl/T1K/archive/refs/tags/v1.0.10.tar.gz
+  sha256: cea98e291652ca0c9a13207450b427c90c54390d21031c656630486fbf789044
 glimpse2:
   version: "2.1.0"
   url: https://github.com/odelaneau/GLIMPSE/archive/refs/tags/v2.1.0.tar.gz

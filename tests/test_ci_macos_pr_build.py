@@ -28,6 +28,7 @@ from tests.test_github_actions_policy import (
     top_level_conjuncts,
 )
 from tests.test_intel_macos_release_only import render_matrix_array
+from tests.test_workflow_readiness import render_workflow_expressions
 
 CI_POLICY = True
 
@@ -207,22 +208,20 @@ def test_native_mac_all_needs_writer_evidence_for_this_selection(
     jobs = yaml.safe_load(
         Path(".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
     )["jobs"]
-    assert (
-        matches_workflow_condition(
-            jobs["macos"]["if"],
-            {
-                "github.event.pull_request.draft": False,
-                "needs.changes.outputs.macos_arm64": str(
-                    "macos-arm64" in valid
-                ).lower(),
-                "needs.changes.result": "success",
-                "needs.changes.outputs.macos_tests": "all",
-                "github.event_name": "pull_request",
-                "true": True,
-            },
-        )
-        is hosted
+    condition = render_workflow_expressions(
+        "${{ " + jobs["macos"]["if"] + " }}",
+        {
+            "github.event.pull_request.draft": False,
+            "needs.changes.outputs.macos_arm64": str("macos-arm64" in valid).lower(),
+            "needs.changes.result": "success",
+            "needs.changes.outputs.macos_tests": "all",
+            "needs.*.result": ("success", "skipped"),
+            "cancelled()": False,
+            "github.event_name": "pull_request",
+            "true": True,
+        },
     )
+    assert condition == str(hosted)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX setup steps")

@@ -39,9 +39,9 @@ inputs:
     default: "false"
   cache:
     description: >-
-      Use the Cargo and apt download caches ("true" or "false"). A release
-      passes "false", to build from what upstream serves. npm downloads are
-      always cached; npm ci checks them against package-lock.json.
+      Use the apt download cache ("true" or "false"). A release passes
+      "false", to install from upstream. npm downloads are always cached;
+      npm ci checks them against package-lock.json.
     required: false
     default: "true"
 runs:
@@ -61,13 +61,14 @@ runs:
     - shell: bash
       if: inputs.npm-install != 'none'
       run: npm config set cache "$GITHUB_WORKSPACE/.npm"
-    - uses: ./.github/actions/download-cache
+    - name: Restore npm downloads
+      id: npm-cache
       if: inputs.npm-install != 'none'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: .npm
-        # Node-only jobs may populate just gui/next, not the full GUI cache.
-        save: ${{ inputs.npm-install != 'node-only' }}
-        key: npm-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
+        path: .npm/_cacache
+        key: npm-v4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
+        restore-keys: npm-v4-${{ runner.os }}-${{ runner.arch }}-
 
     # The hosted runners ship rustup; Tauri builds with the current stable.
     - name: Set up Rust
@@ -77,18 +78,6 @@ runs:
         rustup toolchain install stable --profile minimal
         rustup default stable
         rustc --version
-    # The crates Cargo.lock names, checked against its hashes when used. Not
-    # the build tree: it is large, and a release builds from scratch.
-    - name: Cache Cargo downloads
-      if: inputs.rust == 'true' && inputs.cache == 'true'
-      uses: ./.github/actions/download-cache
-      with:
-        path: |
-          ~/.cargo/registry/index
-          ~/.cargo/registry/cache
-          ~/.cargo/git/db
-        key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gui/app/web/packagers/tauri/Cargo.lock') }}
-
     - name: Install Tauri's Linux libraries
       if: inputs.tauri-linux-libraries == 'true' && runner.os == 'Linux'
       uses: ./.github/actions/apt-install
@@ -121,6 +110,29 @@ runs:
       shell: bash
       working-directory: gui/next
       run: npm ci --ignore-scripts
+
+    # A nested cache post-job step lost its path input on hosted runs. Save
+    # explicitly after both installs; a Node-only caller may install just one UI.
+    - name: Verify exact main ref for npm cache save
+      id: npm-writer
+      if: (inputs.npm-install == 'ci' || inputs.npm-install == 'ci-ignore-scripts') && steps.npm-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        if [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_EVENT_NAME" != pull_request_target ]; then
+          echo "trusted=true" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Save npm downloads
+      if: steps.npm-writer.outputs.trusted == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .npm/_cacache
+        key: ${{ steps.npm-cache.outputs.cache-primary-key }}
+    - name: Publish npm cache hit
+      if: inputs.npm-install != 'none'
+      shell: bash
+      env:
+        HIT: ${{ steps.npm-cache.outputs.cache-hit == 'true' }}
+      run: echo "npm cache exact hit=${HIT}" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Set up Python
       if: inputs.cli-python == 'true'

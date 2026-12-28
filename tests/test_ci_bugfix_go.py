@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -25,6 +28,8 @@ from scripts.ci_bugfix_verdict import (
     VerdictClass,
     evaluate_red_green,
 )
+from tests.bugfix_repo_fixtures import commit, copy_fixture_repo, write_files
+from tests.vep_pgs_helpers import shared_basetemp_cache
 
 CI_POLICY = True
 
@@ -67,42 +72,67 @@ ASSERT_SUM = '\tif Add(2, 3) != 5 {\n\t\tt.Fatal("sum")\n\t}'
 
 
 def _commit(repo: Path, files: dict[str, str | None]) -> str:
-    for rel, content in files.items():
-        target = repo / rel
-        if content is None:
-            target.unlink()
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8", newline="\n")
-    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
-    identity = ["-c", "user.name=CI Test", "-c", "user.email=ci@example.invalid"]
-    settings = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
-    subprocess.run(
-        ["git", *identity, *settings, "commit", "-qm", "change"], cwd=repo, check=True
-    )
-    return subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
-    ).strip()
+    write_files(repo, files)
+    return commit(repo, "change")
 
 
-def _repo(tmp_path: Path, files: dict[str, str | None]) -> tuple[Path, str]:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    base = _commit(
-        repo,
+@pytest.fixture(scope="session")
+def go_repo_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "bugfix-go-repos")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _replay_environment(go_repo_cache: Path) -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as patch:
+        # The per-test home would otherwise rebuild the Go standard library.
+        patch.setenv("GOCACHE", str(go_repo_cache / "go-build"))
+        # The synthetic Python tests use only the replay's explicitly loaded plugin.
+        patch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+        if sys.platform == "darwin" and shutil.which("git") == "/usr/bin/git":
+            # Resolve Apple's launcher once, not for each Git read and worktree.
+            tools = subprocess.check_output(["git", "--exec-path"], text=True).strip()
+            if Path(tools).is_absolute() and (Path(tools) / "git").is_file():
+                patch.setenv("PATH", tools, prepend=os.pathsep)
+        yield
+
+
+def _repo(
+    cache_dir: Path,
+    tmp_path: Path,
+    files: Mapping[str, str],
+    *,
+    head_files: Mapping[str, str | None] | None = None,
+) -> tuple[Path, str, str]:
+    return copy_fixture_repo(
+        cache_dir,
+        tmp_path / "repo",
         {
             "daemon/go.mod": "module example.invalid/daemon\n\ngo 1.21\n",
             f"{CALC}/calc.go": BUG,
             f"{CALC}/calc_test.go": OLD_TEST,
             **files,
         },
+        head_files=head_files,
     )
-    return repo, base
 
 
-def test_3047_go_test_that_reproduces_the_bug_is_red_green(tmp_path: Path) -> None:
-    repo, base = _repo(tmp_path, {})
+@pytest.fixture(scope="module")
+def go_only_change(
+    go_repo_cache: Path, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[Path, str, str]:
+    """Preflight and fallback only read this history; replay tests get private copies."""
+    return _repo(
+        go_repo_cache,
+        tmp_path_factory.mktemp("go-only"),
+        {},
+        head_files={f"{CALC}/bug_test.go": _new_test(ASSERT_SUM)},
+    )
+
+
+def test_3047_go_test_that_reproduces_the_bug_is_red_green(
+    tmp_path: Path, go_repo_cache: Path
+) -> None:
+    repo, base, _ = _repo(go_repo_cache, tmp_path, {})
     head = _commit(
         repo,
         {
@@ -221,10 +251,16 @@ def test_3047_go_test_that_reproduces_the_bug_is_red_green(tmp_path: Path) -> No
     ],
 )
 def test_3047_go_change_without_a_reproducing_failure_is_rejected(
-    tmp_path: Path, files: dict[str, str | None], classification: str, detail: str
+    tmp_path: Path,
+    go_repo_cache: Path,
+    files: dict[str, str | None],
+    classification: str,
+    detail: str,
 ) -> None:
-    repo, base = _repo(
-        tmp_path, {f"{SUPPORT}/home.go": "package testhome\n\nconst Ready = false\n"}
+    repo, base, _ = _repo(
+        go_repo_cache,
+        tmp_path,
+        {f"{SUPPORT}/home.go": "package testhome\n\nconst Ready = false\n"},
     )
     head = _commit(repo, {f"{CALC}/calc.go": FIX, **files})
 
@@ -254,43 +290,49 @@ def test_3047_go_test_without_its_own_failure_supplies_no_red(tmp_path: Path) ->
         "skip": ('\tt.Skip("here")', ""),
         "hang": ("\ttime.Sleep(time.Hour)", '\t"time"\n'),
     }
-    (tmp_path / "daemon").mkdir()
+    # Build one package, but launch each case alone so a crash can't hide another.
+    package = tmp_path / "daemon" / "crashes"
+    package.mkdir(parents=True)
     (tmp_path / "daemon/go.mod").write_text("module example.invalid/daemon\n")
     for name, (body, imports) in bodies.items():
-        package = tmp_path / "daemon" / name
-        package.mkdir()
-        (package / "bug_test.go").write_text(_new_test(body, imports=imports))
-    prepare_go(tmp_path, GoCases(dict.fromkeys(bodies, ("TestBug",))))
+        (package / f"{name}_test.go").write_text(
+            _new_test(body, name=f"Test_{name}", imports=imports)
+        )
+    prepare_go(tmp_path, GoCases({"crashes": tuple(f"Test_{name}" for name in bodies)}))
 
     runs = {
         name: run_go_tests(
             tmp_path,
             "parent",
-            GoCases({name: ("TestBug",)}),
-            timeout=5 if name == "hang" else 60,
+            GoCases({"crashes": (f"Test_{name}",)}),
+            # Go's alarm starts inside the binary; the replay grants separate
+            # startup grace. The panic below proves that Go reported the timeout.
+            timeout=0.2 if name == "hang" else 60,
         )[0]
         for name in bodies
     }
 
     assert not any(run.failed or run.passed for run in runs.values())
     assert runs["hang"].timed_out
-    assert runs["skip"].skipped == {("skip", "TestBug")}
+    assert "panic: test timed out after " in runs["hang"].stdout
+    assert runs["skip"].skipped == {("crashes", "Test_skip")}
     for name in runs.keys() - {"skip", "hang"}:
+        case = ("crashes", f"Test_{name}")
         subtests = ("case", "first", "second")
         verdict = evaluate_red_green(
             replace(
                 runs[name],
                 passed=frozenset(
                     {
-                        (name, "TestBug"),
-                        *((name, "TestBug", "", subtest) for subtest in subtests),
+                        case,
+                        *((*case, "", subtest) for subtest in subtests),
                     }
                 ),
                 collection_errors=(),
                 exit_code=0,
             ),
             runs[name],
-            targets=[name],
+            targets=["crashes"],
             parent_sha="0" * 40,
         )
         assert (verdict.classification, verdict.passed) == ("parent-error", False)
@@ -298,9 +340,11 @@ def test_3047_go_test_without_its_own_failure_supplies_no_red(tmp_path: Path) ->
     assert "panic: nested" in runs["subtest_panic"].collection_errors[0][2]
 
 
-def test_3047_go_red_never_excuses_a_crashed_python_parent_run(tmp_path: Path) -> None:
+def test_3047_go_red_never_excuses_a_crashed_python_parent_run(
+    tmp_path: Path, go_repo_cache: Path
+) -> None:
     demo = "src/demo.py"
-    repo, base = _repo(tmp_path, {demo: "CRASH = True\n"})
+    repo, base, _ = _repo(go_repo_cache, tmp_path, {demo: "CRASH = True\n"})
     head = _commit(
         repo,
         {
@@ -334,13 +378,12 @@ def test_3047_go_red_never_excuses_a_crashed_python_parent_run(tmp_path: Path) -
     ],
 )
 def test_3047_go_fallback_needs_an_ordinary_unproven_result(
-    tmp_path: Path,
+    go_only_change: tuple[Path, str, str],
     monkeypatch: pytest.MonkeyPatch,
     classification: VerdictClass,
     go_runs: bool,
 ) -> None:
-    repo, base = _repo(tmp_path, {})
-    head = _commit(repo, {f"{CALC}/bug_test.go": _new_test(ASSERT_SUM)})
+    repo, base, head = go_only_change
     unproven = RedGreenVerdict("fail", classification, "first", targets=("tests/x",))
     proven = RedGreenVerdict("pass", "red-green", "go")
     monkeypatch.setattr(
@@ -357,38 +400,54 @@ def test_3047_go_fallback_needs_an_ordinary_unproven_result(
 def test_3047_go_cases_follow_changed_shared_declarations(tmp_path: Path) -> None:
     (tmp_path / "daemon").mkdir()
     (tmp_path / "daemon/go.mod").write_text("module example.invalid/daemon\n")
-    path = f"{CALC}/calc_test.go"
-
-    def selected(before: str, after: str, *extra: tuple[str, str, str]) -> set[str]:
-        changes = [(path, before, after), *extra]
-        cases = changed_go_cases(
-            tmp_path,
-            [{"file": f, "before": b, "after": a} for f, b, a in changes],
-        )
-        return {test for tests in cases.packages.values() for test in tests}
-
-    added = "\nfunc TestAdded(t *testing.T) {}\n"
-    both = {"TestZero", "TestKnownBroken"}
-    # A changed value or a package-wide hook can affect every test in the file.
-    assert selected(OLD_TEST, OLD_TEST.replace("Broken = true", "Broken = false")) == (
-        both
-    )
-    assert selected(OLD_TEST, OLD_TEST + "\nfunc init() { panic(1) }\n") == both
-    # A new helper can't affect a test that doesn't call it.
-    helper = OLD_TEST + "\nfunc helper() {}\n" + added
-    assert selected(OLD_TEST, helper) == {"TestAdded"}
-    # A test moved to another file of the same package isn't new.
     moved = "func TestZero" + OLD_TEST.split("func TestZero")[1].split("\n}\n")[0]
     remaining = OLD_TEST.replace(moved + "\n}\n", "")
     target = f'package calc\n\nimport "testing"\n\n{moved}\n}}\n'
-    assert selected(OLD_TEST, remaining, (f"{CALC}/moved_test.go", "", target)) == set()
+    # Independent packages share the real selector invocation without sharing
+    # declarations. The moved test stays within its own package.
+    packages = "/".join(("daemon", "internal"))
+    cases = changed_go_cases(
+        tmp_path,
+        [
+            {
+                "file": f"{packages}/constant/calc_test.go",
+                "before": OLD_TEST,
+                "after": OLD_TEST.replace("Broken = true", "Broken = false"),
+            },
+            {
+                "file": f"{packages}/hook/calc_test.go",
+                "before": OLD_TEST,
+                "after": OLD_TEST + "\nfunc init() { panic(1) }\n",
+            },
+            {
+                "file": f"{packages}/helper/calc_test.go",
+                "before": OLD_TEST,
+                "after": OLD_TEST
+                + "\nfunc helper() {}\n"
+                + "\nfunc TestAdded(t *testing.T) {}\n",
+            },
+            {
+                "file": f"{packages}/moved/calc_test.go",
+                "before": OLD_TEST,
+                "after": remaining,
+            },
+            {"file": f"{packages}/moved/moved_test.go", "before": "", "after": target},
+        ],
+    )
+    assert {package: set(tests) for package, tests in cases.packages.items()} == {
+        "internal/constant": {"TestZero", "TestKnownBroken"},
+        "internal/hook": {"TestZero", "TestKnownBroken"},
+        "internal/helper": {"TestAdded"},
+    }
 
 
 def test_3047_preflight_selects_go_tests_and_requests_go(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    go_only_change: tuple[Path, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    repo, base = _repo(tmp_path, {})
-    head = _commit(repo, {f"{CALC}/bug_test.go": _new_test(ASSERT_SUM)})
+    repo, base, head = go_only_change
     output = tmp_path / "outputs"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     command = ["preflight", "--repo", str(repo), "--base", base, "--head", head]

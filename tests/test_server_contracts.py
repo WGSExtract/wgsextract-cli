@@ -1407,18 +1407,19 @@ def test_2526_cfasta_retention_follows_its_reference_header(
 
 @needs_htslib
 @pytest.mark.parametrize(
-    "op",
+    ("op", "wait"),
     [
-        "qc/coverage",
-        "call/small",
-        "lineage/y",
-        "library/examples/get",
-        "microarray/make",
-        "reads/extract",
-        "consensus/cfasta",
+        pytest.param("qc/coverage", 0, id="async-qc/coverage"),
+        pytest.param("call/small", 0, id="async-call/small"),
+        pytest.param("lineage/y", 0, id="async-lineage/y"),
+        pytest.param("library/examples/get", 0, id="async-library/examples/get"),
+        pytest.param("microarray/make", 0, id="async-microarray/make"),
+        pytest.param("reads/extract", 0, id="async-reads/extract"),
+        # Waiting changes the response after admission, not per-operation params.
+        pytest.param("reads/extract", 15, id="sync-wait-reads/extract"),
+        pytest.param("consensus/cfasta", 0, id="async-consensus/cfasta"),
     ],
 )
-@pytest.mark.parametrize("wait", [0, 15], ids=["async", "sync-wait"])
 def test_1998_estimate_and_job_admission_use_the_same_params(
     tmp_path: Path,
     _indexed_sample_template: tuple[Path, Path],

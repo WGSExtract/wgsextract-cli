@@ -71,7 +71,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       ["health/panel/audit", "health/panel/check"],
       ["next.data.recipe.reference-build", "next.data.field.panel-build-help"]
     ),
-    ...forOps(["lineage/y", "lineage/y-str"], lineageBuild),
+    ...forOps(["lineage/y", "lineage/mt", "lineage/y-str"], lineageBuild),
     ...forOps(["data/get", "data/check", "data/remove"], onlyThisBuild),
     "health/panel/bed": ["next.data.recipe.reference-build", "next.data.recipe.choose-the-build-used-by-your"],
     "health/pgs": ["next.data.recipe.reference-build", "next.data.recipe.the-build-of-the-variant-file"],
@@ -388,6 +388,8 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     cross_check: ["next.data.field.y-cross-check", "next.data.field.y-cross-check-help"],
     base_quality: ["next.data.field.base-quality", "next.data.field.y-base-quality-help"],
     min_reads: ["next.data.recipe.minimum-supporting-reads", "next.data.field.y-min-reads-help"],
+    sample_age: ["next.data.field.y-sample-age", "next.data.field.y-sample-age-help"],
+    tmrca_file: ["next.data.field.y-tmrca-file", "next.data.field.y-tmrca-file-help"],
   },
   "lineage/y-private": {
     input: ["next.data.recipe.input-file", "next.data.field.y-private-input-help"],

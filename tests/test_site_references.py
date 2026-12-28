@@ -178,6 +178,9 @@ def test_2871_check_rebuilds_default_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site_pages: dict[str, str]
 ) -> None:
     output = tmp_path / "site"
+    output.mkdir()
+    stale = output / "obsolete.html"
+    stale.touch()
     monkeypatch.setattr(build_site, "DEFAULT_OUTPUT", output)
     monkeypatch.setattr(sys, "argv", ["build_site.py", "--check"])
     # Use the Python-only render and link check so docs CI needs no Node install.
@@ -187,12 +190,7 @@ def test_2871_check_rebuilds_default_output(
         build_site, "check_site", partial(build_site.check_site, docs_only=True)
     )
     build_site.main()
-    index = output / "index.html"
-    index.unlink()
-    stale = output / "obsolete.html"
-    stale.touch()
-    build_site.main()
-    assert index.is_file()
+    assert (output / "index.html").is_file()
     assert not stale.exists()
 
 

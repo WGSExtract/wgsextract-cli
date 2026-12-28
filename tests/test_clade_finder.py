@@ -1,11 +1,16 @@
 """Independent Clade Finder-style rules on matched native tree evidence."""
 
 import json
+from collections.abc import Callable
+from contextvars import Context
+from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests._vcf_cli_helpers import fast_run_wgsextract
 from tests.htslib_helpers import needs_htslib
+from tests.microarray_template_cache import packaged_templates as packaged_templates
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.results import CommandResult, collecting, load_schema
@@ -382,18 +387,23 @@ def microarray(path, calls=None, *, header=HEADER, extra=""):
     return path
 
 
-def lineage_y(source, output, *args):
-    from tests.cli_helpers import run_wgsextract
+@pytest.fixture
+def lineage_y(packaged_templates: Context) -> Callable[..., CommandResult]:
+    def run(source: Path, output: Path, *args: str) -> CommandResult:
+        result = CommandResult(command="lineage y")
+        with collecting(result):
+            fast_run_wgsextract(
+                "lineage", "y", "--input", str(source), "--outdir", str(output), *args
+            )
+        return result
 
-    result = CommandResult(command="lineage y")
-    with collecting(result):
-        run_wgsextract(
-            "lineage", "y", "--input", str(source), "--outdir", str(output), *args
-        )
-    return result
+    def run_cached(source: Path, output: Path, *args: str) -> CommandResult:
+        return packaged_templates.copy().run(run, source, output, *args)
+
+    return run_cached
 
 
-def test_cli_microarray_file_uses_clade_finder(tmp_path, native_tables):
+def test_cli_microarray_file_uses_clade_finder(tmp_path, native_tables, lineage_y):
     source = microarray(tmp_path / "kit.txt")
     result = lineage_y(source, tmp_path / "results", "--tree", "yfull,ftdna")
     report = json.loads(
@@ -432,7 +442,7 @@ def test_cli_microarray_file_uses_clade_finder(tmp_path, native_tables):
     ],
 )
 def test_uncertain_microarray_calls_stay_unknown(
-    tmp_path, native_tables, genotype, extra, reason
+    tmp_path, native_tables, lineage_y, genotype, extra, reason
 ):
     source = microarray(tmp_path / "kit.txt", {**Y_CALLS, 130: genotype}, extra=extra)
     result = lineage_y(source, tmp_path / "results")
@@ -488,7 +498,7 @@ def test_strand_ambiguous_markers_are_masked(tmp_path):
     ],
 )
 def test_microarray_refusals(
-    tmp_path, native_tables, header, calls, args, error, match
+    tmp_path, native_tables, lineage_y, header, calls, args, error, match
 ):
     source = microarray(tmp_path / "kit.txt", calls, header=header)
     with pytest.raises(error, match=match):
@@ -602,7 +612,7 @@ def test_secondary_tree_does_not_mask_the_primary_trees_calls(tmp_path):
 
 
 def test_microarray_without_a_stated_build_accepts_an_explicit_one(
-    tmp_path, native_tables
+    tmp_path, native_tables, lineage_y
 ):
     source = microarray(tmp_path / "kit.txt", header="# 23andMe\n")
     result = lineage_y(source, tmp_path / "results", "--build", "hg19")
@@ -610,7 +620,7 @@ def test_microarray_without_a_stated_build_accepts_an_explicit_one(
     assert result.details["microarray"]["build_evidence"] == "explicit build"
 
 
-def test_female_microarray_file_stops_at_the_y_gate(tmp_path, native_tables):
+def test_female_microarray_file_stops_at_the_y_gate(tmp_path, native_tables, lineage_y):
     x = "".join(f"x{n}\tX\t{5_000_000 + n}\tAG\n" for n in range(300))
     y = "".join(f"y{n}\tY\t{7_000_000 + n}\t--\n" for n in range(300))
     source = microarray(tmp_path / "kit.txt", {100: "--"}, extra=x + y)
@@ -618,7 +628,7 @@ def test_female_microarray_file_stops_at_the_y_gate(tmp_path, native_tables):
         lineage_y(source, tmp_path / "results")
 
 
-def test_cross_check_keeps_yleaf_as_the_main_result(tmp_path, native_tables):
+def test_cross_check_keeps_yleaf_as_the_main_result(tmp_path, native_tables, lineage_y):
     sequence = list("N" * 180)
     for pos, base in Y_CALLS.items():
         sequence[pos - 1] = base
@@ -660,7 +670,9 @@ def test_missing_table_check_uses_the_microarray_build(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("extra", ["--assume-reference", "--engine=clade-finder"])
-def test_cross_check_needs_yleaf_and_measured_calls(tmp_path, native_tables, extra):
+def test_cross_check_needs_yleaf_and_measured_calls(
+    tmp_path, native_tables, lineage_y, extra
+):
     source = tmp_path / "sample.cfa"
     source.write_text(">chrY\n" + "N" * 180 + "\n")
     with pytest.raises(UsageError, match="--cross-check"):

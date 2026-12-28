@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -14,11 +13,9 @@ import (
 // files in daemon/ must not contain stale parity comments pointing at removed
 // Python or TypeScript/Node source files.
 func TestDaemonCommentsDoNotReferenceNonexistentSources(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", "..", ".."))
+	// go test runs from the package directory. Compiler-recorded paths
+	// can be trimmed, so resolve the repository from the working directory.
+	repoRoot := filepath.Join("..", "..", "..")
 	daemonRoot := filepath.Join(repoRoot, "daemon")
 
 	// Index existing .py, .ts, .mjs basenames under src/, scripts/, tests/, and gui/.

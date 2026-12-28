@@ -144,10 +144,22 @@ class FakeActions:
     def __init__(self, *snapshots: dict[str, Any]) -> None:
         self.snapshots = snapshots
         self.polls = 0
+        self.pull_queries = 0
         self.calls: list[str] = []
 
     def __call__(self, path: str, *args: str) -> Any:
         self.calls.append(path)
+        if path == "graphql" and "pullRequest(number:" in args[1]:
+            self.pull_queries += 1
+            endpoints = self.snapshots[0]["endpoints"]
+            return {
+                "data": {
+                    "repository": {
+                        f"n{number}": endpoints.get(f"graphql:{number}")
+                        for number in re.findall(r"n(\d+): pullRequest", args[1])
+                    }
+                }
+            }
         if path == "graphql":
             current = self.snapshots[min(self.polls, len(self.snapshots) - 1)]
             nodes = [pr for pr in current["pulls"] if "priority" in pr["labels"]]
@@ -873,6 +885,68 @@ def test_1929_late_certificate_does_not_release_an_active_area_reservation(
     code, report, _ = invoke(check, "--dispatch-macos", capsys=capsys)
     assert code == ci_capacity.HOLD
     assert report["macos"]["fan_out_pending"] == 2
+
+
+@pytest.mark.parametrize("batched", [True, False])
+def test_3112_fan_out_reads_all_ready_prs_in_one_query(
+    capsys: Any, batched: bool
+) -> None:
+    """The report is the same if the query fails and PRs are read one by one."""
+    # Recorded from this repository's PRs 551 and 2788, over REST and GraphQL.
+    recorded = {
+        551: (
+            "01f751203272cfa64b8713aa6e6f900bb6080520",
+            "e36830cf7497150a7f214814e35b1eda605d5bc2",
+            "tests/test_table_writer.py",
+        ),
+        2788: (
+            "913f7ed8358135a19abbc96a86ff7388d11479da",
+            "fd486233ad279054fc1d89c19bd953766b536d30",
+            "docs/usage.md",
+        ),
+    }
+    endpoints: dict[str, Any] = {}
+    for number, (base, head, path) in recorded.items():
+        endpoints[f"repos/{REPO}/pulls/{number}"] = {
+            "number": number,
+            "draft": False,
+            "base": {"ref": "main", "sha": base},
+            "head": {"sha": head, "repo": {"full_name": REPO}},
+        }
+        endpoints[f"repos/{REPO}/compare/{base}...{head}?per_page=1"] = {
+            "files": [{"filename": path, "status": "modified"}]
+        }
+        if batched:
+            endpoints[f"graphql:{number}"] = {
+                "isDraft": False,
+                "baseRefName": "main",
+                "baseRefOid": base,
+                "headRefOid": head,
+            }
+    changes = [{"name": "changes", "status": "completed", "conclusion": "success"}]
+    check = FakeActions(
+        snapshot(
+            *(
+                (
+                    {
+                        **area(number),
+                        "head_sha": head,
+                        "pull_requests": [{"number": number}],
+                    },
+                    "in_progress",
+                    changes,
+                )
+                for number, (_, head, _) in recorded.items()
+            ),
+            endpoints=endpoints,
+        )
+    )
+    code, report, _ = invoke(check, "--dispatch-macos", capsys=capsys)
+    assert code == ci_capacity.HOLD
+    # Only the PR that changes tests needs Macs; an unreadable PR would add two.
+    assert report["macos"]["fan_out_pending"] == ci_capacity_macos.AREA_SHARDS
+    single = [path for path in check.calls if "/pulls/" in path]
+    assert (check.pull_queries, len(single)) == (1, 0 if batched else 2)
 
 
 def test_2848_wait_does_not_touch_operator_configured_log(

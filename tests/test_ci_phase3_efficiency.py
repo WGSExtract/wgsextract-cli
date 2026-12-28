@@ -78,6 +78,8 @@ def test_2292_p3_typecheck_platforms_runs_all_three_and_propagates_failure(
         return subprocess.CompletedProcess(cmd, code, stdout=stdout, stderr="")
 
     monkeypatch.setattr(ci_typecheck_platforms.subprocess, "run", fake_run)
+    # Cache seeding has its own tests; keep this one about the three platform runs.
+    monkeypatch.setattr(ci_typecheck_platforms, "seed", lambda *_args: None)
     exit_code = ci_typecheck_platforms.main([])
     assert exit_code == 1
     assert len(calls) == 3
@@ -146,7 +148,10 @@ def test_2292_p3_cache_writers_require_exact_case_sensitive_main(
     ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text(encoding="utf-8")
     lint = ubuntu.split("\n  lint:\n", 1)[1].split("\n  test-ubuntu:\n", 1)[0]
     assert "path: .mypy_cache" in lint
-    assert "if: steps.main-ref.outputs.trusted == 'true'" in lint
+    assert (
+        "if: steps.main-ref.outputs.trusted == 'true' && steps.mypy-cache.outputs.cache-hit != 'true'"
+        in lint
+    )
     ubuntu_script = _extract_step_run(lint, "Verify exact main ref for mypy cache save")
     ubuntu_out = _run_shell_guard(
         ubuntu_script,
@@ -154,6 +159,17 @@ def test_2292_p3_cache_writers_require_exact_case_sensitive_main(
         {"GITHUB_REF": ref, "GITHUB_EVENT_NAME": event},
     )
     assert ubuntu_out["trusted"] == expected
+
+    gui_action = (ACTIONS / "setup-gui" / "action.yml").read_text(encoding="utf-8")
+    npm_script = _extract_step_run(
+        gui_action, "Verify exact main ref for npm cache save"
+    )
+    npm_out = _run_shell_guard(
+        npm_script,
+        tmp_path,
+        {"GITHUB_REF": ref, "GITHUB_EVENT_NAME": event},
+    )
+    assert npm_out.get("trusted", "false") == expected
 
     # 2. gui-dev-setup.yml rust-cache writer (must reject Main and measurement dispatch)
     gui_setup = (WORKFLOWS / "gui-dev-setup.yml").read_text(encoding="utf-8")
@@ -232,45 +248,6 @@ def test_2292_p3_queue_smoke_and_os_tests_wire_cached_daemon_and_guards() -> Non
         req_expr == "${{ (matrix.selection || inputs.tests || 'all') == 'all' || "
         "contains(matrix.selection || inputs.tests, 'tests/test_policy_core.py') || "
         "(inputs.os == 'ubuntu' && github.event_name == 'pull_request' && matrix.selection == '') }}"
-    )
-
-    def eval_require_go(
-        *, os_name: str, event: str, inputs_tests: str, matrix_selection: str
-    ) -> bool:
-        effective = matrix_selection or inputs_tests or "all"
-        return (
-            effective == "all"
-            or "tests/test_policy_core.py" in (matrix_selection or inputs_tests)
-            or (
-                os_name == "ubuntu"
-                and event == "pull_request"
-                and matrix_selection == ""
-            )
-        )
-
-    assert eval_require_go(
-        os_name="ubuntu",
-        event="pull_request",
-        inputs_tests='["tests/test_info.py"]',
-        matrix_selection="",
-    )
-    assert not eval_require_go(
-        os_name="ubuntu",
-        event="pull_request",
-        inputs_tests='["tests/test_info.py"]',
-        matrix_selection='["tests/test_info.py"]',
-    )
-    assert not eval_require_go(
-        os_name="windows",
-        event="pull_request",
-        inputs_tests="all",
-        matrix_selection='["tests/test_info.py"]',
-    )
-    assert eval_require_go(
-        os_name="windows",
-        event="pull_request",
-        inputs_tests="all",
-        matrix_selection='["tests/test_policy_core.py"]',
     )
 
 

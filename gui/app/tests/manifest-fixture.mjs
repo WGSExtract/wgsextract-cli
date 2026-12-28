@@ -20,9 +20,11 @@ export async function loadManifestFromRoot(bundleRoot) {
   const manifest = parseJsonWithComments(await readFile(path.join(bundleRoot, "manifest.json"), "utf8"));
   if (Array.isArray(manifest.pages) && manifest.pages.every((entry) => typeof entry === "string")) {
     manifest.pages = await Promise.all(
-      manifest.pages.map(async (file) =>
-        parseJsonWithComments(await readFile(path.join(bundleRoot, "pages", file), "utf8"))
-      )
+      manifest.pages.map(async (file) => {
+        const page = parseJsonWithComments(await readFile(path.join(bundleRoot, "pages", file), "utf8"));
+        await expandSectionIncludes(bundleRoot, page);
+        return page;
+      })
     );
   }
   await Promise.all((manifest.setup?.steps ?? []).map(async (step) => {
@@ -41,6 +43,29 @@ export async function loadManifestFromRoot(bundleRoot) {
     ...defaultExitCodeReference.filter((entry) => !existingCodes.has(entry.code)),
   ];
   return manifest;
+}
+
+async function expandSectionIncludes(bundleRoot, page) {
+  if (!Array.isArray(page?.sections)) return;
+  const expanded = [];
+  for (const item of page.sections) {
+    if (item && typeof item === "object" && typeof item.sectionInclude === "string") {
+      let raw = await readFile(path.join(bundleRoot, "sections", item.sectionInclude), "utf8");
+      const params = item.includeParams && typeof item.includeParams === "object" ? item.includeParams : {};
+      for (const [key, value] of Object.entries(params)) {
+        raw = raw.replaceAll(`{{@${key}}}`, String(value));
+      }
+      const sections = parseJsonWithComments(raw);
+      const list = Array.isArray(sections) ? sections : [sections];
+      if (Array.isArray(item.parentControls) && item.parentControls.length && list.length && list[0] && typeof list[0] === "object") {
+        list[0].controls = [...(Array.isArray(list[0].controls) ? list[0].controls : []), ...item.parentControls];
+      }
+      expanded.push(...list);
+    } else {
+      expanded.push(item);
+    }
+  }
+  page.sections = expanded;
 }
 
 const parsedTomlCache = new Map();

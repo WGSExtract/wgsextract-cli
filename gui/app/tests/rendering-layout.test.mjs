@@ -174,7 +174,7 @@ test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis ha
   const infoBam = manifest.pages.find(({ id }) => id === "info-bam");
   const ySection = infoBam.sections.find(({ id }) => id === "haplogroup-analysis");
   const mtSection = infoBam.sections.find(({ id }) => id === "haplogroup-analysis-mt");
-  const admSection = infoBam.sections.find(({ id }) => id === "haplogroup-analysis-admixture");
+  const admSection = infoBam.sections.find(({ id }) => id === "admixture-calculator");
   const microarray = manifest.pages.find(({ id }) => id === "dna-test-files").sections.find(({ id }) => id === "microarray-formats");
   for (const [mode, admixture, y, mt, dnaFiles] of [
     ["basic", "Find your Ancestral Roots", "Find Y haplogroup", "Find mtDNA haplogroup", "Generate"],

@@ -1776,3 +1776,7 @@
 "sections.vcf.vcf-filtering.title" = "Filtragem de VCF"  # i18n-source-hash:51d7a8eb
 "sections.vcf.vcf-to-cfasta.subtitle" = "Constrói um FASTA de consenso diploide sem perdas (.cfa.gz) com códigos IUPAC de heterozigotos/deleções e contigs de inserção a partir do gVCF em Entradas acima."  # i18n-source-hash:a6e6ca01
 "sections.vcf.vcf-to-cfasta.title" = "gVCF para cFASTA"  # i18n-source-hash:39f56c73
+"sections.origins.title" = "Origens"  # i18n-source-hash:0ce7f440
+"sections.origins.microarray-warning" = "Arquivos brutos de microarranjo contêm muito menos marcadores de DNA-Y e mtDNA do que o sequenciamento do genoma completo. As chamadas de haplogrupo a partir desses arquivos são mais amplas e menos certas, e arquivos sem marcadores Y ou de mtDNA não podem ser analisados."  # i18n-source-hash:3aa4b5bb
+"actions.ancestry.microarray-missing-y.disabledTooltip" = "Este arquivo de microarranjo não contém marcadores utilizáveis do cromossomo Y."  # i18n-source-hash:225c2675
+"actions.ancestry.microarray-missing-mt.disabledTooltip" = "Este arquivo de microarranjo não contém marcadores utilizáveis de mtDNA."  # i18n-source-hash:7ae90ff3

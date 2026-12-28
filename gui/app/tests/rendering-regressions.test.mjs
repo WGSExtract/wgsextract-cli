@@ -19,8 +19,30 @@ test("hydrates whitespace-only row metadata as empty", () => {
   assert.equal(rows[0].status, undefined);
 });
 
+function expandPageIncludes(page) {
+  if (!Array.isArray(page.sections)) return page;
+  const sections = [];
+  for (const item of page.sections) {
+    if (item && typeof item === "object" && typeof item.sectionInclude === "string") {
+      let raw = readFileSync(new URL(`../../examples/WGSExtract/sections/${item.sectionInclude}`, import.meta.url), "utf8");
+      for (const [k, v] of Object.entries(item.includeParams ?? {})) {
+        raw = raw.replaceAll(`{{@${k}}}`, String(v));
+      }
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      if (Array.isArray(item.parentControls) && item.parentControls.length && list[0]) {
+        list[0].controls = [...(list[0].controls ?? []), ...item.parentControls];
+      }
+      sections.push(...list);
+    } else {
+      sections.push(item);
+    }
+  }
+  return { ...page, sections };
+}
+
 const wgsPages = ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "dna-test-files", "origins", "extract-vcf", "extract-raw", "workflows", "settings", "library", "datasets"]
-  .map((id) => JSON.parse(readFileSync(new URL(`../../examples/WGSExtract/pages/${id}.json`, import.meta.url), "utf8")));
+  .map((id) => expandPageIncludes(JSON.parse(readFileSync(new URL(`../../examples/WGSExtract/pages/${id}.json`, import.meta.url), "utf8"))));
 const wgsManifest = { pages: wgsPages };
 
 function wgsAction(pageID, actionID) {

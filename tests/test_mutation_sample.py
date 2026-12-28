@@ -77,10 +77,10 @@ def test_2454_same_size_mutant_is_not_masked_by_existing_pyc(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use_pycache_prefix: bool
 ) -> None:
     module = tmp_path / "sample_mod.py"
-    source = "def is_one(x):\n    return x == 1\n"
+    source = "left = 'one'\nright = 'one'\nis_one = left == right\n"
     module.write_text(source, encoding="utf-8")
     (tmp_path / "test_sample_mod.py").write_text(
-        "import sample_mod\n\ndef test_is_one():\n    assert sample_mod.is_one(1)\n",
+        "import sample_mod\n\ndef test_is_one():\n    assert sample_mod.is_one\n",
         encoding="utf-8",
     )
     eq_site = next(
@@ -109,7 +109,7 @@ def test_2454_same_size_mutant_is_not_masked_by_existing_pyc(
     monkeypatch.setattr(mutation_sample, "ROOT", tmp_path)
 
     result = mutation_sample.score(
-        "sample_mod.py", ["test_sample_mod.py"], count=10, seed=1
+        "sample_mod.py", ["test_sample_mod.py"], count=1, seed=1
     )
 
     eq_mutants = [item for item in result.mutants if "Eq -> NotEq" in item.site]

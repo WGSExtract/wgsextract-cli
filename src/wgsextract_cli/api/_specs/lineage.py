@@ -46,8 +46,9 @@ def _build_param() -> Any:
 @dataclass(frozen=True, kw_only=True)
 class LineageMtParams(DownloadParams):
     """Predict the mtDNA haplogroup with Haplogrep 3 from a BAM/CRAM (chrM
-    called first; needs the reference) or a VCF, into
-    ``haplogrep_results.txt``; a missing tree needs ``download`` permission.
+    called first; needs the reference), a VCF, a cFASTA/hFASTA, or a microarray
+    RAW file, into ``haplogrep_results.txt``; a missing tree needs ``download``
+    permission.
     With ``contamination``, haplocheck also looks for a mixture of
     two haplogroups (``haplocheck_contamination.txt``); on a BAM/CRAM, mutserve's
     calls and per-position read table are kept for ``report``
@@ -58,17 +59,21 @@ class LineageMtParams(DownloadParams):
     reference calls at all sites, and ``contamination`` its BAM/CRAM. Another
     chrM that isn't the rCRS is refused: hg19's Yoruba sequence or another
     rotation. One the header MD5, the reference or a VCF's REF alleles can't
-    confirm as the rCRS is warned of (``mt_reference_unconfirmed``)."""
+    confirm as the rCRS is warned of (``mt_reference_unconfirmed``). Microarray
+    RAW files are scored from their called rCRS chrM positions via HSD Range
+    without needing a reference FASTA, samtools, or bcftools."""
 
     COMMAND = "lineage mt"
 
     input: Path = input_param(
-        "BAM, CRAM, VCF, cFASTA, or hFASTA with chrM/MT.", _REQUIRED
+        "BAM, CRAM, VCF, cFASTA, hFASTA, or microarray RAW file with chrM/MT.",
+        _REQUIRED,
     )
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"
     )
     ref: Path | None = ref_param()
+    build: str | None = _build_param()
     outdir: Path | None = outdir_param()
     tree: str | None = param(
         None,
@@ -164,10 +169,25 @@ class LineageYParams(DownloadParams):
     )
     engine: str | None = param(
         None,
-        help="Scoring engine (default: yleaf; clade-finder for microarray files). "
+        help="Scoring engine (default: yleaf for sequencing; clade-finder for microarray files). "
+        "yleaf: fast targeted caller for modern 15x-30x WGS and BigY. "
+        "callysnps: recommended for ancient DNA (aDNA) and low-pass (<5x) WGS; retains C>T/G>A "
+        "sites with deamination heuristics, YFull TMRCA gap penalties, terminal-split tolerance, "
+        "and optional --sample-age. "
         "clade-finder: positives minus negatives from root to clade; independent "
         "Clade Finder-style scoring, not YSEQ parity.",
-        choices=("yleaf", "clade-finder"),
+        choices=("yleaf", "callysnps", "clade-finder"),
+    )
+    sample_age: int | None = param(
+        None,
+        help="callYsnps: archaeological sample age in years before 2000; excludes "
+        "haplogroups formed after this age (requires a tree with TMRCA ages, e.g. yfull).",
+    )
+    tmrca_file: Path | None = param(
+        None,
+        help="callYsnps: optional two-column TSV of haplogroup TMRCA ages (years BP) "
+        "for gap-penalty and --sample-age scoring on trees without bundled TMRCAs.",
+        path="file",
     )
     cross_check: bool = param(
         False,
@@ -175,9 +195,10 @@ class LineageYParams(DownloadParams):
         "they agree; Yleaf's result stays the main one.",
         action="store_true",
     )
-    min_reads: int = param(
-        10,
-        doc="Reads needed at a marker; VCF requires AD, DP or callable-block MIN_DP.",
+    min_reads: int | None = param(
+        None,
+        doc="Reads needed at a marker (default: 10 for yleaf/clade-finder, 1 for callysnps); "
+        "VCF requires AD, DP or callable-block MIN_DP.",
     )
     base_quality: int = param(
         20, doc="Minimum read base quality; VCF also checks GQ when present."

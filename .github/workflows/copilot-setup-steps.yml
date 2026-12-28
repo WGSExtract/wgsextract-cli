@@ -7,7 +7,6 @@ on:
     paths:
       - .github/workflows/copilot-setup-steps.yml
       - .github/actions/apt-install/**
-      - .github/actions/download-cache/**
       - .github/actions/setup-gui/**
       - .github/actions/setup-pixi/**
       - "!**/*.md"
@@ -16,7 +15,6 @@ on:
     paths:
       - .github/workflows/copilot-setup-steps.yml
       - .github/actions/apt-install/**
-      - .github/actions/download-cache/**
       - .github/actions/setup-gui/**
       - .github/actions/setup-pixi/**
       - "!**/*.md"

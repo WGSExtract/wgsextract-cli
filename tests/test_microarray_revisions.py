@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import zipfile
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,7 +12,6 @@ import psutil
 import pytest
 
 from tests._vcf_cli_helpers import install_cached_build_parser
-from tests.cli_helpers import run_cli
 from tests.htslib_helpers import write_fasta
 from tests.microarray_cli_helpers import cached_cli as cached_cli
 from tests.microarray_template_cache import (
@@ -22,6 +22,7 @@ from tests.microarray_template_cache import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import config
+from wgsextract_cli.core.microarray import raw_parse
 from wgsextract_cli.core.microarray import revisions as revisions
 from wgsextract_cli.core.microarray.raw_compare import compare_raw_files
 from wgsextract_cli.core.microarray.raw_info import analyze_raw_file, quick_raw_sex
@@ -38,6 +39,19 @@ pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 @pytest.fixture(autouse=True)
 def _fast_microarray_revisions_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     install_cached_build_parser(monkeypatch)
+
+
+@pytest.fixture
+def report_catalogue(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Detailed reports need real detection, not a comparison to every vendor kit.
+    catalogue = tuple(
+        revision
+        for revision in revisions.load_catalogue()
+        if revision.template in {"23andMe_V2", "Ancestry_V2ab"}
+    )
+    monkeypatch.setattr(
+        raw_parse, "detect", partial(revisions.detect, catalogue=catalogue)
+    )
 
 
 BASE = [(f"rs{i}", str(1 + i % 22), str(1000 + i)) for i in range(3000)]
@@ -531,7 +545,7 @@ def test_info_chip_cli(cached_cli):
     best = result["candidates"][0]
     assert result["confidence"] == 1.0 and best["match"] == "exact"
     assert best["revision"]["template"]["formats"] == "ancestry_v2ab"
-    rc, stdout, stderr = run_cli(["microarray", "identify", "--list"])
+    rc, stdout, stderr = cached_cli(["identify", "--list"])
     assert rc == 0 and "ancestry_v2ab" in stdout, stderr
 
 
@@ -640,7 +654,7 @@ def test_ref_bases_roundtrip_and_packaged_tables(tmp_path):
 
 
 def test_info_chip_detailed_writes_card_and_html_with_reference_rates(
-    tmp_path, cached_cli
+    tmp_path, cached_cli, report_catalogue
 ):
     from wgsextract_cli.core.microarray.ref_bases import load_ref_bases
 
@@ -747,7 +761,7 @@ def test_info_chip_detailed_writes_card_and_html_with_reference_rates(
     assert "--input required with --detailed" in bad_err
 
 
-def test_info_chip_detailed_combined_with_list(tmp_path, cached_cli):
+def test_info_chip_detailed_combined_with_list(tmp_path, cached_cli, report_catalogue):
     raw = tmp_path / "combined_sample.txt"
     raw.write_text(
         "# 23andMe raw data\n"
@@ -836,7 +850,9 @@ def test_info_chip_detailed_combined_with_list(tmp_path, cached_cli):
     assert not (no_html_dir / "known_chips.html").exists()
 
 
-def test_info_chip_detailed_fasta_fallback_and_ancestry_format(tmp_path, cached_cli):
+def test_info_chip_detailed_fasta_fallback_and_ancestry_format(
+    tmp_path, cached_cli, report_catalogue
+):
     fasta = write_fasta(tmp_path / "mini_hg19.fa", {"chr1": "A" * 50 + "C" * 50})
 
     # 5-column AncestryDNA layout at novel coordinates absent from packaged templates.
@@ -940,7 +956,9 @@ def test_microarray_sex_from_nonpar_x_and_y_call_rate(
     assert compare_raw_files(raw, raw).file1.inferred_sex == expected
 
 
-def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path, cached_cli):
+def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(
+    tmp_path, cached_cli, report_catalogue
+):
     # Male sample with AncestryDNA PAR block (chrom 25) after chrom 23 (X):
     # PAR probes must not trigger false out-of-order counts or mask male non-PAR X.
     male_lines = [
@@ -1020,7 +1038,7 @@ def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path, cached
 
 
 def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(
-    tmp_path, cached_cli
+    tmp_path, cached_cli, report_catalogue
 ):
     # Malformed first non-comment line without tabs + invalid genotype symbols (ZZ, AI)
     # must not break TSV delimiter inference or inflate valid call counts.
@@ -1060,7 +1078,9 @@ def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(
     assert "FASTA ncbi36.fa" in (details["ref_source"] or "")
 
 
-def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path, cached_cli):
+def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(
+    tmp_path, cached_cli, report_catalogue
+):
     # PR #1822 regression: PAR-only chr25 heterozygous calls must not infer Female (XX).
     par_only = tmp_path / "par_only.txt"
     par_only.write_text(

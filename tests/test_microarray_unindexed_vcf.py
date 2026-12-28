@@ -161,12 +161,18 @@ def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
     _install_fast_htslib(monkeypatch)
 
 
-def _microarray(bam: str, fasta: str, outdir: Path, *extra: str) -> None:
+def _microarray(
+    bam: str,
+    fasta: str,
+    outdir: Path,
+    *extra: str,
+    formats: str = "23andme_v3,ftdna_v2",
+) -> None:
     fast_run_wgsextract(
         "microarray",
         "make",
         *("--input", bam, "--ref", fasta, "--outdir", str(outdir)),
-        *("--formats", "23andme_v3,ftdna_v2", "--threads", "2"),
+        *("--formats", formats, "--threads", "2"),
         *extra,
     )
 
@@ -293,9 +299,12 @@ def test_issue_1242_unindexed_vcf_forms_get_the_bgzipped_kit(tmp_path, library, 
 
     kits, regional = {}, {}
     for form, source in sources.items():
-        _microarray(source, fasta, tmp_path / f"out-{form}")
+        _microarray(source, fasta, tmp_path / f"out-{form}", formats="23andme_v3")
         kits[form] = kit_text(tmp_path / f"out-{form}/female_23andMe_V3.zip")
-        _microarray(source, fasta, tmp_path / f"region-{form}", "--region", region)
+        _microarray(
+            source, fasta, tmp_path / f"region-{form}", "--region", region,
+            formats="23andme_v3",
+        )  # fmt: skip
         regional[form] = sim._genotypes(
             tmp_path / f"region-{form}/female_CombinedKit.txt"
         )
@@ -372,11 +381,11 @@ def test_issue_1242_plain_vcf_layouts_get_the_bgzipped_kit(
     else:
         (tmp_path / "indexed").mkdir()
         vcf_gz = _vcf(tmp_path / "indexed/female.vcf", ("1", "X"), indexed)
-        _microarray(vcf_gz, fasta, tmp_path / "out-indexed")
+        _microarray(vcf_gz, fasta, tmp_path / "out-indexed", formats="23andme_v3")
         expected_kit = kit_text(tmp_path / "out-indexed/female_23andMe_V3.zip")
     plain = _plain_vcf(tmp_path / "female.vcf", plain_records, declare=declare)
 
-    _microarray(plain, fasta, tmp_path / "out-plain")
+    _microarray(plain, fasta, tmp_path / "out-plain", formats="23andme_v3")
 
     kit = kit_text(tmp_path / "out-plain/female_23andMe_V3.zip")
     assert kit == expected_kit

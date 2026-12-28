@@ -9,6 +9,8 @@ on:
     paths:
       - scripts/dev_setup.sh
       - scripts/dev_setup.ps1
+      - scripts/install_commit_hooks.py
+      - scripts/run_commit_hook.sh
       - scripts/bootstrap_windows_prereqs.ps1
       - justfile
       - pixi.toml

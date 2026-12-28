@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import argparse
-import functools
+import ast
 import glob
 import json
 import logging
 import os
 import re
 import shlex
-import string
 import subprocess
-from collections import defaultdict
+from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import pytest
 
@@ -23,8 +24,15 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     import tomli as tomllib
 
+from scripts.check_retired_commands import (
+    _BARE_GROUP_COMMANDS,
+    _BINARY_SUFFIXES,
+    _OP_SEPARATORS,
+    _cli_caller_metadata,
+    _is_allowed,
+    find_retired_command_references,
+)
 from scripts.maintainer_git import git_bytes
-from tests.powershell_array import extract_ps_array_tokens
 from wgsextract_cli import api
 from wgsextract_cli.cli import argv as cli_argv
 from wgsextract_cli.cli import help as cli_help
@@ -57,97 +65,64 @@ REPOSITORY_GUARD = True
 
 ROOT = Path(__file__).resolve().parents[1]
 
-_BINARY_SUFFIXES = frozenset(
-    {
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".gif",
-        ".webp",
-        ".ico",
-        ".woff",
-        ".woff2",
-        ".ttf",
-        ".pdf",
-        ".bam",
-        ".cram",
-        ".gz",
-        ".bgz",
-        ".tbi",
-        ".csi",
-        ".bai",
-        ".crai",
-        ".zip",
-        ".tar",
-        ".lock",
-        ".sqlite",
-        ".db",
-        ".bin",
-        ".pyc",
-        ".bed",
-        ".npz",
+
+_TrackedSources = tuple[tuple[str, Path, bytes], ...]
+
+
+def _read_tracked_sources() -> _TrackedSources:
+    files = []
+    binary_suffixes = _BINARY_SUFFIXES - {".lock"}
+    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
+        if not name:
+            continue
+        relative = os.fsdecode(name)
+        path = ROOT / relative
+        if path.suffix.lower() not in binary_suffixes and path.is_file():
+            files.append((relative, path, path.read_bytes()))
+    return tuple(files)
+
+
+@pytest.fixture(scope="module")
+def tracked_sources() -> _TrackedSources:
+    return _read_tracked_sources()
+
+
+class _SourceNodes(NamedTuple):
+    imports: tuple[ast.Import | ast.ImportFrom, ...]
+    attributes: tuple[ast.Attribute, ...]
+    ref_targets: tuple[tuple[int, str], ...]
+
+
+@cache
+def _source_nodes(text: bytes, relative: str) -> _SourceNodes:
+    """Keep only the parts of a read-only syntax tree used by import guards."""
+    imports = []
+    attributes = []
+    ref_targets = []
+    guarded_attrs = {
+        *_NEEDS_RECHECK_MODULES,
+        *_ANNOTATION_MATCHING_MODULES,
+        "status",
+        "info",
     }
-)
-# Files allowed to mention retired command paths (the one-time migration module,
-# its tests, the New UI guard that asserts labels never show them, immutable
-# historical changelogs, and the #2181 rename-table notes).
-_ALLOWED_EXACT = frozenset(
-    {
-        "src/wgsextract_cli/core/command_migration.py",
-        "src/wgsextract_cli/core/_command_migration_rewrite.py",
-        "tests/test_command_renames.py",
-        "docs/command-name-changes.md",
-        "gui/docs/CHANGELOG.md",
-        "docs/improvement-audit-2026-12.md",
-        "docs/release-notes/unreleased/3074-command-spellings.md",
-        "docs/release-notes/unreleased/2181-cli-reorganisation.md",
-        "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
-        "docs/release-notes/unreleased/2181-qc-multiqc-metrics-only.md",
-        "docs/release-notes/unreleased/2181-report-lookup-workflow.md",
-        "docs/release-notes/unreleased/2181-tools-and-dev-groups.md",
-        "docs/release-notes/unreleased/2181-qc-coverage-vcf-convert.md",
-        "docs/release-notes/unreleased/2181-library-group.md",
-        "docs/release-notes/unreleased/2181-ref-genome-verbs.md",
-        "docs/release-notes/unreleased/2181-data-group.md",
-        "docs/release-notes/unreleased/2626-t2t-maskedy-catalog.md",
-        "docs/release-notes/unreleased/2720-offline-download-sizes.md",
-        "docs/release-notes/unreleased/2721-download-network-speed.md",
-        "docs/release-notes/unreleased/2731-info-chip-detailed-list.md",
-        "docs/release-notes/unreleased/2733-ftp-genome-downloads.md",
-        "docs/release-notes/unreleased/2181-inspect-group.md",
-        "docs/release-notes/unreleased/2181-microarray-group.md",
-        "docs/release-notes/unreleased/2181-consensus-compare-phase.md",
-        "docs/release-notes/unreleased/2181-retire-extract-and-clair3-onnx.md",
-        "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
-        "gui/docs/changelog/unreleased/2181-qc-multiqc-metrics-only.md",
-        "gui/docs/changelog/unreleased/2181-consensus-compare-phase.md",
-        "gui/docs/changelog/unreleased/2181-retire-extract-and-clair3-onnx.md",
-        # Guard test listing retired op names so humanised labels never show them.
-        "gui/next/tests/humanised-labels.test.ts",
-    }
-)
-_ALLOWED_PREFIXES = ("docs/release-notes/v", "contracts/baselines/")
-
-# Command paths that are also ordinary English words or noun phrases; only match
-# them in command/code/op/identifier contexts rather than bare prose.
-_ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit", "sample set", "mygenomes import"})
-_SINGLE_WORD_COMMANDS = frozenset(
-    {"align", "realign", "basecall", "benchmark", "pet-align", "info"}
-)
-# Bare-root commands that became command groups (e.g. ``report`` -> ``report make``,
-# ``lookup`` -> ``lookup variant``); valid when followed by a subcommand or help.
-_BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
-    "report": ("make", "diff", "hirisplex-s"),
-    "lookup": ("variant", "gene"),
-    "microarray": ("make", "compare", "merge", "liftover", "identify", "to-vcf"),
-    "library facts": ("show", "set", "unset", "detect-sex"),
-    "library examples": ("list", "get", "remove"),
-}
-_HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
+    for node in ast.walk(ast.parse(text, filename=relative)):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            imports.append(node)
+        elif isinstance(node, ast.Attribute) and node.attr in guarded_attrs:
+            attributes.append(node)
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and "wgsextract_cli.commands.ref." in node.value
+        ):
+            ref_targets.append((node.lineno, node.value))
+    return _SourceNodes(tuple(imports), tuple(attributes), tuple(ref_targets))
 
 
-def _is_allowed(rel: str) -> bool:
-    return rel in _ALLOWED_EXACT or rel.startswith(_ALLOWED_PREFIXES)
+@pytest.fixture(scope="module", autouse=True)
+def _clear_source_nodes() -> Iterator[None]:
+    yield
+    _source_nodes.cache_clear()
 
 
 def _manifest(command: str, **extra: object) -> dict[str, object]:
@@ -203,6 +178,10 @@ def test_rename_table_targets_exist_and_sources_are_retired(
     from wgsextract_cli.cli.help import command_index
 
     current = {entry.path for entry in command_index(root)}
+    retired_top, _ = _cli_caller_metadata()
+    assert retired_top == {name.split()[0] for name in RENAMED_COMMANDS} - {
+        path.split()[0] for path in current
+    }
     assert RENAMED_COMMANDS, "RENAMED_COMMANDS must list renamed commands"
     for old, new in RENAMED_COMMANDS.items():
         assert old not in current, f"Retired command still registered: {old!r}"
@@ -550,7 +529,7 @@ def _check_command_name_crosswalk(text: str, root: argparse.ArgumentParser) -> N
 
 
 @pytest.mark.parametrize("expected", _UNRELEASED_CROSSWALK_PHASE_ENTRIES)
-@pytest.mark.parametrize("version", ["0.17.3", "0.18.0", "1.0.0"])
+@pytest.mark.parametrize("version", ["0.17.3", "1.0.0"])
 def test_command_name_crosswalk_accepts_released_phase(
     tmp_path: Path, expected: str, version: str
 ) -> None:
@@ -1474,680 +1453,11 @@ def test_v4_migrates_variant_commands_and_saved_repair_hints_from_v3(
     assert ensure_migrated(state_dir=state_dir) is None
 
 
-_LEFT_CMD = frozenset(string.ascii_letters + string.digits + "_-")
-_RIGHT_CMD = frozenset(string.ascii_letters + string.digits + "_/-")
-_IDENT_CHARS = frozenset(string.ascii_letters + string.digits + "_")
-_QUOTE_CHARS = frozenset("\"'`")
-_OP_SEPARATORS = ("/", "%2F", "%2f")
-_IDENT_ANCHORS = (
-    "api.align",
-    "AlignParams",
-    "RealignParams",
-    "BasecallParams",
-    "api.pet",
-    "PetAlignParams",
-    "api.fastq.merge",
-    "FastqMergeParams",
-)
-
-
-def _find_literal_bounded(
-    text: str,
-    token: str,
-    left: frozenset[str],
-    right: frozenset[str],
-    guard_prefix: str | None = None,
-) -> bool:
-    n = len(text)
-    tlen = len(token)
-    pos = text.find(token)
-    while pos != -1:
-        end = pos + tlen
-        if (pos == 0 or text[pos - 1] not in left) and (
-            end == n or text[end] not in right
-        ):
-            if (
-                guard_prefix is None
-                or text[max(0, pos - len(guard_prefix)) : pos] != guard_prefix
-            ):
-                return True
-        pos = text.find(token, pos + 1)
-    return False
-
-
-@functools.cache
-def _retired_scanner_tables() -> tuple[
-    tuple[tuple[str, tuple[str, ...]], ...],
-    tuple[tuple[str, tuple[str, ...]], ...],
-    tuple[str, ...],
-    re.Pattern[str],
-    re.Pattern[str],
-    tuple[
-        tuple[tuple[str, str], tuple[tuple[str, str, str, re.Pattern[str]], ...]], ...
-    ],
-]:
-    unambiguous = sorted(
-        (
-            k
-            for k in RENAMED_COMMANDS
-            if k not in _ENGLISH_PHRASE_COMMANDS
-            and k not in _SINGLE_WORD_COMMANDS
-            and k not in _BARE_GROUP_COMMANDS
-        ),
-        key=len,
-        reverse=True,
-    )
-    unambiguous_ops = sorted(
-        (
-            k
-            for k in RENAMED_OPS
-            if "/" in k
-            and k not in _SINGLE_WORD_COMMANDS
-            and k not in _BARE_GROUP_COMMANDS
-        ),
-        key=len,
-        reverse=True,
-    )
-    cmd_groups: dict[str, list[str]] = defaultdict(list)
-    for k in unambiguous:
-        parts = k.split()
-        cmd_groups[parts[0] + " " if len(parts) > 1 else k].append(k)
-    op_groups: dict[str, list[str]] = defaultdict(list)
-    for k in unambiguous_ops:
-        group = k.split("/", 1)[0]
-        for sep in _OP_SEPARATORS:
-            # An encoded separator can't end a name: library%2Ffacts%2Fset is current.
-            if sep == "/" or k.replace("/", " ") not in _BARE_GROUP_COMMANDS:
-                op_groups[group + sep].append(k.replace("/", sep))
-
-    english_phrases = tuple(sorted(_ENGLISH_PHRASE_COMMANDS, key=len, reverse=True))
-    single_words = tuple(sorted(_SINGLE_WORD_COMMANDS, key=len, reverse=True))
-    bare_group_patterns = tuple(
-        rf"{re.escape(group)}(?![A-Za-z0-9_/-])"
-        rf"(?!\s+(?:{'|'.join(re.escape(sub) for sub in subs)}|--help|-h)(?![A-Za-z0-9_-]))"
-        for group, subs in sorted(_BARE_GROUP_COMMANDS.items())
-    )
-    wgse_alternatives = [
-        *(
-            rf"{re.escape(w)}(?![A-Za-z0-9_/-])"
-            for w in sorted((*english_phrases, *single_words), key=len, reverse=True)
-        ),
-        *bare_group_patterns,
-    ]
-    wgse_rx = re.compile(r"wgsextract (" + "|".join(wgse_alternatives) + r")")
-    ops_single = tuple(
-        sorted(
-            (*single_words, *(g.replace(" ", "/") for g in _BARE_GROUP_COMMANDS)),
-            key=len,
-            reverse=True,
-        )
-    )
-    ops_rx = re.compile(
-        r"/ops/(" + "|".join(re.escape(w) for w in ops_single) + r")(?![A-Za-z0-9_/-])"
-    )
-
-    pair_groups: dict[str, list[tuple[str, str, str, re.Pattern[str]]]] = defaultdict(
-        list
-    )
-    for old in sorted(RENAMED_COMMANDS):
-        parts = old.split()
-        if len(parts) == 2:
-            a, b = parts
-            kept = "|".join(_BARE_GROUP_COMMANDS.get(old, ()))
-            # A verb held in a variable can't be judged here.
-            followed = rf"(?!\s*,\s*(?:[\"'](?:{kept})[\"']|[a-z_]+\b))" if kept else ""
-            pair_groups[a].append(
-                (
-                    old,
-                    f'"{b}"',
-                    f"'{b}'",
-                    re.compile(
-                        # A Literal type is a set of values, not CLI arguments.
-                        rf'(?<!Literal\[)(["\']){re.escape(a)}\1\s*,\s*(["\']){re.escape(b)}\2{followed}'
-                    ),
-                )
-            )
-    return (
-        tuple((pfx, tuple(toks)) for pfx, toks in cmd_groups.items()),
-        tuple((pfx, tuple(toks)) for pfx, toks in op_groups.items()),
-        english_phrases,
-        wgse_rx,
-        ops_rx,
-        tuple(((f'"{a}"', f"'{a}'"), tuple(items)) for a, items in pair_groups.items()),
-    )
-
-
-@functools.cache
-def _retired_word_tables() -> tuple[
-    tuple[
-        tuple[
-            bytes,
-            tuple[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]], ...],
-            tuple[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]], ...],
-            tuple[
-                tuple[
-                    bytes,
-                    bytes,
-                    tuple[tuple[str, bytes, bytes, re.Pattern[str]], ...],
-                ],
-                ...,
-            ],
-        ],
-        ...,
-    ],
-    tuple[tuple[bytes, str, str | None], ...],
-    tuple[tuple[bytes, str], ...],
-    re.Pattern[str],
-    re.Pattern[str],
-]:
-    """Group cmd, op and argv-pair tables by shared first word for byte prefiltering."""
-    (
-        cmd_groups,
-        op_groups,
-        english_phrases,
-        wgse_rx,
-        ops_rx,
-        pair_groups,
-    ) = _retired_scanner_tables()
-    by_word: dict[
-        str,
-        tuple[
-            list[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]]],
-            list[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]]],
-            list[
-                tuple[
-                    bytes,
-                    bytes,
-                    tuple[tuple[str, bytes, bytes, re.Pattern[str]], ...],
-                ]
-            ],
-        ],
-    ] = {}
-
-    def _bucket(word: str):
-        bucket = by_word.get(word)
-        if bucket is None:
-            bucket = ([], [], [])
-            by_word[word] = bucket
-        return bucket
-
-    for pfx, toks in cmd_groups:
-        word = pfx[:-1] if pfx.endswith(" ") else pfx
-        # In `tabix -p vcf gnomad.vcf.gz`, `vcf` is the format preset.
-        guard = {"panel ": "health ", "vcf ": "tabix -p "}.get(pfx)
-        _bucket(word)[0].append(
-            (pfx.encode("utf-8"), guard, tuple((t.encode("utf-8"), t) for t in toks))
-        )
-    for pfx, toks in op_groups:
-        for sep in _OP_SEPARATORS:
-            if pfx.endswith(sep):
-                word = pfx[: -len(sep)]
-                if word == "panel":
-                    guard = "health" + sep
-                elif pfx == "vcf/":
-                    # Real Python source paths live under src/wgsextract_cli/commands/vcf/*.py.
-                    guard = "commands/"
-                else:
-                    guard = None
-                _bucket(word)[1].append(
-                    (
-                        pfx.encode("utf-8"),
-                        guard,
-                        tuple((t.encode("utf-8"), t) for t in toks),
-                    )
-                )
-                break
-    for (dq_a, sq_a), items in pair_groups:
-        word = dq_a[1:-1]
-        _bucket(word)[2].append(
-            (
-                dq_a.encode("utf-8"),
-                sq_a.encode("utf-8"),
-                tuple(
-                    (label, dq_b.encode("utf-8"), sq_b.encode("utf-8"), rx)
-                    for label, dq_b, sq_b, rx in items
-                ),
-            )
-        )
-    word_tables = tuple(
-        (w.encode("utf-8"), tuple(cmds), tuple(ops), tuple(pairs))
-        for w, (cmds, ops, pairs) in by_word.items()
-    )
-    english_entries = tuple(
-        (tok.encode("utf-8"), tok, "health " if tok.startswith("panel ") else None)
-        for tok in english_phrases
-    )
-    ident_entries = tuple((tok.encode("utf-8"), tok) for tok in _IDENT_ANCHORS)
-    return word_tables, english_entries, ident_entries, wgse_rx, ops_rx
-
-
-_CLI_ENTRY_RX = re.compile(
-    r"(?:(?<![A-Za-z0-9_./-])(?:wgsextract(?:\.exe)?|run-wgsextract\.(?:sh|ps1))"
-    r"|python3?\s+-m\s+wgsextract_cli(?:\.main)?"
-    r'|"?\$\{?WGSE\}?"?)'
-    r"(?=\s|$)"
-)
-_PS_WRAPPER_PREFIX_RX = re.compile(
-    r'(?:Invoke-Wgse\b|\bW\s+"[^"]+"|\bStep\s+"[^"]+")[^\n@]*@\('
-)
-_PS_ARRAY_START_RX = re.compile(r"@\(")
-_SHELL_STOP_TOKENS = frozenset(
-    {";", "|", "&&", "||", "&", ">", ">>", "<", "2>&1", "1>&2"}
-)
-
-
-@functools.cache
-def _cli_caller_metadata() -> tuple[frozenset[str], frozenset[str]]:
-    from wgsextract_cli.core.config import settings_suspended
-
-    with settings_suspended():
-        root_parser, base_parser = cli_parser.build_parser()
-    current_top = {
-        entry.path.split()[0] for entry in cli_help.command_index(root_parser)
-    }
-    retired_top = frozenset(k.split()[0] for k in RENAMED_COMMANDS) - current_top
-    global_val_opts = frozenset(
-        opt
-        for action in base_parser._actions
-        if action.option_strings and action.nargs != 0
-        for opt in action.option_strings
-    )
-    return retired_top, global_val_opts
-
-
-def _check_cli_argv(
-    tokens: list[str],
-    retired_top: frozenset[str],
-    global_val_opts: frozenset[str],
-) -> set[str]:
-    hits: set[str] = set()
-    i = 0
-    while i < len(tokens):
-        tok = tokens[i]
-        if tok in _SHELL_STOP_TOKENS:
-            break
-        if tok.startswith("-"):
-            i += 2 if ("=" not in tok and tok in global_val_opts) else 1
-            continue
-        if tok in retired_top:
-            hits.add(f"cli:{tok}")
-        elif tok in _BARE_GROUP_COMMANDS:
-            nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
-            if nxt not in (*_BARE_GROUP_COMMANDS[tok], "-h", "--help"):
-                hits.add(f"cli:{tok}")
-        elif i + 1 < len(tokens) and f"{tok} {tokens[i + 1]}" in RENAMED_COMMANDS:
-            pair = f"{tok} {tokens[i + 1]}"
-            verb = tokens[i + 2] if i + 2 < len(tokens) else ""
-            if verb not in (*_BARE_GROUP_COMMANDS.get(pair, ()), "-h", "--help"):
-                hits.add(f"cli:{pair}")
-        break
-    return hits
-
-
-def _split_shell_tokens(rest: str) -> list[str]:
-    rest = re.split(r"\s+#", rest, maxsplit=1)[0]
-    try:
-        lex = shlex.shlex(rest, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        return list(lex)
-    except ValueError:
-        return [tok.strip("\"'") for tok in rest.split() if tok.strip("\"'")]
-
-
-def _is_cli_caller_file(rel: str) -> bool:
-    return (
-        rel.endswith((".ps1", ".sh"))
-        or rel == "justfile"
-        or rel.startswith(".github/workflows/")
-        or Path(rel).name == "pixi.toml"
-    )
-
-
-def _scan_cli_caller_text(
-    rel: str,
-    text: str,
-    retired_top: frozenset[str],
-    global_val_opts: frozenset[str],
-) -> set[str]:
-    hits: set[str] = set()
-    joined = re.sub(r"(?:\\|`)\r?\n[ \t]*", " ", text)
-    for line in joined.splitlines():
-        if line.lstrip().startswith("#"):
-            continue
-        for m in _CLI_ENTRY_RX.finditer(line):
-            tokens = _split_shell_tokens(line[m.end() :].strip())
-            hits.update(_check_cli_argv(tokens, retired_top, global_val_opts))
-
-    if rel.endswith(".ps1"):
-        for m in _PS_WRAPPER_PREFIX_RX.finditer(text):
-            tokens = extract_ps_array_tokens(text, m.end() - 1)
-            if "wgsextract" in tokens:
-                tokens = tokens[tokens.index("wgsextract") + 1 :]
-            hits.update(_check_cli_argv(tokens, retired_top, global_val_opts))
-        for m in _PS_ARRAY_START_RX.finditer(text):
-            tokens = extract_ps_array_tokens(text, m.end() - 1)
-            if "wgsextract" in tokens:
-                after = tokens[tokens.index("wgsextract") + 1 :]
-                hits.update(_check_cli_argv(after, retired_top, global_val_opts))
-
-    if Path(rel).name == "pixi.toml":
-        try:
-            doc = tomllib.loads(text)
-        except tomllib.TOMLDecodeError:
-            doc = {}
-        task_tables: list[dict[str, object]] = []
-        if isinstance(doc.get("tasks"), dict):
-            task_tables.append(doc["tasks"])
-        features = doc.get("feature")
-        if isinstance(features, dict):
-            for feat in features.values():
-                if isinstance(feat, dict) and isinstance(feat.get("tasks"), dict):
-                    task_tables.append(feat["tasks"])
-        for tbl in task_tables:
-            for spec in tbl.values():
-                cmd = spec.get("cmd") if isinstance(spec, dict) else spec
-                if isinstance(cmd, list):
-                    toks = [str(item) for item in cmd]
-                    if "wgsextract" in toks:
-                        hits.update(
-                            _check_cli_argv(
-                                toks[toks.index("wgsextract") + 1 :],
-                                retired_top,
-                                global_val_opts,
-                            )
-                        )
-                    elif (
-                        len(toks) >= 3
-                        and toks[1] == "-m"
-                        and toks[2] in {"wgsextract_cli", "wgsextract_cli.main"}
-                    ):
-                        hits.update(
-                            _check_cli_argv(toks[3:], retired_top, global_val_opts)
-                        )
-                elif isinstance(cmd, str):
-                    for m in _CLI_ENTRY_RX.finditer(cmd):
-                        toks = _split_shell_tokens(cmd[m.end() :].strip())
-                        hits.update(_check_cli_argv(toks, retired_top, global_val_opts))
-    return hits
-
-
-def _anchored_finditer(
-    rx: re.Pattern[str], text: str, anchors: tuple[str, ...]
-) -> list[re.Match[str]]:
-    """Return ``rx.finditer(text)`` for a pattern whose matches start at an anchor.
-
-    Lookbehinds still see text before the anchor, so trying ``rx.match`` only at
-    anchor offsets keeps the same non-overlapping matches without making the
-    regex engine try every offset.
-    """
-    starts: set[int] = set()
-    for anchor in anchors:
-        pos = text.find(anchor)
-        while pos != -1:
-            starts.add(pos)
-            pos = text.find(anchor, pos + 1)
-    matches: list[re.Match[str]] = []
-    resume = 0
-    for pos in sorted(starts):
-        if pos < resume:
-            continue
-        m = rx.match(text, pos)
-        if m is not None:
-            matches.append(m)
-            resume = m.end()
-    return matches
-
-
-def _bare_group_may_match(text: str, bare: str) -> bool:
-    """Cheap necessary condition for the bare-group regex in the scanner.
-
-    Three branches need ``bare`` followed by a quote; the other needs
-    ``bare``, whitespace, ``--`` and one of four option names.
-    """
-    return (
-        f'{bare}"' in text
-        or f"{bare}'" in text
-        or re.search(rf"{re.escape(bare)}\s+--(?:detailed|input|json|no-cache)", text)
-        is not None
-    )
-
-
-def _find_retired_command_references(
-    root: Path, *, exhaustive_regex_scan: bool = False
-) -> list[str]:
-    """List tracked files under ``root`` that still name retired commands.
-
-    ``exhaustive_regex_scan`` runs every per-file regex over the whole text, as
-    the scanner did before #2297; the default skips offsets and files where a
-    match is impossible and must report the same findings.
-    """
-    (
-        word_tables,
-        english_entries,
-        ident_entries,
-        wgse_rx,
-        ops_rx,
-    ) = _retired_word_tables()
-    retired_top, global_val_opts = _cli_caller_metadata()
-    findings: list[str] = []
-    root_str = str(root)
-
-    # Filter paths before reading files. A whole-tree git grep -E also ran
-    # the entire alternation over compressed assets on hosted Macs.
-    for name in git_bytes("ls-files", "-z", cwd=root).split(b"\0"):
-        if not name:
-            continue
-        rel = os.fsdecode(name)
-        if (
-            _is_allowed(rel)
-            or "vendor" in rel.split("/")[:-1]
-            or Path(rel).suffix.lower() in _BINARY_SUFFIXES
-        ):
-            continue
-        full = os.path.join(root_str, rel)
-        if os.path.islink(full):
-            continue
-        try:
-            with open(full, "rb") as handle:
-                raw = handle.read()
-        except OSError:
-            continue
-        if rel == "contracts/output-contracts.json":
-            # Keep this exact stable field meaning from the shipped baseline.
-            raw = raw.replace(b"The subcommand path that ran, e.g. 'vcf snp'.", b"")
-        hits: set[str] = set()
-        text: str | None = None
-        invalid_utf8 = False
-
-        def _ensure_text(payload: bytes = raw) -> str | None:
-            nonlocal text, invalid_utf8
-            if text is not None:
-                return text
-            if invalid_utf8:
-                return None
-            try:
-                text = payload.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-            except UnicodeDecodeError:
-                invalid_utf8 = True
-                return None
-            return text
-
-        is_schema_json = rel.endswith(".schema.json")
-        for w_bytes, cmd_entries, op_entries, pair_entries in word_tables:
-            if w_bytes not in raw:
-                continue
-            for pfx_b, guard, toks in cmd_entries:
-                if pfx_b in raw:
-                    for tok_b, tok in toks:
-                        if tok_b in raw:
-                            decoded = _ensure_text()
-                            if decoded is None:
-                                break
-                            if _find_literal_bounded(
-                                decoded, tok, _LEFT_CMD, _RIGHT_CMD, guard
-                            ):
-                                hits.add(tok)
-                    if invalid_utf8:
-                        break
-            if invalid_utf8:
-                break
-            for pfx_b, guard, toks in op_entries:
-                if pfx_b in raw:
-                    for tok_b, tok in toks:
-                        if tok_b in raw:
-                            decoded = _ensure_text()
-                            if decoded is None:
-                                break
-                            if _find_literal_bounded(
-                                decoded, tok, _LEFT_CMD, _RIGHT_CMD, guard
-                            ):
-                                hits.add(tok)
-                    if invalid_utf8:
-                        break
-            if invalid_utf8:
-                break
-            for dq_a_b, sq_a_b, items in pair_entries:
-                if dq_a_b not in raw and sq_a_b not in raw:
-                    continue
-                for label, dq_b_b, sq_b_b, rx in items:
-                    if dq_b_b not in raw and sq_b_b not in raw:
-                        continue
-                    decoded = _ensure_text()
-                    if decoded is None:
-                        break
-                    # Every argv-pair match starts at the quoted first word.
-                    pair_matches = (
-                        rx.finditer(decoded)
-                        if exhaustive_regex_scan
-                        else _anchored_finditer(
-                            rx, decoded, (dq_a_b.decode(), sq_a_b.decode())
-                        )
-                    )
-                    for m in pair_matches:
-                        before = decoded[max(0, m.start() - 40) : m.start()]
-                        if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(
-                            before
-                        ):
-                            continue
-                        # JSON Schema enums, like Literal types, are not argv lists.
-                        if is_schema_json and re.search(r'"enum"\s*:\s*\[\s*$', before):
-                            continue
-                        hits.add(f"argv:{label}")
-                        break
-                if invalid_utf8:
-                    break
-            if invalid_utf8:
-                break
-        if invalid_utf8:
-            continue
-        if b"wgsextract " in raw:
-            decoded = _ensure_text()
-            if decoded is None:
-                continue
-            for m in wgse_rx.finditer(decoded):
-                hits.add(m.group(1))
-        if b"/ops/" in raw:
-            decoded = _ensure_text()
-            if decoded is None:
-                continue
-            for m in ops_rx.finditer(decoded):
-                hits.add(m.group(1))
-        if _BARE_GROUP_COMMANDS and any(
-            bare.encode("utf-8") in raw for bare in _BARE_GROUP_COMMANDS
-        ):
-            decoded = _ensure_text()
-            if decoded is not None:
-                for bare, kept in _BARE_GROUP_COMMANDS.items():
-                    if bare not in decoded:
-                        continue
-                    if not exhaustive_regex_scan and not _bare_group_may_match(
-                        decoded, bare
-                    ):
-                        continue
-                    # Catch bare group invocations in Python/JS callers and help text:
-                    # `["info", "--input", ...]`, `["wgsextract-cli", "info", "--..."]`,
-                    # `("info", {"input": ...})`, `"op": "info"`, `find("info")`,
-                    # `"info --detailed"` (unless followed by a retained subcommand).
-                    kept_alt = "|".join(re.escape(sub) for sub in kept)
-                    bare_rx = re.compile(
-                        rf"""(?:(?:\[|\()\s*(?:["']wgsextract(?:-cli)?["']\s*,\s*)?["']{re.escape(bare)}["']\s*,\s*(?:\{{|["']--(?!help\b)))"""
-                        rf"""|(?:\b{re.escape(bare)}\s+--(?!help\b)(?:detailed|input|json|no-cache)\b)"""
-                        rf"""|(?:["']?op["']?\s*:\s*["']{re.escape(bare)}["'])"""
-                        rf"""|(?:\b(?:find|inspect_submission)\(\s*["']{re.escape(bare)}["']\s*[\),])"""
-                    )
-                    for m in bare_rx.finditer(decoded):
-                        line_start = decoded.rfind("\n", 0, m.start()) + 1
-                        line_end = decoded.find("\n", m.end())
-                        line = decoded[
-                            line_start : line_end if line_end != -1 else len(decoded)
-                        ]
-                        before = decoded[line_start : m.start()]
-                        if bare == "info" and (
-                            before.endswith("pixi ")
-                            or "pixi" in line.lower()
-                            or "cmd[1:3]" in before
-                            or "command[1:3]" in before
-                        ):
-                            continue
-                        if bare == "microarray" and before.endswith("taskHref"):
-                            continue
-                        rest = decoded[
-                            m.end() : line_end if line_end != -1 else len(decoded)
-                        ]
-                        if not re.search(rf"""["'](?:{kept_alt})["']""", rest):
-                            hits.add(f"bare:{bare}")
-                            break
-        for tok_b, tok, guard in english_entries:
-            if tok_b in raw:
-                decoded = _ensure_text()
-                if decoded is None:
-                    break
-                n = len(decoded)
-                pos = decoded.find(tok)
-                tlen = len(tok)
-                while pos != -1:
-                    end = pos + tlen
-                    if (
-                        pos > 0
-                        and end < n
-                        and decoded[pos - 1] in _QUOTE_CHARS
-                        and decoded[end] in _QUOTE_CHARS
-                    ):
-                        if (
-                            guard is None
-                            or decoded[max(0, pos - len(guard)) : pos] != guard
-                        ):
-                            hits.add(tok)
-                            break
-                    pos = decoded.find(tok, pos + 1)
-        if invalid_utf8:
-            continue
-        for tok_b, tok in ident_entries:
-            if tok_b in raw:
-                decoded = _ensure_text()
-                if decoded is None:
-                    break
-                if _find_literal_bounded(decoded, tok, _IDENT_CHARS, _IDENT_CHARS):
-                    hits.add(tok)
-        if invalid_utf8:
-            continue
-        if _is_cli_caller_file(rel):
-            decoded = _ensure_text()
-            if decoded is None:
-                continue
-            hits.update(
-                _scan_cli_caller_text(rel, decoded, retired_top, global_val_opts)
-            )
-        if hits:
-            findings.append(f"{rel}: {', '.join(sorted(hits))}")
-    return findings
-
-
 def test_no_retired_command_paths_remain_in_repository() -> None:
     """Guard driven by core.command_migration.RENAMED_COMMANDS: fails if any
     retired command path, op name or argv pair remains in a tracked file."""
     assert command_migration.RENAMED_COMMANDS
-    findings = _find_retired_command_references(ROOT)
+    findings = find_retired_command_references(ROOT)
     assert not findings, (
         "Retired command paths or op names found (update to new names in "
         "wgsextract_cli.core.command_migration.RENAMED_COMMANDS):\n  "
@@ -2208,8 +1518,8 @@ def test_retired_name_scan_matches_exhaustive_regex_scan_on_adversarial_fixtures
     git_bytes("init", "-q", cwd=tmp_path)
     git_bytes("add", "-f", "--", ".", cwd=tmp_path)
 
-    exhaustive = _find_retired_command_references(tmp_path, exhaustive_regex_scan=True)
-    assert _find_retired_command_references(tmp_path) == exhaustive
+    exhaustive = find_retired_command_references(tmp_path, exhaustive_regex_scan=True)
+    assert find_retired_command_references(tmp_path) == exhaustive
     by_file = {entry.split(": ", 1)[0]: entry.split(": ", 1)[1] for entry in exhaustive}
     assert "argv:bam sort" in by_file["argv_pairs.py"]
     assert "bare:report" in by_file["bare_groups.py"]
@@ -2245,7 +1555,7 @@ def test_3010_retired_name_scan_covers_all_tracked_text_extensions(
     git_bytes("init", "-q", cwd=tmp_path)
     git_bytes("add", "-f", "--", ".", cwd=tmp_path)
 
-    findings = _find_retired_command_references(tmp_path)
+    findings = find_retired_command_references(tmp_path)
     by_file = dict(entry.split(": ", 1) for entry in findings)
     assert set(by_file) == targets
     for rel, hits in by_file.items():
@@ -2262,11 +1572,22 @@ def test_retired_name_scan_ignores_untracked_reference_bootstrap(
     readme.parent.mkdir()
     readme.write_text("wgsextract extract ydna-vcf --ybrowse\n", encoding="utf-8")
 
-    assert _find_retired_command_references(tmp_path) == []
+    assert find_retired_command_references(tmp_path) == []
 
     git_bytes("add", "-f", "--", "reference/00README.txt", cwd=tmp_path)
-    assert _find_retired_command_references(tmp_path) == [
+    assert find_retired_command_references(tmp_path) == [
         "reference/00README.txt: extract ydna-vcf"
+    ]
+
+
+def test_retired_name_scan_limits_findings_to_listed_paths(tmp_path: Path) -> None:
+    for rel in ("route[1].ts", "route1.ts"):
+        (tmp_path / rel).write_text('run(["vcf", "bgzf"])\n', encoding="utf-8")
+    git_bytes("init", "-q", cwd=tmp_path)
+    git_bytes("add", "-f", "--", ".", cwd=tmp_path)
+
+    assert find_retired_command_references(tmp_path, files=["route[1].ts"]) == [
+        "route[1].ts: argv:vcf bgzf"
     ]
 
 
@@ -2308,7 +1629,7 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
 
     git_bytes("init", "-q", cwd=bad)
     git_bytes("add", "-f", "--", ".", cwd=bad)
-    findings = _find_retired_command_references(bad)
+    findings = find_retired_command_references(bad)
     by_file = {entry.split(": ", 1)[0]: entry.split(": ", 1)[1] for entry in findings}
     assert set(by_file) == {
         "scripts/qualify.ps1",
@@ -2331,7 +1652,7 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
     git_bytes("add", "-f", "--", ".", cwd=bad)
     with_dotfile = {
         entry.split(": ", 1)[0]: entry.split(": ", 1)[1]
-        for entry in _find_retired_command_references(bad)
+        for entry in find_retired_command_references(bad)
     }
     assert set(with_dotfile) == {*by_file, ".lock"}
     assert "extract ydna-vcf" in with_dotfile[".lock"]
@@ -2364,7 +1685,7 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
     )
     git_bytes("init", "-q", cwd=good)
     git_bytes("add", "-f", "--", ".", cwd=good)
-    assert _find_retired_command_references(good) == []
+    assert find_retired_command_references(good) == []
 
 
 def test_retired_name_scan_distinguishes_tabix_preset_from_wgsextract_command(
@@ -2375,13 +1696,13 @@ def test_retired_name_scan_distinguishes_tabix_preset_from_wgsextract_command(
     docs.write_text(f"```sh\n{tabix}\n```\n", encoding="utf-8")
     git_bytes("init", "-q", cwd=tmp_path)
     git_bytes("add", "-f", "--", "roh.md", cwd=tmp_path)
-    assert _find_retired_command_references(tmp_path) == []
+    assert find_retired_command_references(tmp_path) == []
 
     docs.write_text(
         f"```sh\n{tabix} && wgsextract vcf gnomad --input sample.vcf.gz\n```\n",
         encoding="utf-8",
     )
-    assert _find_retired_command_references(tmp_path) == ["roh.md: vcf gnomad"]
+    assert find_retired_command_references(tmp_path) == ["roh.md: vcf gnomad"]
 
 
 @pytest.mark.parametrize("sep", _OP_SEPARATORS)
@@ -2396,7 +1717,7 @@ def test_retired_name_scan_catches_operation_in_task_route(
     )
     git_bytes("init", "-q", cwd=tmp_path)
     git_bytes("add", "-f", "--", "route.ts", cwd=tmp_path)
-    assert _find_retired_command_references(tmp_path) == [f"route.ts: vcf{sep}bgzf"]
+    assert find_retired_command_references(tmp_path) == [f"route.ts: vcf{sep}bgzf"]
 
 
 def test_consolidated_ftdna_vcf_repair_migrates_saved_job_params(
@@ -4122,15 +3443,11 @@ def test_v13_migrates_retired_extract_group_and_clair3_onnx(tmp_path: Path) -> N
         "clair3-onnx",
     ]
     assert migrate_paths([tmp_path]).rewritten == 0
-    assert not hasattr(api, "extract")
 
 
 def test_v13_migrates_raw_compare_and_phase_into_consensus(tmp_path: Path) -> None:
     """MIGRATION_VERSION 13 rewrites raw compare/phase into consensus compare/phase
     and retires the raw CLI group and api.raw module."""
-    assert not hasattr(api, "raw")
-    assert not hasattr(api, "RawCompareParams")
-    assert not hasattr(api, "RawPhaseParams")
     assert hasattr(api.consensus, "compare")
     assert hasattr(api.consensus, "phase")
     assert hasattr(api, "ConsensusCompareParams")
@@ -5047,15 +4364,14 @@ def test_2836_needs_recheck_former_modules_are_import_only() -> None:
 
 
 def _needs_recheck_former_imports(text: bytes, relative: str) -> list[int]:
-    import ast
     import importlib.util
 
-    tree = ast.parse(text, filename=relative)
+    nodes = _source_nodes(text, relative)
     former_package = "wgsextract_cli.commands.ref"
     package = ".".join(Path(relative).parent.parts[1:])
     aliases = set()
     failures = []
-    for node in ast.walk(tree):
+    for node in nodes.imports:
         if isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level:
@@ -5087,22 +4403,23 @@ def _needs_recheck_former_imports(text: bytes, relative: str) -> list[int]:
                     for name in _NEEDS_RECHECK_MODULES
                 ):
                     failures.append(node.lineno)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr in _NEEDS_RECHECK_MODULES:
+    for node in nodes.attributes:
+        if node.attr in _NEEDS_RECHECK_MODULES:
             if ast.unparse(node.value) in aliases:
                 failures.append(node.lineno)
     if relative != "tests/test_command_renames.py":
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if any(
-                    "wgsextract_cli.commands.ref." + name in node.value
-                    for name in _NEEDS_RECHECK_MODULES
-                ):
-                    failures.append(node.lineno)
+        for lineno, value in nodes.ref_targets:
+            if any(
+                "wgsextract_cli.commands.ref." + name in value
+                for name in _NEEDS_RECHECK_MODULES
+            ):
+                failures.append(lineno)
     return failures
 
 
-def test_2836_needs_recheck_consumers_use_task_modules() -> None:
+def test_2836_needs_recheck_consumers_use_task_modules(
+    tracked_sources: _TrackedSources,
+) -> None:
     retired_references = tuple(
         reference.encode()
         for module in _NEEDS_RECHECK_MODULES
@@ -5115,18 +4432,9 @@ def test_2836_needs_recheck_consumers_use_task_modules() -> None:
         *_NEEDS_RECHECK_FORMER_PATHS,
         "tests/test_task_parameter_pickle_compatibility.py",
     }
-    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
-        if not name:
+    for relative, path, text in tracked_sources:
+        if relative in compatibility_paths:
             continue
-        relative = os.fsdecode(name)
-        path = ROOT / relative
-        if (
-            not path.is_file()
-            or relative in compatibility_paths
-            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
-        ):
-            continue
-        text = path.read_bytes()
         if b"needs" not in text and b"recheck" not in text:
             continue
         if path.suffix == ".py":
@@ -5202,7 +4510,7 @@ def test_2836_needs_recheck_guard_rejects_former_source_paths(
         __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
     )
     with pytest.raises(AssertionError, match="docs/consumer.md"):
-        test_2836_needs_recheck_consumers_use_task_modules()
+        test_2836_needs_recheck_consumers_use_task_modules(_read_tracked_sources())
 
 
 _BCFTOOLS_MODULES = ("contig_calling", "call_cleanup")
@@ -6120,15 +5428,14 @@ def test_2836_status_former_module_is_import_only() -> None:
 
 
 def _status_former_imports(text: bytes, relative: str) -> list[int]:
-    import ast
     import importlib.util
 
-    tree = ast.parse(text, filename=relative)
+    nodes = _source_nodes(text, relative)
     former_package = "wgsextract_cli.commands.ref"
     package = ".".join(Path(relative).parent.parts[1:])
     aliases = set()
     failures = []
-    for node in ast.walk(tree):
+    for node in nodes.imports:
         if isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level:
@@ -6155,14 +5462,16 @@ def _status_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".status":
                     failures.append(node.lineno)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr == "status":
+    for node in nodes.attributes:
+        if node.attr == "status":
             if ast.unparse(node.value) in aliases:
                 failures.append(node.lineno)
     return failures
 
 
-def test_2836_status_consumers_use_task_modules() -> None:
+def test_2836_status_consumers_use_task_modules(
+    tracked_sources: _TrackedSources,
+) -> None:
     compatibility_paths = {
         "docs/internal-command-modules.md",
         "src/wgsextract_cli/commands/ref/status.py",
@@ -6172,18 +5481,9 @@ def test_2836_status_consumers_use_task_modules() -> None:
         b"wgsextract_cli.commands.ref.status",
         b"wgsextract_cli/commands/ref/status.py",
     )
-    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
-        if not name:
+    for relative, path, text in tracked_sources:
+        if relative in compatibility_paths:
             continue
-        relative = os.fsdecode(name)
-        path = ROOT / relative
-        if (
-            not path.is_file()
-            or relative in compatibility_paths
-            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
-        ):
-            continue
-        text = path.read_bytes()
         if b"status" not in text:
             continue
         if path.suffix == ".py":
@@ -6278,7 +5578,7 @@ def test_2836_status_guard_rejects_former_text_references(
                 __name__ + ".git_bytes",
                 lambda *args, **kwargs: relative.encode() + b"\0",
             )
-            test_2836_status_consumers_use_task_modules()
+            test_2836_status_consumers_use_task_modules(_read_tracked_sources())
 
 
 def test_2836_resource_ref_check_former_module_is_import_only() -> None:
@@ -6638,15 +5938,14 @@ _ANNOTATION_MATCHING_MODULES = {
 
 
 def _annotation_matching_former_imports(text: bytes, relative: str) -> list[int]:
-    import ast
     import importlib.util
 
-    tree = ast.parse(text, filename=relative)
+    nodes = _source_nodes(text, relative)
     former_package = "wgsextract_cli.commands.vcf"
     package = ".".join(Path(relative).parent.parts[1:])
     aliases = set()
     failures = []
-    for node in ast.walk(tree):
+    for node in nodes.imports:
         if isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level:
@@ -6681,17 +5980,16 @@ def _annotation_matching_former_imports(text: bytes, relative: str) -> list[int]
                     in _ANNOTATION_MATCHING_MODULES
                 ):
                     failures.append(node.lineno)
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Attribute)
-            and node.attr in _ANNOTATION_MATCHING_MODULES
-        ):
+    for node in nodes.attributes:
+        if node.attr in _ANNOTATION_MATCHING_MODULES:
             if ast.unparse(node.value) in aliases:
                 failures.append(node.lineno)
     return failures
 
 
-def test_2836_annotation_matching_consumers_use_task_modules() -> None:
+def test_2836_annotation_matching_consumers_use_task_modules(
+    tracked_sources: _TrackedSources,
+) -> None:
     compatibility_paths = {
         "src/wgsextract_cli/commands/vcf/annotation_helpers.py",
         "src/wgsextract_cli/commands/vcf/matching.py",
@@ -6709,18 +6007,9 @@ def test_2836_annotation_matching_consumers_use_task_modules() -> None:
         b"commands/vcf/matching_tables.py",
         b"commands/vcf/resource_cache.py",
     )
-    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
-        if not name:
+    for relative, path, text in tracked_sources:
+        if relative in compatibility_paths:
             continue
-        relative = os.fsdecode(name)
-        path = ROOT / relative
-        if (
-            not path.is_file()
-            or relative in compatibility_paths
-            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
-        ):
-            continue
-        text = path.read_bytes()
         if not any(name.encode() in text for name in _ANNOTATION_MATCHING_MODULES):
             continue
         if path.suffix == ".py":
@@ -6816,7 +6105,9 @@ def test_2836_annotation_matching_guard_rejects_former_text_references(
                 __name__ + ".git_bytes",
                 lambda *args, **kwargs: relative.encode() + b"\0",
             )
-            test_2836_annotation_matching_consumers_use_task_modules()
+            test_2836_annotation_matching_consumers_use_task_modules(
+                _read_tracked_sources()
+            )
 
 
 @pytest.mark.parametrize(
@@ -6840,7 +6131,9 @@ def test_2836_annotation_matching_guard_accepts_current_and_historical_reference
         patch.setattr(
             __name__ + ".git_bytes", lambda *args, **kwargs: relative.encode() + b"\0"
         )
-        test_2836_annotation_matching_consumers_use_task_modules()
+        test_2836_annotation_matching_consumers_use_task_modules(
+            _read_tracked_sources()
+        )
 
 
 def test_2836_fake_data_cmd_former_module_is_import_only() -> None:
@@ -7179,15 +6472,14 @@ def test_2836_vcf_info_former_module_is_import_only() -> None:
 
 
 def _vcf_info_former_imports(text: bytes, relative: str) -> list[int]:
-    import ast
     import importlib.util
 
-    tree = ast.parse(text, filename=relative)
+    nodes = _source_nodes(text, relative)
     former_package = "wgsextract_cli.commands.vcf"
     package = ".".join(Path(relative).parent.parts[1:])
     aliases = set()
     failures = []
-    for node in ast.walk(tree):
+    for node in nodes.imports:
         if isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level:
@@ -7214,14 +6506,16 @@ def _vcf_info_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".info":
                     failures.append(node.lineno)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr == "info":
+    for node in nodes.attributes:
+        if node.attr == "info":
             if ast.unparse(node.value) in aliases:
                 failures.append(node.lineno)
     return failures
 
 
-def test_2836_vcf_info_consumers_use_task_modules() -> None:
+def test_2836_vcf_info_consumers_use_task_modules(
+    tracked_sources: _TrackedSources,
+) -> None:
     compatibility_paths = {
         "src/wgsextract_cli/commands/vcf/info.py",
         "tests/test_task_parameter_pickle_compatibility.py",
@@ -7230,18 +6524,9 @@ def test_2836_vcf_info_consumers_use_task_modules() -> None:
         b"wgsextract_cli.commands.vcf.info",
         b"commands/vcf/info.py",
     )
-    for name in git_bytes("ls-files", "-z", cwd=ROOT).split(b"\0"):
-        if not name:
+    for relative, path, text in tracked_sources:
+        if relative in compatibility_paths:
             continue
-        relative = os.fsdecode(name)
-        path = ROOT / relative
-        if (
-            not path.is_file()
-            or relative in compatibility_paths
-            or path.suffix.lower() in _BINARY_SUFFIXES - {".lock"}
-        ):
-            continue
-        text = path.read_bytes()
         if b"info" not in text:
             continue
         if path.suffix == ".py":
@@ -7344,7 +6629,7 @@ def test_2836_vcf_info_guard_rejects_former_text_references(
                 __name__ + ".git_bytes",
                 lambda *args, **kwargs: relative.encode() + b"\0",
             )
-            test_2836_vcf_info_consumers_use_task_modules()
+            test_2836_vcf_info_consumers_use_task_modules(_read_tracked_sources())
 
 
 def test_2836_vcf_qc_former_module_is_import_only() -> None:

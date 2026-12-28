@@ -30,6 +30,7 @@ import importlib.util
 import json
 import os
 import random
+import shutil
 import signal
 import subprocess
 import sys
@@ -78,8 +79,8 @@ SAMPLE: dict[str, tuple[str, ...]] = {
 }
 MUTANTS_PER_MODULE = 10
 SEED = 2297
-# Repository scans that mutated scanners leave behind; removed after a run.
-REPO_SCANS = ROOT / "out" / "test-fixtures" / "repo-scan"
+# Mutated scanners must not store results in the cache that worktrees share.
+MUTANT_CACHE = ROOT / "out" / "mutation-cache"
 
 _FLIPPED_COMPARISONS: dict[type[ast.cmpop], type[ast.cmpop]] = {
     ast.Eq: ast.NotEq,
@@ -327,7 +328,9 @@ def run_tests(
     tests: list[str], timeout: float, *, allow_collection_errors: bool = False
 ) -> tuple[bool, float]:
     """Whether the tests pass, and how long they took."""
-    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    environment = dict(
+        os.environ, PYTHONDONTWRITEBYTECODE="1", XDG_CACHE_HOME=str(MUTANT_CACHE)
+    )
     command = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider"]
     if allow_collection_errors:
         # Turn mutant-broken imports during collection into rc 1 (a kill),
@@ -462,18 +465,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.module
         else SAMPLE
     )
-    scans_before = set(REPO_SCANS.rglob("*")) if REPO_SCANS.is_dir() else set()
     scores = []
     try:
         for module, tests in modules.items():
             scores.append(score(module, list(tests), args.mutants, args.seed))
     finally:
-        for left in sorted(
-            set(REPO_SCANS.rglob("*")) - scans_before if REPO_SCANS.is_dir() else (),
-            reverse=True,
-        ):
-            if left.is_file():
-                left.unlink()
+        shutil.rmtree(MUTANT_CACHE, ignore_errors=True)
     print(f"{'module':<52} killed  rate")
     for result in scores:
         rate = result.killed / len(result.mutants) if result.mutants else 1.0

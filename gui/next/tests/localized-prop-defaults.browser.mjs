@@ -8,7 +8,12 @@ import { startPreview } from "./preview.mjs";
 const catalogue = (locale) =>
   parse(readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8"));
 
-// Each case omits the label or title, so the component supplies its own.
+const diagramText =
+  "title dna dna-note library-prep fragments fragments-note sequencing sequencer sequencer-note basecalling reads reads-note alignment aligned aligned-note variant-calling variants variants-note"
+    .split(" ")
+    .map((name) => `next.ui.routes.sequencing.overview-${name}`);
+
+// Each case omits the label or title, so the component supplies its own. The Learn diagram has only its own text.
 const defaults = {
   "source-field": ["label", ["next.context.madeFrom"]],
   "source-summary": [".guided-source-name > span:first-child", ["next.context.madeFrom"]],
@@ -20,6 +25,7 @@ const defaults = {
     "h2, .job-dialog-actions button:last-child",
     ["next.jobs.reviewDownloadRetry", "next.jobs.allowAnalysisDownload"],
   ],
+  "learn-diagram": ["svg > text", [...diagramText, ...diagramText]],
 };
 
 test("#2785: default labels follow a language change while the component stays open", async (t) => {
@@ -30,6 +36,8 @@ test("#2785: default labels follow a language change while the component stays o
   await page.locator('#app[data-state="ready"]').waitFor();
   await page.evaluate(
     async (fixtureUrl) => {
+      const { ensureCatalogueSection } = await import("/next/src/locale.ts");
+      await ensureCatalogueSection("learn");
       const source = await fetch("/next/src/main.ts").then((response) => response.text());
       const svelteUrl = source.match(/from\s+"([^"]*svelte[^"]*)"/)?.[1];
       if (!svelteUrl) throw new Error("Could not resolve Vite's Svelte module");

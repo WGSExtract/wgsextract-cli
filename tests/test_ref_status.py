@@ -375,8 +375,9 @@ def test_ref_status_reports_every_annotation_vep_cache_and_genome(tmp_path, caps
 
     print_ref_status(status)
     printed = capsys.readouterr().out
-    assert "gnomAD        missing       installed" in printed
-    assert "REVEL         missing       not indexed" in printed
+    rows = [" ".join(line.split()) for line in printed.splitlines()]
+    assert "gnomAD missing installed" in rows
+    assert "REVEL missing not indexed" in rows
     assert "VEP cache: 116_GRCh38" in printed
     assert "aligner index (bwa, bwa-mem2)" in printed
 

@@ -713,7 +713,7 @@ def test_2772_review_regressions_converter_and_custom_mt_trees(tmp_path: Path) -
     # 10. --tree-file overrides a config.toml haplogrep_tree default cleanly.
     from wgsextract_cli.commands.lineage import run_mt_haplogroup
 
-    bad_input = tmp_path / "not_a_bam.txt"
+    bad_input = tmp_path / "not_a_bam.fastq"
     bad_input.write_text("x", encoding="utf-8")
     # Fails on input type (after tree/tree_file validation), NOT on mutual exclusion.
     with pytest.raises(WGSExtractError, match="--input must be a BAM"):

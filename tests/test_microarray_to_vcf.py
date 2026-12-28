@@ -45,9 +45,9 @@ def _reuse_template_ids(packaged_templates: Context) -> Iterator[None]:
         revisions._TEMPLATE_ID_CACHE.reset(token)
 
 
-@pytest.fixture
-def reference(tmp_path: Path) -> Path:
-    fasta = tmp_path / "GRCh37.fa"
+@pytest.fixture(scope="module")
+def reference(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    fasta = tmp_path_factory.mktemp("microarray-vcf-reference") / "GRCh37.fa"
     fasta.write_text(">1\n" + "A" * 100 + "\n>X\n" + "A" * 100 + "\n")
     run_command(["samtools", "faidx", str(fasta)])
     return fasta
@@ -67,9 +67,19 @@ def _raw(tmp_path: Path, text: str, archive: str = "plain") -> Path:
     return path
 
 
-@pytest.mark.parametrize("archive", ["plain", "gzip", "zip"])
 @pytest.mark.parametrize(
-    "vendor", ["23andMe", "AncestryDNA", "MyHeritage", "FTDNA", "Living DNA"]
+    ("vendor", "archive"),
+    [
+        # Archive handling precedes vendor parsing. Exercise every container
+        # with both row layouts, and exercise all five vendor headers.
+        ("23andMe", "plain"),
+        ("AncestryDNA", "plain"),
+        ("AncestryDNA", "gzip"),
+        ("AncestryDNA", "zip"),
+        ("MyHeritage", "gzip"),
+        ("FTDNA", "zip"),
+        ("Living DNA", "plain"),
+    ],
 )
 def test_vendor_archives_normalized_snps_and_conservative_masks(
     tmp_path: Path, reference: Path, archive: str, vendor: str

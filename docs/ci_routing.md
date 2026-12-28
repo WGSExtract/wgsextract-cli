@@ -38,7 +38,8 @@ Drafts run **no validation runner jobs**, including documentation and secret che
 The API-only collaborator Copilot-review requester is the deliberate exception:
 it can request a draft review on `opened`, skips the readiness request when
 Copilot already reviewed the head, and never checks out or executes PR
-code. The default-branch ruleset also reviews owner drafts when they are opened,
+code. Collaborators can also request one on a later draft head with a
+[`/copilot-review` comment](#fast-path-for-collaborators). The default-branch ruleset also reviews owner drafts when they are opened,
 but not later pushes; agents request a fresh draft review after pushing
 (`gh pr edit N --add-reviewer @copilot`) and handle its threads before
 readiness (#1281). Trivial site/docs PRs need one review, not both a separate
@@ -194,6 +195,16 @@ individual PR's overrun.
 
 ## PR check routing
 
+On a ready PR, the four OS test lanes and optional-tool tests wait for the
+same run's selected static checks: changed-file lint and test smells, Ubuntu
+lint and type checks, CI policy, documentation freshness and Pages checks.
+The router can skip checks that don't apply. A failure or cancellation stops
+the test lanes from starting and fails `required` through the summary jobs.
+Rerunning failed jobs also reevaluates their dependent lanes on that same SHA.
+If a static check needs a code fix, expect to see test failures only after
+fixing it. Merge groups still run Ubuntu lint and queue smoke independently;
+they don't run the PR test matrix.
+
 | PR changes | Checks selected (in addition to routing and the secret scan) | Estimated runner-minutes/push |
 |---|---|---|
 | Any draft PR | No validation; API-only review request for eligible collaborators | 0 validation minutes |
@@ -207,6 +218,7 @@ individual PR's overrun.
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
 | App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
+| GUI string catalogues | GUI catalogue and translation lint, Classic and New UI tests, Linux New UI browser tests; English changes also get terminology and Pages source checks | No clean-machine GUI developer setup matrix |
 | Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; changed Python, New UI, desktop app, Go daemon or tool test targets must pass on head and at least one must fail on the parent | ~1 warm for Python replay; longer when New UI install/Chromium runs; no replay on drafts, exemptions or groups |
 
 The `.github/**` lint lane also runs locked, offline zizmor; justify audit-specific inline ignores with a reason, and keep shared exceptions in `.github/zizmor.yml`.
@@ -465,9 +477,11 @@ with `optional-tools-only=true` on the branch instead. This explicit manual
 override skips its normal jobs; default dispatches, PRs and schedules
 retain their existing coverage.
 
-The existing pinned Pixi action installs `dev verifybamid2 freebayes longtr modkit expansionhunter`
-under the separate lockfile-keyed `optional-tools` cache family, seeded only from
-main. Fixtures are synthetic: no reference bootstrap, full genome or sample
+The pinned Pixi action restores `dev` from the shared Linux CLI cache, then
+restores the five tool environments (`verifybamid2 freebayes longtr modkit expansionhunter`)
+from the separate lockfile-keyed `optional-tools` archive. Only `main` saves the
+tool-only archive; all six installs still run against the lockfile. Fixtures are
+synthetic: no reference bootstrap, full genome or sample
 download is needed. Every selected tool must resolve before pytest; every JUnit
 report must contain executed tests and zero skips/errors/failures. With complete
 certification, the Linux x64 attestation covers the same no-skips command and
@@ -709,6 +723,58 @@ st_ctime_ns]` for its verified inputs and hs38 FASTA indexes in
   If that check fails, move the version directory aside and rebuild with
   `just certify-setup --reference`.
 
+#### Batch preflight
+
+Each fix pushed after `ready` reruns the whole routed matrix. Before pushing a
+batch branch or marking its PR ready, commit and run the local preflight (#2292):
+
+```sh
+git fetch origin main
+agent-coord run --label "batch preflight" --cores 8 --mem 5G -- \
+  just preflight --pr-body out/batch/body.md
+```
+
+It compares the commit with its merge base on `origin/main`, using CI's own
+routing. The branch need not be pushed. It needs the `dev` Pixi environment and
+installs the small `lint` one if missing: CI lints and checks types there,
+without pytest, so `pixi run typecheck` can pass on code that CI rejects.
+Without `just`, run `pixi run --no-install -e dev python scripts/ci_preflight.py`.
+App changes also need the host's Node 22 or later and the installed npm
+packages of `gui/app` and `gui/next`.
+
+| Stage | Runs |
+|---|---|
+| `static` | Routing (including missing `CI_POLICY` markers), Ruff, types, workflow lint and security, settings, machine-path and wording checks, output contracts, release-note fragments, test smells, and the site build when routed |
+| `policy` | The routed CI-policy and documentation tests, plus every repository guard, such as the import and fan-out limits |
+| `gui` | When GUI CI would start: app lint and unit tests. The Tools form check against the CLI's options also runs for any CLI change |
+| `browser` | The New UI browser suite, or only its live-daemon test for a daemon-only change, when GUI CI would run it. Needs Chromium: `npx playwright install chromium` in `gui/next` |
+| `bugfix` | The red-green replay, for the bugs that `--pr-body` closes or that `--bug N` names |
+| `tests` | The remaining tests CI's Ubuntu lane would select. For most batches that is nearly the whole suite |
+
+Every stage runs even after a failure, so one push can fix everything found.
+Policy failures appear within a few minutes; use `--skip tests` to stop there.
+Logs and `summary.txt` go to `out/preflight/<commit>/`. The exit code is 1 when
+a check failed and 2 when none failed but a routed check could not run here,
+with the command that would fix it. `--list` prints the plan.
+
+The preflight publishes no evidence and replaces no hosted check. It does not
+cover other operating systems, tools outside those environments, native
+builds, optional-tool suites, CodeQL, the secret scan or the merged tree. It says
+when the branch lacks commits from `origin/main`.
+
+Replayed on the pre-fix heads of four batches that each needed another ready
+round (18-core Linux ARM64, 8-core and 5 GB lease):
+
+| Batch | Hosted minutes on that head | Failures caught | Missed | Preflight time |
+|---|---:|---|---|---:|
+| #3101 (`2be9fc39e`) | 214 | Retired command name, UP017 count, release-gate run title | A startup race in a VM test | 18.5 min |
+| #3103 (`218e76fdc`) | 179 | Import guard, Tools form help for a new option, two DeepVariant tests in the replay | A browser test that failed only sometimes | 16.9 min |
+| #3107 (`4f8645591`) | 285 | `resource_policy` fan-out limit | None | 17.5 min |
+| #3110 (`b7857d043`) | 173 | Untyped pytest decorators in the `lint` environment | None | 23 s (`static` only) |
+
+The policy results came within about 3 minutes. The `tests` stage took about
+8 minutes and found none of these failures.
+
 #### Certifying a PR
 
 Keep owner PRs in draft while reviewing. Run the scoped local preflight, batch
@@ -759,9 +825,24 @@ On a clean checkout, use `just certify --generic-only` for generic and
 silicon. On Apple silicon, plain `just certify` runs the generic checks only.
 For the native lane use `just certify --remote macos-arm64 --platform-only`
 from the controller.
-On shared Linux hosts use
-`agent-coord run --cores 4 --mem 8G --label "PR certification" -- just certify --generic-only`
-for generic (substitute `--platform-only` for the native layer).
+On shared hosts, check local PR prerequisites **before** requesting a lease.
+For the generic layer:
+
+```sh
+just certify --preflight --generic-only &&
+  agent-coord run --cores 4 --mem 8G --label "wgse certify generic" -- just certify --generic-only
+```
+
+For a local native layer, use `--platform-only` in both commands and size the
+lease for that platform and selection. The preflight checks the clean checkout,
+pushed open PR head, writer access and presence of the selected Pixi
+environments. It does not run `git fetch`, install dependencies, hash retained
+inputs, run tests or post statuses. If it names a missing base commit, fetch
+that commit and run the check again. The actual run checks the PR head again
+and still verifies the locked packages, retained wheels and any required
+reference inputs.
+Remote and release-tag certification use their own preparation checks.
+
 The host platform is detected, never overridden; Linux x64 cannot certify ARM64,
 macOS or Windows. All selected tests run locally in full, without CI's
 passed-test cache. Local and remote certification ignore inherited pytest
@@ -1270,6 +1351,10 @@ live in `tests/test_server_queries.py`. Other paths with declared readers
 - **Root tool configuration** (`.pre-commit-config.yaml`,
   `.git-blame-ignore-revs`, `justfile`): the tests that read them. The
   developer setup workflow (`dev_setup.yml`) covers `justfile` and pre-commit.
+- **Go daemon**: server tests read `daemon/`. The Windows ARM64 stand-in
+  launcher also depends on its own Go package, `internal/winjob`, `go.mod`
+  and `go.sum`. Keep `EXPLICIT_TEST_INPUTS` in `scripts/ci_test_dependencies.py`
+  in sync when the launcher starts using another Go package.
 
 A test or module that runs the CLI depends on the command groups it names, not
 on every command, when the selector can read the group (#2606). Write the group
@@ -1518,7 +1603,8 @@ including docs: routing must not hide a secret in prose.
 
 A push to `main` starts gitleaks and the auto-merge conflict watch. CodeQL
 retains its Markdown exclusion; Release, Pages and Copilot setup retain
-their path filters. No OS suite reruns on push. The full, uncached latest-main
+their path filters. Daemon changes also start a Windows binary cache job.
+No OS suite reruns on push. The full, uncached latest-main
 OS suites run nightly. The release workflow also dispatches the four full OS
 suites for the exact tag and blocks publication on failure.
 
@@ -1529,6 +1615,12 @@ them for the exact candidate and blocks publication on failure. There is no
 weekly or nightly run of those separate release-only suites. GUI CI and GUI developer setup still
 run on matching PRs and their existing schedule, not on pushes. See
 [Releasing](releasing.md) for the release checklist.
+
+Changes to `gui/resources/BuiltinStrings/strings.*.toml` do not trigger
+`gui-dev-setup.yml` by themselves. GUI CI still runs the locale linters and the
+Classic and New UI tests that load the catalogues. The setup matrix still runs
+when a PR also changes a bootstrap or build input, such as the catalogue loader
+or a dependency lockfile, and on its existing schedule and manual dispatch.
 
 `gui-rust.yml` runs the Tauri Rust checks on the existing Rust PR paths or by
 manual dispatch. It also contains the callable installer matrix for GUI
@@ -1613,8 +1705,9 @@ Ubuntu, Windows x64 and Linux ARM64, three on the 7 GB macOS runner. These count
 remain aligned with the shard planner, irrespective of available RAM. The
 Ubuntu/Windows merge-queue smoke job and Ubuntu Pixi-refresh job explicitly
 retain four workers too. Local
-`-n logical` and `-n auto` use the shared memory budget unless an explicit worker
-count or the xdist environment override is supplied. A core count that came with
+`-n logical` and `-n auto` use the shared memory budget and, outside GitHub
+Actions and resource leases, the load from other work, unless an explicit
+worker count or the xdist environment override is supplied. A core count that came with
 a resource lease is not an override: it is bounded by the leased memory. Without an override,
 `auto` starts from physical cores and `logical` from vCPUs; the former used to
 select only two workers on four-vCPU Ubuntu/Windows runners (#1305, CI slowdown).
@@ -1778,12 +1871,17 @@ Complete entries need no lock; Pixi launch-command wrappers bypass caching and
 still prepare inputs with the real tools.
 This is a local content-addressed cache, not another Actions cache family.
 The CI-policy tests' repository scans (the selector's import graph and the
-test-input map) are shared the same way in `out/test-fixtures/repo-scan/`:
-one entry per Python file, keyed by its name and bytes, the scanner's source
-and the Python version, and a test-input map keyed by every test file and
-checked against the filesystem answers it was built from. Whole-folder
+test-input map) are shared by all worktrees in `$XDG_CACHE_HOME/wgsextract/repo-scan/`:
+both scans use one entry per Python file, keyed by its repository path and
+bytes, the scanner's source and the Python version. Before reusing a test's
+inputs, the selector checks the entry's checksum and repeats its filesystem
+queries in the current checkout. It rescans that file on a mismatch and
+rebuilds the map from the files still present. Whole-folder
 `pytest -n` runs scan the checkout once in the background while the workers
-collect. The selection scripts run without this cache in CI.
+collect. Each version of the scan code has its own folder there. An hourly sweep
+removes entries unused for 14 days and keeps the total under 512 MB. If a sandbox
+blocks that folder, the scans stay in the checkout's
+`out/test-fixtures/repo-scan/`. The selection scripts run without this cache in CI.
 Large metadata-only stand-ins explicitly request sparse allocation on Windows;
 plain `truncate()` otherwise allocated up to 64 GiB on NTFS. Their logical sizes
 and memory-estimator assertions are unchanged.
@@ -1850,6 +1948,11 @@ set -o pipefail
 gh pr checks "$PR" --watch --interval 90
 gh pr checks "$PR" --json bucket,name,workflow,link | python scripts/pr_checks_ready.py --pr "$PR"
 ```
+
+Agents do not hold a turn on `--watch`; they [hand the wait
+over](developer_setup.md#agent-handoffs) with
+`python scripts/agent_handoff_wait.py pr-checks "$PR" --issue N --then "validate checks"`
+and run the last command when it ends.
 
 The validator requires a passing `required` check (which includes the area-gate
 verdict on PRs) and `changes` job from the same workflow run, with draft-fast
@@ -1918,9 +2021,12 @@ for timing, slots and exceptions.
    regression selector, the base and topic SHAs and the matching red and green
    logs. The hosted gate accepts matching assertion failures, not collection
    errors or timeouts. It supports Python, GUI Node or browser tests; Go alone
-   cannot qualify.
-2. Before opening the draft, run scoped local lint, relevant tests and type
-   checks, freshness checks and gitleaks. Start the PR body with one line,
+   cannot qualify. Accept a topic only when its handoff's
+   `Wait handed to supervisor:` line is `none`; launch any other wait and
+   resume the topic when it ends ([agent handoffs](developer_setup.md#agent-handoffs)).
+2. Before opening the draft, run the [batch preflight](#batch-preflight),
+   freshness checks and gitleaks. Repeat the preflight after the last fix
+   and before readiness. Start the PR body with one line,
    `(AI): Closes #123, Closes #456`, repeating `Closes` for each issue whose
    acceptance criteria the batch meets. Use `Part of #N` for partial work.
    Include one row per bug with links to its evidence or an owner-approved
@@ -2080,6 +2186,19 @@ unassigned work; revert the change if gate or receipt coverage falls.
 
 #### Fast path for collaborators
 
+- **Review as a draft, ready when settled.** Drafts start no checks, and every
+  push to a ready PR restarts the full matrix. Open the PR as a draft; Copilot
+  reviews it then. After pushing fixes, comment **`/copilot-review`** to have
+  the new head reviewed while it stays a draft. Mark it ready when you want
+  the checks; if they fail, convert it back to draft before pushing several
+  fixes (`gh pr ready N --undo`). This is advice, not a gate: you can still
+  mark ready at any time, and `required` still needs the full matrix on the
+  head that merges.
+
+  The command works only for the PR's author, who must be a repository
+  collaborator or organization member. It does nothing for a head Copilot
+  already reviewed. `theontho` uses `gh pr edit N --add-reviewer @copilot`
+  instead.
 - **`priority`** is added to PRs from human collaborators with write,
   maintain, or admin access, except the agent account (`theontho`). It is
   added when you open, reopen, mark ready, or convert the PR to draft. You
@@ -2111,24 +2230,27 @@ publish exact hit/miss and key in each job summary.
 
 | Cache family | Before | After, per current lockfile (estimated) |
 |---|---|---|
-| Pixi | Many overlapping default/dev/optional environment sets (~8 GB in the sampled inventory) | Four CLI OS/architecture sets (~5.4 GB) + Linux lint (~0.1 GB) |
+| Pixi | Overlapping default/dev/optional environment sets; the optional-tools archive alone was 1.07 GB in December | Four CLI OS/architecture sets plus separate Linux lint, policy and tool-only archives |
 | npm | actions/setup-node could save PR-scoped duplicates | One download cache per OS/arch and package-lock hash (~0.1 GB total) |
-| Cargo | Registry downloads plus a second Windows Tauri cache including `target/` | Shared registry/git downloads per OS/arch and Cargo.lock hash (~0.1 GB); no target cache |
+| Cargo | The Tauri dependency cache plus a duplicate registry-download cache | One Tauri dependency cache per OS/arch; no cache of workspace crates or installers |
+| CLI daemon | Exact daemon-tree key, seeded by nightly tests | Same key and nightly fallback; a main push touching the daemon or its build action seeds the Windows x64 cache without running tests |
+| mypy | One immutable cache entry per lint run | One per locked toolchain and typecheck configuration |
 | hs38 reference | One main-owned Actions cache (~0.8 GB), keyed to the genome catalog | Not cached; CI downloads the pinned FASTA and prebuilt indexes from GitHub Releases |
 | liftOver chain | A new run-id key on each download | One checksum key (<0.001 GB), main-only writes |
 | apt | PR cold misses could save duplicates | Main-only writes (~0.1–0.3 GB) |
 | PharmCAT reference | Up to two infrequently reused ~1 GB OS-specific entries | Not cached; leave space for the common tool environments |
 | Test results (#915) | None | One small passed-hash manifest per OS test job, saved only when it learns new hashes |
 
-Target steady state is roughly **6.6–7 GB**, leaving headroom for CodeQL-managed
-caches and lockfile rollover. This is a size plan, not an asserted measured
-post-deployment size. Old keys also age out after seven days unused.
+The December inventory was already at **10.6 GB**, including 1.5 GB of
+CodeQL overlay bases. The smaller optional-tools archive and shorter overlay
+retention make room for npm and daemon caches without raising the limit.
+Unused keys age out after seven days.
 
 The **Actions cache hygiene** workflow runs daily on `main`. It removes a
 stale Pixi lock key only after the current lock has a cache for the same
 OS, architecture, Pixi version, scope, workspace path and cache archive version.
-It preserves equivalent checkout line endings. It keeps two recent
-CodeQL overlay bases for each configuration plus any for the exact main tip,
+It preserves equivalent checkout line endings. It keeps the newest
+CodeQL overlay base for each configuration plus any for the exact main tip,
 and three passed-test cache generations for each suite on main and on each
 PR. Other PR-ref keys and unknown families remain untouched. Preview the plan
 in a manually dispatched `cache_hygiene.yml` run on `main`; set `apply` to delete.
@@ -2153,9 +2275,11 @@ Only each OS matrix job seeds its CLI Pixi cache; other jobs restore that same
 set and install any missing optional environments without saving duplicate sets.
 Pixi keys include the **whole lockfile hash**, pinned Pixi version, OS, architecture,
 scope and workspace-path hash (Conda environments are not relocatable).
-No prefix fallback restores an incompatible environment. npm and Cargo retain
-only downloads, using their respective lockfile hashes. PRs never save these
-caches, even on a cold miss.
+No prefix fallback restores an incompatible environment. GUI CI saves npm
+downloads on `main` immediately after both locked installs. Node-only jobs
+restore but do not seed the shared npm cache. A changed lockfile can reuse
+downloads for the same OS and architecture; `npm ci` still verifies them
+against the new lockfile. PRs never save these caches, even on a cold miss.
 
 Every workflow installs Pixi through `.github/actions/setup-pixi`, which pins
 the release executable by version, platform and SHA-256. Main seeds the

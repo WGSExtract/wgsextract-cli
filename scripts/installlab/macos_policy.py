@@ -220,7 +220,8 @@ def restore(ssh: list[str], vnc_log: Path, evidence: Path) -> None:
             (evidence / "policy-after.json").write_text(after.stdout, encoding="utf-8")
             if after.returncode == 0:
                 client.captureScreen(str(evidence / "settings-restored.png"))
-                subprocess.run([*ssh, "sync && sleep 5"], check=True, timeout=30)
+                subprocess.run([*ssh, "sync"], check=True, timeout=30)
+                time.sleep(5)
                 return
             time.sleep(1)
         raise RuntimeError(f"Settings did not restore Gatekeeper; see {evidence}")

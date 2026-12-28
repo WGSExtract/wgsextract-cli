@@ -98,9 +98,13 @@ class ChangedLines:
     after_removed_contract: set[int] = field(default_factory=set)
 
 
-def changed_lines(base: str, root: Path) -> dict[Path, ChangedLines | None]:
+def changed_lines(
+    base: str, root: Path, paths: set[Path] | None = None
+) -> dict[Path, ChangedLines | None]:
     """Map changed test files to affected lines; ``None`` means every line."""
     merge_base = _git("merge-base", base, "HEAD", cwd=root).strip()
+    # Keep both sides of renames visible to Git, even when the hook passes
+    # only the new path. Otherwise an unchanged test can look wholly added.
     diff = _git(
         *("diff", "--no-color", "--no-ext-diff"),
         *("--src-prefix=a/", "--dst-prefix=b/", "-U0", "--diff-filter=AMR"),
@@ -108,12 +112,16 @@ def changed_lines(base: str, root: Path) -> dict[Path, ChangedLines | None]:
         cwd=root,
     )
     changed: dict[Path, ChangedLines | None] = {}
-    current = ChangedLines()
+    current = None
     after_hunk = 0
     for line in diff.splitlines():
         if line.startswith("+++ b/"):
-            current = ChangedLines()
-            changed[root / line[6:]] = current
+            path = root / line[6:]
+            current = None
+            if paths is None or path in paths:
+                current = changed[path] = ChangedLines()
+        elif current is None:
+            continue
         elif match := HUNK_RE.match(line):
             start, count = int(match[1]), int(match[2] or 1)
             current.added.update(range(start, start + count))
@@ -127,7 +135,10 @@ def changed_lines(base: str, root: Path) -> dict[Path, ChangedLines | None]:
     untracked = _git(
         "ls-files", "--others", "--exclude-standard", "--", TEST_PYTHON, cwd=root
     )
-    changed.update((root / name, None) for name in untracked.splitlines())
+    for name in untracked.splitlines():
+        path = root / name
+        if paths is None or path in paths:
+            changed[path] = None
     return changed
 
 
@@ -495,13 +506,17 @@ def main(argv: list[str] | None = None) -> int:
         "--github", action="store_true", help="print GitHub Actions annotations"
     )
     parser.add_argument("--check", action="store_true", help="fail on findings")
+    parser.add_argument(
+        "files", type=Path, nargs="*", help="limit the scan to these test files"
+    )
     parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     # A path the console can't encode must not crash the check.
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="backslashreplace")
     try:
-        changed = changed_lines(args.base, args.root)
+        paths = {args.root / path for path in args.files} if args.files else None
+        changed = changed_lines(args.base, args.root, paths)
     except subprocess.CalledProcessError as exc:
         print(
             f"test-smells: could not determine changed test lines: {exc.stderr.strip()}"

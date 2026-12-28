@@ -1776,3 +1776,7 @@
 "sections.vcf.vcf-filtering.title" = "Filtrage VCF"  # i18n-source-hash:51d7a8eb
 "sections.vcf.vcf-to-cfasta.subtitle" = "Construit un FASTA consensus diploïde sans perte (.cfa.gz) avec codes IUPAC d'hétérozygotes/délétions et contigs d'insertion à partir du gVCF des Entrées ci-dessus."  # i18n-source-hash:a6e6ca01
 "sections.vcf.vcf-to-cfasta.title" = "gVCF vers cFASTA"  # i18n-source-hash:39f56c73
+"sections.origins.title" = "Origines"  # i18n-source-hash:0ce7f440
+"sections.origins.microarray-warning" = "Les fichiers bruts de puce ADN contiennent beaucoup moins de marqueurs ADN-Y et ADNmt que le séquençage du génome entier. Les haplogroupes déterminés à partir de ces fichiers sont plus généraux et moins certains, et les fichiers dépourvus de marqueurs Y ou ADNmt ne peuvent pas être analysés."  # i18n-source-hash:3aa4b5bb
+"actions.ancestry.microarray-missing-y.disabledTooltip" = "Ce fichier de puce ADN ne contient aucun marqueur exploitable du chromosome Y."  # i18n-source-hash:225c2675
+"actions.ancestry.microarray-missing-mt.disabledTooltip" = "Ce fichier de puce ADN ne contient aucun marqueur exploitable d'ADNmt."  # i18n-source-hash:7ae90ff3
