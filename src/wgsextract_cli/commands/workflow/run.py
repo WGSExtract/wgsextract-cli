@@ -44,7 +44,7 @@ from wgsextract_cli.core.steps import Step, StepJournal, resume_policy
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_confidence import thresholds_from
 from wgsextract_cli.core.variant_files import verify_paths_exist
-from wgsextract_cli.core.workflow_batch import decode_vcf_cell
+from wgsextract_cli.core.workflow_batch import decode_vcf_cell, read_batch_csv
 
 
 class BatchSample(TypedDict):
@@ -361,24 +361,12 @@ def run_batch_comprehensive(job: AnalyzeJob, batch_file: str) -> None:
         raise WGSExtractError(f"Batch file not found: {batch_file}")
 
     with open(batch_file, encoding="utf-8-sig", newline="") as f:
-        preview = f.read(1024)
-        sniffer = csv.Sniffer()
-        dialect: str | type[csv.Dialect]
-        try:
-            dialect = sniffer.sniff(preview, delimiters=",\t")
-        except csv.Error:
-            # The sample may end mid-row. Try the complete header before
-            # assuming there is no delimiter.
-            f.seek(0)
-            try:
-                dialect = sniffer.sniff(f.readline(), delimiters=",\t")
-            except csv.Error:
-                dialect = "excel-tab"
-        f.seek(0)
-        reader = csv.DictReader(f, dialect=dialect, quotechar='"', doublequote=True)
-
-        # Map header names flexibly
-        headers = reader.fieldnames or []
+        batch = read_batch_csv(f)
+        if not batch.confident:
+            raise UsageError(
+                "--batch must be a comma- or tab-separated table with a recognised header and consistent rows."
+            )
+        headers = batch.headers
         name_col = next(
             (c for c in headers if c.lower() in ["name", "sample", "id"]), "name"
         )
@@ -395,7 +383,8 @@ def run_batch_comprehensive(job: AnalyzeJob, batch_file: str) -> None:
 
         destinations: dict[str, str] = {}
         jobs = []
-        for row_number, row in enumerate(reader, 1):
+        for row_number, values in enumerate(batch.rows, 1):
+            row = dict(zip(headers, values, strict=True))
             samples += 1
             # Each sample gets its own folder, so a blank name gets a unique one
             # and a name can't point outside --outdir.

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import itertools
 import json
 import os
 import re
@@ -16,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.core.workflow_batch import decode_vcf_cell
+from wgsextract_cli.core.workflow_batch import decode_vcf_cell, read_batch_csv
 
 from .redaction import _DATA_EXTENSIONS, _PROGRAM_EXTENSIONS, _SAFE_PROGRAMS, file_stems
 
@@ -352,27 +351,24 @@ def batch_names(path: str) -> set[str]:
     a batch's errors name its samples."""
     try:
         with open(
-            Path(path).expanduser(), encoding="utf-8", newline="", errors="replace"
-        ) as f:
-            head = f.read(1024)
-            f.seek(0)
-            try:
-                dialect: Any = csv.Sniffer().sniff(head)
-            except csv.Error:
-                dialect = csv.excel
-            rows = list(
-                itertools.islice(
-                    csv.reader(f, dialect=dialect, quotechar='"', doublequote=True),
-                    100_000,
-                )
-            )
+            Path(path).expanduser(), encoding="utf-8-sig", newline="", errors="replace"
+        ) as stream:
+            batch = read_batch_csv(stream, max_rows=100_000)
     except OSError:
         return set()
-    if not rows:
-        return set()
-    header = [c.strip().lower() for c in rows[0]]
     names: set[str] = set()
-    for row in rows[1:]:
+    if not batch.confident:
+        # Without reliable columns, no field can be assumed nonpersonal.
+        for row in batch.rows:
+            for cell in row:
+                value = cell.strip()
+                values = [value, *decode_vcf_cell(value)]
+                names.update(values)
+                names |= path_components(values)
+        names.discard("")
+        return names
+    header = [column.lower() for column in batch.headers]
+    for row in batch.rows:
         for column, cell in zip(header, row, strict=False):
             values = [v.strip() for v in re.split(r"[,;]", cell) if v.strip()]
             if column in ("name", "sample", "id"):

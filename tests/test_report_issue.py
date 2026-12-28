@@ -1013,3 +1013,61 @@ def test_batch_names_collects_json_vcf_stems(tmp_path, line_ending, prefix_rows)
         )
     names = batch_names(str(batch))
     assert {"different-sample-name", "Jane_Doe", "a,b"} <= names
+
+
+@pytest.mark.parametrize(
+    ("count", "line_ending"),
+    [(1, "\n"), (2, "\n"), (1, "\r\n")],
+    ids=["comma-folder", "two-json-rows", "single-json-crlf"],
+)
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"], ids=["plain", "bom"])
+def test_batch_names_collects_comma_folder_from_single_path_json(
+    tmp_path, count, line_ending, encoding
+):
+    import csv
+
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "batch.csv"
+    with batch.open("w", encoding=encoding, newline="") as stream:
+        writer = csv.writer(stream, lineterminator=line_ending)
+        writer.writerow(["name", "input", "vcf"])
+        for index in range(count):
+            writer.writerow(
+                [
+                    f"renamed-{index}",
+                    "",
+                    json.dumps([f"/data/Doe, Jane/person-{index}.vcf"]),
+                ]
+            )
+    names = batch_names(str(batch))
+    assert "Doe, Jane" in names
+    for index in range(count):
+        assert f"person-{index}" in names
+        assert f"renamed-{index}" in names
+
+
+@pytest.mark.parametrize(
+    ("contents", "expected"),
+    [
+        (
+            'notes,other\nPrivate Person,"[""/data/Doe, Jane/secret.vcf""]"\n',
+            {"Private Person", "Doe, Jane", "secret"},
+        ),
+        (
+            "name,vcf\nanonymous,/data/secret.vcf,Private Person\n",
+            {"Private Person", "secret"},
+        ),
+        ('name,vcf\nanonymous,"unterminated\nPrivate Person\n', {"Private Person"}),
+        ("name;vcf\nPrivate Person;/data/secret.vcf\n", {"Private Person", "secret"}),
+    ],
+    ids=["unknown-header", "extra-field", "broken-quoting", "unsupported-delimiter"],
+)
+def test_batch_names_redacts_all_fields_when_parsing_is_uncertain(
+    tmp_path, contents, expected
+):
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "uncertain.csv"
+    batch.write_text(contents, encoding="utf-8")
+    assert expected <= batch_names(str(batch))

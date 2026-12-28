@@ -223,3 +223,24 @@ def test_batch_json_vcfs_preserve_csv_quoting(
         run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
     )
     assert observed[-1].vcf_inputs == tuple(paths)
+
+
+@pytest.mark.parametrize("delimiter", [",", "\t"], ids=["csv", "tsv"])
+def test_batch_reader_preserves_comma_folders_and_bom(tmp_path, monkeypatch, delimiter):
+    import json
+
+    from wgsextract_cli.commands.workflow import run
+
+    batch = tmp_path / "batch.csv"
+    paths = [str(tmp_path / "Doe, Jane" / f"person-{index}.vcf") for index in range(2)]
+    with batch.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream, delimiter=delimiter)
+        writer.writerow(["name", "input", "vcf"])
+        for index, path in enumerate(paths):
+            writer.writerow([f"renamed-{index}", "", json.dumps([path])])
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert [job.vcf_inputs for job in observed] == [(path,) for path in paths]
