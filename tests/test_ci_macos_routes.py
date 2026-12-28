@@ -170,3 +170,69 @@ def test_exfat_dependent_requires_macos_without_a_platform_guard(
 def test_cmake_platform_syntax_requires_macos(tmp_path: Path, source: str) -> None:
     (tmp_path / "CMakeLists.txt").write_text(source, encoding="utf-8")
     assert macos_platform_relevant(["CMakeLists.txt"], [], repository=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["font-family: -apple-system", "ibis-framework", "apple-touch-icon", "win32"],
+)
+def test_cmake_tokens_do_not_match_portable_text(tmp_path: Path, source: str) -> None:
+    from scripts.ci_macos_routes import PLATFORM_CODE
+
+    (tmp_path / "module.py").write_text(repr(source), encoding="utf-8")
+    assert not PLATFORM_CODE.search(source)
+    assert not macos_platform_relevant(["module.py"], [], repository=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'NAMES = ("verify_mps", "mps", "Apple Silicon")',
+        'def test_native():\n    assert "verify_mps" in NAMES\n',
+    ],
+)
+def test_selected_test_string_tables_do_not_require_macos(
+    tmp_path: Path, source: str
+) -> None:
+    (tmp_path / "module.py").write_text("value = 1\n", encoding="utf-8")
+    (tmp_path / "test_names.py").write_text(source, encoding="utf-8")
+    assert not macos_platform_relevant(
+        ["module.py"], ["test_names.py"], repository=tmp_path
+    )
+
+
+def test_selected_test_mps_availability_guard_requires_macos(tmp_path: Path) -> None:
+    (tmp_path / "module.py").write_text("value = 1\n", encoding="utf-8")
+    (tmp_path / "test_gpu.py").write_text(
+        '@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs GPU")\ndef test_gpu(): pass\n',
+        encoding="utf-8",
+    )
+    assert macos_platform_relevant(["module.py"], ["test_gpu.py"], repository=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            'def helper():\n    if sys.platform == "darwin":\n        return "cache"\n',
+            False,
+        ),
+        ('NAMES = ("exfat_volume", "sys.platform == darwin")', False),
+        (
+            'APPLE_SILICON = sys.platform == "darwin"\n@pytest.mark.skipif(not APPLE_SILICON, reason="Mac only")\ndef test_native(): pass\n',
+            True,
+        ),
+        (
+            'def test_native():\n    if sys.platform != "darwin":\n        pytest.skip("Mac only")\n',
+            True,
+        ),
+        (
+            'def test_volume(request):\n    request.getfixturevalue("exfat_volume")\n',
+            True,
+        ),
+    ],
+)
+def test_selected_native_guards_and_fixture_use(source: str, expected: bool) -> None:
+    from scripts.ci_macos_routes import macos_only_test
+
+    assert macos_only_test(source) is expected

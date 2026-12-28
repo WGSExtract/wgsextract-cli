@@ -1548,3 +1548,18 @@ def test_ready_portable_all_agrees_with_macos_certifier(
         check_certificate=False,
     )
     assert ci_capacity_macos.AREA not in result
+
+
+def test_ready_real_portable_tabix_sweep_skips_macos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = "src/wgsextract_cli/core/_tabix_sweep.py"
+    # Replay this real file list through --ready using the current repository's
+    # real selector and sources, not a synthetic subset of its dependencies.
+    monkeypatch.setattr(ci_changes, "changed_entries", lambda *_: [("M", path)])
+    monkeypatch.setattr(ci_changes, "select_moves", lambda *_args, **_kwargs: None)
+    outputs = _ready_router_outputs(ROOT, "HEAD")
+    assert "tests/test_task_parameter_pickle_compatibility.py" in json.loads(
+        outputs["tests"]
+    )
+    assert outputs["macos_tests"] == "[]"

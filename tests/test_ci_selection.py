@@ -4903,3 +4903,46 @@ def test_real_cmake_and_metal_templates_keep_macos(path: str) -> None:
     assert (ROOT / path).is_file()
     assert macos_platform_relevant([path], [], repository=ROOT)
     assert os_selection([path], "all", cli=True, repository=ROOT)["macos"] == "all"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "native/bwa-mem2/CMakeLists.txt",
+        "native/bwa/upstream_seams.cmake",
+        "native/bwa/seeding_engine.h",
+        "native/bwa/extend_engine.h",
+        "native/bwa/rescue_engine.h",
+        "native/metal-common/splitter.h",
+    ],
+)
+def test_real_native_metal_and_objc_sources_require_macos(path: str) -> None:
+    from scripts.ci_macos_routes import macos_platform_relevant
+
+    assert macos_platform_relevant([path], [], repository=ROOT)
+
+
+@pytest.mark.parametrize("source", ["metal_backend.mm", "-fobjc-arc"])
+def test_native_metal_and_objc_tokens_are_scoped(tmp_path: Path, source: str) -> None:
+    from scripts.ci_macos_routes import macos_platform_relevant
+
+    (tmp_path / "native").mkdir()
+    (tmp_path / "native/device.h").write_text(source, encoding="utf-8")
+    (tmp_path / "portable.h").write_text(source, encoding="utf-8")
+    assert macos_platform_relevant(["native/device.h"], [], repository=tmp_path)
+    assert not macos_platform_relevant(["portable.h"], [], repository=tmp_path)
+
+
+@pytest.mark.parametrize("native_patch", ["", "-metal_backend.mm"])
+def test_removed_native_signal_is_scanned_only_in_native_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, native_patch: str
+) -> None:
+    from scripts import ci_macos_routes
+
+    def diff(command: list[str], **_kwargs: object) -> str:
+        return native_patch if "native/" in command else "+metal is a portable label"
+
+    monkeypatch.setattr(ci_macos_routes.subprocess, "check_output", diff)
+    assert ci_macos_routes.macos_diff_relevant(
+        "base", "head", repository=tmp_path
+    ) is bool(native_patch)

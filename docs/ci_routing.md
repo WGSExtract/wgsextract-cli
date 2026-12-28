@@ -109,12 +109,15 @@ hosted macOS. `scripts/ci_macos_routes.py` retains that lane for macOS native or
 packaging paths, source files with platform-gated code, and dependency-selected
 Mac-only tests, including exFAT fixtures and MPS/Apple Silicon code. Objective-C++,
 Metal and Swift files always retain macOS; C++ and CMake/patch inputs are scanned
-for platform branches. The decision uses the affected selection **before** fast-tier
+for platform branches. Native `*_source.h.in` templates always retain macOS.
+The decision uses the affected selection **before** fast-tier
 expansion, shared by routing, certification and capacity forecasting. An `all`
 fallback scans only proven dependents for native tests, not the whole fast tier.
 The base-to-head diff also detects removed platform branches;
 unreadable source or diff evidence keeps the lane. Shared-input `all` fallbacks
 alone do not select macOS. Workflow/native-supervisor smoke remains routed.
+The capacity forecast treats removed non-Markdown files as relevant even when
+they still exist in the operator checkout.
 
 The router emits `macos_tests=[]` for a portable change. The existing caller
 skips that lane before allocation; ready-gate and `required` still require

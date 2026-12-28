@@ -12,7 +12,7 @@ from typing import Any
 
 from scripts.ci_certifications import MACOS_PR_LAYERS, certifications
 from scripts.ci_changes import glimpse2_routes, routes
-from scripts.ci_macos_routes import PLATFORM_CODE
+from scripts.ci_macos_routes import platform_code_relevant
 from scripts.ci_select_tests import (
     macos_test_required,
     os_selection,
@@ -267,7 +267,7 @@ def forecast(
             diff_relevant=any(
                 file["status"] == "removed"
                 or "patch" not in file
-                or bool(PLATFORM_CODE.search(file["patch"]))
+                or platform_code_relevant(file["filename"], file["patch"])
                 for file in files
                 if not file["filename"].endswith(".md")
             ),
