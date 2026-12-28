@@ -846,7 +846,7 @@ test(
     const decode = main.getByRole("link", { name: "Decode to gVCF", exact: true });
     assert.equal(await decode.getAttribute("href"), "/next/task/cfasta?tool=consensus-fasta&op=consensus%2Fto-gvcf");
     const compare = main.getByRole("link", { name: "Compare cFASTA files", exact: true });
-    const phase = main.getByRole("link", { name: "Trio-phase cFASTA (.hfna)", exact: true });
+    const phase = main.getByRole("link", { name: "Trio-phase cFASTA (.cfa)", exact: true });
     assert.equal(await compare.getAttribute("href"), "/next/task/cfasta?tool=cfasta-compare");
     assert.equal(await phase.getAttribute("href"), "/next/task/cfasta?tool=cfasta-phase");
     await compare.click();

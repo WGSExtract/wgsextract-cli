@@ -1,0 +1,5 @@
+## Changed
+
+- Consensus FASTA outputs now use the `.cfa` / `.cfa.gz` extension uniformly across `consensus hfasta`, `consensus phase`, and yFull Y+MT exports, recording haploid vs diploid mode in header metadata instead of writing `.hfna` files ([#2779, haploid consensus FASTA](https://github.com/WGSExtract/wgsextract-cli/issues/2779)).
+- chrY pseudoautosomal regions (PAR1 and PAR2) are now always masked to `N` (with anchored insertions inside them dropped) in chrY consensus FASTA outputs (`consensus hfasta`, `consensus cfasta`, and yFull Y+MT exports), whether or not the reference FASTA is PAR-masked ([#2779, haploid consensus FASTA](https://github.com/WGSExtract/wgsextract-cli/issues/2779)).
+- `consensus cfasta` now enforces sex-chromosome and mitochondrial ploidy rules: chrM and chrY are always haploid, chrX PAR1 and PAR2 are always diploid for both male and female samples, and male non-PAR chrX is haploid when the reference build's PAR boundaries are known ([#2779, haploid consensus FASTA](https://github.com/WGSExtract/wgsextract-cli/issues/2779)).

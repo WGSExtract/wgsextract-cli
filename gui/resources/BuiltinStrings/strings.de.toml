@@ -1012,7 +1012,7 @@
 "next.data.catalog.sort-vcf" = "VCF sortieren"  # i18n-source-hash:96ac0450
 "next.data.catalog.structural-variant-frequencies" = "Strukturvariantenfrequenzen"  # i18n-source-hash:6da61eb0
 "next.data.catalog.structural-variants" = "Strukturvarianten"  # i18n-source-hash:854d71a4
-"next.data.catalog.trio-phase-cfasta" = "cFASTA im Trio phasen (.hfna)"  # i18n-source-hash:50548113
+"next.data.catalog.trio-phase-cfasta" = "cFASTA im Trio phasen (.cfa)"  # i18n-source-hash:2f75d679
 "next.data.catalog.unmapped-reads" = "Unmapped Reads"  # i18n-source-hash:846f82ca
 "next.data.catalog.variant-calling" = "Variantenaufruf"  # i18n-source-hash:4e84e735
 "next.data.catalog.variant-table" = "Variantentabelle"  # i18n-source-hash:33d184cb
@@ -2408,7 +2408,7 @@
 "next.data.run.raw-from-fasta.output" = "Variantenaufrufe (VCF)"  # i18n-source-hash:08222661
 "next.data.run.raw-phase.action" = "In haploide FASTAs phasen"  # i18n-source-hash:d5d9bda3
 "next.data.run.raw-phase.lesson" = "Nutzt Mendelsche Vererbung aus einer oder beiden Eltern-cFASTAs, um die diploide Sequenz des Kindes in mütterliche und väterliche Haplotypen zu trennen."  # i18n-source-hash:d55c083a
-"next.data.run.raw-phase.output" = "Mütterliche und väterliche haploide FASTAs (.hfna.gz) und Zusammenfassung"  # i18n-source-hash:20de2c07
+"next.data.run.raw-phase.output" = "Mütterliche und väterliche haploide cFASTAs (.cfa.gz) und Zusammenfassung"  # i18n-source-hash:f9a1d084
 "next.data.run.raw-to-fasta.action" = "Kodierung des diploiden FASTA"  # i18n-source-hash:1dde317b
 "next.data.run.raw-to-fasta.lesson" = "Die diploide Kodierung behält beide Allele bei, wo sie dargestellt ist."  # i18n-source-hash:11958808
 "next.data.run.raw-to-fasta.output" = "Diploider Konsens FASTA"  # i18n-source-hash:e64f67d4
@@ -2988,7 +2988,7 @@
 "next.jobs.task.bamRemoveSource" = "Geprüftes Original entfernen"  # i18n-source-hash:0c02cc5b
 "next.jobs.task.bamVerifyConversion" = "Konvertierung prüfen"  # i18n-source-hash:fa1474f8
 "next.jobs.task.checkTestGenome" = "Testgenom prüfen"  # i18n-source-hash:27f77c23
-"next.jobs.task.consensusHfasta" = "hFASTA erzeugen (haploide Konsensus-FASTA, .hfna)"  # i18n-source-hash:f8370580
+"next.jobs.task.consensusHfasta" = "Haploide cFASTA erzeugen (.cfa)"  # i18n-source-hash:5e6b0404
 "next.jobs.task.dataCheck" = "Referenzdatensatz prüfen"  # i18n-source-hash:93a450a2
 "next.jobs.task.dataGet" = "Referenzdatensatz herunterladen"  # i18n-source-hash:cd2c69a8
 "next.jobs.task.dataList" = "Referenzdatensätze auflisten"  # i18n-source-hash:af2b27ca

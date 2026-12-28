@@ -155,6 +155,34 @@ _HAPLOID_CFASTA_TABLE = str.maketrans(
 )
 
 
+def _mask_y_par_haploid(
+    seq: str,
+    insertions: list[tuple[int, str]],
+    *,
+    contig_lengths: dict[str, int],
+    reference_code: str | None = None,
+) -> tuple[str, list[tuple[int, str]]]:
+    """Mask chrY PAR1/PAR2 intervals to ``N`` and drop insertions anchored inside them."""
+    from wgsextract_cli.core.par_regions import resolve_chry_par_masks
+
+    par_masks = resolve_chry_par_masks(
+        len(seq),
+        contig_lengths=contig_lengths,
+        reference_code=reference_code,
+    )
+    if not par_masks:
+        return seq, insertions
+    buf = bytearray(seq.encode("ascii"))
+    for start0, end0 in par_masks:
+        buf[start0:end0] = b"N" * (end0 - start0)
+    filtered_ins = [
+        (pos1, ins_seq)
+        for pos1, ins_seq in insertions
+        if not any(start0 <= pos1 - 1 < end0 for start0, end0 in par_masks)
+    ]
+    return buf.decode("ascii"), filtered_ins
+
+
 def _haploidize_cfasta_seq(seq: str) -> str:
     """Collapse any diploid IUPAC/hemizygous consensus codes to haploid bases,
     preserving lowercase insertion-anchor flags (including '=')."""
@@ -245,13 +273,6 @@ def y_mt_from_cfasta(
             ]
 
         for hdr, raw_seq, ins_map in contig_records:
-            # Omit Y if it is present in the header but has no called bases (e.g. female sample).
-            if hdr.name == y_contig and not any(ch not in ("N", "n") for ch in raw_seq):
-                logging.info(
-                    "Omitting %s from yFull cFASTA because it has no called bases.",
-                    hdr.name,
-                )
-                continue
             hap_seq = _haploidize_cfasta_seq(raw_seq)
             hap_ins: list[tuple[int, str]] = []
             seq_chars: list[str] | None = None
@@ -265,6 +286,20 @@ def y_mt_from_cfasta(
                     seq_chars[pos1 - 1] = strip_insertion_flag(seq_chars[pos1 - 1])
             if seq_chars is not None:
                 hap_seq = "".join(seq_chars)
+            if hdr.name == y_contig:
+                hap_seq, hap_ins = _mask_y_par_haploid(
+                    hap_seq,
+                    hap_ins,
+                    contig_lengths=lengths,
+                    reference_code=first_meta.get("reference"),
+                )
+                # Omit Y if it has no called bases outside PAR (e.g. female sample).
+                if not any(ch not in ("N", "n") for ch in hap_seq):
+                    logging.info(
+                        "Omitting %s from yFull cFASTA because it has no called bases.",
+                        hdr.name,
+                    )
+                    continue
             selected_data.append((hdr.name, dict(hdr.modifiers), hap_seq, hap_ins))
 
     if not selected_data:
@@ -429,7 +464,10 @@ def y_mt_from_gvcf(
         format_tags = detect_format_tags(prepared_vcf)
         stats = GvcfToFastaStats()
 
+        from wgsextract_cli.core.par_regions import resolve_chry_par_masks
+
         selected_data: list[tuple[str, str, str, list[tuple[int, str]]]] = []
+        ref_code = input_stem(ref_fasta)
         for ref_chrom in wanted_ref:
             vcf_chrom = ref_to_vcf[ref_chrom]
             _name, ref_bytes = fetch_reference_region(ref_fasta, ref_chrom)
@@ -438,6 +476,15 @@ def y_mt_from_gvcf(
                 sample,
                 format_tags,
                 region=format_bcftools_region(vcf_chrom),
+            )
+            y_masks = (
+                resolve_chry_par_masks(
+                    len(ref_bytes),
+                    contig_lengths=ref_lengths,
+                    reference_code=ref_code,
+                )
+                if ref_chrom == y_ref
+                else None
             )
             buf, ins_map = _apply_records_to_contig(
                 ref_chrom,
@@ -448,8 +495,9 @@ def y_mt_from_gvcf(
                 include_filtered=False,
                 min_dp=0,
                 min_gq=0,
-                mask_intervals=None,
+                mask_intervals=y_masks,
                 stats=stats,
+                haploid_intervals=[(0, len(ref_bytes))],
             )
             raw_seq = buf.decode("ascii")
             if ref_chrom == y_ref and not any(ch not in ("N", "n") for ch in raw_seq):
