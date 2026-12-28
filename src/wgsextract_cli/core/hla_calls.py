@@ -32,7 +32,7 @@ def parse_t1k(genotype_tsv: str) -> list[HlaCall]:
     quality) for up to two alleles, and secondary alleles."""
     calls = []
     with open(genotype_tsv, encoding="utf-8") as f:
-        for line in f:
+        for number, line in enumerate(f, 1):
             fields = line.rstrip("\n").split("\t")
             if len(fields) < 8:
                 continue
@@ -40,6 +40,8 @@ def parse_t1k(genotype_tsv: str) -> list[HlaCall]:
                 (tuple(fields[i].split(",")), int(fields[i + 2]))
                 for i in (2, 5)[: int(fields[1])]
             )
+            if any(not name.strip() for names, _ in alleles for name in names):
+                raise ValueError(f"{genotype_tsv}, line {number}: empty allele name")
             calls.append(HlaCall(fields[0], alleles))
     return calls
 
