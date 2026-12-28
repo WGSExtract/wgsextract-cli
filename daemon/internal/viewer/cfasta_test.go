@@ -9,6 +9,28 @@ import (
 	"testing"
 )
 
+func cfastaTestFile(t *testing.T, data []byte) *os.File {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "slice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	if _, err := f.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestReadCfastaSliceRejectsTruncatedSequence(t *testing.T) {
+	data := []byte(">chr1\nACGT\n")
+	fai := cfastaTestFile(t, []byte("chr1\t8\t6\t8\t9\n"))
+	got, err := ReadCfastaSlice(cfastaTestFile(t, data), int64(len(data)), fai, nil, "sample.cfa", "chr1", 0, 8)
+	if err == nil || got != nil {
+		t.Fatalf("truncated sequence returned a successful window: %+v", got)
+	}
+}
+
 func TestReadCfastaSlicePlainAndInsertions(t *testing.T) {
 	dir := t.TempDir()
 	cfaPath := filepath.Join(dir, "sample.cfa")
@@ -202,6 +224,15 @@ func TestReadCfastaSliceBfaFooter(t *testing.T) {
 	if len(got.Insertions) != 1 || got.Insertions[0].Pos != 2 || got.Insertions[0].A1 != "T" || got.Insertions[0].A2 != "" {
 		t.Fatalf("unexpected bfa insertions: %+v", got.Insertions)
 	}
+	t.Run("short sequence", func(t *testing.T) {
+		data := bytes.Clone(buf.Bytes())
+		offset := footerStart + 4 + 2 + uint64(len("chr1")) + 8
+		binary.LittleEndian.PutUint64(data[offset:], uint64(len(data)-1))
+		got, err := ReadCfastaSlice(cfastaTestFile(t, data), int64(len(data)), nil, nil, "sample.bfa", "chr1", 0, 5)
+		if err == nil || got != nil {
+			t.Fatalf("short BFA sequence returned a successful window: %+v", got)
+		}
+	})
 }
 
 func itoa(n int) string {
