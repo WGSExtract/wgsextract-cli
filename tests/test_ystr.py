@@ -533,3 +533,34 @@ def test_ystr_panel_builder_missing_sources_require_explicit_download(tmp_path):
     assert "Missing public Y-STR source" in result.stderr
     assert "--download" in result.stderr
     assert not list((tmp_path / "sources").iterdir())
+
+
+def test_panel_builder_creates_custom_output_before_loading_sources(
+    tmp_path, monkeypatch
+):
+    from scripts import build_ystr_panel as builder
+
+    out = tmp_path / "new" / "panel"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_ystr_panel",
+            "--hg38",
+            "ref.fa",
+            "--hg19",
+            "ref.fa",
+            "--t2t",
+            "ref.fa",
+            "--out",
+            str(out),
+        ],
+    )
+
+    def load(*args, **kwargs):
+        assert out.is_dir(), "custom output directory was not created before generation"
+        raise RuntimeError("stop before source loading")
+
+    monkeypatch.setattr(builder, "load_sources", load)
+    with pytest.raises(RuntimeError, match="stop before source loading"):
+        builder.main()

@@ -69,8 +69,7 @@ def main(argv: list[str]) -> int:
             f"Could not write the new version ({e}); nothing changed.", file=sys.stderr
         )
         return 1
-    # The app's script prepares all its changes before writing any, so when it
-    # fails only the files above need putting back.
+    # The app's script rolls back its own write set on failure.
     gui = subprocess.run([sys.executable, str(ROOT / GUI_BUMP), f"v{new}"])
     if gui.returncode:
         for path in changes:

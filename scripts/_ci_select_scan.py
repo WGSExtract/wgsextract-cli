@@ -29,6 +29,7 @@ from scripts._ci_select_cli_groups import (
     _scan_cli_groups,
 )
 from scripts._ci_select_constants import (
+    APP_PACKAGE,
     APP_PREFIX,
     CLI_BOUNDARY,
     CLI_HELPERS,
@@ -389,6 +390,12 @@ def _joined_argv(node: ast.BinOp) -> list[ast.expr]:
     return argv
 
 
+# A literal target joined to its flag, as in -mwgsextract_cli.leaf or -Imwgsextract_cli.leaf.
+_ATTACHED_MODULE = re.compile(
+    rf"-[^-cmWX]*m({re.escape(APP_PACKAGE)}(?:\.[\w.]+)?)", re.ASCII
+)
+
+
 def _computed_python_module(argv: list[ast.expr]) -> bool:
     if len(argv) < 2:
         return False
@@ -592,6 +599,13 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
             # Patch targets and subprocess -m are useful, but not proof of an import.
             if node.value.startswith(APP_PREFIX):
                 add("reference", node.value)
+            elif attached := _ATTACHED_MODULE.fullmatch(node.value):
+                module_name = attached[1]
+                if module_name == APP_PACKAGE or module_name in CLI_BOUNDARY:
+                    # The CLI-group scan can't read arguments after this form.
+                    add("unsafe")
+                else:
+                    add("reference", module_name)
             if (
                 name.startswith("tests.")
                 and node.value

@@ -106,7 +106,9 @@ def _list(prefix: str) -> list[tuple[str, int]]:
         if token:
             query["pageToken"] = token
         url = f"https://storage.googleapis.com/storage/v1/b/{BUCKET}/o?"
-        with urllib.request.urlopen(url + urllib.parse.urlencode(query)) as r:
+        with urllib.request.urlopen(
+            url + urllib.parse.urlencode(query), timeout=60
+        ) as r:
             page = json.load(r)
         items += [(i["name"], int(i["size"])) for i in page.get("items", [])]
         token = page.get("nextPageToken")
@@ -249,12 +251,31 @@ def prepare(work: Path) -> None:
     print(f"sites: {sum(1 for _ in open(sets / 'train.snplist', encoding='utf-8'))}")
 
 
+def _validate_fit_outputs(work: Path, name: str, k: int, outputs: list[Path]) -> None:
+    for path, suffix in zip(outputs, ("bim", "fam"), strict=True):
+        with (work / "sets" / f"{name}.{suffix}").open() as handle:
+            rows = sum(1 for _ in handle)
+        values = np.loadtxt(path, ndmin=2)
+        if values.shape != (rows, k) or not np.isfinite(values).all():
+            raise ValueError(f"Incomplete fit output: {path}")
+
+
 def train(work: Path, ks: list[int], threads: int, which: list[str]) -> None:
     for name in which:
         for k in ks:
             out = work / "adamixture" / name
             out.mkdir(parents=True, exist_ok=True)
-            if (out / f"{name}.{k}.P").is_file():
+            complete = out / f"{name}.{k}.complete"
+            outputs = [out / f"{name}.{k}.{suffix}" for suffix in ("P", "Q")]
+            if complete.is_file() and all(path.is_file() for path in outputs):
+                continue
+            complete.unlink(missing_ok=True)
+            try:
+                _validate_fit_outputs(work, name, k, outputs)
+            except (OSError, ValueError):
+                pass  # Missing or partial legacy outputs must be fitted again.
+            else:
+                complete.write_text("complete\n", encoding="utf-8")
                 continue
             subprocess.run(
                 ["adamixture", "--data_path", str(work / "sets" / f"{name}.bed"),
@@ -262,6 +283,8 @@ def train(work: Path, ks: list[int], threads: int, which: list[str]) -> None:
                  "-t", str(threads), "--seed", str(SEED), "--n_inits", "3"],
                 check=True,
             )  # fmt: skip
+            _validate_fit_outputs(work, name, k, outputs)
+            complete.write_text("complete\n", encoding="utf-8")
 
 
 def read_bed(prefix: Path) -> tuple[np.ndarray, list[str], list[list[str]]]:

@@ -91,3 +91,56 @@ def test_a_failed_write_changes_nothing(bump, tmp_path, monkeypatch):
         name: (tmp_path / name).read_text(encoding="utf-8") for name in FILES
     } == before
     assert not list(tmp_path.rglob("*.bump"))
+
+
+@pytest.mark.parametrize("failure", ["stage", "replace"])
+def test_failed_gui_write_restores_the_entire_release_write_set(
+    bump, tmp_path, monkeypatch, failure
+):
+    import subprocess
+
+    minimum = "gui/examples/WGSExtract/scripts/pixi-minimum-version.txt"
+    before = {
+        name: (tmp_path / name).read_bytes() if (tmp_path / name).exists() else None
+        for name in FILES + GUI_FILES + [minimum]
+    }
+    write_text = Path.write_text
+
+    def fail_later_pin(path, *args, **kwargs):
+        if failure == "stage" and path.name in {
+            "conformance.test.mjs",
+            "conformance.test.mjs.bump",
+        }:
+            raise PermissionError("read-only GUI pin")
+        return write_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", fail_later_pin)
+    replace = Path.replace
+
+    def fail_replace(path, target):
+        if failure == "replace" and Path(target).name == "conformance.test.mjs":
+            raise PermissionError("read-only GUI pin")
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+
+    def run_gui(argv):
+        spec = importlib.util.spec_from_file_location(
+            "gui_bump", tmp_path / GUI_FILES[0]
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        try:
+            result = module.main(argv[1:])
+        except OSError:
+            result = 1
+        return subprocess.CompletedProcess(argv, result)
+
+    monkeypatch.setattr(bump.subprocess, "run", run_gui)
+    assert bump.main(["bump", "9.8.7"]) == 1
+    after = {
+        name: (tmp_path / name).read_bytes() if (tmp_path / name).exists() else None
+        for name in before
+    }
+    assert after == before
+    assert not list(tmp_path.rglob("*.bump"))

@@ -221,3 +221,12 @@ def test_2871_shared_page_social_preview() -> None:
         in html
     )
     assert '<meta name="twitter:card" content="summary_large_image">' in html
+
+
+def test_write_site_reserves_the_generated_page_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(build_site, "build_docs_html", lambda *_: [])
+    monkeypatch.setattr(build_site, "REDIRECTS", {})
+    with pytest.raises(ValueError, match="Duplicate site output: all-pages.html"):
+        write_site(tmp_path, [("all-pages.html", "<title>My page</title>")])

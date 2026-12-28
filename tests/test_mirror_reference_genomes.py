@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import io
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -120,3 +121,27 @@ def test_1707_mirror_build_publishes_verified_fallback(
     assert record["sha256"] == hashlib.sha256(asset.read_bytes()).hexdigest()
     assert not (tmp_path / "library").exists()
     assert "UCSC bigZips" in mirror.notes([record])
+
+
+@pytest.mark.parametrize("error", ["HTTP 401: Bad credentials", "connection refused"])
+def test_uploaded_reports_failed_release_lookups(
+    monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    monkeypatch.setattr(
+        mirror.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a[0], 1, "", error),
+    )
+    with pytest.raises(RuntimeError, match=error):
+        mirror._uploaded("reference-v1")
+
+
+def test_uploaded_accepts_a_confirmed_missing_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        mirror.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a[0], 1, "", "release not found\n"),
+    )
+    assert mirror._uploaded("reference-v1") == set()
