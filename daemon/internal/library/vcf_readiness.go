@@ -261,11 +261,12 @@ func (s VariantVerdictsSnapshot) Lookup(path string, stamp FileStamp) (VariantVe
 }
 
 type vcfProbeResult struct {
-	HeaderText string
-	Plain      bool
-	BGZF       bool
-	Problem    string
-	OnlineOnly bool
+	RetryInspection bool
+	HeaderText      string
+	Plain           bool
+	BGZF            bool
+	Problem         string
+	OnlineOnly      bool
 }
 
 // probeVCFHeaderHandle implements core/vcf_repair.py:probe_vcf_header() on an already-open
@@ -276,26 +277,26 @@ func probeVCFHeaderHandle(f io.ReadSeeker, size int64) vcfProbeResult {
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		if isDatalessReadRefused(err) {
-			return vcfProbeResult{OnlineOnly: true}
+			return vcfProbeResult{OnlineOnly: true, RetryInspection: true}
 		}
-		return vcfProbeResult{Problem: "The VCF header could not be read. Check the original file."}
+		return vcfProbeResult{Problem: "The VCF header could not be read. Check the original file.", RetryInspection: true}
 	}
 	var magic [2]byte
 	n, err := io.ReadFull(f, magic[:])
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		if isDatalessReadRefused(err) {
-			return vcfProbeResult{OnlineOnly: true}
+			return vcfProbeResult{OnlineOnly: true, RetryInspection: true}
 		}
-		return vcfProbeResult{Problem: "The VCF header could not be read. Check the original file."}
+		return vcfProbeResult{Problem: "The VCF header could not be read. Check the original file.", RetryInspection: true}
 	}
 	if n == 0 {
 		return vcfProbeResult{Problem: "This file is empty (0 bytes)."}
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		if isDatalessReadRefused(err) {
-			return vcfProbeResult{OnlineOnly: true}
+			return vcfProbeResult{OnlineOnly: true, RetryInspection: true}
 		}
-		return vcfProbeResult{Problem: "The VCF header could not be read. Check the original file."}
+		return vcfProbeResult{Problem: "The VCF header could not be read. Check the original file.", RetryInspection: true}
 	}
 
 	isGzip := n >= 2 && magic[0] == 0x1f && magic[1] == 0x8b
@@ -309,9 +310,9 @@ func probeVCFHeaderHandle(f io.ReadSeeker, size int64) vcfProbeResult {
 		gz, gerr = gzip.NewReader(io.LimitReader(f, vcfProbeHeaderLimit+1))
 		if gerr != nil {
 			if isDatalessReadRefused(gerr) {
-				return vcfProbeResult{OnlineOnly: true}
+				return vcfProbeResult{OnlineOnly: true, RetryInspection: true}
 			}
-			return vcfProbeResult{Problem: "The VCF header could not be read. Check the original file."}
+			return vcfProbeResult{Problem: "The VCF header could not be read. Check the original file.", RetryInspection: !gzipFormatError(gerr)}
 		}
 		defer gz.Close()
 		isBGZF = isBGZFExtraBytes(gz.Header.Extra)
@@ -321,9 +322,9 @@ func probeVCFHeaderHandle(f io.ReadSeeker, size int64) vcfProbeResult {
 	headerText, hitLimit, rerr := readVCFHeaderLines(reader, vcfProbeHeaderLimit)
 	if rerr != nil {
 		if isDatalessReadRefused(rerr) {
-			return vcfProbeResult{OnlineOnly: true}
+			return vcfProbeResult{OnlineOnly: true, RetryInspection: true}
 		}
-		return vcfProbeResult{Problem: "The VCF header could not be read. Check the original file."}
+		return vcfProbeResult{Problem: "The VCF header could not be read. Check the original file.", RetryInspection: !isGzip || !gzipFormatError(rerr)}
 	}
 	if hitLimit {
 		return vcfProbeResult{Problem: "The VCF header exceeds the 16 MiB inspection limit."}
@@ -469,22 +470,25 @@ func checkAlignmentTrailerOK(f *os.File, kind FileKind, size int64) bool {
 }
 
 // checkGzipCopyHandle mirrors core/vcf_repair.py:_gzip_copy_problem().
-func checkGzipCopyHandle(f io.ReadSeeker, size int64) (gzipCopyState, bool) {
+func checkGzipCopyHandle(f io.ReadSeeker, size int64) (state gzipCopyState, onlineOnly bool, completed bool) {
 	if size > vcfCopyCheckBytes {
-		return gzipCopyDeferred, false
+		return gzipCopyDeferred, false, true
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		if isDatalessReadRefused(err) {
-			return gzipCopyUnknown, true
+			return gzipCopyUnknown, true, false
 		}
-		return gzipCopyUnknown, false
+		return gzipCopyUnknown, false, false
 	}
 	gz, err := gzip.NewReader(io.LimitReader(f, vcfCopyCheckBytes+1))
 	if err != nil {
 		if isDatalessReadRefused(err) {
-			return gzipCopyUnknown, true
+			return gzipCopyUnknown, true, false
 		}
-		return gzipCopyTruncated, false
+		if gzipFormatError(err) {
+			return gzipCopyTruncated, false, true
+		}
+		return gzipCopyUnknown, false, false
 	}
 	defer gz.Close()
 
@@ -498,16 +502,19 @@ func checkGzipCopyHandle(f io.ReadSeeker, size int64) (gzipCopyState, bool) {
 		n, rerr := gz.Read(buf[:want])
 		remaining -= int64(n)
 		if remaining < 0 {
-			return gzipCopyDeferred, false
+			return gzipCopyDeferred, false, true
 		}
 		if rerr != nil {
 			if errors.Is(rerr, io.EOF) {
-				return gzipCopyOK, false
+				return gzipCopyOK, false, true
 			}
 			if isDatalessReadRefused(rerr) {
-				return gzipCopyUnknown, true
+				return gzipCopyUnknown, true, false
 			}
-			return gzipCopyTruncated, false
+			if gzipFormatError(rerr) {
+				return gzipCopyTruncated, false, true
+			}
+			return gzipCopyUnknown, false, false
 		}
 	}
 }
@@ -550,6 +557,16 @@ func checkVCFOrderHandleResult(f io.ReadSeeker, size int64, compressed bool) (pr
 	remaining := vcfCopyCheckBytes
 	for {
 		line, err := br.ReadBytes('\n')
+		// ReadBytes may return a partial record together with a failed read.
+		if err != nil && !errors.Is(err, io.EOF) {
+			if isDatalessReadRefused(err) {
+				return "", true, false
+			}
+			if compressed && gzipFormatError(err) {
+				return "", false, true
+			}
+			return "The VCF could not be read to check its sort order.", false, false
+		}
 		if len(line) > 0 {
 			remaining -= int64(len(line))
 			if remaining < 0 {
@@ -588,17 +605,8 @@ func checkVCFOrderHandleResult(f io.ReadSeeker, size int64, compressed bool) (pr
 				}
 			}
 		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return "", false, true
-			}
-			if isDatalessReadRefused(err) {
-				return "", true, false
-			}
-			if compressed && gzipFormatError(err) {
-				return "", false, true
-			}
-			return "The VCF could not be read to check its sort order.", false, false
+		if errors.Is(err, io.EOF) {
+			return "", false, true
 		}
 	}
 }

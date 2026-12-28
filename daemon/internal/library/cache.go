@@ -147,14 +147,15 @@ func (e *cachedDirEntry) hasRacilyCleanStamp(observedAtNs int64) bool {
 }
 
 type externalDepCheck struct {
-	Path        string
-	Exists      bool
-	OnlineOnly  bool
-	Stamp       FileStamp
-	IsAlias     bool
-	AliasRoot   string
-	AliasRel    string
-	AliasTarget string
+	RetryInspection bool
+	Path            string
+	Exists          bool
+	OnlineOnly      bool
+	Stamp           FileStamp
+	IsAlias         bool
+	AliasRoot       string
+	AliasRel        string
+	AliasTarget     string
 }
 
 // publishedFileStamp is an immutable snapshot of one scanned genomic file's validation
@@ -203,7 +204,8 @@ type publishedSnapshot struct {
 	dirs         map[string]publishedDirStamp
 	truncated    bool
 	// racilyClean disables stamp-only reuse of this snapshot; see publishedStampsRacilyClean.
-	racilyClean bool
+	racilyClean      bool
+	checksIncomplete bool
 }
 
 // publishedStampsRacilyClean reports whether a snapshot built from these stamps could miss

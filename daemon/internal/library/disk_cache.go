@@ -782,6 +782,9 @@ func (s *Service) buildDiskCachePayload() (*diskScanCachePayload, uint64) {
 		}
 	}
 
+	if s.cache.published != nil && s.cache.published.checksIncomplete {
+		payload.LastSnapshot = nil
+	}
 	return payload, seq
 }
 

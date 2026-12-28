@@ -287,6 +287,7 @@ func inspectAlignment(f *os.File, kind FileKind, size int64) inspectedFile {
 func inspectVCF(f io.ReadSeeker, kind FileKind, lowerName string, size int64) inspectedFile {
 	res := inspectedFile{Kind: kind}
 	probe := probeVCFHeaderHandle(f, size)
+	res.RetryInspection = probe.RetryInspection
 	if probe.OnlineOnly {
 		res.OnlineOnly = true
 		return res
@@ -314,6 +315,7 @@ func inspectVCF(f io.ReadSeeker, kind FileKind, lowerName string, size int64) in
 	if res.Indexable {
 		missing, online, verified := checkBGZFEOFMissing(f, size)
 		if online {
+			res.RetryInspection = true
 			res.OnlineOnly = true
 			return res
 		}
@@ -326,7 +328,8 @@ func inspectVCF(f io.ReadSeeker, kind FileKind, lowerName string, size int64) in
 		res.BGZFEOFMissing = missing
 	} else {
 		if !res.PlainVCFHeader {
-			state, online := checkGzipCopyHandle(f, size)
+			state, online, completed := checkGzipCopyHandle(f, size)
+			res.RetryInspection = !completed
 			if online {
 				res.OnlineOnly = true
 				return res
@@ -334,7 +337,8 @@ func inspectVCF(f io.ReadSeeker, kind FileKind, lowerName string, size int64) in
 			res.GzipCopyState = state
 		}
 		if res.PlainVCFHeader || res.GzipCopyState == gzipCopyOK {
-			orderProb, online := checkVCFOrderHandle(f, size, !res.PlainVCFHeader)
+			orderProb, online, completed := checkVCFOrderHandleResult(f, size, !res.PlainVCFHeader)
+			res.RetryInspection = res.RetryInspection || !completed
 			if online {
 				res.OnlineOnly = true
 				return res
