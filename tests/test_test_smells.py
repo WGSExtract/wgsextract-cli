@@ -437,3 +437,19 @@ def test_3156_match_keeps_timer_taint_when_no_case_may_run(
         "    assert elapsed < 5\n"
     )
     assert _ts003_lines(tmp_path, source) == expected
+
+
+def test_3156_contract_text_in_a_string_is_not_an_exemption(tmp_path: Path) -> None:
+    source = (
+        "import time\n"
+        "def test_strings():\n"
+        "    start = time.time()\n"
+        '    assert time.time() - start < 5, "# contract: x"\n'
+        '    note = """\n'
+        '    # contract: x"""\n'
+        "    assert time.time() - start < 5\n"
+        "    assert time.time() - start < 5  # noqa # contract: deadline\n"
+        "    # contract: deadline\n"
+        "    assert time.time() - start < 5\n"
+    )
+    assert _ts003_lines(tmp_path, source) == [4, 7]

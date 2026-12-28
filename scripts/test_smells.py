@@ -22,6 +22,7 @@ import io
 import re
 import subprocess
 import sys
+import tokenize
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -475,17 +476,24 @@ def _span(node: ast.stmt | ast.expr) -> range:
 
 def smells(path: Path, lines: ChangedLines | None) -> list[tuple[int, str, str]]:
     source = path.read_text(encoding="utf-8")
-    text = source.splitlines()
     tree = ast.parse(source)
+    comments: dict[int, str] = {}
+    own_line_comments: set[int] = set()
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT:
+            comments[token.start[0]] = token.string
+            if not token.line[: token.start[1]].strip():
+                own_line_comments.add(token.start[0])
     project = _project_aliases(tree)
 
     def is_added(node: ast.stmt | ast.expr) -> bool:
         return lines is None or any(n in lines.added for n in _span(node))
 
     def has_contract(stmt: ast.stmt) -> bool:
-        own = text[stmt.lineno - 1 : stmt.end_lineno]
-        above = text[stmt.lineno - 2].strip() if stmt.lineno > 1 else ""
-        return above.startswith("# contract:") or any("# contract:" in s for s in own)
+        above = stmt.lineno - 1
+        return (
+            above in own_line_comments and comments[above].startswith("# contract:")
+        ) or any("# contract:" in comments.get(n, "") for n in _span(stmt))
 
     def is_checked_stmt(stmt: ast.stmt) -> bool:
         return (
