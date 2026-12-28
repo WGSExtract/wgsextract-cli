@@ -15,17 +15,13 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"sync"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
-var (
-	windowsReservedNameRe = regexp.MustCompile(`(?i)^(?:CON|PRN|AUX|NUL|COM[1-9\x{00B9}\x{00B2}\x{00B3}]|LPT[1-9\x{00B9}\x{00B2}\x{00B3}])(?:[ .]|$)`)
-	browserPublishMu      sync.Mutex
-)
+var windowsReservedNameRe = regexp.MustCompile(`(?i)^(?:CON|PRN|AUX|NUL|COM[1-9\x{00B9}\x{00B2}\x{00B3}]|LPT[1-9\x{00B9}\x{00B2}\x{00B3}])(?:[ .]|$)`)
 
 func isValidBrowserSaveFilename(name string) bool {
 	if name == "" || artifactFilename(name) != name {
@@ -206,8 +202,8 @@ func isSavedPartial(meta confined.FileMeta, partial FileIdentity) bool {
 	return meta.IsRegular && meta.SameObject(partial.meta())
 }
 
-// saveArtifactStream copies src to a partial temp file in destination's directory and
-// atomically publishes it.
+// saveArtifactStream stages src in the destination directory. Browser saves
+// publish by hard link or, where unavailable, an exclusive but visible copy.
 func saveArtifactStream(ctx context.Context, destination string, src io.Reader, browser bool) *auth.HTTPError {
 	return saveArtifactStreamWithLink(ctx, destination, src, browser, os.Link)
 }
@@ -319,8 +315,6 @@ func saveArtifactStreamWithLink(ctx context.Context, destination string, src io.
 	}
 
 	if browser {
-		browserPublishMu.Lock()
-		defer browserPublishMu.Unlock()
 		defer cleanupPartial()
 
 		if ctx != nil && ctx.Err() != nil {
@@ -332,13 +326,17 @@ func saveArtifactStreamWithLink(ctx context.Context, destination string, src io.
 		if !isOwnPartial() {
 			return &auth.HTTPError{Status: http.StatusForbidden, Message: "This destination changed or is no longer available in the allowed folders.", Code: "path_not_allowed"}
 		}
-		if err := link(partial, destination); err != nil {
+		err := link(partial, destination)
+		if isLinkUnsupportedErr(err) {
+			// A checked rename could replace a file created by another application.
+			err = copyBrowserSave(ctx, partial, partialID, destination)
+		}
+		if err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return &auth.HTTPError{Status: http.StatusConflict, Message: "Choose a new file name; that path already exists.", Code: "save_destination_exists"}
 			}
-			// A checked rename could replace a file created by another application.
-			if isLinkUnsupportedErr(err) {
-				return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Choose a folder that allows hard links."}
+			if ctx != nil && ctx.Err() != nil {
+				return &auth.HTTPError{Status: http.StatusRequestTimeout, Message: "The file save was cancelled."}
 			}
 			return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "The file could not be saved."}
 		}
@@ -355,6 +353,49 @@ func saveArtifactStreamWithLink(ctx context.Context, destination string, src io.
 		return &auth.HTTPError{Status: http.StatusInternalServerError, Message: "The file could not be saved."}
 	}
 	return nil
+}
+
+func copyBrowserSave(ctx context.Context, partial string, partialID FileIdentity, destination string) error {
+	dir, err := confined.OpenDirNoFollow(filepath.Dir(destination))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	src, err := confined.OpenChildFileNoFollow(dir, filepath.Base(partial), true)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	meta, err := confined.FileHandleMeta(src)
+	if err != nil || !isSavedPartial(meta, partialID) {
+		return errFileChanged
+	}
+	reader := &checkedFileReader{ctx: ctx, f: src, expected: metaToIdentity(meta)}
+	return copyExclusiveBrowserFile(dir, filepath.Base(destination), reader, meta.Size)
+}
+
+func copyExclusiveBrowserFile(dir *os.File, name string, src io.Reader, size int64) error {
+	out, err := confined.CreateChildFileExclusiveNoFollow(dir, name, 0o600)
+	if err != nil {
+		return err
+	}
+	id, err := fileHandleIdentity(out)
+	if err == nil {
+		_, err = io.CopyN(out, src, size)
+	}
+	if err == nil {
+		err = out.Sync()
+	}
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		// Another application may have replaced the visible file during the copy.
+		if meta, statErr := confined.StatChildNoFollow(dir, name); statErr == nil && isSavedPartial(meta, id) {
+			_ = confined.UnlinkChildNoFollow(dir, name)
+		}
+	}
+	return err
 }
 
 // checkedFileReader wraps an open regular file and validates its kernel identity on every read.

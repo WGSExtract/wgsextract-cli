@@ -1,8 +1,9 @@
 ## Fixes
 
 - The daemon retries saving finished jobs before shutdown and reports failures.
-  Browser saves no longer risk replacing files another program just created.
-  Choose a folder that allows hard links for browser saves.
+- Browser saves no longer replace files another program just created. On
+  drives without hard links, such as exFAT and FAT32, the new file is visible
+  while it copies.
 - Remote sessions stop streaming if the session list becomes unreadable.
   Remote results show folder names without their parent paths. The library
   now reports unreadable visibility settings and rechecks linked files.
