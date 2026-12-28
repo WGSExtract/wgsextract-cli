@@ -1365,3 +1365,30 @@ def test_chromium_cache_key_is_shared_with_node_only_bugfix_replay() -> None:
                     assert steps.index(plan) < steps.index(step)
                     keys.append(step["with"]["key"])
     assert keys == ["${{ steps.chromium-key.outputs.key }}"] * 5
+
+
+def test_rust_shell_main_dispatch_can_seed_dependency_cache_without_new_jobs() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "gui-rust.yml").read_text(encoding="utf-8"))
+    assert set(workflow[True]) == {"pull_request", "workflow_dispatch", "workflow_call"}
+    shell = workflow["jobs"]["rust"]
+    restore = next(
+        step
+        for step in shell["steps"]
+        if step.get("uses") == "./.github/actions/rust-cache"
+    )
+    assert restore["with"]["writer"] == "${{ github.ref == 'refs/heads/main' }}"
+    assert restore["with"]["shared-key"] == "tauri-check"
+    assert any(
+        step.get("run") == "python gui/tools/tasks.py tauri-check"
+        for step in shell["steps"]
+    )
+    action = yaml.safe_load(
+        Path(".github/actions/rust-cache/action.yml").read_text(encoding="utf-8")
+    )
+    cache = action["runs"]["steps"][0]["with"]
+    assert action["inputs"]["shared-key"]["default"] == "tauri"
+    assert cache["shared-key"] == "${{ inputs.shared-key }}"
+    assert cache["cache-workspace-crates"] == "false"
+    assert cache["cache-bin"] == "false"
+    assert "github.event_name != 'pull_request'" in cache["save-if"]
+    assert "github.event_name != 'pull_request_target'" in cache["save-if"]
