@@ -1388,3 +1388,50 @@ def test_cfasta_haploid_overlap_and_boundary_n_par_mask_reapplication(
         assert m_seq[3] == "N"  # pos 4 het SNV over hom deletion masked to N
         assert m_seq[6:9] == "NNN"  # pos 7..9 het deletion stays N despite ref block
         assert m_seq[9] == "C"  # pos 10 ref block preserved
+
+
+@needs_htslib
+def test_cfasta_haploid_het_drops_earlier_insertion_and_guards_boundary_n_ploidy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify earlier insertions cannot undo a haploid-het mask, and diploid
+    boundary-N fill stops before entering a male chrX non-PAR haploid interval."""
+    from wgsextract_cli.core.raw import gvcf_to_fasta as cfa_mod
+    from wgsextract_cli.core.raw.gvcf_to_fasta import gvcf_to_consensus_fasta
+
+    # chrX: PAR1=[1..4] (0-based 0..4), non-PAR=[5..10] (0-based 4..10).
+    monkeypatch.setattr(
+        cfa_mod,
+        "non_par_x_intervals_0based",
+        lambda x_length, **_kw: [(4, 10)],
+    )
+    ref = _write_ref(
+        tmp_path / "edge2.fa",
+        {"chrM": "ACGT", "chrX": "ACGNNNNTAC"},
+    )
+    body = (
+        # chrM: hom ins at pos 2 followed by het SNV at pos 2 -> must remain ANGT with no insertion.
+        "chrM\t1\t.\tA\t<NON_REF>\t50\tPASS\tEND=4\tGT:MIN_DP:GQ\t0/0:40:60\n"
+        "chrM\t2\t.\tC\tCT\t50\tPASS\t.\tGT:DP:GQ\t1:40:60\n"
+        "chrM\t2\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:40:60\n"
+        # chrX: het insertion N->NAAA anchored at pos 4 (PAR1) right before non-PAR Ns at pos 5..7.
+        "chrX\t1\t.\tA\t<NON_REF>\t50\tPASS\tEND=3\tGT:MIN_DP:GQ\t0/0:40:60\n"
+        "chrX\t4\t.\tN\tNAAA\t50\tPASS\t.\tGT:DP:GQ\t0/1:40:60\n"
+        "chrX\t8\t.\tT\t<NON_REF>\t50\tPASS\tEND=10\tGT:MIN_DP:GQ\t0/0:40:60\n"
+    )
+    gvcf = _write_gvcf(tmp_path / "edge2.g.vcf.gz", body, {"chrM": 4, "chrX": 10})
+    out = io.StringIO()
+    gvcf_to_consensus_fasta(str(gvcf), str(ref), out, sample_sex="Male")
+    cfa = tmp_path / "edge2.cfa"
+    cfa.write_text(out.getvalue(), encoding="ascii", newline="\n")
+    run_command(["samtools", "faidx", str(cfa)], capture_output=True)
+    with ConsensusFastaReader(cfa) as reader:
+        m_reg = reader.fetch_region("chrM", 1, 4, include_insertions=True)
+        assert m_reg.sequence == "ANGT"
+        assert m_reg.insertions == {}
+
+        x_reg = reader.fetch_region("chrX", 1, 10, include_insertions=True)
+        # Pos 4 (in PAR1) may be filled with 'b' (anchoring remaining 'BB'),
+        # while pos 5..7 (in male non-PAR) must remain 'NNN' (no diploid B codes).
+        assert x_reg.sequence[4:7] == "NNN"
+        assert 4 in x_reg.insertions and x_reg.insertions[4].seq == "BB"

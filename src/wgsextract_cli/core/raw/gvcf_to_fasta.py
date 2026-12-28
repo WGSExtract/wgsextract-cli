@@ -309,6 +309,7 @@ def _apply_records_to_contig(
     buf = _init_contig_buffer(ref_bytes, uncalled)
     raw_insertions: dict[int, tuple[str, str]] = {}
     anchor_pairings: dict[int, tuple[str, str]] = {}
+    haploid_het_masks: list[tuple[int, int]] = []
     merged_haploid = merge_intervals(haploid_intervals) if haploid_intervals else None
     variant_end0 = (
         region_start0  # Guard against overlapping records clobbering deletions
@@ -411,6 +412,7 @@ def _apply_records_to_contig(
                 region_start0,
                 region_end0,
             )
+            haploid_het_masks.append((rec_start0, rec_end0))
             variant_end0 = max(variant_end0, rec_end0)
             stats.records_applied += 1
             continue
@@ -619,12 +621,15 @@ def _apply_records_to_contig(
         variant_end0 = max(variant_end0, rec_start0 + len(ref_u))
         stats.records_applied += 1
 
-    # Apply optional BED mask (O(M log M + I log I) sweep for masked insertions).
-    if mask_intervals:
-        for start0, end0 in mask_intervals:
+    # Apply optional BED mask + any haploid-het masked spans (O(M log M + I log I) sweep).
+    combined_masks: list[tuple[int, int]] = list(mask_intervals or ())
+    if haploid_het_masks:
+        combined_masks.extend(haploid_het_masks)
+    if combined_masks:
+        for start0, end0 in combined_masks:
             _mask_span_unread(buf, start0, end0, region_start0, region_end0)
         if raw_insertions:
-            merged = merge_intervals(mask_intervals)
+            merged = merge_intervals(combined_masks)
             iv_idx = 0
             for anchor_pos1 in sorted(raw_insertions):
                 pos0 = anchor_pos1 - 1
@@ -660,15 +665,26 @@ def _apply_records_to_contig(
         anchor_ch = chr(buf[local_idx])
         if anchor_ch == "N":
             # Aligned reads overlapping a reference N boundary: overwrite the N
-            # (and any immediately following N's) with the called insertion bases.
+            # (and any immediately following N's) with the called insertion bases,
+            # without writing diploid codes into a strictly haploid interval.
+            has_diploid_code = any(ch not in "ACGT" for ch in ins_code)
             filled = 0
             while (
                 filled < len(ins_code)
                 and local_idx + filled < len(buf)
                 and buf[local_idx + filled] == _N_ORD
+                and not (
+                    has_diploid_code
+                    and merged_haploid
+                    and _pos_in_merged_intervals(
+                        region_start0 + local_idx + filled, merged_haploid
+                    )
+                )
             ):
                 buf[local_idx + filled] = ord(ins_code[filled])
                 filled += 1
+            if filled == 0:
+                continue
             rem_code = ins_code[filled:]
             if not rem_code:
                 continue
@@ -713,13 +729,13 @@ def _apply_records_to_contig(
             stats.warnings.append(f"unanchored_insertion_dropped:{chrom}:{anchor_pos1}")
 
     # Reapply masks after boundary-N insertion fill so an insertion starting at
-    # an N immediately before a masked region (such as chrY PAR) can never fill
-    # into or relocate an anchor inside a masked interval.
-    if mask_intervals:
-        for start0, end0 in mask_intervals:
+    # an N immediately before a masked region (such as chrY PAR or a haploid-het
+    # masked site) can never fill into or relocate an anchor inside a mask.
+    if combined_masks:
+        for start0, end0 in combined_masks:
             _mask_span_unread(buf, start0, end0, region_start0, region_end0)
         if encoded_insertions:
-            merged = merge_intervals(mask_intervals)
+            merged = merge_intervals(combined_masks)
             iv_idx = 0
             for anchor_pos1 in sorted(encoded_insertions):
                 pos0 = anchor_pos1 - 1
