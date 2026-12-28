@@ -324,11 +324,12 @@ are preserved.
 
 Commands needing pyBigWig (bigWig-backed `annotate phylop`, `annotate gerp` and their
 reference downloads), Ensembl VEP (`--engine ensembl`; the default vep-rs works), Delly,
-FreeBayes, Cyrius, SMNCopyNumberCaller, T1K, ExpansionHunter, VerifyBamID2
+FreeBayes, Cyrius, SMNCopyNumberCaller, ExpansionHunter, VerifyBamID2
 (`qc contamination`), somalier (`ancestry relate`) or PacBio tools are not supported
 on Windows. They fail
 before processing inputs or creating output folders, naming the unavailable
-tool. PhyloP TSV/VCF resources remain supported. Parabricks `--gpu` modes
+tool. `health hla` (T1K) runs natively on Windows x64 via the optional `t1k`
+environment (`pixi install -e t1k`). PhyloP TSV/VCF resources remain supported. Parabricks `--gpu` modes
 require Linux with an NVIDIA GPU. DeepVariant needs the optional package
 described next.
 

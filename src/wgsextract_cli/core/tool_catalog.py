@@ -193,9 +193,6 @@ UNAVAILABLE_WHY = {
     "granite": "it loads pysam and pytabix (Python bindings to htslib) at "
     "startup, and neither has a Windows build, though its qcVCF doesn't use them",
     "longphase": "Bioconda builds it for Linux and Apple silicon Macs only",
-    "fastq-extractor": _BIOCONDA_ONLY,
-    "genotyper": _BIOCONDA_ONLY,
-    "analyzer": _BIOCONDA_ONLY,
     "ExpansionHunter": _BIOCONDA_ONLY,
     "LongTR": _BIOCONDA_ONLY,
     "strkit": "its Rust extension is built for Linux and macOS only",
@@ -240,9 +237,9 @@ PLATFORM_ONLY_TOOLS = {
     "cyrius": ("linux", "darwin"),
     "paraphase": ("linux", "darwin"),
     "smn_caller.py": ("linux", "darwin"),
-    "fastq-extractor": ("linux", "darwin"),
-    "genotyper": ("linux", "darwin"),
-    "analyzer": ("linux", "darwin"),
+    "fastq-extractor": ("linux", "darwin", "win32"),
+    "genotyper": ("linux", "darwin", "win32"),
+    "analyzer": ("linux", "darwin", "win32"),
     "ExpansionHunter": ("linux", "darwin"),
     "LongTR": ("linux", "darwin"),
     "strkit": ("linux", "darwin"),
@@ -410,7 +407,9 @@ PIXI_TOOL_ENVS = {
     "cyrius_python": "cyrius",
 }
 # Environments without a Python of their own: their tools are probed from here.
-PIXI_ENVS_WITHOUT_PYTHON = frozenset({"deepvariant", "delly", "java17", "plink2"})
+PIXI_ENVS_WITHOUT_PYTHON = frozenset(
+    {"deepvariant", "delly", "java17", "plink2", "t1k"}
+)
 
 
 # Interpreters only their own Pixi environment provides (its packages matter).
