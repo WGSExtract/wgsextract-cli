@@ -300,3 +300,35 @@ def test_vcf_call_preserves_allele_depths_and_rejects_off_pair_base(
     assert res["status"] == "called"
     assert res["haplogroup"] == "R"
     assert res["scored_snp_count"] == 1
+
+    # gVCF reference block must not leak block-start AD counts to interior bases
+    block_call = vcf_record_call(
+        [
+            "chrY",
+            "100",
+            ".",
+            "A",
+            "<NON_REF>",
+            "40",
+            "PASS",
+            "END=250",
+            "GT:AD:MIN_DP",
+            "0:10,0:10",
+        ],
+        block=True,
+        quality=20,
+    )
+    assert block_call.allele_depths is None
+
+
+def test_unknown_only_nodes_do_not_blacklist_descendants() -> None:
+    calls = [
+        SnpCall("R", "R", "+", "A", "G", "A", 0, 5),
+        SnpCall("A", "R>A", "?", "C", "A", "C", 1, 1),
+        SnpCall("B", "R>A>B", "?", "G", "T", "G", 1, 1),
+        SnpCall("C", "R>A>B>C", "+", "T", "A", "T", 0, 5),
+    ]
+    scored = score_haplogroups(calls)
+    top = top_scoring_haplogroups(scored, top=1)
+    assert top[0].haplogroup == "C"
+    assert top[0].score == 2

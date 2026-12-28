@@ -452,7 +452,10 @@ class _ScorerState:
             self.scores[common] = self.scores[tied[0]] + 1
 
     def run(self, calls: Iterable[SnpCall]) -> list[HaplogroupScore]:
-        sorted_calls = sorted(calls, key=lambda c: tuple(c.path.split(">")))
+        sorted_calls = sorted(
+            (c for c in calls if c.state != "?"),
+            key=lambda c: tuple(c.path.split(">")),
+        )
         if not sorted_calls:
             return []
 

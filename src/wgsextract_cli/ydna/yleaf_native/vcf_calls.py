@@ -73,7 +73,7 @@ def _call(fields: list[str], block: bool, quality: int) -> Call:
             call,
             reads=min(call.reads, evidence.reads) if metrics else evidence.reads,
             percentage=evidence.percentage,
-            allele_depths=evidence.allele_depths,
+            allele_depths=None if block else evidence.allele_depths,
         )
         if evidence.base != call.base:
             call = replace(call, description="Genotype and allele depths disagree")
