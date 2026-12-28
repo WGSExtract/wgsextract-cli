@@ -209,10 +209,11 @@ if (-not (Test-Path -LiteralPath (Join-Path $env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE
 		return string(raw)
 	}
 	stopped := false
-	t.Cleanup(func() {
+	shutdown := func() {
 		if stopped {
 			return
 		}
+		stopped = true
 		post("/api/shutdown", "{}")
 		select {
 		case err := <-done:
@@ -222,7 +223,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE
 		case <-time.After(5 * time.Second):
 			t.Error("server did not stop")
 		}
-	})
+	}
+	t.Cleanup(shutdown)
+
 	result := post("/api/setup/stream", `{"setupRevision":0,"automatic":true,"persistResult":true}`)
 	if !strings.Contains(result, `"status":"ok"`) {
 		t.Fatalf("setup failed: %s", result)
@@ -242,11 +245,10 @@ if (-not (Test-Path -LiteralPath (Join-Path $env:WGSEXTRACT_GUI_BUNDLE_WORKSPACE
 		t.Fatal(err)
 	}
 	lease.Release()
-	post("/api/shutdown", "{}")
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	shutdown()
+	if t.Failed() {
+		t.FailNow()
 	}
-	stopped = true
 	if _, err := os.Stat(jobs.UserStateDir()); !os.IsNotExist(err) {
 		t.Fatalf("empty job admission directories left after desktop shutdown: %v", err)
 	}
