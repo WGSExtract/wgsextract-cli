@@ -2,6 +2,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -149,34 +150,41 @@ def run_fastp(params: FastpParams) -> None:
     out_json = str(report_dir / f"{base_name}_fastp.json")
     out_html = str(report_dir / f"{base_name}_fastp.html")
 
-    cmd = [
-        "fastp",
-        "--thread",
-        threads,
-        "-i",
-        r1,
-        "-o",
-        out_r1,
-        "-j",
-        out_json,
-        "-h",
-        out_html,
-    ]
+    outputs = {"-o": out_r1, "-j": out_json, "-h": out_html}
     if r2:
         out_r2 = str(Path(outdir, f"{base_name}_fp_2.fastq.gz"))
-        cmd.extend(["-I", r2, "-O", out_r2])
+        outputs["-O"] = out_r2
 
     logging.info(LOG_MESSAGES["running_fastp"].format(input=r1))
-    outputs = [out_r1, out_json, out_html] + ([out_r2] if r2 else [])
     try:
-        with cleanup_files(on_failure=outputs):
+        with tempfile.TemporaryDirectory(
+            prefix="wgse_fastp_", dir=scratch_parent(outdir)
+        ) as work:
+            cmd = ["fastp", "--thread", threads, "-i", r1]
+            if r2:
+                cmd.extend(["-I", r2])
+            staged = {
+                flag: Path(work, Path(path).name) for flag, path in outputs.items()
+            }
+            for flag, path in staged.items():
+                cmd.extend([flag, str(path)])
             run_command(cmd)
             # fastp exits 0 on a file that isn't FASTQ, reporting no reads.
-            summary = _fastp_summary(out_json)
-            if summary.get("reads_before_filtering") == 0:
+            summary = _fastp_summary(str(staged["-j"]))
+            if not summary:
+                raise WGSExtractError("fastp did not report a valid read count.")
+            if summary["reads_before_filtering"] == 0:
                 raise WGSExtractError(
                     f"fastp found no reads in {r1}: is it a FASTQ file?"
                 )
+            for flag, path in staged.items():
+                needs_content = (
+                    flag in {"-j", "-h"} or summary["reads_after_filtering"] > 0
+                )
+                if not path.is_file() or (needs_content and not path.stat().st_size):
+                    raise WGSExtractError(f"fastp produced no output for {path.name}.")
+            for flag, path in staged.items():
+                move_file(path, outputs[flag])
     except BaseException as e:
         if not report_dir_existed:
             with contextlib.suppress(OSError):
@@ -206,12 +214,31 @@ def fastp_stem(r1: str, r2: str | None) -> str:
 def _fastp_summary(report: str) -> dict[str, int | float]:
     """Read counts and rates from a fastp JSON report; empty if unreadable."""
     try:
-        with open(report, encoding="utf-8") as f:
-            document = json.load(f)
+        text = Path(report).read_text(encoding="utf-8", errors="surrogateescape")
+        try:
+            document = json.loads(text)
+            # A byte filename may parse as a surrogate but must be escaped on disk.
+            text.encode("utf-8")
+        except (json.JSONDecodeError, UnicodeEncodeError):
+            # Unpatched fastp writes the final command field without JSON escaping.
+            # Repair only that complete field, then validate the whole document again.
+            command = re.search(r'(?m)^\t"command": "(.*)"\r?\n\}\s*$', text, re.DOTALL)
+            if command is None:
+                return {}
+            text = (
+                text[: command.start(1)]
+                + json.dumps(command[1])[1:-1]
+                + text[command.end(1) :]
+            )
+            document = json.loads(text)
+            Path(report).write_text(text, encoding="utf-8")
         before = document["summary"]["before_filtering"]
         after = document["summary"]["after_filtering"]
+        count = before["total_reads"]
+        if type(count) is not int or count < 0:
+            return {}
         summary: dict[str, int | float] = {
-            "reads_before_filtering": int(before["total_reads"]),
+            "reads_before_filtering": count,
             "reads_after_filtering": int(after["total_reads"]),
             "q30_rate_after_filtering": float(after["q30_rate"]),
         }
@@ -219,7 +246,7 @@ def _fastp_summary(report: str) -> dict[str, int | float]:
         if duplication is not None:
             summary["duplication_rate"] = float(duplication)
         return summary
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         return {}
 
 

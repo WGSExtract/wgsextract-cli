@@ -72,7 +72,10 @@ def _records(artifact: Artifact, fields: set[str]) -> Iterable[dict[str, str]]:
         records = csv.DictReader(stream, delimiter="\t")
         if not fields.issubset(records.fieldnames or ()):
             raise ValueError
-        yield from records
+        for row in records:
+            if any(row.get(field) is None for field in fields):
+                raise ValueError
+            yield row
 
 
 def _read_relatedness(

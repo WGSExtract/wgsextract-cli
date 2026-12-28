@@ -165,3 +165,15 @@ def test_2836_reads_repair_stream_uses_task_module(monkeypatch, tmp_path):
 
     assert calls == [True]
     assert output.getvalue() == sam.replace("A B C", "A:B:C")
+
+
+def test_repair_stderr_tail_reads_only_a_bounded_suffix():
+    from wgsextract_cli.commands._repair_common import _tail
+
+    class BoundedRead(io.BytesIO):
+        def read(self, size=-1):
+            assert 0 <= size <= 8000, "unbounded stderr read"
+            return super().read(size)
+
+    stream = BoundedRead(b"x" * 16000 + "\U0001f600".encode() * 2000)
+    assert _tail(stream) == "\U0001f600" * 2000

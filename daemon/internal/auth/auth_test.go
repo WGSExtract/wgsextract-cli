@@ -746,3 +746,73 @@ func TestSessionTransportBindingOnLogout(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionReloadPrunesUntrackedTimestamps(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	store := NewSessionStore(SessionStoreOptions{StorePath: func() string { return path }})
+	sess, _, err := store.CreateSession(PasswordFingerprint("hash-v1"), "browser", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store.ListSessions(PasswordFingerprint("hash-v1"))
+	if _, exists := store.lastPersistedSeen[sess.ID]; exists {
+		t.Fatal("removed session timestamp retained")
+	}
+}
+
+func TestSessionOrderingWithinSecond(t *testing.T) {
+	for _, persistent := range []bool{false, true} {
+		t.Run(fmt.Sprint(persistent), func(t *testing.T) {
+			path := ""
+			if persistent {
+				path = filepath.Join(t.TempDir(), "sessions.json")
+			}
+			now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+			store := NewSessionStore(SessionStoreOptions{StorePath: func() string { return path }, Now: func() time.Time { return now }})
+			older, _, err := store.CreateSession(PasswordFingerprint("hash-v1"), "older", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(time.Millisecond)
+			newer, _, err := store.CreateSession(PasswordFingerprint("hash-v1"), "newer", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := store.ListSessions(PasswordFingerprint("hash-v1"))
+			if len(listed) != 2 || listed[0].ID != newer.ID {
+				t.Errorf("sessions not newest first: %+v", listed)
+			}
+			now = now.Add(time.Millisecond)
+			for i := 2; i <= maxActiveSessions; i++ {
+				if _, _, err := store.CreateSession(PasswordFingerprint("hash-v1"), "additional", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, item := range store.ListSessions(PasswordFingerprint("hash-v1")) {
+				if item.ID == older.ID {
+					t.Error("evicted newer session before older one")
+				}
+			}
+		})
+	}
+}
+
+func TestSessionDelayedLastSeenDoesNotMoveBackwards(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	store := NewSessionStore(SessionStoreOptions{StorePath: func() string { return path }})
+	sess, _, err := store.CreateSession(PasswordFingerprint("hash-v1"), "browser", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().UTC().Add(time.Second)
+	store.persistLastSeen(path, sess.ID, later)
+	other := NewSessionStore(SessionStoreOptions{StorePath: func() string { return path }})
+	other.persistLastSeen(path, sess.ID, later.Add(-time.Millisecond))
+	listed := store.ListSessions(PasswordFingerprint("hash-v1"))
+	if len(listed) != 1 || listed[0].LastSeenAt != later.Format(time.RFC3339Nano) {
+		t.Fatalf("last seen moved backwards: %+v", listed)
+	}
+}

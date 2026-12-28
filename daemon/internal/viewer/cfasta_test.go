@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -168,6 +169,28 @@ func TestReadCfastaSliceBGZF(t *testing.T) {
 	}
 	if got.Insertions[1].Pos != 6 || got.Insertions[1].A1 != "A" || got.Insertions[1].A2 != "" {
 		t.Fatalf("unexpected ins[1]: %+v", got.Insertions[1])
+	}
+}
+
+type damagedBfa struct{}
+
+func (damagedBfa) totalSize() (int64, error) { return (1 << 30) + 12, nil }
+
+func (damagedBfa) readAt(offset, length int64) ([]byte, error) {
+	if offset == 1<<30 {
+		return append(make([]byte, 8), "BFAI"...), nil
+	}
+	if length > 1<<20 {
+		return nil, fmt.Errorf("unbounded read of %d bytes", length)
+	}
+	buf := make([]byte, length)
+	binary.LittleEndian.PutUint32(buf, ^uint32(0))
+	return buf, nil
+}
+
+func TestBfaRejectsImpossibleCountBeforeReadingFooter(t *testing.T) {
+	if _, err := readBfaFooter(damagedBfa{}); err == nil || err.Error() != "invalid BFAI contig count" {
+		t.Fatalf("expected invalid contig count, got %v", err)
 	}
 }
 

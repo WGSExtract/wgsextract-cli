@@ -1,6 +1,8 @@
 """``qc coverage --by`` (#336): per-target depth and enrichment."""
 
 import csv
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,12 +10,32 @@ import pytest
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+from wgsextract_cli.commands.qc import targets
 from wgsextract_cli.core.ref_library import ncount_table
 from wgsextract_cli.core.utils import UsageError, run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 needs_samtools = needs_tools("samtools")
+
+
+def test_pipeline_closes_pipe_when_second_launch_fails(tmp_path, monkeypatch):
+    first = subprocess.Popen([sys.executable, "-c", "pass"], stdout=subprocess.PIPE)
+
+    def launch(command, **kwargs):
+        if command[1] == "view":
+            return first
+        raise OSError("cannot launch depth")
+
+    monkeypatch.setattr(targets, "popen", launch)
+    with first:
+        with pytest.raises(OSError, match="cannot launch depth"):
+            with targets._pipeline(
+                [["samtools", "view"], ["samtools", "depth"]], tmp_path
+            ):
+                pytest.fail("depth did not start")
+        assert first.stdout.closed
+
 
 _REAL_PACKAGED_TABLE = ncount_table.packaged_table
 _CACHED_PACKAGED_TABLE: list[ncount_table.ReferenceNCounts] | None = None

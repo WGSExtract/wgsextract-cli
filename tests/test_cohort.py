@@ -1427,3 +1427,15 @@ def test_2181_cohort_upgrade_migration_preserves_ancestry_and_relatedness_bindin
     assert rejected.exit_code != 0
     assert rejected.error is not None
     assert "sha-256 mismatch" in rejected.error.message.lower()
+
+
+def test_relatedness_records_reject_short_rows(tmp_path):
+    from wgsextract_cli.commands.cohort_inputs import Artifact
+    from wgsextract_cli.commands.cohort_qc import _records
+
+    path = tmp_path / "pairs.tsv"
+    path.write_text("sample_a\tsample_b\trelationship\nAlice\tBob\n")
+    with pytest.raises(ValueError):
+        list(
+            _records(Artifact(path, "unused"), {"sample_a", "sample_b", "relationship"})
+        )

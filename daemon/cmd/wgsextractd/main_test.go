@@ -471,7 +471,10 @@ func TestRunServeNativeJobsAndMCPEndToEndSmoke(t *testing.T) {
 	badOriginReq.Header.Set("Content-Type", "application/json")
 	badOriginReq.Header.Set("Authorization", "Bearer "+mcpToken)
 	badOriginReq.Header.Set("Origin", "https://attacker.invalid")
-	badOriginResp, _ := client.Do(badOriginReq)
+	badOriginResp, err := client.Do(badOriginReq)
+	if err != nil {
+		t.Fatalf("bad-origin request: %v", err)
+	}
 	_, _ = io.Copy(io.Discard, badOriginResp.Body)
 	badOriginResp.Body.Close()
 	if badOriginResp.StatusCode != http.StatusForbidden {
@@ -1671,3 +1674,52 @@ func TestStartupMigrationMergedConfigVsExplicitConfigIsolation(t *testing.T) {
 
 func legacyCmd(spec string) string { return strings.ReplaceAll(spec, ":", " ") }
 func legacyOp(spec string) string  { return strings.ReplaceAll(spec, ":", "/") }
+
+func TestJSONCommandsReportOutputFailure(t *testing.T) {
+	input := filepath.Join(t.TempDir(), "sample.vcf")
+	if err := os.WriteFile(input, []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := os.CreateTemp(t.TempDir(), "closed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	original := os.Stdout
+	os.Stdout = closed
+	defer func() { os.Stdout = original }()
+	if code := runSniff([]string{input}); code == 0 {
+		t.Error("sniff succeeded despite failed JSON output")
+	}
+	if code := runProbeDataless(); code == 0 {
+		t.Error("probe succeeded despite failed JSON output")
+	}
+}
+
+func TestAtomicPublicationRemovesTempOnRenameFailure(t *testing.T) {
+	for _, kind := range []string{"port", "mcp"} {
+		t.Run(kind, func(t *testing.T) {
+			parent := t.TempDir()
+			dest := filepath.Join(parent, "existing-dir")
+			if err := os.Mkdir(dest, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if kind == "port" {
+				err = writePortFileAtomic(dest, 1234)
+			} else {
+				err = writeMCPDiscoveryAtomic(dest, "http://localhost", "private-token")
+			}
+			if err == nil {
+				t.Fatal("expected rename failure")
+			}
+			entries, err := os.ReadDir(parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 {
+				t.Fatalf("temporary file leaked: %v", entries)
+			}
+		})
+	}
+}
