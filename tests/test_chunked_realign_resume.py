@@ -893,8 +893,12 @@ def test_chunked_saved_index_replacement_and_private_fallback(
     with ExitStack() as readers:
         if change == "deny-read":
             readers.enter_context(_deny_index_reads(saved.path))
-            with pytest.raises(PermissionError):
+            try:
                 saved.path.read_bytes()
+            except PermissionError:
+                pass
+            else:
+                pytest.skip("read permissions are bypassed by this user")
         job.run()
         assert _view("view", job.output) == expected_records
     state = json.loads((job.workdir / "state.json").read_text(encoding="utf-8"))
