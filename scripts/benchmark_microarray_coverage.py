@@ -512,7 +512,6 @@ def main() -> None:
         for marker, call in truth.items()
     )
     summary = {
-        "sample": args.sample,
         "seed": args.seed,
         "source_depth": measured[0],
         "truth_markers": dict(sorted(truth_classes.items())),

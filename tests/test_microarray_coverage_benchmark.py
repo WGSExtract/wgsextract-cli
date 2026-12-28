@@ -1,9 +1,12 @@
+import json
+import sys
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from scripts import benchmark_microarray_coverage as coverage
 from scripts.benchmark_microarray_coverage import (
     check_resume,
     current_warnings,
@@ -74,6 +77,53 @@ def test_resume_rejects_same_size_replacement(tmp_path: Path, changed: str) -> N
     paths[changed].write_bytes(b'target = "b.tab"\n')
     with pytest.raises(SystemExit, match=f"different {changed}"):
         check_resume(tmp_path, run_identity(args))
+
+
+def test_aggregate_reports_omit_truth_sample(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample = "private-sample-identifier"
+    source = tmp_path / "input"
+    source.write_bytes(b"fixture")
+    (tmp_path / "truth.tsv").write_text("rs1\t1\t12\t0/1\tA/G\n", encoding="utf-8")
+    kit = score({}, {}, {}).as_dict()
+    depths = {coverage.AUTOSOMES: 20.0}
+    cached = {
+        "label": "full",
+        "measured_depth": depths,
+        "warnings": [],
+        "kits": {"CombinedKit": kit, "23andMe_V5": kit},
+    }
+    (tmp_path / "full").mkdir()
+    (tmp_path / "full/result.json").write_text(json.dumps(cached), encoding="utf-8")
+    monkeypatch.setattr(
+        coverage, "target_depths", lambda *args, **kwargs: (depths, "test")
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "coverage",
+            "--input",
+            str(source),
+            "--ref",
+            str(source),
+            "--truth-vcf",
+            str(source),
+            "--sample",
+            sample,
+            "--outdir",
+            str(tmp_path),
+            "--depths",
+            "20",
+            "--formats",
+            "23andMe_V5",
+        ],
+    )
+    coverage.main()
+    assert json.loads((tmp_path / "run.json").read_text("utf-8"))["sample"] == sample
+    for report in ("summary.json", "summary.md"):
+        assert sample not in (tmp_path / report).read_text("utf-8")
 
 
 def test_cached_warnings_follow_the_current_depth_threshold() -> None:

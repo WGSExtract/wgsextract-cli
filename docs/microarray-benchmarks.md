@@ -292,7 +292,8 @@ the alignment, reference, truth VCF and active configuration files. Use a
 new `--outdir` if these files changed or `run.json` predates those checks.
 The script deletes each
 downsampled CRAM after use unless `--keep-downsampled` is given. It writes
-`summary.json` and `summary.md` with aggregate counts only.
+`summary.json` and `summary.md` with aggregate counts only. The local
+`run.json` records the sample identifier and input paths for resuming.
 
 ## Coverage boundaries
 
