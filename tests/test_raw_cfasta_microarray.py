@@ -24,8 +24,15 @@ from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.microarray import aadr
+from wgsextract_cli.core.raw.cfasta_targets import _format_site_record
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def test_target_before_deleted_insertion_anchor_is_a_spanning_indel() -> None:
+    record = _format_site_record("chr1", 1, "A", "A", "=")
+    assert record is not None
+    assert record.split("\t")[3:5] == ["AN", "A,<NON_REF>"]
 
 
 def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
