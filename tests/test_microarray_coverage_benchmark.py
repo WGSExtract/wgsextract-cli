@@ -1,3 +1,5 @@
+from argparse import Namespace
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -6,6 +8,7 @@ from scripts.benchmark_microarray_coverage import (
     check_resume,
     current_warnings,
     fraction_digits,
+    run_identity,
     score,
 )
 from wgsextract_cli.commands.dev.benchmark.chip import ChipCall
@@ -59,6 +62,18 @@ def test_resume_refuses_an_outdir_from_other_inputs(tmp_path) -> None:
     check_resume(tmp_path, identity)
     with pytest.raises(SystemExit, match="different sample, seed"):
         check_resume(tmp_path, {**identity, "sample": "HG00097", "seed": 7})
+
+
+@pytest.mark.parametrize("changed", ["input", "ref", "truth_vcf", "config"])
+def test_resume_rejects_same_size_replacement(tmp_path: Path, changed: str) -> None:
+    paths = {name: tmp_path / name for name in ("input", "ref", "truth_vcf", "config")}
+    for path in paths.values():
+        path.write_bytes(b'target = "a.tab"\n')
+    args = Namespace(**paths, sample="S1", seed=42, formats=["23andMe_V5"])
+    check_resume(tmp_path, run_identity(args))
+    paths[changed].write_bytes(b'target = "b.tab"\n')
+    with pytest.raises(SystemExit, match=f"different {changed}"):
+        check_resume(tmp_path, run_identity(args))
 
 
 def test_cached_warnings_follow_the_current_depth_threshold() -> None:

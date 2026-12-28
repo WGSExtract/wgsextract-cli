@@ -17,6 +17,7 @@ options resumes (completed depths are skipped); other inputs need a new
 """
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -31,7 +32,11 @@ from wgsextract_cli.commands.dev.benchmark.chip import (
     ChipCall,
     read_chip_export,
 )
-from wgsextract_cli.core.config import reload_settings, set_config_path
+from wgsextract_cli.core.config import (
+    config_layer_paths,
+    reload_settings,
+    set_config_path,
+)
 from wgsextract_cli.core.genotype_qc import (
     AUTOSOMES,
     low_depth_targets,
@@ -386,14 +391,20 @@ def kits_markdown(summary: dict[str, Any]) -> str:
 def run_identity(args: argparse.Namespace) -> dict[str, Any]:
     """What cached truth, downsampled copies and scores depend on."""
 
-    def file(path: Path | None) -> list[Any] | None:
-        return None if path is None else [str(path.resolve()), path.stat().st_size]
+    def file(path: Path) -> list[str]:
+        with path.open("rb") as stream:
+            return [
+                str(path.resolve()),
+                hashlib.file_digest(stream, "sha256").hexdigest(),
+            ]
 
     return {
         "input": file(args.input),
         "ref": file(args.ref),
         "truth_vcf": file(args.truth_vcf),
-        "config": file(args.config),
+        "config": file(args.config)
+        if args.config
+        else [file(path) for path in config_layer_paths() if path.is_file()],
         "sample": args.sample,
         "seed": args.seed,
         "formats": args.formats,
