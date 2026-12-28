@@ -452,8 +452,8 @@ def test_report_requests_have_deadlines_and_retry_timeouts(monkeypatch):
 
     seen = []
 
-    def stalled(self, *args):
-        seen.append(self._request_deadline)
+    def stalled(self, *args, **kwargs):
+        seen.append(kwargs.get("timeout"))
         raise subprocess.TimeoutExpired("gh", 60)
 
     monkeypatch.setattr(report.GitHub, "request", stalled)
@@ -461,4 +461,67 @@ def test_report_requests_have_deadlines_and_retry_timeouts(monkeypatch):
     with pytest.raises(RuntimeError, match="GitHub report read failed"):
         report.ReportGitHub("owner/repo").request("GET", "path")
     assert len(seen) == 4
-    assert all(value is not None for value in seen)
+    assert seen == [60] * 4
+
+
+def test_concurrent_report_requests_do_not_leave_deadlines(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from scripts import ci_efficiency_report as report
+
+    api = report.ReportGitHub("owner/repo")
+    first_entered = threading.Event()
+    second_entered = threading.Event()
+    first_returned = threading.Event()
+
+    def request(self, method, path, data=None, **kwargs):
+        if path == "first":
+            first_entered.set()
+            assert second_entered.wait(5)
+        else:
+            second_entered.set()
+            assert first_returned.wait(5)
+        return path
+
+    monkeypatch.setattr(report.GitHub, "request", request)
+
+    def first():
+        try:
+            return api.request("GET", "first")
+        finally:
+            first_returned.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        one = pool.submit(first)
+        assert first_entered.wait(5)
+        two = pool.submit(api.request, "GET", "second")
+        assert (one.result(), two.result()) == ("first", "second")
+    assert api._request_deadline is None
+
+
+def test_report_coverage_deadline_preserves_junit(monkeypatch):
+    from datetime import UTC, datetime
+
+    from scripts import ci_efficiency_report as report
+    from scripts import ci_test_usefulness_inputs as inputs
+
+    api = report.ReportGitHub("owner/repo")
+    monkeypatch.setattr(inputs, "monotonic", lambda: 0)
+    monkeypatch.setattr(
+        report.time, "monotonic", lambda: inputs.ARTIFACT_DEADLINE_SECONDS + 1
+    )
+    monkeypatch.setattr("scripts.ci_github.monotonic", report.time.monotonic)
+    monkeypatch.setattr(report.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        inputs,
+        "collect_junit",
+        lambda api, start, end, tests, fetch, evidence: evidence.reports.append("kept"),
+    )
+    monkeypatch.setattr(
+        inputs, "load_coverage", lambda api, *args: api.request("GET", "coverage")
+    )
+    now = datetime.now(UTC)
+    evidence = inputs.collect(api, now, now, now, set())
+    assert evidence.reports == ["kept"]
+    assert evidence.coverage_lookup_timed_out
