@@ -11,6 +11,7 @@ import pytest
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.core.alignment import read_counts as read_counts
+from wgsextract_cli.core.errors import WGSExtractError
 
 _pysam: Any
 try:
@@ -263,6 +264,18 @@ def test_unpaired_sample_checks_the_start_and_the_unmapped_tail(
     # The first four primary records are paired; only the indexed tail is seen.
     assert sample == ((6, 2, "both") if indexed else (4, 0, None))
     assert read_counts.unpaired_sample(bam, limit=100) == (12, 2, "both")
+
+
+@needs_tools("samtools")
+def test_unpaired_sample_does_not_count_a_failed_index_query_as_empty(
+    tmp_path, _read_counts_bams
+):
+    bam = tmp_path / "tail.bam"
+    shutil.copy2(_read_counts_bams["tail"], bam)
+    (tmp_path / "tail.bam.bai").write_bytes(b"broken index")
+    assert read_counts.unpaired_sample(bam, limit=100).unpaired == 2
+    with pytest.raises(WGSExtractError, match="pairing"):
+        read_counts.unpaired_sample(bam, limit=4)
 
 
 @pytest.mark.parametrize("compressed", [False, True])
