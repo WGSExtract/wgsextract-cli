@@ -1671,3 +1671,24 @@ func TestStartupMigrationMergedConfigVsExplicitConfigIsolation(t *testing.T) {
 
 func legacyCmd(spec string) string { return strings.ReplaceAll(spec, ":", " ") }
 func legacyOp(spec string) string  { return strings.ReplaceAll(spec, ":", "/") }
+
+func TestJSONCommandsReportOutputFailure(t *testing.T) {
+	input := filepath.Join(t.TempDir(), "sample.vcf")
+	if err := os.WriteFile(input, []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := os.CreateTemp(t.TempDir(), "closed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	original := os.Stdout
+	os.Stdout = closed
+	defer func() { os.Stdout = original }()
+	if code := runSniff([]string{input}); code == 0 {
+		t.Error("sniff succeeded despite failed JSON output")
+	}
+	if code := runProbeDataless(); code == 0 {
+		t.Error("probe succeeded despite failed JSON output")
+	}
+}

@@ -186,7 +186,10 @@ func runProbeDataless() int {
 	res, err := dataless.Probe()
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	_ = enc.Encode(res)
+	if encodeErr := enc.Encode(res); encodeErr != nil {
+		fmt.Fprintf(os.Stderr, "probe-dataless output error: %v\n", encodeErr)
+		return 1
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "probe-dataless error: %v\n", err)
 		return 1
@@ -217,7 +220,10 @@ func runSniff(paths []string) int {
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	_ = enc.Encode(results)
+	if err := enc.Encode(results); err != nil {
+		fmt.Fprintf(os.Stderr, "sniff output error: %v\n", err)
+		return 1
+	}
 	return exitCode
 }
 
