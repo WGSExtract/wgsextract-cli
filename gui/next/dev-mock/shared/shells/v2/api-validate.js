@@ -49,7 +49,7 @@
 
   /* The parameters without the mockups' own hint, or a 4xx failure */
   M.validate = function (op, body) {
-    var schema = root.WGSMSchema && root.WGSMSchema.ops[op];
+    var schema = root.WGSMSchema && Object.prototype.hasOwnProperty.call(root.WGSMSchema.ops, op) && root.WGSMSchema.ops[op];
     if (!schema) M.fail(404, "unknown_op", "No operation " + JSON.stringify(op) + "; see /v1/ops.");
     if (!body || typeof body !== "object" || Array.isArray(body)) fail("Request body must be a JSON object.");
     var missing = schema.required.filter(function (name) {
