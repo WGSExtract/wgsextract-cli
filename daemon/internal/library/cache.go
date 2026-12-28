@@ -88,11 +88,18 @@ type cachedPhotoCandidate struct {
 	Stamp FileStamp
 }
 
+type childStatFailure struct {
+	Name  string
+	IsDir bool
+	Err   error
+}
+
 type cachedDirEntry struct {
 	inspectionFailed bool
 	// A failed listing can still carry separately probed catalog metadata, but is never cached.
 	listingErr         error
-	childStatFailures  []string
+	childStatFailures  []childStatFailure
+	deniedStatNames    []string
 	Path               string
 	Root               string
 	Stamp              FileStamp
@@ -177,6 +184,7 @@ type publishedFileStamp struct {
 // and locked snapshot reuse validate against publishedSnapshot.dirs rather than live
 // mutable scanCache.dirs.
 type publishedDirStamp struct {
+	DeniedStatNames    []string
 	Path               string
 	Stamp              FileStamp
 	Subdirs            []string

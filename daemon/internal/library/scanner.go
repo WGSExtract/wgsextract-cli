@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1126,6 +1127,9 @@ func (s *Service) tryResolveCachedFileLocation(
 	}
 
 	validateCatalog := func(dirFD *os.File, dirPath string, sd publishedDirStamp) bool {
+		if slices.Contains(sd.DeniedStatNames, GenomeConfigFileName) {
+			return true
+		}
 		meta, err := confined.StatChildNoFollow(dirFD, GenomeConfigFileName)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -1172,7 +1176,7 @@ func (s *Service) tryResolveCachedFileLocation(
 		if sd.IsRefFolder {
 			return true
 		}
-		if !validateCatalog(dirFD, dirPath, sd) {
+		if !validateDeniedStats(dirFD, sd.DeniedStatNames) || !validateCatalog(dirFD, dirPath, sd) {
 			return false
 		}
 		for _, sub := range sd.Subdirs {
@@ -2414,7 +2418,7 @@ type scannedDirResult struct {
 }
 
 func isResourceExhaustionErr(err error) bool {
-	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENOMEM)
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ENOMEM)
 }
 
 func runScanWorkers(workers int, work func() error) error {
@@ -3050,11 +3054,16 @@ func (s *Service) scanAndBuild(
 	if err != nil {
 		return nil, nil, nil, assembledMeta{}, nil, err
 	}
-	// A partial inventory is useful to this caller but must never be reused.
+	// Transient failures must not be reused. Stable stat denials can be published
+	// with their warnings because every reuse rechecks the denied names.
 	for _, sd := range scannedDirs {
-		for _, name := range sd.entry.childStatFailures {
-			incomplete = true
-			rootDiagnostics = append(rootDiagnostics, LibraryRootDiagnostic{Root: filepath.Join(sd.entry.Path, name), Reason: "unreadable"})
+		for _, failure := range sd.entry.childStatFailures {
+			incomplete = incomplete || !errors.Is(failure.Err, os.ErrPermission)
+			folder := sd.entry.Path
+			if failure.IsDir {
+				folder = filepath.Join(folder, failure.Name)
+			}
+			rootDiagnostics = append(rootDiagnostics, LibraryRootDiagnostic{Root: folder, Reason: "unreadable"})
 		}
 		if err := sd.entry.listingErr; err != nil && !unreadableLostFound(ctx, sd.entry.Path, err) {
 			incomplete = true
@@ -3068,6 +3077,18 @@ func (s *Service) scanAndBuild(
 			path := dep.Path
 			if dep.IsAlias {
 				path = filepath.Join(dep.AliasRoot, filepath.FromSlash(dep.AliasRel))
+			}
+			deniedInScan := false
+			if errors.Is(dep.ProbeErr, os.ErrPermission) {
+				for _, sd := range scannedDirs {
+					if sd.entry.Path == filepath.Dir(path) && slices.Contains(sd.entry.deniedStatNames, filepath.Base(path)) {
+						deniedInScan = true
+						break
+					}
+				}
+			}
+			if deniedInScan {
+				continue
 			}
 			if err := childOpenFailure(filepath.Dir(path), dep.ProbeErr); err != nil {
 				return nil, nil, nil, assembledMeta{}, nil, err
@@ -3122,6 +3143,7 @@ func (s *Service) scanAndBuild(
 			}
 		}
 		pubDirs[sd.entry.Path] = publishedDirStamp{
+			DeniedStatNames:    append([]string(nil), sd.entry.deniedStatNames...),
 			Path:               sd.entry.Path,
 			Stamp:              sd.entry.Stamp,
 			Subdirs:            append([]string(nil), sd.entry.Subdirs...),
@@ -3475,7 +3497,12 @@ func (s *Service) validatePublishedDir(
 	customOnlineHook bool,
 	isOnlineOnly func(context.Context, string) (bool, error),
 ) bool {
-	if entry.HasCatalog {
+	if !validateDeniedStats(dirFD, entry.DeniedStatNames) {
+		return false
+	}
+	if slices.Contains(entry.DeniedStatNames, GenomeConfigFileName) {
+		// Already rechecked with the other denied metadata probes.
+	} else if entry.HasCatalog {
 		meta, err := confined.StatChildNoFollow(dirFD, GenomeConfigFileName)
 		if err != nil || meta.IsSymlink || !meta.IsRegular || stampFromMeta(meta) != entry.CatalogStamp {
 			return false
@@ -3494,7 +3521,9 @@ func (s *Service) validatePublishedDir(
 			return false
 		}
 	}
-	if entry.HasWorkspace {
+	if slices.Contains(entry.DeniedStatNames, WorkspaceFileName) {
+		// Already rechecked with the other denied metadata probes.
+	} else if entry.HasWorkspace {
 		meta, err := confined.StatChildNoFollow(dirFD, WorkspaceFileName)
 		if err != nil || meta.IsSymlink || !meta.IsRegular || stampFromMeta(meta) != entry.WorkspaceStamp {
 			return false
@@ -3704,6 +3733,16 @@ func (s *Service) scanSingleDir(
 		return nil, false, false, err
 	}
 
+	// A non-searchable directory can deny even probes of absent metadata files.
+	// Remember these separately so stable permission errors can be revalidated.
+	for _, name := range []string{GenomeConfigFileName, WorkspaceFileName} {
+		if _, err := confined.StatChildNoFollow(dirFD, name); errors.Is(err, os.ErrPermission) {
+			entry.deniedStatNames = append(entry.deniedStatNames, name)
+		} else if isResourceExhaustionErr(err) {
+			return nil, false, false, err
+		}
+	}
+
 	// Enumerate directory in bounded batches up to remainingEntries + 1 so large directories
 	// never trigger unbounded ReadDir(-1) work or memory allocation.
 	remainingEntries := opts.MaxEntries - *totalEntries
@@ -3786,9 +3825,19 @@ func (s *Service) scanSingleDir(
 		// Inspect entry strictly via handle-relative no-follow metadata lookup.
 		meta, serr := confined.StatChildNoFollow(dirFD, name)
 		if serr != nil {
+			if isResourceExhaustionErr(serr) {
+				return nil, false, false, serr
+			}
 			if !errors.Is(serr, os.ErrNotExist) {
 				dirProvIncomplete = true
-				entry.childStatFailures = append(entry.childStatFailures, name)
+			}
+			kind, content := ClassifyBySuffix(name)
+			irrelevantFile := de.Type().IsRegular() && kind == "" && !content && !isAllowedPhotoFilename(name) && !isIndexSidecarName(name)
+			if retrySavedProbe(serr) && !irrelevantFile {
+				entry.childStatFailures = append(entry.childStatFailures, childStatFailure{Name: name, IsDir: de.IsDir(), Err: serr})
+				if errors.Is(serr, os.ErrPermission) {
+					entry.deniedStatNames = append(entry.deniedStatNames, name)
+				}
 				s.cache.mu.Lock()
 				delete(s.cache.dirs, dirPath)
 				s.cache.mu.Unlock()

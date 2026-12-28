@@ -69,3 +69,13 @@ func uncreatedMyGenomesRoot(root, myGenomesRoot, workspace string) bool {
 	_ = fd.Close()
 	return true
 }
+
+// A denied child's ACL can change without changing the parent directory stamp.
+func validateDeniedStats(dir *os.File, names []string) bool {
+	for _, name := range names {
+		if _, err := confined.StatChildNoFollow(dir, name); !errors.Is(err, os.ErrPermission) {
+			return false
+		}
+	}
+	return true
+}
