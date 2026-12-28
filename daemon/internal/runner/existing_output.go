@@ -512,7 +512,6 @@ func checkExistingFreshnessAndContainment(
 	}
 
 	minOutputMtimeNs := int64(math.MaxInt64)
-	var maxOutputMtimeNs int64
 	validatedOutputs := make([]ResultFile, 0, len(doc.Outputs))
 	for _, out := range doc.Outputs {
 		if !out.Exists {
@@ -534,9 +533,6 @@ func checkExistingFreshnessAndContainment(
 		if mt < minOutputMtimeNs {
 			minOutputMtimeNs = mt
 		}
-		if mt > maxOutputMtimeNs {
-			maxOutputMtimeNs = mt
-		}
 		cp := out
 		cp.Path = canonical
 		validatedOutputs = append(validatedOutputs, cp)
@@ -545,13 +541,8 @@ func checkExistingFreshnessAndContainment(
 		return nil, 0, false
 	}
 	if configMtimeNs > 0 {
-		runMtimeNs := maxOutputMtimeNs
-		if info, err := os.Stat(manifestPath); err == nil {
-			if mt := info.ModTime().UnixNano(); mt > runMtimeNs {
-				runMtimeNs = mt
-			}
-		}
-		if runMtimeNs < configMtimeNs {
+		info, err := os.Stat(manifestPath)
+		if err != nil || info.ModTime().UnixNano() < configMtimeNs {
 			return nil, 0, false
 		}
 	}

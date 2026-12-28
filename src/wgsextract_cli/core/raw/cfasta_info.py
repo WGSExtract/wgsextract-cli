@@ -690,18 +690,30 @@ def analyze_cfasta_file(
 
     ref_n_lengths: dict[str, int] = {}
     if whole_contig_lens:
-        if resolved_ref_path is None:
-            try:
-                resolved_ref_path = resolve_ref_for_cfa(explicit_ref, str(target))
-            except (WGSExtractError, OSError):
-                resolved_ref_path = None
-        if resolved_ref_path and Path(resolved_ref_path).is_file():
+        n_ref_path: str | None = None
+        if explicit_ref is not None and explicit_ref.is_file():
+            n_ref_path = str(explicit_ref)
+        else:
+            header_ref_code = (meta.get("reference") or "").strip().lower()
+            if header_ref_code:
+                cand_ref = resolved_ref_path
+                if cand_ref is None:
+                    try:
+                        cand_ref = resolve_ref_for_cfa(explicit_ref, str(target))
+                    except (WGSExtractError, OSError):
+                        cand_ref = None
+                if cand_ref and Path(cand_ref).is_file():
+                    from wgsextract_cli.core.ref_library.assets import input_stem
+
+                    if input_stem(cand_ref).lower() == header_ref_code:
+                        n_ref_path = cand_ref
+        if n_ref_path:
             from wgsextract_cli.core.alignment.ncounts import reference_n_lengths
 
             ref_n_info = reference_n_lengths(
                 whole_contig_lens,
                 None,
-                resolved_ref_path,
+                n_ref_path,
             )
             ref_n_lengths = dict(ref_n_info.n_lengths)
 
