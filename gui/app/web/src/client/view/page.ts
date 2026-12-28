@@ -229,7 +229,7 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     `;
     }
     const headerWithActions = collapsible
-        ? header
+        ? `${header}${sectionHeaderActionsHtml}`
         : (title || section.subtitle || sectionHeaderActionsHtml)
             ? `<header class="section-header${sectionHeaderActionsHtml ? " section-header-with-actions" : ""}">
               <div class="section-header-text">

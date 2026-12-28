@@ -42,6 +42,11 @@ export function renderControls(
         }
         if (isInline(control)) {
             row.push(renderControl(control, context, location, invocations, controls, reportSetupRequired));
+            const actions = afterControlHtml.get(control.id);
+            if (actions) {
+                flush();
+                html += actions;
+            }
             continue;
         }
         flush();

@@ -1061,3 +1061,24 @@ test("Settings renders storage summary and per-folder size badges next to movabl
   );
   assert.match(settingHtml, /data-folder-storage-size="reference_library"[^>]*>256\.0 MB</);
 });
+
+test("M18 inline groups retain placed actions", async () => {
+  const { renderControls } = await clientView();
+  const html = renderControls([{ id: "group", kind: "checkboxGroup", layout: "inline", options: [] }], {}, {}, new Map(), undefined, "", new Map([["group", "<button>Run placed action</button>"]]));
+  assert.match(html, /<\/div><button>Run placed action<\/button>/);
+});
+
+test("M18 null library facts are ignored", async () => {
+  const { renderLibraryFacts } = await clientView();
+  assert.match(renderLibraryFacts([null, { label: "CPU", value: "Ready" }]), /<dt>CPU<\/dt><dd>Ready<\/dd>/);
+});
+
+test("M18 collapsible sections retain section header actions", async () => {
+  const { state, renderSection } = await clientView();
+  state.uiMode = "advanced";
+  const section = { id: "entry", title: "Entry", actions: [{ id: "back", title: "Back", inSectionHeader: true, setFields: { view: "" } }] };
+  const page = { id: "library", title: "Library", sections: [section] };
+  state.manifest = { id: "demo", pages: [page] };
+  state.sectionExpansion = { "library/entry": true };
+  assert.match(renderSection(section, page), /data-action-id="back"/);
+});
