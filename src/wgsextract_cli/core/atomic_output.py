@@ -626,7 +626,13 @@ def _publish_output_set(
                     mode_source = (
                         data if preserve_permissions and data.is_file() else staged_data
                     )
-                    apply_source_read_mode(staged, mode_source)
+                    # A staged variant index may already carry a retired
+                    # short-name index's stricter read permissions.
+                    apply_source_read_mode(
+                        staged,
+                        mode_source,
+                        restrict_only=final.suffix in {".csi", ".tbi"},
+                    )
             continue
         if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
             raise WGSExtractError(
