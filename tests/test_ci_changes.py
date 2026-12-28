@@ -1563,3 +1563,40 @@ def test_ready_real_portable_tabix_sweep_skips_macos(
         outputs["tests"]
     )
     assert outputs["macos_tests"] == "[]"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/commands/inspect/vcf.py",
+        "src/wgsextract_cli/commands/call/clair3_runtime.py",
+    ],
+)
+def test_ready_macos_subset_and_full_local_certificate(
+    path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import ci_certify
+    from scripts.ci_select_tests import SMOKE_TESTS, ready_test_selection
+
+    monkeypatch.setattr(ci_changes, "changed_entries", lambda *_: [("M", path)])
+    monkeypatch.setattr(ci_changes, "select_moves", lambda *_args, **_kwargs: None)
+    before = ready_test_selection([path], select_tests([path]))
+    output = _ready_router_outputs(ROOT, "HEAD")
+    after = json.loads(output["macos_tests"])
+    assert set(SMOKE_TESTS) <= set(after)
+    assert json.loads(output["ubuntu_tests"]) == before
+    assert json.loads(output["windows_tests"]) == before
+    if path.endswith("inspect/vcf.py"):
+        assert set(after) < set(before) | set(SMOKE_TESTS)
+        assert "tests/test_temp_directory.py" in after
+        assert "tests/test_clair3_package.py" in after
+        assert "tests/test_task_parameter_pickle_compatibility.py" not in after
+    else:
+        dependents = select_tests([path], known_only=True)
+        assert set(before).intersection(dependents) <= set(after)
+    monkeypatch.setattr(ci_certify, "changed_entries", lambda *_: [("M", path)])
+    certified = ci_certify.head_selection(
+        "HEAD", "HEAD", "macos-arm64"
+    ).platform_targets
+    assert set(certified) == set(select_tests([path])) | set(SMOKE_TESTS)
+    assert set(after) <= set(certified)

@@ -40,9 +40,11 @@ MACOS_GUARD = re.compile(
 EXFAT_FIXTURES = {"exfat_volume", "exfat_mount"}
 
 
-def macos_only_test(source: str) -> bool:
+def macos_only_test(source: str, *, platform_guards: bool = False) -> bool:
     """Recognise native skip guards and fixture use, not compatibility-table text."""
-    if not MACOS_TEST.search(source):
+    if not MACOS_TEST.search(source) and not (
+        platform_guards and PLATFORM_CODE.search(source)
+    ):
         return False
     try:
         tree = ast.parse(source)
@@ -57,7 +59,8 @@ def macos_only_test(source: str) -> bool:
     }
 
     def guard(expression: ast.AST, seen: frozenset[str] = frozenset()) -> bool:
-        if MACOS_GUARD.search(ast.unparse(expression)):
+        pattern = PLATFORM_CODE if platform_guards else MACOS_GUARD
+        if pattern.search(ast.unparse(expression)):
             return True
         return any(
             guard(bindings[node.id], seen | {node.id})
@@ -67,8 +70,14 @@ def macos_only_test(source: str) -> bool:
             and node.id not in seen
         )
 
+    def native_fixture(name: str) -> bool:
+        return name in EXFAT_FIXTURES or (
+            platform_guards
+            and bool(re.search(r"(?:^|_)mps(?:_|$)", name, re.IGNORECASE))
+        )
+
     for node in ast.walk(tree):
-        if isinstance(node, ast.arg) and node.arg in EXFAT_FIXTURES:
+        if isinstance(node, ast.arg) and native_fixture(node.arg):
             return True
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             if (
@@ -80,19 +89,22 @@ def macos_only_test(source: str) -> bool:
             if node.func.attr in {"getfixturevalue", "usefixtures"} and any(
                 isinstance(arg, ast.Constant)
                 and isinstance(arg.value, str)
-                and arg.value in EXFAT_FIXTURES
+                and native_fixture(arg.value)
                 for arg in node.args
             ):
                 return True
         if (
             isinstance(node, ast.If)
             and guard(node.test)
-            and any(
-                isinstance(call, ast.Call)
-                and isinstance(call.func, ast.Attribute)
-                and call.func.attr == "skip"
-                for statement in node.body
-                for call in ast.walk(statement)
+            and (
+                platform_guards
+                or any(
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Attribute)
+                    and call.func.attr == "skip"
+                    for statement in node.body
+                    for call in ast.walk(statement)
+                )
             )
         ):
             return True
@@ -177,3 +189,47 @@ def macos_diff_relevant(base: str, head: str, *, repository: Path) -> bool:
     except (OSError, subprocess.SubprocessError):
         return True
     return False
+
+
+def macos_diff_sources(
+    base: str, head: str, paths: list[str], *, repository: Path
+) -> list[str]:
+    """Attribute removed platform branches; unreadable diff structure retains all inputs."""
+    try:
+        diff = subprocess.check_output(
+            [
+                "git",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--unified=0",
+                f"{base}...{head}",
+                "--",
+            ],
+            cwd=repository,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.SubprocessError):
+        return paths
+    relevant: set[str] = set()
+    for block in re.split(r"(?m)^diff --git ", diff)[1:]:
+        names = []
+        for line in block.splitlines():
+            if line.startswith("@@"):
+                break
+            if line.startswith(("--- ", "+++ ")):
+                name = line[4:]
+                if name == "/dev/null":
+                    continue
+                if not name.startswith(("a/", "b/")):
+                    return paths
+                names.append(name[2:])
+        if not names:
+            # Binary/rename-only patches have no source body to classify.
+            return paths
+        for name in names:
+            if not name.endswith(".md") and platform_code_relevant(name, block):
+                relevant.add(name)
+    return sorted(relevant)

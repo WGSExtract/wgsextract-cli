@@ -16,7 +16,7 @@ if __package__ in {None, ""}:
 
 from scripts import ci_scan_cache  # noqa: E402
 from scripts.ci_certifications import PLATFORMS, required_layers  # noqa: E402
-from scripts.ci_macos_routes import macos_diff_relevant  # noqa: E402
+from scripts.ci_macos_routes import macos_diff_relevant, macos_diff_sources  # noqa: E402
 from scripts.ci_moves import select_moves  # noqa: E402
 from scripts.ci_optional_tools import routed_suites  # noqa: E402
 from scripts.ci_repository_paths import git_ci_policy_tests, violations  # noqa: E402
@@ -637,6 +637,9 @@ def main() -> None:
     removed_ci_tests = removed_ci_policy_tests(args.base, args.head, entries)
     selected = routes(paths, removed_ci_tests=removed_ci_tests)
     affected_tests = select_tests(paths, removed_ci_tests=removed_ci_tests)
+    macos_sources = macos_diff_sources(
+        args.base, args.head, paths, repository=Path.cwd()
+    )
     macos_required = macos_test_required(
         paths,
         affected_tests,
@@ -690,6 +693,8 @@ def main() -> None:
         cli=selected["cli"],
         arm64_required=(affected_tests == "all" or moves is not None),
         macos_required=macos_required,
+        macos_subset=args.ready,
+        macos_sources=macos_sources,
     )
     runners = (
         queue_runners(

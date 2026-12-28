@@ -159,6 +159,8 @@ def plan(
     gate: str = "",
     pull_request: bool = False,
 ) -> list[Shard]:
+    if os == "macos" and pull_request:
+        return serial()
     if not durations or os not in LANES:
         return serial()
     targets = test_targets(selection)
@@ -329,6 +331,8 @@ def main() -> None:
             durations = junit_seconds(args.junit, set(suite_files()))
         elif args.timings:
             durations = json.loads(args.timings.read_text(encoding="utf-8"))
+        elif args.os == "macos" and args.pull_request:
+            durations = {}
         else:
             durations = trusted_durations(args.repository, args.os)
     except (

@@ -119,12 +119,20 @@ alone do not select macOS. Workflow/native-supervisor smoke remains routed.
 The capacity forecast treats removed non-Markdown files as relevant even when
 they still exist in the operator checkout.
 
-The router emits `macos_tests=[]` for a portable change. The existing caller
-skips that lane before allocation; ready-gate and `required` still require
-successful routing and every selected check. No job or shard is added on any
-OS. The existing main nightly macOS workflow retains the full suite; merge-group
-guards and release-only builds are unchanged. Exact-head Mac test certificates
-continue to satisfy a selected lane, independently of per-build certificates.
+A required PR macOS lane runs a file-level subset: platform-guarded/Mac-only
+tests, exFAT and MPS fixture consumers, and selected dependents of changed
+Mac-relevant source (including removed platform branches). The existing two-file
+smoke set is always added. If no native tests remain, smoke alone runs; an
+unrequired lane still emits `macos_tests=[]`. Portable tests continue in the
+same PR's Linux and Windows selections. Ready-gate and `required` still require
+successful routing and every selected check.
+
+PR macOS pytest is capped at one hosted job, and capacity reserves one slot.
+No OS gains a job. The existing main nightly macOS workflow keeps the full suite
+and its shard planner. Local Mac certification keeps the full affected selection plus that same smoke,
+not just the hosted subset, using the same lane-required decision. Exact-head test
+certificates still satisfy the subset, independently of per-build certificates.
+Merge-group guards and release-only builds are unchanged.
 
 ## Weekly CI reports
 

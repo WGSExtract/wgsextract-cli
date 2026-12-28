@@ -1105,3 +1105,18 @@ def test_windows_rebalance_never_adds_jobs(
     )
     before = plan("windows", selection, durations, pull_request=True)
     assert len(before) == len(after)
+
+
+def test_macos_pr_subset_uses_one_job_but_nightly_can_still_shard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("tests").mkdir()
+    files = [f"tests/test_worker_{index}.py" for index in range(12)]
+    for path in files:
+        Path(path).touch()
+    durations = dict.fromkeys(files, 900)
+    assert len(plan("macos", json.dumps(files), durations)) == 2
+    assert len(plan("macos", json.dumps(files), durations, pull_request=True)) == 1
+    workflow = (REPO_ROOT / ".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
+    assert '--os macos --pull-request --selection "$MACOS"' in workflow
