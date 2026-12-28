@@ -237,9 +237,9 @@ def _uploaded(tag: str) -> set[str]:
     listed = subprocess.run(
         ["gh", "release", "view", tag, "--repo", REPO, "--json", "assets",
          "--jq", ".assets[].name"],
-        capture_output=True, text=True, encoding="utf-8", check=False,
+        stdout=subprocess.PIPE, text=True, encoding="utf-8", check=True,
     )  # fmt: skip
-    return set(listed.stdout.split()) if listed.returncode == 0 else set()
+    return set(listed.stdout.split())
 
 
 def main(argv: list[str] | None = None) -> int:

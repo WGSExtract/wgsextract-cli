@@ -163,6 +163,7 @@ def _truth(url: str, window: tuple[int, int]) -> list[str]:
         text=True,
         encoding="utf-8",
         check=True,
+        timeout=600,
     ).stdout
     rows = []
     for line in out.splitlines():

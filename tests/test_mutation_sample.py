@@ -476,3 +476,19 @@ def test_2454_interrupt_after_leader_reaped_still_kills_posix_descendant(
                 safe_kill_pid(child_pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+@pytest.mark.parametrize("prefix", ["", "async "])
+def test_3155_return_annotations_are_not_mutated(prefix):
+    source = prefix + "def f() -> Literal[1]:\n    return 3\n"
+    assert not any("1 -> 2" in site for site in mutation_sample.mutation_sites(source))
+    assert any("3 -> 4" in site for site in mutation_sample.mutation_sites(source))
+
+
+def test_3155_custom_module_requires_tests(tmp_path, capsys):
+    module = tmp_path / "custom.py"
+    module.write_text("x = 1\n")
+    with pytest.raises(SystemExit) as error:
+        mutation_sample.main(["--module", str(module)])
+    assert error.value.code == 2
+    assert "--tests" in capsys.readouterr().err

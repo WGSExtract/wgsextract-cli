@@ -312,3 +312,57 @@ def test_1046_whole_file_retries_require_a_new_high_water_mark(source, tmp_path)
     with pytest.raises(OSError, match="Could not finish whole-file"):
         transfer.fetch_whole(info, tmp_path / "whole", 64)
     assert len(source.gets()) == transfer.ATTEMPTS + 1
+
+
+def test_3155_release_calls_have_deadlines(monkeypatch):
+    from scripts import mirror_download_resources as publisher
+
+    original = subprocess.check_output
+
+    def bounded_child(command, **kwargs):
+        import sys
+
+        assert 0 < kwargs.get("timeout", 0) <= 3600
+        kwargs["timeout"] = 0.05
+        return original([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
+
+    monkeypatch.setattr(publisher.subprocess, "check_output", bounded_child)
+    with pytest.raises(subprocess.TimeoutExpired):
+        publisher.gh("release", "upload", "tag", "asset")
+
+
+def test_3155_retry_after_exceeding_budget_aborts(monkeypatch):
+    from email.message import Message
+    from urllib.error import HTTPError
+
+    headers = Message()
+    headers["Retry-After"] = "86400"
+    sleeps = []
+    monkeypatch.setattr(transfer.time, "sleep", sleeps.append)
+    error = HTTPError("https://example.org", 503, "busy", headers, None)
+    assert not transfer.RetryPolicy().pause(error, progress=False, label="test")
+    assert sleeps == []
+
+
+def test_3155_retry_after_uses_cumulative_wait_budget(monkeypatch):
+    from email.message import Message
+    from urllib.error import HTTPError
+
+    headers = Message()
+    headers["Retry-After"] = "120"
+    sleeps = []
+    monkeypatch.setattr(transfer.time, "sleep", sleeps.append)
+    policy = transfer.RetryPolicy()
+    # Progress resets stalled attempts, not the cumulative wait budget.
+    for _ in range(5):
+        assert policy.pause(
+            HTTPError("https://example.org", 503, "busy", headers, None),
+            progress=True,
+            label="test",
+        )
+    assert not policy.pause(
+        HTTPError("https://example.org", 503, "busy", headers, None),
+        progress=True,
+        label="test",
+    )
+    assert sleeps == [120] * 5

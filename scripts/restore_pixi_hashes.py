@@ -13,6 +13,13 @@ from urllib.parse import parse_qs, urlsplit
 
 def declared_digests(value: object) -> dict[str, str]:
     result: dict[str, str] = {}
+
+    def merge(child: object) -> None:
+        for url, digest in declared_digests(child).items():
+            if url in result and result[url] != digest:
+                raise ValueError(f"Conflicting declared digests for {url}")
+            result[url] = digest
+
     if isinstance(value, dict):
         url = value.get("url")
         if isinstance(url, str):
@@ -25,10 +32,10 @@ def declared_digests(value: object) -> dict[str, str]:
                     raise ValueError(f"Invalid declared SHA256 for {url}")
                 result[url] = digest
         for child in value.values():
-            result.update(declared_digests(child))
+            merge(child)
     elif isinstance(value, list):
         for child in value:
-            result.update(declared_digests(child))
+            merge(child)
     return result
 
 

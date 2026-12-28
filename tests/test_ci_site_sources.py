@@ -345,3 +345,38 @@ def test_2787_validator_accepts_explicit_historical_release_link(sites: Path) ->
     result = run_validator(sites)
 
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        ("30", ""),
+        ("0; URL=next.html", "next.html"),
+        ("0, url=missing.html", "missing.html"),
+        (None, ""),
+    ],
+)
+def test_3155_refresh_optional_case_insensitive_url(content, expected):
+    from scripts.site_links import PageLinks
+
+    parser = PageLinks()
+    attribute = "" if content is None else f' content="{content}"'
+    parser.feed(f'<meta http-equiv="refresh"{attribute}>')
+    assert parser.redirect == expected
+
+
+def test_3155_inline_href_escaped_once():
+    from scripts.site_markdown import render_inline
+
+    assert 'href="u?a=1&amp;b=2"' in render_inline("[x](u?a=1&b=2)")
+
+
+def test_3155_duplicate_front_matter_keys(tmp_path):
+    from scripts.site_source_validation import validate_front_matter
+
+    path = tmp_path / "page.md"
+    path.write_text("---\ntitle: First\ntitle : Second\n---\nBody")
+    assert any(
+        "Duplicate" in error and "title" in error
+        for error in validate_front_matter(path, tmp_path)
+    )

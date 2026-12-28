@@ -855,3 +855,136 @@ def test_3157_remote_input_preserves_pinned_fingerprint_contract():
     )
     assert result["inputs"][0]["fingerprint"] is None
     assert result["inputs"][0]["remote_identity"].startswith("url:")
+
+
+def test_3155_missing_baseline_release_is_excluded(tmp_path):
+    folder = tmp_path / baselines.BASELINES
+    folder.mkdir(parents=True)
+    (folder / "v1.0.0.json").write_text(json.dumps({"documents": {}, "digest": "bad"}))
+    valid, findings = baselines.effective_baselines(tmp_path, None)
+    assert any(f.code == "baseline_invalid" for f in findings)
+    assert baselines.newest(valid) is None
+
+
+def test_3155_union_branches_keep_reference_context():
+    target = {"type": "object", "properties": {"v": {"type": "string"}}}
+    branches = [
+        {"$ref": "#/$defs/T"},
+        {"type": "object", "properties": {"c": {"$ref": "#/$defs/T"}}},
+    ]
+
+    def schema(options):
+        return {
+            "$defs": {"T": target},
+            "type": "object",
+            "properties": {"r": {"anyOf": options}},
+        }
+
+    first = surface.flatten(schema(branches))
+    assert "r.c.v" in first
+    assert first == surface.flatten(schema(list(reversed(branches))))
+
+
+@pytest.mark.parametrize(
+    "bounded,literal,key",
+    [
+        ({"type": "string", "minLength": 3}, "x", "minLength"),
+        ({"type": "number", "minimum": 3}, 1, "minimum"),
+        ({"type": "number", "maximum": 3}, 5, "maximum"),
+        ({"type": "string", "pattern": "^aaa"}, "x", "pattern"),
+    ],
+)
+def test_3155_literals_weaken_union_bounds(bounded, literal, key):
+    record = surface.describe([bounded, {"const": literal}], True)
+    assert not surface.outside(record, literal)
+    assert surface._narrower(record, surface.describe([bounded], True))
+
+
+@pytest.mark.parametrize("root", ["anyOf", "$ref"])
+def test_3155_root_applicators_are_traversed(root):
+    obj = {"type": "object", "properties": {"stable": {"type": "string"}}}
+    schema = (
+        {"anyOf": [obj]}
+        if root == "anyOf"
+        else {"$defs": {"T": obj}, "$ref": "#/$defs/T"}
+    )
+    assert "stable" in surface.flatten(schema)
+
+
+def test_3155_enum_uses_json_value_equality():
+    node = {"types": ["object"], "values": ['{"a": 1, "b": 2}']}
+    assert not surface.outside(node, {"b": 2, "a": 1.0})
+    assert surface.outside(node, {"a": True, "b": 2})
+    assert not surface._narrower({**node, "values": ['{"b": 2, "a": 1.0}']}, node)
+
+
+def test_3155_specific_scientific_evidence_wins(tmp_path):
+    (tmp_path / "valid.md").write_text("validated")
+    fields = {
+        "parent": {"validation": "missing.md"},
+        "parent.child": {"validation": "valid.md"},
+    }
+    registry = {"documents": {"doc": {"tier": "stable", "fields": fields}}}
+    paths = {
+        name: {"tier": "stable", "scientific": name.endswith("child")}
+        for name in fields
+    }
+    findings = contracts.validate_registry(
+        tmp_path, registry, {"doc": {"paths": paths}}
+    )
+    assert not any(f.code == "unvalidated_scientific_result" for f in findings)
+
+
+def test_3155_invalid_approval_cannot_settle():
+    finding = Finding(
+        "error", "stable_field_removed", "doc", "field", "v1.0.0", "removed"
+    )
+    entry = {"document": "doc", "path": "field", "code": finding.code, "reason": "test"}
+    settled = contracts.settle([finding], [entry], "")
+    assert settled[0] == finding
+
+
+def test_3155_integer_enum_accepts_equivalent_float_not_boolean():
+    node = {"types": ["integer"], "values": ["1"]}
+    assert not surface.outside(node, 1.0)
+    assert surface.outside(node, True)
+    assert surface.outside(node, 1.5)
+
+
+def test_3155_ordinary_integer_fields_remain_strict():
+    paths = {"exit_code": {"types": ["integer"], "required": True, "tier": "stable"}}
+    baseline = {"documents": {"doc": {"paths": paths}}}
+    findings = surface.check_instance("doc", {"exit_code": 1.0}, baseline, "v1.0.0")
+    assert [item.code for item in findings] == ["stable_type_mismatch_in_output"]
+    assert surface.check_instance("doc", {"exit_code": 1}, baseline, "v1.0.0") == []
+
+
+@pytest.mark.parametrize(
+    "bounded,literal,bad",
+    [
+        ({"type": "number", "minimum": 3}, 5, 1),
+        ({"type": "number", "maximum": 3}, 1, 5),
+        ({"type": "string", "minLength": 3}, "long", "x"),
+        ({"type": "string", "pattern": "^aaa"}, "aaaa", "x"),
+        ({"type": "string", "format": "date-time"}, "2026-01-01T00:00:00Z", "x"),
+    ],
+)
+@pytest.mark.parametrize("keyword", ["const", "enum"])
+def test_3155_satisfying_literals_preserve_bounds(bounded, literal, bad, keyword):
+    alternative = {keyword: literal if keyword == "const" else [literal]}
+    record = surface.describe([bounded, alternative], True)
+    assert surface.outside(record, bad)
+    assert not surface.outside(record, literal)
+    assert not surface._narrower(record, surface.describe([bounded], True))
+    assert surface._narrower(
+        surface.describe([{"type": bounded["type"]}], True), record
+    )
+
+
+@pytest.mark.parametrize("literal", [5, "long"])
+def test_3155_finite_only_domains_keep_pinned_representation(literal):
+    assert surface.describe([{"const": literal}], True) == {
+        "types": ["integer" if isinstance(literal, int) else "string"],
+        "required": True,
+        "values": [json.dumps(literal)],
+    }

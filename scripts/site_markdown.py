@@ -362,7 +362,7 @@ def add_abbreviations_to_html(raw_html: str) -> str:
 
 def replace_link(match: re.Match[str]) -> str:
     label = match.group(1)
-    href = match.group(2)
+    href = html.unescape(match.group(2))
     attr_text = match.group(4) or ""
     classes = " ".join(part[1:] for part in attr_text.split() if part.startswith("."))
     class_attr = f' class="{escape_attr(classes)}"' if classes else ""

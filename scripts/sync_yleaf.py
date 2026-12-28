@@ -59,6 +59,17 @@ def sync(
         ).decode()
     )
     output.mkdir(parents=True, exist_ok=True)
+    expected = {
+        f"yleaf-{tag}-{folder}.tar.gz"
+        for folder in ("hg19", "hg38", "t2t", "hg_prediction_tables")
+    }
+    stale = sorted(
+        path.name for path in output.glob("*.tar.gz") if path.name not in expected
+    )
+    if stale:
+        raise ValueError(
+            f"Output directory contains stale archives: {', '.join(stale)}"
+        )
     release_name = release_tag(tag, release)
     manifest: dict[str, object] = {
         "schema_version": 1,
