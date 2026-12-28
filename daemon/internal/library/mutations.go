@@ -843,6 +843,7 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 			personFileMap[f.ID] = f
 		}
 		deleted, err = deleteVerifiedOutputsLocked(
+			s.unlinkOutput,
 			req.DeleteFileIDs,
 			personFileMap,
 			inv.locations,
@@ -855,21 +856,12 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 			sidecarStamps,
 			nil,
 		)
-		if err != nil {
+		if len(deleted) == 0 {
 			return nil, err
 		}
-		delPaths := make([]string, 0, len(req.DeleteFileIDs))
-		for _, fid := range req.DeleteFileIDs {
-			if loc, ok := inv.locations[fid]; ok {
-				delPaths = append(delPaths, loc)
-			}
-		}
-		syncDeletedOutputCatalogs(ctx, personID, delPaths, inv)
-		for _, fid := range req.DeleteFileIDs {
-			delete(inv.reg.Assignments, fid)
-			delete(inv.reg.Visibility, fid)
-			delete(inv.reg.Origins, fid)
-			dropFileFromAllRegistryPrimaries(fid, inv.reg)
+		if err := errors.Join(err, inv.reconcileDeletedOutputs(ctx, deleted)); err != nil {
+			// Do not remove the person after a partial deletion.
+			return &LibraryPersonRemoved{Deleted: deleted}, errors.Join(err, s.persistOutputDeletion(ctx, inv))
 		}
 	}
 
@@ -880,6 +872,9 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 		personCatalog.PrimaryBySlot = map[string]string{}
 		personCatalog.PrimaryByPathKey = map[string]string{}
 		if werr := WriteGenomeConfigConfined(ctx, personCatalog, inv.isOnlineOnly); werr != nil {
+			if len(deleted) != 0 {
+				return &LibraryPersonRemoved{Deleted: deleted}, errors.Join(werr, s.persistOutputDeletion(ctx, inv))
+			}
 			return nil, werr
 		}
 		catalogHandled = true
@@ -897,14 +892,10 @@ func (s *Service) RemovePerson(ctx context.Context, personID string, req RemoveP
 	}
 
 	newVersion, verr := s.commitRegistryAndRescanLocked(ctx, inv, !catalogHandled)
-	if verr != nil {
+	if verr != nil && len(deleted) == 0 {
 		return nil, verr
 	}
-	res := &LibraryPersonRemoved{Version: newVersion}
-	if req.DeleteOutputs {
-		res.Deleted = deleted
-	}
-	return res, nil
+	return &LibraryPersonRemoved{Version: newVersion, Deleted: deleted}, verr
 }
 
 // SetPrimary implements POST /v1/library/people/{id}/primary.
