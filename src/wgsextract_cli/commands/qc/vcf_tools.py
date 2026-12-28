@@ -256,10 +256,10 @@ def _summarize_granite_json(path: Path) -> tuple[dict[str, Scalar], list[str]]:
     lines: list[str] = []
     try:
         payload: Any = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return metrics, lines
+    except (OSError, ValueError) as exc:
+        raise WGSExtractError(f"Cannot read granite JSON report {path}: {exc}") from exc
     if not isinstance(payload, dict):
-        return metrics, lines
+        raise WGSExtractError(f"Expected a granite JSON object in {path}.")
 
     # Standard granite qcVCF report structure: top-level metric sections keyed by
     # "total variants", "transition-transversion ratio", "heterozygosity ratio",
@@ -470,13 +470,14 @@ def run_granite_qc(params: QcVcfParams) -> None:
         try:
             with cleanup_files(on_failure=[str(out_json)]):
                 _run_granite_with_diploid_fallback(cmd, vcf_path, out_json, tmp)
+                if not out_json.is_file():
+                    raise WGSExtractError(
+                        f"granite qcVCF produced no report at {out_json}."
+                    )
+                metrics, summary_lines = _summarize_granite_json(out_json)
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"granite qcVCF failed: {e}") from e
 
-    if not out_json.is_file():
-        raise WGSExtractError(f"granite qcVCF produced no report at {out_json}.")
-
-    metrics, summary_lines = _summarize_granite_json(out_json)
     current_result().add_output(out_json, "granite_qc_json", kind="json")
     current_result().add_metrics(
         reference_model=detection.describe(),

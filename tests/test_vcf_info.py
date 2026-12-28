@@ -38,6 +38,7 @@ from wgsextract_cli.api import (
     VcfIndexParams,
     VcfUnindexParams,
 )
+from wgsextract_cli.commands.qc import vcf_tools
 from wgsextract_cli.core import dependency_checks, process_registry
 from wgsextract_cli.core.alignment.splice import BGZF_EOF
 from wgsextract_cli.core.atomic_output import (
@@ -665,6 +666,14 @@ def test_vcf_variantqc_and_granite_qc_validate_optional_tools_and_run(
     assert any(o.role == "granite_qc_json" for o in gqc_result.outputs)
     assert gqc_result.metrics["TiTv"] == 2.08
     assert "TiTv" in gqc_result.text
+
+
+@pytest.mark.parametrize("payload", ['{"sample":', "null", "[]"])
+def test_granite_rejects_unusable_report(tmp_path, payload):
+    report = tmp_path / "sample.granite_qc.json"
+    report.write_text(payload, encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="granite.*JSON"):
+        vcf_tools._summarize_granite_json(report)
 
 
 def test_variantqc_input_falls_back_only_when_tabix_fails(tmp_path, monkeypatch):
