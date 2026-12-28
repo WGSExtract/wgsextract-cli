@@ -489,6 +489,27 @@ def test_y_only_and_mtdna_files_have_a_build(tmp_path):
     assert build(_fasta(tmp_path / "two.fa", 16569, records=2), "fasta") is None
 
 
+def test_recording_metrics_preserves_legacy_lab_original(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.mygenomes.outputs import record_run
+
+    bam = _data(library / "LegacyPerson" / "sample.bam", 200)
+    monkeypatch.setitem(settings, "mygenomes_library", str(library))
+    record_run("inspect", "ok", [str(bam)], [], {"ard_mapped": 30})
+
+    (shown,) = _mg(library, "show", "LegacyPerson")["file_list"]
+    assert shown["stats"]["depth"] == 30
+    assert shown["origin"] == "lab"
+    code, _ = _cli(
+        "--json", "library", "remove", "LegacyPerson", "--remove-outputs",
+        "--mygenomes-library", str(library),
+    )  # fmt: skip
+    assert code != 0
+    assert bam.is_file()
+
+
 def test_set_primary_preserves_implicit_lab_origin_in_legacy_folder(
     tmp_path: Path, library: Path
 ) -> None:

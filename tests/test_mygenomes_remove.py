@@ -64,6 +64,30 @@ def test_remove_keeps_a_file_removed_from_the_entry(library: Path) -> None:
     assert lab_bam.exists()
 
 
+@pytest.mark.parametrize(
+    "relative", [".archive/lab.pdf", "manifests/lab.pdf", ".report"]
+)
+@pytest.mark.parametrize("remove_outputs", [False, True])
+def test_remove_keeps_unlisted_files_outside_the_display_walk(
+    library: Path, relative: str, remove_outputs: bool
+) -> None:
+    jane = create_entry("Jane", "genome", library)
+    report = _data(jane.folder / relative)
+    with pytest.raises(WGSExtractError, match=report.name):
+        remove_entry(jane, remove_outputs=remove_outputs)
+    assert report.exists()
+    assert jane.config_path.exists()
+
+
+def test_remove_recognises_run_records_and_output_indexes(library: Path) -> None:
+    jane = create_entry("Jane", "genome", library)
+    output = _data(jane.folder / "sample_sorted.bam")
+    _data(jane.folder / "sample_sorted.bam.bai")
+    _data(jane.folder / "manifests" / "sample_sorted.bam.manifest.json")
+    assert remove_entry(jane, remove_outputs=True) == [str(output)]
+    assert not jane.folder.exists()
+
+
 def test_remove_keeps_an_unlisted_lab_record(library: Path) -> None:
     jane = create_entry("Jane", "genome", library)
     lab_bam = _data(jane.folder / "jane.bam", 200)

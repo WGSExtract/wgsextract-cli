@@ -546,6 +546,30 @@ def test_1178_partly_missing_genotype_is_not_a_complete_call(tmp_path):
     ) == ("no_call", "partial_call", None)
 
 
+def test_fallback_call_confidence_uses_the_gvcf_header(tmp_path):
+    vcf = _vcf(
+        tmp_path / "s.vcf",
+        [],
+        '##source=freeBayes\n##INFO=<ID=MQ,Number=1,Type=Float,Description="Mean MQ">\n',
+    )
+    gvcf = _vcf(
+        tmp_path / "s.g.vcf",
+        [
+            "chr1\t100\t.\tA\tG,<NON_REF>\t50\tPASS\tQD=1;MQ=30\tGT:GQ:DP:AD\t0/1:60:30:15,15,0"
+        ],
+        "##source=HaplotypeCaller\n"
+        '##ALT=<ID=NON_REF,Description="Any other allele">\n'
+        '##INFO=<ID=QD,Number=1,Type=Float,Description="Quality by depth">\n'
+        '##INFO=<ID=MQ,Number=1,Type=Float,Description="RMS MQ">\n',
+    )
+    site = _lookup(input=Path(vcf), gvcf=Path(gvcf), locus="GRCh38:chr1:100").details[
+        "site"
+    ]
+    call = site["calls"][0]
+    assert call["source"] == "reference_evidence"
+    assert {"low_qd", "low_mapq"} <= set(call["confidence_reasons"])
+
+
 def test_1178_reference_genotype_comes_from_the_gvcf_block(tmp_path):
     # A filtered no-call block isn't reference; a haploid block stays haploid.
     header = Provenance("deepvariant", "1.9", "gq", region="chr1:100-299").header()

@@ -194,8 +194,8 @@ def run_body_sample(filepath: str, cram_opt: Sequence[str]) -> BodySample:
             tlen = int(fields[8])
             seq = fields[9]
 
-            seq_len = len(seq)
-            if not flag & 0x900 and seq_len > 1:
+            seq_len = 0 if seq == "*" else len(seq)
+            if not flag & 0x900 and seq_len:
                 # A library's N50 counts every read, the failed ones too.
                 primary_lengths.append(seq_len)
 
@@ -206,7 +206,7 @@ def run_body_sample(filepath: str, cram_opt: Sequence[str]) -> BodySample:
             if flag & 1:
                 paired_count += 1
 
-            if seq_len > 1:
+            if seq_len:
                 total_len += seq_len
                 len_values.append(seq_len)
                 count += 1

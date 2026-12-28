@@ -197,16 +197,28 @@ def _ucsc_chrom(norm_chrom: str) -> str:
     return chromosome_name(norm_chrom, prefixed=True)
 
 
-def _split(line: str, delimiter: str) -> tuple[list[str], bool]:
-    if '"' in line:
-        return next(csv.reader([line], delimiter=delimiter)), True
-    return line.split(delimiter), False
+def _split(line: str, delimiter: str) -> tuple[list[str], int]:
+    if '"' not in line:
+        return line.split(delimiter), 0
+    fields = next(csv.reader([line], delimiter=delimiter))
+    # csv.reader drops the original quoting. Track one bit per column,
+    # accounting for the two wrappers and doubled quotes in the input.
+    offset = quoted = 0
+    for index, value in enumerate(fields):
+        if line.startswith('"', offset):
+            quoted |= 1 << index
+            offset += 2 + value.count('"')
+        offset += len(value) + 1
+    return fields, quoted
 
 
-def _join(fields: Sequence[str], delimiter: str, quoted: bool) -> str:
-    if quoted:
-        return delimiter.join(f'"{value}"' for value in fields)
-    return delimiter.join(fields)
+def _join(fields: Sequence[str], delimiter: str, quoted: int) -> str:
+    if not quoted:
+        return delimiter.join(fields)
+    return delimiter.join(
+        '"' + value.replace('"', '""') + '"' if quoted & (1 << index) else value
+        for index, value in enumerate(fields)
+    )
 
 
 def retarget_header_line(line: str, target: str) -> str:
@@ -234,7 +246,7 @@ class _Marker:
     norm_chrom: str
     source_pos: int
     fields: list[str]
-    quoted: bool
+    quoted: int
     target_pos: int = 0
     inverted: bool = False
 

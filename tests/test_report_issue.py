@@ -185,6 +185,21 @@ def test_last_failed_reports_the_failure_after_a_later_success(
     ("text", "secret", "placeholder"),
     [
         ("Cannot open /home/jdoe42/data/x.cram", "/home/jdoe42", "<path>/<file>.cram"),
+        (
+            'Reading "/data/wgsextract_cli/PrivateProject/output.log"',
+            "PrivateProject",
+            "<path>/<file>.log",
+        ),
+        (
+            'File "/data/notwgsextract_cli/PrivateProject/module.py"',
+            "PrivateProject",
+            "<path>/module.py",
+        ),
+        (
+            'File "/data/site-packages/wgsextract_cli/PrivateProject/module.py"',
+            "PrivateProject",
+            "<path>/module.py",
+        ),
         (r"Missing C:\Users\jdoe42\JaneQ.vcf.gz", "JaneQ", "<path>/<file>.vcf.gz"),
         (
             "'/Volumes/Jane Q Public/J Q.bam' bad",
@@ -650,6 +665,25 @@ def test_interactive_run_asks_before_opening(
 
     assert _cli(capfd, "report-issue")[0] == 0
     assert bool(_this_computer) is opens
+
+
+def test_default_issue_title_redacts_the_command_before_shortening(
+    tmp_path: Path,
+) -> None:
+    manifest = tmp_path / "result.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.result/1",
+                "command": f"inspect /data/{SAMPLE}/{'a' * 100}.bam",
+                "exit_code": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = api.support.build_issue_report(api.ReportIssueParams(run=manifest))
+    assert report.title == "inspect <path>/<file>.bam failed (exit code 1)"
+    assert _issue_fields(report.url)["title"] == report.title
 
 
 def test_report_on_a_manifest_or_run_log_and_reject_other_files(

@@ -22,6 +22,7 @@ from wgsextract_cli.core.aadr_resources import (
     require_aadr_2m,
     require_aadr_ho_1240k,
 )
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.chromosomes import aadr_chrom as _chrom_name
 from wgsextract_cli.core.chromosomes import chromosome_name
@@ -30,7 +31,7 @@ from wgsextract_cli.core.microarray.targets import (
     _VERSION_LINE,
     HG19_TO_HG38_CHAIN,
 )
-from wgsextract_cli.core.temp_directory import move_file, scratch_parent
+from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 
@@ -326,9 +327,11 @@ def write_aadr_outputs(
         require_aadr_ho_1240k(reflib_dir)
     calls = _read_calls(combined_kit)
     counts = {"markers": 0, "called": 0, "incompatible": 0}
-    suffixes = (".bed", ".bim", ".fam", ".geno", ".snp", ".ind")
-    staged = {suffix: Path(output_prefix + suffix + ".tmp") for suffix in suffixes}
-    try:
+    suffixes = (".bim", ".fam", ".snp", ".ind", ".geno", ".bed")
+    with tempfile.TemporaryDirectory(
+        dir=Path(output_prefix).parent, prefix=".aadr_"
+    ) as workspace:
+        staged = {suffix: Path(workspace) / ("kit" + suffix) for suffix in suffixes}
         with contextlib.ExitStack() as stack:
             bed = stack.enter_context(staged[".bed"].open("wb"))
             bim = stack.enter_context(
@@ -374,10 +377,8 @@ def write_aadr_outputs(
         staged[".ind"].write_text(
             f"{sample_id}\t{sex}\tUnknown\n", encoding="utf-8", newline="\n"
         )
-        for suffix, path in staged.items():
-            move_file(path, output_prefix + suffix)
-    finally:
-        for path in staged.values():
-            path.unlink(missing_ok=True)
+        publish_output_set(
+            {path: Path(output_prefix + suffix) for suffix, path in staged.items()}
+        )
     logging.info("AADR %s: %s", panel, counts)
     return counts
