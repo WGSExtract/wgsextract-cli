@@ -298,6 +298,75 @@ before preflight was introduced. Start or retry Release from `main`.
    deploying). Later changes are compared
    with the pinned baseline; see [output contracts](output-contracts.md).
 
+### Recover a skipped rolling catalog update
+
+A release can publish its app and per-release catalog successfully while skipping
+an update of the rolling `data-catalog` release. The Release job summary lists
+entries that would be removed, replaced by older content, or restricted to a
+narrower app-version range. Unchanged compatible entries keep their existing
+bounds; new entries alone do not require an override.
+
+The `allow_rolling_catalog_removals` manual Release input is an explicit override
+for an **unpublished** release. Once the app tag is published, dispatching Release
+again stops at "already released; nothing to do". To approve those removals after
+publication, rebuild and upload only the rolling catalog as follows. This does
+not republish the app, change its per-release assets, or move its tag.
+
+Use a checkout containing the current `scripts/data_catalog.py`. The commands
+below copy that helper into a detached worktree of the published tag, so it reads
+that tag's bundled data rather than current main's data. Replace `vX.Y.Z` with the
+published tag. Coordinate with release maintainers so no Release run or other
+catalog upload overlaps this recovery.
+
+```sh
+set -e
+repo=WGSExtract/wgsextract-cli
+tag=vX.Y.Z
+git fetch origin "refs/tags/$tag:refs/tags/$tag"
+gh release view "$tag" --repo "$repo" --json isDraft --jq '.isDraft' | grep -qx false
+git worktree add --detach out/catalog-recovery/source "$tag"
+mkdir -p out/catalog-recovery/source/scratch
+cp scripts/data_catalog.py out/catalog-recovery/source/scratch/data_catalog.py
+cd out/catalog-recovery/source
+mkdir -p out/catalog-recovery
+gh release download data-catalog --repo "$repo" -p data-catalog.json \
+  -O out/catalog-recovery/existing.json
+pixi run --locked -e default python scratch/data_catalog.py sync-release \
+  --tag "$tag" --existing out/catalog-recovery/existing.json \
+  --output out/catalog-recovery/data-catalog.json \
+  --github-output out/catalog-recovery/decision.txt \
+  --github-summary out/catalog-recovery/summary.md \
+  --allow-rolling-removals
+pixi run --locked -e default python scratch/data_catalog.py validate \
+  out/catalog-recovery/data-catalog.json
+cat out/catalog-recovery/decision.txt
+if [ -f out/catalog-recovery/summary.md ]; then cat out/catalog-recovery/summary.md; fi
+```
+
+Review the generated catalog and every reported blocker before continuing. The
+explicit flag permits the reported losses; it does not make them compatible with
+older apps. Keep the original catalog as rollback evidence. Immediately before
+upload, re-download the rolling catalog and compare it with the original. If it
+changed, stop and rebuild against the new catalog instead of overwriting it.
+
+```sh
+if grep -qx 'action=create' out/catalog-recovery/decision.txt && \
+   grep -qx 'update_rolling=true' out/catalog-recovery/decision.txt; then
+  gh release download data-catalog --repo "$repo" -p data-catalog.json \
+    -O out/catalog-recovery/latest.json
+  cmp out/catalog-recovery/existing.json out/catalog-recovery/latest.json && \
+    gh release upload data-catalog --repo "$repo" --clobber \
+      out/catalog-recovery/data-catalog.json \
+      out/catalog-recovery/data-catalog.json.sha256
+else
+  echo "No rolling update requested; nothing uploaded."
+fi
+```
+
+The upload replaces only the rolling JSON and its matching checksum. Keep this
+worktree until its evidence has been archived, then follow the normal
+[worktree retirement procedure](developer_setup.md#retire-stale-agent-worktrees).
+
 ## 2. What the app's release needs
 
 - **Secrets and variables.** The app's build reads the Apple signing and
