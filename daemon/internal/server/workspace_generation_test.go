@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -189,25 +191,91 @@ func TestWorkspaceGenerationShutdown(t *testing.T) {
 	a.Release()
 }
 
-func TestWorkspaceGenerationReleaseDoesNotNeedWorkspaceWriter(t *testing.T) {
-	// Simulate a submit holding workspaceMu.RLock. Routine leaf operations
-	// must finish without attempting workspaceMu.Lock.
-	var workspaceMu sync.RWMutex
+func TestWorkspaceGenerationConcurrentLifecycle(t *testing.T) {
 	g := buildTestWorkspaceGeneration(t)
-	workspaceMu.RLock()
-	defer workspaceMu.RUnlock()
-	workspaceMu.RLock()
 	a, err := g.acquire()
-	workspaceMu.RUnlock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := a.Retain()
+	b, err := g.acquire()
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Release()
-	b.Release()
+	var cancels atomic.Int32
+	applyCancel := func(cancel context.CancelFunc) {
+		if cancel != nil {
+			cancels.Add(1)
+			cancel()
+		}
+	}
+	// Observe Release's returned action so every cancellation is counted.
+	release := func(lease *workspaceLease) { applyCancel(lease.releaseAction()) }
+	var retained, acquired *workspaceLease
+	operations := []func(){
+		func() {
+			var err error
+			retained, err = a.Retain()
+			if err != nil && !errors.Is(err, errWorkspaceLeaseClosed) {
+				t.Errorf("Retain: %v", err)
+			}
+			if err == nil && (retained == nil || retained.generation != g) {
+				t.Error("Retain did not return an owner of the same generation")
+			}
+		},
+		func() { release(a) },
+		func() {
+			var err error
+			acquired, err = g.acquire()
+			if err != nil && !errors.Is(err, errWorkspaceLeaseClosed) {
+				t.Errorf("acquire: %v", err)
+			}
+			if err == nil && (acquired == nil || acquired.generation != g) {
+				t.Error("acquire did not return an owner of the generation")
+			}
+		},
+		func() {
+			view, err := b.Snapshot()
+			if err != nil && !errors.Is(err, errWorkspaceLeaseClosed) {
+				t.Errorf("Snapshot: %v", err)
+			}
+			if err == nil && (view.ctx != g.data.ctx || view.cancel != nil) {
+				t.Error("Snapshot returned the wrong context or exposed cancellation")
+			}
+		},
+		// Snapshot must also race its own owner's release: retirement alone
+		// does not mutate the fields read by Snapshot.
+		func() { release(b) },
+		func() { applyCancel(g.retire(false)) },
+	}
+	start := make(chan struct{})
+	var ready, done sync.WaitGroup
+	ready.Add(len(operations))
+	done.Add(len(operations))
+	for _, operation := range operations {
+		go func() {
+			defer done.Done()
+			ready.Done()
+			<-start
+			operation()
+		}()
+	}
+	ready.Wait()
+	close(start)
+	done.Wait()
+	for _, lease := range []*workspaceLease{retained, acquired} {
+		if lease != nil {
+			release(lease)
+		}
+	}
+	if g.refs != 0 {
+		t.Fatalf("refs = %d after every owner released", g.refs)
+	}
+	if g.data.ctx.Err() == nil {
+		t.Error("retired generation still live after all owners released")
+	}
+	if got := cancels.Load(); got != 1 {
+		t.Errorf("cancel actions returned = %d, want 1", got)
+	}
 }
 
 func TestWorkspaceGenerationGracefulRetainAfterRetirement(t *testing.T) {
