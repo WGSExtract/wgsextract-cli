@@ -71,7 +71,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       ["health/panel/audit", "health/panel/check"],
       ["next.data.recipe.reference-build", "next.data.field.panel-build-help"]
     ),
-    ...forOps(["lineage/y", "lineage/y-str"], lineageBuild),
+    ...forOps(["lineage/y", "lineage/mt", "lineage/y-str"], lineageBuild),
     ...forOps(["data/get", "data/check", "data/remove"], onlyThisBuild),
     "health/panel/bed": ["next.data.recipe.reference-build", "next.data.recipe.choose-the-build-used-by-your"],
     "health/pgs": ["next.data.recipe.reference-build", "next.data.recipe.the-build-of-the-variant-file"],

@@ -200,3 +200,80 @@ def test_lineage_mt_microarray_runs_haplogrep_on_hsd_and_emits_warning(
         for w in result.warnings
     )
     assert result.details["microarray"]["mt_positions"]["called"] == 3
+
+
+def test_read_microarray_mt_applies_corrections_tsv_and_detects_collisions(
+    tmp_path: Path,
+) -> None:
+    """Table-backed corrections.tsv check for 23andMe_V4 Yoruba->rCRS MT probes."""
+    from dataclasses import replace as _replace
+    from unittest.mock import patch as _patch
+
+    from wgsextract_cli.core.microarray.raw_parse import (
+        parse_raw_file as real_parse_raw_file,
+    )
+    from wgsextract_cli.core.microarray.revisions import (
+        Candidate,
+        load_catalogue,
+    )
+
+    rcrs = pinned_sequences()[0]
+    # 23andMe_V4 rs397507452 is at Yoruba 7444 -> rCRS 7443 in corrections.tsv.
+    # 23andMe_V4 rs199476109 is at Yoruba 14488 -> rCRS 14487 in corrections.tsv.
+    var_7443 = "G" if rcrs[7442] != "G" else "C"
+    ref_14487 = rcrs[14486]
+    # 1. Yoruba-offset probe (7444 -> 7443) + already-rCRS probe (14487 stays 14487)
+    raw = _write_raw(
+        tmp_path,
+        "v4_mt_offsets.txt",
+        [
+            "rs1\t1\t1000\tAA",
+            f"rs397507452\tMT\t7444\t{var_7443}",
+            f"rs199476109\tMT\t14487\t{ref_14487}",
+        ],
+    )
+    v4_rev = next(rev for rev in load_catalogue() if rev.template == "23andMe_V4")
+
+    def fake_parse(*args: object, **kwargs: object) -> object:
+        parsed = real_parse_raw_file(*args, **kwargs)  # type: ignore[arg-type]
+        return _replace(
+            parsed,
+            detection=_replace(
+                parsed.detection,
+                candidates=(
+                    Candidate(
+                        revision=v4_rev, match="exact", score=1.0, exact_score=1.0
+                    ),
+                ),
+                ambiguous=False,
+            ),
+        )
+
+    with _patch(
+        "wgsextract_cli.mtdna.microarray_calls.parse_raw_file",
+        side_effect=fake_parse,
+    ):
+        calls = read_microarray_mt(raw)
+    assert calls.called_positions == (7443, 14487)
+    assert calls.variants == (f"7443{var_7443}",)
+
+    # 2. Collision after relocation: Yoruba 7444 -> 7443 collides with another probe at 7443
+    alt_7443 = "T" if var_7443 != "T" else "A"
+    raw_collision = _write_raw(
+        tmp_path,
+        "v4_mt_collision.txt",
+        [
+            "rs1\t1\t1000\tAA",
+            f"rs397507452\tMT\t7444\t{var_7443}",
+            f"rs_other_7443\tMT\t7443\t{alt_7443}",
+            f"rs199476109\tMT\t14487\t{ref_14487}",
+        ],
+    )
+    with _patch(
+        "wgsextract_cli.mtdna.microarray_calls.parse_raw_file",
+        side_effect=fake_parse,
+    ):
+        calls_col = read_microarray_mt(raw_collision)
+    assert calls_col.called_positions == (14487,)
+    assert calls_col.variants == ()
+    assert calls_col.positions["duplicate_conflict"] == 1

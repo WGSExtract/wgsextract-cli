@@ -310,9 +310,10 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
         tools.append("haplocheck")
     if is_alignment or is_cfasta:
         tools.append("samtools")
-    required_binaries: list[str] = [t for t in ("bcftools", "samtools") if t in tools]
-    if required_binaries:
-        verify_dependencies(required_binaries)
+    if is_alignment or is_cfasta:
+        verify_dependencies(["bcftools", "samtools"])
+    elif not is_microarray:
+        verify_dependencies(["bcftools"])
     log_dependency_info(tools)
 
     cmd = _jar_command(haplogrep_path, "haplogrep3.jar")

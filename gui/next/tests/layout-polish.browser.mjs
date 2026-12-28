@@ -734,11 +734,12 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
               files: [
                 {
                   id: "e".repeat(64),
-                  name: "ada_R1.fastq.gz",
-                  location: "/fixtures/ada_R1.fastq.gz",
-                  kind: "FASTQ",
+                  name: "ada.bam",
+                  location: "/fixtures/ada.bam",
+                  kind: "BAM",
+                  build: "GRCh37",
                   size_bytes: 18_000_000,
-                  status: "ready",
+                  status: "needs_fix",
                 },
               ],
             },
