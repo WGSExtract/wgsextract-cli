@@ -331,8 +331,8 @@ def direct_launches(source: str) -> Iterator[tuple[str, int]]:
                 skipped.append(node.value)
         elif isinstance(node, ast.Call):
             called = _meanings(node.func, scope)
-            if _is_launcher(called):
-                skipped += node.args[:1]
+            if _is_launcher(called) and node.args and _plain_reference(node.args[0]):
+                skipped.append(node.args[0])
             elif called == {"isinstance"}:
                 skipped += node.args[1:]
             elif called == {"getattr"}:
@@ -405,6 +405,7 @@ def test_3066_external_tools_start_through_the_shared_launcher() -> None:
         "import asyncio; asyncio.create_subprocess_exec(cmd)",
         "import importlib; importlib.import_module('subprocess').run(cmd)",
         "launch_program(callback, subprocess.run(cmd))",
+        "launch_program(make_factory(subprocess.run(cmd)), cmd)",
         "other.launch_program(subprocess.run, cmd)",
         "launch_program = other; launch_program(subprocess.run, cmd)",
         "launch_program(callback, cmd, executable=image)",
