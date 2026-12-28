@@ -331,6 +331,25 @@ def test_a_server_that_answers_a_range_with_the_whole_file_is_an_error(
             file.records_at("chr1", _sites(records, random.Random(2), 5))
 
 
+def test_damaged_block_diagnostic_omits_redirect_query():
+    with serving(b"damaged BGZF") as server:
+        server.etags = True
+        server.redirects["public"] = server.url_for("file?signature=example")
+        with pytest.raises(WGSExtractError, match="no valid BGZF block") as error:
+            TabixFile(server.url_for("public")).header()
+        assert "signature=example" not in str(error.value)
+
+
+def test_missing_index_diagnostic_omits_query():
+    with serving(files={"file": b"data"}) as server:
+        server.etags = True
+        source = TabixFile(server.url_for("file?signature=example"))
+        server.statuses["file"] = 404
+        with pytest.raises(WGSExtractError, match="no tabix index") as error:
+            source.first_record("chr1")
+        assert "signature=example" not in str(error.value)
+
+
 def test_a_damaged_block_holding_a_sites_records_is_an_error(
     indexed, _indexed_bytes, tmp_path
 ):
