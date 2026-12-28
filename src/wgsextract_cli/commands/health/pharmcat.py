@@ -516,9 +516,10 @@ def run_pharmcat(params: HealthPgxParams) -> None:
     if not used_outside_calls and runtime.is_windows_host():
         warn(
             "no_call",
-            "CYP2D6 not called: PharmCAT can't call it from a VCF, and "
-            "`health cyp2d6` doesn't run on Windows. Pass outside calls made "
-            "elsewhere (or from `health hla`) with --outside-call.",
+            "CYP2D6 not called, nor HLA-A/HLA-B: PharmCAT can't call them from a "
+            "VCF. `health cyp2d6` doesn't run on Windows (pass CYP2D6 calls made "
+            "elsewhere with --outside-call), and HLA-A/HLA-B calls come from "
+            "`health hla` via --outside-call.",
             gene="CYP2D6",
         )
     elif not used_outside_calls:

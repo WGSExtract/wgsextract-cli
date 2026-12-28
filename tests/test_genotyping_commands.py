@@ -841,6 +841,7 @@ def test_hla_is_enabled_on_windows_dispatch_and_tool_catalog(monkeypatch):
 
     monkeypatch.setattr(_platform_support.sys, "platform", "win32")
     _platform_support.verify_platform_support(api.HealthHlaParams(input=Path("s.bam")))
+    assert "t1k" in tool_catalog.PIXI_ENVS_WITHOUT_PYTHON
     for tool in ("fastq-extractor", "genotyper", "analyzer"):
         assert "win32" in tool_catalog.PLATFORM_ONLY_TOOLS[tool]
         assert tool not in tool_catalog.UNAVAILABLE_WHY
