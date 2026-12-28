@@ -209,10 +209,10 @@ def _pipeline(commands: Sequence[Sequence[str]], scratch: Path) -> Iterator[IO[b
         stdin: IO[bytes] | None = None
         for command, stderr in zip(commands, errors, strict=True):
             process = popen(command, stdin=stdin, stdout=subprocess.PIPE, stderr=stderr)
+            processes.append(process)
             if stdin is not None:
                 stdin.close()
             stdin = process.stdout
-            processes.append(process)
         assert stdin is not None
         with stdin:
             yield stdin
@@ -226,6 +226,8 @@ def _pipeline(commands: Sequence[Sequence[str]], scratch: Path) -> Iterator[IO[b
             raise WGSExtractError("\n".join(failed))
     finally:
         for process in processes:
+            if process.stdout is not None:
+                process.stdout.close()
             if process.poll() is None:
                 process.terminate()
                 process.wait()
