@@ -102,11 +102,13 @@ def test_removed_platform_branch_is_still_routed(
 )
 @pytest.mark.parametrize("broad", [False, True])
 def test_real_exfat_and_mps_dependents_require_macos(path: str, broad: bool) -> None:
-    from scripts.ci_select_tests import macos_test_required, select_tests
+    from scripts.ci_select_tests import select_tests
     from scripts.ci_test_dependencies import ROOT
 
     selection = "all" if broad else select_tests([path])
-    assert macos_test_required([path], selection, repository=ROOT)
+    assert (
+        os_selection([path], selection, cli=True, repository=ROOT)["macos"] == selection
+    )
 
 
 @pytest.mark.parametrize(
@@ -154,3 +156,17 @@ def test_exfat_dependent_requires_macos_without_a_platform_guard(
     assert macos_platform_relevant(
         ["module.py"], ["test_files.py"], repository=tmp_path
     )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "if(APPLE)",
+        "if(WIN32)",
+        "set(CMAKE_OSX_ARCHITECTURES arm64)",
+        'target_link_libraries(device "-framework Metal")',
+    ],
+)
+def test_cmake_platform_syntax_requires_macos(tmp_path: Path, source: str) -> None:
+    (tmp_path / "CMakeLists.txt").write_text(source, encoding="utf-8")
+    assert macos_platform_relevant(["CMakeLists.txt"], [], repository=tmp_path)

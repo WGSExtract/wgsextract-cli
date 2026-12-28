@@ -4885,3 +4885,21 @@ def test_real_native_apple_paths_keep_macos_in_mixed_pr(path: str) -> None:
         [path, "tests/test_table_writer.py"], "all", cli=True, repository=ROOT
     )
     assert lanes["macos"] == "all"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "native/bwa/CMakeLists.txt",
+        "native/metal-common/CMakeLists.txt",
+        "native/bwa/seeding_source.h.in",
+        "native/bwa-mem2/kernel_source.h.in",
+        "native/bwa-mem3/extension_source.h.in",
+    ],
+)
+def test_real_cmake_and_metal_templates_keep_macos(path: str) -> None:
+    from scripts.ci_macos_routes import macos_platform_relevant
+
+    assert (ROOT / path).is_file()
+    assert macos_platform_relevant([path], [], repository=ROOT)
+    assert os_selection([path], "all", cli=True, repository=ROOT)["macos"] == "all"

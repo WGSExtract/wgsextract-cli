@@ -10,8 +10,8 @@ from pathlib import Path
 # changes to a fallback can break macOS without spelling Darwin in that branch.
 PLATFORM_CODE = re.compile(
     r"\b(?:sys\.platform|os\.name|platform\.(?:system|machine)|"
-    r"runtime\.GOOS|__APPLE__|TARGET_OS_MAC|_WIN32|__linux__|uname)\b|"
-    r"go:build|cfg\([^)]*target_os|"
+    r"runtime\.GOOS|__APPLE__|TARGET_OS_MAC|_WIN32|__linux__|uname|APPLE|WIN32|CMAKE_OSX_\w+)\b|"
+    r"go:build|cfg\([^)]*target_os|-framework\b|"
     r"\b(?:darwin|macos|osx|apple-darwin|(?:verify_)?mps|exfat_(?:volume|mount)|apple[ _-]+silicon)\b",
     re.IGNORECASE,
 )
@@ -44,7 +44,11 @@ def macos_platform_relevant(
     for path in paths:
         if path.endswith(".md"):
             continue
-        if MACOS_PATH.search(path) or Path(path).suffix in {".mm", ".metal", ".swift"}:
+        if (
+            MACOS_PATH.search(path)
+            or Path(path).suffix in {".mm", ".metal", ".swift"}
+            or (path.startswith("native/") and path.endswith("_source.h.in"))
+        ):
             return True
         if (
             Path(path).suffix not in SOURCE_SUFFIXES

@@ -265,7 +265,9 @@ def forecast(
             paths,
             affected,
             diff_relevant=any(
-                "patch" not in file or bool(PLATFORM_CODE.search(file["patch"]))
+                file["status"] == "removed"
+                or "patch" not in file
+                or bool(PLATFORM_CODE.search(file["patch"]))
                 for file in files
                 if not file["filename"].endswith(".md")
             ),

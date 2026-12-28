@@ -1118,3 +1118,29 @@ def test_mac_forecast_missing_patch_fails_open_except_markdown(
         REPO, pull, endpoints.__getitem__, check_certificate=False
     )
     assert bool(result.get(ci_capacity_macos.AREA)) is expected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [("tests/test_table_writer.py", True), ("docs/usage.md", False)],
+)
+def test_mac_forecast_removed_file_retains_demand_from_operator_checkout(
+    path: str, expected: bool
+) -> None:
+    assert Path(path).is_file()
+    endpoints = mac_route("pending", path=path)
+    files = [{"filename": path, "status": "removed", "patch": "-portable content"}]
+    if path.endswith(".md"):
+        files.append(
+            {
+                "filename": "tests/test_table_writer.py",
+                "status": "modified",
+                "patch": "+portable change",
+            }
+        )
+    endpoints[f"repos/{REPO}/compare/{PR_BASE}...{PR_HEAD}?per_page=1"]["files"] = files
+    pull = {"base": {"sha": PR_BASE, "ref": "main"}, "head": {"sha": PR_HEAD}}
+    result = ci_capacity_macos.forecast(
+        REPO, pull, endpoints.__getitem__, check_certificate=False
+    )
+    assert bool(result.get(ci_capacity_macos.AREA)) is expected
