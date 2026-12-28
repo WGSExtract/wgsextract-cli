@@ -1,0 +1,18 @@
+[
+ {"name":"orphan-r2","files":[["s_R2.fq","r2","s","lab"]],"status":"missing_mate"},
+ {"name":"orphan-with-unlabelled","files":[["s_R2.fq","r2","s","lab"],["reads.fq","unlabelled","reads","lab"]],"status":"ambiguous"},
+ {"name":"ordinary-pair","files":[["s_R1.fq","r1","s","lab"],["s_R2.fq","r2","s","lab"]],"status":"complete_pair","selected":["s_R1.fq","s_R2.fq"]},
+ {"name":"single-r1","files":[["s_R1.fq","r1","s","lab"]],"status":"single_end","selected":["s_R1.fq",null]},
+ {"name":"saved-r1-extension-preference","files":[["s_R1.fq","r1","s","lab"],["s_R2.fq","r2","s","lab"],["s_R2.fq.gz","r2","s","lab"]],"saved":["s_R1.fq",null],"status":"complete_pair","selected":["s_R1.fq","s_R2.fq"]},
+ {"name":"explicit-r1-extension-preference","files":[["s_R1.fq","r1","s","lab"],["s_R2.fq","r2","s","lab"],["s_R2.fq.gz","r2","s","lab"]],"explicit":["s_R1.fq",null],"status":"complete_pair","selected":["s_R1.fq","s_R2.fq"]},
+ {"name":"explicit-r2-extension-preference","files":[["s_R2.fq","r2","s","lab"],["s_R1.fq","r1","s","lab"],["s_R1.fq.gz","r1","s","lab"]],"explicit":[null,"s_R2.fq"],"status":"complete_pair","selected":["s_R1.fq","s_R2.fq"]},
+ {"name":"duplicate-mates-ambiguous","files":[["s_R1.fq","r1","s","lab"],["s_R2.fastq","r2","s","lab"],["s_R2.fq.gz","r2","s","lab"]],"saved":["s_R1.fq",null],"status":"ambiguous"},
+ {"name":"cross-folder-suggestion","files":[["run1/reads_R1.fq","r1","reads","lab"],["run2/reads_R2.fq","r2","reads","lab"]],"saved":[null,"run2/reads_R2.fq"],"status":"missing_mate","suggestions":1},
+ {"name":"explicit-cross-folder","files":[["run1/reads_R1.fq","r1","reads","lab"],["run2/reads_R2.fq","r2","reads","lab"]],"explicit":["run1/reads_R1.fq","run2/reads_R2.fq"],"status":"complete_pair","selected":["run1/reads_R1.fq","run2/reads_R2.fq"]},
+ {"name":"lab-before-generated","files":[["lab_R1.fq","r1","lab","lab"],["lab_R2.fq","r2","lab","lab"],["trim_R1.fq","r1","trim","generated"],["trim_R2.fq","r2","trim","generated"]],"status":"complete_pair","selected":["lab_R1.fq","lab_R2.fq"]},
+ {"name":"multi-lane-ambiguous","files":[["L1_R1.fq","r1","L1","lab"],["L1_R2.fq","r2","L1","lab"],["L2_R1.fq","r1","L2","lab"],["L2_R2.fq","r2","L2","lab"]],"status":"ambiguous"},
+ {"name":"unlabelled-single","files":[["reads.fq","unlabelled","reads","lab"]],"status":"single_end","selected":["reads.fq",null]},
+ {"name":"alignment-single","files":[["reads.bam","alignment","reads","lab"]],"status":"single_end","selected":["reads.bam",null]},
+ {"name":"alignment-fastq-coexist","files":[["reads.bam","alignment","reads","lab"],["reads.fq","unlabelled","reads","lab"]],"status":"ambiguous"},
+ {"name":"empty","files":[],"status":"none"}
+]
