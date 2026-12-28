@@ -237,6 +237,11 @@ def _run_once(
             scheduler._wait_quiescent(trace)
             choices, all_blocked = scheduler._choices()
             if not choices:
+                if len(trace) < len(forced):
+                    raise AssertionError(
+                        f"Scenario is not deterministic: replaying {forced} "
+                        f"ended after {trace} before consuming the forced prefix"
+                    )
                 break
             if all_blocked:
                 blocked_streak += 1
