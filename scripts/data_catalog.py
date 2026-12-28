@@ -264,7 +264,7 @@ def reusable_existing_catalog(
     existing: Mapping[str, Any] | None,
     current: Mapping[str, Any],
     *,
-    app_version: str = __version__,
+    app_version: str,
 ) -> bool:
     """Return True if ``existing`` already covers every pack and genome in ``current``."""
     if not existing:
@@ -309,7 +309,7 @@ def merge_for_new_release(
     *,
     catalog_version: str,
     generated_at: str | None = None,
-    app_version: str = __version__,
+    app_version: str,
 ) -> dict[str, Any]:
     """Create a new catalog for an app release while preserving newer out-of-band entries."""
     packs: dict[str, dict[str, Any]] = {

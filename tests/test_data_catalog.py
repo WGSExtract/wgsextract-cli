@@ -790,9 +790,14 @@ def test_copilot_review_fixes_omitted_fields_cache_fallback_bootstrap_major_and_
     published["genomes"][0]["url"] = "https://cdn.example.org/new-mirror.fa.gz"
     published["genomes"][0]["sha256"] = SHA_B
     published["genomes"][0]["revision"] = 2
-    assert catalog_script.reusable_existing_catalog(published, current) is True
+    assert (
+        catalog_script.reusable_existing_catalog(
+            published, current, app_version="0.19.0"
+        )
+        is True
+    )
     merged_rel = catalog_script.merge_for_new_release(
-        published, current, catalog_version="v0.19.1"
+        published, current, catalog_version="v0.19.1", app_version="0.19.1"
     )
     assert merged_rel["genomes"][0]["url"] == "https://cdn.example.org/new-mirror.fa.gz"
     assert merged_rel["genomes"][0]["revision"] == 2
