@@ -216,18 +216,22 @@ class GitHub:
         return Evidence(failures=text, log=self.log(int(job["id"])))
 
     def log(self, job_id: int) -> str:
-        result = subprocess.run(
-            [
-                "gh",
-                "api",
-                f"repos/{self.repository}/actions/jobs/{job_id}/logs",
-                "--allow-escape-sequences",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                [
+                    "gh",
+                    "api",
+                    f"repos/{self.repository}/actions/jobs/{job_id}/logs",
+                    "--allow-escape-sequences",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired:
+            return ""
         # Expired/unavailable logs must never make an unknown failure retryable.
         return (
             re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
