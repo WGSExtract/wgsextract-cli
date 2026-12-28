@@ -118,30 +118,32 @@ def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
                         and not kwargs.get("encoding")
                     ):
                         try:
-                            stdout_target = kwargs["stdout"]
                             raw = Path(args[1]).read_bytes()
-                            for off in range(0, len(raw), _BGZF_CHUNK):
-                                stdout_target.write(
-                                    bgzf_block(raw[off : off + _BGZF_CHUNK])
-                                )
-                            stdout_target.write(BGZF_EOF)
-                            stdout_target.flush()
-                            err_stream, err_data = _deliver_stream(
-                                kwargs.get("stderr"),
-                                "",
-                                text=False,
-                                fallback_stream=None,
-                            )
-                            return _CompletedProcess(
-                                cmd_list,
-                                0,
-                                None,
-                                err_stream,
-                                stdout_data=None,
-                                stderr_data=err_data,
-                            )
                         except OSError:
-                            pass
+                            return orig_spawn(
+                                self, name, cmd, factory=factory, **kwargs
+                            )
+                        stdout_target = kwargs["stdout"]
+                        for off in range(0, len(raw), _BGZF_CHUNK):
+                            stdout_target.write(
+                                bgzf_block(raw[off : off + _BGZF_CHUNK])
+                            )
+                        stdout_target.write(BGZF_EOF)
+                        stdout_target.flush()
+                        err_stream, err_data = _deliver_stream(
+                            kwargs.get("stderr"),
+                            "",
+                            text=False,
+                            fallback_stream=None,
+                        )
+                        return _CompletedProcess(
+                            cmd_list,
+                            0,
+                            None,
+                            err_stream,
+                            stdout_data=None,
+                            stderr_data=err_data,
+                        )
                     if resolved in htslib_exes:
                         return fast_spawn(self, name, cmd, factory=factory, **kwargs)
         return orig_spawn(self, name, cmd, factory=factory, **kwargs)

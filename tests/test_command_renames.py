@@ -3050,7 +3050,7 @@ def test_3074_migrating_journals_and_reports_twice_changes_nothing(
     _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
 ) -> None:
     root, _ = _cli_parser_pair
-    current = {" ".join(entry.path) for entry in cli_help.walk_commands(root)}
+    current = {entry.path for entry in cli_help.walk_commands(root)}
     names = sorted(current | set(RENAMED_COMMANDS))
     lines = [[*name.split(), *tail] for name in names for tail in _IDEMPOTENCE_TAILS]
     journal = tmp_path / "analyze.steps.json"
@@ -4042,6 +4042,255 @@ def test_2836_clair3_former_modules_are_import_only() -> None:
             assert all(alias.name == alias.asname for alias in node.names)
 
 
+def _package_attribute_lines(text: bytes, relative: str, package: str) -> set[int]:
+    """Keep possible package bindings; discard only definite lexical shadows."""
+    import importlib.util
+
+    source_package = ".".join(Path(relative).parent.parts[1:])
+    tree = ast.parse(text, filename=relative)
+    lines: set[int] = set()
+
+    def imports(node):
+        if isinstance(node, ast.Import):
+            return [
+                (
+                    alias.asname or alias.name.partition(".")[0],
+                    alias.asname or alias.name,
+                    alias.name,
+                )
+                for alias in node.names
+            ]
+        module = node.module or ""
+        if node.level:
+            try:
+                module = importlib.util.resolve_name(
+                    "." * node.level + module, source_package
+                )
+            except (ImportError, ValueError):
+                return []
+        return [
+            (
+                alias.asname or alias.name,
+                alias.asname or alias.name,
+                module + "." + alias.name,
+            )
+            for alias in node.names
+        ]
+
+    class ScopeNames(ast.NodeVisitor):
+        def __init__(self, body):
+            self.locals = set()
+            self.globals = set()
+            self.aliases = set()
+            for statement in body:
+                self.visit(statement)
+
+        def visit_Name(self, node):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                self.locals.add(node.id)
+
+        def visit_Import(self, node):
+            for name, receiver, module in imports(node):
+                self.locals.add(name)
+                if module == package:
+                    self.aliases.add(receiver)
+
+        visit_ImportFrom = visit_Import
+
+        def visit_Global(self, node):
+            self.globals.update(node.names)
+
+        visit_Nonlocal = visit_Global
+
+        def visit_FunctionDef(self, node):
+            self.locals.add(node.name)
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+        visit_ClassDef = visit_FunctionDef
+
+        def visit_Lambda(self, node):
+            pass
+
+        visit_ListComp = visit_Lambda
+        visit_SetComp = visit_Lambda
+        visit_DictComp = visit_Lambda
+        visit_GeneratorExp = visit_Lambda
+
+    # Imports explicitly published by another scope may run before a deferred use.
+    global_aliases = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            scope = ScopeNames(node.body)
+            global_aliases.update(
+                a for a in scope.aliases if a.partition(".")[0] in scope.globals
+            )
+
+    published_names = {alias.partition(".")[0] for alias in global_aliases}
+
+    class Bindings(ast.NodeVisitor):
+        def __init__(self, aliases, deferred=None):
+            self.aliases = set(aliases)
+            self.deferred = set(aliases if deferred is None else deferred)
+            self.conditional = 0
+
+        def unbind(self, name, *, shadow=False):
+            # A loader may publish this binding again before its next use.
+            if shadow or (not self.conditional and name not in published_names):
+                self.aliases = {a for a in self.aliases if a.partition(".")[0] != name}
+
+        def visit_Import(self, node):
+            for index, (name, receiver, module) in enumerate(imports(node)):
+                # Unaliased imports extend the existing root package binding.
+                if not isinstance(node, ast.Import) or node.names[index].asname:
+                    self.unbind(name)
+                if module == package:
+                    self.aliases.add(receiver)
+
+        visit_ImportFrom = visit_Import
+
+        def visit_Name(self, node):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                self.unbind(node.id)
+
+        def visit_Attribute(self, node):
+            if ast.unparse(node.value) in self.aliases:
+                lines.add(node.lineno)
+            self.generic_visit(node)
+
+        def assigned_value(self, value, targets):
+            self.visit(value)
+            # Calls such as reload(alias) may return the same package. An
+            # unresolved assignment that uses the receiver is not a proven shadow.
+            referenced = {
+                node.id
+                for node in ast.walk(value)
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+            }
+            possible = {a for a in self.aliases if a.partition(".")[0] in referenced}
+            for target in targets:
+                self.visit(target)
+            self.aliases.update(possible)
+
+        def visit_Assign(self, node):
+            self.assigned_value(node.value, node.targets)
+
+        def visit_AugAssign(self, node):
+            self.assigned_value(node.value, [node.target])
+
+        visit_NamedExpr = visit_AugAssign
+
+        def visit_AnnAssign(self, node):
+            self.visit(node.annotation)
+            if node.value is not None:
+                self.assigned_value(node.value, [node.target])
+
+        def visit_FunctionDef(self, node):
+            args = [
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+                node.args.vararg,
+                node.args.kwarg,
+            ]
+            for expr in [
+                *node.decorator_list,
+                *node.args.defaults,
+                *node.args.kw_defaults,
+                node.returns,
+                *(a.annotation for a in args if a is not None),
+                *getattr(node, "type_params", []),
+            ]:
+                if expr is not None:
+                    self.visit(expr)
+            scope = ScopeNames(node.body)
+            shadows = scope.locals - scope.globals - published_names
+            aliases = {a for a in self.deferred if a.partition(".")[0] not in shadows}
+            aliases.update(scope.aliases)
+            aliases = {
+                a
+                for a in aliases
+                if a.partition(".")[0]
+                not in {arg.arg for arg in args if arg is not None}
+            }
+            # A parameter may be replaced by an import before a nested function
+            # or lambda runs, even though it shadows the alias on function entry.
+            child = Bindings(aliases, aliases | scope.aliases)
+            for statement in node.body:
+                child.visit(statement)
+            self.unbind(node.name)
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_ClassDef(self, node):
+            for expr in [
+                *node.decorator_list,
+                *node.bases,
+                *node.keywords,
+                *getattr(node, "type_params", []),
+            ]:
+                self.visit(expr)
+            scope = ScopeNames(node.body)
+            # Class fields are visible in the class body, but not in its methods.
+            child = Bindings(self.aliases | scope.aliases, self.deferred)
+            for statement in node.body:
+                child.visit(statement)
+            self.unbind(node.name)
+
+        def visit_Lambda(self, node):
+            for expr in [*node.args.defaults, *node.args.kw_defaults]:
+                if expr is not None:
+                    self.visit(expr)
+            child = Bindings(self.deferred)
+            for arg in [
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+                node.args.vararg,
+                node.args.kwarg,
+            ]:
+                if arg is not None:
+                    child.unbind(arg.arg, shadow=True)
+            child.visit(node.body)
+
+        def visit_ListComp(self, node):
+            child = Bindings(self.aliases)
+            for index, generator in enumerate(node.generators):
+                (self if index == 0 else child).visit(generator.iter)
+                for target in ast.walk(generator.target):
+                    if isinstance(target, ast.Name) and isinstance(
+                        target.ctx, ast.Store
+                    ):
+                        child.unbind(target.id, shadow=True)
+                child.visit(generator.target)
+                for condition in generator.ifs:
+                    child.visit(condition)
+            for value in (
+                [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+            ):
+                child.visit(value)
+
+        visit_SetComp = visit_ListComp
+        visit_DictComp = visit_ListComp
+        visit_GeneratorExp = visit_ListComp
+
+        def conditional_block(self, node):
+            # A branch/handler/loop may not run. Keep every possible binding.
+            self.conditional += 1
+            self.generic_visit(node)
+            self.conditional -= 1
+
+        visit_If = conditional_block
+        visit_Try = conditional_block
+        visit_TryStar = conditional_block
+        visit_For = conditional_block
+        visit_AsyncFor = conditional_block
+        visit_While = conditional_block
+        visit_Match = conditional_block
+
+    Bindings(ScopeNames(tree.body).aliases | global_aliases).visit(tree)
+    return lines
+
+
 def _clair3_former_imports(text: bytes, relative: str) -> list[int]:
     import ast
     import importlib.util
@@ -4081,9 +4330,12 @@ def _clair3_former_imports(text: bytes, relative: str) -> list[int]:
                     for name in _CLAIR3_MODULES
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in _CLAIR3_MODULES:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -4151,6 +4403,98 @@ def test_2836_clair3_consumers_use_task_modules() -> None:
             "scripts/consumer.py",
             "import wgsextract_cli.commands.vcf as former\nformer.clair3.run_clair3",
         ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\ndef render(p: former.clair3.Params) -> former.clair3.Result: ...",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nvalue: former.clair3.Params",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nvalue: former.clair3.Params = None",
+        ),
+        (
+            "scripts/consumer.py",
+            "try:\n from wgsextract_cli.commands import vcf as former\nexcept ImportError:\n former = None\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nif enabled:\n former = None\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "def render():\n return former.clair3\nfrom wgsextract_cli.commands import vcf as former",
+        ),
+        (
+            "scripts/consumer.py",
+            "def install():\n global former\n from wgsextract_cli.commands import vcf as former\ndef render():\n return former.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\n[former for former in files]\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nclass C:\n former = None\n def render(self):\n  return former.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nclass C:\n former = None\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "class former: pass\ndef render():\n return former.clair3\nfrom wgsextract_cli.commands import vcf as former",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nhandler = lambda p=former.clair3: p",
+        ),
+        (
+            "scripts/consumer.py",
+            "def outer():\n def render():\n  return former.clair3\n from wgsextract_cli.commands import vcf as former",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nformer += former.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nresult = (former := former.clair3)",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nformer = importlib.reload(former)\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nformer: object = importlib.reload(former)\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "from wgsextract_cli.commands import vcf as former\nresult = (former := importlib.reload(former))\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "former = None\ndef load():\n global former\n from wgsextract_cli.commands import vcf as former\nload()\nformer.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "def outer():\n former = None\n def load():\n  nonlocal former\n  from wgsextract_cli.commands import vcf as former\n load()\n return former.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "def outer(former=None):\n from wgsextract_cli.commands import vcf as former\n def inner():\n  return former.clair3\n return inner",
+        ),
+        (
+            "scripts/consumer.py",
+            "def outer(former=None):\n from wgsextract_cli.commands import vcf as former\n return lambda: former.clair3",
+        ),
+        (
+            "scripts/consumer.py",
+            "import wgsextract_cli.commands.vcf\nimport wgsextract_cli.core.config\nwgsextract_cli.commands.vcf.clair3",
+        ),
     ],
 )
 def test_2836_clair3_import_guard_rejects_former_consumers(
@@ -4159,9 +4503,22 @@ def test_2836_clair3_import_guard_rejects_former_consumers(
     assert _clair3_former_imports(text.encode(), relative)
 
 
-def test_2836_clair3_import_guard_accepts_task_and_format_helpers() -> None:
-    text = b"from wgsextract_cli.commands.call import clair3\nfrom wgsextract_cli.commands.vcf import caller_ploidy"
-    assert not _clair3_former_imports(text, "scripts/consumer.py")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "from wgsextract_cli.commands.call import clair3\nfrom wgsextract_cli.commands.vcf import caller_ploidy",
+        "def source():\n from wgsextract_cli.commands import vcf as former\ndef render(former):\n return former.clair3",
+        "from wgsextract_cli.commands import vcf as former\ndef render(former):\n return former.clair3",
+        "from wgsextract_cli.commands import vcf as former\ndef render():\n former = other\n return former.clair3",
+        "from wgsextract_cli.commands import vcf as former\nformer = other\nformer.clair3",
+        "from wgsextract_cli.commands import vcf as former\nhandler = lambda former: former.clair3",
+        "from wgsextract_cli.commands import vcf as former\n[former.clair3 for former in files]",
+        "from wgsextract_cli.commands import vcf as former\nclass C:\n former = other\n value = former.clair3",
+        "def source():\n from wgsextract_cli.commands import vcf as former\ndef render():\n return former.clair3",
+    ],
+)
+def test_2836_clair3_import_guard_accepts_task_and_format_helpers(text: str) -> None:
+    assert not _clair3_former_imports(text.encode(), "scripts/consumer.py")
 
 
 _DEEPVARIANT_MODULES = (
@@ -4236,9 +4593,12 @@ def _deepvariant_former_imports(text: bytes, relative: str) -> list[int]:
                     for name in _DEEPVARIANT_MODULES
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in _DEEPVARIANT_MODULES:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -4403,9 +4763,12 @@ def _needs_recheck_former_imports(text: bytes, relative: str) -> list[int]:
                     for name in _NEEDS_RECHECK_MODULES
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in nodes.attributes:
         if node.attr in _NEEDS_RECHECK_MODULES:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     if relative != "tests/test_command_renames.py":
         for lineno, value in nodes.ref_targets:
@@ -4578,9 +4941,12 @@ def _bcftools_former_imports(text: bytes, relative: str) -> list[int]:
                     for name in _BCFTOOLS_MODULES
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in _BCFTOOLS_MODULES:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -4900,9 +5266,12 @@ def _test_genome_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".mini_genome":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "mini_genome":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -5055,9 +5424,12 @@ def _bigwig_scores_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".bigwig_scores":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "bigwig_scores":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -5247,9 +5619,12 @@ def _library_commands_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".library_commands":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "library_commands":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -5462,9 +5837,12 @@ def _status_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".status":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in nodes.attributes:
         if node.attr == "status":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -5677,9 +6055,12 @@ def _resource_ref_check_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".resource_ref_check":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "resource_ref_check":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -5967,7 +6348,8 @@ def _annotation_matching_former_imports(text: bytes, relative: str) -> list[int]
                     if alias.name == "vcf"
                 )
             elif (
-                module.removeprefix(former_package + ".")
+                module.startswith(former_package + ".")
+                and module.removeprefix(former_package + ".")
                 in _ANNOTATION_MATCHING_MODULES
             ):
                 failures.append(node.lineno)
@@ -5976,13 +6358,17 @@ def _annotation_matching_former_imports(text: bytes, relative: str) -> list[int]
                 if alias.name == former_package:
                     aliases.add(alias.asname or alias.name)
                 elif (
-                    alias.name.removeprefix(former_package + ".")
+                    alias.name.startswith(former_package + ".")
+                    and alias.name.removeprefix(former_package + ".")
                     in _ANNOTATION_MATCHING_MODULES
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in nodes.attributes:
         if node.attr in _ANNOTATION_MATCHING_MODULES:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -6069,10 +6455,16 @@ def test_2836_annotation_matching_import_guard_rejects_former_consumers(
     )
 
 
-def test_2836_annotation_matching_import_guard_accepts_task_and_format_modules() -> (
-    None
-):
-    text = b"from wgsextract_cli.commands.annotate import annotation_helpers, matching, matching_tables, resource_cache\nfrom wgsextract_cli.commands.vcf import inputs"
+@pytest.mark.parametrize(
+    "text",
+    [
+        b"from wgsextract_cli.commands.annotate import annotation_helpers, matching, matching_tables, resource_cache\nfrom wgsextract_cli.commands.vcf import inputs",
+        b"import matching\nfrom matching import run",
+    ],
+)
+def test_2836_annotation_matching_import_guard_accepts_task_and_format_modules(
+    text: bytes,
+) -> None:
     assert not _annotation_matching_former_imports(text, "scripts/consumer.py")
 
 
@@ -6254,20 +6646,27 @@ def _synthetic_data_former_imports(text: bytes, relative: str) -> list[int]:
                     for alias in node.names
                     if alias.name == "qc"
                 )
-            elif module.removeprefix(former_package + ".") in _SYNTHETIC_DATA_LOOKUPS:
+            elif (
+                module.startswith(former_package + ".")
+                and module.removeprefix(former_package + ".") in _SYNTHETIC_DATA_LOOKUPS
+            ):
                 failures.append(node.lineno)
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == former_package:
                     aliases.add(alias.asname or alias.name)
                 elif (
-                    alias.name.removeprefix(former_package + ".")
+                    alias.name.startswith(former_package + ".")
+                    and alias.name.removeprefix(former_package + ".")
                     in _SYNTHETIC_DATA_LOOKUPS
                 ):
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in _SYNTHETIC_DATA_LOOKUPS:
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -6359,8 +6758,16 @@ def test_2836_synthetic_data_import_guard_rejects_former_consumers(
     )
 
 
-def test_2836_synthetic_data_import_guard_accepts_task_and_format_modules() -> None:
-    text = b"from wgsextract_cli.commands.dev import fake_data_cmd, fake_data, bam_writer\nfrom wgsextract_cli.commands.qc import coverage"
+@pytest.mark.parametrize(
+    "text",
+    [
+        b"from wgsextract_cli.commands.dev import fake_data_cmd, fake_data, bam_writer\nfrom wgsextract_cli.commands.qc import coverage",
+        b"import fake_data\nfrom fake_data import run",
+    ],
+)
+def test_2836_synthetic_data_import_guard_accepts_task_and_format_modules(
+    text: bytes,
+) -> None:
     assert not _synthetic_data_former_imports(text, "scripts/consumer.py")
 
 
@@ -6506,9 +6913,12 @@ def _vcf_info_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".info":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in nodes.attributes:
         if node.attr == "info":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 
@@ -6698,9 +7108,12 @@ def _vcf_qc_former_imports(text: bytes, relative: str) -> list[int]:
                     aliases.add(alias.asname or alias.name)
                 elif alias.name == former_package + ".qc_tools":
                     failures.append(node.lineno)
+    bound_attributes = (
+        _package_attribute_lines(text, relative, former_package) if aliases else set()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "qc_tools":
-            if ast.unparse(node.value) in aliases:
+            if node.lineno in bound_attributes:
                 failures.append(node.lineno)
     return failures
 

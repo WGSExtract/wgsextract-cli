@@ -243,7 +243,7 @@ def _parse_benchmark_fake_data_args(
     i = 0
     prefix_flags: list[str] = []
     seen_prefix: set[str] = set()
-    while i < len(tokens) and tokens[i] != "qc":
+    while i < len(tokens) and tokens[i] != "dev":
         tok = tokens[i]
         if tok == "--parent-pid":
             if "--parent-pid" in seen_prefix or i + 1 >= len(tokens):
@@ -1081,8 +1081,9 @@ def _fake_python(monkeypatch, bindir: Path, code: str) -> None:
 
 
 @pytest.mark.parametrize("keep_awake", [None, True, False])
+@pytest.mark.parametrize("command", ["sort", "fake-data"])
 def test_cli_step_child_inherits_config_flags_threads_memory_and_source(
-    monkeypatch, tmp_path, keep_awake
+    monkeypatch, tmp_path, keep_awake, command
 ):
     from wgsextract_cli.core import config
 
@@ -1100,8 +1101,28 @@ with open({str(log)!r}, "w", encoding="utf-8") as handle:
     args = BenchmarkJob(
         debug=True, quiet=True, memory="2G", threads=3, keep_awake=keep_awake
     )
+    step_argv = (
+        ["reads", "sort"]
+        if command == "sort"
+        else [
+            "dev",
+            "fake-data",
+            "--outdir",
+            str(tmp_path),
+            "--ref",
+            str(tmp_path / "benchmark_ref.fa"),
+            "--build",
+            "hg38",
+            "--coverage",
+            "1",
+            "--type",
+            "bam",
+            "--seed",
+            "42",
+        ]
+    )
     result = execution._run_cli_step(
-        args, "Sort", "05-sort", ["reads", "sort"], tmp_path, tmp_path / "logs", []
+        args, command, "step", step_argv, tmp_path, tmp_path / "logs", []
     )
 
     assert result.status == "PASS"
@@ -1115,14 +1136,31 @@ with open({str(log)!r}, "w", encoding="utf-8") as handle:
         str(own.resolve()),
         *({True: ["--keep-awake"], False: ["--no-keep-awake"]}.get(keep_awake, [])),
         "--debug",
-        "reads",
-        "sort",
+        *step_argv,
         "--threads",
         "3",
         "--memory",
         "2G",
     ]
     assert result.command == [sys.executable, *argv]
+    if command == "fake-data":
+        assert _parse_benchmark_fake_data_args(argv[2:]) == (
+            tmp_path,
+            (
+                *(
+                    {True: ["--keep-awake"], False: ["--no-keep-awake"]}.get(
+                        keep_awake, []
+                    )
+                ),
+                "--debug",
+            ),
+            "hg38",
+            "1",
+            "42",
+            False,
+            "3",
+            "2G",
+        )
     # The child imports this source tree, not another installed copy.
     src = str(Path(benchmark_entry.__file__).resolve().parents[3])
     assert child["pythonpath"].split(os.pathsep) == [src, "/elsewhere"]
