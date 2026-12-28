@@ -85,9 +85,12 @@ def test_bwa_with_the_alt_file_maps_reads_to_the_chromosome(tmp_path):
         return primary_mapq(sam)
 
     # Without the file a read matches both copies equally: mapping quality 0.
-    assert all(mapq == 0 for _, mapq in align())
+    hits = align()
+    assert len(hits) == 100
+    assert all(mapq == 0 for _, mapq in hits)
     ensure_bwa_alt_file(str(ref))
     hits = align()
+    assert len(hits) == 100
     assert all(contig == "chr1" and mapq >= 20 for contig, mapq in hits)
 
 
