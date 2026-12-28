@@ -261,8 +261,21 @@ def repair_vcf_stream(
                         f"Line {number} is a record before the #CHROM header "
                         "line; the input is not a VCF."
                     )
-                header.add(line)
                 columns = line.startswith("#CHROM")
+                if columns and line.rstrip("\r\n").split("\t")[:8] != [
+                    "#CHROM",
+                    "POS",
+                    "ID",
+                    "REF",
+                    "ALT",
+                    "QUAL",
+                    "FILTER",
+                    "INFO",
+                ]:
+                    raise WGSExtractError(
+                        f"Line {number} has an invalid VCF column header."
+                    )
+                header.add(line)
                 continue
             fields = _fields(line)
             if len(fields) < 8:

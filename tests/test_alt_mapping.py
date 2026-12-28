@@ -128,3 +128,20 @@ def test_alt_probe_skips_unindexed_bam(tmp_path, caplog):
     Path(f"{bam}.bai").unlink()
     assert alt_unaware(bam) is None
     assert "Could not check ALT-aware mapping" not in caplog.text
+
+
+@needs_samtools
+def test_alt_probe_accepts_sn_as_last_sq_field(tmp_path):
+    bam = sam_to_bam(
+        (
+            "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:3000000\n@SQ\tLN:1000\tSN:"
+            + PROBE_ALT_CONTIG
+            + "\n"
+            + "".join(
+                f"r{i}\t0\tchr1\t2470001\t0\t1M\t*\t0\t0\tA\tI\n" for i in range(200)
+            )
+        ).splitlines(),
+        tmp_path / "alt.bam",
+    )
+    subprocess.run([get_tool_path("samtools"), "index", str(bam)], check=True)
+    assert alt_unaware(bam) is True

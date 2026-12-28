@@ -408,3 +408,31 @@ def test_vcf_panel_filter_rejects_hg18_with_supported_build_usage_error(tmp_path
             "BRCA1",
         )
     assert not (tmp_path / "filtered.vcf.gz").exists()
+
+
+def test_panel_bed_digest_uses_parsed_snapshot(tmp_path, monkeypatch):
+    import builtins
+    from contextlib import contextmanager
+
+    from wgsextract_cli.commands.vcf.panel_slice import _bed_rows
+
+    path = tmp_path / "panel.bed"
+    original = b"1\t0\t10\n"
+    path.write_bytes(original)
+    real_open = builtins.open
+
+    @contextmanager
+    def replace_after_read(file, *args, **kwargs):
+        with real_open(file, *args, **kwargs) as stream:
+            yield stream
+        if Path(file) == path:
+            replacement = tmp_path / "replacement.bed"
+            with real_open(replacement, "wb") as output:
+                output.write(b"2\t20\t30\n")
+            replacement.replace(path)
+
+    monkeypatch.setattr(builtins, "open", replace_after_read)
+    monkeypatch.setattr(Path, "open", replace_after_read)
+    rows, digest = _bed_rows(path)
+    assert rows == [("1", 0, 10)]
+    assert digest == hashlib.sha256(original).hexdigest()

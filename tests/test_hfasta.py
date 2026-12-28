@@ -1051,3 +1051,59 @@ def test_hfasta_inspect_preserves_legacy_diploid_insertion_encoding(
     assert result.exit_code == 0
     assert result.details is not None
     assert result.details["integrity_issues"] == []
+
+
+def test_query_abort_kills_sigterm_ignoring_child(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    import threading
+
+    from wgsextract_cli.core.raw import _io
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    if os.name == "nt":
+        pytest.skip("POSIX signal behavior")
+    finished = threading.Event()
+    watchdog_fired = threading.Event()
+    children = []
+    threads = []
+
+    def launch(command, **kwargs):
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import signal,sys; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('1\\t1\\t1\\tA\\tG\\tPASS\\t0/0,1/1,\\t.\\t.\\t.', flush=True); sys.stdin.read()",
+            ],
+            stdin=subprocess.PIPE,
+            **kwargs,
+        )
+        children.append(proc)
+
+        def watchdog():
+            if not finished.wait(5):
+                watchdog_fired.set()
+                proc.kill()
+
+        thread = threading.Thread(target=watchdog)
+        thread.start()
+        threads.append(thread)
+        return proc
+
+    monkeypatch.setattr(_io, "popen", launch)
+    try:
+        with pytest.raises(WGSExtractError, match="Multi-sample"):
+            list(query_vcf_records(str(tmp_path / "input.vcf"), None, set()))
+        assert not watchdog_fired.is_set()
+        assert children[0].poll() is not None
+    finally:
+        finished.set()
+        for thread in threads:
+            thread.join()
+        for proc in children:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            if proc.stdin:
+                proc.stdin.close()

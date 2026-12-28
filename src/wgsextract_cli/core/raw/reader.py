@@ -236,7 +236,9 @@ class RegionSlice:
             chrom=self.chrom,
             pos=pos1,
             code=ch,
-            alleles=decode_consensus_base(ch),
+            alleles=("N", "N")
+            if strip_insertion_flag(ch) in ("I", "E", "L")
+            else decode_consensus_base(ch),
             has_insertion=has_ins,
             insertion=self.insertions.get(pos1) if has_ins else None,
         )
@@ -773,7 +775,9 @@ class ConsensusFastaReader:
                 chrom=resolved,
                 pos=pos1,
                 code=ch,
-                alleles=decode_consensus_base(ch),
+                alleles=("N", "N")
+                if strip_insertion_flag(ch) in ("I", "E", "L")
+                else decode_consensus_base(ch),
                 has_insertion=has_ins,
                 insertion=ins,
             )

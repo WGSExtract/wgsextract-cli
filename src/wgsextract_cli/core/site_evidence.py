@@ -51,8 +51,8 @@ class Site:
 
 def read_sites(path: Path) -> list[Site]:
     """Single-base BED, 1-based TSV (chrom pos [ref alt]), or VCF."""
-    opener = gzip.open if path.suffix == ".gz" else open
-    name = path.name.removesuffix(".gz").lower()
+    opener = gzip.open if path.suffix.lower() == ".gz" else open
+    name = path.name.lower().removesuffix(".gz")
     vcf, bed = name.endswith(".vcf"), name.endswith(".bed")
     sites = []
     with opener(path, "rt", encoding="utf-8") as handle:

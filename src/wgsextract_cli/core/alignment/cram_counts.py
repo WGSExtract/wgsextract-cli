@@ -16,6 +16,7 @@ from contextlib import contextmanager
 
 from ..paths import PathInput
 from .cram_header import _itf8, _ltf8, _read
+from .splice import CRAM3_EOF
 
 MULTI_REF = -2
 
@@ -96,6 +97,9 @@ def cram_container_totals(
                     first = False
                 elif ref == -1 and pos == 0x454F46 and records == 0:
                     if end != size or length != 15:
+                        return None
+                    stream.seek(start)
+                    if _read(stream, end - start) != CRAM3_EOF:
                         return None
                     return {
                         ref: (records_by_ref[ref], bases_by_ref[ref])

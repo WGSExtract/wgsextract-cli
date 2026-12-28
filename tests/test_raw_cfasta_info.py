@@ -326,3 +326,14 @@ def test_raw_info_review_regressions(tmp_path: Path) -> None:
     res_html = api.inspect.inspect(default_params)
     assert res_html.exit_code == 0
     assert (tmp_path / "WGSEv6" / "t2t_x_cfasta_info.html").is_file()
+
+
+@pytest.mark.parametrize("tail", [b"", b"\0", b"\0\0", b"\0\0\0"])
+def test_bfa_requires_complete_terminator(tail):
+    import io
+
+    from wgsextract_cli.core.raw.bfa import BFA_MAGIC, iter_bfa_stream
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    with pytest.raises(WGSExtractError):
+        list(iter_bfa_stream(io.BytesIO(BFA_MAGIC + b"\0" * 4 + tail)))

@@ -385,3 +385,66 @@ def test_bfa_binary_encoding_equals_anchor_and_segment_matching(tmp_path: Path) 
     assert "Shared DNA Segments (GEDMatch-style)" in html_text
     assert "p1_vs_p2_segments.csv" in html_text
     assert "Full Match (IBD2 / FIR)" in html_text
+
+
+def test_bfa_indel_mismatch_display_preserves_ibs(tmp_path):
+    from wgsextract_cli.core.raw.bfa import BfaWriter
+
+    paths = [tmp_path / "a.bfa", tmp_path / "b.bfa"]
+    for path, code in zip(paths, ("I", "E"), strict=True):
+        with path.open("wb") as stream, BfaWriter(stream) as writer:
+            writer.write_contig_ascii(">1 [format=wgse-consensus-fasta/1]", code)
+    summary = compare_cfasta_pair(*paths, max_mismatches=1)
+    assert summary.totals.mismatches == 1
+    assert summary.mismatches[0].file1_call == "I (I/I)"
+    assert summary.mismatches[0].file2_call == "E (D/D)"
+
+
+@pytest.mark.parametrize("limit", [0, 1])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_raw_mismatch_limit_preserves_totals(tmp_path, compare, limit, mixed):
+    paths = [tmp_path / "a.txt", tmp_path / "b.txt"]
+    for path, gt in zip(paths, ("AA", "GG"), strict=True):
+        path.write_text(f"# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t1\t{gt}\n")
+    if mixed:
+        paths[0] = tmp_path / "a.cfa"
+        paths[0].write_text(">1 [format=wgse-consensus-fasta/1]\nA\n")
+    result = compare(
+        ConsensusCompareParams(
+            input=paths[0],
+            input2=paths[1],
+            outdir=tmp_path / "out",
+            max_mismatches=limit,
+            html=False,
+        )
+    )
+    assert result.details["mismatches"] == 1
+    mismatch = next(
+        Path(output.path)
+        for output in result.outputs
+        if output.role == "raw_compare_mismatches"
+    )
+    assert len(mismatch.read_text().splitlines()) == 1 + limit
+
+
+@needs_htslib
+def test_indexed_indel_projection_matches_streaming(tmp_path):
+    from wgsextract_cli.core.microarray.raw_parse import parse_raw_file
+    from wgsextract_cli.core.raw.cfasta_compare_microarray import (
+        cfasta_to_microarray_raw,
+    )
+
+    source = tmp_path / "calls.cfa"
+    source.write_text(">1 [format=wgse-consensus-fasta/1]\nIEL\n")
+    chip = tmp_path / "chip.txt"
+    chip.write_text(
+        "# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t1\tII\nrs2\t1\t2\tDD\nrs3\t1\t3\tDI\n"
+    )
+    parsed = parse_raw_file(chip)
+    plain = tmp_path / "plain.txt"
+    indexed = tmp_path / "indexed.txt"
+    cfasta_to_microarray_raw(source, parsed, plain)
+    run_command(["samtools", "faidx", str(source)])
+    cfasta_to_microarray_raw(source, parsed, indexed)
+    assert indexed.read_bytes() == plain.read_bytes()
+    assert "rs1\t1\t1\tII" in indexed.read_text()

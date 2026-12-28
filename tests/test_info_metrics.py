@@ -924,3 +924,33 @@ def test_other_row_leaves_out_alt_contig_ns():
     )
     other = next(r for r in table if r[1] == "Other")
     assert (other[3], other[6]) == (500, 2)  # 10 x 100 bp over 500 non-N bases
+
+
+def test_file_stats_recognizes_replacement_csi(tmp_path):
+    from wgsextract_cli.core.alignment.metrics import get_file_stats
+
+    path = tmp_path / "sample.bam"
+    path.write_bytes(b"bam")
+    path.with_suffix(".csi").touch()
+    assert get_file_stats(str(path))[1] is True
+
+
+def test_cache_header_probe_failure_is_a_miss(tmp_path):
+    import json
+
+    from wgsextract_cli.core.alignment.info_cache import cached_info, input_signature
+    from wgsextract_cli.core.execution_context import bound
+
+    path = tmp_path / "broken.bam"
+    path.write_bytes(b"not an alignment")
+    (tmp_path / "broken.bam.wgse_info.json").write_text(
+        json.dumps(
+            {
+                "gender": "Male",
+                "input_signature": input_signature(str(path)),
+                "md5_signature": "old-header",
+            }
+        )
+    )
+    with bound(share_measurements=True):
+        assert cached_info(str(path), str(tmp_path)) is None

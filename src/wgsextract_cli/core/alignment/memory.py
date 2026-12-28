@@ -125,8 +125,6 @@ _MINIMAP2_BATCH_BYTES = 5 * _GIB // 2
 # 100 MB. Neither option changes the records (#3040).
 ONT_BATCH_ARGS = ("-K", "10M", "--cap-kalloc", "100M")
 _ONT_DEFAULT_BUDGET = 13 * _GIB
-# gzip/BGZF stores a FASTA's bases in at least 0.2 bytes each.
-_FASTA_GZ_BASES_PER_BYTE = 5
 _MINIMAP2_THREAD_BYTES = _GIB // 2
 # Whole-genome HG002 ONT (#475: PAO83395, 20 kb mean, 32 kb N50, hs38) peaked
 # 5.8 GiB above the index at both -t 4 and -t 5 while its 15.5 GiB cgroup was
@@ -199,9 +197,8 @@ class WindowsCommitLimits(NamedTuple):
 
     @property
     def shared(self) -> int | None:
-        if self.system is None:
-            return None
-        return min(self.system, self.job) if self.job is not None else self.system
+        limits = [limit for limit in (self.system, self.job) if limit is not None]
+        return min(limits) if limits else None
 
     def budget(self, need: BwaCommit) -> CommitCheck:
         """The tightest check. Each child gets its own process allowance."""
@@ -399,13 +396,21 @@ def _minimap2_memory(
 
 
 def _fasta_bases_bound(ref: str | None) -> int:
-    """At most how many bases a FASTA without a .fai holds, from its size."""
+    """Bound plain FASTA by size; use the unknown-reference estimate for gzip."""
     try:
         size = Path(ref).stat().st_size if ref else 0
     except OSError:
         return 0
-    gz = str(ref).lower().endswith((".gz", ".bgz", ".bgzf"))
-    return size * _FASTA_GZ_BASES_PER_BYTE if gz else size
+    if ref:
+        try:
+            with open(ref, "rb") as stream:
+                if stream.read(2) == b"\x1f\x8b":
+                    # Compression ratio cannot bound sequence length. Use the
+                    # same conservative estimate as other unknown references.
+                    return _HUMAN_REFERENCE_BASES
+        except OSError:
+            return 0
+    return size
 
 
 def reference_bases(ref: str | None) -> int:
