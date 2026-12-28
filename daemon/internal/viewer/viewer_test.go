@@ -638,6 +638,7 @@ func TestRemoteViewer_ConnectionConcurrency_Redirects_ChunkingAndRevocation(t *t
 	var unavailable atomic.Bool
 	var version atomic.Int64
 	var replaceAfterRead atomic.Bool
+	var nextRangeAfterReplacement atomic.Bool
 	var reqCount atomic.Int64
 	var lastCookie atomic.Value
 	lastCookie.Store("")
@@ -687,6 +688,9 @@ func TestRemoteViewer_ConnectionConcurrency_Redirects_ChunkingAndRevocation(t *t
 			w.Header().Set("Content-Length", "0")
 			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 			return
+		}
+		if version.Load() > 0 && r.Method == http.MethodGet && start > 4 {
+			nextRangeAfterReplacement.Store(true)
 		}
 		w.Header().Set("ETag", fmt.Sprintf(`"v-%d"`, version.Load()))
 		w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
@@ -889,12 +893,21 @@ func TestRemoteViewer_ConnectionConcurrency_Redirects_ChunkingAndRevocation(t *t
 	// Mid-stream ETag replacement aborts the chunked transfer so client never gets mixed versions!
 	replaceAfterRead.Store(true)
 	resp2, err := readLarge()
-	if err == nil {
-		_, readErr := io.Copy(io.Discard, resp2.Body)
-		_ = resp2.Body.Close()
-		if readErr == nil {
-			t.Fatalf("expected aborted stream on mid-stream ETag change")
+	if err != nil {
+		t.Fatalf("replacement read headers: %v", err)
+	}
+	func() {
+		defer resp2.Body.Close()
+		received, readErr := io.Copy(io.Discard, resp2.Body)
+		if received == 0 {
+			t.Fatal("replacement stream did not deliver the first chunk")
 		}
+		if readErr == nil {
+			t.Fatal("expected aborted stream on mid-stream ETag change")
+		}
+	}()
+	if version.Load() == 0 || !nextRangeAfterReplacement.Load() {
+		t.Fatal("replacement abort was not preceded by an ETag change and next range request")
 	}
 
 	// Revoke & Forget invalidate active grants.
