@@ -10,6 +10,7 @@ import json
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -338,3 +339,145 @@ def test_painting_continental_step_derives_the_groups_from_the_v1_files(
     )
     assert refused.returncode != 0
     assert "wasn't built for regions-v1.npz" in refused.stderr
+
+
+def test_aadr_eligible_skips_a_row_missing_only_the_last_column(tmp_path: Path) -> None:
+    from scripts.ancestry_reference import aadr
+
+    header = [
+        "Genetic ID", "Individual ID", "Publication abbreviation", "Group ID",
+        "Family relations", "Data type", "Date mean in BP",
+    ]  # fmt: skip
+    study = aadr.REICH_CC0[0]
+    whole = ["S1", "I1", study, "Somali", "n/a", aadr.DATA_TYPE, "0"]
+    truncated = ["S2", "I2", study, "Somali", "n/a", aadr.DATA_TYPE]
+    anno = tmp_path / "panel.anno"
+    anno.write_text(
+        "".join("\t".join(row) + "\n" for row in (header, whole, truncated)),
+        encoding="utf-8",
+    )
+    sgdp = tmp_path / "sgdp.tsv"
+    sgdp.write_text("header\n", encoding="latin-1")
+
+    kept, _ = aadr.eligible(anno, sgdp)
+
+    assert kept == {"Somali": ["S1"]}
+
+
+def test_bucket_listing_gives_up_on_a_stalled_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts.ancestry_reference import build
+
+    def stalled(url: str, timeout: float | None = None) -> io.BytesIO:
+        assert timeout, "the listing request would wait forever"
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(build.urllib.request, "urlopen", stalled)
+    with pytest.raises(TimeoutError):
+        build._list("prefix/")
+
+
+@pytest.mark.parametrize("leftover", ["P", "Q", "short-Q", "complete"])
+def test_train_reruns_a_partly_restored_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leftover: str
+) -> None:
+    from scripts.ancestry_reference import build
+
+    sets, out = tmp_path / "sets", tmp_path / "adamixture" / "train"
+    sets.mkdir()
+    out.mkdir(parents=True)
+    (sets / "train.bim").write_text("1 a 0 1 G A\n1 b 0 2 G A\n", encoding="utf-8")
+    (sets / "train.fam").write_text("0 s0 0 0 0 0\n" * 3, encoding="utf-8")
+    p_file, q_file = out / "train.7.P", out / "train.7.Q"
+    row = " ".join(["0.1"] * 7) + "\n"
+    if leftover != "Q":
+        p_file.write_text(row * 2, encoding="utf-8")
+    if leftover != "P":
+        q_file.write_text(row * (1 if leftover == "short-Q" else 3), encoding="utf-8")
+    fits: list[list[str]] = []
+
+    def fit(argv: list[str], *, check: bool) -> None:
+        fits.append(argv)
+        p_file.write_text(row * 2, encoding="utf-8")
+        q_file.write_text(row * 3, encoding="utf-8")
+
+    monkeypatch.setattr(build.subprocess, "run", fit)
+    build.train(tmp_path, [7], 1, ["train"])
+    build.train(tmp_path, [7], 1, ["train"])
+
+    assert len(fits) == (leftover != "complete")
+
+
+def test_dense_waits_for_view_when_query_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import numpy as np
+
+    from scripts.ancestry_reference import dense
+
+    scripts = {
+        "view": "import sys\nwhile True: sys.stdout.buffer.write(b'x' * 65536)",
+        "query": "import sys; sys.stdin.buffer.read(1); sys.exit(3)",
+    }
+    popen = subprocess.Popen
+    children: dict[str, subprocess.Popen[bytes]] = {}
+
+    def start(argv: list[str], **options: Any) -> subprocess.Popen[bytes]:
+        children[argv[1]] = popen([sys.executable, "-c", scripts[argv[1]]], **options)
+        return children[argv[1]]
+
+    monkeypatch.setattr(dense.subprocess, "Popen", start)
+    try:
+        with pytest.raises(SystemExit, match="bcftools failed"):
+            dense.chromosome(
+                tmp_path / "chr1.bcf", 1, np.array([1]), ["s0"], np.array([0, 0])
+            )
+        assert children["view"].returncode is not None
+    finally:
+        for child in children.values():
+            child.kill()
+            child.wait()
+
+
+def test_regions_v2_counts_only_the_samples_in_the_genotype_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import numpy as np
+
+    from scripts.ancestry_reference import regions
+
+    base = tmp_path / "base.npz"
+    base_sha = _npz(
+        base,
+        chrom_GRCh38=np.array([1], dtype=np.uint8),
+        pos_GRCh38=np.array([10], dtype=np.int32),
+    )
+    v1 = tmp_path / "v1.npz"
+    old = {"name": "Old", "region": "AFR", "populations": {"YRI": 5}}
+    _npz(
+        v1,
+        P=np.array([[1]], np.uint16),
+        info=np.array(json.dumps({"base_sha256": base_sha, "regions": [old]})),
+    )
+    present = [f"S{i}" for i in range(regions.MIN_PER_REGION)]
+    aadr = regions.aadr
+    monkeypatch.setattr(
+        aadr, "eligible", lambda *_: ({"Somali": [*present, "absent"]}, Counter())
+    )
+    monkeypatch.setattr(aadr, "read_snp", lambda _: ({}, 1))
+    monkeypatch.setattr(
+        aadr, "shared_sites", lambda *_: (np.array([0]), np.array([0]), np.array([1]))
+    )
+    monkeypatch.setattr(aadr, "read_ind", lambda _: present)
+    monkeypatch.setattr(
+        aadr, "read_geno", lambda _, __, picked, *___: np.ones((len(picked), 1), np.int8)
+    )
+    monkeypatch.setattr(regions, "NEW_REGIONS", (("Horn", "AFR", ("Somali",)),))
+
+    out = regions.build_regions_v2(base, v1, tmp_path, tmp_path / "sgdp", tmp_path)
+
+    with np.load(out, allow_pickle=False) as data:
+        info = json.loads(str(data["info"]))
+    assert info["regions"][1]["populations"] == {"Somali": len(present)}
+    assert info["training_samples"] == 5 + len(present)
