@@ -481,3 +481,23 @@ def test_3047_only_go_test_code_and_data_is_replayed(
     path: str, test_file: bool, replayed: bool
 ) -> None:
     assert (is_go_test_file(path), is_go_test_entry(path)) == (test_file, replayed)
+
+
+def test_testmain_with_testing_t_is_selected(tmp_path):
+    import json
+
+    source = _new_test(ASSERT_SUM, name="TestMain")
+    result = subprocess.run(
+        [
+            "go",
+            "run",
+            str(Path(bugfix_mod.__file__).with_name("ci_bugfix_go_cases.go")),
+        ],
+        input=json.dumps(
+            [{"file": "daemon/main_test.go", "before": "", "after": source}]
+        ),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(result.stdout)["daemon/main_test.go"]["tests"] == ["TestMain"]
