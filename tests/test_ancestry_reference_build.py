@@ -81,11 +81,12 @@ def test_package_reports_missing_local_reference_inputs(
     assert error in result.stderr
 
 
-@pytest.mark.skipif(
-    shutil.which("samtools") is None, reason="Builder needs samtools on PATH"
-)
-@pytest.mark.skipif(sys.platform == "win32", reason="Builder uses /dev/stdin")
-def test_package_accepts_configured_numeric_grch38_contigs(tmp_path: Path) -> None:
+@pytest.fixture
+def package_inputs(tmp_path: Path) -> tuple[Path, Path]:
+    if shutil.which("samtools") is None:
+        pytest.skip("Builder needs samtools on PATH")
+    if sys.platform == "win32":
+        pytest.skip("Builder uses /dev/stdin")
     work = tmp_path / "work"
     for subdir in ("data", "sets", "chains", "adamixture/train"):
         (work / subdir).mkdir(parents=True)
@@ -137,6 +138,13 @@ def test_package_accepts_configured_numeric_grch38_contigs(tmp_path: Path) -> No
         encoding="utf-8",
     )
 
+    return work, config
+
+
+def test_package_accepts_configured_numeric_grch38_contigs(
+    package_inputs: tuple[Path, Path],
+) -> None:
+    work, config = package_inputs
     result = _run_build(
         "package",
         "--work",
@@ -151,6 +159,74 @@ def test_package_accepts_configured_numeric_grch38_contigs(tmp_path: Path) -> No
         "GRCh37": 12,
         "CHM13": 12,
     }
+
+
+@pytest.mark.parametrize("fault", ["reference", "order"])
+def test_optimized_package_rejects_inconsistent_bim(
+    package_inputs: tuple[Path, Path], fault: str
+) -> None:
+    work, config = package_inputs
+    bim = work / "sets/train.bim"
+    rows = bim.read_text(encoding="utf-8").splitlines(keepends=True)
+    if fault == "reference":
+        rows[0] = rows[0].replace("G A", "G T")
+        message = "GRCh38 reference alleles"
+    else:
+        rows.reverse()
+        message = "genome order"
+    bim.write_text("".join(rows), encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-O",
+            str(BUILD),
+            "package",
+            "--work",
+            str(work),
+            "--config",
+            str(config),
+            "--k",
+            "7",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode != 0
+    assert message in result.stderr
+
+
+@pytest.mark.skipif(shutil.which("bcftools") is None, reason="Builder needs bcftools")
+def test_dense_counts_follow_reassigned_samples(tmp_path: Path) -> None:
+    import numpy as np
+
+    from scripts.ancestry_reference.dense import _extract
+
+    sites = tmp_path / "sites.gz"
+    chromosomes = [f"chr{i}" for i in range(1, 23)]
+    with gzip.open(sites, "wt", encoding="ascii") as stream:
+        stream.writelines(f"{c}\t10\n" for c in chromosomes)
+    vcf = tmp_path / "phased.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        + "".join(f"##contig=<ID={c},length=100>\n" for c in chromosomes)
+        + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ta\tb\n"
+        + "".join(f"{c}\t10\t.\tA\tC\t.\t.\t.\tGT\t0|0\t1|1\n" for c in chromosomes),
+        encoding="ascii",
+    )
+    bcf = tmp_path / "phased.bcf"
+    subprocess.run(["bcftools", "view", "-Ob", "-o", str(bcf), str(vcf)], check=True)
+    subprocess.run(["bcftools", "index", str(bcf)], check=True)
+    for chrom in chromosomes:
+        shutil.copyfile(bcf, tmp_path / f"{chrom}.bcf")
+        shutil.copyfile(f"{bcf}.csi", tmp_path / f"{chrom}.bcf.csi")
+    cache = tmp_path / "dense-counts.npz"
+    args = (cache, tmp_path, sites, ["a", "b"])
+    before = _extract(*args, np.array([0, 0, 1, 1]), 1)
+    after = _extract(*args, np.array([1, 1, 0, 0]), 1)
+    assert before[4].tolist() == [[0, 2]] * 22
+    assert after[4].tolist() == [[2, 0]] * 22
 
 
 def _write_bed(
@@ -256,6 +332,28 @@ def _npz(path: Path, **arrays) -> str:
 
     np.savez_compressed(path, **arrays)
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_regions_v2_validation_refuses_swapped_base_alleles(tmp_path: Path) -> None:
+    import numpy as np
+
+    from scripts.ancestry_reference.regions import validate_regions_v2
+
+    base = tmp_path / "base.npz"
+    sites = {"chrom_GRCh37": [1, 1], "pos_GRCh37": [100, 200]}
+    pinned = _npz(base, **sites, ref=["A", "G"], alt=["C", "T"])
+    panel = tmp_path / "regions-v2.npz"
+    _npz(
+        panel,
+        info=json.dumps(
+            {"base_sha256": pinned, "regions": [{"name": "A", "region": "EUR"}]}
+        ),
+        rows=np.array([0, 1]),
+        P=np.array([[1000], [3000]], dtype=np.uint16),
+    )
+    _npz(base, **sites, ref=["C", "G"], alt=["A", "T"])
+    with pytest.raises(SystemExit, match="was not built from base.npz"):
+        validate_regions_v2(panel, base, tmp_path, tmp_path / "sgdp.tsv", 1)
 
 
 def test_painting_continental_step_derives_the_groups_from_the_v1_files(

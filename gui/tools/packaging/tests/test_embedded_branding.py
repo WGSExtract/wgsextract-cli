@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +16,18 @@ from tools.packaging.embedded_branding import (
 
 
 class EmbeddedBrandingTests(unittest.TestCase):
+    def test_signing_autosetup_preserves_packaging(self) -> None:
+        packaging = {
+            "embedded_bundle_path": "examples/WGSExtract",
+            "app_name": "Local app",
+            "app_version": "0.19.2",
+        }
+        dev = runpy.run_path(
+            str(Path(__file__).resolve().parents[3] / "scripts/dev.py")
+        )
+        rendered = dev["render_devconfig"](None, None, {"packaging": packaging})
+        self.assertEqual(tomllib.loads(rendered)["packaging"], packaging)
+
     def test_effective_app_name_strips_distribution_suffix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir_name:
             repo_root = Path(tmp_dir_name)

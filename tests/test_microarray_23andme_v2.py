@@ -2,6 +2,7 @@ import gzip
 import re
 from pathlib import Path
 
+from scripts.build_23andme_b36_template import consensus
 from wgsextract_cli.commands.microarray.make import (
     PACKAGED_ASSETS,
     _template_search_roots,
@@ -13,6 +14,19 @@ from wgsextract_cli.core.microarray.templates import (
 )
 
 TEMPLATES = PACKAGED_ASSETS / "microarray" / "raw_file_templates"
+
+
+def test_consensus_counts_each_source_once_per_marker(tmp_path: Path) -> None:
+    files = [tmp_path / f"{i}.23andme.txt" for i in range(3)]
+    files[0].write_text(
+        ("novel\t1\t20\nknown\t1\t30\n" * 5) + "shared\t1\t40\n", encoding="ascii"
+    )
+    for path in files[1:]:
+        path.write_text("known\t1\t31\nshared\t1\t40\n", encoding="ascii")
+    assert consensus([*files, files[0]], {"known"}, 3) == {
+        "known": ("1", 31),
+        "shared": ("1", 40),
+    }
 
 
 def test_v1_and_v2_resolve_to_the_shipped_template():

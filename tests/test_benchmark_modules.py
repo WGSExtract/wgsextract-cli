@@ -998,6 +998,36 @@ def test_extract_zip_reports_non_zip(tmp_path):
 
 
 @needs_htslib
+def test_mini_alignment_rebases_only_complete_spans_and_retained_mates(
+    tmp_path: Path,
+) -> None:
+    from scripts.build_benchmark_dataset import write_rebased_sam
+
+    source = tmp_path / "source.sam"
+    source.write_text(
+        "@SQ\tSN:20\tLN:63025520\n"
+        "left\t0\t20\t9999999\t60\t10M\t*\t0\t0\t*\t*\n"
+        "pair\t99\t20\t10999800\t60\t20M\t=\t10999950\t250\t*\t*\tMC:Z:100M\tMQ:i:60\n"
+        "pair\t147\t20\t10999950\t60\t100M\t=\t10999800\t-250\t*\t*\n"
+        "over\t0\t20\t10999991\t60\t3M2D2N2=2X\t*\t0\t0\t*\t*\n"
+        "exact\t0\t20\t10999991\t60\t3S4M2I6M\t*\t0\t0\t*\t*\n"
+        "kept\t99\t20\t10000000\t60\t10M\t=\t10000020\t30\t*\t*\n"
+        "kept\t147\t20\t10000020\t60\t10M\t=\t10000000\t-30\t*\t*\n",
+        encoding="ascii",
+    )
+    header = tmp_path / "header.sam"
+    header.write_text("@SQ\tSN:20\tLN:1000001\n", encoding="ascii")
+    output = tmp_path / "mini.sam"
+    write_rebased_sam(source, header, output)
+    rows = [line.split("\t") for line in output.read_text("ascii").splitlines()[1:]]
+    assert [row[0] for row in rows] == ["pair", "exact", "kept", "kept"]
+    assert rows[0][1:] == ["73", "20", "999801", "60", "20M", "*", "0", "0", "*", "*"]
+    assert rows[1][3] == "999992"
+    assert rows[2][6:9] == ["=", "21", "30"]
+    assert rows[3][6:9] == ["=", "1", "-30"]
+
+
+@needs_htslib
 def test_derived_alignment_subsamples_to_indexed_cram_and_is_reused(tmp_path):
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "ACGT" * 250})
     lines = ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:1000"]

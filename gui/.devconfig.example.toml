@@ -24,3 +24,6 @@ embedded_bundle_path = ""
 
 # Optional branded app/product name for packaging.
 app_name = ""
+
+# Optional version override for the embedded app.
+app_version = ""

@@ -85,11 +85,14 @@ def consensus(
     files: list[Path], template_ids: set[str], min_files: int
 ) -> dict[str, tuple[str, int]]:
     """The most reported Build 36 ``(chrom, pos)`` of each template ID, and of
-    each other ID at least ``min_files`` files report."""
+    each other ID at least ``min_files`` files report. Each file contributes
+    only its first valid placement for a marker."""
     votes: dict[str, Counter[tuple[str, int]]] = defaultdict(Counter)
-    for path in files:
+    for path in dict.fromkeys(p.resolve() for p in files):
+        seen: set[str] = set()
         for row in _rows(path):
-            if row[2].isdigit() and row[1] in _ORDER:
+            if row[0] not in seen and row[2].isdigit() and row[1] in _ORDER:
+                seen.add(row[0])
                 votes[row[0]][(row[1], int(row[2]))] += 1
     return {
         rsid: counts.most_common(1)[0][0]

@@ -1061,6 +1061,54 @@ test("#2294: Tauri updater installUpdate awaiting stopRunningSetup never races w
   assert.ok(schedules >= 6, `expected >= 6 schedules, got ${schedules}`);
 });
 
+test("#3144: a delayed gene fix cannot replace the next bundle's VCF", async (t) => {
+  const { openGenePage, closeGenePage } = await import("../dist/web/src/client/gene-page.js");
+  resetClientState();
+  t.after(closeGenePage);
+  const pane = new FakeElement("section");
+  const form = new FakeFormElement();
+  const vcf = new FakeInputElement();
+  form.elementsMap.set("vcf", vcf);
+  const button = new FakeElement("button");
+  button.dataset.geneFix = "";
+  button.dataset.fixCode = "vcf_missing";
+  pane.append(button);
+  pane.querySelector = (selector) => selector === "[data-gene-form]" ? form
+    : selector === "[data-prerequisites-dialog]" ? null : new FakeElement();
+  t.mock.method(fakeDocument, "createElement", () => pane);
+  const fix = Promise.withResolvers();
+  let signal;
+  let opens = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/api/gene/fix") {
+      signal = init.signal;
+      return fix.promise;
+    }
+    assert.equal(url, "/api/gene/open");
+    opens++;
+    return jsonResponse({ document: {
+      gene: { symbol: "BRCA1" }, build: "hg38", transcripts: { items: [] },
+      notices: [], coverage: { status: "missing" }, variants: { status: "missing" },
+    } });
+  });
+  openGenePage(fakeApp);
+  form.dispatchEvent(new Event("submit"));
+  await new Promise(setImmediate);
+  const click = new Event("click");
+  Object.defineProperty(click, "target", { value: button });
+  pane.dispatchEvent(click);
+  assert.equal(button.disabled, true);
+  closeGenePage();
+  beginBundleSwitch();
+  resetClientState({ bundleGeneration: 1, fieldValues: { vcf_path: "other.vcf" } });
+  fix.resolve(jsonResponse({ ok: true, vcfPath: "old.vcf" }));
+  await new Promise(setImmediate);
+  assert.equal(state.fieldValues.vcf_path, "other.vcf");
+  assert.equal(vcf.value, "");
+  assert.equal(opens, 1);
+  assert.equal(signal.aborted, true);
+});
+
 test("#2294: gene-page prerequisites controller drops stale responses across supersede, cancel, and bundle switch", async (t) => {
   let handleFetch;
   t.mock.method(globalThis, "fetch", (url, init) => handleFetch(url, init));

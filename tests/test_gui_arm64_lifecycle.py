@@ -20,6 +20,46 @@ PIXI_OK = {"id": "pixi", "status": "ok"}
 CLI_FAILED = {"id": "install-wgsextract-windows", "status": "failed"}
 
 
+def test_broker_removes_legacy_users_even_when_current_user_has_access() -> None:
+    shell = runtime_on_path("pwsh")
+    if shell is None:
+        pytest.skip("The lifecycle checks run in PowerShell 7")
+    source = LIFECYCLE.read_text(encoding="utf-8")
+    grant = source[
+        source.index("function Grant-ScheduledTaskRunAccess") : source.index(
+            "function Ensure-WindowsAdminBroker"
+        )
+    ].replace(
+        "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value", "'S-1-5-21-42'"
+    )
+    fake_service = """
+    $ErrorActionPreference = 'Stop'
+    class TestTask {
+        [string]$descriptor = 'D:(A;;GRGX;;;BU)(A;;GRGX;;;S-1-5-21-42)S:'
+        [void] Connect() {}
+        [TestTask] GetFolder($path) { return $this }
+        [TestTask] GetTask($name) { return $this }
+        [string] GetSecurityDescriptor($flags) { return $this.descriptor }
+        [void] SetSecurityDescriptor($sddl, $flags) { $this.descriptor = $sddl }
+    }
+    $serviceStub = [TestTask]::new()
+    function New-Object { return $serviceStub }
+    """
+    command = (
+        fake_service
+        + grant
+        + "Grant-ScheduledTaskRunAccess test; $serviceStub.descriptor"
+    )
+    run = subprocess.run(
+        [shell, "-NoProfile", "-Command", command],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    assert run.stdout.strip() == "D:(A;;GRGX;;;S-1-5-21-42)S:"
+
+
 @pytest.mark.parametrize(
     ("status", "results", "output", "error"),
     [

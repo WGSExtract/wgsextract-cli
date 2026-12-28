@@ -202,13 +202,15 @@ def package(work: Path, ks: list[int], fastas: dict[str, str]) -> None:
     alt = [b[4] for b in bim]
     ref = [b[5] for b in bim]
     order = np.lexsort((pos, chrom))
-    assert (order == np.arange(len(order))).all(), "sites must be in genome order"
+    if not np.array_equal(order, np.arange(len(order))):
+        raise SystemExit("sites must be in genome order")
     grch38 = fastas["GRCh38"]
     contigs = _fasta_contigs(grch38, chrom)
     bases = _reference_bases(
         grch38, [(contigs[int(c)], int(p)) for c, p in zip(chrom, pos, strict=True)]
     )
-    assert bases == ref, "GRCh38 reference alleles don't match hg38"
+    if bases != ref:
+        raise SystemExit("GRCh38 reference alleles don't match hg38")
     arrays: dict[str, np.ndarray] = {
         "chrom_GRCh38": chrom, "pos_GRCh38": pos,
         "ref": np.array(ref, dtype="S1"), "alt": np.array(alt, dtype="S1"),

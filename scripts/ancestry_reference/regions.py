@@ -556,6 +556,8 @@ def validate_regions_v2(
     """
     with np.load(regions_v2, allow_pickle=False) as data:
         info = json.loads(str(data["info"]))
+        if info.get("base_sha256") != _sha256(base):
+            raise SystemExit(f"{regions_v2.name} was not built from {base.name}")
         full = data["P"].astype(np.float64) / 65535.0
         rows = data["rows"]
     names = [r["name"] for r in info["regions"]]
