@@ -361,3 +361,17 @@ def test_aadr_eligible_skips_a_row_missing_only_the_last_column(tmp_path: Path) 
     kept, _ = aadr.eligible(anno, sgdp)
 
     assert kept == {"Somali": ["S1"]}
+
+
+def test_bucket_listing_gives_up_on_a_stalled_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts.ancestry_reference import build
+
+    def stalled(url: str, timeout: float | None = None) -> io.BytesIO:
+        assert timeout, "the listing request would wait forever"
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(build.urllib.request, "urlopen", stalled)
+    with pytest.raises(TimeoutError):
+        build._list("prefix/")

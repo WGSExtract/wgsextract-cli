@@ -106,7 +106,9 @@ def _list(prefix: str) -> list[tuple[str, int]]:
         if token:
             query["pageToken"] = token
         url = f"https://storage.googleapis.com/storage/v1/b/{BUCKET}/o?"
-        with urllib.request.urlopen(url + urllib.parse.urlencode(query)) as r:
+        with urllib.request.urlopen(
+            url + urllib.parse.urlencode(query), timeout=60
+        ) as r:
             page = json.load(r)
         items += [(i["name"], int(i["size"])) for i in page.get("items", [])]
         token = page.get("nextPageToken")
