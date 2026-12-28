@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, TYPE_CHECKING, Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
@@ -59,6 +59,9 @@ from wgsextract_cli.core.variant_files import (
 from wgsextract_cli.core.variant_sample import indexed_vcf_copy
 from wgsextract_cli.core.vcf_input import is_gvcf
 from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
+
+if TYPE_CHECKING:
+    from wgsextract_cli.core.reference_evidence import Provenance
 
 
 def _strip_raw_suffixes(path: str | Path) -> str:
@@ -390,6 +393,14 @@ def _region_supports_delly_cnv(ref: str, region: str | None) -> bool:
     return total >= _MIN_DELLY_CNV_SPAN_BP
 
 
+def _header_provenance(header: str) -> Provenance | None:
+    from wgsextract_cli.core.reference_evidence import parse_provenance
+
+    return next(
+        (p for line in header.splitlines() if (p := parse_provenance(line))), None
+    )
+
+
 def _cached_gvcf_valid(
     candidate: Path,
     params: ConsensusCfastaParams,
@@ -401,7 +412,6 @@ def _cached_gvcf_valid(
     ``params.region`` (whole-genome or normalized exact match) and matches the
     current effective sex/ploidy policy."""
     from wgsextract_cli.core import read_scope
-    from wgsextract_cli.core.reference_evidence import parse_provenance
 
     if not read_scope.may_follow(candidate):
         return False
@@ -420,10 +430,7 @@ def _cached_gvcf_valid(
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return False
-    provenance = next(
-        (p for line in header.splitlines() if (p := parse_provenance(line))),
-        None,
-    )
+    provenance = _header_provenance(header)
     if provenance is None:
         return False
     lengths = _reference_lengths(ref)
@@ -715,13 +722,8 @@ def run_to_fasta(params: ConsensusCfastaParams) -> None:
                     except (OSError, subprocess.SubprocessError, WGSExtractError):
                         is_female = False
                 else:
-                    from wgsextract_cli.core.reference_evidence import parse_provenance
-
-                    try:
-                        prov = parse_provenance(vcf_header)
-                        is_female = bool(prov and prov.sex == "F")
-                    except (OSError, subprocess.SubprocessError, WGSExtractError):
-                        is_female = False
+                    prov = _header_provenance(vcf_header)
+                    is_female = bool(prov and prov.sex == "F")
                 if is_female:
                     from wgsextract_cli.core.y_contigs import primary_y
 
