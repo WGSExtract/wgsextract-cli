@@ -72,6 +72,20 @@ def _fast_walk_with_parents(
     return nodes, parents
 
 
+def _writes_type_checking(node: ast.AST) -> bool:
+    """Whether a node assigns or deletes a ``TYPE_CHECKING`` attribute."""
+    if type(node) is ast.Attribute:
+        return node.attr == "TYPE_CHECKING" and not isinstance(node.ctx, ast.Load)
+    if type(node) is not ast.Call:
+        return False
+    func = node.func
+    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+    return name in {"setattr", "delattr"} and any(
+        isinstance(arg, ast.Constant) and arg.value == "TYPE_CHECKING"
+        for arg in node.args
+    )
+
+
 def _runtime_nodes_and_parents(
     tree: ast.Module,
 ) -> tuple[list[ast.AST], dict[ast.AST, ast.AST], list[ast.AST]]:
@@ -122,6 +136,8 @@ def _runtime_nodes_and_parents(
     tc_names -= shadowed
     typing_names -= shadowed
     if not tc_names and not typing_names:
+        return all_nodes, all_parents, all_nodes
+    if any(_writes_type_checking(node) for node in all_nodes):
         return all_nodes, all_parents, all_nodes
 
     def is_type_checking_guard(test: ast.AST) -> bool:

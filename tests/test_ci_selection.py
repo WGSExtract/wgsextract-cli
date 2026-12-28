@@ -892,6 +892,31 @@ def test_2606_parameter_shadowed_type_checking_keeps_body_edges(
     assert select_tests([f"{app}/blue.py"], repository=root) == ["tests/test_a.py"]
 
 
+@pytest.mark.parametrize(
+    "write",
+    [
+        "import typing\ntyping.TYPE_CHECKING = True\n",
+        "import typing as t\nt.TYPE_CHECKING = True\n",
+        "import typing\nsetattr(typing, 'TYPE_CHECKING', True)\n",
+    ],
+)
+def test_3155_assigned_type_checking_attribute_keeps_body_edges(
+    tmp_path: Path, write: str
+) -> None:
+    app = "src/wgsextract_cli"
+    name = "t" if " as t" in write else "typing"
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/leaf.py": "VALUE = 1\n",
+            f"{app}/a.py": f"{write}if {name}.TYPE_CHECKING:\n    from . import leaf\n",
+            "tests/test_a.py": "from wgsextract_cli import a\n",
+            "tests/test_other.py": "import json\n",
+        },
+    )
+    assert select_tests([f"{app}/leaf.py"], repository=root) == ["tests/test_a.py"]
+
+
 def test_2606_selector_keeps_subprocess_dependencies_for_mutated_argv(
     tmp_path: Path,
 ) -> None:
