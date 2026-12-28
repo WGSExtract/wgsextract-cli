@@ -25,9 +25,12 @@ try {
     if (-not $started) { throw "samblaster smoke process failed to start" }
     $process.StandardInput.Write($sam)
     $process.StandardInput.Close()
-    $body = $process.StandardOutput.ReadToEnd()
-    $log = $process.StandardError.ReadToEnd()
-    if (-not $process.WaitForExit(10000) -or $process.ExitCode) {
+    $bodyTask = $process.StandardOutput.ReadToEndAsync()
+    $logTask = $process.StandardError.ReadToEndAsync()
+    if (-not $process.WaitForExit(10000)) { throw "samblaster smoke timed out" }
+    $body = $bodyTask.GetAwaiter().GetResult()
+    $log = $logTask.GetAwaiter().GetResult()
+    if ($process.ExitCode) {
         throw "samblaster duplicate fixture failed: $log"
     }
     $body | Set-Content (Join-Path $Output "duplicates.sam") -Encoding utf8
@@ -44,5 +47,6 @@ try {
     "PASS: four SAM records, second pair correctly marked duplicate"
 } finally {
     if ($started -and -not $process.HasExited) { $process.Kill() }
+    if ($started) { $process.WaitForExit() }
     $process.Dispose()
 }

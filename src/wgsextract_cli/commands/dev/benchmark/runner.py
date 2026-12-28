@@ -298,7 +298,7 @@ def _run(
             unalign_r2=unalign_r2,
             steps_dir=steps_dir,
             logs_dir=logs_dir,
-            region=region,
+            region=region if region_allowed else None,
         )
 
     finish_report()

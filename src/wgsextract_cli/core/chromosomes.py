@@ -194,6 +194,16 @@ _CHROMOSOME_LENGTHS: dict[str, tuple[int, ...]] = {
 }
 
 
+def assembly_lengths(build: str) -> dict[str, int]:
+    """Primary nuclear chromosomes and rCRS mitochondrion for a synthetic assembly."""
+    index = ("hg19", "hg38", "t2t").index(build)
+    return {
+        name: lengths[index]
+        for name, lengths in _CHROMOSOME_LENGTHS.items()
+        if len(lengths) == 3
+    } | {"MT": _CHROMOSOME_LENGTHS["MT"][0]}
+
+
 def autosome_lengths(build: str) -> dict[str, int] | None:
     """Bare autosome names and lengths for hg19, hg38 or t2t, else None."""
     builds = ("hg19", "hg38", "t2t")

@@ -721,3 +721,150 @@ def test_merge_expands_home_input(tmp_path, monkeypatch):
         )
     )
     assert [output.metrics["reads"] for output in result.outputs] == [5, 5]
+
+
+def test_record_parser_rejects_bare_marker():
+    import io
+
+    from wgsextract_cli.core.fastq_reads import fastq_records
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    with pytest.raises(WGSExtractError, match="FASTQ"):
+        list(fastq_records(io.StringIO("@\nA\n+\nI\n"), "bad.fq"))
+
+
+def test_bgzf_launch_failure_closes_destination(tmp_path, monkeypatch):
+    import builtins
+    import subprocess
+
+    from wgsextract_cli.commands.reads import fastq_sets
+
+    handles = []
+
+    def tracked_open(*a, **kw):
+        handle = builtins.open(*a, **kw)
+        handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(fastq_sets, "open", tracked_open, raising=False)
+    monkeypatch.setattr(
+        fastq_sets,
+        "popen",
+        lambda *a, **kw: subprocess.Popen([str(tmp_path / "missing")], **kw),
+    )
+    with pytest.raises(OSError):
+        fastq_sets._BgzfWriter(tmp_path / "out.gz", "1")
+    assert handles[0].closed
+
+
+def test_bgzf_flush_failure_closes_destination(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from wgsextract_cli.commands.reads import fastq_sets
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    monkeypatch.setattr(
+        fastq_sets,
+        "popen",
+        lambda *a, **kw: subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stderr.write('compressor failed'); sys.exit(1)",
+            ],
+            **kw,
+        ),
+    )
+    writer = fastq_sets._BgzfWriter(tmp_path / "out.gz", "1")
+    writer._proc.wait(timeout=10)
+    writer.write(b"buffered")
+    with pytest.raises(WGSExtractError, match="compressor failed"):
+        writer.close()
+    assert writer._file.closed
+    assert writer._stdin.closed
+    assert writer._proc.stderr.closed
+
+
+def test_copy_text_reaps_child_on_downstream_failure(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from wgsextract_cli.commands.reads import fastq_sets
+
+    path = tmp_path / "in.gz"
+    path.write_bytes(b"\x1f\x8b")
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'x' * 10000000)"],
+        stdout=subprocess.PIPE,
+    )
+    monkeypatch.setattr(fastq_sets, "popen", lambda *a, **kw: proc)
+    with open(tmp_path / "closed", "wb") as writer:
+        pass
+    try:
+        with pytest.raises(ValueError):
+            fastq_sets._copy_text(path, writer)
+        assert proc.stdout.closed
+        assert proc.poll() is not None
+    finally:
+        proc.stdout.close()
+        proc.kill() if proc.poll() is None else None
+        proc.wait()
+
+
+@pytest.mark.parametrize("second_fails", [False, True])
+def test_split_closes_every_writer_after_first_compressor_fails(
+    tmp_path, monkeypatch, second_fails
+):
+    import sys
+
+    from wgsextract_cli.commands.reads import fastq_sets
+
+    source = tmp_path / "mixed.fastq"
+    source.write_text(_read("FIRST", 1, 0, 1) + _read("SECOND", 1, 0, 1))
+    children = []
+    destinations = []
+
+    def compressor(_command, **kwargs):
+        index = len(children)
+        code = 1 if index == 0 or second_fails else 0
+        child = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdin.buffer.read(); "
+                f"sys.stderr.write('compressor {index} failed'); sys.exit({code})",
+            ],
+            **kwargs,
+        )
+        children.append(child)
+        destinations.append(kwargs["stdout"])
+        return child
+
+    monkeypatch.setattr(fastq_sets, "popen", compressor)
+    outdir = tmp_path / "out"
+    try:
+        result = api.reads.split(
+            ReadsSplitParams(input=source, split_runs=True, outdir=outdir),
+            check=False,
+        )
+        assert len(children) == 2
+        assert all(child.stdin.closed and child.stderr.closed for child in children)
+        assert all(child.poll() is not None for child in children)
+        assert all(handle.closed for handle in destinations)
+        assert result.status == "failed"
+        assert "compressor 0 failed" in result.error.message
+        assert not list(outdir.glob("*.fastq.gz"))
+        assert not list(outdir.glob(".wgse_publish_*"))
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=10)
+            try:
+                child.stdin.close()
+            except OSError:
+                pass  # Failed child may leave buffered bytes during test cleanup.
+            child.stderr.close()
+        for handle in destinations:
+            handle.close()

@@ -344,6 +344,10 @@ def _create_fast_fake_bam(
         if process.poll() is None:
             process.kill()
             process.wait()
+        try:
+            stdin.close()
+        except OSError:
+            pass  # Preserve the original write/child failure after reaping.
 
 
 def _write_fake_reference(

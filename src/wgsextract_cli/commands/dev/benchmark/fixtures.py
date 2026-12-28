@@ -141,7 +141,7 @@ def _create_target_snp_tab(
             length = end - start + 1
             contig_targets = max(1, round(target_count * (length / total_bases)))
             step = max(1, length // (contig_targets + 1))
-            for offset in range(step, length, step):
+            for offset in range(1) if length == 1 else range(step, length, step):
                 if snp_index > target_count and len(ranges) == 1:
                     break
                 pos = start + offset

@@ -171,3 +171,36 @@ def test_native_probe_comparison_rejects_regressions(tmp_path, regression):
         writer.writeheader()
         writer.writerows(records)
     assert not probe["compare"](candidate, _GKL_BASELINE)["pass"]
+
+
+@pytest.mark.parametrize("kind", ["pairhmm", "smithwaterman"])
+def test_vector_comparison_rejects_empty_cases(kind):
+    module = runpy.run_path(
+        str(
+            Path(__file__).resolve().parents[1]
+            / "packaging/arm64/gkl/tests/compare_vectors.py"
+        )
+    )
+    with pytest.raises(ValueError, match="case|pair|empty"):
+        module[kind]([], [])
+
+
+@pytest.mark.parametrize("indices", [["0", "0"], ["0", "2"]])
+def test_vector_comparison_rejects_wrong_case_identities(indices):
+    module = runpy.run_path(
+        str(
+            Path(__file__).resolve().parents[1]
+            / "packaging/arm64/gkl/tests/compare_vectors.py"
+        )
+    )
+    row = {
+        "strategy": "INDEL",
+        "native_cigar": "1M",
+        "native_offset": "0",
+        "java_cigar": "1M",
+        "java_offset": "0",
+    }
+    candidate = [dict(row, index=i) for i in indices]
+    reference = [dict(row, index=i) for i in ["0", "1"]]
+    with pytest.raises(ValueError, match="identit"):
+        module["smithwaterman"](candidate, reference)

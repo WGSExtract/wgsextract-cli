@@ -289,8 +289,13 @@ def _validate_real_benchmark_dataset(dataset: BenchmarkDataset) -> None:
         raise WGSExtractError(
             "Benchmark dataset is incomplete. Missing file(s): " + ", ".join(missing)
         )
-    if dataset.fastq_r1 and not dataset.fastq_r2:
-        raise WGSExtractError("Benchmark dataset provides fastq_r1 without fastq_r2.")
+    if bool(dataset.fastq_r1) != bool(dataset.fastq_r2):
+        present, missing_mate = (
+            ("fastq_r1", "fastq_r2") if dataset.fastq_r1 else ("fastq_r2", "fastq_r1")
+        )
+        raise WGSExtractError(
+            f"Benchmark dataset provides {present} without {missing_mate}."
+        )
 
 
 def _load_real_benchmark_dataset(root: Path) -> BenchmarkDataset:
@@ -306,6 +311,10 @@ def _load_real_benchmark_dataset(root: Path) -> BenchmarkDataset:
     with open(manifest_path, encoding="utf-8") as handle:
         manifest = json.load(handle)
 
+    if not isinstance(manifest, dict):
+        raise WGSExtractError(
+            f"Benchmark dataset manifest must be an object: {manifest_path}"
+        )
     files = manifest.get("files")
     if not isinstance(files, dict):
         raise WGSExtractError(
