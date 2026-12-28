@@ -256,3 +256,13 @@ def test_3052_slices_must_have_read_the_same_reference_files(
         tmp_path / "calling", **CALLING, **changed.get("calling", {})
     )
     assert f"{slice_name} has a different {name}" in refusal(command, capsys)
+
+
+def test_supplementary_tag_only_change_is_not_a_core_change() -> None:
+    from scripts.bwa_mem3_qualification import compare_streams
+
+    left = [sam("a", 65, 5), sam("a", 2113, 70)]
+    right = [sam("a", 65, 5), sam("a", 2113, 70, "NM:i:0")]
+    found = compare_streams(iter(left), iter(right))
+    assert found.core == 0
+    assert found.counts["supplementary or secondary records"] == 2

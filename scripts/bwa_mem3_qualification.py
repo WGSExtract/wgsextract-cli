@@ -234,8 +234,12 @@ class Differences:
             changed.subtract(other_r)
             count = sum(map(abs, changed.values()))
             self.counts["supplementary or secondary records"] += count
-            core = Counter(tuple(line.split(b"\t")[:11]) for line in other)
-            core.subtract(tuple(line.split(b"\t")[:11]) for line in other_r)
+            core = Counter(
+                tuple(line.rstrip(b"\r\n").split(b"\t")[:11]) for line in other
+            )
+            core.subtract(
+                tuple(line.rstrip(b"\r\n").split(b"\t")[:11]) for line in other_r
+            )
             self.core += sum(map(abs, core.values()))
             if not count:
                 self.counts["supplementary order"] += 1
