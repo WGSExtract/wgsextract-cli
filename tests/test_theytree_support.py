@@ -993,3 +993,11 @@ def test_2772_tree_file_read_scope_and_missing_mt_fasta_rejected(
         children_map={"ROOT": ["R-M343", "O-M122"], "R-M343": [], "O-M122": []},
     )
     assert len(rec_verified) == 2
+
+
+def test_read_records_accepts_suffixless_json(tmp_path: Path) -> None:
+    from scripts.build_theytree_tree import _read_records
+
+    path = tmp_path / "snapshot"
+    path.write_text('[{"name": "ROOT"}]', encoding="utf-8")
+    assert _read_records(path) == [{"name": "ROOT"}]
