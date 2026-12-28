@@ -15,7 +15,10 @@ from wgsextract_cli import api
 from wgsextract_cli.api import InspectParams
 from wgsextract_cli.commands.inspect.cache import input_signature
 from wgsextract_cli.commands.inspect.render import render_info
-from wgsextract_cli.commands.inspect.runner import _current_cached_metrics
+from wgsextract_cli.commands.inspect.runner import (
+    BODY_SAMPLE_VERSION,
+    _current_cached_metrics,
+)
 from wgsextract_cli.commands.inspect.unaligned import render_unaligned
 from wgsextract_cli.core.alignment.metrics import determine_sequencer
 from wgsextract_cli.core.file_origin import (
@@ -436,8 +439,10 @@ def test_cli_renderers_prefer_header_file_origin_machine() -> None:
     assert "MGI DNB T7 v2x" not in unaligned_out
 
 
-def test_cache_migration_derives_file_origin_after_single_end_insert_upgrade(
+@pytest.mark.parametrize("sampling_current", [False, True])
+def test_cache_migration_requires_current_sampling_before_insert_upgrade(
     tmp_path: Path,
+    sampling_current: bool,
 ) -> None:
     bam = tmp_path / "single_end.bam"
     bam.write_bytes(b"fake-bam-bytes")
@@ -455,6 +460,8 @@ def test_cache_migration_derives_file_origin_after_single_end_insert_upgrade(
         "alignment_health": {"map_quality": [60.0, 0.0]},
         "file_stats": {"sorted": True, "indexed": False, "size_gb": 0.1},
     }
+    if sampling_current:
+        legacy_payload["body_sample_version"] = BODY_SAMPLE_VERSION
     cache_path.write_text(json.dumps(legacy_payload), encoding="utf-8")
 
     data, _ = _current_cached_metrics(
@@ -468,6 +475,9 @@ def test_cache_migration_derives_file_origin_after_single_end_insert_upgrade(
         unaligned=False,
         save_upgrades=False,
     )
+    if not sampling_current:
+        assert data == {}
+        return
     assert data["avg_insert_size"] == 150.0
     assert data["file_origin"]["insert_size"] == 150.0
     assert data["file_origin"]["lab"] == "BGI"
