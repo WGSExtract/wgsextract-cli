@@ -596,12 +596,9 @@ def header_attributes(body: str) -> dict[str, str]:
 def vcf_header_chromosomes(header: str) -> list[str]:
     """Declared contig IDs, whether or not their lengths are known."""
     return [
-        match.group(1)
-        for match in re.finditer(
-            r"^##contig=<.*?\bID=([^,>]+)",
-            header,
-            re.MULTILINE,
-        )
+        ident
+        for match in re.finditer(r"^##contig=<(.*)>$", header, re.MULTILINE)
+        if (ident := header_attributes(match.group(1)).get("ID"))
     ]
 
 
