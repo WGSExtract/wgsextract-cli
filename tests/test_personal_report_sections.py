@@ -405,6 +405,18 @@ def test_1287_shared_panel_file_never_connects_another_samples_audit(
     )
 
 
+@pytest.mark.parametrize("cyrius_filter", ["PASS", "LowQ_high_CN"])
+def test_cyp2d6_unresolved_call_counts_as_ambiguous(sample, cyrius_filter):
+    manifest = sample / "manifests" / "HG002_cyp2d6.manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["metrics"].update(cyp2d6_call_status="unresolved", cyp2d6_filter=cyrius_filter)
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    section = pr.build_report(sample)["sections"]["pharmacogenomics"]
+    (finding,) = section["findings"]
+    assert finding["value"] == "unresolved (Cyrius: *1/*2)"
+    assert section["summary"] == "1 ambiguous gene(s)"
+
+
 def test_cyp2d6_from_runs_before_issue_844_is_not_high_or_called_d6_copies(sample):
     # Issue 844: older runs recorded Cyrius's CYP2D6+CYP2D7 Total_CN as
     # cyp2d6_copy_number and no Call_info, so a unique match is unproven.
