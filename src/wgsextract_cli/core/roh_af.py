@@ -164,7 +164,14 @@ def inspect(
                 f"{path.name} has no INFO/{tag} field; choose its allele-frequency "
                 f"field with --af-tag (it has: {', '.join(frequency) or 'none'}).",
             )
-        found = build_of_lengths(header_contig_lengths(header))
+        lengths = header_contig_lengths(header)
+        found = build_of_lengths(lengths)
+        if found is None and has_inconsistent_autosomes(lengths):
+            raise CodedError(
+                "roh_af_build_mismatch",
+                f"{path.name} has inconsistent autosome contig lengths; "
+                "use population frequencies on a single reference build.",
+            )
     else:
         _check_table(path)
     if declared and found and declared != found:
