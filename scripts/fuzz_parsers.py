@@ -759,6 +759,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.iterations < 1:
         print("--iterations must be >= 1", file=sys.stderr)
         return 2
+    if args.max_failures < 1:
+        print("--max-failures must be >= 1", file=sys.stderr)
+        return 2
     if args.max_bytes < 1:
         print("--max-bytes must be >= 1", file=sys.stderr)
         return 2
