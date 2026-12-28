@@ -60,6 +60,10 @@ def test_apply_consensus_insertions_decoded_seq(
     assert _apply_consensus_insertions("AcGT", {2: ins}) == expected
 
 
+def test_deleted_anchor_emits_only_its_homozygous_insertion() -> None:
+    assert _apply_consensus_insertions("A=C", {2: InsertionContig(seq="T")}) == "ATC"
+
+
 def _write_consensus_test_cfa(path: Path) -> Path:
     """Write a plain ``.cfa`` with het, compound-het, and homozygous insertions."""
     # Anchor positions (1-based):

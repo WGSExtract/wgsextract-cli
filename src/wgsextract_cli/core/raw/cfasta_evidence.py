@@ -56,6 +56,7 @@ from .consensus_codes import (
     FastaHeader,
     decode_consensus_base,
     decode_insertion_seq,
+    strip_insertion_flag,
 )
 from .fasta_to_gvcf import consensus_fasta_to_gvcf
 from .reader import ConsensusFastaReader
@@ -248,13 +249,11 @@ def _apply_consensus_insertions(
     """
     out: list[str] = []
     for idx, ch in enumerate(seq):
-        u = ch.upper()
-        if u == "-":
-            continue
+        u = strip_insertion_flag(ch)
         if u in HET_DELETION_CODES:
             base, _ = decode_consensus_base(u)
             out.append(base)
-        else:
+        elif u != "-":
             out.append(u)
         if ch in INSERTION_FLAG_LOWER:
             ins = insertions.get(idx + 1)
