@@ -90,12 +90,21 @@ def test_a_failed_write_changes_nothing(bump, tmp_path, monkeypatch):
     assert not list(tmp_path.rglob("*.bump"))
 
 
-@pytest.mark.parametrize("failure", ["stage", "replace"])
+@pytest.mark.parametrize("failure", ["stage", "write", "replace"])
 def test_failed_gui_write_restores_the_entire_release_write_set(
     bump, tmp_path, monkeypatch, failure
 ):
     import subprocess
+    from contextlib import contextmanager
 
+    def release_files():
+        return {
+            path.relative_to(tmp_path)
+            for path in tmp_path.rglob("*")
+            if path.is_file() and "__pycache__" not in path.parts
+        }
+
+    files_before = release_files()
     minimum = "gui/examples/WGSExtract/scripts/pixi-minimum-version.txt"
     before = {
         name: (tmp_path / name).read_bytes() if (tmp_path / name).exists() else None
@@ -128,10 +137,29 @@ def test_failed_gui_write_restores_the_entire_release_write_set(
         )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        try:
-            result = module.main(argv[1:])
-        except OSError:
-            result = 1
+        named_temporary_file = module.tempfile.NamedTemporaryFile
+
+        def fail_write(_text):
+            raise OSError("GUI staging disk full")
+
+        @contextmanager
+        def fail_later_staging_write(*args, **kwargs):
+            with named_temporary_file(*args, **kwargs) as handle:
+                if Path(kwargs["dir"]) == tmp_path / "gui/app/tests":
+                    monkeypatch.setattr(handle, "write", fail_write)
+                yield handle
+
+        with monkeypatch.context() as gui_patch:
+            if failure == "write":
+                gui_patch.setattr(
+                    module.tempfile, "NamedTemporaryFile", fail_later_staging_write
+                )
+            try:
+                result = module.main(argv[1:])
+            except OSError as error:
+                if failure == "write":
+                    assert str(error) == "GUI staging disk full"
+                result = 1
         return subprocess.CompletedProcess(argv, result)
 
     monkeypatch.setattr(bump.subprocess, "run", run_gui)
@@ -141,7 +169,7 @@ def test_failed_gui_write_restores_the_entire_release_write_set(
         for name in before
     }
     assert after == before
-    assert not list(tmp_path.rglob("*.bump"))
+    assert release_files() == files_before
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX read-only file permissions")
