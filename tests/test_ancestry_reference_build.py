@@ -153,6 +153,39 @@ def test_package_accepts_configured_numeric_grch38_contigs(tmp_path: Path) -> No
     }
 
 
+@pytest.mark.skipif(shutil.which("bcftools") is None, reason="Builder needs bcftools")
+def test_dense_counts_follow_reassigned_samples(tmp_path: Path) -> None:
+    import numpy as np
+
+    from scripts.ancestry_reference.dense import _extract
+
+    sites = tmp_path / "sites.gz"
+    chromosomes = [f"chr{i}" for i in range(1, 23)]
+    with gzip.open(sites, "wt", encoding="ascii") as stream:
+        stream.writelines(f"{c}\t10\n" for c in chromosomes)
+    vcf = tmp_path / "phased.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        + "".join(f"##contig=<ID={c},length=100>\n" for c in chromosomes)
+        + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ta\tb\n"
+        + "".join(f"{c}\t10\t.\tA\tC\t.\t.\t.\tGT\t0|0\t1|1\n" for c in chromosomes),
+        encoding="ascii",
+    )
+    bcf = tmp_path / "phased.bcf"
+    subprocess.run(["bcftools", "view", "-Ob", "-o", str(bcf), str(vcf)], check=True)
+    subprocess.run(["bcftools", "index", str(bcf)], check=True)
+    for chrom in chromosomes:
+        shutil.copyfile(bcf, tmp_path / f"{chrom}.bcf")
+        shutil.copyfile(f"{bcf}.csi", tmp_path / f"{chrom}.bcf.csi")
+    cache = tmp_path / "dense-counts.npz"
+    args = (cache, tmp_path, sites, ["a", "b"])
+    before = _extract(*args, np.array([0, 0, 1, 1]), 1)
+    after = _extract(*args, np.array([1, 1, 0, 0]), 1)
+    assert before[4].tolist() == [[0, 2]] * 22
+    assert after[4].tolist() == [[2, 0]] * 22
+
+
 def _write_bed(
     prefix: Path, dosages: list[list[int]], sites: list[tuple[int, int]]
 ) -> None:
