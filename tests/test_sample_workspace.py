@@ -709,8 +709,14 @@ def test_sample_diagnostics_are_scoped_to_result_and_workspace(tmp_path, caplog)
     assert sum("Sex: Male" in record.message for record in caplog.records) == 4
 
 
-def test_workspace_retries_after_transient_lock_timeout(tmp_path):
+def test_workspace_retries_after_transient_lock_timeout(tmp_path, monkeypatch):
+    from wgsextract_cli.core import file_lock
     from wgsextract_cli.core.file_lock import exclusive_lock
+
+    def immediate_lock(path, timeout=30, **kwargs):
+        return exclusive_lock(path, timeout=0, **kwargs)
+
+    monkeypatch.setattr(file_lock, "exclusive_lock", immediate_lock)
 
     file = tmp_path / "sample.bam"
     file.write_bytes(b"reads")
