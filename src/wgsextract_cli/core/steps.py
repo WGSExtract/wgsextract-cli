@@ -271,9 +271,9 @@ class StepJournal:
     def __enter__(self) -> StepJournal:
         from wgsextract_cli.core.command_migration import migrate_step_journal
 
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        migrate_step_journal(self.path)
         if not self.dry_run:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            migrate_step_journal(self.path)
             from wgsextract_cli.core.file_lock import build_lock
 
             lock = str(journal_lock_path(self.path))
