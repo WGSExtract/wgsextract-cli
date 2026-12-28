@@ -24,6 +24,8 @@ import os, pathlib, platform, shutil
 system = {{"Linux": "linux", "Darwin": "macos", "Windows": "windows"}}.get(platform.system())
 arch = {{"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}}.get(platform.machine().lower())
 root = {REMOTE_ROOT}
+if root.resolve() != pathlib.Path.home().resolve() / root.relative_to(pathlib.Path.home()):
+    raise ValueError("Certification checkout must not contain symlinked directories")
 if not (root / ".git").exists():
     raise ValueError(f"Prepare the isolated certification checkout at {{root}}")
 os.environ["PATH"] = str(pathlib.Path.home() / ".pixi/bin") + os.pathsep + os.environ["PATH"]

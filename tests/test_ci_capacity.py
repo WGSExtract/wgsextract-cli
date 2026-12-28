@@ -914,7 +914,9 @@ def test_3112_fan_out_reads_all_ready_prs_in_one_query(
             "head": {"sha": head, "repo": {"full_name": REPO}},
         }
         endpoints[f"repos/{REPO}/compare/{base}...{head}?per_page=1"] = {
-            "files": [{"filename": path, "status": "modified"}]
+            "files": [
+                {"filename": path, "status": "modified", "patch": "+portable change"}
+            ]
         }
         if batched:
             endpoints[f"graphql:{number}"] = {
@@ -1080,3 +1082,39 @@ def test_main_cache_warmers_reserve_pending_macos_slot(
     code, report, _ = invoke(fake, "--dispatch-macos", capsys=capsys)
     assert code == ci_capacity.HOLD
     assert report["macos"]["fan_out_pending"] == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "patch", "expected"),
+    [
+        ("tests/test_table_writer.py", None, True),
+        ("tests/test_table_writer.py", "+portable change", False),
+        ("tests/test_table_writer.py", '+if sys.platform == "darwin":', True),
+        ("docs/usage.md", None, False),
+        ("docs/usage.md", "+darwin macos", False),
+    ],
+)
+def test_mac_forecast_missing_patch_fails_open_except_markdown(
+    path: str, patch: str | None, expected: bool
+) -> None:
+    endpoints = mac_route("pending", path=path)
+    file = endpoints[f"repos/{REPO}/compare/{PR_BASE}...{PR_HEAD}?per_page=1"]["files"][
+        0
+    ]
+    if patch is not None:
+        file["patch"] = patch
+    if path.endswith(".md"):
+        endpoints[f"repos/{REPO}/compare/{PR_BASE}...{PR_HEAD}?per_page=1"][
+            "files"
+        ].append(
+            {
+                "filename": "tests/test_table_writer.py",
+                "status": "modified",
+                "patch": "+portable change",
+            }
+        )
+    pull = {"base": {"sha": PR_BASE, "ref": "main"}, "head": {"sha": PR_HEAD}}
+    result = ci_capacity_macos.forecast(
+        REPO, pull, endpoints.__getitem__, check_certificate=False
+    )
+    assert bool(result.get(ci_capacity_macos.AREA)) is expected

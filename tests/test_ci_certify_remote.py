@@ -1577,3 +1577,42 @@ def test_host_checkout_applies_to_every_remote_phase(tmp_path: Path) -> None:
         rendered = host_program(program, host)
         assert "src/wgsextract-cli" not in rendered
         assert "pathlib.Path.home() / 'scratch/certify'" in rendered
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX directory symlinks")
+@pytest.mark.parametrize("linked", ["scratch", "checkout"])
+def test_host_probe_rejects_symlinked_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str
+) -> None:
+    from scripts.ci_certify_hosts import RemoteHost
+    from scripts.ci_certify_ssh import host_program
+
+    home = tmp_path / "home"
+    home.mkdir()
+    target = tmp_path / "target"
+    target.mkdir()
+    if linked == "scratch":
+        (home / "scratch").symlink_to(target, target_is_directory=True)
+        (target / "checkout").mkdir()
+    else:
+        (home / "scratch").mkdir()
+        (home / "scratch/checkout").symlink_to(target, target_is_directory=True)
+    (home / "scratch/checkout/.git").mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    host = RemoteHost("mac-a", "macos-arm64", checkout="scratch/checkout")
+    with pytest.raises(ValueError, match="symlinked"):
+        exec(host_program(PROBE, host), {})
+
+
+def test_windows_checkout_path_is_in_encoded_powershell_launcher() -> None:
+    import base64
+
+    from scripts.ci_certify_hosts import RemoteHost
+    from scripts.ci_certify_ssh import ssh_command
+
+    host = RemoteHost("win-a", "windows-x64", checkout="scratch/certify")
+    command = ssh_command(host)
+    source = base64.b64decode(command[-1].split()[-1]).decode("utf-16-le")
+    assert "$root = Join-Path $HOME 'scratch/certify'" in source
+    assert "Set-Location -LiteralPath $root" in source
+    assert "src/wgsextract-cli" not in source

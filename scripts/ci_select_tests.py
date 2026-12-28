@@ -688,6 +688,24 @@ def arm64_platform_relevant(paths: list[str]) -> bool:
     return False
 
 
+def macos_test_required(
+    paths: list[str],
+    selection: list[str] | str,
+    *,
+    repository: Path = ROOT,
+    diff_relevant: bool = False,
+) -> bool:
+    """Decide native Mac coverage from affected tests, never a tier-expanded list."""
+    if diff_relevant:
+        return True
+    dependents = (
+        select_tests(paths, repository=repository, known_only=True)
+        if selection == "all"
+        else selection
+    )
+    return macos_platform_relevant(paths, dependents, repository=repository)
+
+
 def os_selection(
     paths: list[str],
     selection: list[str] | str,
@@ -695,16 +713,18 @@ def os_selection(
     cli: bool,
     repository: Path = ROOT,
     arm64_required: bool = False,
-    macos_required: bool = False,
+    macos_required: bool | None = None,
 ) -> dict[str, list[str] | str]:
     remote = bool(REMOTE_CERTIFICATION_INPUTS.intersection(paths))
     if cli:
         result: dict[str, list[str] | str] = {
             os: selection for os in OS_WORKFLOWS if os != "arm64"
         }
-        if not macos_required and not macos_platform_relevant(
-            paths, selection, repository=repository
-        ):
+        if macos_required is None:
+            macos_required = macos_test_required(
+                paths, selection, repository=repository
+            )
+        if not macos_required:
             result["macos"] = []
         needs_arm64 = (
             selection == "all"

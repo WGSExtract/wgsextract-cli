@@ -142,6 +142,7 @@ def _run_router_in_process(root: Path, base: str, *args: str) -> str:
             "docs_test_targets",
             "documentation_targets",
             "os_selection",
+            "macos_test_required",
             "package_smoke_required",
             "queue_test_targets",
             "ready_optional_tests",
@@ -4867,3 +4868,20 @@ def test_2836_vcf_qc_engines_select_consumers(expected: str) -> None:
     )
     assert isinstance(selected, list)
     assert expected in selected
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "native/bwa/metal_device.mm",
+        "native/bwa/extend.metal",
+        "native/bench/metal_info.swift",
+    ],
+)
+def test_real_native_apple_paths_keep_macos_in_mixed_pr(path: str) -> None:
+    from scripts.ci_test_dependencies import ROOT
+
+    lanes = os_selection(
+        [path, "tests/test_table_writer.py"], "all", cli=True, repository=ROOT
+    )
+    assert lanes["macos"] == "all"

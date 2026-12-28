@@ -25,6 +25,7 @@ from scripts.ci_select_tests import (  # noqa: E402
     ci_path,
     ci_policy_tests,
     ci_test_targets,
+    macos_test_required,
     os_selection,
     package_smoke_required,
     ready_test_selection,
@@ -636,6 +637,11 @@ def main() -> None:
     removed_ci_tests = removed_ci_policy_tests(args.base, args.head, entries)
     selected = routes(paths, removed_ci_tests=removed_ci_tests)
     affected_tests = select_tests(paths, removed_ci_tests=removed_ci_tests)
+    macos_required = macos_test_required(
+        paths,
+        affected_tests,
+        diff_relevant=macos_diff_relevant(args.base, args.head, repository=Path.cwd()),
+    )
     tests = affected_tests
     moves = None if args.queue else select_moves(args.base, args.head)
     if moves is not None:
@@ -683,7 +689,7 @@ def main() -> None:
         tests,
         cli=selected["cli"],
         arm64_required=(affected_tests == "all" or moves is not None),
-        macos_required=macos_diff_relevant(args.base, args.head, repository=Path.cwd()),
+        macos_required=macos_required,
     )
     runners = (
         queue_runners(

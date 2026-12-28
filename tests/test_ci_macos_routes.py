@@ -87,3 +87,70 @@ def test_removed_platform_branch_is_still_routed(
         [], "all", cli=True, repository=tmp_path, macos_required=required
     )
     assert lanes["macos"] == ("all" if expected else [])
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/wgsextract_cli/core/temp_directory.py",
+        "src/wgsextract_cli/commands/vcf/caller_ploidy.py",
+        "src/wgsextract_cli/commands/call/clair3_runtime.py",
+        "tests/test_temp_directory.py",
+        "tests/test_caller_ploidy_review.py",
+        "tests/test_publication_pins.py",
+    ],
+)
+@pytest.mark.parametrize("broad", [False, True])
+def test_real_exfat_and_mps_dependents_require_macos(path: str, broad: bool) -> None:
+    from scripts.ci_select_tests import macos_test_required, select_tests
+    from scripts.ci_test_dependencies import ROOT
+
+    selection = "all" if broad else select_tests([path])
+    assert macos_test_required([path], selection, repository=ROOT)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "device = 'mps'",
+        "def verify_mps(): pass",
+        "# Apple Silicon",
+        "def test_mount(exfat_mount): pass",
+    ],
+)
+def test_apple_gpu_and_exfat_source_tokens(tmp_path: Path, source: str) -> None:
+    (tmp_path / "module.py").write_text(source, encoding="utf-8")
+    assert macos_platform_relevant(["module.py"], [], repository=tmp_path)
+
+
+@pytest.mark.parametrize("suffix", [".mm", ".metal", ".swift"])
+def test_native_apple_extensions_always_require_macos(
+    tmp_path: Path, suffix: str
+) -> None:
+    path = tmp_path / ("device" + suffix)
+    path.write_text("// no platform tokens\n", encoding="utf-8")
+    assert macos_platform_relevant([path.name], [], repository=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "name", ["device.cc", "device.cmake", "device.patch", "CMakeLists.txt"]
+)
+def test_native_build_files_scan_platform_code(tmp_path: Path, name: str) -> None:
+    path = tmp_path / name
+    path.write_text("# Apple Silicon\n", encoding="utf-8")
+    assert macos_platform_relevant([name], [], repository=tmp_path)
+    path.write_text("# portable\n", encoding="utf-8")
+    assert not macos_platform_relevant([name], [], repository=tmp_path)
+
+
+@pytest.mark.parametrize("fixture", ["exfat_volume", "exfat_mount"])
+def test_exfat_dependent_requires_macos_without_a_platform_guard(
+    tmp_path: Path, fixture: str
+) -> None:
+    (tmp_path / "module.py").write_text("value = 1\n", encoding="utf-8")
+    (tmp_path / "test_files.py").write_text(
+        f"def test_link({fixture}): pass\n", encoding="utf-8"
+    )
+    assert macos_platform_relevant(
+        ["module.py"], ["test_files.py"], repository=tmp_path
+    )

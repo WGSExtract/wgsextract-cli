@@ -12,7 +12,7 @@ PLATFORM_CODE = re.compile(
     r"\b(?:sys\.platform|os\.name|platform\.(?:system|machine)|"
     r"runtime\.GOOS|__APPLE__|TARGET_OS_MAC|_WIN32|__linux__|uname)\b|"
     r"go:build|cfg\([^)]*target_os|"
-    r"\b(?:darwin|macos|osx|apple-darwin)\b",
+    r"\b(?:darwin|macos|osx|apple-darwin|(?:verify_)?mps|exfat_(?:volume|mount)|apple[ _-]+silicon)\b",
     re.IGNORECASE,
 )
 MACOS_PATH = re.compile(r"(?:^|[/_.-])(?:macos|darwin|osx)(?:$|[/_.-])", re.I)
@@ -23,13 +23,17 @@ SOURCE_SUFFIXES = {
     ".c",
     ".h",
     ".cpp",
+    ".cc",
+    ".cmake",
+    ".patch",
     ".sh",
     ".toml",
     ".yml",
     ".yaml",
 }
 MACOS_TEST = re.compile(
-    r"(?:sys\.platform|platform\.system\(\)).{0,100}(?:darwin|Darwin)"
+    r"(?:sys\.platform|platform\.system\(\)).{0,100}(?:darwin|Darwin)|"
+    r"\b(?:exfat_(?:volume|mount)|(?:verify_)?mps|Apple Silicon)\b"
 )
 
 
@@ -40,9 +44,12 @@ def macos_platform_relevant(
     for path in paths:
         if path.endswith(".md"):
             continue
-        if MACOS_PATH.search(path):
+        if MACOS_PATH.search(path) or Path(path).suffix in {".mm", ".metal", ".swift"}:
             return True
-        if Path(path).suffix not in SOURCE_SUFFIXES:
+        if (
+            Path(path).suffix not in SOURCE_SUFFIXES
+            and Path(path).name != "CMakeLists.txt"
+        ):
             continue
         try:
             source = (repository / path).read_text(encoding="utf-8")

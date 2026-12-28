@@ -13,7 +13,12 @@ from typing import Any
 from scripts.ci_certifications import MACOS_PR_LAYERS, certifications
 from scripts.ci_changes import glimpse2_routes, routes
 from scripts.ci_macos_routes import PLATFORM_CODE
-from scripts.ci_select_tests import os_selection, ready_test_selection, select_tests
+from scripts.ci_select_tests import (
+    macos_test_required,
+    os_selection,
+    ready_test_selection,
+    select_tests,
+)
 from scripts.ci_test_shards import LANES
 
 AREA = "pr_ci.yml"
@@ -255,14 +260,22 @@ def forecast(
         if "glimpse2.yml" in result and not glimpse2_routes(paths)["arm64"]:
             del result["glimpse2.yml"]
         cli = routes(paths)["cli"]
-        tests = ready_test_selection(paths, select_tests(paths))
+        affected = select_tests(paths)
+        macos_required = macos_test_required(
+            paths,
+            affected,
+            diff_relevant=any(
+                "patch" not in file or bool(PLATFORM_CODE.search(file["patch"]))
+                for file in files
+                if not file["filename"].endswith(".md")
+            ),
+        )
+        tests = ready_test_selection(paths, affected)
         lanes = os_selection(
             paths,
             tests,
             cli=cli,
-            macos_required=any(
-                PLATFORM_CODE.search(file.get("patch", "")) for file in files
-            ),
+            macos_required=macos_required,
         )
         valid = (
             certifications(repository, {"pull_request": pull}, api)

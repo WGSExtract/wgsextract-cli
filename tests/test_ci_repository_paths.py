@@ -154,6 +154,7 @@ def _run_router_in_process(root: Path, base: str, *args: str) -> str:
             "docs_test_targets",
             "documentation_targets",
             "os_selection",
+            "macos_test_required",
             "package_smoke_required",
             "queue_test_targets",
             "ready_optional_tests",

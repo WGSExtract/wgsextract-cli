@@ -48,7 +48,12 @@ from scripts.ci_changes import (  # noqa: E402
     setup_checks,
 )
 from scripts.ci_optional_tools import SUITES, selected_suites  # noqa: E402
-from scripts.ci_select_tests import ci_test_targets, os_selection, select_tests  # noqa: E402
+from scripts.ci_select_tests import (  # noqa: E402
+    ci_test_targets,
+    macos_test_required,
+    os_selection,
+    select_tests,
+)
 from scripts.ci_worker_lease import leased_test_memory  # noqa: E402
 
 
@@ -807,7 +812,12 @@ def head_selection(base: str, sha: str, host: str) -> HeadSelection:
         affected,
         cli=cli,
         repository=repository,
-        macos_required=macos_diff_relevant(base, sha, repository=repository),
+        macos_required=macos_test_required(
+            paths,
+            affected,
+            repository=repository,
+            diff_relevant=macos_diff_relevant(base, sha, repository=repository),
+        ),
     )[lane]
     return HeadSelection(
         repository=repository,

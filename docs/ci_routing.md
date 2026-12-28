@@ -107,7 +107,12 @@ adds fatal-error Ruff checks without imposing unrelated root formatting.
 Owner direction (2026-12-28): portable PR changes no longer repeat pytest on
 hosted macOS. `scripts/ci_macos_routes.py` retains that lane for macOS native or
 packaging paths, source files with platform-gated code, and dependency-selected
-Mac-only tests. The base-to-head diff also detects removed platform branches;
+Mac-only tests, including exFAT fixtures and MPS/Apple Silicon code. Objective-C++,
+Metal and Swift files always retain macOS; C++ and CMake/patch inputs are scanned
+for platform branches. The decision uses the affected selection **before** fast-tier
+expansion, shared by routing, certification and capacity forecasting. An `all`
+fallback scans only proven dependents for native tests, not the whole fast tier.
+The base-to-head diff also detects removed platform branches;
 unreadable source or diff evidence keeps the lane. Shared-input `all` fallbacks
 alone do not select macOS. Workflow/native-supervisor smoke remains routed.
 
@@ -977,6 +982,8 @@ it defaults to `src/wgsextract-cli`. Use `scratch/wgse-cert` for an isolated
 Mac checkout under `~/scratch`. Absolute paths, traversal, spaces and shell
 syntax are rejected. Probe, bootstrap, heartbeat supervisor and cancellation
 all use the same configured checkout, including its retained inputs and logs.
+The probe rejects symlinked checkout directories (including parent directories
+below the resolved home).
 
 ##### macOS PR builds when hosted runners are unavailable
 
