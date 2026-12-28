@@ -243,7 +243,7 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request, info req
 		okResume = true
 		reviewVal = queryFlag(r, "review")
 		allowOnlineOnly = queryFlag(r, "allow_online_only")
-		if rawDigest := r.URL.Query().Get("online_only_digest"); rawDigest != "" {
+		if rawDigest := r.URL.Query().Get("online_only_digest"); r.URL.Query().Has("online_only_digest") {
 			if !allowOnlineOnly || !sha256LowerHexRe.MatchString(rawDigest) {
 				writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid job rerun request.", Code: "usage"}, jobServerErrorShape)
 				return
