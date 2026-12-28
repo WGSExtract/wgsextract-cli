@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from scripts import ci_run_tests
+from scripts import ci_cache_replay, ci_run_tests
 from scripts.ci_impact_results import file_results
 from scripts.ci_merge_group_passes import fetch
 from scripts.ci_run_tests import apply_cache, record_passes
@@ -61,6 +61,38 @@ def checkout(root: Path, files: Mapping[str, str | None]) -> Path:
 
 
 NOW = datetime(2026, 11, 14, tzinfo=timezone.utc)
+
+
+def test_cache_replay_preserves_an_interrupted_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = checkout(tmp_path / "repo", {"file": "committed"})
+    monkeypatch.setattr(ci_cache_replay, "ROOT", repo)
+    git = ci_cache_replay.git
+    git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-qm",
+        "base",
+    )
+    git("remote", "add", "origin", str(repo))
+    sha = git("rev-parse", "HEAD")
+    root = tmp_path / "trees"
+    stale = root / sha
+    git("worktree", "add", "-q", "--detach", str(stale), sha)
+    (stale / "file").write_text("uncommitted", encoding="utf-8")
+    trees = ci_cache_replay.Trees(root)
+    try:
+        fresh = trees.checkout(sha)
+        assert (fresh / "file").read_text(encoding="utf-8") == "committed"
+        assert trees.checkout(sha) == fresh
+    finally:
+        trees.remove()
+    assert not fresh.exists()
+    assert (stale / "file").read_text(encoding="utf-8") == "uncommitted"
 
 
 def dependency_hashes(job: str, *, repository: Path) -> dict[str, str]:
