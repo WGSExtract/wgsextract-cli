@@ -178,6 +178,8 @@ class GuiOracle(Oracle):
         data: dict[str, Any] = json.loads(
             (self.results / name).read_text(encoding="utf-8")
         )
+        if not isinstance(data, dict):
+            raise ValueError(f"{name}: expected a JSON object")
         return data
 
     def check_steps(self) -> None:

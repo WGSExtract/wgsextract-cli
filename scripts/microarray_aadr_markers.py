@@ -10,9 +10,15 @@ from pathlib import Path
 
 
 def build_markers(panel_1240k: Path, panel_ho: Path, output: Path) -> int:
-    ho = {
-        row[0]: row for line in panel_ho.open(encoding="utf-8") if (row := line.split())
-    }
+    ho: dict[str, list[str]] = {}
+    with panel_ho.open(encoding="utf-8") as source:
+        for line in source:
+            row = line.split()
+            if not row:
+                continue
+            if row[0] in ho and ho[row[0]] != row:
+                raise ValueError(f"Panels disagree: {row[0]}")
+            ho[row[0]] = row
     if not ho:
         raise ValueError("Empty HO panel")
     seen: set[str] = set()

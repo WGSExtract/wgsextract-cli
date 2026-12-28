@@ -392,13 +392,37 @@ def qmp_command(qmp: Path, execute: str, **arguments: object) -> None:
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(10)
         s.connect(str(qmp))
-        s.recv(65536)
-        for message in (
-            {"execute": "qmp_capabilities"},
-            {"execute": execute, "arguments": arguments},
-        ):
-            s.sendall(json.dumps(message).encode() + b"\n")
-            s.recv(65536)
+        with s.makefile("rb") as replies:
+
+            def read_reply() -> dict[str, object]:
+                line = replies.readline()
+                if not line:
+                    raise OSError("QMP disconnected before replying")
+                try:
+                    reply = json.loads(line)
+                except (ValueError, UnicodeError) as exc:
+                    raise OSError("Invalid QMP JSON reply") from exc
+                if not isinstance(reply, dict):
+                    raise OSError(f"Unexpected QMP reply: {reply}")
+                return reply
+
+            greeting = read_reply()
+            if "QMP" not in greeting:
+                raise OSError("Missing QMP greeting")
+            for message in (
+                {"execute": "qmp_capabilities"},
+                {"execute": execute, "arguments": arguments},
+            ):
+                s.sendall(json.dumps(message).encode() + b"\n")
+                while True:
+                    reply = read_reply()
+                    if "event" in reply:
+                        continue
+                    if "error" in reply:
+                        raise OSError(f"QMP {message['execute']}: {reply['error']}")
+                    if "return" not in reply:
+                        raise OSError(f"Unexpected QMP reply: {reply}")
+                    break
 
 
 def screenshot(qmp: Path, out: Path) -> None:
@@ -741,6 +765,10 @@ def prepare(*, use_apt_cache: bool) -> None:
     except BaseException:
         if vm.poll() is None:
             vm.kill()
+        vm.wait()
+        for staging in (building, vars_fd, unattend):
+            staging.unlink(missing_ok=True)
+        shutil.rmtree(qmp.parent, ignore_errors=True)
         raise
     building.rename(BASE)
     vars_fd.rename(BASE_VARS)

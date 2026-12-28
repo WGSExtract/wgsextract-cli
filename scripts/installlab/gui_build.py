@@ -55,18 +55,20 @@ def build_gui_artifacts(
         )
     shutil.copy2(dmg, serve / "WGSExtract.dmg")
     mount = Path(tempfile.mkdtemp(prefix="wgse-lab-dmg-"))
-    run(
-        [
-            "hdiutil",
-            "attach",
-            "-nobrowse",
-            "-readonly",
-            "-mountpoint",
-            str(mount),
-            str(dmg),
-        ]
-    )
+    attached = False
     try:
+        run(
+            [
+                "hdiutil",
+                "attach",
+                "-nobrowse",
+                "-readonly",
+                "-mountpoint",
+                str(mount),
+                str(dmg),
+            ]
+        )
+        attached = True
         macos_dir = mount / "WGSExtract.app" / "Contents" / "MacOS"
         resources = mount / "WGSExtract.app" / "Contents" / "Resources"
         has_daemon = (macos_dir / "wgsextractd").is_file() or (
@@ -99,7 +101,8 @@ def build_gui_artifacts(
             encoding="utf-8",
         ).stderr
     finally:
-        run(["hdiutil", "detach", str(mount)])
+        if attached:
+            run(["hdiutil", "detach", str(mount)])
         mount.rmdir()
     return "Authority=Developer ID Application" in info, "tauri" if tauri else "swiftui"
 
@@ -251,7 +254,7 @@ def in_container(
         archive_root = gui_repo
     with tarfile.open(out / "src.tar.gz", "w:gz") as tar:
         for rel in filter(None, listed):
-            if (archive_root / rel).exists():
+            if (archive_root / rel).exists() or (archive_root / rel).is_symlink():
                 tar.add(archive_root / rel, arcname=rel, recursive=False)
     for used in ("docker:gui-build", f"docker:{apt_cache.UBUNTU_IMAGE}"):
         mark_used(used)
