@@ -86,7 +86,7 @@ func findAllowedRootForPath(normRoots []string, filePath string) (string, []stri
 			continue
 		}
 		rel, err := filepath.Rel(root, cleanPath)
-		if err != nil || rel == "" || rel == "." || strings.HasPrefix(rel, "..") {
+		if err != nil || rel == "" || rel == "." {
 			continue
 		}
 		parts := strings.Split(filepath.ToSlash(rel), "/")
