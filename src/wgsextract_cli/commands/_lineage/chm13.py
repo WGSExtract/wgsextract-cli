@@ -35,7 +35,8 @@ def _rows(vcf: str, fields: str) -> list[list[str]]:
 
 def _called(gt: str) -> list[int]:
     """The alleles a genotype calls; empty for a no-call."""
-    return [int(a) for a in gt.replace("|", "/").split("/") if a.isdigit()]
+    parts = gt.replace("|", "/").split("/")
+    return [int(a) for a in parts] if all(a.isdigit() for a in parts) else []
 
 
 def _allele(called: list[int], af: str, alleles: int) -> tuple[int, bool]:
@@ -104,10 +105,16 @@ def _sample_bases(vcf: str) -> tuple[dict[int, str], str]:
     ):
         called = _called(gt)
         alleles = [ref, *alts.split(",")]
-        if not called or max(called) >= len(alleles):
-            continue
         start = int(pos)
         span = range(start, max(int(end), start + len(ref) - 1) + 1)
+        if not called or max(called) >= len(alleles):
+            for q, (p, _, _) in differing.items():
+                if q in span:
+                    raise WGSExtractError(
+                        f"Mapping CHM13 chrM {q} to rCRS {p} needs a complete "
+                        f"genotype, but the VCF has {gt}."
+                    )
+            continue
         index, own = _allele(called, levels, len(alleles))
         if not own and (sites := [q for q in span if q in differing]):
             p, r, c = differing[sites[0]]
