@@ -1,8 +1,47 @@
 import io
 import sys
+from pathlib import Path
 
+from tests.htslib_helpers import needs_htslib
 from wgsextract_cli import api
 from wgsextract_cli.main import main
+
+
+@needs_htslib
+def test_delly_failed_indexing_preserves_previous_vcf_and_index(tmp_path):
+    source = tmp_path / "delly.vcf"
+    header = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=1000>\n"
+        '##FORMAT=<ID=RDCN,Number=1,Type=Integer,Description="Copy number">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+    )
+    row = "chr1\t100\t.\tA\tG\t100\tPASS\t.\tRDCN\t1.98\n"
+    source.write_text(header + row, encoding="utf-8")
+    output = tmp_path / "fixed.vcf.gz"
+    params = api.VcfRepairParams(source="delly", input=source, output=output)
+    api.vcf.repair(params)
+    index = Path(f"{output}.tbi")
+    previous = output.read_bytes(), index.read_bytes()
+    source.write_text(header + row.replace("100", "200") + row, encoding="utf-8")
+    result = api.vcf.repair(params, check=False)
+    assert result.error is not None and "index" in result.error.message
+    assert (output.read_bytes(), index.read_bytes()) == previous
+
+
+@needs_htslib
+def test_delly_repair_requires_an_indexable_destination(tmp_path):
+    source = tmp_path / "delly.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "fixed.vcf"
+    result = api.vcf.repair(
+        api.VcfRepairParams(source="delly", input=source, output=output), check=False
+    )
+    assert result.error is not None and ".vcf.gz" in result.error.message
+    assert not output.exists()
 
 
 def test_repair_vcf_file_mode_writes_repaired_vcf(tmp_path):
