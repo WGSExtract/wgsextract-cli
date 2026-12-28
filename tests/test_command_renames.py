@@ -3050,7 +3050,7 @@ def test_3074_migrating_journals_and_reports_twice_changes_nothing(
     _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
 ) -> None:
     root, _ = _cli_parser_pair
-    current = {" ".join(entry.path) for entry in cli_help.walk_commands(root)}
+    current = {entry.path for entry in cli_help.walk_commands(root)}
     names = sorted(current | set(RENAMED_COMMANDS))
     lines = [[*name.split(), *tail] for name in names for tail in _IDEMPOTENCE_TAILS]
     journal = tmp_path / "analyze.steps.json"
