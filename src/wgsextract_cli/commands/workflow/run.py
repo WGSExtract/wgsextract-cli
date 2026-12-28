@@ -1,4 +1,5 @@
 import csv
+import json
 import logging
 import os
 from collections import Counter
@@ -412,14 +413,23 @@ def run_batch_comprehensive(job: AnalyzeJob, batch_file: str) -> None:
             jobs.append((name, row.get(input_col), row.get(vcf_col) or ""))
 
         for name, input_path, vcf_paths in jobs:
-            # Clean up vcf_paths - handle comma or space separated
+            # New batches encode ambiguous lists as JSON; retain legacy delimiters.
             vcf_list = []
             if vcf_paths:
-                vcf_list = [
-                    v.strip()
-                    for v in vcf_paths.replace(",", ";").split(";")
-                    if v.strip()
-                ]
+                try:
+                    decoded = json.loads(vcf_paths)
+                except ValueError:
+                    decoded = None
+                if isinstance(decoded, list) and all(
+                    isinstance(v, str) for v in decoded
+                ):
+                    vcf_list = decoded
+                else:
+                    vcf_list = [
+                        v.strip()
+                        for v in vcf_paths.replace(",", ";").split(";")
+                        if v.strip()
+                    ]
 
             _print("\n" + "#" * 80)
             _print(f"### BATCH PROCESSING: {name}")
@@ -541,7 +551,12 @@ def run_batch_gen(params: WorkflowBatchParams) -> None:
         writer = csv.writer(out)
         writer.writerow(["name", "input", "vcf"])
         for name, data in sorted(samples.items()):
-            vcf_str = ";".join(data["vcfs"])
+            paths = data["vcfs"]
+            vcf_str = (
+                json.dumps(paths, ensure_ascii=False)
+                if any("," in path or ";" in path for path in paths)
+                else ";".join(paths)
+            )
             writer.writerow([name, data["input"] or "", vcf_str])
 
     current_result().add_output(output_path, "batch_file")

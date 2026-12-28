@@ -59,7 +59,11 @@ from wgsextract_cli.core.y_lineage_gate import (
     resolve_y_lineage_reference,
 )
 
-from .cfasta_yprivate import resolve_cfasta_y_reference, select_cfasta_y_calls
+from .cfasta_yprivate import (
+    ensure_cfasta_reference_indexes,
+    resolve_cfasta_y_reference,
+    select_cfasta_y_calls,
+)
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".bcf")
 EXCESS_CANDIDATES = 50
@@ -583,6 +587,8 @@ def run_y_private(params: YPrivateParams) -> None:
             "Y private-SNP calling",
             None if is_cfasta else input_file,
         )
+        if is_cfasta:
+            ensure_cfasta_reference_indexes(ref)
         ref_lengths = read_fai_lengths(ref)
         ref_y_len = ref_lengths.get(chr_y) or next(
             (v for k, v in ref_lengths.items() if primary_y([k])), None

@@ -870,14 +870,14 @@ def fit_mem3(
         return None
     if stand_in <= limit:
         return aligner
+    if not compact_only and aligner.gpu and needed("bwa-mem3") <= limit:
+        return replace(aligner, gpu=False)
     compact = None
     if compat_bwa:
         compact = (
             aligner.native if compact_only else find_compact_mem3(job.native_aligners)
         )
     if compact is not None:
-        if aligner.gpu and needed("bwa-mem3") <= limit:
-            return replace(aligner, gpu=False)
         size = needed("bwa-mem3-compact")
         if size <= limit:
             logging.info(

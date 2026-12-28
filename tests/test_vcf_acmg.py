@@ -760,3 +760,45 @@ def test_2639_acmg_strip_command_handles_colon_contigs_with_regions_file(
         ("chr1", "10", "."),
         ("HLA-A*01:01:01:01", "20", "."),
     ]
+
+
+def test_fastvep_setup_wait_is_bounded_and_reaps_children(monkeypatch):
+    import os
+    import sys
+    import threading
+
+    from wgsextract_cli.commands.health import _acmg_fastvep as pipeline
+
+    processes = []
+    real_popen = pipeline.popen
+
+    def capture(*args, **kwargs):
+        process = real_popen(*args, **kwargs)
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr(pipeline, "popen", capture)
+
+    def release_stalled_children():
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+
+    watchdog = threading.Timer(5, release_stalled_children)
+    watchdog.start()
+    command = [sys.executable, "-c", "import time; time.sleep(60)"]
+    try:
+        with pytest.raises(pipeline.WGSExtractError, match="setup.*timed out"):
+            pipeline._FastVep(command, command, dict(os.environ), setup_timeout=0.1)
+        assert len(processes) == 2
+        assert all(process.poll() is not None for process in processes)
+        assert all(process.stderr.closed for process in processes)
+    finally:
+        watchdog.cancel()
+        watchdog.join()
+        release_stalled_children()
+        for process in processes:
+            process.wait(timeout=5)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()

@@ -179,3 +179,22 @@ class TestAnalyzeBatch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("filename", ["a,b.vcf", "a;b.vcf"])
+def test_generated_batch_roundtrips_vcf_punctuation(tmp_path, monkeypatch, filename):
+    from wgsextract_cli.api import WorkflowBatchParams
+    from wgsextract_cli.commands.workflow import run
+
+    scan = tmp_path / "scan"
+    scan.mkdir()
+    vcf = scan / filename
+    vcf.write_text("##fileformat=VCFv4.2\n")
+    batch = tmp_path / "batch.csv"
+    run.run_batch_gen(WorkflowBatchParams(directory=scan, output=batch))
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert [job.vcf_inputs for job in observed] == [(str(vcf),)]

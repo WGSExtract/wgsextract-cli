@@ -1315,3 +1315,11 @@ def test_ref_list_catalog_does_not_report_unchecked_genomes_as_missing(
     assert "REFERENCE CATALOG (local status not checked)" in out
     assert _rows(out)["hs38"][2] == "not checked"
     assert "Install a genome with: wgsextract ref get <CODE>\n" in out
+
+
+def test_check_dict_matches_rejects_duplicate_contigs(tmp_path):
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\n" + "A" * 100 + "\n")
+    ref.with_suffix(".dict").write_text("@SQ\tSN:chr1\tLN:99\n@SQ\tSN:chr1\tLN:100\n")
+    with pytest.raises(core_commands.WGSExtractError, match="duplicate|repeated"):
+        core_commands._check_dict_matches(str(ref), {"chr1": 100})

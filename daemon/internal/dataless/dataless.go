@@ -92,20 +92,21 @@ type ProbeResult struct {
 }
 
 // WithoutMaterialization prevents macOS from materializing cloud dataless files
-// on the calling goroutine's pinned OS thread while fn executes, restoring the
-// thread's prior policy before unlocking the thread. On non-Darwin OSes it calls fn directly.
+// on a dedicated pinned goroutine while fn executes. It restores the prior
+// policy before reusing the thread, or retires it if restoration fails.
+// On non-Darwin OSes it calls fn directly.
 func WithoutMaterialization(fn func() error) error {
 	return runThreadPolicy(IOPolMaterializeDatalessFilesOff, fn)
 }
 
 // WithoutRecall prevents macOS from recalling/materializing cloud dataless files
-// on the calling goroutine's pinned OS thread while fn executes.
+// on a dedicated pinned goroutine while fn executes.
 func WithoutRecall(fn func() error) error {
 	return WithoutMaterialization(fn)
 }
 
 // WithMaterialization explicitly allows dataless file materialization on the
-// calling goroutine's pinned OS thread while fn executes.
+// dedicated pinned goroutine while fn executes.
 func WithMaterialization(fn func() error) error {
 	return runThreadPolicy(IOPolMaterializeDatalessFilesOn, fn)
 }

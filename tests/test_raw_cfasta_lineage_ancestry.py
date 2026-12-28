@@ -446,8 +446,9 @@ def test_y_private_checks_cfasta_y_reference_m5(tmp_path: Path, indexed: bool):
     assert not out.exists()
 
 
+@pytest.mark.parametrize("indexed_reference", [True, False])
 def test_lineage_y_private_cfasta_finds_novel_snvs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, indexed_reference: bool
 ):
     """lineage y-private scans Poz intervals on .cfa.gz and filters known markers."""
     import copy
@@ -460,6 +461,8 @@ def test_lineage_y_private_cfasta_finds_novel_snvs(
     ref_seq = "ACGT" * 500  # 2,000 bp synthetic chrY
     ref_fa = tmp_path / "y_ref.fa"
     write_fasta(ref_fa, {"chrY": ref_seq})
+    if not indexed_reference:
+        Path(f"{ref_fa}.fai").unlink()
 
     # Place: pos 100 known SNV (T->C), pos 200 novel SNV (T->G), pos 300 het R (skipped), pos 400 unread N.
     cons = list(ref_seq)
@@ -812,3 +815,9 @@ def test_rcrs_checksum_survives_ordinary_gzip_reference(tmp_path: Path):
     assert any(
         w.code == "probe_failed" and str(ref) in w.message for w in result.warnings
     )
+
+
+def test_ancestry_recognizes_binary_cfasta():
+    from wgsextract_cli.commands.ancestry._cfasta import is_cfasta
+
+    assert is_cfasta(Path("sample.bfa"))

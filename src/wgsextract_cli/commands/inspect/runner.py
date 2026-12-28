@@ -489,6 +489,7 @@ _KIND_COMMANDS = {
     "microarray": "microarray identify",
     "fasta": "ref check",
     "cfasta": "inspect",
+    "hfasta": "inspect",
 }
 
 

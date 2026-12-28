@@ -1,0 +1,6 @@
+## Fixes
+
+- Correct input handling for binary cFASTA ancestry analysis, unindexed cFASTA Y references, hFASTA coverage requests, and incomplete VCF files. Mitochondrial closest-match text is now included in API results.
+- Preserve VCF filenames containing commas or semicolons in generated workflow batches, keep prerequisite queries from saving genome settings, and keep benchmarks independent of the configured output folder.
+- Fix CPU alignment fallback memory planning, use base ancestry sites when a chip panel has no overlap, and report unavailable gene exports without crashing.
+- Clean up annotation and consensus subprocesses after failures, remove temporary Y-STR files after failed reads, and report malformed cache metadata and duplicate reference dictionary contigs.

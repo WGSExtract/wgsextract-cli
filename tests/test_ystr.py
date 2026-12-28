@@ -533,3 +533,14 @@ def test_ystr_panel_builder_missing_sources_require_explicit_download(tmp_path):
     assert "Missing public Y-STR source" in result.stderr
     assert "--download" in result.stderr
     assert not list((tmp_path / "sources").iterdir())
+
+
+@needs_htslib
+def test_read_alignments_cleans_bed_after_samtools_failure(tmp_path):
+    from wgsextract_cli.ydna.ystr.analysis import read_alignments
+
+    path = tmp_path / "damaged.bam"
+    path.write_bytes(b"not an alignment\n")
+    with pytest.raises(WGSExtractError):
+        read_alignments(path, "chrY", {}, tmp_path, None)
+    assert not (tmp_path / "ystr.bed").exists()

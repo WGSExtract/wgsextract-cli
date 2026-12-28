@@ -885,3 +885,32 @@ def test_staged_metal_disk_choice(
             assert "LOW" not in caplog.text
         else:
             assert "The direct CPU plan fits" not in caplog.text
+
+
+def test_stock_mem3_cpu_fit_does_not_require_compact(tmp_path, monkeypatch):
+    from wgsextract_cli.core.native_aligners import AlignerCommand, NativeAligner
+
+    ref = str(tmp_path / "ref.fa")
+    write_fasta(Path(ref), {"chr1": "ACGT" * 100})
+    native = NativeAligner(
+        "bwa-mem3", "wgse-bwa-mem3", "wgse-bwa-mem3", "wgse-bwa-mem3", "1", "1", True
+    )
+    aligner = AlignerCommand(
+        "bwa-mem3", native, gpu=True, options=("--compat=bwa-mem",)
+    )
+    job = common.AlignJob(aligner="bwa-mem3")
+    options = {
+        "threads": "1",
+        "memory": "64M",
+        "samblaster": False,
+        "reads": 100,
+        "read_length": 100,
+    }
+    cpu = estimate_mapping_memory(ref, "bwa-mem3", **options).total
+    monkeypatch.setattr(short_reads, "available_memory", lambda: cpu + GIB // 2)
+    monkeypatch.setattr(short_reads, "aligner_gpu_bytes", lambda *args: GIB)
+    monkeypatch.setattr(short_reads, "find_compact_mem3", lambda mode: None)
+    fitted = short_reads.fit_mem3(job, aligner, ref, **options, additional_ram_bytes=0)
+    assert fitted is not None
+    assert fitted.native == native
+    assert not fitted.gpu

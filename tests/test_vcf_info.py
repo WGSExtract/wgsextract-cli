@@ -1094,3 +1094,19 @@ def test_vcf_convert_keeps_the_span_of_symbolic_calls(tmp_path):
         ("100", "<DEL>", "END=200;AC=1;AN=2")
     ]
     assert "##INFO=<ID=END," in view
+
+
+def test_unindexed_counts_ignores_blank_lines(tmp_path):
+    from wgsextract_cli.commands.inspect.vcf import _unindexed_counts
+
+    path = tmp_path / "blank.vcf"
+    path.write_text("##fileformat=VCFv4.2\n\n \t\nchr1\t1\t.\tA\tC\t.\t.\t.\n")
+    assert _unindexed_counts(path) == (1, {"chr1": 1}, ["chr1"])
+
+
+def test_unindexed_counts_truncated_gzip(tmp_path):
+    from wgsextract_cli.commands.inspect.vcf import _unindexed_counts
+
+    path = tmp_path / "truncated.vcf.gz"
+    path.write_bytes(gzip.compress(b"##fileformat=VCFv4.2\n", mtime=0)[:-8])
+    assert _unindexed_counts(path) == (None, {}, [])

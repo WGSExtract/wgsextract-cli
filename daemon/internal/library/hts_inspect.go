@@ -338,33 +338,11 @@ func inspectVCF(f *os.File, kind FileKind, lowerName string, size int64) inspect
 	return res
 }
 
-var vcfContigLineRe = regexp.MustCompile(`^##contig=<([^>]+)>`)
-
 func parseVCFContigLengths(headerText string) map[string]int64 {
-	contigs := make(map[string]int64)
-	for _, line := range splitLinesCompat(headerText) {
-		m := vcfContigLineRe.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		var id string
-		var length int64
-		for _, part := range strings.Split(m[1], ",") {
-			k, v, ok := strings.Cut(part, "=")
-			if !ok {
-				continue
-			}
-			switch strings.TrimSpace(k) {
-			case "ID":
-				id = strings.TrimSpace(v)
-			case "length":
-				if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n > 0 {
-					length = n
-				}
-			}
-		}
-		if id != "" && length > 0 {
-			contigs[id] = length
+	contigs := hts.ParseVCFContigs(headerText)
+	for id, length := range contigs {
+		if length <= 0 {
+			delete(contigs, id)
 		}
 	}
 	return contigs

@@ -119,27 +119,46 @@ json.dump(results, sys.stdout)
 """
 
 
+def _cli_python_candidates() -> Iterator[Path]:
+    yield Path(sys.executable)
+    yield CLI_ROOT / ".pixi/envs/default/bin/python"
+    yield BUNDLE / "runtime/wgsextract-cli/app/.pixi/envs/default/bin/python"
+    console_script = shutil.which("wgsextract")
+    if not console_script:
+        return
+    try:
+        first_line = Path(console_script).read_bytes().split(b"\n", 1)[0]
+        if not first_line.startswith(b"#!"):
+            return
+        parts = shlex.split(first_line[2:].decode())
+    except (OSError, UnicodeError, ValueError):
+        return
+    if not parts:
+        return
+    if Path(parts[0]).name == "env":
+        if len(parts) < 2 or parts[1].startswith("-"):
+            return
+        interpreter = shutil.which(parts[1])
+        if interpreter:
+            yield Path(interpreter)
+    else:
+        yield Path(parts[0])
+
+
 def find_cli_python() -> Path | None:
     """Return an interpreter that imports this repository's CLI, if any."""
-    candidates = [
-        Path(sys.executable),
-        CLI_ROOT / ".pixi/envs/default/bin/python",
-        BUNDLE / "runtime/wgsextract-cli/app/.pixi/envs/default/bin/python",
-    ]
-    console_script = shutil.which("wgsextract")
-    if console_script:
-        first_line = Path(console_script).read_bytes().split(b"\n", 1)[0]
-        if first_line.startswith(b"#!") and b"python" in first_line:
-            candidates.append(Path(first_line[2:].decode().split()[0]))
-    for candidate in candidates:
+    for candidate in _cli_python_candidates():
         if not candidate.is_file():
             continue
-        probe = subprocess.run(
-            [str(candidate), "-c", "import wgsextract_cli.cli.parser"],
-            capture_output=True,
-            env=CLI_ENV,
-            check=False,
-        )
+        try:
+            probe = subprocess.run(
+                [str(candidate), "-c", "import wgsextract_cli.cli.parser"],
+                capture_output=True,
+                env=CLI_ENV,
+                check=False,
+            )
+        except OSError:
+            continue
         if probe.returncode == 0:
             return candidate
     return None
@@ -771,3 +790,21 @@ class BundleCommandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InterpreterProbeTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "POSIX executable-only script")
+    def test_working_python_precedes_unreadable_console_script(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder:
+            shim = Path(folder) / "wgsextract"
+            shim.write_text("#!/usr/bin/env python3\n")
+            shim.chmod(0o111)
+            try:
+                with patch.dict(
+                    os.environ, PATH=folder + os.pathsep + os.environ["PATH"]
+                ):
+                    self.assertEqual(find_cli_python(), Path(sys.executable))
+            finally:
+                shim.chmod(0o600)

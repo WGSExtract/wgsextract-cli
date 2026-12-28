@@ -956,3 +956,10 @@ def test_installed_go_binary_and_desktop_artifact_ignore_conflicting_cwd_policy(
     go_snap = _extract_go_snapshots(run_proc)[0]
     assert go_snap["digest"] == expected.digest
     assert go_snap["canonical_json"] == canonical_policy_json(expected)
+
+
+def test_schema_integer_bounds_preserve_large_integers():
+    from wgsextract_cli.policy.schema import _validate_node
+
+    node = {"type": "integer", "minimum": 1}
+    _validate_node(node, node, 10**400, "value")
