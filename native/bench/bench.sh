@@ -212,7 +212,8 @@ fetch() {
         fi
         IFS=$'\t' read -r path bytes sha assets <<< "$line"
         if [ -f "$data/$path.sha256" ] && [ "$(cat "$data/$path.sha256")" = "$sha" ] &&
-            [ "$(file_bytes "$data/$path")" = "$bytes" ]; then
+            [ "$(file_bytes "$data/$path")" = "$bytes" ] &&
+            [ "$(sha256 "$data/$path")" = "$sha" ]; then
             continue
         fi
         missing+=("$path	$sha	$assets")
@@ -383,7 +384,8 @@ run_one() {
     set +e
     ${power[@]+"${power[@]}"} "$helpers/runstat" -t "$timeout" "$dir/runstat.txt" "${cmd[@]}" 2> "$dir/stderr.txt" |
         grep -v '^@PG' | sha256_stdin | cut -c1-16 > "$dir/hash"
-    rc=${PIPESTATUS[0]}
+    local pipeline_status=("${PIPESTATUS[@]}")
+    rc=${pipeline_status[0]}
     set -e
     kill "$sampler_pid" 2> /dev/null || true
     wait "$sampler_pid" 2> /dev/null || true
@@ -404,6 +406,8 @@ run_one() {
     elif [ "$rc" != 0 ]; then
         diagnose "$dir"
         if [ "$c_probe" = 1 ]; then status=probe-failed; else status=failed; fi
+    elif [ "${pipeline_status[*]}" != "0 0 0 0" ] || [[ ! $hash =~ ^[0-9a-f]{16}$ ]]; then
+        status=failed
     elif [ -n "$balloon_pid" ] && ! kill -0 "$balloon_pid" 2> /dev/null; then
         # The run may have had the balloon's memory too.
         status="balloon-died"
@@ -609,7 +613,7 @@ run() {
     # Runs of a tool on a tier with the same K and +ARGs (and, without -K, the same threads) must all agree.
     awk -F '\t' -v OFS='\t' -v default_K="$default_K" -v threads="$threads" '
         function key_of(config,    f, n, j, K, t, args) {
-            n = split(config, f, ":"); K = default_K; t = threads; args = ""
+            n = split(config, f, ":"); K = f[1] == "mm2" ? 0 : default_K; t = threads; args = ""
             for (j = 1; j <= n; j++) {
                 if (f[j] ~ /^K[0-9]+$/) K = substr(f[j], 2)
                 if (f[j] ~ /^t[0-9]+$/) t = substr(f[j], 2)

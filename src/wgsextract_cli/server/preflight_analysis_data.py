@@ -467,6 +467,29 @@ def _track_missing(
         # Admission separately discloses the selected track for cloud approval.
         return read_scope.may_follow(path) and path.is_file()
 
+    if track == "cadd":
+        assets = []
+        for component, url in zip(
+            ("cadd", "cadd_indel"), _annotation_urls(track, target_build), strict=True
+        ):
+            component_path = resolve_annotation_track(
+                component, resource_roots, target_build, exists=present
+            )
+            for suffix in ("", ".tbi"):
+                if component_path and present(Path(f"{component_path}{suffix}")):
+                    continue
+                assets.append(
+                    Asset(
+                        f"{label} {component}{suffix}",
+                        (f"{url}{suffix}",),
+                        root,
+                        "resource",
+                        track,
+                        label,
+                        _resource_options(root, (("build", target_build),)),
+                    )
+                )
+        return assets
     if resolve_annotation_track(track, resource_roots, resolved_build, exists=present):
         return []
     options = _resource_options(root, (("build", target_build),) if per_build else ())

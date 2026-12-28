@@ -703,3 +703,15 @@ def test_a_wrong_build_genome_whose_name_names_no_build_is_not_used(
 
     assert (lib.fasta, lib.build) == (None, "hg38")
     assert lib.vep_cache == str(tmp_path / "lib" / "vep")
+
+
+def test_3161_default_fasta_skips_directory(tmp_path):
+    from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
+    from wgsextract_cli.core.ref_library.resolver import default_reference_fasta
+
+    name = next(iter(REF_GENOME_FILENAMES.values()))
+    (tmp_path / name).mkdir()
+    fasta = tmp_path / "genomes" / name
+    fasta.parent.mkdir()
+    fasta.write_text(">chr1\nACGT\n")
+    assert default_reference_fasta(tmp_path) == str(fasta)

@@ -851,3 +851,12 @@ def test_yleaf_missing_reports_only_mismatched_module_when_legacy_tree_matches(
         "id": "lineage/y",
         "label": "Yleaf tree and marker tables",
     }
+
+
+def test_3161_cadd_download_assets_are_required_files(tmp_path):
+    from wgsextract_cli.server.preflight_analysis_data import _track_missing
+
+    assets = _track_missing("cadd", str(tmp_path), [str(tmp_path)], "hg38")
+    assert len(assets) == 4
+    assert all(len(asset.urls) == 1 for asset in assets)
+    assert sum(asset.urls[0].endswith(".tbi") for asset in assets) == 2

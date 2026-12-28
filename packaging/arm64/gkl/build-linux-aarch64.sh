@@ -68,7 +68,8 @@ for lib in libgkl_utils libgkl_pairhmm libgkl_pairhmm_omp libgkl_smithwaterman; 
     syms=$(nm -D --defined-only "$so")
     grep -q ' Java_com_intel_gkl_' <<<"$syms"
     # Only glibc (libc, libm, loader) and libgomp may be dynamic; libstdc++ is static.
-    deps=$(readelf -d "$so" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' |
+    dynamic=$(readelf -d "$so")
+    deps=$(printf '%s\n' "$dynamic" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' |
         grep -vE '^(libc|libm|libgomp)\.so|^ld-linux-aarch64\.so' || true)
     if [ -n "$deps" ]; then
         echo "$lib links unexpected libraries: $deps" >&2

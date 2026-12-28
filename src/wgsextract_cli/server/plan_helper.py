@@ -922,7 +922,10 @@ def run_stream(
         )
         return 0
 
-    if allowed_actions is not None and decoded.get("action") not in allowed_actions:
+    if allowed_actions is not None and (
+        not isinstance(decoded.get("action"), str)
+        or decoded.get("action") not in allowed_actions
+    ):
         _write_response(
             out_stream,
             _error_response(
@@ -1002,7 +1005,24 @@ def run_scan_stream(
         out_stream.flush()
         return 0
 
-    ctx = parse_context(decoded.get("context"))
+    try:
+        ctx = parse_context(decoded.get("context"))
+    except RequestError as exc:
+        out_stream.write(
+            json.dumps(
+                {
+                    "event": "error",
+                    "error": {
+                        "status": exc.status,
+                        "code": exc.code,
+                        "message": str(exc),
+                    },
+                }
+            )
+            + "\n"
+        )
+        out_stream.flush()
+        return 0
     if ctx.config_path or ctx.workspace_dir:
         use_config(ctx.config_path, workspace_dir=ctx.workspace_dir)
     library_scan_helper.run_library_scan_stream(decoded, in_stream, out_stream)

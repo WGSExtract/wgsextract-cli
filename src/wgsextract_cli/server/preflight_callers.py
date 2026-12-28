@@ -182,7 +182,11 @@ def caller_diagnostics(
                     )
                 )
             if not params.caller:
-                if params.ont or params.long_read or "ont" in platforms:
+                if params.pacbio:
+                    tools.append(
+                        "pbsv" if dependencies.get_tool_path("pbsv") else "sniffles"
+                    )
+                elif params.ont or params.long_read or "ont" in platforms:
                     tools.append("sniffles")
                 elif params.pacbio or "pacbio" in platforms:
                     tools.append(

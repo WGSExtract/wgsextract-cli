@@ -138,6 +138,7 @@ def annotation_resource_paths(
         "",
         ".download.json",
         *_DOWNLOAD_LEFTOVERS,
+        *(f".partial{index}" for index in _INDEXES),
         *(
             f"{index}{extra}"
             for index in _INDEXES

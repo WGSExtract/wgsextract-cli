@@ -46,9 +46,11 @@ ssize_t write(int fd, const void* buffer, size_t size) {
       __sync_bool_compare_and_swap(&prefix_written, 0, 1)) {
     uint64_t length = 0;
     if (size >= 16) memcpy(&length, buffer, 8);
-    if (size >= 16 && length < size - 16) {
-      report("WROTE_COMPLETE_RECORD_PREFIX\n");
-      return real_write(fd, buffer, length + 16);
+    if (size >= 16 && length <= size - 16) {
+      ssize_t written = real_write(fd, buffer, length + 16);
+      if (written == (ssize_t)(length + 16))
+        report("WROTE_COMPLETE_RECORD_PREFIX\n");
+      return written;
     }
   }
   if (inject(fd)) return -1;
