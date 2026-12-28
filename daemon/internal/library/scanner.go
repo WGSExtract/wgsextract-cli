@@ -1166,8 +1166,11 @@ func (s *Service) tryResolveCachedFileLocation(
 			if isWithinRefRoot(childPath) {
 				continue
 			}
-			childFD, oerr := confined.OpenChildDirNoFollow(dirFD, sub)
+			childFD, oerr := s.openChildDir(dirFD, sub)
 			if oerr != nil {
+				if pub.stillSkippedLostFound(ctx, childPath, oerr) {
+					continue
+				}
 				return false
 			}
 			childOK := validateDirTree(childFD, childPath)
@@ -1193,7 +1196,7 @@ func (s *Service) tryResolveCachedFileLocation(
 			}
 			rootFD, err := confined.OpenDirNoFollow(root)
 			if err != nil {
-				if errors.Is(err, os.ErrNotExist) {
+				if errors.Is(err, os.ErrNotExist) || unreadableLostFound(ctx, root, err) {
 					if _, wasPublished := pub.dirs[root]; !wasPublished {
 						continue
 					}
@@ -2139,6 +2142,12 @@ func normalizeConfiguredRoots(roots []string) []string {
 	return out
 }
 
+// Losing access to a previously scanned folder must still invalidate its files.
+func (pub *publishedSnapshot) stillSkippedLostFound(ctx context.Context, path string, err error) bool {
+	_, scanned := pub.dirs[path]
+	return !scanned && unreadableLostFound(ctx, path, err)
+}
+
 // validateCachedTree checks that every published directory, config file, genomic file,
 // rejected content-dependent candidate, and index sidecar in normRoots still has the exact
 // same kernel stat metadata as the immutable publishedSnapshot without running ReadDir,
@@ -2220,8 +2229,11 @@ func (s *Service) validateCachedTree(
 					if isFailed() || ctx.Err() != nil {
 						return nil
 					}
-					childFD, err := confined.OpenChildDirNoFollow(dirFD, sub)
+					childFD, err := s.openChildDir(dirFD, sub)
 					if err != nil {
+						if pub.stillSkippedLostFound(ctx, filepath.Join(dirPath, sub), err) {
+							continue
+						}
 						markFail()
 						return nil
 					}
@@ -2238,8 +2250,11 @@ func (s *Service) validateCachedTree(
 		}
 
 		for _, sub := range entry.Subdirs {
-			childFD, err := confined.OpenChildDirNoFollow(dirFD, sub)
+			childFD, err := s.openChildDir(dirFD, sub)
 			if err != nil {
+				if pub.stillSkippedLostFound(ctx, filepath.Join(dirPath, sub), err) {
+					continue
+				}
 				return false
 			}
 			ok := validateDir(childFD, filepath.Join(dirPath, sub), false)
@@ -2256,6 +2271,9 @@ func (s *Service) validateCachedTree(
 		for _, root := range normRoots {
 			rootFD, err := confined.OpenDirNoFollow(root)
 			if err != nil {
+				if pub.stillSkippedLostFound(ctx, root, err) {
+					continue
+				}
 				if errors.Is(err, os.ErrNotExist) {
 					if _, wasCached := pubDirs[root]; !wasCached {
 						hadMissingDiagnostic := false
@@ -2417,6 +2435,22 @@ func (s *Service) scanAndBuild(
 	refDirs := make(map[string]FileStamp)
 	var scannedDirs []scannedDirResult
 	var rootDiagnostics []LibraryRootDiagnostic
+	incomplete := false
+	// Only the ordered walk updates diagnostics, including for parallel opens.
+	childOpenFailure := func(path string, err error) error {
+		if isResourceExhaustionErr(err) {
+			return err
+		}
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, confined.ErrSymlink) || unreadableLostFound(ctx, path, err) {
+			return nil
+		}
+		incomplete = true
+		rootDiagnostics = append(rootDiagnostics, LibraryRootDiagnostic{Root: path, Reason: "unreadable"})
+		s.cache.mu.Lock()
+		delete(s.cache.dirs, path)
+		s.cache.mu.Unlock()
+		return nil
+	}
 	totalEntries := 0
 	totalFiles := 0
 	truncated := false
@@ -2604,6 +2638,7 @@ func (s *Service) scanAndBuild(
 				reused          bool
 				dirTruncated    bool
 				budgetExhausted bool
+				openErr         error
 				err             error
 			}
 			subs := dirEntry.Subdirs
@@ -2661,9 +2696,7 @@ func (s *Service) scanAndBuild(
 				childPath := results[i].childPath
 				childFD, oerr := s.openChildDir(dirFD, sub)
 				if oerr != nil {
-					if isResourceExhaustionErr(oerr) {
-						results[i].err = oerr
-					}
+					results[i].openErr = oerr
 					return
 				}
 				defer childFD.Close()
@@ -2762,6 +2795,12 @@ func (s *Service) scanAndBuild(
 					walkErr = res.err
 					return
 				}
+				if res.openErr != nil {
+					if walkErr = childOpenFailure(res.childPath, res.openErr); walkErr != nil {
+						return
+					}
+					continue
+				}
 				if res.childPath == "" {
 					continue
 				}
@@ -2773,8 +2812,7 @@ func (s *Service) scanAndBuild(
 					// Earlier siblings may have stayed below cap; scan serially for exact remaining budget.
 					childFD, oerr := s.openChildDir(dirFD, subs[i])
 					if oerr != nil {
-						if isResourceExhaustionErr(oerr) {
-							walkErr = oerr
+						if walkErr = childOpenFailure(res.childPath, oerr); walkErr != nil {
 							return
 						}
 						continue
@@ -2848,8 +2886,7 @@ func (s *Service) scanAndBuild(
 					if len(res.entry.Subdirs) > 0 {
 						childFD, oerr := s.openChildDir(dirFD, subs[i])
 						if oerr != nil {
-							if isResourceExhaustionErr(oerr) {
-								walkErr = oerr
+							if walkErr = childOpenFailure(res.childPath, oerr); walkErr != nil {
 								return
 							}
 							continue
@@ -2870,9 +2907,8 @@ func (s *Service) scanAndBuild(
 							}
 							grandFD, gerr := s.openChildDir(childFD, grandSub)
 							if gerr != nil {
-								if isResourceExhaustionErr(gerr) {
+								if walkErr = childOpenFailure(filepath.Join(res.childPath, grandSub), gerr); walkErr != nil {
 									_ = childFD.Close()
-									walkErr = gerr
 									return
 								}
 								continue
@@ -2895,8 +2931,7 @@ func (s *Service) scanAndBuild(
 					// Remaining budget is tight for this sibling; scan serially for exact truncation boundary.
 					childFD, oerr := s.openChildDir(dirFD, subs[i])
 					if oerr != nil {
-						if isResourceExhaustionErr(oerr) {
-							walkErr = oerr
+						if walkErr = childOpenFailure(res.childPath, oerr); walkErr != nil {
 							return
 						}
 						continue
@@ -2932,11 +2967,9 @@ func (s *Service) scanAndBuild(
 			}
 			childFD, err := s.openChildDir(dirFD, sub)
 			if err != nil {
-				if isResourceExhaustionErr(err) {
-					walkErr = err
+				if walkErr = childOpenFailure(filepath.Join(item.path, sub), err); walkErr != nil {
 					return
 				}
-				// Refused symlink/junction or disappeared dir: skip safely.
 				continue
 			}
 			walkDir(childFD, walkItem{
@@ -2960,7 +2993,13 @@ func (s *Service) scanAndBuild(
 			}
 			rootFD, err := confined.OpenDirNoFollow(root)
 			if err != nil {
+				if unreadableLostFound(ctx, root, err) {
+					continue
+				}
 				diagnostic := diagnoseRootFailure(configuredRootName(opts, root), err)
+				if diagnostic.Reason == "unreadable" {
+					incomplete = true
+				}
 				if diagnostic.Reason != "missing" || !uncreatedMyGenomesRoot(root, normMG, opts.WorkspaceDir) {
 					rootDiagnostics = append(rootDiagnostics, diagnostic)
 				}
@@ -2995,9 +3034,8 @@ func (s *Service) scanAndBuild(
 		return nil, nil, nil, nil, nil, err
 	}
 	// A partial inventory is useful to this caller but must never be reused.
-	incomplete := false
 	for _, sd := range scannedDirs {
-		if err := sd.entry.listingErr; err != nil {
+		if err := sd.entry.listingErr; err != nil && !unreadableLostFound(ctx, sd.entry.Path, err) {
 			incomplete = true
 			if !errors.Is(err, os.ErrNotExist) {
 				rootDiagnostics = append(rootDiagnostics, LibraryRootDiagnostic{Root: sd.entry.Path, Reason: "unreadable"})
@@ -3018,7 +3056,7 @@ func (s *Service) scanAndBuild(
 		}
 	}
 	for _, sd := range scannedDirs {
-		if sd.entry == nil {
+		if sd.entry == nil || sd.entry.listingErr != nil {
 			continue
 		}
 		files := make([]publishedFileStamp, len(sd.entry.Files))

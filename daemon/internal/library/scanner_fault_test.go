@@ -10,12 +10,13 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 func TestSnapshotReadDirFailureNotPublished(t *testing.T) {
 	for _, workers := range []int{1, 2} {
-		for _, fault := range []error{os.ErrNotExist, syscall.EIO} {
+		for _, fault := range []error{os.ErrNotExist, syscall.EIO, os.ErrPermission} {
 			t.Run(fmt.Sprintf("workers%d/%v", workers, fault), func(t *testing.T) {
 				ctx := context.Background()
 				root := realTempDir(t)
@@ -26,11 +27,20 @@ func TestSnapshotReadDirFailureNotPublished(t *testing.T) {
 				svc := NewService(Options{AllowedRoots: []string{root}, MyGenomesRoot: root, Workers: workers, CacheDir: realTempDir(t)})
 				defer svc.Close()
 				useSettledObservationClock(svc)
-				svc.readDir = func(dir *os.File, size int) ([]os.DirEntry, error) {
-					if dir.Name() == bad {
-						return nil, fault
+				if fault == os.ErrPermission {
+					svc.openChildDir = func(dir *os.File, name string) (*os.File, error) {
+						if filepath.Join(dir.Name(), name) == bad {
+							return nil, &os.PathError{Op: "open", Path: bad, Err: fault}
+						}
+						return confined.OpenChildDirNoFollow(dir, name)
 					}
-					return dir.ReadDir(size)
+				} else {
+					svc.readDir = func(dir *os.File, size int) ([]os.DirEntry, error) {
+						if dir.Name() == bad {
+							return nil, fault
+						}
+						return dir.ReadDir(size)
+					}
 				}
 				lib, err := svc.Snapshot(ctx, SnapshotOptions{IncludeUnlisted: true})
 				if err != nil || len(lib.People) != 1 || lib.People[0].Name != "Alice" {
@@ -51,6 +61,7 @@ func TestSnapshotReadDirFailureNotPublished(t *testing.T) {
 					t.Fatalf("remote diagnostic not redacted: %+v, %v", remote, err)
 				}
 				svc.readDir = (*os.File).ReadDir
+				svc.openChildDir = confined.OpenChildDirNoFollow
 				lib, err = svc.Snapshot(ctx, SnapshotOptions{IncludeUnlisted: true})
 				if err != nil || len(lib.People) != 2 || len(lib.RootDiagnostics) != 0 {
 					t.Fatalf("recovered scan reused incomplete directory: %+v, err=%v", lib, err)
@@ -136,5 +147,62 @@ func TestSnapshotScopeFailure(t *testing.T) {
 	}
 	if _, _, _, err := cold.walkAllowedRoots(ctx, cold.opts, 0, []string{root}, nil, "", dataless.IsOnlineOnlyPath); !errors.Is(err, fault) {
 		t.Errorf("mutation walk: got %v, want setup failure", err)
+	}
+}
+
+func TestParallelScanNestedOpenFailure(t *testing.T) {
+	for _, fail := range []string{"reopen", "grandchild"} {
+		t.Run(fail, func(t *testing.T) {
+			root := realTempDir(t)
+			folder := filepath.Join(root, "Bob")
+			nested := filepath.Join(folder, "results")
+			writeFile(t, filepath.Join(root, "Alice", "a.vcf"), []byte("##fileformat=VCFv4.2\n"))
+			writeFile(t, filepath.Join(nested, "b.vcf"), []byte("##fileformat=VCFv4.2\n"))
+			svc := NewService(Options{AllowedRoots: []string{root}, Workers: 2})
+			defer svc.Close()
+			var opens atomic.Int32
+			bad := nested
+			if fail == "reopen" {
+				bad = folder
+			}
+			svc.openChildDir = func(dir *os.File, name string) (*os.File, error) {
+				if filepath.Join(dir.Name(), name) == bad && (fail == "grandchild" || opens.Add(1) == 2) {
+					return nil, syscall.EIO
+				}
+				return confined.OpenChildDirNoFollow(dir, name)
+			}
+			lib, err := svc.Snapshot(t.Context(), SnapshotOptions{IncludeUnlisted: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(lib.RootDiagnostics) != 1 || lib.RootDiagnostics[0].Root != bad || svc.cache.published != nil {
+				t.Fatalf("failed open of %s: diagnostics=%v, published=%v", bad, lib.RootDiagnostics, svc.cache.published != nil)
+			}
+		})
+	}
+}
+
+func TestLostFoundAtDriveRoot(t *testing.T) {
+	root := filepath.VolumeName(realTempDir(t)) + string(filepath.Separator)
+	if !unreadableLostFound(t.Context(), filepath.Join(root, "lost+found"), os.ErrPermission) {
+		t.Error("permission-denied lost+found at the drive root should be skipped")
+	}
+	if unreadableLostFound(t.Context(), filepath.Join(root, "Lost+Found"), os.ErrPermission) ||
+		unreadableLostFound(t.Context(), filepath.Join(root, "lost+found"), syscall.EIO) {
+		t.Error("exemption requires the literal name and a permission error")
+	}
+}
+
+func TestSkippedChildOpenDoesNotWarn(t *testing.T) {
+	for _, fault := range []error{os.ErrNotExist, confined.ErrSymlink} {
+		root := realTempDir(t)
+		writeFile(t, filepath.Join(root, "Alice", "a.vcf"), []byte("##fileformat=VCFv4.2\n"))
+		svc := NewService(Options{AllowedRoots: []string{root}})
+		defer svc.Close()
+		svc.openChildDir = func(*os.File, string) (*os.File, error) { return nil, fault }
+		lib, err := svc.Snapshot(t.Context(), SnapshotOptions{IncludeUnlisted: true})
+		if err != nil || len(lib.RootDiagnostics) != 0 {
+			t.Fatalf("unexpected warning for %v: %+v, %v", fault, lib, err)
+		}
 	}
 }
