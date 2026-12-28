@@ -110,7 +110,11 @@ def _uploaded(tag: str) -> set[str]:
         encoding="utf-8",
         check=False,
     )
-    return set(listed.stdout.split()) if listed.returncode == 0 else set()
+    if listed.returncode == 0:
+        return set(listed.stdout.split())
+    if listed.stderr.strip() == "release not found":
+        return set()
+    raise RuntimeError(f"Could not list release {tag}: {listed.stderr.strip()}")
 
 
 def _github_genomes() -> list[dict[str, Any]]:

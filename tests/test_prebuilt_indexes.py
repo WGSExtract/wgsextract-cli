@@ -1716,3 +1716,27 @@ def test_validate_sidecars_rejects_reordered_dict_contigs(
     assert not Path(f"{target_fasta}.fai").exists()
     assert not Path(f"{target_fasta}.gzi").exists()
     assert not Path(reference_dict_path(target_fasta)).exists()
+
+
+@pytest.mark.parametrize("error", ["HTTP 401: Bad credentials", "connection refused"])
+def test_uploaded_does_not_treat_lookup_errors_as_an_empty_release(
+    monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    monkeypatch.setattr(
+        builder.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a[0], 1, "", error),
+    )
+    with pytest.raises(RuntimeError, match=error):
+        builder._uploaded("reference-v1")
+
+
+def test_uploaded_accepts_a_confirmed_absent_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        builder.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a[0], 1, "", "release not found\n"),
+    )
+    assert builder._uploaded("reference-v1") == set()
