@@ -805,7 +805,7 @@ func marshalBoundedDiskCache(payload *diskScanCachePayload) ([]byte, bool) {
 	}
 	for len(data) > maxDiskCacheBytes {
 		reduced := false
-		if len(trimmed.Headers) > 1 {
+		if len(trimmed.Headers) > 0 {
 			trimmed.Headers = trimmed.Headers[:len(trimmed.Headers)/2]
 			reduced = true
 		}
@@ -910,7 +910,7 @@ func (s *Service) flushDiskCacheLocked(forceIfExists bool) error {
 	payload, seq := s.buildDiskCachePayload()
 	data, fits := marshalBoundedDiskCache(payload)
 	if !fits {
-		return nil
+		return errors.New("library disk cache exceeds size limit")
 	}
 
 	if err := confined.WriteFileAtomicInDir(dirFD, DiskCacheFilename, data, 0o600); err != nil {
