@@ -935,7 +935,7 @@ def test_repair_bam_reports_unreadable_input(tmp_path):
     source.write_bytes(b"not a bam")
     with pytest.raises(api.CommandFailed, match="broken.bam"):
         api.reads.repair(api.ReadsRepairParams(input=source))
-    assert not os.path.exists(tmp_path / "broken_repaired.bam")
+    assert not (tmp_path / "WGSEv6" / "broken_repaired.bam").exists()
 
 
 @needs_tools("samtools")
