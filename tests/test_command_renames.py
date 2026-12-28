@@ -6825,3 +6825,44 @@ def test_2836_vcf_qc_guard_rejects_former_text_references(
                 lambda *args, **kwargs: relative.encode() + b"\0",
             )
             test_2836_vcf_qc_consumers_use_task_modules()
+
+
+@pytest.mark.parametrize(
+    ("old_workflow", "workflow", "old_command", "command"),
+    [
+        ("analyze comprehensive", "workflow run", ["ref", "status"], ["ref", "status"]),
+        ("vcf chain-annotate", "annotate chain", None, None),
+        (
+            "workflow run",
+            "workflow run",
+            ["ref", "status", "--resource-build", "hg38"],
+            ["ref", "status"],
+        ),
+    ],
+)
+def test_dry_run_migrates_completed_step_in_memory(
+    tmp_path, old_workflow, workflow, old_command, command
+):
+    from wgsextract_cli.core.step_documents import step_key
+    from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
+
+    path = tmp_path / "preview.steps.json"
+    step = Step("completed", params={"command": command} if command else {})
+    with StepJournal(path, workflow, ResumePolicy()) as journal:
+        with journal.running(journal.decide(step)):
+            pass
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["workflow"] = old_workflow
+    record = doc["steps"]["completed"]
+    record["params"] = {"command": old_command} if old_command else {}
+    record["key"] = step_key(
+        old_workflow, "completed", record["version"], record["params"], record["tools"]
+    )
+    original = json.dumps(doc)
+    path.write_text(original, encoding="utf-8")
+    with StepJournal(path, workflow, ResumePolicy(dry_run=True)) as journal:
+        decision = journal.decide(step)
+        assert not decision.run, decision.reason
+    assert path.read_text(encoding="utf-8") == original
+    with StepJournal(path, workflow, ResumePolicy()) as journal:
+        assert not journal.decide(step).run

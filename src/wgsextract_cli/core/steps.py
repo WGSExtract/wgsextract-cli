@@ -359,6 +359,17 @@ class StepJournal:
             logging.warning(f"Ignoring unreadable step journal {self.path}: {error}")
             return {}
         if (
+            self.dry_run
+            and isinstance(document, dict)
+            and document.get("schema") == SCHEMA
+        ):
+            from wgsextract_cli.core._command_migration_rewrite import (
+                _rewrite_step_journal,
+            )
+            from wgsextract_cli.core.command_migration import RENAMED_COMMANDS
+
+            _rewrite_step_journal(document, RENAMED_COMMANDS)
+        if (
             not isinstance(document, dict)
             or document.get("schema") != SCHEMA
             or document.get("workflow") != self.workflow
