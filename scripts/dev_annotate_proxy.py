@@ -2168,6 +2168,10 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             should_inject = int(upstream_length) <= MAX_HTML_INJECT_BYTES
         if should_inject:
             prefix = resp.read(MAX_HTML_INJECT_BYTES + 1)
+            if upstream_length is not None and len(prefix) < int(upstream_length):
+                raise http.client.IncompleteRead(
+                    prefix, int(upstream_length) - len(prefix)
+                )
             should_inject = len(prefix) <= MAX_HTML_INJECT_BYTES
         if should_inject:
             raw_body = prefix

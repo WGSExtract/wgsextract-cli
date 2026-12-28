@@ -2015,3 +2015,28 @@ def test_large_html_relay_reads_bounded_chunks(monkeypatch, known_length):
             decoded += stream.read(size)
             assert stream.read(2) == b"\r\n"
         assert decoded == body
+
+
+def test_truncated_html_is_not_relayed_as_complete():
+    import io
+    from types import SimpleNamespace
+
+    class Response(io.BytesIO):
+        status = 200
+        reason = "OK"
+
+        def getheaders(self):
+            return [("Content-Type", "text/html"), ("Content-Length", "100")]
+
+        def getheader(self, name):
+            return dict(self.getheaders()).get(name)
+
+    handler = object.__new__(proxy.DevAnnotateHandler)
+    handler.server = SimpleNamespace(upstream=None)
+    handler.wfile = io.BytesIO()
+    handler.send_response = lambda *a: None
+    handler.send_header = lambda *a: None
+    handler.end_headers = lambda: None
+    with pytest.raises(http.client.IncompleteRead):
+        handler._relay_upstream_response("GET", None, Response(b"<html>truncated"))
+    assert handler.wfile.getvalue() == b""
