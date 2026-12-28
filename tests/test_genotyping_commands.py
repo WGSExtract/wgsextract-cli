@@ -1395,6 +1395,8 @@ def test_str_sizes_repeats_and_flags_those_outside_the_normal_range(
         "RFC1": ["CANVAS", "AR", "AAAAG", "-", "-", "-", "400", "no call", "3.0", "-"],
     }  # fmt: skip
     assert "2 of 4 disease repeats are in the normal range." in caplog.text
+    assert "Unclassified repeats: 3." in caplog.text
+    assert result.metrics["unclassified_repeats"] == 3
     assert (
         "HTT (Huntington disease, AD): CAG 19/42 [CI 19-19/39-45] pathogenic"
         in caplog.text

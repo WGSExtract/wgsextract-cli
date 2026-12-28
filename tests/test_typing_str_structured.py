@@ -490,7 +490,7 @@ def test_1286_expansionhunter_uses_selected_catalog_and_preserves_alleles(
     rows = [
         {"LocusId": "HTT", "VariantId": ["HTT", "HTT_CCG"],
          "ReferenceRegion": ["chr4:3074876-3074933", "chr4:3074939-3074966"],
-         "LocusStructure": "(CAG)*CAACAG(CCG)*"},
+         "LocusStructure": "(AGC)*CAACAG(CCG)*"},
         {"LocusId": "DIP2B"},
         {"LocusId": "FMR1"},
         {"LocusId": "DMPK", "LocusStructure": "(CTG)*"},
@@ -539,7 +539,8 @@ pathlib.Path(prefix + ".vcf").write_text("##fileformat=VCFv4.2\\n")
     assert tsv != original_tsv
     assert original_tsv.read_text(encoding="utf-8") == original_contents
     assert Path(original_manifest["manifest"]).is_file()
-    assert native["Catalog"] == [rows[0], rows[2], rows[3], rows[4]]
+    canonical_htt = {**rows[0], "LocusStructure": "(CAG)*CAACAG(CCG)*"}
+    assert native["Catalog"] == [canonical_htt, rows[2], rows[3], rows[4]]
     alleles = {row["locus"]: row for row in tsv_manifest["details"]["repeat_calls"]}
     assert alleles["HTT"]["allele_1"] == 19 and alleles["HTT"]["allele_2"] == 42
     assert (alleles["HTT"]["ci_2_low"], alleles["HTT"]["ci_2_high"]) == (39, 45)
@@ -559,7 +560,7 @@ pathlib.Path(prefix + ".vcf").write_text("##fileformat=VCFv4.2\\n")
         (report_dir / "s_personal_report.json").read_text(encoding="utf-8")
     )
     section = report["sections"]["repeat_expansions"]
-    assert "1 flagged, 0 unconfirmed, 1 normal" in section["summary"]
+    assert "1 flagged, 0 unconfirmed, 1 normal, 1 unclassified" in section["summary"]
     [finding] = section["findings"]
     assert finding["label"] == "HTT (flagged)"
     assert "19/42 repeat units" in finding["value"]

@@ -232,6 +232,60 @@ pathlib.Path({str(received)!r}).write_bytes(pathlib.Path(opt("--variant-catalog"
     assert result.metrics["effective_sex"] == (sex or "unknown")
 
 
+@pytest.mark.parametrize("caller", ["expansionhunter", "strkit"])
+def test_issue_3151_verified_motifs_reach_caller_in_reference_phase_and_strand(
+    tmp_path, eh, monkeypatch, caller
+):
+    catalog = tmp_path / "custom.json"
+    rows = [
+        {"LocusId": "myHTT", "ReferenceRegion": "chr4:3074876-3074933",
+         "LocusStructure": "(AGC)*", "VariantType": "Repeat"},
+        {"LocusId": "myFXN", "ReferenceRegion": "chr9:69037286-69037304",
+         "LocusStructure": "(TTC)*", "VariantType": "Repeat"},
+        {"LocusId": "HTT", "ReferenceRegion": "chr1:3074876-3074933",
+         "LocusStructure": "(AGC)*", "VariantType": "Repeat"},
+    ]  # fmt: skip
+    catalog.write_text(json.dumps(rows), encoding="utf-8")
+    received = tmp_path / "received"
+    tool, option = (
+        ("ExpansionHunter", "--variant-catalog")
+        if caller == "expansionhunter"
+        else ("strkit", "--loci")
+    )
+    script = f"""
+pathlib.Path({str(received)!r}).write_bytes(pathlib.Path(opt({option!r})).read_bytes())
+if "--output-prefix" in sys.argv:
+    prefix = opt("--output-prefix")
+    report, vcf = prefix + ".json", prefix + ".vcf"
+else:
+    report, vcf = opt("--json"), opt("--vcf")
+pathlib.Path(report).write_text("{{}}")
+pathlib.Path(vcf).write_text("##fileformat=VCFv4.2\\n")
+"""
+    fake_tools(monkeypatch, tmp_path, {tool: script})
+    sample = bam(
+        tmp_path / "s.bam",
+        pair("p", "chr1", 1000),
+        contigs={**HG38, "chr4": 190214555, "chr9": 138394717},
+    )
+    result = _run(Path(sample), eh.ref, catalog, tmp_path / "out", caller=caller)
+    assert json.loads(catalog.read_text(encoding="utf-8")) == rows
+    text = received.read_text(encoding="utf-8")
+    if caller == "expansionhunter":
+        assert [row["LocusStructure"] for row in json.loads(text)] == [
+            "(CAG)*",
+            "(GAA)*",
+            "(AGC)*",
+        ]
+    else:
+        assert text.splitlines() == [
+            "chr4\t3074876\t3074933\tID=myHTT;MOTIF=CAG",
+            "chr9\t69037286\t69037304\tID=myFXN;MOTIF=GAA",
+            "chr1\t3074876\t3074933\tID=HTT;MOTIF=AGC",
+        ]
+    assert result.metrics["unclassified_repeats"] == 0  # Exclude unsized repeats.
+
+
 @pytest.mark.parametrize("source", ["json", "longtr", "native_strkit"])
 def test_1888_strkit_gets_sorted_catalog_and_independent_x_ploidy(
     tmp_path, eh, monkeypatch, source
@@ -500,6 +554,19 @@ def test_custom_rfc1_uses_the_verified_motif_and_keeps_the_length_caveat(
     call = RepeatCall("alias", motif, f"{chrom}:39348424-39348479", (9, 500), None, 30)
     [row], _ = repeats._summary_rows([call], custom_build="hg38")
     assert row["status"] == status
+
+
+@needs_longtr
+def test_custom_longtr_rotated_htt_uses_the_reference_motif(tmp_path, ref, catalog):
+    catalog.write_text(CATALOG_ROW.replace("CAG", "AGC"), encoding="utf-8")
+    reads = [_read(f"n{i}", 35) for i in range(15)]
+    result = _run(_sample(tmp_path, reads), ref, catalog, tmp_path / "out")
+    [row] = result.details["repeat_calls"]
+    assert (row["repeat_unit"], row["genotype"], row["status"]) == (
+        "CAG",
+        "35/35",
+        "intermediate",
+    )
 
 
 @needs_longtr

@@ -1050,8 +1050,10 @@ wgsextract health repeats --input sample.cram --ref hs38.fa.gz
   locus. LongTR takes the ID from column 5 and STRkit from the `ID=` attribute
   in column 4. Any unknown ID is an error. Targeted runs add a hash of the
   selected IDs to the `.str` prefix, so they don't replace full-catalog
-  results. Custom loci without disease thresholds are still reported, with no
-  assigned disease range.
+  results. A custom repeat gets a disease classification under any ID if its
+  build, chromosome, interval and motif match a bundled disease repeat.
+  Other measured sizes are marked `unclassified`, not `normal`. See the
+  [matching rules](str-catalogs.md#when-a-repeat-gets-a-disease-classification).
 - `--catalog FILE` accepts [portable custom repeat catalogs](str-catalogs.md)
   across both read types.
 - The bundled catalog (`commands/health/str_catalog/`, rebuilt by

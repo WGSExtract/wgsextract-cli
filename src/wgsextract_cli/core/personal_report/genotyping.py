@@ -366,6 +366,9 @@ def repeat_expansions(ctx: _Context) -> ReportSectionDocument:
         for metric, label in counts
         for count in [source.metrics.get(metric)]
     )
+    unclassified = source.metrics.get("unclassified_repeats")
+    if isinstance(unclassified, int):
+        summary += f", {unclassified} unclassified"
     loci = source.details.get("requested_loci")
     targeted = (
         f"; targeted: {', '.join(map(str, loci))}"

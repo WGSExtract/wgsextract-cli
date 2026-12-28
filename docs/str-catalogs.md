@@ -37,10 +37,10 @@ callers, set `--catalog-format longtr` or `--catalog-format strkit`.
 ExpansionHunter requires the flag for ambiguous BED rows. Unambiguous
 alternatives are a named LongTR locus such as `my_repeat` or STRkit's
 `MOTIF=` attribute.
-Conversion preserves the interval, motif and ID in a temporary native
-catalog; it never edits your file. Caller-specific features such as compound
-graphs, off-target regions and multiple BED motifs remain usable in their
-native caller but cannot be converted.
+Conversion preserves the interval and ID. It never edits your file.
+Caller-specific features such as compound graphs, off-target regions and
+multiple BED motifs remain usable in their native caller but cannot be
+converted.
 
 ## When a repeat gets a disease classification
 
@@ -64,10 +64,16 @@ list the versions of ExpansionHunter and STRchive used to build it.
   match. Every motif in a LongTR list must match a known motif for that
   repeat. Ambiguity codes match the catalog's codes, not arbitrary bases.
 
+Before sizing a match, `health repeats` gives the caller the bundled motif
+on the reference strand, starting at the first base of the repeat. For
+example, it sends `CAG` for `AGC` at HTT and `GAA` for `TTC` at FXN.
+Otherwise the caller can count the wrong number of repeats.
+
 If the repeat does not match or has no disease thresholds, the result shows
 its measured sizes and `unclassified`. It does not count as normal or as
 outside the normal range. If the caller could not size it, the status remains
-`no call`.
+`no call`. The log and personal report count unclassified repeats separately
+and exclude no calls from that count.
 
 ## X chromosome copy count
 

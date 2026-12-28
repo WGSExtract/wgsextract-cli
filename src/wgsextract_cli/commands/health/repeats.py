@@ -50,6 +50,7 @@ from .portable_catalog import (
     CustomCatalog,
     EHRow,
     bed_locus,
+    bed_motif,
     check_loci,
     eh_has_y,
     eh_variant_ids,
@@ -126,8 +127,14 @@ _IUPAC_UNITS = {"PHOX2B": ("GCN",), "RFC1": ("AARRG", "MMRRG")}
 _COMPLEMENT = str.maketrans("ACGTRYSWKMBDHVN", "TGCAYRSWMKVHDBN")
 
 
+@dataclass(frozen=True)
+class _VerifiedRepeat:
+    threshold: Threshold
+    motifs: dict[str, str]  # Alias to reference-strand unit at the tract start.
+
+
 @cache
-def _verified_repeats(build: str) -> dict[str, tuple[str, set[str]]]:
+def _verified_repeats(build: str) -> dict[str, _VerifiedRepeat]:
     """Index the exact tracts counted by THRESHOLDS, independent of caller IDs."""
     catalog = long_read_repeats.CATALOG.joinpath(f"{build}.longtr.bed")
     verified = {}
@@ -137,27 +144,81 @@ def _verified_repeats(build: str) -> dict[str, tuple[str, set[str]]]:
         chrom, start, end, motifs, name = line.split("\t")
         if name not in THRESHOLDS:
             continue
-        units: set[str] = set()
+        units: dict[str, str] = {}
         for motif in (*motifs.split(","), *_IUPAC_UNITS.get(name, ())):
             for strand in (motif, motif[::-1].translate(_COMPLEMENT)):
-                units.update(strand[i:] + strand[:i] for i in range(len(strand)))
+                for i in range(len(strand)):
+                    units[strand[i:] + strand[:i]] = motif
         # LongTR starts are one-based. A partial overlap can change the count.
         region = f"{strip_chr_prefix(chrom)}:{int(start) - 1}-{end}"
-        verified[region] = (name, units)
+        verified[region] = _VerifiedRepeat(THRESHOLDS[name], units)
     return verified
 
 
-def _custom_threshold(call: RepeatCall, build: str) -> Threshold | None:
-    chrom, _, span = call.region.partition(":")
+def _verified_locus(region: str, build: str) -> _VerifiedRepeat | None:
+    chrom, _, span = region.partition(":")
     if accession_builds([chrom]) - {build}:
         return None
-    match = _verified_repeats(build).get(f"{strip_chr_prefix(chrom)}:{span}")
+    return _verified_repeats(build).get(f"{strip_chr_prefix(chrom)}:{span}")
+
+
+def _canonical_motif(region: str, motif: str, build: str) -> str:
+    # The callers can count a different number of repeats if the motif does
+    # not tile the reference tract from its first base, even for a rotation.
+    match = _verified_locus(region, build)
+    return match.motifs.get(motif.upper(), motif) if match else motif
+
+
+def _canonical_eh_row(row: EHRow, build: str) -> EHRow:
+    structure = row.get("LocusStructure")
+    if not isinstance(structure, str):
+        return row
+    regions = row.get("ReferenceRegion")
+    regions = regions if isinstance(regions, list) else [regions]
+    groups = list(re.finditer(r"\(([^)]+)\)([*+]?)", structure))
+    if len(groups) != len(regions):
+        return row
+    # Replace only repeat units, preserving compound graphs and their linkers.
+    for group, region in zip(reversed(groups), reversed(regions), strict=True):
+        if not group[2]:
+            continue
+        motif = _canonical_motif(str(region), group[1], build)
+        structure = structure[: group.start(1)] + motif + structure[group.end(1) :]
+    return {**row, "LocusStructure": structure}
+
+
+def _canonical_bed_row(row: str, caller: str, build: str) -> str:
+    fields = row.split("\t")
+    chrom, start, end = fields[:3]
+    region = f"{chrom}:{int(start) - (caller == 'longtr')}-{end}"
+    if caller == "longtr":
+        motifs = fields[3].split(",")
+        match = _verified_locus(region, build)
+        if match and all(m.upper() in match.motifs for m in motifs):
+            fields[3] = ",".join(match.motifs[m.upper()] for m in motifs)
+    else:
+        motif = bed_motif(row, caller)
+        canonical = _canonical_motif(region, motif, build)
+        if canonical != motif:
+            fields[-1] = (
+                canonical
+                if fields[-1] == motif
+                else re.sub(
+                    r"(?i)(^|;)(\s*MOTIF\s*=\s*)[^;]+", rf"\1\2{canonical}", fields[-1]
+                )
+            )
+    return "\t".join(fields)
+
+
+def _custom_threshold(call: RepeatCall, build: str) -> Threshold | None:
+    match = _verified_locus(call.region, build)
     if not match:
         return None
-    name, units = match
-    if any(m.upper() not in units for m in (call.repeat_unit, *call.catalog_motifs)):
+    if any(
+        m.upper() not in match.motifs for m in (call.repeat_unit, *call.catalog_motifs)
+    ):
         return None
-    return THRESHOLDS[name]
+    return match.threshold
 
 
 def parse_expansionhunter(json_path: str) -> list[RepeatCall]:
@@ -689,7 +750,11 @@ def run_str(params: HealthRepeatsParams, *, debug: bool = False) -> None:
     prepared = custom.prepare(aln.lengths, caller, requested) if custom else None
     if caller == "expansionhunter":
         catalog_path = catalog_input or _catalog(aln)
-        selected = prepared.eh if prepared else []
+        selected = (
+            [_canonical_eh_row(row, aln.build) for row in prepared.eh]
+            if prepared
+            else []
+        )
         write_catalog = custom is not None and selected != custom.json_rows
         if not custom and requested:
             catalog = read_eh_catalog(catalog_path)
@@ -722,7 +787,11 @@ def run_str(params: HealthRepeatsParams, *, debug: bool = False) -> None:
                 by_id.setdefault(row.variant_id, row)
             calls = list(by_id.values())
     else:
-        rows = prepared.bed if prepared else long_read_repeats.catalog_rows(aln, caller)
+        rows = (
+            [_canonical_bed_row(row, caller, aln.build) for row in prepared.bed]
+            if prepared
+            else long_read_repeats.catalog_rows(aln, caller)
+        )
         if not custom and requested:
             ids = [bed_locus(row, caller) for row in rows]
             check_loci(requested, set(ids))
@@ -779,9 +848,17 @@ def run_str(params: HealthRepeatsParams, *, debug: bool = False) -> None:
     uncertain = sum(w[0] == "repeat_unconfirmed" for w in warnings)
     non_normal = {locus for code, locus, _ in warnings if code != "repeat_unavailable"}
     normal = len(classified - non_normal)
-    logging.info(
+    summary_line = (
         f"{normal} of {len(classified)} disease repeats are in the normal range."
     )
+    if custom:
+        unclassified = sum(
+            row["pathogenic_min"] is None and row["allele_1"] is not None
+            for row in records
+        )
+        result.add_metrics(unclassified_repeats=unclassified)
+        summary_line += f" Unclassified repeats: {unclassified}."
+    logging.info(summary_line)
     result.add_output(summary, "repeat_summary")
     result.set_details({"repeat_calls": records, "requested_loci": sorted(requested)})
     result.add_metrics(
