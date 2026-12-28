@@ -251,6 +251,8 @@ class CommandResult:
     def __post_init__(self) -> None:
         self.failure_artifact: ArtifactProblem | None = None
         self._lock = threading.Lock()
+        self._sample_reported: set[tuple[str, str, str]] = set()
+        self._sample_checked: set[tuple[str, str, str]] = set()
         self._tools: set[str] = set()
         self._tool_versions: dict[str, str] = {}
         self._manifest_stem: Path | None = None

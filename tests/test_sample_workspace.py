@@ -684,3 +684,26 @@ def test_library_facts_genome_vcf_only_and_external_bam(tmp_path: Path):
     assert details["overrides"]["sex"] == "Female"
     assert (ext_entry / WORKSPACE_FILE).is_file()
     assert not (ext_dir / WORKSPACE_FILE).exists()
+
+
+def test_sample_diagnostics_are_scoped_to_result_and_workspace(tmp_path, caplog):
+    from wgsextract_cli.core import sample_context
+    from wgsextract_cli.core.results import CommandResult, collecting
+
+    files = []
+    for folder in (tmp_path / "first", tmp_path / "second"):
+        folder.mkdir()
+        file = folder / "sample.bam"
+        file.write_bytes(b"reads")
+        SampleWorkspace(folder).set_overrides({"sex": "Male"}, file)
+        files.append(file)
+    caplog.set_level("INFO")
+    for _ in range(2):
+        result = CommandResult(command="inspect")
+        with collecting(result):
+            for file in files:
+                for _ in range(2):
+                    sample_context.known("sex", file)
+                    sample_context.check_override("sex", file, "Female")
+        assert len(result.warnings) == 2
+    assert sum("Sex: Male" in record.message for record in caplog.records) == 4
