@@ -147,3 +147,39 @@ test("#3159: first volume may be named Constructor but duplicates still fail", (
   custom.genomes = ["constructor", 100, "/mnt/data", 200];
   assert.equal(mock.handle("POST", "/v1/mock/machine", { profile: "custom", custom }).status, 400);
 });
+
+test("#3159: local default index label and installed flags agree with planned bwa outputs", () => {
+  const { mock } = createMockServer();
+  const reply = mock.handle("POST", "/v1/ops/ref/index", { ref: "/data/hs38.fa.gz", download: false });
+  assert.equal(reply.status, 202);
+  const plan = mock.doc().jobs.find((job) => job.id === reply.body.id).plan;
+  assert.equal(plan.label, "Build bwa’s index for hs38");
+  assert.ok(!plan.flags.includes("mem2-hs38"));
+});
+
+test("#3159: pet aligned reads remain library outputs", () => {
+  const { mock } = createMockServer();
+  for (const species of ["dog", "cat"]) {
+    const reply = mock.handle("POST", "/v1/ops/reads/align", { r1: "/data/pet_R1.fastq.gz", species });
+    assert.equal(reply.status, 202);
+    const plan = mock.doc().jobs.find((job) => job.id === reply.body.id).plan;
+    assert.equal(plan.outputs.find((output) => output.kind === "bam").library, true);
+  }
+});
+
+test("#3159: gtex chain plans its summary or pairs TSV", () => {
+  const { mock } = createMockServer();
+  for (const pairs of [null, "Whole_Blood"]) {
+    const reply = mock.handle("POST", "/v1/ops/annotate/chain", {
+      input: "/data/sample.vcf.gz",
+      annotations: "gtex",
+      pairs,
+    });
+    assert.equal(reply.status, 202);
+    assert.ok(
+      reply.body.ui.outputs.some((output) =>
+        output.path.endsWith(pairs ? "/chain_gtex_eqtl_pairs.tsv" : "/chain_gtex_eqtl.tsv")
+      )
+    );
+  }
+});
