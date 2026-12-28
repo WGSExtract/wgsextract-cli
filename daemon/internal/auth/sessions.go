@@ -858,6 +858,9 @@ func (s *SessionStore) persistLastSeen(target, id string, seenAt time.Time) {
 		if !exists {
 			return nil
 		}
+		if persisted, err := time.Parse(time.RFC3339Nano, sess.LastSeenAt); err == nil && !seenAt.After(persisted) {
+			return nil
+		}
 		sess.LastSeenAt = seenAt.Format(time.RFC3339Nano)
 		sess.lastPersistedSeen = seenAt
 		flushed := s.pendingRevocationIDsLocked(canonical)

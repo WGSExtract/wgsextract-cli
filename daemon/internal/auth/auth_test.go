@@ -726,3 +726,20 @@ func TestSessionOrderingWithinSecond(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionDelayedLastSeenDoesNotMoveBackwards(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	store := NewSessionStore(SessionStoreOptions{StorePath: func() string { return path }})
+	sess, _, err := store.CreateSession(PasswordFingerprint("hash-v1"), "browser")
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().UTC().Add(time.Second)
+	store.persistLastSeen(path, sess.ID, later)
+	other := NewSessionStore(SessionStoreOptions{StorePath: func() string { return path }})
+	other.persistLastSeen(path, sess.ID, later.Add(-time.Millisecond))
+	listed := store.ListSessions(PasswordFingerprint("hash-v1"))
+	if len(listed) != 1 || listed[0].LastSeenAt != later.Format(time.RFC3339Nano) {
+		t.Fatalf("last seen moved backwards: %+v", listed)
+	}
+}
