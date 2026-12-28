@@ -21,6 +21,7 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.output_checks import _first_line_or_none
 from wgsextract_cli.core.output_location import reports_dir_for
 from wgsextract_cli.core.paths import absolute_path, append_suffix, expand_path
 from wgsextract_cli.core.ref_library.assets import (
@@ -36,6 +37,7 @@ from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
     get_resource_defaults,
+    popen,
     run_command,
 )
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed, verify_paths_exist
@@ -357,12 +359,16 @@ def _run_granite_with_diploid_fallback(
                 str(vcf_path),
             ]
         )
-        check = run_command(
+        probe = popen(
             ["bcftools", "view", "-H", str(diploid_vcf)],
-            capture_output=True,
-            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
         )
-        if not (check.stdout or "").strip():
+        found = _first_line_or_none(probe)
+        if found is None:
+            raise WGSExtractError(f"bcftools could not read {diploid_vcf}.")
+        if not found:
             raise WGSExtractError(
                 f"{vcf_path.name} contains only haploid genotypes (such as chrM or chrY); "
                 "granite qcVCF requires diploid genotypes (e.g. an autosomal or whole-genome VCF)."

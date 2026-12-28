@@ -676,6 +676,27 @@ def test_granite_rejects_unusable_report(tmp_path, payload):
         vcf_tools._summarize_granite_json(report)
 
 
+@needs_tools("bcftools")
+def test_granite_failed_diploid_probe_is_not_all_haploid(tmp_path, monkeypatch):
+    original = vcf_tools.run_command
+
+    def run(cmd, **kwargs):
+        if cmd[0] == "granite":
+            return subprocess.CompletedProcess(
+                cmd, 1, "", "not enough values to unpack: GT.split"
+            )
+        if "-e" in cmd:
+            # The filtered file disappeared before the probe.
+            return subprocess.CompletedProcess(cmd, 0)
+        return original(cmd, **kwargs)
+
+    monkeypatch.setattr(vcf_tools, "run_command", run)
+    with pytest.raises(WGSExtractError, match="bcftools"):
+        vcf_tools._run_granite_with_diploid_fallback(
+            ["granite"], tmp_path / "input.vcf", tmp_path / "report.json", str(tmp_path)
+        )
+
+
 def test_variantqc_input_falls_back_only_when_tabix_fails(tmp_path, monkeypatch):
     """A VCF that changed while it was indexed stops VariantQC (an old TBI
     could pass as fresh); a tabix run that failed falls back to a copy."""
