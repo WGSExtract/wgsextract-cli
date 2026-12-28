@@ -210,12 +210,15 @@
         error = text.addUnlisted;
       } else if (action.kind === "new_person") {
         const code = reason instanceof LibraryError ? reason.code : undefined;
-        stale = code === "library_changed";
-        error = stale
-          ? text.libraryChanged
-          : code === "library_read_only"
-            ? message("next.library.personCreate.readOnly")
-            : message("next.library.personCreate.failed");
+        stale = code === "library_changed" || code === "library_saved_refresh_required";
+        error =
+          code === "library_saved_refresh_required"
+            ? text.librarySavedRefreshRequired
+            : stale
+              ? text.libraryChanged
+              : code === "library_read_only"
+                ? message("next.library.personCreate.readOnly")
+                : message("next.library.personCreate.failed");
       } else {
         const mapped = removeOutputsErrorMessage(reason);
         if (removing && reason instanceof LibraryError && reason.deleted?.length) {

@@ -336,7 +336,7 @@ def _library_paths(
         summary: str,
         payload: str,
         pattern: str | None = None,
-        result_schema: str = "LibraryRevision",
+        result_schema: str = "LibraryMutationResult",
     ) -> dict[str, Any]:
         entry: dict[str, Any] = {
             "operationId": operation,

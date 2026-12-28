@@ -104,6 +104,7 @@ type LibraryDeepScan struct {
 
 // LibraryImportResult is the LibraryImportResult response schema definition.
 type LibraryImportResult struct {
-	Imported []jobs.LibraryImportItem `json:"imported"`
-	Version  string                   `json:"version"`
+	Imported        []jobs.LibraryImportItem `json:"imported"`
+	RefreshRequired bool                     `json:"refresh_required,omitempty"`
+	Version         string                   `json:"version"`
 }

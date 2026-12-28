@@ -812,7 +812,7 @@ aren't needed or accepted.
 To register an existing file, send its `root`, `path` and `file_version` from
 the directory listing with a library `version` and exactly one of `person_id`
 (from `GET /v1/library`) or `name` (to create a new person). The response contains
-`person_id`, `file_id`, and the resulting library `version`. Use that version
+`person_id`, `file_id`, and a library `version`. Unless `refresh_required` is true, use that version
 for the next file in the same reviewed selection. Do not fetch a newer version
 and continue automatically if the server reports a conflict. An exact replay
 of a receipt saved by an older server may omit `version`.
@@ -831,7 +831,9 @@ another client has made an edit or the scan has changed, the server refuses
 the request (409 `library_changed`). Refresh the inventory and review the
 change again; don't resubmit with a new version automatically. An exact
 retry of the latest successful registration can recover its receipt
-without making another edit.
+without making another edit, if its replay receipt was persisted. A registration
+with `refresh_required: true` may have no replay receipt; refresh instead of
+retrying it (a retry can return 409 `library_changed`).
 
 The display limit doesn't prevent registration or reassignment. For incomplete
 lists, the server checks for additional person catalogs, including nested
@@ -884,9 +886,36 @@ must appear in the regular scan for the server to update it.
   entry. A replaced file doesn't inherit the previous manual assignment, and
   restoring a file doesn't change future automatic grouping.
 
-Person and visibility edits return the resulting `{version}`, which can also
-be used for an immediate undo of unlisting. These operations only write the
-server's private registry, not the genome folders, and make no network calls.
+Library mutations, including direct output deletion and folder-scan import,
+return `refresh_required: true` when the write completed but the following
+inventory refresh or cache invalidation failed. Direct output deletion also
+returns this saved result if the subsequent registry cleanup fails: the files
+are already deleted even though metadata cleanup could not finish. Committed details (`deleted`,
+`imported`, person and file IDs as applicable) are retained. The required
+`version` field then contains the **stale pre-commit inventory version**, not
+proof of a fresh scan or a version for another write. Do not replay the saved
+mutation or use this receipt for undo: refresh the inventory and review it.
+Following guarded edits and deletes reject that stale version with 409
+`library_changed`.
+
+Folder imports compare the requested version before reserving a new guarded
+registry revision and starting their callback, including merges invisible in a
+truncated inventory. A stale request returns 409 `library_changed` without
+changing the registry or its saved registration receipt. Once the version is
+accepted and reserved, a callback failure also consumes that reviewed version;
+refresh before trying again. If the registry reservation fails, no import
+callback runs and the request fails rather
+than claiming a saved result. All shipped native server modes configure a registry
+(explicitly, or under the workspace/app-support directory); constructing a native
+library service without one is unsupported for edits, including imports.
+
+If a newer inventory refresh replaces a pending one, the app waits for the newer
+result rather than displaying a failed-refresh notice for the replaced read.
+An actual failed refresh keeps the saved notice and Refresh library button.
+
+Otherwise, person and visibility edits return the resulting `{version}`, which
+can also be used for an immediate undo of unlisting. Edits can write the private
+registry and person catalogs; these operations make no network calls.
 
 `GET /v1/disks` returns one entry per filesystem containing an allowed
 folder. `id` and `name` use the first allowed path on that filesystem.

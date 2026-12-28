@@ -105,6 +105,8 @@ function createFixture({ people = [], onLibraryGet, onQuickScan, onDeepScan } = 
     conflicts: 0,
     importRefusals: [],
     importedItems: [],
+    refreshRequired: false,
+    libraryFailures: 0,
     truncated: false,
     race: undefined,
     raceHeld: false,
@@ -139,6 +141,10 @@ async function handleFixtureRequest(fixture, request, response) {
   if (request.method === "GET" && url.pathname === "/v1/") return send(200, { name: "wgsextract", version: "fixture" });
   if (request.method === "GET" && url.pathname === "/v1/library") {
     onLibraryGet?.();
+    if (state.libraryFailures > 0) {
+      state.libraryFailures--;
+      return send(500, { error: { code: "internal" } });
+    }
     return send(200, { people, unassigned: [], unlisted: [], truncated: state.truncated, version: version() });
   }
   if (request.method === "GET" && url.pathname === "/v1/disks") return send(200, { disks: [] });
@@ -247,7 +253,11 @@ async function handleFixtureRequest(fixture, request, response) {
           })),
         });
     }
-    return send(200, { version: version(), imported: state.importedItems });
+    return send(200, {
+      version: state.refreshRequired ? data.version : version(),
+      imported: state.importedItems,
+      refresh_required: state.refreshRequired,
+    });
   }
   if (request.method === "POST" && url.pathname === "/v1/library/people") {
     if (data.version !== version()) return send(409, { error: { code: "library_changed" } });
@@ -678,6 +688,41 @@ test("#2251: a library refresh while a folder scan is pending blocks import unti
   assert.equal(state.imports[1].version, state.scanVersions.at(-1));
 });
 
+for (const refreshRequired of [true, false]) {
+  test(`#3171: saved folder import keeps retrying reads (refresh_required=${refreshRequired})`, async (t) => {
+    const fixture = await startFixtureServer(t);
+    const { state } = fixture;
+    state.refreshRequired = refreshRequired;
+    state.importedItems = [{ id: "a".repeat(64), name: "Saved", created: true, added: ["/data/family/alice.bam"] }];
+    const page = await openScan(t, fixture);
+    if (!refreshRequired) state.libraryFailures = 1;
+    await page.getByRole("button", { name: "Import selected (1)" }).click();
+    await page
+      .getByText(
+        "Your change was saved, but the library could not be refreshed. Refresh the library; do not submit the change again."
+      )
+      .waitFor();
+    await page.getByText("Imported 1 file(s) into the library.").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Import selected (1)" }).count(), 0);
+    state.libraryFailures = 1;
+    const failedRefresh = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/v1/library" && response.status() === 500
+    );
+    await page.getByRole("button", { name: "Refresh library", exact: true }).click();
+    await failedRefresh;
+    await page.waitForFunction(() => !document.querySelector(".scan-done button")?.disabled);
+    assert.equal(await page.getByRole("button", { name: "Refresh library", exact: true }).count(), 1);
+    await page
+      .getByText(
+        "Your change was saved, but the library could not be refreshed. Refresh the library; do not submit the change again."
+      )
+      .waitFor();
+    await page.getByRole("button", { name: "Refresh library", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh library", exact: true }).waitFor({ state: "hidden" });
+    assert.equal(state.imports.length, 1);
+  });
+}
+
 test("#2309: an import refused as stale scans again instead of resending its decisions", async (t) => {
   const fixture = await startFixtureServer(t);
   const { state } = fixture;
@@ -1100,5 +1145,60 @@ for (const incomplete of [true, false]) {
         0
       );
     }
+  });
+}
+
+for (const supersededStatus of [200, 500]) {
+  test(`#3171: a superseded saved-import refresh waits for the newer job refresh (${supersededStatus})`, async (t) => {
+    const fixture = await startFixtureServer(t);
+    fixture.state.refreshRequired = true;
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+    const job = { id: "import-refresh-3171", op: "file/info", status: "running", created: "2026-01-01T00:00:00Z" };
+    await page.route("**/v1/jobs?detail=1*", (route) => route.fulfill({ json: { complete: true, jobs: [job] } }));
+    await page.goto(`${fixture.previewUrl}/next/add`);
+    await page.getByRole("button", { name: "Scan a folder" }).click();
+    await page.getByLabel("Results folder").fill("/data/family");
+    await page.getByRole("button", { name: "Scan folder" }).click();
+    await page.getByRole("button", { name: "Import selected (1)" }).click();
+    const refresh = page.getByRole("button", { name: "Refresh library", exact: true });
+    await refresh.waitFor();
+    const firstStarted = Promise.withResolvers();
+    const firstRelease = Promise.withResolvers();
+    const newerStarted = Promise.withResolvers();
+    const newerRelease = Promise.withResolvers();
+    t.after(() => {
+      firstRelease.resolve();
+      newerRelease.resolve();
+    });
+    let reads = 0;
+    const refreshedName = "Latest inventory";
+    await page.route("**/v1/library?*", async (route) => {
+      const first = ++reads === 1;
+      (first ? firstStarted : newerStarted).resolve();
+      await (first ? firstRelease : newerRelease).promise;
+      await route.fulfill({
+        status: first ? supersededStatus : 200,
+        json: {
+          version: (first ? "a" : "b").repeat(64),
+          people: first ? [] : [{ id: "c".repeat(32), name: refreshedName, files: [] }],
+          unassigned: [],
+          unlisted: [],
+          truncated: false,
+        },
+      });
+    });
+    await refresh.click();
+    await firstStarted.promise;
+    job.status = "succeeded";
+    await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
+    await newerStarted.promise;
+    const oldResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/v1/library");
+    firstRelease.resolve();
+    await (await oldResponse).finished();
+    newerRelease.resolve();
+    await page.locator(".scan-done").getByRole("link", { name: refreshedName, exact: true }).waitFor();
+    assert.equal(await refresh.count(), 0);
+    assert.equal(fixture.state.imports.length, 1);
   });
 }

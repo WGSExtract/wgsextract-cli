@@ -595,14 +595,15 @@ type ExternalMutationContext struct {
 // with all native library mutations, snapshots, and root-policy revocations.
 func (s *Service) RunExternalMutation(
 	ctx context.Context,
+	expectedVersion string,
 	snapOpts SnapshotOptions,
 	fn func(mctx ExternalMutationContext) error,
-) (string, error) {
+) (*LibraryRevision, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
 	s.policyMu.RLock()
 	defer s.policyMu.RUnlock()
@@ -610,16 +611,24 @@ func (s *Service) RunExternalMutation(
 	defer s.scanMu.Unlock()
 
 	if s.StateDirInAllowedRoots() {
-		return "", &APIError{
+		return nil, &APIError{
 			Status:  403,
 			Code:    "library_read_only",
 			Message: "Library edits need state outside the genome folders.",
 		}
 	}
 
-	full, _, _, _, opts, _, _, err := s.loadFullSnapshotLocked(ctx, snapOpts, nil)
+	opts, _ := s.snapshotConfigWithGen()
+	if strings.TrimSpace(opts.RegistryPath) == "" {
+		return nil, errLibraryReadOnly("Library imports require a configured library state path.")
+	}
+	inv, err := s.scanForMutationLocked(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	full, opts := inv.lib, inv.opts
+	if expectedVersion != full.Version {
+		return nil, errLibraryChanged("")
 	}
 	browse := opts.BrowseRoots
 	if browse == nil {
@@ -632,17 +641,27 @@ func (s *Service) RunExternalMutation(
 		MyGenomesRoot: opts.MyGenomesRoot,
 		RegistryPath:  opts.RegistryPath,
 	}
+	// Reserve the guard before invoking code that can commit an invisible merge
+	// or cancel its context. A failed callback consumes this version too: no
+	// post-commit failure may leave the reviewed token usable for another write.
+	inv.reg.Registration = nil
+	inv.reg.Revision = newHexToken16()
+	if err := inv.writeRegistry(ctx); err != nil {
+		_ = s.invalidateCacheDurable()
+		return nil, err
+	}
 	if err := fn(mctx); err != nil {
-		return "", err
+		_ = s.invalidateCacheDurable()
+		return nil, err
 	}
 	if ierr := s.invalidateCacheDurable(); ierr != nil {
-		return "", ierr
+		return &LibraryRevision{Version: full.Version, RefreshRequired: true}, nil
 	}
 	fresh, _, _, _, _, _, _, ferr := s.loadFullSnapshotLocked(ctx, snapOpts, nil)
 	if ferr != nil {
-		return "", ferr
+		return &LibraryRevision{Version: full.Version, RefreshRequired: true}, nil
 	}
-	return fresh.Version, nil
+	return &LibraryRevision{Version: fresh.Version}, nil
 }
 
 // ResolvedFile describes a library file's private host location and metadata after
