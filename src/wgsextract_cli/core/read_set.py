@@ -3,7 +3,8 @@
 Adapters supply a family key retaining sample/run/lane/chunk tokens, folder
 identity, recognised read-file extension and optional same-file identity. Paths keep their original
 spelling. Availability includes streams; it does not imply a regular file.
-This module is not wired into discovery or read consumers yet.
+Read consumers use this contract for identity checks only; discovery is not
+wired into it yet.
 """
 
 from __future__ import annotations

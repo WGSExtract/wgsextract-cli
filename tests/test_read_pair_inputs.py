@@ -285,3 +285,67 @@ def test_observed_identity_survives_failed_canonical_lookup(tmp_path, monkeypatc
         patch.setattr(Path, "resolve", unresolved)
         with pytest.raises(UsageError, match="distinct"):
             validate_read_pair_inputs("reads align", first, alias)
+
+
+@pytest.mark.parametrize("inode", [0, None], ids=["zero-inode", "missing-inode"])
+@pytest.mark.parametrize("same_path", [False, True], ids=["distinct", "same"])
+def test_unavailable_file_id_is_not_identity(tmp_path, monkeypatch, inode, same_path):
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core.read_pair_inputs import validate_read_pair_inputs
+
+    first, second = tmp_path / "first.fq", tmp_path / "second.fq"
+    first.touch()
+    second.touch()
+    fields = {"st_dev": 7}
+    if inode is not None:
+        fields["st_ino"] = inode
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", lambda *args, **kwargs: SimpleNamespace(**fields))
+        if same_path:
+            with pytest.raises(UsageError, match="distinct"):
+                validate_read_pair_inputs("qc fastp", first, first)
+        else:
+            validate_read_pair_inputs("qc fastp", first, second)
+
+
+def test_nul_path_keeps_existing_missing_file_error(tmp_path):
+    second = tmp_path / "second.fq"
+    second.touch()
+    result = api.qc.fastp(api.FastpParams(r1=Path("bad\0.fq"), r2=second), check=False)
+    assert result.error is not None
+    assert "not found" in result.error.message.lower()
+    assert "unexpected" not in result.error.message.lower()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process substitutions")
+def test_two_process_substitutions_keep_both_inputs(tmp_path):
+    import shutil
+    import sys
+
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash is unavailable")
+    script = tmp_path / "check_streams.py"
+    script.write_text(
+        "from pathlib import Path\nimport sys\n"
+        "from wgsextract_cli.core.read_pair_inputs import validate_read_pair_inputs\n"
+        "a, b = map(Path, sys.argv[1:])\n"
+        "validate_read_pair_inputs('reads align', a, b)\n"
+        "print(a.read_text() + '|' + b.read_text())\n"
+    )
+    result = subprocess.run(
+        [
+            bash,
+            "-c",
+            '"$1" "$2" <(printf left) <(printf right)',
+            "_",
+            sys.executable,
+            str(script),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "left|right"

@@ -2,7 +2,8 @@
 
 `resolution.json` is language-neutral input/output data for the pure resolver.
 PR 1 runs it in Python; the native library migration will add a Go runner.
-No production caller uses this contract yet.
+Read consumers use this contract for identity checks only. Library discovery
+and persistence are not wired into it yet.
 
 ## File observations
 

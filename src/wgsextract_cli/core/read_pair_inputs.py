@@ -30,18 +30,25 @@ def validate_read_pair_inputs(command: str, r1: Path | None, r2: Path | None) ->
     first, second = Path(r1).expanduser(), Path(r2).expanduser()
     try:
         first_stat, second_stat = first.stat(), second.stat()
-    except OSError:
+    except (OSError, ValueError):
         return
-    same_file = os.path.samestat(first_stat, second_stat)
+    first_inode = getattr(first_stat, "st_ino", 0)
+    second_inode = getattr(second_stat, "st_ino", 0)
+    same_file = bool(first_inode and second_inode) and os.path.samestat(
+        first_stat, second_stat
+    )
     try:
         same_file = same_file or first.resolve() == second.resolve()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         # A failed canonical-path lookup does not invalidate observed identity.
         pass
-    first_identity = f"{first_stat.st_dev}:{first_stat.st_ino}"
-    second_identity = (
-        first_identity if same_file else f"{second_stat.st_dev}:{second_stat.st_ino}"
-    )
+    first_identity = f"{first_stat.st_dev}:{first_inode}" if first_inode else None
+    second_identity = f"{second_stat.st_dev}:{second_inode}" if second_inode else None
+    if same_file:
+        # Canonical path equality still proves an alias when file IDs are absent.
+        first_identity = second_identity = (
+            first_identity or second_identity or "resolved_path"
+        )
     # Roles are the explicit input slots, not inferred filename mate labels.
     # Only the resolver's identity result is used; other validation stays with
     # its existing consumer, and these observations are never persisted.

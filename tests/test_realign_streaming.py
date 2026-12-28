@@ -226,7 +226,9 @@ def test_mem2_realign_prepares_missing_fai_before_index_preflight(
     assert not Path(str(ref) + ".fai").exists()
     assert not Path(str(ref) + ".ann").exists()
 
-    realign.run(_args(source, ref=str(ref), aligner="bwa-mem2", r1=pair[0], r2=pair[1]))
+    realign.run_realign(
+        _args(source, ref=str(ref), aligner="bwa-mem2", r1=pair[0], r2=pair[1])
+    )
 
     assert Path(str(ref) + ".fai").read_text(encoding="utf-8").split("\t")[:2] == [
         "chr1",
