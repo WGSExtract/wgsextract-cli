@@ -741,3 +741,61 @@ def test_copy_text_reaps_child_on_downstream_failure(tmp_path, monkeypatch):
         proc.stdout.close()
         proc.kill() if proc.poll() is None else None
         proc.wait()
+
+
+@pytest.mark.parametrize("second_fails", [False, True])
+def test_split_closes_every_writer_after_first_compressor_fails(
+    tmp_path, monkeypatch, second_fails
+):
+    import sys
+
+    from wgsextract_cli.commands.reads import fastq_sets
+
+    source = tmp_path / "mixed.fastq"
+    source.write_text(_read("FIRST", 1, 0, 1) + _read("SECOND", 1, 0, 1))
+    children = []
+    destinations = []
+
+    def compressor(_command, **kwargs):
+        index = len(children)
+        code = 1 if index == 0 or second_fails else 0
+        child = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdin.buffer.read(); "
+                f"sys.stderr.write('compressor {index} failed'); sys.exit({code})",
+            ],
+            **kwargs,
+        )
+        children.append(child)
+        destinations.append(kwargs["stdout"])
+        return child
+
+    monkeypatch.setattr(fastq_sets, "popen", compressor)
+    outdir = tmp_path / "out"
+    try:
+        result = api.reads.split(
+            ReadsSplitParams(input=source, split_runs=True, outdir=outdir),
+            check=False,
+        )
+        assert len(children) == 2
+        assert all(child.stdin.closed and child.stderr.closed for child in children)
+        assert all(child.poll() is not None for child in children)
+        assert all(handle.closed for handle in destinations)
+        assert result.status == "failed"
+        assert "compressor 0 failed" in result.error.message
+        assert not list(outdir.glob("*.fastq.gz"))
+        assert not list(outdir.glob(".wgse_publish_*"))
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=10)
+            try:
+                child.stdin.close()
+            except OSError:
+                pass  # Failed child may leave buffered bytes during test cleanup.
+            child.stderr.close()
+        for handle in destinations:
+            handle.close()

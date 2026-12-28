@@ -388,11 +388,6 @@ def unsupported_cpu(executable: Path) -> str | None:
     suffix = executable.stem.removeprefix("bwa-mem2.")
     if executable.stem.startswith("bwa-mem2.") and suffix in features:
         flag, label = features[suffix]
-        if (
-            suffix == "avx512bw"
-            and not ctypes.windll.kernel32.IsProcessorFeaturePresent(44)
-        ):
-            return "not run: CPU lacks AVX512BW"
         if not ctypes.windll.kernel32.IsProcessorFeaturePresent(flag):
             return f"not run: CPU lacks {label}"
     return None

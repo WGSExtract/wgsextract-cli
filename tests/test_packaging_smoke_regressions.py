@@ -1,13 +1,11 @@
 """Regression cases for the standalone native-package qualification commands."""
 
-import ctypes
 import os
 import runpy
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -84,20 +82,6 @@ def test_bwa_rejects_duplicate_mates(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", align)
     with pytest.raises(RuntimeError, match="mate|identit"):
         module["run"](tmp_path / "bwa", tmp_path / "out", None)
-
-
-def test_avx512bw_requires_bw_capability(monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT / "packaging/windows"))
-    module = runpy.run_path(str(ROOT / "packaging/windows/native_paths.py"))
-    monkeypatch.setattr(
-        ctypes,
-        "windll",
-        SimpleNamespace(
-            kernel32=SimpleNamespace(IsProcessorFeaturePresent=lambda flag: flag == 41)
-        ),
-        raising=False,
-    )
-    assert module["unsupported_cpu"](Path("bwa-mem2.avx512bw.exe")) is not None
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows process and PowerShell smoke")

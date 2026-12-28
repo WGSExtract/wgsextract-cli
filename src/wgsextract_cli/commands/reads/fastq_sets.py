@@ -362,8 +362,15 @@ def run_split(params: ReadsSplitParams) -> None:
                         )
                     writer.write("".join(record).encode("ascii"))
         finally:
+            first_error: BaseException | None = None
             for writer in writers.values():
-                writer.close()
+                try:
+                    writer.close()
+                except BaseException as exc:
+                    if first_error is None:
+                        first_error = exc
+            if first_error is not None:
+                raise first_error
         if len(writers) < 2:
             raise UsageError(
                 f"Nothing to split: every read of {source.name} is from one "
