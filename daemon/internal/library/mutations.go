@@ -1388,6 +1388,11 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 					for _, slot := range saved.Primary.Slots {
 						if edit.Primary[slot] == "" {
 							edit.Primary[slot] = fid
+							if slot == "fastq_r1" && edit.Primary["fastq_r2"] == "" {
+								if mate := saved.Primary.Mate["fastq_r2"]; inv.listedFastqMate(saved.Primary.PersonID, fid, mate) {
+									edit.Primary["fastq_r2"] = mate
+								}
+							}
 						}
 					}
 					inv.reg.People[saved.Primary.PersonID] = edit
@@ -1409,6 +1414,20 @@ func (s *Service) SetVisibilityBatch(ctx context.Context, req SetVisibilityBatch
 		return nil, verr
 	}
 	return &LibraryRevision{Version: newVersion}, nil
+}
+
+func (inv *mutationInventory) listedFastqMate(personID, r1, r2 string) bool {
+	if r2 == "" || inv.unlistedOwners[r1] != personID || !areFastqMates(inv.locations[r1], inv.locations[r2]) {
+		return false
+	}
+	if person := findPerson(inv.lib, personID); person != nil {
+		for _, file := range person.Files {
+			if file.ID == r2 {
+				return primarySlotForFile(file.Kind, inv.locations[r2]) == "fastq_r2"
+			}
+		}
+	}
+	return false
 }
 
 // SetFileOrigin implements POST /v1/library/files/{id}/origin.

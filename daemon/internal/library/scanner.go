@@ -3021,6 +3021,7 @@ type assembledMeta struct {
 	workspaceStamps      map[string]*FileStamp
 	personFolders        map[string][2]string
 	visOnlyIDs           map[string]struct{}
+	unlistedOwners       map[string]string
 	prot                 *catalogProtectionIndex
 	provenanceIncomplete bool
 	provenanceOnlineOnly bool
@@ -3047,6 +3048,7 @@ type mutationInventory struct {
 	workspaceStamps      map[string]*FileStamp
 	personFolders        map[string][2]string
 	visOnlyIDs           map[string]struct{}
+	unlistedOwners       map[string]string
 	prot                 *catalogProtectionIndex
 	provenanceIncomplete bool
 	provenanceOnlineOnly bool
@@ -3135,6 +3137,7 @@ func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory
 		workspaceStamps:      meta.workspaceStamps,
 		personFolders:        meta.personFolders,
 		visOnlyIDs:           meta.visOnlyIDs,
+		unlistedOwners:       meta.unlistedOwners,
 		prot:                 meta.prot,
 		provenanceIncomplete: meta.provenanceIncomplete || walkProvIncomplete,
 		provenanceOnlineOnly: meta.provenanceOnlineOnly,
@@ -4475,6 +4478,7 @@ func (s *Service) assembleLibrary(
 	personFolders := make(map[string][2]string) // personID -> [ownerPath, rootPath]
 	var unassigned []LibraryFile
 	var unlisted []LibraryFile
+	unlistedOwners := make(map[string]string)
 	pythonStampsByID := make(map[string][5]int64)
 	fullStampsByID := make(map[string]FileStamp)
 	locationsByID := make(map[string]string)
@@ -4726,6 +4730,7 @@ func (s *Service) assembleLibrary(
 			}
 
 			if hidden {
+				unlistedOwners[fileID] = targetPersonID
 				if isAssigned && targetPersonID != "" && targetOwner != "" {
 					if normMG := normalizeConfiguredPath(s.opts.MyGenomesRoot); normMG != "" && isGenomeWorkspaceFolder(targetOwner, enclosingCat != nil, normMG) {
 						ensurePerson(targetPersonID, targetOwnerName, targetOwner, root)
@@ -4945,6 +4950,7 @@ func (s *Service) assembleLibrary(
 				catalogIndexable: true,
 			}
 			if hidden {
+				unlistedOwners[fileID] = pid
 				unlisted = append(unlisted, lf)
 				continue
 			}
@@ -4990,6 +4996,7 @@ func (s *Service) assembleLibrary(
 		}
 		enrichMetaByID[fileID] = enrichFileMeta{entry: f, hidden: hidden}
 		if hidden {
+			unlistedOwners[fileID] = ra.personID
 			unlisted = append(unlisted, lf)
 			continue
 		}
@@ -5184,6 +5191,7 @@ func (s *Service) assembleLibrary(
 		workspaceStamps:      workspaceStamps,
 		personFolders:        personFolders,
 		visOnlyIDs:           visOnlyIDs,
+		unlistedOwners:       unlistedOwners,
 		prot:                 prot,
 		provenanceIncomplete: provenanceIncomplete,
 		provenanceOnlineOnly: provenanceOnlineOnly,
