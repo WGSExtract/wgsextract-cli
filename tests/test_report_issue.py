@@ -1071,3 +1071,96 @@ def test_batch_names_redacts_all_fields_when_parsing_is_uncertain(
     batch = tmp_path / "uncertain.csv"
     batch.write_text(contents, encoding="utf-8")
     assert expected <= batch_names(str(batch))
+
+
+def test_batch_names_keeps_whole_comma_name_and_input_cells(tmp_path):
+    import re
+
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "people.csv"
+    batch.write_text('name,input\n"Doe, Jo","/data/Li, Wu.bam"\n', encoding="utf-8")
+    names = batch_names(str(batch))
+    assert {"Doe, Jo", "Li, Wu"} <= names
+    cleaned = Redactor(sensitive=names).text(
+        "Failed to process sample Doe, Jo: could not read Li, Wu.bam"
+    )
+    assert not re.search(r"\b(?:Doe|Jo|Li|Wu)\b", cleaned)
+
+
+def test_report_reads_batch_from_config(tmp_path, monkeypatch):
+    from wgsextract_cli.core.config import settings
+
+    batch = tmp_path / "people.csv"
+    batch.write_text("name,input\nKim Lee,/data/input.bam\n", encoding="utf-8")
+    monkeypatch.setitem(settings, "batch_file_path", str(batch))
+    record = issue_report.RunRecord(
+        "last run",
+        {"command": "workflow run", "provenance": {"params": {}}},
+        ["ERROR Failed to process sample Kim Lee: missing input"],
+    )
+    report = issue_report.build_report(run=record)
+    assert "Kim" not in _report_text(report)
+    assert "Lee" not in _report_text(report)
+
+
+@pytest.mark.parametrize("equals", [False, True], ids=["separate", "equals"])
+def test_report_reads_batch_from_log_provenance(tmp_path, equals):
+    batch = tmp_path / "people.csv"
+    batch.write_text("name,input\nKim Lee,/data/input.bam\n", encoding="utf-8")
+    log = tmp_path / "workflow.log"
+    log.write_text(
+        "ERROR Failed to process sample Kim Lee: missing input\n", encoding="utf-8"
+    )
+    argv = [
+        "workflow",
+        "run",
+        *([f"--batch={batch}"] if equals else ["--batch", str(batch)]),
+    ]
+    Path(f"{log}.provenance.json").write_text(
+        json.dumps({"argv": argv, "status": "failed"}), encoding="utf-8"
+    )
+    report = api.support.build_issue_report(api.ReportIssueParams(run=log))
+    assert "Kim" not in _report_text(report)
+    assert "Lee" not in _report_text(report)
+
+
+@pytest.mark.parametrize(
+    ("contents", "expected"),
+    [
+        ("name|vcf\nKim Lee|/data/x.vcf\n", {"Kim Lee"}),
+        ("name|vcf\n'Kim Lee'|/data/x.vcf\n", {"Kim Lee"}),
+        (
+            'name\tinput\nanonymous\t"unterminated\nKim Lee\tC:\\data\\Robert.bam\n',
+            {"Kim Lee", "Robert"},
+        ),
+        (
+            "name input vcf\nKim Lee /data/Robert.bam /data/variants.vcf\n",
+            {"Kim Lee", "Robert"},
+        ),
+        ("name, input, vcf\nA, /data/a.bam\n", {"A", "/data/a.bam"}),
+    ],
+    ids=["pipe", "single-quotes", "broken-tsv", "space-header", "short-row"],
+)
+def test_batch_names_uncertain_fields_are_individually_collected(
+    tmp_path, contents, expected
+):
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "uncertain.csv"
+    batch.write_text(contents, encoding="utf-8")
+    names = batch_names(str(batch))
+    assert expected <= names
+
+
+def test_batch_names_includes_names_beyond_old_row_limit(tmp_path):
+    from wgsextract_cli.core.issue_report.runs import batch_names
+
+    batch = tmp_path / "long.csv"
+    batch.write_text(
+        "name,input\n"
+        + "anonymous,/data/common.bam\n" * 100_000
+        + "Last Private,/data/last.bam\n",
+        encoding="utf-8",
+    )
+    assert "Last Private" in batch_names(str(batch))

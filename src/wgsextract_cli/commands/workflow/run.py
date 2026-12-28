@@ -362,9 +362,10 @@ def run_batch_comprehensive(job: AnalyzeJob, batch_file: str) -> None:
 
     with open(batch_file, encoding="utf-8-sig", newline="") as f:
         batch = read_batch_csv(f)
-        if not batch.confident:
+        if not batch.confident and not batch.headers:
             raise UsageError(
-                "--batch must be a comma- or tab-separated table with a recognised header and consistent rows."
+                "--batch must be a comma- or tab-separated table with an unambiguous "
+                "name, input, or VCF header. Check quoting and extra fields."
             )
         headers = batch.headers
         name_col = next(
@@ -400,7 +401,13 @@ def run_batch_comprehensive(job: AnalyzeJob, batch_file: str) -> None:
                     "output folder. Give each sample a unique name."
                 )
             destinations[key] = name
-            jobs.append((name, row.get(input_col), row.get(vcf_col) or ""))
+            jobs.append(
+                (
+                    name,
+                    (row.get(input_col) or "").strip() or None,
+                    row.get(vcf_col) or "",
+                )
+            )
 
         for name, input_path, vcf_paths in jobs:
             vcf_list = decode_vcf_cell(vcf_paths)

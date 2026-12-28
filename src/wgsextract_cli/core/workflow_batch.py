@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import itertools
 import json
 import re
 from dataclasses import dataclass
@@ -19,22 +18,39 @@ class BatchCSV:
 
 def _valid_header(headers: list[str]) -> bool:
     names = [name.strip().lower() for name in headers]
-    return (
-        bool(names)
-        and len(set(names)) == len(names)
-        and all(re.fullmatch(r"[\w -]+", name) for name in names)
-        and any(
-            name in {"name", "sample", "id", "input", "bam", "cram"} or "vcf" in name
-            for name in names
-        )
-    )
+    if len(names) == 1:
+        return names[0] in {
+            "name",
+            "sample",
+            "id",
+            "input",
+            "bam",
+            "cram",
+            "vcf",
+            "vcfs",
+            "vcf(s)",
+        }
+    if any(any(char in name for char in ",\t;|") for name in names):
+        return False
+    roles = [
+        "name"
+        if name in {"name", "sample", "id"}
+        else "input"
+        if name in {"input", "bam", "cram"}
+        else "vcf"
+        for name in names
+        if name in {"name", "sample", "id", "input", "bam", "cram"} or "vcf" in name
+    ]
+    # Extra columns (including blank or repeated labels) aren't interpreted.
+    return bool(roles) and len(set(roles)) == len(roles)
 
 
-def read_batch_csv(stream: TextIO, *, max_rows: int | None = None) -> BatchCSV:
+def read_batch_csv(stream: TextIO) -> BatchCSV:
     """Read comma/tab batches with fixed quoting and a validated header.
 
-    Uncertain input retains all candidate fields, including physical lines
-    when quoting is broken. Execution rejects it; redaction uses every field.
+    Short rows are padded for execution but remain uncertain for redaction.
+    Other uncertain input has no usable headers and retains all candidate
+    fields, including physical lines when quoting is broken.
     """
     preview = stream.read(1024)
     stream.seek(0)
@@ -52,7 +68,14 @@ def read_batch_csv(stream: TextIO, *, max_rows: int | None = None) -> BatchCSV:
         candidates = ["\t"]
     for delimiter in candidates:
         try:
-            headers = next(csv.reader([header_line], delimiter=delimiter, strict=True))
+            headers = next(
+                csv.reader(
+                    [header_line],
+                    delimiter=delimiter,
+                    skipinitialspace=True,
+                    strict=True,
+                )
+            )
             if not _valid_header(headers):
                 continue
             stream.seek(0)
@@ -61,12 +84,19 @@ def read_batch_csv(stream: TextIO, *, max_rows: int | None = None) -> BatchCSV:
                 delimiter=delimiter,
                 quotechar='"',
                 doublequote=True,
+                skipinitialspace=True,
                 strict=True,
             )
             next(reader)
-            rows = list(itertools.islice((row for row in reader if row), max_rows))
-            if all(len(row) == len(headers) for row in rows):
-                return BatchCSV([name.strip() for name in headers], rows, True)
+            rows = [row for row in reader if row]
+            if len(headers) == 1 and any(
+                any(char in row[0] for char in ",\t;|") for row in rows
+            ):
+                continue
+            if all(len(row) <= len(headers) for row in rows):
+                confident = all(len(row) == len(headers) for row in rows)
+                padded = [row + [""] * (len(headers) - len(row)) for row in rows]
+                return BatchCSV([name.strip() for name in headers], padded, confident)
         except csv.Error:
             continue
     rows = []
@@ -76,12 +106,17 @@ def read_batch_csv(stream: TextIO, *, max_rows: int | None = None) -> BatchCSV:
             stream, delimiter=delimiter, quotechar='"', doublequote=True
         )
         try:
-            for row in itertools.islice(reader, max_rows):
+            for row in reader:
                 rows.append(row)
         except csv.Error:
             pass
     stream.seek(0)
-    rows.extend([line.strip()] for line in itertools.islice(stream, max_rows))
+    for line in stream:
+        value = line.strip()
+        fields = re.split(
+            r"""[,;\t|'"\r\n]|\s+(?=(?:[A-Za-z]:[\\/]|/|~[\\/]))""", value
+        )
+        rows.append([value, *fields])
     return BatchCSV([], rows, False)
 
 

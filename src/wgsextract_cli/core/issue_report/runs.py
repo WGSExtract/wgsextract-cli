@@ -172,6 +172,7 @@ def _tail_lines(path: Path, limit: int = 400) -> list[str]:
 
 # Options naming files or samples, in run-log argv, by params key.
 _INPUT_OPTIONS = {
+    "--batch": "batch",
     "--input": "input",
     "-i": "input",
     "--vcf-input": "vcf_input",
@@ -353,10 +354,11 @@ def batch_names(path: str) -> set[str]:
         with open(
             Path(path).expanduser(), encoding="utf-8-sig", newline="", errors="replace"
         ) as stream:
-            batch = read_batch_csv(stream, max_rows=100_000)
+            batch = read_batch_csv(stream)
     except OSError:
         return set()
     names: set[str] = set()
+    paths: set[str] = set()
     if not batch.confident:
         # Without reliable columns, no field can be assumed nonpersonal.
         for row in batch.rows:
@@ -364,27 +366,31 @@ def batch_names(path: str) -> set[str]:
                 value = cell.strip()
                 values = [value, *decode_vcf_cell(value)]
                 names.update(values)
-                names |= path_components(values)
+                paths.update(values)
         names.discard("")
-        return names
+        return names | path_components(paths)
     header = [column.lower() for column in batch.headers]
     for row in batch.rows:
         for column, cell in zip(header, row, strict=False):
-            values = [v.strip() for v in re.split(r"[,;]", cell) if v.strip()]
+            values = [
+                cell.strip(),
+                *(v.strip() for v in re.split(r"[,;]", cell) if v.strip()),
+            ]
             if column in ("name", "sample", "id"):
                 names |= set(values)
             elif "vcf" in column:
-                names |= path_components(decode_vcf_cell(cell))
+                paths.update(decode_vcf_cell(cell))
             elif column in ("input", "bam", "cram"):
-                names |= path_components(values)
-    return names
+                paths.update(values)
+    names.discard("")
+    return names | path_components(paths)
 
 
 def _sensitive_names(manifest: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     """Names that may identify a person (input and output file stems, every
     folder of a path the run used, --genome, a batch file's samples), and
     catalog reference stems that are safe to show."""
-    from wgsextract_cli.core.config import configured_paths
+    from wgsextract_cli.core.config import configured_paths, settings
 
     sensitive: set[str] = set()
     for record in [*(manifest.get("inputs") or []), *(manifest.get("outputs") or [])]:
@@ -394,8 +400,11 @@ def _sensitive_names(manifest: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     sensitive |= path_components(_path_strings([manifest, configured]))
     provenance = manifest.get("provenance") or {}
     params = provenance.get("params") or {}
-    if isinstance(params.get("batch"), str):
-        sensitive |= batch_names(params["batch"])
+    batch_path = params.get("batch")
+    if not batch_path and manifest.get("command") == "workflow run":
+        batch_path = settings.get("batch_file_path")
+    if isinstance(batch_path, str):
+        sensitive |= batch_names(batch_path)
     for key in ("input", "vcf_input", "r1", "r2", "mother_vcf", "father_vcf"):
         if isinstance(params.get(key), str):
             sensitive |= file_stems(params[key])

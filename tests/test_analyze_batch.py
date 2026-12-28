@@ -244,3 +244,49 @@ def test_batch_reader_preserves_comma_folders_and_bom(tmp_path, monkeypatch, del
         run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
     )
     assert [job.vcf_inputs for job in observed] == [(path,) for path in paths]
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "name, input, vcf\nA, /data/a.bam, \n",
+        "name,input,vcf\nA,/data/a.bam\n",
+        "name,input,VCF(s),\nA,/data/a.bam,,\n",
+        "name,input,notes,notes\nA,/data/a.bam,one,two\n",
+    ],
+    ids=["spaces", "short-row", "punctuation-and-empty-extra", "duplicate-extra"],
+)
+def test_handwritten_batch_keeps_compatible_inputs(tmp_path, monkeypatch, contents):
+    from wgsextract_cli.commands.workflow import run
+
+    batch = tmp_path / "handwritten.csv"
+    batch.write_text(contents, encoding="utf-8")
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert len(observed) == 1
+    assert observed[0].input == "/data/a.bam"
+    assert observed[0].vcf_inputs == ()
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "name input vcf\nA /data/a.bam /data/a.vcf\n",
+        "name,sample,input\nA,B,/data/a.bam\n",
+        "name\nA\t/data/a.bam\n",
+    ],
+    ids=["space-header", "ambiguous-name-columns", "single-column-with-delimiter"],
+)
+def test_ambiguous_batch_has_clear_error(tmp_path, contents):
+    from wgsextract_cli.commands.workflow import run
+    from wgsextract_cli.core.utils import UsageError
+
+    batch = tmp_path / "ambiguous.csv"
+    batch.write_text(contents, encoding="utf-8")
+    with pytest.raises(UsageError, match="comma- or tab-separated.*header"):
+        run.run_batch_comprehensive(
+            run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+        )
