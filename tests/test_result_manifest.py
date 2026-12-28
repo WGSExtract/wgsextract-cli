@@ -399,6 +399,24 @@ def test_missing_tool_exits_3(tmp_path, capsys):
     )
 
 
+def test_json_restores_stdout_after_flush_failure(tmp_path, monkeypatch):
+    def broken_pipe():
+        raise BrokenPipeError
+
+    path = tmp_path / "stdout"
+    with (
+        path.open("w") as out,
+        (tmp_path / "stderr").open("w") as err,
+        monkeypatch.context() as patch,
+    ):
+        patch.setattr(sys, "stdout", out)
+        patch.setattr(sys, "stderr", err)
+        with pytest.raises(BrokenPipeError), results.stdout_reserved() as real:
+            patch.setattr(real, "flush", broken_pipe)
+        print("later command")
+    assert path.read_text() == "later command\n"
+
+
 def test_json_stdout_is_one_document_despite_child_output(tmp_path):
     # Run in a real process so fd-level output from children is exercised.
     script = textwrap.dedent(

@@ -785,12 +785,15 @@ def stdout_reserved() -> Iterator[TextIO]:
             devnull = os.open(os.devnull, os.O_WRONLY)
             os.dup2(devnull, fd)
             os.close(devnull)
-        real = open(saved, "w", encoding="utf-8", newline="\n", closefd=False)  # noqa: SIM115
         try:
-            yield real
+            with open(
+                saved, "w", encoding="utf-8", newline="\n", closefd=False
+            ) as real:
+                yield real
         finally:
-            real.flush()
-            out.flush()
-            os.dup2(saved, fd)
+            try:
+                out.flush()
+            finally:
+                os.dup2(saved, fd)
     finally:
         os.close(saved)
