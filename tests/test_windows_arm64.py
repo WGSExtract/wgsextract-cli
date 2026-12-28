@@ -38,7 +38,8 @@ posix_only = pytest.mark.skipif(
 
 
 @pytest.mark.skipif(
-    windows_arm64.windows_native_machine() != 0xAA64,
+    windows_arm64.windows_native_machine() != 0xAA64
+    or windows_arm64.pe_machine(Path(sys.executable)) != 0xAA64,
     reason="requires a native Windows ARM64 process",
 )
 def test_native_process_audit_drains_both_full_output_pipes(tmp_path: Path) -> None:

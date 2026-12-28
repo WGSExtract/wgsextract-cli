@@ -106,10 +106,17 @@ def _download_bigwig(
             verified = verify_if_recorded(target, url=url) or verify_catalog_bigwig(
                 target, url
             )
+            if not verified:
+                try:
+                    _pybigwig()
+                except WGSExtractError as exc:
+                    logging.error("%s", exc)
+                    return False
+                open_bigwig(dest).close()
         except OnlineOnlyError:
             raise
         except WGSExtractError as exc:
-            logging.error("%s", exc)
+            logging.error("%s Move %s aside and rerun to reinstall it.", exc, dest)
             return False
         if not verified:
             logging.info(
