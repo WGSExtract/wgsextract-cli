@@ -503,7 +503,11 @@ func (s *Server) handleNativeLibraryRemovePerson(w http.ResponseWriter, r *http.
 		DeleteFileIDs: deleteFileIDs,
 	})
 	if err != nil {
-		s.writeNativeLibraryError(w, r, err, true)
+		var deleted []string
+		if res != nil {
+			deleted = res.Deleted
+		}
+		s.writeNativeLibraryProblem(w, r, err, true, deleted)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -783,7 +787,11 @@ func (s *Server) handleNativeLibraryDeleteOutputs(w http.ResponseWriter, r *http
 		FileStamps: fileStamps,
 	})
 	if err != nil {
-		s.writeNativeLibraryError(w, r, err, jobServerErrorShape)
+		var deleted []string
+		if res != nil {
+			deleted = res.Deleted
+		}
+		s.writeNativeLibraryProblem(w, r, err, jobServerErrorShape, deleted)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -891,36 +899,39 @@ func parseFileStampsMap(raw any) (map[string][5]int64, bool) {
 }
 
 func (s *Server) writeNativeLibraryError(w http.ResponseWriter, r *http.Request, err error, jobServerErrorShape bool) {
-	if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
+	s.writeNativeLibraryProblem(w, r, err, jobServerErrorShape, nil)
+}
+
+func (s *Server) writeNativeLibraryProblem(w http.ResponseWriter, r *http.Request, err error, jobServerErrorShape bool, deleted []string) {
+	if r.Context().Err() != nil || (len(deleted) == 0 && errors.Is(err, context.Canceled)) {
 		return
 	}
+	if len(deleted) != 0 {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	problem := auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Library operation failed."}
 	if ae, ok := library.AsAPIError(err); ok {
 		if jobServerErrorShape && ae.Reason != "" {
-			writeJSON(w, ae.Status, map[string]any{"error": map[string]string{
-				"code": ae.Code, "message": ae.Message, "reason": ae.Reason, "path": ae.Path,
-			}})
+			detail := map[string]any{"code": ae.Code, "message": ae.Message, "reason": ae.Reason, "path": ae.Path}
+			if len(deleted) != 0 {
+				detail["deleted"] = deleted
+			}
+			writeJSON(w, ae.Status, map[string]any{"error": detail})
 			return
 		}
-		writeHTTPError(w, &auth.HTTPError{
-			Status:  ae.Status,
-			Code:    ae.Code,
-			Message: ae.Message,
-		}, jobServerErrorShape)
+		problem = auth.HTTPError{Status: ae.Status, Code: ae.Code, Message: ae.Message}
+	} else if errors.Is(err, library.ErrVisibilityPolicyUnavailable) {
+		problem = auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "service_unavailable", Message: "Library visibility metadata is currently unavailable."}
+	}
+	if len(deleted) == 0 {
+		writeHTTPError(w, &problem, jobServerErrorShape)
 		return
 	}
-	if errors.Is(err, library.ErrVisibilityPolicyUnavailable) {
-		writeHTTPError(w, &auth.HTTPError{
-			Status:  http.StatusServiceUnavailable,
-			Message: "Library visibility metadata is currently unavailable.",
-			Code:    "service_unavailable",
-		}, jobServerErrorShape)
-		return
+	if jobServerErrorShape {
+		writeJSON(w, problem.Status, Error{Error: ErrorDetail{Code: problem.Code, Message: problem.Message, Deleted: deleted}})
+	} else {
+		writeJSON(w, problem.Status, map[string]any{"code": problem.Code, "error": problem.Message, "deleted": deleted})
 	}
-	writeHTTPError(w, &auth.HTTPError{
-		Status:  http.StatusInternalServerError,
-		Message: "Library operation failed.",
-		Code:    "internal",
-	}, jobServerErrorShape)
 }
 
 // handleNativeNextLibrary serves GET /api/next/library directly from the workspace's native Go
