@@ -24,6 +24,9 @@ from wgsextract_cli.core.sample_workspace import Confidence
 from wgsextract_cli.core.ultima import is_ultima_header
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 
+# Invalidate read-length metrics and derived depth tables from older sampling.
+BODY_SAMPLE_VERSION = 1
+
 ULTIMA_SEQUENCER = "Ultima Genomics UG 100"
 
 
