@@ -8,8 +8,14 @@ from wgsextract_cli.api._specs.health import HealthPanelBedParams
 from wgsextract_cli.core import panel
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.builds import build_from_chr1_length
+from wgsextract_cli.core.file_probes import optional_probe
 from wgsextract_cli.core.panel_presets import PRESETS, preset_genes
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
+from wgsextract_cli.core.ref_library.mitochondrial import (
+    RCRS_MD5,
+    fasta_mito,
+    sequence_md5,
+)
 from wgsextract_cli.core.results import Scalar, current_result, human_output, warn
 from wgsextract_cli.core.utils import UsageError
 
@@ -128,9 +134,11 @@ def _match_reference(
     notes: panel.Annotations,
     fai: dict[str, int],
     exact: bool,
+    ref: Path | None,
 ) -> tuple[list[panel.Locus], dict[str, int], dict[str, str]]:
     lengths = dict(notes.contigs)
     contig_names = {c: c for c in lengths}
+    differ: list[str] = []
     if fai:
         contig_names, differ = panel.reference_contigs(fai, notes)
         wrong = [c for c in differ if c != "chrM"]
@@ -151,25 +159,35 @@ def _match_reference(
             loci = [x for x in loci if x.chrom in contig_names]
             if not loci:
                 raise UsageError("--ref has none of the targeted contigs.")
-        if "chrM" in differ:
-            if exact and any(x.chrom == "chrM" for x in loci):
+    if any(x.chrom == "chrM" for x in loci):
+        name = contig_names["chrM"]
+        non_rcrs = "chrM" in differ
+        if notes.build == "t2t" and not non_rcrs:
+            # The T2T annotation uses rCRS positions. Original CHM13 chrM
+            # has the same length but a different circular origin.
+            sequence = (
+                optional_probe(fasta_mito, str(ref.expanduser()), name)
+                if fai and ref is not None
+                else None
+            )
+            non_rcrs = not sequence or sequence_md5(sequence) != RCRS_MD5
+        if non_rcrs:
+            if exact:
                 raise UsageError(
                     "--no-merge requires an rCRS reference for chrM genes."
                 )
             # Not the rCRS (e.g. hg19's Yoruba chrM): target the whole contig.
-            lengths["chrM"] = fai[contig_names["chrM"]]
+            lengths["chrM"] = fai.get(name, lengths["chrM"])
             loci = [
                 panel.Locus("chrM", 0, lengths["chrM"], x.symbol)
                 if x.chrom == "chrM"
                 else x
                 for x in loci
             ]
-            if any(x.chrom == "chrM" for x in loci):
-                warn(
-                    "panel_chrm_not_rcrs",
-                    f"--ref's {contig_names['chrM']} is not the rCRS; "
-                    "targeting all of it.",
-                )
+            warn(
+                "panel_chrm_not_rcrs",
+                f"Could not confirm {name} is the rCRS; targeting all of it.",
+            )
     return loci, lengths, contig_names
 
 
@@ -183,7 +201,9 @@ def run_panel_bed(params: HealthPanelBedParams) -> None:
     notes, names = _panel_genes(params, params.build or ref_build)
     build = notes.build
     loci, label = _resolve_loci(params, notes, names)
-    loci, lengths, contig_names = _match_reference(loci, notes, fai, params.no_merge)
+    loci, lengths, contig_names = _match_reference(
+        loci, notes, fai, params.no_merge, params.ref
+    )
     genes = len({x.symbol for x in loci})
     pad_kb = params.pad_kb
     pad = round(pad_kb * 1000)

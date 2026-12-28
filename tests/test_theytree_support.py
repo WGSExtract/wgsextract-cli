@@ -279,6 +279,28 @@ def _synthetic_mt_snapshot() -> dict:
     }
 
 
+def test_mt_bundle_override_drops_indexes_from_support_and_previous_build(
+    tmp_path: Path,
+) -> None:
+    support = tmp_path / "support"
+    support.mkdir()
+    (support / "rcrs.fasta").write_text(">old\nACGT\n", encoding="ascii")
+    indexes = ("rcrs.fasta.fai", "rcrs.dict")
+    for name in indexes:
+        (support / name).write_text("old\n", encoding="ascii")
+    bundle = tmp_path / "bundle"
+    build_mt_tree(_synthetic_mt_snapshot(), bundle, support_dir=support)
+    assert all((bundle / name).is_file() for name in indexes)
+    replacement = tmp_path / "replacement.fa"
+    replacement.write_text(">new\nAC\nGT\n", encoding="ascii")
+    audit = build_mt_tree(
+        _synthetic_mt_snapshot(), bundle, support_dir=support, rcrs_fasta=replacement
+    )
+    assert (bundle / "rcrs.fasta").read_bytes() == replacement.read_bytes()
+    assert not any((bundle / name).exists() for name in indexes)
+    assert not set(indexes).intersection(audit["support_files"])
+
+
 def test_2772_build_mt_tree_reroots_to_rcrs_and_validates_custom_mt_config(
     tmp_path: Path,
 ) -> None:
@@ -410,6 +432,17 @@ def test_2772_normalize_mt_mutation_handles_variants() -> None:
         "8282d",
         "8283d",
     ]
+
+
+@pytest.mark.parametrize("alt", [None, "AN", "D", "-"])
+def test_structured_insertions_require_inserted_bases(alt: str | None) -> None:
+    with pytest.raises(ValueError, match="insertion"):
+        normalize_mt_mutation({"pos": 5, "type": "INS", "alt": alt})
+
+
+def test_reversed_mt_deletion_is_not_an_empty_mutation() -> None:
+    with pytest.raises(ValueError, match="8283-8281d"):
+        normalize_mt_mutation("8283-8281d")
 
 
 def test_2772_theytree_outbound_links_and_result_card() -> None:
@@ -581,12 +614,21 @@ def test_2772_native_yleaf_analyzes_converted_theytree_y_snapshot(
     assert "\tO-F15365\t" in lines[1]
 
 
-def test_2772_review_regressions_converter_and_custom_mt_trees(tmp_path: Path) -> None:
-    # 1. FASTA fallback buffers only the first contig, not subsequent autosomes.
+def test_y_fasta_requires_a_unique_target_in_an_assembly(tmp_path: Path) -> None:
     multi_fa = tmp_path / "autosomes.fa"
+    multi_fa.write_text(">chr1\nACGT\n>NC_060948.1 Y\nTT\nGG\n", encoding="utf-8")
+    assert _read_chr_y_fasta(multi_fa) == "TTGG"
     multi_fa.write_text(">chr1\nACGT\n>chr2\nTTTTGGGG\n", encoding="utf-8")
-    assert _read_chr_y_fasta(multi_fa) == "ACGT"
+    with pytest.raises(ValueError, match="No Y"):
+        _read_chr_y_fasta(multi_fa)
+    multi_fa.write_text(">chrY\nA\n>CP086569.2\nG\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Multiple Y"):
+        _read_chr_y_fasta(multi_fa)
+    multi_fa.write_text(">custom\nGGTC\n", encoding="utf-8")
+    assert _read_chr_y_fasta(multi_fa) == "GGTC"
 
+
+def test_2772_review_regressions_converter_and_custom_mt_trees(tmp_path: Path) -> None:
     # 2. Disconnected cycles rejected in both Y-DNA and mtDNA trees.
     cyclic_y = [
         {"name": "ROOT", "parent_name": ""},
