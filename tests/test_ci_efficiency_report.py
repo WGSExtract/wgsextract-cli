@@ -441,3 +441,24 @@ def test_ci13_overdue_process_rules_lists_past_due_rows_and_skips_retired(
     assert "Overdue process-rule reviews (2 as of 2026-12-12):" in body
     assert "`2026-12-10`: Overdue rule" in body
     assert "Retired rule" not in body
+
+
+def test_report_requests_have_deadlines_and_retry_timeouts(monkeypatch):
+    import subprocess
+
+    import pytest
+
+    from scripts import ci_efficiency_report as report
+
+    seen = []
+
+    def stalled(self, *args):
+        seen.append(self._request_deadline)
+        raise subprocess.TimeoutExpired("gh", 60)
+
+    monkeypatch.setattr(report.GitHub, "request", stalled)
+    monkeypatch.setattr(report.time, "sleep", lambda _: None)
+    with pytest.raises(RuntimeError, match="GitHub report read failed"):
+        report.ReportGitHub("owner/repo").request("GET", "path")
+    assert len(seen) == 4
+    assert all(value is not None for value in seen)

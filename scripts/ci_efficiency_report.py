@@ -66,9 +66,16 @@ class ReportGitHub(GitHub):
     def request(self, method: str, path: str, data: Row | None = None) -> Any:
         for delay in (1, 2, 4, 0):
             try:
-                return super().request(method, path, data)
-            except subprocess.CalledProcessError as error:
-                detail = (error.stderr or "").strip()
+                with self.request_deadline(
+                    min(self._request_deadline or float("inf"), time.monotonic() + 60)
+                ):
+                    return super().request(method, path, data)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                detail = (
+                    "timed out"
+                    if isinstance(error, subprocess.TimeoutExpired)
+                    else (error.stderr or "").strip()
+                )
                 if not delay or not re.search(
                     r"HTTP (429|5\d\d)|connection reset|timed? out|unexpected EOF",
                     detail,
