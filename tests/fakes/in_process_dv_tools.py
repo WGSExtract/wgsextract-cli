@@ -246,14 +246,12 @@ def _run_mpileup_call(
             mpileup.wait()
         mpileup_err.seek(0)
         mpileup_stderr = mpileup_err.read().decode("utf-8", errors="replace")
-    if mpileup.returncode != 0:
+    if mpileup.returncode != 0 or call.returncode != 0:
         raise _ChildCommandError(
-            _format_child_error(mpileup_cmd, mpileup.returncode, mpileup_stderr)
-        )
-    if call.returncode != 0:
-        combined = mpileup_stderr + (call.stderr or "")
-        raise _ChildCommandError(
-            _format_child_error(call_cmd, call.returncode, combined)
+            f"mpileup exit {mpileup.returncode}: {mpileup_cmd!r}\n"
+            f"{mpileup_stderr}\n"
+            f"call exit {call.returncode}: {call_cmd!r}\n"
+            f"{call.stderr or ''}"
         )
     if fixploidy:
         _run_child(
