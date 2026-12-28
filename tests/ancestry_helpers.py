@@ -170,22 +170,26 @@ def reads_bam(sample: dict, path: Path, depth: int, sites: int | None = None) ->
     header.append("@RG\tID:rg\tSM:S\n")
     path.parent.mkdir(parents=True, exist_ok=True)
     sam_bytes = ("".join(header) + "".join(row[2] for row in rows)).encode("ascii")
-    res = subprocess.run(
-        [
-            "samtools",
-            "view",
-            "-b",
-            "-1",
-            "--write-index",
-            "-o",
-            f"{path}##idx##{path}.bai",
-            "-",
-        ],
-        input=sam_bytes,
-        check=False,
-    )
-    if res.returncode == 0:
-        return path
+    try:
+        res = subprocess.run(
+            [
+                "samtools",
+                "view",
+                "-b",
+                "-1",
+                "--write-index",
+                "-o",
+                f"{path}##idx##{path}.bai",
+                "-",
+            ],
+            input=sam_bytes,
+            check=False,
+        )
+    except OSError:
+        pass  # The fallback uses the managed tool resolver.
+    else:
+        if res.returncode == 0:
+            return path
     return Path(
         sam_to_bam(
             [line.rstrip("\n") for line in header]
