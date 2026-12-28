@@ -22,7 +22,7 @@ import pytest
 
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.in_process_callers import install_in_process_scripts
-from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.htslib_helpers import caller_output_names, needs_tools, sam_to_bam
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
@@ -902,7 +902,7 @@ def test_cyp2d6_runs_cyrius_on_the_input_and_writes_the_pharmcat_call(
     assert "-r" not in command  # a BAM needs no reference
     assert cyrius.seen.read_text(encoding="utf-8").count("\tchr22\t42127000\t") == 1
 
-    assert outputs(out) == {
+    assert set(caller_output_names(out)) == {
         "NA12878.cyrius.tsv",
         "NA12878.cyrius.json",
         "NA12878.cyp2d6.pharmcat.tsv",
@@ -1031,6 +1031,37 @@ def test_cyp2d6_names_three_copies_as_pharmcat_does(tmp_path, cyrius):
     run_wgsextract("health", "cyp2d6", "-i", path)
     pharmcat = tmp_path / "WGSEv6" / "NA12878.cyp2d6.pharmcat.tsv"
     assert pharmcat.read_text(encoding="utf-8") == "CYP2D6\t*1/*2x≥3\n"
+
+
+@pytest.mark.parametrize("failure", ["missing", "malformed"])
+def test_failed_cyrius_rerun_preserves_report_pair(
+    tmp_path, cyrius, monkeypatch, failure
+):
+    from wgsextract_cli.commands.health import cyp2d6
+
+    path = bam(tmp_path / "NA12878.bam", pair("p", "chr22", 42_127_000))
+    params = api.HealthCyp2d6Params(input=Path(path), outdir=tmp_path)
+    api.health.cyp2d6(params)
+    tsv = tmp_path / "NA12878.cyrius.tsv"
+    report = tmp_path / "NA12878.cyrius.json"
+    previous = tsv.read_bytes(), report.read_bytes()
+    cyrius.set_result(Genotype="*1/*1")
+    original = cyp2d6.run_command
+
+    def incomplete_run(cmd, **kwargs):
+        result = original(cmd, **kwargs)
+        if "-o" in cmd:
+            scratch = Path(cmd[cmd.index("-o") + 1], report.name)
+            if failure == "missing":
+                scratch.unlink()
+            else:
+                scratch.write_text("not JSON", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(cyp2d6, "run_command", incomplete_run)
+    with pytest.raises(api.CommandFailed, match="Cyrius"):
+        api.health.cyp2d6(params)
+    assert (tsv.read_bytes(), report.read_bytes()) == previous
 
 
 def test_cyp2d6_failure_is_reported(tmp_path, cyrius):
