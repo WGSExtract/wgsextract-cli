@@ -1692,3 +1692,31 @@ func TestJSONCommandsReportOutputFailure(t *testing.T) {
 		t.Error("probe succeeded despite failed JSON output")
 	}
 }
+
+func TestAtomicPublicationRemovesTempOnRenameFailure(t *testing.T) {
+	for _, kind := range []string{"port", "mcp"} {
+		t.Run(kind, func(t *testing.T) {
+			parent := t.TempDir()
+			dest := filepath.Join(parent, "existing-dir")
+			if err := os.Mkdir(dest, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if kind == "port" {
+				err = writePortFileAtomic(dest, 1234)
+			} else {
+				err = writeMCPDiscoveryAtomic(dest, "http://localhost", "private-token")
+			}
+			if err == nil {
+				t.Fatal("expected rename failure")
+			}
+			entries, err := os.ReadDir(parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 {
+				t.Fatalf("temporary file leaked: %v", entries)
+			}
+		})
+	}
+}
