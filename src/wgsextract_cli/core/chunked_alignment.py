@@ -791,7 +791,33 @@ class ChunkedAlignment:
 
     def _intact(self, state: dict[str, Any], groups: int) -> bool:
         """Whether every file the state counts on is there as recorded."""
-        merged = set(state["merged"])
+        chunks = state.get("chunks")
+        merged_groups = state.get("merged")
+        if (
+            not isinstance(chunks, dict)
+            or not isinstance(merged_groups, list)
+            or any(type(state.get(k)) is not bool for k in ("index", "done"))
+            or any(
+                type(state.get(k)) is not int or state[k] < 0
+                for k in ("assembled", "bytes")
+            )
+            or state["assembled"] > groups
+            or any(type(g) is not int or not 0 <= g < groups for g in merged_groups)
+        ):
+            return False
+        for number, sizes in chunks.items():
+            if (
+                not isinstance(number, str)
+                or not number.isascii()
+                or not number.isdigit()
+                or len(number) > len(str(len(self.chunks)))
+                or not 0 <= int(number) < len(self.chunks)
+                or not isinstance(sizes, list)
+                or len(sizes) != groups
+                or any(type(size) is not int or size < 0 for size in sizes)
+            ):
+                return False
+        merged = set(merged_groups)
         for number, sizes in state["chunks"].items():
             for group, size in enumerate(sizes):
                 if group in merged:
