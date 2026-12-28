@@ -16,7 +16,8 @@ from the POSIX-style fixture path.
 
 `extension` defaults to the longest recognised read-file suffix, matched
 case-insensitively and returned in lowercase: `.fastq.gz`, `.fq.gz`, `.fastq.bgz`,
-`.fq.bgz`, `.fastq`, `.fq`, `.subreads.bam`, `.ccs.bam`, `.bam`, `.cram`, or `.sam`.
+`.fq.bgz`, `.fastq.bgzf`, `.fq.bgzf`, `.fastq.bz2`, `.fq.bz2`,
+`.fastq.ora`, `.fastq`, `.fq`, `.subreads.bam`, `.ccs.bam`, `.bam`, `.cram`, or `.sam`.
 An unrecognised suffix (including stream names) gives an empty string. Dots in
 sample names or mate markers are not part of the extension: `s.R1.fq` and
 `s.R2.fq` both have `.fq`. These defaults do not access the filesystem. Returned
@@ -48,7 +49,8 @@ when R1 remains, without declaring intentional single-end input.
 
 Pairs are formed before alias handling. Equivalent complete pairs (both file
 identities agree) merge, retaining the first original spelling. A partial R1
-alias already used in a complete pair is not a second read set. R2 files already
+alias already used in a two-file choice (including an unavailable pair or
+ambiguous mate candidates) is not a second read set. R2 files already
 represented as pair members are not repeated as orphan choices. Unknown identity
 never establishes alias equivalence between differently spelled paths.
 
@@ -66,7 +68,8 @@ duplicates. It is empty when none apply:
 
 - `identity_unverified`: either file lacks an observed identity. Streams may
   legitimately lack identity; the pair remains usable, not rejected.
-- `names_unverified`: the two supplied family keys differ. Explicit/saved pairs
+- `names_unverified`: the two supplied family keys differ, or the R1/R2 slots do not
+  have corresponding `r1`/`r2` filename roles. Explicit/saved pairs
   remain usable; differing names are not proof of mismatched read content.
 
 Both warnings may apply together, in the order above. Other statuses have no
@@ -75,7 +78,8 @@ Warnings do not change selected paths. Suggestions are not selected, validated
 pairs and do not acquire these selected-pair warnings.
 
 An R1 with only cross-folder matches remains usable as single-end and carries
-suggestions separately. Unanchored discovery can be ambiguous while retaining
+suggestions separately, with an empty reason. `confirm_cross_folder` is a
+reason only for `missing_mate`, not for a usable single-end input. Unanchored discovery can be ambiguous while retaining
 those suggestions alongside incomplete candidates; it never selects the
 suggested pair. Suggestions inherit their anchor's origin (even `explicit_run`),
 which is not proof of user confirmation.
@@ -95,3 +99,15 @@ exclusions, duplicate mates, lane separation, precedence, generated-only inputs,
 read-input kinds and invalid paired alignment inputs. Python-only tests also
 check filesystem non-use, recognised extensions and arrival/save/restore
 sequences; the resolution states are represented in the shared cases.
+
+## Adapter matching and precedence
+
+Exclusions compare exact path strings. Catalogue adapters must translate their
+normalised path keys into the spelling of each candidate or saved path before
+calling the resolver. An alias of an excluded file is not automatically excluded
+by identity; adapters must list that spelling too if it is to be excluded.
+
+Selection precedence is explicit choice, then saved choice, then discovered lab
+files, then generated files only when no lab candidates remain. An unavailable
+lab candidate still prevents fallback to generated files. Saved and explicit
+anchors search all eligible inventory tiers and may use a generated mate.

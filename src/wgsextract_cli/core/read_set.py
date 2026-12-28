@@ -105,7 +105,11 @@ def _check_choice(choice: ReadChoice, excluded: frozenset[str]) -> ReadSetResolu
         warnings: list[ReadSetWarning] = []
         if choice.r1.identity is None or choice.r2.identity is None:
             warnings.append("identity_unverified")
-        if choice.r1.family != choice.r2.family:
+        if (
+            choice.r1.family != choice.r2.family
+            or choice.r1.role != "r1"
+            or choice.r2.role != "r2"
+        ):
             warnings.append("names_unverified")
         return ReadSetResolution("complete_pair", choice, warnings=tuple(warnings))
     if choice.r1 is not None:
@@ -147,7 +151,11 @@ def _anchored(
         suggestions = _unique_choices([paired(f) for f in matches])
         if suggestions:
             return replace(
-                checked, suggestions=suggestions, reason="confirm_cross_folder"
+                checked,
+                suggestions=suggestions,
+                reason="confirm_cross_folder"
+                if checked.status == "missing_mate"
+                else checked.reason,
             )
         return checked
     same_extension = [f for f in local if f.extension == anchor.extension]
@@ -191,13 +199,15 @@ def resolve_read_set(request: ReadSetRequest) -> ReadSetResolution:
         for f in inventory
         if f.role != "r2"
     ]
-    paired_r1 = [
-        result.selected.r1
-        for result in resolutions
-        if result.status == "complete_pair" and result.selected is not None
+    pairs = [
+        c
+        for r in resolutions
+        for c in (r.candidates or ((r.selected,) if r.selected else ()))
+        if c.r1 is not None and c.r2 is not None
     ]
+    paired_r1 = [c.r1 for c in pairs]
     # A different spelling of an already paired R1 is not another read set.
-    # Suppress only partial alias choices, after complete pairs are formed.
+    # Suppress only partial alias choices, after two-file choices are formed, including unavailable or ambiguous ones.
     resolutions = [
         result
         for result in resolutions
@@ -208,12 +218,7 @@ def resolve_read_set(request: ReadSetRequest) -> ReadSetResolution:
             and any(_same_file(result.selected.r1, mate) for mate in paired_r1)
         )
     ]
-    pairs = [
-        c
-        for r in resolutions
-        for c in (r.candidates or ((r.selected,) if r.selected else ()))
-    ]
-    paired_r2 = [c.r2 for c in pairs if c.r1 is not None and c.r2 is not None]
+    paired_r2 = [c.r2 for c in pairs]
     for f in inventory:
         if f.role == "r2" and not any(_same_file(f, mate) for mate in paired_r2):
             resolutions.append(

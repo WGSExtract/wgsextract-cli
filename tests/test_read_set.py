@@ -21,6 +21,11 @@ def read_file_extension(path: str) -> str:
     # Longest recognised compound suffix wins; sample/mate dots are not suffixes.
     suffixes = (
         ".subreads.bam",
+        ".fastq.bgzf",
+        ".fastq.bz2",
+        ".fastq.ora",
+        ".fq.bgzf",
+        ".fq.bz2",
         ".fastq.bgz",
         ".fastq.gz",
         ".ccs.bam",
