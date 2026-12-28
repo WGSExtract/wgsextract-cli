@@ -290,3 +290,28 @@ def test_ambiguous_batch_has_clear_error(tmp_path, contents):
         run.run_batch_comprehensive(
             run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
         )
+
+
+def test_batch_rejects_more_than_16_mb_before_csv_parsing(tmp_path):
+    from wgsextract_cli.commands.workflow import run
+    from wgsextract_cli.core.utils import UsageError
+
+    batch = tmp_path / "large.csv"
+    batch.write_bytes(b"name,input\n" + b"\n" * 16_000_000)
+    with pytest.raises(UsageError, match="16 MB"):
+        run.run_batch_comprehensive(
+            run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+        )
+
+
+def test_single_vcf_column_accepts_legacy_semicolon_list(tmp_path, monkeypatch):
+    from wgsextract_cli.commands.workflow import run
+
+    batch = tmp_path / "single.csv"
+    batch.write_text("vcf\n/data/a.vcf;/data/b.vcf\n", encoding="utf-8")
+    observed = []
+    monkeypatch.setattr(run, "cmd_comprehensive", observed.append)
+    run.run_batch_comprehensive(
+        run.AnalyzeJob(outdir=str(tmp_path / "out")), str(batch)
+    )
+    assert observed[0].vcf_inputs == ("/data/a.vcf", "/data/b.vcf")

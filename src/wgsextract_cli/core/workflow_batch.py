@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import re
 from dataclasses import dataclass
-from typing import TextIO
+from pathlib import Path
+
+from wgsextract_cli.core.errors import UsageError
+
+MAX_BATCH_BYTES = 16_000_000
 
 
 @dataclass(frozen=True)
@@ -45,13 +50,20 @@ def _valid_header(headers: list[str]) -> bool:
     return bool(roles) and len(set(roles)) == len(roles)
 
 
-def read_batch_csv(stream: TextIO) -> BatchCSV:
+def read_batch_csv(path: Path, *, errors: str = "strict") -> BatchCSV:
     """Read comma/tab batches with fixed quoting and a validated header.
 
     Short rows are padded for execution but remain uncertain for redaction.
     Other uncertain input has no usable headers and retains all candidate
     fields, including physical lines when quoting is broken.
     """
+    with path.open("rb") as source:
+        data = source.read(MAX_BATCH_BYTES + 1)
+    if len(data) > MAX_BATCH_BYTES:
+        raise UsageError(
+            "--batch exceeds the 16 MB limit; split it into smaller batch files."
+        )
+    stream = io.StringIO(data.decode("utf-8-sig", errors=errors), newline="")
     preview = stream.read(1024)
     stream.seek(0)
     header_line = stream.readline()
@@ -89,8 +101,10 @@ def read_batch_csv(stream: TextIO) -> BatchCSV:
             )
             next(reader)
             rows = [row for row in reader if row]
-            if len(headers) == 1 and any(
-                any(char in row[0] for char in ",\t;|") for row in rows
+            if (
+                len(headers) == 1
+                and "vcf" not in headers[0].lower()
+                and any(any(char in row[0] for char in ",\t;|") for row in rows)
             ):
                 continue
             if all(len(row) <= len(headers) for row in rows):

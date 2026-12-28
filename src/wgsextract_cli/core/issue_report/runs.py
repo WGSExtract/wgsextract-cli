@@ -27,6 +27,7 @@ class RunRecord:
     source: str  # "last run", "last failed run", or the kind of --run file
     manifest: dict[str, Any]
     log_tail: list[str] = field(default_factory=list)
+    working_directory: str | None = None
 
     @property
     def command(self) -> str:
@@ -52,7 +53,12 @@ def load_run(
         if document is None:
             return None
         source = "last failed run" if last_failed else "last run"
-        return RunRecord(source, document["result"], _log_tail_of(document))
+        return RunRecord(
+            source,
+            document["result"],
+            _log_tail_of(document),
+            document.get("working_directory"),
+        )
     path = Path(path).expanduser()
     if not path.is_file():
         raise UsageError(f"--run: no such file: {path}")
@@ -64,18 +70,29 @@ def load_run(
             if provenance.is_file()
             else {}
         )
-        return RunRecord("run log (--run)", manifest, _tail_lines(path))
+        return RunRecord(
+            "run log (--run)",
+            manifest,
+            _tail_lines(path),
+            (manifest.get("provenance") or {}).get("working_directory"),
+        )
     document = _read_json(path)
     if name.endswith(".provenance.json"):
         log = Path(str(path)[: -len(".provenance.json")])
         tail = _tail_lines(log) if log.is_file() else []
         return RunRecord(
-            "run log provenance (--run)", _from_provenance(document, commands), tail
+            "run log provenance (--run)",
+            _from_provenance(document, commands),
+            tail,
+            document.get("working_directory"),
         )
     schema = document.get("schema")
     if schema == "wgsextract.last-run/1":
         return RunRecord(
-            "recorded run (--run)", document["result"], _log_tail_of(document)
+            "recorded run (--run)",
+            document["result"],
+            _log_tail_of(document),
+            document.get("working_directory"),
         )
     if schema == "wgsextract.result/1":
         return RunRecord("result manifest (--run)", document)
@@ -194,6 +211,10 @@ def _from_provenance(
     for i, arg in enumerate(argv):
         option = arg.split("=", 1)[0]
         value = arg.split("=", 1)[1] if "=" in arg else (argv[i + 1 : i + 2] or [""])[0]
+        if option.startswith("--") and option not in _INPUT_OPTIONS:
+            matches = [full for full in _INPUT_OPTIONS if full.startswith(option)]
+            if len(matches) == 1:
+                option = matches[0]
         if option in _INPUT_OPTIONS:
             params[_INPUT_OPTIONS[option]] = value
         if not words and arg in commands:
@@ -214,6 +235,7 @@ def _from_provenance(
         "warnings": [],
         "provenance": {
             "version": document.get("wgsextract_version"),
+            "working_directory": document.get("working_directory"),
             "argv": argv,
             "params": params,
             "tools": document.get("tool_versions") or {},
@@ -350,13 +372,7 @@ def path_components(paths: Iterable[str]) -> set[str]:
 def batch_names(path: str) -> set[str]:
     """Sample names and input files listed in an ``analyze --batch`` file;
     a batch's errors name its samples."""
-    try:
-        with open(
-            Path(path).expanduser(), encoding="utf-8-sig", newline="", errors="replace"
-        ) as stream:
-            batch = read_batch_csv(stream)
-    except OSError:
-        return set()
+    batch = read_batch_csv(Path(path).expanduser(), errors="replace")
     names: set[str] = set()
     paths: set[str] = set()
     if not batch.confident:
@@ -386,7 +402,9 @@ def batch_names(path: str) -> set[str]:
     return names | path_components(paths)
 
 
-def _sensitive_names(manifest: Mapping[str, Any]) -> tuple[set[str], set[str]]:
+def _sensitive_names(
+    manifest: Mapping[str, Any], *, working_directory: str | None = None
+) -> tuple[set[str], set[str], list[str]]:
     """Names that may identify a person (input and output file stems, every
     folder of a path the run used, --genome, a batch file's samples), and
     catalog reference stems that are safe to show."""
@@ -397,14 +415,28 @@ def _sensitive_names(manifest: Mapping[str, Any]) -> tuple[set[str], set[str]]:
         if isinstance(record, Mapping) and record.get("kind") != "directory":
             sensitive |= file_stems(str(record.get("path") or ""))
     configured = configured_paths()
-    sensitive |= path_components(_path_strings([manifest, configured]))
+    sensitive |= path_components(
+        _path_strings([manifest, configured, working_directory])
+    )
     provenance = manifest.get("provenance") or {}
     params = provenance.get("params") or {}
     batch_path = params.get("batch")
     if not batch_path and manifest.get("command") == "workflow run":
         batch_path = settings.get("batch_file_path")
+    unreadable_batches: list[str] = []
     if isinstance(batch_path, str):
-        sensitive |= batch_names(batch_path)
+        resolved = Path(batch_path).expanduser()
+        try:
+            if not resolved.is_absolute():
+                if (
+                    not isinstance(working_directory, str)
+                    or not Path(working_directory).is_absolute()
+                ):
+                    raise UsageError("The run's working directory was not recorded.")
+                resolved = Path(working_directory) / resolved
+            sensitive |= batch_names(str(resolved))
+        except (OSError, UnicodeError, UsageError):
+            unreadable_batches.append(str(resolved))
     for key in ("input", "vcf_input", "r1", "r2", "mother_vcf", "father_vcf"):
         if isinstance(params.get(key), str):
             sensitive |= file_stems(params[key])
@@ -419,4 +451,4 @@ def _sensitive_names(manifest: Mapping[str, Any]) -> tuple[set[str], set[str]]:
     # names nobody; replacing such words everywhere garbles the report.
     generic = _not_personal_folders() | _SAFE_PROGRAMS
     sensitive = {name for name in sensitive if name.lower() not in generic}
-    return sensitive - safe, safe
+    return sensitive - safe, safe, unreadable_batches

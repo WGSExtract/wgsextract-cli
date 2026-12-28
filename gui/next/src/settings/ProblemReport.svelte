@@ -23,7 +23,14 @@
     initialDescription?: string;
     onDraftChange?: (dirty: boolean) => void;
   } = $props();
-  type Draft = { id: string; title: string; description: string | null; diagnostics: string; shortened: boolean };
+  type Draft = {
+    id: string;
+    title: string;
+    description: string | null;
+    diagnostics: string;
+    shortened: boolean;
+    privacy_warnings?: string[];
+  };
 
   const { localDesktop, remote } = desktopLocation();
   const labels = $derived(parityText(settings.parityLabels));
@@ -36,8 +43,20 @@
   let logLines = $state<number>();
   let linkLimit = $state<number>();
   let draft = $state<Draft>();
+  let privacyNotice = $derived((draft?.privacy_warnings ?? []).map((warning) => `> ${warning}`).join("\n"));
   let preview = $derived(
-    draft ? [`# ${draft.title}`, draft.description, draft.diagnostics].filter(Boolean).join("\n\n") : ""
+    draft
+      ? [
+          privacyNotice,
+          `# ${draft.title}`,
+          draft.description,
+          privacyNotice && draft.diagnostics.startsWith(`${privacyNotice}\n\n`)
+            ? draft.diagnostics.slice(privacyNotice.length + 2)
+            : draft.diagnostics,
+        ]
+          .filter(Boolean)
+          .join("\n\n")
+      : ""
   );
   let busy = $state(false);
   let previewError = $state(false);
@@ -229,6 +248,7 @@
     {/if}
     {#if draft}
       <div class="report-preview">
+        {#each draft.privacy_warnings ?? [] as warning (warning)}<p role="alert"><strong>{warning}</strong></p>{/each}
         <label for="report-preview">{t.reportPreview}</label>
         {#if draft.shortened}<small>{labels.reportShortened}</small>{/if}
         <textarea id="report-preview" bind:this={previewField} readonly rows="7" value={preview}></textarea>

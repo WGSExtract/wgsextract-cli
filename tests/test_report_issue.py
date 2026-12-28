@@ -1105,7 +1105,8 @@ def test_report_reads_batch_from_config(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("equals", [False, True], ids=["separate", "equals"])
-def test_report_reads_batch_from_log_provenance(tmp_path, equals):
+@pytest.mark.parametrize("option", ["--batch", "--bat"])
+def test_report_reads_batch_from_log_provenance(tmp_path, equals, option):
     batch = tmp_path / "people.csv"
     batch.write_text("name,input\nKim Lee,/data/input.bam\n", encoding="utf-8")
     log = tmp_path / "workflow.log"
@@ -1115,7 +1116,7 @@ def test_report_reads_batch_from_log_provenance(tmp_path, equals):
     argv = [
         "workflow",
         "run",
-        *([f"--batch={batch}"] if equals else ["--batch", str(batch)]),
+        *([f"{option}={batch}"] if equals else [option, str(batch)]),
     ]
     Path(f"{log}.provenance.json").write_text(
         json.dumps({"argv": argv, "status": "failed"}), encoding="utf-8"
@@ -1164,3 +1165,112 @@ def test_batch_names_includes_names_beyond_old_row_limit(tmp_path):
         encoding="utf-8",
     )
     assert "Last Private" in batch_names(str(batch))
+
+
+@pytest.mark.parametrize("source", ["last", "log"])
+def test_batch_relative_paths_use_recorded_working_directory(
+    tmp_path, monkeypatch, capfd, source
+):
+    origin = tmp_path / "original"
+    origin.mkdir()
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    (origin / "people.csv").write_text(
+        "name,input\nKim Lee,missing.bam\n", encoding="utf-8"
+    )
+    log = tmp_path / "workflow.log"
+    monkeypatch.chdir(origin)
+    code, _, _ = _cli(
+        capfd,
+        "workflow",
+        "run",
+        "--batch",
+        "people.csv",
+        "--outdir",
+        str(tmp_path / "out"),
+        "--log-file",
+        str(log),
+    )
+    assert code != 0
+    saved = json.loads(last_run_path().read_text(encoding="utf-8"))
+    assert saved.get("working_directory") == str(origin)
+    metadata = json.loads(Path(f"{log}.provenance.json").read_text(encoding="utf-8"))
+    assert metadata.get("working_directory") == str(origin)
+    monkeypatch.chdir(other)
+    report = api.support.build_issue_report(
+        api.ReportIssueParams(run=log if source == "log" else None)
+    )
+    assert "Lee" not in _report_text(report)
+    assert not report.to_dict().get("privacy_warnings")
+
+
+@pytest.mark.parametrize("unavailable", ["deleted", "oversized"])
+def test_unreadable_batch_warns_at_top_without_removing_evidence(
+    tmp_path, capfd, unavailable
+):
+    batch = tmp_path / "people.csv"
+    batch.write_text("name,input\nKim Lee,missing.bam\n", encoding="utf-8")
+    if unavailable == "deleted":
+        batch.unlink()
+    else:
+        batch.write_bytes(b"name,input\n" + b"\n" * 16_000_000)
+    manifest = {
+        "schema": "wgsextract.result/1",
+        "command": "workflow run",
+        "status": "failed",
+        "exit_code": 1,
+        "error": {"kind": "failure", "message": "Retain this error evidence"},
+        "warnings": [{"code": "example", "message": "Retain this warning evidence"}],
+        "provenance": {"params": {"batch": str(batch)}},
+    }
+    record = issue_report.RunRecord(
+        "last failed run", manifest, ["ERROR Retain this log evidence"]
+    )
+    report = issue_report.build_report(
+        run=record, description="description " * 1000, max_url_length=1000
+    )
+    assert report.body.startswith("> WARNING:")
+    assert report.diagnostics.startswith("> WARNING:")
+    assert "could not be redacted" in report.diagnostics.splitlines()[0]
+    assert "before sharing" in report.diagnostics.splitlines()[0]
+    assert _issue_fields(report.url)["diagnostics"].startswith("> WARNING:")
+    assert "Retain this error evidence" in report.body
+    assert "Retain this warning evidence" in report.body
+    assert "Retain this log evidence" in report.body
+    assert report.to_dict().get("privacy_warnings")
+    saved = tmp_path / "failed.manifest.json"
+    saved.write_text(json.dumps(manifest), encoding="utf-8")
+    code, output, _ = _cli(
+        capfd,
+        "report-issue",
+        "--run",
+        str(saved),
+        "--print",
+        "--outdir",
+        str(tmp_path / "reports"),
+    )
+    assert code == 0
+    assert output.startswith("WARNING:")
+
+
+def test_batch_duplicate_two_letter_names_are_redacted():
+    cleaned = Redactor().text(
+        "Batch names 'Li' and 'li' use the same output folder. Give each sample a unique name."
+    )
+    assert "'Li'" not in cleaned and "'li'" not in cleaned
+    assert "use the same output folder" in cleaned
+
+
+def test_legacy_relative_batch_does_not_trust_report_folder_namesake(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "people.csv").write_text(
+        "name,input\nDifferent Person,other.bam\n", encoding="utf-8"
+    )
+    record = issue_report.RunRecord(
+        "old run",
+        {"command": "workflow run", "provenance": {"params": {"batch": "people.csv"}}},
+    )
+    report = issue_report.build_report(run=record)
+    assert report.to_dict().get("privacy_warnings")

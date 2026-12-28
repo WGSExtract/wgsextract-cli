@@ -183,3 +183,48 @@ def test_2969_run_log_does_not_record_unknown_as_a_version(
     assert metadata["tool_versions"] == {
         "samtools": version if version == "samtools 1.25" else None
     }
+
+
+def test_run_log_keeps_starting_working_directory(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.chdir(origin)
+    path = tmp_path / "run.log"
+    args = argparse.Namespace(log_file=str(path), log_dir=None, ref=None)
+    with run_logging(args, ["workflow", "run", "--batch", "people.csv"]):
+        running = json.loads(
+            Path(f"{path}.provenance.json").read_text(encoding="utf-8")
+        )
+        assert running.get("working_directory") == str(origin)
+        monkeypatch.chdir(other)
+    assert json.loads(Path(f"{path}.provenance.json").read_text(encoding="utf-8")).get(
+        "working_directory"
+    ) == str(origin)
+    assert str(origin) in path.read_text(encoding="utf-8")
+
+
+def test_private_provenance_omits_working_directory(tmp_path):
+    path = tmp_path / "private.log"
+    args = argparse.Namespace(
+        log_file=str(path),
+        log_dir=None,
+        ref=None,
+        _private_provenance=True,
+        _command="cohort summarize",
+    )
+    with run_logging(args, ["cohort", "summarize"]):
+        assert (
+            json.loads(Path(f"{path}.provenance.json").read_text(encoding="utf-8")).get(
+                "working_directory"
+            )
+            is None
+        )
+    assert (
+        json.loads(Path(f"{path}.provenance.json").read_text(encoding="utf-8")).get(
+            "working_directory"
+        )
+        is None
+    )
+    assert "Run working directory:" not in path.read_text(encoding="utf-8")

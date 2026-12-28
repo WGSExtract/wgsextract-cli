@@ -1431,13 +1431,22 @@ func (s *Server) handleNextProblemReportPreview(w http.ResponseWriter, r *http.R
 	detailDesc, _ := details["description"].(string)
 	shortened := diagnostics != detailDiag || title != detailTitle || descStr != detailDesc
 
+	privacyWarnings := []string{}
+	if warnings, ok := details["privacy_warnings"].([]any); ok {
+		for _, value := range warnings {
+			if warning, ok := value.(string); ok {
+				privacyWarnings = append(privacyWarnings, warning)
+			}
+		}
+	}
 	id := s.problemReportDrafts.put(parsed.String(), snap.bundleRoot)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":          id,
-		"title":       title,
-		"diagnostics": diagnostics,
-		"description": description,
-		"shortened":   shortened,
+		"id":               id,
+		"title":            title,
+		"diagnostics":      diagnostics,
+		"description":      description,
+		"shortened":        shortened,
+		"privacy_warnings": privacyWarnings,
 	})
 }
 

@@ -106,10 +106,11 @@ func TestProblemReportOpenReturnURLAndFailureCode(t *testing.T) {
 	draftURL := problemReportIssuePage + "?" + q.Encode()
 	payload, err := json.Marshal(map[string]any{
 		"details": map[string]any{
-			"url":         draftURL,
-			"title":       "Crash on CRAM",
-			"diagnostics": diag,
-			"description": "",
+			"url":              draftURL,
+			"title":            "Crash on CRAM",
+			"diagnostics":      diag,
+			"description":      "",
+			"privacy_warnings": []string{"WARNING: Sample names from <path>/<file>.csv could not be redacted. Check this report before sharing."},
 		},
 	})
 	if err != nil {
@@ -162,6 +163,10 @@ func TestProblemReportOpenReturnURLAndFailureCode(t *testing.T) {
 		map[string]any{"title": "Crash on CRAM"}, hdr)
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("preview status = %d body=%v", r.StatusCode, preview)
+	}
+	privacyWarnings, ok := preview["privacy_warnings"].([]any)
+	if !ok || len(privacyWarnings) != 1 || !strings.Contains(privacyWarnings[0].(string), "could not be redacted") {
+		t.Fatalf("preview lost privacy warning: %v", preview)
 	}
 	gotDiag, _ := preview["diagnostics"].(string)
 	if !strings.Contains(gotDiag, "git 75aa5c97b") || !strings.Contains(gotDiag, "Folder 1 (current folder)") || !strings.Contains(gotDiag, "Folder 2 (mygenomes_library)") {

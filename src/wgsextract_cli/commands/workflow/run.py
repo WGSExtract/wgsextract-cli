@@ -360,89 +360,86 @@ def run_batch_comprehensive(job: AnalyzeJob, batch_file: str) -> None:
     if not Path(batch_file).exists():
         raise WGSExtractError(f"Batch file not found: {batch_file}")
 
-    with open(batch_file, encoding="utf-8-sig", newline="") as f:
-        batch = read_batch_csv(f)
-        if not batch.confident and not batch.headers:
+    batch = read_batch_csv(Path(batch_file))
+    if not batch.confident and not batch.headers:
+        raise UsageError(
+            "--batch must be a comma- or tab-separated table with an unambiguous "
+            "name, input, or VCF header. Check quoting and extra fields."
+        )
+    headers = batch.headers
+    name_col = next(
+        (c for c in headers if c.lower() in ["name", "sample", "id"]), "name"
+    )
+    input_col = next(
+        (c for c in headers if c.lower() in ["input", "bam", "cram"]), "input"
+    )
+    vcf_col = next((c for c in headers if "vcf" in c.lower()), "vcf")
+
+    failed_samples: list[str] = []
+    samples = 0
+    current_result().set_manifest_stem(
+        Path(job.outdir if job.outdir else os.getcwd(), "analyze")
+    )
+
+    destinations: dict[str, str] = {}
+    jobs = []
+    for row_number, values in enumerate(batch.rows, 1):
+        row = dict(zip(headers, values, strict=True))
+        samples += 1
+        # Each sample gets its own folder, so a blank name gets a unique one
+        # and a name can't point outside --outdir.
+        name = (row.get(name_col) or "").strip() or f"sample{row_number}"
+        if Path(name).name != name or name in (".", ".."):
+            logging.error(f"Sample name {name!r} isn't a plain folder name.")
+            failed_samples.append(name)
+            continue
+        key = _filename_key(name)
+        if key in destinations:
             raise UsageError(
-                "--batch must be a comma- or tab-separated table with an unambiguous "
-                "name, input, or VCF header. Check quoting and extra fields."
+                f"Batch names {destinations[key]!r} and {name!r} use the same "
+                "output folder. Give each sample a unique name."
             )
-        headers = batch.headers
-        name_col = next(
-            (c for c in headers if c.lower() in ["name", "sample", "id"]), "name"
-        )
-        input_col = next(
-            (c for c in headers if c.lower() in ["input", "bam", "cram"]), "input"
-        )
-        vcf_col = next((c for c in headers if "vcf" in c.lower()), "vcf")
-
-        failed_samples: list[str] = []
-        samples = 0
-        current_result().set_manifest_stem(
-            Path(job.outdir if job.outdir else os.getcwd(), "analyze")
+        destinations[key] = name
+        jobs.append(
+            (
+                name,
+                (row.get(input_col) or "").strip() or None,
+                row.get(vcf_col) or "",
+            )
         )
 
-        destinations: dict[str, str] = {}
-        jobs = []
-        for row_number, values in enumerate(batch.rows, 1):
-            row = dict(zip(headers, values, strict=True))
-            samples += 1
-            # Each sample gets its own folder, so a blank name gets a unique one
-            # and a name can't point outside --outdir.
-            name = (row.get(name_col) or "").strip() or f"sample{row_number}"
-            if Path(name).name != name or name in (".", ".."):
-                logging.error(f"Sample name {name!r} isn't a plain folder name.")
-                failed_samples.append(name)
-                continue
-            key = _filename_key(name)
-            if key in destinations:
-                raise UsageError(
-                    f"Batch names {destinations[key]!r} and {name!r} use the same "
-                    "output folder. Give each sample a unique name."
-                )
-            destinations[key] = name
-            jobs.append(
-                (
-                    name,
-                    (row.get(input_col) or "").strip() or None,
-                    row.get(vcf_col) or "",
-                )
-            )
+    for name, input_path, vcf_paths in jobs:
+        vcf_list = decode_vcf_cell(vcf_paths)
 
-        for name, input_path, vcf_paths in jobs:
-            vcf_list = decode_vcf_cell(vcf_paths)
+        _print("\n" + "#" * 80)
+        _print(f"### BATCH PROCESSING: {name}")
+        _print("#" * 80)
 
-            _print("\n" + "#" * 80)
-            _print(f"### BATCH PROCESSING: {name}")
-            _print("#" * 80)
+        # Create sample-specific outdir
+        sample_outdir = str(Path(job.outdir if job.outdir else os.getcwd(), name))
+        Path(sample_outdir).mkdir(parents=True, exist_ok=True)
 
-            # Create sample-specific outdir
-            sample_outdir = str(Path(job.outdir if job.outdir else os.getcwd(), name))
-            Path(sample_outdir).mkdir(parents=True, exist_ok=True)
-
-            sample = replace(
-                job,
-                input=input_path,
-                vcf_inputs=tuple(vcf_list),
-                outdir=sample_outdir,
-                batch=None,
-                batch_sample=True,
-            )
-            try:
-                cmd_comprehensive(sample)
-            except (OSError, WGSExtractError) as e:
-                logging.error(f"Failed to process sample {name}: {e}")
-                failed_samples.append(name)
-
-        current_result().add_metrics(
-            samples=samples, failed_samples=len(failed_samples)
+        sample = replace(
+            job,
+            input=input_path,
+            vcf_inputs=tuple(vcf_list),
+            outdir=sample_outdir,
+            batch=None,
+            batch_sample=True,
         )
-        if not samples:
-            raise UsageError("--batch must contain at least one sample row.")
-        if failed_samples:
-            raise WGSExtractError(
-                "Batch analysis failed for sample(s): " + ", ".join(failed_samples)
-            )
+        try:
+            cmd_comprehensive(sample)
+        except (OSError, WGSExtractError) as e:
+            logging.error(f"Failed to process sample {name}: {e}")
+            failed_samples.append(name)
+
+    current_result().add_metrics(samples=samples, failed_samples=len(failed_samples))
+    if not samples:
+        raise UsageError("--batch must contain at least one sample row.")
+    if failed_samples:
+        raise WGSExtractError(
+            "Batch analysis failed for sample(s): " + ", ".join(failed_samples)
+        )
 
 
 def run_batch_gen(params: WorkflowBatchParams) -> None:
