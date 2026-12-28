@@ -914,17 +914,22 @@ def get(key: str, default: object | None = None) -> object | None:
 
 
 def configured_paths() -> list[object]:
-    """Every path setting's value, the [dev] table's too (for redaction)."""
+    """Every path setting's value, including [dev] and [storage] (for redaction)."""
     from wgsextract_cli.core.settings_schema import (
         DEV_PATH_SETTINGS,
         DEV_TABLE,
         PATH_SETTINGS,
+        STORAGE_PATH_SETTINGS,
     )
 
     values = [settings.get(key) for key in sorted(PATH_SETTINGS)]
-    dev = settings.get(DEV_TABLE)
-    if isinstance(dev, Mapping):
-        values += [dev.get(key) for key in sorted(DEV_PATH_SETTINGS)]
+    for table, keys in (
+        (DEV_TABLE, DEV_PATH_SETTINGS),
+        ("storage", STORAGE_PATH_SETTINGS),
+    ):
+        section = settings.get(table)
+        if isinstance(section, Mapping):
+            values.extend(section.get(key) for key in sorted(keys))
     return values
 
 

@@ -501,6 +501,21 @@ def test_data_lines_are_removed_behind_a_log_prefix(
     assert "Kept: 3 markers" in report.diagnostics
 
 
+def test_working_copy_folder_name_is_redacted_from_logs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wgsextract_cli.core.config import settings
+
+    private = "FamilyGenomesCache"
+    monkeypatch.setitem(
+        settings, "storage", {"working_copy_dir": str(Path.home() / private)}
+    )
+    run = issue_report.RunRecord("last run", {}, [f"Cache miss in {private}"])
+    report = issue_report.build_report(run=run, probe_tools=lambda used: {})
+    assert "Cache miss" in report.diagnostics
+    assert private not in _report_text(report)
+
+
 def test_folder_names_with_spaces_are_replaced_whole() -> None:
     import logging
 
