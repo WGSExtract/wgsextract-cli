@@ -221,3 +221,25 @@ def test_no_preview_branches_still_builds_an_empty_index(tmp_path, monkeypatch):
     assert "No <code>mockups/*</code> branches right now." in (
         out / "index.html"
     ).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("filename", ["serve.py", "other.html"])
+def test_copy_tree_requires_a_publishable_root_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
+) -> None:
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as tar:
+        member = tarfile.TarInfo(f"gui/mockups/{filename}")
+        member.size = 4
+        tar.addfile(member, io.BytesIO(b"data"))
+    monkeypatch.setattr(
+        build_mockup_previews, "git", lambda *_, **__: buffer.getvalue()
+    )
+    preview = build_mockup_previews.Preview(
+        "mockups/no-index", "no-index", "abc", "today"
+    )
+    with pytest.raises(ValueError, match="index.html"):
+        build_mockup_previews.copy_tree(preview, tmp_path / "preview")

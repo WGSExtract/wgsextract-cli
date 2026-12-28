@@ -170,6 +170,8 @@ def copy_tree(preview: Preview, dest: Path, repo: Path | None = None) -> None:
             target = dest.joinpath(*rel.parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read())
+    if not (dest / "index.html").is_file():
+        raise ValueError(f"{preview.branch}: no publishable root index.html")
     version = {
         "branch": preview.branch,
         "date": preview.date,
