@@ -2577,3 +2577,23 @@ func TestInterleavingBundleLoadCancelsAndDrainsAdmittedRunsAndPreservesGenOnFail
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSubmissionDeadlineDoesNotRetryLocally(t *testing.T) {
+	srv, err := New(Config{AppSupportDir: t.TempDir(), APIToken: testDesktopToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ws := srv.snapshotWorkspace()
+	ws.upstream, _ = url.Parse("http://127.0.0.1:8080")
+	var submitted string
+	srv.upstreamClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		submitted = r.Header.Get("X-WGSE-Job-ID")
+		return nil, context.DeadlineExceeded
+	})}
+	_, handled, err := srv.dispatchServerOperation(t.Context(), ws, "test", nil, false, nil, "", nil, func(map[string]any) {})
+	var unknown *jobStatusUnknownError
+	if !handled || !errors.As(err, &unknown) || submitted == "" || unknown.jobID != submitted {
+		t.Fatalf("handled=%v, err=%v; want unknown status for submitted job %q", handled, err, submitted)
+	}
+}

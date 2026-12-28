@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -234,12 +235,15 @@ func (s *Server) dispatchServerOperation(
 
 	resp, err := s.upstreamClient.Do(req)
 	if err != nil {
-		// Network error before we know whether the server accepted it -> fall back if refused before connect,
-		// or report status unknown if ctx wasn't cancelled.
 		if errors.Is(err, context.Canceled) {
 			return runner.ActionRunResult{}, true, errJobCancelled
 		}
-		return runner.ActionRunResult{}, false, nil
+		// Only a failed dial proves we didn't deliver the submission.
+		var opErr *net.OpError
+		if errors.As(err, &opErr) && opErr.Op == "dial" {
+			return runner.ActionRunResult{}, false, nil
+		}
+		return runner.ActionRunResult{}, true, &jobStatusUnknownError{jobID: clientJobID}
 	}
 	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
