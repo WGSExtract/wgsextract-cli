@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import tempfile
 from array import array
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -375,24 +376,27 @@ def _depths(
     command = ["samtools", "depth", "-a", "-r", f"{contig}:{start + 1}-{end}"]
     if alignment.lower().endswith(".cram") and reference:
         command += ["--reference", reference]
-    proc = popen(
-        [*command, alignment], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-    )
-    assert proc.stdout is not None and proc.stderr is not None
-    try:
-        for line in proc.stdout:
-            _, pos, depth = line.split("\t")
-            offset = int(pos) - 1 - start
-            if 0 <= offset < len(depths):
-                depths[offset] = int(depth)
-    except ValueError as e:
-        proc.kill()
-        raise WGSExtractError(f"Unexpected samtools depth row: {e}") from e
-    finally:
-        error = proc.stderr.read()
-        code = proc.wait()
-    if code != 0:
-        raise WGSExtractError(f"samtools depth failed on {alignment}: {error[-2000:]}")
+    with tempfile.TemporaryFile() as stderr:
+        proc = popen(
+            [*command, alignment], stdout=subprocess.PIPE, stderr=stderr, text=True
+        )
+        assert proc.stdout is not None
+        try:
+            for line in proc.stdout:
+                _, pos, depth = line.split("\t")
+                offset = int(pos) - 1 - start
+                if 0 <= offset < len(depths):
+                    depths[offset] = int(depth)
+        except ValueError as e:
+            proc.kill()
+            raise WGSExtractError(f"Unexpected samtools depth row: {e}") from e
+        finally:
+            proc.stdout.close()
+            code = proc.wait()
+        if code != 0:
+            stderr.seek(max(0, stderr.tell() - 2000))
+            error = stderr.read().decode(errors="replace")
+            raise WGSExtractError(f"samtools depth failed on {alignment}: {error}")
     return depths
 
 
