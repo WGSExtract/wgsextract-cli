@@ -434,12 +434,17 @@ class _Build:
             return
         url = source_url("gnomad", step.chromosome)
         headers = _head(url)
-        size = int(headers.get("Content-Length") or 0)
+        length = headers.get("Content-Length")
+        size = int(length) if length else None
         md5 = _gcs_md5(headers)
         reduced = self.staging / f"{step.name}.vcf.gz"
         reduced.parent.mkdir(parents=True, exist_ok=True)
-        logging.info("Streaming gnomAD %s (%s)...", step.chromosome, format_bytes(size))
-        streamed = stream_reduced(url, size, reduced, self.cancel)
+        logging.info(
+            "Streaming gnomAD %s (%s)...",
+            step.chromosome,
+            format_bytes(size) if size is not None else "unknown size",
+        )
+        streamed, size = stream_reduced(url, size, reduced, self.cancel)
         if md5 and streamed != md5:
             reduced.unlink(missing_ok=True)
             raise WGSExtractError(

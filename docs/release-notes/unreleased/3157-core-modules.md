@@ -19,3 +19,5 @@
 - BAM metadata uses the binary sequence dictionary when textual sequence headers are absent, avoiding false index mismatches.
 
 - Existing GERP and PhyloP tracks without checksum records must be readable before installation reports success.
+
+- gnomAD data builds accept complete streams when HEAD omits the size, retain checksum verification, and record the actual byte count. Resumed streams still require an exact Content-Range.

@@ -248,3 +248,132 @@ def test_3157_spliceai_cut_reaps_producer_on_compressor_failure(
         producer.kill()
         producer.wait()
         producer.stdout.close()
+
+
+@pytest.mark.parametrize("get_length", [False, True])
+@pytest.mark.parametrize("checksum", ["valid", "invalid", "absent"])
+def test_3157_gnomad_unknown_head_length_keeps_integrity_and_receipt(
+    tmp_path, monkeypatch, get_length, checksum
+):
+    import base64
+    import gzip
+    import hashlib
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core import _acmg_data_build as module
+
+    data = (
+        b"##fileformat=VCFv4.2\n##contig=<ID=chr1,length=20>\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        b"chr1\t1\t.\tA\tC\t.\tPASS\t.\n"
+    )
+    digest = hashlib.md5(data, usedforsecurity=False).digest()
+    begin = HTTPResponse.begin
+
+    def without_length(response):
+        begin(response)
+        if response._method == "HEAD" or not get_length:
+            del response.headers["Content-Length"]
+            if response._method != "HEAD":
+                response.length = None
+
+    monkeypatch.setattr(HTTPResponse, "begin", without_length)
+    regions = dict.fromkeys(module.REGION_FLAGS, "track")
+    monkeypatch.setattr(module, "region_tracks", lambda *args: regions)
+    monkeypatch.setattr(module, "add_region_flags", lambda path, *args: path)
+    receipts = []
+    built = []
+    builder = SimpleNamespace(
+        plan=SimpleNamespace(sa_dir=tmp_path),
+        manifest={"databases": {}},
+        staging=tmp_path,
+        cancel=None,
+        record_source=lambda *args: receipts.append(args[-1]),
+        database=lambda step, path, **kwargs: built.append(path),
+    )
+    with serving(files={"input.vcf": data}) as server:
+        if checksum != "absent":
+            value = digest if checksum == "valid" else b"\x00" * 16
+            server.headers["input.vcf"] = {
+                "x-goog-hash": "md5=" + base64.b64encode(value).decode()
+            }
+        monkeypatch.setattr(
+            module, "source_url", lambda *args: server.url_for("input.vcf")
+        )
+        step = Step("gnomad_chr1", "gnomad", chromosome="chr1")
+        if checksum == "invalid":
+            with pytest.raises(WGSExtractError, match="didn't match the MD5"):
+                module._Build.step_gnomad(builder, step)
+            assert not receipts and not built
+            assert not (tmp_path / "gnomad_chr1.vcf.gz").exists()
+        else:
+            module._Build.step_gnomad(builder, step)
+            assert receipts[0]["bytes"] == len(data)
+            assert receipts[0]["md5"] == digest.hex()
+            assert receipts[0]["verified"] == (
+                f"MD5 {digest.hex()}" if checksum == "valid" else "none published"
+            )
+            with gzip.open(built[0], "rb") as stream:
+                assert stream.read().splitlines()[-1] == data.splitlines()[-1]
+
+
+@pytest.mark.parametrize("known_size", [False, True])
+@pytest.mark.parametrize("range_kind", ["valid", "earlier", "short", "missing"])
+def test_3157_gnomad_resume_requires_exact_remaining_range(
+    tmp_path, monkeypatch, known_size, range_kind
+):
+    import hashlib
+
+    data = (
+        b"##fileformat=VCFv4.2\n##contig=<ID=chr1,length=20>\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        b"chr1\t1\t.\tA\tC\t.\tPASS\t.\n"
+    )
+    read = HTTPResponse.read
+    begin = HTTPResponse.begin
+    reads = 0
+
+    def interrupt(response, amount=None):
+        nonlocal reads
+        if response.status == 200:
+            reads += 1
+            if reads == 2:
+                raise ConnectionError("interrupted initial response")
+            amount = 32
+        return read(response, amount)
+
+    def headers(response):
+        begin(response)
+        del response.headers["Content-Length"]
+        if response.status == 206 and range_kind != "valid":
+            del response.headers["Content-Range"]
+            if range_kind == "earlier":
+                response.headers["Content-Range"] = (
+                    f"bytes 0-{len(data) - 33}/{len(data)}"
+                )
+            elif range_kind == "short":
+                response.headers["Content-Range"] = (
+                    f"bytes 32-{len(data) - 2}/{len(data)}"
+                )
+
+    monkeypatch.setattr(HTTPResponse, "read", interrupt)
+    monkeypatch.setattr(HTTPResponse, "begin", headers)
+    dest = tmp_path / "reduced.vcf.gz"
+    with serving(files={"input.vcf": data}) as server:
+        args = (
+            server.url_for("input.vcf"),
+            len(data) if known_size else None,
+            dest,
+            None,
+        )
+        if range_kind == "valid":
+            assert stream_reduced(*args) == (
+                hashlib.md5(data, usedforsecurity=False).hexdigest(),
+                len(data),
+            )
+            assert dest.is_file()
+        else:
+            with pytest.raises(WGSExtractError, match="Content-Range"):
+                stream_reduced(*args)
+            assert not dest.exists()
+        assert ("GET", "bytes=32-") in server.requests
