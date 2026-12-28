@@ -644,13 +644,18 @@ the next server replaces it on startup.
 ### Library and disk inventory
 
 The optional `root_diagnostics` array describes allowed scan folders that could
-not be used. `reason` is `link`, `missing` or `unreadable`. Only the local
-full-path view (`include_unlisted=1`) includes `root` and an optional
-`suggested_folder`; other views expose only the reason. Link suggestions read
-the first link's stored target and never approve or open it. A missing configured
-My Genomes folder strictly inside an existing workspace is treated as not yet
-created; this exception does not apply to other allowed scan roots. Links and
-unreadable folders are still reported.
+not be used, including unreadable subfolders. `reason` is `link`, `missing`
+or `unreadable`. Only the local full-path view (`include_unlisted=1`) includes
+`root` and an optional `suggested_folder`; other views expose only the reason.
+Link suggestions read the first link's stored target and never approve or open
+it. A missing configured My Genomes folder strictly inside an existing workspace
+is treated as not yet created; this exception does not apply to other allowed
+scan roots.
+
+If a folder is unreadable, the server returns the readable folders without
+caching the incomplete scan. If permission is denied for `lost+found` directly
+at a filesystem or drive root, the server skips that folder without a warning
+and can still cache the scan.
 
 The service does not record whether that My Genomes folder existed before.
 Renaming or removing it, or losing a drive mounted there, can therefore leave an
@@ -867,7 +872,9 @@ must appear in the regular scan for the server to update it.
   verified inside its allowed folder without following symbolic links and
   checked against the stamp reviewed in the preview; a file that changed or
   disappeared meanwhile is refused (409 `library_changed`), and an OS unlink
-  failure returns 500 `delete_failed`.
+  failure returns 500 `delete_failed`. If removal or `POST /v1/library/outputs/delete`
+  fails after deleting files, `error.deleted` lists the paths already deleted,
+  including any deleted indexes. Refresh the library before trying again.
 - To unlist a file, send `{version, confirmed: true, listed: false}` to its
   visibility route. This hides the file's location, including on later scans,
   without altering the file or its association. To see the hidden entries on
