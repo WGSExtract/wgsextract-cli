@@ -5793,6 +5793,8 @@ func relateFASTQCompanions(files []LibraryFile, locations map[string]string) {
 
 func fastqMateCandidate(lowerName string) (string, bool) {
 	pairs := [][2]string{
+		{".r1.", ".r2."},
+		{".r2.", ".r1."},
 		{"_r1.", "_r2."},
 		{"_r2.", "_r1."},
 		{"_r1_", "_r2_"},
