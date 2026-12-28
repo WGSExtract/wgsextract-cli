@@ -92,6 +92,7 @@ type cachedDirEntry struct {
 	inspectionFailed bool
 	// A failed listing can still carry separately probed catalog metadata, but is never cached.
 	listingErr         error
+	childStatFailures  []string
 	Path               string
 	Root               string
 	Stamp              FileStamp

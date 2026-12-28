@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
@@ -17,6 +18,14 @@ func unreadableLostFound(ctx context.Context, path string, err error) bool {
 	}
 	parent := filepath.Dir(path)
 	return filepath.Dir(parent) == parent || mountedFilesystemRoot(ctx, parent)
+}
+
+// These drive-owned folders are not library inputs. Skip them before stat,
+// which may itself be denied, but do not hide same-named user subfolders.
+func driveSystemEntry(parent, name string) bool {
+	parent = filepath.Clean(parent)
+	return filepath.IsAbs(parent) && filepath.Dir(parent) == parent &&
+		(strings.EqualFold(name, "System Volume Information") || strings.EqualFold(name, "$RECYCLE.BIN"))
 }
 
 func configuredRootName(opts Options, root string) string {

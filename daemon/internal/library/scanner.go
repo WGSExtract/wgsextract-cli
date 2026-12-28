@@ -2588,7 +2588,7 @@ func (s *Service) scanAndBuild(
 			if dirTruncated {
 				truncated = true
 			}
-			if dirEntry.listingErr == nil && ctx.Err() == nil {
+			if dirEntry.listingErr == nil && len(dirEntry.childStatFailures) == 0 && ctx.Err() == nil {
 				s.cache.mu.Lock()
 				if s.cache.invalidationGen == startGen {
 					s.cache.dirs[item.path] = dirEntry
@@ -2882,7 +2882,7 @@ func (s *Service) scanAndBuild(
 						s.cache.stats.DirCacheHits++
 					} else {
 						s.cache.stats.DirCacheMisses++
-						if res.entry.listingErr == nil && ctx.Err() == nil && s.cache.invalidationGen == startGen {
+						if res.entry.listingErr == nil && len(res.entry.childStatFailures) == 0 && ctx.Err() == nil && s.cache.invalidationGen == startGen {
 							s.cache.dirs[res.childPath] = res.entry
 							if dirsMutated != nil {
 								*dirsMutated = true
@@ -3052,6 +3052,10 @@ func (s *Service) scanAndBuild(
 	}
 	// A partial inventory is useful to this caller but must never be reused.
 	for _, sd := range scannedDirs {
+		for _, name := range sd.entry.childStatFailures {
+			incomplete = true
+			rootDiagnostics = append(rootDiagnostics, LibraryRootDiagnostic{Root: filepath.Join(sd.entry.Path, name), Reason: "unreadable"})
+		}
 		if err := sd.entry.listingErr; err != nil && !unreadableLostFound(ctx, sd.entry.Path, err) {
 			incomplete = true
 			if !errors.Is(err, os.ErrNotExist) {
@@ -3775,7 +3779,7 @@ func (s *Service) scanSingleDir(
 		if name == GenomeConfigFileName || name == WorkspaceFileName {
 			continue
 		}
-		if !IsVisibleName(name) {
+		if !IsVisibleName(name) || driveSystemEntry(dirPath, name) {
 			continue
 		}
 
@@ -3784,6 +3788,10 @@ func (s *Service) scanSingleDir(
 		if serr != nil {
 			if !errors.Is(serr, os.ErrNotExist) {
 				dirProvIncomplete = true
+				entry.childStatFailures = append(entry.childStatFailures, name)
+				s.cache.mu.Lock()
+				delete(s.cache.dirs, dirPath)
+				s.cache.mu.Unlock()
 			}
 			continue
 		}
