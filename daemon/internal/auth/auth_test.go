@@ -689,3 +689,40 @@ func TestSessionReloadPrunesUntrackedTimestamps(t *testing.T) {
 		t.Fatal("removed session timestamp retained")
 	}
 }
+
+func TestSessionOrderingWithinSecond(t *testing.T) {
+	for _, persistent := range []bool{false, true} {
+		t.Run(fmt.Sprint(persistent), func(t *testing.T) {
+			path := ""
+			if persistent {
+				path = filepath.Join(t.TempDir(), "sessions.json")
+			}
+			now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+			store := NewSessionStore(SessionStoreOptions{StorePath: func() string { return path }, Now: func() time.Time { return now }})
+			older, _, err := store.CreateSession(PasswordFingerprint("hash-v1"), "older")
+			if err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(time.Millisecond)
+			newer, _, err := store.CreateSession(PasswordFingerprint("hash-v1"), "newer")
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := store.ListSessions(PasswordFingerprint("hash-v1"))
+			if len(listed) != 2 || listed[0].ID != newer.ID {
+				t.Errorf("sessions not newest first: %+v", listed)
+			}
+			now = now.Add(time.Millisecond)
+			for i := 2; i <= maxActiveSessions; i++ {
+				if _, _, err := store.CreateSession(PasswordFingerprint("hash-v1"), "additional"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, item := range store.ListSessions(PasswordFingerprint("hash-v1")) {
+				if item.ID == older.ID {
+					t.Error("evicted newer session before older one")
+				}
+			}
+		})
+	}
+}

@@ -687,11 +687,18 @@ func (s *SessionStore) ListSessions(currentPasswordFingerprint string) []Session
 	s.mu.Unlock()
 	invokeCancels(cancels)
 
-	sort.Slice(out, func(i, j int) bool { return out[i].LastSeenAt > out[j].LastSeenAt })
+	sort.Slice(out, func(i, j int) bool { return sessionSeenBefore(out[j].LastSeenAt, out[i].LastSeenAt) })
 	if out == nil {
 		out = []SessionSummary{}
 	}
 	return out
+}
+
+// RFC3339Nano omits trailing fractional zeros, so lexical order is not time order.
+func sessionSeenBefore(a, b string) bool {
+	first, _ := time.Parse(time.RFC3339Nano, a)
+	second, _ := time.Parse(time.RFC3339Nano, b)
+	return first.Before(second)
 }
 
 // CreateSession generates, stores, and durably persists a new session under the shared file lock.
@@ -716,7 +723,7 @@ func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent strin
 		if len(s.sessions) >= maxActiveSessions {
 			var oldest *storedSession
 			for _, cand := range s.sessions {
-				if oldest == nil || cand.LastSeenAt < oldest.LastSeenAt {
+				if oldest == nil || sessionSeenBefore(cand.LastSeenAt, oldest.LastSeenAt) {
 					oldest = cand
 				}
 			}
@@ -767,7 +774,7 @@ func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent strin
 		if len(s.sessions) >= maxActiveSessions {
 			var oldest *storedSession
 			for _, cand := range s.sessions {
-				if oldest == nil || cand.LastSeenAt < oldest.LastSeenAt {
+				if oldest == nil || sessionSeenBefore(cand.LastSeenAt, oldest.LastSeenAt) {
 					oldest = cand
 				}
 			}
