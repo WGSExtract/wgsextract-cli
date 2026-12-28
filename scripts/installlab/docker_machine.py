@@ -96,14 +96,20 @@ class DockerMachine(Machine):
             keep_system_lists=True,
             cache_root=cache_root,
         )
+        # A failed start can leave a created container. Record its ID first.
         self.container_id = subprocess.run(
-            [self.docker, "run", "-d", "--name", self.name, "--platform", "linux/amd64",
+            [self.docker, "create", "--name", self.name, "--platform", "linux/amd64",
              "--add-host", "host.docker.internal:host-gateway", "-v", f"{self.results}:/results",
              "-v", f"{self.guest}:/guest:ro", *mounts, apt_cache.UBUNTU_IMAGE, "sleep", "infinity"],
             stdout=subprocess.PIPE, text=True, encoding="utf-8", check=True,
         ).stdout.strip()  # fmt: skip
         if not self.container_id:
             raise RuntimeError("Docker did not return a container ID")
+        subprocess.run(
+            [self.docker, "start", self.container_id],
+            stdout=subprocess.DEVNULL,
+            check=True,
+        )
         apt = subprocess.run(
             [self.docker, "exec", self.container_id, "bash", "-c", apt_command],
             capture_output=True,
