@@ -18,6 +18,8 @@ export function assertSubmittedPayloadMatches(
 export interface ApiOpObserver {
   getObservedOps(): Map<string, string>;
   getLastSubmittedJobId?(op: string): string | null;
+  getJobStatus?(jobId: string): string | undefined;
+  pollJobStatus?(jobId: string, options: { deadline: number }): Promise<void>;
   pollOpStatus?(op: string, options?: { deadline?: number }): Promise<void>;
 }
 
@@ -43,6 +45,8 @@ export interface StepRequestObserver {
 }
 
 export interface RealApiObserver extends ApiOpObserver, StepRequestObserver {
+  getJobStatus(jobId: string): string | undefined;
+  pollJobStatus(jobId: string, options: { deadline: number }): Promise<void>;
   getExternalRequestsBlocked(): number;
   pollOpStatus(op: string, options?: { deadline?: number }): Promise<void>;
   clearStepOps(): void;
@@ -59,6 +63,7 @@ export function attachRealApiObserver(
 ): RealApiObserver;
 
 export interface MockDesktopBridge extends ApiOpObserver, StepRequestObserver {
+  getJobStatus(jobId: string): string | undefined;
   getExternalRequestsBlocked(): number;
   clearStepOps(): void;
 }

@@ -717,6 +717,7 @@ export async function attachMockDesktopBridge(page, { baseUrl, allowNetwork, wor
     getExternalRequestsBlocked: () => externalRequestsBlocked,
     getObservedOps: () => new Map(observedOps),
     getLastSubmittedJobId: (op) => mockJobs.find((job) => job.op === op)?.id ?? null,
+    getJobStatus: (jobId) => mockJobs.find((job) => job.id === jobId)?.status,
     getRequestBoundary: requestLog.boundary,
     getRequestsSince: requestLog.since,
     clearStepOps: () => {
@@ -745,6 +746,7 @@ export function attachRealApiObserver(page, { baseUrl }) {
   // Latest status of every job ID seen this step, bound or not, so list or detail bodies that
   // resolve before the submission's own body still count once that job ID binds.
   const stepJobStatusById = new Map();
+  const runJobStatusById = new Map();
   let stepGeneration = 0;
   const recordOp = createOpStatusRecorder(observedOps);
 
@@ -767,6 +769,8 @@ export function attachRealApiObserver(page, { baseUrl }) {
 
   const recordJobStatus = (jobId, status) => {
     if (typeof status !== "string" || (status !== "running" && !TERMINAL_JOB_STATUSES.has(status))) return;
+    const recorded = runJobStatusById.get(jobId);
+    if (!recorded || !TERMINAL_JOB_STATUSES.has(recorded)) runJobStatusById.set(jobId, status);
     const existing = stepJobStatusById.get(jobId);
     if (existing && TERMINAL_JOB_STATUSES.has(existing)) return;
     stepJobStatusById.set(jobId, status);
@@ -935,6 +939,21 @@ export function attachRealApiObserver(page, { baseUrl }) {
     },
     getRequestBoundary: requestLog.boundary,
     getRequestsSince: requestLog.since,
+    getJobStatus: (jobId) => runJobStatusById.get(jobId),
+    async pollJobStatus(jobId, { deadline }) {
+      for (const endpoint of [
+        `${baseOrigin}/v1/jobs/${encodeURIComponent(jobId)}`,
+        `${baseOrigin}/api/next/jobs/${encodeURIComponent(jobId)}`,
+      ]) {
+        const timeout = deadline - Date.now();
+        if (timeout <= 0) return;
+        const res = await page.request.get(endpoint, { timeout }).catch(() => null);
+        if (!res?.ok()) continue;
+        const job = await res.json().catch(() => null);
+        if (job && (!job.id || job.id === jobId)) recordJobStatus(jobId, job.status);
+        return;
+      }
+    },
     async pollOpStatus(op, { deadline } = {}) {
       const generation = stepGeneration;
       for (const jobId of opJobIds(op)) {
@@ -1525,6 +1544,7 @@ async function runAssertion(page, assertion, { observer, timeoutMs, signal, log 
       break;
     }
     case "job-result": {
+      const deadline = Date.now() + timeoutMs;
       const jobId = observer.getLastSubmittedJobId?.(assertion.op);
       if (!jobId) throw new Error(`No submitted job ID recorded for "${assertion.op}"`);
       const result = page
@@ -1532,6 +1552,22 @@ async function runAssertion(page, assertion, { observer, timeoutMs, signal, log 
         .getByRole("link")
         .first();
       await result.waitFor({ state: "visible", timeout: timeoutMs });
+      if (assertion.status) {
+        for (;;) {
+          if (signal?.aborted) throw createAbortError();
+          const status = observer.getJobStatus(jobId);
+          const failed = TERMINAL_JOB_STATUSES.has(status) && status !== "succeeded";
+          if (!failed && (assertion.status !== "succeeded" || status === "succeeded")) break;
+          if (failed || Date.now() >= deadline) {
+            throw new Error(
+              `Expected job "${jobId}" with status "${assertion.status}", observed "${status ?? "none"}"`
+            );
+          }
+          await observer.pollJobStatus?.(jobId, { deadline });
+          const remaining = deadline - Date.now();
+          if (remaining > 0) await page.waitForTimeout(Math.min(50, remaining));
+        }
+      }
       log(`Assert job-result: ${assertion.op} (${jobId})`);
       break;
     }

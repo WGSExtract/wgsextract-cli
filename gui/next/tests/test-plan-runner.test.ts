@@ -1672,6 +1672,7 @@ type StepHarness = {
 };
 type StepHarnessHooks = {
   onGoto?: (harness: StepHarness) => void;
+  onPoll?: (url: string, options?: { timeout?: number }) => Promise<{ ok(): boolean; json(): Promise<unknown> }>;
   onClick?: (path: string, harness: StepHarness) => void;
   onWait?: (path: string, harness: StepHarness) => void | Promise<void>;
   onCount?: (path: string) => number;
@@ -1768,7 +1769,9 @@ function createStepHarness(hooks: StepHarnessHooks = {}): StepHarness {
     locator,
     waitForTimeout: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.min(ms, 5))),
     request: {
-      get: () => Promise.reject(new Error("Status polling is not expected in these regressions")),
+      get: (url: string, options?: { timeout?: number }) =>
+        hooks.onPoll?.(url, options) ??
+        Promise.reject(new Error("Status polling is not expected in these regressions")),
     },
   };
   const observer = attachRealApiObserver(page, { baseUrl });
@@ -2814,4 +2817,71 @@ test("#3159: real job polling spends only the assertion's remaining deadline", a
   );
   assert.deepEqual(timeouts, [40]);
   assert.equal(now, 1_040);
+});
+
+test("#3159: job-result checks the exact submitted job across navigation", async () => {
+  for (const status of ["failed", "cancelled", "interrupted", "succeeded"]) {
+    const harness = createStepHarness({
+      onGoto(h) {
+        h.get("/v1/jobs", {
+          jobs: [
+            { id: "older", status: "succeeded" },
+            { id: "latest", status },
+          ],
+        });
+      },
+    });
+    harness.post("/v1/ops/inspect", {}, { id: "older", status: "succeeded" });
+    harness.post("/v1/ops/inspect", {}, { id: "latest", status: "running" });
+    await nextTurn();
+    const step = validatePlan(
+      minimalValidPlan({
+        steps: [
+          {
+            id: "jobs",
+            kind: "navigate",
+            route: "/next/jobs",
+            timeoutMs: 1000,
+            assertions: [{ type: "job-result", op: "inspect", status: "succeeded" }],
+          },
+        ],
+      })
+    ).steps[0];
+    assert.ok(step);
+    if (status === "succeeded") await harness.run(step);
+    else await assert.rejects(harness.run(step), new RegExp(`latest.*${status}`));
+  }
+});
+
+test("#3159: job-result polls only the recorded job after step state is cleared", async () => {
+  for (const status of ["failed", "succeeded"]) {
+    const polled: string[] = [];
+    const harness = createStepHarness({
+      onPoll(url, options) {
+        polled.push(url);
+        assert.ok(options?.timeout && options.timeout <= 1000);
+        return Promise.resolve({ ok: () => true, json: () => Promise.resolve({ id: "latest", status }) });
+      },
+    });
+    harness.post("/v1/ops/inspect", {}, { id: "older", status: "succeeded" });
+    harness.post("/v1/ops/inspect", {}, { id: "latest", status: "running" });
+    await nextTurn();
+    const step = validatePlan(
+      minimalValidPlan({
+        steps: [
+          {
+            id: "jobs",
+            kind: "navigate",
+            route: "/next/jobs",
+            timeoutMs: 1000,
+            assertions: [{ type: "job-result", op: "inspect", status: "succeeded" }],
+          },
+        ],
+      })
+    ).steps[0];
+    assert.ok(step);
+    if (status === "succeeded") await harness.run(step);
+    else await assert.rejects(harness.run(step), /latest.*failed/);
+    assert.deepEqual(polled, ["http://127.0.0.1:8787/v1/jobs/latest"]);
+  }
 });
