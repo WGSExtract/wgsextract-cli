@@ -85,7 +85,10 @@
         }
       );
       if (outcome.status === "failed") error = outcome.error || t.setupFailed;
-      else status = outcome.status === "warning" ? t.setupWarning : t.setupDone;
+      else {
+        status = outcome.status === "warning" ? t.setupWarning : t.setupDone;
+        error = outcome.persistenceError || "";
+      }
       setup = { ...setup, lastRun: outcome.status };
       if (outcome.status !== "failed") {
         finished();

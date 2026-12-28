@@ -22,9 +22,11 @@
       var b = req.body || {};
       var proposedNow = b.now === undefined ? undefined : typeof b.now === "number" ? b.now : U.parseIso(b.now);
       if (proposedNow !== undefined && !Number.isFinite(new Date(proposedNow).getTime())) M.fail(400, "usage", "now must be a valid timestamp.");
+      var proposedAdvance = b.advance_s === undefined ? 0 : b.advance_s;
+      if (typeof proposedAdvance !== "number" || !Number.isFinite(proposedAdvance) || !Number.isFinite(new Date((proposedNow === undefined ? mock.clock.now() : proposedNow) + proposedAdvance * 1000).getTime())) M.fail(400, "usage", "advance_s must produce a valid timestamp.");
       if (b.speed !== undefined) mock.clock.setSpeed(b.speed);
       if (b.now !== undefined) mock.clock.set(proposedNow);
-      if (b.advance_s) mock.clock.advance(b.advance_s * 1000);
+      if (proposedAdvance) mock.clock.advance(proposedAdvance * 1000);
       mock.tick();
       return clockState();
     });
