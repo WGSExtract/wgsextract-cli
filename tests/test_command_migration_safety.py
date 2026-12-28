@@ -681,18 +681,20 @@ def test_digest_journal_write_failure_skips_manifest_instead_of_replacing(
     )
 
     journal_path = state_dir / DIGEST_JOURNAL_FILENAME
-    journal_fds: set[int] = set()
+    journal_streams: list[Any] = []
     real_open = Path.open
     real_fsync = os.fsync
 
     def _tracking_open(self: Path, *args: Any, **kwargs: Any) -> Any:
         stream = real_open(self, *args, **kwargs)
         if self == journal_path and args and "a" in str(args[0]):
-            journal_fds.add(stream.fileno())
+            journal_streams.append(stream)
         return stream
 
     def _failing_journal_fsync(fd: int) -> None:
-        if fd in journal_fds:
+        if any(
+            not stream.closed and stream.fileno() == fd for stream in journal_streams
+        ):
             raise OSError("simulated journal fsync failure")
         real_fsync(fd)
 
@@ -705,6 +707,7 @@ def test_digest_journal_write_failure_skips_manifest_instead_of_replacing(
     assert failed_summary is not None
     assert failed_summary.rewritten == 0
     assert failed_summary.skipped == 1
+    assert (state_dir / MARKER_FILENAME).is_file()
     assert str(manifest) in failed_summary.skipped_files
     assert manifest.read_bytes() == orig_bytes
     messages = "\n".join(r.message for r in caplog.records)
