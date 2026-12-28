@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ from typing import Any
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.online_only import reference_read
+from wgsextract_cli.core.process_registry import close_pipes, terminate_trees
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.sv_frequency import TABLE_COLUMNS, sv_type
@@ -335,14 +337,22 @@ def convert_vcf(
 ) -> int:
     """Reduce one gnomAD sites VCF to table rows (BGZF, no header) in out."""
     rows = 0
-    with tempfile.TemporaryFile() as err, out.open("wb") as sink:
+    with (
+        tempfile.TemporaryFile() as err,
+        out.open("wb") as sink,
+        ExitStack() as cleanup,
+    ):
         query = popen(
             ["bcftools", "query", "-i", cat.include, "-f", cat.fields, str(vcf)],
             stdout=subprocess.PIPE,
             stderr=err,
             text=True,
         )
+        cleanup.callback(close_pipes, query)
+        cleanup.callback(terminate_trees, [query])
         compress = popen(bgzip_command("-c"), stdin=subprocess.PIPE, stdout=sink)
+        cleanup.callback(close_pipes, compress)
+        cleanup.callback(terminate_trees, [compress])
         assert query.stdout is not None and compress.stdin is not None
         try:
             for line in query.stdout:

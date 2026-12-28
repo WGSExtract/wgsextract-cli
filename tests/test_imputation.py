@@ -675,6 +675,62 @@ needs_glimpse = pytest.mark.skipif(
 
 
 @needs_htslib
+@pytest.mark.parametrize("missing", ["map.plink", "panel.vcf.gz.tbi"])
+def test_install_repairs_local_panel_artifacts_without_download(
+    tmp_path, monkeypatch, missing
+):
+    base = imputation_panel.folder(str(tmp_path)) / "chr20"
+    base.mkdir(parents=True)
+    shutil.copy(FIXTURE / "panel.vcf.gz", base / "panel.vcf.gz")
+    shutil.copy(FIXTURE / "panel.vcf.gz.tbi", base / "panel.vcf.gz.tbi")
+    shutil.copy(FIXTURE / "chr20.b38.gmap.gz", base / "map.gmap.gz")
+    imputation_panel._write_plink_map(base / "map.gmap.gz", base / "map.plink")
+    (base / "bins").mkdir()
+    chunk = base / "bins" / "saved.bin"
+    chunk.write_bytes(b"saved binary reference")
+    marker = base / imputation_panel._MARKER
+    marker.write_text(
+        json.dumps(
+            {
+                "layout": imputation_panel.LAYOUT_VERSION,
+                "panel_sha256": imputation_panel._PANEL["chr20"][1],
+                "glimpse": "test-version",
+                "chunks": [["chr20:1-100", "chr20:1-100", "bins/saved.bin"]],
+            }
+        )
+    )
+    before = {
+        name: (base / name).read_bytes()
+        for name in (
+            "panel.vcf.gz",
+            "map.gmap.gz",
+            imputation_panel._MARKER,
+            "bins/saved.bin",
+        )
+    }
+    (base / missing).unlink()
+    monkeypatch.setattr(imputation_panel, "glimpse_version", lambda: "test-version")
+
+    def unexpected_download(*args, **kwargs):
+        pytest.fail("Repairing a derived map or index must not download the panel")
+
+    monkeypatch.setattr(imputation_panel, "download_file", unexpected_download)
+    if missing == "map.plink":
+        assert (
+            imputation_panel.require("chr20", str(tmp_path), "test-version").panel
+            == base / "panel.vcf.gz"
+        )
+    assert (
+        imputation_panel.needed_bytes(["chr20"], str(tmp_path), version="test-version")
+        == 0
+    )
+    assert imputation_panel.install_chromosome("chr20", str(tmp_path), 1) == base
+    assert (base / missing).stat().st_size > 0
+    assert imputation_panel.installed("chr20", str(tmp_path))
+    assert {name: (base / name).read_bytes() for name in before} == before
+
+
+@needs_htslib
 @needs_glimpse
 def test_ref_imputation_installs_a_chromosome_once(tmp_path, panel_downloads):
     library = tmp_path / "reference"
@@ -1611,7 +1667,9 @@ def test_2181_imputation_check_and_list_reject_interrupted_install(
     )
     assert empty_bin.exit_code != 0
 
-    # Once the referenced chunk binary exists and is non-empty, chr21 passes check and list.
+    # Complete the consumer artifacts as well as the referenced binary chunk.
+    (chr21 / "map.plink").write_text("chr21\t.\t0\t1\n", encoding="utf-8")
+    (chr21 / "panel.vcf.gz.tbi").write_bytes(b"index")
     chunk_bin.write_bytes(b"glimpse2-chunk-binary")
     assert imputation_panel.installed("chr21", str(lib)) is True
     assert imputation_panel.installed_chromosomes(str(lib)) == ["chr21"]

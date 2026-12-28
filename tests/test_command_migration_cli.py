@@ -131,7 +131,7 @@ def test_ensure_migrated_records_skipped_missing_and_warns_on_marker_error(
     finally:
         os.chmod(readonly, 0o644)
 
-    # A marker that can't be written is reported; the migration still counts.
+    # Without an interruption marker, automatic migration waits for another start.
     def _full_disk(path: Path, _content: bytes) -> None:
         raise OSError(f"No space left on device: {path}")
 
@@ -139,9 +139,10 @@ def test_ensure_migrated_records_skipped_missing_and_warns_on_marker_error(
     with monkeypatch.context() as mp, caplog.at_level(logging.WARNING):
         mp.setattr("wgsextract_cli.core.atomic_output.atomic_write", _full_disk)
         result_unwritable = ensure_migrated(state_dir=tmp_path / "unwritable_state")
-    assert result_unwritable is not None
+    assert result_unwritable is None
     assert any(
-        "Could not write command migration marker" in r.message for r in caplog.records
+        "Could not write command migration in-progress marker" in r.message
+        for r in caplog.records
     )
 
     # Uncreatable state_dir fails at lock acquisition with a lock-specific warning.

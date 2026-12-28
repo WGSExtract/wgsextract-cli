@@ -42,6 +42,20 @@ def _lane_pairs(folder: Path, lanes=(1, 2), reads: int = 5) -> None:
             )
 
 
+@pytest.mark.parametrize("separator,extra", [(" ", ""), ("\t", ""), ("\t", " extra")])
+@pytest.mark.parametrize("mate", [1, 2])
+def test_casava_header_uses_first_space_or_tab(tmp_path, separator, extra, mate):
+    from wgsextract_cli.core.fastq_reads import describe_fastq
+
+    path = _fastq(
+        tmp_path / "reads.fastq.gz",
+        [f"@A:1:FC:2:1101:1:2{separator}{mate}:N:0:ACGT{extra}\n{SEQ}\n+\n{QUAL}\n"],
+    )
+    read = describe_fastq(path)
+    assert (read.run, read.lane, read.mate) == ("FC", 2, mate)
+    assert read.name_mate is None
+
+
 def test_describes_a_per_lane_pair_set_from_any_one_file(tmp_path):
     _lane_pairs(tmp_path)
     result = api.inspect.inspect(

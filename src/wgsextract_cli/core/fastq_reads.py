@@ -65,10 +65,9 @@ def read_origin(header: str) -> ReadOrigin:
 
 
 def _split_header(header: str) -> tuple[str, str, str]:
-    for separator in (" ", "\t"):
-        if separator in header:
-            name, comment = header.split(separator, 1)
-            return name, separator, comment
+    for index, separator in enumerate(header):
+        if separator in " \t":
+            return header[:index], separator, header[index + 1 :]
     return header, "", ""
 
 

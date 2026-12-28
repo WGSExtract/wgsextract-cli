@@ -55,9 +55,9 @@ def contaminated(file: PathInput | None, *, exact: bool = False) -> float | None
         return None
     try:
         value = float(fact.value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    return value if value >= threshold else None
+    return value if threshold <= value <= 1 else None
 
 
 def warn_if_contaminated(
