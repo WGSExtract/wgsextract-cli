@@ -17,6 +17,8 @@ paths:
     ignore: *queue-max-schema
   .github/workflows/linux_deepvariant.yml:
     ignore: *queue-max-schema
+  .github/workflows/linux_longphase.yml:
+    ignore: *queue-max-schema
   .github/workflows/macos_aligners.yml:
     ignore: *queue-max-schema
   .github/workflows/macos_clair3.yml:

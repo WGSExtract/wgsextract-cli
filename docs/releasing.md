@@ -394,6 +394,11 @@ never become the latest release:
   `native/bwa/CMakeLists.txt`, `WGSE_BWA_MEM3_VERSION` in
   `native/bwa-mem3/CMakeLists.txt` or `WGSE_MINIMAP2_VERSION` in
   `native/minimap2/CMakeLists.txt` together with the recipe's `version`.
+- **Linux ARM64 LongPhase** (`linux-longphase-N`): Actions > Linux ARM64
+  LongPhase > Run workflow. It builds and tests `packaging/longphase` on ARM64
+  and publishes the conda package with `SHA256SUMS`. Follow the
+  [package publication and relock steps](../packaging/longphase/README.md#publishing-linux-arm64)
+  after qualification and publication approval. Other platforms are unchanged.
 - **macOS DeepVariant** (`macos-deepvariant-N`): Actions > macOS DeepVariant >
   Run workflow. It publishes the Apple Silicon `wgse-deepvariant` tarball built
   from `native/deepvariant/` and its WGS weights converted from Google's image,

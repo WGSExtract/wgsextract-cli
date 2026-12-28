@@ -25,9 +25,32 @@ To check a specific installed build on Linux, pass its executable:
 bash packaging/longphase/test_options.sh /path/to/bin/longphase
 ```
 
-The recipe builds a candidate only. Until a repaired package is published and
-the phasing lock is updated, the CLI still refuses the known broken Linux ARM64
-build.
+## Publishing Linux ARM64
+
+After qualification and publication approval, check CI capacity with
+`python scripts/ci_capacity.py`, then dispatch **Linux ARM64 LongPhase** once
+with an unused `linux-longphase-N` tag:
+
+```sh
+gh workflow run linux_longphase.yml --ref main -f release_tag=linux-longphase-N
+```
+
+An empty tag builds and tests without publishing. The workflow builds only
+Linux ARM64, runs the recipe's option-parser regression against the packaged
+binary, and publishes a non-latest prerelease with `SHA256SUMS`. Its notes
+record the source commit and workflow run. Wait for the entire run to succeed;
+check the downloaded asset against `SHA256SUMS` before pinning its release URL
+and SHA-256 in `pixi.toml`.
+
+Run `pixi lock` on a Linux ARM64 host and check that only the Linux ARM64
+LongPhase entries change. Test `pixi install --locked -e phasing` in an empty
+prefix, then run `test_options.sh` against that installed executable and repeat
+the unpatched negative control. A CI rebuild may have a different archive
+checksum from a locally qualified candidate; qualify the published package,
+not just the local archive.
+
+Until a repaired package is published and the phasing lock is updated, the CLI
+still refuses the known broken Linux ARM64 build.
 
 Increment the recipe's build number when changing its packaged tests.
 Rattler-Build can reuse cached tests for the same package build.
